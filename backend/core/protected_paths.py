@@ -25,7 +25,8 @@ The lists:
   and only with the sandbox on (``prompt_builder._chat_cli_settings``).
 - ``runs_later_rules()``: what a later run executes or reads as instructions, inside
   the workspace: job definitions, the workspace's ``.claude`` (skills, hooks), every
-  project's ``4-capabilities``, every repository's ``.git``, ``.context``.
+  project's ``4-capabilities``, every repository's ``.git``, ``.context``, every Bot's
+  ``SOP.md`` and ``scripts/`` (``core.bots``).
   ``workspace_settings_rules()``: SwarmAI's config and secrets files when they sit in the
   workspace. An unattended job may not write them, so it cannot hand a later, wider run
   new code.
@@ -46,7 +47,7 @@ Path syntax: ``~/…`` under the home directory and ``//…`` for any other abso
 A single leading ``/`` is read relative to the settings' project, and such a rule was
 measured to deny nothing.
 
-Public: ``rule_path``, ``credential_rules``, ``control_rules``, ``startup_rules``,
+Public: ``rule_path``, ``credential_rules``, ``credential_paths``, ``control_rules``, ``startup_rules``,
 ``protected_write_rules``, ``runs_later_rules``, ``workspace_settings_rules``,
 ``deny_rules``, ``CREDENTIAL_ENV_VARS``.
 """
@@ -122,6 +123,20 @@ def credential_rules() -> list[str]:
     ]
 
 
+def credential_paths() -> list[Path]:
+    """The credential stores of ``credential_rules()`` and the config and secrets files
+    of ``workspace_settings_rules()`` as paths (a directory rule without its ``/**``),
+    for a check made in code rather than by the CLI (``core.unattended``)."""
+    out: list[Path] = []
+    for rule in (*credential_rules(), *workspace_settings_rules()):
+        text = rule[:-3] if rule.endswith("/**") else rule
+        if text.startswith("~/"):
+            out.append(Path.home() / text[2:])
+        elif text.startswith("//"):
+            out.append(Path(text[1:]))
+    return out
+
+
 def control_rules() -> list[str]:
     """Rule paths of SwarmAI's own control files: its runtime, startup script, config,
     dangerous-command list and the CLI settings it is started with."""
@@ -169,6 +184,10 @@ def runs_later_rules() -> list[str]:
         rule_path(ws / "Projects") + "/*/4-capabilities/**",
         rule_path(ws) + "/**/.git/**",
         _dir(ws / ".context"),
+        # a Bot's SOP and its measure scripts (core.bots): read as instructions and run
+        # by every later wake
+        rule_path(ws / "Bots") + "/*/SOP.md",
+        rule_path(ws / "Bots") + "/*/scripts/**",
     ]
 
 

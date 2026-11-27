@@ -1672,6 +1672,13 @@ async def lifespan(app: FastAPI):
         _attention_auto_task = asyncio.create_task(
             _attention_auto_loop(_attention_ws), name="attention-auto")
 
+    # ── Bots: each Bot's local-time timer (owner machine only; an input's own events
+    # wake its Bots from where the input stores them) — core/bots/triggers ──
+    _bots_timer_task: asyncio.Task | None = None
+    if backend_mode != "hive":
+        from core.bots.triggers import run_timer_loop as _bots_timer_loop
+        _bots_timer_task = asyncio.create_task(_bots_timer_loop(), name="bots-timer")
+
     # ── Elastic Workers on standby (host only) ──
     # Turned on, kept at this version and repaired by the Host itself unless the person
     # turned it off in Swarm Out › settings (hive/agentcore_provisioner.reconcile).
@@ -1865,6 +1872,8 @@ async def lifespan(app: FastAPI):
             _swarm_out_refresh_task.cancel()
         if _hive_idle_task and not _hive_idle_task.done():
             _hive_idle_task.cancel()
+        if _bots_timer_task and not _bots_timer_task.done():
+            _bots_timer_task.cancel()
         if _attention_auto_task and not _attention_auto_task.done():
             _attention_auto_task.cancel()
         try:
@@ -2088,6 +2097,11 @@ app.include_router(recall_metrics_router, tags=["recall-metrics"])  # prefix set
 # (/api/inbox/feeds).
 from routers.inbox import router as inbox_router
 app.include_router(inbox_router, tags=["inbox"])  # prefix set in router
+
+# Bots (design 2026-11-27-bots): /api/bots — read-only pages, and the caller-checked
+# routes that change a Bot's policy, goal, acceptance, pause and Brain visibility.
+from routers.bots import router as bots_router
+app.include_router(bots_router, tags=["bots"])  # prefix set in router
 
 # Register development-only router when DEBUG=true
 if settings.debug:

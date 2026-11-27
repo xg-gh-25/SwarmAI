@@ -75,6 +75,7 @@ const DOMAIN_ORDER = [
   // / agent command), not a nav card (run_990b0a03).
   'nav-inbox',     // Work: first, above ToDo (design 2026-11-20-inbox.md §7)
   'nav-todo',
+  'nav-bots',      // Work: after ToDo (design 2026-11-27-bots §9)
   'nav-pipeline',
   'nav-pollinate',
   'nav-swarmws',  // labelled "Workspace" (de-jargoned; testid keeps nav-swarmws)

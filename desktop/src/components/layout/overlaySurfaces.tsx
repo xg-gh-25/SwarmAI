@@ -34,6 +34,7 @@ const ArtifactsContent = lazy(() => OVERLAY_CHUNK.artifacts().then((m) => ({ def
 const ToDoContent = lazy(() => OVERLAY_CHUNK.todo().then((m) => ({ default: m.ToDoContent })));
 const NeedYouContent = lazy(() => OVERLAY_CHUNK['needs-you']().then((m) => ({ default: m.NeedYouContent })));
 const InboxContent = lazy(() => OVERLAY_CHUNK.inbox().then((m) => ({ default: m.InboxContent })));
+const BotsContent = lazy(() => OVERLAY_CHUNK.bots().then((m) => ({ default: m.BotsContent })));
 const JobsRunsContent = lazy(() => OVERLAY_CHUNK.jobs().then((m) => ({ default: m.JobsRunsContent })));
 const CapabilitiesContent = lazy(() => OVERLAY_CHUNK.capabilities().then((m) => ({ default: m.CapabilitiesContent })));
 const PipelineContent = lazy(() => OVERLAY_CHUNK.pipeline().then((m) => ({ default: m.PipelineContent })));
@@ -211,6 +212,14 @@ registerOverlay({
   render: ({ close, dispatchPrompt }) => (
     <InboxContent close={close} onDispatch={dispatchPrompt ?? (() => false)} />
   ),
+});
+
+// ── bots (design docs/design/2026-11-27-bots.md §9) — one page per Bot: its status, goal,
+// measures, last wakes and setup. Work-zone card, after ToDo. NOT in ALL_SHOW_EVENTS:
+// like the Inbox, an agent has no reason to open it for the person.
+registerOverlay({
+  id: 'bots',
+  render: ({ close }) => <BotsContent close={close} />,
 });
 
 registerOverlay({

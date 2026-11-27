@@ -1,0 +1,105 @@
+"""What an input gives a Bot (design §4, §9): the contract an input adapter fulfils.
+
+The runner, reader, research and executor never know which channel a thread came
+from. An input kind is declared here (``INPUT_KINDS``, so a definition can be checked
+before any adapter is loaded) and its adapter is registered by the code that owns the
+channel (B3 registers the Inbox's). With no adapter registered an input has nothing
+pending, so a Bot on it stays quiet.
+
+An adapter answers four things:
+
+- ``pending(bot_id, cursor)`` -> ``(threads, cursor)``: the threads with something new
+  since *cursor* (the value it returned last time, kept in the Bot's ledger, None the
+  first time). The runner saves the new cursor only when the wake that used it ended
+  well, so a failed wake sees the same threads again;
+- ``personal_facts(thread, kinds)`` -> ``[PersonalFact]``: the person's own facts about a
+  thread (``org-chart``, ``counterpart-history``), only of the kinds the policy lists;
+  each one the executor puts into the research context is recorded in the ledger;
+- ``draft_reply(thread, notes)`` -> a short result line: prepare a reply in the app
+  (B3: ``core.inbox.drafts.make_draft`` with the research notes); it never sends;
+- ``close_item(thread)`` -> a short result line: mark the thread's item done in the app.
+
+Public: ``INPUT_KINDS``, ``Participant``, ``BotMessage``, ``BotThread``,
+``PersonalFact``, ``InputAdapter``, ``register``, ``adapter_for``.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Optional, Protocol
+
+#: the input kinds a Bot definition may name
+INPUT_KINDS = frozenset({"inbox"})
+
+
+@dataclass(frozen=True)
+class Participant:
+    id: str
+    name: str = ""
+    external: bool = False      # outside the person's organisation
+    is_owner: bool = False      # the person themself
+
+
+@dataclass(frozen=True)
+class BotMessage:
+    author_id: str
+    text: str
+    at: datetime
+    author_name: str = ""
+
+
+@dataclass(frozen=True)
+class BotThread:
+    """One thread an input has something new on. ``public``: anyone can read it (a
+    public channel, a public repository): research scope then follows an external
+    recipient (design §4)."""
+    id: str
+    input: str
+    title: str = ""
+    messages: tuple[BotMessage, ...] = ()
+    participants: tuple[Participant, ...] = ()
+    public: bool = False
+    ref: dict = field(default_factory=dict)     # the adapter's own handle, opaque here
+
+    @property
+    def external(self) -> bool:
+        """Whether research must treat the recipient as external: a public thread, or a
+        participant outside the organisation."""
+        return self.public or any(p.external and not p.is_owner for p in self.participants)
+
+    def people(self) -> list[str]:
+        return [p.id for p in self.participants if p.id]
+
+
+@dataclass(frozen=True)
+class PersonalFact:
+    kind: str       # one of policy.PERSONAL_KINDS
+    ref: str        # what it is about, for the ledger (an id, never the text)
+    text: str
+
+
+class InputAdapter(Protocol):
+    async def pending(self, bot_id: str, cursor: Any) -> tuple[list[BotThread], Any]: ...
+
+    async def personal_facts(self, thread: BotThread, kinds: tuple[str, ...]) -> list[PersonalFact]: ...
+
+    async def draft_reply(self, thread: BotThread, notes: list) -> str: ...
+
+    async def close_item(self, thread: BotThread) -> str: ...
+
+
+_ADAPTERS: dict[str, InputAdapter] = {}
+
+
+def register(kind: str, adapter: Optional[InputAdapter]) -> None:
+    """Register (or with None, remove) the adapter of an input kind."""
+    if kind not in INPUT_KINDS:
+        raise ValueError(f"unknown input kind {kind!r}")
+    if adapter is None:
+        _ADAPTERS.pop(kind, None)
+    else:
+        _ADAPTERS[kind] = adapter
+
+
+def adapter_for(kind: str) -> Optional[InputAdapter]:
+    return _ADAPTERS.get(kind)

@@ -49,6 +49,7 @@ another, and MUST never touch the default pool the event loop schedules on):
                 its finish diffs / on-demand diffs; kept off 'subprocess' so they
                 never delay its fail-open safety gates, and apart from each other
                 so a start is never queued behind a finish
+  bots        — core/bots wakes: their file reads, recall and measure scripts
   feature_map_notice — core/feature_map/notice's commit snapshot and reach (two git
                 calls, ~75 ms); off 'gate' and 'subprocess' so it neither queues a
                 per-call gate nor waits behind auto-commit
@@ -128,6 +129,9 @@ _POOL_SPECS: dict[str, int] = {
                       # verify (5 AWS API calls). On 'nav' two of them held both threads
                       # and every overlay read (the Workspace tree, a location list)
                       # queued behind them for minutes.
+    "bots": 1,        # core/bots: a wake's file reads, its Brain recall and its measure
+                      # scripts (up to a minute each). One thread: Bots wake rarely, and
+                      # nothing on the chat path ever waits behind them.
     "brain_gate": 2,  # core/project_agent_session: a Project Agent session's Brain gates
                       # (one short subprocess per gate per Bash / Write / Edit call). Only
                       # those sessions use it, so other sessions' gates never wait on it.

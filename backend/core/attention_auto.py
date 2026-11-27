@@ -13,7 +13,8 @@ which an unattended run cannot give, so they keep "Hand to Swarm":
   (``core.ingestion.sources.s6_external.extract_external``), a model call with no tools
   that keeps references only;
 - every **other** agent item runs one unattended SwarmAI session that carries out the
-  item's ``dispatch.message``. Its agent config is marked ``unattended``: web, MCP, the
+  item's ``dispatch.message``, through the core shared with a Bot's research step
+  (``core.unattended.run_unattended``). Its agent config is marked ``unattended``: web, MCP, the
   UI tool, questions, file writes and sub-agents are denied, the desktop prewarm pool
   is not used, and Bash passes only the short allowlist in ``core.unattended_gate``,
   whose changing commands are bound to the item's own job or CDF kind
@@ -61,7 +62,6 @@ import logging
 import os
 import re
 import tempfile
-from contextlib import aclosing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -495,68 +495,38 @@ def unattended_scope(item: Any) -> dict:
 
 
 def unattended_config(base: dict, item: Any = None) -> dict:
-    """The default agent's config, scoped for a session nobody watches."""
-    from core.unattended_gate import DENIED_TOOLS
-    cfg = dict(base)
-    cfg["unattended"] = True
-    cfg["unattended_scope"] = unattended_scope(item) if item is not None else {}
-    cfg["enable_web_tools"] = False
-    cfg["extra_disallowed_tools"] = [*cfg.get("extra_disallowed_tools", ()), *DENIED_TOOLS]
-    return cfg
+    """The default agent's config, scoped for a session nobody watches
+    (``core.unattended.unattended_config`` with the item's scope)."""
+    from core.unattended import unattended_config as _scoped
+    return _scoped(base, scope=unattended_scope(item) if item is not None else {})
+
+
+#: what each way a session stopped without finishing means for the item
+_STOPPED = {
+    "question": "It needed to ask a question, and nobody was there to answer.",
+    "approval": "It needed an approval for a command, and nobody was there to give it.",
+}
 
 
 async def run_session(item: Any, on_session=None) -> tuple[str, str]:
-    """One unattended session carrying out ``item.dispatch.message``."""
-    from core import session_registry
-    from core.agent_defaults import build_agent_config
+    """One unattended session carrying out ``item.dispatch.message``, through the
+    shared core (``core.unattended.run_unattended``): Bash on the allowlist bound to the
+    item's scope, the outcome from its last ``RESULT:`` line."""
+    from core.unattended import UnattendedRefused, run_unattended
 
-    base = await build_agent_config("default")
-    if not base:
+    message = str((item.dispatch or {}).get("message") or item.title)
+    try:
+        run = await run_unattended(message, preamble=PREAMBLE, scope=unattended_scope(item),
+                                   on_session=on_session)
+    except LookupError:
         return FAILED, "The default agent could not be loaded."
-    message = PREAMBLE + str((item.dispatch or {}).get("message") or item.title)
-    texts: list[str] = []
-    deltas: list[str] = []
-    session_id: Optional[str] = None
-    stopped: Optional[tuple[str, str]] = None
-    async with aclosing(session_registry.session_router.run_conversation(
-        agent_id="default", user_message=message, agent_config=unattended_config(base, item),
-        enable_skills=False, enable_mcp=False, input_origin="system",
-    )) as conversation:
-        async for event in conversation:
-            kind = event.get("type")
-            if kind == "session_start":
-                session_id = event.get("sessionId") or session_id
-                if on_session is not None:
-                    on_session(session_id)
-            elif kind == "assistant":
-                for block in event.get("content") or []:
-                    if isinstance(block, dict) and block.get("type") == "text":
-                        texts.append(str(block.get("text") or ""))
-            elif kind == "text_delta":
-                deltas.append(str(event.get("text") or ""))
-            elif kind == "error":
-                err = " ".join(str(event.get("error") or "unknown error").split())[:200]
-                return FAILED, f"The session stopped with an error: {err}"
-            elif kind == "ask_user_question":
-                stopped = (FAILED, "It needed to ask a question, and nobody was there to answer.")
-                break
-            elif kind == "cmd_permission_request":
-                stopped = (FAILED, "It needed an approval for a command, and nobody was there "
-                                   "to give it.")
-                break
-            elif kind == "result":
-                break
-    if stopped is not None:
-        # The turn waits on an answer nobody will give: stop it, so the session does
-        # not keep its CLI process and a pending request open.
-        if session_id:
-            try:
-                await session_registry.session_router.interrupt_session(session_id)
-            except Exception:  # noqa: BLE001 — the run is recorded failed either way
-                logger.warning("attention_auto: could not stop session %s", session_id,
-                               exc_info=True)
-        return stopped
-    return _final_result("\n".join(texts) if texts else "".join(deltas))
+    except UnattendedRefused:
+        return FAILED, "Automatic runs start only in the SwarmAI backend."
+    if run.stopped == "error":
+        return FAILED, f"The session stopped with an error: {run.detail}"
+    if run.stopped in _STOPPED:
+        return FAILED, _STOPPED[run.stopped]
+    return _final_result(run.text)
 
 
 # ── the daemon loop ──────────────────────────────────────────────────────────

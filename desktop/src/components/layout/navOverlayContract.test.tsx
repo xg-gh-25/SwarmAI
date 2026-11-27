@@ -92,6 +92,7 @@ const ITEMS: Item[] = [
   { id: 'brain-hub', nav: 'nav-brain-hub', label: 'ui.navTable.brainHub', zone: 'cognitive', fetches: ['/ddd/brains'] },
   { id: 'inbox', nav: 'nav-inbox', label: 'ui.navTable.inbox', zone: 'work', fetches: ['/inbox'] },
   { id: 'todo', nav: 'nav-todo', label: 'ui.navTable.todo', zone: 'work', fetches: ['/todos'] },
+  { id: 'bots', nav: 'nav-bots', label: 'ui.navTable.bots', zone: 'work', fetches: ['/bots'] },
   { id: 'pipeline', nav: 'nav-pipeline', label: 'ui.navTable.pipeline', zone: 'work', fetches: ['/pipelines'] },
   { id: 'pollinate', nav: 'nav-pollinate', label: 'ui.navTable.pollinate', zone: 'work', fetches: ['/pollinate'] },
   { id: 'swarmws', nav: 'nav-swarmws', label: 'ui.navTable.workspace', zone: 'work' },

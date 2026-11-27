@@ -116,3 +116,5 @@ test_mount_markup_text.py  # a docs mount indexes an HTML/SVG page as the text i
 test_mount_document_text.py  # a docs mount indexes pptx (grouped text, tables, notes), docx and pdf as text, untrusted input guarded
 test_job_sandbox.py  # a scheduled agent job has only its declared tools, runs Bash in the CLI sandbox, and never runs on settings the CLI rejected
 test_protected_paths.py  # credential stores, SwarmAI's control files and what a later run executes are denied to whoever must not write them
+test_bots_policy.py  # a Bot's executor runs only what its policy lists: never a send, push or policy change, never another thread, never owner-only knowledge to an outsider
+test_unattended_core.py  # a Bot's research session reads only its Brains (no credentials, nothing outside), sees no USER/MEMORY, and runs only in the backend process

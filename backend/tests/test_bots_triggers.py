@@ -1,0 +1,125 @@
+"""When a Bot wakes (core/bots/triggers.py): on its input's events (the Inbox runner
+calls the hook after storing new items) and at its local-time timer; one wake per Bot at
+a time, a trigger during a wake running it once more after (design §4)."""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+from pathlib import Path
+
+from core.bots import runner, triggers
+from tests import bots_fixtures as bf
+from tests.bots_fixtures import BOT
+
+
+def test_an_input_event_wakes_the_bots_on_that_input(tmp_path, monkeypatch):
+    bf.make_workspace(tmp_path, monkeypatch)
+    woken = []
+
+    async def wake(bot_id, trigger, **kw):
+        woken.append((bot_id, trigger))
+        return "quiet"
+    monkeypatch.setattr(runner, "wake", wake)
+
+    async def scenario():
+        task = triggers.input_event("inbox")
+        await task
+        await asyncio.gather(*list(triggers._tasks - {task}))
+    asyncio.run(scenario())
+    assert woken == [(BOT, {"kind": "input", "value": "inbox"})]
+    assert triggers.input_event("inbox") is None, "no running loop: nothing, never an error"
+
+
+def test_one_wake_at_a_time_and_a_trigger_during_it_runs_once_more(monkeypatch):
+    calls = []
+    gate = asyncio.Event()
+
+    async def wake(bot_id, trigger, **kw):
+        calls.append(trigger["value"])
+        if len(calls) == 1:
+            await gate.wait()
+        return "done"
+    monkeypatch.setattr(runner, "wake", wake)
+
+    async def scenario():
+        first = triggers.request_wake(BOT, {"kind": "input", "value": "a"})
+        await asyncio.sleep(0)
+        assert triggers.request_wake(BOT, {"kind": "input", "value": "b"}) is None
+        assert triggers.request_wake(BOT, {"kind": "input", "value": "c"}) is None
+        gate.set()
+        await first
+    asyncio.run(scenario())
+    assert calls == ["a", "c"], "never two at once; the triggers during it make one more wake"
+
+
+def test_timers_fire_once_per_day_in_local_time(tmp_path, monkeypatch):
+    bf.make_workspace(tmp_path, monkeypatch)
+    fired: set = set()
+    before, at = datetime(2026, 11, 27, 7, 59, 50), datetime(2026, 11, 27, 8, 0, 20)
+    assert triggers.due_timers(before, at, fired) == [(BOT, "08:00")]
+    fired.add((BOT, "2026-11-27", "08:00"))
+    assert triggers.due_timers(before, at, fired) == []
+    assert triggers.due_timers(at, datetime(2026, 11, 27, 8, 0, 50), set()) == [], \
+        "the minute already covered by the tick before"
+    # a late tick (the pool was busy for minutes) still fires the minute it skipped
+    assert triggers.due_timers(datetime(2026, 11, 27, 7, 59, 30), datetime(2026, 11, 27, 8, 3), set()) \
+        == [(BOT, "08:00")]
+    # a new day starts from midnight
+    assert triggers.due_timers(datetime(2026, 11, 27, 23, 59), datetime(2026, 11, 28, 8, 0), fired) \
+        == [(BOT, "08:00")]
+
+
+def test_the_timer_loop_wakes_through_request_wake(tmp_path, monkeypatch):
+    bf.make_workspace(tmp_path, monkeypatch)
+    woken = []
+    monkeypatch.setattr(triggers, "request_wake", lambda b, t: woken.append((b, t)))
+    monkeypatch.setattr(triggers, "TIMER_TICK_S", 0)
+    ticks = iter([datetime(2026, 11, 27, 7, 59, 45), datetime(2026, 11, 27, 8, 0, 1),
+                  datetime(2026, 11, 27, 8, 0, 31)])
+
+    def clock():
+        try:
+            return next(ticks)
+        except StopIteration:
+            raise asyncio.CancelledError
+    try:
+        asyncio.run(triggers.run_timer_loop(clock))
+    except asyncio.CancelledError:
+        pass
+    assert woken == [(BOT, {"kind": "timer", "value": "08:00"})]
+
+
+def test_the_inbox_runner_calls_the_hook_after_storing_and_main_starts_the_timer():
+    src = (Path(__file__).resolve().parents[1] / "core" / "inbox" / "runner.py").read_text()
+    store_at = src.index("stored = await db.inbox_insert_items(")
+    hook_at = src.index('input_event("inbox")')
+    assert hook_at > store_at
+    main = (Path(__file__).resolve().parents[1] / "main.py").read_text()
+    start = main.index("from core.bots.triggers import run_timer_loop")
+    assert 'if backend_mode != "hive":' in main[start - 200:start]
+    assert "_bots_timer_task.cancel()" in main
+
+
+async def test_ingest_wakes_the_inbox_bots(monkeypatch):
+    from core.bots import triggers as trig
+    from core.inbox import runner as inbox_runner, triage
+    from core.inbox.models import Identity, Lane, SourceCategory
+    from database import db
+    from tests import inbox_fakes as fx
+    await fx.clear()
+    fx.install(fx.FakeSource())
+    await fx.add_source()
+    events = []
+    monkeypatch.setattr(trig, "input_event", lambda kind: events.append(kind))
+    monkeypatch.setattr(triage, "rule_lane",
+                        lambda msg, me, category, quiet=frozenset(): triage.RuleVerdict(Lane.REPLY, None))
+
+    async def fake_triage(candidates, context):
+        return []
+    monkeypatch.setattr(triage, "triage", fake_triage)
+    row = await db.inbox_get_source("s1")
+    me = Identity(ids=frozenset({"me@example.com"}))
+    await inbox_runner.ingest(row, me, SourceCategory.CONVERSATION, [fx.msg("e9")])
+    assert events == ["inbox"]
+    await inbox_runner.ingest(row, me, SourceCategory.CONVERSATION, [fx.msg("e9")])
+    assert events == ["inbox"], "nothing new stored: no wake"

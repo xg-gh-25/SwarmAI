@@ -21,6 +21,7 @@ export const OVERLAY_CHUNK = {
   'brain-hub': () => import('./BrainHub'),
   'new-brain': () => import('./NewBrainOverlay'),
   inbox: () => import('./InboxOverlay'),
+  bots: () => import('./BotsOverlay'),
   todo: () => import('./ToDoOverlay'),
   pipeline: () => import('./PipelineOverlay'),
   pollinate: () => import('./PollinateOverlay'),

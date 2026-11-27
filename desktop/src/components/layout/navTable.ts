@@ -66,6 +66,8 @@ export const NAV: Record<OverlayId, NavEntry> = {
   // Work zone (Inbox first: what comes in, then what to do)
   inbox: { zone: 'work', navLabelKey: 'ui.navTable.inbox', mode: 'INBOX', width: 'xl' },
   todo: { zone: 'work', navLabelKey: 'ui.navTable.todo', mode: 'TODO', width: 'xl' },
+  // Bots: the agents that work on what comes in (design 2026-11-27-bots §9), after ToDo
+  bots: { zone: 'work', navLabelKey: 'ui.navTable.bots', mode: 'BOTS', width: 'xl' },
   // width 'm': a file tree fills ~45% of an 'xl' panel and leaves a void
   swarmws: { zone: 'work', navLabelKey: 'ui.navTable.workspace', subtitleKey: 'ui.navTable.subWorkspace', mode: 'WORKSPACE', width: 'm' },
   pipeline: { zone: 'work', navLabelKey: 'ui.navTable.pipeline', mode: 'PIPELINE', width: 'xl' },

@@ -478,8 +478,13 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
     for msg in own:
         closed += await db.inbox_close_thread(sid, msg.thread.key(), store.ts(msg.received_at), stamp)
     triaged = await _triage(sid, candidates, quiet) if candidates else 0
-    return {"stored": sum(1 for _i, ins in stored.values() if ins), "closed": closed,
-            "triaged": triaged, "own": len(own)}
+    new_items = sum(1 for _i, ins in stored.values() if ins)
+    if new_items or closed:
+        # the Bots that wake on the Inbox (core.bots.triggers; design 2026-11-27-bots §4):
+        # returns at once, the wake runs in its own task
+        from core.bots.triggers import input_event
+        input_event("inbox")
+    return {"stored": new_items, "closed": closed, "triaged": triaged, "own": len(own)}
 
 
 async def _context(source_id: str) -> triage.TriageContext:

@@ -1397,6 +1397,57 @@ def _collect_inbox_sources() -> list[AttentionItem]:
     return items
 
 
+def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
+    """A Bot's two kinds of Needs You item (design 2026-11-27-bots §6.4), read from its
+    ledger (``core.bots.ledger.summary``); daily work makes none:
+
+    - REVIEW, at most one per Bot, while it has an open escalation (something only the
+      person can decide, an SOP or policy change it proposes): the oldest is named and
+      the rest counted;
+    - BLOCKING when its last ``ledger.FAILURE_STREAK`` wakes since the person last resumed
+      it failed (the Bot then waits for that resume).
+
+    The escalation's words were written by the Bot's research step, which saw facts read
+    from other people's messages: they are shown in ``detail`` and never put into the
+    dispatch message a click injects into a chat. Read-only; fail-soft."""
+    items: list[AttentionItem] = []
+    try:
+        from core.bots import ledger
+        from core.bots.definition import list_bots, load_bot
+        for bot_id in list_bots(workspace_root):
+            summary = ledger.summary_for(bot_id)
+            name = load_bot(workspace_root, bot_id).name or bot_id
+            open_esc = summary["open_escalations"]
+            if open_esc:
+                oldest = open_esc[0]
+                more = len(open_esc) - 1
+                items.append(AttentionItem(
+                    id=f"bot:{bot_id}:review", source="bot", tier=TIER_REVIEW, brain=None,
+                    title=f"{name} waits for your decision",
+                    summary=f"Bot · {name}" + (f" · {more} more" if more else ""),
+                    detail=_one_line(str(oldest.get("summary") or ""), 400),
+                    since=_iso(oldest.get("at")),
+                    dispatch={"message": _prompt(
+                        f"My Bot {name} waits for a decision only I can make. Open its "
+                        "page in Bots and show me what it asks.", [("bot", bot_id)]),
+                        "context": {"kind": "bot_review", "bot": bot_id}}))
+            if summary["failure_streak"] >= ledger.FAILURE_STREAK:
+                last = (summary["last_wakes"] or [{}])[0]
+                items.append(AttentionItem(
+                    id=f"bot:{bot_id}:failing", source="bot", tier=TIER_BLOCKING, brain=None,
+                    title=f"{name} stopped working: its last {summary['failure_streak']} wakes failed",
+                    summary=f"Bot · {name}",
+                    detail=_one_line(str(last.get("reason") or ""), 400),
+                    since=_iso(last.get("at")),
+                    dispatch={"message": _prompt(
+                        f"My Bot {name} keeps failing. Read its ledger on its Bots page, "
+                        "find the cause and tell me what to change.", [("bot", bot_id)]),
+                        "context": {"kind": "bot_failing", "bot": bot_id}}))
+    except Exception as exc:
+        logger.warning("attention: bots failed: %s", exc)
+    return items
+
+
 # ── Aggregator ───────────────────────────────────────────────────────────────
 
 
@@ -1485,6 +1536,7 @@ def collect(
     items += _collect_stale_todos()  # open ToDos nobody touched for long
     items += _collect_aws_account()  # the SwarmAI account's sign-in, and the Hive count
     items += _collect_inbox_sources()  # Inbox channels whose sign-in expired
+    items += _collect_bots(workspace_root)  # a Bot's open decision, or its failure streak
 
     if brain is not None:
         # Per-brain query: only that brain's items. Governance (brain=None) is

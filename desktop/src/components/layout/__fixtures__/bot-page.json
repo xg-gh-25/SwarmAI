@@ -1,0 +1,271 @@
+{
+  "id": "inbox-bot",
+  "name": "Inbox Bot",
+  "keeps": "nobody who needs a reply is missed",
+  "status": "idle",
+  "status_reason": "",
+  "runtime": "local",
+  "last_wake_at": "2026-11-27T08:05:00+00:00",
+  "open_escalations": 1,
+  "definition": {
+    "inputs": [
+      "inbox"
+    ],
+    "triggers": [
+      {
+        "kind": "input",
+        "value": "inbox"
+      },
+      {
+        "kind": "timer",
+        "value": "08:00"
+      }
+    ],
+    "measures": [
+      "handled_share"
+    ],
+    "report": "weekly",
+    "problems": []
+  },
+  "goal": {
+    "said": "Nobody who needs my reply is missed.",
+    "source": "typed",
+    "at": "2026-11-24T10:00:00+00:00"
+  },
+  "policy": {
+    "read": {
+      "brains": "all",
+      "personal": [
+        "counterpart-history"
+      ]
+    },
+    "act": {
+      "close_aware_item": "auto",
+      "close_item": "auto",
+      "create_todo": "auto",
+      "draft_reply": "auto",
+      "notify_self": "auto",
+      "send_reply": "person",
+      "track_item": "auto"
+    },
+    "escalate": [
+      "only-person-can-decide",
+      "policy-change-request"
+    ]
+  },
+  "accepted": {
+    "sop_sha": "90356221989dee7acb6c63a74dfcce87a427403302ddd3c2f55d75b9a9f5c8fe",
+    "at": "2026-11-24T10:01:00+00:00",
+    "scripts": {
+      "handled_share": "e4a424cca79d7c48e6fd4bc2827e14523db51284f401d9c0321d43117878860b"
+    }
+  },
+  "paused": false,
+  "summary": {
+    "last_wakes": [
+      {
+        "v": 1,
+        "at": "2026-11-27T08:05:00+00:00",
+        "bot": "inbox-bot",
+        "kind": "wake",
+        "wake": "w-1127b",
+        "trigger": {
+          "kind": "input",
+          "value": "inbox"
+        },
+        "outcome": "quiet",
+        "reason": "nothing new",
+        "measures": {
+          "handled_share": 0.2
+        },
+        "cursors": {
+          "inbox": "c-110"
+        }
+      },
+      {
+        "v": 1,
+        "at": "2026-11-27T08:00:02+00:00",
+        "bot": "inbox-bot",
+        "kind": "wake",
+        "wake": "w-1127",
+        "trigger": {
+          "kind": "timer",
+          "value": "08:00"
+        },
+        "outcome": "done",
+        "reason": "1 thread(s), 0 due item(s)",
+        "actions": [
+          {
+            "action": "create_todo",
+            "thread": "t-priya",
+            "verdict": "allow",
+            "reason": "the policy allows it",
+            "result": "ToDo td-1"
+          }
+        ],
+        "measures": {
+          "handled_share": 0.2
+        },
+        "cursors": {
+          "inbox": "c-110"
+        }
+      },
+      {
+        "v": 1,
+        "at": "2026-11-26T08:00:03+00:00",
+        "bot": "inbox-bot",
+        "kind": "wake",
+        "wake": "w-1126",
+        "trigger": {
+          "kind": "timer",
+          "value": "08:00"
+        },
+        "outcome": "failed",
+        "reason": "research failed: the research ended without an ACTIONS block",
+        "measures": {
+          "handled_share": 0.12
+        }
+      },
+      {
+        "v": 1,
+        "at": "2026-11-25T09:40:00+00:00",
+        "bot": "inbox-bot",
+        "kind": "wake",
+        "wake": "w-0940",
+        "trigger": {
+          "kind": "input",
+          "value": "inbox"
+        },
+        "outcome": "quiet",
+        "reason": "nothing new",
+        "measures": {
+          "handled_share": 0.07
+        },
+        "cursors": {
+          "inbox": "c-102"
+        }
+      },
+      {
+        "v": 1,
+        "at": "2026-11-25T09:12:40+00:00",
+        "bot": "inbox-bot",
+        "kind": "wake",
+        "wake": "w-0912",
+        "trigger": {
+          "kind": "input",
+          "value": "inbox"
+        },
+        "outcome": "done",
+        "reason": "2 thread(s), 0 due item(s)",
+        "threads": [
+          {
+            "thread": "t-priya",
+            "input": "inbox",
+            "external": false
+          },
+          {
+            "thread": "t-acme",
+            "input": "inbox",
+            "external": true
+          }
+        ],
+        "actions": [
+          {
+            "action": "draft_reply",
+            "thread": "t-priya",
+            "verdict": "allow",
+            "reason": "the policy allows it",
+            "result": "draft prepared"
+          },
+          {
+            "action": "send_reply",
+            "thread": "t-priya",
+            "verdict": "hold",
+            "reason": "sending is the person's, in the app",
+            "result": "prepared for the person"
+          },
+          {
+            "action": "draft_reply",
+            "thread": "t-acme",
+            "verdict": "refuse",
+            "reason": "the thread's recipient is external or public, and the research held an owner-only Brain",
+            "result": ""
+          }
+        ],
+        "measures": {
+          "handled_share": 0.07
+        },
+        "cursors": {
+          "inbox": "c-102"
+        }
+      },
+      {
+        "v": 1,
+        "at": "2026-11-25T08:00:04+00:00",
+        "bot": "inbox-bot",
+        "kind": "wake",
+        "wake": "w-0801",
+        "trigger": {
+          "kind": "timer",
+          "value": "08:00"
+        },
+        "outcome": "done",
+        "reason": "measures changed",
+        "measures": {
+          "handled_share": 0.07
+        },
+        "cursors": {
+          "inbox": "c-100"
+        }
+      }
+    ],
+    "measures": {
+      "handled_share": [
+        {
+          "at": "2026-11-25T08:00:04+00:00",
+          "value": 0.07
+        },
+        {
+          "at": "2026-11-25T09:12:40+00:00",
+          "value": 0.07
+        },
+        {
+          "at": "2026-11-25T09:40:00+00:00",
+          "value": 0.07
+        },
+        {
+          "at": "2026-11-26T08:00:03+00:00",
+          "value": 0.12
+        },
+        {
+          "at": "2026-11-27T08:00:02+00:00",
+          "value": 0.2
+        },
+        {
+          "at": "2026-11-27T08:05:00+00:00",
+          "value": 0.2
+        }
+      ]
+    },
+    "last_measures": {
+      "handled_share": 0.2
+    },
+    "failure_streak": 0,
+    "open_items": [],
+    "open_escalations": [
+      {
+        "v": 1,
+        "at": "2026-11-26T08:30:00+00:00",
+        "bot": "inbox-bot",
+        "kind": "escalation",
+        "escalation": "e-1",
+        "asks": "only-person-can-decide",
+        "summary": "Acme asks for a discount above what the policy covers: your call.",
+        "thread": "t-acme",
+        "proposal": null,
+        "wake": "w-1126"
+      }
+    ]
+  },
+  "proposals": []
+}

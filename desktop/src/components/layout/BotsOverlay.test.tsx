@@ -1,0 +1,194 @@
+/**
+ * BotsOverlay — the Bots card's page against a mocked Bots API whose answer is the page
+ * the backend builds from a fixture ledger (__fixtures__/bot-page.json, kept equal to
+ * the API's answer by backend/tests/test_bots_routes.py).
+ *
+ * Invariants under test:
+ *   - the status sentence comes first, with Pause beside it; Pause calls the route;
+ *   - the goal is the person's words; each measure shows its latest value, a line and
+ *     the change since its first value;
+ *   - the last wakes list the wakes that did something (newest first), with what their
+ *     actions came to; the quiet ones are only counted;
+ *   - what waits for the person (an escalation) is shown;
+ *   - policy and runtime sit behind the setup disclosure;
+ *   - a Bot that does not start (runtime not local) says why and offers no Pause;
+ *   - several Bots: a list to choose from; none: the empty state.
+ */
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { BotCard, BotDetail } from '../../services/bots';
+import pageFixture from './__fixtures__/bot-page.json';
+
+const svc = vi.hoisted(() => ({
+  list: vi.fn<() => Promise<BotCard[]>>(),
+  detail: vi.fn<(id: string) => Promise<BotDetail>>(),
+  setPaused: vi.fn(),
+  setGoal: vi.fn(),
+  setPolicy: vi.fn(),
+  accept: vi.fn(),
+  brainVisibility: vi.fn(),
+  setBrainVisibility: vi.fn(),
+}));
+vi.mock('../../services/bots', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/bots')>();
+  return { ...actual, botsService: svc };
+});
+
+import { BotsContent } from './BotsOverlay';
+
+const PAGE = pageFixture as unknown as BotDetail;
+const card = (d: BotDetail): BotCard => ({
+  id: d.id, name: d.name, keeps: d.keeps, status: d.status, status_reason: d.status_reason,
+  runtime: d.runtime, last_wake_at: d.last_wake_at, open_escalations: d.open_escalations,
+});
+
+function renderBots() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={qc}><BotsContent close={() => {}} /></QueryClientProvider>);
+}
+
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+describe('BotsOverlay', () => {
+  it('renders a Bot from the fixture ledger', async () => {
+    svc.list.mockResolvedValue([card(PAGE)]);
+    svc.detail.mockResolvedValue(PAGE);
+    svc.setPaused.mockResolvedValue({ ...card(PAGE), status: 'paused' });
+    renderBots();
+    const page = await screen.findByTestId('bot-page-inbox-bot');
+    expect(svc.detail).toHaveBeenCalledWith('inbox-bot');
+
+    // 1. status first, with Pause
+    expect(within(page).getByRole('heading', { name: 'Inbox Bot' })).toBeTruthy();
+    const status = within(page).getByTestId('bot-status');
+    expect(status.textContent).toContain('Working');
+    expect(within(page).getByTestId('bot-status-badge').getAttribute('data-tone')).toBe('success');
+
+    // 2. goal and measure trend
+    expect(within(page).getByTestId('bot-goal').textContent).toContain('Nobody who needs my reply is missed.');
+    const measure = within(page).getByTestId('bot-measure-handled_share');
+    expect(measure.textContent).toContain('0.20');
+    expect(measure.textContent).toContain('+0.13');
+    expect(within(page).getByTestId('bot-measure-line-handled_share').querySelector('polyline')).toBeTruthy();
+
+    // 3. last wakes: the four that did something, newest first; the two quiet ones counted
+    const wakes = within(page).getByTestId('bot-wakes');
+    const rows = within(wakes).getAllByRole('listitem');
+    expect(rows.map((r) => r.getAttribute('data-testid'))).toEqual(
+      ['bot-wake-w-1127', 'bot-wake-w-1126', 'bot-wake-w-0912', 'bot-wake-w-0801']);
+    expect(rows[2].textContent).toContain('1 done');
+    expect(rows[2].textContent).toContain('1 prepared for you');
+    expect(rows[2].textContent).toContain('1 refused');
+    expect(rows[1].textContent).toContain('Failed');
+    expect(wakes.textContent).toContain('2 quiet wakes');
+
+    // 4. what waits for the person
+    expect(within(page).getByTestId('bot-waiting').textContent).toContain('Acme asks for a discount');
+
+    // policy and runtime behind the disclosure
+    const setup = within(page).getByTestId('bot-setup');
+    expect(setup.tagName).toBe('DETAILS');
+    expect(within(setup).getByTestId('bot-runtime').textContent).toContain('local');
+    expect(within(setup).getByTestId('bot-policy').textContent).toContain('send_reply');
+    expect(within(setup).getByTestId('bot-policy').textContent).toContain('prepares it for you');
+
+    fireEvent.click(within(page).getByTestId('bot-pause-toggle'));
+    await waitFor(() => expect(svc.setPaused).toHaveBeenCalledWith('inbox-bot', true));
+  });
+
+  it('a Bot that does not start says why and has no Pause', async () => {
+    const reason = 'runtime.home is hive:h1: v1 runs a Bot only on this machine (local).';
+    const notStarted: BotDetail = { ...PAGE, status: 'not_started', status_reason: reason, runtime: 'hive:h1' };
+    svc.list.mockResolvedValue([card(notStarted)]);
+    svc.detail.mockResolvedValue(notStarted);
+    renderBots();
+    const page = await screen.findByTestId('bot-page-inbox-bot');
+    expect(within(page).getByTestId('bot-status').textContent).toContain(reason);
+    expect(within(page).getByTestId('bot-status').textContent).toContain('Not started');
+    expect(within(page).queryByTestId('bot-pause-toggle')).toBeNull();
+  });
+
+  it('several Bots are listed; none shows the empty state', async () => {
+    const other: BotDetail = { ...PAGE, id: 'mail-bot', name: 'Mail Bot', status: 'failing', status_reason: 'its last 3 wakes failed' };
+    svc.list.mockResolvedValue([card(PAGE), card(other)]);
+    svc.detail.mockImplementation(async (id: string) => (id === 'mail-bot' ? other : PAGE));
+    renderBots();
+    await screen.findByTestId('bot-page-inbox-bot');
+    fireEvent.click(screen.getByTestId('bots-item-mail-bot'));
+    expect(await screen.findByTestId('bot-page-mail-bot')).toBeTruthy();
+    cleanup();
+    svc.list.mockResolvedValue([]);
+    renderBots();
+    expect(await screen.findByTestId('bots-empty')).toBeTruthy();
+  });
+
+  it('a Bot without a goal takes the person’s words', async () => {
+    const noGoal: BotDetail = { ...PAGE, goal: null, status: 'not_started', status_reason: 'it has no goal yet' };
+    svc.list.mockResolvedValue([card(noGoal)]);
+    svc.detail.mockResolvedValue(noGoal);
+    svc.setGoal.mockResolvedValue(undefined);
+    renderBots();
+    const input = await screen.findByTestId('bot-goal-input');
+    fireEvent.change(input, { target: { value: 'Nobody who needs my reply is missed.' } });
+    fireEvent.click(screen.getByTestId('bot-goal-save'));
+    await waitFor(() => expect(svc.setGoal).toHaveBeenCalledWith('inbox-bot', 'Nobody who needs my reply is missed.'));
+  });
+});
+
+describe('Brain visibility control (Brain Hub)', () => {
+  it('shows the stored mark, owner-only by default, and changes it through the route', async () => {
+    const { BrainVisibilityControl } = await import('./BrainHub');
+    svc.brainVisibility.mockResolvedValue({ Alpha: 'internal-ok' });
+    svc.setBrainVisibility.mockResolvedValue(undefined);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><BrainVisibilityControl name="Beta" /></QueryClientProvider>);
+    const select = await screen.findByTestId('brain-bot-visibility-select') as HTMLSelectElement;
+    await waitFor(() => expect(select.disabled).toBe(false));
+    expect(select.value).toBe('owner-only');
+    fireEvent.change(select, { target: { value: 'internal-ok' } });
+    await waitFor(() => expect(svc.setBrainVisibility).toHaveBeenCalledWith('Beta', 'internal-ok'));
+  });
+});
+
+describe('BotsOverlay — what waits for the person', () => {
+  it('shows a proposed SOP whole and accepts exactly that text; closes an answered ask', async () => {
+    const withProposal: BotDetail = { ...PAGE, proposals: [
+      { id: 'p1', kind: 'sop', at: '2026-11-27T09:00:00+00:00', text: '# SOP v2\nAlso watch #launch.', sha: 'abc123' }] };
+    svc.list.mockResolvedValue([card(withProposal)]);
+    svc.detail.mockResolvedValue(withProposal);
+    svc.accept.mockResolvedValue(undefined);
+    svc.closeEscalation = vi.fn().mockResolvedValue(undefined);
+    renderBots();
+    const proposal = await screen.findByTestId('bot-proposal-p1');
+    expect(proposal.textContent).toContain('Also watch #launch.');
+    fireEvent.click(within(proposal).getByTestId('bot-accept-proposal-p1'));
+    await waitFor(() => expect(svc.accept).toHaveBeenCalledWith('inbox-bot', { id: 'p1', sha: 'abc123' }));
+    fireEvent.click(screen.getByTestId('bot-escalation-done-e-1'));
+    await waitFor(() => expect(svc.closeEscalation).toHaveBeenCalledWith('inbox-bot', 'e-1'));
+  });
+
+  it('a failing Bot offers Resume', async () => {
+    const failing: BotDetail = { ...PAGE, status: 'failing', status_reason: 'its last 3 wakes failed: it waits until you resume it' };
+    svc.list.mockResolvedValue([card(failing)]);
+    svc.detail.mockResolvedValue(failing);
+    svc.setPaused.mockResolvedValue(card(PAGE));
+    renderBots();
+    const toggle = await screen.findByTestId('bot-pause-toggle');
+    expect(toggle.textContent).toBe('Resume');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(svc.setPaused).toHaveBeenCalledWith('inbox-bot', false));
+  });
+
+  it('a refetch with the same policy keeps what the person is typing', async () => {
+    svc.list.mockResolvedValue([card(PAGE)]);
+    svc.detail.mockImplementation(async () => JSON.parse(JSON.stringify(PAGE)) as BotDetail);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><BotsContent close={() => {}} /></QueryClientProvider>);
+    const input = await screen.findByTestId('bot-policy-input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '{"act": {}}' } });
+    await qc.invalidateQueries();
+    await waitFor(() => expect(svc.detail.mock.calls.length).toBeGreaterThan(1));
+    expect((screen.getByTestId('bot-policy-input') as HTMLTextAreaElement).value).toBe('{"act": {}}');
+  });
+});

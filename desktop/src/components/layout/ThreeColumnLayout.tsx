@@ -309,7 +309,7 @@ function LeftSidebar() {
         </div>
 
         {/* WORK zone order: Inbox (design 2026-11-20-inbox.md §7: what comes in, then what
-            to do), ToDo, Pipeline, Pollinate, Workspace (XG 2026-10-23; the Inbox replaced
+            to do), ToDo, Bots (2026-11-27-bots: the agents that work on it), Pipeline, Pollinate, Workspace (XG 2026-10-23; the Inbox replaced
             the Community card). ToDo + Workspace keep `highlight` (resting-brighter). Reuses the existing highlight prop — NOT a 2nd
             green panel: cognition's green zone stays the sole differentiated
             surface (P1). "Workspace" is the de-jargoned label for the SwarmWS
@@ -319,6 +319,9 @@ function LeftSidebar() {
               reply (GET /inbox/counts .reply, the same query the overlay's tabs read). */}
           <A10Card navId="inbox" onPrefetch={() => prefetch('inbox')} icon="inbox" badge={inboxReplyCount} isActive={newActiveOverlay === 'inbox'} onClick={() => activateNav('inbox')} data-testid="nav-inbox" />
           <A10Card navId="todo" onPrefetch={() => prefetch('todo')} icon="todo" highlight isActive={newActiveOverlay === 'todo'} onClick={() => activateNav('todo')} data-testid="nav-todo" />
+          {/* Bots — the agents that act on what comes in (design 2026-11-27-bots §9). No
+              badge: what a Bot needs from the person reaches Needs You. */}
+          <A10Card navId="bots" onPrefetch={() => prefetch('bots')} icon="bots" isActive={newActiveOverlay === 'bots'} onClick={() => activateNav('bots')} data-testid="nav-bots" />
           {/* NOTE: no Canvas nav card by design (run_990b0a03). Canvas is
               OUTPUT-TRIGGERED — it auto-surfaces on a `written` event and opens via
               a chat file-chip click or the agent's swarm:open-canvas command; a
@@ -546,6 +549,17 @@ function NavSvgIcon({ name }: { name: string }) {
         <svg {...svgProps} aria-hidden="true">
           <path d="M3 13l2.5-7.5A2 2 0 0 1 7.4 4h9.2a2 2 0 0 1 1.9 1.5L21 13" />
           <path d="M3 13v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5h-5l-1.5 2.5h-5L8 13H3z" />
+        </svg>
+      );
+    case 'bots':
+      // Bots — a small robot head: an agent that works on its own.
+      return (
+        <svg {...svgProps} aria-hidden="true">
+          <rect x="4" y="8" width="16" height="12" rx="3" />
+          <path d="M12 4v4" />
+          <circle cx="12" cy="3.5" r="1" />
+          <circle cx="9" cy="14" r="1.2" />
+          <circle cx="15" cy="14" r="1.2" />
         </svg>
       );
     case 'todo':

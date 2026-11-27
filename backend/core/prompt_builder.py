@@ -1492,6 +1492,13 @@ class PromptBuilder:
                 exclude_files = set(CHANNEL_LIGHT_EXCLUDE)
                 logger.info("Non-owner channel DM — light context, excluding %s", exclude_files)
             # Owner DM and chat tabs: full context (no exclusion)
+            # A sealed unattended session (core.unattended: a Bot's research) gets only
+            # the product-owned files and no session-context block: its context is
+            # exactly what its caller put in (and recorded).
+            if agent_config.get("sealed_context"):
+                from core.unattended import SEALED_EXCLUDE
+                exclude_files = set(exclude_files or ()) | set(SEALED_EXCLUDE)
+                include_ephemeral = False
             #
             # NOTE: EVOLUTION.md loads UNCONDITIONALLY on desktop.
             # The old O2 "coding-session-only" gate (removed run_6d2cc624) excluded it
@@ -2308,11 +2315,12 @@ class PromptBuilder:
     # ------------------------------------------------------------------
 
     def _chat_cli_settings(self, model: Optional[str], channel_context: Optional[dict],
-                           restricted: Optional[dict] = None) -> dict:
+                           restricted: Optional[dict] = None, read_scoped: bool = False) -> dict:
         """The CLI's ``--settings`` for a chat spawn on *model*: the one builder
         ``build_options`` and ``warm_up_template`` (the model-access warm-up, which must
         start the CLI with the same settings) both use. *restricted* is a restricted
-        channel session's deny list (``_restricted`` in ``build_options``)."""
+        channel session's deny list (``_restricted`` in ``build_options``); *read_scoped*: an
+        unattended session whose file tools have a read scope (``core.unattended``)."""
         # ── Autocompact trigger (CLI setting `autoCompactWindow`) ───────────────
         #
         # Compaction SUMMARIZES earlier context and CONTINUES the turn; it never
@@ -2351,6 +2359,13 @@ class PromptBuilder:
         # dotfiles: only with the sandbox on does it protect SwarmAI's control files, and
         # then for Bash too (the CLI merges Edit denies into the sandbox's denyWrite).
         from core.protected_paths import control_rules, deny_rules, protected_write_rules
+        if read_scoped:
+            # a read-scoped unattended session (core.unattended): the credential stores
+            # are Read deny rules too, under its PreToolUse scope gate
+            from core.protected_paths import credential_rules, workspace_settings_rules
+            cli_settings.setdefault("permissions", {}).setdefault("deny", []).extend(
+                deny_rules(read=[*credential_rules(), *workspace_settings_rules()],
+                           edit=protected_write_rules()))
         if restricted:
             cli_settings.setdefault("permissions", {}).setdefault("deny", []).extend(
                 [*deny_rules(edit=protected_write_rules()),
@@ -2752,7 +2767,9 @@ class PromptBuilder:
             # make hundreds of model calls; autocompact keeps it in the window.
             max_turns = DESKTOP_MAX_TURNS
 
-        cli_settings = self._chat_cli_settings(model, channel_context, _restricted)
+        cli_settings = self._chat_cli_settings(
+            model, channel_context, _restricted,
+            read_scoped=bool(agent_config.get("unattended_read_scope")))
         if _restricted:
             setting_sources = []
         # How big the skill listing is for this session, against its budget. Log only,

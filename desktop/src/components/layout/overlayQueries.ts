@@ -33,6 +33,7 @@ import { brainsWithPinnedQuery } from '../../services/ddd';
 import { attentionService } from '../../services/attention';
 import { workspaceLocationsService } from '../../services/workspace';
 import { inboxService, type LaneName, type SendsFilter } from '../../services/inbox';
+import { botsService } from '../../services/bots';
 
 /** A JSON GET whose body is the data (typed by the overlay that reads it). */
 const getJson = <T,>(url: string) => async (): Promise<T> => (await api.get<T>(url)).data;
@@ -233,6 +234,17 @@ export const overlayQuery = {
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
+  /** The Bots page: the list, and one Bot's page (design 2026-11-27-bots §9). */
+  botsList: () => ({
+    queryKey: ['overlay', 'bots', 'list'] as const,
+    queryFn: () => botsService.list(),
+    staleTime: OVERLAY_STALE_MS,
+  }),
+  botDetail: (id: string) => ({
+    queryKey: ['overlay', 'bots', 'detail', id] as const,
+    queryFn: () => botsService.detail(id),
+    staleTime: OVERLAY_STALE_MS,
+  }),
   needsYou: () => ({
     queryKey: ['overlay', 'needs-you'] as const,
     queryFn: () => attentionService.fetchAttention(),
@@ -259,6 +271,7 @@ export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AnyOp
   capabilities: () => [overlayQuery.capabilitiesApps()],
   'needs-you': () => [overlayQuery.needsYou()],
   inbox: () => [overlayQuery.inboxCounts(), overlayQuery.inboxItems('reply'), overlayQuery.inboxItems('proposed')],
+  bots: () => [overlayQuery.botsList()],
   // the list + the last-shown location's own summary (its tree loads on open)
   swarmws: () => [overlayQuery.workspaceLocations(), overlayQuery.workspaceSummary(lastWorkspaceLocation)],
 };

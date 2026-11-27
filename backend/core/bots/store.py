@@ -1,0 +1,361 @@
+"""The Bots' protected store: what only the person changes (design §3, §6).
+
+Everything here sits under ``<app data>/state/pipeline_agent_audit/bots/``, inside the
+directory the audit write gate already denies to every agent session's writes, moves
+and deletes (``security_hooks.create_audit_marker_write_gate``), next to the Project
+Agent rule records (``project_agent_rules.rules_dir``). An unattended session cannot
+write it either: it has no file-writing tool, and its Bash runs only the allowlist of
+``core.unattended_gate``. A scheduled job's sandbox writes only the workspace and the
+temp dir. The only writers are the routes in ``routers.bots``, which refuse any caller
+in the backend's process tree (``core.inbox.caller``), and, for proposals and the
+ledger, the Bot executor.
+
+Per Bot (``<bots>/<id>/``):
+
+- ``policy.json``   ``{"policy": {...}, "at"}`` — the policy (``core.bots.policy``);
+- ``goal.jsonl``    one line per goal set: ``{"said", "key", "source", "event", "at"}``.
+  The words are verified once, when set (``set_goal``): they must be whole sentences
+  (``project_agent_rules.whole_sentences``) of the person's own text — the latest user
+  message of the owner session named, or the text the person typed on the Bot page
+  (the caller check proves the desktop UI sent it). ``key`` is
+  ``project_agent_rules.quote_key(said)``; a line whose key does not match its words is
+  never the goal;
+- ``accepted.json`` ``{"sop": {"sha", "text", "at"}, "scripts": {measure: sha}, "at"}`` —
+  the SOP text and measure script hashes the person accepted; a wake uses this SOP text
+  and runs a script only while its hash matches;
+- ``state.json``    ``{"paused": bool, "at", "resumed_at"}`` — a Bot runs unless the person
+  paused it, or it failed ``ledger.FAILURE_STREAK`` wakes in a row since ``resumed_at``;
+- ``proposals/<id>.json`` an SOP change the Bot proposed (written by the executor),
+  shown whole on the Bot page until the person accepts it; accepting names the hash of the
+  text shown, and the SOP is written by a rename, never through a link;
+- ``ledger.jsonl``  the Bot's ledger (``core.bots.ledger``).
+
+And ``brain_visibility.json`` ``{brain: "internal-ok" | "owner-only"}`` for every Brain:
+a Brain with no row is ``owner-only``.
+
+Files are replaced whole (temp file + rename), so a reader never sees half of one.
+
+Public: ``bots_root``, ``bot_store_dir``, ``get_policy``, ``set_policy``, ``get_goal``,
+``set_goal``, ``GoalError``, ``brain_visibility``, ``all_visibility``,
+``set_brain_visibility``, ``VISIBILITIES``, ``get_accepted``, ``accept``, ``AcceptError``,
+``is_paused``, ``set_paused``, ``resumed_at``, ``add_proposal``, ``list_proposals``
+(each with the ``sha`` of its text), ``sha256_file``.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import secrets
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+from core.bots.definition import (SOP_FILE, bot_dir, load_bot, script_path,
+                                  valid_bot_id)
+from core.bots.policy import INTERNAL_OK, OWNER_ONLY, Policy, parse_policy, policy_to_dict
+
+logger = logging.getLogger(__name__)
+
+VISIBILITIES = (INTERNAL_OK, OWNER_ONLY)
+VISIBILITY_FILE = "brain_visibility.json"
+MAX_GOAL_CHARS = 2000
+MAX_PROPOSAL_CHARS = 20_000
+
+
+class GoalError(ValueError):
+    """Why a goal was not set."""
+
+
+class AcceptError(ValueError):
+    """Why an acceptance was not recorded."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def bots_root() -> Path:
+    from config import get_app_data_dir
+    return Path(get_app_data_dir()) / "state" / "pipeline_agent_audit" / "bots"
+
+
+def bot_store_dir(bot_id: str) -> Path:
+    if not valid_bot_id(bot_id):
+        raise ValueError(f"not a Bot id: {bot_id!r}")
+    return bots_root() / bot_id
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        logger.warning("bots store: %s unreadable", path)
+        return None
+
+
+def _write_json(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(value, fh, ensure_ascii=False, indent=1, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def sha256_file(path: Path) -> Optional[str]:
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+# ── policy ───────────────────────────────────────────────────────────────────
+
+def get_policy(bot_id: str) -> Optional[Policy]:
+    """The Bot's policy, or None when none was set or the stored one cannot be read."""
+    data = _read_json(bot_store_dir(bot_id) / "policy.json")
+    if not isinstance(data, dict):
+        return None
+    try:
+        return parse_policy(data.get("policy"))
+    except ValueError:
+        logger.warning("bots store: the policy of %s is not valid; treated as none", bot_id)
+        return None
+
+
+def set_policy(bot_id: str, raw: Any) -> Policy:
+    """Replace the Bot's policy. Raises PolicyError (nothing written)."""
+    policy = parse_policy(raw)
+    _write_json(bot_store_dir(bot_id) / "policy.json",
+                {"policy": policy_to_dict(policy), "at": _now()})
+    return policy
+
+
+# ── goal ─────────────────────────────────────────────────────────────────────
+
+def get_goal(bot_id: str) -> Optional[dict]:
+    """The Bot's goal ``{said, source, at}``: the last line whose key matches its words."""
+    from core.project_agent_rules import quote_key
+    try:
+        lines = (bot_store_dir(bot_id) / "goal.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if (isinstance(row, dict) and isinstance(row.get("said"), str) and row["said"].strip()
+                and row.get("key") == quote_key(row["said"])):
+            return {"said": row["said"], "source": row.get("source"), "at": row.get("at")}
+    return None
+
+
+def _session_text(session_id: str) -> tuple[str, str]:
+    from core import session_inputs
+    event = session_inputs.latest_user_event_id(session_id)
+    if not event:
+        raise GoalError("that session has no message of yours to take the goal from")
+    text = session_inputs.user_authored_text(event)
+    if not text:
+        raise GoalError("your message in that session cannot be read back")
+    return event, text
+
+
+def set_goal(bot_id: str, said: str, *, session_id: Optional[str] = None) -> dict:
+    """Set the Bot's goal to the person's words *said* (module docstring). Raises
+    GoalError; then nothing is written."""
+    from core.project_agent_rules import MIN_CHARS, _norm, quote_key, whole_sentences
+    said = (said or "").strip()
+    if len(_norm(said)) < MIN_CHARS:
+        raise GoalError(f"a goal needs at least {MIN_CHARS} characters of your words")
+    if len(said) > MAX_GOAL_CHARS:
+        raise GoalError(f"a goal is at most {MAX_GOAL_CHARS} characters")
+    if session_id:
+        event, text = _session_text(session_id)
+        source = "session"
+    else:
+        event, text, source = "", said, "typed"
+    if not whole_sentences(said, text):
+        raise GoalError("these words are not whole sentences of your message; a goal is "
+                        "only what you said, whole sentences copied exactly")
+    row = {"said": said, "key": quote_key(said), "source": source, "event": event,
+           "at": _now()}
+    path = bot_store_dir(bot_id) / "goal.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return {"said": said, "source": source, "at": row["at"]}
+
+
+# ── Brain visibility ─────────────────────────────────────────────────────────
+
+def all_visibility() -> dict[str, str]:
+    """Every stored row; a Brain with none is owner-only (``brain_visibility``)."""
+    data = _read_json(bots_root() / VISIBILITY_FILE)
+    if not isinstance(data, dict):
+        return {}
+    return {str(k): v for k, v in data.items() if v in VISIBILITIES}
+
+
+def brain_visibility(brain: str) -> str:
+    return all_visibility().get(brain, OWNER_ONLY)
+
+
+def set_brain_visibility(workspace: Path, brain: str, visibility: str) -> str:
+    """Set a Brain's visibility. Raises ValueError for an unknown Brain or value."""
+    from core.project_agent_session import brain_dir
+    if visibility not in VISIBILITIES:
+        raise ValueError(f"visibility is one of {', '.join(VISIBILITIES)}")
+    brain_dir(Path(workspace), brain)      # raises PinError (a ValueError) when no such Brain
+    rows = all_visibility()
+    rows[brain] = visibility
+    _write_json(bots_root() / VISIBILITY_FILE, rows)
+    return visibility
+
+
+# ── accepted SOP and scripts ─────────────────────────────────────────────────
+
+def get_accepted(bot_id: str) -> dict:
+    data = _read_json(bot_store_dir(bot_id) / "accepted.json")
+    return data if isinstance(data, dict) else {}
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _bot_folder(workspace: Path, bot_id: str) -> Path:
+    """``Bots/<id>`` when neither it nor ``Bots`` is a link and it resolves where it
+    says; raises AcceptError otherwise (the backend must never write through a link)."""
+    folder = bot_dir(Path(workspace), bot_id)
+    root = folder.parent
+    if root.is_symlink() or folder.is_symlink() or not folder.is_dir():
+        raise AcceptError(f"{folder.name} is not a plain Bot folder")
+    if folder.resolve() != Path(workspace).resolve() / root.name / folder.name:
+        raise AcceptError(f"{folder.name} is not a plain Bot folder")
+    return folder
+
+
+def _write_sop(folder: Path, text: str) -> None:
+    """Replace ``SOP.md`` in *folder* with *text*: a new file next to it, then a rename,
+    so a link at ``SOP.md`` is replaced, never followed."""
+    fd, tmp = tempfile.mkstemp(prefix=".SOP.", dir=str(folder))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, folder / SOP_FILE)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
+           proposal_sha: Optional[str] = None) -> dict:
+    """The person accepts the Bot as it is: its SOP text and the hash of each measure
+    script are recorded. With *proposal_id*, the proposed SOP is first written to
+    ``Bots/<id>/SOP.md``, only when *proposal_sha* is the hash of the text the page showed.
+    Raises AcceptError; then nothing is recorded."""
+    defn = load_bot(Path(workspace), bot_id)
+    if defn.problems:
+        raise AcceptError("the definition has problems: " + "; ".join(defn.problems))
+    folder = _bot_folder(Path(workspace), bot_id)
+    sop_path = folder / SOP_FILE
+    if proposal_id is not None:
+        proposal = _proposal(bot_id, proposal_id)
+        if proposal is None:
+            raise AcceptError("no such proposal")
+        if not proposal_sha or proposal_sha != _sha(proposal["text"]):
+            raise AcceptError("this is not the proposal you were shown")
+        _write_sop(folder, proposal["text"])
+    try:
+        if sop_path.is_symlink():
+            raise OSError("a symlink")
+        sop = sop_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise AcceptError(f"{SOP_FILE} cannot be read") from None
+    if not sop.strip():
+        raise AcceptError(f"{SOP_FILE} is empty")
+    scripts = {}
+    for measure in defn.measures:
+        sha = sha256_file(script_path(Path(workspace), bot_id, measure))
+        if sha is None:
+            raise AcceptError(f"the script of measure {measure} cannot be read")
+        scripts[measure] = sha
+    now = _now()
+    record = {"sop": {"sha": _sha(sop), "text": sop, "at": now}, "scripts": scripts, "at": now}
+    _write_json(bot_store_dir(bot_id) / "accepted.json", record)
+    if proposal_id is not None:
+        _mark_proposal(bot_id, proposal_id, now)
+    return record
+
+
+# ── paused ───────────────────────────────────────────────────────────────────
+
+def is_paused(bot_id: str) -> bool:
+    data = _read_json(bot_store_dir(bot_id) / "state.json")
+    return bool(data.get("paused")) if isinstance(data, dict) else False
+
+
+def set_paused(bot_id: str, paused: bool) -> None:
+    """Pause the Bot, or resume it: resuming also starts its failure streak again
+    (``resumed_at``), so a Bot stopped for failing wakes once more."""
+    prev = _read_json(bot_store_dir(bot_id) / "state.json")
+    prev = prev if isinstance(prev, dict) else {}
+    now = _now()
+    _write_json(bot_store_dir(bot_id) / "state.json",
+                {"paused": bool(paused), "at": now,
+                 "resumed_at": prev.get("resumed_at") if paused else now})
+
+
+def resumed_at(bot_id: str) -> Optional[str]:
+    data = _read_json(bot_store_dir(bot_id) / "state.json")
+    value = data.get("resumed_at") if isinstance(data, dict) else None
+    return value if isinstance(value, str) else None
+
+
+# ── proposals (the executor writes, the person accepts) ──────────────────────
+
+def add_proposal(bot_id: str, text: str, *, wake: str = "") -> str:
+    """Record an SOP the Bot proposes; returns its id. Called by the executor only."""
+    pid = secrets.token_hex(6)
+    _write_json(bot_store_dir(bot_id) / "proposals" / f"{pid}.json",
+                {"id": pid, "kind": "sop", "text": str(text)[:MAX_PROPOSAL_CHARS],
+                 "wake": wake, "at": _now(), "accepted_at": None})
+    return pid
+
+
+def _proposal(bot_id: str, proposal_id: str) -> Optional[dict]:
+    if not isinstance(proposal_id, str) or not proposal_id.isalnum():
+        return None
+    data = _read_json(bot_store_dir(bot_id) / "proposals" / f"{proposal_id}.json")
+    return data if isinstance(data, dict) and isinstance(data.get("text"), str) else None
+
+
+def _mark_proposal(bot_id: str, proposal_id: str, when: str) -> None:
+    data = _proposal(bot_id, proposal_id)
+    if data is not None:
+        data["accepted_at"] = when
+        _write_json(bot_store_dir(bot_id) / "proposals" / f"{proposal_id}.json", data)
+
+
+def list_proposals(bot_id: str) -> list[dict]:
+    """The Bot's proposals not yet accepted, oldest first."""
+    folder = bot_store_dir(bot_id) / "proposals"
+    try:
+        files = sorted(folder.glob("*.json"))
+    except OSError:
+        return []
+    out = [{**d, "sha": _sha(d["text"])} for d in (_read_json(f) for f in files)
+           if isinstance(d, dict) and isinstance(d.get("text"), str) and not d.get("accepted_at")]
+    return sorted(out, key=lambda d: str(d.get("at") or ""))

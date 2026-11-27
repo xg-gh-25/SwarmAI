@@ -1091,6 +1091,7 @@ describe('ThreeColumnLayout - Property-Based Tests', () => {
       { testId: 'nav-brain-hub', label: 'Brain Hub' },
       { testId: 'nav-inbox', label: 'Inbox' },  // Work: first, above ToDo (design 2026-11-20-inbox.md §7)
       { testId: 'nav-todo', label: 'ToDo' },
+      { testId: 'nav-bots', label: 'Bots' },    // Work: after ToDo (design 2026-11-27-bots §9)
       // NOTE: no nav-canvas — Canvas is output-triggered, not a nav card (run_990b0a03).
       { testId: 'nav-pipeline', label: 'Pipeline' },
       { testId: 'nav-pollinate', label: 'Pollinate' },

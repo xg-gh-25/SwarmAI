@@ -235,6 +235,14 @@ class LifecycleManager:
                 context.session_id,
             )
             return
+        # A sealed unattended session (core.unattended: a Bot's research) carries
+        # facts read from the person's messages: its transcript never reaches
+        # DailyActivity or Cognitive Distillation.
+        from .unattended import is_sealed
+        if is_sealed(context.session_id):
+            logger.debug("enqueue_hooks: skipping lifecycle hooks for sealed session %s",
+                         context.session_id)
+            return
         if self._hook_executor:
             self._hook_executor.fire(context)
 

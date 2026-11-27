@@ -387,6 +387,17 @@ async def build_hooks(
     # it may make are bound to the item's own scope (unattended_scope). First in the
     # Bash chain so no later hook can rewrite a command it let through. Fails closed;
     # no attended session registers it, so no person is ever blocked by it.
+    # ── PreToolUse: tool scope of a read-only unattended session (every tool) ──
+    # A session core.unattended starts with a tool list (a Bot's research step:
+    # Read/Grep/Glob only) gets a hook with no matcher that denies every other tool,
+    # MCP included, and keeps the file tools inside its read roots (never a credential
+    # path, never outside the workspace). Fails closed; registered for no attended
+    # session.
+    from core.unattended import scope_gate_for
+    _scope_gate = scope_gate_for(agent_config)
+    if _scope_gate is not None:
+        registry.register("PreToolUse", _scope_gate, "unattended_tool_scope_gate")
+
     if agent_config.get("unattended"):
         from core.unattended_gate import create_unattended_bash_gate
         registry.register(

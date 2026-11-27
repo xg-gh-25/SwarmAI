@@ -47,6 +47,7 @@ core/eval_service.py:EvalService._write_run_result  # exempt: eval run result un
 core/eval_service.py:EvalService.record_calibration  # exempt: eval calibration JSONL
 core/feature_map/ledger.py:append  # exempt: walk result ledger JSONL under app data, not a knowledge store
 core/feature_map/ledger.py:prune_evidence  # exempt: deletes old walk evidence folders under app data; the ledger lines stay
+core/inbox/runner.py:ingest  # exempt: after storing new items it wakes the Bots on the Inbox (core.bots.triggers), whose executor writes only its own ledger and proposals in the app data dir, never a governed file
 core/ingestion/pipeline_v2.py:reinforce_or_reject  # exempt: via store.connect_rw: ingestion.db, CDF's own store
 core/ingestion/pipeline_v2.py:requeue_missing_sections  # exempt: via store.connect_rw: ingestion.db, CDF's own store
 core/ingestion/pipeline_v2.py:requeue_parked  # exempt: via store.connect_rw: ingestion.db, CDF's own store
@@ -93,6 +94,7 @@ core/swarm_workspace_manager.py:_assert_ai_instruction_sentinels  # exempt: work
 core/swarm_workspace_manager.py:_batch_move_to_trash  # exempt: moves legacy items into the workspace .trash/legacy-<stamp>/ folder (one-time cleanup)
 core/swarm_workspace_manager.py:ensure_project_metadata  # exempt: .project.json
 core/turn_changes.py:_tree  # exempt: temp git index copy
+core/unattended.py:seal  # exempt: one sealed-session marker file per session under state/pipeline_agent_audit/sealed_sessions, where markers older than 30 days are removed; the module names USER.md etc. only to leave them out of a sealed prompt
 core/worker_reset.py:set_aside  # exempt: a worker Hive's first start moves (os.replace, never deletes or rewrites) the cognition it wrote as a full SwarmAI into Hive/pre-worker/, and writes its .context/.worker-role marker
 hooks/auto_commit_hook.py:WorkspaceAutoCommitHook._cleanup_stale_git_lock  # exempt: stale .git/index.lock
 hooks/auto_commit_hook.py:WorkspaceAutoCommitHook._smart_commit  # exempt: via jobs.scheduler emit_event_atomic: scheduler state.json event queue

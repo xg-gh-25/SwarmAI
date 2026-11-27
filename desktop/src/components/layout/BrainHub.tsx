@@ -32,6 +32,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { botsService, type Visibility } from '../../services/bots';
 // the app's i18next instance (initialised in src/i18n, imported by main.tsx)
 import i18n from 'i18next';
 import { Tabs } from '../overlay';
@@ -484,6 +486,7 @@ function BrainView(
     <div className="flex flex-col pt-3" data-testid="brainhub-brain">
       <div className="px-4 pb-3 flex flex-col gap-2">
         <BrainSearchBox name={name} onOpenFile={openFile} />
+        <BrainVisibilityControl name={name} />
         {adding ? (
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-3">
             <div className="flex items-center justify-between mb-2">
@@ -511,6 +514,41 @@ function BrainView(
       <div className="px-4 pt-1 pb-1.5 text-small font-semibold">{t('ui.BrainHub.files')}</div>
       <BrainBrowse name={name} hasCodeIntel={hasCodeIntel} hasSpecs={hasSpecs} onOpenFile={openFile} />
     </div>
+  );
+}
+
+// ── Brain visibility for Bots (design docs/design/2026-11-27-bots.md §3, §4) ──────
+// Who a Bot may bring this Brain's knowledge to: only the person (owner-only, the
+// default) or also people inside the organisation (internal-ok). A Bot answering an
+// external or public thread uses only internal-ok Brains. The route refuses any caller
+// but this app.
+
+export function BrainVisibilityControl({ name }: { name: string }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['overlay', 'bots', 'visibility'] as const,
+                       queryFn: () => botsService.brainVisibility(), staleTime: 30_000 });
+  const [saving, setSaving] = useState(false);
+  const value: Visibility = q.data?.[name] ?? 'owner-only';
+  const change = async (next: Visibility) => {
+    setSaving(true);
+    try {
+      await botsService.setBrainVisibility(name, next);
+      await qc.invalidateQueries({ queryKey: ['overlay', 'bots'] });
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <label className="flex items-center gap-2 text-small text-[var(--color-text-muted)]" data-testid="brain-bot-visibility">
+      <span>{t('ui.BrainHub.botVisibility')}</span>
+      <select value={value} disabled={saving || !q.data} onChange={(e) => { void change(e.target.value as Visibility); }}
+        className="h-7 rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] px-2 text-small text-[var(--color-text)]"
+        data-testid="brain-bot-visibility-select">
+        <option value="owner-only">{t('ui.BrainHub.visibilityOwner')}</option>
+        <option value="internal-ok">{t('ui.BrainHub.visibilityInternal')}</option>
+      </select>
+    </label>
   );
 }
 

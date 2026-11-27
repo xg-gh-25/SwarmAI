@@ -5571,7 +5571,12 @@ class SessionRouter:
         # (Gate-2 CRITICAL, run_f638ebc3). Clearing here makes the stash strictly
         # per-turn: set only when recall actually runs+hits on THIS turn.
         unit._recall_query_block = None
-        if _user_text:
+        if agent_config.get("sealed_context"):
+            # A sealed unattended session (core.unattended: a Bot's research) has only
+            # the context its caller put in: no recall, no DDD block, ever.
+            unit._recall_injected = True
+            unit._ddd_injected = True
+        elif _user_text:
             # Return value is the recall-leg ms IF recall ran THIS turn, else None
             # (turn 2+ / channel / keyword-miss). Feeds the TTFT probe's recall
             # segment — None → labelled n/a, never faked as 0 (Gate-1).
