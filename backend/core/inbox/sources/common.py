@@ -16,12 +16,20 @@
   quoting, "On ... wrote:" history and the signature), then whitespace is collapsed and
   case folded; two texts match when their first 80 characters are equal.
 - ``Deadline``: one monotonic budget for a whole pull, so a serial chain of calls cannot
-  add up past it; each call gets ``min(its own cap, what is left)``.
+  add up past it; each call gets ``min(its own cap, what is left)``. A source's budget is its
+  ``pull_budget_s`` option (``DEFAULT_PULL_BUDGET_S``), which ``store.open_source`` caps at
+  the source's interval, so one pull never runs past the next one's start.
+- ``RateLimited``: the backend asked the source to slow down (an HTTP 429, Slack's
+  ``ratelimited``, an MCP tool error saying so), with the seconds it asked for when it said
+  (``retry_after``, from Retry-After). The runner waits at least that long, or backs off
+  when no value came (``runner.backoff_delay``); ``rate_limit_from_text`` reads one from an
+  error text, ``parse_retry_after`` from a header value.
 - Address helpers for mail: ``parse_address``, ``domain_of``.
 
 Key public symbols: ``ReadToolRefused``, ``ToolGate``, ``Deadline``, ``BudgetExhausted``,
 ``normalize_text``, ``matches_sent``, ``strip_mail_quotes``, ``parse_address``,
-``domain_of``, ``parse_time``, ``SourceUnavailable``, ``auth_fix_for``,
+``domain_of``, ``parse_time``, ``SourceUnavailable``, ``RateLimited``, ``rate_limit_from_text``,
+``parse_retry_after``, ``DEFAULT_PULL_BUDGET_S``, ``auth_fix_for``,
 ``source_text`` (the sources' card text in the app's language).
 """
 from __future__ import annotations
@@ -36,6 +44,7 @@ from email.utils import parseaddr, parsedate_to_datetime
 from typing import Any, Iterator, Mapping, Optional
 
 MATCH_CHARS = 80
+DEFAULT_PULL_BUDGET_S = 120.0   # one pull's time budget when the source's options set none
 
 
 class ReadToolRefused(PermissionError):
@@ -48,6 +57,42 @@ class SourceUnavailable(RuntimeError):
 
 class BudgetExhausted(TimeoutError):
     """The pull's time budget ran out before every call was made."""
+
+
+class RateLimited(SourceUnavailable):
+    """The backend asked the source to slow down. ``retry_after`` is the seconds it asked
+    for (its Retry-After), None when it did not say."""
+
+    def __init__(self, message: str, retry_after: Optional[float] = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def parse_retry_after(value: Any) -> Optional[float]:
+    """A Retry-After value in seconds (``"30"``, ``30``, ``"1.5"``); None when it is absent,
+    not a number or not positive. The HTTP-date form is not used by Slack and reads as None."""
+    try:
+        seconds = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return seconds if seconds > 0 and seconds == seconds and seconds != float("inf") else None
+
+
+# "429" counts only as a status (``HTTP 429``, ``status: 429``, ``(429)``), never as a bare
+# number in an id or a timestamp
+_RATE_LIMIT = re.compile(r"rate[ _-]?limit|ratelimited|too many requests|(?:http|status|code)\D{0,5}429\b|\(429\)", re.I)
+_RETRY_AFTER = re.compile(r"retry[ _-]?after\D{0,20}?(\d+(?:\.\d+)?)", re.I)
+
+
+def rate_limit_from_text(text: str) -> Optional[RateLimited]:
+    """A ``RateLimited`` when an error text says the backend rate-limited the call (an MCP
+    server passing Slack's ``ratelimited`` / a 429 on), with the Retry-After seconds when
+    the text names them; None otherwise. Callers check for an auth failure first: a text
+    that says the login expired is that, whatever else it mentions."""
+    if not text or not _RATE_LIMIT.search(text):
+        return None
+    found = _RETRY_AFTER.search(text)
+    return RateLimited(" ".join(text.split())[:200], parse_retry_after(found.group(1)) if found else None)
 
 
 # (gate token, tool) pairs the current task may write with; set only inside ToolGate.allow_writes.

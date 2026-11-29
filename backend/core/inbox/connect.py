@@ -361,7 +361,7 @@ async def add(kind: str, backend: str, options: Any, secrets: dict[str, str]) ->
                 "id": source_id, "kind": kind, "backend": backend,
                 "category": SourceCategory.CONVERSATION.value,
                 "config": json.dumps(options, ensure_ascii=False), "enabled": 1,
-                "interval_s": store.DEFAULT_INTERVAL_S[SourceCategory.CONVERSATION.value],
+                "interval_s": store.default_interval_s(kind),
                 "cursor": None, "me": store.identity_to_json(me), "can_send": 1 if can_send else 0,
                 "health": (SourceHealth.OK if can_send else SourceHealth.READ_ONLY).value,
                 "fix": detail, "last_pull_at": None, "last_attempt_at": None, "last_error": "",

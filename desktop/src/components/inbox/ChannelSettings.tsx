@@ -4,7 +4,9 @@
  *
  * The page answers "is each channel working, and what do I change?":
  *   1. the connected sources, one row each (icon, backend, identity, pull interval, health;
- *      a source that is not ok shows its fix and 重试, a read-only one why it cannot send).
+ *      a source that is not ok shows its fix and 重试, a read-only one why it cannot send;
+ *      under it, when the backend has the figures, how long its messages took over the last
+ *      7 days: arrival → Inbox and arrival → draft, p50 / p90, `SourceOut.latency`).
  *      Its settings sit behind 设置 (disclosure): pull on/off, interval, Slack watched
  *      channels or mail extra addresses, 不进等你回复的发件人 (`quiet_senders`, every
  *      conversation source: 等你回复 → 这个发件人以后都不用回 adds a line, deleting the
@@ -19,12 +21,13 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery, invalidateOverlay } from '../layout/overlayQueries';
 import { OverlayEmpty, OverlayError, OverlayLoading } from '../layout/OverlayState';
 import { isApiError } from '../../services/api';
 import { inboxService, type SourceOut, type SourcePatchRequest } from '../../services/inbox';
-import { Avatar, channelIcon, channelVar, intervalLabel } from './parts';
+import { Avatar, channelIcon, channelVar, durationLabel, intervalLabel, minutesOf } from './parts';
 import { FeedEditor } from './FeedEditor';
 import { AddChannel } from './AddChannel';
 
@@ -35,8 +38,8 @@ const HEALTH_VAR: Record<SourceOut['health'], string> = {
   read_only: '--color-status-warning',
 };
 
-// the backend accepts 300 s and up (schemas.inbox ge=300)
-const INTERVALS = [300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 24 * 3600];
+// the backend accepts 60 s and up (schemas.inbox ge=60); 150 s is a new chat channel's default
+const INTERVALS = [150, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 24 * 3600];
 const FEED_SOURCE_ID = 'feed';
 /** The secret each manual backend reads (sources/{slack,mail}.py SECRET_NAMES). */
 const SECRET_OF: Record<string, { name: string; labelKey: string }> = {
@@ -58,6 +61,20 @@ const reasonOf = (e: unknown, fallback: string) => (isApiError(e) && e.statusCod
 const listOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 /** A source is on unless the backend says it is off. */
 const isOn = (s: SourceOut) => s.enabled !== false;
+
+/** The latency line of a source row: arrival → Inbox, and arrival → draft when drafts exist. */
+function latencyParts(s: SourceOut, t: TFunction): string[] {
+  const l = s.latency;
+  if (!l) return [];
+  const parts: string[] = [];
+  if (l.stored_n > 0 && l.stored_p50_s != null && l.stored_p90_s != null) {
+    parts.push(t('ui.InboxOverlay.channels.latencyStored', { p50: durationLabel(l.stored_p50_s, t), p90: durationLabel(l.stored_p90_s, t), days: l.days }));
+  }
+  if (l.draft_n > 0 && l.draft_p50_s != null && l.draft_p90_s != null) {
+    parts.push(t('ui.InboxOverlay.channels.latencyDraft', { p50: durationLabel(l.draft_p50_s, t), p90: durationLabel(l.draft_p90_s, t) }));
+  }
+  return parts;
+}
 
 export function ChannelSettings({ onBack, notify }: { onBack: () => void; notify: (msg: string) => void }) {
   const { t } = useTranslation();
@@ -114,6 +131,11 @@ export function ChannelSettings({ onBack, notify }: { onBack: () => void; notify
                     <span className="mt-0.5 block truncate text-small text-[var(--color-text-dim)]">
                       {[s.backend, s.identity, s.detail, intervalLabel(s.interval_s, t)].filter(Boolean).join(' · ')}
                     </span>
+                    {latencyParts(s, t).length > 0 && (
+                      <span className="mt-0.5 block truncate text-meta text-[var(--color-text-faint)]" data-testid="inbox-source-latency">
+                        {latencyParts(s, t).join(' · ')}
+                      </span>
+                    )}
                     {s.health === 'read_only' && s.status_detail && (
                       <span className="mt-0.5 block text-small text-[var(--color-text-muted)]" data-testid="inbox-source-status-detail">
                         {s.status_detail}
@@ -209,7 +231,7 @@ function SourceSettings({ source: s, notify, onRemoved }: { source: SourceOut; n
             className="rounded border border-[var(--color-border)] bg-transparent px-1.5 py-1 text-meta text-[var(--color-text-muted)]">
             {intervals.map((v) => (
               <option key={v} value={v}>
-                {v % 3600 === 0 ? t('ui.InboxOverlay.channels.intervalHours', { count: v / 3600 }) : t('ui.InboxOverlay.channels.intervalMinutes', { count: Math.round(v / 60) })}
+                {v % 3600 === 0 ? t('ui.InboxOverlay.channels.intervalHours', { count: v / 3600 }) : t('ui.InboxOverlay.channels.intervalMinutes', { count: minutesOf(v) })}
               </option>
             ))}
           </select>

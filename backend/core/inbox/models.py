@@ -174,7 +174,8 @@ class Candidate:
     source_kind: str
     message: Message
     rule_lane: Lane            # the lane the rules suggest
-    floor: Optional[Lane]      # the lowest lane the model may move it to (REPLY items: AWARE)
+    floor: Optional[Lane]      # the lowest lane the model may move it to (REPLY items: AWARE;
+                               # REPLY when the person replied to the author in 30 days)
     thread_context: tuple[Message, ...] = ()
 
 

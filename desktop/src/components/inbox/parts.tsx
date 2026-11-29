@@ -18,7 +18,8 @@
  *                  chips above the content, groups apart by a thin rule
  * - `feedLabel`    a trend item's feed name from its `feed:<type>` source kind
  * - `StatusLine`   the overlay's own short confirmation line ("已发送给 …")
- * - `relTime` / `clockTime` / `dayKey` / `dayLabel` / `intervalLabel`  time text
+ * - `relTime` / `clockTime` / `dayKey` / `dayLabel` / `intervalLabel` / `minutesOf` /
+ *   `durationLabel`  time text
  * - `daysUntil`    whole local days from today to a YYYY-MM-DD due date
  * - `webUrl`       a source's link, only when it is http(s)
  *
@@ -288,7 +289,19 @@ export function daysUntil(ymd: string | null | undefined, now = new Date()): { d
 /** "每 15 分钟" / "每 6 小时". */
 export function intervalLabel(seconds: number, t: TFunction): string {
   if (seconds >= 3600 && seconds % 3600 === 0) return t('ui.InboxOverlay.channels.everyHours', { count: seconds / 3600 });
-  return t('ui.InboxOverlay.channels.everyMinutes', { count: Math.max(1, Math.round(seconds / 60)) });
+  return t('ui.InboxOverlay.channels.everyMinutes', { count: minutesOf(seconds) });
+}
+
+/** Minutes of an interval, to one decimal when it is not whole (150 s = 2.5), at least 1. */
+export function minutesOf(seconds: number): number {
+  return Math.max(1, seconds % 60 === 0 ? seconds / 60 : Math.round(seconds / 6) / 10);
+}
+
+/** A duration as the channel settings show it: seconds under 90 s, minutes under 90 min, else hours. */
+export function durationLabel(seconds: number, t: TFunction): string {
+  if (seconds < 90) return t('ui.InboxOverlay.channels.durSeconds', { count: Math.round(seconds) });
+  if (seconds < 90 * 60) return t('ui.InboxOverlay.channels.durMinutes', { count: Math.round(seconds / 60) });
+  return t('ui.InboxOverlay.channels.durHours', { count: Math.round(seconds / 360) / 10 });
 }
 
 

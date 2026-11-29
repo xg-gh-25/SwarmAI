@@ -167,15 +167,31 @@ describe('Inbox channel settings: a connected source', () => {
     await waitFor(() => expect(svc.updateSource).toHaveBeenCalledWith('slack-1', { enabled: false }));
     fireEvent.change(screen.getByTestId('inbox-source-interval'), { target: { value: '3600' } });
     await waitFor(() => expect(svc.updateSource).toHaveBeenCalledWith('slack-1', { interval_s: 3600 }));
-    // the shortest interval the backend accepts (300 s) is offered
+    // 5 minutes and the new chat-channel default, 150 s (2.5 min), are offered
     expect(within(screen.getByTestId('inbox-source-interval')).getByRole('option', { name: /^5 min$/ })).toHaveValue('300');
-    fireEvent.change(screen.getByTestId('inbox-source-interval'), { target: { value: '300' } });
-    await waitFor(() => expect(svc.updateSource).toHaveBeenCalledWith('slack-1', { interval_s: 300 }));
+    expect(within(screen.getByTestId('inbox-source-interval')).getByRole('option', { name: /^2\.5 min$/ })).toHaveValue('150');
+    fireEvent.change(screen.getByTestId('inbox-source-interval'), { target: { value: '150' } });
+    await waitFor(() => expect(svc.updateSource).toHaveBeenCalledWith('slack-1', { interval_s: 150 }));
     const list = screen.getByTestId('inbox-source-list-input');
     expect(list).toHaveValue('#ops');
     fireEvent.change(list, { target: { value: '#ops\n C0TEAM1 ,\n' } });
     fireEvent.click(screen.getByTestId('inbox-source-list-save'));
     await waitFor(() => expect(svc.updateSource).toHaveBeenCalledWith('slack-1', { watched_channels: ['#ops', 'C0TEAM1'] }));
+  });
+
+  it('a source row shows how long its messages took, and nothing when there are no figures', async () => {
+    svc.sources.mockResolvedValue([
+      source('slack-1', { interval_s: 150, latency: { stored_p50_s: 45, stored_p90_s: 840, stored_n: 30, draft_p50_s: 1500, draft_p90_s: 7200, draft_n: 4, days: 7 } }),
+      source('slack-2', { latency: { stored_p50_s: 60, stored_p90_s: 120, stored_n: 3, draft_p50_s: null, draft_p90_s: null, draft_n: 0, days: 7 } }),
+      source('slack-3', { latency: null }),
+    ]);
+    setup();
+    const lines = await screen.findAllByTestId('inbox-source-latency');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toHaveTextContent('Arrival → Inbox p50 45 s · p90 14 min (last 7 days) · Arrival → draft p50 25 min · p90 2 h');
+    expect(lines[1]).toHaveTextContent('Arrival → Inbox p50 60 s · p90 2 min (last 7 days)');
+    expect(lines[1]).not.toHaveTextContent('draft');
+    expect(screen.getAllByTestId('inbox-source-row')[0]).toHaveTextContent('every 2.5 minutes');
   });
 
   it('the quiet senders of a conversation source are listed and saved through updateSource (the undo of 以后都不用回)', async () => {

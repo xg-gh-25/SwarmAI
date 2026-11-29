@@ -81,6 +81,7 @@ from core.inbox.models import (
 )
 from core.inbox.sources.base import SendFailed, SourceAuthError, SourceConfig, register_source
 from core.inbox.sources.common import (
+    DEFAULT_PULL_BUDGET_S,
     BudgetExhausted,
     Deadline,
     ReadToolRefused,
@@ -383,7 +384,7 @@ class _MailSource:
         self._extra_addresses = [str(a).strip().lower() for a in opts.get("extra_addresses") or () if "@" in str(a)]
         self._first_pull_s = float(opts.get("first_pull_hours", 24)) * 3600
         self._history_s = float(opts.get("history_days", 60)) * 86400
-        self._budget_s = float(opts.get("pull_budget_s", 120))
+        self._budget_s = float(opts.get("pull_budget_s", DEFAULT_PULL_BUDGET_S))
         self._deadline: Optional[Deadline] = None
         self._me: Optional[Identity] = None
         self.read_only_reason = ""

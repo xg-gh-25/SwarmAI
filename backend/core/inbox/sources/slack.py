@@ -26,7 +26,11 @@ at the first 100 messages; what is still beyond the last page is logged. Search 
 lag behind posting, so the search legs look ``SEARCH_OVERLAP_S`` behind the cursor; repeats
 are harmless (one item per external id ``<channel>:<ts>``). The whole pull shares one time
 budget (``pull_budget_s``); when it runs out (a call cut short by it included) the pull
-returns what it has, keeps its overall position and saves the DMs it finished.
+returns what it has, keeps its overall position and saves the DMs it finished. A rate limit
+(the Web API's HTTP 429 or ``ratelimited``, a slack-mcp tool error saying it was rate
+limited) ends the pull the same way, and the pull leaves it on ``self.rate_limited``
+(``common.RateLimited``, with the Retry-After seconds when Slack sent them): the runner then
+waits at least that long before the next pull of this source (``runner.pull_source``).
 
 The cursor is ``{"v": 2, "ts": <newest ts>, "dm": {<dm id>: [<ts read up to>, <checked
 at>]}}`` as JSON; a bare ts from an older pull is read as ``ts``.
@@ -73,14 +77,18 @@ from core.inbox.models import (
 )
 from core.inbox.sources.base import SendFailed, SourceAuthError, SourceConfig, register_source
 from core.inbox.sources.common import (
+    DEFAULT_PULL_BUDGET_S,
     BudgetExhausted,
     Deadline,
+    RateLimited,
     SourceUnavailable,
     ToolGate,
     auth_fix_for,
     call_timeout,
     looks_like_auth_failure,
     matches_sent,
+    parse_retry_after,
+    rate_limit_from_text,
     source_text,
 )
 
@@ -213,11 +221,13 @@ class _SlackSource:
         self._max_pages = max(1, int(opts.get("max_pages", 5)))
         self._thread_lookback_s = float(opts.get("thread_lookback_days", 7)) * 86400
         self._first_pull_s = float(opts.get("first_pull_hours", 24)) * 3600
-        self._budget_s = float(opts.get("pull_budget_s", 120))
+        self._budget_s = float(opts.get("pull_budget_s", DEFAULT_PULL_BUDGET_S))
         self._history_s = float(opts.get("history_days", 30)) * 86400
         self._deadline: Optional[Deadline] = None
         self._me: Optional[Identity] = None
         self._me_id = ""
+        #: the rate limit that ended the last pull early, None when it ran to the end
+        self.rate_limited: Optional[RateLimited] = None
 
     # -- backend operations (subclasses) ------------------------------------
 
@@ -323,6 +333,7 @@ class _SlackSource:
         since = since_old or time.time() - self._first_pull_s
         collected: dict[str, Message] = {}
         complete = True
+        self.rate_limited = None
         self._deadline = Deadline(self._budget_s)
         try:
             dms = await self._list_dms()
@@ -368,6 +379,11 @@ class _SlackSource:
         except BudgetExhausted:
             complete = False
             logger.warning("slack source %s: pull budget of %.0fs spent; keeping the old position", self.config.id, self._budget_s)
+        except RateLimited as exc:
+            complete = False
+            self.rate_limited = exc
+            logger.warning("slack source %s: rate limited by Slack (retry after %s s); keeping the old position",
+                           self.config.id, exc.retry_after if exc.retry_after is not None else "?")
         finally:
             self._deadline = None
         messages = tuple(sorted(collected.values(), key=lambda m: m.received_at))
@@ -606,10 +622,12 @@ class SlackMcpSource(_SlackSource):
                 raise BudgetExhausted(f"{tool} cut short by the pull budget") from exc
             raise
         except McpToolError as exc:
-            raise self._auth_error(str(exc)) or SourceUnavailable(f"{tool}: {exc}") from exc
+            raise (self._auth_error(str(exc)) or rate_limit_from_text(str(exc))
+                   or SourceUnavailable(f"{tool}: {exc}")) from exc
         except McpError as exc:
             detail = f"{exc}\n{getattr(client, 'stderr_tail', '')}"
-            raise self._auth_error(detail) or SourceUnavailable(f"{tool}: {exc}") from exc
+            raise (self._auth_error(detail) or rate_limit_from_text(str(exc))
+                   or SourceUnavailable(f"{tool}: {exc}")) from exc
         data = parse_tool_result(result)
         if isinstance(data, str):
             # Not JSON: reading it as "no messages" would move the cursor past real ones.
@@ -817,7 +835,8 @@ class SlackWebSource(_SlackSource):
         if response.status_code in (401, 403):
             raise SourceAuthError(f"Slack refused the token ({response.status_code})", fix=source_text("slack_token"))
         if response.status_code == 429:
-            raise SourceUnavailable(f"{method}: rate limited by Slack")
+            raise RateLimited(f"{method}: rate limited by Slack",
+                              parse_retry_after(response.headers.get("Retry-After")))
         if response.status_code >= 400:
             raise SlackApiError(method, f"http_{response.status_code}")
         try:
@@ -826,6 +845,9 @@ class SlackWebSource(_SlackSource):
             raise SourceUnavailable(f"{method}: Slack answered with something that is not JSON") from exc
         if not data.get("ok"):
             code = str(data.get("error") or "unknown_error")
+            if code == "ratelimited":
+                raise RateLimited(f"{method}: rate limited by Slack",
+                                  parse_retry_after(response.headers.get("Retry-After")))
             if code in _AUTH_ERRORS:
                 raise SourceAuthError(f"Slack: {code}", fix=source_text("slack_token"))
             raise SlackApiError(method, code)

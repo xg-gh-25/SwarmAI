@@ -94,6 +94,9 @@ export interface ItemOut {
   due: string | null;
   /** Open items of this thread in this lane, this row included (the list shows one row per thread). */
   thread_count: number;
+  /** Why triage could not lower it: 'replied_recently' = the person replied to this author on
+   *  this channel in the last 30 days, so a direct message or mention stays in 等你回复. */
+  floor_reason?: string;
 }
 
 export interface TargetOut {
@@ -179,6 +182,20 @@ export interface SourceOut {
   enabled: boolean;
   /** watched_channels, extra_addresses, ... (never a secret) */
   options: Record<string, unknown>;
+  /** How long its messages took over the last `days` days; null when none was stored. */
+  latency?: SourceLatency | null;
+}
+
+/** Seconds from arrival to stored in the Inbox and to the first draft (p50 / p90), over the
+ *  pulled items of one source stored in the last `days` days; null when no item has it. */
+export interface SourceLatency {
+  stored_p50_s: number | null;
+  stored_p90_s: number | null;
+  stored_n: number;
+  draft_p50_s: number | null;
+  draft_p90_s: number | null;
+  draft_n: number;
+  days: number;
 }
 
 /** A source this machine can connect with one click (`addSource` with its kind,

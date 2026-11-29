@@ -55,8 +55,11 @@ from core.inbox.models import (
 )
 from core.inbox.sources.base import SendFailed, SourceAuthError, SourceConfig, register_source
 from core.inbox.sources.common import (
+    DEFAULT_PULL_BUDGET_S,
     BudgetExhausted,
     Deadline,
+    RateLimited,
+    rate_limit_from_text,
     SourceUnavailable,
     ToolGate,
     call_timeout,
@@ -116,6 +119,16 @@ class _ApiError(RuntimeError):
         self.status = status
 
 
+class _RateLimitedApi(_ApiError, RateLimited):
+    """GitHub's 403 / 429 rate limit (primary or secondary). A pull that meets it ends, and
+    the runner backs off (``common.RateLimited``); ``reply`` still reads it as the API error
+    it is (nothing was posted)."""
+
+    def __init__(self, status: int, message: str, retry_after: Optional[float] = None) -> None:
+        _ApiError.__init__(self, status, message)
+        self.retry_after = retry_after
+
+
 class GitHubSource:
     kind: ClassVar[str] = KIND
     category: ClassVar[SourceCategory] = SourceCategory.CONVERSATION
@@ -147,7 +160,7 @@ class GitHubSource:
         self._runner = runner or _run_gh
         self._gate = ToolGate(f"github:{config.id}", self.READ_TOOLS, self.WRITE_TOOLS)
         self._first_pull_s = float(opts.get("first_pull_hours", 24)) * 3600
-        self._budget_s = float(opts.get("pull_budget_s", 120))
+        self._budget_s = float(opts.get("pull_budget_s", DEFAULT_PULL_BUDGET_S))
         self._max_pages = max(1, int(opts.get("max_pages", 10)))
         self._deadline: Optional[Deadline] = None
         self._me: Optional[Identity] = None
@@ -210,6 +223,10 @@ class GitHubSource:
             raise SourceAuthError("the gh login has expired or is missing", fix=self._login_fix)
         if status == 403 and ("resource not accessible" in low or "personal access token" in low or "integration" in low):
             raise _NotPermitted(err.strip()[:300])
+        limited = rate_limit_from_text(err) if status in (403, 429) else None
+        if limited is not None or status == 429:
+            raise _RateLimitedApi(status, err.strip()[:300] or "rate limited",
+                                  limited.retry_after if limited is not None else None)
         raise _ApiError(status, (err.strip() or out.decode("utf-8", "replace").strip())[:300] or f"gh exited {rc}")
 
     @staticmethod

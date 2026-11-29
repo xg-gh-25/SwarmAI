@@ -412,7 +412,13 @@ async def trend_summary() -> TrendSummaryOut:
 async def _sources_out() -> list[SourceOut]:
     from database import db
     feeds = await store.sync_feed_source()
-    return [SourceOut(**store.source_out(r, feeds=feeds)) for r in await db.inbox_list_sources()]
+    try:
+        latency = await store.latency_by_source()
+    except Exception as exc:  # noqa: BLE001 — the channels still list, without the figures
+        logger.warning("inbox: latency figures unavailable (%s)", type(exc).__name__)
+        latency = {}
+    return [SourceOut(**store.source_out(r, feeds=feeds, latency=latency.get(r["id"])))
+            for r in await db.inbox_list_sources()]
 
 
 @router.get("/sources", response_model=list[SourceOut])

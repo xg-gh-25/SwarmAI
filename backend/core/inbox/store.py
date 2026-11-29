@@ -27,12 +27,23 @@ Rules this module keeps:
   feedback in one write; it refuses while a send of the source is ``reserved`` (the send
   would record its outcome on a removed row). All writes of this process share one write
   connection under one lock, so the check and the deletes see no send reserved between them.
+- **Pull intervals** are each source row's own ``interval_s``, which the person changes in
+  the channel settings. A new row gets ``default_interval_s``: 150 s for a conversation
+  source (a Slack pull takes about 20 s, and Slack is where people wait), 900 s for mail,
+  21,600 s for the feed source. An existing row is never rewritten. ``open_source`` caps the
+  source's ``pull_budget_s`` at its interval, so one pull never runs into the next.
+- **Latency** (``latency_by_source``): per source, p50 / p90 seconds of arrival -> stored
+  (``received_at`` -> ``created_at``) and arrival -> first draft (-> the item's first
+  ``inbox_drafts`` row) over the pulled items stored in the last ``LATENCY_DAYS`` days that
+  arrived after the source was connected (not the first pull's look back). Computed on read from those columns; nothing extra is written. Drafts are made when the
+  person first opens an item, so until drafts are made ahead the second figure says when
+  items were opened.
 
 Key public symbols: ``ts`` / ``parse_ts`` / ``now``, ``run_blocking``, ``channel_label``,
 ``ensure_sources_loaded``, ``sync_feed_source``, ``open_source``, ``identity_from_row``,
 ``message_to_item_row``, ``item_message``, ``item_out``, ``quiet_senders``, ``send_out``, ``source_out``,
 ``counts``, ``mark_auth_failed``, ``delete_source_rows``, ``purge_send``, ``SendInFlight``,
-``FEED_SOURCE_ID``, ``DEFAULT_INTERVAL_S``.
+``latency_by_source``, ``FEED_SOURCE_ID``, ``DEFAULT_INTERVAL_S``, ``default_interval_s``.
 """
 from __future__ import annotations
 
@@ -61,7 +72,10 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 FEED_SOURCE_ID = "feed"
-DEFAULT_INTERVAL_S = {SourceCategory.CONVERSATION.value: 900, SourceCategory.FEED.value: 21_600}
+DEFAULT_INTERVAL_S = {SourceCategory.CONVERSATION.value: 150, SourceCategory.FEED.value: 21_600}
+#: a kind whose new rows get another interval than their category's
+KIND_INTERVAL_S = {"mail": 900}
+LATENCY_DAYS = 7
 EXCERPT_CHARS = 2_000
 LATE_AFTER = timedelta(days=2)
 
@@ -138,6 +152,14 @@ def new_id(prefix: str) -> str:
 
 # ── sources ──────────────────────────────────────────────────────────────────
 
+def default_interval_s(kind: str, category: str = SourceCategory.CONVERSATION.value) -> int:
+    """The ``interval_s`` a new source row of *kind* gets (the person may change it)."""
+    if category == SourceCategory.FEED.value:
+        return DEFAULT_INTERVAL_S[SourceCategory.FEED.value]
+    base = (kind or "").split(":", 1)[0]
+    return KIND_INTERVAL_S.get(base, DEFAULT_INTERVAL_S[SourceCategory.CONVERSATION.value])
+
+
 def channel_label(kind: str) -> str:
     base = (kind or "").split(":", 1)[0]
     if base in ("mail", "feed"):
@@ -203,6 +225,14 @@ async def open_source(row: dict) -> sources_base.Source:
     options = json.loads(row.get("config") or "{}")
     if row["id"] == FEED_SOURCE_ID:
         options = {**options, "feeds": await run_blocking(_enabled_feeds)}
+    if row.get("interval_s"):
+        # one pull never takes longer than the interval, so a slow pull cannot stack
+        from core.inbox.sources.common import DEFAULT_PULL_BUDGET_S
+        try:
+            budget = float(options.get("pull_budget_s", DEFAULT_PULL_BUDGET_S))
+        except (TypeError, ValueError):
+            budget = DEFAULT_PULL_BUDGET_S
+        options = {**options, "pull_budget_s": min(budget, float(row["interval_s"]))}
     return sources_base.create_source(sources_base.SourceConfig(
         id=row["id"], kind=row["kind"], backend=row["backend"], options=options))
 
@@ -323,6 +353,7 @@ def item_out(row: dict) -> dict:
         "producer": meta.get("producer"),
         "needs_action": bool(meta.get("needs_action")), "due": _due(meta.get("due")),
         "thread_count": max(1, int(row.get("thread_count") or 1)),
+        "floor_reason": str(meta.get("floor_reason") or ""),
     }
 
 
@@ -384,10 +415,11 @@ async def send_out(row: dict, *, item: Optional[dict] = None,
 
 # ── sources out, counts ──────────────────────────────────────────────────────
 
-def source_out(row: dict, *, feeds: Optional[int] = None) -> dict:
+def source_out(row: dict, *, feeds: Optional[int] = None,
+               latency: Optional[dict] = None) -> dict:
     """A source as ``schemas.inbox.SourceOut`` fields. ``fix`` is shown only for a source
     that needs signing in again or fails; for a read-only source the same column holds its
-    ``status_detail``."""
+    ``status_detail``. ``latency``: the source's entry of ``latency_by_source``."""
     me = identity_from_row(row)
     identity = (me.display or (sorted(me.ids)[0] if me.ids else "")) if me else ""
     options = json.loads(row.get("config") or "{}")
@@ -409,7 +441,39 @@ def source_out(row: dict, *, feeds: Optional[int] = None) -> dict:
         "detail": detail, "status_detail": (row["fix"] or "") if read_only else "",
         "enabled": bool(row["enabled"]),
         "options": {k: v for k, v in options.items() if k in SHOWN_OPTIONS} if isinstance(options, dict) else {},
+        "latency": latency,
     }
+
+
+def _percentile(values: list[float], q: float) -> Optional[int]:
+    """The nearest-rank *q* percentile of *values* in whole seconds, None when empty."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    rank = max(1, -(-int(q * 100) * len(ordered) // 100))   # ceil(q * n), at least 1
+    return int(round(ordered[min(rank, len(ordered)) - 1]))
+
+
+async def latency_by_source(days: int = LATENCY_DAYS) -> dict[str, dict]:
+    """Per source id: p50 / p90 seconds from arrival to stored and to the first draft, and
+    how many items each is over, for the pulled items stored in the last *days* days
+    (``schemas.inbox.SourceLatency`` fields). A source with no such item is absent."""
+    from database import db
+    samples = await db.inbox_latency_samples(ts(now() - timedelta(days=days)))
+    stored: dict[str, list[float]] = {}
+    drafted: dict[str, list[float]] = {}
+    for r in samples:
+        if r["stored_s"] is not None:
+            stored.setdefault(r["source_id"], []).append(max(0.0, float(r["stored_s"])))
+        if r["draft_s"] is not None:
+            drafted.setdefault(r["source_id"], []).append(max(0.0, float(r["draft_s"])))
+    out: dict[str, dict] = {}
+    for sid in set(stored) | set(drafted):
+        a, b = stored.get(sid, []), drafted.get(sid, [])
+        out[sid] = {"stored_p50_s": _percentile(a, 0.5), "stored_p90_s": _percentile(a, 0.9),
+                    "stored_n": len(a), "draft_p50_s": _percentile(b, 0.5),
+                    "draft_p90_s": _percentile(b, 0.9), "draft_n": len(b), "days": days}
+    return out
 
 
 def status_detail_of(source: Any) -> str:

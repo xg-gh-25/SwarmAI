@@ -4899,6 +4899,37 @@ class SQLiteDatabase(BaseDatabase):
             "AND lower(author_id) = lower(?) AND lane = ? AND state = ? ORDER BY received_at DESC, id DESC",
             (source_id, author_id, lane, state), self.INBOX_ITEM_COLS)
 
+    async def inbox_replied_authors(self, source_id: str, author_ids: list[str], since: str) -> set[str]:
+        """Of ``author_ids`` (compared lowercased), the authors the person replied to on this
+        source since ``since``: an item of theirs closed as replied then (``updated_at``, the
+        write that closed it), or a send that went out to one of their items then. One read,
+        made before a triage batch (``runner._triage``)."""
+        wanted = sorted({a.strip().lower() for a in author_ids if a and a.strip()})
+        if not wanted:
+            return set()
+        marks = ", ".join("?" for _ in wanted)
+        rows = await self._inbox_fetch(
+            f"SELECT DISTINCT lower(author_id) FROM inbox_items WHERE source_id = ? "
+            f"AND lower(author_id) IN ({marks}) AND ((state = 'replied' AND updated_at >= ?) "
+            "OR id IN (SELECT item_id FROM inbox_sends WHERE source_id = ? AND status = 'sent' "
+            "AND COALESCE(sent_at, created_at) >= ?))",
+            (source_id, *wanted, since, source_id, since), ("author",))
+        return {r["author"] for r in rows}
+
+    async def inbox_latency_samples(self, since: str) -> list[dict]:
+        """Per pulled item created since ``since``: its source, the seconds from arrival
+        (``received_at``) to being stored (``created_at``), and to its first draft (None when
+        it has none). A message that arrived before its source was connected (the first
+        pull's look back) is not a sample: it measures the connection, not the pull.
+        ``store.latency_by_source`` turns them into percentiles."""
+        return await self._inbox_fetch(
+            "SELECT i.source_id, (julianday(i.created_at) - julianday(i.received_at)) * 86400.0, "
+            "(julianday((SELECT MIN(d.created_at) FROM inbox_drafts d WHERE d.item_id = i.id)) "
+            "- julianday(i.received_at)) * 86400.0 "
+            "FROM inbox_items i JOIN inbox_sources s ON s.id = i.source_id "
+            "WHERE i.origin = 'pull' AND i.created_at >= ? AND i.received_at >= s.created_at",
+            (since,), ("source_id", "stored_s", "draft_s"))
+
     async def inbox_items_since(self, lane: str, since: str, limit: int = 200) -> list[dict]:
         return await self._inbox_fetch(
             f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items WHERE lane = ? "

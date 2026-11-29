@@ -289,7 +289,7 @@ async def test_add_stores_a_row_only_after_whoami(env):
     assert ok.status_code == 200, ok.text
     out = ok.json()
     assert out["identity"] == "@me" and out["health"] == "ok" and out["can_send"]
-    assert out["interval_s"] == 900 and out["enabled"]
+    assert out["interval_s"] == 150 and out["enabled"], "a new Slack source pulls every 150 s"
     assert out["id"] in await _rows()
     assert vault.data == {f"{out['id']}:user_token": TOKEN}
 

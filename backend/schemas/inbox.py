@@ -21,7 +21,8 @@ Routes:
 - ``POST /api/inbox/sends/{id}/not-sent``       -> ``SendOut``       (the person confirms an unknown send failed)
 - ``POST /api/inbox/sends/{id}/resend``         -> ``SendOut``       (only a failed send whose source can send)
 - ``GET  /api/inbox/trends/summary``            -> ``TrendSummaryOut``
-- ``GET  /api/inbox/sources``                   -> ``list[SourceOut]``
+- ``GET  /api/inbox/sources``                   -> ``list[SourceOut]`` (each with its ``latency``:
+  arrival -> stored and arrival -> first draft, p50 / p90 over the last 7 days)
 - ``GET  /api/inbox/sources/available``         -> ``list[AvailableSourceOut]`` (what this machine can
   connect without typing anything: a configured MCP server whose tool list matches a shipped
   mapping, ``gh`` when it is logged in; ``?refresh=true`` probes again; needs
@@ -97,6 +98,9 @@ class ItemOut(BaseModel):
     needs_action: bool = False   # AWARE items: the person must do something (approve, renew, fill in), no reply
     due: Optional[str] = None    # YYYY-MM-DD the action is due by, when the message names one
     thread_count: int = 1        # open items of this thread in this lane, this one included
+    # why triage could not lower it: "replied_recently" = the person replied to this author
+    # on this channel in the last 30 days, so a direct message or mention stays in 等你回复
+    floor_reason: str = ""
 
 
 class TargetOut(BaseModel):
@@ -181,6 +185,19 @@ class TrendSummaryOut(BaseModel):
     watched_repos: int = 0
 
 
+class SourceLatency(BaseModel):
+    """How long messages of a source took, over the pulled items stored in the last ``days``
+    days (``store.latency_by_source``): arrival -> stored in the Inbox, and arrival -> the
+    item's first draft. Seconds; None when no item has that figure."""
+    stored_p50_s: Optional[int] = None
+    stored_p90_s: Optional[int] = None
+    stored_n: int = 0
+    draft_p50_s: Optional[int] = None
+    draft_p90_s: Optional[int] = None
+    draft_n: int = 0
+    days: int = 7
+
+
 class SourceOut(BaseModel):
     id: str
     kind: str
@@ -197,6 +214,7 @@ class SourceOut(BaseModel):
     status_detail: str = ""      # why sending is off (read_only): "邮件发送没开：…"
     enabled: bool = True
     options: dict = Field(default_factory=dict)  # watched_channels, extra_addresses, ... (never a secret)
+    latency: Optional[SourceLatency] = None      # None: no item stored in the last 7 days
 
 
 class RedactionSpan(BaseModel):
@@ -266,7 +284,7 @@ class SourceCreateRequest(BaseModel):
 
 class SourcePatchRequest(BaseModel):
     enabled: Optional[bool] = None
-    interval_s: Optional[int] = Field(default=None, ge=300, le=604_800)
+    interval_s: Optional[int] = Field(default=None, ge=60, le=604_800)
     watched_channels: Optional[list[str]] = Field(default=None, max_length=50)   # slack
     extra_addresses: Optional[list[str]] = Field(default=None, max_length=50)    # mail
     quiet_senders: Optional[list[str]] = Field(default=None, max_length=500)     # any conversation source

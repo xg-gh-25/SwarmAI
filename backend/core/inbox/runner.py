@@ -7,8 +7,9 @@ owns ``backend.json``. Never on a Hive: it has no access to the person's channel
 should not hold their messages. Not the job scheduler: that wakes hourly, in UTC, and only
 in daemon / hive mode.
 
-The loop sleeps until the next source is due (``interval_s`` since its last attempt;
-default 900 s for a conversation source, 21,600 s for the feed source), pulls only inside
+The loop sleeps until the next source is due (``interval_s`` since its last attempt; a new
+row gets ``store.default_interval_s``: 150 s for a conversation source, 900 s for mail,
+21,600 s for the feed source; never before the end of a rate-limit backoff), pulls only inside
 the local pull window (default 07:00-22:00, app setting ``inbox_pull_window`` like
 ``"07:00-22:00"``), one source at a time, and after a sleep pulls once from the cursor
 (no catch-up of missed intervals). The person's refresh and retry pull now
@@ -28,6 +29,20 @@ One pull of a source:
    any other error -> ``error``; neither is retried before the next interval. A source
    that pulls but cannot send is ``read_only``, with its ``status_detail()`` kept in the
    ``fix`` column (the channel row shows why).
+5. Rate limits: a pull the backend rate-limited (``common.RateLimited``, raised, or left on
+   the source as ``rate_limited`` by a pull that ended early with what it had) never sets
+   ``error`` or ``auth_failed`` (a rate limit is not the person's to fix; an earlier ``error``
+   ends, since the backend answered) and starts a backoff: the next
+   pull of that source waits at least the Retry-After seconds, or, without one,
+   ``BACKOFF_BASE_S`` doubling with each rate limit in a row up to ``BACKOFF_CAP_S``
+   (``backoff_delay``). A pull without a rate limit ends it. The backoff lives in this
+   process (``_backoff``): a restart forgets it and costs at most one more rate-limited call.
+   The person's refresh (``pull_now``) pulls anyway.
+
+Triage floors: a direct message or mention whose author the person replied to on the same
+source in the last ``triage.HISTORY_DAYS`` days (an item of theirs closed as replied, or a
+send to one) has floor REPLY (``triage.history_floor``), looked up with one store query per
+pull before the model is called; its meta gets ``floor_reason`` so the list can say why.
 
 Removing a source (``remove_source``) takes the pull lock, so no pull of it is half-way
 when its rows go and none writes items for it afterwards.
@@ -40,7 +55,8 @@ Triage, drafting and the trend summary are async contract functions (``core/inbo
 own blocking work (file reads) runs on the Inbox pool (``store.run_blocking``).
 
 Public: ``should_run``, ``start``, ``stop``, ``wake``, ``pull_now``, ``run_cycle``,
-``pull_source``, ``remove_source``, ``pull_window``, ``next_delay``, ``kick_summary``.
+``pull_source``, ``remove_source``, ``pull_window``, ``next_delay``, ``kick_summary``,
+``backoff_delay``, ``backoff_of``.
 """
 from __future__ import annotations
 
@@ -53,6 +69,7 @@ from typing import Optional
 from core.inbox import send, store, triage, trends
 from core.inbox.models import Candidate, Lane, Message, SourceCategory, SourceHealth, TriageResult
 from core.inbox.sources.base import SourceAuthError
+from core.inbox.sources.common import RateLimited
 
 logger = logging.getLogger(__name__)
 
@@ -64,11 +81,16 @@ MIN_SLEEP_S = 5.0
 TREND_SUMMARY_HOUR = 7
 SUMMARY_TIMEOUT_S = 300.0
 REMOVE_WAIT_S = 15.0   # how long a removal waits for a running pull before answering "busy"
+BACKOFF_BASE_S = 300.0       # the first rate-limit backoff without Retry-After (2x the 150 s interval)
+BACKOFF_CAP_S = 1800.0       # the longest backoff without Retry-After
+RETRY_AFTER_CAP_S = 3600.0   # the longest Retry-After honoured as given
 
 _LANE_RANK = {Lane.REPLY: 0, Lane.AWARE: 1, Lane.TREND: 2, Lane.SKIP: 3}
 
 _task: Optional[asyncio.Task] = None
 _loop_state: dict = {}
+#: source id -> (not before, the delay that set it): the rate-limit backoff of each source
+_backoff: dict[str, tuple[datetime, float]] = {}
 
 
 def should_run(backend_mode: str, owns_backend_json: bool) -> bool:
@@ -119,11 +141,39 @@ def _in_window(local: datetime, window: tuple[dtime, dtime]) -> bool:
     return window[0] <= local.time() < window[1]
 
 
+def backoff_delay(previous_s: float, retry_after: Optional[float]) -> float:
+    """Seconds to wait after a rate limit: the backend's Retry-After when it sent one (at
+    most ``RETRY_AFTER_CAP_S``), else double the previous backoff, from ``BACKOFF_BASE_S``
+    up to ``BACKOFF_CAP_S``."""
+    if retry_after is not None and retry_after > 0:
+        return min(float(retry_after), RETRY_AFTER_CAP_S)
+    if previous_s <= 0:
+        return BACKOFF_BASE_S
+    return min(BACKOFF_CAP_S, max(BACKOFF_BASE_S, previous_s * 2))
+
+
+def backoff_of(source_id: str) -> Optional[datetime]:
+    """When the source's rate-limit backoff ends, None when it has none."""
+    entry = _backoff.get(source_id)
+    return entry[0] if entry else None
+
+
+def _start_backoff(source_id: str, retry_after: Optional[float], at: datetime) -> datetime:
+    previous = _backoff.get(source_id, (at, 0.0))[1]
+    delay = backoff_delay(previous, retry_after)
+    until = at + timedelta(seconds=delay)
+    _backoff[source_id] = (until, delay)
+    return until
+
+
 def _due_at(row: dict) -> datetime:
     last = store.parse_ts(row.get("last_attempt_at"))
     if last is None:
-        return datetime.min.replace(tzinfo=store.now().tzinfo)
-    return last + timedelta(seconds=int(row["interval_s"]))
+        due = datetime.min.replace(tzinfo=store.now().tzinfo)
+    else:
+        due = last + timedelta(seconds=int(row["interval_s"]))
+    until = backoff_of(row["id"]) if row.get("id") else None
+    return max(due, until) if until is not None else due
 
 
 def due_sources(rows: list[dict], at: datetime) -> list[dict]:
@@ -280,7 +330,10 @@ async def remove_source(source_id: str) -> Optional[dict]:
     except asyncio.TimeoutError:
         raise PullRunning(source_id) from None
     try:
-        return await store.delete_source_rows(source_id)
+        removed = await store.delete_source_rows(source_id)
+        if removed is not None:
+            _backoff.pop(source_id, None)
+        return removed
     finally:
         lock.release()
 
@@ -294,6 +347,12 @@ async def _pull_locked(source_id: str, at: Optional[datetime] = None) -> None:
             await pull_source(row, at)
 
 
+def _rate_limit_note(source_id: str, exc: RateLimited, attempt: datetime) -> str:
+    until = _start_backoff(source_id, exc.retry_after, attempt)
+    logger.info("inbox: source %s rate limited; next pull not before %s", source_id, store.ts(until))
+    return f"rate limited; next pull not before {store.ts(until)}"
+
+
 def _err(exc: BaseException) -> str:
     from channels.egress_redactor import redact_text
     return redact_text(f"{type(exc).__name__}: {exc}")[:500]
@@ -304,8 +363,8 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
     attempt time the schedule counts the interval from (default: now)."""
     from database import db
     sid = row["id"]
-    await db.inbox_update_source(sid, store.ts(store.now()),
-                                 last_attempt_at=store.ts(at or store.now()))
+    attempt = at or store.now()
+    await db.inbox_update_source(sid, store.ts(store.now()), last_attempt_at=store.ts(attempt))
     category = SourceCategory(row["category"])
     source = None
     try:
@@ -318,11 +377,28 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
         health = (SourceHealth.OK if category is SourceCategory.FEED or can_send
                   else SourceHealth.READ_ONLY).value
         detail = store.status_detail_of(source) if health == SourceHealth.READ_ONLY.value else ""
+        limited = getattr(source, "rate_limited", None)
+        note = ""
+        if isinstance(limited, RateLimited):
+            note = _rate_limit_note(sid, limited, attempt)
+        else:
+            _backoff.pop(sid, None)       # a pull without a rate limit ends the backoff
         stamp = store.ts(store.now())
         await db.inbox_update_source(
             sid, stamp, cursor=result.cursor if result.cursor is not None else row.get("cursor"),
             me=store.identity_to_json(me), can_send=1 if can_send else 0, health=health,
-            fix=detail, last_error="", last_pull_at=stamp)
+            fix=detail, last_error=note, last_pull_at=stamp)
+        return health
+    except RateLimited as exc:
+        # not the person's to fix: no Needs You, the next pull waits. The backend answered,
+        # so an earlier ``error`` is over; ``auth_failed`` and ``read_only`` stay as they were
+        health = row.get("health") or SourceHealth.OK.value
+        fields: dict = {"last_error": _rate_limit_note(sid, exc, attempt)}
+        if health == SourceHealth.ERROR.value:
+            health = (SourceHealth.OK if category is SourceCategory.FEED or row.get("can_send")
+                      else SourceHealth.READ_ONLY).value
+            fields["health"] = health
+        await db.inbox_update_source(sid, store.ts(store.now()), **fields)
         return health
     except SourceAuthError as exc:
         logger.warning("inbox: source %s needs sign-in again", sid)
@@ -456,6 +532,7 @@ async def _triage(source_id: str, candidates: list[Candidate],
                   quiet: frozenset[str] = frozenset()) -> int:
     from database import db
     context = await _context(source_id)
+    candidates, raised = await _history_floor(source_id, candidates)
     done = 0
     for i in range(0, len(candidates), TRIAGE_BATCH):
         batch = candidates[i:i + TRIAGE_BATCH]
@@ -482,11 +559,33 @@ async def _triage(source_id: str, candidates: list[Candidate],
                 meta = json.loads(item.get("meta") or "{}")
                 meta["needs_action"] = bool(res.needs_action) and lane is not Lane.REPLY
                 meta["due"] = str(res.due or "")[:10]
+                if res.id in raised:
+                    meta["floor_reason"] = triage.FLOOR_REPLIED_RECENTLY
+                else:
+                    meta.pop("floor_reason", None)
                 fields["meta"] = json.dumps(meta, ensure_ascii=False)
             await db.inbox_update_item(res.id, stamp, **fields)
             await db.inbox_close_if_answered(res.id, stamp)
             done += 1
     return done
+
+
+async def _history_floor(source_id: str, candidates: list[Candidate]) -> tuple[list[Candidate], set[str]]:
+    """``triage.history_floor`` over the authors the person replied to on this source in the
+    last ``triage.HISTORY_DAYS`` days: one store query for the whole pull, before any model
+    call. A failing query leaves the floors as the rules set them."""
+    from database import db
+    authors = [c.message.author_id for c in candidates
+               if c.rule_lane is Lane.REPLY and (c.message.is_direct or c.message.mentions_me)]
+    if not authors:
+        return candidates, set()
+    since = store.ts(store.now() - timedelta(days=triage.HISTORY_DAYS))
+    try:
+        replied = await db.inbox_replied_authors(source_id, authors, since)
+    except Exception as exc:  # noqa: BLE001 — triage still runs, with the rules' floors
+        logger.warning("inbox: reply history of source %s unreadable (%s)", source_id, type(exc).__name__)
+        return candidates, set()
+    return triage.history_floor(candidates, replied)
 
 
 def _covers_exactly(batch: list[Candidate], results: list[TriageResult]) -> bool:

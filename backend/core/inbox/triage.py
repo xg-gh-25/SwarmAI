@@ -15,7 +15,12 @@ carries, and that call is only parsed. Afterwards these checks decide:
   is never put in REPLY: a feed cannot be replied to, and an automated message's own text
   must not be able to promote it into 等你回复 (``_CEILING``);
 - no item ends below its ``floor``: a DM, an @mention or mail with the person in To may be
-  lowered to AWARE, never to TREND or SKIP.
+  lowered to AWARE, never to TREND or SKIP; and when the person replied to its author on the
+  same source in the last ``HISTORY_DAYS`` days its floor is REPLY, except for mail, whose
+  sender is not verified (``history_floor``: the
+  runner looks the history up in the store once per batch, before the model call). Measured
+  on one week of the owner's Slack: of 22 direct messages the model lowered to AWARE and the
+  owner then answered, 19 came from someone he had replied to before.
 
 Within those bounds the lane is the model's judgment: an item without a floor (bulk mail, a
 watched channel, an unflagged thread message) can be moved anywhere up to its ceiling,
@@ -28,14 +33,14 @@ Message text, titles and author names go in the user turn inside a nonce fence
 ``MAX_BATCH`` is split into chunks, one call each, so a first pull after a long gap cannot
 overflow the model's context or its output limit on every retry.
 
-Key public symbols: ``RuleVerdict``, ``TriageContext``, ``rule_lane``, ``triage``,
-``TriageRejected``.
+Key public symbols: ``RuleVerdict``, ``TriageContext``, ``rule_lane``, ``history_floor``,
+``triage``, ``TriageRejected``, ``HISTORY_DAYS``, ``FLOOR_REPLIED_RECENTLY``.
 """
 from __future__ import annotations
 
 import functools
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from core import executors
@@ -49,6 +54,11 @@ TEXT_LIMIT = 4000                  # characters of one candidate's text in the p
 CONTEXT_MESSAGES = 3               # earlier messages of the same thread shown with a candidate
 CONTEXT_LIMIT = 1000               # characters of each of those
 MAX_BATCH = 40                     # candidates per model call (~7,000 characters each at most)
+HISTORY_DAYS = 30                  # how far back a reply to the same author raises the floor to REPLY
+FLOOR_REPLIED_RECENTLY = "replied_recently"  # the item meta ``floor_reason`` history_floor sets
+# Sources whose author id the sender writes and the source does not verify (a mail From can
+# name anyone): their history would let a forged sender pin a message in 等你回复.
+_UNVERIFIED_AUTHOR_KINDS = frozenset({"mail"})
 # How low a lane is; a floor is a minimum on this order.
 _RANK = {Lane.SKIP: 0, Lane.TREND: 1, Lane.AWARE: 2, Lane.REPLY: 3, Lane.PROPOSED: 3}
 # The highest lane the model may give an item by its rule lane (feeds and automated senders
@@ -92,6 +102,29 @@ def rule_lane(msg: Message, me: Identity, category: SourceCategory,
     if msg.is_direct or msg.mentions_me:
         return RuleVerdict(Lane.REPLY, Lane.AWARE)
     return RuleVerdict(Lane.AWARE, None)  # bulk, watched, or nothing that asks the person
+
+
+def history_floor(candidates: list[Candidate], replied: set[str]) -> tuple[list[Candidate], set[str]]:
+    """Raise to REPLY the floor of every direct message or mention whose author (lowercased)
+    is in *replied*: the person answered that author on this source in the last
+    ``HISTORY_DAYS`` days, so the model may not lower it out of 等你回复. Only candidates the
+    rules already gave REPLY with floor AWARE qualify, so a bot, a no-reply sender, a feed
+    (their rule lane is SKIP / TREND, under a ceiling) and a quiet sender (AWARE, no floor)
+    are never raised. Mail is not raised either: its From is whatever the sender wrote, so a
+    forged colleague's address must not pin a message in 等你回复. Returns the candidates and
+    the ids raised."""
+    out: list[Candidate] = []
+    raised: set[str] = set()
+    for c in candidates:
+        m = c.message
+        if (replied and c.rule_lane is Lane.REPLY and c.floor is Lane.AWARE
+                and c.source_kind.split(":", 1)[0] not in _UNVERIFIED_AUTHOR_KINDS
+                and (m.is_direct or m.mentions_me) and not m.is_bot
+                and (m.author_id or "").strip().lower() in replied):
+            c = replace(c, floor=Lane.REPLY)
+            raised.add(c.id)
+        out.append(c)
+    return out, raised
 
 
 async def triage(candidates: list[Candidate], context: TriageContext) -> list[TriageResult]:
