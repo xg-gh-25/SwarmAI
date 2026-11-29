@@ -108,9 +108,12 @@ def facts(*, project_dir: Path | None, project: str, repo: str, root: Path, base
         fmap = files.load_folder(folder)
     except files.FeatureMapError as exc:
         payload["error"] = str(exc)[:600]
-        # this run made it invalid (it changed the folder): blocking; else listed
-        payload["error_blocks"] = bool(brain_changes) or bool(folder_rel) and any(
-            p == folder_rel or p.startswith(folder_rel + "/") for p in changed)
+        # this run made it invalid (it changed the folder): blocking; else listed. A schema
+        # newer than this install reads is never the run's fault: it runs on an older
+        # SwarmAI (a Hive behind the Host), so it is listed: the walks are not replayed there
+        payload["error_blocks"] = not isinstance(exc, files.NewerSchemaError) and (
+            bool(brain_changes) or bool(folder_rel) and any(
+                p == folder_rel or p.startswith(folder_rel + "/") for p in changed))
         return payload
     aff = reach.affected(fmap, changed, root=root, folder_rel=folder_rel,
                          folder_changes=brain_changes)
@@ -185,8 +188,10 @@ def report_lines(facts_list: Sequence[Mapping[str, Any]]) -> list[str]:
     for repo, p in sorted(latest.items()):
         mode = "" if p.get("blocking", True) else " (blocking off: listed only)"
         lines.append(f"**{_text(repo, 120)}**{mode}:")      # never a line-leading heading
-        if p.get("error"):
+        if p.get("error") and p.get("error_blocks", True):
             lines.append(f"- the feature checks could not be decided: {_text(p['error'], 600)}")
+        elif p.get("error"):
+            lines.append(f"- not checked here, listed only: {_text(p['error'], 600)}")
         rows = p.get("rows") or []
         for r in rows:
             mark = {"pass": "✓", "fail": "✗", "flaky": "~", "not_run": "–"}.get(r.get("result"), "?")

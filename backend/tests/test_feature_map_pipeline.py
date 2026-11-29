@@ -3,6 +3,8 @@ TEST note names the command only with a map (R7.1, R9.1), and the REPORT and run
 carry the evidence and changed expectations (R7.5)."""
 from __future__ import annotations
 
+import re
+
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -186,6 +188,9 @@ def test_fm1_refuses_unreplayed_and_undecided():
     assert ok and "listed only" in detail
     # a record from before these fields: nothing new to refuse
     assert checks._feature_check(_ctx([_payload()]))[0]
+    # a folder this SwarmAI cannot read and the run did not break: passes, and says so
+    ok, detail = checks._feature_check(_ctx([_payload(error_blocks=False, error="schema: is 999, newer")]))
+    assert ok and "not run here" in detail and "listed only" in detail
 
 
 def test_facts_folder_error_blocks_only_when_the_run_changed_it(tmp_path, app_data):  # noqa: F811
@@ -200,6 +205,19 @@ def test_facts_folder_error_blocks_only_when_the_run_changed_it(tmp_path, app_da
     theirs = pipeline.facts(changed=["site/index.html"], **common)
     assert theirs["error"] and theirs["error_blocks"] is False, "invalid before the run: listed"
 
+
+
+def test_facts_a_newer_schema_is_listed_even_when_the_run_changed_the_folder(tmp_path, app_data):  # noqa: F811
+    """A Hive behind the Host reads an older schema than the repo declares; the folder is not
+    wrong there, so the run's feature check lists it and does not block."""
+    root = make_repo(tmp_path / "r", specs={"title.spec.ts": SPEC}, features=FEATURES)
+    base = git(root, "rev-parse", "HEAD")
+    fy = root / ".swarmai/features/features.yaml"
+    fy.write_text(re.sub(r"(?m)^schema: *\d+", "schema: 999", fy.read_text()))
+    common = dict(project_dir=None, project="B", repo="app", root=root, base=base,
+                  code_tree=TREE, run_id="run_x", blocking=True)
+    mine = pipeline.facts(changed=[".swarmai/features/features.yaml"], **common)
+    assert "newer than this SwarmAI reads" in mine["error"] and mine["error_blocks"] is False
 
 def test_unreplayed_leaves_out_quarantined():
     payload = {"missing": [{"feature": "a", "quarantined": False},

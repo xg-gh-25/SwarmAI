@@ -100,8 +100,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from core.carriers.base import (AGENTCORE, DIAGNOSTICS, FEATURES_SCHEMA, TIER_ELASTIC, LocationUnavailable,
-                                Needs, Offer, RunHandle, current_handle, features_below, rounds_of)
+from core.carriers.base import (AGENTCORE, DIAGNOSTICS, TIER_ELASTIC, LocationUnavailable,
+                                Needs, Offer, RunHandle, current_handle, rounds_of)
 from core.swarm_out import SwarmOutError
 
 logger = logging.getLogger(__name__)
@@ -945,27 +945,10 @@ def image_behind(image: Optional[str], host_tag: str) -> bool:
     """Whether a runtime on image tag *image* runs another version than this Host (tag
     *host_tag*, ``hive/agentcore_provisioner._host_version``). Another build of the same
     version is not refused here, as an EC2 Hive of another build is not: the standby round
-    moves it to the image of the Host's build once one is published, and a task whose
-    Feature Map walks need what only that build reads goes elsewhere (``features_blocked``)."""
+    moves it to the image of the Host's build once one is published."""
     from core import build_identity
     return build_identity.display_version((image or "").removeprefix("v")) != \
         build_identity.display_version(host_tag)
-
-
-def features_blocked(needs: Optional[Needs], image: Optional[str] = None) -> Optional[str]:
-    """``features_schema`` when the runtime cannot read the features schema the task's repo
-    declares: on the image of this Host's build it reads what the Host reads; on any other
-    tag (the version's own image, another build) it reads what its version reads
-    (core/feature_map/files ``schema_read_by``: a version older than the schema's first
-    release, or one it cannot compare, reads schema 1)."""
-    from core import build_identity
-    from core.feature_map.files import SCHEMA_MAJOR, schema_read_by
-    tag = (image or "").removeprefix("v")
-    if image is None or tag == _host_version():
-        reads = SCHEMA_MAJOR
-    else:
-        reads = schema_read_by(build_identity.display_version(tag))
-    return FEATURES_SCHEMA if features_below(reads, needs) else None
 
 
 class AgentCoreLocation:
@@ -1221,8 +1204,7 @@ class AgentCoreCarrier:
     async def offers(self, needs: Needs) -> list[Offer]:
         """One tier-2 offer per runtime in an account this Host can manage; blocked
         ``not_ready`` / ``image_version`` / ``at_quota`` / ``unreachable`` when it cannot
-        take a run now, ``features_schema`` when the task's repo needs a newer features schema
-        than this Host's build reads (placement decides, and records why)."""
+        take a run now (placement decides, and records why)."""
         out: list[Offer] = []
         for inst, acct in await _location_rows():
             arn = parse_runtime_arn(inst.get("runtime_arn"))
@@ -1239,7 +1221,7 @@ class AgentCoreCarrier:
             out.append(Offer(carrier=AGENTCORE, location_id=loc.id, name=loc.name, tier=TIER_ELASTIC,
                              open_runs=got["active"] or 0, start_s=START_S, reaches_private=self.reaches_private,
                              brain_lock_scope=self.brain_lock_scope,
-                             blocked=got["blocked"] or features_blocked(needs, got["image"])))
+                             blocked=got["blocked"]))
         return out
 
     def location(self, location_id: str) -> AgentCoreLocation:

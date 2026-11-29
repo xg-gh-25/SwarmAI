@@ -1024,10 +1024,9 @@ def _host_build(monkeypatch, commit_char: str) -> str:
 
 def test_a_runtime_of_another_build_is_updated_to_the_hosts_build(world, monkeypatch):
     """Same version, another build: the standby round updates the runtime to the image of the
-    Host's build (tag <version>-b<id>) through the update path a version change takes; until
-    then it takes only tasks whose Feature Map walks it can read (schema unknown: 1), and the
-    settings page shows versions, never tags."""
-    from core.carriers.base import FEATURES_SCHEMA, Needs
+    Host's build (tag <version>-b<id>) through the update path a version change takes; it
+    takes tasks meanwhile, and the settings page shows versions, never tags."""
+    from core.carriers.base import Needs
     asyncio.run(world.elastic.reconcile())                       # on, at 2.5.5 (no build known)
     tag = _host_build(monkeypatch, "a")
     monkeypatch.setattr(ac, "_session_for", lambda acct, region, purpose: FakeSession(world))
@@ -1035,8 +1034,6 @@ def test_a_runtime_of_another_build_is_updated_to_the_hosts_build(world, monkeyp
     car = ac.AgentCoreCarrier()
     (offer,) = asyncio.run(car.offers(Needs()))
     assert offer.blocked is None
-    (offer,) = asyncio.run(car.offers(Needs(features_schema=2)))
-    assert offer.blocked == FEATURES_SCHEMA
     (h,) = asyncio.run(world.elastic.status())["hives"]
     assert h["up_to_date"] is False and h["image_version"] == "2.5.5"
 
@@ -1044,7 +1041,7 @@ def test_a_runtime_of_another_build_is_updated_to_the_hosts_build(world, monkeyp
     (row,) = _rows(world.db)
     assert row["status"] == "ready" and row["version"] == tag
     _assert_size(world.control.updates[-1], f"{PUBLIC_IMAGE}:{tag}@{DIGEST}")
-    (offer,) = asyncio.run(car.offers(Needs(features_schema=2)))
+    (offer,) = asyncio.run(car.offers(Needs()))
     assert offer.blocked is None
     got = asyncio.run(world.elastic.status())
     (h,) = got["hives"]

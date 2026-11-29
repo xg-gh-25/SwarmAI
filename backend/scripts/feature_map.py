@@ -108,13 +108,15 @@ def _run_facts(run_id: str, root: Path) -> dict[str, Any]:
             "since": since}
 
 
-def _load(folder: Path | None) -> tuple[files.FeatureMap | None, str]:
+def _load(folder: Path | None) -> tuple[files.FeatureMap | None, str, bool]:
+    """(map, error, newer): *newer* when the folder declares a schema newer than this
+    SwarmAI reads (a Hive behind the Host), which is not a fault of the folder."""
     if folder is None:
-        return None, "no feature folder for this checkout (run `where` to create one)"
+        return None, "no feature folder for this checkout (run `where` to create one)", False
     try:
-        return files.load_folder(folder), ""
+        return files.load_folder(folder), "", False
     except files.FeatureMapError as exc:
-        return None, str(exc)
+        return None, str(exc), isinstance(exc, files.NewerSchemaError)
 
 
 def _select(fmap: files.FeatureMap, ids: list[str]) -> tuple[list[files.Feature], list[str]]:
@@ -206,7 +208,7 @@ def _base_replay(root: Path, base: str, fmap_rel: str | None, folder: Path, fail
         return []
     try:
         base_folder = wt / fmap_rel if fmap_rel else folder
-        bmap, _err = _load(base_folder)
+        bmap, _err, _newer = _load(base_folder)
         if bmap is None:
             return []
         feats = [f for f in (bmap.feature(fid) for fid in failed) if f]
@@ -275,8 +277,14 @@ def main(argv: list[str] | None = None) -> int:
     folder, mode = (files.location(project_dir, repo, root) if project_dir
                     else ((root / files.REPO_FOLDER, "repo")
                           if (root / files.REPO_FOLDER / "features.yaml").is_file() else (None, "none")))
-    fmap, error = _load(folder)
+    fmap, error, newer = _load(folder)
     out.update(folder=str(folder) if folder else None, mode=mode)
+    if fmap is None and newer:
+        # this SwarmAI is older than the folder: nothing here can replay it, and the run's
+        # feature check lists it (core/feature_map/pipeline ``facts``); not a failure
+        out.update(ok=True, listed=error, results=[])
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
     if fmap is None:
         out.update(ok=False, error=error, results=[])
         print(json.dumps(out, ensure_ascii=False))

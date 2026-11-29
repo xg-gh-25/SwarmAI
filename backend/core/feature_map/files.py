@@ -20,8 +20,8 @@ Where the folder lives (design §4.4) is decided once per binding and recorded o
   person asked to keep it out of the repo).
 
 ``location()`` is the one resolver every reader uses; ``choose_location()`` records the
-first value by that rule. Exports: FeatureMapError, Feature, Target, FeatureMap,
-load_folder, location, choose_location, declared_schema, content_hash, REPO_FOLDER.
+first value by that rule. Exports: FeatureMapError, NewerSchemaError, Feature, Target, FeatureMap,
+load_folder, location, choose_location, content_hash, REPO_FOLDER.
 """
 from __future__ import annotations
 
@@ -40,12 +40,6 @@ from typing import Any, Mapping, Optional
 import yaml
 
 SCHEMA_MAJOR = 2
-#: the first release that reads each features.yaml schema above 1. An install whose version is
-#: at least this one reads that schema, so a Host can judge a location by its version when it
-#: does not run the Host's own build (core/carriers/agentcore ``features_blocked``). Raising
-#: SCHEMA_MAJOR adds an entry here with the release that will ship it; until then that schema
-#: is read only where the Host's build runs.
-SCHEMA_SINCE: dict[int, str] = {2: "2.6.0"}
 _SCHEMA_2_KEYS = ("ignore", "owns")   # what schema 2 adds
 REPO_FOLDER = ".swarmai/features"
 BRAIN_FOLDER = ".artifacts/feature-map"
@@ -59,6 +53,11 @@ class FeatureMapError(ValueError):
     def __init__(self, file: str, key: str, problem: str):
         self.file, self.key, self.problem = file, key, problem
         super().__init__(f"{file}: {key}: {problem}")
+
+
+class NewerSchemaError(FeatureMapError):
+    """features.yaml declares a schema newer than this install reads: the folder is not
+    wrong, this SwarmAI is older than it (a Hive behind the Host)."""
 
 
 @dataclass(frozen=True)
@@ -190,7 +189,7 @@ def _schema(value: Any, file: str) -> None:
     if not isinstance(value, int) or value < 1:
         raise FeatureMapError(file, "schema", "must be a positive integer")
     if value > SCHEMA_MAJOR:
-        raise FeatureMapError(file, "schema", f"is {value}, newer than this SwarmAI reads "
+        raise NewerSchemaError(file, "schema", f"is {value}, newer than this SwarmAI reads "
                               f"({SCHEMA_MAJOR}); update SwarmAI")
 
 
@@ -431,25 +430,6 @@ def location(project_dir: Path | None, repo: str | None, root: Path) -> tuple[Pa
     return None, "none"
 
 
-def declared_schema(project_dir: Path | None, repo: str | None, root: Path) -> int | None:
-    """The schema *repo*'s feature folder (``location``) declares in features.yaml when it
-    holds at least one feature (a walk to replay), else None: what a Hive must read to replay
-    it (core/swarm_out). Reads that one file, without validating the rest; never raises."""
-    try:
-        folder, _mode = location(project_dir, repo, Path(root))
-        if folder is None:
-            return None
-        doc = yaml.safe_load((folder / "features.yaml").read_text(encoding="utf-8"))
-    except (OSError, ValueError, yaml.YAMLError):
-        return None
-    if not isinstance(doc, Mapping):
-        return None
-    schema, features = doc.get("schema"), doc.get("features")
-    if isinstance(schema, bool) or not isinstance(schema, int) or schema < 1:
-        return None
-    return schema if isinstance(features, list) and features else None
-
-
 def rule(project_dir: Path, repo: str) -> str:
     """The first location by checkout kind: ``brain`` for a managed mirror, ``repo``
     for a working checkout (``local``, ``repos_dir``), and ``repo`` when the kind cannot
@@ -492,23 +472,3 @@ def _record(project_dir: Path, repo: str, value: str) -> None:
         yaml.safe_dump(doc, fh, sort_keys=False, allow_unicode=True)
     os.replace(tmp, path)
 
-
-def _version_key(version: str) -> Optional[tuple[int, ...]]:
-    try:
-        return tuple(int(p) for p in version.removeprefix("v").split("."))
-    except ValueError:
-        return None
-
-
-def schema_read_by(version: Optional[str]) -> int:
-    """The highest features.yaml schema a release *version* (``2.6.0``, no build suffix) reads,
-    from SCHEMA_SINCE; 1 when the version is not one this can compare."""
-    have = _version_key(version) if isinstance(version, str) else None
-    if have is None:
-        return 1
-    reads = 1
-    for schema, since in SCHEMA_SINCE.items():
-        need = _version_key(since)
-        if need is not None and have >= need and schema <= SCHEMA_MAJOR:
-            reads = max(reads, schema)
-    return reads

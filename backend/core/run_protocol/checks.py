@@ -404,6 +404,8 @@ def _feature_check(context: CheckContext) -> Result:
                               + (", not decided" if undecided else "")
                               + " (blocking off: listed only)")
             continue
+        if payload.get("error") and not undecided:
+            listed.append(f"{repo}: feature checks not run here ({str(payload.get('error'))[:200]}), listed only")
         if n_fail:
             problems.append(f"{repo}: {n_fail} reached feature walk(s) failed on this tree; "
                             "fix the product or, if the change meant it, the walk, then "

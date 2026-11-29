@@ -982,8 +982,8 @@ async def get_admission_state_endpoint():
         # for an install without one): a Host updates a Hive whose build is not its own,
         # also under the same version string (core/hive_idle)
         "build": await asyncio.to_thread(build_identity.current),
-        # the features.yaml schema this daemon reads (core/feature_map/files): a Host sends
-        # a task whose repo has Feature Map walks only where they can be read (core/swarm_out)
+        # the features.yaml schema this daemon reads (core/feature_map/files): no longer read by
+        # placement; kept because an older Host still sends a task only where its walks can be read
         "features_schema": FEATURES_SCHEMA,
         **(await _ssh_machine_state()),
     }

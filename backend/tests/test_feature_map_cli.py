@@ -325,3 +325,15 @@ def test_a_bad_command_line_exits_2_with_its_usage(capsys):
     with pytest.raises(SystemExit) as e:
         feature_map.main(["frobnicate"])
     assert e.value.code == 2 and "usage: feature_map" in capsys.readouterr().err
+
+
+def test_replay_on_a_newer_schema_is_listed_and_exits_zero(tmp_path, app_data, capsys):  # noqa: F811
+    """A Hive behind the Host cannot read the repo's feature folder: the replay the run's
+    TEST step names is not a failure there (the run's feature check lists it)."""
+    import re
+    root = make_repo(tmp_path / "r", specs={"title.spec.ts": SPEC}, features=FEATURES)
+    fy = root / ".swarmai/features/features.yaml"
+    fy.write_text(re.sub(r"(?m)^schema: *\d+", "schema: 999", fy.read_text()))
+    code = cli.main(["replay", "--repo-root", str(root), "--project", "B", "--repo", "app"])
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert code == 0 and out["ok"] is True and "newer than this SwarmAI reads" in out["listed"]
