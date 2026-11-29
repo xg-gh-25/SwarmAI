@@ -25,16 +25,22 @@
   when no value came (``runner.backoff_delay``); ``rate_limit_from_text`` reads one from an
   error text, ``parse_retry_after`` from a header value.
 - Address helpers for mail: ``parse_address``, ``domain_of``.
+- Sign-in hints for MCP-backed sources: ``auth_fix_for`` (from the server's own error text);
+  ``signin_like`` / ``likely_signin_fix`` for failures that most likely mean an expired
+  sign-in without saying so (an ``McpTimeout``: a server whose company sign-in expired often
+  hangs), read from the server's own MCP configuration.
 
 Key public symbols: ``ReadToolRefused``, ``ToolGate``, ``Deadline``, ``BudgetExhausted``,
 ``normalize_text``, ``matches_sent``, ``strip_mail_quotes``, ``parse_address``,
 ``domain_of``, ``parse_time``, ``SourceUnavailable``, ``RateLimited``, ``rate_limit_from_text``,
-``parse_retry_after``, ``DEFAULT_PULL_BUDGET_S``, ``auth_fix_for``,
+``parse_retry_after``, ``DEFAULT_PULL_BUDGET_S``, ``auth_fix_for``, ``signin_like``,
+``likely_signin_fix``,
 ``source_text`` (the sources' card text in the app's language).
 """
 from __future__ import annotations
 
 import html
+import logging
 import re
 import time
 from contextlib import contextmanager
@@ -42,6 +48,8 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from email.utils import parseaddr, parsedate_to_datetime
 from typing import Any, Iterator, Mapping, Optional
+
+logger = logging.getLogger(__name__)
 
 MATCH_CHARS = 80
 DEFAULT_PULL_BUDGET_S = 120.0   # one pull's time budget when the source's options set none
@@ -330,6 +338,8 @@ def looks_like_auth_failure(text: str) -> bool:
 _TEXT_EN = {
     "mcp_mwinit": "Run mwinit -f, then click Retry",
     "mcp_relogin": 'Sign in to MCP server "{server}" again, then click Retry',
+    "mcp_renew_env": 'Put a new {keys} in the MCP configuration of "{server}", then click Retry',
+    "mcp_likely_signin": 'Most likely the sign-in of MCP server "{server}" expired. {fix}',
     "gh_install": "Install the GitHub CLI (gh) and run gh auth login",
     "gh_feed_only": ("This GitHub token cannot read notifications (a fine-grained PAT or a GitHub "
                      "App token), so only trends are shown; sign in with gh auth login (classic "
@@ -352,6 +362,8 @@ _TEXT_EN = {
 _TEXT_ZH = {
     "mcp_mwinit": "运行 mwinit -f 后点重试",
     "mcp_relogin": "重新登录 MCP server「{server}」后点重试",
+    "mcp_renew_env": "在 MCP server「{server}」的配置里换上新的 {keys} 后点重试",
+    "mcp_likely_signin": "最可能是 MCP server「{server}」的登录过期了。{fix}",
     "gh_install": "安装 GitHub CLI（gh）并运行 gh auth login",
     "gh_feed_only": ("这个 GitHub token 读不了通知（fine-grained PAT 或 GitHub App token），只能看趋势；"
                      "用 gh auth login 换成经典登录后才能收到 @ 和 review 请求"),
@@ -383,3 +395,62 @@ def auth_fix_for(text: str, server_id: str) -> str:
     if any(word in low for word in _MIDWAY_WORDS):
         return source_text("mcp_mwinit")
     return source_text("mcp_relogin", server=server_id)
+
+
+def signin_like(exc: BaseException, text: str = "") -> bool:
+    """A failure an expired sign-in of an MCP server most likely explains: an ``McpTimeout``
+    in the exception or its cause chain (a server whose company sign-in expired often hangs
+    instead of refusing), or an error text ``looks_like_auth_failure``."""
+    from core.mcp_stdio_client import McpTimeout
+    seen: set[int] = set()
+    cur: Optional[BaseException] = exc
+    while cur is not None and id(cur) not in seen and len(seen) < 8:
+        if isinstance(cur, McpTimeout):
+            return True
+        seen.add(id(cur))
+        cur = cur.__cause__ or cur.__context__
+    return looks_like_auth_failure(text or str(exc))
+
+
+# an env name that holds a credential the person renews by hand (shown by name, never its value)
+_CREDENTIAL_ENV = re.compile(r"(TOKEN|COOKIE|SECRET|PASSWORD|PASSWD|API_?KEY|CREDENTIAL|SESSION)", re.I)
+
+
+def _signs_in_with_midway(spec: Any) -> bool:
+    """The server's own configuration says it signs in with Midway: its command's name, its
+    args or its env (names and values; never shown) name it, or its command lives in a Builder Toolbox
+    install (a ``.toolbox`` directory) on a machine with a Midway sign-in (``~/.midway``).
+    ``.toolbox`` alone is a generic directory name, so it counts only with ``~/.midway``."""
+    import shutil
+    from pathlib import Path
+    words = [Path(spec.command).name, *spec.args, *spec.env.keys(), *spec.env.values()]
+    if any(w in str(part).lower() for part in words for w in _MIDWAY_WORDS):
+        return True
+    command = shutil.which(spec.command) or spec.command
+    try:
+        in_toolbox = ".toolbox" in Path(command).expanduser().parts
+        return in_toolbox and (Path.home() / ".midway").is_dir()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def likely_signin_fix(server_id: str) -> str:
+    """The line for an MCP-backed source whose pulls time out or look like a refused sign-in:
+    the most likely cause is an expired sign-in of that server, and how to renew it, read from
+    the server's own MCP configuration (``mcp_stdio_client.resolve_server``): run the Midway
+    sign-in for a Midway-authenticated server, put in a new value of its credential env
+    variable(s) when it has any (named, never shown), else sign the server in again.
+    Blocking (reads the MCP configuration files): call it on the Inbox pool. Never raises."""
+    renew = source_text("mcp_relogin", server=server_id)
+    try:
+        from core.mcp_stdio_client import resolve_server
+        spec = resolve_server(server_id)
+        if _signs_in_with_midway(spec):
+            renew = source_text("mcp_mwinit")
+        else:
+            keys = sorted(k for k in spec.env if _CREDENTIAL_ENV.search(k))[:3]
+            if keys:
+                renew = source_text("mcp_renew_env", keys=", ".join(keys), server=server_id)
+    except Exception as exc:  # noqa: BLE001 — no configuration to read: the general line
+        logger.debug("inbox: MCP configuration of %s unreadable (%s)", server_id, type(exc).__name__)
+    return source_text("mcp_likely_signin", server=server_id, fix=renew)[:300]

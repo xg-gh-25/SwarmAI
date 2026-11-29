@@ -219,6 +219,10 @@ class SourceOut(BaseModel):
     fix: str = ""                # the action shown for auth_failed ("运行 mwinit -f")
     last_pull_at: Optional[str] = None
     last_error: str = ""
+    # a failing conversation source that has not pulled for long (core/inbox/health.py): its
+    # last successful pull; None when it is not stalled
+    stalled_since: Optional[str] = None
+    problem: str = ""            # last_error in plain words ("MCP server "x" did not answer in time")
     can_send: bool = False
     detail: str = ""             # "关注 3 个频道", "22 个 feed"
     status_detail: str = ""      # why sending is off (read_only): "邮件发送没开：…"

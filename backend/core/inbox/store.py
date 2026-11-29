@@ -20,9 +20,12 @@ Rules this module keeps:
   a time comparison.
 
 - **A source's explanation of its health** lives in the ``fix`` column: the action for
-  ``auth_failed`` (the source's ``fix``), or, for ``read_only``, the source's
-  ``status_detail()`` (why it cannot send). ``source_out`` shows the first as ``fix`` and
-  the second as ``status_detail``.
+  ``auth_failed`` (the source's ``fix``), for an ``error`` of an MCP server that most likely
+  means an expired sign-in the renewal line the runner read from its MCP configuration
+  (``sources.common.likely_signin_fix``), or, for ``read_only``, the source's
+  ``status_detail()`` (why it cannot send). ``source_out`` shows the first two as ``fix`` and
+  the last as ``status_detail``, plus ``stalled_since`` and ``problem``
+  (``core/inbox/health.py``).
 - **Removing a source** (``delete_source_rows``) removes its row, items, drafts, sends and
   feedback in one write; it refuses while a send of the source is ``reserved`` (the send
   would record its outcome on a removed row). All writes of this process share one write
@@ -423,7 +426,12 @@ def source_out(row: dict, *, feeds: Optional[int] = None,
                latency: Optional[dict] = None) -> dict:
     """A source as ``schemas.inbox.SourceOut`` fields. ``fix`` is shown only for a source
     that needs signing in again or fails; for a read-only source the same column holds its
-    ``status_detail``. ``latency``: the source's entry of ``latency_by_source``."""
+    ``status_detail``. ``latency``: the source's entry of ``latency_by_source``.
+    ``stalled_since`` / ``problem``: when a failing conversation source last pulled, if it is
+    stalled (``core/inbox/health.stalled_since``), and its last error in plain words
+    (``health.plain_problem``)."""
+    from core.inbox import health
+    stalled = health.stalled_since(row)
     me = identity_from_row(row)
     identity = (me.display or (sorted(me.ids)[0] if me.ids else "")) if me else ""
     options = json.loads(row.get("config") or "{}")
@@ -442,6 +450,8 @@ def source_out(row: dict, *, feeds: Optional[int] = None,
         "health": row["health"], "fix": "" if read_only else (row["fix"] or ""),
         "last_pull_at": row["last_pull_at"],
         "last_error": row["last_error"] or "", "can_send": bool(row["can_send"]),
+        "stalled_since": ts(stalled) if stalled is not None else None,
+        "problem": health.plain_problem(row),
         "detail": detail, "status_detail": (row["fix"] or "") if read_only else "",
         "enabled": bool(row["enabled"]),
         "options": {k: v for k, v in options.items() if k in SHOWN_OPTIONS} if isinstance(options, dict) else {},

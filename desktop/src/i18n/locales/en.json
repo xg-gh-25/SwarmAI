@@ -5854,6 +5854,7 @@
         "authFailed": "Sign-in expired",
         "authFailedFix": "Sign-in expired: {{fix}}, then retry",
         "error": "Not updating",
+        "stalledSince": "Not read since {{time}}",
         "retry": "Retry",
         "retried": "Retrying {{name}}",
         "everyMinutes_one": "every {{count}} minute",

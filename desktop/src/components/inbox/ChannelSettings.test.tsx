@@ -14,7 +14,9 @@
  *     read-only source shows why it cannot send; the feed row cannot be removed here;
  *   - every conversation source (not the feed row) lists 不进等你回复的发件人
  *     (`quiet_senders`, what 这个发件人以后都不用回 added); deleting a line and saving
- *     patches the shorter list, which is the undo.
+ *     patches the shorter list, which is the undo;
+ *   - a failing source shows its error in plain words (`problem`, not the raw class text), the
+ *     fix the backend kept, and since when it has not been read only once it stalled.
  *
  * The Inbox service is mocked at the boundary; the page's queries are the real ones.
  */
@@ -245,5 +247,26 @@ describe('Inbox channel settings: a connected source', () => {
     expect(within(feed).queryByTestId('inbox-source-enabled')).toBeNull();
     expect(within(feed).queryByTestId('inbox-source-quiet-input')).toBeNull();
     expect(within(feed).getByTestId('inbox-source-interval')).toHaveValue('21600');
+  });
+
+  it('a stalled source shows since when it has not been read, the problem in plain words and the fix', async () => {
+    svc.sources.mockResolvedValue([
+      source('slack-1', { health: 'error', stalled_since: '2026-11-27T09:39:00.000000+00:00',
+        last_error: 'McpTimeout: work-slack: no answer to tools/call within 30.0s',
+        problem: 'MCP server "work-slack" did not answer in time',
+        fix: 'Most likely the sign-in of MCP server "work-slack" expired. Run mwinit -f, then click Retry' }),
+      source('slack-2', { health: 'error', stalled_since: null, last_error: 'RuntimeError: boom', problem: 'boom' }),
+    ]);
+    setup();
+    await waitFor(() => expect(screen.getAllByTestId('inbox-source-row')).toHaveLength(2));
+    const [stalled, failing] = screen.getAllByTestId('inbox-source-row');
+    const when = new Date('2026-11-27T09:39:00.000000+00:00').toLocaleString();
+    expect(within(stalled).getByTestId('inbox-source-stalled')).toHaveTextContent(`Not read since ${when}`);
+    expect(within(stalled).getByTestId('inbox-source-fix')).toHaveTextContent('Run mwinit -f');
+    expect(stalled).toHaveTextContent('MCP server "work-slack" did not answer in time');
+    expect(stalled).not.toHaveTextContent('tools/call');
+    expect(within(failing).queryByTestId('inbox-source-stalled')).toBeNull();
+    expect(within(failing).queryByTestId('inbox-source-fix')).toBeNull();
+    expect(failing).toHaveTextContent('boom');
   });
 });

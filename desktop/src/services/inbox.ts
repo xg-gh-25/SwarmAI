@@ -177,6 +177,10 @@ export interface SourceOut {
   fix: string;
   last_pull_at: string | null;
   last_error: string;
+  /** A failing conversation source that has not pulled for long: when it last pulled. */
+  stalled_since?: string | null;
+  /** last_error in plain words. */
+  problem?: string;
   can_send: boolean;
   detail: string;
   /** why sending is off (read_only): shown in the channel row */

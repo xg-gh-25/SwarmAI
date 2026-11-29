@@ -5854,6 +5854,7 @@
         "authFailed": "授权过期",
         "authFailedFix": "授权过期：{{fix}} 后重试",
         "error": "没在更新",
+        "stalledSince": "自 {{time}} 起没读到",
         "retry": "重试",
         "retried": "{{name}} 重试中",
         "everyMinutes_one": "每 {{count}} 分钟",

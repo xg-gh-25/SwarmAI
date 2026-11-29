@@ -30,7 +30,15 @@ One pull of a source:
    candidate id being the item's row id. The answer's lane is applied, never below the
    rule's floor and never to PROPOSED (only ``inbox submit`` makes those).
 4. Health: ``SourceAuthError`` -> ``auth_failed`` with its ``fix`` (Needs You shows it),
-   any other error -> ``error``; neither is retried before the next interval. A source
+   any other error -> ``error``; neither is retried before the next interval. An ``error``
+   of an ``mcp:<server>`` source that most likely means an expired sign-in (an
+   ``McpTimeout``, or an auth-like text: ``common.signin_like``) keeps in ``fix`` the line
+   ``common.likely_signin_fix`` reads from that server's MCP configuration (on the Inbox
+   pool); any other ``error`` has an empty ``fix``. Each ``error`` also adds to the source's
+   failing streak (``failing_s``: pull-window time covered by consecutive failed pulls,
+   ``health.streak_seconds``; any other outcome resets it); a conversation source whose
+   streak passes ``health.stall_threshold_s`` is stalled and reaches Needs You. An error
+   with no message keeps its class and code (``health.describe_error``). A source
    that pulls but cannot send is ``read_only``, with its ``status_detail()`` kept in the
    ``fix`` column (the channel row shows why).
 5. Rate limits: a pull the backend rate-limited (``common.RateLimited``, raised, or left on
@@ -73,6 +81,7 @@ import logging
 from datetime import datetime, time as dtime, timedelta
 from typing import Optional
 
+from core.inbox import health as source_health
 from core.inbox import feedback, send, store, triage, trends
 from core.inbox.models import Candidate, Lane, Message, SourceCategory, SourceHealth, TriageResult
 from core.inbox.sources.base import SourceAuthError
@@ -364,7 +373,18 @@ def _rate_limit_note(source_id: str, exc: RateLimited, attempt: datetime) -> str
 
 def _err(exc: BaseException) -> str:
     from channels.egress_redactor import redact_text
-    return redact_text(f"{type(exc).__name__}: {exc}")[:500]
+    return redact_text(source_health.describe_error(exc))[:500]
+
+
+async def _error_fix(row: dict, exc: BaseException, error: str) -> str:
+    """The ``fix`` kept with an ``error``: for an ``mcp:<server>`` source whose failure most
+    likely means an expired sign-in, the renewal line from that server's MCP configuration
+    (a file read, on the Inbox pool); '' for any other failure."""
+    from core.inbox.sources.common import likely_signin_fix, signin_like
+    backend = str(row.get("backend") or "")
+    if not backend.startswith("mcp:") or not signin_like(exc, error):
+        return ""
+    return await store.run_blocking(likely_signin_fix, backend.split(":", 1)[1])
 
 
 async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
@@ -396,13 +416,13 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
         await db.inbox_update_source(
             sid, stamp, cursor=result.cursor if result.cursor is not None else row.get("cursor"),
             me=store.identity_to_json(me), can_send=1 if can_send else 0, health=health,
-            fix=detail, last_error=note, last_pull_at=stamp)
+            fix=detail, last_error=note, last_pull_at=stamp, failing_s=0)
         return health
     except RateLimited as exc:
         # not the person's to fix: no Needs You, the next pull waits. The backend answered,
         # so an earlier ``error`` is over; ``auth_failed`` and ``read_only`` stay as they were
         health = row.get("health") or SourceHealth.OK.value
-        fields: dict = {"last_error": _rate_limit_note(sid, exc, attempt)}
+        fields: dict = {"last_error": _rate_limit_note(sid, exc, attempt), "failing_s": 0}
         if health == SourceHealth.ERROR.value:
             health = (SourceHealth.OK if category is SourceCategory.FEED or row.get("can_send")
                       else SourceHealth.READ_ONLY).value
@@ -413,12 +433,22 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
         logger.warning("inbox: source %s needs sign-in again", sid)
         await db.inbox_update_source(sid, store.ts(store.now()),
                                      health=SourceHealth.AUTH_FAILED.value,
-                                     fix=str(exc.fix or "")[:300], last_error=_err(exc))
+                                     fix=str(exc.fix or "")[:300], last_error=_err(exc), failing_s=0)
         return SourceHealth.AUTH_FAILED.value
     except Exception as exc:  # noqa: BLE001 — retried at the next interval
-        logger.warning("inbox: pull of source %s failed: %s", sid, _err(exc))
+        error = _err(exc)
+        logger.warning("inbox: pull of source %s failed: %s", sid, error)
+        # the failure is recorded first: working out its fix can never lose it
         await db.inbox_update_source(sid, store.ts(store.now()), health=SourceHealth.ERROR.value,
-                                     fix="", last_error=_err(exc))
+                                     fix="", last_error=error,
+                                     failing_s=source_health.streak_seconds(row, attempt, pull_window()))
+        try:
+            fix = await _error_fix(row, exc, error)
+        except Exception as fix_exc:  # noqa: BLE001 — the error stands without a fix line
+            logger.info("inbox: fix of source %s not worked out (%s)", sid, type(fix_exc).__name__)
+            fix = ""
+        if fix:
+            await db.inbox_update_source(sid, store.ts(store.now()), fix=fix)
         return SourceHealth.ERROR.value
     finally:
         if source is not None:

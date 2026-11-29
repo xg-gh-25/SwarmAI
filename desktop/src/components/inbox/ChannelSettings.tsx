@@ -4,7 +4,9 @@
  *
  * The page answers "is each channel working, and what do I change?":
  *   1. the connected sources, one row each (icon, backend, identity, pull interval, health;
- *      a source that is not ok shows its fix and 重试, a read-only one why it cannot send;
+ *      a source that is not ok shows its fix and 重试, a read-only one why it cannot send; a
+ *      failing one its error in plain words, since when it has not been read once it stalled
+ *      (`stalled_since`), and the fix the backend kept;
  *      under it, when the backend has the figures, how long its messages took over the last
  *      7 days: arrival → Inbox and arrival → draft, p50 / p90, `SourceOut.latency`).
  *      Its settings sit behind 设置 (disclosure): pull on/off, interval, Slack watched
@@ -103,7 +105,10 @@ export function ChannelSettings({ onBack, notify }: { onBack: () => void; notify
         : s.health === 'read_only' ? t('ui.InboxOverlay.channels.readOnly')
           : s.health === 'auth_failed'
             ? (s.fix ? t('ui.InboxOverlay.channels.authFailedFix', { fix: s.fix }) : t('ui.InboxOverlay.channels.authFailed'))
-            : (s.last_error || s.fix || t('ui.InboxOverlay.channels.error'));
+            : (s.problem || s.last_error || t('ui.InboxOverlay.channels.error'));
+  // a failing source: since when it has not been read (when it stalled) and the fix the
+  // backend kept for it (for an MCP server that times out: the likely expired sign-in)
+  const failing = (s: SourceOut) => isOn(s) && s.health === 'error';
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" data-testid="inbox-channels">
@@ -134,6 +139,16 @@ export function ChannelSettings({ onBack, notify }: { onBack: () => void; notify
                     {latencyParts(s, t).length > 0 && (
                       <span className="mt-0.5 block truncate text-meta text-[var(--color-text-faint)]" data-testid="inbox-source-latency">
                         {latencyParts(s, t).join(' · ')}
+                      </span>
+                    )}
+                    {failing(s) && s.stalled_since && (
+                      <span className="mt-0.5 block text-small text-[var(--color-text-muted)]" data-testid="inbox-source-stalled">
+                        {t('ui.InboxOverlay.channels.stalledSince', { time: new Date(s.stalled_since).toLocaleString() })}
+                      </span>
+                    )}
+                    {failing(s) && s.fix && (
+                      <span className="mt-0.5 block text-small text-[var(--color-text-muted)]" data-testid="inbox-source-fix">
+                        {s.fix}
                       </span>
                     )}
                     {s.health === 'read_only' && s.status_detail && (

@@ -2122,7 +2122,8 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 24 — hive_instances.active_at: when an EC2 Hive last came up, for its idle stop (2026-11-25)
 # 25 — hive_access: one key per person on an EC2 Hive, hash only (2026-11-26)
 # 26 — Inbox Bot: inbox_owner_feedback + inbox_drafts.evidence (2026-11-29)
-CURRENT_SCHEMA_VERSION = 26
+# 27 — inbox_sources.failing_s: pull-window time of a source's current failing streak (2026-11-29)
+CURRENT_SCHEMA_VERSION = 27
 
 #: Inbox tables (v20, core/inbox/store.py, design docs/design/2026-11-20-inbox.md §5). The
 #: person's own messages: never in a backup (core/backup_manager.L2_TABLES lists what is),
@@ -3906,6 +3907,37 @@ class SQLiteDatabase(BaseDatabase):
                 raise
             logger.info("Migration v26: inbox_owner_feedback, inbox_drafts.evidence")
 
+        if current_version < 27 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 26:
+            # Version 27: inbox_sources.failing_s, the pull-window seconds covered by a
+            # source's current run of failed pulls (core/inbox/health.py: a source failing for
+            # long enough is stalled and reaches Needs You). Written by the runner on each
+            # failed pull, reset by a successful one. Additive only: one nullable column, no
+            # row touched; NULL counts as 0, so an existing failing source starts its streak
+            # at its next failed pull. It was built in parallel with v26 and first numbered
+            # 26 too, so a database a test build took to "v26" by either change gets both
+            # here: every step adds only what is missing.
+            await conn.execute("BEGIN")
+            try:
+                for stmt in _INBOX_DDL:
+                    if "inbox_owner_feedback" in stmt:
+                        await conn.execute(stmt)
+                cols = {r[1] for r in await (await conn.execute(
+                    "PRAGMA table_info(inbox_drafts)")).fetchall()}
+                if cols and "evidence" not in cols:
+                    await conn.execute(
+                        "ALTER TABLE inbox_drafts ADD COLUMN evidence TEXT NOT NULL DEFAULT '[]'")
+                cols = {r[1] for r in await (await conn.execute(
+                    "PRAGMA table_info(inbox_sources)")).fetchall()}
+                if cols and "failing_s" not in cols:   # no table: nothing to add to
+                    await conn.execute("ALTER TABLE inbox_sources ADD COLUMN failing_s REAL")
+                await conn.execute("PRAGMA user_version = 27")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v27: inbox_sources.failing_s")
+
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.
 
@@ -4761,7 +4793,7 @@ class SQLiteDatabase(BaseDatabase):
     # opens) live in core/inbox/store.py. Every UPDATE names its columns from a fixed set.
     INBOX_SOURCE_COLS = ("id", "kind", "backend", "category", "config", "enabled", "interval_s",
                          "cursor", "me", "can_send", "health", "fix", "last_pull_at",
-                         "last_attempt_at", "last_error", "created_at", "updated_at")
+                         "last_attempt_at", "last_error", "failing_s", "created_at", "updated_at")
     INBOX_ITEM_COLS = ("id", "source_id", "external_id", "source_kind", "thread_key", "thread_ref",
                        "origin", "author", "author_id", "received_at", "title", "excerpt", "url",
                        "meta", "lane", "rule_lane", "floor", "priority", "reason", "state",
@@ -4776,7 +4808,7 @@ class SQLiteDatabase(BaseDatabase):
                                  "created_at")
     _INBOX_SOURCE_SET = frozenset(("kind", "backend", "category", "config", "enabled",
                                    "interval_s", "cursor", "me", "can_send", "health", "fix",
-                                   "last_pull_at", "last_attempt_at", "last_error"))
+                                   "last_pull_at", "last_attempt_at", "last_error", "failing_s"))
     _INBOX_ITEM_SET = frozenset(("lane", "priority", "reason", "state", "snooze_until",
                                  "triaged_at", "meta"))
     _INBOX_SEND_SET = frozenset(("status", "external_msg_id", "url", "error", "sent_at"))
