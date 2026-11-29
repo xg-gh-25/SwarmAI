@@ -31,12 +31,15 @@ stops a Bot or reaches Needs You).
 **Reminders** (``reminders_due``): a loop whose due date is today or earlier, or a
 ``waiting`` loop the person has waited on for more than ``WAIT_WORKING_S`` (two working
 days: Monday to Friday time, in local time, the zone the Bot timers use), gets at most one
-reminder a day: one ``notify_self`` (``core.bots.dm``: fields and a link only) for all
-the loops due in the wake and, for each ``waiting`` loop, a follow-up draft through the
-input adapter's ``draft_reply`` (the person sends it). Each is decided by the policy
-(``policy.decide``); a ``remind`` ledger record per attempt says what was done. An action
-that is done, held or refused is settled for the day; one that failed (an error, "not
-done") is tried again at the next wake, at most ``REMIND_ATTEMPTS`` attempts a day.
+reminder a day: one ``notify_self`` for all the loops due in the wake, each loop a line of
+the wake's one message to the person (``executor.send_wake_message``, ``core.bots.dm``:
+fields and a link only) and, for each ``waiting`` loop, a follow-up draft through the
+input adapter's ``draft_reply`` (the person sends it), made after that message. Each is
+decided by the policy (``policy.decide``); a ``remind`` ledger record per attempt, written
+after the message (``executor.settle_reminders``), says what was done: ``notify_self`` is
+done only when the message was delivered with the loop's line in it, else "not done" and
+why. An action that is done, held or refused is settled for the day; one that failed (an
+error, "not done") is tried again at the next wake, at most ``REMIND_ATTEMPTS`` attempts a day.
 
 **For the Inbox Bot's SOP and digest**: ``open_loops(bot_id, now=None)`` returns
 ``{"promised": [...], "waiting": [...]}``, oldest first, each row

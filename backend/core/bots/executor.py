@@ -28,11 +28,17 @@ Open loops (``core.bots.loops``) are written here too: ``run_loop_activity`` rea
 person's own messages with the tool-less reader (``reader.read_own_messages``) and opens
 ``promised`` / ``waiting`` loops, closes the ones the messages answer, and marks each
 thread's queued activity processed (a thread the reader fails on stays queued, and is
-dropped after ``loops.READ_ATTEMPTS``: the wake goes on); ``remind_loops`` gives each due loop its one reminder
-of the day (``notify_self``, and a follow-up ``draft_reply`` for a ``waiting`` loop), each
-action decided by ``policy.decide`` with an empty research context (a thread whose
-recipient class is unknown counts as external), then a ``remind`` record; an action that
-failed is tried again at a later wake, one already settled today is not; ``close_loop`` is the Bot page's close. ``close_item`` never closes a loop.
+dropped after ``loops.READ_ATTEMPTS``: the wake goes on). Each due loop gets its one
+reminder of the day in two steps around the wake's one message: ``remind_loops`` decides
+its ``notify_self`` by ``policy.decide`` with an empty research context and, when allowed,
+puts the loop on the wake's message (``WakeContext.reminders``, a ``ReminderPlan``); after
+the message, ``settle_reminders`` makes the follow-up ``draft_reply`` of a ``waiting`` loop
+(decided the same way; a thread whose recipient class is unknown counts as external) and
+writes the loop's ``remind`` record, whose ``notify_self`` is the message's real outcome:
+the delivery's result when the message was delivered with the loop's line in it, else
+``not done: <why>``. An action that failed (or a message that did not go out) is tried
+again at a later wake that day, one already settled today is not. ``close_loop`` is the
+Bot page's close. ``close_item`` never closes a loop.
 **The permission ladder** (``core.bots.ladder``, design §6.3 and §20, B5) runs here too, on
 the Bot's own machine only (``WakeContext.ladder``: a wake hosted for another machine's Bot
 proposes, demotes and sends nothing automatically, since the evidence, the approved classes
@@ -59,16 +65,19 @@ and the send path are the Host's):
   after an automatic reply reads as a correction), with a ``class_change`` record of why.
 
 **One message per wake** (``send_wake_message``, called at the end of
-``execute_actions`` and, on a wake that ends at the pre-check, by the runner): the
+``execute_actions`` and, on a wake that ends before research, by the runner): the
 person's direct message (``core.bots.dm``: fields and a link, and where a SwarmAI Slack bot
 can receive the click a Send button under a line with a prepared draft, design §18; the
 recipient from the owner resolver, built on the ``bots`` pool) holds the wake's digest (``WakeContext.digest``: what
-needs the person today, design §8.2 A), then each thread to know: the ones ``notify_self``
-named and the ones the person watches (``WakeContext.watched``, §8.2 D). A thread is told
+needs the person today, design §8.2 A), then the open-loop reminders due
+(``WakeContext.reminders``: who, what, due, the action and a link; no draft, and no Send
+button, since a waiting loop's follow-up draft is made after the message), then each thread
+to know: the replies the Bot sent itself, the ones ``notify_self`` named and the ones the
+person watches (``WakeContext.watched``, §8.2 D). A thread is told
 once per set of its facts (``facts_sha``; ``WakeContext.told``, from the ledger's earlier
 delivered messages). Nothing to tell: no message. No owner id, a delivery that fails or
 none set up: nothing is sent and the wake's record says why (``dm``); it never changes the
-input's own state.
+input's own state, and a reminder it carried is not done (``settle_reminders``).
 
 It is also the only writer of the Bot's ledger (``record`` → ``ledger.append_record``;
 a wake writes through its context, ``WakeContext.record``, which for a Bot hosted on
@@ -82,7 +91,8 @@ ledger records too, so they are written here.
 
 Public: ``WakeContext``, ``execute_actions``, ``send_wake_message``, ``facts_sha``,
 ``record``, ``run_measures``, ``close_escalation``, ``close_escalations_for_proposal``,
-``run_loop_activity``, ``remind_loops``, ``close_loop``, ``review_reply_classes``,
+``run_loop_activity``, ``ReminderPlan``, ``remind_loops``, ``settle_reminders``,
+``close_loop``, ``review_reply_classes``,
 ``approve_class``, ``proposal_holds``, ``demote_class``, ``demote_on_corrections``,
 ``reply_class_view``,
 ``auto_origin``, ``MEASURE_TIMEOUT_S``.
@@ -98,7 +108,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
@@ -134,6 +144,8 @@ class WakeContext:
     told: dict[str, str] = field(default_factory=dict)   # thread -> facts sha already told
     dm: Optional[dict] = None                            # what send_wake_message did
     auto_sent: list[str] = field(default_factory=list)   # threads the Bot replied to itself
+    #: the open-loop reminders of this wake (``remind_loops``), until ``settle_reminders``
+    reminders: Optional["ReminderPlan"] = None
     #: where the wake's records and SOP proposals go: this machine's ledger and protected
     #: store, or a hosted Bot's outbox on the machine it runs on (core/bots/hosted), from
     #: which its Host appends them to its own ledger
@@ -292,25 +304,34 @@ _REASON_EN = {"reply": "waits on your reply", "look": "needs something from you"
 _REASON_ZH = {"reply": "在等你回复", "look": "需要你处理"}
 
 
-def _title(ctx: WakeContext, digest_n: int, notice_n: int) -> str:
+def _title(ctx: WakeContext, digest_n: int, notice_n: int, loops_n: int = 0) -> str:
+    """The message's title: the digest's when it has one, else the threads to know; the
+    open-loop reminders it carries are named after it, or alone when there is nothing else."""
     from core.ui_language import text
-    kind = (ctx.digest or {}).get("kind")
+    name = ctx.definition.name
+    kind = (ctx.digest or {}).get("kind") if digest_n else None
     if kind:
-        return text(_TITLE_EN, _TITLE_ZH, kind, name=ctx.definition.name, n=digest_n)
-    return text(_TITLE_EN, _TITLE_ZH, "notice", name=ctx.definition.name, n=notice_n)
+        title = text(_TITLE_EN, _TITLE_ZH, kind, name=name, n=digest_n)
+    elif notice_n or not loops_n:
+        title = text(_TITLE_EN, _TITLE_ZH, "notice", name=name, n=notice_n)
+    else:
+        return text(_TITLE_EN, _TITLE_ZH, "loops", name=name, n=loops_n)
+    return text(_TITLE_EN, _TITLE_ZH, "and_loops", title=title, n=loops_n) if loops_n else title
 
 
 _TITLE_EN = {"morning": "{name} · today, {n} need you", "update": "{name} · today's list changed ({n})",
-             "notice": "{name} · {n} to know"}
+             "notice": "{name} · {n} to know", "loops": "{name} · open loops: {n}",
+             "and_loops": "{title} · open loops: {n}"}
 _TITLE_ZH = {"morning": "{name} · 今天要你处理 {n} 件", "update": "{name} · 今天的清单变了（{n} 件）",
-             "notice": "{name} · {n} 件要知道"}
+             "notice": "{name} · {n} 件要知道", "loops": "{name} · 没闭环的事 {n} 件",
+             "and_loops": "{title} · 没闭环的事 {n} 件"}
 
 
 async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
     """The wake's one message to the person (module docstring); the ``dm`` entry of the
     wake's ledger record, None when there was nothing to tell. Never raises."""
     from core import executors
-    from core.bots.dm import DMUnavailable, build_owner_dm, deliver
+    from core.bots.dm import MAX_ITEMS, DMUnavailable, build_owner_dm, deliver
     # an automatic reply is always told (it is news, whatever was told before), once
     auto = [tid for tid in dict.fromkeys(ctx.auto_sent) if tid in ctx.threads]
     candidates = [t for t in dict.fromkeys([*ctx.notify, *ctx.watched]) if t not in auto]
@@ -321,23 +342,34 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
     in_digest = {it.thread for it in digest["items"]} if digest else set()
     told = [*new, *auto]                # a thread in the digest is told there, once
     new = [tid for tid in new if tid not in in_digest]
+    loops_told = ctx.reminders.told() if ctx.reminders is not None else []
     entry: dict = {"built": False, "delivered": False, "why": "", "result": "",
                    "threads": new, "told": {}, "digest": None}
     if auto:
         entry["auto"] = auto
-    if not new and not digest and not auto:
+    if not new and not digest and not auto and not loops_told:
         ctx.dm = None
         return None
+    digest_n = len(digest["items"]) if digest else 0
     if digest:
         entry["digest"] = {"kind": digest["kind"], "day": digest.get("day"),
                            "threads": [it.thread for it in digest["items"]],
                            "structured": list(digest.get("structured") or [])}
+    if loops_told:
+        # the reminders whose line the message holds in full (each digest item is one line
+        # before them); one folded into "+N more" was not shown, so it is not done
+        entry["reminders"] = [str(loop["item"]) for loop in loops_told[:max(0, MAX_ITEMS - digest_n)]]
+
     def build():
         # the lines and the title read the app language, the resolver the database: off the loop
-        items = _digest_items(ctx) + _auto_dm_items(ctx, auto) + _dm_items(ctx, new)
+        drafts = ctx.reminders.drafts if ctx.reminders is not None else {}
+        items = (_digest_items(ctx)
+                 + [_loop_dm_item(ctx, loop, getattr(drafts.get(str(loop["item"])), "verdict", None)
+                                  == ALLOW) for loop in loops_told]
+                 + _auto_dm_items(ctx, auto) + _dm_items(ctx, new))
         entry["lines"] = len(items)
-        return build_owner_dm(items, title=_title(ctx, len(digest["items"]) if digest else 0,
-                                                  len(new) + len(auto)), bot=ctx.bot_id)
+        return build_owner_dm(items, title=_title(ctx, digest_n, len(new) + len(auto),
+                                                  len(loops_told)), bot=ctx.bot_id)
     try:
         message = await executors.run_in("bots", build)
     except DMUnavailable as exc:
@@ -558,28 +590,26 @@ async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict]
     return rows
 
 
-def _loop_dm_item(ctx: WakeContext, loop: dict):
+def _loop_dm_item(ctx: WakeContext, loop: dict, drafted: bool = False):
+    """A reminder's line in the wake's message: fields and a link, no draft and no
+    ``reply_item`` (a waiting loop's follow-up draft is made after the message, so the line
+    says one follows only when *drafted*: the policy allows it)."""
     from core.bots.dm import DMItem, open_link
-    waiting = loop.get("loop") == "waiting"
-    who = _dm_text(loop.get("to_name") or loop.get("to") or "someone")
-    what = ("waiting for an answer: " if waiting else "you promised: ") + _dm_text(loop.get("what"))
-    return DMItem(who=who, what=what, due=_dm_text(loop.get("due")),
-                  action="follow up (a draft is ready)" if waiting else "deliver it",
+    from core.ui_language import text
+    kind = "waiting" if loop.get("loop") == "waiting" else "promised"
+    action = "drafted_action" if kind == "waiting" and drafted else kind + "_action"
+    who = _dm_text(loop.get("to_name") or loop.get("to") or text(_LOOP_EN, _LOOP_ZH, "someone"))
+    return DMItem(who=who, what=text(_LOOP_EN, _LOOP_ZH, kind) + _dm_text(loop.get("what")),
+                  due=_dm_text(loop.get("due")), action=text(_LOOP_EN, _LOOP_ZH, action),
                   link=open_link(ctx.bot_id, str(loop.get("thread") or "")))
 
 
-async def _notify_loops(ctx: WakeContext, due_loops: list[dict]) -> str:
-    from core.bots.dm import DMUnavailable, build_owner_dm, deliver
-    try:
-        # no reply_item: a waiting loop's follow-up draft is made after this message
-        dm = build_owner_dm([_loop_dm_item(ctx, loop) for loop in due_loops],
-                            title=f"{ctx.definition.name}: open loops", bot=ctx.bot_id)
-    except DMUnavailable as exc:
-        return f"not done: {exc}"
-    result = str(await deliver(dm))
-    # no delivery set up yet (dm.deliver says nothing was sent): not done, so a later
-    # wake that day tries again (loops.REMIND_ATTEMPTS)
-    return f"not done: {result}" if "nothing was sent" in result else result
+_LOOP_EN = {"waiting": "waiting for an answer: ", "promised": "you promised: ",
+            "waiting_action": "follow up", "drafted_action": "follow up (a draft follows in SwarmAI)",
+            "promised_action": "deliver it", "someone": "someone"}
+_LOOP_ZH = {"waiting": "在等回复：", "promised": "你答应过：",
+            "waiting_action": "跟进", "drafted_action": "跟进（催问草稿随后在 SwarmAI 里备好）",
+            "promised_action": "记得兑现", "someone": "某人"}
 
 
 async def _follow_up_draft(ctx: WakeContext, loop: dict, now) -> str:
@@ -598,37 +628,89 @@ async def _follow_up_draft(ctx: WakeContext, loop: dict, now) -> str:
     return await adapter.draft_reply(loops.loop_thread(loop), [note])
 
 
-async def remind_loops(ctx: WakeContext, due_loops: list[dict], now) -> list[dict]:
-    """The one reminder of the day for each loop in *due_loops* (``loops.reminders_due``):
-    one ``notify_self`` for them all and a follow-up draft per ``waiting`` loop, each as
-    the policy decides; a ``remind`` record per loop. Returns one row per loop."""
+@dataclass
+class ReminderPlan:
+    """The open-loop reminders of one wake: every loop due (``loops.reminders_due``), the
+    policy's decision on ``notify_self`` for them, and when they were planned. Kept on the
+    ``WakeContext`` from ``remind_loops`` until ``settle_reminders`` writes their records."""
+    loops: list[dict]
+    notify: Any                     # policy.Decision
+    now: datetime
+    #: the policy's decision on each ``waiting`` loop's follow-up ``draft_reply`` not
+    #: settled today, by loop item (the line says a draft follows only when allowed)
+    drafts: dict = field(default_factory=dict)
+    settled: bool = False
+
+    def told(self) -> list[dict]:
+        """The loops the wake's message tells: ``notify_self`` allowed and not settled
+        today yet."""
+        if self.notify.verdict != ALLOW:
+            return []
+        return [loop for loop in self.loops if "notify_self" not in (loop.get("settled") or ())]
+
+
+def remind_loops(ctx: WakeContext, due_loops: list[dict], now) -> None:
+    """Plan the one reminder of the day for each loop in *due_loops*
+    (``loops.reminders_due``): ``notify_self`` for them all, as the policy decides; when it
+    is allowed, each loop not settled today is a line of the wake's one message
+    (``send_wake_message``). Nothing is sent or recorded here: ``settle_reminders`` writes
+    the records once the message's outcome is known."""
     if not due_loops:
-        return []
-    day = now.date().isoformat()
+        ctx.reminders = None
+        return
     notify = decide({"action": "notify_self"}, {"threads": {}}, {"units": []}, ctx.policy)
-    notified = ""
-    to_notify = [loop for loop in due_loops if "notify_self" not in (loop.get("settled") or ())]
-    if notify.verdict == ALLOW and to_notify:
-        try:
-            notified = str(await _notify_loops(ctx, to_notify))[:300]
-        except Exception as exc:  # noqa: BLE001 — recorded; one failed action never stops the rest
-            logger.warning("bots: %s loop reminder DM failed", ctx.bot_id, exc_info=True)
-            notified = f"error: {type(exc).__name__}"
-    elif notify.verdict == HOLD:
-        notified = "prepared for the person"
+    drafts = {str(loop["item"]): _draft_decision(ctx, loop) for loop in due_loops
+              if loop.get("loop") == "waiting" and "draft_reply" not in (loop.get("settled") or ())}
+    ctx.reminders = ReminderPlan(loops=list(due_loops), notify=notify, now=now, drafts=drafts)
+
+
+def _draft_decision(ctx: WakeContext, loop: dict):
+    """The policy's decision on a waiting loop's follow-up ``draft_reply`` (an input that
+    does not know the recipient class, None, counts as external)."""
+    tid = str(loop.get("thread") or "")
+    return decide({"action": "draft_reply", "thread": tid},
+                  {"threads": {tid: {"external": loop.get("external") is not False,
+                                     "public": bool(loop.get("public"))}}},
+                  {"units": []}, ctx.policy)
+
+
+def _reminder_result(ctx: WakeContext, loop: dict) -> str:
+    """An allowed reminder's ``notify_self`` result: the delivery's result line when the
+    wake's message was delivered with the loop's line in it; else ``not done`` and why, so
+    a later wake that day tries again (``loops.failed_result``, ``REMIND_ATTEMPTS``)."""
+    sent = ctx.dm
+    if not sent:
+        return "not done: the wake's message was not sent"
+    if str(loop.get("item")) not in (sent.get("reminders") or ()):
+        return "not done: the wake's message had no room for it"
+    if sent.get("delivered"):
+        return str(sent.get("result") or "sent")
+    return f"not done: {sent.get('why') or sent.get('result') or 'the message was not sent'}"
+
+
+async def settle_reminders(ctx: WakeContext) -> list[dict]:
+    """After the wake's message (``send_wake_message``): for each loop of the wake's
+    ``ReminderPlan``, a follow-up draft per ``waiting`` loop as the policy decides, and a
+    ``remind`` record whose ``notify_self`` follows the message's real outcome
+    (``_reminder_result``). Returns one row per loop; runs once per plan."""
+    plan = ctx.reminders
+    if plan is None or plan.settled:
+        return []
+    plan.settled = True
+    now, notify = plan.now, plan.notify
+    day = now.date().isoformat()
     rows = []
-    for loop in due_loops:
+    for loop in plan.loops:
         settled = set(loop.get("settled") or ())
-        actions = [] if "notify_self" in settled else \
-            [{"action": "notify_self", "verdict": notify.verdict, "reason": notify.reason,
-              "result": notified}]
+        actions = []
+        if "notify_self" not in settled:
+            result = _reminder_result(ctx, loop) if notify.verdict == ALLOW else \
+                "prepared for the person" if notify.verdict == HOLD else ""
+            actions.append({"action": "notify_self", "verdict": notify.verdict,
+                            "reason": notify.reason, "result": result[:300]})
         if loop.get("loop") == "waiting" and "draft_reply" not in settled:
-            tid = str(loop.get("thread") or "")
-            # an input that does not know the recipient class (None) counts as external
-            draft = decide({"action": "draft_reply", "thread": tid},
-                           {"threads": {tid: {"external": loop.get("external") is not False,
-                                              "public": bool(loop.get("public"))}}},
-                           {"units": []}, ctx.policy)
+            # the decision the message's line was worded from (remind_loops)
+            draft = plan.drafts.get(str(loop["item"])) or _draft_decision(ctx, loop)
             result = ""
             if draft.verdict == ALLOW:
                 try:

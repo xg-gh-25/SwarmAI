@@ -366,7 +366,8 @@ def test_a_hosted_wake_reminds_open_loops_once_a_day_wherever_it_wakes(tmp_path,
     hosted.store_package(BOT, pkg)
     out = asyncio.run(runner.wake(BOT, {"kind": "timer", "value": "08:00"}, workspace=ws, now=now,
                                   hosted=True))
-    # no owner id on a Hive: the reminder's message is not built there, and is tried again
+    # no owner id on a Hive: the wake's message (with the reminder) is not built there, and
+    # the reminder is tried again
     assert out == "quiet"
     kinds = [r["kind"] for r in hosted.records_after(BOT, 0)]
     assert kinds == ["remind", "wake"], kinds

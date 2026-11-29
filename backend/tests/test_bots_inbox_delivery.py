@@ -247,3 +247,81 @@ def test_no_delivery_or_timer_on_non_owner_backend():
     install = main.index("_inbox_bot_input.install()")
     assert gate < install < main.index("# ── Swarm Out bridge"), \
         "the Bot input, resolver and delivery are installed only where the Inbox runner runs"
+
+
+# ── open-loop reminders ride in the wake's one message (design §8.3, §16, §21) ──
+
+def _due_loop(item: str = "p-1", what: str = "send the deck") -> None:
+    from core.bots import executor
+    executor.record(ib.BOT, "open", item=item, loop="promised", thread=f"slack-1:{item}",
+                    input="inbox", what=what, to="U0PRIYA02", to_name="Priya", title="Launch",
+                    due="2026-11-28", since="2026-11-25T02:00:00+00:00", external=False,
+                    public=False)
+
+
+async def _morning(ws, hour: int = 9) -> str:
+    """A timer wake on TODAY at *hour* local time (a digest is due on every timer wake)."""
+    from datetime import datetime, timedelta, timezone
+    now = datetime(2026, 11, 29, hour, 0, tzinfo=timezone(timedelta(hours=8)))
+    return await runner.wake(ib.BOT, {"kind": "timer", "value": "08:30"}, workspace=ws,
+                             today=TODAY, now=now)
+
+
+async def _nothing_pending():
+    """An earlier wake saw every stored item (its cursor is in the ledger): no research."""
+    from core.bots.executor import record
+    _threads, cursor = await bot_input.InboxAdapter().pending(ib.BOT, None)
+    record(ib.BOT, "wake", wake="w0", trigger={"kind": "manual"}, outcome="done",
+           reason="earlier", cursors={"inbox": cursor})
+
+
+def _reminds():
+    return [r for r in ledger.read_ledger(ib.BOT) if r["kind"] == "remind"]
+
+
+async def test_a_due_reminder_rides_in_the_digest_message(tmp_path, monkeypatch):
+    ws, fake = await _setup(monkeypatch, tmp_path)
+    await ib.add_item("e-due", priority=0, due="2026-12-01", reason="Priya needs the plan review")
+    await _nothing_pending()
+    _due_loop()
+    assert await _morning(ws) == "done"
+    assert len(fake.posts) == 1, "one message for the wake: the digest and the reminder"
+    (text,) = fake.posts
+    digest_at = text.index("1. Priya needs the plan review")
+    loop_at = text.index("you promised: send the deck")
+    assert digest_at < loop_at, "the reminder comes after the digest"
+    assert "due 2026-11-28" in text and "→ deliver it" in text
+    assert text.splitlines()[0].endswith("· open loops: 1"), text.splitlines()[0]
+    rec = _last()
+    assert rec["dm"]["delivered"] is True and rec["dm"]["reminders"] == ["p-1"]
+    assert rec["dm"]["digest"]["kind"] == "morning"
+    [remind] = _reminds()
+    assert [(a["action"], a["verdict"], a["result"]) for a in remind["actions"]] == \
+        [("notify_self", "allow", "sent to you on Slack")]
+    # a later wake that day: the digest again (a timer wake), the reminder never twice
+    assert await _morning(ws, hour=14) == "done"
+    assert len(fake.posts) == 2 and "you promised" not in fake.posts[1]
+    assert len(_reminds()) == 1 and "reminders" not in _last()["dm"]
+
+
+async def test_a_reminder_whose_message_was_not_sent_is_tried_again(tmp_path, monkeypatch):
+    ws, fake = await _setup(monkeypatch, tmp_path,
+                            fake=ib.FakeSlack(post_error=SendFailed("token revoked", fix="sign in")))
+    await ib.add_item("e-due", priority=0, reason="Priya needs the plan review")
+    await _nothing_pending()
+    _due_loop()
+    await _morning(ws)
+    assert fake.posts == []
+    [first] = _reminds()
+    assert first["actions"][0]["result"] == "not done: not sent: SendFailed", \
+        "a message that did not go out leaves the reminder not done"
+    assert _last()["dm"]["delivered"] is False
+    # Slack is back: the next wake that day tells it, in its one message
+    fake.post_error = None
+    await _morning(ws, hour=10)
+    assert len(fake.posts) == 1 and "you promised: send the deck" in fake.posts[0]
+    assert _reminds()[-1]["actions"][0]["result"] == "sent to you on Slack"
+    # and not again that day
+    await _morning(ws, hour=11)
+    assert len(fake.posts) == 2 and "you promised" not in fake.posts[1]
+    assert len(_reminds()) == 2

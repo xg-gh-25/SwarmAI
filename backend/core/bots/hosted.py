@@ -29,7 +29,8 @@ runs every step a wake at home runs (core/bots/runner), open loops included: the
 made (``state.reminds``) count, so a loop is reminded once a day wherever it wakes. No
 watch list travels, and this machine has no owner resolver (core/inbox/bot_input is
 installed only on the owner's own backend, ``triggers.should_run``): a hosted wake's
-message to the person is never built here, its record says why.
+message to the person is never built here, its record says why, and the open-loop
+reminders it would have carried are recorded not done (tried again at a later wake).
 
 Everything is under ``<app data>/state/pipeline_agent_audit/bots_hosted/<id>/``, the
 directory the audit write gate denies to every agent session on this machine

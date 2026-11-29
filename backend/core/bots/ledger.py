@@ -22,8 +22,10 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   ``{measure: number | null}``, ``cursors`` ``{input: cursor}`` (kept from a wake that did
   not fail, or that failed only on ``input_errors``), ``dm`` — the wake's one message to the person
   (``executor.send_wake_message``): ``{built, delivered, why, result, threads, told,
-  digest}`` with ``told`` ``{thread: facts sha}`` (each thread it told, and the facts it
-  told it with) and ``digest`` ``{kind: morning | update, day, threads}`` or null,
+  digest, reminders?}`` with ``told`` ``{thread: facts sha}`` (each thread it told, and the facts it
+  told it with), ``digest`` ``{kind: morning | update, day, threads}`` or null and
+  ``reminders`` the open loops whose reminder line it held in full (their ``remind``
+  records follow its outcome),
   ``input_errors`` ``{input: error type}`` (an input whose ``pending`` failed: the wake is
   ``failed``, and only the inputs it read have a cursor in it, which is kept),
   ``ran_at`` (the place it ran: ``local``, or the machine of a Bot whose home is another

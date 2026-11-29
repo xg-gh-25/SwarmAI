@@ -59,7 +59,7 @@ def bot(tmp_path, monkeypatch):
 
     async def deliver(message):
         sent.append(message)
-        return "delivered"
+        return "sent to you"
     monkeypatch.setattr(dm, "_owner_resolver", lambda: "U_ME")
     monkeypatch.setattr(dm, "_delivery", deliver)
 
@@ -521,7 +521,7 @@ def test_a_failed_reminder_is_tried_again_and_a_done_one_is_not(bot, monkeypatch
         if tries["n"] == 1:
             raise RuntimeError("slack down")
         sent.append(message)
-        return "delivered"
+        return "sent to you"
     monkeypatch.setattr(dm, "_delivery", flaky)
     thu = datetime(2026, 12, 3, 9, 0, tzinfo=LOCAL)
     assert asyncio.run(wake(ws, thu)) == "done"
@@ -629,7 +629,91 @@ def test_with_no_delivery_set_up_the_reminder_is_not_done(bot, monkeypatch):
 
     async def deliver(message):
         sent.append(message)
-        return "delivered"
+        return "sent to you"
     monkeypatch.setattr(dm, "_delivery", deliver)
     assert asyncio.run(wake(ws, thu + timedelta(hours=1))) == "done"
     assert len(sent) == 1 and len(adapter.drafts) == 1, "set up later that day: the DM goes, once"
+
+
+# ── the reminder is a line of the wake's one message (design §8.3, §21) ──────
+
+def _promise(item: str, what: str, due: str = "2026-12-01") -> None:
+    executor.record(BOT, "open", item=item, loop="promised", thread=f"s1:{item}", input="inbox",
+                    what=what, to="U_PRIYA", to_name="Priya", title="Launch", due=due,
+                    since="2026-11-30T02:00:00+00:00", external=False, public=False)
+
+
+def test_a_loop_only_wake_sends_exactly_one_message(bot, monkeypatch):
+    ws, adapter, sent = bot
+    own_reader(monkeypatch, QUESTION)
+    note_own("Is the launch plan approved?", MON_10)
+    asyncio.run(wake(ws, MON_10 + timedelta(minutes=5)))
+    _promise("p-1", "send the deck")
+    assert asyncio.run(wake(ws, datetime(2026, 12, 3, 9, 0, tzinfo=LOCAL))) == "done"
+    [message] = sent
+    assert "waiting for an answer" in message.text and "you promised: send the deck" in message.text
+    assert message.title.endswith(" · open loops: 2"), message.title
+    assert all(not line.reply_item for line in message.lines), "no Send button on a reminder"
+    last = records("wake")[-1]
+    assert last["dm"]["delivered"] is True and sorted(last["dm"]["reminders"]) == \
+        sorted(i["item"] for i in open_loops())
+    assert all(r["actions"][0]["result"] == "sent to you" for r in records("remind"))
+    assert len(adapter.drafts) == 1, "the waiting loop's follow-up draft, after the message"
+    assert "→ follow up (a draft follows in SwarmAI)" in message.text
+
+
+def test_the_waiting_line_promises_no_draft_the_policy_does_not_allow(bot, monkeypatch):
+    from core.bots import store
+    ws, adapter, sent = bot
+    policy = json.loads(json.dumps(bf.POLICY))
+    del policy["act"]["draft_reply"]
+    store.set_policy(BOT, policy)
+    own_reader(monkeypatch, QUESTION)
+    note_own("Is the launch plan approved?", MON_10)
+    asyncio.run(wake(ws, MON_10 + timedelta(minutes=5)))
+    asyncio.run(wake(ws, datetime(2026, 12, 3, 9, 0, tzinfo=LOCAL)))
+    [message] = sent
+    assert "waiting for an answer" in message.text and "→ follow up" in message.text
+    assert "draft" not in message.text, "no draft is made, so the line promises none"
+    assert adapter.drafts == []
+    [remind] = records("remind")
+    assert [(a["action"], a["verdict"]) for a in remind["actions"]] == \
+        [("notify_self", "allow"), ("draft_reply", "refuse")]
+
+
+def test_a_reminder_with_no_room_in_the_message_is_not_done(bot):
+    ws, _adapter, sent = bot
+    for n in range(dm.MAX_ITEMS + 1):
+        _promise(f"p-{n:02d}", f"thing {n:02d}")
+    at = datetime(2026, 12, 2, 9, 0, tzinfo=LOCAL)
+    assert asyncio.run(wake(ws, at)) == "done"
+    [message] = sent
+    assert "+1 more in SwarmAI" in message.text
+    results = {r["item"]: r["actions"][0]["result"] for r in records("remind")}
+    assert results.pop("p-10") == "not done: the wake's message had no room for it"
+    assert set(results.values()) == {"sent to you"}
+    # a later wake that day tells the one left, alone, in full
+    asyncio.run(wake(ws, at + timedelta(hours=1)))
+    assert len(sent) == 2 and "thing 10" in sent[1].text and "thing 00" not in sent[1].text
+    assert records("remind")[-1]["actions"][0]["result"] == "sent to you"
+
+
+def test_the_title_names_what_the_message_carries(monkeypatch):
+    from types import SimpleNamespace
+    from core import ui_language
+    ctx = SimpleNamespace(definition=SimpleNamespace(name="Inbox Bot"), digest={"kind": "morning"})
+    plain = SimpleNamespace(definition=SimpleNamespace(name="Inbox Bot"), digest=None)
+    for lang, want in (("en", ["Inbox Bot · today, 3 need you · open loops: 2",
+                               "Inbox Bot · 1 to know · open loops: 2",
+                               "Inbox Bot · open loops: 2",
+                               "Inbox Bot · today, 3 need you",
+                               "Inbox Bot · 1 to know"]),
+                       ("zh", ["Inbox Bot · 今天要你处理 3 件 · 没闭环的事 2 件",
+                               "Inbox Bot · 1 件要知道 · 没闭环的事 2 件",
+                               "Inbox Bot · 没闭环的事 2 件",
+                               "Inbox Bot · 今天要你处理 3 件",
+                               "Inbox Bot · 1 件要知道"])):
+        monkeypatch.setattr(ui_language, "ui_language", lambda lang=lang: lang)
+        assert [executor._title(ctx, 3, 1, 2), executor._title(plain, 0, 1, 2),
+                executor._title(plain, 0, 0, 2), executor._title(ctx, 3, 1),
+                executor._title(plain, 0, 1)] == want, lang

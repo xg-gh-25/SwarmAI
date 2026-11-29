@@ -33,10 +33,14 @@
    makes the wake ``done``.
 2b. **Open loops** (``core.bots.loops``): the queued activity read and turned into loop
    changes (``executor.run_loop_activity``: one tool-less reader call per thread with
-   the person's own messages), then each due loop's one reminder of the day
-   (``executor.remind_loops``). A wake with only loop work ends here: no research
-   (``quiet`` when it changed nothing: a read or reminder that failed and is tried again
-   is no change; a thread given up on after ``loops.READ_ATTEMPTS`` is). A reader failure on a thread never fails the
+   the person's own messages), then each due loop's one reminder of the day, planned
+   (``executor.remind_loops``) as lines of the wake's one message and settled after it
+   (``executor.settle_reminders``: the ``remind`` records follow the message's real
+   outcome, so a reminder whose message did not go out is tried again that day). A wake
+   with only loop work ends here, with its message (the reminders, and the day's digest
+   when one is due): no research (``quiet`` when it changed nothing: a read or reminder
+   that failed and is tried again is no change; a thread given up on after
+   ``loops.READ_ATTEMPTS`` is). A reader failure on a thread never fails the
    wake. Research of an external group sees only the loops of its own threads.
 3. **Reader** (``core.bots.reader``): one tool-less structured call per thread. The
    input's own facts are kept next to the reader's (``facts.input``), and a thread the
@@ -70,8 +74,8 @@ Any failure (an input whose ``pending`` cannot be read, the reader, research) en
 wake as ``failed`` with the reason and what the research context held so far. A reader
 or research failure saves no cursor, so the next wake sees the same threads; a wake that
 failed only because an input could not be read keeps the new cursors of the inputs it
-did read (the broken one keeps its old one). The day's digest needs no model and still
-goes out, alone, on a failed wake. Failed
+did read (the broken one keeps its old one). The day's digest and the open-loop reminders
+need no model and still go out, alone, on a failed wake. Failed
 wakes in a row make the Bot ``failing`` (``ledger.FAILURE_STREAK``): it stops waking until
 the person resumes it, and shows one BLOCKING Needs You item
 (``attention_authority._collect_bots``).
@@ -407,31 +411,37 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     research_at: list[dict] = []
 
     async def failed(reason: str) -> str:
-        # the day's digest needs no model: it still goes out (alone) when a step failed
+        # the day's digest and the reminders need no model: they still go out (alone) when
+        # a step failed, and the reminders are settled from that message
         ctx.notify, ctx.watched = [], []
-        dm = await executor.send_wake_message(ctx) if ctx.digest else None
+        dm = await executor.send_wake_message(ctx)
+        loop_rows.extend(await executor.settle_reminders(ctx))
         write("wake", **base, outcome="failed", reason=reason[:300],
               threads=thread_rows, facts=ctx.facts, context=context, loops=loop_rows,
               research_at=research_at, measures=measures, measure_notes=measure_notes, dm=dm)
         return "failed"
 
     # ②b open loops: the queued activity, then the reminders due (no research). A reader
-    # failure here never fails the wake: the thread stays queued (loops.READ_ATTEMPTS)
+    # failure here never fails the wake: the thread stays queued (loops.READ_ATTEMPTS).
+    # The reminders are lines of the wake's one message; their records are written after
+    # it (executor.settle_reminders), from its outcome
     if activity:
         loop_rows.extend(await executor.run_loop_activity(ctx, activity, records,
                                                           tz=now.tzinfo))
         reminders = loops.reminders_due(records, ctx.open_items, now)
-    loop_rows.extend(await executor.remind_loops(ctx, reminders, now))
+    executor.remind_loops(ctx, reminders, now)
     if not threads and not due:
+        # the wake's one message: the reminders, and the day's digest (it needs no model)
+        dm = await executor.send_wake_message(ctx)
+        loop_rows.extend(await executor.settle_reminders(ctx))
         # a read or reminder that failed (and is tried again) is not a change: such a
         # wake is quiet; a thread given up on is one (the person sees it on the page)
         changes = loops.changed(loop_rows)
         not_done = len(loop_rows) - len(changes)
-        # the day's digest goes out on a loop-only wake too (it needs no model)
-        dm = await executor.send_wake_message(ctx) if digest else None
-        outcome = "done" if changes or changed or dm or ladder_rows else "quiet"
+        told_digest = bool(dm and dm.get("digest"))
+        outcome = "done" if changes or changed or told_digest or ladder_rows else "quiet"
         reason = (f"{len(changes)} open-loop change(s)" if changes else
-                  "the digest" if dm else
+                  "the digest" if told_digest else
                   "a reply-class proposal" if ladder_rows else
                   "measures changed" if changed else "no open-loop change")
         if not_done:
@@ -539,8 +549,9 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                 action = {**action, "thread": f"(not in this research) {action['thread']}"}
             proposals.append((action, record))
 
-    # ⑤ executor
+    # ⑤ executor (the wake's message goes out at its end), then the reminders it carried
     rows = await executor.execute_actions(ctx, proposals)
+    loop_rows.extend(await executor.settle_reminders(ctx))
     write("wake", **base, outcome="failed" if input_errors else "done",
           reason=_input_failure(input_errors) if input_errors else
           f"{len(threads)} thread(s), {len(due)} due item(s)",
