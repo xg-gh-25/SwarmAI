@@ -35,8 +35,9 @@ recipient class is unknown counts as external), then a ``remind`` record; an act
 failed is tried again at a later wake, one already settled today is not; ``close_loop`` is the Bot page's close. ``close_item`` never closes a loop.
 **One message per wake** (``send_wake_message``, called at the end of
 ``execute_actions`` and, on a wake that ends at the pre-check, by the runner): the
-person's direct message (``core.bots.dm``: fields and a link, the recipient from the owner
-resolver, built on the ``bots`` pool) holds the wake's digest (``WakeContext.digest``: what
+person's direct message (``core.bots.dm``: fields and a link, and where a SwarmAI Slack bot
+can receive the click a Send button under a line with a prepared draft, design §17; the
+recipient from the owner resolver, built on the ``bots`` pool) holds the wake's digest (``WakeContext.digest``: what
 needs the person today, design §8.2 A), then each thread to know: the ones ``notify_self``
 named and the ones the person watches (``WakeContext.watched``, §8.2 D). A thread is told
 once per set of its facts (``facts_sha``; ``WakeContext.told``, from the ledger's earlier
@@ -183,9 +184,11 @@ def _dm_items(ctx: WakeContext, thread_ids: list[str]) -> list:
             ", ".join(n for p, n in names.items() if not any(
                 q.id == p and q.is_owner for q in thread.participants))
         what = " / ".join([str(facts.get("ask_kind") or "other"), *(facts.get("projects") or [])])
+        # the item a prepared reply answers: the input's own handle names it (Inbox: item_id)
+        reply_item = str((thread.ref or {}).get("item_id") or "")
         items.append(DMItem(who=who, what=what, due=str(facts.get("due") or ""),
                             action="reply" if facts.get("needs_reply") else "look",
-                            link=open_link(ctx.bot_id, tid)))
+                            link=open_link(ctx.bot_id, tid), reply_item=reply_item))
     return items
 
 
@@ -221,7 +224,8 @@ def _digest_items(ctx: WakeContext) -> list:
     for rank, it in enumerate((ctx.digest or {}).get("items") or [], start=1):
         reason = it.reason or text(_REASON_EN, _REASON_ZH, it.action if it.action in _REASON_EN else "look")
         items.append(DMItem(who=it.who, what=f"{rank}. {reason}", due=it.due, action=it.action,
-                            link=open_link(ctx.bot_id, it.thread)))
+                            link=open_link(ctx.bot_id, it.thread),
+                            reply_item=str(getattr(it, "reply_item", "") or "")))
     return items
 
 
@@ -268,7 +272,7 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
         items = _digest_items(ctx) + _dm_items(ctx, new)
         entry["lines"] = len(items)
         return build_owner_dm(items, title=_title(ctx, len(digest["items"]) if digest else 0,
-                                                  len(new)))
+                                                  len(new)), bot=ctx.bot_id)
     try:
         message = await executors.run_in("bots", build)
     except DMUnavailable as exc:
@@ -502,8 +506,9 @@ def _loop_dm_item(ctx: WakeContext, loop: dict):
 async def _notify_loops(ctx: WakeContext, due_loops: list[dict]) -> str:
     from core.bots.dm import DMUnavailable, build_owner_dm, deliver
     try:
+        # no reply_item: a waiting loop's follow-up draft is made after this message
         dm = build_owner_dm([_loop_dm_item(ctx, loop) for loop in due_loops],
-                            title=f"{ctx.definition.name}: open loops")
+                            title=f"{ctx.definition.name}: open loops", bot=ctx.bot_id)
     except DMUnavailable as exc:
         return f"not done: {exc}"
     result = str(await deliver(dm))

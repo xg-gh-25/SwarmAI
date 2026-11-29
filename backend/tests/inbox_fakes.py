@@ -26,7 +26,7 @@ from core.inbox.models import (
 from core.inbox.sources import base
 
 INBOX_TABLES = ("inbox_sources", "inbox_items", "inbox_drafts", "inbox_sends", "inbox_owner_feedback",
-                "inbox_feedback", "inbox_trend_summaries")
+                "inbox_feedback", "inbox_trend_summaries", "inbox_send_buttons")
 
 ME = Identity(ids=frozenset({"U_ME", "me@example.com"}), display="@me")
 T0 = datetime(2026, 11, 20, 1, 0, tzinfo=timezone.utc)

@@ -1,4 +1,5 @@
-"""The direct message a Bot sends the person (design §8.3): fields and a link only.
+"""The direct message a Bot sends the person (design §8.3): fields and a link only, never
+a draft (a delivery may add a Send button under a line, §18).
 
 ``build_owner_dm`` is the one place a Bot's message to the person is made:
 
@@ -15,13 +16,18 @@
 - the whole text goes through the outbound redactor
   (``channels.egress_redactor.redact_text``) before it is returned.
 
-There is no send button (§8.3: a click arrives in the backend process and would need a
-second send path). Delivering the message is the input's (``set_delivery``;
+The message is also kept line by line (``OwnerDM.lines``: each item's two lines of text, its
+link, and ``reply_item``, the input's item a prepared reply would answer, which never goes
+into the text), with its ``title`` and the ``bot`` it is from, so a delivery can lay it out
+on its own: ``core.inbox.slack_button`` puts a Send button under a line whose item has a
+prepared draft (design 2026-11-27-bots §18); the draft itself is never in the message.
+
+Delivering the message is the input's (``set_delivery``;
 ``core.inbox.bot_input.deliver_to_owner`` posts it to the person's own Slack DM, only on the
 backend that runs the Inbox); with no delivery registered, ``deliver`` reports that nothing
 was sent. The executor sends at most one message per wake (``executor.send_wake_message``).
 
-Public: ``DMItem``, ``OwnerDM``, ``DMUnavailable``, ``build_owner_dm``,
+Public: ``DMItem``, ``DMLine``, ``OwnerDM``, ``DMUnavailable``, ``build_owner_dm``,
 ``set_owner_resolver``, ``set_delivery``, ``deliver``, ``open_link``.
 """
 from __future__ import annotations
@@ -46,12 +52,26 @@ class DMItem:
     due: str
     action: str
     link: str
+    #: the input's item a prepared reply would answer ('' for none); never shown
+    reply_item: str = ""
+
+
+@dataclass(frozen=True)
+class DMLine:
+    """One item of the message: its text (already escaped and redacted, as in ``text``),
+    its link and its ``reply_item``. The ``+N more`` line has neither."""
+    text: str
+    link: str = ""
+    reply_item: str = ""
 
 
 @dataclass(frozen=True)
 class OwnerDM:
     recipient: str
     text: str
+    title: str = ""
+    lines: tuple[DMLine, ...] = ()
+    bot: str = ""
 
 
 _owner_resolver: Optional[Callable[[], Optional[str]]] = None
@@ -90,24 +110,31 @@ def _field(value: object) -> str:
     return _slack_text(_URL_RE.sub("[link]", text))
 
 
-def build_owner_dm(items: Sequence[DMItem], *, title: str = "") -> OwnerDM:
+def build_owner_dm(items: Sequence[DMItem], *, title: str = "", bot: str = "") -> OwnerDM:
     """The message to the person for *items* (module docstring). Raises DMUnavailable."""
     from channels.egress_redactor import redact_text
     owner = _owner_resolver() if _owner_resolver is not None else None
     if not owner:
         raise DMUnavailable("no owner id is known for the direct message")
     lines = [_field(title)] if title else []
+    kept: list[DMLine] = []
     for it in list(items)[:MAX_ITEMS]:
         parts = [_field(it.who), _field(it.what)]
         if it.due:
             parts.append(f"due {_field(it.due)}")
         parts.append(f"→ {_field(it.action)}")
-        lines.append("• " + " · ".join(p for p in parts if p))
-        lines.append("  " + _slack_text(" ".join(str(it.link or "").split())[:200]))
+        link = _slack_text(" ".join(str(it.link or "").split())[:200])
+        pair = ["• " + " · ".join(p for p in parts if p), "  " + link]
+        lines.extend(pair)
+        kept.append(DMLine(text=redact_text("\n".join(pair)), link=redact_text(link),
+                           reply_item=str(it.reply_item or "")))
     more = len(items) - MAX_ITEMS
     if more > 0:
         lines.append(f"+{more} more in SwarmAI")
-    return OwnerDM(recipient=str(owner), text=redact_text("\n".join(lines)))
+        kept.append(DMLine(text=f"+{more} more in SwarmAI"))
+    return OwnerDM(recipient=str(owner), text=redact_text("\n".join(lines)),
+                   title=redact_text(_field(title)) if title else "", lines=tuple(kept),
+                   bot=str(bot or ""))
 
 
 async def deliver(dm: OwnerDM) -> str:

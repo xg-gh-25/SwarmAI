@@ -111,12 +111,14 @@ class PersonalFact:
 class DigestItem:
     """One thing that needs the person today (``must_handle``): the thread id (the same
     id ``pending`` gives it), who, the reason in one line, a due date or '' and the action
-    (``reply`` / ``look``). ``must_handle`` returns them in rank order."""
+    (``reply`` / ``look``). ``must_handle`` returns them in rank order. ``reply_item``:
+    the input's item a prepared reply would answer ('' for none), never shown."""
     thread: str
     who: str
     reason: str
     due: str = ""
     action: str = "reply"
+    reply_item: str = ""
 
 
 class InputAdapter(Protocol):

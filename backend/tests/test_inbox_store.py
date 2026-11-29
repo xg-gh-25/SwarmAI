@@ -25,7 +25,7 @@ from tests import inbox_fakes as fx
 BACKEND = Path(__file__).resolve().parents[1]
 INBOX_MODULES = [BACKEND / "core" / "inbox" / f"{m}.py"
                  for m in ("store", "runner", "send", "caller", "submit", "drafting", "feedback",
-                           "bot_input")] + [BACKEND / "routers" / "inbox.py"]
+                           "bot_input", "slack_button")] + [BACKEND / "routers" / "inbox.py"]
 
 
 def _tables(path: Path) -> set[str]:

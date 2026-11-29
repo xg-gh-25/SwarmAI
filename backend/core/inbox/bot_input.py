@@ -48,15 +48,23 @@ backend that owns backend.json, never a Hive) registers three things with the Bo
    record says why. It runs on the Bots pool (``executor.send_wake_message``): one
    read-only query of ``data.db``.
 
-3. **The delivery** (``core.bots.dm.set_delivery``), ``deliver_to_owner``: the message
-   goes through that Slack source's ``post_to_self`` (its own user id, no channel
-   argument), only when the message's recipient is one of the ids the source's live
-   ``whoami`` gives, after the outbound redactor once more. A result starting ``sent`` is
-   a delivery; anything else says why nothing was sent. A failure is the wake's record
-   only: it never changes the source's health, and nothing is ever sent elsewhere.
+3. **The delivery** (``core.bots.dm.set_delivery``), ``deliver_to_owner``: only when the
+   message's recipient is one of the ids that Slack source's live ``whoami`` gives. When a
+   SwarmAI Slack bot is connected in Socket Mode (``slack_button.interactive_adapter``),
+   the message goes through that bot into its DM with the person, with a Send button under
+   each line that has a prepared draft (``slack_button.deliver``, design 2026-11-27-bots
+   §18); otherwise, or when nothing was posted through the bot, it goes through the source's
+   ``post_to_self`` (its own user id, no channel argument), link-only, after the outbound
+   redactor once more. A result starting ``sent`` is a delivery; anything else says why
+   nothing was sent. A failure is the wake's record only: it never changes the source's
+   health, and nothing is ever sent to anyone but the person.
+
+``confirm_owner(user_id)``: whether *user_id* is the person by that source's live
+``whoami`` (the Send button's owner check).
 
 Public: ``InboxAdapter``, ``thread_id``, ``owner_slack_id``, ``deliver_to_owner``,
-``install``, ``MAX_THREADS``, ``FIRST_LOOKBACK``, ``MEASURE_DAYS``, ``SLACK_USER_ID``.
+``confirm_owner``, ``install``, ``MAX_THREADS``, ``FIRST_LOOKBACK``, ``MEASURE_DAYS``,
+``SLACK_USER_ID``.
 """
 from __future__ import annotations
 
@@ -297,7 +305,8 @@ class InboxAdapter:
                 reason = ""
             ranked.append((rank, DigestItem(thread=thread_id(*key), who=r["author"] or r["author_id"],
                                             reason=reason, due=due,
-                                            action="reply" if r["lane"] == "reply" else "look")))
+                                            action="reply" if r["lane"] == "reply" else "look",
+                                            reply_item=r["id"])))
         ranked.sort(key=lambda x: x[0])
         return [it for _, it in ranked[:max(0, int(limit))]]
 
@@ -338,15 +347,47 @@ def owner_slack_id() -> Optional[str]:
     return None
 
 
-async def deliver_to_owner(dm) -> str:
-    """Send the Bot's message to the person's own Slack DM (module docstring). A short
-    result line; ``sent ...`` only when Slack took it."""
-    from channels.egress_redactor import redact_text
+async def _own_slack_row(user_id: str) -> Optional[dict]:
+    """The person's own Slack source whose stored Slack id is *user_id* (oldest first)."""
     from database import db
     rows = [r for r in await db.inbox_list_sources()
             if r["kind"] == "slack" and r["enabled"] and r["category"] == "conversation"]
     rows.sort(key=lambda r: (r["created_at"], r["id"]))
-    row = next((r for r in rows if _slack_id(r.get("me")) == dm.recipient), None)
+    return next((r for r in rows if _slack_id(r.get("me")) == user_id), None)
+
+
+async def confirm_owner(user_id: str, *, timeout: float = DELIVERY_TIMEOUT_S) -> bool:
+    """Whether *user_id* is the person: the Slack source that stores it as the person's id
+    says so in its live ``whoami``. False on any doubt (no source, it cannot be opened, it
+    does not answer in *timeout* s)."""
+    if not user_id:
+        return False
+    row = await _own_slack_row(user_id)
+    if row is None:
+        return False
+    try:
+        source = await store.open_source(row)
+    except Exception as exc:  # noqa: BLE001 — cannot confirm: not the person
+        logger.info("bots: the Slack source cannot be opened (%s)", type(exc).__name__)
+        return False
+    try:
+        me = await asyncio.wait_for(source.whoami(), timeout)
+        return user_id in me.ids
+    except Exception as exc:  # noqa: BLE001 — cannot confirm: not the person
+        logger.info("bots: the Slack source did not confirm the person (%s)", type(exc).__name__)
+        return False
+    finally:
+        try:
+            await source.close()
+        except Exception:  # noqa: BLE001
+            logger.debug("bots: source close failed", exc_info=True)
+
+
+async def deliver_to_owner(dm) -> str:
+    """Send the Bot's message to the person's own Slack DM (module docstring). A short
+    result line; ``sent ...`` only when Slack took it."""
+    from channels.egress_redactor import redact_text
+    row = await _own_slack_row(dm.recipient)
     if row is None:
         return "not sent: no Slack source of yours has that id"
     try:
@@ -357,6 +398,13 @@ async def deliver_to_owner(dm) -> str:
         me = await source.whoami()
         if dm.recipient not in me.ids:
             return "not sent: the recipient is not you on this Slack source"
+        from core.inbox import slack_button
+        bot = slack_button.interactive_adapter()
+        if bot is not None:
+            result = await slack_button.deliver(bot, dm)
+            if result is not None:
+                return result       # posted through the bot, or why not
+            # None: nothing was posted through the bot: link-only, below
         post = getattr(source, "post_to_self", None)
         if not callable(post):
             return "not sent: this Slack source cannot post to you"
@@ -375,8 +423,11 @@ async def deliver_to_owner(dm) -> str:
 
 
 def install() -> None:
-    """Register the Inbox input, the owner resolver and the delivery (module docstring)."""
+    """Register the Inbox input, the owner resolver and the delivery, and turn the Send
+    button's click path on (module docstring)."""
     from core.bots import dm, inputs
+    from core.inbox import slack_button
     inputs.register(INPUT, InboxAdapter())
     dm.set_owner_resolver(owner_slack_id)
     dm.set_delivery(deliver_to_owner)
+    slack_button.enable()

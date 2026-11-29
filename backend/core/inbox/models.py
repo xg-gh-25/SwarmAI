@@ -60,6 +60,7 @@ class SendStatus(str, Enum):
 
 class SendOrigin(str, Enum):
     CLICK = "click"  # the person clicked 发送 in the desktop UI
+    SLACK_BUTTON = "slack_button"  # the person pressed Send on a Bot's Slack DM (core.inbox.slack_button)
     AUTO = "auto"    # a job or skill sent it itself and only recorded it (``inbox submit --sent``)
 
 
