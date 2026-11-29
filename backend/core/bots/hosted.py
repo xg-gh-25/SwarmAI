@@ -21,7 +21,9 @@ to its own ledger. An SOP the Bot proposes travels on its escalation record
 
 A package past its lease is never woken (a Bot moved away from this machine while its
 Host could not tell it stops by itself); a paused or failing one is not woken either.
-No measure runs here (the scripts stay with the Host) and no step is delegated. The wake
+No measure runs here (the scripts stay with the Host), no step is delegated, and no step of
+the permission ladder runs (no reply class is proposed, demoted or sent automatically:
+that evidence and those classes are the Host's). The wake
 runs every step a wake at home runs (core/bots/runner), open loops included: their
 ``remind`` records go to the outbox with the rest, and the reminders the Host already
 made (``state.reminds``) count, so a loop is reminded once a day wherever it wakes. No
@@ -341,6 +343,7 @@ def load_state(workspace: Path, bot_id: str) -> Any:
                          status=Status(NOT_STARTED, "this machine does not keep it"),
                          summary=ledger.summary(bot_id, records=[]), policy=None, goal="", accepted={},
                          record_fn=append, proposal_fn=add_proposal, measures=False, delegate=False,
+                         ladder=False,
                          where="hosted")
     d = pkg["definition"]
     defn = BotDefinition(id=bot_id, name=d["name"], keeps=d["keeps"], inputs=list(d["inputs"]),
@@ -358,8 +361,8 @@ def load_state(workspace: Path, bot_id: str) -> Any:
         status = Status(IDLE)
     return WakeState(definition=defn, status=status, summary=summary, policy=parse_policy(pkg["policy"]),
                      goal=pkg["goal"], accepted={"sop": {"text": pkg["sop"]}}, record_fn=append,
-                     proposal_fn=add_proposal, measures=False, delegate=False, where="hosted",
-                     records=records)
+                     proposal_fn=add_proposal, measures=False, delegate=False, ladder=False,
+                     where="hosted", records=records)
 
 
 def due_timers(last: datetime, now: datetime, fired: set[tuple[str, str, str]]) -> list[tuple[str, str]]:

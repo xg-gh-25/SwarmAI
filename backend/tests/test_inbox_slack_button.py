@@ -1,5 +1,5 @@
 """The Send button on a Bot's Slack DM (core/inbox/slack_button.py, design
-2026-11-27-bots §17).
+2026-11-27-bots §18).
 
 R1: a line gets a button only when a SwarmAI Slack bot is connected in Socket Mode and its
 item has a prepared draft whose target resolves; the token is stored server-side, bound and
@@ -566,7 +566,7 @@ async def test_v28_adds_the_button_table(tmp_path):
     try:
         names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
         assert "inbox_send_buttons" in names
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION >= 28
     finally:
         conn.close()
 

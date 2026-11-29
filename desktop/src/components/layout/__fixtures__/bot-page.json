@@ -431,5 +431,8 @@
       }
     ]
   },
-  "proposals": []
+  "proposals": [],
+  "reply_classes": [],
+  "auto_sends": [],
+  "auto_evidence": 10
 }

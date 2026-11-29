@@ -7,7 +7,10 @@ draft row is made: the API makes one when the person opens a reply item (and on
 research step wrote for the thread: they go to ``drafts.make_draft`` and are kept on the
 row as ``evidence`` (JSON ``[{text, brain, unit}]``), and the row's ``model`` names the Bot
 (``bots:<id>``). Either way it is an ordinary ``inbox_drafts`` row: the Inbox opens it and
-sends from it as from any other. The thread is fetched fresh from the item's source; the
+sends from it as from any other. The row also keeps the reply target the thread had when
+the draft was made (``target``, the ``ReplyTarget`` JSON, and ``target_sha``, its
+``models.target_sha``; empty when the source cannot reply there): a Bot's automatic send
+of the draft is bound to that sha (``core.inbox.send.send_prepared``). The thread is fetched fresh from the item's source; the
 only context is that thread and the person's own messages in it plus, when the source
 offers ``own_messages_to(thread)``, their recent messages to the one person a reply to
 this thread reaches (the source returns none when a reply reaches anyone else: a
@@ -26,9 +29,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import asdict
 from typing import Sequence
 
 from core.inbox import drafts, store
+from core.inbox.models import target_sha
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +84,8 @@ async def prepare_draft(item: dict, *, notes: Sequence[drafts.ResearchNote] = ()
         raise DraftUnavailable(503, "source_unavailable", type(exc).__name__) from None
     try:
         me = store.identity_from_row(source_row) or await source.whoami()
-        thread = await source.thread(store.ref_from_json(item["thread_ref"]))
+        ref = store.ref_from_json(item["thread_ref"])
+        thread = await source.thread(ref)
         history = list(thread.messages) + await own_messages_to(source, thread)
         # only the person's own words: whatever a source returns, nobody else's text is drafted from
         history = [m for m in history if me.is_me(m.author_id)]
@@ -97,6 +103,8 @@ async def prepare_draft(item: dict, *, notes: Sequence[drafts.ResearchNote] = ()
            "lang": draft.lang or "", "note": draft.note or "", "model": by,
            "created_at": store.ts(store.now()),
            "evidence": json.dumps([{"text": n.text, "brain": n.brain, "unit": n.unit} for n in notes],
-                                  ensure_ascii=False)}
+                                  ensure_ascii=False),
+           "target": json.dumps(asdict(thread.target), ensure_ascii=False) if thread.target else "{}",
+           "target_sha": target_sha(thread.target, ref) if thread.target else ""}
     await db.inbox_insert_draft(row)
     return row

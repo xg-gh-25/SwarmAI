@@ -26,11 +26,24 @@ backend that owns backend.json, never a Hive) registers three things with the Bo
      their due date or that the person answered elsewhere (``answered_at``); any other
      item stays as it is, whatever was proposed;
    - ``measures(bot_id)`` (§8.5, the last ``MEASURE_DAYS`` days): ``handled_by_hand_share``
-     (of the threads the person replied to, the share with no Bot-prepared draft),
+     (of the threads the person replied to, the share with no Bot-prepared draft; the
+     Bot's own automatic replies are not the person's),
      ``misrouted`` (items replied to while in AWARE), ``stored_p90_s`` /
      ``draft_ready_p90_s`` (``store.latency_overall``), ``sent_unedited_share`` (of the
-     replies sent from a Bot draft, the share sent as drafted). None where there is no
+     replies the person sent from a Bot draft, the share sent as drafted; the Bot's own
+     automatic sends are not the person's and are left out). None where there is no
      sample;
+   - the reply classes (§6.3, B5, ``core.bots.ladder``): ``reply_evidence(bot_id)`` (each
+     draft the Bot prepared in the last ``EVIDENCE_DAYS`` days, with its class and how it
+     ended, from ``inbox_drafts`` and ``inbox_sends``), ``reply_class(thread, draft_id)``
+     (the class of a reply from that draft: the item's source and author, the item's
+     ``is_direct``, whether the author is outside the organisation (the rule below), and
+     ``public`` and the recipients of the target recorded on the draft, or of the target
+     the send went to (for Slack the channel, whichever thread of it; ``_audience_ids``);
+     None when there is no target) and ``auto_send(thread, draft_id,
+     origin)`` (that draft through ``core.inbox.send.send_prepared``: the send path's
+     checks, bound to the draft's target sha; an outcome the source left unknown is
+     ``maybe sent``: it is never resent and may have gone out);
    - ``must_handle(limit)`` (§8.2 A): the open REPLY items and the AWARE items that need
      an action, one per thread, across sources, ranked by triage priority, then due date
      (dated first, earliest first), then REPLY first, then oldest first (that order is
@@ -65,7 +78,7 @@ backend that owns backend.json, never a Hive) registers three things with the Bo
 ``whoami`` (the Send button's owner check).
 
 Public: ``InboxAdapter``, ``thread_id``, ``owner_slack_id``, ``deliver_to_owner``,
-``confirm_owner``, ``install``, ``MAX_THREADS``, ``FIRST_LOOKBACK``, ``MEASURE_DAYS``,
+``confirm_owner``, ``install``, ``MAX_THREADS``, ``FIRST_LOOKBACK``, ``MEASURE_DAYS``, ``EVIDENCE_DAYS``,
 ``SLACK_USER_ID``.
 """
 from __future__ import annotations
@@ -81,6 +94,7 @@ from typing import Any, Optional
 
 from core.bots.inputs import BotMessage, BotThread, DigestItem, Participant, PersonalFact
 from core.inbox import drafting, store
+from core.inbox.models import SendOrigin
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +104,7 @@ FIRST_LOOKBACK = timedelta(hours=24)
 THREAD_MESSAGES = 20
 PENDING_ROWS = 500
 MEASURE_DAYS = 7
+EVIDENCE_DAYS = 90
 COUNTERPART_DAYS = 30
 DELIVERY_TIMEOUT_S = 60.0
 SLACK_USER_ID = re.compile(r"[UW][A-Z0-9]{2,}")
@@ -267,12 +282,15 @@ class InboxAdapter:
                 facts = json.loads(row["facts"] or "{}")
             except ValueError:
                 facts = {}
+            if facts.get("origin") == "auto":
+                continue            # the Bot's own automatic reply: not the person's
             key = (row["source_id"], row["thread_key"])
             replied[key] = replied.get(key, False) or bool(facts.get("bot_draft"))
             misrouted += facts.get("lane") == "aware"
         latency = await store.latency_overall(MEASURE_DAYS)
         bot_sends = [s for s in await db.inbox_sent_with_drafts(since)
-                     if str(s["model"] or "").startswith(drafting.BOT_MAKER_PREFIX)]
+                     if str(s["model"] or "").startswith(drafting.BOT_MAKER_PREFIX)
+                     and s["origin"] == "click"]
 
         def share(n: int, of: int) -> Optional[float]:
             return round(n / of, 3) if of else None
@@ -283,6 +301,50 @@ class InboxAdapter:
             "draft_ready_p90_s": latency["draft_p90_s"],
             "sent_unedited_share": share(sum(1 for s in bot_sends if s["unedited"]), len(bot_sends)),
         }
+
+    # ── reply classes (core.bots.ladder) ─────────────────────────────────────
+
+    async def reply_evidence(self, bot_id: str) -> list:
+        from core.bots.ladder import Evidence
+        from database import db
+        since = store.ts(store.now() - timedelta(days=EVIDENCE_DAYS))
+        out = []
+        domains: dict[str, set[str]] = {}
+        for d in await db.inbox_drafts_by_maker(f"{drafting.BOT_MAKER_PREFIX}{bot_id}", since):
+            outcome, send = _outcome(d)
+            if d["source_id"] not in domains:
+                domains[d["source_id"]] = await _own_domains(d["source_id"])
+            out.append(Evidence(draft=d["id"], item=d["item_id"], created_at=d["created_at"],
+                                cls=_draft_class(d, send, domains[d["source_id"]]), outcome=outcome,
+                                who=d["author"] or d["author_id"] or "",
+                                send=send["id"] if send else None,
+                                sent_at=send.get("sent_at") if send else None))
+        return out
+
+    async def reply_class(self, thread: BotThread, draft_id: str):
+        from database import db
+        item = await db.inbox_get_item(str(thread.ref.get("item_id") or ""))
+        draft = await db.inbox_get_draft(draft_id)
+        if item is None or draft is None or draft["item_id"] != item["id"]:
+            return None
+        return _draft_class({**item, "target": draft.get("target")}, None,
+                            await _own_domains(item["source_id"]))
+
+    async def auto_send(self, thread: BotThread, draft_id: str, origin: str) -> dict:
+        from core.inbox import send as inbox_send
+        item_id = str(thread.ref.get("item_id") or "")
+        try:
+            out = await inbox_send.send_prepared(item_id, draft_id, origin=origin)
+        except inbox_send.SendRefused as exc:
+            return {"result": f"not sent: {exc.code}", "send": None}
+        status = out.get("status")
+        if status == "sent":
+            return {"result": f"sent ({out.get('to_label') or 'the thread'})", "send": out["id"]}
+        if status in ("unknown", "reserved"):
+            # never resent; the source may have taken it (core.inbox.send): told and demotable
+            return {"result": "maybe sent: the outcome is unknown", "send": out.get("id")}
+        return {"result": f"not sent: {status}" + (f" ({out.get('error')})" if out.get("error") else ""),
+                "send": out.get("id")}
 
     async def must_handle(self, limit: int) -> list[DigestItem]:
         from database import db
@@ -311,6 +373,70 @@ class InboxAdapter:
                                             reply_item=r["id"], rank=rank)))
         ranked.sort(key=lambda x: x[0])
         return [it for _, it in ranked[:max(0, int(limit))]]
+
+
+def _json(raw: Any) -> dict:
+    try:
+        value = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _outcome(draft: dict) -> tuple[str, Optional[dict]]:
+    """How a Bot draft ended (``core.bots.ladder`` outcomes) and the send it rests on."""
+    from core.bots import ladder
+    sends = draft.get("sends") or []
+    auto = [x for x in sends if str(x.get("origin") or "").startswith("auto")]
+    if auto:
+        return ladder.AUTO, auto[-1]
+    failed = [x for x in sends if x.get("status") in ("failed", "unknown")]
+    if failed:
+        return ladder.FAILED, failed[-1]
+    sent = [x for x in sends if x.get("status") == "sent"]
+    if sent:
+        last = sent[-1]
+        if last.get("origin") == SendOrigin.SLACK_BUTTON.value:
+            return ladder.SENT_UNREAD, last     # sent from Slack, where the text is not shown
+        return (ladder.UNEDITED if last.get("text") == draft.get("text") else ladder.EDITED), last
+    if sends or draft.get("state") in _OPEN:
+        return ladder.PENDING, None          # a send in flight, or the item still waits
+    return ladder.NOT_SENT, None
+
+
+async def _own_domains(source_id: str) -> set[str]:
+    """The mail domains of the person's own identity on a source (``_external``)."""
+    from database import db
+    row = await db.inbox_get_source(source_id)
+    return _domains(store.identity_from_row(row)) if row else set()
+
+
+def _draft_class(row: dict, send: Optional[dict], own_domains: set[str]):
+    """The reply class of a draft's item (``core.bots.ladder.class_of``): ``public`` and
+    the audience from the target the send went to, else the target the draft was made
+    for (None without one: an older draft); ``external`` by the same rule as a thread's
+    participant (``_external``), or a public target."""
+    from core.bots.ladder import audience_of, class_of
+    target = _json(send.get("target")) if send else {}
+    if not target:
+        target = _json(row.get("target"))
+    if not target:
+        return None
+    public = bool(target.get("public"))
+    author = row.get("author_id") or ""
+    external = public or _external(author, own_domains, bool(_meta(row).get("external")))
+    return class_of(row.get("source_id"), author, bool(_meta(row).get("is_direct")), public,
+                    external, audience_of(_audience_ids(target, row.get("source_kind") or "")))
+
+
+def _audience_ids(target: dict, source_kind: str) -> list:
+    """Who a reply reaches, as ids: the target's recipients, except that a Slack reply
+    in a thread (``<channel>:<thread ts>``) reaches the channel's members, the same for
+    every thread of the channel (the thread itself stays bound by the target sha)."""
+    recipients = target.get("recipients") if isinstance(target.get("recipients"), list) else []
+    if str(source_kind).split(":", 1)[0] == "slack":
+        return [str(r).split(":", 1)[0] for r in recipients]
+    return list(recipients)
 
 
 # ── the owner and the delivery ───────────────────────────────────────────────

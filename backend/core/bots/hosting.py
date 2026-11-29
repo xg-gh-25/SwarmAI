@@ -11,7 +11,10 @@ each Bot whose home check accepted another machine (core/bots/runtime) a sync
    (``ran_at``) and its number there (``remote``). A record is data from another machine:
    only a ``wake``, ``open``, ``close``, ``remind`` or ``escalation`` record whose number is higher
    than the last one appended and whose size is bounded is taken (``clean_record``);
-   ``escalation_closed`` never is (only the person closes what a Bot asks). An SOP the
+   ``escalation_closed`` never is (only the person closes what a Bot asks), nor anything of
+   the permission ladder, which only this machine's own wake runs (design §20): a
+   reply-class proposal (an ``escalation`` with ``auto_class``) is not taken, and a
+   ``wake`` loses its ``ladder`` rows and ``auto_send`` actions. An SOP the
    Bot proposed there (``proposal_text``) is stored here as a proposal. The Bot's
    measures run here, once per sync that took a wake record, on the last one.
 2. **Pushes** the package (``package``: definition, policy, goal, accepted SOP, paused,
@@ -55,6 +58,9 @@ PULLED_KINDS = ("wake", "open", "close", "remind", "escalation")
 REMIND_DAYS = 2
 #: fields a pulled record may not set: this machine's own
 _OWN = frozenset({"v", "at", "bot", "bot_id", "kind", "seq", "remote", "ran_at", "proposal_text"})
+#: what only the Host's own wake writes (the permission ladder, design §20): never taken
+#: from a pulled record
+_LADDER_FIELDS = frozenset({"ladder", "auto_class", "sends"})
 
 
 def _workspace() -> Path:
@@ -172,9 +178,17 @@ def clean_record(raw: Any, after: int) -> Optional[tuple[int, str, dict, str]]:
         return None
     if kind == "escalation" and not isinstance(raw.get("escalation"), str):
         return None
+    if kind == "escalation" and "auto_class" in raw:
+        # a reply-class proposal: only the Host's own wake makes one (a hosted wake runs no
+        # step of the permission ladder), so one from the machine is never taken
+        return None
     text = raw.get("proposal_text") if kind == "escalation" else None
     text = text[:MAX_PROPOSAL_CHARS] if isinstance(text, str) and text.strip() else ""
-    fields = {k: v for k, v in raw.items() if k not in _OWN}
+    fields = {k: v for k, v in raw.items() if k not in _OWN and k not in _LADDER_FIELDS}
+    if kind == "wake" and isinstance(fields.get("actions"), list):
+        # nor an automatic reply: the Bot page would list it as one the Host's Bot sent
+        fields["actions"] = [a for a in fields["actions"]
+                             if not (isinstance(a, dict) and a.get("action") == "auto_send")]
     return seq, kind, fields, text
 
 

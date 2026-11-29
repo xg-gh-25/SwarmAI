@@ -2124,7 +2124,8 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 26 — Inbox Bot: inbox_owner_feedback + inbox_drafts.evidence (2026-11-29)
 # 27 — inbox_sources.failing_s: pull-window time of a source's current failing streak (2026-11-29)
 # 28 — inbox_send_buttons: the Bot DM's single-use Send buttons (2026-11-29)
-CURRENT_SCHEMA_VERSION = 28
+# 29 — Bots ladder: inbox_drafts.target + target_sha, what a draft was made for (2026-11-29)
+CURRENT_SCHEMA_VERSION = 29
 
 #: Inbox tables (v20, core/inbox/store.py, design docs/design/2026-11-20-inbox.md §5). The
 #: person's own messages: never in a backup (core/backup_manager.L2_TABLES lists what is),
@@ -3989,6 +3990,32 @@ class SQLiteDatabase(BaseDatabase):
                 raise
             logger.info("Migration v28: inbox_send_buttons")
 
+        if current_version < 29 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 28:
+            # Version 29: the Bots permission ladder (design 2026-11-27-bots §6.3, B5):
+            # inbox_drafts.target (the ReplyTarget JSON the draft was made for) and
+            # target_sha (its fingerprint), so a Bot's automatic send is bound to what the
+            # draft targets (core.inbox.send.send_prepared). Additive only. Built in
+            # parallel with v27 and v28 and first numbered 27, so a test build's "v27"
+            # may already have these columns (v28 then adds what that build lacked): each
+            # column is added only when it is missing.
+            await conn.execute("BEGIN")
+            try:
+                cols = {r[1] for r in await (await conn.execute(
+                    "PRAGMA table_info(inbox_drafts)")).fetchall()}
+                if cols and "target" not in cols:
+                    await conn.execute(
+                        "ALTER TABLE inbox_drafts ADD COLUMN target TEXT NOT NULL DEFAULT '{}'")
+                if cols and "target_sha" not in cols:
+                    await conn.execute(
+                        "ALTER TABLE inbox_drafts ADD COLUMN target_sha TEXT NOT NULL DEFAULT ''")
+                await conn.execute("PRAGMA user_version = 29")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v29: inbox_drafts.target, inbox_drafts.target_sha")
+
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.
 
@@ -4849,7 +4876,8 @@ class SQLiteDatabase(BaseDatabase):
                        "origin", "author", "author_id", "received_at", "title", "excerpt", "url",
                        "meta", "lane", "rule_lane", "floor", "priority", "reason", "state",
                        "snooze_until", "triaged_at", "answered_at", "created_at", "updated_at")
-    INBOX_DRAFT_COLS = ("id", "item_id", "text", "lang", "note", "model", "created_at", "evidence")
+    INBOX_DRAFT_COLS = ("id", "item_id", "text", "lang", "note", "model", "created_at", "evidence",
+                        "target", "target_sha")
     INBOX_SEND_COLS = ("id", "item_id", "source_id", "draft_id", "origin", "target", "target_sha",
                        "text", "status", "external_msg_id", "url", "error", "created_at",
                        "sent_at", "updated_at")
@@ -4862,7 +4890,8 @@ class SQLiteDatabase(BaseDatabase):
                                    "last_pull_at", "last_attempt_at", "last_error", "failing_s"))
     _INBOX_ITEM_SET = frozenset(("lane", "priority", "reason", "state", "snooze_until",
                                  "triaged_at", "meta"))
-    _INBOX_SEND_SET = frozenset(("status", "external_msg_id", "url", "error", "sent_at"))
+    #: origin: only a resend of a failed automatic send changes it, to ``click``
+    _INBOX_SEND_SET = frozenset(("status", "external_msg_id", "url", "error", "sent_at", "origin"))
     INBOX_BUTTON_COLS = ("id", "secret_sha", "bot_id", "item_id", "draft_id", "text_sha",
                          "target_sha", "recipient", "label", "link", "channel", "message_ts",
                          "created_at", "expires_at", "consumed_at", "outcome", "send_id",
@@ -5155,7 +5184,8 @@ class SQLiteDatabase(BaseDatabase):
     # drafts
     async def inbox_insert_draft(self, row: dict) -> None:
         cols = self.INBOX_DRAFT_COLS
-        row = {**row, "evidence": row.get("evidence") or "[]"}
+        row = {**row, "evidence": row.get("evidence") or "[]", "target": row.get("target") or "{}",
+               "target_sha": row.get("target_sha") or ""}
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
             await conn.execute(
                 f"INSERT INTO inbox_drafts ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
@@ -5431,12 +5461,42 @@ class SQLiteDatabase(BaseDatabase):
 
     async def inbox_sent_with_drafts(self, since: str) -> list[dict]:
         """Sends that went out since ``since`` with the draft they were made from: the
-        draft's maker and whether the sent text is the draft's text unchanged."""
+        draft's maker, whether the sent text is the draft's text unchanged, and the send's
+        origin (``click`` or ``auto:<producer>``)."""
         return await self._inbox_fetch(
-            "SELECT s.id, s.item_id, s.source_id, d.model, (s.text = d.text) FROM inbox_sends s "
-            "JOIN inbox_drafts d ON d.id = s.draft_id WHERE s.status = 'sent' "
+            "SELECT s.id, s.item_id, s.source_id, d.model, (s.text = d.text), s.origin "
+            "FROM inbox_sends s JOIN inbox_drafts d ON d.id = s.draft_id WHERE s.status = 'sent' "
             "AND COALESCE(s.sent_at, s.created_at) >= ?", (since,),
-            ("id", "item_id", "source_id", "model", "unedited"))
+            ("id", "item_id", "source_id", "model", "unedited", "origin"))
+
+    async def inbox_drafts_by_maker(self, model: str, since: str, limit: int = 2000) -> list[dict]:
+        """The drafts made by ``model`` since ``since`` (oldest first), each with its item's
+        source, author, meta, state and source kind, and every send made from it (``sends``:
+        ``[{id, origin, status, text, target, sent_at, created_at}]``): what a Bot's reply
+        classes are judged on (core.bots.ladder)."""
+        # the limit picks the newest drafts first, then every send of each joins in whole
+        rows = await self._inbox_fetch(
+            "SELECT d.id, d.item_id, d.text, d.created_at, d.target, i.source_id, i.author_id, "
+            "i.author, i.meta, i.state, i.source_kind, s.id, s.origin, s.status, s.text, s.target, "
+            "s.sent_at, s.created_at FROM (SELECT * FROM inbox_drafts WHERE model = ? "
+            "AND created_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?) d "
+            "JOIN inbox_items i ON i.id = d.item_id LEFT JOIN inbox_sends s ON s.draft_id = d.id "
+            "ORDER BY d.created_at DESC, d.id DESC, s.created_at, s.id", (model, since, limit),
+            ("id", "item_id", "text", "created_at", "target", "source_id", "author_id", "author",
+             "meta", "state", "source_kind", "send_id", "send_origin", "send_status", "send_text",
+             "send_target", "send_sent_at", "send_created_at"))
+        out: dict[str, dict] = {}
+        for r in rows:
+            d = out.setdefault(r["id"], {k: r[k] for k in (
+                "id", "item_id", "text", "created_at", "target", "source_id", "author_id", "author",
+                "meta", "state", "source_kind")} | {"sends": []})
+            if r["send_id"]:
+                d["sends"].append({"id": r["send_id"], "origin": r["send_origin"],
+                                   "status": r["send_status"], "text": r["send_text"],
+                                   "target": r["send_target"], "sent_at": r["send_sent_at"],
+                                   "created_at": r["send_created_at"]})
+        # newest first in the query, oldest first out
+        return list(reversed(out.values()))
 
     async def inbox_put_trend_summary(self, row: dict) -> None:
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:

@@ -43,7 +43,16 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   done, held or refused settles it for the day, ``loops.done_today``);
 - ``escalation`` ``{escalation, asks, summary, thread, proposal}`` (``asks``: the
   escalation kind, ``policy.ESCALATIONS``) /
-  ``escalation_closed`` ``{escalation}`` — something only the person can decide.
+  ``escalation_closed`` ``{escalation, why}`` — something only the person can decide. A
+  reply-class proposal (``core.bots.ladder``, B5) is an escalation with ``auto_class``
+  ``{id, source, counterpart, kind, public, ask_kinds, who}`` and ``sends`` (the drafts
+  sent unedited it rests on: ``[{draft, item, send, sent_at}]``); its close says
+  ``approved`` when the person approved it on the Bot page;
+- ``class_change`` ``{class, change, why, by, entry, send}`` — a reply class became
+  automatic (``change`` ``approved``, ``by`` ``person``) or stopped being so (``demoted``,
+  ``by`` ``person`` | ``bot``, ``why`` what went wrong, ``send`` the automatic reply it was
+  about). A wake's automatic replies are its ``actions`` rows ``auto_send`` ``{thread,
+  class, draft, send, who}``.
 
 Public: ``VERSION``, ``ledger_path``, ``append_record``, ``read_ledger``, ``summary``,
 ``summary_for``, ``FAILURE_STREAK``.
@@ -60,7 +69,7 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 VERSION = 1
-KINDS = ("wake", "open", "close", "remind", "escalation", "escalation_closed")
+KINDS = ("wake", "open", "close", "remind", "escalation", "escalation_closed", "class_change")
 #: wakes failed in a row that make a Needs You BLOCKING item and the "failing" status
 FAILURE_STREAK = 3
 LAST_WAKES = 20

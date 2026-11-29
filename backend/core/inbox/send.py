@@ -32,13 +32,24 @@ after the source sent.
 The reply runs in its own task, shielded from the request: a client that disconnects
 mid-send does not cancel it, so the row always reaches its outcome.
 
-Two callers start a send: the route, for the person's click in the app (origin ``click``),
-and ``core.inbox.slack_button``, for the person's press of Send on a line of a Bot's Slack DM
+Three callers start a send: the route, for the person's click in the app (origin ``click``);
+``core.inbox.slack_button``, for the person's press of Send on a line of a Bot's Slack DM
 (origin ``slack_button``; its own owner and single-use token checks come first, design
-2026-11-27-bots §17). Both go through the same checks, reservation and recording here.
+2026-11-27-bots §18); and a Bot's automatic send, below. All go through the same checks,
+reservation and recording here (``_send``).
 
-Public: ``SendRefused``, ``target_for``, ``send_item``, ``not_sent``, ``resend``,
-``recover_reserved``, ``reconcile_unknown``, ``REPLY_TIMEOUT_S``.
+**A Bot's automatic send** (``send_prepared``, design 2026-11-27-bots §6.3 and §20, B5) is the
+same path without a click: no HTTP route reaches it (the routes keep their caller check);
+only the Bot executor calls it in-process, for a draft it just prepared in a reply class
+the person approved (``core.bots.ladder``). It sends the draft's own text, and the sha it
+compares the freshly fetched target with is the one recorded on the draft when it was made
+(``inbox_drafts.target_sha``): recipients that changed since are ``target_changed``, a
+draft with no recorded target is refused the same way. Steps 2-5 are the same. The row's
+origin is ``auto:bot:<id>`` (the Sent tab lists it as automatic), and the owner feedback
+it writes says ``origin: auto``.
+
+Public: ``SendRefused``, ``target_for``, ``send_item``, ``send_prepared``, ``not_sent``,
+``resend``, ``recover_reserved``, ``reconcile_unknown``, ``REPLY_TIMEOUT_S``.
 """
 from __future__ import annotations
 
@@ -197,10 +208,31 @@ async def send_item(item_id: str, text: str, shown_sha: str,
                     origin: SendOrigin = SendOrigin.CLICK) -> dict:
     """Send one reply on the person's click (``origin``: ``click`` in the app, or
     ``slack_button`` on a Bot's Slack DM). Returns ``SendOut`` fields."""
-    from database import db
     origin = SendOrigin(origin)     # a raw "click" too; anything unknown raises ValueError
     if origin not in _PERSON_ORIGINS:
         raise ValueError(f"not a person's send origin: {origin.value!r}")
+    return await _send(item_id, text, shown_sha, draft_id, origin.value)
+
+
+async def send_prepared(item_id: str, draft_id: str, *, origin: str) -> dict:
+    """A Bot's automatic send of draft *draft_id* (module docstring). Returns ``SendOut``
+    fields; raises ``SendRefused`` when it was not attempted."""
+    from database import db
+    if not origin.startswith(f"{SendOrigin.AUTO.value}:"):
+        raise ValueError("an automatic send names its producer: auto:<producer>")
+    draft = await db.inbox_get_draft(draft_id)
+    if draft is None or draft["item_id"] != item_id:
+        raise SendRefused(404, "not_found", "no such draft of this item")
+    if not draft.get("target_sha"):
+        raise SendRefused(409, "target_changed", "the draft records no target it was made for")
+    return await _send(item_id, draft["text"], draft["target_sha"], draft_id, origin)
+
+
+async def _send(item_id: str, text: str, shown_sha: str, draft_id: Optional[str],
+                origin: str) -> dict:
+    """The one send path (module docstring): *origin* is the row's, already checked by
+    the caller."""
+    from database import db
     item, source_row = await _load(item_id)
     source = await _open(source_row)
     handed_over = False
@@ -208,7 +240,7 @@ async def send_item(item_id: str, text: str, shown_sha: str,
         ref, target = await _checks(item, source_row, source, text, shown_sha)
         stamp = store.ts(store.now())
         row = {"id": store.new_id("snd"), "item_id": item_id, "source_id": item["source_id"],
-               "draft_id": draft_id, "origin": origin.value,
+               "draft_id": draft_id, "origin": origin,
                "target": _target_json(target), "target_sha": shown_sha, "text": text,
                "status": SendStatus.RESERVED.value, "external_msg_id": None, "url": "",
                "error": "", "created_at": stamp, "sent_at": None, "updated_at": stamp}
@@ -288,7 +320,7 @@ async def _record(row: dict, item: dict, status: str, fields: dict) -> dict:
         await db.inbox_update_send(row["id"], stamp, expect_status=SendStatus.RESERVED.value,
                                    status=status, **fields)
     if status == SendStatus.SENT.value:
-        await _owner_replied(item)
+        await _owner_replied(item, origin="auto" if _automatic(row) else "inbox")
         await _mark_replied(item)
         await _edit_feedback(row, item)
     logger.info("inbox.send id=%s item=%s status=%s", row["id"], row["item_id"], status)
@@ -309,15 +341,19 @@ async def _mark_replied(item: dict) -> None:
         await db.inbox_close_thread(item["source_id"], item["thread_key"], item["received_at"], stamp)
 
 
-async def _owner_replied(item: dict) -> None:
+def _automatic(row: dict) -> bool:
+    return str(row.get("origin") or "").startswith(f"{SendOrigin.AUTO.value}:")
+
+
+async def _owner_replied(item: dict, origin: str = "inbox") -> None:
     """``replied`` owner feedback (core.inbox.feedback) for what this send answers, before
     ``_mark_replied`` closes it: the item, and for a thread item the earlier items of its
-    thread that send closes too."""
+    thread that send closes too. *origin*: ``inbox`` (the person's click) or ``auto``."""
     if item.get("lane") == "proposed":
-        await feedback.record(item, "replied", origin="inbox")
+        await feedback.record(item, "replied", origin=origin)
     else:
         await feedback.record_thread_replied(item["source_id"], item["thread_key"],
-                                             item["received_at"], origin="inbox")
+                                             item["received_at"], origin=origin)
 
 
 async def _edit_feedback(row: dict, item: dict) -> None:
@@ -357,7 +393,8 @@ async def not_sent(send_id: str) -> dict:
 
 async def resend(send_id: str) -> dict:
     """Send a ``failed`` send again, through the same checks, to the target it was shown
-    with: a changed target is refused like a first send."""
+    with: a changed target is refused like a first send. Resending a failed automatic send
+    is the person's click: its origin becomes ``click``."""
     from database import db
     row = await db.inbox_get_send(send_id)
     if row is None:
@@ -369,16 +406,18 @@ async def resend(send_id: str) -> dict:
     handed_over = False
     try:
         ref, _target = await _checks(item, source_row, source, row["text"], row["target_sha"])
+        # the person's click sends it now: a failed automatic send becomes theirs
+        mine = {"origin": SendOrigin.CLICK.value} if _automatic(row) else {}
         if not await db.inbox_update_send(send_id, store.ts(store.now()),
                                           expect_status=SendStatus.FAILED.value,
-                                          status=SendStatus.RESERVED.value, error=""):
+                                          status=SendStatus.RESERVED.value, error="", **mine):
             existing = await db.inbox_open_send(row["item_id"]) or await db.inbox_get_send(send_id)
             if existing is None:   # the source (and with it this send) was removed meanwhile
                 raise SendRefused(409, "source_removed", "the channel was removed")
             return await store.send_out(existing, item=item, source=source_row)
         await _refuse_if_removed(item, send_id)
         handed_over = True
-        return await _deliver(source, {**row, "status": SendStatus.RESERVED.value}, item,
+        return await _deliver(source, {**row, "status": SendStatus.RESERVED.value, **mine}, item,
                               source_row, ref)
     finally:
         if not handed_over:
@@ -427,6 +466,6 @@ async def reconcile_unknown(source_row: dict, source: Source) -> int:
                                             status=SendStatus.SENT.value, **fields)
         if ok:
             settled += 1
-            await _owner_replied(item)
+            await _owner_replied(item, origin="auto" if _automatic(row) else "inbox")
             await _mark_replied(item)
     return settled

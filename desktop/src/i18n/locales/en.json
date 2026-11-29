@@ -6130,6 +6130,22 @@
       "shortNotBack": "Backend not back yet",
       "shortUnreachable": "Backend unreachable"
     },
+    "BotReplyClasses": {
+      "title": "Replies it sends itself",
+      "dm": "direct message",
+      "thread": "thread",
+      "public": "public",
+      "automatic": "Sends automatically, tells you after",
+      "proposed": "Waits for your approval (above)",
+      "evidence": "{{n}} of {{of}} sent unedited",
+      "demote": "Stop",
+      "demotedWhy": "Stopped {{time}}: {{why}}",
+      "sentItself": "Sent automatically",
+      "recalled": "I recalled it",
+      "edited": "I edited it",
+      "approve": "Approve",
+      "notNow": "Not now"
+    },
     "BotOpenLoops": {
       "title": "Still open",
       "promised": "You promised",

@@ -33,6 +33,31 @@ of the day (``notify_self``, and a follow-up ``draft_reply`` for a ``waiting`` l
 action decided by ``policy.decide`` with an empty research context (a thread whose
 recipient class is unknown counts as external), then a ``remind`` record; an action that
 failed is tried again at a later wake, one already settled today is not; ``close_loop`` is the Bot page's close. ``close_item`` never closes a loop.
+**The permission ladder** (``core.bots.ladder``, design §6.3 and §20, B5) runs here too, on
+the Bot's own machine only (``WakeContext.ladder``: a wake hosted for another machine's Bot
+proposes, demotes and sends nothing automatically, since the evidence, the approved classes
+and the send path are the Host's):
+
+- after an allowed ``draft_reply`` prepared a draft (its row carries ``draft``), the thread's
+  input gives the draft's reply class (``reply_class``); ``ladder.auto_decision`` says
+  whether that class is one the person approved and the draft may go (never when the
+  research context held an owner-only Brain unit, or the ask is not one the class covers).
+  Allowed: the input sends that draft through its own send path (``auto_send``: for the
+  Inbox, ``core.inbox.send.send_prepared``, every check of a click, bound to the target the
+  draft was made for), origin ``auto:bot:<id>``, after asking again with the policy as
+  stored at that moment (a class demoted, or a Bot paused, while the wake ran is not sent);
+  held: nothing is sent, the draft waits for the person. A send whose outcome is unknown
+  counts as possibly sent: it is told and can be demoted like a sent one. Either way an ``auto_send`` row records it, and a reply that went out is
+  told in the wake's message (``WakeContext.auto_sent``);
+- ``review_reply_classes`` (the runner's pre-check) records each class proposal due
+  (``ladder.proposals_due``) as an ``escalation`` with ``auto_class`` and ``sends``, only
+  when the policy escalates ``policy-change-request``, and closes an open one whose run of
+  unedited sends broke since (``evidence changed``);
+- ``approve_class`` (the Bot page's approve route only) writes the class into the policy
+  (``store.add_auto_class``) and closes its proposal; ``demote_class`` takes a class out at
+  once (the page's demote, or ``demote_on_corrections``: the counterpart's next message
+  after an automatic reply reads as a correction), with a ``class_change`` record of why.
+
 **One message per wake** (``send_wake_message``, called at the end of
 ``execute_actions`` and, on a wake that ends at the pre-check, by the runner): the
 person's direct message (``core.bots.dm``: fields and a link, and where a SwarmAI Slack bot
@@ -57,10 +82,14 @@ ledger records too, so they are written here.
 
 Public: ``WakeContext``, ``execute_actions``, ``send_wake_message``, ``facts_sha``,
 ``record``, ``run_measures``, ``close_escalation``, ``close_escalations_for_proposal``,
-``run_loop_activity``, ``remind_loops``, ``close_loop``, ``MEASURE_TIMEOUT_S``.
+``run_loop_activity``, ``remind_loops``, ``close_loop``, ``review_reply_classes``,
+``approve_class``, ``proposal_holds``, ``demote_class``, ``demote_on_corrections``,
+``reply_class_view``,
+``auto_origin``, ``MEASURE_TIMEOUT_S``.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -68,12 +97,12 @@ import os
 import re
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
-from core.bots import ledger
+from core.bots import ladder, ledger
 from core.bots.definition import BotDefinition, bot_dir, script_path
 from core.bots.inputs import BotThread, adapter_for
 from core.bots.policy import ALLOW, HOLD, PROPOSALS, Policy, decide
@@ -104,11 +133,15 @@ class WakeContext:
     digest: Optional[dict] = None                        # {kind, day, items: [DigestItem]}
     told: dict[str, str] = field(default_factory=dict)   # thread -> facts sha already told
     dm: Optional[dict] = None                            # what send_wake_message did
+    auto_sent: list[str] = field(default_factory=list)   # threads the Bot replied to itself
     #: where the wake's records and SOP proposals go: this machine's ledger and protected
     #: store, or a hosted Bot's outbox on the machine it runs on (core/bots/hosted), from
     #: which its Host appends them to its own ledger
     record_fn: Optional[Callable[..., dict]] = None
     proposal_fn: Optional[Callable[[str, str, str], str]] = None
+    #: the permission ladder runs (this machine's own Bot only: its evidence, approved
+    #: classes and automatic sends are the Host's Inbox and protected store)
+    ladder: bool = True
 
     def record(self, kind: str, **fields: Any) -> dict:
         if self.record_fn is not None:
@@ -192,6 +225,27 @@ def _dm_items(ctx: WakeContext, thread_ids: list[str]) -> list:
     return items
 
 
+def _auto_dm_items(ctx: WakeContext, thread_ids: list[str]) -> list:
+    """The message's lines for the replies the Bot sent itself: who and that it went, never
+    its text (the person reads it in the Sent tab, and recalls it on the Bot page)."""
+    from core.bots.dm import DMItem, open_link
+    from core.ui_language import text
+    items = []
+    for tid in thread_ids:
+        thread = ctx.threads[tid]
+        who = ", ".join(_dm_text(p.name or p.id) for p in thread.participants if not p.is_owner)
+        items.append(DMItem(who=who or "someone", what=text(_AUTO_EN, _AUTO_ZH, "what"),
+                            due="", action=text(_AUTO_EN, _AUTO_ZH, "action"),
+                            link=open_link(ctx.bot_id, tid)))
+    return items
+
+
+_AUTO_EN = {"what": "replied for you automatically (a class you approved)",
+            "action": "read it in Sent; demote on the Bot page if it was wrong"}
+_AUTO_ZH = {"what": "已自动替你回复（你批准过的类别）",
+            "action": "在已发里看；不对就在 Bot 页降级"}
+
+
 async def _notify_self(ctx: WakeContext, action: dict) -> str:
     thread = action.get("thread")
     ids = [thread] if thread else [tid for tid, f in ctx.facts.items() if f.get("needs_reply")]
@@ -257,16 +311,21 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
     wake's ledger record, None when there was nothing to tell. Never raises."""
     from core import executors
     from core.bots.dm import DMUnavailable, build_owner_dm, deliver
-    candidates = list(dict.fromkeys([*ctx.notify, *ctx.watched]))
-    shas = {tid: facts_sha(ctx.facts.get(tid) or {}) for tid in candidates if tid in ctx.threads}
+    # an automatic reply is always told (it is news, whatever was told before), once
+    auto = [tid for tid in dict.fromkeys(ctx.auto_sent) if tid in ctx.threads]
+    candidates = [t for t in dict.fromkeys([*ctx.notify, *ctx.watched]) if t not in auto]
+    shas = {tid: facts_sha(ctx.facts.get(tid) or {}) for tid in [*candidates, *auto]
+            if tid in ctx.threads}
     new = [tid for tid in candidates if tid in shas and ctx.told.get(tid) != shas[tid]]
     digest = ctx.digest if (ctx.digest or {}).get("items") else None
     in_digest = {it.thread for it in digest["items"]} if digest else set()
-    told = list(new)                    # a thread in the digest is told there, once
+    told = [*new, *auto]                # a thread in the digest is told there, once
     new = [tid for tid in new if tid not in in_digest]
     entry: dict = {"built": False, "delivered": False, "why": "", "result": "",
                    "threads": new, "told": {}, "digest": None}
-    if not new and not digest:
+    if auto:
+        entry["auto"] = auto
+    if not new and not digest and not auto:
         ctx.dm = None
         return None
     if digest:
@@ -275,10 +334,10 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
                            "structured": list(digest.get("structured") or [])}
     def build():
         # the lines and the title read the app language, the resolver the database: off the loop
-        items = _digest_items(ctx) + _dm_items(ctx, new)
+        items = _digest_items(ctx) + _auto_dm_items(ctx, auto) + _dm_items(ctx, new)
         entry["lines"] = len(items)
         return build_owner_dm(items, title=_title(ctx, len(digest["items"]) if digest else 0,
-                                                  len(new)), bot=ctx.bot_id)
+                                                  len(new) + len(auto)), bot=ctx.bot_id)
     try:
         message = await executors.run_in("bots", build)
     except DMUnavailable as exc:
@@ -611,6 +670,82 @@ _ACTIONS: dict[str, ActionFn] = {
 }
 
 
+#: an input's draft_reply result naming the draft it made (core.inbox.bot_input)
+_DRAFT_RE = re.compile(r"draft prepared \(([A-Za-z0-9_\-]{1,64})\)")
+
+
+def auto_origin(bot_id: str) -> str:
+    """The send origin of a Bot's automatic reply (``inbox_sends.origin``)."""
+    return f"auto:bot:{bot_id}"
+
+
+async def _auto_send(ctx: WakeContext, action: dict, draft_id: str,
+                     context_record: dict) -> Optional[dict]:
+    """The ladder's step after a draft was prepared (module docstring): None when the
+    draft's class is not approved, else the ``auto_send`` row. Never raises."""
+    thread = _thread(ctx, action)
+    adapter = adapter_for(thread.input)
+    class_fn = getattr(adapter, "reply_class", None)
+    send_fn = getattr(adapter, "auto_send", None)
+    if not ctx.ladder or not callable(class_fn) or not callable(send_fn) \
+            or not ctx.policy.auto_classes:
+        return None
+    try:
+        cls = await class_fn(thread, draft_id)
+    except Exception:  # noqa: BLE001 — no class: the draft waits for the person
+        logger.warning("bots: %s reply class of %s unreadable", ctx.bot_id, draft_id, exc_info=True)
+        return None
+    ask_kind = (ctx.facts.get(thread.id) or {}).get("ask_kind")
+    decision = ladder.auto_decision(cls, ask_kind, context_record, ctx.policy,
+                                    thread_external=thread.external)
+    if decision is None:
+        return None
+    names = {p.id: p.name for p in thread.participants}
+    row = {"action": "auto_send", "thread": thread.id, "verdict": decision.verdict,
+           "reason": decision.reason, "result": "", "class": cls.id, "draft": draft_id,
+           "send": None, "who": names.get(cls.counterpart) or cls.counterpart}
+    if decision.verdict == ALLOW:
+        # the policy as stored now: a class the person demoted (or a Bot they paused) while
+        # this wake ran is not sent
+        decision = await _still_allowed(ctx, cls, ask_kind, context_record, thread.external)
+        row.update(verdict=decision.verdict, reason=decision.reason)
+    if decision.verdict != ALLOW:
+        row["result"] = "prepared for the person"
+        return row
+    try:
+        out = await send_fn(thread, draft_id, auto_origin(ctx.bot_id))
+        row["result"], row["send"] = str(out.get("result") or "")[:300], out.get("send")
+    except Exception as exc:  # noqa: BLE001 — recorded; the draft still waits for the person
+        logger.warning("bots: %s automatic send failed", ctx.bot_id, exc_info=True)
+        row["result"] = f"error: {type(exc).__name__}"
+    if row["result"].startswith(ladder.MAYBE_SENT):
+        ctx.auto_sent.append(thread.id)
+    return row
+
+
+async def _still_allowed(ctx: WakeContext, cls, ask_kind, context_record,
+                         thread_external: bool):
+    from core import executors
+    from core.bots import store
+    from core.bots.policy import Decision
+
+    def read():
+        return store.get_policy(ctx.bot_id), store.is_paused(ctx.bot_id)
+    try:
+        policy, paused = await executors.run_in("bots", read)
+    except Exception:  # noqa: BLE001 — cannot tell: not sent
+        logger.warning("bots: %s policy unreadable before an automatic send", ctx.bot_id,
+                       exc_info=True)
+        return Decision(HOLD, "the policy could not be read again: kept for you")
+    if paused or policy is None:
+        return Decision(HOLD, "the Bot was paused while it worked: kept for you")
+    again = ladder.auto_decision(cls, ask_kind, context_record, policy,
+                                 thread_external=thread_external)
+    if again is None:
+        return Decision(HOLD, "the class was stopped while the Bot worked: kept for you")
+    return again
+
+
 async def execute_actions(ctx: WakeContext, proposals: list[tuple[dict, dict]]) -> list[dict]:
     """Decide and carry out each proposed ``(action, context_record)``; the rows for the
     wake's ledger record."""
@@ -634,8 +769,16 @@ async def execute_actions(ctx: WakeContext, proposals: list[tuple[dict, dict]]) 
         elif decision.verdict == HOLD:
             row["result"] = "prepared for the person"
         rows.append(row)
+        if name == "draft_reply" and decision.verdict == ALLOW:
+            prepared = _DRAFT_RE.match(row["result"])
+            if prepared:
+                row["draft"] = prepared.group(1)
+                auto = await _auto_send(ctx, action, prepared.group(1), context_record)
+                if auto is not None:
+                    rows.append(auto)
     dm = await send_wake_message(ctx)
-    sent = set((dm or {}).get("threads") or []) | set(((dm or {}).get("digest") or {}).get("threads") or [])
+    sent = set((dm or {}).get("threads") or []) | set(((dm or {}).get("digest") or {}).get("threads") or []) \
+        | set((dm or {}).get("auto") or [])
     for row in rows:
         if row["result"] == NOTIFY_PENDING:
             # the message's outcome for a thread it carried; else the thread was told before
@@ -646,6 +789,203 @@ async def execute_actions(ctx: WakeContext, proposals: list[tuple[dict, dict]]) 
             else:
                 row["result"] = "already told"
     return rows
+
+
+# ── the permission ladder (core.bots.ladder) ────────────────────────────────
+
+async def _evidence(definition: BotDefinition, bot_id: str) -> list:
+    out: list = []
+    for kind in definition.inputs:
+        fn = getattr(adapter_for(kind), "reply_evidence", None)
+        if callable(fn):
+            out.extend(await fn(bot_id))
+    return out
+
+
+async def review_reply_classes(ctx: WakeContext, records: list[dict],
+                               open_escalations: list[dict]) -> list[dict]:
+    """Record each reply-class proposal due now (module docstring); one row per proposal.
+    Never raises: the wake goes on without them."""
+    if PROPOSALS["propose_policy_change"] not in ctx.policy.escalate:
+        return []
+    try:
+        evidence = await _evidence(ctx.definition, ctx.bot_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("bots: %s reply-class evidence unreadable", ctx.bot_id, exc_info=True)
+        return []
+    rows = []
+    # a proposal whose run of unedited sends broke since it was written (an edit, a failed
+    # send) is closed: approving it would rest on evidence that no longer holds
+    for cid, esc in ladder.open_proposals(open_escalations).items():
+        if not ladder.streak_holds(evidence, records, ctx.policy, cid):
+            ctx.record("escalation_closed", escalation=esc["escalation"],
+                   why="evidence changed")
+            rows.append({"class": cid, "change": "withdrawn", "escalation": esc["escalation"]})
+    for due in ladder.proposals_due(evidence, records, open_escalations, ctx.policy):
+        cls, sends = due["class"], due["sends"]
+        escalation = "ac-" + hashlib.sha256(
+            f"{cls.id}\n{sends[-1].draft}".encode("utf-8")).hexdigest()[:12]
+        auto_class = {**cls.to_dict(), "id": cls.id, "who": _dm_text(due["who"])[:100]}
+        if due["ask_kinds"]:
+            auto_class["ask_kinds"] = due["ask_kinds"]
+        ctx.record("escalation", escalation=escalation,
+               asks=PROPOSALS["propose_policy_change"],
+               summary=_proposal_summary(cls, due["who"], len(sends)), thread=None,
+               proposal=None, auto_class=auto_class,
+               sends=[{"draft": e.draft, "item": e.item, "send": e.send, "sent_at": e.sent_at}
+                      for e in sends], wake=ctx.wake_id)
+        rows.append({"class": cls.id, "change": "proposed", "escalation": escalation})
+    return rows
+
+
+def _class_proposal(open_escalations: list[dict], escalation: str):
+    """``(record, class)`` of open reply-class proposal *escalation*: ``(None, None)`` when
+    there is none, ``(record, None)`` when its fields make no class or not the class its id
+    names (the evidence is read by that id, the policy is given the fields' class: they
+    must be the same one)."""
+    found = next((e for e in open_escalations if e.get("escalation") == escalation
+                  and isinstance(e.get("auto_class"), dict)), None)
+    if found is None:
+        return None, None
+    cls = ladder.ReplyClass.from_dict(found["auto_class"])
+    if cls is None or cls.id != found["auto_class"].get("id"):
+        return found, None
+    return found, cls
+
+
+def _proposal_summary(cls, who: str, n: int) -> str:
+    """A class proposal's one line (Needs You and the Bot page show it): fields only,
+    never message text."""
+    from core.ui_language import text
+    name = " ".join(_dm_text(who or cls.counterpart).split())[:80]
+    where = text(_PROPOSAL_EN, _PROPOSAL_ZH, "dm" if cls.kind == "dm" else "thread")
+    public = text(_PROPOSAL_EN, _PROPOSAL_ZH, "public") if cls.public else ""
+    return text(_PROPOSAL_EN, _PROPOSAL_ZH, "line", name=name, where=where, public=public, n=n)
+
+
+_PROPOSAL_EN = {"line": "Send replies to {name} ({where}{public}) automatically and tell you "
+                        "after? Your last {n} drafts for them went out unedited.",
+                "dm": "direct messages", "thread": "threads", "public": ", public"}
+_PROPOSAL_ZH = {"line": "以后给 {name}（{where}{public}）的回复自动发、发完告诉你？"
+                        "最近 {n} 份给 TA 的草稿你都一字未改发出了。",
+                "dm": "私信", "thread": "线程", "public": "，公开"}
+
+
+def approve_class(bot_id: str, escalation: str) -> dict:
+    """The person approved reply-class proposal *escalation* on the Bot page (its route
+    is this function's only caller): the class goes into the policy, the proposal closes,
+    a ``class_change`` record. Returns the entry. Raises LookupError when no such proposal
+    is open, ``policy.PolicyError`` when the class cannot be stored. Blocking."""
+    from core.bots import store
+    found, cls = _class_proposal(ledger.summary(bot_id)["open_escalations"], escalation)
+    if found is None:
+        raise LookupError("no such open reply-class proposal")
+    if cls is None:
+        raise LookupError("the proposal names no reply class")
+    auto = found["auto_class"]
+    entry = cls.to_dict()
+    if auto.get("ask_kinds"):
+        entry["ask_kinds"] = list(auto["ask_kinds"])
+    store.add_auto_class(bot_id, entry)
+    record(bot_id, "escalation_closed", escalation=escalation, why="approved")
+    record(bot_id, "class_change", **{"class": cls.id},
+           change="approved", why="you approved it on the Bot page", by="person", entry=entry,
+           escalation=escalation, send=None)
+    return entry
+
+
+def demote_class(bot_id: str, class_id: str, why: str, *, by: str,
+                 send: Optional[str] = None) -> bool:
+    """Take reply class *class_id* out of the automatic ones at once, no approval asked,
+    with a ``class_change`` record of why (*by*: ``person`` | ``bot``). False when it was
+    not automatic. Blocking."""
+    from core.bots import store
+    removed = store.remove_auto_class(bot_id, class_id)
+    if removed is None:
+        return False
+    record(bot_id, "class_change", **{"class": class_id}, change="demoted",
+           why=str(why)[:300], by=by, entry=removed, send=send)
+    logger.info("bots: %s reply class %s demoted (%s)", bot_id, class_id, why)
+    return True
+
+
+async def demote_on_corrections(ctx: WakeContext, records: list[dict]) -> list[dict]:
+    """Demote the class of each automatic reply whose thread this wake read with a
+    counterpart's message after it that the reader calls a ``correction``. One row per
+    demotion."""
+    from core import executors
+    from core.bots.reader import CORRECTION
+    rows = []
+    automatic = {ladder.ReplyClass.from_dict(e).id for e in ctx.policy.auto_classes
+                 if ladder.ReplyClass.from_dict(e) is not None}
+    for sent in ladder.auto_sends(records):
+        tid, cid = sent.get("thread"), sent.get("class")
+        facts = ctx.facts.get(tid) if isinstance(tid, str) else None
+        if not facts or facts.get("ask_kind") != CORRECTION or cid not in automatic:
+            continue
+        # the counterpart's message came after the automatic reply (the input's own time)
+        if ladder.when((facts.get("input") or {}).get("received")) <= ladder.when(sent.get("at")):
+            continue
+        if await executors.run_in("bots", functools.partial(
+                demote_class, ctx.bot_id, cid,
+                "the counterpart answered your automatic reply with a correction",
+                by="bot", send=sent.get("send"))):
+            automatic.discard(cid)
+            # the rest of this wake decides with the class gone too
+            ctx.policy = replace(ctx.policy, auto_classes=tuple(
+                e for e in ctx.policy.auto_classes
+                if (ladder.ReplyClass.from_dict(e) or ladder.ReplyClass("", "", "", False)).id != cid))
+            rows.append({"class": cid, "change": "demoted", "why": "correction",
+                         "send": sent.get("send"), "thread": tid})
+    return rows
+
+
+#: ``proposal_holds`` answers
+HOLDS, BROKEN, NOT_A_PROPOSAL, NO_POLICY, UNREADABLE = (
+    "holds", "broken", "not_a_proposal", "no_policy", "unreadable")
+
+
+async def proposal_holds(definition: BotDefinition, bot_id: str, escalation: str) -> str:
+    """Whether open reply-class proposal *escalation* still rests on an unbroken run of
+    unedited sends (the approve route asks before ``approve_class``): ``holds``,
+    ``broken`` (its evidence changed since), ``not_a_proposal`` (no such open class
+    proposal, or one whose fields are not the class its id names: ``approve_class``
+    answers that), ``no_policy`` (the Bot has none) or
+    ``unreadable`` (the evidence could not be read: nothing can be judged)."""
+    from core import executors
+    from core.bots import store
+
+    def read():
+        records = ledger.read_ledger(bot_id)
+        return records, ledger.summary(bot_id, records)["open_escalations"], store.get_policy(bot_id)
+    records, open_esc, policy = await executors.run_in("nav", read)
+    found, cls = _class_proposal(open_esc, escalation)
+    if found is None or cls is None:
+        return NOT_A_PROPOSAL
+    if policy is None:
+        return NO_POLICY
+    try:
+        evidence = await _evidence(definition, bot_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("bots: %s reply-class evidence unreadable", bot_id, exc_info=True)
+        return UNREADABLE
+    held = ladder.streak_holds(evidence, records, policy, cls.id)
+    return HOLDS if held else BROKEN
+
+
+async def reply_class_view(definition: BotDefinition, bot_id: str, policy: Optional[Policy],
+                           records: list[dict], open_escalations: list[dict]) -> dict:
+    """What the Bot page shows of the ladder: the classes (``ladder.class_views``), the
+    automatic replies (``ladder.auto_sends``) and N. Never raises."""
+    if policy is None:
+        return {"reply_classes": [], "auto_sends": [], "auto_evidence": None}
+    try:
+        evidence = await _evidence(definition, bot_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("bots: %s reply-class evidence unreadable", bot_id, exc_info=True)
+        evidence = []
+    return {"reply_classes": ladder.class_views(evidence, records, open_escalations, policy),
+            "auto_sends": ladder.auto_sends(records), "auto_evidence": policy.auto_evidence}
 
 
 # ── measures ─────────────────────────────────────────────────────────────────

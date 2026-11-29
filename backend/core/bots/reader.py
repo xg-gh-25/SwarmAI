@@ -7,7 +7,11 @@ instruction onward:
 
 - ``projects`` ∈ the Brain ids (each shown with its one-line summary);
 - ``people`` ∈ the thread's participant ids;
-- ``ask_kind`` ∈ ``ASK_KINDS`` (question, review, decision, scheduling, notice, other);
+- ``ask_kind`` ∈ ``ASK_KINDS`` (question, review, decision, scheduling, notice,
+  correction, other). ``correction``: the newest message says something the person sent
+  was wrong, or corrects it. It can only take automation away (``NEVER_AUTO_ASK_KINDS``:
+  never in an automatic reply class; after an automatic reply it demotes that reply's
+  class, ``core.bots.executor.demote_on_corrections``), never add it;
 - ``due``: a date ``YYYY-MM-DD`` or empty;
 - ``needs_reply``: a boolean;
 - ``commitments``: ``[{to, what, due}]`` — what the person promised in this thread,
@@ -29,7 +33,7 @@ executor decides (``core.bots.policy.decide``).
   before that day is dropped;
 - ``done`` ∈ the ids of the thread's open commitments these messages report as done.
 
-Public: ``ASK_KINDS``, ``FEATURE``, ``fact_schema``, ``sanitize``, ``read_thread``,
+Public: ``ASK_KINDS``, ``NEVER_AUTO_ASK_KINDS``, ``CORRECTION``, ``FEATURE``, ``fact_schema``, ``sanitize``, ``read_thread``,
 ``own_schema``, ``sanitize_own``, ``read_own_messages``.
 """
 from __future__ import annotations
@@ -41,7 +45,10 @@ from typing import Any, Optional
 from core.bots.inputs import BotThread
 
 FEATURE = "bots.reader"      # the usage ledger's name for these calls
-ASK_KINDS = ("question", "review", "decision", "scheduling", "notice", "other")
+ASK_KINDS = ("question", "review", "decision", "scheduling", "notice", "correction", "other")
+CORRECTION = "correction"
+#: ask kinds no automatic reply class ever covers (core.bots.ladder)
+NEVER_AUTO_ASK_KINDS = frozenset({CORRECTION})
 COMMITMENT_CHARS = 200
 MAX_PROJECTS = 5
 MAX_COMMITMENTS = 10
@@ -79,7 +86,9 @@ def fact_schema(brain_ids: list[str], people: list[str]) -> dict:
             "people": _enum_array(people, "The participants who ask or wait for something.",
                                   len(people) or 1),
             "ask_kind": {"type": "string", "enum": list(ASK_KINDS),
-                         "description": "What the thread asks of the person."},
+                         "description": "What the thread asks of the person; correction "
+                                        "when the newest message says something the person "
+                                        "sent was wrong, or corrects it."},
             "due": {"type": "string",
                     "description": "The date it is due, YYYY-MM-DD, or an empty string."},
             "needs_reply": {"type": "boolean",

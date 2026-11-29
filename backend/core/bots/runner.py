@@ -28,6 +28,9 @@
    went out, the same list again when a thread joined it or one left it (a structured
    input's item leaving by itself, a meeting that started, does not count). The inputs' own measures (``InputAdapter.measures``) are
    taken with the accepted ones.
+   The permission ladder's proposals (``executor.review_reply_classes``, design §6.3,
+   B5) are taken here too, from the input's records, without a model: a proposal written
+   makes the wake ``done``.
 2b. **Open loops** (``core.bots.loops``): the queued activity read and turned into loop
    changes (``executor.run_loop_activity``: one tool-less reader call per thread with
    the person's own messages), then each due loop's one reminder of the day
@@ -41,6 +44,8 @@
    Brain whose ``intake.aliases`` names something in the thread is added to its
    ``projects`` (``research.alias_matches``), next to the reader's choice. Threads of the
    people and projects the person watches (``store.get_watch``) go into the wake's message.
+   A thread the Bot replied to automatically whose counterpart's later message reads as a
+   ``correction`` demotes that reply's class at once (``executor.demote_on_corrections``).
 4. **Research** (``core.bots.research``): one sealed read-only session per group of
    threads sharing the same allowed Brains and recipient class, with the executor's
    recall and the personal facts the policy lists (never for an external or public
@@ -57,7 +62,9 @@ Where each wake ran and where each group's research ran is on its record (``ran_
 machine's protected store and ledger (``_load``), or a hosted Bot's package and outbox
 (``core.bots.hosted.load_state``, with ``hosted=True``). Both run every step above,
 open loops included; a hosted wake writes its records (``open``, ``close``, ``remind``,
-``wake``, ``escalation``) to its outbox, runs no measure script and delegates nothing.
+``wake``, ``escalation``) to its outbox, runs no measure script, delegates nothing and
+runs no step of the permission ladder (its evidence, approved classes and automatic sends
+are the Host's own Inbox and protected store).
 
 Any failure (an input whose ``pending`` cannot be read, the reader, research) ends the
 wake as ``failed`` with the reason and what the research context held so far. A reader
@@ -115,6 +122,7 @@ class WakeState:
     proposal_fn: Optional[Callable[[str, str, str], str]] = None
     measures: bool = True           # the measure scripts run (this machine only)
     delegate: bool = True           # runtime.delegate applies (this machine only)
+    ladder: bool = True             # the permission ladder runs (this machine only)
     where: str = "local"            # recorded as the wake's ``ran_at``
     #: the people and projects the person watches (``store.get_watch``; none when hosted)
     watch: dict = field(default_factory=dict)
@@ -372,11 +380,19 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                                workspace=workspace, wake_id=wake_id, today=today,
                                threads=by_id, open_items=summary["open_items"],
                                digest=digest, told=dict(summary.get("told") or {}),
-                               record_fn=state.record_fn, proposal_fn=state.proposal_fn)
+                               record_fn=state.record_fn, proposal_fn=state.proposal_fn,
+                               ladder=state.ladder)
+    # the permission ladder: the reply-class proposals due now (no model call; this
+    # machine's own Bot only)
+    ladder_rows = (await executor.review_reply_classes(ctx, records, summary["open_escalations"])
+                   if state.ladder else [])
+    if ladder_rows:
+        base["ladder"] = ladder_rows
     if not threads and not due and not activity and not reminders:
         dm = await executor.send_wake_message(ctx) if digest else None
-        outcome = "done" if changed or dm or events else "quiet"
-        reason = ("the digest" if dm else "") or ("measures changed" if changed else "") or \
+        outcome = "done" if changed or dm or events or ladder_rows else "quiet"
+        reason = ("the digest" if dm else "") or ("a reply-class proposal" if ladder_rows else "") \
+            or ("measures changed" if changed else "") or \
             (f"{len(events)} event(s) new or changed" if events else "nothing new")
         if input_errors:
             outcome, reason = "failed", _input_failure(input_errors)
@@ -413,9 +429,10 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         not_done = len(loop_rows) - len(changes)
         # the day's digest goes out on a loop-only wake too (it needs no model)
         dm = await executor.send_wake_message(ctx) if digest else None
-        outcome = "done" if changes or changed or dm else "quiet"
+        outcome = "done" if changes or changed or dm or ladder_rows else "quiet"
         reason = (f"{len(changes)} open-loop change(s)" if changes else
                   "the digest" if dm else
+                  "a reply-class proposal" if ladder_rows else
                   "measures changed" if changed else "no open-loop change")
         if not_done:
             reason += f"; {not_done} not done"
@@ -446,6 +463,9 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                 facts["needs_reply"] = True     # the reader never turns the input's off
         ctx.facts[t.id] = facts
     ctx.watched = [t.id for t in threads if _watched(t, ctx.facts[t.id], watch)]
+    demoted = await executor.demote_on_corrections(ctx, records) if state.ladder else []
+    if demoted:
+        base["ladder"] = [*base.get("ladder", []), *demoted]
 
     # ③ research, one sealed session per group
     snapshot = await executors.run_in("bots", store.all_visibility)

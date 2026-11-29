@@ -2,7 +2,8 @@
 
 Reads (any caller): ``GET /api/bots`` (each Bot with its status), ``GET /api/bots/{id}``
 (definition, goal, policy, acceptance, status, the ledger summary, the watch list, the
-weekly report (``core.bots.report``) and the proposals waiting),
+weekly report (``core.bots.report``), the proposals waiting, and the reply classes with
+their evidence and the Bot's automatic replies, ``executor.reply_class_view``),
 ``GET /api/bots/brain-visibility`` (every Brain's mark). Each card says where the Bot runs
 (``home``: core/bots/runtime's check, every unmet need in words) and what it delegates;
 a Bot whose home is another place is checked again first when its last check is older
@@ -15,7 +16,11 @@ showed), ``POST /{id}/escalations/{escalation}/close`` (the person answered what
 asked), ``POST /{id}/loops/{item}/close`` (the person closed an open loop, design §8.2 C),
 ``POST /{id}/pause`` and ``/resume``, ``POST /{id}/inputs/calendar`` (the person adds the
 calendar to a Bot that has none, offered in the page's ``offers`` when they have an Outlook
-mail source; the SOP stays as accepted), ``PUT /brain-visibility/{brain}``. Each one refuses (403) unless the request
+mail source; the SOP stays as accepted), ``PUT /brain-visibility/{brain}``, and the permission
+ladder's two (design §6.3, §20, B5): ``POST /{id}/reply-classes/approve`` (the person approves a
+reply-class proposal: the only way a class becomes one the Bot sends itself) and
+``POST /{id}/reply-classes/{class}/demote`` (the person recalled or edited an automatic
+reply, or no longer wants the class: it stops at once). Each one refuses (403) unless the request
 carries ``X-Swarm-User-Action`` and the process holding its TCP connection is outside
 the backend's process tree (``core.inbox.caller.check_caller``, the Inbox send routes'
 check, design 2026-11-20-inbox §8 step 0): no agent CLI, job or script SwarmAI started
@@ -23,7 +28,8 @@ can change what a Bot may do. What they write is the protected store
 (``core.bots.store``), which no session can write either.
 
 Every file read and write, and the caller check (it walks the machine's sockets), runs on
-the ``nav`` pool: never on the event loop, never on a pool the chat path waits on.
+the ``nav`` pool: never on the event loop, never on a pool the chat path waits on (the
+reply-class evidence is the Inbox database's own async reads).
 """
 from __future__ import annotations
 
@@ -68,6 +74,22 @@ class CloseIn(BaseModel):
 
 class LoopCloseIn(BaseModel):
     why: Literal["done", "not needed"] = "done"
+
+
+class ApproveIn(BaseModel):
+    #: the reply-class proposal (its escalation id) the page showed
+    escalation: str = Field(..., min_length=1, max_length=64)
+
+
+class DemoteIn(BaseModel):
+    why: Literal["recalled", "edited", "not wanted"] = "not wanted"
+    #: the automatic reply it is about, when the person demotes from one
+    send: Optional[str] = Field(None, max_length=64)
+
+
+_DEMOTE_WHY = {"recalled": "you recalled an automatic reply",
+               "edited": "you edited an automatic reply after it went out",
+               "not wanted": "you stopped it on the Bot page"}
 
 
 class VisibilityIn(BaseModel):
@@ -272,11 +294,23 @@ async def put_brain_visibility(brain: str, body: VisibilityIn, request: Request,
     return {"brain": brain, "visibility": value}
 
 
+def _ladder_inputs(bot_id: str) -> tuple:
+    from core.bots import ledger, store
+    from core.bots.definition import load_bot
+    records = ledger.read_ledger(bot_id)
+    return (load_bot(_workspace(), bot_id), store.get_policy(bot_id), records,
+            ledger.summary(bot_id, records)["open_escalations"])
+
+
 @router.get("/{bot_id}")
 async def get_bot(bot_id: str) -> dict:
+    from core.bots import executor
     await _nav(_bot_or_404, bot_id)
     await _check_homes([bot_id])
-    return await _nav(_detail, bot_id)
+    detail = await _nav(_detail, bot_id)
+    defn, policy, records, open_esc = await _nav(_ladder_inputs, bot_id)
+    detail.update(await executor.reply_class_view(defn, bot_id, policy, records, open_esc))
+    return detail
 
 
 @router.put("/{bot_id}/policy")
@@ -384,6 +418,53 @@ async def close_loop(bot_id: str, item: str, body: LoopCloseIn, request: Request
         raise HTTPException(status_code=404, detail={"code": "not_found",
                                                      "message": "no such open loop"})
     return {"closed": item}
+
+
+@router.post("/{bot_id}/reply-classes/approve")
+async def approve_reply_class(bot_id: str, body: ApproveIn, request: Request,
+                              user_action: Optional[str] = _UA) -> dict:
+    """The person approves a reply-class proposal: from now on the Bot sends that class's
+    drafts itself and tells them after (design §6.3, B5). Only this route adds a class."""
+    await _require_desktop_ui(request, user_action)
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import executor
+    from core.bots.definition import load_bot
+    from core.bots.policy import PolicyError
+    defn = await _nav(load_bot, _workspace(), bot_id)
+    held = await executor.proposal_holds(defn, bot_id, body.escalation)
+    # go on only on an answer that allows it: the evidence holds, or there is no such
+    # open class proposal (approve_class answers that: 404); anything else is refused
+    if held == executor.UNREADABLE:
+        raise HTTPException(status_code=503, detail={
+            "code": "evidence_unavailable",
+            "message": "the sends this proposal rests on cannot be read now: try again"})
+    if held not in (executor.HOLDS, executor.NOT_A_PROPOSAL):
+        raise HTTPException(status_code=409, detail={
+            "code": "evidence_changed" if held == executor.BROKEN else "not_approved",
+            "message": "the sends this proposal rests on changed since: it is no longer due"
+            if held == executor.BROKEN else "the Bot has no policy to add the class to"})
+    try:
+        entry = await _nav(executor.approve_class, bot_id, body.escalation)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": str(exc)})
+    except PolicyError as exc:
+        raise HTTPException(status_code=409, detail={"code": "not_approved", "message": str(exc)})
+    return {"approved": entry}
+
+
+@router.post("/{bot_id}/reply-classes/{class_id}/demote")
+async def demote_reply_class(bot_id: str, class_id: str, body: DemoteIn, request: Request,
+                             user_action: Optional[str] = _UA) -> dict:
+    """The class stops being one the Bot sends itself, at once; the next proposal needs
+    fresh unedited sends."""
+    await _require_desktop_ui(request, user_action)
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import executor
+    if not await _nav(lambda: executor.demote_class(bot_id, class_id, _DEMOTE_WHY[body.why],
+                                                    by="person", send=body.send)):
+        raise HTTPException(status_code=404, detail={"code": "not_found",
+                                                     "message": "no such automatic reply class"})
+    return {"demoted": class_id}
 
 
 async def _set_paused(bot_id: str, paused: bool, request: Request, user_action: Optional[str]) -> dict:

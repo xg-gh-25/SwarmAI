@@ -13,7 +13,14 @@ Bot executor, and, once, when a Bot is made from a product template
 
 Per Bot (``<bots>/<id>/``):
 
-- ``policy.json``   ``{"policy": {...}, "at"}`` — the policy (``core.bots.policy``);
+- ``policy.json``   ``{"policy": {...}, "at"}`` — the policy (``core.bots.policy``). Its
+  ``auto_classes`` (the reply classes the Bot sends itself, B5) change only through
+  ``add_auto_class`` (called by the Bot page's approve route alone, after the person read
+  the proposal) and ``remove_auto_class`` (a demotion: that route's demote, or the
+  executor when a reply went wrong); ``set_policy`` keeps them as stored and refuses a
+  body that names a class not stored (a body without one, or with fewer — say a class
+  demoted while the editor was open — keeps the stored list: a class leaves only by a
+  demotion, which records why). One lock orders these read-modify-writes in the process;
 - ``goal.jsonl``    one line per goal set: ``{"said", "key", "source", "event", "at"}``.
   The words are verified once, when set (``set_goal``): they must be whole sentences
   (``project_agent_rules.whole_sentences``) of the person's own text — the latest user
@@ -49,7 +56,7 @@ Public: ``bots_root``, ``bot_store_dir``, ``get_policy``, ``set_policy``, ``get_
 ``set_goal``, ``GoalError``, ``brain_visibility``, ``all_visibility``,
 ``set_brain_visibility``, ``VISIBILITIES``, ``get_accepted``, ``accept``, ``add_input``,
 ``AcceptError``,
-``get_watch``, ``set_watch``, ``WatchError``,
+``get_watch``, ``set_watch``, ``WatchError``, ``add_auto_class``, ``remove_auto_class``,
 ``is_paused``, ``set_paused``, ``resumed_at``, ``add_proposal``, ``list_proposals``
 (each with the ``sha`` of its text), ``sha256_file``.
 """
@@ -61,13 +68,16 @@ import logging
 import os
 import secrets
 import tempfile
+import threading
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 from core.bots.definition import (SOP_FILE, bot_dir, load_bot, script_path,
                                   valid_bot_id)
-from core.bots.policy import INTERNAL_OK, OWNER_ONLY, Policy, parse_policy, policy_to_dict
+from core.bots.policy import (INTERNAL_OK, OWNER_ONLY, Policy, PolicyError, parse_auto_class,
+                              parse_policy, policy_to_dict)
 
 logger = logging.getLogger(__name__)
 
@@ -134,23 +144,98 @@ def sha256_file(path: Path) -> Optional[str]:
 # ── policy ───────────────────────────────────────────────────────────────────
 
 def get_policy(bot_id: str) -> Optional[Policy]:
-    """The Bot's policy, or None when none was set or the stored one cannot be read."""
+    """The Bot's policy, or None when none was set or the stored one cannot be read. An
+    ``auto_classes`` entry that no longer parses (a class shape that changed) is dropped
+    and logged: that class is not automatic, the rest of the policy stands."""
     data = _read_json(bot_store_dir(bot_id) / "policy.json")
     if not isinstance(data, dict):
         return None
+    raw = data.get("policy")
     try:
-        return parse_policy(data.get("policy"))
+        return parse_policy(raw)
     except ValueError:
-        logger.warning("bots store: the policy of %s is not valid; treated as none", bot_id)
-        return None
+        pass
+    if isinstance(raw, dict) and isinstance(raw.get("auto_classes"), list):
+        kept = []
+        for entry in raw["auto_classes"]:
+            try:
+                kept.append(parse_auto_class(entry))
+            except ValueError:
+                logger.warning("bots store: an auto class of %s no longer parses; dropped", bot_id)
+        try:
+            return parse_policy({**raw, "auto_classes": kept})
+        except ValueError:
+            pass
+    logger.warning("bots store: the policy of %s is not valid; treated as none", bot_id)
+    return None
+
+
+#: orders every read-modify-write of a policy.json in this process (the routes run on the
+#: nav pool, a wake's demotion on the bots pool)
+_POLICY_LOCK = threading.Lock()
+
+
+def _class_keys(classes) -> list[str]:
+    return sorted(json.dumps(c, sort_keys=True) for c in classes)
+
+
+def _write_policy(bot_id: str, policy: Policy) -> None:
+    _write_json(bot_store_dir(bot_id) / "policy.json",
+                {"policy": policy_to_dict(policy), "at": _now()})
 
 
 def set_policy(bot_id: str, raw: Any) -> Policy:
-    """Replace the Bot's policy. Raises PolicyError (nothing written)."""
+    """Replace the Bot's policy, keeping its stored ``auto_classes`` (module docstring).
+    Raises PolicyError (nothing written), also when *raw* names an auto class that is not
+    stored."""
     policy = parse_policy(raw)
-    _write_json(bot_store_dir(bot_id) / "policy.json",
-                {"policy": policy_to_dict(policy), "at": _now()})
+    with _POLICY_LOCK:
+        current = get_policy(bot_id)
+        stored = current.auto_classes if current is not None else ()
+        if set(_class_keys(policy.auto_classes)) - set(_class_keys(stored)):
+            raise PolicyError("auto_classes change only by approving a proposal or demoting a "
+                              "class on the Bot page")
+        policy = replace(policy, auto_classes=tuple(stored))
+        _write_policy(bot_id, policy)
     return policy
+
+
+def add_auto_class(bot_id: str, entry: Any) -> Policy:
+    """Add one approved reply class to the policy (module docstring: only the approve
+    route calls this). Raises PolicyError when the entry is not a class or the Bot has no
+    policy; adding one already there changes nothing."""
+    parsed = parse_auto_class(entry)
+    with _POLICY_LOCK:
+        current = get_policy(bot_id)
+        if current is None:
+            raise PolicyError("the Bot has no policy")
+        if parsed in current.auto_classes:
+            return current
+        policy = parse_policy({**policy_to_dict(current),
+                               "auto_classes": [*current.auto_classes, parsed]})
+        _write_policy(bot_id, policy)
+    return policy
+
+
+def remove_auto_class(bot_id: str, class_id: str) -> Optional[dict]:
+    """Take reply class *class_id* (``ladder.ReplyClass.id``) out of the policy: the
+    removed entry, or None when it is not there (nothing written)."""
+    from core.bots.ladder import ReplyClass
+    with _POLICY_LOCK:
+        current = get_policy(bot_id)
+        if current is None:
+            return None
+        keep, removed = [], None
+        for entry in current.auto_classes:
+            cls = ReplyClass.from_dict(entry)
+            if removed is None and cls is not None and cls.id == class_id:
+                removed = entry
+            else:
+                keep.append(entry)
+        if removed is None:
+            return None
+        _write_policy(bot_id, replace(current, auto_classes=tuple(keep)))
+    return dict(removed)
 
 
 # ── goal ─────────────────────────────────────────────────────────────────────

@@ -6130,6 +6130,22 @@
       "shortNotBack": "后端尚未恢复",
       "shortUnreachable": "无法连接后端"
     },
+    "BotReplyClasses": {
+      "title": "它自己发的回复",
+      "dm": "私信",
+      "thread": "线程",
+      "public": "公开",
+      "automatic": "自动发送，发完告诉你",
+      "proposed": "等你批准（见上方）",
+      "evidence": "最近 {{n}}/{{of}} 次一字未改发出",
+      "demote": "停用",
+      "demotedWhy": "{{time}} 已停用：{{why}}",
+      "sentItself": "自动发出的",
+      "recalled": "我撤回了",
+      "edited": "我改过了",
+      "approve": "批准",
+      "notNow": "暂不"
+    },
     "BotOpenLoops": {
       "title": "还没闭环",
       "promised": "你答应的",

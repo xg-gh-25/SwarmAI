@@ -388,3 +388,92 @@ def test_a_hosted_wake_reminds_open_loops_once_a_day_wherever_it_wakes(tmp_path,
     assert out == "quiet"
     assert [r["kind"] for r in hosted.records_after(BOT, 2)] == ["wake"]
     loops.clear()
+
+
+# ── the permission ladder stays home (design §20) ───────────────────────────
+
+from dataclasses import dataclass, field  # noqa: E402
+
+from core.bots import executor, ladder  # noqa: E402
+from core.bots.ladder import ReplyClass  # noqa: E402
+
+_CLS = {"source": "slack-1", "counterpart": "u-priya", "kind": "dm", "public": False,
+        "external": False, "audience": ladder.audience_of(["D0PRIYA01"])}
+
+
+@dataclass
+class _LadderAdapter(bf.FakeAdapter):
+    calls: list = field(default_factory=list)
+
+    async def draft_reply(self, thread, notes):
+        self.drafts.append((thread.id, list(notes)))
+        return "draft prepared (dr_1)"
+
+    async def reply_evidence(self, bot_id):
+        self.calls.append("evidence")
+        return []
+
+    async def reply_class(self, thread, draft_id):
+        self.calls.append("class")
+        return ReplyClass(**_CLS)
+
+    async def auto_send(self, thread, draft_id, origin):
+        self.calls.append("send")
+        return {"result": "sent", "send": "snd_1"}
+
+
+@pytest.mark.parametrize("hosted_wake", [False, True])
+def test_the_permission_ladder_runs_only_on_the_bots_own_machine(tmp_path, monkeypatch,
+                                                                  hosted_wake):
+    """At home the wake reads the reply evidence, judges the draft's class and closes a
+    proposal whose evidence broke; a wake hosted elsewhere does none of it (that evidence,
+    the approved classes and the automatic send are the Host's), writes no
+    ``escalation_closed`` and leaves the Host's open proposal open."""
+    ws = bf.make_workspace(tmp_path, monkeypatch)
+    cid = ReplyClass(**_CLS).id
+    bf.ready_bot(ws)
+    store.add_auto_class(BOT, dict(_CLS))         # as the approve route does
+    executor.record(BOT, "escalation", escalation="ac-1", asks="policy-change-request",
+                    summary="Send replies to Priya automatically?", thread=None, proposal=None,
+                    auto_class={**_CLS, "id": cid}, sends=[], wake="w0")
+    if hosted_wake:
+        hosted.store_package(BOT, hosting.package(ws, BOT, 0, time.time() + 3600))
+    adapter = bf.install_adapter(monkeypatch, _LadderAdapter(threads=[bf.thread("t1")]))
+    bf.install_recall(monkeypatch, {"Alpha": [FakeUnit("a1a1a1a1", "Projects/Alpha/TECH.md", 3, "Alpha.")]})
+    bf.install_reader(monkeypatch, {"projects": ["Alpha"], "people": ["u-priya"], "ask_kind": "review",
+                                    "due": "2026-11-28", "needs_reply": True, "commitments": []})
+    bf.install_research(monkeypatch, bf.actions_block(
+        [{"action": "draft_reply", "thread": "t1", "args": {}}],
+        [{"thread": "t1", "text": "Alpha.", "brain": "Alpha", "unit": "a1a1a1a1"}]))
+    out = asyncio.run(runner.wake(BOT, {"kind": "timer", "value": "08:00"}, workspace=ws,
+                                  today=TODAY, hosted=hosted_wake))
+    assert out == "done" and adapter.drafts and adapter.drafts[0][0] == "t1"
+    closed = [r for r in ledger.read_ledger(BOT) if r["kind"] == "escalation_closed"]
+    if hosted_wake:
+        assert adapter.calls == []
+        assert closed == [] and [r["kind"] for r in hosted.records_after(BOT, 0)] == ["wake"]
+        assert [e["escalation"] for e in ledger.summary_for(BOT)["open_escalations"]] == ["ac-1"]
+    else:
+        assert "evidence" in adapter.calls and "class" in adapter.calls
+        assert [r["escalation"] for r in closed] == ["ac-1"], "no evidence holds it now"
+
+
+def test_a_pulled_record_never_carries_the_permission_ladder():
+    """Only the Host's own wake runs the ladder: a reply-class proposal from the machine is
+    not taken, and a pulled wake keeps no ladder rows and no automatic replies."""
+    cid = ReplyClass(**_CLS).id
+    forged = {"seq": 2, "kind": "escalation", "escalation": "ac-x", "asks": "policy-change-request",
+              "summary": "Send replies to Priya automatically?", "auto_class": {**_CLS, "id": cid},
+              "sends": []}
+    assert hosting.clean_record(forged, 1) is None
+    sop = {"seq": 2, "kind": "escalation", "escalation": "e1", "asks": "sop-change",
+           "summary": "watch #launch", "proposal_text": "# SOP v2"}
+    assert hosting.clean_record(sop, 1)[1] == "escalation", "an SOP proposal is still taken"
+    wake = {"seq": 3, "kind": "wake", "outcome": "done",
+            "ladder": [{"class": cid, "change": "proposed", "escalation": "ac-y"}],
+            "actions": [{"action": "draft_reply", "thread": "t1", "verdict": "allow"},
+                        {"action": "auto_send", "thread": "t1", "verdict": "allow",
+                         "class": cid, "result": "sent", "send": "snd_1"}]}
+    _, kind, fields, _ = hosting.clean_record(wake, 1)
+    assert kind == "wake" and "ladder" not in fields
+    assert [a["action"] for a in fields["actions"]] == ["draft_reply"]

@@ -7,7 +7,8 @@ left unanswered and edited. One ``inbox_owner_feedback`` row per item and action
 - ``replied`` — the person answered: their own message in the thread, seen at a pull
   (``core.inbox.runner.ingest``, every open item of the thread it answers, any lane: a
   reply to an AWARE item is the "misrouted" measure), or a reply sent from the Inbox
-  (``core.inbox.send``). ``facts.origin`` says which (``elsewhere`` / ``inbox``);
+  (``core.inbox.send``). ``facts.origin`` says which (``elsewhere`` / ``inbox``, or
+  ``auto`` when a Bot sent the reply itself in an approved reply class, ``core.bots.ladder``);
 - ``dismissed`` — 不用回 in the Inbox (``routers.inbox.item_action``);
 - ``edited`` — a draft sent after the person changed it (``core.inbox.send``);
 - ``ignored`` — an open REPLY item untouched ``IGNORED_AFTER`` after it arrived

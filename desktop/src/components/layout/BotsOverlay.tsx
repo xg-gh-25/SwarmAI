@@ -9,8 +9,11 @@
  *    its first value (the Bot's accepted scripts and its inputs' own measures, e.g. the
  *    Inbox's handled-by-hand share), and the week in one sentence (core/bots/report.py).
  * 3. What did it do lately? — its last wakes that did something (quiet wakes counted).
- * 4. What waits for me? — the decisions it asked for and the SOPs it proposed.
- * 5. What is still open? — what you promised and what you wait for (BotOpenLoops).
+ * 4. What waits for me? — the decisions it asked for, the SOPs it proposed and the reply
+ *    classes it proposes to send itself (Approve / Not now, beside the proposal).
+ * 5. What may it send itself? — the reply classes, their evidence, which are automatic,
+ *    and its automatic replies, each demotable (BotReplyClasses).
+ * 6. What is still open? — what you promised and what you wait for (BotOpenLoops).
  * Policy, the watch list, runtime and setup sit behind one disclosure: they change rarely.
  * Where the Bot runs is said once under the status, only when that is not simply this
  * machine; a wake shows where a step ran only when it ran elsewhere or fell back here
@@ -19,7 +22,7 @@
  *
  * Changes go through the caller-checked Bot routes (services/bots): pause/resume, the
  * goal, the policy, the watch list, accepting the SOP and measure scripts (or a proposed
- * SOP). Nothing
+ * SOP), approving or demoting a reply class. Nothing
  * here writes the ledger: the Bot's executor is its only writer.
  *
  * Data: overlayQuery.botsList / botDetail (TanStack Query, local state only).
@@ -37,6 +40,7 @@ import { SectionLabel, StatusBadge, Hint, type Tone } from '../overlay';
 import { classifyLoadError, parseApiError } from '../../services/api';
 import { botsService, type BotCard, type BotDetail, type WakeRecord } from '../../services/bots';
 import { BotOpenLoops } from './BotOpenLoops';
+import { BotReplyClasses } from './BotReplyClasses';
 
 type T = (k: string, o?: Record<string, unknown>) => string;
 
@@ -128,7 +132,11 @@ function BotPage({ bot }: { bot: BotDetail }) {
   const [projects, setProjects] = useState('');
   // reset the editors only when the stored values change (a refetch builds new objects
   // with the same content, which must not wipe what the person is typing)
-  const storedPolicy = bot.policy ? JSON.stringify(bot.policy, null, 2) : '';
+  // the approved reply classes are not edited here (approve / demote, BotReplyClasses):
+  // left out of the editor, and the backend keeps them when a saved policy has none
+  const storedPolicy = bot.policy
+    ? JSON.stringify(Object.fromEntries(Object.entries(bot.policy).filter(([k]) => k !== 'auto_classes')), null, 2)
+    : '';
   const storedPeople = (bot.watch?.people ?? []).join(', ');
   const storedProjects = (bot.watch?.projects ?? []).join(', ');
   useEffect(() => {
@@ -253,8 +261,17 @@ function BotPage({ bot }: { bot: BotDetail }) {
           {waiting.map((e) => (
             <div key={e.escalation} className="flex items-baseline gap-3 text-body" data-testid={`bot-escalation-${e.escalation}`}>
               <span className="flex-1">{e.summary}<span className={`text-small ml-2 ${muted}`}>{fmtTs(e.at)}</span></span>
-              <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid={`bot-escalation-done-${e.escalation}`}
-                onClick={() => run(() => botsService.closeEscalation(bot.id, e.escalation))}>{t('ui.BotsOverlay.escalationDone')}</button>
+              {e.auto_class ? (
+                <>
+                  <button type="button" className="btn-sm btn-primary" disabled={busy} data-testid={`bot-class-approve-${e.escalation}`}
+                    onClick={() => run(() => botsService.approveClass(bot.id, e.escalation))}>{t('ui.BotReplyClasses.approve')}</button>
+                  <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid={`bot-class-dismiss-${e.escalation}`}
+                    onClick={() => run(() => botsService.closeEscalation(bot.id, e.escalation, 'dismissed'))}>{t('ui.BotReplyClasses.notNow')}</button>
+                </>
+              ) : (
+                <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid={`bot-escalation-done-${e.escalation}`}
+                  onClick={() => run(() => botsService.closeEscalation(bot.id, e.escalation))}>{t('ui.BotsOverlay.escalationDone')}</button>
+              )}
             </div>
           ))}
           {bot.proposals.map((p) => (
@@ -268,6 +285,9 @@ function BotPage({ bot }: { bot: BotDetail }) {
           ))}
         </section>
       )}
+
+      <BotReplyClasses classes={bot.reply_classes} sends={bot.auto_sends} busy={busy}
+        onDemote={(classId, why, send) => { void run(() => botsService.demoteClass(bot.id, classId, why, send)); }} />
 
       <BotOpenLoops loops={bot.open_loops} busy={busy}
         onClose={(item) => { void run(() => botsService.closeLoop(bot.id, item)); }} />

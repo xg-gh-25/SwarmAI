@@ -2,9 +2,11 @@
  * Bots API client (backend routers/bots.py; design docs/design/2026-11-27-bots.md).
  *
  * Reads: the Bot list, one Bot's page (definition, goal, policy, acceptance, status, its
- * ledger summary, open loops, its watch list and its weekly report) and every Brain's
+ * ledger summary, open loops, its watch list, its weekly report, and the reply classes it
+ * may send itself with their evidence and its automatic replies) and every Brain's
  * visibility mark. Changes (policy, goal, the watch list, accept, closing what the Bot
- * asked or an open loop, pause/resume, a Brain's visibility) carry X-Swarm-User-Action;
+ * asked or an open loop, approving or demoting a reply class, pause/resume, a Brain's
+ * visibility) carry X-Swarm-User-Action;
  * the backend also checks
  * that the caller is this desktop app, not a process SwarmAI started.
  *
@@ -80,6 +82,43 @@ export interface BotPolicy {
   read: { brains: 'all' | string[]; personal: string[] };
   act: Record<string, 'auto' | 'person'>;
   escalate: string[];
+  /** The reply classes the person approved (changed only by approve / demote). */
+  auto_classes?: Array<{ source: string; counterpart: string; kind: 'dm' | 'thread'; public: boolean;
+    external: boolean; audience: string; ask_kinds?: string[] }>;
+  auto_evidence?: number;
+}
+
+/** One reply class (backend core/bots/ladder.py class_views): who a reply goes to, DM or
+ *  thread, public or not, outside the organisation or not, which recipients; how many of its latest Bot drafts the person sent unedited (of
+ *  ``needed``); whether the Bot sends it itself; its open proposal, if any. */
+export interface ReplyClass {
+  id: string;
+  source: string;
+  counterpart: string;
+  kind: 'dm' | 'thread';
+  public: boolean;
+  /** the counterpart is outside the organisation */
+  external: boolean;
+  /** who a reply reaches: a fingerprint of the target's recipients */
+  audience: string;
+  who: string;
+  automatic: boolean;
+  ask_kinds: string[];
+  unedited: number;
+  needed: number;
+  drafts: number;
+  proposal: string | null;
+  last_change: { change: 'approved' | 'demoted'; why: string; at: string; by: string } | null;
+}
+
+/** A reply the Bot sent itself (backend core/bots/ladder.py auto_sends), newest first. */
+export interface AutoSend {
+  at: string;
+  thread: string;
+  class: string;
+  send: string;
+  draft: string | null;
+  who: string;
 }
 
 /** One open loop (backend core/bots/loops.py): something the person promised, or a
@@ -138,12 +177,20 @@ export interface BotDetail extends BotCard {
     last_measures: Record<string, number | null>;
     failure_streak: number;
     open_items: Array<{ item: string; thread: string; what: string; due: string }>;
-    open_escalations: Array<{ escalation: string; asks: string; summary: string; at: string }>;
+    open_escalations: Array<{ escalation: string; asks: string; summary: string; at: string;
+      /** set on a reply-class proposal: approve it on this page */
+      auto_class?: { id: string; who: string } }>;
   };
   proposals: Array<{ id: string; kind: string; at: string; text: string; sha: string }>;
   /** What the person promised and what they wait for, oldest first. */
   open_loops: { promised: OpenLoop[]; waiting: OpenLoop[] };
+  /** The permission ladder: classes, the Bot's automatic replies, N. */
+  reply_classes?: ReplyClass[];
+  auto_sends?: AutoSend[];
+  auto_evidence?: number | null;
 }
+
+export type DemoteWhy = 'recalled' | 'edited' | 'not wanted';
 
 const enc = encodeURIComponent;
 const ua = (action: string) => ({ headers: { 'X-Swarm-User-Action': `bots-${action}` } });
@@ -185,6 +232,15 @@ export const botsService = {
   /** The person closed an open loop (done, or not needed any more). */
   async closeLoop(id: string, item: string, why: 'done' | 'not needed' = 'done'): Promise<void> {
     await api.post(`/bots/${enc(id)}/loops/${enc(item)}/close`, { why }, ua('loop'));
+  },
+  /** The person approves a reply-class proposal: the Bot sends that class itself from now on. */
+  async approveClass(id: string, escalation: string): Promise<void> {
+    await api.post(`/bots/${enc(id)}/reply-classes/approve`, { escalation }, ua('approve-class'));
+  },
+  /** The class stops being sent automatically, at once (a recalled or edited reply, or not wanted). */
+  async demoteClass(id: string, classId: string, why: DemoteWhy, send?: string): Promise<void> {
+    await api.post(`/bots/${enc(id)}/reply-classes/${enc(classId)}/demote`,
+      send ? { why, send } : { why }, ua('demote-class'));
   },
   async brainVisibility(): Promise<Record<string, Visibility>> {
     const data = (await api.get<{ brains?: Record<string, Visibility> }>('/bots/brain-visibility')).data;
