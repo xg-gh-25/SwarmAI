@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_work_common import env, meta, need_browser, run, work, work_render  # noqa: E402
+from test_work_common import agent_file, env, meta, need_browser, run, work, work_render  # noqa: E402
 
 __all__ = ["env"]
 
@@ -169,7 +169,7 @@ def test_first_edit_after_adopt_is_judged_against_the_adopted_slide(env, capsys,
     need_browser()
     monkeypatch.setattr(work, "_load_craft", lambda: None)
     d, sid = _adopt_over(env, capsys, "over-kept")
-    p = d / "src" / "deck.html"
+    p = agent_file(d)
     p.write_text(p.read_text().replace("right edge", "right edge, still"))
     code, out = run(["cut", "--dir", str(d), "--formats", "png"], capsys)
     assert code == 0, out
@@ -185,7 +185,7 @@ def test_first_edit_after_adopt_that_adds_a_defect_fails(env, capsys, monkeypatc
     (d / "src" / "deck.html").write_text(_OVER.format(x=10, text="Fits"))
     run(["adopt", "--dir", str(d), "--kind", "deck", "--size", "320x180"], capsys)
     run(["open", "--dir", str(d), "--scope", meta(d)["slides"][0]], capsys)
-    p = d / "src" / "deck.html"
+    p = agent_file(d)
     p.write_text(p.read_text().replace("left:10px", "left:300px").replace("Fits", "This line runs off the edge"))
     code, out = run(["cut", "--dir", str(d), "--formats", "png"], capsys)
     assert code == 1

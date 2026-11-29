@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_work_common import (  # noqa: E402
-    adopt_small, deck_text, env, meta, need_browser, replace_in_slide, run, section_of,
+    adopt_small, agent_file, deck_text, env, meta, need_browser, replace_in_slide, run, section_of,
     set_deck_text, version, work,
 )
 
@@ -172,6 +172,6 @@ def test_adopted_folder_in_scope_image_swap_cuts(env, capsys):
                       "--size", "320x180"], capsys)
     sid = out["slides"][0]
     run(["open", "--dir", str(d), "--scope", sid], capsys)
-    (d / "deck.html").write_text((d / "deck.html").read_text().replace('src="a.png"', 'src="b.png"'))
+    agent_file(d).write_text(agent_file(d).read_text().replace('src="a.png"', 'src="b.png"'))
     code, out = _cut(d, capsys)
     assert code == 0, out

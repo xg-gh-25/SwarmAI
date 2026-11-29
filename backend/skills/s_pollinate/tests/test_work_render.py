@@ -17,7 +17,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_work_common import (  # noqa: E402
-    FONT_CSS_URL, FONT_FILE_URL, copy_fixture, env, meta, need_browser, run, work, work_render,
+    FONT_CSS_URL, FONT_FILE_URL, agent_file, copy_fixture, env, meta, need_browser, run, work, work_render,
 )
 
 __all__ = ["env"]
@@ -156,7 +156,7 @@ def test_builtin_probe_reports_overflow(env, capsys, monkeypatch):
         '<section><p>Fits</p></section></body></html>')
     run(["adopt", "--dir", str(d), "--kind", "deck", "--size", "320x180"], capsys)
     run(["open", "--dir", str(d), "--scope", meta(d)["slides"][0]], capsys)
-    p = d / "src" / "deck.html"     # the edit adds the defect: the adopted slide fit
+    p = agent_file(d)               # the edit adds the defect: the adopted slide fit
     p.write_text(p.read_text().replace("left:10px", "left:300px").replace("Fits", "This line runs off the right edge"))
     code, out = run(["cut", "--dir", str(d), "--formats", "png"], capsys)
     assert json.loads((d / ".versions" / "v002" / "checks.json").read_text())["probe"] == "builtin"
@@ -207,7 +207,7 @@ def test_slides_hidden_until_script_fail_js_off_check(env, capsys):
         '</style></head><body><section><h2>Shown</h2></section></body></html>')
     run(["adopt", "--dir", str(d), "--kind", "deck", "--size", "320x180"], capsys)
     run(["open", "--dir", str(d), "--scope", meta(d)["slides"][0], "--shared"], capsys)
-    p = d / "src" / "deck.html"     # the revision hides the slide until a script runs
+    p = agent_file(d)               # the revision hides the slide until a script runs
     p.write_text(p.read_text()
                  .replace("</style>", "section h2{display:none}.ready section h2{display:block}</style>")
                  .replace("</body>", '<script>document.body.classList.add("ready")</script></body>'))
@@ -247,7 +247,7 @@ def test_slides_hidden_by_visibility_until_script_show_with_javascript_off(env, 
         '</style></head><body><section><h2>Shown</h2></section></body></html>')
     run(["adopt", "--dir", str(d), "--kind", "deck", "--size", "320x180"], capsys)
     run(["open", "--dir", str(d), "--scope", meta(d)["slides"][0], "--shared"], capsys)
-    p = d / "src" / "deck.html"     # the revision hides the heading until a script runs
+    p = agent_file(d)               # the revision hides the heading until a script runs
     p.write_text(p.read_text()
                  .replace("</style>", "section h2{visibility:hidden;opacity:0}"
                           ".ready section h2{visibility:visible;opacity:1}</style>")

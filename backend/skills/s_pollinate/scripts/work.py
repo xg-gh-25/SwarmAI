@@ -25,20 +25,30 @@ Commands (design section 13.2):
           and the chat session running it (SWARM_APP_SESSION_ID, when set; cut
           records it on its version too).
           ``--mine`` says those edits are the agent's own: they stay in this
-          revision instead, and only if the guard finds them inside the scope
-  cut     render, measure, run the craft checks, run the guard, export PPTX and
-          store a new version; ``current`` moves only when everything passes
-  render  render the source on disk into out/ (no version); refused when the source
-          differs from the current version and no revision is open (open first).
+          revision instead, and only if the guard finds them inside the scope.
+          Then it copies the source into the agent's draft (``.pollinate-draft/``, printed as
+          ``edit``) and records the source's slide order and hashes (``open.start``):
+          from here the agent edits only its draft, and the person keeps the source
+  cut     fold the person's changes to the source since open into the draft (a slide
+          both changed differently stops the cut as a conflict, unless ``--override``
+          names it after the person chose the draft's), render, measure, run the craft
+          checks, run the guard on the draft, export PPTX and store a new version;
+          ``current`` moves, and the merge is written to the source, only when
+          everything passes
+  render  render the source on disk into out/ (no version), or the draft while a
+          revision is open; refused when the source differs from the current version
+          and no revision is open (open first).
           ``--version V --out D`` renders an old version into D
   list    print the registry
 
-The guard (design section 13.4) compares the new source with the base version
-of the open revision. A slide outside the scope that was changed, deleted or
+The guard (design section 13.4) compares the agent's draft with the base version
+of the open revision, so it judges only the agent's own changes. A slide outside the scope that was changed, deleted or
 moved is a violation, and so is a change to a shared file (or to the deck
 outside its slides) unless ``open --shared`` was given. (13.4 first said a
 note containing ``shared`` allows it; a note is free text, so only an open
-record written before the flag existed is still read that way.)
+record written before the flag existed is still read that way.) A revision
+opened by an older work.py has no draft: the agent edited the source, and the
+guard compares the source.
 
 Every version is a read-only snapshot in ``.versions/<id>/`` (the source,
 checks.json, guard.json, measure.json). After a cut, out/ and review/ hold the
@@ -87,7 +97,11 @@ SHARED = "_shared"
 WHOLE = "main"
 ID_ATTR = "data-slide-id"
 EXISTING_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
-GITIGNORE_LINES = ("out/", "review/", ".render-tmp-*/")
+GITIGNORE_LINES = ("out/", "review/", ".render-tmp-*/", ".pollinate-draft/")
+# The agent's own copy of the source while a revision is open: open writes it, the agent
+# edits only it, and cut folds the person's changes to the source in (_merge_revision).
+DRAFT = ".pollinate-draft"
+ORDER = "order"
 SKELETON = {
     "deck": ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
              '<title>{title}</title>\n<link rel="stylesheet" href="shared.css">\n</head>\n'
@@ -309,7 +323,7 @@ def collect_files(wdir: Path, meta: dict, keep=()) -> dict:
                 if key != rel:
                     files[key] = p.read_bytes()
     else:
-        skip = {(wdir / d).resolve() for d in (".versions", "out", "review")}
+        skip = {(wdir / d).resolve() for d in (".versions", "out", "review", DRAFT)}
         for p in sorted(work_render.local_files_of(root, source)):
             if any(_inside(p, s) for s in skip) or not p.is_file():
                 continue
@@ -648,6 +662,280 @@ def guard(base, base_raws: dict, state: dict, open_: dict) -> dict:
     return result
 
 
+# ── the agent's draft, and the merge at cut ────────────────────────────────
+
+def draft_root(wdir: Path) -> Path:
+    return wdir / DRAFT
+
+
+def _missing_draft(wdir: Path, path: Path) -> UsageError:
+    return UsageError(
+        f"the revision's draft {path} is missing; run work.py open --dir {wdir} --scope <ids> "
+        f"again to restore it as it was at open (edits you made in it are gone; the "
+        f"person's edits to the source are kept)")
+
+
+DRAFT_MARK = ".pollinate-draft-of-work"
+
+
+def write_draft(wdir: Path, files: dict) -> None:
+    """The agent's draft: the source files under .pollinate-draft/, keyed as in a version
+    snapshot. A folder of that name that work.py did not make (no mark file) is the
+    person's: it is never deleted, open refuses instead."""
+    root = draft_root(wdir)
+    if root.is_symlink() or (root.exists() and not (root / DRAFT_MARK).is_file()):
+        raise UsageError(f"{root} exists and was not made by work.py; move it away, then open again")
+    if root.exists():
+        shutil.rmtree(root)
+    root.mkdir()
+    (root / DRAFT_MARK).write_text("the agent's draft of an open Pollinate revision; work.py owns it\n",
+                                   encoding="utf-8")
+    for key, data in files.items():
+        dest = _safe_join(root, key)
+        if dest is None:
+            raise UsageError(f"source file {key!r} is not inside the work")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+
+
+def _restore_draft(wdir: Path, meta: dict, op: dict) -> None:
+    """Rebuild a lost draft as it was made: from files that hash to ``open.start``.
+
+    The base version's snapshot when it matches the start (an open without --mine), else
+    the source when it still matches the start (nobody edited it since open). Anything
+    else would put the person's edits since open into the agent's draft, so it refuses.
+    """
+    root, rel, _ = src_layout(wdir, meta)
+    start = op.get("start") or {}
+    want = (start.get("slides"), start.get("hashes"))
+    base = version_entry(meta, op.get("base")) if op.get("base") else None
+    candidates = []
+    if base is not None:
+        candidates.append(_tree_files(wdir / ".versions" / base["id"] / "src"))
+    candidates.append(collect_files(wdir, meta, keep=(start.get("hashes") or {}).get(SHARED, {})))
+    for files in candidates:
+        try:
+            st = compute_state(meta, files, rel) if rel in files else None
+        except UsageError:
+            st = None
+        if st is not None and (st["slides"], st["hashes"]) == want:
+            write_draft(wdir, files)
+            return
+    raise UsageError(
+        "the revision's draft is missing and cannot be rebuilt as it was at open: the open "
+        "started from edits that are in no version, and the source changed since. Tell the "
+        "person; their source is untouched")
+
+
+def _tree_files(root: Path) -> dict:
+    """Every file under root (dot names skipped, no symlink out): {key: bytes}."""
+    files = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if not _skip_name(d))
+        for name in sorted(filenames):
+            p = Path(dirpath) / name
+            if _skip_name(name) or (p.is_symlink() and not _inside(p.resolve(), root.resolve())):
+                continue
+            files[p.relative_to(root).as_posix()] = p.read_bytes()
+    return files
+
+
+def collect_draft(wdir: Path, meta: dict) -> dict:
+    """The draft's files. In an adopted folder (source outside src/) the draft holds only the
+    files the source used at open, so a file of the work's folder that the draft's source
+    starts to use is read from the folder, as collect_files would."""
+    root, rel, standard = src_layout(wdir, meta)
+    source = draft_root(wdir) / rel
+    if not source.is_file():
+        raise _missing_draft(wdir, source)
+    files = _tree_files(draft_root(wdir))
+    if not standard:
+        inl = work_render.Inliner(root, [], fetch=False)
+        inl.html(dec(files[rel]), (root / rel).parent)
+        skip = {(wdir / d).resolve() for d in (".versions", "out", "review", DRAFT)}
+        for p in sorted(inl.used_files):
+            if any(_inside(p, s) for s in skip) or not p.is_file() or not _inside(p, root.resolve()):
+                continue
+            key = p.relative_to(root.resolve()).as_posix()
+            files.setdefault(key, p.read_bytes())
+    return files
+
+
+def _conflict_detail(s, a, p) -> str:
+    if p is None:
+        return "the person deleted it after open; your draft changed it"
+    if a is None:
+        return "your draft deletes it; the person changed it after open"
+    if s is None:
+        return "you and the person both added it, differently"
+    return "the person changed it after open, and your draft changed it differently"
+
+
+def _merge_order(so: list, ao: list, po: list, present: set, override: set,
+                 overrode: list, conflicts: list):
+    """The slide order of the merge, or None on a conflict.
+
+    Slides both sides still have keep the order of the side that moved them (both moved
+    them the same way is no conflict); a slide only the other side has goes after the
+    slide before it there. ``present`` is the slides the merge keeps.
+    """
+    common = set(so) & set(ao) & set(po)
+    sc, ac, pc = ([x for x in seq if x in common] for seq in (so, ao, po))
+    if pc == sc or pc == ac:
+        primary, secondary = ao, po
+    elif ac == sc:
+        primary, secondary = po, ao
+    elif ORDER in override:
+        overrode.append(ORDER)
+        primary, secondary = ao, po
+    else:
+        conflicts.append({"slide": ORDER, "detail": "you and the person both moved slides, differently"})
+        return None
+    out = [x for x in primary if x in present]
+    for i, sid in enumerate(secondary):
+        if sid in present and sid not in out:
+            prev = next((y for y in reversed(secondary[:i]) if y in out), None)
+            out.insert(out.index(prev) + 1 if prev else 0, sid)
+    return out
+
+
+def _build_deck(text: str, order: list, raws: dict, relayout: bool = True):
+    """``text`` (the deck whose frame the merge keeps) with its slides replaced by ``order``.
+
+    Same slides in the same order: each one is replaced in place. Otherwise (``relayout``)
+    the slides are laid out again with the space ``text`` has between its slides; None when
+    something other than white space stands between them (its place in a new order is
+    unknown), or when ``relayout`` is off.
+    """
+    slides = parse_slides(text)
+    if [s["id"] for s in slides] == order:
+        for s in reversed(slides):
+            text = text[:s["start"]] + raws[s["id"]] + text[s["end"]:]
+        return text
+    if not slides or not relayout:
+        return None
+    gaps = [text[a["end"]:b["start"]] for a, b in zip(slides, slides[1:])]
+    if any(g.strip() for g in gaps):
+        return None
+    sep = gaps[0] if gaps else "\n"
+    return text[:slides[0]["start"]] + sep.join(raws[i] for i in order) + text[slides[-1]["end"]:]
+
+
+def _merge_revision(meta: dict, rel: str, start: dict, agent: tuple, person: tuple,
+                    override: set) -> dict:
+    """Fold the person's changes to the source since open into the agent's draft.
+
+    Who made a change is known by where it was made, never guessed from its content: the
+    agent writes only its draft, the person the source; ``start`` is the source's slide
+    order and hashes that open recorded. ``agent`` and ``person`` are (state, files) of
+    the draft and of the source now. Per unit (a slide, a shared file, the deck outside
+    its slides, the slide order): a unit one side changed takes that side's version; both
+    changed it the same way is no conflict; both changed it differently is a conflict,
+    unless ``override`` names it (the person chose the revision's version).
+
+    Returns {"files", "folded", "overrode", "conflicts"}; "files" is None on a conflict.
+    """
+    a_state, a_files = agent
+    p_state, p_files = person
+    sh, ah, ph = start.get("hashes") or {}, a_state["hashes"], p_state["hashes"]
+    folded, overrode, conflicts = [], [], []
+
+    def side(unit, s, a, p, what=""):
+        if p == s or p == a:
+            return "agent"
+        if a == s:
+            folded.append(unit)
+            return "person"
+        if unit in override:
+            overrode.append(unit)
+            return "agent"
+        conflicts.append({"slide": unit, "detail": what + _conflict_detail(s, a, p)})
+        return "agent"
+
+    so = list(start.get("slides") or [])
+    present, raws = set(), {}
+    for sid in dict.fromkeys(so + a_state["slides"] + p_state["slides"]):
+        who = side(sid, sh.get(sid), ah.get(sid), ph.get(sid))
+        st = a_state if who == "agent" else p_state
+        if sid in st["raws"]:
+            present.add(sid)
+            raws[sid] = st["raws"][sid]
+    files, frame = {}, a_files
+    s_sh, a_sh, p_sh = sh.get(SHARED) or {}, ah[SHARED], ph[SHARED]
+    for key in sorted(set(s_sh) | set(a_sh) | set(p_sh)):
+        what = "the deck outside its slides: " if key == rel else f"shared file {key}: "
+        theirs = side(key, s_sh.get(key), a_sh.get(key), p_sh.get(key), what) == "person"
+        if key == rel:
+            frame = p_files if theirs else a_files
+        elif key in (p_files if theirs else a_files):
+            files[key] = (p_files if theirs else a_files)[key]
+    order = _merge_order(so, a_state["slides"], p_state["slides"], present, override,
+                         overrode, conflicts)
+    if order is not None:
+        if meta["kind"] == "deck":
+            # Neither side changed the deck outside its slides: both texts carry that frame,
+            # so the one whose slides already stand in the merged order is used in place.
+            texts = [frame] + ([p_files if frame is a_files else a_files]
+                               if a_sh.get(rel) == p_sh.get(rel) else [])
+            text = next((t for t in (_build_deck(dec(f[rel]), order, raws, relayout=False)
+                                     for f in texts) if t is not None), None)
+            if text is None:
+                text = _build_deck(dec(frame[rel]), order, raws)
+            if text is None:
+                conflicts.append({"slide": ORDER, "detail": "the slide order cannot be merged into the "
+                                  "deck's frame (it has content between its slides): make the same "
+                                  "slide move in your draft, then cut"})
+            else:
+                files[rel] = enc(text)
+        else:
+            files[rel] = enc(raws.get(WHOLE, ""))
+    return {"files": None if conflicts else files, "folded": folded, "overrode": overrode,
+            "conflicts": conflicts}
+
+
+def _write_source(wdir: Path, meta: dict, root: Path, expected: dict, files: dict) -> None:
+    """Write the merged files into the source, only if it still holds ``expected``.
+
+    A file whose bytes did not change is not written, so the person's files are touched
+    only where the merge differs from them. Every new file is written to a temporary file
+    next to it first; the source is compared with ``expected`` once more after that, and
+    only then are the files swapped in by rename, so a save the person makes during cut
+    stops the write instead of being overwritten, and a failed write leaves no half file.
+    """
+    plan = []
+    for key, data in files.items():
+        if expected.get(key) != data:
+            plan.append((key, data))
+    plan += [(key, None) for key in expected if key not in files]
+    temps = {}
+    try:
+        for key, data in plan:
+            dest = _safe_join(root, key)
+            if dest is None:
+                raise UsageError(f"merged file {key!r} is not inside the source folder")
+            if data is None:
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".pollinate-tmp", dir=dest.parent)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            os.chmod(tmp, stat.S_IMODE(dest.stat().st_mode) if dest.exists() else 0o644)
+            temps[key] = tmp
+        if collect_files(wdir, meta, keep=tuple(expected)) != expected:
+            raise UsageError("the source changed on disk while cut ran (the person may be editing it); "
+                             "nothing was written and no version was made. Run cut again.")
+        for key, data in plan:
+            if data is not None:
+                os.replace(temps.pop(key), _safe_join(root, key))
+            elif (root / key).is_symlink():
+                (root / key).unlink()           # the link itself, never what it points to
+            elif _safe_join(root, key).is_file():
+                _safe_join(root, key).unlink()
+    finally:
+        for tmp in temps.values():
+            Path(tmp).unlink(missing_ok=True)
+
+
 # ── commands ───────────────────────────────────────────────────────────────
 
 def _parse_ids(value) -> list:
@@ -852,11 +1140,13 @@ def _differs(state: dict, base: dict) -> list:
     return changed
 
 
-def _assign_ids(wdir: Path, meta: dict) -> list:
+def _assign_ids(wdir: Path, meta: dict, source=None) -> list:
+    """Give every section of the deck ``source`` (default: the work's source) an id."""
     if meta["kind"] != "deck":
         return []
-    root, rel, _ = src_layout(wdir, meta)
-    source = root / rel
+    if source is None:
+        root, rel, _ = src_layout(wdir, meta)
+        source = root / rel
     if not source.is_file():
         raise UsageError(f"source file not found: {source}")
     text = dec(source.read_bytes())
@@ -881,9 +1171,16 @@ def cmd_open(args) -> int:
         if _session():
             op["session"] = _session()
         _check_ids(meta, scope + remove, meta.get("slides") or [])
+        edit, note = None, "a revision was already open; scope updated, base kept"
+        if op.get("draft"):
+            _root, rel, _ = src_layout(wdir, meta)
+            edit = draft_root(wdir) / rel
+            if not edit.is_file():
+                _restore_draft(wdir, meta, op)
+                note += "; the draft was missing and was restored to what the source held at open"
         save_meta(wdir, meta)
         _print({"open": op, "user_version": None, "changed_by_user": [], "changed_by_agent": [],
-                "note": "a revision was already open; scope updated, base kept"})
+                "edit": str(edit) if edit else None, "note": note})
         return 0
     _assign_ids(wdir, meta)
     root, rel, _ = src_layout(wdir, meta)
@@ -933,15 +1230,20 @@ def cmd_open(args) -> int:
                   f"the person's version {user_vid}. If you made these edits yourself, tell the person "
                   f"(open --mine keeps your own edits as yours and checks them against the scope).",
                   file=sys.stderr)
+    # The agent edits its own draft; the person keeps the source. ``start`` is what the
+    # source held at open, so cut knows each side's changes by hash, not by guessing.
+    write_draft(wdir, files)
+    ensure_gitignore(wdir)
     meta["open"] = {"scope": scope, "add": args.add or 0, "remove": remove, "note": args.note or "",
-                    "shared": _shared_allowed(args), "at": now_iso(), "base": meta.get("current")}
+                    "shared": _shared_allowed(args), "at": now_iso(), "base": meta.get("current"),
+                    "draft": DRAFT, "start": {"slides": state["slides"], "hashes": state["hashes"]}}
     if _session():
         meta["open"]["session"] = _session()
     save_meta(wdir, meta)
     register(wdir, meta)
     _print({"open": meta["open"], "user_version": user_vid,
             "changed_by_user": [] if mine else changed, "changed_by_agent": changed if mine else [],
-            "slides": state["slides"]})
+            "slides": state["slides"], "edit": str(draft_root(wdir) / rel)})
     return 0
 
 
@@ -949,8 +1251,11 @@ def _unversioned_changes(wdir: Path, meta: dict):
     """(changed, deleted): what differs on disk from the current version while no revision
     is open, and which of those slides are gone from disk.
 
-    Empty when a revision is open (its edits are the revision's), when there is no current
-    version yet (the first source is being written), or when the disk matches current.
+    Empty when a revision is open (render then shows the agent's draft, and cut folds the
+    person's edits to the source since open in by the hashes open recorded; a revision
+    opened by an older work.py has no draft and its edits on the source are the agent's),
+    when there is no current version yet (the first source is being written), or when the
+    disk matches current.
     """
     if meta.get("open") or not meta.get("current"):
         return [], []
@@ -1208,11 +1513,73 @@ def cmd_cut(args) -> int:
         raise UsageError("no revision is open; run: work.py open --dir D --scope <ids> first")
     _apply_cut_options(wdir, meta, args)
     reference = _reference(wdir, meta)
-    added_ids = _assign_ids(wdir, meta)
     root, rel, _ = src_layout(wdir, meta)
     open_ = meta.get("open") or {}
     base = version_entry(meta, open_.get("base")) if open_.get("base") else None
-    files = collect_files(wdir, meta, keep=(base or {}).get("hashes", {}).get(SHARED, {}))
+    override = _parse_ids(getattr(args, "override", None))
+    merged = person_raw = None
+    if open_.get("draft"):
+        draft_src = draft_root(wdir) / rel
+        if not draft_src.is_file():
+            raise _missing_draft(wdir, draft_src)
+        added_ids = _assign_ids(wdir, meta, draft_src)
+        start = open_.get("start") or {}
+        agent_files = collect_draft(wdir, meta)
+        agent_state = compute_state(meta, agent_files, rel)
+        try:
+            person_raw = collect_files(wdir, meta, keep=set((base or {}).get("hashes", {}).get(SHARED, {}))
+                                       | set((start.get("hashes") or {}).get(SHARED, {})))
+            person_files = dict(person_raw)
+            if meta["kind"] == "deck":
+                # Sections the person added get ids here, in memory: their file is written
+                # only by a passing cut, with the merge.
+                text, more = add_missing_ids(dec(person_files[rel]),
+                                             used_ids(meta) | set(agent_state["slides"]))
+                person_files[rel] = enc(text)
+                added_ids += more
+            person_state = compute_state(meta, person_files, rel)
+        except UsageError as exc:
+            raise UsageError(
+                f"the person's source {root / rel} cannot be read right now ({exc}); they may be in "
+                f"the middle of editing it. Do not edit it yourself: cut again later, or ask the "
+                f"person. Nothing was written.") from None
+        mine, theirs = _differs(agent_state, start), _differs(person_state, start)
+        touched = [u for u in theirs if u in set(open_.get("scope") or []) | set(open_.get("remove") or [])]
+        if not mine and touched:
+            # Nothing of the agent's is in its draft, yet the revision's own slides changed in
+            # the source: the usual sign that the agent wrote src/ instead of its draft.
+            raise UsageError(
+                f"your draft ({draft_src}) has no changes since open, but the source changed "
+                f"{', '.join(touched)}, in this revision's scope. You edit the draft, never src/. "
+                f"Copy the change you mean to make into the draft, then cut; if you wrote src/ "
+                f"yourself, say so to the person. Nothing was written.")
+        known = (set(start.get("slides") or []) | set(agent_state["slides"]) | set(person_state["slides"])
+                 | set(agent_state["hashes"][SHARED]) | set(person_state["hashes"][SHARED]) | {ORDER})
+        unknown = [o for o in override if o not in known]
+        if unknown:
+            raise UsageError(f"--override names {unknown}, which are not slides, shared files or "
+                             f"'{ORDER}' of this revision")
+        merged = _merge_revision(meta, rel, start, (agent_state, agent_files),
+                                 (person_state, person_files), set(override))
+        if merged["conflicts"]:
+            # The person changed what the draft changed too: only they can say whose wins.
+            _print({"version": None, "status": "conflict", "current": meta.get("current"),
+                    "ids_added": added_ids, "conflicts": merged["conflicts"], "folded": merged["folded"],
+                    "source": str(root / rel), "draft": str(draft_src),
+                    "message": "the person changed these after open, and your draft changed them too. "
+                               "Show the person both (theirs in source, yours in draft) and ask which "
+                               "to keep. Theirs: copy it into your draft. Yours or a mix: put it in "
+                               "your draft and cut --override <ids> once they said so. Nothing was "
+                               "written and no version was made."})
+            return 1
+        files = merged["files"]
+    else:
+        if override:
+            raise UsageError("--override is only for a revision that has a draft (opened by this work.py)")
+        # A revision opened by an older work.py has no draft: the agent edited the source.
+        added_ids = _assign_ids(wdir, meta)
+        files = collect_files(wdir, meta, keep=(base or {}).get("hashes", {}).get(SHARED, {}))
+        agent_state = None
     state = compute_state(meta, files, rel)
     vid = next_version_id(meta, wdir)
     stage = stage_snapshot(wdir, vid, files)
@@ -1232,12 +1599,25 @@ def cmd_cut(args) -> int:
             before = _base_counts(wdir, base)
             if before is None and _needs_base_counts(findings, base, state):
                 before = _judge_base(wdir, base, meta, craft, reference, formats, tmp / "base")
+        # A folded slide is judged like any changed one: who wrote src/ is known only by
+        # protocol (the agent edits its draft), so a defect there is never waved through.
+        if base:
             _carry_over_unchanged(findings, base, state, before or {})
         outputs = res["outputs"]
         if meta["kind"] == "deck" and "pptx" in formats:
             _export_pptx(meta, tmp / "out" / "slides", tmp / "out" / "deck.pptx", findings, outputs)
-        g = guard(base, _base_raws(wdir, base), state, open_)
+        # The guard judges the agent's own changes: its draft against the base. The person's
+        # changes since open are not the agent's, so they are folded in, never violations.
+        g = guard(base, _base_raws(wdir, base), agent_state or state, open_)
+        folded = overrode = None
+        if merged is not None:
+            folded, overrode = merged["folded"] or None, merged["overrode"] or None
+            g["folded"], g["overrode"] = merged["folded"], merged["overrode"]
         ok = g["ok"] and not any(f.get("level") == "fail" for f in findings)
+        if ok and merged is not None:
+            # The person's file is written only now, by a passing cut, and only if it still
+            # holds what was merged (else exit 2, nothing written).
+            _write_source(wdir, meta, root, person_raw, files)
         checks = {"ok": not any(f.get("level") == "fail" for f in findings), "probe": res["probe"],
                   "formats": formats, "findings": findings}
         measure = {"schema": 1, "canvas": meta["size"], "probe": res["probe"], "slides": res["measure"]}
@@ -1245,7 +1625,7 @@ def cmd_cut(args) -> int:
         status = "ok" if ok else "failed"
         meta["versions"].append(_entry(vid, "agent", open_.get("scope", []), status, state, rel, outputs,
                                        base=g["base"], note=open_.get("note") or None,
-                                       session=_session()))
+                                       session=_session(), folded=folded, overrode=overrode))
         if ok:
             meta["current"] = vid
             meta["open"] = None
@@ -1265,13 +1645,18 @@ def cmd_cut(args) -> int:
                 os.replace(tmp / "review" / "sheet.jpg", failed / "sheet.jpg")
         save_meta(wdir, meta)
         register(wdir, meta)
+        if ok and merged is not None:
+            shutil.rmtree(draft_root(wdir), ignore_errors=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     fails = [f for f in findings if f.get("level") == "fail"]
-    _print({"version": vid, "status": status, "current": meta["current"], "ids_added": added_ids,
-            "guard": {"ok": g["ok"], "violations": g["violations"], "notes": g["notes"]},
-            "failed_checks": fails,
-            "outputs": str(wdir / "out") if ok else str(wdir / "review" / f"failed-{vid}")})
+    out = {"version": vid, "status": status, "current": meta["current"], "ids_added": added_ids,
+           "guard": {"ok": g["ok"], "violations": g["violations"], "notes": g["notes"]},
+           "failed_checks": fails,
+           "outputs": str(wdir / "out") if ok else str(wdir / "review" / f"failed-{vid}")}
+    if merged is not None:
+        out.update({"folded": merged["folded"], "overrode": merged["overrode"]})
+    _print(out)
     return 0 if ok else 1
 
 
@@ -1335,7 +1720,8 @@ def cmd_render(args) -> int:
     meta = load_meta(wdir)
     _refuse_video(meta)
     formats = _parse_formats(args.formats, meta["kind"])
-    root, rel, _ = src_layout(wdir, meta)
+    root, rel, standard = src_layout(wdir, meta)
+    staged = None
     if args.version:
         entry = version_entry(meta, args.version)
         if entry is None:
@@ -1364,6 +1750,31 @@ def cmd_render(args) -> int:
                 f"--dir {args.dir} --scope <ids you will change> (stores theirs as their version). "
                 f"Then render again.")
         src_root, out, review = root, wdir / "out", wdir / "review"
+        if (meta.get("open") or {}).get("draft"):
+            # While a revision is open the agent's work is its draft; the person's edits to
+            # the source since open reach out/ only through cut, which folds them in.
+            src_root = draft_root(wdir)
+            if not (src_root / rel).is_file():
+                raise _missing_draft(wdir, src_root / rel)
+            if not standard:
+                # An adopted folder's draft holds only the files used at open: render what
+                # cut will render (collect_draft, which reads newly used folder files too).
+                files = collect_draft(wdir, meta)
+                staged = Path(tempfile.mkdtemp(prefix=".render-tmp-", dir=wdir))
+    try:
+        if staged is not None:
+            for key, data in files.items():
+                dest = staged / key
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+            src_root = staged
+        return _render_into(meta, src_root, rel, out, review, formats)
+    finally:
+        if staged is not None:
+            shutil.rmtree(staged, ignore_errors=True)
+
+
+def _render_into(meta: dict, src_root: Path, rel: str, out: Path, review, formats: list) -> int:
     craft = _load_craft()
     res = work_render.render(src_root, rel, meta["kind"], meta["size"], out, review, formats,
                              probe_js=craft.PROBE_JS if craft else None, extra_sizes=meta.get("sizes"))
@@ -1419,6 +1830,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--base-index", dest="base_index", type=int, help="template slide (1-based) used as the base")
     p.add_argument("--keep-tail", dest="keep_tail", type=int, help="template slides kept at the end")
     p.add_argument("--reference", help="a reference work folder or measure.json to match (kept for later cuts)")
+    p.add_argument("--override", help="slide ids (or shared files, or 'order') the person and the draft both "
+                                      "changed, where the person chose the draft's version, comma separated")
     p = sub.add_parser("render", help="render without making a version")
     p.add_argument("--dir", required=True)
     p.add_argument("--formats")

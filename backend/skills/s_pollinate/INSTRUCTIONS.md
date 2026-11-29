@@ -55,6 +55,7 @@ moves. The registry lives at `<workspace>/.pollinate/works.json` and stores only
   src/              the source: deck.html, or index.html (poster, page), or copy.md
                     plus shared.css and assets/
   .versions/v003/   a full copy of src/ for that version, with checks.json, guard.json, measure.json
+  .pollinate-draft/ while a revision is open: your copy of src/, the only place you edit (gitignored)
   out/              outputs of the current version only (can be rebuilt; gitignored)
   review/           review evidence of the current version: contact sheet, full frames (gitignored)
 ```
@@ -84,9 +85,9 @@ where `$SKILL_DIR` is this skill's base directory (shown when the skill loads).
 |---|---|
 | `work.py init --dir D --kind K --title T [--style S] [--size 1920x1080]` | Creates the folder, `work.json` and an empty source file, and registers the work |
 | `work.py adopt --dir D --kind K [--src <existing html>]` | Registers an existing work in place; adds missing slide ids; makes v001 (`by: user`) |
-| `work.py open --dir D --scope id,id [--add N] [--remove id,id] [--note "…"] [--shared] [--mine]` | Absorbs hand edits first: if the files on disk differ from the current version, saves them as `vNNN-user` (`by: user`) and uses that as the base; records the open scope. `--mine`: the edits on disk are yours (made before you opened); they stay in this revision, and open refuses if any falls outside the scope |
-| `work.py cut --dir D [--formats html,pdf,png,pptx] [--template T.pptx --keep-head N --base-index I --keep-tail M] [--reference R]` | Render → measure → craft checks → guard → write a new version; updates `current` only if all pass; clears the open scope |
-| `work.py render --dir D [--formats …]` | Renders the current source to `out/` only; no new version. Refused (exit 2) when the source differs from the current version and no revision is open: open first |
+| `work.py open --dir D --scope id,id [--add N] [--remove id,id] [--note "…"] [--shared] [--mine]` | Absorbs hand edits first: if the files on disk differ from the current version, saves them as `vNNN-user` (`by: user`) and uses that as the base; records the open scope. Then copies the source into your draft (`.pollinate-draft/`; the file to edit is printed as `edit`). `--mine`: the edits on disk are yours (made before you opened); they stay in this revision, and open refuses if any falls outside the scope |
+| `work.py cut --dir D [--formats html,pdf,png,pptx] [--template T.pptx --keep-head N --base-index I --keep-tail M] [--reference R] [--override id,id]` | Folds the person's edits to the source since open into your draft → render → measure → craft checks → guard (on your draft) → write a new version; updates `current`, writes the result into the source and removes the draft only if all pass; clears the open scope. A slide the person and you both changed is a conflict (exit 1, nothing written); `--override` only after the person chose your version |
+| `work.py render --dir D [--formats …]` | Renders to `out/` only; no new version. While a revision is open it renders your draft. Refused (exit 2) when the source differs from the current version and no revision is open: open first |
 | `work.py list` | Prints the registry |
 
 `K` is `deck`, `poster`, `page` or `copy`. `adopt --kind video` registers a video project as soon as it has a `brief.md` or `storyboard.json` (title and size from its `storyboard.json`), so the overlay lists it in progress until its film (`out/*.mp4`) exists; open, cut and render refuse a video. Exit codes for every script: **0** passed,
@@ -123,27 +124,37 @@ a .pptx template are `cut --reference` and `cut --template`, kinds/deck.md); `re
    `work.py open --dir D --scope s-7f3a,s-91c0 [--add N] [--remove id] --note "…"`.
    This also saves the person's own hand edits as a `-user` version, so your work starts
    from their file, not from your memory of it.
-2. **Edit only that scope.** Read the files fresh from disk. Do not touch other slides, not
-   even to "tidy" them. If the same problem is on other slides ("check the other slides
+2. **Edit only that scope, in your draft.** Edit the file `open` printed as `edit`
+   (`D/.pollinate-draft/…`) and the files next to it; never the source in `src/`, which stays the
+   person's while you work (they may keep editing it). While a revision is open, a path
+   under `src/` in this skill means the same path in your draft. Do not touch other slides,
+   not even to "tidy" them. If the same problem is on other slides ("check the other slides
    for the same issue"), put those slides in the scope too.
    If you already edited before opening, say so with `--mine`: those edits are yours, not
    the person's, and they must fit the scope. Never leave your own edit to be stored as
    the person's version.
-3. **Cut.** `work.py cut --dir D`. If the guard fails, you changed something outside the
-   scope: undo that change. Do not widen the scope to make the guard pass, unless the
-   person asked for that change.
+3. **Cut.** `work.py cut --dir D`. It folds the person's edits since `open` into your work
+   (they are never yours to undo) and guards only your draft. If the guard fails, your draft
+   changed something outside the scope: undo that change in your draft. Do not widen the
+   scope to make the guard pass, unless the person asked for that change. If cut reports a
+   **conflict**, the person changed a slide your draft changed too: show them both and ask
+   which to keep (cards/cut.md); never overwrite theirs on your own.
 
 ## 5. The guard (why the person's work is never lost)
 
-On `open`, hand edits are saved first. On `cut`, each slide outside the scope is compared
-with the base version. A slide that was **modified, deleted or moved** is a violation, and
-the message names the slide, the text block or the image. Deleting a slide in the scope is
-fine (declare it with `--remove`). A change to a `_shared` file (shared.css, assets/) is a
+On `open`, hand edits are saved first, and your draft is made. On `cut`, the person's edits
+to the source since `open` are folded in (a slide only they changed keeps their version),
+and each slide of your draft outside the scope is compared with the base version. A slide
+your draft **modified, deleted or moved** is a violation, and the message names the slide,
+the text block or the image. Deleting a slide in the scope is fine (declare it with
+`--remove`). A change your draft makes to a `_shared` file (shared.css, assets/) is a
 violation unless the revision was opened with `--shared` (a word in `--note` does not count). In a PPTX export, the
-template slides (cover, base slides with a footer) also count as outside the scope.
+template slides (cover, base slides with a footer) also count as outside the scope. A slide
+(or shared file, or the slide order) the person and your draft both changed, differently,
+is a conflict: nothing is written until the person decides.
 
 The guard answers the complaints that made it: "you reverted my change", "you deleted my
-two slides", "the portraits are gone".
+two slides", "the portraits are gone", "you overwrote what I just fixed".
 
 ## 6. Craft checks and review
 

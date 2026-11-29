@@ -123,12 +123,31 @@ def adopt_small(dest: Path, capsys) -> list:
     return out["slides"]
 
 
+def agent_src(d: Path) -> Path:
+    """The folder the agent edits: its draft while a revision with one is open, else src/.
+
+    These helpers stand for the agent's edits, made where ``open`` tells it to; a test of
+    the person's own edits during a revision writes ``d / "src"`` itself.
+    """
+    wj = d / "work.json"
+    op = json.loads(wj.read_text(encoding="utf-8")).get("open") if wj.is_file() else None
+    return d / op["draft"] if op and op.get("draft") else d / "src"
+
+
+def agent_file(d: Path) -> Path:
+    """The source file the agent edits: in its draft while a revision with one is open."""
+    m = json.loads((d / "work.json").read_text(encoding="utf-8"))
+    root, rel, _ = work.src_layout(d, m)
+    op = m.get("open")
+    return d / op["draft"] / rel if op and op.get("draft") else root / rel
+
+
 def deck_text(d: Path) -> str:
-    return (d / "src" / "deck.html").read_text(encoding="utf-8")
+    return (agent_src(d) / "deck.html").read_text(encoding="utf-8")
 
 
 def set_deck_text(d: Path, text: str) -> None:
-    (d / "src" / "deck.html").write_text(text, encoding="utf-8")
+    (agent_src(d) / "deck.html").write_text(text, encoding="utf-8")
 
 
 def section_of(text: str, sid: str) -> str:

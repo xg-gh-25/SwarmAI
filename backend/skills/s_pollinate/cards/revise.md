@@ -42,9 +42,14 @@ while your own edits are also on disk, do not sort them by guessing: undo your o
 (you know what you changed), open without `--mine` so theirs is stored as their version,
 then redo yours inside the revision.
 
-## 4. Edit only the scope
+`open` then makes your draft: a copy of the source in `D/.pollinate-draft/`. Its output names the file
+to edit (`edit`). From here the source in `src/` is the person's: they may keep editing it
+while you work, and `cut` folds their edits in.
 
-- Read the source fresh from disk after `open`; never write from a copy you held earlier.
+## 4. Edit only the scope, in your draft
+
+- Edit only the draft file `open` printed as `edit` (and the files next to it), never
+  `src/`. Read it fresh after `open`; never write from a copy you held earlier.
 - Change only the sections whose `data-slide-id` is in the scope. Keep every other section
   byte for byte, including its images, portraits and notes.
 - A new slide gets a new id (4–8 lowercase hex, never reused).
@@ -54,4 +59,5 @@ then redo yours inside the revision.
 ## 5. Cut and deliver
 
 `work.py cut --dir D` (cards/cut.md), review if needed, then deliver (cards/deliver.md).
-In the delivery paragraph, list the slides this version changed, by number and id.
+In the delivery paragraph, list the slides this version changed, by number and id, and the
+person's own edits it kept (`folded` in cut's output) as theirs.

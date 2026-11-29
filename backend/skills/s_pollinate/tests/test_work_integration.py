@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_work_common import env, meta, need_browser, run, work  # noqa: E402
+from test_work_common import agent_file, env, meta, need_browser, run, work  # noqa: E402
 
 __all__ = ["env"]
 
@@ -72,7 +72,7 @@ def test_real_fill_check_fails_an_empty_slide_and_keeps_current(real_craft, caps
     code, out = run(["adopt", "--dir", str(d), "--kind", "deck", "--size", "1920x1080"], capsys)
     assert code == 0, out
     run(["open", "--dir", str(d), "--scope", "", "--add", "1"], capsys)
-    p = d / "src" / "deck.html"     # the revision adds an empty slide
+    p = agent_file(d)               # the revision adds an empty slide
     p.write_text(p.read_text().replace("</body>", EMPTY.format(attr="", title="Empty") + "</body>"))
     code, out = run(["cut", "--dir", str(d), "--formats", "html,png"], capsys)
     assert code == 1
