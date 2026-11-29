@@ -16,11 +16,17 @@
    aside), the thread activity queued for its open loops (``loops.pending``), the loops
    due a reminder (``loops.reminders_due``), and its accepted measures. Nothing new and
    no measure changed: one ``quiet`` ledger record and the wake ends, without any model
-   call (so the usage ledger gets no row). Only a measure changed or a digest
-   is due: a ``done`` record (with the message, ``executor.send_wake_message``), still no
-   model call. The digest (``_digest``): on a timer wake, what needs the person today
-   (``InputAdapter.must_handle``); after the day's digest went out, the same list again
-   when its threads changed. The inputs' own measures (``InputAdapter.measures``) are
+   call (so the usage ledger gets no row). Only the inputs the person accepted are read
+   (``inputs.accepted_inputs``; any other is named in the record). A structured input's
+   threads (the calendar's, ``inputs.is_structured``) are recorded as ``events`` (the id
+   and a hash of the facts, never a title) and never reach the reader, research or the
+   executor; when they are all that is new, the wake is ``done`` with no model call. Only a measure changed
+   or a digest is due: a ``done`` record (with the message,
+   ``executor.send_wake_message``), still no model call. The digest (``_digest``): on a
+   timer wake, what needs the person today (``InputAdapter.must_handle`` of every input,
+   merged by ``DigestItem.rank``, the first ``DIGEST_ITEMS``); after the day's digest
+   went out, the same list again when a thread joined it or one left it (a structured
+   input's item leaving by itself, a meeting that started, does not count). The inputs' own measures (``InputAdapter.measures``) are
    taken with the accepted ones.
 2b. **Open loops** (``core.bots.loops``): the queued activity read and turned into loop
    changes (``executor.run_loop_activity``: one tool-less reader call per thread with
@@ -190,30 +196,42 @@ async def _digest(adapters: list, trigger: dict, summary: dict, today: date) -> 
     """The digest due on this wake, or None: on a timer wake the list of what needs the
     person today, and on a later wake of a day whose timer wake delivered none (it failed,
     or the message did not go out) that list still; once the day's digest went out, the
-    list again when its threads changed. No model call."""
+    list again when a thread joined it or a thread of an input that is not structured left
+    it. No model call."""
     last = summary.get("last_digest") or {}
     day = today.isoformat()
     timer = trigger.get("kind") == "timer" or (
         last.get("day") != day and _local_day(summary.get("last_timer_at")) == day)
     if not timer and last.get("day") != day:
         return None
-    items: list = []
-    for adapter in adapters:
+    from core.bots.inputs import digest_rank, is_structured
+    found: list = []
+    for index, adapter in enumerate(adapters):
         fn = getattr(adapter, "must_handle", None)
         if not callable(fn):
             continue
         try:
-            items.extend(await fn(DIGEST_ITEMS))
+            got = list(await fn(DIGEST_ITEMS))
         except Exception:  # noqa: BLE001 — no digest from this input this time
             logger.warning("bots: must_handle failed", exc_info=True)
-    items = items[:DIGEST_ITEMS]
+            continue
+        # every input's items by their rank, an input's own order kept among equals
+        found.extend((digest_rank(it), index, pos, it) for pos, it in enumerate(got))
+    found.sort(key=lambda x: x[:3])
+    kept = found[:DIGEST_ITEMS]
+    items = [it for *_key, it in kept]
     if not items:
         return None
+    # a structured input's item leaves the list by itself (a meeting started, the person
+    # answered the invitation): that alone is no reason to send the list again
+    structured = [it.thread for _r, index, _p, it in kept if is_structured(adapters[index])]
+    digest = {"day": today.isoformat(), "items": items, "structured": structured}
     if timer:
-        return {"kind": "morning", "day": today.isoformat(), "items": items}
-    if {it.thread for it in items} == set(last.get("threads") or []):
+        return {"kind": "morning", **digest}
+    current, before = {it.thread for it in items}, set(last.get("threads") or [])
+    if not (current - before) and not (before - current - set(last.get("structured") or [])):
         return None
-    return {"kind": "update", "day": today.isoformat(), "items": items}
+    return {"kind": "update", **digest}
 
 
 async def _input_measures(adapters: list, bot_id: str) -> tuple[dict, dict]:
@@ -229,6 +247,12 @@ async def _input_measures(adapters: list, bot_id: str) -> tuple[dict, dict]:
             logger.warning("bots: input measures of %s failed", bot_id, exc_info=True)
             notes["input"] = f"input measures failed ({type(exc).__name__})"
     return values, notes
+
+
+def _facts_sha(facts: dict) -> str:
+    import hashlib
+    import json
+    return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
 
 
 def _input_failure(errors: dict) -> str:
@@ -278,7 +302,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                 loader: Optional[Callable[[Path, str], WakeState]] = None) -> str:
     from core import executors
     from core.bots import executor, research, store
-    from core.bots.inputs import adapter_for
+    from core.bots.inputs import accepted_inputs, adapter_for, is_structured
     from core.bots.policy import OWNER_ONLY
     from core.bots.reader import read_thread
 
@@ -298,11 +322,15 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         return state.record(bot_id, kind, **fields)
 
     # ① pre-check: no model call
-    threads, cursors, adapters = [], {}, []
+    threads, cursors, adapters, events = [], {}, [], []
     input_errors: dict[str, str] = {}
+    accepted_kinds = accepted_inputs(accepted)
+    not_accepted = [k for k in defn.inputs if k not in accepted_kinds]
+    if not_accepted:
+        base["inputs_not_accepted"] = not_accepted
     for kind in defn.inputs:
         adapter = adapter_for(kind)
-        if adapter is None:
+        if adapter is None or kind in not_accepted:
             continue
         adapters.append(adapter)
         try:
@@ -311,8 +339,16 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
             logger.warning("bots: %s input %s has nothing readable now", bot_id, kind, exc_info=True)
             input_errors[kind] = type(exc).__name__
             continue
-        threads.extend(found)
+        if is_structured(adapter):
+            # facts only: recorded by id and facts hash (no title, no attendee list),
+            # never given to the reader, research or the executor (core.bots.inputs)
+            events.extend({"thread": t.id, "input": t.input, "facts_sha": _facts_sha(t.facts)}
+                          for t in found)
+        else:
+            threads.extend(found)
         cursors[kind] = cursor
+    if events:
+        base["events"] = events
     due = _due(summary["open_items"], today)
     # someone else's message matters only in a thread a waiting loop is about
     activity, unread = loops.relevant(loops.pending(bot_id, defn.inputs), summary["open_items"])
@@ -339,8 +375,9 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                                record_fn=state.record_fn, proposal_fn=state.proposal_fn)
     if not threads and not due and not activity and not reminders:
         dm = await executor.send_wake_message(ctx) if digest else None
-        outcome = "done" if changed or dm else "quiet"
-        reason = ("the digest" if dm else "") or ("measures changed" if changed else "nothing new")
+        outcome = "done" if changed or dm or events else "quiet"
+        reason = ("the digest" if dm else "") or ("measures changed" if changed else "") or \
+            (f"{len(events)} event(s) new or changed" if events else "nothing new")
         if input_errors:
             outcome, reason = "failed", _input_failure(input_errors)
         write("wake", **base, outcome=outcome, reason=reason,

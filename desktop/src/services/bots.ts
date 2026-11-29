@@ -126,7 +126,9 @@ export interface BotDetail extends BotCard {
   };
   goal: { said: string; source: string; at: string } | null;
   policy: BotPolicy | null;
-  accepted: { sop_sha: string | null; at: string | null; scripts: Record<string, string> };
+  accepted: { sop_sha: string | null; at: string | null; scripts: Record<string, string>; inputs?: string[] };
+  /** Inputs the page can add with one click (the calendar, with an Outlook mail source). */
+  offers?: string[];
   paused: boolean;
   watch?: WatchList;
   report?: WeeklyReport | null;
@@ -171,6 +173,10 @@ export const botsService = {
   async accept(id: string, proposal?: { id: string; sha: string }): Promise<void> {
     await api.post(`/bots/${enc(id)}/accept`,
       proposal ? { proposal_id: proposal.id, proposal_sha: proposal.sha } : {}, ua('accept'));
+  },
+  /** Add an input the page offers (the calendar): the SOP stays as it was accepted. */
+  async addInput(id: string, kind: string): Promise<void> {
+    await api.post(`/bots/${enc(id)}/inputs/${enc(kind)}`, null, ua('input'));
   },
   /** The person answered (or dismissed) what the Bot asked. */
   async closeEscalation(id: string, escalation: string, why: 'answered' | 'dismissed' = 'answered'): Promise<void> {

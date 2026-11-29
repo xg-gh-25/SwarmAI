@@ -17,6 +17,7 @@
     "checked_at": null
   },
   "delegate": {},
+  "offers": [],
   "definition": {
     "inputs": [
       "inbox"
@@ -68,7 +69,10 @@
     "at": "2026-11-24T10:01:00+00:00",
     "scripts": {
       "handled_share": "e4a424cca79d7c48e6fd4bc2827e14523db51284f401d9c0321d43117878860b"
-    }
+    },
+    "inputs": [
+      "inbox"
+    ]
   },
   "paused": false,
   "watch": {

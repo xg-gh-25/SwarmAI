@@ -6186,6 +6186,8 @@
       "savePolicy": "保存 policy",
       "policyNotJson": "policy 不是有效的 JSON。",
       "sop": "SOP 和指标脚本",
+      "addCalendar": "加入日历",
+      "addCalendarHint": "你的 Outlook 邮件来源也能读到日历：加入后，今天的清单还会列出你还没回复的会议邀请，以及快开始、且有人在等你回复的会议（只显示时间和标题）。",
       "acceptedAt": "{{time}} 已接受。",
       "notAccepted": "还没接受。",
       "accept": "按现在的样子接受",

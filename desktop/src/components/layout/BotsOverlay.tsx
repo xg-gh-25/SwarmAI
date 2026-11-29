@@ -306,6 +306,13 @@ function BotPage({ bot }: { bot: BotDetail }) {
               </span>
             ))}
             <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.inputs', { inputs: bot.definition.inputs.join(', ') })}</span>
+            {(bot.offers ?? []).includes('calendar') && (
+              <div className="flex flex-col gap-1" data-testid="bot-offer-calendar">
+                <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.addCalendarHint')}</span>
+                <button type="button" className="btn-sm btn-ghost self-start" disabled={busy} data-testid="bot-add-calendar"
+                  onClick={() => run(() => botsService.addInput(bot.id, 'calendar'))}>{t('ui.BotsOverlay.addCalendar')}</button>
+              </div>
+            )}
             <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.triggers', {
               triggers: bot.definition.triggers.map((x) => (x.kind === 'timer' ? x.value : `${x.value} ↯`)).join(', '),
             })}</span>

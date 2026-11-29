@@ -13,7 +13,9 @@ people and projects the person wants to hear about), ``POST /{id}/accept``
 (the SOP and measure scripts as they are, or a proposed SOP whose text hash the page
 showed), ``POST /{id}/escalations/{escalation}/close`` (the person answered what the Bot
 asked), ``POST /{id}/loops/{item}/close`` (the person closed an open loop, design §8.2 C),
-``POST /{id}/pause`` and ``/resume``, ``PUT /brain-visibility/{brain}``. Each one refuses (403) unless the request
+``POST /{id}/pause`` and ``/resume``, ``POST /{id}/inputs/calendar`` (the person adds the
+calendar to a Bot that has none, offered in the page's ``offers`` when they have an Outlook
+mail source; the SOP stays as accepted), ``PUT /brain-visibility/{brain}``. Each one refuses (403) unless the request
 carries ``X-Swarm-User-Action`` and the process holding its TCP connection is outside
 the backend's process tree (``core.inbox.caller.check_caller``, the Inbox send routes'
 check, design 2026-11-20-inbox §8 step 0): no agent CLI, job or script SwarmAI started
@@ -209,8 +211,14 @@ def _detail(bot_id: str) -> dict:
     summary = ledger.summary_for(bot_id)
     policy = store.get_policy(bot_id)
     accepted = store.get_accepted(bot_id)
+    from core.bots.inputs import accepted_inputs
+    from core.inbox.sources.calendar import has_outlook_source
+    have = accepted_inputs(accepted) & set(defn.inputs)
     return {
         **_card(bot_id),
+        # an input the page can add with one click (the person's Outlook mail source
+        # reaches the calendar too); "add" calls POST /{id}/inputs/{kind}
+        "offers": ["calendar"] if "calendar" not in have and has_outlook_source() else [],
         "definition": {"inputs": defn.inputs,
                        "triggers": [{"kind": t.kind, "value": t.value} for t in defn.triggers],
                        "measures": defn.measures, "report": defn.report,
@@ -218,7 +226,8 @@ def _detail(bot_id: str) -> dict:
         "goal": store.get_goal(bot_id),
         "policy": policy_to_dict(policy) if policy else None,
         "accepted": {"sop_sha": (accepted.get("sop") or {}).get("sha"),
-                     "at": accepted.get("at"), "scripts": accepted.get("scripts") or {}},
+                     "at": accepted.get("at"), "scripts": accepted.get("scripts") or {},
+                     "inputs": [k for k in defn.inputs if k in have]},
         "paused": store.is_paused(bot_id),
         "watch": store.get_watch(bot_id),
         "report": weekly_report(bot_id),
@@ -324,6 +333,31 @@ async def accept(bot_id: str, body: AcceptIn, request: Request,
         # the escalation that asked for this SOP is answered (Needs You drops it)
         await _nav(executor.close_escalations_for_proposal, bot_id, body.proposal_id)
     return {"sop_sha": record["sop"]["sha"], "scripts": record["scripts"], "at": record["at"]}
+
+
+def _add_input(bot_id: str, kind: str) -> dict:
+    from core.bots import store
+    from core.inbox.sources.calendar import has_outlook_source
+    if kind != "calendar":
+        raise store.AcceptError(f"{kind} cannot be added from this page")
+    if not has_outlook_source():
+        raise store.AcceptError("the calendar needs an Outlook mail source in the Inbox")
+    return store.add_input(_workspace(), bot_id, kind)
+
+
+@router.post("/{bot_id}/inputs/{kind}")
+async def add_input_route(bot_id: str, kind: str, request: Request,
+                          user_action: Optional[str] = _UA) -> dict:
+    """The person adds an input to their Bot (``store.add_input``; only ``calendar``, and
+    only with an Outlook mail source)."""
+    await _require_desktop_ui(request, user_action)
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import store
+    try:
+        record = await _nav(_add_input, bot_id, kind)
+    except store.AcceptError as exc:
+        raise HTTPException(status_code=422, detail={"code": "not_added", "message": str(exc)})
+    return {"inputs": record.get("inputs") or []}
 
 
 @router.post("/{bot_id}/escalations/{escalation}/close")

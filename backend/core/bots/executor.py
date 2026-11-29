@@ -36,7 +36,7 @@ failed is tried again at a later wake, one already settled today is not; ``close
 **One message per wake** (``send_wake_message``, called at the end of
 ``execute_actions`` and, on a wake that ends at the pre-check, by the runner): the
 person's direct message (``core.bots.dm``: fields and a link, and where a SwarmAI Slack bot
-can receive the click a Send button under a line with a prepared draft, design §17; the
+can receive the click a Send button under a line with a prepared draft, design §18; the
 recipient from the owner resolver, built on the ``bots`` pool) holds the wake's digest (``WakeContext.digest``: what
 needs the person today, design §8.2 A), then each thread to know: the ones ``notify_self``
 named and the ones the person watches (``WakeContext.watched``, §8.2 D). A thread is told
@@ -217,11 +217,16 @@ def facts_sha(facts: dict) -> str:
 
 def _digest_items(ctx: WakeContext) -> list:
     """The digest's lines. An item with no reason says what it waits for, never the
-    message's own words (a direct message carries no quote)."""
+    message's own words (a direct message carries no quote). An event (an item with a
+    title) is its local time and title only."""
     from core.bots.dm import DMItem, open_link
     from core.ui_language import text
     items = []
     for rank, it in enumerate((ctx.digest or {}).get("items") or [], start=1):
+        if it.title:
+            items.append(DMItem(who="", what=f"{rank}. {it.at} {it.title}".replace("  ", " "),
+                                due="", action="", link=open_link(ctx.bot_id, it.thread)))
+            continue
         reason = it.reason or text(_REASON_EN, _REASON_ZH, it.action if it.action in _REASON_EN else "look")
         items.append(DMItem(who=it.who, what=f"{rank}. {reason}", due=it.due, action=it.action,
                             link=open_link(ctx.bot_id, it.thread),
@@ -266,7 +271,8 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
         return None
     if digest:
         entry["digest"] = {"kind": digest["kind"], "day": digest.get("day"),
-                           "threads": [it.thread for it in digest["items"]]}
+                           "threads": [it.thread for it in digest["items"]],
+                           "structured": list(digest.get("structured") or [])}
     def build():
         # the lines and the title read the app language, the resolver the database: off the loop
         items = _digest_items(ctx) + _dm_items(ctx, new)

@@ -10,6 +10,11 @@ You prepare; the person decides and sends. You never send a reply yourself.
   need them, across every channel, ranked, each with one reason. SwarmAI builds it from
   the Inbox's own records; you do not need to propose it.
 - When that list changes later in the day, the person gets the new list once.
+- When the calendar is one of the Bot's inputs, the list also holds the events that need
+  the person (an invitation they have not answered, a meeting starting within 2 hours
+  with someone who waits on their reply), as the time and the title only. SwarmAI reads
+  them from the calendar's own records; you never see them and do not propose anything
+  about them.
 
 ## B. A prepared reply with its evidence
 

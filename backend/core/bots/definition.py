@@ -27,8 +27,11 @@ The goal is not here: it is the person's words, kept in the protected store
 are in ``protected_paths.runs_later_rules``; a wake uses only the SOP text and the
 script hashes the person accepted.
 
+``with_input(text, kind)`` adds an input to a definition's text, keeping the rest of it
+(``store.add_input``, the Bot page's "add calendar").
+
 Public: ``BOTS_DIR``, ``BotDefinition``, ``load_bot``, ``list_bots``, ``bot_dir``,
-``valid_bot_id``, ``valid_place``, ``RUNTIME_HOMES``, ``DELEGABLE_STEPS``.
+``valid_bot_id``, ``valid_place``, ``RUNTIME_HOMES``, ``DELEGABLE_STEPS``, ``with_input``.
 """
 from __future__ import annotations
 
@@ -256,6 +259,30 @@ def load_bot(workspace: Path, bot_id: str) -> BotDefinition:
     else:
         out.report = report
     return out
+
+
+_FLOW_INPUTS = re.compile(r"^(inputs:[ \t]*\[)([^\]\n]*)(\][ \t]*(?:#[^\n]*)?)$", re.M)
+_BLOCK_INPUTS = re.compile(r"^inputs:[ \t]*(?:#[^\n]*)?\n((?:[ \t]+-[^\n]*\n?)+)", re.M)
+
+
+def with_input(text: str, kind: str) -> str:
+    """*text* (a ``bot.yaml``) with *kind* added to its ``inputs`` list, everything else
+    as it was (comments and layout kept). Raises ValueError when the list is in a shape
+    this cannot edit on its own."""
+    flow = _FLOW_INPUTS.search(text)
+    if flow:
+        items = flow.group(2).strip()
+        joined = f"{items}, {kind}" if items else kind
+        return text[:flow.start()] + flow.group(1) + joined + flow.group(3) + text[flow.end():]
+    block = _BLOCK_INPUTS.search(text)
+    if block:
+        lines = block.group(1)
+        last = lines.rstrip("\n").split("\n")[-1]
+        indent = last[:len(last) - len(last.lstrip())]
+        added = lines if lines.endswith("\n") else lines + "\n"
+        added += f"{indent}- {kind}\n"
+        return text[:block.start(1)] + added + text[block.end(1):]
+    raise ValueError(f"the inputs of {DEFINITION_FILE} are not a list this can add to")
 
 
 def list_bots(workspace: Path) -> list[str]:

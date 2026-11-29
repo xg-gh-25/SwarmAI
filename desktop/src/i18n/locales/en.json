@@ -6186,6 +6186,8 @@
       "savePolicy": "Save the policy",
       "policyNotJson": "The policy is not valid JSON.",
       "sop": "SOP and measure scripts",
+      "addCalendar": "Add calendar",
+      "addCalendarHint": "Your Outlook mail source reaches your calendar too: add it, and today's list also names the invitations you have not answered and the meetings starting soon with someone waiting on your reply (time and title only).",
       "acceptedAt": "Accepted {{time}}.",
       "notAccepted": "Not accepted yet.",
       "accept": "Accept them as they are now",

@@ -18,7 +18,8 @@
  *   - several Bots: a list to choose from; none: the empty state;
  *   - every measure the ledger records is shown, a product measure with its label and
  *     unit; the week is one sentence (B3);
- *   - the watch list is edited in the setup disclosure and saved through its route (B3).
+ *   - the watch list is edited in the setup disclosure and saved through its route (B3);
+ *   - "Add calendar" shows only when the page offers it and calls the input route.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
@@ -34,6 +35,7 @@ const svc = vi.hoisted(() => ({
   setPolicy: vi.fn(),
   setWatch: vi.fn(),
   accept: vi.fn(),
+  addInput: vi.fn(),
   brainVisibility: vi.fn(),
   setBrainVisibility: vi.fn(),
 }));
@@ -221,6 +223,24 @@ describe('BotsOverlay — the Inbox Bot (B3)', () => {
     fireEvent.click(screen.getByTestId('bot-watch-save'));
     await waitFor(() => expect(svc.setWatch).toHaveBeenCalledWith('inbox-bot',
       { people: ['Sam', 'U0LEE0004'], projects: ['Alpha'] }));
+  });
+});
+
+describe('BotsOverlay calendar offer', () => {
+  it('offers Add calendar only when the page does, and adds it through the route', async () => {
+    svc.list.mockResolvedValue([card(PAGE)]);
+    svc.detail.mockResolvedValue(PAGE);
+    renderBots();
+    await screen.findByTestId('bot-runtime');
+    expect(screen.queryByTestId('bot-add-calendar')).toBeNull();
+    cleanup();
+    const offered = { ...PAGE, offers: ['calendar'] } as BotDetail;
+    svc.list.mockResolvedValue([card(offered)]);
+    svc.detail.mockResolvedValue(offered);
+    svc.addInput.mockResolvedValue(undefined);
+    renderBots();
+    fireEvent.click(await screen.findByTestId('bot-add-calendar'));
+    await waitFor(() => expect(svc.addInput).toHaveBeenCalledWith('inbox-bot', 'calendar'));
   });
 });
 

@@ -1,7 +1,8 @@
 """The Inbox as a Bot input (design docs/design/2026-11-27-bots.md §8, B3).
 
 ``install()`` (called in ``main``'s lifespan only where the Inbox runner runs: the
-backend that owns backend.json, never a Hive) registers three things with the Bot core:
+backend that owns backend.json, never a Hive) registers three things with the Bot core
+(and, next to the Inbox input, the calendar input: ``core.inbox.calendar_input``):
 
 1. **The input adapter** (``core.bots.inputs``, kind ``inbox``), ``InboxAdapter``:
 
@@ -32,7 +33,8 @@ backend that owns backend.json, never a Hive) registers three things with the Bo
      sample;
    - ``must_handle(limit)`` (§8.2 A): the open REPLY items and the AWARE items that need
      an action, one per thread, across sources, ranked by triage priority, then due date
-     (dated first, earliest first), then REPLY first, then oldest first, each with
+     (dated first, earliest first), then REPLY first, then oldest first (that order is
+     each item's ``rank``, merged by the runner with the other inputs'), each with
      triage's reason (none: the digest says what it waits for; never the message's own
      words). No model call.
 
@@ -306,7 +308,7 @@ class InboxAdapter:
             ranked.append((rank, DigestItem(thread=thread_id(*key), who=r["author"] or r["author_id"],
                                             reason=reason, due=due,
                                             action="reply" if r["lane"] == "reply" else "look",
-                                            reply_item=r["id"])))
+                                            reply_item=r["id"], rank=rank)))
         ranked.sort(key=lambda x: x[0])
         return [it for _, it in ranked[:max(0, int(limit))]]
 
@@ -423,11 +425,13 @@ async def deliver_to_owner(dm) -> str:
 
 
 def install() -> None:
-    """Register the Inbox input, the owner resolver and the delivery, and turn the Send
-    button's click path on (module docstring)."""
+    """Register the Inbox input, the calendar input, the owner resolver and the delivery,
+    and turn the Send button's click path on (module docstring)."""
     from core.bots import dm, inputs
     from core.inbox import slack_button
+    from core.inbox.calendar_input import INPUT as CALENDAR, CalendarAdapter
     inputs.register(INPUT, InboxAdapter())
+    inputs.register(CALENDAR, CalendarAdapter())
     dm.set_owner_resolver(owner_slack_id)
     dm.set_delivery(deliver_to_owner)
     slack_button.enable()

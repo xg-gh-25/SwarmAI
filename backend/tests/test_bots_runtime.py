@@ -86,7 +86,9 @@ def test_placement_filters_bot_needs():
 def test_offers_per_place(tmp_path, monkeypatch):
     from core.carriers import ec2, ssh
     local = runtime.local_offer()
-    assert local.personal_channels == ("inbox",) and local.private_context and local.reaches_private
+    # this machine reads every input kind that is read as the person (the Inbox and, through
+    # the Outlook sign-in, the calendar)
+    assert local.personal_channels == ("calendar", "inbox") and local.private_context and local.reaches_private
     assert local.always_on is False
 
     db = hive_store.make(tmp_path, monkeypatch)
@@ -108,7 +110,8 @@ def test_offers_per_place(tmp_path, monkeypatch):
     # the private context setting is off unless the person turned it on for that machine
     assert ssh.config({"carrier_config": hive_store.ssh_config()})["bot_private_context"] is False
     # what the machine reports: only kinds this Host knows
-    assert ssh.bot_inputs({"bot_inputs": ["inbox", "calendar", 3]}) == ("inbox",)
+    assert ssh.bot_inputs({"bot_inputs": ["inbox", "fax", 3]}) == ("inbox",)   # unknown kinds drop
+    assert ssh.bot_inputs({"bot_inputs": ["inbox", "calendar"]}) == ("calendar", "inbox")
     assert ssh.bot_inputs({}) == ()
 
     # an EC2 Hive: always on only when its own idle stop is 0; nothing personal

@@ -7,9 +7,14 @@ mail, GitHub): ``seed_inbox_bot`` is called after such a source is connected
 policy yet:
 
 - writes ``Bots/inbox/bot.yaml`` and ``SOP.md`` from ``templates/bots/inbox`` (shipped
-  with the backend), creating the folder (never through a link, never over a file);
+  with the backend), creating the folder (never through a link, never over a file).
+  When the person has an Outlook mail source (``core.inbox.sources.calendar``), the
+  definition lists ``calendar`` as its second input (``inputs: [inbox, calendar]``);
+  otherwise it is the shipped file as it is. An existing Bot is never rewritten: it gets
+  the calendar from the Bot page (``store.add_input``);
 - accepts the SOP, only while ``SOP.md``'s bytes are the shipped template's (what is
-  accepted is product text, never text a session wrote meanwhile);
+  accepted is product text, never text a session wrote meanwhile), with the definition's
+  inputs;
 - sets ``DEFAULT_POLICY`` (design §6.1: drafting, ToDos, closing aware items and the
   person's own direct message automatic; ``send_reply`` the person's; both escalations),
   last: a seed that fails before it removes the folder it made, so the next one tries again.
@@ -18,7 +23,8 @@ The goal is the person's words: until they write it on the Bot page the Bot is
 ``not_started`` and never wakes (``runner.bot_status``). A Bot whose policy exists is the
 person's: deleting its folder does not bring the template back.
 
-Public: ``INBOX_BOT``, ``DEFAULT_POLICY``, ``template_dir``, ``seed_inbox_bot``.
+Public: ``INBOX_BOT``, ``DEFAULT_POLICY``, ``template_dir``, ``definition_bytes``,
+``seed_inbox_bot``.
 """
 from __future__ import annotations
 
@@ -26,6 +32,8 @@ import logging
 import os
 from pathlib import Path
 from typing import Optional
+
+import yaml
 
 from core.bots.definition import BOTS_DIR, DEFINITION_FILE, SOP_FILE
 
@@ -53,10 +61,28 @@ def _write_new(path: Path, data: bytes) -> None:
         fh.write(data)
 
 
-def seed_inbox_bot(workspace: Path) -> Optional[str]:
-    """Create the Inbox Bot from its template (module docstring). Returns ``created`` or
-    None when nothing was done. Blocking (file writes); raises OSError on a write that
-    fails half-way (the caller logs it)."""
+#: the template's inputs line, and the one written when the person has an Outlook mail source
+_INPUTS_LINE = b"inputs: [inbox]\n"
+_INPUTS_WITH_CALENDAR = b"inputs: [inbox, calendar]\n"
+
+
+def definition_bytes(source: Path, calendar: bool) -> bytes:
+    """The template's ``bot.yaml``, with ``calendar`` as the second input when *calendar*.
+    Raises ValueError when the shipped file no longer has the line this replaces."""
+    data = (source / DEFINITION_FILE).read_bytes()
+    if not calendar:
+        return data
+    if data.count(_INPUTS_LINE) != 1:
+        raise ValueError("the Inbox Bot template's inputs line is not the one expected")
+    return data.replace(_INPUTS_LINE, _INPUTS_WITH_CALENDAR)
+
+
+def seed_inbox_bot(workspace: Path, calendar: Optional[bool] = None) -> Optional[str]:
+    """Create the Inbox Bot from its template (module docstring). *calendar*: whether the
+    person has an Outlook mail source (None: look, ``calendar.has_outlook_source``).
+    Returns ``created`` or None when nothing was done. Blocking (file writes, one
+    read-only query); raises OSError on a write that fails half-way and ValueError for a
+    shipped template it cannot read, before anything is made (the caller logs both)."""
     from core.bots import store
     ws = Path(workspace)
     root = ws / BOTS_DIR
@@ -66,7 +92,20 @@ def seed_inbox_bot(workspace: Path) -> Optional[str]:
     if store.get_policy(INBOX_BOT) is not None:
         return None     # the person's Bot: its folder was removed on purpose
     source = template_dir(INBOX_BOT)
+    if calendar is None:
+        from core.inbox.sources.calendar import has_outlook_source
+        calendar = has_outlook_source()
     files = {name: (source / name).read_bytes() for name in _FILES}
+    files[DEFINITION_FILE] = definition_bytes(source, calendar)
+    # the inputs to accept: those of the bytes written here, parsed before anything is made
+    # (never a re-read of bot.yaml a session could swap meanwhile)
+    try:
+        written = yaml.safe_load(files[DEFINITION_FILE].decode("utf-8"))
+    except (UnicodeError, yaml.YAMLError) as exc:
+        raise ValueError(f"the Inbox Bot template's {DEFINITION_FILE} cannot be read") from exc
+    if not isinstance(written, dict) or not isinstance(written.get("inputs"), list):
+        raise ValueError(f"the Inbox Bot template's {DEFINITION_FILE} has no inputs list")
+    seeded_inputs = [str(k) for k in written["inputs"]]
     root.mkdir(exist_ok=True)
     try:
         folder.mkdir()
@@ -79,7 +118,8 @@ def seed_inbox_bot(workspace: Path) -> Optional[str]:
             _write_new(folder / name, data)
         sop = folder / SOP_FILE
         if not sop.is_symlink() and sop.read_bytes() == files[SOP_FILE]:
-            store.accept(ws, INBOX_BOT)
+            # accept keeps only those of the seeded inputs bot.yaml still lists
+            store.accept(ws, INBOX_BOT, inputs=seeded_inputs)
         # last: a stored policy makes the Bot the person's (seeding never runs again)
         store.set_policy(INBOX_BOT, DEFAULT_POLICY)
     except BaseException:

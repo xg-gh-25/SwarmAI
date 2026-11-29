@@ -26,7 +26,19 @@ Two more an adapter may have (the runner looks them up with ``getattr``):
   product code from the input's own records (the Inbox's: design §8.5). The runner
   records them with the Bot's accepted measure scripts on every wake;
 - ``must_handle(limit)`` -> ``[DigestItem]``: what needs the person today on this input,
-  ranked, at most *limit*: the Bot's digest (design §8.2 A).
+  ranked, at most *limit*: the Bot's digest (design §8.2 A). The runner merges every
+  input's items by ``DigestItem.rank`` before it keeps the digest's first few.
+
+**A structured input** (an adapter with ``STRUCTURED = True``, the calendar's): its
+threads are facts only (no messages, nothing anyone wrote but a title kept in
+``BotThread.title``). The runner records them and never gives them to the reader,
+research or the executor: such an input feeds the digest (``must_handle``) only.
+
+**Accepted inputs**: a wake uses an input only when the person's acceptance lists it
+(``accepted_inputs``; ``store.accept`` records the definition's inputs, the Bot page's
+"add calendar" adds one). An acceptance recorded before inputs were recorded accepted
+``LEGACY_ACCEPTED_INPUTS``. ``bot.yaml`` is a workspace file a session can write, so the
+acceptance is what keeps an input the person never accepted out of a wake.
 
 Optional too: ``configured()`` -> whether its sources are set up on this machine (a
 machine with the adapter but no sign-in reads nothing: ``readable_kinds``).
@@ -37,9 +49,10 @@ runner keeps them next to the reader's facts, and the reader can never turn an i
 ``needs_reply`` off. They never travel with a delegated research (core/bots/delegate
 sends only the reader's ``FACT_KEYS``).
 
-Public: ``INPUT_KINDS``, ``Participant``, ``BotMessage``, ``BotThread``,
-``PersonalFact``, ``DigestItem``, ``InputAdapter``, ``register``, ``adapter_for``,
-``readable_kinds``, ``READS_AS_OWNER``, ``INPUT_WORDS``.
+Public: ``INPUT_KINDS``, ``LEGACY_ACCEPTED_INPUTS``, ``accepted_inputs``, ``Participant``,
+``BotMessage``, ``BotThread``, ``PersonalFact``, ``DigestItem``, ``digest_rank``,
+``InputAdapter``, ``register``, ``adapter_for``, ``is_structured``, ``readable_kinds``,
+``READS_AS_OWNER``, ``INPUT_WORDS``.
 """
 from __future__ import annotations
 
@@ -51,13 +64,27 @@ from typing import Any, Optional, Protocol
 logger = logging.getLogger(__name__)
 
 #: the input kinds a Bot definition may name
-INPUT_KINDS = frozenset({"inbox"})
+INPUT_KINDS = frozenset({"inbox", "calendar"})
+#: what an acceptance recorded before acceptances listed their inputs accepted
+LEGACY_ACCEPTED_INPUTS = frozenset({"inbox"})
+
+
+def accepted_inputs(accepted: dict) -> frozenset[str]:
+    """The inputs the person accepted (module docstring)."""
+    listed = accepted.get("inputs") if isinstance(accepted, dict) else None
+    if isinstance(listed, list):
+        return frozenset(str(k) for k in listed)
+    return LEGACY_ACCEPTED_INPUTS
+
+
 #: the input kinds read with the person's own identity (their sign-ins, keys on their
 #: machine): a Bot on one needs a place that reads it as the person (``personal_channels``,
-#: core/bots/runtime). Every kind there is today is one.
-READS_AS_OWNER = frozenset({"inbox"})
+#: core/bots/runtime). Every kind there is today is one (the calendar is read through the
+#: person's Outlook sign-in).
+READS_AS_OWNER = frozenset({"inbox", "calendar"})
 #: how the Bot page names an input in a missing need ("Elastic Workers cannot read ...")
-INPUT_WORDS = {"inbox": "your Inbox (your Slack and mail, read as you)"}
+INPUT_WORDS = {"inbox": "your Inbox (your Slack and mail, read as you)",
+               "calendar": "your calendar (read through your Outlook sign-in)"}
 
 
 @dataclass(frozen=True)
@@ -112,13 +139,35 @@ class DigestItem:
     """One thing that needs the person today (``must_handle``): the thread id (the same
     id ``pending`` gives it), who, the reason in one line, a due date or '' and the action
     (``reply`` / ``look``). ``must_handle`` returns them in rank order. ``reply_item``:
-    the input's item a prepared reply would answer ('' for none), never shown."""
+    the input's item a prepared reply would answer ('' for none), never shown.
+
+    ``rank`` orders items across inputs: ``(priority 0 highest .. 3, 0 dated / 1 not, the
+    date or local start as ISO text 'YYYY-MM-DD[THH:MM]', then the input's own
+    tie-breakers)``; only the first three are compared between inputs (``digest_rank``).
+    An item with ``title`` (an event) is shown as its local time ``at`` and its title
+    only: no who, reason, due date or action."""
     thread: str
     who: str
     reason: str
     due: str = ""
     action: str = "reply"
     reply_item: str = ""
+    rank: tuple = ()
+    at: str = ""
+    title: str = ""
+
+
+#: the rank of an item that has none: after every ranked item
+_UNRANKED = (4, 1, "9999-12-31")
+
+
+def digest_rank(item: DigestItem) -> tuple:
+    """The part of *item*'s rank compared across inputs (``DigestItem``)."""
+    rank = tuple(item.rank[:3]) if len(item.rank) >= 3 else _UNRANKED
+    try:
+        return (int(rank[0]), int(rank[1]), str(rank[2]))
+    except (TypeError, ValueError):
+        return _UNRANKED
 
 
 class InputAdapter(Protocol):
@@ -164,3 +213,8 @@ def readable_kinds() -> list[str]:
         if ok:
             out.append(kind)
     return out
+
+
+def is_structured(adapter: Any) -> bool:
+    """Whether *adapter*'s threads are facts only (module docstring)."""
+    return getattr(adapter, "STRUCTURED", False) is True

@@ -7,7 +7,8 @@ a draft (a delivery may add a Send button under a line, §18).
   ``core.inbox.bot_input`` registers the Slack user id of the person's own Inbox Slack
   source). It takes no recipient argument: nothing a model proposed can choose who gets it;
 - the text is built from structured fields only (``DMItem``: who, what, due, the
-  suggested action, a link that opens the thread in SwarmAI), each cut to
+  suggested action, a link that opens the thread in SwarmAI; an empty field is left
+  out, so an event's line is its time and title), each cut to
   ``FIELD_CHARS`` on one line, then any web or mail address in it replaced by ``[link]``
   and Slack's markup characters escaped: a name or reason a sender wrote never becomes a
   link or a mention, and the one link is the message's own (the replacing can make a
@@ -122,7 +123,8 @@ def build_owner_dm(items: Sequence[DMItem], *, title: str = "", bot: str = "") -
         parts = [_field(it.who), _field(it.what)]
         if it.due:
             parts.append(f"due {_field(it.due)}")
-        parts.append(f"→ {_field(it.action)}")
+        if it.action:
+            parts.append(f"→ {_field(it.action)}")
         link = _slack_text(" ".join(str(it.link or "").split())[:200])
         pair = ["• " + " · ".join(p for p in parts if p), "  " + link]
         lines.extend(pair)

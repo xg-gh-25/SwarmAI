@@ -21,9 +21,13 @@ Per Bot (``<bots>/<id>/``):
   (the caller check proves the desktop UI sent it). ``key`` is
   ``project_agent_rules.quote_key(said)``; a line whose key does not match its words is
   never the goal;
-- ``accepted.json`` ``{"sop": {"sha", "text", "at"}, "scripts": {measure: sha}, "at"}`` —
-  the SOP text and measure script hashes the person accepted; a wake uses this SOP text
-  and runs a script only while its hash matches;
+- ``accepted.json`` ``{"sop": {"sha", "text", "at"}, "scripts": {measure: sha}, "inputs":
+  [kind], "at"}`` — the SOP text, measure script hashes and inputs the person accepted; a
+  wake uses this SOP text, runs a script only while its hash matches and reads only these
+  inputs (a record without ``inputs``: ``inputs.LEGACY_ACCEPTED_INPUTS``). Accepting the
+  SOP keeps the inputs accepted before; only ``add_input`` (the Bot page's "add
+  calendar") adds one, to ``bot.yaml`` and to this list, leaving the SOP and scripts as
+  accepted (and the product template's seed, for the definition it wrote);
 - ``state.json``    ``{"paused": bool, "at", "resumed_at"}`` — a Bot runs unless the person
   paused it, or it failed ``ledger.FAILURE_STREAK`` wakes in a row since ``resumed_at``;
 - ``watch.json``    ``{"people": [...], "projects": [...], "at"}`` — the people (ids or
@@ -43,7 +47,8 @@ Files are replaced whole (temp file + rename), so a reader never sees half of on
 
 Public: ``bots_root``, ``bot_store_dir``, ``get_policy``, ``set_policy``, ``get_goal``,
 ``set_goal``, ``GoalError``, ``brain_visibility``, ``all_visibility``,
-``set_brain_visibility``, ``VISIBILITIES``, ``get_accepted``, ``accept``, ``AcceptError``,
+``set_brain_visibility``, ``VISIBILITIES``, ``get_accepted``, ``accept``, ``add_input``,
+``AcceptError``,
 ``get_watch``, ``set_watch``, ``WatchError``,
 ``is_paused``, ``set_paused``, ``resumed_at``, ``add_proposal``, ``list_proposals``
 (each with the ``sha`` of its text), ``sha256_file``.
@@ -268,11 +273,15 @@ def _write_sop(folder: Path, text: str) -> None:
 
 
 def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
-           proposal_sha: Optional[str] = None) -> dict:
+           proposal_sha: Optional[str] = None, *, inputs: Optional[list[str]] = None) -> dict:
     """The person accepts the Bot as it is: its SOP text and the hash of each measure
     script are recorded. With *proposal_id*, the proposed SOP is first written to
     ``Bots/<id>/SOP.md``, only when *proposal_sha* is the hash of the text the page showed.
-    Raises AcceptError; then nothing is recorded."""
+    The accepted inputs stay the ones accepted before (those the definition still lists):
+    an input a session wrote into ``bot.yaml`` is accepted only by ``add_input``, the
+    page's own click for it. *inputs*: the inputs to accept, for the product template's
+    seed only (the definition it wrote itself). Raises AcceptError; then nothing is
+    recorded."""
     defn = load_bot(Path(workspace), bot_id)
     if defn.problems:
         raise AcceptError("the definition has problems: " + "; ".join(defn.problems))
@@ -299,12 +308,72 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
         if sha is None:
             raise AcceptError(f"the script of measure {measure} cannot be read")
         scripts[measure] = sha
+    from core.bots.inputs import accepted_inputs
+    keep = set(inputs) if inputs is not None else accepted_inputs(get_accepted(bot_id))
     now = _now()
-    record = {"sop": {"sha": _sha(sop), "text": sop, "at": now}, "scripts": scripts, "at": now}
+    record = {"sop": {"sha": _sha(sop), "text": sop, "at": now}, "scripts": scripts,
+              "inputs": [k for k in defn.inputs if k in keep], "at": now}
     _write_json(bot_store_dir(bot_id) / "accepted.json", record)
     if proposal_id is not None:
         _mark_proposal(bot_id, proposal_id, now)
     return record
+
+
+def add_input(workspace: Path, bot_id: str, kind: str) -> dict:
+    """The person adds input *kind* to their Bot from the Bot page: ``bot.yaml`` gets it
+    (``definition.with_input``; the file is replaced by a rename, never written through a
+    link, and nothing else in it changes) and the acceptance lists it. The accepted SOP
+    and scripts stay as they were: this click accepts the input, not a SOP a session may
+    have changed meanwhile. Returns the acceptance record; raises AcceptError (then
+    nothing is changed)."""
+    from dataclasses import replace
+
+    from core.bots.definition import DEFINITION_FILE, with_input
+    from core.bots.inputs import INPUT_KINDS, accepted_inputs
+    ws = Path(workspace)
+    if kind not in INPUT_KINDS:
+        raise AcceptError(f"unknown input {kind!r}")
+    before = load_bot(ws, bot_id)
+    if before.problems:
+        raise AcceptError("the definition has problems: " + "; ".join(before.problems))
+    folder = _bot_folder(ws, bot_id)
+    path = folder / DEFINITION_FILE
+    if kind not in before.inputs:
+        try:
+            if path.is_symlink():
+                raise OSError("a symlink")
+            old = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            raise AcceptError(f"{DEFINITION_FILE} cannot be read") from None
+        try:
+            new = with_input(old, kind)
+        except ValueError as exc:
+            raise AcceptError(str(exc)) from None
+        _replace_text(folder, DEFINITION_FILE, new)
+        after = load_bot(ws, bot_id)
+        if after.problems or replace(after, inputs=before.inputs) != before \
+                or after.inputs != [*before.inputs, kind]:
+            _replace_text(folder, DEFINITION_FILE, old)
+            raise AcceptError(f"{kind} could not be added to {DEFINITION_FILE} on its own")
+        before = after
+    accepted = get_accepted(bot_id)
+    have = accepted_inputs(accepted) | {kind}
+    record = {**accepted, "inputs": [k for k in before.inputs if k in have], "inputs_at": _now()}
+    _write_json(bot_store_dir(bot_id) / "accepted.json", record)
+    return record
+
+
+def _replace_text(folder: Path, name: str, text: str) -> None:
+    """Replace *folder*/*name* with *text* by a rename (a link there is replaced, never
+    followed)."""
+    fd, tmp = tempfile.mkstemp(prefix=f".{name}.", dir=str(folder))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, folder / name)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 # ── watch list ───────────────────────────────────────────────────────────────
