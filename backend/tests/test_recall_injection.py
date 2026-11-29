@@ -689,7 +689,14 @@ class TestRecallStashClearedEveryTurn:
             return -1
 
         clear_line = _first_code_line("unit._recall_query_block = None")
-        guard_line = _first_code_line("if _user_text:")
+        # the recall branch: ``if _user_text:``, or ``elif _user_text:`` after a sealed
+        # unattended session's branch (core.unattended), which then comes first
+        candidates = [i for i in (_first_code_line("if _user_text:"),
+                                  _first_code_line("elif _user_text:")) if i != -1]
+        guard_line = min(candidates) if candidates else -1
+        sealed_line = _first_code_line('if agent_config.get("sealed_context"):')
+        if sealed_line != -1 and guard_line != -1 and sealed_line < guard_line:
+            guard_line = sealed_line
         assert clear_line != -1, "the per-turn recall-stash clear statement is missing"
         assert guard_line != -1, "the `if _user_text:` guard moved/renamed — re-verify"
         assert clear_line < guard_line, (
