@@ -1,9 +1,10 @@
 /**
  * Bots API client (backend routers/bots.py; design docs/design/2026-11-27-bots.md).
  *
- * Reads: the Bot list, one Bot's page (definition, goal, policy, acceptance, status and
- * its ledger summary) and every Brain's visibility mark. Changes (policy, goal, accept,
- * closing what the Bot asked, pause/resume, a Brain's visibility) carry X-Swarm-User-Action; the backend also checks
+ * Reads: the Bot list, one Bot's page (definition, goal, policy, acceptance, status, its
+ * ledger summary and open loops) and every Brain's visibility mark. Changes (policy, goal,
+ * accept, closing what the Bot asked or an open loop, pause/resume, a Brain's visibility)
+ * carry X-Swarm-User-Action; the backend also checks
  * that the caller is this desktop app, not a process SwarmAI started.
  *
  * Types mirror the backend's JSON in snake_case.
@@ -49,6 +50,21 @@ export interface BotPolicy {
   escalate: string[];
 }
 
+/** One open loop (backend core/bots/loops.py): something the person promised, or a
+ *  thread where they wait for an answer. ``since`` is when it opened (ISO). */
+export interface OpenLoop {
+  item: string;
+  loop: 'promised' | 'waiting';
+  thread: string;
+  input: string;
+  to: string;
+  to_name: string;
+  what: string;
+  due: string;
+  since: string;
+  title: string;
+}
+
 export interface BotDetail extends BotCard {
   definition: {
     inputs: string[];
@@ -70,6 +86,8 @@ export interface BotDetail extends BotCard {
     open_escalations: Array<{ escalation: string; asks: string; summary: string; at: string }>;
   };
   proposals: Array<{ id: string; kind: string; at: string; text: string; sha: string }>;
+  /** What the person promised and what they wait for, oldest first. */
+  open_loops: { promised: OpenLoop[]; waiting: OpenLoop[] };
 }
 
 const enc = encodeURIComponent;
@@ -101,6 +119,10 @@ export const botsService = {
   /** The person answered (or dismissed) what the Bot asked. */
   async closeEscalation(id: string, escalation: string, why: 'answered' | 'dismissed' = 'answered'): Promise<void> {
     await api.post(`/bots/${enc(id)}/escalations/${enc(escalation)}/close`, { why }, ua('close'));
+  },
+  /** The person closed an open loop (done, or not needed any more). */
+  async closeLoop(id: string, item: string, why: 'done' | 'not needed' = 'done'): Promise<void> {
+    await api.post(`/bots/${enc(id)}/loops/${enc(item)}/close`, { why }, ua('loop'));
   },
   async brainVisibility(): Promise<Record<string, Visibility>> {
     const data = (await api.get<{ brains?: Record<string, Visibility> }>('/bots/brain-visibility')).data;

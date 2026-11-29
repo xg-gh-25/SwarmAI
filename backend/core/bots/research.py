@@ -219,7 +219,9 @@ def build_message(*, bot_name: str, goal: str, keeps: str, sop: str, group: Grou
     unit_text = "\n\n".join(f"[Brain {u['brain']} · unit {u['unit']}]\n{u['text']}" for u in units)
     personal_text = "\n".join(f"[{p['kind']} · {p['ref']} · thread {p['thread']}] {p['text']}"
                               for p in personal)
-    open_text = json.dumps([{k: r.get(k) for k in ("item", "thread", "what", "due")}
+    # an open loop (core.bots.loops) also says its kind and counterpart; research cannot close one
+    open_text = json.dumps([{**{k: r.get(k) for k in ("item", "thread", "what", "due")},
+                             **{k: r.get(k) for k in ("loop", "to") if r.get("loop")}}
                             for r in open_items], ensure_ascii=False)
     fence = ExternalFence.for_texts([facts_json, unit_text, personal_text, open_text])
     actions = "\n".join(f"- {a}: {_ACTION_HELP[a]}" for a in ACTIONS)

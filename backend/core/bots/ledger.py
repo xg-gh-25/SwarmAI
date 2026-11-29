@@ -22,7 +22,14 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   ``{measure: number | null}``, ``cursors`` ``{input: cursor}`` (saved only on a wake
   that did not fail);
 - ``open`` ``{item, thread, what, due}`` / ``close`` ``{item}`` — something the Bot keeps
-  track of until it is closed (``due`` a date, ``YYYY-MM-DD`` or empty);
+  track of until it is closed (``due`` a date, ``YYYY-MM-DD`` or empty). An open loop
+  (``core.bots.loops``) is an ``open`` record with ``loop`` (``promised`` | ``waiting``)
+  and ``input``, ``to``, ``to_name``, ``owner``, ``since`` (when it opened, ISO),
+  ``title``, ``ref`` (the input's thread handle), ``external``, ``public``; its ``close``
+  has ``why`` and ``by`` (``thread`` | ``person``);
+- ``remind`` ``{item, day, why, actions}`` — one reminder attempt of an open loop on a
+  local day (``why`` due | waiting, ``actions`` ``[{action, verdict, result}]``; an action
+  done, held or refused settles it for the day, ``loops.done_today``);
 - ``escalation`` ``{escalation, asks, summary, thread, proposal}`` (``asks``: the
   escalation kind, ``policy.ESCALATIONS``) /
   ``escalation_closed`` ``{escalation}`` — something only the person can decide.
@@ -42,7 +49,7 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 VERSION = 1
-KINDS = ("wake", "open", "close", "escalation", "escalation_closed")
+KINDS = ("wake", "open", "close", "remind", "escalation", "escalation_closed")
 #: wakes failed in a row that make a Needs You BLOCKING item and the "failing" status
 FAILURE_STREAK = 3
 LAST_WAKES = 20

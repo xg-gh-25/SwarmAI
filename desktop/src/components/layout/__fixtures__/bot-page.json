@@ -251,7 +251,57 @@
       "handled_share": 0.2
     },
     "failure_streak": 0,
-    "open_items": [],
+    "open_items": [
+      {
+        "v": 1,
+        "at": "2026-11-24T06:05:00+00:00",
+        "bot": "inbox-bot",
+        "kind": "open",
+        "item": "w-1f2e3d4c5b6a",
+        "thread": "s1:t-lei",
+        "what": "whether the pricing page is approved",
+        "due": "",
+        "loop": "waiting",
+        "ask_kind": "review",
+        "input": "inbox",
+        "to": "U_LEI",
+        "to_name": "Lei",
+        "owner": "U_ME",
+        "since": "2026-11-24T06:00:00+00:00",
+        "title": "Pricing page",
+        "ref": {
+          "source_id": "s1",
+          "thread_key": "t-lei"
+        },
+        "external": false,
+        "public": false,
+        "wake": "w-1124"
+      },
+      {
+        "v": 1,
+        "at": "2026-11-25T09:12:41+00:00",
+        "bot": "inbox-bot",
+        "kind": "open",
+        "item": "p-0a1b2c3d4e5f",
+        "thread": "s1:t-priya",
+        "what": "send the launch deck",
+        "due": "2026-11-28",
+        "loop": "promised",
+        "input": "inbox",
+        "to": "U_PRIYA",
+        "to_name": "Priya",
+        "owner": "U_ME",
+        "since": "2026-11-25T09:00:00+00:00",
+        "title": "Launch",
+        "ref": {
+          "source_id": "s1",
+          "thread_key": "t-priya"
+        },
+        "external": false,
+        "public": false,
+        "wake": "w-0912"
+      }
+    ],
     "open_escalations": [
       {
         "v": 1,
@@ -264,6 +314,36 @@
         "thread": "t-acme",
         "proposal": null,
         "wake": "w-1126"
+      }
+    ]
+  },
+  "open_loops": {
+    "promised": [
+      {
+        "item": "p-0a1b2c3d4e5f",
+        "loop": "promised",
+        "thread": "s1:t-priya",
+        "input": "inbox",
+        "to": "U_PRIYA",
+        "to_name": "Priya",
+        "what": "send the launch deck",
+        "due": "2026-11-28",
+        "since": "2026-11-25T09:00:00+00:00",
+        "title": "Launch"
+      }
+    ],
+    "waiting": [
+      {
+        "item": "w-1f2e3d4c5b6a",
+        "loop": "waiting",
+        "thread": "s1:t-lei",
+        "input": "inbox",
+        "to": "U_LEI",
+        "to_name": "Lei",
+        "what": "whether the pricing page is approved",
+        "due": "",
+        "since": "2026-11-24T06:00:00+00:00",
+        "title": "Pricing page"
       }
     ]
   },

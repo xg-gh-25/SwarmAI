@@ -7,7 +7,8 @@ waiting), ``GET /api/bots/brain-visibility`` (every Brain's mark).
 Changes, one route each: ``PUT /{id}/policy``, ``PUT /{id}/goal``, ``POST /{id}/accept``
 (the SOP and measure scripts as they are, or a proposed SOP whose text hash the page
 showed), ``POST /{id}/escalations/{escalation}/close`` (the person answered what the Bot
-asked), ``POST /{id}/pause`` and ``/resume``, ``PUT /brain-visibility/{brain}``. Each one refuses (403) unless the request
+asked), ``POST /{id}/loops/{item}/close`` (the person closed an open loop, design §8.2 C),
+``POST /{id}/pause`` and ``/resume``, ``PUT /brain-visibility/{brain}``. Each one refuses (403) unless the request
 carries ``X-Swarm-User-Action`` and the process holding its TCP connection is outside
 the backend's process tree (``core.inbox.caller.check_caller``, the Inbox send routes'
 check, design 2026-11-20-inbox §8 step 0): no agent CLI, job or script SwarmAI started
@@ -51,6 +52,10 @@ class AcceptIn(BaseModel):
 
 class CloseIn(BaseModel):
     why: Literal["answered", "dismissed"] = "answered"
+
+
+class LoopCloseIn(BaseModel):
+    why: Literal["done", "not needed"] = "done"
 
 
 class VisibilityIn(BaseModel):
@@ -110,7 +115,7 @@ def _list() -> list[dict]:
 
 
 def _detail(bot_id: str) -> dict:
-    from core.bots import ledger, store
+    from core.bots import ledger, loops, store
     from core.bots.definition import load_bot
     from core.bots.policy import policy_to_dict
     ws = _workspace()
@@ -132,6 +137,8 @@ def _detail(bot_id: str) -> dict:
         "summary": {k: summary[k] for k in ("last_wakes", "measures", "last_measures",
                                             "failure_streak", "open_items",
                                             "open_escalations")},
+        # what the person promised and what they wait for (core.bots.loops), oldest first
+        "open_loops": loops.open_loops(bot_id),
         # shown whole: the person reads what the Bot proposes before accepting it
         "proposals": [{k: p.get(k) for k in ("id", "kind", "at", "text", "sha")}
                       for p in store.list_proposals(bot_id)],
@@ -226,6 +233,19 @@ async def close_escalation(bot_id: str, escalation: str, body: CloseIn, request:
         raise HTTPException(status_code=404, detail={"code": "not_found",
                                                      "message": "no such open escalation"})
     return {"closed": escalation}
+
+
+@router.post("/{bot_id}/loops/{item}/close")
+async def close_loop(bot_id: str, item: str, body: LoopCloseIn, request: Request,
+                     user_action: Optional[str] = _UA) -> dict:
+    """The person closed an open loop (you promised / you wait for) on the Bot page."""
+    await _require_desktop_ui(request, user_action)
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import executor
+    if not await _nav(executor.close_loop, bot_id, item, f"closed on the Bot page: {body.why}"):
+        raise HTTPException(status_code=404, detail={"code": "not_found",
+                                                     "message": "no such open loop"})
+    return {"closed": item}
 
 
 async def _set_paused(bot_id: str, paused: bool, request: Request, user_action: Optional[str]) -> dict:

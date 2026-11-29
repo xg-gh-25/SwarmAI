@@ -9,6 +9,7 @@
  *    against its first value.
  * 3. What did it do lately? — its last wakes that did something (quiet wakes counted).
  * 4. What waits for me? — the decisions it asked for and the SOPs it proposed.
+ * 5. What is still open? — what you promised and what you wait for (BotOpenLoops).
  * Policy, runtime and setup sit behind one disclosure: they change rarely.
  *
  * Changes go through the caller-checked Bot routes (services/bots): pause/resume, the
@@ -29,6 +30,7 @@ import { fmtTs } from './overlayShell';
 import { SectionLabel, StatusBadge, Hint, type Tone } from '../overlay';
 import { classifyLoadError, parseApiError } from '../../services/api';
 import { botsService, type BotCard, type BotDetail, type WakeRecord } from '../../services/bots';
+import { BotOpenLoops } from './BotOpenLoops';
 
 const muted = 'text-[var(--color-text-muted)]';
 const LAST_WAKES = 8;
@@ -190,6 +192,9 @@ function BotPage({ bot }: { bot: BotDetail }) {
           ))}
         </section>
       )}
+
+      <BotOpenLoops loops={bot.open_loops} busy={busy}
+        onClose={(item) => { void run(() => botsService.closeLoop(bot.id, item)); }} />
 
       <section className="flex flex-col gap-2" data-testid="bot-wakes">
         <SectionLabel right={quiet ? t('ui.BotsOverlay.quietCount', { count: quiet }) : undefined}>{t('ui.BotsOverlay.lastWakes')}</SectionLabel>

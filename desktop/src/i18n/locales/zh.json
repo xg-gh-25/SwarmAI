@@ -6126,6 +6126,18 @@
       "shortNotBack": "后端尚未恢复",
       "shortUnreachable": "无法连接后端"
     },
+    "BotOpenLoops": {
+      "title": "还没闭环",
+      "promised": "你答应的",
+      "waiting": "你在等的",
+      "none": "没有。",
+      "someone": "某人",
+      "due": "{{date}} 到期",
+      "today": "今天",
+      "age_one": "{{count}} 天",
+      "age_other": "{{count}} 天",
+      "close": "关掉"
+    },
     "BotsOverlay": {
       "empty": "还没有 Bot。Bot 放在工作区的 Bots/<id>/bot.yaml：在聊天里和 Swarm 一起起草一个。",
       "state_idle": "在工作",

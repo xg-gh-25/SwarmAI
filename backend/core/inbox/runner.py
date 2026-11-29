@@ -20,7 +20,9 @@ One pull of a source:
 1. ``whoami`` and ``can_send``, then ``pull(cursor)``.
 2. ``find_sent`` for each ``unknown`` send of the source (``send.reconcile_unknown``).
 3. Each message: the person's own (``Identity.is_me``) is never stored; it closes the open
-   REPLY / PROPOSED items of its thread received at or before it (``replied``). Any other
+   REPLY / PROPOSED items of its thread received at or before it (``replied``), and goes,
+   in memory only, to the Bots' open loops (``core.inbox.open_loops.hand_off``, with the
+   others' messages of a conversation source, without their text). Any other
    gets ``triage.rule_lane`` and is stored (one row per ``(source_id, external_id)``); new
    items and items an earlier batch did not cover go to ``triage.triage`` in batches, each
    candidate id being the item's row id. The answer's lane is applied, never below the
@@ -477,9 +479,15 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
     stamp = store.ts(store.now())
     for msg in own:
         closed += await db.inbox_close_thread(sid, msg.thread.key(), store.ts(msg.received_at), stamp)
+    # the Bots' open loops (core.inbox.open_loops; design 2026-11-27-bots §8.2 C): the
+    # person's own messages with their text, in memory only, the others' without it
+    handed = 0
+    if category is SourceCategory.CONVERSATION and (own or kept):
+        from core.inbox.open_loops import hand_off
+        handed = await hand_off(sid, me, own, [m for m, _l, _f in kept])
     triaged = await _triage(sid, candidates, quiet) if candidates else 0
     new_items = sum(1 for _i, ins in stored.values() if ins)
-    if new_items or closed:
+    if new_items or closed or handed:
         # the Bots that wake on the Inbox (core.bots.triggers; design 2026-11-27-bots §4):
         # returns at once, the wake runs in its own task
         from core.bots.triggers import input_event

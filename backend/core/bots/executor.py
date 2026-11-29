@@ -23,6 +23,16 @@ The actions:
   ledger record (the SOP text kept as a proposal in the protected store), shown as the
   Bot's one Needs You REVIEW item; nothing changes until the person acts.
 
+Open loops (``core.bots.loops``) are written here too: ``run_loop_activity`` reads the
+person's own messages with the tool-less reader (``reader.read_own_messages``) and opens
+``promised`` / ``waiting`` loops, closes the ones the messages answer, and marks each
+thread's queued activity processed (a thread the reader fails on stays queued, and is
+dropped after ``loops.READ_ATTEMPTS``: the wake goes on); ``remind_loops`` gives each due loop its one reminder
+of the day (``notify_self``, and a follow-up ``draft_reply`` for a ``waiting`` loop), each
+action decided by ``policy.decide`` with an empty research context (a thread whose
+recipient class is unknown counts as external), then a ``remind`` record; an action that
+failed is tried again at a later wake, one already settled today is not; ``close_loop`` is the Bot page's close. ``close_item`` never closes a loop.
+
 It is also the only writer of the Bot's ledger (``record`` → ``ledger.append_record``)
 and runs the Bot's measures (``run_measures``): a script runs only while its sha256 is
 the one the person accepted, off the event loop, with a time limit and without the
@@ -32,7 +42,8 @@ answers to an escalation (``close_escalation``, ``close_escalations_for_proposal
 ledger records too, so they are written here.
 
 Public: ``WakeContext``, ``execute_actions``, ``record``, ``run_measures``,
-``close_escalation``, ``close_escalations_for_proposal``, ``MEASURE_TIMEOUT_S``.
+``close_escalation``, ``close_escalations_for_proposal``, ``run_loop_activity``,
+``remind_loops``, ``close_loop``, ``MEASURE_TIMEOUT_S``.
 """
 from __future__ import annotations
 
@@ -174,6 +185,8 @@ async def _close_item(ctx: WakeContext, action: dict) -> str:
     item = (action.get("args") or {}).get("item")
     if not any(i.get("item") == item for i in ctx.open_items):
         return "not done: no such open item"
+    if any(i.get("item") == item and i.get("loop") for i in ctx.open_items):
+        return "not done: an open loop closes from its thread or on the Bot page"
     record(ctx.bot_id, "close", item=item, wake=ctx.wake_id)
     return f"closed {item}"
 
@@ -215,6 +228,235 @@ def close_escalations_for_proposal(bot_id: str, proposal: str) -> int:
             record(bot_id, "escalation_closed", escalation=e["escalation"], why="accepted")
             n += 1
     return n
+
+
+# ── open loops (core.bots.loops) ─────────────────────────────────────────────
+
+def _loop_id(*parts: str) -> str:
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:12]
+
+
+def _answers(loop: dict, activity) -> bool:
+    """Whether *activity* (someone else's message) answers waiting *loop*."""
+    from core.bots.loops import _parse
+    since = _parse(loop.get("since"))
+    if since is None or activity.at <= since:
+        return False
+    to = str(loop.get("to") or "").strip().lower()
+    return not to or activity.author_id.strip().lower() == to
+
+
+def _same_what(a: object, b: object) -> bool:
+    return " ".join(str(a or "").split()).casefold() == " ".join(str(b or "").split()).casefold()
+
+
+def _dm_text(value: object) -> str:
+    """A DM field from text someone else may have chosen (a display name, the reader's
+    words): no ``<`` / ``>``, so it cannot make a Slack link or mention."""
+    return str(value or "").replace("<", "‹").replace(">", "›")
+
+
+def _close_loop_record(ctx: WakeContext, loop: dict, why: str, rows: list[dict]) -> None:
+    record(ctx.bot_id, "close", item=loop["item"], why=why, by="thread", wake=ctx.wake_id)
+    rows.append({"item": loop["item"], "loop": loop.get("loop"), "thread": loop.get("thread"),
+                 "change": "closed", "why": why})
+
+
+async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict], *,
+                            tz=None, ask: Optional[Any] = None) -> list[dict]:
+    """Open and close loops from the queued thread activity *entries* (``(seq,
+    ThreadActivity)``, ``loops.pending``), one thread at a time; *records* is the ledger
+    as the wake read it. Returns one row per change, and one per thread the reader failed
+    on (``not read``, or ``dropped`` after ``loops.READ_ATTEMPTS``). Never raises for a
+    reader failure: the thread stays queued and the next thread is read."""
+    from core.bots import loops
+    from core.bots.inputs import BotMessage, Participant
+    from core.bots.reader import read_own_messages
+    rows: list[dict] = []
+    open_loops = {i["item"]: dict(i) for i in loops.loop_items(ctx.open_items)}
+    known = {str(r.get("item")) for r in records if r.get("kind") == "open"}
+    by_thread: dict[tuple[str, str], list] = {}
+    for seq, activity in entries:
+        by_thread.setdefault((activity.input, activity.thread), []).append((seq, activity))
+    for (input_kind, tid), acts in by_thread.items():
+        acts.sort(key=lambda e: e[1].at)
+
+        def on_thread(kind: str) -> list[dict]:
+            return [loop for loop in open_loops.values() if loop.get("loop") == kind
+                    and loop.get("thread") == tid and loop.get("input") == input_kind]
+        for _seq, activity in acts:
+            if activity.own:
+                continue
+            for loop in on_thread(loops.WAITING):
+                if _answers(loop, activity):
+                    _close_loop_record(ctx, loop, f"{activity.author_name or activity.author_id} replied", rows)
+                    open_loops.pop(loop["item"], None)
+        own = [a for _s, a in acts if a.own]
+        if own:
+            last = own[-1]
+            owners = list(dict.fromkeys(a.author_id for a in own))
+            people = [Participant(id=o, name="", is_owner=True) for o in owners]
+            others: dict[str, Participant] = {}
+            if last.counterpart is not None and last.counterpart.id not in owners:
+                others[last.counterpart.id] = last.counterpart
+            for _s, a in acts:
+                if not a.own and a.author_id not in owners and a.author_id not in others:
+                    others[a.author_id] = Participant(id=a.author_id, name=a.author_name)
+            people.extend(others.values())
+            names = {p.id: p.name or p.id for p in people}
+            promised = {loop["item"]: {"what": loop.get("what"), "to": loop.get("to"),
+                                       "due": loop.get("due")} for loop in on_thread(loops.PROMISED)}
+            thread = BotThread(id=tid, input=input_kind, title=last.title,
+                               messages=tuple(BotMessage(author_id=a.author_id, text=a.text, at=a.at)
+                                              for a in own),
+                               participants=tuple(people), public=last.public, ref=dict(last.ref))
+            try:
+                facts = await read_own_messages(thread, promised, tz, ask=ask)
+            except Exception as exc:  # noqa: BLE001 — this thread stays queued, the rest goes on
+                logger.warning("bots: %s reader failed on own messages of %s", ctx.bot_id, tid,
+                               exc_info=True)
+                dropped = loops.read_failed(ctx.bot_id, [s for s, _a in acts])
+                rows.append({"thread": tid, "change": "dropped" if dropped else "not read",
+                             "why": f"reading your own messages failed ({type(exc).__name__})"})
+                continue
+            for item in facts["done"]:
+                if item in open_loops:
+                    _close_loop_record(ctx, open_loops.pop(item), "done, from your later message", rows)
+            default_to = next(iter(others)) if len(others) == 1 else ""
+            base = {"thread": tid, "input": input_kind, "owner": last.author_id,
+                    "since": last.at.isoformat(), "title": last.title[:TITLE_CHARS],
+                    "ref": dict(last.ref), "external": last.external, "public": last.public,
+                    "wake": ctx.wake_id}
+            for c in facts["commitments"]:
+                to = c["to"] if c["to"] and c["to"] not in owners else default_to
+                item = "p-" + _loop_id(loops.PROMISED, input_kind, tid, last.message_id, c["what"])
+                if item in known:
+                    continue
+                if any(_same_what(p.get("what"), c["what"]) and (p.get("to") or "") == to
+                       for p in on_thread(loops.PROMISED)):
+                    continue        # the same promise, said again: still the one loop
+                known.add(item)
+                row = {**base, "item": item, "loop": loops.PROMISED, "what": c["what"],
+                       "due": c["due"], "to": to, "to_name": names.get(to, "") if to else ""}
+                record(ctx.bot_id, "open", **row)
+                open_loops[item] = row
+                rows.append({"item": item, "loop": loops.PROMISED, "thread": tid, "change": "opened",
+                             "due": c["due"]})
+            owner_last = acts[-1][1].own
+            if owner_last and facts["ask_kind"] in loops.ASKING and not on_thread(loops.WAITING):
+                to = last.counterpart.id if last.counterpart is not None else default_to
+                item = "w-" + _loop_id(loops.WAITING, input_kind, tid, last.message_id)
+                if item not in known:
+                    known.add(item)
+                    what = facts.get("asked") or last.title[:SUMMARY_CHARS] or facts["ask_kind"]
+                    row = {**base, "item": item, "loop": loops.WAITING, "what": what, "due": "",
+                           "ask_kind": facts["ask_kind"], "to": to or "",
+                           "to_name": names.get(to, "") if to else ""}
+                    record(ctx.bot_id, "open", **row)
+                    open_loops[item] = row
+                    rows.append({"item": item, "loop": loops.WAITING, "thread": tid,
+                                 "change": "opened"})
+        loops.mark_done(ctx.bot_id, [s for s, _a in acts])
+    ctx.open_items = [i for i in ctx.open_items if not i.get("loop")] + list(open_loops.values())
+    return rows
+
+
+def _loop_dm_item(ctx: WakeContext, loop: dict):
+    from core.bots.dm import DMItem, open_link
+    waiting = loop.get("loop") == "waiting"
+    who = _dm_text(loop.get("to_name") or loop.get("to") or "someone")
+    what = ("waiting for an answer: " if waiting else "you promised: ") + _dm_text(loop.get("what"))
+    return DMItem(who=who, what=what, due=_dm_text(loop.get("due")),
+                  action="follow up (a draft is ready)" if waiting else "deliver it",
+                  link=open_link(ctx.bot_id, str(loop.get("thread") or "")))
+
+
+async def _notify_loops(ctx: WakeContext, due_loops: list[dict]) -> str:
+    from core.bots.dm import DMUnavailable, build_owner_dm, deliver
+    try:
+        dm = build_owner_dm([_loop_dm_item(ctx, loop) for loop in due_loops],
+                            title=f"{ctx.definition.name}: open loops")
+    except DMUnavailable as exc:
+        return f"not done: {exc}"
+    result = str(await deliver(dm))
+    # no delivery set up yet (dm.deliver says nothing was sent): not done, so a later
+    # wake that day tries again (loops.REMIND_ATTEMPTS)
+    return f"not done: {result}" if "nothing was sent" in result else result
+
+
+async def _follow_up_draft(ctx: WakeContext, loop: dict, now) -> str:
+    from core.bots import loops
+    from core.inbox.drafts import ResearchNote
+    adapter = adapter_for(str(loop.get("input") or ""))
+    if adapter is None:
+        return "not done: the thread's input is not connected"
+    since = loops._parse(loop.get("since"))
+    days = round(loops.working_seconds(since, now) / 86400, 1) if since is not None else 0
+    asked = since.astimezone(now.tzinfo).date().isoformat() if since is not None else "earlier"
+    who = loop.get("to_name") or loop.get("to") or "them"
+    note = ResearchNote(text=(f"A follow-up: on {asked} the person asked {who}: "
+                              f"{loop.get('what') or ''}. There has been no answer for {days} "
+                              f"working days. Prepare a short, friendly follow-up in this thread."))
+    return await adapter.draft_reply(loops.loop_thread(loop), [note])
+
+
+async def remind_loops(ctx: WakeContext, due_loops: list[dict], now) -> list[dict]:
+    """The one reminder of the day for each loop in *due_loops* (``loops.reminders_due``):
+    one ``notify_self`` for them all and a follow-up draft per ``waiting`` loop, each as
+    the policy decides; a ``remind`` record per loop. Returns one row per loop."""
+    if not due_loops:
+        return []
+    day = now.date().isoformat()
+    notify = decide({"action": "notify_self"}, {"threads": {}}, {"units": []}, ctx.policy)
+    notified = ""
+    to_notify = [loop for loop in due_loops if "notify_self" not in (loop.get("settled") or ())]
+    if notify.verdict == ALLOW and to_notify:
+        try:
+            notified = str(await _notify_loops(ctx, to_notify))[:300]
+        except Exception as exc:  # noqa: BLE001 — recorded; one failed action never stops the rest
+            logger.warning("bots: %s loop reminder DM failed", ctx.bot_id, exc_info=True)
+            notified = f"error: {type(exc).__name__}"
+    elif notify.verdict == HOLD:
+        notified = "prepared for the person"
+    rows = []
+    for loop in due_loops:
+        settled = set(loop.get("settled") or ())
+        actions = [] if "notify_self" in settled else \
+            [{"action": "notify_self", "verdict": notify.verdict, "reason": notify.reason,
+              "result": notified}]
+        if loop.get("loop") == "waiting" and "draft_reply" not in settled:
+            tid = str(loop.get("thread") or "")
+            # an input that does not know the recipient class (None) counts as external
+            draft = decide({"action": "draft_reply", "thread": tid},
+                           {"threads": {tid: {"external": loop.get("external") is not False,
+                                              "public": bool(loop.get("public"))}}},
+                           {"units": []}, ctx.policy)
+            result = ""
+            if draft.verdict == ALLOW:
+                try:
+                    result = str(await _follow_up_draft(ctx, loop, now))[:300]
+                except Exception as exc:  # noqa: BLE001 — recorded
+                    logger.warning("bots: %s follow-up draft failed", ctx.bot_id, exc_info=True)
+                    result = f"error: {type(exc).__name__}"
+            elif draft.verdict == HOLD:
+                result = "prepared for the person"
+            actions.append({"action": "draft_reply", "verdict": draft.verdict,
+                            "reason": draft.reason, "result": result})
+        record(ctx.bot_id, "remind", item=loop["item"], day=day, why=loop.get("why", ""),
+               actions=actions, wake=ctx.wake_id)
+        rows.append({"item": loop["item"], "loop": loop.get("loop"), "thread": loop.get("thread"),
+                     "change": "reminded", "why": loop.get("why", ""), "actions": actions})
+    return rows
+
+
+def close_loop(bot_id: str, item: str, why: str = "closed on the Bot page") -> bool:
+    """The person closed open loop *item* on the Bot page: a ``close`` record. False when
+    no such loop is open."""
+    from core.bots import loops
+    if not any(i.get("item") == item for i in loops.loop_items(ledger.summary(bot_id)["open_items"])):
+        return False
+    record(bot_id, "close", item=item, why=why, by="person")
+    return True
 
 
 _ACTIONS: dict[str, ActionFn] = {

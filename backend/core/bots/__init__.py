@@ -18,6 +18,9 @@ and a ledger. Its knowledge comes from every Brain; it remembers only its ledger
 - ``executor``   — ⑤: decides each proposed action, runs the allowed ones, writes the
   ledger and runs the accepted measures;
 - ``runner``     — one wake: status, the deterministic pre-check, ② → ③ → ⑤;
+- ``loops``      — open loops: what the person promised and what they wait for, fed by
+  an input's thread activity in memory (the Inbox: ``core.inbox.open_loops``),
+  reminded once a day, listed by ``loops.open_loops``;
 - ``triggers``   — an input's own events and each Bot's local-time timer;
 - ``dm``         — the Slack DM to the person: structured fields and a link only.
 """

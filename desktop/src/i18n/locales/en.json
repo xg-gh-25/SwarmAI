@@ -6126,6 +6126,18 @@
       "shortNotBack": "Backend not back yet",
       "shortUnreachable": "Backend unreachable"
     },
+    "BotOpenLoops": {
+      "title": "Still open",
+      "promised": "You promised",
+      "waiting": "You wait for",
+      "none": "Nothing open.",
+      "someone": "someone",
+      "due": "due {{date}}",
+      "today": "today",
+      "age_one": "{{count}} day",
+      "age_other": "{{count}} days",
+      "close": "Close"
+    },
     "BotsOverlay": {
       "empty": "No Bots yet. A Bot lives in Bots/<id>/bot.yaml in your workspace: draft one with Swarm in a chat.",
       "state_idle": "Working",
