@@ -112,7 +112,8 @@ def test_elastic_workers_reads_the_hosts_schema_only_on_the_hosts_build(monkeypa
     assert ac.features_blocked(Needs(features_schema=SCHEMA_MAJOR), host_image) is None
     assert ac.features_blocked(Needs(), "2.5.5") is None
     assert ac.features_blocked(Needs(features_schema=SCHEMA_MAJOR + 1), host_image) == FEATURES_SCHEMA
-    # on another tag (the version's own image, another build) what it reads is not known: 1
+    # on another tag (the version's own image, another build) it reads what its version reads:
+    # 2.5.5 is older than schema 2's first release, so 1
     assert ac.features_blocked(Needs(features_schema=2), "2.5.5") == FEATURES_SCHEMA
     assert ac.features_blocked(Needs(features_schema=1), "2.5.5") is None
     # another build of the Host's version is not refused as out of date; another version is
@@ -162,3 +163,27 @@ def test_the_open_refusal_is_not_remembered_as_unable(monkeypatch):
     with pytest.raises(LocationUnavailable):
         asyncio.run(loc.open_run("d1", 1, None, need))
     assert seen_needs == [need] and remembered == []
+
+
+def test_elastic_workers_on_a_release_image_reads_that_releases_schema(monkeypatch):
+    """A Host running changed source has no image of its own build; the Elastic runtime then
+    runs its version's release image. That release reads schema 2, so a repo with schema-2
+    walks is not sent elsewhere for it."""
+    from core.carriers import agentcore as ac
+    from core.feature_map import files
+    monkeypatch.setattr(ac, "_host_version", lambda: "2.6.0-bbce06e99e0e09a77")
+    assert ac.features_blocked(Needs(features_schema=2), "2.6.0") is None
+    assert ac.features_blocked(Needs(features_schema=2), "v2.7.1") is None
+    assert ac.features_blocked(Needs(features_schema=2), "2.6.0-b0123456789abcdef") is None
+    # a schema no release reads yet stays with the Host's own build
+    assert ac.features_blocked(Needs(features_schema=SCHEMA_MAJOR + 1), "2.6.0") == FEATURES_SCHEMA
+    # a tag it cannot compare reads schema 1
+    assert ac.features_blocked(Needs(features_schema=2), "nightly") == FEATURES_SCHEMA
+    assert files.schema_read_by("2.5.9") == 1 and files.schema_read_by("2.6.0") == 2
+
+
+def test_every_schema_above_one_names_its_first_release():
+    """Raising SCHEMA_MAJOR without naming the release that ships it would leave every
+    release image judged as schema 1 for the new schema: name it in SCHEMA_SINCE."""
+    from core.feature_map import files
+    assert set(files.SCHEMA_SINCE) == set(range(2, files.SCHEMA_MAJOR + 1))

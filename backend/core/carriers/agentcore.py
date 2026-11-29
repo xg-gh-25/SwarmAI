@@ -955,9 +955,16 @@ def image_behind(image: Optional[str], host_tag: str) -> bool:
 def features_blocked(needs: Optional[Needs], image: Optional[str] = None) -> Optional[str]:
     """``features_schema`` when the runtime cannot read the features schema the task's repo
     declares: on the image of this Host's build it reads what the Host reads; on any other
-    tag (a bare version tag) what it reads is not known, so it counts as schema 1."""
-    from core.feature_map.files import SCHEMA_MAJOR
-    reads = SCHEMA_MAJOR if image is None or (image or "").removeprefix("v") == _host_version() else None
+    tag (the version's own image, another build) it reads what its version reads
+    (core/feature_map/files ``schema_read_by``: a version older than the schema's first
+    release, or one it cannot compare, reads schema 1)."""
+    from core import build_identity
+    from core.feature_map.files import SCHEMA_MAJOR, schema_read_by
+    tag = (image or "").removeprefix("v")
+    if image is None or tag == _host_version():
+        reads = SCHEMA_MAJOR
+    else:
+        reads = schema_read_by(build_identity.display_version(tag))
     return FEATURES_SCHEMA if features_below(reads, needs) else None
 
 

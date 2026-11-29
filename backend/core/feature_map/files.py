@@ -35,11 +35,17 @@ import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
 import yaml
 
 SCHEMA_MAJOR = 2
+#: the first release that reads each features.yaml schema above 1. An install whose version is
+#: at least this one reads that schema, so a Host can judge a location by its version when it
+#: does not run the Host's own build (core/carriers/agentcore ``features_blocked``). Raising
+#: SCHEMA_MAJOR adds an entry here with the release that will ship it; until then that schema
+#: is read only where the Host's build runs.
+SCHEMA_SINCE: dict[int, str] = {2: "2.6.0"}
 _SCHEMA_2_KEYS = ("ignore", "owns")   # what schema 2 adds
 REPO_FOLDER = ".swarmai/features"
 BRAIN_FOLDER = ".artifacts/feature-map"
@@ -485,3 +491,24 @@ def _record(project_dir: Path, repo: str, value: str) -> None:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         yaml.safe_dump(doc, fh, sort_keys=False, allow_unicode=True)
     os.replace(tmp, path)
+
+
+def _version_key(version: str) -> Optional[tuple[int, ...]]:
+    try:
+        return tuple(int(p) for p in version.removeprefix("v").split("."))
+    except ValueError:
+        return None
+
+
+def schema_read_by(version: Optional[str]) -> int:
+    """The highest features.yaml schema a release *version* (``2.6.0``, no build suffix) reads,
+    from SCHEMA_SINCE; 1 when the version is not one this can compare."""
+    have = _version_key(version) if isinstance(version, str) else None
+    if have is None:
+        return 1
+    reads = 1
+    for schema, since in SCHEMA_SINCE.items():
+        need = _version_key(since)
+        if need is not None and have >= need and schema <= SCHEMA_MAJOR:
+            reads = max(reads, schema)
+    return reads
