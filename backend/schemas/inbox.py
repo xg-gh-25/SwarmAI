@@ -11,6 +11,9 @@ Routes:
 - ``GET  /api/inbox/items/{id}/target``         -> ``TargetOut``     (resolved fresh from the source)
 - ``GET  /api/inbox/items/{id}/draft``          -> ``DraftOut``      (the latest draft; made on first read)
 - ``POST /api/inbox/items/{id}/redraft``        -> ``DraftOut``
+- ``POST /api/inbox/items/{id}/draft/shown`` ``DraftShownRequest`` -> ``DraftShownOut`` (the desktop UI
+  displayed that draft with that text; 403 caller is not the desktop UI, 409 ``draft_mismatch`` /
+  ``text_mismatch``; the only writer of a draft's shown record, which a Slack Send button needs)
 - ``POST /api/inbox/items/{id}/send``  ``SendRequest`` -> ``SendOut`` (403 caller is not the desktop UI;
   409 ``target_changed`` / ``redacted`` / ``not_open``; the only route that sends)
 - ``POST /api/inbox/items/{id}/action`` ``ItemActionRequest`` -> ``ItemOut`` (later / dismiss / done /
@@ -43,12 +46,12 @@ Routes:
 
 **Writes carry ``X-Swarm-User-Action``.** Every POST, PUT, PATCH and DELETE above, the feed
 routes included, is refused with 403 without it (a web page cannot set that header). The
-three routes that send or unlock a send, and the source
+three routes that send or unlock a send, ``/draft/shown``, and the source
 writes (add, change, remove, store a secret), also pass the caller check
 (``core/inbox/caller.py``).
 
 **Errors** use FastAPI's envelope ``{"detail": ...}``. The 403/409 of ``/send``,
-``/not-sent`` and ``/resend`` is ``SendRefusalBody`` (``detail`` is a ``SendRefusalOut``);
+``/not-sent``, ``/resend`` and ``/draft/shown`` is ``SendRefusalBody`` (``detail`` is a ``SendRefusalOut``);
 a refused source write is ``SourceRefusalBody``.
 
 Times are ISO-8601 strings with offset. Ids are strings.
@@ -129,6 +132,18 @@ class DraftOut(BaseModel):
     created_at: str
     #: the research notes of a draft a Bot prepared ahead (design 2026-11-27-bots §8.2 B)
     evidence: list[DraftEvidence] = []
+
+
+class DraftShownRequest(BaseModel):
+    """The draft the desktop UI displayed and the sha256 (hex, of its UTF-8 text) of the
+    text it displayed."""
+    draft_id: str = Field(min_length=1)
+    text_sha: str = Field(min_length=1, max_length=128)
+
+
+class DraftShownOut(BaseModel):
+    draft_id: str
+    shown_at: str                # the first time it was shown (kept on later calls)
 
 
 class SendRequest(BaseModel):
@@ -241,7 +256,8 @@ class SendRefusalOut(BaseModel):
     """Why a send was not attempted: ``forbidden`` (403: no X-Swarm-User-Action, or the
     caller is not the desktop UI), ``target_changed`` (with the fresh ``target``),
     ``redacted`` (with ``spans``), ``not_open``, ``cannot_send``, ``not_unknown``,
-    ``not_failed``, ``source_removed`` (409)."""
+    ``not_failed``, ``source_removed`` (409); from ``/draft/shown``: ``draft_mismatch`` (the draft
+    is not that item's) and ``text_mismatch`` (the sha is not that draft's text) (409)."""
     code: str
     message: str = ""
     spans: list[RedactionSpan] = Field(default_factory=list)

@@ -20,8 +20,13 @@ does not answer within ``POST_TIMEOUT_S`` may have gone out: it is reported not 
 not posted again elsewhere (as the self-DM path does).
 
 **The button** (``deliver``). A line gets one when its ``reply_item`` is an open Inbox item
-whose latest draft has text and whose reply target, fetched fresh (``send.target_for``),
-can send. Its value is ``<id>.<secret>``: a random secret only Slack holds; the row in
+whose latest draft has text and was **shown** to the person in the SwarmAI app with that
+same text (``seen``), and whose reply target, fetched fresh (``send.target_for``), can send.
+"Shown" is the record the desktop UI writes when it displays the draft
+(``POST /api/inbox/items/{id}/draft/shown``: caller-checked like the send route, the only
+writer of ``inbox_drafts.shown_at`` / ``shown_sha``); reading the draft
+(``GET /items/{id}/draft``, which any local process can call and whose first read makes the
+draft) never counts. A redraft is a new row, so it has to be shown again. Its value is ``<id>.<secret>``: a random secret only Slack holds; the row in
 ``inbox_send_buttons`` keeps its sha256 with what the line was built for: the Bot, the item,
 the draft id, the draft text's sha256, the ``target_sha``, the person's Slack id and the
 channel, then the message ts once posted. It expires after ``TOKEN_TTL`` and is used once.
@@ -39,7 +44,9 @@ The button says only ``Send prepared reply to <target label>``; the draft is nev
    (``bot_input.owner_slack_id``) and one of the ids that source's live ``whoami`` gives
    (``bot_input.confirm_owner``) -> else ``not_owner``;
 5. the item's latest draft is still the row's draft with the same text sha -> else
-   ``draft_changed``; no send of the item is in flight -> else ``in_flight``;
+   ``draft_changed``; it was shown in the app with that text (``seen``) -> else
+   ``not_seen`` (the line says to open the reply in SwarmAI first); no send of the item is
+   in flight -> else ``in_flight``;
 6. ``send.send_item(..., origin=slack_button)`` with the row's ``target_sha``: send.py
    fetches the recipients again (``target_changed``), checks the item, the source and the
    redactor, reserves and records the send exactly as for a click in the app.
@@ -49,8 +56,11 @@ line saying what happened, with the open-in-SwarmAI link. Updates of one message
 one at a time and start from the blocks last written for it, so two clicks on different
 lines do not undo each other. Every text sent to Slack goes through the outbound redactor.
 
-Public: ``ACTION_SEND``, ``TOKEN_TTL``, ``enable``, ``interactive_adapter``, ``deliver``,
-``dispatch_click``, ``handle_click``.
+What this does not stop (design §18 item 8): the person was shown that draft, which is not
+proof they read it; the draft was written from a message that may carry an injection.
+
+Public: ``ACTION_SEND``, ``TOKEN_TTL``, ``enable``, ``interactive_adapter``, ``text_sha``,
+``seen``, ``deliver``, ``dispatch_click``, ``handle_click``.
 """
 from __future__ import annotations
 
@@ -110,6 +120,18 @@ def _sha(text: str) -> str:
     return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
 
 
+def text_sha(text: str) -> str:
+    """The sha256 (hex) of a draft's UTF-8 text: what the desktop UI reports as shown."""
+    return _sha(text)
+
+
+def seen(draft: Optional[dict]) -> bool:
+    """*draft* (an ``inbox_drafts`` row) was shown to the person in the app with the text
+    it has now (module docstring)."""
+    return bool(draft and draft.get("shown_at") and draft.get("shown_sha")
+                and hmac.compare_digest(str(draft["shown_sha"]), _sha(draft["text"])))
+
+
 def interactive_adapter() -> Optional[Any]:
     """The SwarmAI Slack bot a click can reach now (module docstring), or None."""
     if not _enabled:
@@ -136,6 +158,7 @@ _OUTCOME_EN = {
     "expired": "This button expired. Open in SwarmAI to send",
     "not_owner": "Not sent: only you can send this reply",
     "draft_changed": "Not sent: the draft changed since this message. Open in SwarmAI to review it",
+    "not_seen": "Not sent: you have not seen this reply in SwarmAI yet. Open it in SwarmAI first",
     "target_changed": "Not sent: the recipients changed since this message. Open in SwarmAI to review",
     "not_open": "Not sent: the item is already answered or closed",
     "cannot_send": "Not sent: the channel cannot send now. Open in SwarmAI",
@@ -155,6 +178,7 @@ _OUTCOME_ZH = {
     "expired": "这个按钮过期了，在 SwarmAI 里打开发送",
     "not_owner": "没发：只有你本人能发这条回复",
     "draft_changed": "没发：这条消息之后草稿变了，在 SwarmAI 里打开看看",
+    "not_seen": "没发：这份回复你还没在 SwarmAI 里看过，先在 SwarmAI 里打开",
     "target_changed": "没发：这条消息之后收件对象变了，在 SwarmAI 里打开看看",
     "not_open": "没发：这一条已经回过或关掉了",
     "cannot_send": "没发：渠道现在发不了，在 SwarmAI 里打开",
@@ -246,7 +270,7 @@ async def _offer(item_id: str, deadline: float) -> Optional[dict]:
     if item is None or item["state"] != "open":
         return None
     draft = await db.inbox_latest_draft(item_id)
-    if draft is None or not (draft["text"] or "").strip():
+    if draft is None or not (draft["text"] or "").strip() or not seen(draft):
         return None
     left = deadline - asyncio.get_running_loop().time()
     if left <= 0:
@@ -414,6 +438,8 @@ async def _decide_and_send(row: dict, clicker: str) -> tuple[str, Optional[str]]
         draft = await db.inbox_latest_draft(row["item_id"])
         if draft is None or draft["id"] != row["draft_id"] or _sha(draft["text"]) != row["text_sha"]:
             return "draft_changed", None
+        if not seen(draft):
+            return "not_seen", None
         if await db.inbox_open_send(row["item_id"]) is not None:
             return "in_flight", None
         out = await send.send_item(row["item_id"], draft["text"], row["target_sha"],

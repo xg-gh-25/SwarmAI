@@ -119,6 +119,12 @@ export interface DraftOut {
   evidence?: Array<{ text: string; brain: string; unit: string }>;
 }
 
+/** `POST /items/{id}/draft/shown`: the first time the desktop UI displayed that draft. */
+export interface DraftShownOut {
+  draft_id: string;
+  shown_at: string;
+}
+
 export interface SendRequest {
   draft_id: string | null;
   text: string;
@@ -297,6 +303,12 @@ const enc = encodeURIComponent;
 export const USER_ACTION_HEADER = 'X-Swarm-User-Action';
 const ua = (action: string) => ({ headers: { [USER_ACTION_HEADER]: `inbox-${action}` } });
 
+/** sha256 (hex) of the UTF-8 text: the backend's `hashlib.sha256(text.encode("utf-8"))`. */
+export async function textSha(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 function spansOf(raw: unknown): Array<{ start: number; end: number }> {
   if (!Array.isArray(raw)) return [];
   const out: Array<{ start: number; end: number }> = [];
@@ -372,6 +384,13 @@ export const inboxService = {
   },
   async redraft(id: string): Promise<DraftOut> {
     return (await api.post<DraftOut>(`/inbox/items/${enc(id)}/redraft`, undefined, ua('redraft'))).data;
+  },
+  /** The person was shown this draft with this text (the reply view calls it when the draft
+   *  is displayed). A Send button on a Bot's Slack DM needs it (design 2026-11-27-bots §18
+   *  item 8); reading the draft never counts. */
+  async markShown(id: string, draftId: string, text: string): Promise<DraftShownOut> {
+    const body = { draft_id: draftId, text_sha: await textSha(text) };
+    return (await api.post<DraftShownOut>(`/inbox/items/${enc(id)}/draft/shown`, body, ua('draft-shown'))).data;
   },
   /** The only call that sends. One POST, never retried; 403/409 come back as a refusal. */
   async send(id: string, body: SendRequest): Promise<SendResult> {

@@ -8,6 +8,7 @@
  *   - `send` posts exactly once and returns a 403/409 as a refusal value with the
  *     server's reason code, message and redacted spans; a 5xx or network error is
  *     thrown, never retried;
+ *   - `markShown` posts the draft id and the sha256 of the UTF-8 text, as Python hashes it;
  *   - counts read from a backend without the route (an empty / foreign body) are zeros.
  *
  * The HTTP boundary (services/api) is mocked.
@@ -29,7 +30,7 @@ vi.mock('../api', async (importOriginal) => {
   return { ...actual, default: { get: rec('GET'), post: rec('POST'), put: rec('PUT'), patch: rec('PATCH'), delete: rec('DELETE') } };
 });
 
-import { inboxService, parseSendRefusal, channelKey } from '../inbox';
+import { inboxService, parseSendRefusal, channelKey, textSha } from '../inbox';
 
 beforeEach(() => { calls.length = 0; respond.mockReset(); respond.mockImplementation(() => ({ data: {}, status: 200 })); });
 
@@ -58,6 +59,7 @@ describe('inbox client: the schema is covered', () => {
     await inboxService.target('i1');
     await inboxService.draft('i1');
     await inboxService.redraft('i1');
+    await inboxService.markShown('i1', 'd1', 'hi');
     await inboxService.send('i1', { draft_id: 'd1', text: 'hi', target_sha: 'sha' });
     await inboxService.action('i1', 'later');
     await inboxService.action('i1', 'later', 'tomorrow');
@@ -97,6 +99,7 @@ describe('inbox client: the schema is covered', () => {
 describe('inbox client: writes say they come from the app', () => {
   it('every write carries X-Swarm-User-Action', async () => {
     await inboxService.redraft('i1');
+    await inboxService.markShown('i1', 'd1', 'x');
     await inboxService.send('i1', { draft_id: null, text: 'x', target_sha: 's' });
     await inboxService.action('i1', 'done');
     await inboxService.notSent('s1');
@@ -112,7 +115,7 @@ describe('inbox client: writes say they come from the app', () => {
     await inboxService.updateSource('s', { interval_s: 900 });
     await inboxService.removeSource('s');
     await inboxService.setSourceSecret('s', 'user_token', 'v');
-    expect(calls).toHaveLength(16);
+    expect(calls).toHaveLength(17);
     for (const c of calls) {
       const cfg = (c.method === 'DELETE' ? c.body : c.config) as { headers?: Record<string, string> } | undefined;
       expect([c.url, cfg?.headers?.['X-Swarm-User-Action']]).toEqual([c.url, expect.stringMatching(/^inbox-/)]);
@@ -195,5 +198,20 @@ describe('inbox client: tolerant reads', () => {
 
   it('channelKey maps every source kind to a channel colour family', () => {
     expect(['slack', 'mail', 'github', 'feed', 'feed:rss', 'jira', ''].map(channelKey)).toEqual(['slack', 'mail', 'github', 'feed', 'feed', 'other', 'other']);
+  });
+});
+
+describe('inbox client: a draft shown', () => {
+  // python3 -c "import hashlib; print(hashlib.sha256('Thursday works — 周四可以'.encode()).hexdigest())"
+  const SHA_OF_TEXT = '7ad1aabf151ed76993023172c35b9b42af6f4e1611bab06a32545bbbe7ae77d9';
+
+  it('posts the draft id and the sha256 of the UTF-8 text', async () => {
+    await inboxService.markShown('i/1', 'd1', 'Thursday works — 周四可以');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ method: 'POST', url: '/inbox/items/i%2F1/draft/shown', body: { draft_id: 'd1', text_sha: SHA_OF_TEXT } });
+  });
+
+  it('textSha of the empty text is the sha256 of no bytes', async () => {
+    expect(await textSha('')).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
   });
 });

@@ -2,10 +2,11 @@
 2026-11-27-bots §18).
 
 R1: a line gets a button only when a SwarmAI Slack bot is connected in Socket Mode and its
-item has a prepared draft whose target resolves; the token is stored server-side, bound and
+item has a prepared draft, shown to the person in the app with its current text (§18 item
+8: a draft never shown, or redrafted since, gets none), whose target resolves; the token is stored server-side, bound and
 expiring. R2: a fresh owner click sends exactly once through send.py (origin slack_button);
-a second click, an expired token, another user, a changed draft or changed recipients send
-nothing and update the DM; a forged token or a backend without the Inbox delivery uses
+a second click, an expired token, another user, a changed draft, a draft not shown with its
+current text (``not_seen``) or changed recipients send nothing and update the DM; a forged token or a backend without the Inbox delivery uses
 nothing up. R3: no draft text in any Slack payload. R4: such a send reads as the person's
 click. The Slack adapter routes the action to this path.
 """
@@ -88,13 +89,28 @@ async def _setup(monkeypatch, *, bot: Optional[FakeBot] = None, fake: Optional[S
     return fake
 
 
-async def _draft(item_id: str, text: str = DRAFT, *, at=None, draft_id: Optional[str] = None) -> str:
+async def _draft(item_id: str, text: str = DRAFT, *, at=None, draft_id: Optional[str] = None,
+                 shown: bool = True) -> str:
+    """A draft of *item_id*; *shown*: also recorded as shown in the app with its text (what
+    ``POST /items/{id}/draft/shown`` writes; tested through the route below)."""
     from database import db
     did = draft_id or store.new_id("drf")
     await db.inbox_insert_draft({"id": did, "item_id": item_id, "text": text, "lang": "en",
                                  "note": "", "model": "bots:inbox",
                                  "created_at": store.ts(at or store.now())})
+    if shown:
+        assert await db.inbox_mark_draft_shown(did, item_id, slack_button.text_sha(text),
+                                               store.ts(store.now()))
     return did
+
+
+async def _set_shown(draft_id: str, shown_at, shown_sha: str) -> None:
+    from database import db
+    from database.sqlite import _get_pool
+    async with _get_pool(str(db.db_path)).borrow(readonly=False) as conn:
+        await conn.execute("UPDATE inbox_drafts SET shown_at = ?, shown_sha = ? WHERE id = ?",
+                           (shown_at, shown_sha, draft_id))
+        await conn.commit()
 
 
 def _message(*item_ids: str) -> dm.OwnerDM:
@@ -576,3 +592,82 @@ def test_design_doc_records_button_path_and_scheme():
     section = doc.split("## 18.", 1)[1]
     assert "slack_button" in section and "origin=slack_button" in section.replace("`", "")
     assert "swarmai://" in section and "tauri-plugin-deep-link" in section
+    item8 = section.split("8. **", 1)[1].split("9. **", 1)[0]
+    assert "显示过" in item8 and "draft/shown" in item8
+    note = doc.split("## 22.", 1)[1]
+    assert "not_seen" in note and "v30" in note and "draft_mismatch" in note
+
+
+# ── a button only for a draft the person has seen in the app (§18 item 8, §22) ──
+
+async def test_unseen_draft_gets_no_button(monkeypatch):
+    bot = FakeBot()
+    fake = await _setup(monkeypatch, bot=bot)
+    item = await ib.add_item("e1")
+    await _draft(item["id"], shown=False)
+    assert await bot_input.deliver_to_owner(_message(item["id"])) == "sent to you on Slack"
+    assert _buttons(bot.posts[0]) == [] and await _button_rows() == 0
+    assert fake.posts == []      # still through the bot, link-only line
+
+
+async def test_draft_shown_through_the_route_gets_a_button(monkeypatch):
+    from core.inbox import caller
+    bot = FakeBot()
+    await _setup(monkeypatch, bot=bot)
+    item = await ib.add_item("e1")
+    draft_id = await _draft(item["id"], shown=False)
+    monkeypatch.setattr(caller, "check_caller", lambda client, server: 4242)
+    async with fx.client() as http:
+        r = await http.post(f"/api/inbox/items/{item['id']}/draft/shown", headers=fx.UA,
+                            json={"draft_id": draft_id, "text_sha": slack_button.text_sha(DRAFT)})
+    assert r.status_code == 200, r.text
+    assert await bot_input.deliver_to_owner(_message(item["id"])) == \
+        "sent to you on Slack (1 with a Send button)"
+    (button,) = _buttons(bot.posts[0])
+    assert DRAFT not in bot.payloads()
+
+
+async def test_redrafted_item_needs_the_new_draft_shown(monkeypatch):
+    from database import db
+    bot = FakeBot()
+    await _setup(monkeypatch, bot=bot)
+    item = await ib.add_item("e1")
+    await _draft(item["id"])                                   # shown
+    new = await _draft(item["id"], DRAFT + " (v2)", at=store.now() + timedelta(seconds=5),
+                       shown=False)
+    await bot_input.deliver_to_owner(_message(item["id"]))
+    assert _buttons(bot.posts[-1]) == [], "the earlier draft's shown record does not carry over"
+    assert await db.inbox_mark_draft_shown(new, item["id"], slack_button.text_sha(DRAFT + " (v2)"),
+                                           store.ts(store.now()))
+    await bot_input.deliver_to_owner(_message(item["id"]))
+    assert len(_buttons(bot.posts[-1])) == 1
+
+
+async def test_shown_with_other_text_gets_no_button(monkeypatch):
+    bot = FakeBot()
+    await _setup(monkeypatch, bot=bot)
+    item = await ib.add_item("e1")
+    draft_id = await _draft(item["id"])
+    await _set_shown(draft_id, store.ts(store.now()), slack_button.text_sha("an older text"))
+    await bot_input.deliver_to_owner(_message(item["id"]))
+    assert _buttons(bot.posts[-1]) == []
+
+
+@pytest.mark.parametrize("shown_at, shown_sha", [
+    (None, ""),                                          # a button issued before it was required
+    ("2026-11-29T10:00:00+00:00", "0" * 64),             # shown, then its text changed
+])
+async def test_click_on_unseen_draft_sends_nothing(monkeypatch, shown_at, shown_sha):
+    from database import db
+    bot = FakeBot()
+    fake, item, draft_id, _r, button = await _delivered(monkeypatch, bot)
+    await _set_shown(draft_id, shown_at, shown_sha)
+    assert await slack_button.handle_click(bot, _click(button["value"])) == "not_seen"
+    assert fake.sent == [] and await _sends(item["id"]) == []
+    button_id = button["value"].split(".", 1)[0]
+    assert (await db.inbox_get_button(button_id))["outcome"] == "not_seen"
+    line = _line_status(bot.updates[-1], button_id)
+    assert "not seen this reply in SwarmAI" in line and "Open it in SwarmAI first" in line
+    # used up: a second click shows the same outcome and still sends nothing
+    assert await slack_button.handle_click(bot, _click(button["value"])) == "used"
+    assert fake.sent == []

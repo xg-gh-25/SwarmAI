@@ -10,6 +10,13 @@ send, caller).
   from any process it started is 403, as is one whose peer process cannot be found. The
   other writes (``/redraft``, ``/action``, ``/refresh``, every ``/sources`` POST, PATCH
   and DELETE) require the header too, so a web page cannot trigger them.
+- ``POST /items/{id}/draft/shown`` records that the desktop UI displayed a draft to the
+  person (design ``docs/design/2026-11-27-bots.md`` §18 item 8, §22): the same header and
+  caller check as ``/send``, then the draft must be that item's and the sha the sha256 of
+  its text, else 409 and nothing is recorded. It is the only writer of a draft's
+  ``shown_at`` / ``shown_sha``, which a Send button on a Bot's Slack DM needs
+  (``core/inbox/slack_button.py``). ``GET /items/{id}/draft`` has no caller check and
+  makes the draft on its first read, so it never counts as the draft being shown.
 - Their 403/409 answers carry ``detail`` = ``schemas.inbox.SendRefusalOut``:
   ``target_changed`` (with the fresh ``target``), ``redacted`` (with ``spans``),
   ``not_open``, ``cannot_send``, ``not_unknown``, ``not_failed``, ``source_removed``,
@@ -46,6 +53,8 @@ from core.inbox.models import ItemState, Lane, SendStatus
 from schemas.inbox import (
     AvailableSourceOut,
     DraftOut,
+    DraftShownOut,
+    DraftShownRequest,
     FeedOut,
     FeedsOut,
     InboxCounts,
@@ -88,7 +97,7 @@ def _require_app(user_action: Optional[str]) -> None:
 
 
 async def _require_desktop_ui(request: Request, user_action: Optional[str]) -> None:
-    """Design §8 step 0: only the desktop UI may send."""
+    """Design §8 step 0: only the desktop UI may send (and record a draft as shown)."""
     _require_app(user_action)
     client = (request.client.host, request.client.port) if request.client else None
     server = request.scope.get("server")
@@ -182,6 +191,31 @@ async def get_draft(item_id: str) -> DraftOut:
 async def redraft(item_id: str, user_action: Optional[str] = _UA) -> DraftOut:
     _require_app(user_action)
     return _draft_out(await _make_draft(await _item(item_id)))
+
+
+@router.post("/items/{item_id}/draft/shown", response_model=DraftShownOut, responses=_SEND_ERRORS)
+async def mark_draft_shown(item_id: str, body: DraftShownRequest, request: Request,
+                           user_action: Optional[str] = _UA) -> DraftShownOut:
+    """The desktop UI displayed this draft to the person (module docstring). Only the
+    desktop UI; the draft must be the item's and the sha its text's; the first time is
+    kept."""
+    from core.inbox.slack_button import text_sha
+    from database import db
+    await _require_desktop_ui(request, user_action)
+    await _item(item_id)
+    draft = await db.inbox_get_draft(body.draft_id)
+    if draft is None or draft["item_id"] != item_id:
+        raise HTTPException(status_code=409, detail=SendRefusalOut(
+            code="draft_mismatch", message="not a draft of this item").model_dump())
+    if body.text_sha != text_sha(draft["text"]):
+        raise HTTPException(status_code=409, detail=SendRefusalOut(
+            code="text_mismatch", message="the text shown is not this draft's text").model_dump())
+    shown_at = await db.inbox_mark_draft_shown(draft["id"], item_id, body.text_sha,
+                                               store.ts(store.now()))
+    if shown_at is None:        # deleted between the read and the write
+        raise HTTPException(status_code=409, detail=SendRefusalOut(
+            code="draft_mismatch", message="not a draft of this item").model_dump())
+    return DraftShownOut(draft_id=draft["id"], shown_at=shown_at)
 
 
 @router.post("/items/{item_id}/send", response_model=SendOut, responses=_SEND_ERRORS)

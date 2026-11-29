@@ -30,7 +30,10 @@
  *   - the unhealthy banner's fix and the gear open the channel settings page;
  *   - narrow (< 720 px): one pane at a time, with a back button; after an action the
  *     detail stays open on the next item, the list returns only when none is left;
- *   - send-to-chat dispatches the item as fenced external data and closes.
+ *   - send-to-chat dispatches the item as fenced external data and closes;
+ *   - a draft displayed in the reply view is reported shown (markShown) once per draft id,
+ *     a redraft's new draft too; a draft only fetched, or an edit on screen, is not; a
+ *     failed report is silent and Send still works (design 2026-11-27-bots §18 item 8).
  *
  * The Inbox service is mocked at the boundary; the overlay's queries are the real ones.
  */
@@ -45,6 +48,7 @@ const svc = vi.hoisted(() => ({
   target: vi.fn<(id: string) => Promise<TargetOut>>(),
   draft: vi.fn<(id: string) => Promise<DraftOut>>(),
   redraft: vi.fn<(id: string) => Promise<DraftOut>>(),
+  markShown: vi.fn<(id: string, draftId: string, text: string) => Promise<unknown>>(),
   send: vi.fn<(id: string, body: unknown) => Promise<SendResult>>(),
   action: vi.fn<(id: string, action: string, until?: string) => Promise<ItemOut>>(),
   doneMany: vi.fn<(ids: string[]) => Promise<number>>(),
@@ -65,6 +69,7 @@ vi.mock('../../services/inbox', async (importOriginal) => {
 });
 
 import { InboxContent } from './InboxOverlay';
+import { overlayQuery } from './overlayQueries';
 import { ApiError } from '../../services/api';
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
@@ -120,6 +125,7 @@ beforeEach(() => {
   svc.target.mockImplementation(async (id) => target(id));
   svc.draft.mockImplementation(async (id) => draft(id));
   svc.send.mockResolvedValue({ ok: true, send: sendOut() });
+  svc.markShown.mockImplementation(async (_id, draftId) => ({ draft_id: draftId, shown_at: ago(0) }));
   svc.action.mockImplementation(async (id) => item(id));
   svc.doneMany.mockImplementation(async (ids) => ids.length);
   svc.sends.mockResolvedValue(SENDS);
@@ -570,6 +576,78 @@ describe('Inbox reply lane', () => {
 });
 
 // ── sent lane ────────────────────────────────────────────────────────────────
+describe('Inbox reply lane: a draft shown to the person', () => {
+  it('a displayed draft is reported once; a draft only fetched is not', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await qc.prefetchQuery(overlayQuery.inboxDraft('r2'));        // fetched, never displayed
+    expect(svc.draft).toHaveBeenCalledWith('r2');
+    render(<QueryClientProvider client={qc}><InboxContent close={vi.fn()} onDispatch={vi.fn(() => true)} /></QueryClientProvider>);
+    await draftReady('r1');
+    await settle();
+    expect(svc.markShown).toHaveBeenCalledTimes(1);
+    expect(svc.markShown).toHaveBeenCalledWith('r1', 'd-r1', 'Draft for r1');
+    // an edit on screen is not the draft; typing it back does not report the same draft again
+    fireEvent.change(screen.getByTestId('inbox-draft'), { target: { value: 'Edited reply' } });
+    fireEvent.change(screen.getByTestId('inbox-draft'), { target: { value: 'Draft for r1' } });
+    await settle();
+    expect(svc.markShown).toHaveBeenCalledTimes(1);
+    expect(svc.markShown.mock.calls.some(([id]) => id === 'r2')).toBe(false);
+  });
+
+  it('an item reopened on the person\'s edit shows the edit, which is not reported', async () => {
+    setup();
+    await draftReady('r1');
+    await settle();
+    fireEvent.change(screen.getByTestId('inbox-draft'), { target: { value: 'Edited reply' } });
+    const row = (id: string) => screen.getAllByTestId('inbox-item').find((b) => b.getAttribute('data-item-id') === id)!;
+    fireEvent.click(row('r2'));
+    await draftReady('r2');
+    fireEvent.click(row('r1'));                                   // a new view of r1, on the edit
+    await waitFor(() => expect(screen.getByTestId('inbox-draft')).toHaveValue('Edited reply'));
+    await settle();
+    expect(svc.markShown.mock.calls.map(([id]) => id)).toEqual(['r1', 'r2']);
+  });
+
+  it('nothing is reported while the draft is still being made', async () => {
+    svc.draft.mockImplementation(() => new Promise<DraftOut>(() => {}));
+    setup();
+    await waitFor(() => expect(screen.getByTestId('inbox-detail')).toBeInTheDocument());
+    await settle();
+    expect(screen.queryByTestId('inbox-draft')).toBeNull();
+    expect(svc.markShown).not.toHaveBeenCalled();
+  });
+
+  it('a redraft is reported as its own draft', async () => {
+    svc.redraft.mockResolvedValue({ ...draft('r1', 'A new draft for r1'), id: 'd-r1-2' });
+    setup();
+    await draftReady('r1');
+    fireEvent.click(screen.getByTestId('inbox-redraft'));
+    await waitFor(() => expect(screen.getByTestId('inbox-draft')).toHaveValue('A new draft for r1'));
+    await settle();
+    expect(svc.markShown.mock.calls).toEqual([['r1', 'd-r1', 'Draft for r1'], ['r1', 'd-r1-2', 'A new draft for r1']]);
+  });
+
+  it('a failed report is silent, logged, tried again when shown again, and the app still sends', async () => {
+    svc.markShown.mockRejectedValue(new Error('offline'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setup();
+    await draftReady('r1');
+    await settle();
+    expect(svc.markShown).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('inbox: the draft was not recorded as shown', expect.anything());
+    warn.mockRestore();
+    fireEvent.change(screen.getByTestId('inbox-draft'), { target: { value: 'Edited reply' } });
+    fireEvent.change(screen.getByTestId('inbox-draft'), { target: { value: 'Draft for r1' } });
+    await settle();
+    expect(svc.markShown).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId('inbox-send')).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId('inbox-send'));
+    await waitFor(() => expect(svc.send).toHaveBeenCalledTimes(1));
+    expect(svc.send).toHaveBeenCalledWith('r1', { draft_id: 'd-r1', text: 'Draft for r1', target_sha: 'sha-r1' });
+  });
+});
+
 describe('Inbox sent lane', () => {
   it('resend is disabled when blocked_by_source, with 修复渠道 beside it', async () => {
     setup();

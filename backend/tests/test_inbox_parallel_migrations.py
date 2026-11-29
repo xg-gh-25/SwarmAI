@@ -1,11 +1,12 @@
-"""Migrations v26 (Inbox Bot), v27 (inbox_sources.failing_s), v28 (inbox_send_buttons) and
+"""Migrations v26 (Inbox Bot), v27 (inbox_sources.failing_s), v28 (inbox_send_buttons),
 v29 (inbox_drafts.target, target_sha: the Bots ladder), built in parallel and first
-numbered 26, 26, 27 and 27.
+numbered 26, 26, 27 and 27, and v30 (inbox_drafts.shown_at, shown_sha: a draft the app
+displayed, which a Slack Send button needs).
 
 Question: from a store at v25, at main's v26 (owner feedback, draft evidence), at the v26
 an earlier build of the stalled-source change stamped (failing_s only), at the Send-button
-build's v27 and at the ladder build's v27 (draft target only), does opening it end at the
-current version with every addition and its rows unchanged?
+build's v27, at the ladder build's v27 (draft target only), at v28 and at v29, does opening
+it end at the current version with every addition, its rows unchanged and no draft shown?
 """
 from __future__ import annotations
 
@@ -26,15 +27,17 @@ def _cols(c, table) -> set:
 
 
 _TARGET = (("inbox_drafts", "target"), ("inbox_drafts", "target_sha"))
+_SHOWN = (("inbox_drafts", "shown_at"), ("inbox_drafts", "shown_sha"))
 
 
 @pytest.mark.parametrize("drop_table, drop_cols, buttons, version", [
-    (True, (("inbox_drafts", "evidence"), ("inbox_sources", "failing_s"), *_TARGET), False, 25),
-    (False, (("inbox_sources", "failing_s"), *_TARGET), False, 26),  # main's v26
-    (True, (("inbox_drafts", "evidence"), *_TARGET), False, 26),     # the earlier build's v26
-    (False, (("inbox_sources", "failing_s"), *_TARGET), True, 27),   # the Send-button build's v27
-    (False, (("inbox_sources", "failing_s"),), False, 27),           # the ladder build's v27
-    (False, _TARGET, True, 28),                                      # main's v28
+    (True, (("inbox_drafts", "evidence"), ("inbox_sources", "failing_s"), *_TARGET, *_SHOWN), False, 25),
+    (False, (("inbox_sources", "failing_s"), *_TARGET, *_SHOWN), False, 26),  # main's v26
+    (True, (("inbox_drafts", "evidence"), *_TARGET, *_SHOWN), False, 26),     # the earlier build's v26
+    (False, (("inbox_sources", "failing_s"), *_TARGET, *_SHOWN), True, 27),   # the Send-button build's v27
+    (False, (("inbox_sources", "failing_s"), *_SHOWN), False, 27),            # the ladder build's v27
+    (False, (*_TARGET, *_SHOWN), True, 28),                                   # main's v28
+    (False, _SHOWN, True, 29),                                                # main's v29
 ])
 def test_migrations_end_with_every_addition(tmp_path, drop_table, drop_cols, buttons, version):
     db = tmp_path / "data.db"
@@ -52,10 +55,10 @@ def test_migrations_end_with_every_addition(tmp_path, drop_table, drop_cols, but
         c.execute(f"PRAGMA user_version = {version}")
     _open(db)
     with sqlite3.connect(db) as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION >= 29
-        assert {"target", "target_sha"} <= _cols(c, "inbox_drafts")
-        assert c.execute("SELECT id, text, target, target_sha FROM inbox_drafts").fetchall() == [
-            ("d1", "hi", "{}", "")]
+        assert c.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION >= 30
+        assert {"target", "target_sha", "shown_at", "shown_sha"} <= _cols(c, "inbox_drafts")
+        assert c.execute("SELECT id, text, target, target_sha, shown_at, shown_sha "
+                         "FROM inbox_drafts").fetchall() == [("d1", "hi", "{}", "", None, "")]
         assert "failing_s" in _cols(c, "inbox_sources")
         assert "evidence" in _cols(c, "inbox_drafts")
         assert _cols(c, "inbox_owner_feedback")

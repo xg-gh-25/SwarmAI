@@ -2125,7 +2125,8 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 27 — inbox_sources.failing_s: pull-window time of a source's current failing streak (2026-11-29)
 # 28 — inbox_send_buttons: the Bot DM's single-use Send buttons (2026-11-29)
 # 29 — Bots ladder: inbox_drafts.target + target_sha, what a draft was made for (2026-11-29)
-CURRENT_SCHEMA_VERSION = 29
+# 30 — inbox_drafts.shown_at + shown_sha: a draft the desktop UI displayed (2026-11-29)
+CURRENT_SCHEMA_VERSION = 30
 
 #: Inbox tables (v20, core/inbox/store.py, design docs/design/2026-11-20-inbox.md §5). The
 #: person's own messages: never in a backup (core/backup_manager.L2_TABLES lists what is),
@@ -4016,6 +4017,29 @@ class SQLiteDatabase(BaseDatabase):
                 raise
             logger.info("Migration v29: inbox_drafts.target, inbox_drafts.target_sha")
 
+        if current_version < 30 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 29:
+            # Version 30: a draft the person has seen in the app (design 2026-11-27-bots
+            # §18 item 8, §22): inbox_drafts.shown_at (when the desktop UI first displayed
+            # it, NULL until then) and shown_sha (the sha256 of the text it displayed).
+            # Written only by POST /api/inbox/items/{id}/draft/shown; a Slack Send button
+            # needs them. Additive only; each column is added only when it is missing.
+            await conn.execute("BEGIN")
+            try:
+                cols = {r[1] for r in await (await conn.execute(
+                    "PRAGMA table_info(inbox_drafts)")).fetchall()}
+                if cols and "shown_at" not in cols:
+                    await conn.execute("ALTER TABLE inbox_drafts ADD COLUMN shown_at TEXT")
+                if cols and "shown_sha" not in cols:
+                    await conn.execute(
+                        "ALTER TABLE inbox_drafts ADD COLUMN shown_sha TEXT NOT NULL DEFAULT ''")
+                await conn.execute("PRAGMA user_version = 30")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v30: inbox_drafts.shown_at, inbox_drafts.shown_sha")
+
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.
 
@@ -4877,7 +4901,7 @@ class SQLiteDatabase(BaseDatabase):
                        "meta", "lane", "rule_lane", "floor", "priority", "reason", "state",
                        "snooze_until", "triaged_at", "answered_at", "created_at", "updated_at")
     INBOX_DRAFT_COLS = ("id", "item_id", "text", "lang", "note", "model", "created_at", "evidence",
-                        "target", "target_sha")
+                        "target", "target_sha", "shown_at", "shown_sha")
     INBOX_SEND_COLS = ("id", "item_id", "source_id", "draft_id", "origin", "target", "target_sha",
                        "text", "status", "external_msg_id", "url", "error", "created_at",
                        "sent_at", "updated_at")
@@ -5184,8 +5208,9 @@ class SQLiteDatabase(BaseDatabase):
     # drafts
     async def inbox_insert_draft(self, row: dict) -> None:
         cols = self.INBOX_DRAFT_COLS
+        # a new draft is never shown: only inbox_mark_draft_shown writes shown_at / shown_sha
         row = {**row, "evidence": row.get("evidence") or "[]", "target": row.get("target") or "{}",
-               "target_sha": row.get("target_sha") or ""}
+               "target_sha": row.get("target_sha") or "", "shown_at": None, "shown_sha": ""}
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
             await conn.execute(
                 f"INSERT INTO inbox_drafts ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
@@ -5211,6 +5236,24 @@ class SQLiteDatabase(BaseDatabase):
             f"SELECT {', '.join(self.INBOX_DRAFT_COLS)} FROM inbox_drafts WHERE id = ?",
             (draft_id,), self.INBOX_DRAFT_COLS)
         return rows[0] if rows else None
+
+    async def inbox_mark_draft_shown(self, draft_id: str, item_id: str, text_sha: str,
+                                     at: str) -> Optional[str]:
+        """Record that the desktop UI displayed draft *draft_id* of *item_id* with the text
+        whose sha256 is *text_sha* (the caller checked it is that draft's text). The first
+        time is kept. The only writer of ``shown_at`` / ``shown_sha`` (the route
+        ``POST /api/inbox/items/{id}/draft/shown``). Returns the recorded ``shown_at``, or
+        None when no such draft of that item exists."""
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            cur = await conn.execute(
+                "UPDATE inbox_drafts SET shown_at = COALESCE(shown_at, ?), shown_sha = ? "
+                "WHERE id = ? AND item_id = ?", (at, text_sha, draft_id, item_id))
+            await conn.commit()
+            if not cur.rowcount:
+                return None
+            row = await (await conn.execute(
+                "SELECT shown_at FROM inbox_drafts WHERE id = ?", (draft_id,))).fetchone()
+        return row[0] if row else None
 
     # sends
     async def inbox_insert_send(self, row: dict) -> bool:

@@ -394,6 +394,23 @@ function ReplyDetail({ item, narrow, onBack, edit, onEdit, sendRef, acting, prop
   const draft = useQuery(overlayQuery.inboxDraft(item.id));
   const text = edit?.text ?? draft.data?.text ?? '';
   const draftId = edit?.draftId ?? draft.data?.id ?? null;
+  // The editor shows the stored draft itself (not an edit of it): report it as shown, once
+  // per draft id in this view (a Slack Send button needs it, design 2026-11-27-bots §18
+  // item 8). A failed call shows nothing to the person and never holds up Send here; it
+  // is logged, and the draft shown again in this view tries once more.
+  const stored = draft.data;
+  const showsStored = !!stored && !!stored.text.trim() && text === stored.text && draftId === stored.id;
+  const reported = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!stored || !showsStored || reported.current.has(stored.id)) return;
+    reported.current.add(stored.id);
+    void Promise.resolve()
+      .then(() => inboxService.markShown(item.id, stored.id, stored.text))
+      .catch((e: unknown) => {
+        reported.current.delete(stored.id);
+        console.warn('inbox: the draft was not recorded as shown', isApiError(e) ? e.statusCode : e);
+      });
+  }, [stored, showsStored, item.id]);
   const note = draft.data?.note ?? '';
   // what a Bot's research found for a reply it prepared ahead (design 2026-11-27-bots §8.2 B)
   const evidence = draft.data?.evidence ?? [];
