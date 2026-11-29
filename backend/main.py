@@ -2049,6 +2049,8 @@ app.include_router(jobs_router, tags=["jobs"])  # prefix already set in router
 app.include_router(artifacts_router, prefix="/api", tags=["artifacts"])
 app.include_router(escalations_router, tags=["escalations"])
 app.include_router(attention_router, tags=["attention"])  # prefix /api/attention set in router
+from routers.context_staging import router as context_staging_router  # noqa: E402
+app.include_router(context_staging_router, tags=["context-staging"])  # prefix set in router
 app.include_router(ingestion_router, tags=["ingestion"])  # prefix /api/ingestion set in router
 app.include_router(ingestion_redact_router, tags=["ingestion"])
 app.include_router(cognition_health_router, tags=["ingestion"])

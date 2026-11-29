@@ -5,15 +5,16 @@ What is tested
 1. Parsers (``core.file_change_classifier``): ``sed -i`` targets and interpreter
    heredoc write CANDIDATES (``python3 - <<'PY' … open(p,'w')``), incl. ``cd`` anchoring
    and the negatives (read-only scripts, ``sed -n``, non-interpreter heredocs).
-2. ``governance_file_gate`` now advises on Bash commands that write a governed
-   file (sed -i / redirect / heredoc patch) and stays silent otherwise.
+2. ``governance_file_gate`` advises on Bash commands that write a statutory file
+   (sed -i / redirect / heredoc patch) and stays silent otherwise; a Bash write to an
+   injected context file is denied (tests/test_context_staging.py).
 3. The live emit: a heredoc script's path literals are never reported as writes
    (only explicit write targets are; a literal may be one the script only reads).
 
 Key invariants
 --------------
 - INV1: heredoc literals are never proof of a write — not by content, not by a timestamp.
-- INV2: the governance gate always approves (advisory); a parse error never blocks.
+- INV2: the statutory tier always approves (advisory); a parse error there never blocks.
 """
 from __future__ import annotations
 
@@ -84,9 +85,9 @@ async def _gate(cmd):
 
 
 @pytest.mark.parametrize("cmd,label", [
-    ("sed -i '' 's/a/b/' backend/context/SOUL.md", "CONSTITUTIONAL"),
-    ("echo x >> /u/.swarm-ai/SwarmWS/.context/STEERING.md", "STATUTORY"),
-    ("python3 - <<'PY'\np='backend/context/AGENT.md'\nopen(p,'w').write('x')\nPY", "CONSTITUTIONAL"),
+    ("sed -i '' 's/a/b/' backend/context/STEERING.md", "STATUTORY"),
+    ("echo x >> /r/backend/skills/s_autonomous-pipeline/stages/build.md", "STATUTORY"),
+    ("python3 - <<'PY'\np='backend/context/STEERING.md'\nopen(p,'w').write('x')\nPY", "STATUTORY"),
 ])
 async def test_gate_advises_on_bash_governance_write(cmd, label):
     r = await _gate(cmd)
@@ -97,6 +98,7 @@ async def test_gate_advises_on_bash_governance_write(cmd, label):
 @pytest.mark.parametrize("cmd", [
     "cat backend/context/SOUL.md",
     "sed -n '1,40p' backend/context/AGENT.md",
+    "cat backend/context/STEERING.md",
     "sed -i '' 's/a/b/' backend/core/x.py",
     "",
 ])
@@ -110,14 +112,17 @@ async def test_gate_never_blocks_on_parser_error(monkeypatch):
         raise RuntimeError("parser bug")
 
     monkeypatch.setattr("core.file_change_classifier.parse_bash_write_targets", _boom)
-    assert await _gate("sed -i '' 's/a/b/' backend/context/SOUL.md") == {"decision": "approve"}
+    # a statutory file only gets a reminder, so a parser error there approves (a command
+    # naming an injected context file fails closed instead: tests/test_context_staging.py)
+    cmd = "sed -i '' 's/a/b/' backend/skills/s_autonomous-pipeline/stages/build.md"
+    assert await _gate(cmd) == {"decision": "approve"}
 
 
 def test_gate_registered_for_bash():
     from pathlib import Path
 
     src = (Path(__file__).resolve().parents[1] / "core" / "hook_builder.py").read_text()
-    assert '"governance_file_gate", matcher="Write|Edit|Bash"' in src
+    assert '"governance_file_gate", matcher="Write|Edit|MultiEdit|NotebookEdit|Bash"' in src
 
 
 # ── 3. live emit: content confirms the candidate ────────────────────────────

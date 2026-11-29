@@ -105,9 +105,9 @@ a flat ban (cognitive self-evolution IS the point).
 | 2 | **SOUL** | Personality + the 10 cognitive principles (P1–P10) | system · **s_self-evolution** (human gate) |
 | 2 | **SELF** | Runtime self-portrait — kernel flows, gates, top failure classes (mechanism, not identity) | runtime-owned · human/distill writes only (auto-cultivation code-blocked) |
 | 3 | **AGENT** | Behavioral rules (R1–R31) + intake gate | system · **s_self-evolution** (human gate) |
-| 4 | **USER** | User profile, org, preferences | user-owned · direct edit if user-directed |
+| 4 | **USER** | User profile, org, preferences | user-owned · an agent's write is staged until the person adopts it |
 | 5 | **STEERING** | User-level standing rules (user-written part overrides AGENT; system appendix ranks below product rules) | user-owned · **s_self-evolution** (human gate) |
-| 6 | **TOOLS** | Tool / MCP / credential guidance | user-owned · direct edit |
+| 6 | **TOOLS** | Tool / MCP / credential guidance | user-owned · an agent's write is staged until the person adopts it |
 | 7 | **MEMORY** | Cross-session **cognitive knowledge** (distilled: principles/decisions/corrections) | agent-owned · **s_persist** ✅ (autonomous) |
 | 8 | **EVOLUTION** | Self-evolution / correction registry | agent-owned · **s_persist** ✅ (autonomous) |
 | 10 | **TIMELINE** | Looking back: key events (a decision and why, a milestone, an incident and how it was resolved) plus monthly summaries; only the summaries are injected, events are read from the file | agent-owned · CDF summary lane and EventUnits |

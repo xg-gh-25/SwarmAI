@@ -15,9 +15,8 @@ Public symbols
 - ``create_session_link_gate``               — deny removing/overriding SWARM_APP_SESSION_ID (run↔session link) and SWARM_TURN_ID (a landing's turn)
 - ``create_audit_marker_write_gate``         — deny writes/deletes in state/pipeline_agent_audit (run events, keys, markers)
 - ``create_run_amend_gate``                  — in an active run, deny git commit --amend (no HITL prompt)
-- ``create_governance_file_gate``            — Three-Layer Governance file write interception
-- ``GOVERNANCE_TIER1_PATTERNS``              — Tier 1 (Constitutional) file patterns
-- ``GOVERNANCE_TIER2_PATTERNS``              — Tier 2 (Statutory) file patterns
+- ``create_governance_file_gate``            — deny + stage agent writes to the injected context files (core.context_staging); statutory reminders
+- ``GOVERNANCE_TIER2_PATTERNS``              — statutory files (approve with a reminder)
 """
 
 import asyncio
@@ -2698,8 +2697,29 @@ def create_ask_question_gate(
         from . import swarm_out_wait_card
         hive_card = any(isinstance(q, dict) and str(q.get("question", "")).startswith(
             swarm_out_wait_card.MARKER_PREFIX) for q in questions)
+        # A PERSON's pick on a staged context-file card (core.context_staging.card) adopts
+        # or discards that change, here in the daemon: the agent has no adopt command, and
+        # an agent's (host) or a channel's automatic answer never adopts. The card text is
+        # compared with the one the backend builds, so the agent cannot change what the
+        # person was shown.
+        from . import context_staging
+        staging_card = any(isinstance(q, dict) and context_staging.CARD_MARKER_PREFIX
+                           in str(q.get("question", "")) for q in questions)
         if answered_by == "person" and isinstance(answer, dict) and hive_card:
             await swarm_out_wait_card.forward(actual_session_id, questions, answer)
+        elif staging_card:
+            if answered_by == "person" and isinstance(answer, dict):
+                outcomes = await asyncio.to_thread(
+                    context_staging.record_card_answer, questions, answer, answered_by)
+                if outcomes:
+                    return {
+                        "hookSpecificOutput": {
+                            "hookEventName": "PreToolUse",
+                            "permissionDecision": "allow",
+                            "updatedInput": {**tool_input, "answers": answer},
+                            "additionalContext": context_staging.outcome_note(outcomes),
+                        }
+                    }
         elif answered_by in ("person", "host") and isinstance(answer, dict) and any(
                 isinstance(q, dict) and "[" in str(q.get("question", "")) for q in questions):
             # "host": on a Hive, the agent that dispatched this run picked it (design
@@ -7385,20 +7405,20 @@ def create_image_read_dedup_guard(
 
 
 # ---------------------------------------------------------------------------
-# Governance file gate — Three-Layer Governance enforcement
+# Governance file gate — agent writes to the injected context files are staged
 # ---------------------------------------------------------------------------
 
-# Tier 1: Constitutional (hard gate — require classification before write)
-GOVERNANCE_TIER1_PATTERNS: list[str] = [
+# Statutory files (advise, don't block): governed text that is NOT injected into the
+# prompt as it stands. The injected context files are protected by core.context_staging
+# instead: a write is denied and staged for the person, never just reminded. The
+# backend/context templates are source in a code checkout: they reach a prompt only
+# through a commit and a build, and are reviewed as code there, so they get a reminder.
+GOVERNANCE_TIER2_PATTERNS: list[str] = [
     "backend/context/SOUL.md",
     "backend/context/AGENT.md",
-    "*/.context/SOUL.md",
-    "*/.context/AGENT.md",
-]
-
-# Tier 2: Statutory (soft gate — advise, don't block)
-GOVERNANCE_TIER2_PATTERNS: list[str] = [
-    "*/.context/STEERING.md",
+    "backend/context/SWARMAI.md",
+    "backend/context/IDENTITY.md",
+    # the STEERING template a new install is seeded from (copied only when missing)
     "backend/context/STEERING.md",
     # Pipeline v1 keeps executable stage guidance in the nine top-level cards;
     # detailed rules and checks live in core/run_protocol/.
@@ -7407,27 +7427,20 @@ GOVERNANCE_TIER2_PATTERNS: list[str] = [
     "*/s_autonomous-pipeline/data/gate-prompts/*.md",
 ]
 
+#: the tools whose call can write a file; the gate's matcher in hook_builder names them
+GOVERNANCE_GATE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit", "Bash")
+
 
 def _match_governance_tier(file_path: str) -> int:
-    """Return governance tier (1, 2, or 0 for non-governance) for a file path.
+    """2 for a statutory file (a reminder), 0 otherwise.
 
     Checks both exact matches and backup/temp file variants (.bak, ~, .tmp)
     to prevent bypass via intermediate files.
     """
     if not file_path:
         return 0
-    # Normalize path for matching — strip common backup suffixes
     norm = file_path.replace("\\", "/")
-    # Strip backup/temp suffixes to catch .bak, ~, .tmp, .swp variants
     base_norm = re.sub(r"(\.bak|\.tmp|\.swp|~)$", "", norm)
-
-    for pattern in GOVERNANCE_TIER1_PATTERNS:
-        suffix = pattern.lstrip("*/")
-        if fnmatch.fnmatch(norm, pattern) or norm.endswith(suffix):
-            return 1
-        # Also check base (stripped) path
-        if base_norm != norm and (fnmatch.fnmatch(base_norm, pattern) or base_norm.endswith(suffix)):
-            return 1
     for pattern in GOVERNANCE_TIER2_PATTERNS:
         suffix = pattern.lstrip("*/")
         if fnmatch.fnmatch(norm, pattern) or norm.endswith(suffix):
@@ -7438,12 +7451,11 @@ def _match_governance_tier(file_path: str) -> int:
 
 
 def _bash_governance_target(command: str) -> tuple[str, int]:
-    """(path, tier) of the highest-tier governance file a Bash command may write.
+    """(path, 2) of a statutory file a Bash command may write, or ("", 0).
 
     Uses the same parsers as the live file-change emit, plus the heredoc
     candidates (an interpreter script's path literals). A candidate the script
-    only reads can over-trigger; the gate is advisory, so that costs a reminder.
-    Returns ("", 0) when nothing matches.
+    only reads can over-trigger; this tier only advises, so that costs a reminder.
     """
     from core.file_change_classifier import (
         parse_bash_heredoc_write_candidates,
@@ -7452,23 +7464,213 @@ def _bash_governance_target(command: str) -> tuple[str, int]:
 
     if not command:
         return "", 0
-    best_path, best_tier = "", 0
     for path in parse_bash_write_targets(command) + parse_bash_heredoc_write_candidates(command):
-        tier = _match_governance_tier(path)
-        if tier and (best_tier == 0 or tier < best_tier):
-            best_path, best_tier = path, tier
-            if tier == 1:
-                break
-    return best_path, best_tier
+        if _match_governance_tier(path):
+            return path, 2
+    return "", 0
+
+
+# An agent command that would decide a staged change itself: the adopt/discard functions
+# of core.context_staging, or its route. Checked with quotes and backslashes removed and
+# as routed (run_owner_gate._as_routed). A usability guard against the obvious call, not
+# a boundary: a call assembled from parts at runtime is not seen.
+#: staging writes one small JSON file; past this the call is denied, never let through
+_STAGE_TIMEOUT_S = 10.0
+_STAGING_WORD_RE = re.compile(r"context[-_]staging", re.IGNORECASE)
+_STAGING_DECIDE_RE = re.compile(
+    r"context[-_]staging/+[^\s/]+/+(?:adopt|discard)\b"
+    r"|\b(?:adopt|discard)\s*\(|import\s+[^;\n]*\b(?:adopt|discard)\b",
+    re.IGNORECASE)
+
+
+def _staging_decision_denial(command: str) -> "str | None":
+    flat = re.sub(r"[\"'\\]", "", command or "")
+    if not _STAGING_WORD_RE.search(flat):
+        return None
+    from core.run_owner_gate import _as_routed
+    if _STAGING_DECIDE_RE.search(flat) or _STAGING_DECIDE_RE.search(_as_routed(flat)):
+        return ("Not run: adopting or discarding a staged context-file change is the "
+                "person's decision, not an agent's. They decide it in Needs You or on the "
+                "card `\"$SWARM_BACKEND_BIN\" py -m core.context_staging card <id>` prints "
+                "(pass that card to AskUserQuestion exactly).")
+    return None
+
+
+def _screen_names_protected(tool_name: str, tool_input: Any) -> bool:
+    """Whether the tool input mentions a protected context file name (or the staging
+    module) at all: a string search with no parsing, so it cannot fail on any input.
+    Only a call that passes this screen reaches the code that can fail (see the gate)."""
+    try:
+        if tool_name == "Bash":
+            blob = str((tool_input or {}).get("command") or "")
+        else:
+            blob = str((tool_input or {}).get("file_path") or (tool_input or {}).get("notebook_path") or "")
+        low = blob.lower()
+        from core.context_staging import screen_names
+        names = screen_names()
+    except Exception:  # noqa: BLE001
+        # Not reachable for a dict input; if it were, the names cannot be compared, and
+        # the only total answer that keeps unrelated work running is "no protected name".
+        logger.error("governance_file_gate: screen failed", exc_info=True)
+        return False
+    return any(n in low for n in names) or ("staging" in low and tool_name == "Bash")
+
+
+def _resolves_to_protected(tool_name: str, tool_input: dict[str, Any], cwd: str) -> bool:
+    """Whether a call whose text names no protected file still writes one: a path whose
+    real target is one (a symlink under another name, ``ln -s <protected> /tmp/x`` then a
+    write to /tmp/x). Resolves the file tool's path, or the parsed Bash targets. May
+    raise; the gate approves then (the text names no protected file)."""
+    from core import context_staging
+
+    if tool_name != "Bash":
+        path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+        return context_staging.protected_target(path, cwd) is not None
+    command = str(tool_input.get("command") or "")
+    from core.file_change_classifier import (parse_bash_inline_script_write_candidates,
+                                             parse_bash_link_targets)
+    from core.worktree_write_gate import _bash_targets
+    for real, _sure, _raw, _from_heredoc in _bash_targets(command, cwd, with_raw=True):
+        if context_staging.protected_target(real) is not None:
+            return True
+    base = _cd_base(command, cwd)
+    return any(context_staging.protected_target(raw, base) is not None
+               for raw in parse_bash_inline_script_write_candidates(command)
+               + parse_bash_link_targets(command))
+
+
+def _cd_base(command: str, cwd: str) -> str:
+    """The directory a relative path in *command* is read against: the hook's cwd, moved
+    by each ``cd`` segment (the walk ``worktree_write_gate._bash_targets`` makes)."""
+    base = cwd
+    for seg in _gate_shell_segments(command) or []:
+        target = _cd_segment_target(seg, base)
+        if target:
+            base = target
+    return base
+
+
+def _staged_reason(name: str, tool_name: str, record_id: str) -> str:
+    route = (
+        " To keep something you learned, use s_persist: it submits a candidate to CDF "
+        "(`\"$SWARM_BACKEND_BIN\" ingest submit`), which checks the evidence and writes the "
+        "file; what the person tells you about themselves or how you should work goes the "
+        "same way, with their own words quoted. A change to SOUL or AGENT goes through "
+        "s_self-evolution.")
+    if tool_name == "Bash":
+        head = (f"Not run: {name} is read into every future system prompt, so a shell "
+                f"command that writes it is never run. It was recorded as staged change "
+                f"{record_id} for the person to see. To propose a change, Edit or Write "
+                f"{name} (the change is staged for the person to adopt).")
+    else:
+        head = (f"Not applied: {name} is read into every future system prompt, so an "
+                f"agent's {tool_name} of it is never written directly. SwarmAI staged it as "
+                f"change {record_id} for the person, who adopts or discards it in Needs You; "
+                f"tell them you proposed it and why.")
+    return head + " Do not retry it or write the file another way." + route
+
+
+def _unstaged_reason(name: str, why: str) -> str:
+    return (f"Not applied: this call may write {name}, which is read into every future "
+            f"system prompt; {why} Nothing was staged. If you only need to read {name}, use "
+            "Read or cat. To keep something you learned, use s_persist (CDF, "
+            "`\"$SWARM_BACKEND_BIN\" ingest submit`).")
+
+
+def _deny(reason: str) -> dict[str, Any]:
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                   "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+
+
+async def _protected_write_verdict(tool_name: str, tool_input: dict[str, Any], cwd: str,
+                                   session_id: str) -> "dict[str, Any] | None":
+    """The deny for a call that writes a protected context file (staging the change when
+    it can be staged), or None when it writes none. May raise: the gate decides."""
+    from core import context_staging
+
+    if tool_name == "Bash":
+        command = str(tool_input.get("command") or "")
+        why = _staging_decision_denial(command)
+        if why:
+            return _deny(why)
+        from core.file_change_classifier import (parse_bash_inline_script_write_candidates,
+                                                 parse_bash_link_targets)
+        from core.worktree_write_gate import _bash_targets
+        exact: dict[str, dict[str, str]] = {}
+        candidate = ""
+        for real, _sure, raw, from_heredoc in _bash_targets(command, cwd, with_raw=True):
+            hit = context_staging.protected_target(real) or context_staging.protected_target(raw, cwd)
+            if hit is None:
+                continue
+            if from_heredoc or not hit["path"]:
+                candidate = candidate or hit["name"]
+            else:
+                exact.setdefault(hit["path"], hit)
+        base = _cd_base(command, cwd)
+        for raw in parse_bash_inline_script_write_candidates(command):
+            hit = context_staging.protected_target(raw, base)
+            if hit is not None:
+                candidate = candidate or hit["name"]
+        for raw in parse_bash_link_targets(command):
+            # `ln -sf X <protected>` replaces the file: an exact target like a redirect
+            hit = context_staging.protected_target(raw, base)
+            if hit is not None and hit["path"]:
+                exact.setdefault(hit["path"], hit)
+        if exact:
+            ids = []
+            for hit in exact.values():
+                record = await asyncio.wait_for(asyncio.to_thread(
+                    context_staging.stage, hit["path"], hit["name"], hit["location"],
+                    "Bash", {"command": command}, session_id=session_id), _STAGE_TIMEOUT_S)
+                ids.append(record["id"])
+            names = ", ".join(sorted({h["name"] for h in exact.values()}))
+            return _deny(_staged_reason(names, "Bash", ", ".join(ids)))
+        if candidate:
+            return _deny(_unstaged_reason(
+                candidate, "an interpreter script with a write call names it, and a script's "
+                "target cannot be staged."))
+        return None
+
+    path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+    hit = context_staging.protected_target(path, cwd)
+    if hit is None:
+        return None
+    if tool_name == "NotebookEdit":
+        return _deny(_unstaged_reason(hit["name"], "a NotebookEdit cannot be staged."))
+    if not hit["path"]:
+        return _deny(_unstaged_reason(hit["name"], "its relative path has no working "
+                                      "directory to resolve it, so it cannot be staged."))
+    try:
+        record = await asyncio.wait_for(asyncio.to_thread(
+            context_staging.stage, hit["path"], hit["name"], hit["location"],
+            tool_name, tool_input, session_id=session_id), _STAGE_TIMEOUT_S)
+    except context_staging.StagedEditInvalid as exc:
+        return _deny(_unstaged_reason(hit["name"], f"and the edit does not apply: {exc}."))
+    return _deny(_staged_reason(hit["name"], tool_name, record["id"]))
 
 
 def create_governance_file_gate() -> Callable[..., Any]:
-    """Factory: returns an async PreToolUse hook that intercepts governance file edits.
+    """Factory: async PreToolUse hook (Write|Edit|MultiEdit|NotebookEdit|Bash).
 
-    Tier 1 (SOUL/AGENT): Outputs classification reminder — ADVISE mode.
-    Tier 2 (STEERING/pipeline docs): Outputs soft reminder.
+    A call that writes a protected context file (``core.context_staging``: every file
+    the prompt builder injects, in a ``.context`` directory) is DENIED, and the change is staged for the person to adopt (Edit, MultiEdit,
+    Write, and the exact targets of a Bash command; a Bash record is shown, never run).
+    The deny reason names the staged change and routes the agent to CDF (s_persist /
+    ``ingest submit``) or s_self-evolution. A Bash command that would adopt or discard a
+    staged change itself is denied too. The person's own editor saves and the backend's
+    writers never reach a PreToolUse hook, so they are unaffected.
 
-    Note: Initially advisory (soft gate). Phase 4 will upgrade Tier 1 to BLOCK.
+    Statutory files (``GOVERNANCE_TIER2_PATTERNS``) keep their approve-with-reminder.
+
+    Errors: the gate runs solo under its matcher (no chain timeout or try/except), so it
+    guards itself. A string screen that cannot fail runs first; a call whose text names
+    no protected file then has its real targets resolved (a symlink under another name),
+    and an error there approves, so a parser bug can never block unrelated work. Past the screen, an exception in parsing, path resolution or
+    staging, or staging taking longer than ``_STAGE_TIMEOUT_S`` (a hook the CLI times
+    out lets the tool run), DENIES: the input names a protected file, and approving on error would let
+    exactly the injected write through that the gate exists to stop (fail closed where
+    the harm is a permanent rule in every prompt, fail open nowhere else).
     """
 
     async def governance_file_gate(
@@ -7477,47 +7679,65 @@ def create_governance_file_gate() -> Callable[..., Any]:
         context: Any,
     ) -> dict[str, Any]:
         tool_name = input_data.get("tool_name", "")
-        if tool_name not in ("Edit", "Write", "Bash"):
+        if tool_name not in GOVERNANCE_GATE_TOOLS:
             return {"decision": "approve"}
 
         tool_input = input_data.get("tool_input", {}) or {}
+        cwd = str(input_data.get("cwd") or "")
+        protected = _screen_names_protected(tool_name, tool_input)
+        if not protected:
+            # the text names no protected file; its real target still may (a symlink
+            # under another name). An error here approves: nothing names one.
+            try:
+                protected = _resolves_to_protected(tool_name, tool_input, cwd)
+            except Exception:  # noqa: BLE001
+                logger.warning("governance_file_gate: target resolution failed on a call "
+                               "naming no protected file — approved", exc_info=True)
+        if protected:
+            try:
+                verdict = await _protected_write_verdict(
+                    tool_name, tool_input, cwd, str(input_data.get("session_id") or ""))
+            except Exception:  # noqa: BLE001 — fail closed: see the factory docstring
+                logger.warning("governance_file_gate: check failed on a call naming a "
+                               "protected context file — denied", exc_info=True)
+                return _deny(
+                    "Not applied: this call names a context file read into every future "
+                    "system prompt, and SwarmAI could not check whether it writes it, so "
+                    "it was not run. Read the file with Read or cat; to keep something you "
+                    "learned, use s_persist (CDF, `\"$SWARM_BACKEND_BIN\" ingest submit`).")
+            if verdict is not None:
+                logger.warning("[GOVERNANCE] protected context-file write denied (tool=%s)",
+                               tool_name)
+                return verdict
+
         if tool_name == "Bash":
             # Shell writes (redirects, tee, cp/mv, sed -i, interpreter heredoc
-            # patches) reach the same files Edit/Write do; without this a
-            # `python3 - <<'PY'` patch to SOUL.md skipped the gate entirely.
-            # Self-guarded: this hook runs solo under its matcher (no chain
-            # try/except), and a parse error must never block a command.
+            # patches) reach the same files Edit/Write do. Advisory only, so a parse
+            # error approves.
             try:
                 file_path, tier = _bash_governance_target(
                     str(tool_input.get("command") or "")
                 )
             except Exception:  # noqa: BLE001
-                logger.warning("governance_file_gate: gate infrastructure error — failing open", exc_info=True)
+                logger.warning("governance_file_gate: statutory check failed — approved", exc_info=True)
                 return {"decision": "approve"}
         else:
-            file_path = tool_input.get("file_path", "")
+            file_path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
             tier = _match_governance_tier(file_path)
 
         if tier == 0:
             return {"decision": "approve"}
 
-        tier_label = "CONSTITUTIONAL (Tier 1)" if tier == 1 else "STATUTORY (Tier 2)"
         reminder = (
-            f"⚠️ GOVERNANCE GATE [{tier_label}]: Modifying governance file.\n"
-            f"Before proceeding (AGENT.md § Intake Gate):\n"
-            f"  1. Classify: principle / rule / gate / knowledge, and name its parent SOUL principle.\n"
-            f"  2. Overlap: search the governed files for an existing rule this folds into.\n"
-            f"  3. Prefer a clearer skill, a better tool result or editing an existing rule\n"
-            f"     over a new sentence; an addition that dilutes the set must replace one.\n"
-            f"  4. Contradiction: re-read the whole file after the edit."
+            "⚠️ GOVERNANCE GATE [STATUTORY (Tier 2)]: Modifying governance file.\n"
+            "Before proceeding (AGENT.md § Intake Gate):\n"
+            "  1. Classify: principle / rule / gate / knowledge, and name its parent SOUL principle.\n"
+            "  2. Overlap: search the governed files for an existing rule this folds into.\n"
+            "  3. Prefer a clearer skill, a better tool result or editing an existing rule\n"
+            "     over a new sentence; an addition that dilutes the set must replace one.\n"
+            "  4. Contradiction: re-read the whole file after the edit."
         )
-
-        logger.info(
-            "[GOVERNANCE] Tier %d gate fired for %s (tool=%s)",
-            tier, file_path, tool_name,
-        )
-
-        # Advisory mode: approve but include reminder in additionalContext
+        logger.info("[GOVERNANCE] statutory reminder for %s (tool=%s)", file_path, tool_name)
         return {
             "decision": "approve",
             "additionalContext": reminder,

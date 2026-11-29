@@ -253,7 +253,7 @@ Safety is a structural property, not a feature. A family of PreToolUse hooks is 
 | Dangerous-Command Gate | Pattern matching + human approval | Risky Bash commands and off-machine side effects go through an approval dialog; approvals tracked per session |
 | File Access Sandbox | Path checks | Workspace file-path sandbox |
 | Skill Access | Allow-list | Only allowed skills can run |
-| Governance File Gate | Write interception | Writes to governed context files are intercepted |
+| Governance File Gate | Write interception + staging | An agent's write to a context file injected into every prompt is denied and staged; it lands only when the person adopts it |
 | Pipeline Run Integrity | Commit + audit gates | Inside a run: no `git commit --amend`, no hand-commit of the run's files, no edits to the run's audit records |
 | ContextHealthHook | Integrity validation | Light (every session): refresh search indexes. Deep (once a day): validate the 11 context files, check MEMORY.md against git, detect DDD staleness |
 

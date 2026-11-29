@@ -614,8 +614,8 @@ async def build_hooks(
     # ⚠️ Gate-1 B1: this hook has NO matcher, so it lands in the ("PreToolUse", None)
     # group. A no_timeout member makes build_sdk_hooks() give the WHOLE group the 4h
     # HookMatcher.timeout AND _build_chain awaits every member without the 5s guard.
-    # governance_file_gate is a FAST advisory hook — it must NOT lose its 5s hang-guard.
-    # Fix: governance_file_gate is registered with matcher="Write|Edit|Bash" (below), which
+    # governance_file_gate is a FAST gate — it must not share that group's 4h wait.
+    # Fix: governance_file_gate is registered with its own matcher (below), which
     # is behavior-preserving (it early-returns approve for every other tool),
     # so external_approval_gate is the SOLO occupant of the None group (solo → no chain
     # → its no_timeout only affects itself).
@@ -626,16 +626,19 @@ async def build_hooks(
     registry.register("PreToolUse", external_gate, "external_approval_gate", no_timeout=True)
     logger.info(f"External-approval gate attached for session_key: {session_key}")
 
-    # ── PreToolUse: governance file gate (Write/Edit/Bash-scoped) ──
-    # matcher="Write|Edit|Bash" (not None): keeps this fast advisory hook OUT of the
-    # no-matcher group so external_approval_gate's no_timeout can't strip its 5s
-    # hang-guard (Gate-1 B1). Groups are keyed by the exact matcher string, so it is
-    # also NOT in the "Bash" group with dangerous_command_gate (no_timeout) — it runs
-    # solo and self-guards its own errors. Bash is included because shell writes
-    # (sed -i, redirects, interpreter heredoc patches) reach the same governed files.
+    # ── PreToolUse: governance file gate (every file-writing tool) ──
+    # Denies an agent write to a context file injected into every prompt and stages the
+    # change for the person (core.context_staging); approves with a reminder for the
+    # statutory files. Its own matcher (not None) keeps it OUT of the no-matcher group,
+    # where external_approval_gate's no_timeout would give it a 4h wait (Gate-1 B1).
+    # Groups are keyed by the exact matcher string, so it is also NOT in the "Bash"
+    # group with dangerous_command_gate (no_timeout), nor in the
+    # "Bash|Write|Edit|MultiEdit|NotebookEdit" group: it runs solo and guards its own
+    # errors and time (fails closed only for a call naming a protected file). Bash,
+    # MultiEdit and NotebookEdit are included because they reach the same files.
     governance_gate = create_governance_file_gate()
-    registry.register("PreToolUse", governance_gate, "governance_file_gate", matcher="Write|Edit|Bash")
-    logger.debug("Governance file gate attached (advisory mode, Write|Edit|Bash-scoped)")
+    registry.register("PreToolUse", governance_gate, "governance_file_gate", matcher="Write|Edit|MultiEdit|NotebookEdit|Bash")
+    logger.debug("Governance file gate attached (stages protected context-file writes)")
 
     # ── PreToolUse: worktree write gate (pipeline-run-worktree §6.1) ──
     # Its own matcher string → its own group: never in the 4-hour Bash chain, solo →

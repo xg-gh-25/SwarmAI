@@ -12,4 +12,7 @@ Gather (conversationally, not as a form):
 5. Communication style preferences
 6. Current projects or focus areas
 
-After gathering enough info, write it to USER.md and delete this BOOTSTRAP.md file.
+After gathering enough info, write it to USER.md and delete this BOOTSTRAP.md file. SwarmAI
+stages the USER.md write: show the person the card
+`"$SWARM_BACKEND_BIN" py -m core.context_staging card <id>` prints (pass it to
+AskUserQuestion exactly) so they adopt it.

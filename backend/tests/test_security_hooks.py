@@ -450,24 +450,23 @@ class TestIrreversibleExternalOpPredicate:
 
 
 class TestGovernanceFileGate:
-    """Tests for Three-Layer Governance file write interception."""
+    """The statutory tier of the governance gate (approve with a reminder). Writes to the
+    injected context files are denied and staged: tests/test_context_staging.py."""
 
-    def test_tier1_matches_soul_md(self):
-        """SOUL.md is Tier 1 (Constitutional)."""
+    def test_injected_context_files_are_not_a_reminder_tier(self):
+        """The .context copies are protected by staging now, not by a reminder tier (the
+        old Tier 1 and the .context STEERING entry are gone); the backend/context templates
+        are source and get the statutory reminder."""
         from core.security_hooks import _match_governance_tier
-        assert _match_governance_tier("backend/context/SOUL.md") == 1
-        assert _match_governance_tier("/Users/x/.swarm-ai/SwarmWS/.context/SOUL.md") == 1
+        assert _match_governance_tier("backend/context/SOUL.md") == 2
+        assert _match_governance_tier("backend/context/AGENT.md") == 2
+        assert _match_governance_tier("/Users/x/.swarm-ai/SwarmWS/.context/SOUL.md") == 0
+        assert _match_governance_tier("/some/path/.context/AGENT.md") == 0
+        assert _match_governance_tier("/Users/x/.swarm-ai/SwarmWS/.context/STEERING.md") == 0
 
-    def test_tier1_matches_agent_md(self):
-        """AGENT.md is Tier 1 (Constitutional)."""
+    def test_tier2_matches_steering_template(self):
+        """The STEERING template a new install is seeded from is statutory."""
         from core.security_hooks import _match_governance_tier
-        assert _match_governance_tier("backend/context/AGENT.md") == 1
-        assert _match_governance_tier("/some/path/.context/AGENT.md") == 1
-
-    def test_tier2_matches_steering_md(self):
-        """STEERING.md is Tier 2 (Statutory)."""
-        from core.security_hooks import _match_governance_tier
-        assert _match_governance_tier("/Users/x/.swarm-ai/SwarmWS/.context/STEERING.md") == 2
         assert _match_governance_tier("backend/context/STEERING.md") == 2
 
     def test_tier2_matches_pipeline_stage_docs(self):
@@ -500,19 +499,6 @@ class TestGovernanceFileGate:
         assert "additionalContext" not in result
 
     @pytest.mark.asyncio
-    async def test_gate_advises_on_tier1_edit(self):
-        """Tier 1 Edit triggers advisory with classification reminder."""
-        from core.security_hooks import create_governance_file_gate
-        gate = create_governance_file_gate()
-        result = await gate(
-            {"tool_name": "Edit", "tool_input": {"file_path": "backend/context/AGENT.md"}},
-            None, None
-        )
-        assert result["decision"] == "approve"
-        assert "GOVERNANCE GATE" in result.get("additionalContext", "")
-        assert "CONSTITUTIONAL" in result["additionalContext"]
-
-    @pytest.mark.asyncio
     async def test_gate_reminder_cites_intake_gate_not_frozen_caps(self):
         """The advisory points at AGENT.md's Intake Gate and carries no frozen
         principle range or rule-count cap: AGENT.md has no count cap, and a cap
@@ -522,7 +508,7 @@ class TestGovernanceFileGate:
         from core.security_hooks import create_governance_file_gate
         gate = create_governance_file_gate()
         result = await gate(
-            {"tool_name": "Edit", "tool_input": {"file_path": "backend/context/SOUL.md"}},
+            {"tool_name": "Edit", "tool_input": {"file_path": "backend/context/STEERING.md"}},
             None, None
         )
         ctx = result.get("additionalContext", "")
@@ -537,7 +523,8 @@ class TestGovernanceFileGate:
         from core.security_hooks import create_governance_file_gate
         gate = create_governance_file_gate()
         result = await gate(
-            {"tool_name": "Write", "tool_input": {"file_path": "/x/.context/STEERING.md"}},
+            {"tool_name": "Write",
+             "tool_input": {"file_path": "/r/backend/skills/s_autonomous-pipeline/stages/plan.md"}},
             None, None
         )
         assert result["decision"] == "approve"

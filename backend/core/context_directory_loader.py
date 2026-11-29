@@ -69,6 +69,14 @@ _SYSTEM_APPENDIX_FILES = frozenset({"STEERING.md", "USER.md", "TOOLS.md"})
 _L1_LAYOUT_VERSION = 4
 
 
+def live_templates_dir() -> Path:
+    """The ``context`` folder this running process copies its system files from (the
+    install's own copy in a packaged app, the checkout's ``backend/context`` for a daemon
+    run from source). The prompt builder reads it; the governance gate protects it
+    (core/context_staging), so the two always name the same folder."""
+    return Path(__file__).resolve().parent.parent / "context"
+
+
 def _utc_day(value: datetime) -> str:
     current = value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
     return current.date().isoformat()

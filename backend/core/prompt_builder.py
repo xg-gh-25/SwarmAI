@@ -1414,6 +1414,7 @@ class PromptBuilder:
         from .context_directory_loader import (
             ContextDirectoryLoader,
             CONTEXT_FILES,
+            live_templates_dir,
             GROUP_CHANNEL_EXCLUDE,
             CHANNEL_LIGHT_EXCLUDE,
             DEFAULT_TOKEN_BUDGET,
@@ -1462,7 +1463,7 @@ class PromptBuilder:
             loader = ContextDirectoryLoader(
                 context_dir=context_dir,
                 token_budget=max(base_budget - EPHEMERAL_HEADROOM, base_budget // 2),
-                templates_dir=Path(__file__).resolve().parent.parent / "context",
+                templates_dir=live_templates_dir(),
             )
             # OFF-LOOP (run_cc397b0d): ensure_directory() does blocking filesystem
             # work (mkdir/write/chmod on .context). Run it via to_thread so it

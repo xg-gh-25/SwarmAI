@@ -136,7 +136,9 @@ export default function AskUserQuestion({
           {questions.length > 1 && (
             <div className="text-[11px] text-[var(--color-text-dim)]">{q.header}</div>
           )}
-          <p className="text-[13px] text-[var(--color-text)]">
+          {/* pre-wrap: a question's line breaks are part of it (a staged change's diff,
+              which the backend compares as laid out, core/context_staging.py) */}
+          <p data-testid="ask-question-text" className="text-[13px] text-[var(--color-text)] whitespace-pre-wrap break-words">
             {q.question}
             {q.multiSelect && <span className="ml-1.5 text-[11.5px] text-[var(--color-text-dim)]">{t('chat.ask.multi', '(Select multiple)')}</span>}
           </p>

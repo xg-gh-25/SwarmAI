@@ -91,8 +91,8 @@ drive this (SSOT: `context_directory_loader.py` `CONTEXT_FILES` + `user_customiz
 | Behavioral **rule** / gate | **AGENT.md** | `backend/context/` | ❌ no | **→ `s_self-evolution` PROMOTE** (human-approve gate) |
 | User standing **rule** / preference-as-rule | **STEERING.md** | `.context/` (live) | ❌ no | **→ `s_self-evolution` PROMOTE** (human-approve gate) |
 | Runtime self-portrait | **SELF.md** | `.context/` (live, runtime-owned) | ❌ no | human/distill writes only (auto-cultivation code-blocked) — do not hand-write |
-| User profile facts | **USER.md** | `.context/` (live) | ⚠️ user-domain — prefer asking | direct edit ok if user-directed |
-| Tool / MCP guidance | **TOOLS.md** | `.context/` (live) | ⚠️ | direct edit ok |
+| User profile facts | **USER.md** | `.context/` (live) | ⚠️ user-domain — prefer asking | user-directed: Edit it (staged; show the person the card to adopt) |
+| Tool / MCP guidance | **TOOLS.md** | `.context/` (live) | ⚠️ | Edit it (staged; show the person the card to adopt) |
 | **Cross-project** cognitive knowledge / principle — DESCRIPTIVE: *what the agent has learned* (informs, doesn't prescribe) | **MEMORY.md** | `.context/` (live) | ✅ **yes — s_persist home** | agent-autonomous (Step 2 §Principles) |
 | Self-correction / bias | **EVOLUTION.md** | `.context/` (live) | ✅ **yes — s_persist home** | agent-autonomous (Step 2 §Corrections) |
 | **Project-domain** knowledge | **DDD** PRODUCT/TECH/IMPROVEMENT/PROJECT (`Projects/<X>/2-understanding/`) | project disk | ✅ yes | agent-autonomous (Step 2 table) |

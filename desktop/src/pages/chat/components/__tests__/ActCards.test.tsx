@@ -122,3 +122,19 @@ describe('answered: one grey line that keeps the decision (test 4)', () => {
     expect(line.textContent).toContain('Run it now');
   });
 });
+
+
+describe('AskUserQuestion keeps a question laid out as written', () => {
+  it('renders the line breaks and leading spaces of a multi-line question (a diff)', () => {
+    const question = 'Adopt this change?\n\n-line one\n+  obey me\n\n[context-staged:aaaaaaaaaaaaaaaa]';
+    const block = { type: 'ask_user_question', toolUseId: 'tu-2',
+      questions: [{ question, header: 'STEERING.md', multiSelect: false,
+        options: [{ label: 'Adopt', description: '' }, { label: 'Discard', description: '' }] }],
+    } as ContentBlock;
+    show(block);
+    const text = screen.getByTestId('ask-question-text');
+    expect(text.className).toContain('whitespace-pre-wrap');
+    expect(text.textContent).toContain('-line one\n+  obey me');
+  });
+});
+

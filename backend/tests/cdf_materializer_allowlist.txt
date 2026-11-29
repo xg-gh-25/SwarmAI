@@ -63,9 +63,6 @@ core/product_registry.py:ProductRegistry._mutate  # exempt: product registry loc
 core/projection_layer.py:ProjectionLayer._cleanup_stale_entries  # exempt: projected skill copies under .claude/skills/
 core/projection_layer.py:ProjectionLayer.project_skills  # exempt: projected skill copies under .claude/skills/
 core/projection_layer.py:project_experts  # exempt: projected expert prompts under .claude/experts/
-core/runtime_hooks.py:create_agent_tool_audit_hook._hook._classify_and_write  # exempt: agent tool audit record
-core/runtime_hooks.py:create_session_checkpoint._hook._write_checkpoint  # exempt: session checkpoint JSON
-core/runtime_hooks.py:write_session_run_map  # exempt: session-to-run map
 core/security_hooks.py:create_active_run_commit_gate._gate  # exempt: via gate_force: force_bypass audit log
 core/security_hooks.py:create_audit_marker_write_gate.audit_marker_write_gate  # exempt: via gate_force: force_bypass audit log
 core/security_hooks.py:create_pre_tool_logger.pre_tool_logger  # exempt: via sel.append_event: security event log

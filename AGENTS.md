@@ -239,8 +239,12 @@ implementations in `security_hooks.py`). By category:
    Pipeline v1 decision card is recorded there as the run's `human_answer` — the agent's CLI
    has no answer command (`docs/design/pipeline-v1-human-loop.md`).
 4. **Scope + commit discipline** — `skill_access_checker` (Skill), `governance_file_gate`
-   (advisory; Write|Edit, and Bash writes — sed -i, redirects, interpreter heredoc
-   patches — to governed context files), the `commit_gate` group (Bash, registered before
+   (Write|Edit|MultiEdit|NotebookEdit|Bash: an agent write to a context file injected into
+   every prompt, any `CONTEXT_FILES` name in a `.context/` directory, is denied and staged
+   for the person to adopt from Needs You (`core/context_staging.py`); so is one to the
+   system-file templates the running daemon copies from (`live_templates_dir`), never
+   adoptable there; the `backend/context` templates of any other checkout are source and,
+   with the pipeline cards, get a reminder), the `commit_gate` group (Bash, registered before
    `dangerous_command_gate`, members in order): `run_amend_gate` (in this session's active run,
    denies `git commit --amend` and points at the run's own landing (`pipeline-v1 land --message`) instead of letting
    `dangerous_command_gate` park the run on an approval prompt), `active_run_commit_gate` (the run's own logged

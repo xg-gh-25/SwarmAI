@@ -35,6 +35,8 @@ GATE_CLASS = {
     "dangerous_command_gate": SAFETY, "external_approval_gate": SAFETY,
     "ask_question_gate": SAFETY, "bash_syntax_guard": SAFETY, "skill_access_checker": SAFETY,
     "symlink_target_guard": SAFETY,
+    # an agent write to a context file read into every prompt is staged for the person
+    "governance_file_gate": SAFETY,
     "background_command_guard": SESSION, "image_read_dedup_guard": SESSION,
     "run_owner_gate": RUN, "run_owner_gate_approved": RUN, "run_amend_gate": RUN,
     "active_run_commit_gate": RUN, "session_link_gate": RUN, "audit_marker_write_gate": RUN,
@@ -43,8 +45,6 @@ GATE_CLASS = {
     "v1_review_handout_tracker": RUN,
     # a Project Agent session only: the gates of the definition the person confirmed
     "brain_gate": RUN,
-    "governance_file_gate": ADVISORY, "memory_edit_guard": ADVISORY,
-    "persist_skill_tracker": ADVISORY, "persist_skill_tracker_reset": ADVISORY,
     "repo_guidance": ADVISORY, "repo_guidance_pre": ADVISORY, "shared_checkout": ADVISORY,
     "shared_checkout_pre": ADVISORY, "enforcement_injector": ADVISORY,
     # names the features a native commit reaches; never refuses, never replays
