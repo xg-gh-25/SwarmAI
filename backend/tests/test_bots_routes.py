@@ -33,6 +33,7 @@ def _desktop(monkeypatch):
 CHANGES = [
     ("put", f"/api/bots/{BOT}/policy", {"policy": bf.POLICY}),
     ("put", f"/api/bots/{BOT}/goal", {"said": "Nobody who needs my reply is missed."}),
+    ("put", f"/api/bots/{BOT}/watch", {"people": ["Sam"], "projects": []}),
     ("post", f"/api/bots/{BOT}/accept", {}),
     ("post", f"/api/bots/{BOT}/pause", None),
     ("post", f"/api/bots/{BOT}/resume", None),
@@ -124,6 +125,7 @@ def test_the_page_of_the_fixture_ledger_is_the_desktop_fixture(client, monkeypat
     for d in (page, fixture):
         d["goal"]["at"] = None
         d["accepted"]["at"] = None
+        d["report"] = None      # the last 7 days counted from now: shown, not pinned here
     assert page == fixture
 
 

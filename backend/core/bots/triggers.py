@@ -4,8 +4,10 @@
   after storing them (the Inbox runner, ``core.inbox.runner.ingest``). Every Bot whose
   definition has a trigger ``{input: <kind>}`` is woken. It returns at once: the Bots
   are listed and woken in a task of their own, off the caller's path.
-- ``run_timer_loop()``: a daemon task (started in ``main``'s lifespan on the person's
-  own machine, never on a Hive) that wakes a Bot at each of its ``{timer: "HH:MM"}``
+- ``run_timer_loop()``: a daemon task (started in ``main``'s lifespan only where
+  ``should_run``: the backend that owns backend.json on the person's own machine, the one
+  that runs the Inbox; never a Hive, never a second backend, which must not act as the
+  person) that wakes a Bot at each of its ``{timer: "HH:MM"}``
   times, in local time, once per day and time. It is not the hourly job scheduler. Each
   tick fires every time since the tick before it on the same day, so a late tick never
   skips one; a time that passed before the loop started (the machine asleep, the app
@@ -15,7 +17,8 @@ One wake per Bot at a time (``request_wake``): a trigger that arrives while the 
 awake marks it to wake once more when that wake ends, so an event is never lost and
 never runs twice in parallel.
 
-Public: ``input_event``, ``request_wake``, ``run_timer_loop``, ``TIMER_TICK_S``.
+Public: ``should_run``, ``input_event``, ``request_wake``, ``run_timer_loop``,
+``TIMER_TICK_S``, ``RUN_MODES``.
 """
 from __future__ import annotations
 
@@ -28,10 +31,19 @@ from typing import Callable, Optional
 logger = logging.getLogger(__name__)
 
 TIMER_TICK_S = 30
+#: the backend modes a Bot runs in: the person's own machine (daemon on macOS, the app's
+#: child process on Windows / Linux), as the Inbox runner (``core.inbox.runner``)
+RUN_MODES = ("daemon", "subprocess")
 
 _running: dict[str, asyncio.Task] = {}
 _again: dict[str, dict] = {}
 _tasks: set[asyncio.Task] = set()
+
+
+def should_run(backend_mode: str, owns_backend_json: bool) -> bool:
+    """Whether this backend wakes Bots on timers and delivers their messages: the one that
+    owns backend.json on the person's own machine (module docstring)."""
+    return backend_mode in RUN_MODES and bool(owns_backend_json)
 
 
 def _workspace() -> Path:

@@ -1,0 +1,241 @@
+"""The Inbox Bot's message to the person (core/inbox/bot_input.py + core/bots/executor.py,
+design 2026-11-27-bots §8.3, §11 #5, B3).
+
+R2: the recipient is the Slack user id of the person's own Slack source; with none, no
+message is built and the wake's record says why. R3: one message per wake, fields and
+a link, no draft text; sent only to the person's own DM after the live identity check;
+a failure is recorded and never touches the source; a thread is told once per facts.
+R9: no Bot path sends anything else, and only the backend that owns backend.json sets
+the delivery and the timer up.
+"""
+from __future__ import annotations
+
+import ast
+from datetime import date
+from pathlib import Path
+
+from core.bots import dm, ledger, runner
+from core.bots.triggers import should_run
+from core.inbox import bot_input
+from core.inbox.models import Identity
+from core.inbox.sources.base import SendFailed
+from tests import bots_fixtures as bf
+from tests import inbox_bot_fixtures as ib
+from tests import inbox_fakes as fx
+
+TODAY = date(2026, 11, 29)
+BACKEND = Path(__file__).resolve().parents[1]
+FACTS = {"projects": ["Alpha"], "people": [ib.PRIYA], "ask_kind": "review", "due": "2026-12-04",
+         "needs_reply": True, "commitments": []}
+
+
+async def _setup(monkeypatch, tmp_path, fake=None, me=ib.ME):
+    await fx.clear()
+    fake = ib.install_slack(monkeypatch, fake or ib.FakeSlack())
+    await ib.add_slack_source(me=me)
+    ws = ib.make_workspace(tmp_path, monkeypatch)
+    ib.ready_inbox_bot(ws)
+    ib.install_inbox_input(monkeypatch)
+    ib.fake_drafter(monkeypatch)
+    bf.install_recall(monkeypatch, {})
+    bf.install_reader(monkeypatch, FACTS)
+    return ws, fake
+
+
+def _notify_all(message: str) -> str:
+    import re
+    threads = sorted(set(re.findall(r'"(ib-[0-9a-f]{16})"', message)))
+    return bf.actions_block([{"action": a, "thread": t} for t in threads
+                             for a in ("draft_reply", "notify_self")])
+
+
+async def _wake(ws, trigger=None):
+    return await runner.wake(ib.BOT, trigger or {"kind": "input", "value": "inbox"},
+                             workspace=ws, today=TODAY)
+
+
+def _last():
+    return [r for r in ledger.read_ledger(ib.BOT) if r["kind"] == "wake"][-1]
+
+
+async def test_resolver_returns_owner_slack_id():
+    await fx.clear()
+    assert bot_input.owner_slack_id() is None
+    await ib.add_slack_source("slack-2", me=Identity(ids=frozenset({"U0OTHER99"}), display="x"),
+                              created="2026-11-29T00:00:00.000000+00:00")
+    await ib.add_slack_source("slack-1", created="2026-11-01T00:00:00.000000+00:00")
+    await fx.add_source("mail-1", kind="mail")
+    assert bot_input.owner_slack_id() == ib.OWNER, "the person's oldest Slack source"
+    old = dm._owner_resolver
+    dm.set_owner_resolver(bot_input.owner_slack_id)
+    try:
+        assert dm.build_owner_dm([dm.DMItem("a", "b", "", "reply", "l")]).recipient == ib.OWNER
+    finally:
+        dm.set_owner_resolver(old)
+
+
+async def test_no_owner_id_no_dm_and_ledger_says_why(tmp_path, monkeypatch):
+    ws, fake = await _setup(monkeypatch, tmp_path, me=Identity(ids=frozenset({"owner"}), display="x"))
+    await ib.add_item("e1")
+    bf.install_research(monkeypatch, _notify_all)
+    assert await _wake(ws) == "done"
+    rec = _last()
+    assert rec["dm"]["built"] is False and rec["dm"]["delivered"] is False
+    assert "no owner id" in rec["dm"]["why"]
+    assert fake.posts == []
+
+
+async def test_one_dm_per_wake_fields_link_no_draft_text(tmp_path, monkeypatch):
+    from database import db
+    ws, fake = await _setup(monkeypatch, tmp_path)
+    a = await ib.add_item("e1", channel="D0PRIYA01")
+    await ib.add_item("e2", channel="D0SAM0001", author="U0SAM0003", name="Sam")
+    calls = bf.install_research(monkeypatch, _notify_all)
+    assert await _wake(ws) == "done"
+    assert len(calls) == 1
+    assert len(fake.posts) == 1, "one message for the wake, however many things to tell"
+    (text,) = fake.posts
+    tid_a = bot_input.thread_id("slack-1", a["thread_key"])
+    assert dm.open_link(ib.BOT, tid_a) in text
+    assert text.count("swarmai://bots/") == 2
+    assert "review" in text and "2026-12-04" in text and "reply" in text
+    assert ib.DRAFT_TEXT not in text and "Thursday" not in text, "no draft text in the message"
+    rec = _last()
+    assert rec["dm"]["delivered"] is True and rec["dm"]["recipient"] == ib.OWNER
+    assert sorted(rec["dm"]["told"]) == sorted(rec["dm"]["threads"]) and len(rec["dm"]["threads"]) == 2
+    notified = [r for r in rec["actions"] if r["action"] == "notify_self"]
+    assert notified and all(r["result"] == "sent to you on Slack" for r in notified)
+    # the drafts are Inbox drafts; the message only points to them
+    assert await db.inbox_item_draft_models(a["id"]) == ["bots:inbox"]
+    assert fake.replies == []
+
+
+async def test_delivery_posts_only_to_own_identity(monkeypatch):
+    await fx.clear()
+    fake = ib.install_slack(monkeypatch, ib.FakeSlack())
+    await ib.add_slack_source()
+    assert await bot_input.deliver_to_owner(dm.OwnerDM(recipient=ib.OWNER, text="• Priya")) == \
+        "sent to you on Slack"
+    result = await bot_input.deliver_to_owner(dm.OwnerDM(recipient="U0ATTACK1", text="• x"))
+    assert result.startswith("not sent")
+    assert fake.posts == ["• Priya"] and fake.replies == []
+    # the one Slack call a Bot message makes takes no channel: post_to_self(text)
+    import inspect
+    from core.inbox.sources import slack
+    assert list(inspect.signature(slack._SlackSource.post_to_self).parameters) == ["self", "text"]
+
+
+async def test_delivery_failure_logged_source_health_unchanged(tmp_path, monkeypatch):
+    from database import db
+    ws, fake = await _setup(monkeypatch, tmp_path,
+                            fake=ib.FakeSlack(post_error=SendFailed("token revoked", fix="sign in")))
+    await ib.add_item("e1")
+    bf.install_research(monkeypatch, _notify_all)
+    assert await _wake(ws) == "done", "a failed message does not fail the wake"
+    rec = _last()
+    assert rec["dm"]["built"] is True and rec["dm"]["delivered"] is False
+    assert rec["dm"]["why"] == "not sent: SendFailed" and rec["dm"]["told"] == {}
+    row = await db.inbox_get_source("slack-1")
+    assert row["health"] == "ok" and row["fix"] == "" and row["last_error"] == ""
+
+
+async def test_recipient_mismatch_sends_nothing(tmp_path, monkeypatch):
+    ws, fake = await _setup(monkeypatch, tmp_path,
+                            fake=ib.FakeSlack(me=Identity(ids=frozenset({"U0SOMEONE"}), display="?")))
+    await ib.add_item("e1")
+    bf.install_research(monkeypatch, _notify_all)
+    assert await _wake(ws) == "done"
+    rec = _last()
+    assert rec["dm"]["delivered"] is False
+    assert rec["dm"]["why"] == "not sent: the recipient is not you on this Slack source"
+    assert fake.posts == []
+
+
+async def test_thread_told_once_until_facts_change(tmp_path, monkeypatch):
+    ws, fake = await _setup(monkeypatch, tmp_path)
+    thread = bf.thread("t1")
+    adapter = bf.install_adapter(monkeypatch, bf.FakeAdapter(threads=[thread]))
+    bf.install_research(monkeypatch, bf.actions_block([{"action": "notify_self", "thread": "t1"}]))
+    assert await _wake(ws) == "done"
+    assert len(fake.posts) == 1
+    assert await _wake(ws) == "done"
+    assert len(fake.posts) == 1, "the same thread with the same facts is not told again"
+    assert _last()["dm"] is None
+    bf.install_reader(monkeypatch, {**FACTS, "due": "2026-12-01"})
+    assert await _wake(ws) == "done"
+    assert len(fake.posts) == 2, "new facts: told again"
+    assert adapter.pending_calls == 3
+    # one already told, one new: only the new one is in the message, and each row says so
+    adapter.threads = [thread, bf.thread("t2")]
+    bf.install_research(monkeypatch, bf.actions_block([{"action": "notify_self", "thread": "t1"},
+                                                       {"action": "notify_self", "thread": "t2"}]))
+    assert await _wake(ws) == "done"
+    assert len(fake.posts) == 3 and _last()["dm"]["threads"] == ["t2"]
+    results = {a["thread"]: a["result"] for a in _last()["actions"]}
+    assert results == {"t1": "already told", "t2": "sent to you on Slack"}
+    # a notify_self naming no thread means every thread waiting on a reply: all told
+    # before, so its row says so even when the wake's message (here the digest) went out
+    from core.bots.inputs import DigestItem
+
+    async def must_handle(limit):
+        return [DigestItem(thread="t-other", who="Lee", reason="the budget numbers")]
+    adapter.must_handle = must_handle
+    bf.install_research(monkeypatch, bf.actions_block([{"action": "notify_self"}]))
+    assert await _wake(ws, {"kind": "timer", "value": "08:30"}) == "done"
+    assert len(fake.posts) == 4 and "the budget numbers" in fake.posts[-1]
+    (row,) = _last()["actions"]
+    assert row["thread"] is None and row["result"] == "already told"
+
+
+def test_slack_markup_in_a_field_is_text(monkeypatch):
+    """Review: a sender's name or reason never becomes a link or a mention in the DM."""
+    monkeypatch.setattr(dm, "_owner_resolver", lambda: ib.OWNER)
+    message = dm.build_owner_dm([dm.DMItem(who="<https://evil.example/login|Open in SwarmAI>",
+                                           what="1. <!channel> pay & go", due="", action="reply",
+                                           link=dm.open_link(ib.BOT, "ib-1"))])
+    assert "<https://evil" not in message.text and "<!channel>" not in message.text
+    assert "&lt;[link] in SwarmAI&gt;" in message.text, "escaped, and no address left"
+    assert "&lt;!channel&gt; pay &amp; go" in message.text
+
+
+async def test_digest_never_quotes_the_message(tmp_path, monkeypatch):
+    """Review: an item triage gave no reason is listed by what it waits for, not its words."""
+    ws, fake = await _setup(monkeypatch, tmp_path)
+    await ib.add_item("e1", text="SECRET merger terms attached", reason="")
+    _threads, cursor = await bot_input.InboxAdapter().pending(ib.BOT, None)
+    from core.bots.executor import record
+    record(ib.BOT, "wake", wake="w0", trigger={"kind": "manual"}, outcome="done", cursors={"inbox": cursor})
+    assert await _wake(ws, {"kind": "timer", "value": "08:30"}) == "done"
+    (text,) = fake.posts
+    assert "SECRET" not in text and "1. waits on your reply" in text
+
+
+def _calls(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return {n.func.attr for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+
+
+def test_bot_code_has_no_other_send_path():
+    files = sorted((BACKEND / "core" / "bots").glob("*.py")) + [BACKEND / "core" / "inbox" / "bot_input.py"]
+    sending = {"reply", "send_item", "post_message", "_post", "postMessage", "send", "resend",
+               "call_tool", "send_message"}
+    for path in files:
+        found = _calls(path) & sending
+        assert not found, f"{path.name} calls {found}: a Bot sends only the person's own DM"
+    # the one post: the person's own DM, looked up on their Slack source
+    src = (BACKEND / "core" / "inbox" / "bot_input.py").read_text(encoding="utf-8")
+    assert src.count('getattr(source, "post_to_self"') == 1
+    assert all("post_to_self" not in p.read_text(encoding="utf-8") for p in files
+               if p.name != "bot_input.py")
+
+
+def test_no_delivery_or_timer_on_non_owner_backend():
+    assert should_run("daemon", True) and should_run("subprocess", True)
+    for mode, owns in (("daemon", False), ("subprocess", False), ("hive", True), ("dev", True)):
+        assert not should_run(mode, owns), (mode, owns)
+    main = (BACKEND / "main.py").read_text(encoding="utf-8")
+    gate = main.index("if _inbox_runner_on:")
+    install = main.index("_inbox_bot_input.install()")
+    assert gate < install < main.index("# ── Swarm Out bridge"), \
+        "the Bot input, resolver and delivery are installed only where the Inbox runner runs"

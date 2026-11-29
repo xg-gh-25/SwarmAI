@@ -1,0 +1,382 @@
+"""The Inbox as a Bot input (design docs/design/2026-11-27-bots.md §8, B3).
+
+``install()`` (called in ``main``'s lifespan only where the Inbox runner runs: the
+backend that owns backend.json, never a Hive) registers three things with the Bot core:
+
+1. **The input adapter** (``core.bots.inputs``, kind ``inbox``), ``InboxAdapter``:
+
+   - ``pending(bot_id, cursor)``: the threads with an item stored since the cursor (a
+     ``{"at", "id"}`` position in the items' stored order; the first time, the last
+     ``FIRST_LOOKBACK``), at most ``MAX_THREADS`` per wake, one ``BotThread`` per
+     ``(source, thread)`` that still has an open item. The position is when an item was
+     stored or last triaged, so an item triage raised to REPLY at a later pull is seen
+     again. Its messages are the items'
+     stored excerpts (the person's own messages are never stored); its facts are the
+     Inbox's own: who, the thread, when the newest item came, the lane and
+     ``needs_reply`` (an open REPLY item waits). ``ref`` names the item a reply goes
+     to: the newest open REPLY item, else the newest open one;
+   - ``personal_facts``: ``counterpart-history`` only (whether the person replied to
+     that participant on that source in the last 30 days); ``org-chart`` has no source;
+   - ``draft_reply(thread, notes)``: ``core.inbox.drafting.prepare_draft`` with the
+     research notes, made by ``bots:<bot id>``: an ordinary Inbox draft of ``ref``'s
+     item, which the overlay opens and the send path sends from unchanged. Once per
+     item: a second wake on the same item does not draft again;
+   - ``close_item(thread)``: marks done the thread's open AWARE items that are past
+     their due date or that the person answered elsewhere (``answered_at``); any other
+     item stays as it is, whatever was proposed;
+   - ``measures(bot_id)`` (§8.5, the last ``MEASURE_DAYS`` days): ``handled_by_hand_share``
+     (of the threads the person replied to, the share with no Bot-prepared draft),
+     ``misrouted`` (items replied to while in AWARE), ``stored_p90_s`` /
+     ``draft_ready_p90_s`` (``store.latency_overall``), ``sent_unedited_share`` (of the
+     replies sent from a Bot draft, the share sent as drafted). None where there is no
+     sample;
+   - ``must_handle(limit)`` (§8.2 A): the open REPLY items and the AWARE items that need
+     an action, one per thread, across sources, ranked by triage priority, then due date
+     (dated first, earliest first), then REPLY first, then oldest first, each with
+     triage's reason (none: the digest says what it waits for; never the message's own
+     words). No model call.
+
+   A participant is outside the organisation (research then uses only ``internal-ok``
+   Brains, design §4) when the source marked them (``meta.external``: on Slack, an author
+   whose workspace differs from the person's own, or an externally shared channel), or for mail
+   when their domain is none of the person's own, or the person has no address to
+   compare with.
+
+2. **The owner resolver** (``core.bots.dm.set_owner_resolver``), ``owner_slack_id``: the
+   Slack user id in the stored identity (``store.identity_from_row``) of the person's own
+   Slack source (enabled, the oldest first). None: no message is built, and the wake's
+   record says why. It runs on the Bots pool (``executor.send_wake_message``): one
+   read-only query of ``data.db``.
+
+3. **The delivery** (``core.bots.dm.set_delivery``), ``deliver_to_owner``: the message
+   goes through that Slack source's ``post_to_self`` (its own user id, no channel
+   argument), only when the message's recipient is one of the ids the source's live
+   ``whoami`` gives, after the outbound redactor once more. A result starting ``sent`` is
+   a delivery; anything else says why nothing was sent. A failure is the wake's record
+   only: it never changes the source's health, and nothing is ever sent elsewhere.
+
+Public: ``InboxAdapter``, ``thread_id``, ``owner_slack_id``, ``deliver_to_owner``,
+``install``, ``MAX_THREADS``, ``FIRST_LOOKBACK``, ``MEASURE_DAYS``, ``SLACK_USER_ID``.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+import sqlite3
+from datetime import datetime, timedelta
+from typing import Any, Optional
+
+from core.bots.inputs import BotMessage, BotThread, DigestItem, Participant, PersonalFact
+from core.inbox import drafting, store
+
+logger = logging.getLogger(__name__)
+
+INPUT = "inbox"
+MAX_THREADS = 30
+FIRST_LOOKBACK = timedelta(hours=24)
+THREAD_MESSAGES = 20
+PENDING_ROWS = 500
+MEASURE_DAYS = 7
+COUNTERPART_DAYS = 30
+DELIVERY_TIMEOUT_S = 60.0
+SLACK_USER_ID = re.compile(r"[UW][A-Z0-9]{2,}")
+_OPEN = ("open", "snoozed")
+
+
+def thread_id(source_id: str, thread_key: str) -> str:
+    """The Bot's id of an Inbox thread: the same for every item of it, on every wake."""
+    return "ib-" + hashlib.sha256(f"{source_id}\n{thread_key}".encode("utf-8")).hexdigest()[:16]
+
+
+def _meta(row: dict) -> dict:
+    try:
+        meta = json.loads(row.get("meta") or "{}")
+    except ValueError:
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def _read_cursor(cursor: Any) -> tuple[Optional[str], str]:
+    if isinstance(cursor, dict) and isinstance(cursor.get("at"), str):
+        return cursor["at"], str(cursor.get("id") or "")
+    return None, ""
+
+
+def _owner_participant(me) -> Participant:
+    ids = sorted(me.ids) if me else []
+    slack = [i for i in ids if SLACK_USER_ID.fullmatch(i)]
+    return Participant(id=(slack or ids or ["me"])[0], name=(me.display if me else "") or "",
+                       is_owner=True)
+
+
+def _domains(me) -> set[str]:
+    return {i.rsplit("@", 1)[1].lower() for i in (me.ids if me else ()) if "@" in i}
+
+
+def _external(author_id: str, own_domains: set[str], marked: bool = False) -> bool:
+    """Whether research must treat this author as outside the organisation: the source
+    marked them (``meta.external``: a Slack Connect user, a shared channel), or a mail
+    author outside every domain of the person's own addresses, or any mail author when
+    the person has no address to compare with (unknown is outside)."""
+    if marked:
+        return True
+    if "@" not in author_id:
+        return False
+    return not own_domains or author_id.rsplit("@", 1)[1].lower() not in own_domains
+
+
+class InboxAdapter:
+    """The Inbox's side of the Bot input contract (module docstring)."""
+
+    async def pending(self, bot_id: str, cursor: Any) -> tuple[list[BotThread], Any]:
+        from database import db
+        after_at, after_id = _read_cursor(cursor)
+        if after_at is None:
+            after_at, after_id = store.ts(store.now() - FIRST_LOOKBACK), ""
+        rows = await db.inbox_items_seen_after(after_at, after_id, PENDING_ROWS)
+        keys: list[tuple[str, str]] = []
+        last: Optional[dict] = None
+        for r in rows:
+            key = (r["source_id"], r["thread_key"])
+            if key not in keys:
+                if len(keys) >= MAX_THREADS:
+                    break           # the rest is the next wake's: the cursor stops here
+                keys.append(key)
+            last = r
+        new_cursor = {"at": last["seen_at"], "id": last["id"]} if last else cursor
+        sources: dict[str, Optional[dict]] = {}
+        threads = []
+        for sid, tk in keys:
+            if sid not in sources:
+                sources[sid] = await db.inbox_get_source(sid)
+            thread = await self._thread(bot_id, sources[sid], sid, tk)
+            if thread is not None:
+                threads.append(thread)
+        return threads, new_cursor
+
+    async def _thread(self, bot_id: str, source_row: Optional[dict], sid: str,
+                      tk: str) -> Optional[BotThread]:
+        from database import db
+        rows = await db.inbox_thread_rows(sid, tk, THREAD_MESSAGES)
+        open_rows = [r for r in rows if r["state"] in _OPEN and r["lane"] in ("reply", "aware")]
+        if not open_rows or source_row is None:
+            return None     # answered or done meanwhile, or its source was removed
+        replies = [r for r in open_rows if r["lane"] == "reply"]
+        target = max(replies or open_rows, key=lambda r: (r["received_at"], r["id"]))
+        me = store.identity_from_row(source_row)
+        own_domains = _domains(me)
+        owner = _owner_participant(me)
+        people: dict[str, Participant] = {}
+        messages = []
+        for r in rows:
+            author = r["author_id"] or r["author"] or ""
+            marked = bool(_meta(r).get("external"))
+            if author and (author not in people or (marked and not people[author].external)):
+                people[author] = Participant(id=author, name=r["author"] or "",
+                                             external=_external(author, own_domains, marked))
+            messages.append(BotMessage(author_id=author, text=r["excerpt"] or "",
+                                       at=store.parse_ts(r["received_at"]) or store.now(),
+                                       author_name=r["author"] or ""))
+        newest = max(open_rows, key=lambda r: (r["received_at"], r["id"]))
+        facts = {"who": list(people), "who_names": [p.name for p in people.values()],
+                 "thread": tk, "received": newest["received_at"],
+                 "lane": "reply" if replies else newest["lane"], "needs_reply": bool(replies),
+                 "source": sid, "source_kind": newest["source_kind"], "items": len(open_rows)}
+        return BotThread(
+            id=thread_id(sid, tk), input=INPUT, title=target["title"] or "",
+            messages=tuple(messages), participants=(owner, *people.values()),
+            public=newest["source_kind"].split(":", 1)[0] == "github",
+            ref={"bot": bot_id, "source_id": sid, "thread_key": tk, "item_id": target["id"]},
+            facts=facts)
+
+    async def personal_facts(self, thread: BotThread, kinds: tuple[str, ...]) -> list[PersonalFact]:
+        from database import db
+        if "counterpart-history" not in kinds:
+            return []
+        sid = thread.ref.get("source_id")
+        since = store.ts(store.now() - timedelta(days=COUNTERPART_DAYS))
+        out = []
+        for p in thread.participants:
+            if p.is_owner or not p.id or not sid:
+                continue
+            replied = await db.inbox_replied_authors(sid, [p.id], since)
+            who = p.name or p.id
+            text = (f"You replied to {who} on this channel in the last {COUNTERPART_DAYS} days."
+                    if replied else
+                    f"No reply of yours to {who} on this channel in the last {COUNTERPART_DAYS} days.")
+            out.append(PersonalFact(kind="counterpart-history", ref=p.id, text=text))
+        return out
+
+    async def draft_reply(self, thread: BotThread, notes: list) -> str:
+        from database import db
+        item = await db.inbox_get_item(str(thread.ref.get("item_id") or ""))
+        if item is None or item["state"] not in _OPEN:
+            return "not done: the item is no longer open"
+        if any(str(m or "").startswith(drafting.BOT_MAKER_PREFIX)
+               for m in await db.inbox_item_draft_models(item["id"])):
+            return "already prepared"
+        bot = str(thread.ref.get("bot") or "bot")
+        try:
+            row = await drafting.prepare_draft(item, notes=notes,
+                                               by=f"{drafting.BOT_MAKER_PREFIX}{bot}")
+        except drafting.DraftUnavailable as exc:
+            return f"not done: {exc.code} ({exc.message})"[:200]
+        return f"draft prepared ({row['id']})"
+
+    async def close_item(self, thread: BotThread) -> str:
+        from database import db
+        sid, tk = thread.ref.get("source_id"), thread.ref.get("thread_key")
+        if not sid or not tk:
+            return "not done: not an Inbox thread"
+        today = datetime.now().astimezone().date().isoformat()
+        stamp = store.ts(store.now())
+        closed = 0
+        for r in await db.inbox_thread_rows(sid, tk, 200):
+            if r["lane"] != "aware" or r["state"] != "open":
+                continue
+            due = store._due(_meta(r).get("due"))
+            if (due and due < today) or r.get("answered_at"):
+                closed += bool(await db.inbox_update_item(r["id"], stamp, expect_state="open",
+                                                          state="done", snooze_until=None))
+        if not closed:
+            return "not done: nothing in this thread is past due or answered elsewhere"
+        return f"closed {closed} item(s)"
+
+    async def measures(self, bot_id: str) -> dict:
+        from database import db
+        since = store.ts(store.now() - timedelta(days=MEASURE_DAYS))
+        replied: dict[tuple[str, str], bool] = {}
+        misrouted = 0
+        for row in await db.inbox_owner_feedback_since(since):
+            if row["action"] != "replied":
+                continue
+            try:
+                facts = json.loads(row["facts"] or "{}")
+            except ValueError:
+                facts = {}
+            key = (row["source_id"], row["thread_key"])
+            replied[key] = replied.get(key, False) or bool(facts.get("bot_draft"))
+            misrouted += facts.get("lane") == "aware"
+        latency = await store.latency_overall(MEASURE_DAYS)
+        bot_sends = [s for s in await db.inbox_sent_with_drafts(since)
+                     if str(s["model"] or "").startswith(drafting.BOT_MAKER_PREFIX)]
+
+        def share(n: int, of: int) -> Optional[float]:
+            return round(n / of, 3) if of else None
+        return {
+            "handled_by_hand_share": share(sum(1 for b in replied.values() if not b), len(replied)),
+            "misrouted": misrouted,
+            "stored_p90_s": latency["stored_p90_s"],
+            "draft_ready_p90_s": latency["draft_p90_s"],
+            "sent_unedited_share": share(sum(1 for s in bot_sends if s["unedited"]), len(bot_sends)),
+        }
+
+    async def must_handle(self, limit: int) -> list[DigestItem]:
+        from database import db
+        seen: set[tuple[str, str]] = set()
+        ranked = []
+        for r in await db.inbox_open_waiting_items():
+            key = (r["source_id"], r["thread_key"])
+            meta = _meta(r)
+            if key in seen or (r["lane"] == "aware" and not meta.get("needs_action")):
+                continue
+            seen.add(key)       # newest first: the thread's row is its newest waiting item
+            due = store._due(meta.get("due")) or ""
+            rank = (int(r["priority"]), 0 if due else 1, due or "9999-12-31",
+                    0 if r["lane"] == "reply" else 1, r["received_at"], r["id"])
+            # triage's one-line reason; none (triage stores the subject then): the digest says
+            # what it waits for, never the message's own words
+            reason = r["reason"] or ""
+            subject = " ".join((r["title"] or "").split())
+            if reason and subject and (subject.startswith(reason) or reason.startswith(subject)):
+                # an item triaged before triage stopped copying the subject into the reason:
+                # the subject, whole or cut (the reason to 300, the subject to 500 unspaced)
+                reason = ""
+            ranked.append((rank, DigestItem(thread=thread_id(*key), who=r["author"] or r["author_id"],
+                                            reason=reason, due=due,
+                                            action="reply" if r["lane"] == "reply" else "look")))
+        ranked.sort(key=lambda x: x[0])
+        return [it for _, it in ranked[:max(0, int(limit))]]
+
+
+# ── the owner and the delivery ───────────────────────────────────────────────
+
+def _slack_rows_sql() -> str:
+    return ("SELECT id, me FROM inbox_sources WHERE kind = 'slack' AND enabled = 1 "
+            "AND category = 'conversation' ORDER BY created_at, id")
+
+
+def _slack_id(me_json: Optional[str]) -> Optional[str]:
+    me = store.identity_from_row({"me": me_json})
+    ids = sorted(i for i in (me.ids if me else ()) if SLACK_USER_ID.fullmatch(i))
+    return ids[0] if ids else None
+
+
+def owner_slack_id() -> Optional[str]:
+    """The person's own Slack user id (module docstring), None when no Slack source has
+    one. Blocking: one read-only query; run it off the event loop."""
+    from database import db
+    try:
+        conn = sqlite3.connect(f"file:{db.db_path}?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error as exc:
+        logger.info("bots: the Inbox sources cannot be read (%s)", type(exc).__name__)
+        return None
+    try:
+        rows = conn.execute(_slack_rows_sql()).fetchall()
+    except sqlite3.Error as exc:
+        logger.info("bots: the Inbox sources cannot be read (%s)", type(exc).__name__)
+        return None
+    finally:
+        conn.close()
+    for _sid, me_json in rows:
+        found = _slack_id(me_json)
+        if found:
+            return found
+    return None
+
+
+async def deliver_to_owner(dm) -> str:
+    """Send the Bot's message to the person's own Slack DM (module docstring). A short
+    result line; ``sent ...`` only when Slack took it."""
+    from channels.egress_redactor import redact_text
+    from database import db
+    rows = [r for r in await db.inbox_list_sources()
+            if r["kind"] == "slack" and r["enabled"] and r["category"] == "conversation"]
+    rows.sort(key=lambda r: (r["created_at"], r["id"]))
+    row = next((r for r in rows if _slack_id(r.get("me")) == dm.recipient), None)
+    if row is None:
+        return "not sent: no Slack source of yours has that id"
+    try:
+        source = await store.open_source(row)
+    except Exception as exc:  # noqa: BLE001 — not sent; the source's health is not touched
+        return f"not sent: the Slack source cannot be opened ({type(exc).__name__})"
+    try:
+        me = await source.whoami()
+        if dm.recipient not in me.ids:
+            return "not sent: the recipient is not you on this Slack source"
+        post = getattr(source, "post_to_self", None)
+        if not callable(post):
+            return "not sent: this Slack source cannot post to you"
+        await asyncio.wait_for(post(redact_text(dm.text)), DELIVERY_TIMEOUT_S)
+        return "sent to you on Slack"
+    except asyncio.TimeoutError:
+        return f"not sent: Slack did not answer in {int(DELIVERY_TIMEOUT_S)} s"
+    except Exception as exc:  # noqa: BLE001 — recorded in the wake; never marks the source
+        logger.info("bots: the message to the person was not sent (%s)", type(exc).__name__)
+        return f"not sent: {type(exc).__name__}"
+    finally:
+        try:
+            await source.close()
+        except Exception:  # noqa: BLE001
+            logger.debug("bots: source close failed", exc_info=True)
+
+
+def install() -> None:
+    """Register the Inbox input, the owner resolver and the delivery (module docstring)."""
+    from core.bots import dm, inputs
+    inputs.register(INPUT, InboxAdapter())
+    dm.set_owner_resolver(owner_slack_id)
+    dm.set_delivery(deliver_to_owner)

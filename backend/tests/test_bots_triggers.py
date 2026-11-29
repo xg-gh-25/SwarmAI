@@ -96,7 +96,9 @@ def test_the_inbox_runner_calls_the_hook_after_storing_and_main_starts_the_timer
     assert hook_at > store_at
     main = (Path(__file__).resolve().parents[1] / "main.py").read_text()
     start = main.index("from core.bots.triggers import run_timer_loop")
-    assert 'if backend_mode != "hive":' in main[start - 200:start]
+    # only the backend that owns backend.json on the person's machine (B3: no second
+    # backend sends the person's messages)
+    assert "if _bots_should_run(backend_mode, _bjson_written):" in main[start - 200:start]
     assert "_bots_timer_task.cancel()" in main
 
 

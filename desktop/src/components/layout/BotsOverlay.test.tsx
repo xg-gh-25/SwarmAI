@@ -12,7 +12,10 @@
  *   - what waits for the person (an escalation) is shown;
  *   - policy and runtime sit behind the setup disclosure;
  *   - a Bot that does not start (runtime not local) says why and offers no Pause;
- *   - several Bots: a list to choose from; none: the empty state.
+ *   - several Bots: a list to choose from; none: the empty state;
+ *   - every measure the ledger records is shown, a product measure with its label and
+ *     unit; the week is one sentence (B3);
+ *   - the watch list is edited in the setup disclosure and saved through its route (B3).
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
@@ -26,6 +29,7 @@ const svc = vi.hoisted(() => ({
   setPaused: vi.fn(),
   setGoal: vi.fn(),
   setPolicy: vi.fn(),
+  setWatch: vi.fn(),
   accept: vi.fn(),
   brainVisibility: vi.fn(),
   setBrainVisibility: vi.fn(),
@@ -133,6 +137,54 @@ describe('BotsOverlay', () => {
     fireEvent.change(input, { target: { value: 'Nobody who needs my reply is missed.' } });
     fireEvent.click(screen.getByTestId('bot-goal-save'));
     await waitFor(() => expect(svc.setGoal).toHaveBeenCalledWith('inbox-bot', 'Nobody who needs my reply is missed.'));
+  });
+});
+
+describe('BotsOverlay — the Inbox Bot (B3)', () => {
+  const inbox: BotDetail = {
+    ...PAGE,
+    watch: { people: ['Sam'], projects: [] },
+    summary: {
+      ...PAGE.summary,
+      measures: {
+        ...PAGE.summary.measures,
+        handled_by_hand_share: [{ at: '2026-11-27T08:00:00+00:00', value: 0.9 }, { at: '2026-11-28T08:00:00+00:00', value: 0.6 }],
+        stored_p90_s: [{ at: '2026-11-28T08:00:00+00:00', value: 840 }],
+      },
+      last_measures: { ...PAGE.summary.last_measures, handled_by_hand_share: 0.6, stored_p90_s: 840, sent_unedited_share: null },
+    },
+  };
+
+  it('shows every recorded measure with its label and the week in one sentence', async () => {
+    svc.list.mockResolvedValue([card(inbox)]);
+    svc.detail.mockResolvedValue(inbox);
+    renderBots();
+    const page = await screen.findByTestId('bot-page-inbox-bot');
+    const share = within(page).getByTestId('bot-measure-handled_by_hand_share');
+    expect(share.textContent).toContain('Handled by hand (no Bot draft)');
+    expect(share.textContent).toContain('60%');
+    expect(share.textContent).toContain('-30%');
+    expect(within(page).getByTestId('bot-measure-stored_p90_s').textContent).toContain('14 min');
+    expect(within(page).getByTestId('bot-measure-sent_unedited_share').textContent).toContain('—');
+    // a script measure keeps its raw value
+    expect(within(page).getByTestId('bot-measure-handled_share').textContent).toContain('0.20');
+    const report = within(page).getByTestId('bot-report');
+    expect(report.textContent).toContain('This week — wakes: 6, drafts prepared: 1, messages to you: 0');
+    expect(report.textContent).toContain('1 wake failed.');
+  });
+
+  it('saves the watch list from the setup', async () => {
+    svc.list.mockResolvedValue([card(inbox)]);
+    svc.detail.mockResolvedValue(inbox);
+    svc.setWatch.mockResolvedValue(undefined);
+    renderBots();
+    const people = await screen.findByTestId('bot-watch-people') as HTMLInputElement;
+    expect(people.value).toBe('Sam');
+    fireEvent.change(people, { target: { value: 'Sam, U0LEE0004' } });
+    fireEvent.change(screen.getByTestId('bot-watch-projects'), { target: { value: 'Alpha' } });
+    fireEvent.click(screen.getByTestId('bot-watch-save'));
+    await waitFor(() => expect(svc.setWatch).toHaveBeenCalledWith('inbox-bot',
+      { people: ['Sam', 'U0LEE0004'], projects: ['Alpha'] }));
   });
 });
 

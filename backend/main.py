@@ -1629,6 +1629,15 @@ async def lifespan(app: FastAPI):
     _inbox_runner_on = _inbox_runner.should_run(backend_mode, _bjson_written)
     if _inbox_runner_on:
         _inbox_runner.start()
+        # The Inbox as a Bot input, the person's own id and the Slack DM to them
+        # (core/inbox/bot_input.py, design 2026-11-27-bots §8): only where the Inbox runs,
+        # so no other backend acts as the person. The Inbox Bot is created from its
+        # template when a conversation source is connected (it starts once its goal is set).
+        from core.inbox import bot_input as _inbox_bot_input
+        from core.inbox import connect as _inbox_connect
+        _inbox_bot_input.install()
+        _inbox_bot_seed_task = asyncio.create_task(_inbox_connect.seed_if_connected(),
+                                                   name="bots-seed-inbox")
 
     # ── Swarm Out bridge (hive only) ──────────────────────────────────
     # Mirrors this Hive's open prompts to S3 and delivers the Host's answers
@@ -1672,10 +1681,12 @@ async def lifespan(app: FastAPI):
         _attention_auto_task = asyncio.create_task(
             _attention_auto_loop(_attention_ws), name="attention-auto")
 
-    # ── Bots: each Bot's local-time timer (owner machine only; an input's own events
-    # wake its Bots from where the input stores them) — core/bots/triggers ──
+    # ── Bots: each Bot's local-time timer (the backend that owns backend.json on the
+    # person's own machine, like the Inbox; an input's own events wake its Bots from where
+    # the input stores them) — core/bots/triggers ──
     _bots_timer_task: asyncio.Task | None = None
-    if backend_mode != "hive":
+    from core.bots.triggers import should_run as _bots_should_run
+    if _bots_should_run(backend_mode, _bjson_written):
         from core.bots.triggers import run_timer_loop as _bots_timer_loop
         _bots_timer_task = asyncio.create_task(_bots_timer_loop(), name="bots-timer")
 

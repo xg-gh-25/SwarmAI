@@ -41,7 +41,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from core import executors
-from core.inbox import caller, connect, drafts, runner, send, store
+from core.inbox import caller, connect, drafting, feedback, runner, send, store
 from core.inbox.models import ItemState, Lane, SendStatus
 from schemas.inbox import (
     AvailableSourceOut,
@@ -74,7 +74,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/inbox", tags=["inbox"])
 
 SNOOZE_S = 3 * 3600
-DRAFT_HISTORY_TIMEOUT_S = 30.0
 _UA = Header(default=None, alias="X-Swarm-User-Action")
 _SEND_ERRORS = {403: {"model": SendRefusalBody}, 409: {"model": SendRefusalBody}}
 _SOURCE_ERRORS = {400: {"model": SourceRefusalBody}, 403: {"model": SourceRefusalBody},
@@ -141,62 +140,31 @@ async def get_target(item_id: str) -> TargetOut:
 _draft_locks: dict[tuple[int, str], asyncio.Lock] = {}
 
 
+def _evidence(raw: object) -> list[dict]:
+    """A draft row's ``evidence`` JSON as DraftOut rows; anything unreadable is none."""
+    try:
+        rows = json.loads(raw) if isinstance(raw, str) and raw else []
+    except ValueError:
+        return []
+    return [{"text": str(r.get("text") or ""), "brain": str(r.get("brain") or ""),
+             "unit": str(r.get("unit") or "")}
+            for r in rows if isinstance(r, dict) and r.get("text")] if isinstance(rows, list) else []
+
+
 def _draft_out(row: dict) -> DraftOut:
     return DraftOut(id=row["id"], item_id=row["item_id"], text=row["text"], lang=row["lang"] or "",
-                    note=row["note"] or "", created_at=row["created_at"])
+                    note=row["note"] or "", created_at=row["created_at"],
+                    evidence=_evidence(row.get("evidence")))
 
 
 async def _make_draft(item: dict) -> dict:
-    """One draft from the thread fetched fresh. The only context is that thread and the
-    person's own messages in it (design §6.3: never another thread's text)."""
-    from database import db
-    source_row = await db.inbox_get_source(item["source_id"])
-    if source_row is None:
-        raise HTTPException(status_code=409, detail={"code": "cannot_send",
-                                                     "message": "the item's source is not configured"})
+    """One draft from the thread fetched fresh (``core.inbox.drafting.prepare_draft``:
+    the only context is that thread and the person's own messages, design §6.3)."""
     try:
-        source = await store.open_source(source_row)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=503, detail={"code": "source_unavailable",
-                                                     "message": type(exc).__name__})
-    try:
-        me = store.identity_from_row(source_row) or await source.whoami()
-        thread = await source.thread(store.ref_from_json(item["thread_ref"]))
-        history = list(thread.messages) + await _own_messages_to(source, thread)
-        # only the person's own words: whatever a source returns, nobody else's text is drafted from
-        history = [m for m in history if me.is_me(m.author_id)]
-        draft = await drafts.make_draft(thread, me, history)
-    except HTTPException:
-        raise
-    except Exception as exc:  # noqa: BLE001 — signed out, no model: the UI shows it
-        logger.info("inbox: draft for %s failed: %s", item["id"], type(exc).__name__)
-        raise HTTPException(status_code=503, detail={"code": "draft_unavailable",
-                                                     "message": type(exc).__name__})
-    finally:
-        try:
-            await source.close()
-        except Exception:  # noqa: BLE001
-            logger.debug("inbox: source close failed", exc_info=True)
-    row = {"id": store.new_id("dr"), "item_id": item["id"], "text": draft.text,
-           "lang": draft.lang or "", "note": draft.note or "", "model": "drafts.make_draft",
-           "created_at": store.ts(store.now())}
-    await db.inbox_insert_draft(row)
-    return row
-
-
-async def _own_messages_to(source, thread) -> list:
-    """The source's optional ``own_messages_to``: the person's own recent messages to the
-    one person a reply to ``thread`` reaches (none when the source has no such method, the
-    reply reaches anyone else, or it fails)."""
-    fn = getattr(source, "own_messages_to", None)
-    if not callable(fn):
-        return []
-    try:
-        return list(await asyncio.wait_for(fn(thread, drafts.HISTORY_MESSAGES),
-                                           DRAFT_HISTORY_TIMEOUT_S))
-    except Exception as exc:  # noqa: BLE001 — the thread alone still makes a draft
-        logger.info("inbox: own messages to the counterparty unavailable (%s)", type(exc).__name__)
-        return []
+        return await drafting.prepare_draft(item)
+    except drafting.DraftUnavailable as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code,
+                                                            "message": exc.message}) from None
 
 
 @router.get("/items/{item_id}/draft", response_model=DraftOut)
@@ -259,6 +227,9 @@ async def item_action(item_id: str, body: ItemActionRequest,
         fields = {"state": ItemState.DONE.value, "snooze_until": None}
     else:
         fields = {"lane": Lane.AWARE.value, "state": ItemState.OPEN.value, "snooze_until": None}
+    if body.action == "dismiss":
+        # what the person did, for the Inbox Bot's measures (core.inbox.feedback)
+        await feedback.record(item, "dismissed")
     if body.action in ("dismiss", "to_aware", "mute_sender"):
         await db.inbox_insert_feedback({
             "id": store.new_id("fb"), "item_id": item_id, "source_id": item["source_id"],

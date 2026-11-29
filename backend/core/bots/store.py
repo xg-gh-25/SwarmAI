@@ -7,8 +7,9 @@ Agent rule records (``project_agent_rules.rules_dir``). An unattended session ca
 write it either: it has no file-writing tool, and its Bash runs only the allowlist of
 ``core.unattended_gate``. A scheduled job's sandbox writes only the workspace and the
 temp dir. The only writers are the routes in ``routers.bots``, which refuse any caller
-in the backend's process tree (``core.inbox.caller``), and, for proposals and the
-ledger, the Bot executor.
+in the backend's process tree (``core.inbox.caller``), for proposals and the ledger the
+Bot executor, and, once, when a Bot is made from a product template
+(``core.bots.templates``): its default policy and the acceptance of the shipped SOP.
 
 Per Bot (``<bots>/<id>/``):
 
@@ -25,6 +26,9 @@ Per Bot (``<bots>/<id>/``):
   and runs a script only while its hash matches;
 - ``state.json``    ``{"paused": bool, "at", "resumed_at"}`` — a Bot runs unless the person
   paused it, or it failed ``ledger.FAILURE_STREAK`` wakes in a row since ``resumed_at``;
+- ``watch.json``    ``{"people": [...], "projects": [...], "at"}`` — the people (ids or
+  names) and projects (Brain ids) the person wants to hear about (design §8.2 D), set on
+  the Bot page;
 - ``proposals/<id>.json`` an SOP change the Bot proposed (written by the executor),
   shown whole on the Bot page until the person accepts it; accepting names the hash of the
   text shown, and the SOP is written by a rename, never through a link;
@@ -38,6 +42,7 @@ Files are replaced whole (temp file + rename), so a reader never sees half of on
 Public: ``bots_root``, ``bot_store_dir``, ``get_policy``, ``set_policy``, ``get_goal``,
 ``set_goal``, ``GoalError``, ``brain_visibility``, ``all_visibility``,
 ``set_brain_visibility``, ``VISIBILITIES``, ``get_accepted``, ``accept``, ``AcceptError``,
+``get_watch``, ``set_watch``, ``WatchError``,
 ``is_paused``, ``set_paused``, ``resumed_at``, ``add_proposal``, ``list_proposals``
 (each with the ``sha`` of its text), ``sha256_file``.
 """
@@ -298,6 +303,43 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
     if proposal_id is not None:
         _mark_proposal(bot_id, proposal_id, now)
     return record
+
+
+# ── watch list ───────────────────────────────────────────────────────────────
+
+MAX_WATCH = 50
+WATCH_CHARS = 100
+
+
+class WatchError(ValueError):
+    """Why a watch list was not accepted."""
+
+
+def get_watch(bot_id: str) -> dict:
+    """``{"people": [...], "projects": [...]}``; both empty when none was set."""
+    data = _read_json(bot_store_dir(bot_id) / "watch.json")
+    data = data if isinstance(data, dict) else {}
+    return {k: [str(v) for v in data.get(k) or [] if isinstance(v, str) and v]
+            for k in ("people", "projects")}
+
+
+def set_watch(bot_id: str, raw: Any) -> dict:
+    """Replace the watch list. Raises WatchError (nothing written)."""
+    if not isinstance(raw, dict) or set(raw) - {"people", "projects"}:
+        raise WatchError("a watch list holds people and projects")
+    out: dict[str, list[str]] = {}
+    for key in ("people", "projects"):
+        values = raw.get(key) or []
+        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            raise WatchError(f"{key} is a list of names")
+        clean = list(dict.fromkeys(" ".join(v.split()) for v in values if v.strip()))
+        if len(clean) > MAX_WATCH:
+            raise WatchError(f"at most {MAX_WATCH} {key}")
+        if any(len(v) > WATCH_CHARS for v in clean):
+            raise WatchError(f"a name is at most {WATCH_CHARS} characters")
+        out[key] = clean
+    _write_json(bot_store_dir(bot_id) / "watch.json", {**out, "at": _now()})
+    return out
 
 
 # ── paused ───────────────────────────────────────────────────────────────────

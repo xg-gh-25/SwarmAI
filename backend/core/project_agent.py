@@ -6,7 +6,9 @@ The Project Agent tells a Hive run how to do one Brain's work (design
 docs/design/2026-11-01-project-agent-simple.md). A Brain has ONE definition; the kinds
 of work inside it are **modes** (when, repos, tools, setup, validations, skills). Shared:
 ``identity.summary``, ``watches``, ``gates.enforce`` (a mode only adds gates),
-``intake.repos``, ``default_mode``.
+``intake.repos``, ``intake.aliases`` (names the person writes that mean this Brain — a
+customer, a system, a person — matched word for word by a Bot next to its reader's
+choice, design 2026-11-27-bots §5; a redraft keeps them), ``default_mode``.
 
 It lives next to bindings.yaml as ``project-agent.yaml``. The standard one is written
 when the Brain is created and drafted from its knowledge (core/project_agent_draft);
@@ -327,6 +329,10 @@ def validate(doc: Any, project_dir: Optional[Path] = None) -> list[str]:
                 out.append(f"{where}.repos {outside} are not in intake.repos")
     if d.get("default_mode") not in ids:
         out.append(f"default_mode {d.get('default_mode')!r} is not one of the modes")
+    aliases = (d.get("intake") or {}).get("aliases") if isinstance(d.get("intake"), dict) else None
+    if aliases is not None and (not isinstance(aliases, list)
+                                or not all(isinstance(a, str) and a.strip() for a in aliases)):
+        out.append("intake.aliases is a list of names")
 
     if project_dir is not None:
         out.extend(_reference_problems(d, Path(project_dir)))
@@ -517,6 +523,7 @@ def load_project_agent(project_dir: Path) -> dict[str, Any] | None:
         "reservedForHuman": sorted(RESERVED_ACTIONS),
         "gates": _str_list((d.get("gates") or {}).get("enforce")),
         "repos": _str_list(intake.get("repos")),
+        "aliases": _str_list(intake.get("aliases")),
         "modes": modes,
         "defaultMode": d.get("default_mode"),
         "validations": default["validations"] if default else [],

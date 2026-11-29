@@ -112,6 +112,14 @@ class TargetOut(BaseModel):
     can_send: bool
 
 
+class DraftEvidence(BaseModel):
+    """A fact a Bot's research found for this reply, and the Brain unit it came from
+    (both empty when it has no Brain source)."""
+    text: str
+    brain: str = ""
+    unit: str = ""
+
+
 class DraftOut(BaseModel):
     id: str
     item_id: str
@@ -119,6 +127,8 @@ class DraftOut(BaseModel):
     lang: str = ""
     note: str = ""               # "参考了你和周琳的 6 条往来"
     created_at: str
+    #: the research notes of a draft a Bot prepared ahead (design 2026-11-27-bots §8.2 B)
+    evidence: list[DraftEvidence] = []
 
 
 class SendRequest(BaseModel):

@@ -1,10 +1,12 @@
 """Bots API (design docs/design/2026-11-27-bots.md §3, §9): the Bots page and its changes.
 
 Reads (any caller): ``GET /api/bots`` (each Bot with its status), ``GET /api/bots/{id}``
-(definition, goal, policy, acceptance, status, the ledger summary and the proposals
-waiting), ``GET /api/bots/brain-visibility`` (every Brain's mark).
+(definition, goal, policy, acceptance, status, the ledger summary, the watch list, the
+weekly report (``core.bots.report``) and the proposals waiting),
+``GET /api/bots/brain-visibility`` (every Brain's mark).
 
-Changes, one route each: ``PUT /{id}/policy``, ``PUT /{id}/goal``, ``POST /{id}/accept``
+Changes, one route each: ``PUT /{id}/policy``, ``PUT /{id}/goal``, ``PUT /{id}/watch`` (the
+people and projects the person wants to hear about), ``POST /{id}/accept``
 (the SOP and measure scripts as they are, or a proposed SOP whose text hash the page
 showed), ``POST /{id}/escalations/{escalation}/close`` (the person answered what the Bot
 asked), ``POST /{id}/loops/{item}/close`` (the person closed an open loop, design §8.2 C),
@@ -48,6 +50,11 @@ class AcceptIn(BaseModel):
     proposal_id: Optional[str] = Field(None, max_length=64)
     #: the sha256 of the proposal text the page showed: only that text is accepted
     proposal_sha: Optional[str] = Field(None, max_length=64)
+
+
+class WatchIn(BaseModel):
+    people: list[str] = Field(default_factory=list, max_length=50)
+    projects: list[str] = Field(default_factory=list, max_length=50)
 
 
 class CloseIn(BaseModel):
@@ -116,6 +123,7 @@ def _list() -> list[dict]:
 
 def _detail(bot_id: str) -> dict:
     from core.bots import ledger, loops, store
+    from core.bots.report import weekly_report
     from core.bots.definition import load_bot
     from core.bots.policy import policy_to_dict
     ws = _workspace()
@@ -134,6 +142,8 @@ def _detail(bot_id: str) -> dict:
         "accepted": {"sop_sha": (accepted.get("sop") or {}).get("sha"),
                      "at": accepted.get("at"), "scripts": accepted.get("scripts") or {}},
         "paused": store.is_paused(bot_id),
+        "watch": store.get_watch(bot_id),
+        "report": weekly_report(bot_id),
         "summary": {k: summary[k] for k in ("last_wakes", "measures", "last_measures",
                                             "failure_streak", "open_items",
                                             "open_escalations")},
@@ -204,6 +214,19 @@ async def put_goal(bot_id: str, body: GoalIn, request: Request,
     except store.GoalError as exc:
         raise HTTPException(status_code=422, detail={"code": "goal_not_verified", "message": str(exc)})
     return {"goal": goal}
+
+
+@router.put("/{bot_id}/watch")
+async def put_watch(bot_id: str, body: WatchIn, request: Request,
+                    user_action: Optional[str] = _UA) -> dict:
+    await _require_desktop_ui(request, user_action)
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import store
+    try:
+        watch = await _nav(store.set_watch, bot_id, body.model_dump())
+    except store.WatchError as exc:
+        raise HTTPException(status_code=422, detail={"code": "invalid_watch", "message": str(exc)})
+    return {"watch": watch}
 
 
 @router.post("/{bot_id}/accept")

@@ -5769,7 +5769,9 @@
         "movedToAware": "Moved to Good to know. Fewer like it will land here.",
         "muted": "Messages from {{who}} no longer go to Waiting on you",
         "proposedBack": "← Sent",
-        "proposedEmpty": "No drafts left to approve"
+        "proposedEmpty": "No drafts left to approve",
+        "evidence": "What your Bot found for this reply",
+        "evidenceUnsourced": "no Brain source"
       },
       "refusal": {
         "targetChanged": "Who this reaches has changed. Check the new recipients above, then send again.",
@@ -6171,7 +6173,7 @@
       "actionsHeld_other": "{{count}} prepared for you",
       "actionsRefused_one": "{{count}} refused",
       "actionsRefused_other": "{{count}} refused",
-      "setup": "Policy, runtime and SOP",
+      "setup": "Policy, watch list, runtime and SOP",
       "runtime": "Runtime",
       "inputs": "Inputs: {{inputs}}",
       "triggers": "Wakes on: {{triggers}}",
@@ -6185,7 +6187,20 @@
       "acceptedAt": "Accepted {{time}}.",
       "notAccepted": "Not accepted yet.",
       "accept": "Accept them as they are now",
-      "escalationDone": "Done"
+      "escalationDone": "Done",
+      "measure_handled_by_hand_share": "Handled by hand (no Bot draft)",
+      "measure_misrouted": "Replied, but not in Waiting for reply",
+      "measure_stored_p90_s": "Arrival → in the Inbox (p90)",
+      "measure_draft_ready_p90_s": "Arrival → draft ready (p90)",
+      "measure_sent_unedited_share": "Bot drafts sent unedited",
+      "reportWeek": "This week — wakes: {{wakes}}, drafts prepared: {{drafts}}, messages to you: {{messages}} (the day's list: {{digests}}).",
+      "reportFailed_one": "{{count}} wake failed.",
+      "reportFailed_other": "{{count}} wakes failed.",
+      "watch": "Watching",
+      "watchHint": "People (their Slack id or name) and projects (Brain names) you want to hear about even when no reply is needed. Separate them with commas.",
+      "watchPeople": "People",
+      "watchProjects": "Projects",
+      "saveWatch": "Save the watch list"
     }
   },
   "sessionRuns": {

@@ -20,9 +20,11 @@ One pull of a source:
 1. ``whoami`` and ``can_send``, then ``pull(cursor)``.
 2. ``find_sent`` for each ``unknown`` send of the source (``send.reconcile_unknown``).
 3. Each message: the person's own (``Identity.is_me``) is never stored; it closes the open
-   REPLY / PROPOSED items of its thread received at or before it (``replied``), and goes,
-   in memory only, to the Bots' open loops (``core.inbox.open_loops.hand_off``, with the
-   others' messages of a conversation source, without their text). Any other
+   REPLY / PROPOSED items of its thread received at or before it (``replied``), after a
+   ``replied`` owner-feedback row is written for each open item it answers, any lane
+   (``core.inbox.feedback``), and goes, in memory only, to the Bots' open loops
+   (``core.inbox.open_loops.hand_off``, with the others' messages of a conversation
+   source, without their text). Any other
    gets ``triage.rule_lane`` and is stored (one row per ``(source_id, external_id)``); new
    items and items an earlier batch did not cover go to ``triage.triage`` in batches, each
    candidate id being the item's row id. The answer's lane is applied, never below the
@@ -49,6 +51,9 @@ pull before the model is called; its meta gets ``floor_reason`` so the list can 
 Removing a source (``remove_source``) takes the pull lock, so no pull of it is half-way
 when its rows go and none writes items for it afterwards.
 
+Each cycle also writes an ``ignored`` owner-feedback row for every REPLY item left open two
+days (``feedback.sweep_ignored``).
+
 The first pull after 07:00 local each day also writes the trend summary
 (``trends.summarize`` over the last 24 h of TREND items).
 
@@ -68,7 +73,7 @@ import logging
 from datetime import datetime, time as dtime, timedelta
 from typing import Optional
 
-from core.inbox import send, store, triage, trends
+from core.inbox import feedback, send, store, triage, trends
 from core.inbox.models import Candidate, Lane, Message, SourceCategory, SourceHealth, TriageResult
 from core.inbox.sources.base import SourceAuthError
 from core.inbox.sources.common import RateLimited
@@ -277,6 +282,8 @@ async def run_cycle(at: Optional[datetime] = None) -> int:
         pulled += 1
     if pulled:
         kick_summary()
+    # REPLY items left unanswered for two days (core.inbox.feedback): one query a cycle
+    await feedback.sweep_ignored()
     return pulled
 
 
@@ -478,6 +485,8 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
     closed = 0
     stamp = store.ts(store.now())
     for msg in own:
+        # what the person answered, before it closes (core.inbox.feedback: the Bot's measures)
+        await feedback.record_thread_replied(sid, msg.thread.key(), store.ts(msg.received_at))
         closed += await db.inbox_close_thread(sid, msg.thread.key(), store.ts(msg.received_at), stamp)
     # the Bots' open loops (core.inbox.open_loops; design 2026-11-27-bots §8.2 C): the
     # person's own messages with their text, in memory only, the others' without it
@@ -487,9 +496,11 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
         handed = await hand_off(sid, me, own, [m for m, _l, _f in kept])
     triaged = await _triage(sid, candidates, quiet) if candidates else 0
     new_items = sum(1 for _i, ins in stored.values() if ins)
-    if new_items or closed or handed:
+    if new_items or closed or triaged or handed:
         # the Bots that wake on the Inbox (core.bots.triggers; design 2026-11-27-bots §4):
-        # returns at once, the wake runs in its own task
+        # new items, items the person answered, or items a triage answer moved (an item a
+        # failed triage left behind is triaged at a later pull). Returns at once, the wake
+        # runs in its own task
         from core.bots.triggers import input_event
         input_event("inbox")
     return {"stored": new_items, "closed": closed, "triaged": triaged, "own": len(own)}

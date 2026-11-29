@@ -115,6 +115,8 @@ export interface DraftOut {
   lang: string;
   note: string;
   created_at: string;
+  /** The research notes of a draft a Bot prepared ahead, each with its Brain unit. */
+  evidence?: Array<{ text: string; brain: string; unit: string }>;
 }
 
 export interface SendRequest {

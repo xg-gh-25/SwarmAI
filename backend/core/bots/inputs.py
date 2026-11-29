@@ -3,24 +3,38 @@
 The runner, reader, research and executor never know which channel a thread came
 from. An input kind is declared here (``INPUT_KINDS``, so a definition can be checked
 before any adapter is loaded) and its adapter is registered by the code that owns the
-channel (B3 registers the Inbox's). With no adapter registered an input has nothing
+channel (``core.inbox.bot_input.install`` registers the Inbox's). With no adapter registered an input has nothing
 pending, so a Bot on it stays quiet.
 
 An adapter answers four things:
 
 - ``pending(bot_id, cursor)`` -> ``(threads, cursor)``: the threads with something new
   since *cursor* (the value it returned last time, kept in the Bot's ledger, None the
-  first time). The runner saves the new cursor only when the wake that used it ended
-  well, so a failed wake sees the same threads again;
+  first time). The runner saves the new cursor unless the wake failed in its reader or
+  research step (then the next wake sees the same threads again); a wake that failed only
+  because another input could not be read still saves it;
 - ``personal_facts(thread, kinds)`` -> ``[PersonalFact]``: the person's own facts about a
   thread (``org-chart``, ``counterpart-history``), only of the kinds the policy lists;
   each one the executor puts into the research context is recorded in the ledger;
 - ``draft_reply(thread, notes)`` -> a short result line: prepare a reply in the app
-  (B3: ``core.inbox.drafts.make_draft`` with the research notes); it never sends;
+  (the Inbox: ``core.inbox.drafting.prepare_draft`` with the research notes); it never sends;
 - ``close_item(thread)`` -> a short result line: mark the thread's item done in the app.
 
+Two more an adapter may have (the runner looks them up with ``getattr``):
+
+- ``measures(bot_id)`` -> ``{name: number | None}``: the input's own measures, computed by
+  product code from the input's own records (the Inbox's: design §8.5). The runner
+  records them with the Bot's accepted measure scripts on every wake;
+- ``must_handle(limit)`` -> ``[DigestItem]``: what needs the person today on this input,
+  ranked, at most *limit*: the Bot's digest (design §8.2 A).
+
+A thread carries the input's own facts about it (``BotThread.facts``: who, the thread,
+when, the lane, ``needs_reply``), read from the input's records, not from a model. The
+runner keeps them next to the reader's facts, and the reader can never turn an input's
+``needs_reply`` off.
+
 Public: ``INPUT_KINDS``, ``Participant``, ``BotMessage``, ``BotThread``,
-``PersonalFact``, ``InputAdapter``, ``register``, ``adapter_for``.
+``PersonalFact``, ``DigestItem``, ``InputAdapter``, ``register``, ``adapter_for``.
 """
 from __future__ import annotations
 
@@ -60,6 +74,7 @@ class BotThread:
     participants: tuple[Participant, ...] = ()
     public: bool = False
     ref: dict = field(default_factory=dict)     # the adapter's own handle, opaque here
+    facts: dict = field(default_factory=dict)   # the input's own facts (module docstring)
 
     @property
     def external(self) -> bool:
@@ -76,6 +91,18 @@ class PersonalFact:
     kind: str       # one of policy.PERSONAL_KINDS
     ref: str        # what it is about, for the ledger (an id, never the text)
     text: str
+
+
+@dataclass(frozen=True)
+class DigestItem:
+    """One thing that needs the person today (``must_handle``): the thread id (the same
+    id ``pending`` gives it), who, the reason in one line, a due date or '' and the action
+    (``reply`` / ``look``). ``must_handle`` returns them in rank order."""
+    thread: str
+    who: str
+    reason: str
+    due: str = ""
+    action: str = "reply"
 
 
 class InputAdapter(Protocol):

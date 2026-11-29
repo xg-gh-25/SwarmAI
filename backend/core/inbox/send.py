@@ -44,7 +44,7 @@ import logging
 from dataclasses import asdict
 from typing import Any, Optional
 
-from core.inbox import store
+from core.inbox import feedback, store
 from core.inbox.models import (
     ItemState,
     ReplyTarget,
@@ -274,6 +274,7 @@ async def _record(row: dict, item: dict, status: str, fields: dict) -> dict:
         await db.inbox_update_send(row["id"], stamp, expect_status=SendStatus.RESERVED.value,
                                    status=status, **fields)
     if status == SendStatus.SENT.value:
+        await _owner_replied(item)
         await _mark_replied(item)
         await _edit_feedback(row, item)
     logger.info("inbox.send id=%s item=%s status=%s", row["id"], row["item_id"], status)
@@ -294,8 +295,20 @@ async def _mark_replied(item: dict) -> None:
         await db.inbox_close_thread(item["source_id"], item["thread_key"], item["received_at"], stamp)
 
 
+async def _owner_replied(item: dict) -> None:
+    """``replied`` owner feedback (core.inbox.feedback) for what this send answers, before
+    ``_mark_replied`` closes it: the item, and for a thread item the earlier items of its
+    thread that send closes too."""
+    if item.get("lane") == "proposed":
+        await feedback.record(item, "replied", origin="inbox")
+    else:
+        await feedback.record_thread_replied(item["source_id"], item["thread_key"],
+                                             item["received_at"], origin="inbox")
+
+
 async def _edit_feedback(row: dict, item: dict) -> None:
-    """The person changed the draft before sending: one ``edit_sent`` feedback row."""
+    """The person changed the draft before sending: one ``edit_sent`` feedback row, and an
+    ``edited`` owner-feedback row."""
     from database import db
     if not row.get("draft_id"):
         return
@@ -305,6 +318,7 @@ async def _edit_feedback(row: dict, item: dict) -> None:
             "id": store.new_id("fb"), "item_id": item["id"], "source_id": item["source_id"],
             "action": "edit_sent", "from_lane": item["lane"], "to_lane": item["lane"],
             "created_at": store.ts(store.now())})
+        await feedback.record(item, "edited", origin="inbox")
 
 
 def _err(exc: BaseException) -> str:
@@ -399,5 +413,6 @@ async def reconcile_unknown(source_row: dict, source: Source) -> int:
                                             status=SendStatus.SENT.value, **fields)
         if ok:
             settled += 1
+            await _owner_replied(item)
             await _mark_replied(item)
     return settled

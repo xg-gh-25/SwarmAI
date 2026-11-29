@@ -13,8 +13,12 @@
    aside), the thread activity queued for its open loops (``loops.pending``), the loops
    due a reminder (``loops.reminders_due``), and its accepted measures. Nothing new and
    no measure changed: one ``quiet`` ledger record and the wake ends, without any model
-   call (so the usage ledger gets no row). Only a measure changed: a ``done`` record
-   with the values, still no model call.
+   call (so the usage ledger gets no row). Only a measure changed or a digest
+   is due: a ``done`` record (with the message, ``executor.send_wake_message``), still no
+   model call. The digest (``_digest``): on a timer wake, what needs the person today
+   (``InputAdapter.must_handle``); after the day's digest went out, the same list again
+   when its threads changed. The inputs' own measures (``InputAdapter.measures``) are
+   taken with the accepted ones.
 2b. **Open loops** (``core.bots.loops``): the queued activity read and turned into loop
    changes (``executor.run_loop_activity``: one tool-less reader call per thread with
    the person's own messages), then each due loop's one reminder of the day
@@ -22,17 +26,26 @@
    (``quiet`` when it changed nothing: a read or reminder that failed and is tried again
    is no change; a thread given up on after ``loops.READ_ATTEMPTS`` is). A reader failure on a thread never fails the
    wake. Research of an external group sees only the loops of its own threads.
-3. **Reader** (``core.bots.reader``): one tool-less structured call per thread.
+3. **Reader** (``core.bots.reader``): one tool-less structured call per thread. The
+   input's own facts are kept next to the reader's (``facts.input``), and a thread the
+   input says waits on a reply keeps ``needs_reply`` whatever the reader answered. A
+   Brain whose ``intake.aliases`` names something in the thread is added to its
+   ``projects`` (``research.alias_matches``), next to the reader's choice. Threads of the
+   people and projects the person watches (``store.get_watch``) go into the wake's message.
 4. **Research** (``core.bots.research``): one sealed read-only session per group of
    threads sharing the same allowed Brains and recipient class, with the executor's
    recall and the personal facts the policy lists (never for an external or public
    thread).
 5. **Executor** (``core.bots.executor``): every proposed action decided by the policy;
    then one ``wake`` ledger record with the facts, every context unit, the actions, the
-   measures and, when the wake did not fail, the new input cursors.
+   measures and the new input cursors.
 
-Any failure ends the wake as ``failed`` with the reason and what the research context
-held so far; the cursors are not saved, so the next wake sees the same threads. Failed
+Any failure (an input whose ``pending`` cannot be read, the reader, research) ends the
+wake as ``failed`` with the reason and what the research context held so far. A reader
+or research failure saves no cursor, so the next wake sees the same threads; a wake that
+failed only because an input could not be read keeps the new cursors of the inputs it
+did read (the broken one keeps its old one). The day's digest needs no model and still
+goes out, alone, on a failed wake. Failed
 wakes in a row make the Bot ``failing`` (``ledger.FAILURE_STREAK``): it stops waking until
 the person resumes it, and shows one BLOCKING Needs You item
 (``attention_authority._collect_bots``).
@@ -96,7 +109,8 @@ def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition]
 
 
 def _load(workspace: Path, bot_id: str) -> tuple:
-    """(definition, status, ledger summary, policy, goal words, accepted, ledger records).
+    """(definition, status, ledger summary, policy, goal words, accepted, watch list,
+    ledger records).
     Blocking."""
     from core.bots import store
     defn = load_bot(workspace, bot_id)
@@ -104,7 +118,78 @@ def _load(workspace: Path, bot_id: str) -> tuple:
     summary = ledger.summary(bot_id, records, since=store.resumed_at(bot_id))
     return (defn, bot_status(workspace, bot_id, defn, summary), summary,
             store.get_policy(bot_id), (store.get_goal(bot_id) or {}).get("said", ""),
-            store.get_accepted(bot_id), records)
+            store.get_accepted(bot_id), store.get_watch(bot_id), records)
+
+
+#: the most items a digest lists (design §8.2 A: 3 to 5)
+DIGEST_ITEMS = 5
+
+
+def _local_day(at: object) -> str:
+    try:
+        return datetime.fromisoformat(str(at)).astimezone().date().isoformat()
+    except ValueError:
+        return ""
+
+
+async def _digest(adapters: list, trigger: dict, summary: dict, today: date) -> Optional[dict]:
+    """The digest due on this wake, or None: on a timer wake the list of what needs the
+    person today, and on a later wake of a day whose timer wake delivered none (it failed,
+    or the message did not go out) that list still; once the day's digest went out, the
+    list again when its threads changed. No model call."""
+    last = summary.get("last_digest") or {}
+    day = today.isoformat()
+    timer = trigger.get("kind") == "timer" or (
+        last.get("day") != day and _local_day(summary.get("last_timer_at")) == day)
+    if not timer and last.get("day") != day:
+        return None
+    items: list = []
+    for adapter in adapters:
+        fn = getattr(adapter, "must_handle", None)
+        if not callable(fn):
+            continue
+        try:
+            items.extend(await fn(DIGEST_ITEMS))
+        except Exception:  # noqa: BLE001 — no digest from this input this time
+            logger.warning("bots: must_handle failed", exc_info=True)
+    items = items[:DIGEST_ITEMS]
+    if not items:
+        return None
+    if timer:
+        return {"kind": "morning", "day": today.isoformat(), "items": items}
+    if {it.thread for it in items} == set(last.get("threads") or []):
+        return None
+    return {"kind": "update", "day": today.isoformat(), "items": items}
+
+
+async def _input_measures(adapters: list, bot_id: str) -> tuple[dict, dict]:
+    values: dict = {}
+    notes: dict = {}
+    for adapter in adapters:
+        fn = getattr(adapter, "measures", None)
+        if not callable(fn):
+            continue
+        try:
+            values.update(await fn(bot_id))
+        except Exception as exc:  # noqa: BLE001 — the wake goes on without them
+            logger.warning("bots: input measures of %s failed", bot_id, exc_info=True)
+            notes["input"] = f"input measures failed ({type(exc).__name__})"
+    return values, notes
+
+
+def _input_failure(errors: dict) -> str:
+    return "an input could not be read: " + ", ".join(f"{k} ({v})" for k, v in sorted(errors.items()))
+
+
+def _watched(thread, facts: dict, watch: dict) -> bool:
+    """Whether a thread is about someone or something the person watches: a participant
+    (not the person) whose id or name is on the list, or a Brain of its facts."""
+    people = {p.casefold() for p in watch.get("people") or []}
+    projects = set(watch.get("projects") or [])
+    if any(not p.is_owner and (p.id.casefold() in people or (p.name and p.name.casefold() in people))
+           for p in thread.participants):
+        return True
+    return bool(projects & set(facts.get("projects") or []))
 
 
 def _due(items: list[dict], today: date) -> list[dict]:
@@ -134,7 +219,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     from core.bots.policy import OWNER_ONLY
     from core.bots.reader import read_thread
 
-    defn, status, summary, policy, goal, accepted, records = await executors.run_in(
+    defn, status, summary, policy, goal, accepted, watch, records = await executors.run_in(
         "bots", _load, workspace, bot_id)
     if status.state in (NOT_STARTED, PAUSED, FAILING) or policy is None:
         logger.info("bots: %s not woken (%s: %s)", bot_id, status.state, status.reason)
@@ -143,12 +228,19 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     base = {"wake": wake_id, "trigger": dict(trigger)}
 
     # ① pre-check: no model call
-    threads, cursors = [], {}
+    threads, cursors, adapters = [], {}, []
+    input_errors: dict[str, str] = {}
     for kind in defn.inputs:
         adapter = adapter_for(kind)
         if adapter is None:
             continue
-        found, cursor = await adapter.pending(bot_id, summary["cursors"].get(kind))
+        adapters.append(adapter)
+        try:
+            found, cursor = await adapter.pending(bot_id, summary["cursors"].get(kind))
+        except Exception as exc:  # noqa: BLE001 — that input waits for the next wake; its cursor stays
+            logger.warning("bots: %s input %s has nothing readable now", bot_id, kind, exc_info=True)
+            input_errors[kind] = type(exc).__name__
+            continue
         threads.extend(found)
         cursors[kind] = cursor
     due = _due(summary["open_items"], today)
@@ -158,27 +250,41 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     reminders = loops.reminders_due(records, summary["open_items"], now)
     measures, measure_notes = await executors.run_in("bots", executor.run_measures, workspace,
                                                      defn, accepted)
+    input_values, input_notes = await _input_measures(adapters, bot_id)
+    measures, measure_notes = {**measures, **input_values}, {**measure_notes, **input_notes}
+    if input_errors:
+        # recorded, and the wake counts as failed (an input that stays broken makes the Bot
+        # failing: Needs You shows it); the digest still goes out
+        base["input_errors"] = input_errors
     changed = bool(measures) and measures != summary["last_measures"]
-    if not threads and not due and not activity and not reminders:
-        outcome = "done" if changed else "quiet"
-        executor.record(bot_id, "wake", **base, outcome=outcome,
-                        reason="measures changed" if changed else "nothing new",
-                        measures=measures, measure_notes=measure_notes, cursors=cursors)
-        return outcome
-
+    digest = await _digest(adapters, trigger, summary, today)
     by_id = {t.id: t for t in threads}
     ctx = executor.WakeContext(bot_id=bot_id, definition=defn, policy=policy,
                                workspace=workspace, wake_id=wake_id, today=today,
-                               threads=by_id, open_items=summary["open_items"])
+                               threads=by_id, open_items=summary["open_items"],
+                               digest=digest, told=dict(summary.get("told") or {}))
+    if not threads and not due and not activity and not reminders:
+        dm = await executor.send_wake_message(ctx) if digest else None
+        outcome = "done" if changed or dm else "quiet"
+        reason = ("the digest" if dm else "") or ("measures changed" if changed else "nothing new")
+        if input_errors:
+            outcome, reason = "failed", _input_failure(input_errors)
+        executor.record(bot_id, "wake", **base, outcome=outcome, reason=reason,
+                        measures=measures, measure_notes=measure_notes, cursors=cursors, dm=dm)
+        return outcome
+
     context: dict[str, list] = {"units": [], "personal": [], "cognition": [], "reads": [],
                                 "sessions": []}
     thread_rows = [{"thread": t.id, "input": t.input, "external": t.external} for t in threads]
     loop_rows: list[dict] = []
 
-    def failed(reason: str) -> str:
+    async def failed(reason: str) -> str:
+        # the day's digest needs no model: it still goes out (alone) when a step failed
+        ctx.notify, ctx.watched = [], []
+        dm = await executor.send_wake_message(ctx) if ctx.digest else None
         executor.record(bot_id, "wake", **base, outcome="failed", reason=reason[:300],
                         threads=thread_rows, facts=ctx.facts, context=context, loops=loop_rows,
-                        measures=measures, measure_notes=measure_notes)
+                        measures=measures, measure_notes=measure_notes, dm=dm)
         return "failed"
 
     # ②b open loops: the queued activity, then the reminders due (no research). A reader
@@ -193,24 +299,41 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         # wake is quiet; a thread given up on is one (the person sees it on the page)
         changes = loops.changed(loop_rows)
         not_done = len(loop_rows) - len(changes)
-        outcome = "done" if changes or changed else "quiet"
+        # the day's digest goes out on a loop-only wake too (it needs no model)
+        dm = await executor.send_wake_message(ctx) if digest else None
+        outcome = "done" if changes or changed or dm else "quiet"
         reason = (f"{len(changes)} open-loop change(s)" if changes else
+                  "the digest" if dm else
                   "measures changed" if changed else "no open-loop change")
         if not_done:
             reason += f"; {not_done} not done"
+        if input_errors:
+            outcome, reason = "failed", _input_failure(input_errors)
         executor.record(bot_id, "wake", **base, outcome=outcome, reason=reason,
                         loops=loop_rows, measures=measures, measure_notes=measure_notes,
-                        cursors=cursors)
+                        cursors=cursors, dm=dm)
         return outcome
 
     # ② reader
     catalog = await executors.run_in("bots", research.brain_catalog, workspace)
+    aliases = await executors.run_in("bots", research.brain_aliases, workspace) if threads else {}
     for t in threads:
         try:
-            ctx.facts[t.id] = await read_thread(t, catalog)
+            facts = await read_thread(t, catalog)
         except Exception as exc:  # noqa: BLE001 — recorded; the streak counts it
             logger.warning("bots: %s reader failed on %s", bot_id, t.id, exc_info=True)
-            return failed(f"reading a thread failed ({type(exc).__name__})")
+            return await failed(f"reading a thread failed ({type(exc).__name__})")
+        named = [b for b in research.alias_matches(t, aliases)
+                 if b in catalog and b not in facts["projects"]]
+        if named:
+            facts["projects"] = [*facts["projects"], *named]
+            facts["alias_projects"] = named
+        if t.facts:
+            facts["input"] = dict(t.facts)
+            if t.facts.get("needs_reply"):
+                facts["needs_reply"] = True     # the reader never turns the input's off
+        ctx.facts[t.id] = facts
+    ctx.watched = [t.id for t in threads if _watched(t, ctx.facts[t.id], watch)]
 
     # ③ research, one sealed session per group
     snapshot = await executors.run_in("bots", store.all_visibility)
@@ -252,7 +375,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         except research.ResearchFailed as exc:
             for key in context:
                 context[key].extend(exc.context.get(key) or [])
-            return failed(f"research failed: {exc.why}")
+            return await failed(f"research failed: {exc.why}")
         for key in context:
             context[key].extend(result.context.get(key) or [])
         group_ids = {t.id for t in group.threads}
@@ -269,10 +392,11 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
 
     # ⑤ executor
     rows = await executor.execute_actions(ctx, proposals)
-    executor.record(bot_id, "wake", **base, outcome="done",
-                    reason=f"{len(threads)} thread(s), {len(due)} due item(s)",
+    executor.record(bot_id, "wake", **base, outcome="failed" if input_errors else "done",
+                    reason=_input_failure(input_errors) if input_errors else
+                    f"{len(threads)} thread(s), {len(due)} due item(s)",
                     threads=thread_rows, facts=ctx.facts, brains=sorted({b for g in groups for b in g.brains}),
                     context=context, notes=sum(len(v) for v in ctx.notes.values()),
                     actions=rows, loops=loop_rows, measures=measures, measure_notes=measure_notes,
-                    cursors=cursors)
-    return "done"
+                    cursors=cursors, dm=ctx.dm)
+    return "failed" if input_errors else "done"

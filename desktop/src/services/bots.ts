@@ -2,9 +2,10 @@
  * Bots API client (backend routers/bots.py; design docs/design/2026-11-27-bots.md).
  *
  * Reads: the Bot list, one Bot's page (definition, goal, policy, acceptance, status, its
- * ledger summary and open loops) and every Brain's visibility mark. Changes (policy, goal,
- * accept, closing what the Bot asked or an open loop, pause/resume, a Brain's visibility)
- * carry X-Swarm-User-Action; the backend also checks
+ * ledger summary, open loops, its watch list and its weekly report) and every Brain's
+ * visibility mark. Changes (policy, goal, the watch list, accept, closing what the Bot
+ * asked or an open loop, pause/resume, a Brain's visibility) carry X-Swarm-User-Action;
+ * the backend also checks
  * that the caller is this desktop app, not a process SwarmAI started.
  *
  * Types mirror the backend's JSON in snake_case.
@@ -65,6 +66,25 @@ export interface OpenLoop {
   title: string;
 }
 
+/** The people (ids or names) and projects (Brain ids) the person wants to hear about. */
+export interface WatchList {
+  people: string[];
+  projects: string[];
+}
+
+/** The last 7 days of the Bot's ledger (backend core/bots/report.py). */
+export interface WeeklyReport {
+  days: number;
+  since: string;
+  wakes: { quiet: number; done: number; failed: number };
+  threads: number;
+  actions: Record<string, { allow: number; hold: number; refuse: number }>;
+  drafts: number;
+  messages: number;
+  digests: number;
+  measures: Record<string, { first: number; last: number; n: number }>;
+}
+
 export interface BotDetail extends BotCard {
   definition: {
     inputs: string[];
@@ -77,6 +97,8 @@ export interface BotDetail extends BotCard {
   policy: BotPolicy | null;
   accepted: { sop_sha: string | null; at: string | null; scripts: Record<string, string> };
   paused: boolean;
+  watch?: WatchList;
+  report?: WeeklyReport | null;
   summary: {
     last_wakes: WakeRecord[];
     measures: Record<string, Array<{ at: string; value: number }>>;
@@ -109,6 +131,9 @@ export const botsService = {
   },
   async setPolicy(id: string, policy: unknown): Promise<void> {
     await api.put(`/bots/${enc(id)}/policy`, { policy }, ua('policy'));
+  },
+  async setWatch(id: string, watch: WatchList): Promise<void> {
+    await api.put(`/bots/${enc(id)}/watch`, watch, ua('watch'));
   },
   /** Accept the SOP and measure scripts as they are, or a proposed SOP: then *sha* is the
    *  hash of the text the page showed, and only that text is accepted. */

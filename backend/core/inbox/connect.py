@@ -21,7 +21,9 @@ Design: ``docs/design/2026-11-20-inbox.md`` §4 ("加一个渠道"). The routes 
   message and its ``fix``; nothing is stored. Options never carry a secret (a key that
   names one, or a value that looks like a credential, is refused; and ``source_out`` shows
   only an allowlist of options). The same identity on the same kind and backend is added
-  once.
+  once. Once it is stored, the Inbox Bot is created from its product template when the
+  person has none yet (``seed_inbox_bot``, design 2026-11-27-bots §8; it starts only once
+  its goal is written).
 - **Changing a source** (``update``): ``enabled``, ``interval_s``, and the options a person
   edits (Slack ``watched_channels``, mail ``extra_addresses``, any conversation source's
   ``quiet_senders``).
@@ -33,7 +35,8 @@ Design: ``docs/design/2026-11-20-inbox.md`` §4 ("加一个渠道"). The routes 
   text that would carry it.
 
 Key public symbols: ``ConnectRefused``, ``available``, ``add``, ``update``, ``remove``,
-``set_secret``, ``PROBE_TIMEOUT_S``, ``CACHE_TTL_S``.
+``set_secret``, ``seed_inbox_bot``, ``seed_if_connected``, ``PROBE_TIMEOUT_S``,
+``CACHE_TTL_S``.
 """
 from __future__ import annotations
 
@@ -377,7 +380,35 @@ async def add(kind: str, backend: str, options: Any, secrets: dict[str, str]) ->
             logger.debug("inbox: source close failed", exc_info=True)
     logger.info("inbox: source %s added (%s, %s)", source_id, kind, backend)
     runner.wake()
+    await seed_inbox_bot()
     return await db.inbox_get_source(source_id) or row
+
+
+async def seed_if_connected() -> None:
+    """At startup: when a conversation source is connected, the Inbox Bot exists
+    (``seed_inbox_bot``; a person who connected before Bots shipped gets it too)."""
+    from database import db
+    try:
+        rows = await db.inbox_list_sources()
+    except Exception as exc:  # noqa: BLE001 — tried again at the next start
+        logger.warning("inbox: sources unreadable for the Inbox Bot (%s)", type(exc).__name__)
+        return
+    if any(r["category"] == SourceCategory.CONVERSATION.value for r in rows):
+        await seed_inbox_bot()
+
+
+async def seed_inbox_bot() -> None:
+    """A conversation source is connected: every user gets the Inbox Bot from its product
+    template (``core.bots.templates.seed_inbox_bot``; it starts once the person writes its
+    goal). Never fails the connect."""
+    try:
+        from pathlib import Path
+
+        from config import get_swarmws
+        from core.bots.templates import seed_inbox_bot as seed
+        await store.run_blocking(seed, Path(get_swarmws()))
+    except Exception as exc:  # noqa: BLE001 — the source is connected all the same
+        logger.warning("inbox: the Inbox Bot could not be created (%s)", type(exc).__name__)
 
 
 # ── change, remove, secrets ───────────────────────────────────────────────────

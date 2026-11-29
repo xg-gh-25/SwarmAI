@@ -25,7 +25,7 @@ from core.inbox.models import (
 )
 from core.inbox.sources import base
 
-INBOX_TABLES = ("inbox_sources", "inbox_items", "inbox_drafts", "inbox_sends",
+INBOX_TABLES = ("inbox_sources", "inbox_items", "inbox_drafts", "inbox_sends", "inbox_owner_feedback",
                 "inbox_feedback", "inbox_trend_summaries")
 
 ME = Identity(ids=frozenset({"U_ME", "me@example.com"}), display="@me")

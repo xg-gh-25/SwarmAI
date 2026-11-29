@@ -19,8 +19,13 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   in), ``cognition`` ``[{brain, query_sha, units}]`` (each recall call), ``reads``
   ``[{tool, path}]`` (each file the session read), ``sessions`` (the research session
   ids), ``actions`` ``[{action, thread, verdict, reason, result}]``, ``measures``
-  ``{measure: number | null}``, ``cursors`` ``{input: cursor}`` (saved only on a wake
-  that did not fail);
+  ``{measure: number | null}``, ``cursors`` ``{input: cursor}`` (kept from a wake that did
+  not fail, or that failed only on ``input_errors``), ``dm`` — the wake's one message to the person
+  (``executor.send_wake_message``): ``{built, delivered, why, result, threads, told,
+  digest}`` with ``told`` ``{thread: facts sha}`` (each thread it told, and the facts it
+  told it with) and ``digest`` ``{kind: morning | update, day, threads}`` or null,
+  ``input_errors`` ``{input: error type}`` (an input whose ``pending`` failed: the wake is
+  ``failed``, and only the inputs it read have a cursor in it, which is kept);
 - ``open`` ``{item, thread, what, due}`` / ``close`` ``{item}`` — something the Bot keeps
   track of until it is closed (``due`` a date, ``YYYY-MM-DD`` or empty). An open loop
   (``core.bots.loops``) is an ``open`` record with ``loop`` (``promised`` | ``waiting``)
@@ -122,7 +127,9 @@ def summary(bot_id: str, records: Optional[list[dict]] = None,
     """What the page, the pre-check and Needs You read: the last wakes (newest first),
     each measure's series, the failure streak (failed wakes in a row, counting only those
     after *since*: the person resuming the Bot starts it again), open items and
-    escalations, the saved input cursors and the last measured values."""
+    escalations, the saved input cursors, the last measured values, what the delivered
+    messages told (``told``: thread -> facts sha), the last digest delivered and when the
+    last timer wake was (``last_timer_at``)."""
     records = read_ledger(bot_id) if records is None else records
     wakes = [r for r in records if r["kind"] == "wake"]
     streak = 0
@@ -133,14 +140,25 @@ def summary(bot_id: str, records: Optional[list[dict]] = None,
     series: dict[str, list[dict]] = {}
     last_measures: dict[str, Any] = {}
     cursors: dict[str, Any] = {}
+    told: dict[str, str] = {}
+    last_digest: Optional[dict] = None
     for r in wakes:
         for name, value in (r.get("measures") or {}).items():
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 series.setdefault(name, []).append({"at": r.get("at"), "value": value})
         if r.get("measures"):
             last_measures = dict(r["measures"])
-        if r.get("outcome") != "failed" and isinstance(r.get("cursors"), dict):
+        # a failed wake's cursors are not kept (it sees the same threads again), except the
+        # wake that failed only because an input could not be read: the inputs it did read
+        # keep theirs (the broken one has none in the record)
+        if (r.get("outcome") != "failed" or r.get("input_errors")) and isinstance(r.get("cursors"), dict):
             cursors.update(r["cursors"])
+        dm = r.get("dm")
+        if isinstance(dm, dict) and dm.get("delivered"):
+            if isinstance(dm.get("told"), dict):
+                told.update({str(k): str(v) for k, v in dm["told"].items()})
+            if isinstance(dm.get("digest"), dict):
+                last_digest = {**dm["digest"], "at": r.get("at")}
     return {
         "last_wakes": list(reversed(wakes[-LAST_WAKES:])),
         "measures": series,
@@ -149,6 +167,10 @@ def summary(bot_id: str, records: Optional[list[dict]] = None,
         "open_items": _open_items(records),
         "open_escalations": _open_escalations(records),
         "cursors": cursors,
+        "told": told,
+        "last_digest": last_digest,
+        "last_timer_at": next((r.get("at") for r in reversed(wakes)
+                               if (r.get("trigger") or {}).get("kind") == "timer"), None),
         "last_wake_at": wakes[-1].get("at") if wakes else None,
     }
 

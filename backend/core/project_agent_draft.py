@@ -596,6 +596,9 @@ def _merge(doc: dict[str, Any], old: dict[str, Any], proposal: dict[str, Any],
     intake = doc.setdefault("intake", {})
     if "handles" not in proposal and oi.get("handles"):
         intake["handles"] = oi["handles"]
+    if oi.get("aliases"):
+        # the person's own names for this Brain (core.bots.research.brain_aliases): never drafted
+        intake["aliases"] = oi["aliases"]
     if not intake:
         doc.pop("intake")
     if "watches" not in proposal and old.get("watches"):

@@ -3,23 +3,30 @@
 ``build_owner_dm`` is the one place a Bot's message to the person is made:
 
 - the recipient is the person's own id, from the owner resolver (``set_owner_resolver``;
-  B3 registers the Slack identity of the person's own Inbox source). It takes no
-  recipient argument: nothing a model proposed can choose who gets it;
+  ``core.inbox.bot_input`` registers the Slack user id of the person's own Inbox Slack
+  source). It takes no recipient argument: nothing a model proposed can choose who gets it;
 - the text is built from structured fields only (``DMItem``: who, what, due, the
   suggested action, a link that opens the thread in SwarmAI), each cut to
-  ``FIELD_CHARS`` on one line; a draft has no field to go in;
+  ``FIELD_CHARS`` on one line, then any web or mail address in it replaced by ``[link]``
+  and Slack's markup characters escaped: a name or reason a sender wrote never becomes a
+  link or a mention, and the one link is the message's own (the replacing can make a
+  field a little longer than ``FIELD_CHARS``; a second cut could make an address again);
+  a draft has no field to go in;
 - the whole text goes through the outbound redactor
   (``channels.egress_redactor.redact_text``) before it is returned.
 
 There is no send button (§8.3: a click arrives in the backend process and would need a
-second send path). Delivering the message is B3's (``set_delivery``); with no delivery
-registered, ``deliver`` reports that nothing was sent.
+second send path). Delivering the message is the input's (``set_delivery``;
+``core.inbox.bot_input.deliver_to_owner`` posts it to the person's own Slack DM, only on the
+backend that runs the Inbox); with no delivery registered, ``deliver`` reports that nothing
+was sent. The executor sends at most one message per wake (``executor.send_wake_message``).
 
 Public: ``DMItem``, ``OwnerDM``, ``DMUnavailable``, ``build_owner_dm``,
 ``set_owner_resolver``, ``set_delivery``, ``deliver``, ``open_link``.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Optional, Sequence
 
@@ -66,8 +73,21 @@ def open_link(bot_id: str, thread_id: str) -> str:
     return LINK.format(bot=quote(bot_id, safe=""), thread=quote(thread_id, safe=""))
 
 
+def _slack_text(value: str) -> str:
+    """*value* as plain text in a Slack message: ``&``, ``<`` and ``>`` escaped, so a
+    field never becomes a link, a mention or a channel ping (Slack's own escaping)."""
+    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+#: a web or mail address in a field a sender may have written: Slack links a bare domain
+#: and a mail address too. A host is dotted words ending in a letter TLD ("4.5/5" is none)
+_URL_RE = re.compile(r"(?i)\b(?:https?://|www\.)\S+"
+                     r"|[^\s@]+@[\w-]+(?:\.[\w-]+)+"
+                     r"|\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b\S*")
 def _field(value: object) -> str:
-    return " ".join(str(value or "").split())[:FIELD_CHARS]
+    # cut first, then take addresses out: a cut can make one ("evil.co1" -> "evil.co")
+    text = " ".join(str(value or "").split())[:FIELD_CHARS]
+    return _slack_text(_URL_RE.sub("[link]", text))
 
 
 def build_owner_dm(items: Sequence[DMItem], *, title: str = "") -> OwnerDM:
@@ -83,7 +103,7 @@ def build_owner_dm(items: Sequence[DMItem], *, title: str = "") -> OwnerDM:
             parts.append(f"due {_field(it.due)}")
         parts.append(f"→ {_field(it.action)}")
         lines.append("• " + " · ".join(p for p in parts if p))
-        lines.append("  " + " ".join(str(it.link or "").split())[:200])
+        lines.append("  " + _slack_text(" ".join(str(it.link or "").split())[:200]))
     more = len(items) - MAX_ITEMS
     if more > 0:
         lines.append(f"+{more} more in SwarmAI")

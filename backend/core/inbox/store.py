@@ -35,15 +35,17 @@ Rules this module keeps:
 - **Latency** (``latency_by_source``): per source, p50 / p90 seconds of arrival -> stored
   (``received_at`` -> ``created_at``) and arrival -> first draft (-> the item's first
   ``inbox_drafts`` row) over the pulled items stored in the last ``LATENCY_DAYS`` days that
-  arrived after the source was connected (not the first pull's look back). Computed on read from those columns; nothing extra is written. Drafts are made when the
-  person first opens an item, so until drafts are made ahead the second figure says when
-  items were opened.
+  arrived after the source was connected (not the first pull's look back). Computed on read from those columns; nothing extra is written. A draft is made when the
+  person first opens an item, or ahead of them by a Bot (``core.inbox.bot_input``): for
+  the items a Bot drafted, the second figure is when the draft was ready; for the rest it
+  says when the item was opened. ``latency_overall`` pools them over the conversation
+  sources (the Inbox Bot's measures).
 
 Key public symbols: ``ts`` / ``parse_ts`` / ``now``, ``run_blocking``, ``channel_label``,
 ``ensure_sources_loaded``, ``sync_feed_source``, ``open_source``, ``identity_from_row``,
 ``message_to_item_row``, ``item_message``, ``item_out``, ``quiet_senders``, ``send_out``, ``source_out``,
 ``counts``, ``mark_auth_failed``, ``delete_source_rows``, ``purge_send``, ``SendInFlight``,
-``latency_by_source``, ``FEED_SOURCE_ID``, ``DEFAULT_INTERVAL_S``, ``default_interval_s``.
+``latency_by_source``, ``latency_overall``, ``FEED_SOURCE_ID``, ``DEFAULT_INTERVAL_S``, ``default_interval_s``.
 """
 from __future__ import annotations
 
@@ -278,6 +280,8 @@ def message_to_item_row(source_id: str, msg: Message, lane: Lane, floor: Optiona
     meta = {"is_direct": msg.is_direct, "mentions_me": msg.mentions_me, "is_bot": msg.is_bot,
             "is_bulk": msg.is_bulk, "watched": msg.watched,
             "where": _short(msg.extra.get("where")), "author_role": _short(msg.extra.get("author_role"))}
+    if msg.extra.get("external"):
+        meta["external"] = True     # the source says the author is outside the organisation
     if producer:
         meta["producer"] = producer
     return {
@@ -474,6 +478,23 @@ async def latency_by_source(days: int = LATENCY_DAYS) -> dict[str, dict]:
                     "stored_n": len(a), "draft_p50_s": _percentile(b, 0.5),
                     "draft_p90_s": _percentile(b, 0.9), "draft_n": len(b), "days": days}
     return out
+
+
+async def latency_overall(days: int = LATENCY_DAYS) -> dict:
+    """``latency_by_source``'s figures pooled over every conversation source (Slack, mail,
+    GitHub; feeds are not waited on): p90 seconds from arrival to stored and to the first
+    draft, and how many items each is over. The Inbox Bot's measures (design
+    2026-11-27-bots §8.5); once a Bot drafts ahead, the second is when a draft was ready."""
+    from database import db
+    samples = await db.inbox_latency_samples(ts(now() - timedelta(days=days)))
+    conversation = {r["id"] for r in await db.inbox_list_sources()
+                    if r["category"] == SourceCategory.CONVERSATION.value}
+    stored = [max(0.0, float(r["stored_s"])) for r in samples
+              if r["source_id"] in conversation and r["stored_s"] is not None]
+    drafted = [max(0.0, float(r["draft_s"])) for r in samples
+               if r["source_id"] in conversation and r["draft_s"] is not None]
+    return {"stored_p90_s": _percentile(stored, 0.9), "stored_n": len(stored),
+            "draft_p90_s": _percentile(drafted, 0.9), "draft_n": len(drafted), "days": days}
 
 
 def status_detail_of(source: Any) -> str:

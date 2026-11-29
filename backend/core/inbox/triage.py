@@ -220,7 +220,10 @@ def _result(c: Candidate, entry: dict) -> TriageResult:
         lane = ceiling                  # feeds and automated senders never reach REPLY
     if c.floor is not None and _RANK[lane] < _RANK[c.floor]:
         lane = c.floor                  # never below the rules' floor
-    reason = " ".join(str(entry.get("reason") or "").split()) or " ".join(c.message.title.split())
+    # the model's own sentence only: with none, the list shows the subject itself
+    # (store.item_out), and a reason is never the sender's subject carried onward (the
+    # Inbox Bot's digest quotes a reason in the person's Slack DM)
+    reason = " ".join(str(entry.get("reason") or "").split())
     due = str(entry.get("due") or "").strip()[:10]
     return TriageResult(id=c.id, lane=lane, priority=int(entry["priority"]), reason=reason,
                         reply_expected=lane is Lane.REPLY,

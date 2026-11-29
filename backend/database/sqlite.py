@@ -2121,7 +2121,8 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 23 — hive_instances.carrier_config: the SSH-machine carrier's per-machine settings (2026-11-24)
 # 24 — hive_instances.active_at: when an EC2 Hive last came up, for its idle stop (2026-11-25)
 # 25 — hive_access: one key per person on an EC2 Hive, hash only (2026-11-26)
-CURRENT_SCHEMA_VERSION = 25
+# 26 — Inbox Bot: inbox_owner_feedback + inbox_drafts.evidence (2026-11-29)
+CURRENT_SCHEMA_VERSION = 26
 
 #: Inbox tables (v20, core/inbox/store.py, design docs/design/2026-11-20-inbox.md §5). The
 #: person's own messages: never in a backup (core/backup_manager.L2_TABLES lists what is),
@@ -2224,6 +2225,21 @@ _INBOX_DDL = (
         created_at TEXT NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS idx_inbox_feedback_source ON inbox_feedback(source_id, created_at)",
+    # What the person did with an item, with the thread's facts (v26, core/inbox/feedback.py;
+    # design 2026-11-27-bots §8.5): the Inbox Bot's measures read it. A table of its own:
+    # inbox_feedback's action CHECK admits only its three triage actions, and widening a
+    # CHECK in SQLite is a table rebuild. One row per item and action.
+    """CREATE TABLE IF NOT EXISTS inbox_owner_feedback (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        thread_key TEXT NOT NULL DEFAULT '',
+        action TEXT NOT NULL CHECK (action IN ('replied', 'dismissed', 'ignored', 'edited')),
+        facts TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        UNIQUE (item_id, action)
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_inbox_owner_feedback_at ON inbox_owner_feedback(created_at)",
     """CREATE TABLE IF NOT EXISTS inbox_trend_summaries (
         id TEXT PRIMARY KEY,
         day TEXT NOT NULL,
@@ -3867,6 +3883,29 @@ class SQLiteDatabase(BaseDatabase):
                 raise
             logger.info("Migration v25: hive_access")
 
+        if current_version < 26 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 25:
+            # Version 26: the Inbox Bot (design 2026-11-27-bots §8): inbox_owner_feedback (in
+            # _INBOX_DDL too, so a database migrating from before v20 gets it there) and
+            # inbox_drafts.evidence, the research notes a Bot-prepared draft carries (JSON
+            # list). Additive only; the column is added only when it is missing.
+            await conn.execute("BEGIN")
+            try:
+                for stmt in _INBOX_DDL:
+                    if "inbox_owner_feedback" in stmt:
+                        await conn.execute(stmt)
+                cols = {r[1] for r in await (await conn.execute(
+                    "PRAGMA table_info(inbox_drafts)")).fetchall()}
+                if cols and "evidence" not in cols:
+                    await conn.execute(
+                        "ALTER TABLE inbox_drafts ADD COLUMN evidence TEXT NOT NULL DEFAULT '[]'")
+                await conn.execute("PRAGMA user_version = 26")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v26: inbox_owner_feedback, inbox_drafts.evidence")
+
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.
 
@@ -4727,12 +4766,14 @@ class SQLiteDatabase(BaseDatabase):
                        "origin", "author", "author_id", "received_at", "title", "excerpt", "url",
                        "meta", "lane", "rule_lane", "floor", "priority", "reason", "state",
                        "snooze_until", "triaged_at", "answered_at", "created_at", "updated_at")
-    INBOX_DRAFT_COLS = ("id", "item_id", "text", "lang", "note", "model", "created_at")
+    INBOX_DRAFT_COLS = ("id", "item_id", "text", "lang", "note", "model", "created_at", "evidence")
     INBOX_SEND_COLS = ("id", "item_id", "source_id", "draft_id", "origin", "target", "target_sha",
                        "text", "status", "external_msg_id", "url", "error", "created_at",
                        "sent_at", "updated_at")
     INBOX_FEEDBACK_COLS = ("id", "item_id", "source_id", "action", "from_lane", "to_lane",
                            "created_at")
+    INBOX_OWNER_FEEDBACK_COLS = ("id", "item_id", "source_id", "thread_key", "action", "facts",
+                                 "created_at")
     _INBOX_SOURCE_SET = frozenset(("kind", "backend", "category", "config", "enabled",
                                    "interval_s", "cursor", "me", "can_send", "health", "fix",
                                    "last_pull_at", "last_attempt_at", "last_error"))
@@ -4815,6 +4856,9 @@ class SQLiteDatabase(BaseDatabase):
                 (source_id, source_id))).rowcount
             await conn.execute(f"DELETE FROM inbox_feedback WHERE source_id = ? OR item_id IN ({items})",
                                (source_id, source_id))
+            await conn.execute(
+                f"DELETE FROM inbox_owner_feedback WHERE source_id = ? OR item_id IN ({items})",
+                (source_id, source_id))
             removed_items = (await conn.execute("DELETE FROM inbox_items WHERE source_id = ?",
                                                 (source_id,))).rowcount
             await conn.execute("DELETE FROM inbox_sources WHERE id = ?", (source_id,))
@@ -5022,11 +5066,20 @@ class SQLiteDatabase(BaseDatabase):
     # drafts
     async def inbox_insert_draft(self, row: dict) -> None:
         cols = self.INBOX_DRAFT_COLS
+        row = {**row, "evidence": row.get("evidence") or "[]"}
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
             await conn.execute(
                 f"INSERT INTO inbox_drafts ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
                 self._inbox_values(cols, row))
             await conn.commit()
+
+    async def inbox_item_draft_models(self, item_id: str) -> list[str]:
+        """The ``model`` of every draft of an item (who made it: ``drafts.make_draft``,
+        ``bots:<id>``, a producer), oldest first."""
+        rows = await self._inbox_fetch(
+            "SELECT model FROM inbox_drafts WHERE item_id = ? ORDER BY created_at, rowid",
+            (item_id,), ("model",))
+        return [r["model"] for r in rows]
 
     async def inbox_latest_draft(self, item_id: str) -> Optional[dict]:
         rows = await self._inbox_fetch(
@@ -5148,6 +5201,79 @@ class SQLiteDatabase(BaseDatabase):
         return await self._inbox_fetch(
             f"SELECT {', '.join(self.INBOX_FEEDBACK_COLS)} FROM inbox_feedback WHERE source_id = ? "
             "ORDER BY created_at DESC, id ASC LIMIT ?", (source_id, limit), self.INBOX_FEEDBACK_COLS)
+
+    async def inbox_insert_owner_feedback(self, row: dict) -> bool:
+        """One row of what the person did with an item; False when the item already has a
+        row of that action (one per item and action)."""
+        cols = self.INBOX_OWNER_FEEDBACK_COLS
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            cursor = await conn.execute(
+                f"INSERT OR IGNORE INTO inbox_owner_feedback ({', '.join(cols)}) "
+                f"VALUES ({', '.join('?' for _ in cols)})", self._inbox_values(cols, row))
+            await conn.commit()
+            return cursor.rowcount == 1
+
+    async def inbox_owner_feedback_since(self, since: str) -> list[dict]:
+        return await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_OWNER_FEEDBACK_COLS)} FROM inbox_owner_feedback "
+            "WHERE created_at >= ? ORDER BY created_at, id", (since,),
+            self.INBOX_OWNER_FEEDBACK_COLS)
+
+    async def inbox_open_thread_rows(self, source_id: str, thread_key: str, until: str) -> list[dict]:
+        """The open or snoozed items of a thread received at or before ``until`` that wait
+        on the person (reply, proposed, aware): what the person's own message there answers."""
+        return await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items WHERE source_id = ? "
+            "AND thread_key = ? AND received_at <= ? AND state IN ('open', 'snoozed') "
+            "AND lane IN ('reply', 'proposed', 'aware') ORDER BY received_at, id",
+            (source_id, thread_key, until), self.INBOX_ITEM_COLS)
+
+    async def inbox_unanswered_reply_items(self, received_before: str, limit: int = 200) -> list[dict]:
+        """Open reply items received before ``received_before`` with no ``ignored`` owner
+        feedback yet, oldest first."""
+        return await self._inbox_fetch(
+            f"SELECT {', '.join('i.' + c for c in self.INBOX_ITEM_COLS)} FROM inbox_items i "
+            "WHERE i.lane = 'reply' AND i.state = 'open' AND i.received_at < ? "
+            "AND NOT EXISTS (SELECT 1 FROM inbox_owner_feedback f WHERE f.item_id = i.id "
+            "AND f.action = 'ignored') ORDER BY i.received_at, i.id LIMIT ?",
+            (received_before, limit), self.INBOX_ITEM_COLS)
+
+    async def inbox_items_seen_after(self, seen_at: str, item_id: str, limit: int = 200) -> list[dict]:
+        """Pulled items of a conversation lane (reply, aware) whose ``seen_at`` (stored,
+        or last triaged when later: a later triage can raise an item to REPLY) is after the
+        position ``(seen_at, item_id)``, in that order, each with its ``seen_at``: what a
+        Bot on the Inbox has not seen."""
+        seen = "MAX(created_at, COALESCE(triaged_at, created_at))"
+        return await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_ITEM_COLS)}, {seen} AS seen_at FROM inbox_items "
+            f"WHERE origin = 'pull' AND lane IN ('reply', 'aware') "
+            f"AND ({seen} > ? OR ({seen} = ? AND id > ?)) ORDER BY seen_at, id LIMIT ?",
+            (seen_at, seen_at, item_id, limit), (*self.INBOX_ITEM_COLS, "seen_at"))
+
+    async def inbox_thread_rows(self, source_id: str, thread_key: str, limit: int = 20) -> list[dict]:
+        """The newest ``limit`` items of a thread, any lane or state, oldest first."""
+        rows = await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items WHERE source_id = ? "
+            "AND thread_key = ? ORDER BY received_at DESC, id DESC LIMIT ?",
+            (source_id, thread_key, limit), self.INBOX_ITEM_COLS)
+        return list(reversed(rows))
+
+    async def inbox_open_waiting_items(self, limit: int = 500) -> list[dict]:
+        """Open items that wait on the person: the reply lane and the aware lane (the
+        caller keeps the aware ones that need an action)."""
+        return await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items WHERE state = 'open' "
+            "AND lane IN ('reply', 'aware') ORDER BY received_at DESC, id DESC LIMIT ?",
+            (limit,), self.INBOX_ITEM_COLS)
+
+    async def inbox_sent_with_drafts(self, since: str) -> list[dict]:
+        """Sends that went out since ``since`` with the draft they were made from: the
+        draft's maker and whether the sent text is the draft's text unchanged."""
+        return await self._inbox_fetch(
+            "SELECT s.id, s.item_id, s.source_id, d.model, (s.text = d.text) FROM inbox_sends s "
+            "JOIN inbox_drafts d ON d.id = s.draft_id WHERE s.status = 'sent' "
+            "AND COALESCE(s.sent_at, s.created_at) >= ?", (since,),
+            ("id", "item_id", "source_id", "model", "unedited"))
 
     async def inbox_put_trend_summary(self, row: dict) -> None:
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:

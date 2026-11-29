@@ -39,6 +39,16 @@ at>]}}`` as JSON; a bare ts from an older pull is read as ``ts``.
 in the DM. A post Slack refuses for the token (expired, revoked) raises ``SendFailed`` with
 the fix, so the send path marks the source ``auth_failed``.
 
+A message's author is marked outside the organisation (``extra["external"]``, kept in the
+item's meta) when Slack names their workspace and it is not the person's own (Slack
+Connect; the person's workspace is ``auth.test``'s ``team_id``, or for slack-mcp the
+``team`` of their own latest message; without it, the message's ``user_team`` /
+``source_team`` against its ``team``), or when the channel is externally shared. When
+Slack names no workspace, the author is not marked.
+
+``post_to_self(text)`` posts into the person's own DM (the channel is their own user id,
+from ``whoami``): the only message a Bot sends, to the person themself.
+
 ``own_messages_to(thread)``: for a thread in a 1:1 DM (the only place a reply reaches just
 that one person), the person's own messages of the last ``history_days`` (30) in that DM,
 for drafting in the person's voice; the other person's messages are dropped here. A
@@ -172,6 +182,14 @@ def _iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _author_team(raw: dict) -> str:
+    """The workspace of a message's author as Slack names it (``user_team``, then
+    ``source_team``, then ``team``, or the user object's ``team_id``), '' when it says none."""
+    user = raw.get("user") if isinstance(raw.get("user"), dict) else {}
+    return str(_first(raw, "user_team", "userTeam", "source_team", "sourceTeam", "team")
+               or _first(user, "team_id", "teamId", "team") or "")
+
+
 def _as_aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
@@ -226,6 +244,8 @@ class _SlackSource:
         self._deadline: Optional[Deadline] = None
         self._me: Optional[Identity] = None
         self._me_id = ""
+        #: the person's own workspace id, when the backend says it (``_auth``)
+        self._team_id = ""
         #: the rate limit that ended the last pull early, None when it ran to the end
         self.rate_limited: Optional[RateLimited] = None
 
@@ -260,6 +280,19 @@ class _SlackSource:
 
     async def _resolve_channel(self, name: str) -> Optional[str]:
         return name
+
+    def _from_other_team(self, raw: dict) -> bool:
+        """Whether the author is from another workspace than the person's own (Slack
+        Connect): the author's workspace differs from the person's when both are known;
+        else, when the message names the author's workspace (``user_team`` /
+        ``source_team``) and the workspace it was posted in (``team``) and they differ.
+        Nothing to compare: not marked."""
+        team = _author_team(raw)
+        if self._team_id and team:
+            return team != self._team_id
+        own = str(raw.get("team") or "")
+        other = str(_first(raw, "user_team", "userTeam", "source_team", "sourceTeam") or "")
+        return bool(own and other and own != other)
 
     def _timeout(self, cap: float = _CALL_CAP_S) -> tuple[float, bool]:
         return call_timeout(self._deadline, cap)
@@ -405,6 +438,21 @@ class _SlackSource:
             sent_at=datetime.fromtimestamp(_ts(ts), tz=timezone.utc) if ts else datetime.now(timezone.utc),
         )
 
+    async def post_to_self(self, text: str) -> SendReceipt:
+        """Post *text* to the person's own direct message: the channel is the Slack user id
+        ``whoami`` found, never an argument. A Bot's notice to the person goes only here
+        (``core.inbox.bot_input``, design 2026-11-27-bots §8.3). A post Slack refuses raises
+        ``SendFailed``."""
+        await self.whoami()
+        if not self._me_id:
+            raise SendFailed("Slack did not say who you are")
+        ts, url = await self._post(self._me_id, text, None)
+        return SendReceipt(
+            external_msg_id=f"{self._me_id}:{ts}" if ts else "",
+            url=url,
+            sent_at=datetime.fromtimestamp(_ts(ts), tz=timezone.utc) if ts else datetime.now(timezone.utc),
+        )
+
     async def find_sent(self, ref: ThreadRef, after: datetime, text: str) -> Optional[SendReceipt]:
         me = await self.whoami()
         after = _as_aware(after)
@@ -497,9 +545,11 @@ class _SlackSource:
         ts = _slack_ts(raw)
         channel = raw.get("channel")
         channel_name = ""
+        shared = bool(raw.get("is_ext_shared_channel"))
         if isinstance(channel, dict):
             channel_name = str(channel.get("name") or "")
             is_dm = is_dm or bool(channel.get("is_im") or channel.get("is_mpim"))
+            shared = shared or bool(channel.get("is_ext_shared") or channel.get("isExtShared"))
             channel = channel.get("id")
         channel = channel or _first(raw, "channel_id", "channelId") or channel_hint
         channel_name = channel_name or str(_first(raw, "channel_name", "channelName") or "")
@@ -538,7 +588,8 @@ class _SlackSource:
             is_direct=is_dm,
             mentions_me=bool(self._me_id) and f"<@{self._me_id}>" in text,
             is_bot=is_bot,
-            extra={"ts": ts, "thread_ts": thread_ts, "channel_name": channel_name},
+            extra={"ts": ts, "thread_ts": thread_ts, "channel_name": channel_name,
+                   "external": shared or self._from_other_team(raw)},
         )
 
     def _collect(
@@ -639,6 +690,7 @@ class SlackMcpSource(_SlackSource):
             "search", {"query": "from:me", "sort": "timestamp", "sort_dir": "desc", "count": 1, "scope": "messages"}
         )
         for raw in messages_in(data):
+            self._team_id = self._team_id or _author_team(raw)    # the person's own message
             user = raw.get("user")
             if isinstance(user, dict):
                 return str(user.get("id") or ""), str(_first(user, "name", "display_name", "real_name") or "")
@@ -855,6 +907,7 @@ class SlackWebSource(_SlackSource):
 
     async def _auth(self) -> tuple[str, str]:
         data = await self._api("auth.test", {})
+        self._team_id = str(data.get("team_id") or "")
         return str(data.get("user_id") or ""), str(data.get("user") or "")
 
     async def _paged_list(self, types: str, pages: int = 5) -> list[dict]:

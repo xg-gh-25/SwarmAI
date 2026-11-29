@@ -5769,7 +5769,9 @@
         "movedToAware": "已移到需要知道，以后类似的会少进这里",
         "muted": "以后 {{who}} 的消息不再进等你回复",
         "proposedBack": "← 已发",
-        "proposedEmpty": "代拟的都处理完了"
+        "proposedEmpty": "代拟的都处理完了",
+        "evidence": "你的 Bot 为这条回复找到的依据",
+        "evidenceUnsourced": "没有 Brain 出处"
       },
       "refusal": {
         "targetChanged": "收件对象变了。看一下上面新的收件对象，再点发送。",
@@ -6171,7 +6173,7 @@
       "actionsHeld_other": "{{count}} 件备好等你",
       "actionsRefused_one": "拒绝 {{count}} 件",
       "actionsRefused_other": "拒绝 {{count}} 件",
-      "setup": "Policy、运行位置和 SOP",
+      "setup": "Policy、关注列表、运行位置和 SOP",
       "runtime": "运行位置",
       "inputs": "输入：{{inputs}}",
       "triggers": "醒来时机：{{triggers}}",
@@ -6185,7 +6187,20 @@
       "acceptedAt": "{{time}} 已接受。",
       "notAccepted": "还没接受。",
       "accept": "按现在的样子接受",
-      "escalationDone": "已处理"
+      "escalationDone": "已处理",
+      "measure_handled_by_hand_share": "你亲手处理的比例（没用 Bot 草稿）",
+      "measure_misrouted": "你回了，但不在「等你回复」里",
+      "measure_stored_p90_s": "到达 → 进入 Inbox（p90）",
+      "measure_draft_ready_p90_s": "到达 → 草稿备好（p90）",
+      "measure_sent_unedited_share": "Bot 草稿一字未改就发出",
+      "reportWeek": "本周：醒来 {{wakes}} 次，备好 {{drafts}} 份草稿，给你发了 {{messages}} 条消息（其中 {{digests}} 条是当天清单）。",
+      "reportFailed_one": "{{count}} 次醒来失败。",
+      "reportFailed_other": "{{count}} 次醒来失败。",
+      "watch": "关注",
+      "watchHint": "你想随时知道动态的人（Slack id 或名字）和项目（Brain 名），即使不需要你回复。用逗号分开。",
+      "watchPeople": "人",
+      "watchProjects": "项目",
+      "saveWatch": "保存关注列表"
     }
   },
   "sessionRuns": {

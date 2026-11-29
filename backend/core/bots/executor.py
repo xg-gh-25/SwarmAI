@@ -17,7 +17,8 @@ The actions:
   or marks its item done; never a send;
 - ``create_todo`` — a ToDo for the person (``todo_manager``, as ``ai_detected``, so its
   text goes through the manager's injection and credential gate);
-- ``notify_self`` — the person's direct message (``core.bots.dm``): fields and a link;
+- ``notify_self`` — the thread goes into the wake's one message to the person
+  (``send_wake_message``);
 - ``track_item`` / ``close_item`` — an ``open`` / ``close`` ledger record;
 - ``escalate`` / ``propose_policy_change`` / ``propose_sop_change`` — an ``escalation``
   ledger record (the SOP text kept as a proposal in the protected store), shown as the
@@ -32,6 +33,16 @@ of the day (``notify_self``, and a follow-up ``draft_reply`` for a ``waiting`` l
 action decided by ``policy.decide`` with an empty research context (a thread whose
 recipient class is unknown counts as external), then a ``remind`` record; an action that
 failed is tried again at a later wake, one already settled today is not; ``close_loop`` is the Bot page's close. ``close_item`` never closes a loop.
+**One message per wake** (``send_wake_message``, called at the end of
+``execute_actions`` and, on a wake that ends at the pre-check, by the runner): the
+person's direct message (``core.bots.dm``: fields and a link, the recipient from the owner
+resolver, built on the ``bots`` pool) holds the wake's digest (``WakeContext.digest``: what
+needs the person today, design §8.2 A), then each thread to know: the ones ``notify_self``
+named and the ones the person watches (``WakeContext.watched``, §8.2 D). A thread is told
+once per set of its facts (``facts_sha``; ``WakeContext.told``, from the ledger's earlier
+delivered messages). Nothing to tell: no message. No owner id, a delivery that fails or
+none set up: nothing is sent and the wake's record says why (``dm``); it never changes the
+input's own state.
 
 It is also the only writer of the Bot's ledger (``record`` → ``ledger.append_record``)
 and runs the Bot's measures (``run_measures``): a script runs only while its sha256 is
@@ -41,9 +52,9 @@ bytes that were hashed; its last line of output is the value (a JSON number). Th
 answers to an escalation (``close_escalation``, ``close_escalations_for_proposal``) are
 ledger records too, so they are written here.
 
-Public: ``WakeContext``, ``execute_actions``, ``record``, ``run_measures``,
-``close_escalation``, ``close_escalations_for_proposal``, ``run_loop_activity``,
-``remind_loops``, ``close_loop``, ``MEASURE_TIMEOUT_S``.
+Public: ``WakeContext``, ``execute_actions``, ``send_wake_message``, ``facts_sha``,
+``record``, ``run_measures``, ``close_escalation``, ``close_escalations_for_proposal``,
+``run_loop_activity``, ``remind_loops``, ``close_loop``, ``MEASURE_TIMEOUT_S``.
 """
 from __future__ import annotations
 
@@ -84,6 +95,12 @@ class WakeContext:
     facts: dict[str, dict] = field(default_factory=dict)
     notes: dict[str, list[dict]] = field(default_factory=dict)   # by thread id
     open_items: list[dict] = field(default_factory=list)
+    #: the wake's one message to the person (``send_wake_message``)
+    notify: list[str] = field(default_factory=list)      # threads notify_self named
+    watched: list[str] = field(default_factory=list)     # threads of watched people / projects
+    digest: Optional[dict] = None                        # {kind, day, items: [DigestItem]}
+    told: dict[str, str] = field(default_factory=dict)   # thread -> facts sha already told
+    dm: Optional[dict] = None                            # what send_wake_message did
 
     def decision_facts(self) -> dict:
         return {"threads": {tid: {**(self.facts.get(tid) or {}), "external": t.external,
@@ -155,16 +172,111 @@ def _dm_items(ctx: WakeContext, thread_ids: list[str]) -> list:
 
 
 async def _notify_self(ctx: WakeContext, action: dict) -> str:
-    from core.bots.dm import DMUnavailable, build_owner_dm, deliver
     thread = action.get("thread")
     ids = [thread] if thread else [tid for tid, f in ctx.facts.items() if f.get("needs_reply")]
     if not ids:
         return "not done: nothing to tell"
+    for tid in ids:
+        if tid not in ctx.notify:
+            ctx.notify.append(tid)
+    return NOTIFY_PENDING
+
+
+#: a notify_self row's result until the wake's message went out (then: its result)
+NOTIFY_PENDING = "in this wake's message"
+
+
+def facts_sha(facts: dict) -> str:
+    """What a thread was told with: the facts the message shows, hashed. New facts (a new
+    due date, now waiting on a reply) tell it again."""
+    shown = {k: facts.get(k) for k in ("needs_reply", "ask_kind", "due", "projects")}
+    shown["lane"] = (facts.get("input") or {}).get("lane") if isinstance(facts.get("input"), dict) else None
+    return hashlib.sha256(json.dumps(shown, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
+
+
+def _digest_items(ctx: WakeContext) -> list:
+    """The digest's lines. An item with no reason says what it waits for, never the
+    message's own words (a direct message carries no quote)."""
+    from core.bots.dm import DMItem, open_link
+    from core.ui_language import text
+    items = []
+    for rank, it in enumerate((ctx.digest or {}).get("items") or [], start=1):
+        reason = it.reason or text(_REASON_EN, _REASON_ZH, it.action if it.action in _REASON_EN else "look")
+        items.append(DMItem(who=it.who, what=f"{rank}. {reason}", due=it.due, action=it.action,
+                            link=open_link(ctx.bot_id, it.thread)))
+    return items
+
+
+_REASON_EN = {"reply": "waits on your reply", "look": "needs something from you"}
+_REASON_ZH = {"reply": "在等你回复", "look": "需要你处理"}
+
+
+def _title(ctx: WakeContext, digest_n: int, notice_n: int) -> str:
+    from core.ui_language import text
+    kind = (ctx.digest or {}).get("kind")
+    if kind:
+        return text(_TITLE_EN, _TITLE_ZH, kind, name=ctx.definition.name, n=digest_n)
+    return text(_TITLE_EN, _TITLE_ZH, "notice", name=ctx.definition.name, n=notice_n)
+
+
+_TITLE_EN = {"morning": "{name} · today, {n} need you", "update": "{name} · today's list changed ({n})",
+             "notice": "{name} · {n} to know"}
+_TITLE_ZH = {"morning": "{name} · 今天要你处理 {n} 件", "update": "{name} · 今天的清单变了（{n} 件）",
+             "notice": "{name} · {n} 件要知道"}
+
+
+async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
+    """The wake's one message to the person (module docstring); the ``dm`` entry of the
+    wake's ledger record, None when there was nothing to tell. Never raises."""
+    from core import executors
+    from core.bots.dm import DMUnavailable, build_owner_dm, deliver
+    candidates = list(dict.fromkeys([*ctx.notify, *ctx.watched]))
+    shas = {tid: facts_sha(ctx.facts.get(tid) or {}) for tid in candidates if tid in ctx.threads}
+    new = [tid for tid in candidates if tid in shas and ctx.told.get(tid) != shas[tid]]
+    digest = ctx.digest if (ctx.digest or {}).get("items") else None
+    in_digest = {it.thread for it in digest["items"]} if digest else set()
+    told = list(new)                    # a thread in the digest is told there, once
+    new = [tid for tid in new if tid not in in_digest]
+    entry: dict = {"built": False, "delivered": False, "why": "", "result": "",
+                   "threads": new, "told": {}, "digest": None}
+    if not new and not digest:
+        ctx.dm = None
+        return None
+    if digest:
+        entry["digest"] = {"kind": digest["kind"], "day": digest.get("day"),
+                           "threads": [it.thread for it in digest["items"]]}
+    def build():
+        # the lines and the title read the app language, the resolver the database: off the loop
+        items = _digest_items(ctx) + _dm_items(ctx, new)
+        entry["lines"] = len(items)
+        return build_owner_dm(items, title=_title(ctx, len(digest["items"]) if digest else 0,
+                                                  len(new)))
     try:
-        dm = build_owner_dm(_dm_items(ctx, ids), title=ctx.definition.name)
+        message = await executors.run_in("bots", build)
     except DMUnavailable as exc:
-        return f"not done: {exc}"
-    return await deliver(dm)
+        entry["why"] = str(exc)
+        ctx.dm = entry
+        return entry
+    except Exception as exc:  # noqa: BLE001 — a message that cannot be built is not sent
+        logger.warning("bots: %s message not built", ctx.bot_id, exc_info=True)
+        entry["why"] = f"the message could not be built ({type(exc).__name__})"
+        ctx.dm = entry
+        return entry
+    entry.update(built=True, recipient=message.recipient,
+                 text_sha=hashlib.sha256(message.text.encode("utf-8")).hexdigest()[:12])
+    try:
+        result = str(await deliver(message))[:300]
+    except Exception as exc:  # noqa: BLE001 — recorded; the input's own state is not touched
+        logger.warning("bots: %s message not delivered (%s)", ctx.bot_id, type(exc).__name__)
+        result = f"not sent: {type(exc).__name__}"
+    entry["result"] = result
+    entry["delivered"] = result.startswith("sent")
+    if entry["delivered"]:
+        entry["told"] = {tid: shas[tid] for tid in told}
+    else:
+        entry["why"] = result
+    ctx.dm = entry
+    return entry
 
 
 async def _track_item(ctx: WakeContext, action: dict) -> str:
@@ -495,6 +607,17 @@ async def execute_actions(ctx: WakeContext, proposals: list[tuple[dict, dict]]) 
         elif decision.verdict == HOLD:
             row["result"] = "prepared for the person"
         rows.append(row)
+    dm = await send_wake_message(ctx)
+    sent = set((dm or {}).get("threads") or []) | set(((dm or {}).get("digest") or {}).get("threads") or [])
+    for row in rows:
+        if row["result"] == NOTIFY_PENDING:
+            # the message's outcome for a thread it carried; else the thread was told before
+            named = [row["thread"]] if row["thread"] else \
+                [tid for tid, f in ctx.facts.items() if f.get("needs_reply")]
+            if dm and set(named) & sent:
+                row["result"] = dm.get("result") or dm.get("why") or "not sent"
+            else:
+                row["result"] = "already told"
     return rows
 
 

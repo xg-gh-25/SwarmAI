@@ -395,6 +395,8 @@ function ReplyDetail({ item, narrow, onBack, edit, onEdit, sendRef, acting, prop
   const text = edit?.text ?? draft.data?.text ?? '';
   const draftId = edit?.draftId ?? draft.data?.id ?? null;
   const note = draft.data?.note ?? '';
+  // what a Bot's research found for a reply it prepared ahead (design 2026-11-27-bots §8.2 B)
+  const evidence = draft.data?.evidence ?? [];
   const [busy, setBusy] = useState(false);
   const [redrafting, setRedrafting] = useState(false);
   const [refusal, setRefusal] = useState<SendRefusal | null>(null);
@@ -544,6 +546,21 @@ function ReplyDetail({ item, narrow, onBack, edit, onEdit, sendRef, acting, prop
                 </button>
               </div>
             </div>
+            {evidence.length > 0 && (
+              <div className="mt-2 flex flex-col gap-1 text-small text-[var(--color-text-muted)]" data-testid="inbox-draft-evidence">
+                <span className="text-meta text-[var(--color-text-dim)]">{t('ui.InboxOverlay.reply.evidence')}</span>
+                <ul className="flex flex-col gap-0.5">
+                  {evidence.map((e, i) => (
+                    <li key={i}>
+                      {e.text}
+                      <span className="ml-1.5 text-meta text-[var(--color-text-dim)]">
+                        {e.brain && e.unit ? `${e.brain} · ${e.unit}` : t('ui.InboxOverlay.reply.evidenceUnsourced')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {(refusalText || error) && (
               <div className="mt-2 text-right text-small text-[var(--color-status-error)]" role="alert" data-testid="inbox-send-error"
                 data-code={refusal?.code}>

@@ -36,8 +36,8 @@ The ACTIONS block: a line ``ACTIONS`` followed by one JSON object
 recorded context (a forged source is cleared, the note kept unsourced).
 
 Public: ``RESEARCH_PREAMBLE``, ``ResearchFailed``, ``ResearchResult``, ``Group``,
-``brain_catalog``, ``allowed_brains``, ``groups_for``, ``parse_actions``,
-``run_research``.
+``brain_catalog``, ``brain_aliases``, ``alias_matches``, ``allowed_brains``,
+``groups_for``, ``parse_actions``, ``run_research``.
 """
 from __future__ import annotations
 
@@ -139,6 +139,67 @@ def brain_catalog(workspace: Path) -> dict[str, str]:
             logger.debug("bots: no summary for Brain %s (%s)", name, type(exc).__name__)
         out[name] = " ".join(summary.split())[:200]
     return out
+
+
+MAX_ALIASES = 30
+ALIAS_CHARS = (2, 60)
+
+
+def brain_aliases(workspace: Path) -> dict[str, list[str]]:
+    """Every Brain's ``intake.aliases`` (``project-agent.yaml``): names the person wrote
+    that mean that Brain (a customer, a system, a person), for a deterministic match next
+    to the reader's choice (design §5 point 1). At most ``MAX_ALIASES`` per Brain, each
+    ``ALIAS_CHARS`` long. Blocking (file reads)."""
+    import yaml
+    from core.project_agent import GENERAL_BRAIN, PROJECT_AGENT_FILE, general_brain_dir
+    from core.project_registry import list_projects
+    dirs = [(p.name, p) for p in list_projects()]
+    general = general_brain_dir(Path(workspace))
+    if general.is_dir():
+        dirs.append((GENERAL_BRAIN, general))
+    out: dict[str, list[str]] = {}
+    for name, d in dirs:
+        try:
+            doc = yaml.safe_load((d / PROJECT_AGENT_FILE).read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 — a Brain with no readable definition: no aliases
+            logger.debug("bots: no aliases for Brain %s (%s)", name, type(exc).__name__)
+            continue
+        intake = (doc or {}).get("intake") if isinstance(doc, dict) else None
+        raw = intake.get("aliases") if isinstance(intake, dict) else None
+        aliases = [" ".join(a.split()) for a in raw if isinstance(a, str)] if isinstance(raw, list) else []
+        aliases = [a for a in dict.fromkeys(aliases) if ALIAS_CHARS[0] <= len(a) <= ALIAS_CHARS[1]]
+        if aliases:
+            out[name] = aliases[:MAX_ALIASES]
+    return out
+
+
+def _ascii_word(ch: str) -> bool:
+    return ch.isascii() and ch.isalnum()
+
+
+def _alias_in(alias: str, text: str) -> bool:
+    """Whether *alias* is in *text* as a whole word, case-insensitively: an edge of the
+    alias that is an ASCII letter or digit must not touch another one (``ACME`` is not in
+    ``ACMEX``); a non-ASCII edge (CJK, which has no word separators) matches as it is."""
+    hay, needle = text.casefold(), alias.casefold()
+    start = hay.find(needle)
+    while start >= 0:
+        end = start + len(needle)
+        left_ok = not (_ascii_word(needle[0]) and start > 0 and _ascii_word(hay[start - 1]))
+        right_ok = not (_ascii_word(needle[-1]) and end < len(hay) and _ascii_word(hay[end]))
+        if left_ok and right_ok:
+            return True
+        start = hay.find(needle, start + 1)
+    return False
+
+
+def alias_matches(thread: BotThread, aliases: dict[str, list[str]]) -> list[str]:
+    """The Brains one of whose aliases is in the thread's subject, its messages or its
+    participants' names (``_alias_in``), in Brain id order."""
+    texts = [thread.title, *(m.text for m in thread.messages),
+             *(m.author_name for m in thread.messages), *(p.name for p in thread.participants)]
+    text = "\n".join(t for t in texts if t)
+    return sorted(b for b, names in aliases.items() if any(_alias_in(a, text) for a in names))
 
 
 def allowed_brains(projects: list[str], policy: Policy, visibility: Callable[[str], str],

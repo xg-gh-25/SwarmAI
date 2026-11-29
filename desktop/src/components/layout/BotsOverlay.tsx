@@ -5,15 +5,17 @@
  * The page answers, in order (design-judgment: a card answers a decision):
  * 1. Is it working, or does it need me? — the status sentence, the one thing that
  *    stands out, with Pause / Resume beside it.
- * 2. Is it getting there? — its goal in the person's words and each measure's trend
- *    against its first value.
+ * 2. Is it getting there? — its goal in the person's words, each measure's trend against
+ *    its first value (the Bot's accepted scripts and its inputs' own measures, e.g. the
+ *    Inbox's handled-by-hand share), and the week in one sentence (core/bots/report.py).
  * 3. What did it do lately? — its last wakes that did something (quiet wakes counted).
  * 4. What waits for me? — the decisions it asked for and the SOPs it proposed.
  * 5. What is still open? — what you promised and what you wait for (BotOpenLoops).
- * Policy, runtime and setup sit behind one disclosure: they change rarely.
+ * Policy, the watch list, runtime and setup sit behind one disclosure: they change rarely.
  *
  * Changes go through the caller-checked Bot routes (services/bots): pause/resume, the
- * goal, the policy, accepting the SOP and measure scripts (or a proposed SOP). Nothing
+ * goal, the policy, the watch list, accepting the SOP and measure scripts (or a proposed
+ * SOP). Nothing
  * here writes the ledger: the Bot's executor is its only writer.
  *
  * Data: overlayQuery.botsList / botDetail (TanStack Query, local state only).
@@ -57,6 +59,24 @@ function fmtValue(v: number): string {
   return Number.isInteger(v) ? String(v) : v.toFixed(2);
 }
 
+/** The unit of a measure the product computes (an input's own measures); a measure
+ *  script's value has no known unit and is shown as it is. */
+const MEASURE_UNIT: Record<string, 'share' | 'seconds' | 'count'> = {
+  handled_by_hand_share: 'share', sent_unedited_share: 'share', misrouted: 'count',
+  stored_p90_s: 'seconds', draft_ready_p90_s: 'seconds',
+};
+
+function fmtMeasure(name: string, v: number, delta = false): string {
+  const sign = delta && v >= 0 ? '+' : '';
+  switch (MEASURE_UNIT[name]) {
+    case 'share': return `${sign}${Math.round(v * 100)}%`;
+    case 'seconds': return Math.abs(v) < 120 ? `${sign}${Math.round(v)} s` : `${sign}${Math.round(v / 60)} min`;
+    default: return `${sign}${fmtValue(v)}`;
+  }
+}
+
+const splitNames = (text: string) => text.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+
 function wakeSummary(w: WakeRecord, t: (k: string, o?: Record<string, unknown>) => string): string {
   const acts = w.actions ?? [];
   if (w.outcome === 'failed') return w.reason ?? '';
@@ -75,14 +95,20 @@ function BotPage({ bot }: { bot: BotDetail }) {
   const [error, setError] = useState<string | null>(null);
   const [goal, setGoal] = useState('');
   const [policyText, setPolicyText] = useState('');
+  const [people, setPeople] = useState('');
+  const [projects, setProjects] = useState('');
   // reset the editors only when the stored values change (a refetch builds new objects
   // with the same content, which must not wipe what the person is typing)
   const storedPolicy = bot.policy ? JSON.stringify(bot.policy, null, 2) : '';
+  const storedPeople = (bot.watch?.people ?? []).join(', ');
+  const storedProjects = (bot.watch?.projects ?? []).join(', ');
   useEffect(() => {
     setGoal(bot.goal?.said ?? '');
     setPolicyText(storedPolicy);
+    setPeople(storedPeople);
+    setProjects(storedProjects);
     setError(null);
-  }, [bot.id, bot.goal?.said, storedPolicy]);
+  }, [bot.id, bot.goal?.said, storedPolicy, storedPeople, storedProjects]);
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -116,8 +142,11 @@ function BotPage({ bot }: { bot: BotDetail }) {
   const wakes = bot.summary.last_wakes;
   const busyWakes = wakes.filter((w) => w.outcome !== 'quiet').slice(0, LAST_WAKES);
   const quiet = wakes.filter((w) => w.outcome === 'quiet').length;
-  const measures = bot.definition.measures;
+  // the accepted scripts first, then every other measure the ledger records (an input's own)
+  const measures = [...new Set([...bot.definition.measures, ...Object.keys(bot.summary.measures),
+    ...Object.keys(bot.summary.last_measures ?? {})])];
   const waiting = bot.summary.open_escalations;
+  const report = bot.report;
 
   return (
     <div className="flex flex-col gap-7 max-w-3xl" data-testid={`bot-page-${bot.id}`}>
@@ -160,15 +189,27 @@ function BotPage({ bot }: { bot: BotDetail }) {
           const series = (bot.summary.measures[m] ?? []).map((p) => p.value);
           const last = series.length ? series[series.length - 1] : undefined;
           const delta = series.length > 1 && last !== undefined ? last - series[0] : null;
+          const known = m in MEASURE_UNIT;
           return (
             <div key={m} className="flex items-center gap-4" data-testid={`bot-measure-${m}`}>
-              <span className="font-mono text-small w-40 truncate">{m}</span>
+              <span className={`${known ? 'text-small' : 'font-mono text-small'} w-56 truncate`} title={m}>
+                {known ? t(`ui.BotsOverlay.measure_${m}`) : m}
+              </span>
               <Sparkline values={series} testid={`bot-measure-line-${m}`} />
-              <span className="text-body font-semibold tabular-nums">{last === undefined ? '—' : fmtValue(last)}</span>
-              {delta !== null && <span className={`text-small tabular-nums ${muted}`}>{t('ui.BotsOverlay.vsFirst', { delta: `${delta >= 0 ? '+' : ''}${fmtValue(delta)}` })}</span>}
+              <span className="text-body font-semibold tabular-nums">{last === undefined ? '—' : fmtMeasure(m, last)}</span>
+              {delta !== null && <span className={`text-small tabular-nums ${muted}`}>{t('ui.BotsOverlay.vsFirst', { delta: fmtMeasure(m, delta, true) })}</span>}
             </div>
           );
         })}
+        {report && (
+          <p className={`text-small ${muted}`} data-testid="bot-report">
+            {t('ui.BotsOverlay.reportWeek', {
+              wakes: report.wakes.quiet + report.wakes.done + report.wakes.failed,
+              drafts: report.drafts, messages: report.messages, digests: report.digests,
+            })}
+            {report.wakes.failed > 0 && ` ${t('ui.BotsOverlay.reportFailed', { count: report.wakes.failed })}`}
+          </p>
+        )}
       </section>
 
       {(waiting.length > 0 || bot.proposals.length > 0) && (
@@ -238,6 +279,19 @@ function BotPage({ bot }: { bot: BotDetail }) {
               value={policyText} onChange={(e) => setPolicyText(e.target.value)} aria-label={t('ui.BotsOverlay.policy')} data-testid="bot-policy-input" />
             <button type="button" className="btn-sm btn-ghost self-start" disabled={busy || !policyText.trim()} data-testid="bot-policy-save"
               onClick={() => { void savePolicy(); }}>{t('ui.BotsOverlay.savePolicy')}</button>
+          </div>
+          <div className="flex flex-col gap-1" data-testid="bot-watch">
+            <SectionLabel>{t('ui.BotsOverlay.watch')}</SectionLabel>
+            <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.watchHint')}</span>
+            <input className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 text-small"
+              value={people} onChange={(e) => setPeople(e.target.value)} aria-label={t('ui.BotsOverlay.watchPeople')}
+              placeholder={t('ui.BotsOverlay.watchPeople')} data-testid="bot-watch-people" />
+            <input className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 text-small"
+              value={projects} onChange={(e) => setProjects(e.target.value)} aria-label={t('ui.BotsOverlay.watchProjects')}
+              placeholder={t('ui.BotsOverlay.watchProjects')} data-testid="bot-watch-projects" />
+            <button type="button" className="btn-sm btn-ghost self-start" disabled={busy} data-testid="bot-watch-save"
+              onClick={() => run(() => botsService.setWatch(bot.id, { people: splitNames(people), projects: splitNames(projects) }))}>
+              {t('ui.BotsOverlay.saveWatch')}</button>
           </div>
           <div className="flex flex-col gap-1" data-testid="bot-accepted">
             <SectionLabel>{t('ui.BotsOverlay.sop')}</SectionLabel>
