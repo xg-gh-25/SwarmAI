@@ -580,7 +580,10 @@ def test_reminder_dm_fields_cannot_make_a_slack_link(bot, monkeypatch):
     asyncio.run(wake(ws, MON_10 + timedelta(minutes=5)))
     asyncio.run(wake(ws, datetime(2026, 12, 3, 9, 0, tzinfo=LOCAL)))
     [message] = sent
-    assert "<http" not in message.text and "evil.example" in message.text
+    # the DM builder escapes Slack markup and replaces any address a sender wrote with
+    # [link] (core.bots.dm._field): neither a link nor the address reaches the message
+    assert "<http" not in message.text and "evil.example" not in message.text
+    assert "[link]" in message.text
 
 
 def test_unknown_recipient_class_counts_as_external(bot, monkeypatch):

@@ -329,3 +329,25 @@ def test_a_wake_failed_on_one_input_keeps_the_cursors_it_read(monkeypatch):
     record(ib.BOT, "wake", wake="w3", trigger={"kind": "manual"}, outcome="failed", reason="research",
            cursors={"inbox": "c3"})
     assert ledger.summary(ib.BOT)["cursors"] == {"inbox": "c2"}
+
+
+async def test_morning_digest_goes_out_on_a_wake_with_only_open_loop_work(tmp_path, monkeypatch):
+    """B3 and B3c merged: a timer wake whose only other work is open-loop activity still
+    sends the day's digest (the loop-only branch ends the wake before research)."""
+    from core.bots import loops, reader
+    from core.bots.inputs import Participant
+    ws, fake = await _setup(monkeypatch, tmp_path)
+    await _items()
+    await _seen_so_far()
+    _no_model(monkeypatch)
+    monkeypatch.setattr(reader, "_ask_own", lambda prompt, schema: {
+        "ask_kind": "question", "asked": "whether the plan is approved", "commitments": [], "done": []})
+    from datetime import datetime, timezone
+    loops.note_activity([loops.ThreadActivity(
+        input="inbox", thread="slack-1:t-loop", message_id="own-1", author_id="U_ME",
+        at=datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc), own=True, text="Is the plan approved?",
+        counterpart=Participant(id="U0PEER001", name="Peer"))])
+    assert await _wake(ws, {"kind": "timer", "value": "08:30"}) == "done"
+    assert len(fake.posts) == 1, "the digest went out although the wake had loop work"
+    rec = _last()
+    assert rec["dm"]["digest"]["kind"] == "morning"
