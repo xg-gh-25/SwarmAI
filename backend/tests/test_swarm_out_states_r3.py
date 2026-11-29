@@ -24,7 +24,9 @@ import pytest
 from core import hive_return, swarm_out, swarm_out_actor as act, swarm_out_results, swarm_out_settle as st
 
 DID = "so_bbbbbbbbbbbb"
-ENDED = "2026-10-30T10:00:00Z"
+#: when the run's result ended: a day ago, never a fixed date, which ages past the
+#: automatic expiry (core/swarm_out_settle) and then settles the run under the test
+ENDED = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @pytest.fixture
