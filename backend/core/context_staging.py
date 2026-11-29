@@ -55,7 +55,9 @@ gate refuses a Bash command that calls adopt or discard here or on the route.
 Known limits: the Bash parsers see literal targets only, so a path assembled at runtime
 (a variable, a command substitution, a script file) is not caught; neither are shell
 writers they do not parse (``ln``, ``dd of=``, ``install``, ``rsync``, ``perl -i``,
-``git checkout -- <file>``). Arbitrary code the agent runs can write any file. The
+``git checkout -- <file>``), nor a ``cp``, ``mv``, ``rsync`` or ``tar -C`` whose
+destination is the protected folder rather than the file. Edit, MultiEdit and Write are
+fully covered. Arbitrary code the agent runs can write any file. The
 daemon has no person-versus-agent authentication, so a call to the route assembled
 from parts is not refused either.
 

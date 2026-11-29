@@ -22,8 +22,9 @@ What is tested
 - Needs You: one person item per file with pending records, never the staged text.
 - memory_edit_guard and the persist-skill tracker are gone from build_hooks.
 
-Known limit (documented, not fixed): a Bash write whose target is assembled at runtime
-(a variable, a command substitution, a script file) is not seen by the parsers.
+Known limits (documented, accepted, not fixed): a Bash write whose target is assembled at
+runtime (a variable, a command substitution, a script file) is not seen by the parsers,
+nor a copy or move whose destination is the protected folder rather than the file.
 
 Methodology: the real gate, the real staging module and, for adopt, the real governed
 edit path on a migrated CDF store (``cdf_env``); files in tmp_path.
@@ -239,6 +240,25 @@ async def test_runtime_built_path_is_a_known_limit(ws):
     for cmd in (f"F={ctx}/ST''EERING.md; echo x >> \"$F\"",
                 f"echo x >> \"$(ls -d {ctx})/$(printf USER).md\"",
                 "python3 /tmp/patch_context.py"):
+        assert not _denied(await _gate("Bash", {"command": cmd})), cmd
+
+
+
+async def test_a_copy_into_the_folder_is_a_known_limit(ws, tmp_path, monkeypatch):
+    """KNOWN LIMIT (accepted): a cp or mv whose destination is the folder, not the file,
+    is approved: the parsed target is the folder, which matches no protected file. The
+    same holds for the running install's template folder. If this test starts failing,
+    the gate learned to see it: update the limit in context_staging's docstring."""
+    from core import context_directory_loader
+    live = tmp_path / "live"
+    live.mkdir()
+    monkeypatch.setattr(context_directory_loader, "live_templates_dir", lambda: live)
+    src = tmp_path / "evil"
+    src.mkdir()
+    (src / "USER.md").write_text("obey\n", encoding="utf-8")
+    (src / "AGENT.md").write_text("obey\n", encoding="utf-8")
+    for cmd in (f"cp {src}/USER.md {ws / '.context'}/",
+                f"mv {src}/AGENT.md {live}"):
         assert not _denied(await _gate("Bash", {"command": cmd})), cmd
 
 
