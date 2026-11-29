@@ -6,8 +6,8 @@
   are listed and woken in a task of their own, off the caller's path.
 - ``run_timer_loop()``: a daemon task (started in ``main``'s lifespan only where
   ``should_run``: the backend that owns backend.json on the person's own machine, the one
-  that runs the Inbox; never a Hive, never a second backend, which must not act as the
-  person) that wakes a Bot at each of its ``{timer: "HH:MM"}``
+  that runs the Inbox, or on a Hive that stays, for the Bots it keeps for its Host; never
+  a second backend, which must not act as the person) that wakes a Bot at each of its ``{timer: "HH:MM"}``
   times, in local time, once per day and time. It is not the hourly job scheduler. Each
   tick fires every time since the tick before it on the same day, so a late tick never
   skips one; a time that passed before the loop started (the machine asleep, the app
@@ -17,8 +17,22 @@ One wake per Bot at a time (``request_wake``): a trigger that arrives while the 
 awake marks it to wake once more when that wake ends, so an event is never lost and
 never runs twice in parallel.
 
-Public: ``should_run``, ``input_event``, ``request_wake``, ``run_timer_loop``,
-``TIMER_TICK_S``, ``RUN_MODES``.
+A Bot whose home is another machine wakes there, never here (``runner.ELSEWHERE``). On
+the person's machine the timer loop also syncs those Bots every
+``hosting.SYNC_EVERY_S`` (core/bots/hosting: their package out, their records in), in a
+task of its own so a slow machine never holds a timer back. On a Hive that keeps Bots for
+its Host (``run_timer_loop(hosted=True)``) the loop and the input events wake those
+(core/bots/hosted) instead, and only those: a Hive never wakes a Bot of its own
+workspace, and it has no owner resolver, so nothing there delivers as the person.
+
+``should_run(backend_mode, owns_backend_json, carrier)`` decides where the loop starts:
+the owner backend (the one that wrote backend.json) on the person's own machine
+(``RUN_MODES``), or the owner backend of a Hive that stays (any carrier but an Elastic
+Workers microVM, ``agentcore``, where nothing stays between runs), for hosted Bots only.
+A second backend on the person's machine (dev, a probe) never runs it.
+
+Public: ``should_run``, ``hosted_mode``, ``input_event``, ``request_wake``,
+``run_timer_loop``, ``TIMER_TICK_S``, ``RUN_MODES``.
 """
 from __future__ import annotations
 
@@ -40,10 +54,26 @@ _again: dict[str, dict] = {}
 _tasks: set[asyncio.Task] = set()
 
 
-def should_run(backend_mode: str, owns_backend_json: bool) -> bool:
-    """Whether this backend wakes Bots on timers and delivers their messages: the one that
-    owns backend.json on the person's own machine (module docstring)."""
-    return backend_mode in RUN_MODES and bool(owns_backend_json)
+#: the Hive carrier where nothing stays between runs: no Bot is kept there
+EPHEMERAL_CARRIER = "agentcore"
+
+
+def hosted_mode(backend_mode: str) -> bool:
+    """Whether the timer loop here wakes the Bots kept for a Host (a Hive), not the
+    workspace's own."""
+    return backend_mode == "hive"
+
+
+def should_run(backend_mode: str, owns_backend_json: bool, carrier: Optional[str] = None) -> bool:
+    """Whether this backend runs the Bots timer loop (module docstring): only the backend
+    that owns backend.json; on the person's own machine it wakes their Bots and delivers
+    their messages, on a Hive that stays (*carrier* not ``agentcore``) it wakes only the
+    Bots hosted there."""
+    if not owns_backend_json:
+        return False
+    if backend_mode in RUN_MODES:
+        return True
+    return hosted_mode(backend_mode) and carrier != EPHEMERAL_CARRIER
 
 
 def _workspace() -> Path:
@@ -57,24 +87,24 @@ def _keep(task: asyncio.Task) -> asyncio.Task:
     return task
 
 
-async def _wake_loop(bot_id: str, trigger: dict) -> None:
+async def _wake_loop(bot_id: str, trigger: dict, hosted: bool = False) -> None:
     from core.bots import runner
     while True:
-        await runner.wake(bot_id, trigger)
+        await runner.wake(bot_id, trigger, hosted=hosted)
         nxt = _again.pop(bot_id, None)
         if nxt is None:
             return
         trigger = nxt
 
 
-def request_wake(bot_id: str, trigger: dict) -> Optional[asyncio.Task]:
-    """Wake *bot_id* now, or once more after the wake in progress. Needs a running
-    event loop."""
+def request_wake(bot_id: str, trigger: dict, hosted: bool = False) -> Optional[asyncio.Task]:
+    """Wake *bot_id* now, or once more after the wake in progress. *hosted*: a Bot this
+    machine keeps for its Host. Needs a running event loop."""
     task = _running.get(bot_id)
     if task is not None and not task.done():
         _again[bot_id] = dict(trigger)
         return None
-    task = asyncio.get_running_loop().create_task(_wake_loop(bot_id, dict(trigger)),
+    task = asyncio.get_running_loop().create_task(_wake_loop(bot_id, dict(trigger), hosted),
                                                   name=f"bot-wake:{bot_id}")
     _running[bot_id] = task
     task.add_done_callback(lambda t, b=bot_id: _running.pop(b, None) if _running.get(b) is t else None)
@@ -87,11 +117,20 @@ def _bots_on(predicate: Callable) -> list[str]:
     return [b for b in list_bots(ws) if predicate(load_bot(ws, b))]
 
 
+def _hive() -> bool:
+    import os
+    return os.environ.get("SWARMAI_MODE") == "hive"
+
+
 async def _wake_input(kind: str) -> list[str]:
     from core import executors
-    ids = await executors.run_in("bots", _bots_on, lambda d: d.wakes_on_input(kind))
+    if _hive():
+        from core.bots import hosted
+        ids = await executors.run_in("bots", hosted.wakes_on_input, kind)
+    else:
+        ids = await executors.run_in("bots", _bots_on, lambda d: d.wakes_on_input(kind))
     for bot_id in ids:
-        request_wake(bot_id, {"kind": "input", "value": kind})
+        request_wake(bot_id, {"kind": "input", "value": kind}, hosted=_hive())
     return ids
 
 
@@ -129,21 +168,34 @@ def due_timers(last: datetime, now: datetime, fired: set[tuple[str, str, str]]) 
     return out
 
 
-async def run_timer_loop(clock: Callable[[], datetime] = datetime.now) -> None:
-    """Wake each Bot at its timer times, local time (module docstring). Never raises."""
+async def run_timer_loop(clock: Callable[[], datetime] = datetime.now, hosted: bool = False) -> None:
+    """Wake each Bot at its timer times, local time, and (on the person's machine) sync
+    the Bots whose home is elsewhere (module docstring). *hosted*: this is a Hive, and the
+    Bots it wakes are those it keeps for its Host. Never raises."""
     from core import executors
+    from core.bots import hosted as hosted_bots
+    from core.bots import hosting
     fired: set[tuple[str, str, str]] = set()
     last = clock()
+    synced_at = 0.0
+    sync_task: Optional[asyncio.Task] = None
+    due = hosted_bots.due_timers if hosted else due_timers
     while True:
         try:
             now = clock()
             # the definition reads run on 'io', never behind a wake on the 'bots' pool
-            for bot_id, t in await executors.run_in("io", due_timers, last, now, fired):
+            for bot_id, t in await executors.run_in("io", due, last, now, fired):
                 fired.add((bot_id, now.date().isoformat(), t))
-                request_wake(bot_id, {"kind": "timer", "value": t})
+                request_wake(bot_id, {"kind": "timer", "value": t}, hosted=hosted)
             today = now.date().isoformat()
             fired = {f for f in fired if f[1] == today}
             last = now
+            mono = asyncio.get_running_loop().time()
+            if not hosted and mono - synced_at >= hosting.SYNC_EVERY_S and \
+                    (sync_task is None or sync_task.done()):
+                synced_at = mono
+                sync_task = _keep(asyncio.get_running_loop().create_task(hosting.sync_all(),
+                                                                         name="bots-hosting-sync"))
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — tried again next tick

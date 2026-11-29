@@ -985,8 +985,23 @@ async def get_admission_state_endpoint():
         # the features.yaml schema this daemon reads (core/feature_map/files): no longer read by
         # placement; kept because an older Host still sends a task only where its walks can be read
         "features_schema": FEATURES_SCHEMA,
+        # what a Host reads to place a Bot here (core/bots/runtime; design 2026-11-27-bots
+        # §7): the Bot input kinds this daemon reads with its own sign-ins (in memory, the
+        # registered input adapters), and the Bot hosting version it serves (core/bots/hosted)
+        "bot_inputs": _bot_inputs(),
+        "bots": _bots_hosting(),
         **(await _ssh_machine_state()),
     }
+
+
+def _bot_inputs() -> list:
+    from core.bots.inputs import readable_kinds
+    return readable_kinds()
+
+
+def _bots_hosting() -> int:
+    from core.bots.hosted import HOSTING_VERSION
+    return HOSTING_VERSION
 
 
 async def _ssh_machine_state() -> dict:

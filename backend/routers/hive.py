@@ -1358,6 +1358,8 @@ class SshMachineOptions(BaseModel):
     reaches_private: Optional[bool] = None
     cert_renew_hint: Optional[str] = Field(default=None, max_length=120)
     login_renew_hint: Optional[str] = Field(default=None, max_length=120)
+    # a Bot whose policy reads the person's private context may run here (off by default)
+    bot_private_context: Optional[bool] = None
 
 
 #: the settings shown for a machine (never its Hive password)
@@ -1365,7 +1367,7 @@ class SshMachineOptions(BaseModel):
 #: ``not_after`` and why its last renewal failed (``renew_error``)
 _SSH_SHOWN = ("ssh_host", "remote_port", "local_port", "reaches_private", "general_tasks", "mounts",
               "mounts_auto", "cert_renew_hint", "login_renew_hint", "identity", "not_after",
-              "renew_error")
+              "renew_error", "bot_private_context")
 
 
 async def _ssh_rows() -> list[dict]:
@@ -1473,7 +1475,8 @@ async def ssh_options(machine_id: str, body: SshMachineOptions):
     from hive import ssh_provisioner
     try:
         cfg = await ssh_provisioner.set_options(machine_id, body.general_tasks, body.reaches_private,
-                                                body.cert_renew_hint, body.login_renew_hint)
+                                                body.cert_renew_hint, body.login_renew_hint,
+                                                body.bot_private_context)
     except ssh_provisioner.SshInstallError:
         raise HTTPException(status_code=404, detail="SSH machine not found") from None
     except Exception as exc:  # noqa: BLE001

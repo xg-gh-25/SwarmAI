@@ -23,8 +23,10 @@ POLICY = {
 
 
 def make_workspace(tmp_path: Path, monkeypatch, *, runtime: str = "local",
-                   measures: tuple[str, ...] = (), brains: tuple[str, ...] = ("Alpha", "Beta")) -> Path:
-    """A workspace with Brains (Projects/<b>/2-understanding/PRODUCT.md) and Bots/<BOT>."""
+                   measures: tuple[str, ...] = (), brains: tuple[str, ...] = ("Alpha", "Beta"),
+                   runtime_more: str = "") -> Path:
+    """A workspace with Brains (Projects/<b>/2-understanding/PRODUCT.md) and Bots/<BOT>.
+    *runtime_more*: more ``runtime`` keys, as YAML lines (each indented two spaces)."""
     ws = tmp_path / "ws"
     for b in brains:
         d = ws / "Projects" / b / "2-understanding"
@@ -44,8 +46,7 @@ def make_workspace(tmp_path: Path, monkeypatch, *, runtime: str = "local",
           - timer: "08:00"
         runtime:
           home: {runtime}
-        report: weekly
-        """) + measure_line, encoding="utf-8")
+        """) + runtime_more + "report: weekly\n" + measure_line, encoding="utf-8")
     (bot / "SOP.md").write_text("# SOP\n\nRead each thread, prepare what is needed.\n",
                                 encoding="utf-8")
     monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
@@ -166,3 +167,12 @@ def install_research(monkeypatch, text, *, reads: Optional[list[dict]] = None,
 def actions_block(actions: list[dict], notes: Optional[list[dict]] = None) -> str:
     import json
     return "I looked.\nACTIONS\n" + json.dumps({"actions": actions, "notes": notes or []})
+
+
+def reset_home_checks(monkeypatch) -> None:
+    """No home check left from another test (core/bots/runtime keeps them in memory, and
+    the Bots page keeps the checks it runs)."""
+    from core.bots import runtime
+    from routers import bots as bots_router
+    monkeypatch.setattr(runtime, "_CHECKS", {})
+    monkeypatch.setattr(bots_router, "_CHECKING", {})

@@ -445,6 +445,11 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                         onChange={(ev) => void act(() => hiveService.setSshOptions(m.id, { general_tasks: ev.target.checked }))} />
                       {t('swarmOut.ssh.generalTasks')}
                     </label>
+                    <label className="inline-flex items-center gap-2">
+                      <input type="checkbox" checked={m.config.bot_private_context === true} disabled={busy} data-testid="so-ssh-bot-private-context"
+                        onChange={(ev) => void act(() => hiveService.setSshOptions(m.id, { bot_private_context: ev.target.checked }))} />
+                      {t('swarmOut.ssh.botPrivateContext')}
+                    </label>
                   </div>
                 </Field>
                 <Field label={t('swarmOut.page.identity')}>

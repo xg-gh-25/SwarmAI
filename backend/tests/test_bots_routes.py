@@ -18,6 +18,12 @@ from tests.bots_fixtures import BOT
 UA = {"X-Swarm-User-Action": "bots-change"}
 
 
+@pytest.fixture(autouse=True)
+def _no_home_checks_from_other_tests(monkeypatch):
+    bf.reset_home_checks(monkeypatch)
+
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     ws = bf.make_workspace(tmp_path, monkeypatch, measures=("handled_share",))
@@ -105,7 +111,114 @@ def test_a_non_local_bot_page_says_why(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(bots_router.router)
     page = TestClient(app).get(f"/api/bots/{BOT}").json()
-    assert page["status"] == "not_started" and "cloud-desktop:office" in page["status_reason"]
+    assert page["status"] == "not_started" and page["runtime"] == "cloud-desktop:office"
+    # no such machine here: the home check says so in words (core/bots/runtime)
+    assert page["home"]["accepted"] is False
+    assert page["home"]["reasons"] == ["Swarm Out has no Cloud Desktop office"]
+
+
+def test_a_page_read_checks_a_machine_home_again_for_new_needs(tmp_path, monkeypatch):
+    """A fresh check made for other needs (the policy changed) does not count: the page
+    checks again instead of showing the Bot as not checked."""
+    from core.bots import runtime
+    ws = bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
+    bf.ready_bot(ws)
+    calls = []
+
+    async def check_home(bot_id, defn, policy):
+        calls.append(policy.personal)
+        got = runtime.check("cloud-desktop:office", runtime.bot_needs(defn, policy), [], {})
+        runtime._CHECKS[bot_id] = got
+        return got
+    monkeypatch.setattr(runtime, "check_home", check_home)
+    app = FastAPI()
+    app.include_router(bots_router.router)
+    c = TestClient(app)
+    c.get(f"/api/bots/{BOT}")
+    c.get(f"/api/bots/{BOT}")
+    assert calls == [("counterpart-history",)], "a fresh check for the same needs is reused"
+    store.set_policy(BOT, {**bf.POLICY, "read": {"brains": "all", "personal": []}})
+    page = c.get(f"/api/bots/{BOT}").json()
+    assert calls == [("counterpart-history",), ()]
+    assert page["home"] is not None and page["home"]["reasons"] == ["Swarm Out has no Cloud Desktop office"]
+
+
+def test_a_slow_home_check_is_waited_for_once_and_never_started_twice(tmp_path, monkeypatch):
+    """The page does not wait longer than CHECKS_WAIT_S for a machine that does not answer,
+    shows the Bot as not checked yet, and a second read while that check runs starts no
+    other one; a check for other needs (the policy changed) is started anew, and one past
+    CHECK_DEADLINE_S is ended so the next read checks again."""
+    import asyncio
+    import time
+    from core.bots import runtime
+    ws = bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
+    bf.ready_bot(ws)
+    started = []
+
+    async def never_answers(bot_id, defn, policy):
+        started.append(policy.personal)
+        await asyncio.Event().wait()
+    monkeypatch.setattr(runtime, "check_home", never_answers)
+    monkeypatch.setattr(bots_router, "CHECKS_WAIT_S", 0.2)
+    monkeypatch.setattr(bots_router, "_CHECKING", {})
+    app = FastAPI()
+    app.include_router(bots_router.router)
+    with TestClient(app) as c:
+        t0 = time.monotonic()
+        page = c.get(f"/api/bots/{BOT}").json()
+        assert time.monotonic() - t0 < 5
+        assert page["home"] is None and page["status_reason"].startswith("checking whether")
+        assert c.get("/api/bots").status_code == 200
+        assert started == [("counterpart-history",)], "the running check is waited on, not started again"
+        first = bots_router._CHECKING[BOT][0]
+        store.set_policy(BOT, {**bf.POLICY, "read": {"brains": "all", "personal": []}})
+        c.get(f"/api/bots/{BOT}")
+        assert started == [("counterpart-history",), ()], "a check for other needs is started anew"
+        # the check for the old needs is cancelled: its late answer never overwrites the new one
+        assert c.portal.call(lambda: first.cancelled()) is True
+        monkeypatch.setattr(bots_router, "CHECK_DEADLINE_S", 0.05)
+        store.set_policy(BOT, bf.POLICY)
+        c.get(f"/api/bots/{BOT}")                         # started with the short deadline
+        time.sleep(0.3)
+        c.get(f"/api/bots/{BOT}")
+        assert started[-2:] == [("counterpart-history",), ("counterpart-history",)], \
+            "a check past its deadline was ended: the next read checks again"
+        for task, _key in list(bots_router._CHECKING.values()):
+            c.portal.call(lambda t=task: t.cancel())
+
+
+def test_the_homes_of_several_bots_are_checked_at_once_and_late_failures_logged(tmp_path, monkeypatch, caplog):
+    import asyncio
+    import logging
+    import shutil
+    import time
+    from core.bots import runtime
+    ws = bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
+    shutil.copytree(ws / "Bots" / BOT, ws / "Bots" / "mail-bot")
+    started = []
+
+    async def slow_then_fails(bot_id, defn, policy):
+        started.append(bot_id)
+        await asyncio.sleep(0.4)
+        raise RuntimeError("the machine went away")
+    monkeypatch.setattr(runtime, "check_home", slow_then_fails)
+    monkeypatch.setattr(bots_router, "CHECKS_WAIT_S", 1.0)
+    app = FastAPI()
+    app.include_router(bots_router.router)
+    with TestClient(app) as c, caplog.at_level(logging.WARNING, logger="routers.bots"):
+        t0 = time.monotonic()
+        assert c.get("/api/bots").status_code == 200
+        took = time.monotonic() - t0
+        assert sorted(started) == [BOT, "mail-bot"]
+        assert took < 0.75, f"both checks ran at once ({took:.2f}s, one after another is 0.8s)"
+        # a check that fails after the page answered is logged, not left unread
+        monkeypatch.setattr(bots_router, "CHECKS_WAIT_S", 0.05)
+        bots_router._CHECKING.clear()
+        caplog.clear()
+        c.get(f"/api/bots/{BOT}")
+        assert not any("home check" in r.getMessage() for r in caplog.records), "it had not failed yet"
+        c.portal.call(asyncio.sleep, 0.6)
+    assert any("the home check of inbox-bot failed (RuntimeError)" in r.getMessage() for r in caplog.records)
 
 
 def test_the_page_of_the_fixture_ledger_is_the_desktop_fixture(client, monkeypatch):

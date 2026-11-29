@@ -28,22 +28,36 @@ Two more an adapter may have (the runner looks them up with ``getattr``):
 - ``must_handle(limit)`` -> ``[DigestItem]``: what needs the person today on this input,
   ranked, at most *limit*: the Bot's digest (design §8.2 A).
 
+Optional too: ``configured()`` -> whether its sources are set up on this machine (a
+machine with the adapter but no sign-in reads nothing: ``readable_kinds``).
+
 A thread carries the input's own facts about it (``BotThread.facts``: who, the thread,
 when, the lane, ``needs_reply``), read from the input's records, not from a model. The
 runner keeps them next to the reader's facts, and the reader can never turn an input's
-``needs_reply`` off.
+``needs_reply`` off. They never travel with a delegated research (core/bots/delegate
+sends only the reader's ``FACT_KEYS``).
 
 Public: ``INPUT_KINDS``, ``Participant``, ``BotMessage``, ``BotThread``,
-``PersonalFact``, ``DigestItem``, ``InputAdapter``, ``register``, ``adapter_for``.
+``PersonalFact``, ``DigestItem``, ``InputAdapter``, ``register``, ``adapter_for``,
+``readable_kinds``, ``READS_AS_OWNER``, ``INPUT_WORDS``.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Optional, Protocol
 
+logger = logging.getLogger(__name__)
+
 #: the input kinds a Bot definition may name
 INPUT_KINDS = frozenset({"inbox"})
+#: the input kinds read with the person's own identity (their sign-ins, keys on their
+#: machine): a Bot on one needs a place that reads it as the person (``personal_channels``,
+#: core/bots/runtime). Every kind there is today is one.
+READS_AS_OWNER = frozenset({"inbox"})
+#: how the Bot page names an input in a missing need ("Elastic Workers cannot read ...")
+INPUT_WORDS = {"inbox": "your Inbox (your Slack and mail, read as you)"}
 
 
 @dataclass(frozen=True)
@@ -130,3 +144,21 @@ def register(kind: str, adapter: Optional[InputAdapter]) -> None:
 
 def adapter_for(kind: str) -> Optional[InputAdapter]:
     return _ADAPTERS.get(kind)
+
+
+def readable_kinds() -> list[str]:
+    """The input kinds this machine reads with its own sign-ins: an adapter is registered
+    and, when it says (an optional ``configured()``), it has its sources set up here. What
+    a Hive reports in ``admission-state`` (``bot_inputs``) for a Bot's placement. In
+    memory only: never a store read, never a network call."""
+    out = []
+    for kind in sorted(_ADAPTERS):
+        configured = getattr(_ADAPTERS[kind], "configured", None)
+        try:
+            ok = bool(configured()) if callable(configured) else True
+        except Exception as exc:  # noqa: BLE001 — an adapter that cannot say reads nothing here
+            logger.warning("bots inputs: %s cannot say whether it is set up (%s)", kind, type(exc).__name__)
+            ok = False
+        if ok:
+            out.append(kind)
+    return out

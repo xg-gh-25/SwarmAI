@@ -2215,7 +2215,8 @@
       "loginHintChange": "修改续证书命令",
       "loginHintLabel": "在本机续 SSH 证书的命令",
       "loginHintPlaceholder": "在本机运行、用来续证书的那条命令",
-      "thisComputer": "本机"
+      "thisComputer": "本机",
+      "botPrivateContext": "允许 Bot 在这台机器上持有你的私人上下文（默认关闭）"
     },
     "board": {
       "running": "在跑",
@@ -6201,7 +6202,17 @@
       "watchHint": "你想随时知道动态的人（Slack id 或名字）和项目（Brain 名），即使不需要你回复。用逗号分开。",
       "watchPeople": "人",
       "watchProjects": "项目",
-      "saveWatch": "保存关注列表"
+      "saveWatch": "保存关注列表",
+      "runsAt": "运行在{{place}}。",
+      "place_local": "本机",
+      "place_elastic": "Elastic Workers",
+      "place_auto": "任意位置",
+      "place_cloudDesktop": "Cloud Desktop {{name}}",
+      "place_hive": "Hive {{name}}",
+      "wakeRanAt": "在{{place}}运行",
+      "researchAt": "研究在{{place}}进行",
+      "researchFellBack": "研究在本机进行：{{why}}",
+      "delegate_research": "研究可交给：{{places}}"
     }
   },
   "sessionRuns": {

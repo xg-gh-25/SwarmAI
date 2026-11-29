@@ -1,15 +1,16 @@
 """Bots/<id>/bot.yaml (core/bots/definition.py) and the protected paths it adds.
 
-Design docs/design/2026-11-27-bots.md §3, §7: the definition's schema and validation; a
-runtime other than local is a valid definition that does not start; a Bot's SOP and
-scripts are what later runs read, so an unattended job may not write them.
+Design docs/design/2026-11-27-bots.md §3, §7: the definition's schema and validation (the
+runtime keys too: whether a place can run the Bot is core/bots/runtime's, tested in
+test_bots_runtime); a Bot's SOP and scripts are what later runs read, so an unattended
+job may not write them.
 """
 from __future__ import annotations
 
 import textwrap
 
 from core import protected_paths as pp
-from core.bots.definition import list_bots, load_bot, runtime_refusal
+from core.bots.definition import list_bots, load_bot
 from tests.bots_fixtures import BOT, make_workspace
 
 
@@ -60,14 +61,30 @@ def test_a_folder_name_that_is_not_an_id_and_an_unreadable_file(tmp_path, monkey
     assert "not a mapping" in load_bot(ws, BOT).problems[0]
 
 
-def test_a_non_local_runtime_is_valid_but_refused_with_a_reason(tmp_path, monkeypatch):
-    for home in ("elastic", "cloud-desktop:office", "hive:h1"):
+def test_every_runtime_place_and_its_keys_load(tmp_path, monkeypatch):
+    for home in ("local", "elastic", "cloud-desktop:office", "hive:h1", "auto"):
         ws = make_workspace(tmp_path / home.replace(":", "-"), monkeypatch, runtime=home)
         d = load_bot(ws, BOT)
         assert d.problems == [] and d.runtime_home == home
-        why = runtime_refusal(home)
-        assert why and home in why and "local" in why
-    assert runtime_refusal("local") is None
+        assert d.runtime_always_on is False and d.runtime_needs_private == "" and d.delegate == {}
+    ws = make_workspace(tmp_path / "more", monkeypatch, runtime_more=(
+        "  always_on: true\n  needs_private: reads the internal wiki\n"
+        "  delegate:\n    research: [elastic, cloud-desktop:office, elastic]\n"))
+    d = load_bot(ws, BOT)
+    assert d.problems == []
+    assert d.runtime_always_on is True and d.runtime_needs_private == "reads the internal wiki"
+    assert d.delegate == {"research": ["elastic", "cloud-desktop:office"]}
+
+
+def test_runtime_keys_that_are_wrong_are_named(tmp_path, monkeypatch):
+    ws = make_workspace(tmp_path, monkeypatch, runtime='"cloud-desktop:"', runtime_more=(
+        "  always_on: yes please\n  where: mars\n"
+        "  delegate:\n    research: [local]\n    drafting: [elastic]\n"))
+    problems = " | ".join(load_bot(ws, BOT).problems)
+    for expected in ("unknown runtime.home 'cloud-desktop:'", "runtime.always_on is true or false",
+                     "unknown key runtime.where", "runtime.delegate.research: unknown place 'local'",
+                     "runtime.delegate: unknown step 'drafting'"):
+        assert expected in problems, expected
 
 
 def test_runs_later_rules_cover_every_bots_sop_and_scripts(tmp_path, monkeypatch):

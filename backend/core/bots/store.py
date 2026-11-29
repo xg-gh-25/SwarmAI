@@ -32,7 +32,9 @@ Per Bot (``<bots>/<id>/``):
 - ``proposals/<id>.json`` an SOP change the Bot proposed (written by the executor),
   shown whole on the Bot page until the person accepts it; accepting names the hash of the
   text shown, and the SOP is written by a rename, never through a link;
-- ``ledger.jsonl``  the Bot's ledger (``core.bots.ledger``).
+- ``ledger.jsonl``  the Bot's ledger (``core.bots.ledger``);
+- ``hosting.json``  where the Host pushed the Bot when its home is another machine
+  (``core.bots.hosting``: the machine, the package digest, its lease).
 
 And ``brain_visibility.json`` ``{brain: "internal-ok" | "owner-only"}`` for every Brain:
 a Brain with no row is ``owner-only``.

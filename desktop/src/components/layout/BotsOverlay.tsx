@@ -12,6 +12,10 @@
  * 4. What waits for me? — the decisions it asked for and the SOPs it proposed.
  * 5. What is still open? — what you promised and what you wait for (BotOpenLoops).
  * Policy, the watch list, runtime and setup sit behind one disclosure: they change rarely.
+ * Where the Bot runs is said once under the status, only when that is not simply this
+ * machine; a wake shows where a step ran only when it ran elsewhere or fell back here
+ * (core/bots/runtime, core/bots/delegate); a home that cannot run the Bot is the status
+ * sentence itself, and each unmet need is listed under Runtime.
  *
  * Changes go through the caller-checked Bot routes (services/bots): pause/resume, the
  * goal, the policy, the watch list, accepting the SOP and measure scripts (or a proposed
@@ -33,6 +37,31 @@ import { SectionLabel, StatusBadge, Hint, type Tone } from '../overlay';
 import { classifyLoadError, parseApiError } from '../../services/api';
 import { botsService, type BotCard, type BotDetail, type WakeRecord } from '../../services/bots';
 import { BotOpenLoops } from './BotOpenLoops';
+
+type T = (k: string, o?: Record<string, unknown>) => string;
+
+/** A place as the person reads it ("this machine", "Cloud Desktop dev-dsk"). */
+export function placeLabel(place: string | null | undefined, t: T): string {
+  if (!place || place === 'local') return t('ui.BotsOverlay.place_local');
+  if (place === 'elastic') return t('ui.BotsOverlay.place_elastic');
+  if (place === 'auto') return t('ui.BotsOverlay.place_auto');
+  if (place.startsWith('cloud-desktop:')) return t('ui.BotsOverlay.place_cloudDesktop', { name: place.slice(14) });
+  if (place.startsWith('hive:')) return t('ui.BotsOverlay.place_hive', { name: place.slice(5) });
+  return place;
+}
+
+/** Where a wake's steps ran, when any ran elsewhere or fell back here; '' otherwise. */
+function wakeWhere(w: WakeRecord, t: T): string {
+  const parts: string[] = [];
+  if (w.ran_at && w.ran_at !== 'local') parts.push(t('ui.BotsOverlay.wakeRanAt', { place: placeLabel(w.ran_at, t) }));
+  for (const r of w.research_at ?? []) {
+    if (r.fell_back) parts.push(t('ui.BotsOverlay.researchFellBack', { why: r.why ?? '' }));
+    else if (r.ran_at && r.ran_at !== 'local' && r.ran_at !== w.ran_at) {
+      parts.push(t('ui.BotsOverlay.researchAt', { place: placeLabel(r.ran_at, t) }));
+    }
+  }
+  return [...new Set(parts)].join(' · ');
+}
 
 const muted = 'text-[var(--color-text-muted)]';
 const LAST_WAKES = 8;
@@ -77,7 +106,7 @@ function fmtMeasure(name: string, v: number, delta = false): string {
 
 const splitNames = (text: string) => text.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
 
-function wakeSummary(w: WakeRecord, t: (k: string, o?: Record<string, unknown>) => string): string {
+function wakeSummary(w: WakeRecord, t: T): string {
   const acts = w.actions ?? [];
   if (w.outcome === 'failed') return w.reason ?? '';
   if (!acts.length) return w.reason ?? '';
@@ -147,6 +176,9 @@ function BotPage({ bot }: { bot: BotDetail }) {
     ...Object.keys(bot.summary.last_measures ?? {})])];
   const waiting = bot.summary.open_escalations;
   const report = bot.report;
+  const runsAt = bot.home?.accepted ? bot.home.runs_at : null;
+  const showRunsAt = !!runsAt && (runsAt !== 'local' || bot.runtime !== 'local');
+  const delegated = Object.entries(bot.delegate ?? {});
 
   return (
     <div className="flex flex-col gap-7 max-w-3xl" data-testid={`bot-page-${bot.id}`}>
@@ -157,6 +189,9 @@ function BotPage({ bot }: { bot: BotDetail }) {
             <StatusBadge tone={STATE_TONE[bot.status]} testid="bot-status-badge">{t(`ui.BotsOverlay.state_${bot.status}`)}</StatusBadge>
             <span className="text-body">{verdict}</span>
           </div>
+          {showRunsAt && (
+            <span className={`text-small ${muted}`} data-testid="bot-runs-at">{t('ui.BotsOverlay.runsAt', { place: placeLabel(runsAt, t) })}</span>
+          )}
         </div>
         {bot.status !== 'not_started' && (
           <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid="bot-pause-toggle"
@@ -241,13 +276,17 @@ function BotPage({ bot }: { bot: BotDetail }) {
         <SectionLabel right={quiet ? t('ui.BotsOverlay.quietCount', { count: quiet }) : undefined}>{t('ui.BotsOverlay.lastWakes')}</SectionLabel>
         {busyWakes.length === 0 ? <Hint>{t('ui.BotsOverlay.noWakes')}</Hint> : (
           <ul className="flex flex-col gap-1.5">
-            {busyWakes.map((w) => (
-              <li key={w.wake} className="flex items-baseline gap-3 text-body" data-testid={`bot-wake-${w.wake}`}>
-                <span className={`text-small tabular-nums w-32 shrink-0 ${muted}`}>{fmtTs(w.at)}</span>
-                <StatusBadge tone={w.outcome === 'failed' ? 'error' : 'neutral'}>{t(`ui.BotsOverlay.outcome_${w.outcome}`)}</StatusBadge>
-                <span className="min-w-0 truncate">{wakeSummary(w, t)}</span>
-              </li>
-            ))}
+            {busyWakes.map((w) => {
+              const where = wakeWhere(w, t);
+              return (
+                <li key={w.wake} className="flex items-baseline gap-3 text-body" data-testid={`bot-wake-${w.wake}`}>
+                  <span className={`text-small tabular-nums w-32 shrink-0 ${muted}`}>{fmtTs(w.at)}</span>
+                  <StatusBadge tone={w.outcome === 'failed' ? 'error' : 'neutral'}>{t(`ui.BotsOverlay.outcome_${w.outcome}`)}</StatusBadge>
+                  <span className="min-w-0 truncate">{wakeSummary(w, t)}</span>
+                  {where && <span className={`text-small min-w-0 truncate ${muted}`} data-testid={`bot-wake-where-${w.wake}`}>{where}</span>}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -258,6 +297,14 @@ function BotPage({ bot }: { bot: BotDetail }) {
           <div className="flex flex-col gap-1" data-testid="bot-runtime">
             <SectionLabel>{t('ui.BotsOverlay.runtime')}</SectionLabel>
             <span className="font-mono text-small">{bot.runtime || '—'}</span>
+            {(bot.home?.reasons ?? []).map((r) => (
+              <span key={r} className="text-small text-[var(--color-status-error)]" data-testid="bot-unmet-need">{r}</span>
+            ))}
+            {delegated.map(([step, places]) => (
+              <span key={step} className={`text-small ${muted}`} data-testid={`bot-delegate-${step}`}>
+                {t(`ui.BotsOverlay.delegate_${step}`, { places: places.map((pl) => placeLabel(pl, t)).join(', ') })}
+              </span>
+            ))}
             <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.inputs', { inputs: bot.definition.inputs.join(', ') })}</span>
             <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.triggers', {
               triggers: bot.definition.triggers.map((x) => (x.kind === 'timer' ? x.value : `${x.value} ↯`)).join(', '),

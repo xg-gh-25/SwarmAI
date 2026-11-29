@@ -44,7 +44,9 @@ delivered messages). Nothing to tell: no message. No owner id, a delivery that f
 none set up: nothing is sent and the wake's record says why (``dm``); it never changes the
 input's own state.
 
-It is also the only writer of the Bot's ledger (``record`` → ``ledger.append_record``)
+It is also the only writer of the Bot's ledger (``record`` → ``ledger.append_record``;
+a wake writes through its context, ``WakeContext.record``, which for a Bot hosted on
+another machine is that machine's outbox, appended here by the Host: core/bots/hosting)
 and runs the Bot's measures (``run_measures``): a script runs only while its sha256 is
 the one the person accepted, off the event loop, with a time limit and without the
 credential variables (an allowlist of the environment), and the bytes that run are the
@@ -101,6 +103,22 @@ class WakeContext:
     digest: Optional[dict] = None                        # {kind, day, items: [DigestItem]}
     told: dict[str, str] = field(default_factory=dict)   # thread -> facts sha already told
     dm: Optional[dict] = None                            # what send_wake_message did
+    #: where the wake's records and SOP proposals go: this machine's ledger and protected
+    #: store, or a hosted Bot's outbox on the machine it runs on (core/bots/hosted), from
+    #: which its Host appends them to its own ledger
+    record_fn: Optional[Callable[..., dict]] = None
+    proposal_fn: Optional[Callable[[str, str, str], str]] = None
+
+    def record(self, kind: str, **fields: Any) -> dict:
+        if self.record_fn is not None:
+            return self.record_fn(self.bot_id, kind, **fields)
+        return record(self.bot_id, kind, **fields)
+
+    def add_proposal(self, text: str) -> str:
+        if self.proposal_fn is not None:
+            return self.proposal_fn(self.bot_id, text, self.wake_id)
+        from core.bots import store
+        return store.add_proposal(self.bot_id, text, wake=self.wake_id)
 
     def decision_facts(self) -> dict:
         return {"threads": {tid: {**(self.facts.get(tid) or {}), "external": t.external,
@@ -288,8 +306,7 @@ async def _track_item(ctx: WakeContext, action: dict) -> str:
     item = hashlib.sha256(f"{action['thread']}\n{what}".encode("utf-8")).hexdigest()[:12]
     if any(i.get("item") == item for i in ctx.open_items):
         return f"already tracked ({item})"
-    record(ctx.bot_id, "open", item=item, thread=action["thread"], what=what, due=due,
-           wake=ctx.wake_id)
+    ctx.record("open", item=item, thread=action["thread"], what=what, due=due, wake=ctx.wake_id)
     return f"tracking {item}"
 
 
@@ -299,12 +316,11 @@ async def _close_item(ctx: WakeContext, action: dict) -> str:
         return "not done: no such open item"
     if any(i.get("item") == item and i.get("loop") for i in ctx.open_items):
         return "not done: an open loop closes from its thread or on the Bot page"
-    record(ctx.bot_id, "close", item=item, wake=ctx.wake_id)
+    ctx.record("close", item=item, wake=ctx.wake_id)
     return f"closed {item}"
 
 
 async def _escalate(ctx: WakeContext, action: dict) -> str:
-    from core.bots import store
     args = action.get("args") or {}
     summary = " ".join(str(args.get("summary") or "").split())[:SUMMARY_CHARS]
     proposal = None
@@ -312,14 +328,14 @@ async def _escalate(ctx: WakeContext, action: dict) -> str:
         text = str(args.get("text") or "")
         if not text.strip():
             return "not done: no SOP text"
-        proposal = store.add_proposal(ctx.bot_id, text, wake=ctx.wake_id)
+        proposal = ctx.add_proposal(text)
         summary = summary or "a new SOP to accept"
     if not summary:
         return "not done: nothing to ask"
     escalation = hashlib.sha256(f"{ctx.wake_id}\n{action['action']}\n{summary}".encode("utf-8")
                                 ).hexdigest()[:12]
-    record(ctx.bot_id, "escalation", escalation=escalation, asks=PROPOSALS[action["action"]],
-           summary=summary, thread=action.get("thread"), proposal=proposal, wake=ctx.wake_id)
+    ctx.record("escalation", escalation=escalation, asks=PROPOSALS[action["action"]],
+               summary=summary, thread=action.get("thread"), proposal=proposal, wake=ctx.wake_id)
     return f"waiting for the person ({escalation})"
 
 
@@ -369,7 +385,7 @@ def _dm_text(value: object) -> str:
 
 
 def _close_loop_record(ctx: WakeContext, loop: dict, why: str, rows: list[dict]) -> None:
-    record(ctx.bot_id, "close", item=loop["item"], why=why, by="thread", wake=ctx.wake_id)
+    ctx.record("close", item=loop["item"], why=why, by="thread", wake=ctx.wake_id)
     rows.append({"item": loop["item"], "loop": loop.get("loop"), "thread": loop.get("thread"),
                  "change": "closed", "why": why})
 
@@ -450,7 +466,7 @@ async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict]
                 known.add(item)
                 row = {**base, "item": item, "loop": loops.PROMISED, "what": c["what"],
                        "due": c["due"], "to": to, "to_name": names.get(to, "") if to else ""}
-                record(ctx.bot_id, "open", **row)
+                ctx.record("open", **row)
                 open_loops[item] = row
                 rows.append({"item": item, "loop": loops.PROMISED, "thread": tid, "change": "opened",
                              "due": c["due"]})
@@ -464,7 +480,7 @@ async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict]
                     row = {**base, "item": item, "loop": loops.WAITING, "what": what, "due": "",
                            "ask_kind": facts["ask_kind"], "to": to or "",
                            "to_name": names.get(to, "") if to else ""}
-                    record(ctx.bot_id, "open", **row)
+                    ctx.record("open", **row)
                     open_loops[item] = row
                     rows.append({"item": item, "loop": loops.WAITING, "thread": tid,
                                  "change": "opened"})
@@ -554,8 +570,8 @@ async def remind_loops(ctx: WakeContext, due_loops: list[dict], now) -> list[dic
                 result = "prepared for the person"
             actions.append({"action": "draft_reply", "verdict": draft.verdict,
                             "reason": draft.reason, "result": result})
-        record(ctx.bot_id, "remind", item=loop["item"], day=day, why=loop.get("why", ""),
-               actions=actions, wake=ctx.wake_id)
+        ctx.record("remind", item=loop["item"], day=day, why=loop.get("why", ""),
+                   actions=actions, wake=ctx.wake_id)
         rows.append({"item": loop["item"], "loop": loop.get("loop"), "thread": loop.get("thread"),
                      "change": "reminded", "why": loop.get("why", ""), "actions": actions})
     return rows

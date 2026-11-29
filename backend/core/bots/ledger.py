@@ -25,7 +25,13 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   digest}`` with ``told`` ``{thread: facts sha}`` (each thread it told, and the facts it
   told it with) and ``digest`` ``{kind: morning | update, day, threads}`` or null,
   ``input_errors`` ``{input: error type}`` (an input whose ``pending`` failed: the wake is
-  ``failed``, and only the inputs it read have a cursor in it, which is kept);
+  ``failed``, and only the inputs it read have a cursor in it, which is kept),
+  ``ran_at`` (the place it ran: ``local``, or the machine of a Bot whose home is another
+  one) and ``research_at`` ``[{group, ran_at, location?, dispatch_id?, fell_back?, why?,
+  tried?}]`` (where each group's research ran: here, a place it was delegated to, or here
+  again because no place took it, core/bots/delegate);
+- any kind: ``remote`` ``{location, seq}`` on a record the Host took from the machine a
+  Bot runs on (core/bots/hosting; the Host appends it, through the executor);
 - ``open`` ``{item, thread, what, due}`` / ``close`` ``{item}`` — something the Bot keeps
   track of until it is closed (``due`` a date, ``YYYY-MM-DD`` or empty). An open loop
   (``core.bots.loops``) is an ``open`` record with ``loop`` (``promised`` | ``waiting``)

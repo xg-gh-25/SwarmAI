@@ -7,6 +7,8 @@ import asyncio
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from core.bots import runner, triggers
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT
@@ -71,9 +73,15 @@ def test_timers_fire_once_per_day_in_local_time(tmp_path, monkeypatch):
 
 def test_the_timer_loop_wakes_through_request_wake(tmp_path, monkeypatch):
     bf.make_workspace(tmp_path, monkeypatch)
-    woken = []
-    monkeypatch.setattr(triggers, "request_wake", lambda b, t: woken.append((b, t)))
+    from core.bots import hosting
+    woken, synced = [], []
+    monkeypatch.setattr(triggers, "request_wake", lambda b, t, hosted=False: woken.append((b, t, hosted)))
     monkeypatch.setattr(triggers, "TIMER_TICK_S", 0)
+
+    async def sync_all():
+        synced.append(True)
+        return []
+    monkeypatch.setattr(hosting, "sync_all", sync_all)
     ticks = iter([datetime(2026, 11, 27, 7, 59, 45), datetime(2026, 11, 27, 8, 0, 1),
                   datetime(2026, 11, 27, 8, 0, 31)])
 
@@ -86,7 +94,9 @@ def test_the_timer_loop_wakes_through_request_wake(tmp_path, monkeypatch):
         asyncio.run(triggers.run_timer_loop(clock))
     except asyncio.CancelledError:
         pass
-    assert woken == [(BOT, {"kind": "timer", "value": "08:00"})]
+    assert woken == [(BOT, {"kind": "timer", "value": "08:00"}, False)]
+    # the Bots whose home is another machine are synced from the same loop, once a minute
+    assert synced == [True]
 
 
 def test_the_inbox_runner_calls_the_hook_after_storing_and_main_starts_the_timer():
@@ -96,10 +106,38 @@ def test_the_inbox_runner_calls_the_hook_after_storing_and_main_starts_the_timer
     assert hook_at > store_at
     main = (Path(__file__).resolve().parents[1] / "main.py").read_text()
     start = main.index("from core.bots.triggers import run_timer_loop")
-    # only the backend that owns backend.json on the person's machine (B3: no second
-    # backend sends the person's messages)
-    assert "if _bots_should_run(backend_mode, _bjson_written):" in main[start - 200:start]
+    # only the backend that owns backend.json: on the person's machine (B3: no second
+    # backend sends the person's messages), and on a Hive that keeps Bots for its Host
+    # (B4; never on an Elastic Workers microVM, where nothing stays)
+    assert 'if _bots_should_run(backend_mode, _bjson_written, os.environ.get("SWARMAI_CARRIER")):' \
+        in main[start - 300:start]
+    assert "_bots_timer_loop(hosted=_bots_hosted_mode(backend_mode))" in main[start:start + 300]
     assert "_bots_timer_task.cancel()" in main
+
+
+@pytest.mark.parametrize("mode,owner,carrier,expected", [
+    ("daemon", True, None, True),           # the person's machine, the owner backend
+    ("subprocess", True, None, True),
+    ("daemon", False, None, False),         # a second backend on the same data dir
+    ("subprocess", False, None, False),
+    ("dev", True, None, False),             # a dev backend never acts as the person
+    ("dev", False, None, False),
+    ("hive", True, "ssh", True),            # a Hive that stays: its hosted Bots only
+    ("hive", True, "ec2", True),
+    ("hive", True, None, True),
+    ("hive", True, "agentcore", False),     # an Elastic Workers microVM keeps nothing
+    ("hive", False, "ssh", False),          # not the Hive's owner backend
+])
+def test_should_run_only_on_an_owner_backend(mode, owner, carrier, expected):
+    assert triggers.should_run(mode, owner, carrier) is expected
+    # the carrier never lets a backend on the person's machine run where it may not
+    assert triggers.should_run(mode, owner, "ssh" if mode != "hive" else carrier) is expected
+
+
+def test_only_a_hive_wakes_hosted_bots():
+    assert triggers.hosted_mode("hive") is True
+    for mode in ("daemon", "subprocess", "dev"):
+        assert triggers.hosted_mode(mode) is False
 
 
 async def test_ingest_wakes_the_inbox_bots(monkeypatch):

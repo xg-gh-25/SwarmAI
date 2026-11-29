@@ -117,7 +117,17 @@ def parse_admission(d: Any) -> Optional[dict[str, Any]]:
             "memory_percent": swarm_out._percent(d.get("memory_percent")),
             "capable": all(d.get(c) is True for c in swarm_out.REQUIRED_CAPS),
             # the build it runs (core/build_identity; None: an older Hive, out of date)
-            "build_id": build_identity.reported_id(d.get("build"))}
+            "build_id": build_identity.reported_id(d.get("build")),
+            # the Bot hosting version it serves (core/bots/hosted; 0: none)
+            "bots": bots_version(d)}
+
+
+def bots_version(d: Any) -> int:
+    """The Bot hosting version an ``admission-state`` answer reports (``bots``: the Hive
+    routes core/bots/hosted serves), 0 for a Hive from before them or an answer that is
+    not a whole number."""
+    v = d.get("bots") if isinstance(d, dict) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 < v < 1000 else 0
 
 
 # -- a Hive by id or name ----------------------------------------------------------------
@@ -234,11 +244,16 @@ async def _hive_rows() -> list[dict[str, Any]]:
     async with aiosqlite.connect(swarm_out._db_path()) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
         only = await ec2_only(conn, "i.carrier")
+        cur = await conn.execute("PRAGMA table_info(hive_instances)")
+        # its own idle stop (0: always on, core/hive_idle); a store from before the column
+        # (migration v22) has none, and every Hive there follows the default
+        own = "i.idle_stop_minutes" if "idle_stop_minutes" in {r[1] for r in await cur.fetchall()} else "NULL"
         cur = await conn.execute(
-            "SELECT i.id, i.name, i.status, i.version, a.auth_method, a.account_id "
+            f"SELECT i.id, i.name, i.status, i.version, a.auth_method, a.account_id, {own} "
             "FROM hive_instances i LEFT JOIN hive_accounts a ON a.id = i.account_ref "
             f"WHERE {only} ORDER BY i.name")
-        return [dict(zip(("id", "name", "status", "version", "auth_method", "account_id"), r))
+        return [dict(zip(("id", "name", "status", "version", "auth_method", "account_id",
+                          "idle_stop_minutes"), r))
                 for r in await cur.fetchall()]
 
 
@@ -401,6 +416,13 @@ def _ec2_handle(handle: RunHandle) -> str:
 
 # -- the carrier -------------------------------------------------------------------------
 
+def _always_on(row: dict[str, Any]) -> bool:
+    """Whether the Hive stays up: its own idle stop is 0, always on (core/hive_idle). It
+    offers a Bot nothing personal: no sign-ins of the person's, no private context."""
+    from core import hive_idle
+    return hive_idle.own_minutes(row.get("idle_stop_minutes")) == 0
+
+
 class Ec2Carrier:
     kind = EC2
     reaches_private = False
@@ -449,13 +471,13 @@ class Ec2Carrier:
                              streaming=p["streaming"] if p else 0,
                              memory_percent=p["memory_percent"] if p else None,
                              reaches_private=self.reaches_private, brain_lock_scope=self.brain_lock_scope,
-                             blocked=running_blocked(p)))
+                             blocked=running_blocked(p), always_on=_always_on(h)))
         for h in stopped:
             name = str(h["name"])
             out.append(Offer(EC2, str(h["id"]), name, TIER_COLD, open_runs=open_runs.get(name, 0),
                              in_flight=_in_flight(h["id"], name), start_s=float(swarm_out.START_TIMEOUT_S),
                              reaches_private=self.reaches_private, brain_lock_scope=self.brain_lock_scope,
-                             blocked=stopped_blocked(str(h["id"]), h["version"], kept)))
+                             blocked=stopped_blocked(str(h["id"]), h["version"], kept), always_on=_always_on(h)))
         return out
 
     def location(self, location_id: str, name: Optional[str] = None) -> Ec2Location:

@@ -11,7 +11,10 @@
  *     actions came to; the quiet ones are only counted;
  *   - what waits for the person (an escalation) is shown;
  *   - policy and runtime sit behind the setup disclosure;
- *   - a Bot that does not start (runtime not local) says why and offers no Pause;
+ *   - a Bot that does not start (its home cannot meet a need) says why, lists each unmet
+ *     need under Runtime and offers no Pause;
+ *   - where it runs is said only when that is not simply this machine; a wake says where a
+ *     step ran only when it ran elsewhere or fell back here;
  *   - several Bots: a list to choose from; none: the empty state;
  *   - every measure the ledger records is shown, a product measure with its label and
  *     unit; the week is one sentence (B3);
@@ -86,6 +89,12 @@ describe('BotsOverlay', () => {
     expect(rows[2].textContent).toContain('1 refused');
     expect(rows[1].textContent).toContain('Failed');
     expect(wakes.textContent).toContain('2 quiet wakes');
+    // where its steps ran: one group's research on Elastic Workers; one fell back here
+    expect(within(page).getByTestId('bot-wake-where-w-0912').textContent).toBe('research on Elastic Workers');
+    expect(within(page).getByTestId('bot-wake-where-w-1127').textContent).toContain('research ran here: no place it may go to took it');
+    expect(within(page).queryByTestId('bot-wake-where-w-0801')).toBeNull();
+    // a Bot at home on this machine: nothing more to say about where it runs
+    expect(within(page).queryByTestId('bot-runs-at')).toBeNull();
 
     // 4. what waits for the person
     expect(within(page).getByTestId('bot-waiting').textContent).toContain('Acme asks for a discount');
@@ -101,9 +110,14 @@ describe('BotsOverlay', () => {
     await waitFor(() => expect(svc.setPaused).toHaveBeenCalledWith('inbox-bot', true));
   });
 
-  it('a Bot that does not start says why and has no Pause', async () => {
-    const reason = 'runtime.home is hive:h1: v1 runs a Bot only on this machine (local).';
-    const notStarted: BotDetail = { ...PAGE, status: 'not_started', status_reason: reason, runtime: 'hive:h1' };
+  it('a Bot whose home cannot meet a need says why, lists it and has no Pause', async () => {
+    const need = 'Elastic Workers cannot read your Inbox (your Slack and mail, read as you)';
+    const reason = `Elastic Workers cannot run it: ${need}`;
+    const notStarted: BotDetail = {
+      ...PAGE, status: 'not_started', status_reason: reason, runtime: 'elastic',
+      home: { home: 'elastic', accepted: false, runs_at: null, runs_at_label: null,
+              unmet: ['personal_channels:inbox'], reasons: [need], checked_at: null },
+    };
     svc.list.mockResolvedValue([card(notStarted)]);
     svc.detail.mockResolvedValue(notStarted);
     renderBots();
@@ -111,6 +125,28 @@ describe('BotsOverlay', () => {
     expect(within(page).getByTestId('bot-status').textContent).toContain(reason);
     expect(within(page).getByTestId('bot-status').textContent).toContain('Not started');
     expect(within(page).queryByTestId('bot-pause-toggle')).toBeNull();
+    expect(within(page).queryByTestId('bot-runs-at')).toBeNull();
+    const runtime = within(page).getByTestId('bot-runtime');
+    expect(within(runtime).getByTestId('bot-unmet-need').textContent).toBe(need);
+  });
+
+  it('a Bot at home on a Cloud Desktop says where it runs and what it delegates', async () => {
+    const remote: BotDetail = {
+      ...PAGE, runtime: 'cloud-desktop:dev-dsk', delegate: { research: ['elastic', 'hive:h1'] },
+      home: { home: 'cloud-desktop:dev-dsk', accepted: true, runs_at: 'cloud-desktop:dev-dsk',
+              runs_at_label: 'Cloud Desktop dev-dsk', unmet: [], reasons: [], checked_at: 1764400000 },
+      summary: { ...PAGE.summary, last_wakes: [
+        { wake: 'w-r1', at: '2026-11-28T08:00:00+00:00', outcome: 'done', reason: '1 thread(s), 0 due item(s)',
+          ran_at: 'cloud-desktop:dev-dsk', research_at: [{ group: 0, ran_at: 'cloud-desktop:dev-dsk' }] }] },
+    };
+    svc.list.mockResolvedValue([card(remote)]);
+    svc.detail.mockResolvedValue(remote);
+    renderBots();
+    const page = await screen.findByTestId('bot-page-inbox-bot');
+    expect(within(page).getByTestId('bot-runs-at').textContent).toBe('Runs on Cloud Desktop dev-dsk.');
+    expect(within(page).getByTestId('bot-wake-where-w-r1').textContent).toBe('ran on Cloud Desktop dev-dsk');
+    expect(within(page).getByTestId('bot-delegate-research').textContent)
+      .toBe('Research may go to: Elastic Workers, Hive h1');
   });
 
   it('several Bots are listed; none shows the empty state', async () => {

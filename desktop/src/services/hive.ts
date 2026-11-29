@@ -356,7 +356,7 @@ export const hiveService = {
   async retrySsh(id: string): Promise<void> {
     await api.post(`/hive/ssh/${id}/retry`);
   },
-  async setSshOptions(id: string, body: { general_tasks?: boolean; reaches_private?: boolean; cert_renew_hint?: string; login_renew_hint?: string }): Promise<void> {
+  async setSshOptions(id: string, body: { general_tasks?: boolean; reaches_private?: boolean; cert_renew_hint?: string; login_renew_hint?: string; bot_private_context?: boolean }): Promise<void> {
     await api.patch(`/hive/ssh/${id}`, body);
   },
   async removeSsh(id: string): Promise<{ left: string[]; data_kept: string }> {
@@ -378,6 +378,8 @@ export interface SshMachine {
     ssh_host: string | null;
     reaches_private: boolean | null;
     general_tasks: boolean | null;
+    /** a Bot whose policy reads the person's private context may run here (off by default) */
+    bot_private_context?: boolean | null;
     mounts: string[] | null;
     /** the mounts are the machine's own top-level directories, found at each install and update */
     mounts_auto: boolean | null;

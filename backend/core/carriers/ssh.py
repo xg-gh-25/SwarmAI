@@ -16,6 +16,10 @@ sync. What differs, and lives here:
   ``idle_stop`` duty and offers only running machines, in the warm tier.
 - **It reaches a private network** (``reaches_private`` per machine, default yes), so a task
   that needs one can be placed here.
+- **What it offers a Bot** (core/bots/runtime): it is always on; it reads the input kinds
+  it reports in ``admission-state`` (``bot_inputs``: those it reads with its own sign-ins);
+  it holds the person's private context only when they turned ``bot_private_context`` on
+  for it (off by default).
 - **Its blocked reasons.** ``unreachable`` (no tunnel or no answer), ``cert_expired`` (the
   machine's latest SSH certificate ended: on a Cloud Desktop, Midway; the person renews it),
   ``out_of_date``, ``saturated``, and ``not_general`` when the person narrowed it to tasks that
@@ -63,6 +67,9 @@ def config(row: dict[str, Any]) -> dict[str, Any]:
            "local_port": cfg.get("local_port"),
            "reaches_private": cfg.get("reaches_private", True) is not False,
            "general_tasks": cfg.get("general_tasks", True) is not False,
+           # the person allows this machine to hold their private context for a Bot whose
+           # policy reads it (core/bots/runtime; design 2026-11-27-bots §7): off by default
+           "bot_private_context": cfg.get("bot_private_context") is True,
            "mounts": [m for m in (cfg.get("mounts") or []) if isinstance(m, str)],
            "mounts_auto": cfg.get("mounts_auto") is True,
            "cert_renew_hint": str(cfg.get("cert_renew_hint") or "")[:120]}
@@ -113,7 +120,27 @@ def parse_admission(d: Any) -> Optional[dict[str, Any]]:
         return None
     v = d.get("ssh_cert_valid_until")
     got["cert_valid_until"] = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    got["bot_inputs"] = bot_inputs(d)
     return got
+
+
+def bot_inputs(d: Any) -> tuple[str, ...]:
+    """The Bot input kinds the machine says it reads with its own sign-ins
+    (``admission-state`` ``bot_inputs``, core/bots/inputs.readable_kinds), only kinds this
+    Host knows; () for a machine from before the field or any other value."""
+    from core.bots.inputs import INPUT_KINDS
+    raw = d.get("bot_inputs") if isinstance(d, dict) else None
+    if not isinstance(raw, list):
+        return ()
+    return tuple(sorted({k for k in raw if isinstance(k, str) and k in INPUT_KINDS}))
+
+
+def _bot_fields(cfg: dict[str, Any], probe: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """What the machine offers a Bot (``Offer`` personal_channels, private_context,
+    always_on): it stays up, reads the input kinds it reports, and holds private context
+    only when the person allowed it for this machine."""
+    return {"personal_channels": tuple((probe or {}).get("bot_inputs") or ()),
+            "private_context": bool(cfg.get("bot_private_context")), "always_on": True}
 
 
 def blocked(probe: Optional[dict[str, Any]], cfg: dict[str, Any], needs: Needs,
@@ -353,9 +380,11 @@ class SshCarrier:
                 cfg = config(r)
             except ValueError:
                 return []
+            last = _LAST.get(str(r["id"]))      # unprobed: its last answer, for a Bot's needs
             return [Offer(SSH, str(r["id"]), str(r["name"]), TIER_WARM,
                           in_flight=swarm_out.in_flight_at(str(r["id"]), str(r["name"])),
-                          reaches_private=cfg["reaches_private"], brain_lock_scope=self.brain_lock_scope)]
+                          reaches_private=cfg["reaches_private"], brain_lock_scope=self.brain_lock_scope,
+                          **_bot_fields(cfg, last[1] if last else None))]
         mode = await asyncio.to_thread(accounts.swarmai_account)
         open_runs = await asyncio.to_thread(swarm_out.open_runs_by_hive) or {}
         out: list[Offer] = []
@@ -381,7 +410,7 @@ class SshCarrier:
                              streaming=probe["streaming"] if probe else 0,
                              memory_percent=probe["memory_percent"] if probe else None,
                              reaches_private=cfg["reaches_private"], brain_lock_scope=self.brain_lock_scope,
-                             blocked=blocked(probe, cfg, needs)))
+                             blocked=blocked(probe, cfg, needs), **_bot_fields(cfg, probe)))
         return out
 
     def location(self, location_id: str, name: Optional[str] = None) -> SshLocation:

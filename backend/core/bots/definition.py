@@ -7,14 +7,20 @@
       - input: inbox          # wake when the input stores new items
       - timer: "08:00"        # wake at this local time every day
     runtime:
-      home: local             # local | elastic | cloud-desktop:<name> | hive:<name>
+      home: local             # local | elastic | cloud-desktop:<name> | hive:<name> | auto
+      always_on: false        # a trigger needs a machine that is up while this one is off
+      needs_private: ""       # why it needs a private network (internal resources), or empty
+      delegate:               # steps of a wake that may run elsewhere (design §7, B4)
+        research: [elastic]   # places tried in order: elastic | cloud-desktop:<name> |
+                              # hive:<name> | auto
     measures: [handled_share] # script ids: Bots/<id>/scripts/<id>.py
     report: weekly            # weekly | daily | none
 
 The person drafts it with Swarm in an owner session. ``load_bot`` never raises: what
 is wrong is listed in ``problems``, and a Bot with a problem is never woken
-(``runner.bot_status``). A runtime other than ``local`` is a valid definition that v1
-does not start (§7): ``runtime_refusal`` says why.
+(``runner.bot_status``). Whether its home can run it is not decided here: the place is
+checked against the Bot's needs (``core.bots.runtime``), and a Bot whose home cannot meet
+them does not start.
 
 The goal is not here: it is the person's words, kept in the protected store
 (``core.bots.store``). The SOP (``SOP.md``) and the scripts sit next to this file and
@@ -22,14 +28,14 @@ are in ``protected_paths.runs_later_rules``; a wake uses only the SOP text and t
 script hashes the person accepted.
 
 Public: ``BOTS_DIR``, ``BotDefinition``, ``load_bot``, ``list_bots``, ``bot_dir``,
-``valid_bot_id``, ``runtime_refusal``, ``RUNTIME_HOMES``.
+``valid_bot_id``, ``valid_place``, ``RUNTIME_HOMES``, ``DELEGABLE_STEPS``.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import yaml
 
@@ -42,9 +48,16 @@ _ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 _MEASURE_RE = re.compile(r"[a-z0-9][a-z0-9_]{0,40}")
 _TIME_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 REPORTS = ("weekly", "daily", "none")
-#: the runtime homes a definition may name (design §7); v1 starts only ``local``
-RUNTIME_HOMES = ("local", "elastic", "cloud-desktop:", "hive:")
+#: the runtime homes a definition may name (design §7): a ``:`` ends a prefix a machine's
+#: name follows
+RUNTIME_HOMES = ("local", "elastic", "cloud-desktop:", "hive:", "auto")
+#: the steps of a wake that may be sent to another place (``runtime.delegate``)
+DELEGABLE_STEPS = ("research",)
 _KEYS = {"name", "keeps", "inputs", "triggers", "runtime", "measures", "report"}
+_RUNTIME_KEYS = {"home", "always_on", "needs_private", "delegate"}
+#: a machine name as Swarm Out keeps it (core/swarm_out.NAME_RE)
+_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}")
+NEEDS_PRIVATE_CHARS = 300
 
 
 @dataclass(frozen=True)
@@ -61,6 +74,10 @@ class BotDefinition:
     inputs: list[str] = field(default_factory=list)
     triggers: list[Trigger] = field(default_factory=list)
     runtime_home: str = ""
+    runtime_always_on: bool = False
+    runtime_needs_private: str = ""
+    #: step -> the places it may run, in order (``DELEGABLE_STEPS``)
+    delegate: dict[str, list[str]] = field(default_factory=dict)
     measures: list[str] = field(default_factory=list)
     report: str = "weekly"
     problems: list[str] = field(default_factory=list)
@@ -92,22 +109,64 @@ def script_path(workspace: Path, bot_id: str, measure: str) -> Path:
     return bot_dir(workspace, bot_id) / SCRIPTS_DIR / f"{measure}.py"
 
 
-def runtime_refusal(home: str) -> Optional[str]:
-    """Why a Bot with this ``runtime.home`` does not start in v1, or None for ``local``."""
-    if home == "local":
-        return None
-    return (f"runtime.home is {home or '(empty)'}: v1 runs a Bot only on this machine "
-            "(local). Its inputs are this machine's own sign-ins, and no other place can "
-            "meet its policy yet.")
-
-
-def _known_runtime(home: str) -> bool:
-    if home in ("local", "elastic"):
+def valid_place(place: Any, *, home: bool = True) -> bool:
+    """A place a definition may name: ``local`` (only as a home), ``elastic``, ``auto``,
+    ``cloud-desktop:<name>``, ``hive:<name>`` (a machine's name as Swarm Out lists it)."""
+    if not isinstance(place, str):
+        return False
+    if place in ("elastic", "auto") or (home and place == "local"):
         return True
     for prefix in ("cloud-desktop:", "hive:"):
-        if home.startswith(prefix) and len(home) > len(prefix):
+        if place.startswith(prefix) and _NAME_RE.fullmatch(place[len(prefix):]):
             return True
     return False
+
+
+def _runtime(runtime: Any, out: BotDefinition, problems: list[str]) -> None:
+    if not isinstance(runtime, dict):
+        problems.append("runtime.home is required (local)")
+        return
+    for key in sorted(set(runtime) - _RUNTIME_KEYS):
+        problems.append(f"unknown key runtime.{key}")
+    home = runtime.get("home")
+    if not isinstance(home, str) or not home:
+        problems.append("runtime.home is required (local)")
+    elif not valid_place(home):
+        problems.append(f"unknown runtime.home {home!r} (local, elastic, cloud-desktop:<name>, "
+                        "hive:<name>, auto)")
+    else:
+        out.runtime_home = home
+    always_on = runtime.get("always_on", False)
+    if not isinstance(always_on, bool):
+        problems.append("runtime.always_on is true or false")
+    else:
+        out.runtime_always_on = always_on
+    why = runtime.get("needs_private", "")
+    if why is None:
+        why = ""
+    if not isinstance(why, str) or len(why) > NEEDS_PRIVATE_CHARS:
+        problems.append(f"runtime.needs_private is one line of text (at most {NEEDS_PRIVATE_CHARS} characters)")
+    else:
+        out.runtime_needs_private = " ".join(why.split())
+    delegate = runtime.get("delegate", {})
+    if delegate is None:
+        delegate = {}
+    if not isinstance(delegate, dict):
+        problems.append("runtime.delegate maps a step (research) to a list of places")
+        return
+    for step, places in delegate.items():
+        if step not in DELEGABLE_STEPS:
+            problems.append(f"runtime.delegate: unknown step {step!r} (known: {', '.join(DELEGABLE_STEPS)})")
+            continue
+        if not isinstance(places, list) or not places:
+            problems.append(f"runtime.delegate.{step} is a list of places")
+            continue
+        bad = [p for p in places if not valid_place(p, home=False)]
+        if bad:
+            problems.append(f"runtime.delegate.{step}: unknown place {bad[0]!r} (elastic, "
+                            "cloud-desktop:<name>, hive:<name>, auto)")
+            continue
+        out.delegate[step] = list(dict.fromkeys(places))
 
 
 def _text(doc: dict, key: str, problems: list[str]) -> str:
@@ -174,14 +233,7 @@ def load_bot(workspace: Path, bot_id: str) -> BotDefinition:
             continue
         out.triggers.append(Trigger(kind, str(value)))
 
-    runtime = doc.get("runtime")
-    home = runtime.get("home") if isinstance(runtime, dict) else None
-    if not isinstance(home, str) or not home:
-        problems.append("runtime.home is required (local)")
-    elif not _known_runtime(home):
-        problems.append(f"unknown runtime.home {home!r} (local, elastic, cloud-desktop:<name>, hive:<name>)")
-    else:
-        out.runtime_home = home
+    _runtime(doc.get("runtime"), out, problems)
 
     measures = doc.get("measures", [])
     if not isinstance(measures, list):

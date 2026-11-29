@@ -3,8 +3,10 @@
 A Bot is six things: a goal (the person's words), an SOP, a policy, inputs, a runtime
 and a ledger. Its knowledge comes from every Brain; it remembers only its ledger.
 
-- ``definition`` — ``Bots/<id>/bot.yaml`` (name, keeps, inputs, triggers, runtime.home,
-  measures, report) and its validation;
+- ``definition`` — ``Bots/<id>/bot.yaml`` (name, keeps, inputs, triggers, runtime: home,
+  always_on, needs_private, delegate; measures, report) and its validation;
+- ``runtime``    — where a Bot runs: its needs (from its definition and policy), what each
+  place offers, and the check of its home (every unmet need in words);
 - ``store``      — policy, goal, Brain visibility, accepted SOP and scripts, paused state
   and proposals, in the app data dir under the audit write gate; changed only through
   the caller-checked routes (``routers.bots``) and, for proposals, the executor;
@@ -18,11 +20,17 @@ and a ledger. Its knowledge comes from every Brain; it remembers only its ledger
   read-only unattended session (``core.unattended``) that ends with an ACTIONS block;
 - ``executor``   — ⑤: decides each proposed action, runs the allowed ones, writes the
   ledger and runs the accepted measures;
+- ``delegate``   — ③ sent to another place through Swarm Out: only the facts and the
+  internal-ok Brains travel; a delegation no place takes runs at home;
+- ``hosting``    — the Host side of a Bot whose home is another machine: its package out,
+  that machine's records into this ledger (the only writer);
+- ``hosted``     — that machine's side: the package, the outbox, the hosted wake;
 - ``runner``     — one wake: status, the deterministic pre-check, ② → ③ → ⑤;
 - ``loops``      — open loops: what the person promised and what they wait for, fed by
   an input's thread activity in memory (the Inbox: ``core.inbox.open_loops``),
   reminded once a day, listed by ``loops.open_loops``;
-- ``triggers``   — an input's own events and each Bot's local-time timer;
+- ``triggers``   — an input's own events and each Bot's local-time timer (and the hosting
+  sync on the person's machine);
 - ``dm``         — the Slack DM to the person: structured fields and a link only;
 - ``templates``  — the Bots the product ships (the Inbox Bot, made when an Inbox
   conversation source is connected);

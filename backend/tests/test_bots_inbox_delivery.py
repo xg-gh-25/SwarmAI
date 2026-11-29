@@ -231,9 +231,17 @@ def test_bot_code_has_no_other_send_path():
 
 
 def test_no_delivery_or_timer_on_non_owner_backend():
+    from core.inbox import runner as inbox_runner
     assert should_run("daemon", True) and should_run("subprocess", True)
-    for mode, owns in (("daemon", False), ("subprocess", False), ("hive", True), ("dev", True)):
+    for mode, owns in (("daemon", False), ("subprocess", False), ("dev", True), ("dev", False),
+                       ("hive", False)):
         assert not should_run(mode, owns), (mode, owns)
+        assert not should_run(mode, owns, "ssh"), (mode, owns)
+    # B4: a Hive that stays runs the timer for the Bots it hosts, never an Elastic Workers
+    # microVM; it never delivers as the person: the input, resolver and delivery are only
+    # installed where the Inbox runner runs, which is never a Hive
+    assert should_run("hive", True, "ssh") and not should_run("hive", True, "agentcore")
+    assert not inbox_runner.should_run("hive", True)
     main = (BACKEND / "main.py").read_text(encoding="utf-8")
     gate = main.index("if _inbox_runner_on:")
     install = main.index("_inbox_bot_input.install()")

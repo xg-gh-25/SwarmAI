@@ -1308,16 +1308,20 @@ async def remove(machine_id: str) -> dict[str, Any]:
 
 async def set_options(machine_id: str, general_tasks: Optional[bool] = None,
                       reaches_private: Optional[bool] = None, cert_renew_hint: Optional[str] = None,
-                      login_renew_hint: Optional[str] = None) -> dict[str, Any]:
+                      login_renew_hint: Optional[str] = None,
+                      bot_private_context: Optional[bool] = None) -> dict[str, Any]:
     """Change the settings that take effect without a reinstall. *login_renew_hint*: the
     command that renews THIS computer's certificate for logging in to the machine (typed
     into the App's terminal here, never sent over ssh); *cert_renew_hint* renews the
-    machine's own certificate, on the machine."""
+    machine's own certificate, on the machine. *bot_private_context*: the person allows a
+    Bot whose policy reads their private context to run here (core/bots/runtime)."""
     keys: dict[str, Any] = {}
     if general_tasks is not None:
         keys["general_tasks"] = bool(general_tasks)
     if reaches_private is not None:
         keys["reaches_private"] = bool(reaches_private)
+    if bot_private_context is not None:
+        keys["bot_private_context"] = bool(bot_private_context)
     if cert_renew_hint is not None:
         if not _HINT_RE.fullmatch(cert_renew_hint):
             raise ValueError("the certificate hint is one short line of plain text")

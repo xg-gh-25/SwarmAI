@@ -15,6 +15,18 @@ import api from './api';
 export type BotState = 'not_started' | 'paused' | 'failing' | 'idle';
 export type Visibility = 'internal-ok' | 'owner-only';
 
+/** Where a Bot runs (backend core/bots/runtime.HomeCheck.to_dict): its declared home, the
+ *  place it runs when that home can run it, and every need it cannot meet, in words. */
+export interface BotHome {
+  home: string;
+  accepted: boolean;
+  runs_at: string | null;
+  runs_at_label: string | null;
+  unmet: string[];
+  reasons: string[];
+  checked_at: number | null;
+}
+
 export interface BotCard {
   id: string;
   name: string;
@@ -24,6 +36,22 @@ export interface BotCard {
   runtime: string;
   last_wake_at: string | null;
   open_escalations: number;
+  /** null while a machine home has not been checked yet */
+  home?: BotHome | null;
+  /** step -> the places it may be sent to (runtime.delegate) */
+  delegate?: Record<string, string[]>;
+}
+
+/** Where one group's research of a wake ran: here, a delegated place, or back here
+ *  because no place took it (``fell_back``, with each place tried). */
+export interface ResearchAt {
+  group: number;
+  ran_at: string | null;
+  location?: string | null;
+  dispatch_id?: string;
+  fell_back?: boolean;
+  why?: string;
+  tried?: Array<{ place: string; why: string }>;
 }
 
 export interface WakeAction {
@@ -43,6 +71,9 @@ export interface WakeRecord {
   actions?: WakeAction[];
   threads?: Array<{ thread: string; input: string; external: boolean }>;
   measures?: Record<string, number | null>;
+  /** where the wake ran: "local", or the machine its Host pulled it from */
+  ran_at?: string;
+  research_at?: ResearchAt[];
 }
 
 export interface BotPolicy {

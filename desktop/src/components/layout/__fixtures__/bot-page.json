@@ -7,6 +7,16 @@
   "runtime": "local",
   "last_wake_at": "2026-11-27T08:05:00+00:00",
   "open_escalations": 1,
+  "home": {
+    "home": "local",
+    "accepted": true,
+    "runs_at": "local",
+    "runs_at_label": "this machine",
+    "unmet": [],
+    "reasons": [],
+    "checked_at": null
+  },
+  "delegate": {},
   "definition": {
     "inputs": [
       "inbox"
@@ -149,7 +159,22 @@
         },
         "cursors": {
           "inbox": "c-110"
-        }
+        },
+        "ran_at": "local",
+        "research_at": [
+          {
+            "group": 0,
+            "ran_at": "local",
+            "fell_back": true,
+            "why": "no place it may go to took it",
+            "tried": [
+              {
+                "place": "elastic",
+                "why": "Elastic Workers cannot take a task now (elastic-1: at_quota)"
+              }
+            ]
+          }
+        ]
       },
       {
         "v": 1,
@@ -238,7 +263,21 @@
         },
         "cursors": {
           "inbox": "c-102"
-        }
+        },
+        "ran_at": "local",
+        "research_at": [
+          {
+            "group": 0,
+            "ran_at": "local"
+          },
+          {
+            "group": 1,
+            "ran_at": "elastic",
+            "location": "elastic-1",
+            "dispatch_id": "d-0912",
+            "tried": []
+          }
+        ]
       },
       {
         "v": 1,

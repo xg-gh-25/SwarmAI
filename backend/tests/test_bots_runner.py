@@ -24,6 +24,12 @@ from tests.bots_fixtures import BOT, FakeUnit
 TODAY = date(2026, 11, 27)
 
 
+@pytest.fixture(autouse=True)
+def _no_home_checks_from_other_tests(monkeypatch):
+    bf.reset_home_checks(monkeypatch)
+
+
+
 def _wake(ws, trigger=None):
     return asyncio.run(runner.wake(BOT, trigger or {"kind": "input", "value": "inbox"},
                                    workspace=ws, today=TODAY))
@@ -62,13 +68,19 @@ def test_quiet_precheck_makes_no_model_call(tmp_path, monkeypatch, no_model):
     assert no_model == [], "the usage ledger got no row"
 
 
-def test_non_local_runtime_does_not_start(tmp_path, monkeypatch, no_model):
+def test_a_home_not_checked_or_not_met_does_not_start(tmp_path, monkeypatch, no_model):
+    """A machine home that was not checked yet, and a home that cannot meet a need, keep
+    the Bot from starting (core/bots/runtime; test_bots_runtime has the checks)."""
     ws = bf.make_workspace(tmp_path, monkeypatch, runtime="hive:h1")
     bf.ready_bot(ws)
     adapter = bf.install_adapter(monkeypatch, bf.FakeAdapter(threads=[bf.thread()]))
     assert _wake(ws) == runner.NOT_STARTED
     status = runner.bot_status(ws, BOT)
-    assert status.state == runner.NOT_STARTED and "hive:h1" in status.reason and "local" in status.reason
+    assert status.state == runner.NOT_STARTED and "checking whether Hive h1" in status.reason
+    ws = bf.make_workspace(tmp_path / "elastic", monkeypatch, runtime="elastic")
+    assert _wake(ws) == runner.NOT_STARTED
+    status = runner.bot_status(ws, BOT)
+    assert status.state == runner.NOT_STARTED and "Elastic Workers cannot read your Inbox" in status.reason
     assert adapter.pending_calls == 0 and ledger.read_ledger(BOT) == []
 
 

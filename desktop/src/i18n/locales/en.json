@@ -2215,7 +2215,8 @@
       "loginHintChange": "Change the renew command",
       "loginHintLabel": "The command that renews this computer's SSH certificate",
       "loginHintPlaceholder": "the command you run on this computer to renew it",
-      "thisComputer": "This computer"
+      "thisComputer": "This computer",
+      "botPrivateContext": "A Bot may keep your private context here (off unless you allow it)"
     },
     "board": {
       "running": "Running",
@@ -6201,7 +6202,17 @@
       "watchHint": "People (their Slack id or name) and projects (Brain names) you want to hear about even when no reply is needed. Separate them with commas.",
       "watchPeople": "People",
       "watchProjects": "Projects",
-      "saveWatch": "Save the watch list"
+      "saveWatch": "Save the watch list",
+      "runsAt": "Runs on {{place}}.",
+      "place_local": "this machine",
+      "place_elastic": "Elastic Workers",
+      "place_auto": "any place",
+      "place_cloudDesktop": "Cloud Desktop {{name}}",
+      "place_hive": "Hive {{name}}",
+      "wakeRanAt": "ran on {{place}}",
+      "researchAt": "research on {{place}}",
+      "researchFellBack": "research ran here: {{why}}",
+      "delegate_research": "Research may go to: {{places}}"
     }
   },
   "sessionRuns": {

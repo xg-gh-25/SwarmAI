@@ -91,6 +91,15 @@ class Offer:
     #: decides, and records each in Placement.skipped. D5 reads it: a stopped Hive is a
     #: candidate only when every blocked running Hive is "saturated".
     blocked: Optional[str] = None
+    #: what the location offers a Bot (core/bots/runtime; design 2026-11-27-bots §7): the
+    #: input kinds it reads with the person's own sign-ins (an SSH machine: the ones it
+    #: reports, ``bot_inputs``), whether it may hold the person's private context (an SSH
+    #: machine: its ``bot_private_context`` setting) and whether it stays up while this
+    #: machine is off (an SSH machine; an EC2 Hive whose own idle stop is always on).
+    #: A Swarm Out task needs none of them, so they never change where a task goes.
+    personal_channels: tuple[str, ...] = ()
+    private_context: bool = False
+    always_on: bool = False
 
     def load_key(self) -> tuple:
         """The within-tier order: busier last, then name (design §4.4 step 2)."""
@@ -107,6 +116,12 @@ class Needs:
     named: Optional[str] = None                 # a location named by the person or agent
     held: frozenset = frozenset()               # ids or names a Swarm Run holds at another Brain version
     brain: Optional[str] = None                 # the Brain the task goes under (what ``held`` holds)
+    #: a Bot's needs (core/bots/runtime.bot_needs, from its definition and policy only):
+    #: the input kinds it reads with the person's own identity, whether its policy reads
+    #: the person's private context, whether a trigger needs a machine that is always up
+    personal_channels: tuple[str, ...] = ()
+    private_context: bool = False
+    always_on: bool = False
 
 
 @dataclass(frozen=True)

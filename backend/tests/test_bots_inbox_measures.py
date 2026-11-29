@@ -168,7 +168,8 @@ async def test_v26_migration_adds_owner_feedback_and_draft_evidence(tmp_path):
         await SQLiteDatabase(db_path=str(path)).initialize()
         await close_all_pools()
         conn = sqlite3.connect(path)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION == 26
+        # v26 added these; later versions (v27: the stalled-source fix) keep them
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION >= 26
         assert conn.execute("SELECT id, text, evidence FROM inbox_drafts").fetchall() == [("d1", "hi", "[]")]
         assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'inbox_owner_feedback'").fetchone()
         conn.close()

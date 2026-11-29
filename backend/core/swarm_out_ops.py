@@ -259,6 +259,11 @@ _STATIC: "tuple[Op, ...]" = (
     _op("hive.serve.records", "GET", f"{_HV}/records/{{session_id}}", (HOST,), "read"),
     _op("hive.serve.record", "GET", f"{_HV}/records/{{session_id}}/{{seq}}", (HOST,), "read"),
     _op("hive.serve.lessons", "GET", f"{_HV}/lessons/{{session_id}}", (HOST,), "read"),
+    # the Bots a Hive keeps for its Host (routers/hive_bots.py, core/bots/hosted; 404 on a
+    # desktop): the Host pushes the package, removes it, and reads the outbox
+    _op("hive.serve.bot_package", "PUT", f"{_HV}/bots/{{bot_id}}", (HOST,), "change"),
+    _op("hive.serve.bot_remove", "DELETE", f"{_HV}/bots/{{bot_id}}", (HOST,), "change"),
+    _op("hive.serve.bot_records", "GET", f"{_HV}/bots/{{bot_id}}/records", (HOST,), "read"),
 )
 
 #: app routes that stand for many ops (the proxy's catch-all forwards exactly ROUTES)

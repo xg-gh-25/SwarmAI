@@ -3,7 +3,10 @@
 Reads (any caller): ``GET /api/bots`` (each Bot with its status), ``GET /api/bots/{id}``
 (definition, goal, policy, acceptance, status, the ledger summary, the watch list, the
 weekly report (``core.bots.report``) and the proposals waiting),
-``GET /api/bots/brain-visibility`` (every Brain's mark).
+``GET /api/bots/brain-visibility`` (every Brain's mark). Each card says where the Bot runs
+(``home``: core/bots/runtime's check, every unmet need in words) and what it delegates;
+a Bot whose home is another place is checked again first when its last check is older
+than CHECK_FRESH_S (the machines are probed, never on the event loop's pools).
 
 Changes, one route each: ``PUT /{id}/policy``, ``PUT /{id}/goal``, ``PUT /{id}/watch`` (the
 people and projects the person wants to hear about), ``POST /{id}/accept``
@@ -103,17 +106,92 @@ def _bot_or_404(bot_id: str) -> str:
 
 
 def _card(bot_id: str) -> dict:
-    from core.bots import ledger
+    from core.bots import ledger, runtime, store
     from core.bots.definition import load_bot
     from core.bots.runner import bot_status
     ws = _workspace()
     defn = load_bot(ws, bot_id)
     summary = ledger.summary_for(bot_id)
     status = bot_status(ws, bot_id, defn, summary)
+    home = runtime.home_status(bot_id, defn, store.get_policy(bot_id)) if not defn.problems else None
     return {"id": bot_id, "name": defn.name or bot_id, "keeps": defn.keeps,
             "status": status.state, "status_reason": status.reason,
             "runtime": defn.runtime_home, "last_wake_at": summary["last_wake_at"],
-            "open_escalations": len(summary["open_escalations"])}
+            "open_escalations": len(summary["open_escalations"]),
+            # where it runs and what its home cannot meet (core/bots/runtime); None while
+            # another place has not been checked yet
+            "home": home.to_dict() if home is not None else None,
+            "delegate": {k: list(v) for k, v in defn.delegate.items()}}
+
+
+def _to_check(bot_id: str) -> Optional[tuple]:
+    """(definition, policy) of a Bot whose home is another place and whose last check is
+    older than CHECK_FRESH_S, else None. Blocking."""
+    import time
+    from core.bots import runtime, store
+    from core.bots.definition import load_bot
+    defn = load_bot(_workspace(), bot_id)
+    if defn.problems or defn.runtime_home == "local":
+        return None
+    policy = store.get_policy(bot_id)
+    got = runtime.cached(bot_id)
+    if got is not None and got.home == defn.runtime_home and got.needs == runtime.bot_needs(defn, policy) \
+            and time.time() - got.at < CHECK_FRESH_S:
+        return None
+    return defn, policy
+
+
+#: a page read checks a Bot's home again when its last check is older than this, or was
+#: made for other needs
+CHECK_FRESH_S = 30
+#: what the checks of one page read may take together; a check not done by then is
+#: shown as not checked yet, and finishes for the next read
+CHECKS_WAIT_S = 20.0
+
+
+#: the home check running for each Bot, with the home and needs it checks: a page read
+#: while one runs for the same home and needs waits on that one instead of probing the
+#: machines again
+_CHECKING: dict = {}
+#: a home check still running after this is ended (a lookup that hangs), so the next read
+#: can check again
+CHECK_DEADLINE_S = 90.0
+
+
+def _check_done(bot_id: str, task) -> None:
+    if (_CHECKING.get(bot_id) or (None,))[0] is task:
+        _CHECKING.pop(bot_id, None)
+    if not task.cancelled() and task.exception() is not None:
+        logger.warning("bots: the home check of %s failed (%s)", bot_id, type(task.exception()).__name__)
+
+
+async def _check_homes(bot_ids: list[str]) -> None:
+    """Check the homes of *bot_ids* before their cards are read, all at once and within
+    CHECKS_WAIT_S (machines are probed: never on the pools the chat path waits on). A
+    check already running for a Bot's same home and needs is waited on, never started
+    twice; one not done in time goes on (at most CHECK_DEADLINE_S), and the card shows the
+    Bot as not checked until it is."""
+    import asyncio
+    from core.bots import runtime
+    loop = asyncio.get_running_loop()
+    todo = []
+    for bot_id in bot_ids:
+        got = await _nav(_to_check, bot_id)
+        if got is None:
+            continue
+        defn, policy = got
+        key = (defn.runtime_home, runtime.bot_needs(defn, policy))
+        task, running_key = _CHECKING.get(bot_id) or (None, None)
+        if task is None or task.done() or task.get_loop() is not loop or running_key != key:
+            if task is not None and not task.done() and task.get_loop() is loop:
+                task.cancel()           # a check for the old home or needs: its answer would be stale
+            task = loop.create_task(asyncio.wait_for(runtime.check_home(bot_id, defn, policy), CHECK_DEADLINE_S),
+                                    name=f"bot-home-check:{bot_id}")
+            _CHECKING[bot_id] = (task, key)
+            task.add_done_callback(lambda t, b=bot_id: _check_done(b, t))
+        todo.append(task)
+    if todo:
+        await asyncio.wait(todo, timeout=CHECKS_WAIT_S)
 
 
 def _list() -> list[dict]:
@@ -157,6 +235,8 @@ def _detail(bot_id: str) -> dict:
 
 @router.get("")
 async def list_bots_route() -> list[dict]:
+    from core.bots.definition import list_bots
+    await _check_homes(await _nav(list_bots, _workspace()))
     return await _nav(_list)
 
 
@@ -186,6 +266,7 @@ async def put_brain_visibility(brain: str, body: VisibilityIn, request: Request,
 @router.get("/{bot_id}")
 async def get_bot(bot_id: str) -> dict:
     await _nav(_bot_or_404, bot_id)
+    await _check_homes([bot_id])
     return await _nav(_detail, bot_id)
 
 
