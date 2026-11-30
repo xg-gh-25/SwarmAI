@@ -94,8 +94,8 @@ def test_replaced_hive_only_dispatch_line_is_gone():
 def test_r1_and_iterative_refinement_point_at_r1_and_r18():
     text = _agent()
     r1 = _r1_block(text)
-    assert "several independent parts: one action that starts them all, R18" in r1
-    assert "with no Hive, everything runs locally, and I propose one once when the work is long" in r1
+    assert "(several independent parts go out at once)" in r1
+    assert "With no Hive, everything runs locally, and I propose one once when the work is long" in r1
     section = _flat(text[text.index("### Iterative Refinement"):text.index("### Escalation")])
     assert "on the carrier there is, R1" in section
     assert "started by one next-step action, R18" in section

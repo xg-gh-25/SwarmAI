@@ -470,7 +470,10 @@ twice). "Does this earn its tokens?" still governs what I WRITE into a context f
 
 **R24. Self-Enhancement (per store).** MEMORY.md: injected whole; an entry leaves only by an override its deciding context declares
 or by a withdrawal, never by age, score or size. EVOLUTION.md: earned entries only; a
-correction never ages out (it leaves only by override or withdrawal). (SOUL P6)
+correction never ages out (it leaves only by override or withdrawal). A withdrawal is the
+person's: when their message of this turn asks for one, I run `"$SWARM_BACKEND_BIN" py -m
+scripts.knowledge_withdraw --at <path>:<line> --said "<their words, whole sentences>"`, never
+on my own initiative. (SOUL P6)
 
 **R30. Context-file correctness is a FIRST priority — cognitive organs, not reference docs.**
 (1) **Verify-before-quote** — re-measure any context-file figure against live source in the

@@ -34,6 +34,8 @@ Key public symbols:
 - ``rules_dir()``          where the verification records are
 - ``quote_key(said)``      sha256 of the normalized words: what a record keeps
 - ``add_rule`` / ``remove_rule``  the only writers of ``rules``
+- ``persons_words(session_id)`` / ``whole_sentences(said, text)``  the quote check, shared
+  with the knowledge withdrawal command (``ingestion.withdraw_on_words``)
 - ``rule_rows(project_dir)`` every rule with its ``verified`` flag (the Hub's list)
 - ``verified_rules(project_dir)`` -> (verified, unverified), each ``[{said, added}]``
 - ``current_rules(path)``  the ``rules`` value of a definition file as it is now (the draft
@@ -177,15 +179,17 @@ def _write(path: Path, header: list[str], doc: dict[str, Any]) -> None:
         raise
 
 
-def _persons_words(session_id: str) -> tuple[str, str]:
-    """(event id, authored text) of this session's latest user message. Raises RuleError."""
+def persons_words(session_id: str) -> tuple[str, str]:
+    """(event id, authored text) of this session's latest user message, the person's words
+    a command checks a quote against (a rule here; a withdrawal in
+    ``ingestion.withdraw_on_words``). Raises RuleError."""
     from core import session_inputs
     if not session_id:
         raise RuleError("no session id: run it from the desktop chat")
     event = session_inputs.latest_user_event_id(session_id)
     if not event:
         raise RuleError("this turn was not opened by your own message in the desktop chat "
-                        "(a channel message cannot add a rule)")
+                        "(a channel message cannot do this)")
     text = session_inputs.user_authored_text(event)
     if not text:
         raise RuleError("your message of this turn cannot be read back")
@@ -209,7 +213,7 @@ def add_rule(workspace: Path, brain: str, said: str, session_id: str,
     except PinError as exc:
         raise RuleError(str(exc)) from None
     path = _definition(project_dir)
-    event, text = _persons_words(session_id)
+    event, text = persons_words(session_id)
     if not whole_sentences(said, text):
         raise RuleError("these words are not a whole sentence of your message of this turn; "
                         "a rule is only what you said, whole sentences copied exactly")
@@ -248,7 +252,7 @@ def remove_rule(workspace: Path, brain: str, said: str, session_id: str) -> dict
     except PinError as exc:
         raise RuleError(str(exc)) from None
     path = _definition(project_dir)
-    _event, text = _persons_words(session_id)
+    _event, text = persons_words(session_id)
     if not said or _norm(said) not in _norm(text):
         # a page read in the person's turn must not take their rule away
         raise RuleError("your message of this turn does not contain this rule; to remove it, "

@@ -154,10 +154,11 @@ export function BrainLearnedView({ name, brainLabel }: {
                   {w.type && <TypeTag type={w.type} />}{w.title}
                 </div>
                 <div className="text-meta text-[var(--color-text-faint)]">
-                  {t('brainLearned.withdrawn.meta', {
+                  {t(w.carried_by === 'agent' ? 'brainLearned.withdrawn.metaOnYourWords' : 'brainLearned.withdrawn.meta', {
                     written: whenText(w.written_at, i18n.language, undefined, t) ?? t('brainLearned.unknownTime'),
                     at: whenText(w.at, i18n.language, undefined, t) ?? '—',
                     reason: w.reason || '—',
+                    said: w.said || w.reason || '—',
                   })}
                 </div>
               </div>

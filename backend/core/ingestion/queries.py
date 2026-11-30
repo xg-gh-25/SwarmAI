@@ -625,7 +625,10 @@ def brain_changes(conn: sqlite3.Connection, project: str | None = None,
     by the user), and ``conflict`` (a unit the judge said contradicts an entry, written
     next to it, nothing overridden). Each row: kind, at, path, head, source, reason, and
     ``text`` -- the removed original for an override or a withdrawal; a CDF write also
-    ``unit_id``. *project*: only that
+    ``unit_id``; a row from a withdrawal record (``user_redact``: a withdrawal, or an
+    override CDF declared) also ``status``, ``carried_by`` (``agent``
+    when the agent ran the person's withdrawal on their words, ``withdraw_on_words``, else
+    None) and ``said`` (those words, with ``carried_by``). *project*: only that
     project's DDD (``Projects/<project>/``). Read-only; records live outside the main files."""
     prefix = f"Projects/{project}/" if project else ""
     def mine(path: str) -> bool:
@@ -654,6 +657,9 @@ def brain_changes(conn: sqlite3.Connection, project: str | None = None,
                         "head": text.strip().splitlines()[0] if text.strip() else "",
                         "source": str(item.get("actor") or "user"),
                         "status": status,
+                        # a person's withdrawal the agent ran on their words (withdraw_on_words)
+                        "carried_by": item.get("carried_by") or None,
+                        "said": item.get("said") if item.get("carried_by") else None,
                         "reason": str(item.get("reason") or ""), "text": text})
             continue
         if op_kind == "user_edit":

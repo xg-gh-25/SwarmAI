@@ -28,7 +28,10 @@ For a ``pipeline_v1.py`` command:
   the same stamp (design 2026-10-29-pipeline-retro-fixes F1). A line that names
   ``scripts.swarm_out`` gets the export too (it is no landing): the Swarm Out CLI records
   the session that dispatches a run and gives commands on it (design
-  2026-10-31-swarm-out-agent-owns-its-runs §2.1).
+  2026-10-31-swarm-out-agent-owns-its-runs §2.1). A command that runs
+  ``scripts.project_agent_rule`` or ``scripts.knowledge_withdraw`` gets it too: each checks
+  words against this session's own user message, so the gate refuses one that names the
+  session variables itself or comes from a sub-agent.
 - **builder**: a sub-agent spawned as a clean-context BUILD builder (its spawn prompt
   starts with ``BUILD-HANDOFF:``) may run only read-only pipeline-v1 commands; any
   other is denied (``run_protocol.build_handoff.builder_refusal``): the orchestrator
@@ -43,7 +46,8 @@ For a ``pipeline_v1.py`` command:
   route, in a search or a file being edited, is not judged) to the human-only
   ``/api/pipelines/<id>/decision`` or ``/confirm-landed`` is denied, and so is
   one to the user-only CDF redaction ``/api/ingestion/redact`` (CDF §13 tombstone: only
-  the person triggers it, from the Flow view), one to the chat's question-card answer
+  the person triggers it, from the Flow view or the Brain page; the agent withdraws on the
+  person's words of this turn with ``scripts.knowledge_withdraw`` instead), one to the chat's question-card answer
   ``/api/chat/answer-question`` (it records the answer as the person's), and one to any
   Swarm Out / Hive route the owner agent may not call (``core.swarm_out_ops``, the table the regexes are
   generated from).
@@ -495,9 +499,12 @@ def _user_only_deny_of(command: str) -> "dict | None":
         return _deny("a question card is answered by the person in the chat, never by a "
                      "command. Ask with AskUserQuestion and wait for their answer.")
     if _USER_ONLY_REDACT_RE.search(command):
-        return _deny("withdrawing written knowledge is the person's action (the Flow view's "
-                     "撤回 button), never a command. Tell the user which unit you think should "
-                     "be withdrawn and why; they decide.")
+        return _deny("withdrawing written knowledge is the person's action, never a direct "
+                     "call of the redaction route. When the person asks for it in their message "
+                     "of this turn, run `\"$SWARM_BACKEND_BIN\" py -m scripts.knowledge_withdraw "
+                     "--at <path>:<line> --said \"<their words, whole sentences>\"`; otherwise "
+                     "tell them which entry you think should be withdrawn and why (the Brain "
+                     "page's 撤回 button), and they decide.")
     from core import swarm_out_ops
     run_op = swarm_out_ops.agent_limited_match(command)
     hive_cli = {"hive.start": "start-hive", "hive.restart": "restart-hive"}
@@ -636,6 +643,14 @@ _RULE_CLI_RE = re.compile(
     r"-m\s+(?:scripts\.)?project_agent_rule(?!s)"
     r"|\b(?:python[\d.]*|py|python-backend)\s+(?:-\S+\s+)*\S*project_agent_rule(?!s)"
     r"|\b(?:import|from)\s+\S*project_agent_rule(?!s)")
+#: a withdrawal on the person's words is checked against this session's own user message
+#: the same way (``core.ingestion.withdraw_on_words``): the command needs the session id,
+#: and the same refusals
+_WITHDRAW_MODULE = "scripts.knowledge_withdraw"
+_WITHDRAW_CLI_RE = re.compile(
+    r"-m\s+(?:scripts\.)?knowledge_withdraw\b"
+    r"|\b(?:python[\d.]*|py|python-backend)\s+(?:-\S+\s+)*\S*knowledge_withdraw\b"
+    r"|\b(?:import|from)\s+\S*knowledge_withdraw\b")
 
 
 def _session_worktree_export(command: str, sid: str, turn_id: "str | None",
@@ -712,7 +727,9 @@ def create_run_owner_gate(session_context: "dict[str, Any]", phase: str = "check
         bare = re.sub(r"[\"'\\]", "", command) if isinstance(command, str) else ""
         # the rule command by module or by path (its tests, project_agent_rules, are not it)
         rule_cli = phase == "check" and bool(_RULE_CLI_RE.search(bare))
-        if rule_cli and (input_data.get("agent_id") or _SESSION_ENV in bare or _TURN_ENV in bare):
+        withdraw_cli = phase == "check" and bool(_WITHDRAW_CLI_RE.search(bare))
+        forged = bool(input_data.get("agent_id")) or _SESSION_ENV in bare or _TURN_ENV in bare
+        if rule_cli and forged:
             # a rule is checked against this session's own user message: the session is
             # the gate's, a sub-agent never adds or removes one (design
             # 2026-11-09-project-agent-contract §4.3). Read from the command text, this
@@ -720,8 +737,13 @@ def create_run_owner_gate(session_context: "dict[str, Any]", phase: str = "check
             return _deny("a Brain rule is added or removed only by the main agent of this "
                          "session, with the session the gate gives it: do not set "
                          f"{_SESSION_ENV} or {_TURN_ENV}, and do not run it from a sub-agent.")
+        if withdraw_cli and forged:
+            # the same for a withdrawal on the person's words (core.ingestion.withdraw_on_words)
+            return _deny("an entry is withdrawn on the person's words only by the main agent "
+                         "of this session, with the session the gate gives it: do not set "
+                         f"{_SESSION_ENV} or {_TURN_ENV}, and do not run it from a sub-agent.")
         swarm_out_cli = phase == "check" and isinstance(command, str) and (
-            _SO_MODULE in command or rule_cli)
+            _SO_MODULE in command or rule_cli or withdraw_cli)
         if lands or swarm_out_cli:
             # pure string work, no IO
             sub_agent = bool(input_data.get("agent_id"))

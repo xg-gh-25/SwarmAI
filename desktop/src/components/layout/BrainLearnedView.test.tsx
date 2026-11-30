@@ -9,7 +9,8 @@
  * - does Withdraw confirm inline, send the anchor and the reason (a default when empty),
  *   take the entry away and refresh the Brain's counts?
  * - does a 409 say the entry changed and keep it, instead of failing silently?
- * - does the bottom line count the person's withdrawals, with the list behind it?
+ * - does the bottom line count the person's withdrawals, with the list behind it, and
+ *   does one the agent carried out on the person's words say so, with the words?
  * - does an entry say what it adds to, and when its time is only the collected time
  *   or unknown?
  */
@@ -142,6 +143,20 @@ describe('BrainLearnedView', () => {
     expect(list).toContain('Always run the full suite');
     expect(list).toContain('reason: docs need no full run');
     expect(list).toContain('Written time unknown');
+  });
+
+  it('a withdrawal the agent carried out on the person\'s words says so, with the words', () => {
+    knowledge.mockReturnValue({ data: { ...DATA, withdrawn: { count: 2, items: [
+      { ...DATA.withdrawn.items[0], title: 'Old pitfall', reason: 'It is fixed now.',
+        carried_by: 'agent', said: 'Withdraw the old pitfall. It is fixed now.' },
+      DATA.withdrawn.items[0]] } }, isLoading: false, error: null, refetch: vi.fn() });
+    render(<BrainLearnedView name="P" />);
+    fireEvent.click(screen.getByTestId('learned-withdrawn-toggle'));
+    const rows = Array.from(screen.getByTestId('learned-withdrawn-list').children).map((e) => e.textContent ?? '');
+    expect(rows[0]).toContain('withdrawn by Swarm');
+    expect(rows[0]).toContain('on your words: Withdraw the old pitfall. It is fixed now.');
+    expect(rows[1]).toContain('reason: docs need no full run');
+    expect(rows[1]).not.toContain('by Swarm');
   });
 
   it('an entry says what it adds to, and when its time is collected or unknown', () => {

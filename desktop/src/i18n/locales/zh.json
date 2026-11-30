@@ -3077,7 +3077,8 @@
       "none": "还没有撤回过（共写入 {{written}} 条）",
       "show": "查看",
       "hide": "收起",
-      "meta": "写入 {{written}} · 撤回 {{at}} · 原因：{{reason}}"
+      "meta": "写入 {{written}} · 撤回 {{at}} · 原因：{{reason}}",
+      "metaOnYourWords": "写入 {{written}} · Swarm 按你的话撤回 {{at}}：{{said}}"
     }
   },
   "awsConnect": {

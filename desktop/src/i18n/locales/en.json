@@ -3077,7 +3077,8 @@
       "none": "Nothing withdrawn yet (of {{written}} written)",
       "show": "Show",
       "hide": "Hide",
-      "meta": "Written {{written}} · withdrawn {{at}} · reason: {{reason}}"
+      "meta": "Written {{written}} · withdrawn {{at}} · reason: {{reason}}",
+      "metaOnYourWords": "Written {{written}} · withdrawn by Swarm {{at}} on your words: {{said}}"
     }
   },
   "awsConnect": {

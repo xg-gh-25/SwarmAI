@@ -242,7 +242,9 @@ def _layer(kind: str) -> str | None:
 
 def _withdrawn(conn: sqlite3.Connection | None, workspace: Path, name: str) -> dict[str, Any]:
     """The withdrawals from this Brain's files that a person made (an undone one and a
-    cleanup by the agent excluded), newest first: title, type, when, why."""
+    cleanup by the agent excluded), newest first: title, type, when, why, and for one the
+    agent carried out on the person's words (``ingestion.withdraw_on_words``) who ran it
+    (``carried_by``) and the words (``said``)."""
     if conn is None:
         return {"count": 0, "items": []}
     from core.ingestion import withdrawn as wd
@@ -268,7 +270,9 @@ def _withdrawn(conn: sqlite3.Connection | None, workspace: Path, name: str) -> d
         items.append({"path": path, "doc": Path(path).name, "at": at, "reason": item.get("reason") or "",
                       "title": title.group(1) if title else first[:120],
                       "type": m.group(1) if m else "",
-                      "written_at": item.get("written_at"), "source": item.get("source")})
+                      "written_at": item.get("written_at"), "source": item.get("source"),
+                      "carried_by": item.get("carried_by") or None,
+                      "said": item.get("said") if item.get("carried_by") else None})
     return {"count": len(items), "items": items}
 
 

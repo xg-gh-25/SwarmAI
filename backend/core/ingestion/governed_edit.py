@@ -545,7 +545,8 @@ def _insert_redact_plan(conn: sqlite3.Connection, *, anchor: str, reason: str,
                         target: Path, vault: Path, original: bytes,
                         intended: bytes, identity: str, actor: str = "user",
                         status: str = "withdrawn", before_hash: str | None = None,
-                        fold_shard: Path | None = None) -> dict[str, Any]:
+                        fold_shard: Path | None = None,
+                        carried_by: str | None = None, said: str | None = None) -> dict[str, Any]:
     op_id = f"user-redact:{uuid.uuid4().hex}"
     now = _iso()
     owner = conn.execute("SELECT epoch FROM ingestion_owner WHERE id=1").fetchone()
@@ -557,6 +558,10 @@ def _insert_redact_plan(conn: sqlite3.Connection, *, anchor: str, reason: str,
                         **_archive_fields(conn, identity)}
     if fold_shard is not None:
         relation_payload["fold_shard"] = _relative(fold_shard)
+    if carried_by:
+        # the person decided (actor user), the agent ran the command on their words
+        relation_payload["carried_by"] = carried_by
+        relation_payload["said"] = said
     conn.execute(
         """INSERT INTO ingestion_writes
         (op_id,op_kind,unit_id,target_path,before_hash,intended_bytes,after_hash,
@@ -644,7 +649,13 @@ def redact(anchor: str, reason: str, *, actor: str) -> str:
     return withdraw(anchor, reason, actor="user", status="withdrawn")
 
 
-def withdraw(anchor: str, reason: str, *, actor: str, status: str) -> str:
+#: who may carry out a person's withdrawal for them: the agent, on the person's own words
+#: of this turn (``ingestion.withdraw_on_words``, the ``scripts.knowledge_withdraw`` command)
+CARRIED_BY = frozenset({"agent"})
+
+
+def withdraw(anchor: str, reason: str, *, actor: str, status: str,
+             carried_by: str | None = None, said: str | None = None) -> str:
     """Remove one resolved unit from its main file (design 2026-10-30-brain-driven §2.2).
 
     The main file keeps no trace of it: no tombstone, no mark. The original text, status,
@@ -653,11 +664,17 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str) -> str:
     ``withdrawn`` (the user took it out; only the user may), ``closed`` (a gap a run
     fixed), ``done`` (an item ticked ``[x]``) or ``overridden`` (a decision context declared
     a new unit replaces it, ``overrides``); closed and done are history a recurrence may
-    repeat. Returns the file's new revision."""
+    repeat. ``carried_by`` / ``said``: a person's withdrawal (actor ``user``, status
+    ``withdrawn``) the agent ran on the person's own words *said*, checked by the caller
+    (``ingestion.withdraw_on_words``); both are recorded with it. Returns the file's new
+    revision."""
     if status not in WITHDRAW_STATUSES:
         raise ValueError(f"unknown withdraw status {status!r}")
     if status == "withdrawn" and actor != "user":
         raise PermissionError("only the user withdraws an entry; CDF closes gaps and done items")
+    if carried_by is not None and (carried_by not in CARRIED_BY or actor != "user"
+                                   or status != "withdrawn" or not (said or "").strip()):
+        raise PermissionError("a withdrawal carried out for the person needs their words")
     reason = reason.strip()
     if not reason or len(reason) > 500 or any(ord(char) < 32 and char not in "\t" for char in reason):
         raise ValueError("redaction reason must be 1-500 printable characters")
@@ -704,7 +721,8 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str) -> str:
         plan = _insert_redact_plan(conn, anchor=anchor, reason=reason, target=target,
                                    vault=_redacted_path(anchor), original=original,
                                    intended=intended, identity=identity, actor=actor, status=status,
-                                   before_hash=before, fold_shard=shard)
+                                   before_hash=before, fold_shard=shard,
+                                   carried_by=carried_by, said=said)
         try:
             result = recover_redact_plan(conn, plan)
         except StaleRevision:

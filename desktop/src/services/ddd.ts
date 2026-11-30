@@ -220,6 +220,10 @@ export interface KnowledgeItem {
 export interface WithdrawnItem {
   path: string; doc: string; at: string; reason: string; title: string; type: string;
   written_at: string | null; source: string | null;
+  /** 'agent' when the agent carried out the person's withdrawal on their words of a turn */
+  carried_by?: string | null;
+  /** the person's words the agent withdrew it on (with carried_by) */
+  said?: string | null;
 }
 
 export type KnowledgeRange = 'week' | 'month' | 'all';
