@@ -520,3 +520,107 @@ def test_a_commit_outside_run_worktrees_is_not_judged_by_this_rule(env, tmp_path
     scratch.mkdir()
     _g(scratch, "init", "-q")
     assert not _denied(wg.judge(_call("Bash", cwd=str(scratch), command="git commit -m x"), None))
+
+
+# ── one session, several runs (ToDo 1b97de01) ──────────────────────────────────
+# Two runs created by one session used to lock each other out: the gate judged every
+# write against the run whose run.json changed last (run_82c0dafd vs run_c513afe4).
+SECOND = "run_own2"
+
+
+def _second_run(env, repo="swarmai", main=None, worktree=True, newest=True):
+    """A second live isolated run of session s1 (the env's RID is its first). *newest*:
+    its run.json changed after RID's (else before). Returns its worktree path."""
+    entries = [rw.create(SECOND, repo, main or env["main"])] if worktree else []
+    rd = env["ws"] / "Projects" / "P" / ".artifacts" / "runs" / SECOND
+    rd.mkdir(parents=True)
+    f = rd / "run.json"
+    f.write_text(json.dumps({
+        "id": SECOND, "project": "P", "status": "active", "session_id": "s1",
+        "worktree_mode": "isolated", "worktrees": entries}))
+    import time as _time
+    now = _time.time()
+    older, newer = (env["runs"][RID], f) if newest else (f, env["runs"][RID])
+    os.utime(older, (now - 60, now - 60))
+    os.utime(newer, (now, now))
+    return rw.wt_path(SECOND, repo)
+
+
+@pytest.mark.parametrize("newest", [True, False])
+def test_two_runs_of_one_session_each_write_their_own_worktree(env, newest):
+    second = _second_run(env, newest=newest)
+    g = _gate("s1")
+    for wt in (env["wt"], second):
+        assert not _denied(g(_call("Write", file_path=str(wt / "a.py")))), wt
+        assert not _denied(g(_call("Edit", cwd=str(wt), file_path=str(wt / "a.py")))), wt
+        assert not _denied(g(_call("Bash", cwd=str(wt), command="echo x > a.py"))), wt
+        assert not _denied(g(_call("Bash", cwd=str(env["main"]),
+                                   command=f"echo x > {wt}/b.py"))), wt
+
+
+def test_a_just_created_run_does_not_lock_out_the_sessions_older_run(env):
+    """The newest run has no worktree yet (it claims the session's writes lazily): the
+    older run's worktree stays writable, another session's run does not."""
+    _second_run(env, worktree=False)
+    g = _gate("s1")
+    assert not _denied(g(_call("Write", file_path=str(env["wt"] / "a.py"))))
+    assert not _denied(g(_call("Bash", cwd=str(env["wt"]), command="echo x > a.py")))
+    assert _denied(g(_call("Write", file_path=str(env["other"] / "a.py"))))
+
+
+def test_two_runs_of_one_session_may_write_each_others_worktree(env):
+    """Both runs are this session's: a write into either worktree is allowed from
+    wherever the call runs (inside the other run's worktree, after a cd, from the main
+    checkout); a run of another session stays refused from anywhere."""
+    second = _second_run(env)
+    g = _gate("s1")
+    for here, there in ((env["wt"], second), (second, env["wt"])):
+        for call in (_call("Write", cwd=str(here), file_path=str(there / "a.py")),
+                     _call("Edit", cwd=str(here / "x"), file_path=str(there / "a.py")),
+                     _call("Bash", cwd=str(here), command=f"echo x > {there}/a.py"),
+                     _call("Bash", cwd=str(here), command=f"cd {there} && echo x > a.py")):
+            assert not _denied(g(call)), (here, call)
+    for call in (_call("Bash", cwd=str(env["main"]), command=f"cd {env['wt']} && echo x > {second}/a.py"),
+                 _call("Write", cwd=str(env["main"]), file_path=str(second / "a.py"))):
+        assert not _denied(g(call)), call
+    # a third run, of another session: refused from anywhere, as before
+    for here in (env["wt"], second, env["main"]):
+        for call in (_call("Write", cwd=str(here), file_path=str(env["other"] / "a.py")),
+                     _call("Bash", cwd=str(here), command=f"echo x > {env['other']}/a.py")):
+            v = g(call)
+            assert _denied(v), (here, call)
+            assert f"is inside run {OTHER}'s worktree, not this session's run" in _why(v)
+
+
+def test_the_main_checkout_of_every_owned_run_stays_denied(env):
+    """Two runs of one session on two repos: each one's main checkout is denied with its
+    own worktree twin, whichever run changed last."""
+    other_main = _other_repo(env)
+    second = _second_run(env, repo="other", main=other_main, newest=False)
+    g = _gate("s1")
+    v = g(_call("Write", file_path=str(env["main"] / "a.py")))
+    assert _denied(v) and str(env["wt"] / "a.py") in _why(v)
+    v = g(_call("Write", file_path=str(other_main / "o.py")))
+    assert _denied(v) and str(second / "o.py") in _why(v)
+    v = g(_call("Bash", cwd=str(env["main"]), command=f"git -C {other_main} add o.py"))
+    assert _denied(v) and str(second) in _why(v)
+    v = g(_call("Read", file_path=str(other_main / "o.py")))
+    assert v["decision"] == "approve" and str(second / "o.py") in v["additionalContext"]
+
+
+def test_run_branch_refs_follow_the_worktree_git_runs_in(env):
+    second = _second_run(env)
+    g = _gate("s1")
+    for here, mine, theirs in ((env["wt"], RID, SECOND), (second, SECOND, RID)):
+        assert not _denied(g(_call("Bash", cwd=str(here),
+                                   command=f"git branch -f run/{mine} HEAD"))), here
+        assert _denied(g(_call("Bash", cwd=str(here),
+                               command=f"git branch -f run/{theirs} HEAD"))), here
+        assert _denied(g(_call("Bash", cwd=str(here),
+                               command=f"git branch -f run/{OTHER} HEAD"))), here
+    # from the main checkout: the branch of either owned run, never another session's
+    for mine in (RID, SECOND):
+        assert not _denied(g(_call("Bash", cwd=str(env["main"]),
+                                   command=f"git branch -f run/{mine} HEAD"))), mine
+    assert _denied(g(_call("Bash", cwd=str(env["main"]),
+                           command=f"git branch -f run/{OTHER} HEAD")))

@@ -548,7 +548,8 @@ def _decide(sid: str, command: str, tool_input: dict,
             return _deny("give --run-id / --project / --session-id exactly once and "
                          "unabbreviated, as ONE command.\nRun instead (the values argparse "
                          f"would have used): {_single_form(_dedup_last(c))}")
-        if not c.get("sub"):
+        if not c.get("sub") and not _help_only(c):
+            # a help-only call (the one this deny names) goes on to the checks below
             from core.worktree_write_gate import v1_command
             return _deny(f"unknown pipeline command; run `{v1_command('--help')}`")
         extra = [a for a in c["assigns"] if a != _SESSION_ENV]
@@ -590,6 +591,17 @@ def _decide(sid: str, command: str, tool_input: dict,
         return None
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
                                    "updatedInput": {**tool_input, "command": rewrite}}}
+
+
+_HELP_FLAGS = frozenset({"--help", "-h"})
+
+
+def _help_only(call: dict) -> bool:
+    """A pipeline call whose only arguments are help flags (``pipeline-v1 --help`` /
+    ``-h``): argparse prints the usage and exits; it names no run and changes nothing.
+    Any other call without a subcommand (none, ``--bogus``, ``--help --bogus``) is not."""
+    argv = call.get("argv") or []
+    return bool(argv) and all(a in _HELP_FLAGS for a in argv)
 
 
 _SESSION_ENV = "SWARM_APP_SESSION_ID"

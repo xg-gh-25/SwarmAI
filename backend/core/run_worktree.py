@@ -17,6 +17,7 @@ Key public symbols: ``WorktreeError``, ``wt_root``, ``wt_path``, ``branch_ref``,
 ``create``, ``validate``, ``change_tree``,
 ``untracked_new_files``, ``changed_paths``, ``sync``, ``land``, ``release``,
 ``snapshot_to_ledger``, ``sweep``, ``mark``, ``diff_since``, ``own_isolated_run``,
+``own_isolated_runs``,
 ``run_for_path``, ``active_worktree_roots``, ``last_activity``.
 """
 from __future__ import annotations
@@ -1569,14 +1570,27 @@ def _live_summary(f: str) -> "tuple[tuple[str, str], ...]":
 def own_isolated_run(session_id: str, workspace: "str | Path",
                      with_empty: bool = True,
                      ids: "set[str] | None" = None) -> "dict | None":
-    """The isolated run THIS session owns (§4.2: no time window) → {"project", "id",
-    "worktrees": [(repo_name, path)], "cli"}; ``worktrees`` lists its active,
-    git-registered worktrees. *with_empty*=False: only a run that has at least one.
-    *ids*: consider only these run ids (a caller that already narrowed them reads only
-    those run.json files, not the whole history)."""
+    """The isolated run THIS session is driving (§4.2: no time window): the most
+    recently changed of ``own_isolated_runs`` → {"project", "id", "worktrees":
+    [(repo_name, path)], "cli", "settled", "status"}, or None. For a caller that needs
+    one run (the amend gate's run name, the main-dirty reporter's seen state); whether
+    the session may write a path is the write gate's question, judged against every
+    run it owns."""
+    runs = own_isolated_runs(session_id, workspace, with_empty=with_empty, ids=ids)
+    return runs[0] if runs else None
+
+
+def own_isolated_runs(session_id: str, workspace: "str | Path",
+                      with_empty: bool = True,
+                      ids: "set[str] | None" = None) -> "list[dict]":
+    """Every isolated run THIS session owns, most recently changed first (ties keep
+    the scan order), each as ``own_isolated_run`` returns it; ``worktrees`` lists its
+    active, git-registered worktrees. *with_empty*=False: only runs that have at least
+    one. *ids*: consider only these run ids (a caller that already narrowed them reads
+    only those run.json files, not the whole history)."""
     if not session_id:
-        return None
-    best = None
+        return []
+    found: "list[tuple[float, dict]]" = []
     for f, data in _iter_runs(workspace, ids):
         if data.get("session_id") != session_id or data.get("status") not in _LIVE:
             continue
@@ -1605,9 +1619,9 @@ def own_isolated_run(session_id: str, workspace: "str | Path",
             cand = (t, {"project": str(data.get("project") or f.parents[3].name), "id": rid,
                         "worktrees": wts, "cli": data.get("cli"), "settled": settled,
                         "status": data.get("status")})
-            if best is None or cand[0] > best[0]:   # the session's most recent run wins
-                best = cand
-    return best[1] if best else None
+            found.append(cand)
+    found.sort(key=lambda c: c[0], reverse=True)   # stable: equal times keep scan order
+    return [c[1] for c in found]
 
 
 def main_of(path: "str | Path") -> "Path | None":

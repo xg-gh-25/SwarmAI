@@ -252,3 +252,31 @@ def test_a_late_action_takes_over_only_once_approved(tmp_path, monkeypatch):
     assert json.loads(run_file.read_text())["session_id"] == "session-a"
 
 
+
+
+# ── `pipeline-v1 --help` (ToDo 1b97de01): the call the refusal below names ──────────
+def _bare(args: str) -> str:
+    head = ('"$SWARM_BACKEND_BIN" pipeline-v1' if _FORM["cli"] == "program"
+            else "/opt/swarm/runtime/2.3.0/python-backend pipeline-v1")
+    return f"{head} {args}".rstrip()
+
+
+@pytest.mark.parametrize("args", ["--help", "-h"])
+def test_help_call_passes_the_owner_gate(tmp_path, monkeypatch, args):
+    monkeypatch.setattr(security_hooks, "_pipeline_runs_root", lambda: str(tmp_path))
+    assert _passes(gate._decide("session-a", _bare(args), {}))
+    # a steering variable on it is still refused, as on every pipeline command
+    assert _denied(gate._decide("session-a", "FOO=1 " + _bare(args), {}))
+
+
+@pytest.mark.parametrize("args", ["", "--bogus", "--help --bogus", "-h -x"])
+def test_calls_without_a_known_subcommand_are_still_refused(tmp_path, monkeypatch, args):
+    monkeypatch.setattr(security_hooks, "_pipeline_runs_root", lambda: str(tmp_path))
+    result = gate._decide("session-a", _bare(args), {})
+    assert _denied(result)
+    assert "unknown pipeline command" in result["hookSpecificOutput"]["permissionDecisionReason"]
+    # a named subcommand the CLI does not define is refused by its parser (exit 2)
+    from core.run_protocol import cli_commands
+    with pytest.raises(SystemExit) as stop:
+        cli_commands.parser().parse_args(["frobnicate"])
+    assert stop.value.code == 2

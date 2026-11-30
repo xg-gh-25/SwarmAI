@@ -660,6 +660,27 @@ def test_paused_run_without_worktrees_claims_nothing_and_newest_run_wins(env):
     assert rw.own_isolated_run("s1", ws)["id"] == "run_new1"
 
 
+def test_own_isolated_runs_lists_every_owned_run_newest_first(env):
+    """The write gate judges a session against every run it owns (ToDo 1b97de01);
+    own_isolated_run keeps the single newest one for the callers that need one."""
+    ws = env["tmp"] / "ws"
+    for rid, t, sid in (("run_old1", 1000, "s1"), ("run_new1", 3000, "s1"),
+                        ("run_mid1", 2000, "s1"), ("run_them1", 4000, "s2")):
+        rd = ws / "Projects" / "P" / ".artifacts" / "runs" / rid
+        rd.mkdir(parents=True)
+        (rd / "run.json").write_text(json.dumps({
+            "id": rid, "project": "P", "status": "active", "session_id": sid,
+            "worktree_mode": "isolated", "worktrees": []}))
+        os.utime(rd / "run.json", (t, t))
+    assert [r["id"] for r in rw.own_isolated_runs("s1", ws)] == [
+        "run_new1", "run_mid1", "run_old1"]
+    assert rw.own_isolated_run("s1", ws)["id"] == "run_new1"
+    assert [r["id"] for r in rw.own_isolated_runs("s2", ws)] == ["run_them1"]
+    assert rw.own_isolated_runs("s1", ws, with_empty=False) == []
+    assert rw.own_isolated_run("s1", ws, with_empty=False) is None
+    assert rw.own_isolated_runs("", ws) == [] and rw.own_isolated_run("", ws) is None
+
+
 def test_adopt_records_a_worktree_left_unrecorded(env):
     rw.create(RUN, "swarmai", env["main"])
     e = rw.adopt(RUN, "swarmai", env["main"])
