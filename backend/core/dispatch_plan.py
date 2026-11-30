@@ -44,9 +44,12 @@ MAX_PACKAGES = 20
 MAX_TASK_CHARS = 20000
 MAX_TITLE_CHARS = 120
 WP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
-#: what a dispatch takes of each field (routers/swarm_out DispatchBody): a package longer
-#: than that would be kept, shown ready, and refused at every dispatch
-FIELD_CAPS = {"acceptance": 4000, "why": 600, "brief": 800, "mode": 80, "execution": 40, "returns": 20}
+#: what a dispatch takes of each field: a package longer than that would be kept, shown
+#: ready, and refused at every dispatch. ``acceptance`` is what admission takes
+#: (core/task_spec MAX_ACCEPTANCE_CHARS, 2000; the route's 4000 is only its body limit), the
+#: rest the route's own limits (routers/swarm_out DispatchBody). Pinned equal by
+#: tests/test_dispatch_plan.py
+FIELD_CAPS = {"acceptance": 2000, "why": 600, "brief": 800, "mode": 80, "execution": 40, "returns": 20}
 MAX_BASE_REFS = 8
 #: dispatches of one work package, corrections and replacements included
 MAX_WP_DISPATCHES = 3

@@ -161,3 +161,12 @@ def test_an_upstream_dispatched_again_after_it_was_done_does_not_mark_its_downst
              "so_u2": {"stage": "running"}}
     p = next(i for i in dp.derive(packages, rows, facts, now=_at(30))["packages"] if i["wp"] == "P")
     assert p["early"] == []
+
+
+def test_a_package_field_is_capped_where_a_dispatch_refuses_it():
+    # Question: is a package's acceptance capped at what dispatch admission takes, so a
+    # package that writes into a plan can also be dispatched (not kept, shown ready, then
+    # refused at every dispatch)?
+    from core import dispatch_plan, task_spec
+    assert dispatch_plan.FIELD_CAPS["acceptance"] == task_spec.MAX_ACCEPTANCE_CHARS
+

@@ -223,8 +223,8 @@ def test_a_done_plan_without_done_times_stays_listed_for_its_window(host):
 
 def test_a_package_too_big_for_a_dispatch_is_refused_when_the_plan_is_written(host):
     raw = _plan()
-    raw["packages"][0]["acceptance"] = "a" * 4001
-    with pytest.raises(sp.PlanRefused, match="acceptance is longer than 4000"):
+    raw["packages"][0]["acceptance"] = "a" * 2001
+    with pytest.raises(sp.PlanRefused, match="acceptance is longer than 2000"):
         _write(raw)
 
 
