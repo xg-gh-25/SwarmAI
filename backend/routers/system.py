@@ -888,9 +888,11 @@ async def get_max_tabs() -> MaxTabsResponse:
     Invalidates the memory cache first so the response reflects
     up-to-date system conditions.  On failure, returns a safe
     fallback of the floor (1 chat + 1 Swarm Out + 1 channel) with critical
-    pressure.
+    pressure; in a Feature Map replay's own backend, its fixed limit instead
+    (``replay_max_tabs``), so the tab limit a replay sees never depends on the host
+    (whether a session may start still follows real memory: spawn_budget).
     """
-    from core.resource_monitor import ResourceMonitor, resource_monitor
+    from core.resource_monitor import ResourceMonitor, replay_max_tabs, resource_monitor
     try:
         resource_monitor.invalidate_cache()
         mem = resource_monitor.system_memory()
@@ -902,7 +904,7 @@ async def get_max_tabs() -> MaxTabsResponse:
         )
     except Exception:
         logger.exception("Failed to compute max tabs")
-        floor = ResourceMonitor._MIN_TABS_FLOOR
+        floor = replay_max_tabs() or ResourceMonitor._MIN_TABS_FLOOR
         return MaxTabsResponse(max_tabs=floor, chat_max=floor - 1, memory_pressure="critical")
 
 

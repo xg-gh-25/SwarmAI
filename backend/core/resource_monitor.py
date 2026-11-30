@@ -11,6 +11,10 @@ Public symbols:
 - ``ResourceMonitor``  — Class (rarely used directly; prefer the singleton).
 - ``ResourceMonitor.compute_max_tabs`` — Dynamic tab limit from available RAM
   (floor 3 = 1 chat + 1 Swarm Out + 1 channel, ceiling 5).
+- ``replay_max_tabs`` — The fixed tab limit of a Feature Map replay's own backend
+  (``FEATURE_MAP_MAX_TABS``, set by ``core.feature_map.sandbox``), or None anywhere
+  else: the tab limit a replay sees must not depend on the host's free memory (whether
+  a session may start still does: ``spawn_budget``).
 - ``SystemMemory``     — Frozen dataclass for system RAM state.
 - ``ProcessMetrics``   — Frozen dataclass for per-subprocess metrics.
 - ``SpawnBudget``      — Frozen dataclass for can-spawn decision + reasoning.
@@ -21,12 +25,58 @@ Design reference:
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger(__name__)
+
+# ── Feature Map replay: a fixed tab limit ──────────────────────────
+
+#: Set by the Feature Map replay launcher (``core.feature_map.sandbox.allowed_env``)
+#: for the services it starts, next to ``FEATURE_MAP_SANDBOX`` (the sandbox folder).
+REPLAY_MAX_TABS_ENV = "FEATURE_MAP_MAX_TABS"
+_REPLAY_SANDBOX_ENV = "FEATURE_MAP_SANDBOX"
+
+
+def replay_max_tabs() -> Optional[int]:
+    """The fixed tab limit of a Feature Map replay's own backend, else None.
+
+    A replay drives the UI of a throwaway backend; its walks must report the
+    product, not how much free memory the host has, so the launcher gives that
+    backend a fixed limit. It is honoured only when this process IS that backend:
+    ``FEATURE_MAP_SANDBOX`` names an existing folder, ``HOME`` is its ``home``
+    folder and the data dir (``config.get_app_data_dir``) resolves inside it. A
+    normal daemon keeps the person's data dir outside any sandbox, so no variable
+    in its environment switches this on, and no setting is read. A value that is
+    not an integer is ignored; one out of range is clamped to [floor, ceiling].
+
+    Only the tab limit (a UX count) follows it: spawn_budget, eviction and memory
+    pressure keep reading the host's real memory. Never raises.
+    """
+    raw = os.environ.get(REPLAY_MAX_TABS_ENV)
+    box = os.environ.get(_REPLAY_SANDBOX_ENV)
+    if not raw or not box:
+        return None
+    try:
+        from config import get_app_data_dir
+
+        sandbox = Path(box).resolve(strict=True)
+        if not sandbox.is_dir():
+            return None
+        home = Path(os.environ.get("HOME") or "").resolve()
+        if home != sandbox / "home":
+            return None
+        get_app_data_dir().resolve().relative_to(sandbox)   # ValueError: outside
+        value = int(raw.strip())
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return max(ResourceMonitor._MIN_TABS_FLOOR,
+               min(value, ResourceMonitor._MAX_TABS_CEILING))
+
 
 # ── Attempt psutil import ──────────────────────────────────────────
 
@@ -408,7 +458,16 @@ class ResourceMonitor:
 
         Returns [_MIN_TABS_FLOOR, _MAX_TABS_CEILING] = [3, 5]. Always allows at
         least 3 (1 chat + 1 Swarm Out + 1 channel).
+
+        In a Feature Map replay's own backend the fixed limit its launcher set
+        (``replay_max_tabs``) is returned instead, whatever the host's memory.
         """
+        fixed = replay_max_tabs()
+        if fixed is not None:
+            if self._last_max_tabs_result != fixed:
+                logger.info("compute_max_tabs: Feature Map replay, fixed limit %d", fixed)
+            self._last_max_tabs_result = fixed
+            return fixed
         mem = self.system_memory()
         total_mb = mem.total / (1024 * 1024)
         # Use effective_used for correct macOS memory pressure.

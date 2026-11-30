@@ -10,7 +10,11 @@ The repo's commands do not decide it:
   would wipe the person's own folder;
 - the environment emptied to a per-OS allowlist, plus the target's ``env``: a ``HOME``
   inside the sandbox, AWS credential and config files pointed at an empty file,
-  ``AWS_EC2_METADATA_DISABLED`` set;
+  ``AWS_EC2_METADATA_DISABLED`` set; ``FEATURE_MAP_MAX_TABS`` (``REPLAY_MAX_TABS``), set
+  after the target's ``env`` so it is the same in every replay: SwarmAI's backend reports
+  it as its tab limit (``core.resource_monitor.replay_max_tabs``) instead of one sized by
+  the host's free memory, so a walk sees the same tab limit on every machine (whether a
+  session may start still follows the host's real memory); another app ignores it;
 - free ports chosen here, below the OS's ephemeral range (``PORT_RANGE``); a port
   that already answers is refused;
 - every service in its own session / process group (a new process group on Windows),
@@ -51,7 +55,8 @@ missing``, ``needs <command>``, ``launch failed``, ``not ready``, ``port taken``
 A readiness URL and a base URL must be http(s) to a loopback host (``loopback_url``):
 a target file cannot make the person's machine poll another host.
 
-Exports: Sandbox, SandboxError, allowed_env, cache_dirs, loopback_url, make_env_files.
+Exports: REPLAY_MAX_TABS, Sandbox, SandboxError, allowed_env, cache_dirs, loopback_url,
+make_env_files.
 """
 from __future__ import annotations
 
@@ -141,6 +146,12 @@ class SandboxError(RuntimeError):
         super().__init__(f"{reason}: {detail}" if detail else reason)
 
 
+#: The tab limit every replay's own backend reports (``FEATURE_MAP_MAX_TABS``): the
+#: ceiling a quiet machine gives (three chat tabs + Swarm Out + the channel slot), kept
+#: equal to ``ResourceMonitor._MAX_TABS_CEILING`` (tests/test_replay_tab_limit.py).
+REPLAY_MAX_TABS = 5
+
+
 def make_env_files(sandbox: Path) -> None:
     """The folders and the file ``allowed_env`` points at: ``home``, ``tmp`` and ``empty``
     in *sandbox*. Made once, before any process runs in it (never written again: by then a
@@ -154,7 +165,8 @@ def make_env_files(sandbox: Path) -> None:
 def allowed_env(sandbox: Path, real_home: Path, extra: Mapping[str, str] | None = None,
                 *, own_caches: bool = True) -> dict[str, str]:
     """The services' environment: the allowlist, a sandbox HOME, empty AWS files,
-    the real package caches, then *extra* (the target's own ``env``). It writes nothing:
+    the real package caches, then *extra* (the target's own ``env``), then the replay's
+    fixed ``FEATURE_MAP_MAX_TABS`` (a target cannot change it). It writes nothing:
     the folders and the empty file are ``make_env_files``'s. *own_caches* False (another
     user runs the services): the caches under *real_home* only, never the person's own
     cache variables, and no proxy variables."""
@@ -170,6 +182,7 @@ def allowed_env(sandbox: Path, real_home: Path, extra: Mapping[str, str] | None 
     env.update(cache_dirs(real_home) if own_caches else cache_dirs(real_home, environ={}))
     env.setdefault("LANG", "C.UTF-8")
     env.update(dict(extra or {}))
+    env["FEATURE_MAP_MAX_TABS"] = str(REPLAY_MAX_TABS)
     return env
 
 
