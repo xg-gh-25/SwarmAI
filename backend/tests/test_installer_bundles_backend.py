@@ -6,8 +6,9 @@ What is tested:
   format scripts/verify_installer.sh C3 checks (``shasum -a 256 -c`` from Resources);
   it refuses a stage without the backend executable;
 - every build path bundles the staged backend: tauri.bundle.conf.json maps it to
-  python-backend/ and the manifest to install-manifest.json, ad-hoc signs on macOS
-  (signingIdentity "-", the S1 finding C13), and tauri-build.sh passes that config in
+  python-backend/ and the manifest to install-manifest.json, signs on macOS with ad-hoc
+  as the config default (signingIdentity "-", the S1 finding C13; tauri-build.sh replaces
+  it with a real identity when desktop/scripts/macos-signing.sh finds one), and tauri-build.sh passes that config in
   both branches; release.yml's macOS job builds through tauri-build.sh; prod.sh no
   longer injects the backend after the build;
 - build-backend.sh stages to src-tauri/bundle-backend and writes the manifest; the stage

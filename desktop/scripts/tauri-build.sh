@@ -64,6 +64,18 @@ if [ -z "$CI" ]; then
     export CI=true
 fi
 
+# macOS code signing: the app is signed with the same identity as the backend
+# (macos-signing.sh: $SWARMAI_SIGNING_IDENTITY, else this machine's local identity, else
+# ad-hoc). Tauri reads APPLE_SIGNING_IDENTITY over bundle.macOS.signingIdentity ("-").
+if [ "$(uname -s)" = Darwin ] && [ -z "$APPLE_SIGNING_IDENTITY" ]; then
+    . "$(dirname "$0")/macos-signing.sh"
+    _sign_id="$(swarmai_signing_identity)"
+    if [ "$_sign_id" != "-" ]; then
+        export APPLE_SIGNING_IDENTITY="$_sign_id"
+    fi
+    echo "  [tauri-build] macOS signing identity: $_sign_id"
+fi
+
 if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
     echo "  [tauri-build] TAURI_SIGNING_PRIVATE_KEY not set — local build, skipping updater-artifact signing (createUpdaterArtifacts=false overlay)."
     npm run tauri build -- --config src-tauri/tauri.bundle.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}' "$@"

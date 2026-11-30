@@ -457,6 +457,19 @@ if [[ "$OSTYPE" == "linux"* ]]; then
     python3 "$SCRIPT_DIR/normalize_bundle_rpaths.py" "$SOURCE_DIR"
 fi
 
+# macOS: sign the executable with this machine's identity and a fixed identifier, before any
+# copy and before the manifest hashes it, so the runtime macOS launches keeps its privacy
+# grants from one build to the next (macos-signing.sh says why; ad-hoc when there is none).
+if [[ "$OSTYPE" == "darwin"* ]]; then
+    # shellcheck source=macos-signing.sh
+    . "$SCRIPT_DIR/macos-signing.sh"
+    SIGN_ID="$(swarmai_signing_identity)"
+    codesign --force --sign "$SIGN_ID" --identifier "$SWARMAI_BACKEND_IDENTIFIER" \
+        "$SOURCE_DIR/python-backend"
+    codesign --verify --strict "$SOURCE_DIR/python-backend"
+    echo "Signed python-backend as $SWARMAI_BACKEND_IDENTIFIER with: $SIGN_ID"
+fi
+
 # Clean previous output and copy fresh
 rm -rf "$OUTPUT_BINARY_DIR"
 cp -r "$SOURCE_DIR" "$OUTPUT_BINARY_DIR"
