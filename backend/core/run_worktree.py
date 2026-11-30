@@ -1776,12 +1776,28 @@ def sweep(workspace: "str | Path", owner_active: "Callable[[str | None], bool]",
           now: "float | None" = None, release_orphans: bool = False) -> dict:
     """Release what nobody will release (§8.3). Only worktrees under WT_ROOT that git
     has registered, and ``run/*`` branches, are touched. *owner_active(session_id)*
-    must return True when the owner may still be working (the run is then left)."""
+    must return True when the owner may still be working (the run is then left).
+
+    One sweep at a time per install: the daemon's start-up sweep and the scheduled job
+    start together, and two ``git bundle create`` of one ``run/*`` branch to the same
+    ledger file fail on git's ``branch.bundle.lock`` (the loser reported "bundle failed"
+    and failed the job on every daemon start). A sweep that finds another one running
+    reports ``skipped`` and touches nothing; the running one does the work."""
+    from core.run_lock import try_run_lock
+    with try_run_lock(ledger_root()) as got:
+        if not got:
+            return {"released": [], "kept": [], "quarantined": [], "errors": [],
+                    "branches": [], "tokens_purged": 0, "ledgers_purged": 0,
+                    "skipped": "another worktree sweep is running"}
+        return _sweep(workspace, owner_active, now, release_orphans)
+
+
+def _sweep(workspace, owner_active, now, release_orphans) -> dict:
     from core.run_lock import RunLockTimeout, update_run
     now = time.time() if now is None else now
     report: dict = {"released": [], "kept": [], "quarantined": [], "errors": [],
                     "branches": [], "tokens_purged": 0, "ledgers_purged": 0}
-    runs = {str(d.get("id") or f.parent.name): (f, d) for f, d in _iter_runs(workspace)}
+    runs ={str(d.get("id") or f.parent.name): (f, d) for f, d in _iter_runs(workspace)}
     root = wt_root()
     for rd in sorted(root.iterdir()) if root.is_dir() else []:
         if rd.name.startswith(".") or not rd.is_dir():
@@ -1943,9 +1959,12 @@ def _sweep_branches(runs: dict, report: dict) -> None:
                 dest = ledger_root() / rid / "branch"
                 dest.mkdir(parents=True, exist_ok=True)
                 b = dest / "branch.bundle"
-                if git(main, "bundle", "create", str(b), ref, f"^{head}").returncode != 0 \
-                        or git(main, "bundle", "verify", str(b)).returncode != 0:
-                    report["errors"].append(f"{ref}: bundle failed — branch kept")
+                made = git(main, "bundle", "create", str(b), ref, f"^{head}")
+                checked = made if made.returncode != 0 else git(main, "bundle", "verify", str(b))
+                if checked.returncode != 0:
+                    why = (checked.stderr or "").strip().splitlines()
+                    report["errors"].append(f"{ref}: bundle failed — branch kept"
+                                            + (f" ({why[0][:200]})" if why else ""))
                     continue
                 report["branches"].append(f"{ref} (unmerged; branch + bundle kept)")
                 continue

@@ -402,6 +402,51 @@ def test_sweep_releases_a_legacy_row_without_git_common_dir(env):
     assert subprocess.run(["git", "-C", str(env["main"]), "show-ref", "--verify", "-q", branch]).returncode != 0
 
 
+def test_two_sweeps_at_once_do_not_fail_each_others_branch_bundle(env, monkeypatch):
+    """Bugfix: on every daemon start the start-up sweep and the scheduled worktree-sweep
+    job ran together; both ran ``git bundle create`` of the same unmerged run/* branch
+    to the same ledger file, the second hit git's ``branch.bundle.lock`` ("File
+    exists"), reported "bundle failed — branch kept" and failed the job (run_d3d5f345,
+    2026-11-30). One sweep runs at a time; the other reports skipped, no error."""
+    import threading
+    ws = env["tmp"] / "ws"
+    rd = ws / "Projects" / "P" / ".artifacts" / "runs" / RUN
+    rd.mkdir(parents=True)
+    rw.create(RUN, "swarmai", env["main"], workspace=ws)
+    wt = rw.wt_path(RUN, "swarmai")
+    (wt / "a.py").write_text("a = 'unmerged'\n")
+    _g(wt, "commit", "-q", "-am", "pre-sync snapshot")
+    _g(env["main"], "worktree", "remove", "--force", str(wt))
+    (rd / "run.json").write_text(json.dumps({"id": RUN, "status": "completed", "worktrees": [
+        {"repo_name": "swarmai", "state": "released",
+         "git_common_dir": os.path.realpath(str(env["main"] / ".git"))}]}))
+    real_git, holding, done = rw.git, threading.Event(), threading.Event()
+
+    def slow_first_bundle(cwd, *args, **kw):
+        if args[:2] == ("bundle", "create") and not holding.is_set():
+            lock = Path(args[2] + ".lock")      # what git holds while it writes
+            lock.write_text("")
+            holding.set()
+            done.wait(30)
+            lock.unlink()
+        return real_git(cwd, *args, **kw)
+    monkeypatch.setattr(rw, "git", slow_first_bundle)
+    first: dict = {}
+    t = threading.Thread(target=lambda: first.update(
+        rw.sweep(ws, owner_active=lambda sid: False)))
+    t.start()
+    try:
+        assert holding.wait(30)
+        second = rw.sweep(ws, owner_active=lambda sid: False)
+    finally:
+        done.set()
+        t.join(30)
+    assert second["errors"] == [] and second.get("skipped"), second
+    assert first["errors"] == [], first
+    assert any("bundle kept" in b for b in first["branches"]), first
+    assert (rw.ledger_root() / RUN / "branch" / "branch.bundle").is_file()
+
+
 def test_sweep_keeps_a_legacy_row_whose_main_is_another_repo(env):
     other = _init_repo(env["tmp"] / "else" / "x", env["hooks"])
     ws, rd = _legacy_run(env, other)

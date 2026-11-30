@@ -98,6 +98,100 @@ def test_own_failures_still_end_at_three_not_counting_base_moves():
     assert run["pending_landing"]["reason"] == "final_stale"
 
 
+def _pre_n1_log(*, land_attempts: int):
+    """The event log of run_3fe60e51 (2026-11-01, written before N1), in its shape: a
+    direct run whose landing failed on its own (LG-4, no cause), on a new merge conflict,
+    went back to REVIEW once from DELIVER, then hit a new merge conflict again; its writer
+    counted the conflicts as the run's own three, so it recorded cap_exceeded.land_attempt
+    and took the not-landed path: the REPORT render, DV-1, then REFLECT."""
+    from core.run_protocol import checks, events as ev
+    authority, rows = ev.EventAuthority(), []
+    at = "2026-11-01T07:07:31+00:00"
+
+    def add(kind, payload, *, stage=None, attempt=None, ordinal=None):
+        producer = ev.EVENT_SPECS[kind].producer
+        event, _ = ev.make_event(
+            writer=authority.writer(producer if isinstance(producer, str) else producer[0]),
+            run_id="run_one", kind=kind, at=at, payload=payload, stage=stage,
+            attempt=attempt, ordinal=ordinal,
+            prev_hash=ev.event_digest(rows[-1]) if rows else None)
+        rows.append(event)
+        state = lifecycle.fold(rows, authority, allow_pending_transition=True)
+        if state.get("expected_transition"):
+            add("transition", state["expected_transition"])
+        return event
+
+    def attempt(stage, number, results, *, complete=False):
+        opened = add("stage_attempt", {"check_ids": sorted(results)}, stage=stage,
+                     attempt=number)
+        for check_id, (passed, detail, cause) in results.items():
+            add("check", {"stage_attempt_event_id": opened["event_id"], "check_id": check_id,
+                          "passed": passed, "detail": detail,
+                          **({"cause": cause} if cause else {})}, stage=stage, attempt=number)
+        if complete:
+            add("stage_complete", {"stage_attempt_event_id": opened["event_id"]},
+                stage=stage, attempt=number)
+
+    def passing(stage):
+        return {c.check_id: (True, "passed", None) for c in checks.stage_checks("direct", stage)}
+
+    def land(number, lg1, lg4):
+        attempt("land", number, {"LG-1": lg1, "LG-4": lg4,
+                                 "DV-1": (False, "not evaluated", "not_evaluated"),
+                                 "LG-3": (False, "not evaluated", "not_evaluated")})
+
+    stale = (False, "swarmai: the test report is for tree 8afac0e55255, the code is now "
+                    "0f8221576bf3; test again and report", None)
+    conflict = (False, "merge_conflict: swarmai: base sync failed: rebase onto the latest "
+                       "integration branch conflicts", "merge_conflict")
+    not_evaluated = (False, "not evaluated", "not_evaluated")
+    add("run_create", {"run_id": "run_one", "profile": "direct", "decision_cap": 2})
+    for stage in ("build", "review", "test"):
+        attempt(stage, 1, passing(stage), complete=True)
+    attempt("deliver", 1, {cid: (True, "passed", None) for cid in sorted(lifecycle.RF_CHECKS)})
+    land(1, (True, "passed", None),
+         (False, "swarmai: base sync failed: worktree HEAD is not the run's base", None))
+    if land_attempts >= 2:
+        land(2, stale, conflict)
+    if land_attempts >= 3:
+        land(3, (False, "the change at landing is not the reviewed one", "review_reopened"),
+             not_evaluated)
+        add("review_reopen", {"from": "deliver", "reason": "the change at landing is not "
+                              "the one REVIEW saw"}, ordinal=len(rows) + 1)
+        for stage in ("review", "test"):
+            attempt(stage, 2, passing(stage), complete=True)
+    if land_attempts >= 4:
+        land(4, stale, conflict)
+        add("metric", {"name": "cap_exceeded.land_attempt", "value": 1,
+                       "cap": "land_attempt"}, stage="deliver", attempt=1)
+    return authority, rows, add, attempt
+
+
+def test_a_log_written_before_n1_still_folds_to_its_not_landed_outcome():
+    """Bugfix: N1 (b005ee2d5) made a new merge conflict count apart, so the fold re-read
+    run_3fe60e51's landing failures as two of main's moves and refused the not-landed
+    REPORT its writer rendered ("REPORT render is not bound to current land_intent"):
+    the run became unreadable and the worktree sweep kept it, with a traceback on every
+    daemon start. The log reads by the rule it was written under."""
+    authority, rows, add, attempt = _pre_n1_log(land_attempts=4)
+    assert lifecycle.fold(rows, authority)["pending_landing"] is None    # today's reading
+    add("render", {"document": "REPORT", "blob_sha": "c" * 40}, stage="deliver", attempt=2)
+    attempt("deliver", 2, {"DV-1": (True, "passed", None)}, complete=True)
+    add("reflect_complete", {}, ordinal=len(rows) + 1)
+    state = lifecycle.fold(rows, authority)
+    assert (state["status"], state["landing"], state["reason"]) == \
+        ("completed", "not_landed", "land_conflict"), state
+
+
+def test_a_not_landed_report_is_still_refused_where_no_rule_ended_the_landing():
+    """The reading is for that history only: before the third own failure under either
+    rule, a REPORT render with nothing pending stays refused."""
+    authority, rows, add, _attempt = _pre_n1_log(land_attempts=2)
+    with pytest.raises(lifecycle.LifecycleError, match="REPORT render is not bound"):
+        add("render", {"document": "REPORT", "blob_sha": "c" * 40}, stage="deliver",
+            attempt=2)
+
+
 BIG = "".join(f"value_{i} = {i}\n" for i in range(40))
 
 

@@ -385,6 +385,9 @@ def _failed_stage(run: dict[str, Any], event: Mapping[str, Any], failed: set[str
             # into a new conflict with the run (N1; one left unresolved is the run's
             # own): counts apart from the run's 3, up to BASE_MOVED_CAP
             run["base_moved_failures"] = run.get("base_moved_failures", 0) + 1
+            if not (failed == {"LG-1"} and cause["LG-1"] == "base_moved"):
+                run["conflicts_apart"] = run.get("conflicts_apart", 0) + 1
+                _pre_n1_exhausted(run, number, lost, cause)
             if run["base_moved_failures"] >= BASE_MOVED_CAP:
                 _set_pending(run, "base_kept_moving")
         elif failed <= {"LG-1", "LG-4"} \
@@ -398,6 +401,8 @@ def _failed_stage(run: dict[str, Any], event: Mapping[str, Any], failed: set[str
                     - run.get("review_reopened_failures", 0) - lost >= 3:
                 conflict = cause.get("LG-4") in ("merge_conflict", "conflict_unresolved")
                 _set_pending(run, "land_conflict" if conflict else "final_stale")
+            else:
+                _pre_n1_exhausted(run, number, lost, cause)
         return
     if number - run["attempt_base"].get(stage, 0) - lost >= 3:
         if attempt.get("on_exhausted") == "continue":
@@ -412,6 +417,24 @@ def _failed_stage(run: dict[str, Any], event: Mapping[str, Any], failed: set[str
         run["stage"] = "deliver"
         run["stages"]["deliver"] = "open"
         _schedule(run, event, "active")
+
+
+def _pre_n1_exhausted(run: dict[str, Any], number: int, lost: int,
+                      cause: Mapping[str, Any]) -> None:
+    """How a log written before N1 (b005ee2d5, design 2026-11-01-pipeline-delivery-
+    friction) read this landing failure. Its writer counted a new merge conflict as one
+    of the run's own three, so at the third it took the not-landed path (land_conflict /
+    final_stale) and rendered that REPORT; today's fold counts those conflicts apart and
+    has no not-landed outcome there. The first such outcome is kept here, never applied:
+    only that REPORT render, which no current writer appends without a not-landed
+    outcome (engine.finish_not_landed), adopts it (run_3fe60e51, 2026-11-01)."""
+    if run.get("pending_landing") is not None or run.get("pre_n1_pending") is not None:
+        return
+    apart = run.get("base_moved_failures", 0) - run.get("conflicts_apart", 0) \
+        + run.get("review_reopened_failures", 0)
+    if number - apart - lost >= 3:
+        conflict = cause.get("LG-4") in ("merge_conflict", "conflict_unresolved")
+        run["pre_n1_pending"] = "land_conflict" if conflict else "final_stale"
 
 
 def _cause_of(attempt: Mapping[str, Any], check_id: str) -> str | None:
@@ -899,6 +922,13 @@ def _apply(run: dict[str, Any], event: Mapping[str, Any]) -> None:
                                and (run.get("pending_landing") is not None
                                     or not caps(run["profile"]).lands_code)
                                and (attempt is None or passed_rf) and intent is None)
+            if not terminal_report and run.get("pre_n1_pending") is not None \
+                    and run["status"] == "active" and run["stage"] == "deliver" \
+                    and run.get("pending_landing") is None \
+                    and attempt is None and intent is None:
+                # a log written before N1: its writer's not-landed REPORT (_pre_n1_exhausted)
+                _set_pending(run, run["pre_n1_pending"])
+                terminal_report = True
             human = bool(intent and intent.get("request_id"))
             eligible = run["status"] in ("active", "paused", "awaiting_human", "abandoned") \
                 or (run["status"] in ("reflecting", "completed")
