@@ -1,190 +1,390 @@
 <!doctype html>
 <!--
-  Mock for docs/design/2026-11-30-runs-grouped-by-plan.md §4.3. Static: open it in a browser.
-  Three panes: the Canvas Runs tab (this session), the Swarm Out panel (every session), and the
-  big card of a package that was dispatched twice.
+  Mock r2 for docs/design/2026-11-30-runs-grouped-by-plan.md §4.3. Static: open it in a browser.
 
-  What each pane answers (design-judgment.md: a card answers a decision): is anything mine to
-  do, is each piece of work moving, where is it stuck. So per group: one title line (name ·
-  one progress figure · how long the longest chain has run), one line that stands out (amber
-  only when something waits on the person), the packages as small labels by layer. A loose
-  run keeps today's card. Nothing is shown twice.
+  r2 keeps today's running-run visualization exactly as it is (RunBoard.tsx RunningCard: the
+  breathing dot, title, time, Brain · agent and the carrier tag, the five-station track with
+  the ringed current station and its live stage "REVIEW 4/7", the mono "now" line, the amber
+  bar and decide strip of a run that waits on the person). What is new is only the frame
+  around a plan's runs: a group header (name, one progress figure, the package graph as a
+  strip) and a rail that holds the plan's cards together. Done packages fold to one line,
+  packages not sent yet are a dashed placeholder, a package's earlier attempts live in its
+  big card. A loose run is today's card on its own.
 -->
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<title>Runs grouped by plan — mock</title>
+<title>Runs grouped by plan — mock r2</title>
 <style>
   :root {
-    --bg: #0f1115; --card: #161a21; --border: #262c36; --text: #e6e8ec; --muted: #8b93a1; --dim: #5d6472;
-    --ok: #3fb950; --busy: #58a6ff; --attention: #d29922; --error: #f85149; --chrome: #1d222b;
+    --bg: #111318; --card: #1a1f2b; --chrome: #161a21; --border: #272d38;
+    --text: #e6edf3; --text2: #b0bac5; --muted: #7d8590; --dim: #545d68;
+    --ok: #22c55e; --busy: #4c8dff; --attention: #f59e0b; --error: #ef4444; --judge: #a395f2; --work: #4a8fb0;
   }
   * { box-sizing: border-box; }
   body { background: var(--bg); color: var(--text); font: 13px/1.5 -apple-system, "PingFang SC", "Segoe UI", sans-serif;
-         margin: 0; padding: 32px; display: grid; grid-template-columns: 440px 560px; gap: 48px 56px; align-items: start; }
-  h1 { grid-column: 1 / -1; font-size: 15px; margin: 0; font-weight: 600; }
-  h1 small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; margin-top: 4px; }
-  .pane-title { font-size: 11.5px; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin: 0 0 4px; }
+         margin: 0; padding: 32px 36px 60px; }
+  h1 { font-size: 15px; margin: 0 0 4px; font-weight: 600; }
+  .lede { color: var(--muted); font-size: 12px; margin: 0 0 30px; max-width: 980px; }
+  .panes { display: grid; grid-template-columns: 470px 720px; gap: 56px; align-items: start; }
+  .pane-title { font-size: 11px; letter-spacing: .07em; color: var(--muted); font-weight: 600; margin: 0 0 3px; }
   .pane-note { color: var(--dim); font-size: 11.5px; margin: 0 0 18px; }
-  .verdict-top { font-weight: 600; margin: 0 0 22px; }
-  .verdict-top.you { color: var(--attention); }
-  .section { font-size: 11.5px; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin: 26px 0 12px; display: flex; gap: 8px; }
-  .section .n { color: var(--dim); font-weight: 400; }
+  .verdict { font-size: 14px; font-weight: 600; margin: 0 0 22px; }
+  .verdict .you { color: var(--attention); }
+  .section { display: flex; align-items: baseline; gap: 8px; margin: 26px 0 12px; font-size: 11px; letter-spacing: .07em; font-weight: 600; color: var(--muted); }
+  .section .count { font-size: 10.5px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text2); letter-spacing: 0; }
 
-  /* a group: no box, separated by whitespace and one hairline */
-  .group { padding: 0 0 16px; margin: 0 0 16px; border-bottom: 1px solid var(--border); cursor: default; }
-  .g-head { display: flex; gap: 8px; align-items: baseline; }
-  .g-head b { font-size: 13.5px; font-weight: 600; }
-  .g-head .meta { color: var(--muted); font-size: 12px; }
-  .g-head .from { color: var(--dim); font-size: 11.5px; margin-left: auto; white-space: nowrap; }
-  .g-line { margin: 4px 0 9px; color: var(--text); }
-  .g-line.you { color: var(--attention); font-weight: 600; }
-  .g-line.quiet { color: var(--muted); }
-  .layer { display: flex; flex-wrap: wrap; gap: 6px; margin: 5px 0; align-items: center; }
-  .layer .n { width: 14px; color: var(--dim); font-size: 11px; }
-  .pkg { display: inline-flex; gap: 6px; align-items: center; height: 24px; padding: 0 9px; border-radius: 999px;
-         background: var(--chrome); color: var(--muted); font-size: 12px; max-width: 220px; cursor: pointer; }
-  .pkg:hover { color: var(--text); }
-  .pkg .wp { color: var(--text); font-weight: 600; }
-  .pkg .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pkg .try { color: var(--dim); font-size: 11px; }
-  .pkg.you { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--attention) 60%, transparent); color: var(--text); }
-  .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-  .dot.ok { background: var(--ok); } .dot.busy { background: var(--busy); } .dot.you { background: var(--attention); }
-  .dot.off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--dim); }
+  /* ── today's RunningCard, unchanged ─────────────────────────────── */
+  .card { position: relative; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--card);
+          padding: 12px 16px 14px; box-shadow: 0 1px 2px rgb(0 0 0 / .3); cursor: pointer; transition: transform .18s ease, box-shadow .18s ease; }
+  .card:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgb(0 0 0 / .45); }
+  .card.you { border-color: color-mix(in srgb, var(--attention) 55%, var(--border)); }
+  .card.you::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--attention); }
+  .r1 { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .live { width: 8px; height: 8px; border-radius: 50%; flex: none; animation: breathe 2.8s ease-in-out infinite; }
+  @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+  .title { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wp { display: inline-block; font-size: 11px; font-weight: 700; color: var(--text2); background: var(--chrome);
+        box-shadow: inset 0 0 0 1px var(--border); border-radius: 5px; padding: 0 5px; margin-right: 7px; line-height: 17px; vertical-align: 1px; }
+  .attempt { font-size: 11px; color: var(--dim); font-weight: 400; margin-left: 6px; }
+  .pill { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+  .pill.you { background: var(--attention); color: #fff; }
+  .pill.agent { color: var(--judge); background: color-mix(in srgb, var(--judge) 13%, transparent); }
+  .when { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .when b { color: var(--text2); font-weight: 600; }
+  .r2 { margin-top: 6px; display: flex; gap: 14px; align-items: center; font-size: 12px; color: var(--muted); min-width: 0; }
+  .r2 b { color: var(--text); font-weight: 600; }
+  .carrier { font-size: 10.5px; line-height: 15px; font-weight: 600; padding: 0 6px; border-radius: 4px; white-space: nowrap; }
+  .carrier.ac { color: var(--work); background: color-mix(in srgb, var(--work) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--work) 30%, transparent); }
+  .carrier.ec2 { color: var(--text2); background: var(--chrome); box-shadow: inset 0 0 0 1px var(--border); }
+  .host { color: var(--text2); }
 
-  /* a loose run: today's card, unchanged */
-  .card { border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px; background: var(--card); margin-bottom: 10px; }
-  .card .row1 { display: flex; gap: 8px; align-items: center; }
-  .card .row1 b { font-weight: 600; }
-  .card .row2 { color: var(--muted); font-size: 12px; margin-top: 3px; }
-  .card .stage { margin-left: auto; color: var(--busy); font-size: 12px; }
+  .track { display: grid; grid-template-columns: repeat(5, 1fr); margin: 14px 0 0; padding: 0; list-style: none; }
+  .track li { position: relative; padding-top: 20px; min-width: 0; }
+  .track li .seg { position: absolute; top: 5px; left: 14px; right: 2px; height: 2px; border-radius: 2px; background: var(--border); overflow: hidden; }
+  .track li.passed .seg { background: color-mix(in srgb, var(--c) 45%, transparent); }
+  .track li.here .seg::after { content: ""; position: absolute; inset: 0; width: 40%; background: var(--c); opacity: .7; animation: flow 1.6s linear infinite; }
+  @keyframes flow { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  .track li .st { position: absolute; top: 0; left: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 2px var(--border); }
+  .track li.passed .st { background: color-mix(in srgb, var(--c) 55%, transparent); box-shadow: none; }
+  .track li.here .st { background: var(--c); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 20%, transparent); }
+  .track .lbl { font-size: 11px; line-height: 16px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track li.passed .lbl { color: var(--muted); }
+  .track li.here .lbl { color: var(--c); font-weight: 600; }
+  .track .sub { font-size: 11px; line-height: 16px; color: var(--text2); font-variant-numeric: tabular-nums; }
+  .now { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--border); display: flex; gap: 8px; align-items: baseline;
+         font: 11px/16px ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); min-width: 0; }
+  .now b { color: var(--text2); min-width: 36px; }
+  .now span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .decide { margin-top: 12px; display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 8px;
+            background: color-mix(in srgb, var(--attention) 8%, transparent); font-size: 13px; }
+  .decide > span:first-child { flex: 1; min-width: 0; }
+  .btn-y { flex: none; white-space: nowrap; font-size: 12px; font-weight: 600; color: #fff; background: var(--attention); border-radius: 6px; padding: 3px 10px; }
 
-  .done { color: var(--muted); font-size: 12.5px; padding: 7px 0; border-bottom: 1px solid var(--border); display: flex; gap: 8px; }
-  .done .ok { color: var(--ok); }
-  .done .when { margin-left: auto; color: var(--dim); }
+  /* ── NEW: the plan group frame ──────────────────────────────────── */
+  .group { margin: 0 0 22px; }
+  .g-head { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; }
+  .g-icon { width: 18px; height: 18px; flex: none; border-radius: 5px; display: grid; place-items: center;
+            background: var(--chrome); box-shadow: inset 0 0 0 1px var(--border); color: var(--muted); font-size: 11px; }
+  .group.you .g-icon { color: var(--attention); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--attention) 50%, var(--border)); }
+  .g-title { font-size: 14.5px; font-weight: 650; }
+  .g-progress { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .g-progress b { color: var(--text2); font-weight: 600; }
+  .g-from { margin-left: auto; font-size: 11.5px; color: var(--dim); white-space: nowrap; }
+  .g-line { margin: 0 0 10px 28px; font-size: 12.5px; color: var(--text2); }
+  .group.you .g-line { color: var(--attention); font-weight: 600; }
+
+  /* the package graph as a strip: one node per package, arrows for "after" */
+  .graph { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 2px; margin: 0 0 12px 28px; }
+  .node { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px 0 6px; border-radius: 999px;
+          font-size: 11px; font-weight: 600; color: var(--text2); background: var(--chrome); box-shadow: inset 0 0 0 1px var(--border); }
+  .node i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .node.ok i { background: var(--ok); } .node.run i { background: var(--busy); } .node.you i { background: var(--attention); }
+  .node.wait i { box-shadow: inset 0 0 0 1.5px var(--dim); }
+  .node.you { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--attention) 60%, transparent); color: var(--text); }
+  .node.wait { color: var(--dim); }
+  .arrow { color: var(--dim); font-size: 11px; padding: 0 3px; }
+  .par { color: var(--dim); font-size: 11px; padding: 0 2px; }
+
+  /* the rail: the plan's cards hang off one line */
+  .rail { position: relative; padding-left: 28px; display: flex; flex-direction: column; gap: 10px; }
+  .rail::before { content: ""; position: absolute; left: 8.5px; top: 2px; bottom: 14px; width: 1px; background: var(--border); }
+  .group.you .rail::before { background: linear-gradient(var(--border), color-mix(in srgb, var(--attention) 40%, var(--border))); }
+  .rail > * { position: relative; }
+  .rail > *::before { content: ""; position: absolute; left: -19.5px; top: 18px; width: 14px; height: 1px; background: var(--border); }
+
+  /* a package that is done: one line */
+  .done-pkg { display: flex; align-items: center; gap: 8px; padding: 6px 2px; font-size: 12.5px; color: var(--muted); }
+  .done-pkg .ck { color: var(--ok); font-weight: 700; }
+  .done-pkg .t { color: var(--text2); }
+  .done-pkg .r { margin-left: auto; color: var(--dim); font-variant-numeric: tabular-nums; }
+  /* a package not sent yet */
+  .ghost { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; border: 1px dashed var(--border);
+           font-size: 12.5px; color: var(--dim); }
+  .ghost .t { color: var(--muted); }
+  .ghost .r { margin-left: auto; }
+
+  /* done section */
+  .done-row { display: flex; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text2); }
+  .done-row .ck { color: var(--ok); }
+  .done-row .m { color: var(--muted); font-size: 12px; }
+  .done-row .r { margin-left: auto; color: var(--dim); font-size: 12px; }
 
   /* big card fragment */
-  .big { grid-column: 1 / -1; width: 760px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px 22px; }
+  .big { margin-top: 56px; width: 820px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px 22px; }
   .big .top { display: flex; gap: 12px; align-items: baseline; }
-  .big .top b { font-size: 16px; }
-  .big .top .plan { color: var(--muted); font-size: 12px; }
-  .big .top .walk { margin-left: auto; color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; }
-  .btn { border: 1px solid var(--border); border-radius: 7px; padding: 1px 8px; color: var(--text); font-size: 13px; }
-  .big .now { margin: 12px 0 16px; }
-  .tries-h { font-size: 11.5px; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin: 0 0 6px; }
-  .try-row { display: grid; grid-template-columns: 70px 1fr 120px; gap: 10px; color: var(--muted); font-size: 12.5px; padding: 5px 0; border-top: 1px solid var(--border); }
-  .try-row.cur { color: var(--text); }
-  .ann { grid-column: 1 / -1; color: var(--dim); font-size: 11.5px; border-left: 2px solid var(--border); padding-left: 10px; }
+  .big .top b { font-size: 17px; }
+  .big .top .pl { color: var(--muted); font-size: 12px; }
+  .big .walk { margin-left: auto; color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  .kb { border: 1px solid var(--border); border-radius: 7px; padding: 0 8px; color: var(--text); }
+  .big .stub { margin: 12px 0 18px; color: var(--muted); font-size: 12.5px; }
+  .tries-h { font-size: 11px; letter-spacing: .07em; color: var(--muted); font-weight: 600; margin: 0 0 6px; }
+  .try { display: grid; grid-template-columns: 70px 1fr 140px; gap: 10px; color: var(--muted); font-size: 12.5px; padding: 6px 0; border-top: 1px solid var(--border); }
+  .try.cur { color: var(--text); }
+  .notes { margin-top: 40px; max-width: 1240px; color: var(--muted); font-size: 12px; }
+  .notes b { color: var(--text2); }
 </style>
 </head>
 <body>
 
-<h1>Runs 按任务分组 — mock
-  <small>一件事是一组：一行说走到哪、卡在哪、要不要你；点包才看每一单。零散单照旧是卡片。同一单只出现一次。</small></h1>
+<h1>Runs 按任务分组 — mock r2</h1>
+<p class="lede">运行中单子的可视化完全保留（卡片、五站进度条和流动段、阶段 "REVIEW 4/7"、等宽字体的"现在在做"行、等你时的琥珀色竖条和决定条）。
+新加的只是外面那层：一件事一个组头（名字 · 一个进度数 · 包的依赖图），一条竖线把这件事的卡片串在一起。做完的包收成一行，没派的包是虚线占位，重试过的包只显示最新一次。零散单照旧单独一张卡。</p>
 
-<!-- ─────────────── Canvas Runs (this session) ─────────────── -->
+<div class="panes">
+
+<!-- ═════════════ Canvas Runs (this session) ═════════════ -->
 <div>
   <div class="pane-title">CANVAS · RUNS（本会话）</div>
-  <div class="pane-note">今天这里先有一节"计划"，下面 Running 又把同一批单列一遍；改后只剩分组。</div>
+  <div class="pane-note">窄栏：卡片和今天一样宽，组头和竖线占左边 28px。</div>
 
-  <div class="verdict-top you">1 件事要你决定：Pollinate 发版 · W2 等你选方案</div>
+  <div class="verdict"><span class="you">1 件事要你决定</span> · 2 件在跑，Swarm 跟着</div>
 
-  <div class="section">RUNNING <span class="n">3</span></div>
+  <div class="section">RUNNING <span class="count">3</span></div>
 
-  <div class="group">
-    <div class="g-head"><b>Pollinate 发版</b><span class="meta">1/3 完成 · 最长链 1h12m</span></div>
-    <div class="g-line you">W2 等你选：字体托管走 A 还是 B</div>
-    <div class="layer"><span class="n">1</span>
-      <span class="pkg"><span class="dot ok"></span><span class="wp">W1</span><span class="t">JS deck 导入修复</span></span>
-      <span class="pkg you"><span class="dot you"></span><span class="wp">W2</span><span class="t">字体下载卡死</span></span>
+  <!-- group: needs you -->
+  <div class="group you">
+    <div class="g-head"><span class="g-icon">◆</span><span class="g-title">Pollinate 发版</span><span class="g-progress"><b>1/3</b> 完成 · 1h12m</span></div>
+    <div class="g-line">W2 等你选：字体托管走 A 还是 B</div>
+    <div class="graph">
+      <span class="node ok"><i></i>W1</span><span class="par">∥</span>
+      <span class="node you"><i></i>W2</span><span class="arrow">→</span>
+      <span class="node wait"><i></i>W3</span>
     </div>
-    <div class="layer"><span class="n">2</span>
-      <span class="pkg"><span class="dot off"></span><span class="wp">W3</span><span class="t">发版说明</span><span class="try">等 W2</span></span>
+    <div class="rail">
+      <div class="card you">
+        <div class="r1"><span class="live" style="background:var(--attention)"></span>
+          <span class="title"><span class="wp">W2</span>字体下载卡死</span>
+          <span class="pill you">等你选方案</span>
+          <span class="when">11/30 16:04 · <b>在跑 38 分钟</b></span></div>
+        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ac">Elastic</span> <span class="host">elastic</span></span></div>
+        <ol class="track" style="--c:var(--attention)">
+          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
+          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">等你选</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
+          <li><span class="st"></span><div class="lbl">判定</div></li>
+        </ol>
+        <div class="decide"><span>字体托管：A 随包附带 · B 首次使用时下载</span><span class="btn-y">打开卡片</span></div>
+      </div>
+      <div class="done-pkg"><span class="ck">✓</span><span class="wp">W1</span><span class="t">JS deck 导入修复</span><span class="r">已落地 · 42 分钟</span></div>
+      <div class="ghost"><span class="wp">W3</span><span class="t">发版说明</span><span class="r">等 W2</span></div>
     </div>
   </div>
 
+  <!-- group: moving -->
   <div class="group">
-    <div class="g-head"><b>信任边界 r6</b><span class="meta">1/3 完成 · 最长链 2h40m</span></div>
-    <div class="g-line">W1 在 REVIEW，W3 在 BUILD</div>
-    <div class="layer"><span class="n">1</span>
-      <span class="pkg"><span class="dot ok"></span><span class="wp">W0</span><span class="t">拒绝跨站写请求</span></span>
-      <span class="pkg"><span class="dot busy"></span><span class="wp">W1</span><span class="t">调用者凭证</span><span class="try">第 2 次</span></span>
-      <span class="pkg"><span class="dot busy"></span><span class="wp">W3</span><span class="t">关卡读系统记录</span></span>
+    <div class="g-head"><span class="g-icon">◆</span><span class="g-title">信任边界 r6</span><span class="g-progress"><b>1/3</b> 完成 · 3h05m</span></div>
+    <div class="g-line">W1 在 BUILD（EC2，第 3 次）· W3 在 REVIEW</div>
+    <div class="graph">
+      <span class="node ok"><i></i>W0</span><span class="par">∥</span>
+      <span class="node run"><i></i>W1</span><span class="par">∥</span>
+      <span class="node run"><i></i>W3</span>
+    </div>
+    <div class="rail">
+      <div class="card">
+        <div class="r1"><span class="live" style="background:var(--busy)"></span>
+          <span class="title"><span class="wp">W1</span>调用者凭证，只记日志<span class="attempt">第 3 次</span></span>
+          <span class="pill agent">Swarm 跟着</span>
+          <span class="when">17:20 · <b>在跑 12 分钟</b></span></div>
+        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ec2">EC2</span> <span class="host">xg-swarm-remote-demo</span></span></div>
+        <ol class="track" style="--c:var(--busy)">
+          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
+          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">BUILD 4/7</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
+          <li><span class="st"></span><div class="lbl">判定</div></li>
+        </ol>
+        <div class="now"><b>Edit</b><span>backend/middleware/caller_identity.py</span></div>
+      </div>
+      <div class="card">
+        <div class="r1"><span class="live" style="background:var(--busy)"></span>
+          <span class="title"><span class="wp">W3</span>关卡读系统记录</span>
+          <span class="pill agent">Swarm 跟着</span>
+          <span class="when">14:12 · <b>在跑 3h05m</b></span></div>
+        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ac">Elastic</span> <span class="host">elastic</span></span></div>
+        <ol class="track" style="--c:var(--busy)">
+          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
+          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">REVIEW 5/7</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
+          <li><span class="st"></span><div class="lbl">判定</div></li>
+        </ol>
+        <div class="now"><b>Bash</b><span>pytest tests/test_permission_restart.py -q</span></div>
+      </div>
+      <div class="done-pkg"><span class="ck">✓</span><span class="wp">W0</span><span class="t">拒绝跨站写请求</span><span class="r">已落地 · 42 分钟</span></div>
     </div>
   </div>
 
+  <!-- a loose run: today's card alone -->
   <div class="card">
-    <div class="row1"><span class="dot busy"></span><b>查 Elastic 为什么没有 2.6.0 镜像</b><span class="stage">运行中 · 18m</span></div>
-    <div class="row2">elastic · 只要回答 · 零散单</div>
+    <div class="r1"><span class="live" style="background:var(--busy)"></span>
+      <span class="title">查 Elastic 丢结果、诊断看不到日志</span>
+      <span class="pill agent">Swarm 跟着</span>
+      <span class="when">17:20 · <b>在跑 12 分钟</b></span></div>
+    <div class="r2"><span><b>SwarmAI</b> · research</span><span><span class="carrier ac">Elastic</span> <span class="host">elastic</span></span></div>
+    <ol class="track" style="--c:var(--busy)">
+      <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
+      <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">native</div></li>
+      <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
+      <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
+      <li><span class="st"></span><div class="lbl">判定</div></li>
+    </ol>
+    <div class="now"><b>Read</b><span>backend/core/hive_diagnostics.py</span></div>
   </div>
 
-  <div class="section">最近完成 <span class="n">2</span></div>
-  <div class="done"><span class="ok">✓</span>Bots 全功能落地 · 4 个包全部通过<span class="when">2h 前</span></div>
-  <div class="done"><span class="ok">✓</span>Feature map 不再作为放置条件<span class="when">5h 前</span></div>
+  <div class="section">最近完成 <span class="count">2</span></div>
+  <div class="done-row"><span class="ck">✓</span>Bots 全功能落地<span class="m">· 4 个包</span><span class="r">2 小时前</span></div>
+  <div class="done-row"><span class="ck">✓</span>Feature map 不再作为放置条件<span class="r">5 小时前</span></div>
 </div>
 
-<!-- ─────────────── Swarm Out panel (every session) ─────────────── -->
+<!-- ═════════════ Swarm Out panel (every session) ═════════════ -->
 <div>
   <div class="pane-title">SWARM OUT 面板（所有会话）</div>
-  <div class="pane-note">今天总面板不读计划，所有单平铺；改后同样分组，组名右边浅色写派单会话。</div>
+  <div class="pane-note">宽栏：同样的组和卡片，组头右边浅色写派单会话；Swarm Run 也是一组。</div>
 
-  <div class="verdict-top you">1 件事要你决定：Pollinate 发版 · W2 等你选方案</div>
+  <div class="verdict"><span class="you">1 件事要你决定</span> · 4 件在跑</div>
 
-  <div class="section">RUNNING <span class="n">4</span></div>
+  <div class="section">RUNNING <span class="count">4</span></div>
+
+  <div class="group you">
+    <div class="g-head"><span class="g-icon">◆</span><span class="g-title">Pollinate 发版</span><span class="g-progress"><b>1/3</b> 完成 · 1h12m</span><span class="g-from">来自「Pollinate 发版阻断项」</span></div>
+    <div class="g-line">W2 等你选：字体托管走 A 还是 B</div>
+    <div class="graph">
+      <span class="node ok"><i></i>W1</span><span class="par">∥</span>
+      <span class="node you"><i></i>W2</span><span class="arrow">→</span>
+      <span class="node wait"><i></i>W3</span>
+    </div>
+    <div class="rail">
+      <div class="card you">
+        <div class="r1"><span class="live" style="background:var(--attention)"></span>
+          <span class="title"><span class="wp">W2</span>字体下载卡死</span>
+          <span class="pill you">等你选方案</span>
+          <span class="when">11/30 16:04 · <b>在跑 38 分钟</b></span></div>
+        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ac">Elastic</span> <span class="host">elastic</span></span></div>
+        <ol class="track" style="--c:var(--attention)">
+          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
+          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">等你选</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
+          <li><span class="st"></span><div class="lbl">判定</div></li>
+        </ol>
+        <div class="decide"><span>字体托管：A 随包附带 · B 首次使用时下载</span><span class="btn-y">打开卡片</span></div>
+      </div>
+      <div class="done-pkg"><span class="ck">✓</span><span class="wp">W1</span><span class="t">JS deck 导入修复</span><span class="r">已落地 · 42 分钟</span></div>
+      <div class="ghost"><span class="wp">W3</span><span class="t">发版说明</span><span class="r">等 W2</span></div>
+    </div>
+  </div>
 
   <div class="group">
-    <div class="g-head"><b>Pollinate 发版</b><span class="meta">1/3 完成 · 1h12m</span><span class="from">来自 “Pollinate 发版阻断项”</span></div>
-    <div class="g-line you">W2 等你选：字体托管走 A 还是 B</div>
-    <div class="layer"><span class="n">1</span>
-      <span class="pkg"><span class="dot ok"></span><span class="wp">W1</span><span class="t">JS deck 导入修复</span></span>
-      <span class="pkg you"><span class="dot you"></span><span class="wp">W2</span><span class="t">字体下载卡死</span></span>
+    <div class="g-head"><span class="g-icon">◆</span><span class="g-title">信任边界 r6</span><span class="g-progress"><b>1/3</b> 完成 · 3h05m</span><span class="g-from">来自 本会话</span></div>
+    <div class="g-line">W1 在 BUILD（EC2，第 3 次）· W3 在 REVIEW</div>
+    <div class="graph">
+      <span class="node ok"><i></i>W0</span><span class="par">∥</span>
+      <span class="node run"><i></i>W1</span><span class="par">∥</span>
+      <span class="node run"><i></i>W3</span>
     </div>
-    <div class="layer"><span class="n">2</span>
-      <span class="pkg"><span class="dot off"></span><span class="wp">W3</span><span class="t">发版说明</span><span class="try">等 W2</span></span>
+    <div class="rail">
+      <div class="card">
+        <div class="r1"><span class="live" style="background:var(--busy)"></span>
+          <span class="title"><span class="wp">W1</span>调用者凭证，只记日志<span class="attempt">第 3 次</span></span>
+          <span class="when">17:20 · <b>在跑 12 分钟</b></span></div>
+        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ec2">EC2</span> <span class="host">xg-swarm-remote-demo</span></span></div>
+        <ol class="track" style="--c:var(--busy)">
+          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
+          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">BUILD 4/7</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
+          <li><span class="st"></span><div class="lbl">判定</div></li>
+        </ol>
+        <div class="now"><b>Edit</b><span>backend/middleware/caller_identity.py</span></div>
+      </div>
+      <div class="card">
+        <div class="r1"><span class="live" style="background:var(--busy)"></span>
+          <span class="title"><span class="wp">W3</span>关卡读系统记录</span>
+          <span class="when">14:12 · <b>在跑 3h05m</b></span></div>
+        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ac">Elastic</span> <span class="host">elastic</span></span></div>
+        <ol class="track" style="--c:var(--busy)">
+          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
+          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">REVIEW 5/7</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
+          <li><span class="st"></span><div class="lbl">判定</div></li>
+        </ol>
+        <div class="now"><b>Bash</b><span>pytest tests/test_permission_restart.py -q</span></div>
+      </div>
+      <div class="done-pkg"><span class="ck">✓</span><span class="wp">W0</span><span class="t">拒绝跨站写请求</span><span class="r">已落地 · 42 分钟</span></div>
     </div>
   </div>
 
   <div class="group">
-    <div class="g-head"><b>信任边界 r6</b><span class="meta">1/3 完成 · 2h40m</span><span class="from">来自 本会话</span></div>
-    <div class="g-line">W1 在 REVIEW，W3 在 BUILD</div>
-    <div class="layer"><span class="n">1</span>
-      <span class="pkg"><span class="dot ok"></span><span class="wp">W0</span><span class="t">拒绝跨站写请求</span></span>
-      <span class="pkg"><span class="dot busy"></span><span class="wp">W1</span><span class="t">调用者凭证</span><span class="try">第 2 次</span></span>
-      <span class="pkg"><span class="dot busy"></span><span class="wp">W3</span><span class="t">关卡读系统记录</span></span>
+    <div class="g-head"><span class="g-icon">◇</span><span class="g-title">Swarm Run · 系统性能根治</span><span class="g-progress"><b>2/4</b> 完成 · 3h20m</span><span class="g-from">来自「系统性能体检」</span></div>
+    <div class="g-line">W3 在 TEST · W4 等 W3</div>
+    <div class="graph">
+      <span class="node ok"><i></i>W1</span><span class="par">∥</span>
+      <span class="node ok"><i></i>W2</span><span class="arrow">→</span>
+      <span class="node run"><i></i>W3</span><span class="arrow">→</span>
+      <span class="node wait"><i></i>W4</span>
     </div>
-  </div>
-
-  <div class="group">
-    <div class="g-head"><b>Swarm Run · 系统性能根治</b><span class="meta">2/4 完成 · 3h05m</span><span class="from">来自 “系统性能体检”</span></div>
-    <div class="g-line quiet">下一步：W4 等 W3</div>
-    <div class="layer"><span class="n">1</span>
-      <span class="pkg"><span class="dot ok"></span><span class="wp">W1</span><span class="t">pre_send 热路径</span></span>
-      <span class="pkg"><span class="dot ok"></span><span class="wp">W2</span><span class="t">死代码清理</span></span>
+    <div class="rail">
+      <div class="card">
+        <div class="r1"><span class="live" style="background:var(--busy)"></span>
+          <span class="title"><span class="wp">W3</span>技能清单瘦身</span>
+          <span class="when">16:40 · <b>在跑 52 分钟</b></span></div>
+        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ac">Elastic</span> <span class="host">elastic</span></span></div>
+        <ol class="track" style="--c:var(--busy)">
+          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
+          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">TEST 6/7</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
+          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
+          <li><span class="st"></span><div class="lbl">判定</div></li>
+        </ol>
+        <div class="now"><b>Bash</b><span>npx vitest run src/components/skills</span></div>
+      </div>
+      <div class="done-pkg"><span class="ck">✓</span><span class="wp">W1</span><span class="t">pre_send 热路径 312ms → 24ms</span><span class="r">已落地</span></div>
+      <div class="done-pkg"><span class="ck">✓</span><span class="wp">W2</span><span class="t">死代码清理</span><span class="r">已落地</span></div>
+      <div class="ghost"><span class="wp">W4</span><span class="t">回归测量</span><span class="r">等 W3</span></div>
     </div>
-    <div class="layer"><span class="n">2</span>
-      <span class="pkg"><span class="dot busy"></span><span class="wp">W3</span><span class="t">技能清单瘦身</span></span>
-      <span class="pkg"><span class="dot off"></span><span class="wp">W4</span><span class="t">回归测量</span><span class="try">等 W3</span></span>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="row1"><span class="dot busy"></span><b>查 Elastic 为什么没有 2.6.0 镜像</b><span class="stage">运行中 · 18m</span></div>
-    <div class="row2">elastic · 只要回答 · 来自 本会话</div>
   </div>
 </div>
+</div>
 
-<!-- ─────────────── big card of a package dispatched twice ─────────────── -->
+<!-- ═════════════ big card: earlier attempts ═════════════ -->
 <div class="big">
   <div class="top">
-    <b>W1 · 调用者凭证，只记日志</b><span class="plan">信任边界 r6</span>
-    <span class="walk">第 2 / 3 单 <span class="btn" title="上一单 (K)">‹</span><span class="btn" title="下一单 (J)">›</span></span>
+    <b><span class="wp" style="font-size:12px">W1</span>调用者凭证，只记日志</b><span class="pl">信任边界 r6</span>
+    <span class="walk">第 2 / 3 单 <span class="kb" title="上一单 (K)">‹</span><span class="kb" title="下一单 (J)">›</span></span>
   </div>
-  <div class="now">在 Hive 上 · REVIEW · 45m（这里是今天的大卡内容：阶段条、验收、命令，不变）</div>
+  <div class="stub">（这里是今天的大卡：阶段条、验收、命令，不变）</div>
   <div class="tries-h">这个包的尝试</div>
-  <div class="try-row cur"><span>第 2 次</span><span>运行中 · REVIEW</span><span>16:00 派出</span></div>
-  <div class="try-row"><span>第 1 次</span><span>会话停了，没有交回结果 · 已丢弃</span><span>14:12 – 15:56</span></div>
-  <div class="ann">以前的尝试只在这里列出，不在面板上各占一张卡。J / K 在这一组派出的包之间走（W0 → W1 → W3）。</div>
+  <div class="try cur"><span>第 3 次</span><span>运行中 · BUILD · EC2 xg-swarm-remote-demo</span><span>17:20 派出</span></div>
+  <div class="try"><span>第 2 次</span><span>会话停了，没有交回结果 · Elastic · 已丢弃</span><span>16:00 – 17:15</span></div>
+  <div class="try"><span>第 1 次</span><span>会话停了，没有交回结果 · Elastic · 已丢弃</span><span>14:12 – 15:56</span></div>
+</div>
+
+<div class="notes">
+  <b>设计取舍：</b>每件事只有一处突出（组头那一行：要你就琥珀色，否则写卡在哪）；进度只用一个数（1/3）；依赖图只用一行小节点（∥ 互不等，→ 等前一个）；
+  组和组之间用留白分开，组内用一条竖线串起，不再套一层框。卡片本身一个像素都不改。
 </div>
 
 </body>
