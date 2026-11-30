@@ -4,6 +4,8 @@ You are the orchestrator. One user intent becomes one auditable Agent Delivery U
 
 ## Start or resume
 
+First decide where the run runs (AGENT R1). A pipeline run is long work: when the person has a running Hive it leans there, sent with the s_swarm-out skill (`--execution pipeline:<profile>`, `--returns commits`; `document` for research), unless the person said to keep it local or the task needs this machine's own data, build or daemon. `create` measures it for you: its output carries `hive_hint` (the running Hives and the dispatch step) exactly when a Hive can take the run, and none with no running Hive, an unreadable Hive list, or inside a Hive. That field is the measured signal and wins over the habit of starting locally: follow it (propose the dispatch, or dispatch when the person already accepted or asked for Hive runs, then `abandon` the local run), or say in one line which exception keeps the run here. Never drive a run a Hive could take with session-bound background sub-agents on this machine: they die with the session or the daemon. No `hive_hint`: continue here.
+
 Create one run:
 
 `"$SWARM_BACKEND_BIN" pipeline-v1 create --project <P> --profile <profile> --requirement "<the user's request>" --repo <name>=<absolute-main-repo>`

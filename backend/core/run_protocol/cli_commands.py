@@ -16,6 +16,7 @@ run-level owner id and every ``next.command`` carries it.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import subprocess
 import os
@@ -300,6 +301,48 @@ def create_run(*, project: str, profile: str, session_id: str, repos: dict[str, 
     return engine, binding, knowledge, knowledge_file
 
 
+#: how long create waits for the daemon's Hive list; past it there is no hint
+HIVE_LIST_TIMEOUT_S = 5
+
+
+def _running_hives() -> list[str] | None:
+    """Names of the person's running Hives, from the list ``swarm_out hives`` reads (the
+    local daemon's /api/swarm-out/hives); None when it cannot be read."""
+    from core.run_protocol import child_cli
+    out = child_cli._http("GET", "/hives", timeout=HIVE_LIST_TIMEOUT_S)
+    rows = out.get("hives") if isinstance(out, dict) else None
+    if not isinstance(rows, list):
+        return None
+    return [str(r["name"]) for r in rows
+            if isinstance(r, dict) and r.get("status") == "running" and r.get("name")]
+
+
+def _hive_hint(engine: RunEngine) -> dict[str, Any] | None:
+    """A run created on this machine while the person has a running Hive: where AGENT R1
+    leans it, and the step that sends it there. Only a hint: the run is created all the
+    same (a gate never pushes work anywhere). None inside a Hive (its runs are the ones
+    dispatched to it), with no running Hive, or when the list cannot be read."""
+    from core.aws_account import is_hive_mode
+    if is_hive_mode():
+        return None
+    try:
+        hives = _running_hives()
+    except (ValueError, OSError, http.client.HTTPException):
+        return None     # an unreadable list (a reply that is not JSON) says nothing
+    if not hives:
+        return None
+    profile = engine.contract["profile"]
+    returns = "document" if profile == "research" else "commits"
+    from core.run_protocol.next_step import _cmd
+    return {"hives": hives, "instruction": (
+        f"The person has a running Hive ({', '.join(hives)}): unless they said to keep this "
+        "run local or it needs this machine's own data, build or daemon, dispatch it there "
+        f"with s_swarm-out (`swarm_out dispatch --execution pipeline:{profile} --returns "
+        f"{returns}`; once the person accepts or has asked for Hive runs, AGENT R1) and "
+        f"abandon this local run (`{_cmd(engine, 'abandon')} --reason \"dispatched to a "
+        "Hive\"`).")}
+
+
 def execute(args) -> dict[str, Any]:
     if args.command == "template":
         from core.run_protocol import templates
@@ -339,6 +382,9 @@ def execute(args) -> dict[str, Any]:
                          "REPORT says the answers were relayed")
         if notes:
             result["notes"] = notes
+        hint = _hive_hint(engine)
+        if hint:
+            result["hive_hint"] = hint
         return _with_next(engine, result, previous_stage="", mutating=True)
     if args.command == "child":
         # the run owner's, but never under the operation lock while a Hive is waited on
