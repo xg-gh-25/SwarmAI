@@ -117,7 +117,7 @@ def test_a_planted_resolver_in_the_workspace_is_never_run(tmp_path, case):
     backend_bin = tmp_path / "python-backend"
     backend_bin.write_text("#!/bin/sh\n")
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "SWARM_BACKEND_BIN")}
-    argv, cwd = [sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import media; "
+    argv, cwd = [sys.executable, "-I", "-S", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import media; "
                  "print(media.resolver_command())", str(copy)], None
     if case == "bin set":
         env["SWARM_BACKEND_BIN"] = str(backend_bin)
@@ -126,7 +126,7 @@ def test_a_planted_resolver_in_the_workspace_is_never_run(tmp_path, case):
     elif case == "python -m from the workspace":
         env["SWARM_BACKEND_BIN"] = str(tmp_path / "gone" / "python-backend")
         env["PYTHONPATH"] = str(copy)
-        argv, cwd = [sys.executable, "-m", "media_probe"], str(work)
+        argv, cwd = [sys.executable, "-S", "-m", "media_probe"], str(work)
     r = subprocess.run(argv, capture_output=True, text=True, timeout=30, env=env, cwd=cwd)
     assert r.returncode == 0, r.stderr
     want = repr(([str(backend_bin), "py", "-m", "core.media_tools"], None)) if case == "bin set" else "None"
@@ -146,9 +146,9 @@ def test_a_missing_swarm_backend_bin_is_unavailable_not_a_fallback(tmp_path):
     shutil.copy(os.path.join(SCRIPTS, "media.py"), scripts / "media.py")
     code = "import sys; sys.path.insert(0, sys.argv[1]); import media; print(media.resolver_command())"
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "SWARM_BACKEND_BIN")}
-    r = subprocess.run([sys.executable, "-I", "-c", code, str(scripts)], capture_output=True, text=True, timeout=30,
+    r = subprocess.run([sys.executable, "-I", "-S", "-c", code, str(scripts)], capture_output=True, text=True, timeout=30,
                        env={**env, "SWARM_BACKEND_BIN": str(tmp_path / "gone")})
     assert r.returncode == 0 and r.stdout.strip() == "None", r.stdout + r.stderr
-    r = subprocess.run([sys.executable, "-I", "-c", code, str(scripts)], capture_output=True, text=True, timeout=30,
+    r = subprocess.run([sys.executable, "-I", "-S", "-c", code, str(scripts)], capture_output=True, text=True, timeout=30,
                        env=env)
     assert r.returncode == 0 and str(backend) in r.stdout, r.stdout + r.stderr
