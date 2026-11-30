@@ -127,6 +127,14 @@ def test_task_text_names_task_checks(ws):  # noqa: F811 — test_task_spec's wor
     assert f"scripts.task_checks run {W1} <id>" in by_id
     assert "Before you finish, run:" not in by_id
     assert all(v["id"] in by_id for v in spec["validations"])
+    # one verification of record per code tree: a pass on the same code is not run again
+    assert "reports that pass and runs nothing" in by_id
+    assert "--run" not in by_id                                     # a native task has no run
+    piped = task_spec.segment(_build(ws, "Lib", "x", "the signer test passes", execution="pipeline:full"),
+                              "run_x", work_id=W1)
+    assert "TEST stage runs them on the run's worktree with `--run <the run's id>`" in piped
+    assert "once more without `--run`, on the work order's clone" in piped
+    assert "reports that pass and runs nothing" in piped
     plain = task_spec.segment(spec, None)
     assert "task_checks" not in plain and "Before you finish, run:" in plain
 

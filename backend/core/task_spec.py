@@ -472,13 +472,24 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
             lines += [f"- `{s['command']}`" + (f" (in {s['repo']}/{s['cwd']})" if s.get("repo") else "")
                       for s in spec["setup"]]
         if spec["validations"]:
-            lines.append(f"Before you finish, run each check through `{run} run {work_id} <id>` (one id "
-                         "per call, under a wall-clock cap): it runs the command below and records its "
-                         "exit code, which is what the card shows. Running the command yourself is not "
-                         "recorded. A check that fails is run once more on the commit the task "
-                         "started from (setup first), so its card can say it already failed "
-                         "there: give that call a cap of about twice the check's time plus the "
-                         "setup's.")
+            # one verification of record per code tree (scripts/task_checks: a pass on the
+            # same trees is reused): the pipeline's TEST runs the checks on the run's
+            # worktree, the closing call on the clone reuses each pass the landing kept
+            pipeline = spec["execution"]["how"] == "pipeline"
+            lines.append(f"Checks: run each through `{run} run {work_id} <id>` (one id per call, under a "
+                         "wall-clock cap): it runs the command below and records its exit code and the "
+                         "code it ran on, which is what the card shows. Running the command yourself is "
+                         "not recorded. "
+                         + ("The pipeline's TEST stage runs them on the run's worktree with `--run <the "
+                            "run's id>` (the TEST card says how), instead of the suites by hand. Before you "
+                            "finish, run each once more without `--run`, on the work order's clone (after "
+                            "the landing it holds the landed commit): "
+                            if pipeline else "Run each before you finish; when you run one again, ")
+                         + "a check whose last run passed on the same code reports that pass and runs "
+                         "nothing, so only changed code is verified again. A check that fails is run once "
+                         "more on the commit the task started from (setup first), so its card can say it "
+                         "already failed there: give that call a cap of about twice the check's time plus "
+                         "the setup's.")
             lines += [f"- {v['id']}: `{v['command']}`" + (f" (in {v['repo']}/{v['cwd']})" if v.get("repo") else "")
                       for v in spec["validations"]]
     elif spec["setup"]:

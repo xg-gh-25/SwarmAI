@@ -9,7 +9,7 @@ that record (``GET /api/hive/work/<id>/checks``) and shows the statuses from it
 its reply says, no longer decide what the card shows.
 
     "$SWARM_BACKEND_BIN" py -m scripts.task_checks setup <work_id> [--again]
-    "$SWARM_BACKEND_BIN" py -m scripts.task_checks run <work_id> [<id> ...]
+    "$SWARM_BACKEND_BIN" py -m scripts.task_checks run <work_id> [<id> ...] [--run <run_id>]
     "$SWARM_BACKEND_BIN" py -m scripts.task_checks list <work_id>
 
 ``setup`` runs every setup line in order, each with ``bash -e -c`` in the directory the
@@ -60,7 +60,39 @@ through the same two files (design 2026-11-02-hive-task-toolchain).
 in its own directory with what setup collected. An id the order does not have is
 refused and nothing runs. Each check writes two lines to the record: one when it starts
 and one with its exit code when it ends, so a check cut off (the agent's own time limit,
-SIGTERM) reads as started and not ended. The exit is 0 when every check exited 0.
+SIGTERM) reads as started and not ended (a pass reused, below, runs nothing and writes
+its end line only). The exit is 0 when every check exited 0.
+
+Each check's end line also records the code it ran on: ``trees``, the code tree of every
+repository of the order (``_code_tree``: the files on disk as git sees them, untracked
+files that are not ignored included, without the REPORT a pipeline landing writes under
+``.aidlc/deliverables/``), ``command_sha``, the check as the order declares it, and
+``env_sha``, what setup collected for it. A check whose last line is a pass (exit 0) on
+the same trees, command and setup is not run again:
+``run`` appends one end line with exit 0, the same trees, the log of the run it reuses
+and ``reused_from`` (when that run started), and says so. Anything else runs it: other
+code in any repository (main moved, a correction, a file added), a ``setup --again`` that
+collected something else, a last line that is a failure or a start (a run cut off), or a
+line from before trees were recorded. Decided from the record and git only. The trees
+are read once per call and again after each check that ran. So a check verifies each code tree once: a pipeline run's
+TEST runs it on the run's worktree, and the call after landing, on the order's clone
+holding the landed commit, reuses that pass while the landed tree is the tested one.
+
+``--run <run_id>`` runs the checks on that pipeline run's worktrees instead of the
+order's clones (``_run_roots``): the run must be one of the order's own (core/swarm_out
+``pipeline_run_ids`` of the work id), each worktree's path is derived from the run id
+(core/run_worktree ``wt_path``), and git must list it as a linked worktree of the order's
+clone of that repository. Otherwise, or when the run has no worktree of the order's
+repositories, nothing runs and the exit is 2. A repository the run has no worktree of
+runs in its clone. The checks there get what setup collected (its PATH entries and
+variables, which name the clone's paths) and the dependency directories the repository
+links into a run worktree (``.swarmai/pipeline.toml`` ``[worktree] link``); another file
+setup made in the clone is not there. What a code tree leaves out is the environment, not
+the code: ignored files, and where the environment loads the repository's own code from.
+An environment that loads it from the clone (an editable install of a src layout, a
+workspace package link into the clone) makes a check on the worktree verify the clone's
+code, and its pass is then reused after the landing: such a repository links or
+installs that part in the worktree, as for any test run there (the TEST card says so).
 
 A check that exits non-zero is run once more on the commit the run started from (the
 order's ``base`` of each repository when it names one: a correction round starts at an
@@ -183,16 +215,27 @@ class _BadDir(SystemExit):
     and is told apart from the SystemExit a stopping signal raises (``_stop_child``)."""
 
 
-def _dir(ws: Path, order: dict[str, Any], repo: str, cwd: str, base: Optional[str] = None) -> Path:
+def _dir(ws: Path, order: dict[str, Any], repo: str, cwd: str, base: Optional[str] = None,
+         roots: Optional[dict[str, Path]] = None) -> Path:
     """Where a line runs: the order's clone of *repo*, then *cwd* inside it. Both come
     from the order the daemon wrote (core/hive_workspace ``_parse_checks``); this
     checks again that the path stays plain and inside the clone. *base*: the directory
     (relative to the workspace) holding the base clones (``_Base``), whose clone of
-    *repo* is used instead."""
+    *repo* is used instead. *roots*: the run worktrees ``--run`` names (``_run_roots``,
+    already proved to be the order's): the one of *repo*, when there is one, is used
+    instead of its clone."""
     from core import hive_workspace
     match = [r for r in order.get("repos") or [] if isinstance(r, dict) and r.get("name") == repo]
     if not match or not isinstance(match[0].get("dir"), str):
         raise _BadDir(f"task_checks: repository {repo!r} is not in work order {order['work_id']}")
+    if roots and repo in roots and not base:
+        root = roots[repo]
+        if not hive_workspace._plain_rel(cwd) or (cwd and not hive_workspace._plain(root, cwd)):
+            raise _BadDir(f"task_checks: {cwd} is not a plain directory of {root}")
+        d = root / cwd if cwd else root
+        if not d.is_dir():
+            raise _BadDir(f"task_checks: {d} does not exist")
+        return d
     rel = (f"{base}/{repo}" if base else match[0]["dir"]) + (f"/{cwd}" if cwd else "")
     if not hive_workspace._plain_rel(cwd) or not hive_workspace._plain(ws, rel):
         raise _BadDir(f"task_checks: {rel} is not a plain directory of the work order")
@@ -836,7 +879,154 @@ class _NoBase(Exception):
     """The base cannot be made (``_Base``)."""
 
 
-def run(work_id: str, ids: list[str]) -> int:
+class _BadRun(Exception):
+    """``--run`` names no worktree of the order's own (``_run_roots``)."""
+
+
+def _run_roots(ws: Path, order: dict[str, Any], run_id: str) -> dict[str, Path]:
+    """The worktree of each repository of the order that the pipeline run *run_id* has:
+    the run must be one of the order's own (its id is derived from the work id, as the
+    Host counts them: core/swarm_out ``pipeline_run_ids``), its worktree's path is
+    derived from the run id (core/run_worktree ``wt_path``, never a path from the
+    caller), and git must list that path as a linked worktree of the order's clone of
+    the repository, with no link on the way. _BadRun when any of that fails, or the run
+    has no worktree of any repository of the order."""
+    from core import hive_workspace, run_worktree
+    from core.swarm_out import pipeline_run_ids
+    wid = order["work_id"]
+    if run_id not in pipeline_run_ids(wid):
+        raise _BadRun(f"task_checks: {run_id!r} is not a pipeline run of work order {wid}; nothing was run")
+    roots: dict[str, Path] = {}
+    for r in order.get("repos") or []:
+        name = r.get("name") if isinstance(r, dict) else None
+        if not isinstance(name, str) or not isinstance(r.get("dir"), str):
+            continue
+        try:
+            path = run_worktree.wt_path(run_id, name)
+        except run_worktree.WorktreeError as exc:
+            raise _BadRun(f"task_checks: {exc.message}; nothing was run") from None
+        if not os.path.lexists(path):
+            continue                            # a repository this run does not change
+        clone = ws / r["dir"]
+        if not (hive_workspace._plain(ws, r["dir"]) and clone.is_dir() and run_worktree._no_symlinks(path)
+                and os.path.realpath(path) == str(path) and path.is_dir()
+                and run_worktree.is_listed(clone, path) is True):
+            raise _BadRun(f"task_checks: {path} is not run {run_id}'s worktree of {name} (a linked "
+                          "worktree of the work order's clone); nothing was run")
+        roots[name] = path
+    if not roots:
+        raise _BadRun(f"task_checks: run {run_id} has no worktree of work order {wid}'s repositories; "
+                      "nothing was run")
+    return roots
+
+
+#: where a pipeline landing writes the run's REPORT (core/run_worktree
+#: ``deliverable_prefix``): never code, so never part of a code tree (``_code_tree``)
+DELIVERABLES = ".aidlc/deliverables"
+_TREE_RE = re.compile(r"[0-9a-f]{40,64}")
+
+
+def _code_tree(root: Path) -> Optional[str]:
+    """The code of the checkout *root* as one git tree id: its files on disk as git sees
+    them (a private copy of its index, then ``add -A``: every tracked file as it is now,
+    deletions, and every untracked file that is not ignored), without ``DELIVERABLES``.
+    So a run's worktree and the clone its change landed in give the same id exactly
+    when their files are the same; what setup installed (ignored: a venv, node_modules)
+    does not count, a new file nobody added to git does. None when git cannot say."""
+    import tempfile
+    from core import hive_workspace
+    p = hive_workspace._git(root, "rev-parse", "--git-path", "index")
+    if not hive_workspace._ok(p):
+        return None
+    real = Path(p.stdout.decode("utf-8", "surrogateescape").strip())
+    real = real if real.is_absolute() else root / real
+    fd, index = tempfile.mkstemp(prefix="task-checks-index-")
+    os.close(fd)
+    env = {"GIT_INDEX_FILE": index}
+    try:
+        if real.is_file():
+            # copy2: the index's own mtime is kept, which git compares with each entry's
+            # to tell a file edited in the instant the index was written
+            shutil.copy2(real, index)
+            steps: list[tuple[str, ...]] = []
+        else:
+            os.unlink(index)                    # git makes a valid one; an empty file is not
+            steps = [("read-tree", "HEAD")]
+        # no pathspec: "." errors on an index with no tracked file (an empty base)
+        steps += [("add", "-A"), ("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", DELIVERABLES),
+                  ("write-tree",)]
+        for args in steps:
+            p = hive_workspace._git(root, *args, env=env)
+            if not hive_workspace._ok(p):
+                return None
+        tree = p.stdout.decode("utf-8", "replace").strip()
+        return tree if _TREE_RE.fullmatch(tree) else None
+    except OSError:
+        return None
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(index)
+
+
+def _trees(ws: Path, order: dict[str, Any], roots: dict[str, Path]) -> Optional[dict[str, str]]:
+    """The code tree (``_code_tree``) of every repository of the order, where a check
+    run now would find it: the run worktree in *roots*, else the order's clone. None
+    when one of them cannot be read (the check then runs, and its line can never be
+    reused)."""
+    from core import hive_workspace
+    out: dict[str, str] = {}
+    for r in order.get("repos") or []:
+        name = r.get("name") if isinstance(r, dict) else None
+        if not isinstance(name, str) or not isinstance(r.get("dir"), str):
+            return None
+        root = roots.get(name)
+        if root is None:
+            if not hive_workspace._plain(ws, r["dir"]):
+                return None
+            root = ws / r["dir"]
+        tree = _code_tree(root) if root.is_dir() else None
+        if tree is None:
+            return None
+        out[name] = tree
+    return out or None
+
+
+def _command_sha(item: dict[str, Any]) -> str:
+    """What the check is, as the order declares it: its repository, directory and command."""
+    import hashlib
+    text = json.dumps([item.get("repo"), item.get("cwd") or "", item.get("command")])
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _env_sha(state: dict[str, Any]) -> str:
+    """What setup collected for the checks (``env.json``: PATH entries and variables)."""
+    import hashlib
+    text = json.dumps({"path": state["path"], "env": state["env"]}, sort_keys=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _reusable(last: Optional[dict[str, Any]], trees: Optional[dict[str, str]],
+              code_of: dict[str, Any]) -> bool:
+    """A check's last record line is a pass on these very trees, with this command and
+    what setup collected: an end line whose exit is 0, with the same ``trees``,
+    ``command_sha`` and ``env_sha``. A cut-off run (its start line is last), a failure,
+    a line written before trees were recorded, any repository's code differing, or a
+    ``setup --again`` that collected something else: not reusable."""
+    if not isinstance(last, dict) or trees is None:
+        return False
+    code = last.get("exit")
+    return (isinstance(code, int) and not isinstance(code, bool) and code == 0
+            and last.get("trees") == trees and last.get("command_sha") == code_of["command_sha"]
+            and last.get("env_sha") == code_of["env_sha"])
+
+
+def _last_line(ws: Path, work_id: str, cid: str) -> Optional[dict[str, Any]]:
+    from core import hive_workspace
+    mine = [x for x in hive_workspace.checks_record(ws, work_id) if x.get("id") == cid]
+    return mine[-1] if mine else None
+
+
+def run(work_id: str, ids: list[str], run_id: Optional[str] = None) -> int:
     from core import hive_workspace
     ws = _workspace()
     order = _order(ws, work_id)
@@ -847,21 +1037,51 @@ def run(work_id: str, ids: list[str]) -> int:
         print(f"task_checks: not a check of work order {work_id}: {', '.join(unknown)}; "
               f"its checks are: {', '.join(by_id) or 'none'}", file=sys.stderr)
         return 2
+    roots: dict[str, Path] = {}
+    if run_id is not None:
+        try:
+            roots = _run_roots(ws, order, run_id)
+        except _BadRun as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
     cdir = _checks_dir(ws, work_id)
     state = _load_env(cdir)
     base = _Base(ws, order, cdir)
+    env_sha = _env_sha(state)
     worst = 0
+    # the code the next check runs on: read once, and again only after a check that ran
+    # (its command may have changed files); a reused pass runs nothing
+    trees: Optional[dict[str, str]] = None
+    stale = True
     try:
         for cid in ids or list(by_id):
             item = by_id[cid]
-            cwd = _dir(ws, order, item["repo"], item.get("cwd") or "")
+            cwd = _dir(ws, order, item["repo"], item.get("cwd") or "", roots=roots)
             log = cdir / f"{cid}.log"
-            started = _now()
             record = cdir / hive_workspace.CHECKS_FILE
+            # read before it runs: what a later call compares
+            if stale:
+                trees, stale = _trees(ws, order, roots), False
+            code_of: dict[str, Any] = {"command_sha": _command_sha(item), "env_sha": env_sha}
+            if trees is not None:
+                code_of["trees"] = trees
+            if run_id is not None:
+                code_of["run_id"] = run_id
+            last = _last_line(ws, work_id, cid)
+            if last is not None and _reusable(last, trees, code_of):
+                now = _now()
+                since = last.get("reused_from") or last.get("started_at")
+                _append(record, {"id": cid, "exit": 0, "started_at": now, "ended_at": now,
+                                 "log": last.get("log"), **code_of, "reused_from": since})
+                print(f"{cid}: passed on this same code at {since} (log {last.get('log')}); "
+                      "not run again")
+                continue
+            started = _now()
             _append(record, {"id": cid, "started_at": started})
+            stale = True
             code = _run_one(item["command"], cwd, _env_for(state), log)
             ended = {"id": cid, "exit": code, "started_at": started, "ended_at": _now(),
-                     "log": str(log.relative_to(ws))}
+                     "log": str(log.relative_to(ws)), **code_of}
             # written before the base run: a call stopped during it leaves this line last,
             # which reads as the check's own failure (errored), as before the base run existed
             _append(record, ended)
@@ -906,6 +1126,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     r = sub.add_parser("run", help="run the order's checks (all, or the ids given)")
     r.add_argument("work_id")
     r.add_argument("ids", nargs="*")
+    r.add_argument("--run", dest="run_id", default=None,
+                   help="run them on this pipeline run's worktree (one of the order's own runs)")
     li = sub.add_parser("list", help="list the order's checks")
     li.add_argument("work_id")
     args = p.parse_args(argv)
@@ -922,7 +1144,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.cmd == "setup":
         return setup(args.work_id, again=args.again)
     if args.cmd == "run":
-        return run(args.work_id, args.ids)
+        return run(args.work_id, args.ids, args.run_id)
     return list_checks(args.work_id)
 
 

@@ -360,16 +360,8 @@ def _next_step(engine, *, previous_stage: str | None = None,
                         if stage in _CODE_STAGES else
                         "run the final verification on this tree yourself (do not change "
                         "code in TEST), then pass the report on stdin in the same shape"))
-        brain_checks = engine.brain_checks() if hasattr(engine, "brain_checks") else []
-        if stage == "test" and brain_checks:
-            # the Brain's checks for the run's kind of work (design
-            # 2026-11-09-project-agent-contract §3.2): listed, never required
-            out["brain_checks"] = brain_checks
-            out["why"] += (f". The Brain's checks for {engine.brain_mode()}, run the ones this "
-                           "change touches: " + "; ".join(f"{c['id']}: `{c['command']}`" for c in brain_checks)
-                           + '. Give a command that runs one "validation": "<its id>"; the REPORT '
-                           "lists each check as its result or not run")
         if stage == "test":
+            _note_test_checks(engine, out)
             _note_feature_map(engine, out)
         _note_main_overlap(engine, out)
         if stage == "build":
@@ -522,6 +514,54 @@ def _note_children(engine, out: dict[str, Any]) -> None:
         f" {len(open_)} of this run's children are still open on Hives ({', '.join(wps[:10])}): "
         f"`{_cmd(engine, 'child status')}`. End your turn to wait for them; the run is woken "
         "when one changes.")
+
+
+def _note_test_checks(engine, out: dict[str, Any]) -> None:
+    """TEST's checks: a dispatched task's work order's, run through task_checks on this
+    run's worktree (``_work_order``); else the Brain's checks for the run's kind of work
+    (design 2026-11-09-project-agent-contract §3.2), listed, never required."""
+    brain_checks = engine.brain_checks() if hasattr(engine, "brain_checks") else []
+    order = _work_order(engine)
+    if order is not None:
+        # the order's checks are the verification of record, run once on this tree (the
+        # task's closing call after the landing reuses each pass while the landed tree
+        # is this one, scripts/task_checks)
+        work_id, ids = order
+        if brain_checks:
+            out["brain_checks"] = brain_checks
+        out["why"] += (f". This run is work order {work_id}'s: run each of its checks through "
+                       f'`"$SWARM_BACKEND_BIN" py -m scripts.task_checks run {work_id} <id> --run '
+                       f"{engine.run_id}` (one id per call, under a wall-clock cap) on this run's "
+                       "worktree, not the suites by hand, and give each report row its "
+                       '"validation": "<its id>". Its checks: ' + ", ".join(ids))
+    elif brain_checks:
+        out["brain_checks"] = brain_checks
+        out["why"] += (f". The Brain's checks for {engine.brain_mode()}, run the ones this "
+                       "change touches: " + "; ".join(f"{c['id']}: `{c['command']}`" for c in brain_checks)
+                       + '. Give a command that runs one "validation": "<its id>"; the REPORT '
+                       "lists each check as its result or not run")
+
+
+def _work_order(engine: Any) -> "tuple[str, list[str]] | None":
+    """``(work_id, check ids)`` when a repo of the run is a dispatched work order's clone
+    whose checks run by id (core/hive_workspace ``order_for_repo``, scripts/task_checks),
+    else None (a local run). Read from the run's contract and the order file only."""
+    roots = (getattr(engine, "contract", None) or {}).get("repo_roots")
+    workspace = getattr(engine, "workspace", None)
+    if not isinstance(roots, Mapping) or workspace is None:
+        return None
+    from core import hive_workspace
+    for root in roots.values():
+        # an order that does not read is no order (load: None), so a local run is never refused
+        work_id = hive_workspace.order_for_repo(Path(workspace), root)
+        if work_id is None:
+            continue
+        order = hive_workspace.load(Path(workspace), work_id) or {}
+        ids = [str(c.get("id")) for c in (order.get("checks") or {}).get("validations") or []
+               if isinstance(c, Mapping) and c.get("id")]
+        if ids:
+            return work_id, ids
+    return None
 
 
 def _note_main_overlap(engine, out: dict[str, Any]) -> None:

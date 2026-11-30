@@ -996,7 +996,10 @@ def check_line(x: Any) -> Optional[dict]:
     core/carriers/agentcore ``_check_lines``), so both doors keep the same shape.
     ``base_exit`` (the check's exit on the task's base, scripts/task_checks) is kept only
     when the line has one that is a whole number: a line without it is kept exactly as
-    before it existed, so a kept record compares equal to a fresh read of the same one."""
+    before it existed, so a kept record compares equal to a fresh read of the same one.
+    What task_checks records of the code a check ran on (``trees``, ``command_sha``,
+    ``run_id``) and of a pass it reused instead of running (``reused_from``) is not kept:
+    a reused pass is an exit 0 like any other, and reads ``ran``."""
     if not isinstance(x, dict) or not isinstance(x.get("id"), str) or len(x["id"]) > 100:
         return None
     code, base = x.get("exit"), x.get("base_exit")

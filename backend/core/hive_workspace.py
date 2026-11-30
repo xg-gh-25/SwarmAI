@@ -170,10 +170,13 @@ def _order_path(work_id: str, suffix: str = ".json") -> Path:
     return _state() / "orders" / f"{work_id}{suffix}"
 
 
-def _git(cwd: Optional[Path], *args: str, timeout: int = LOCAL_TIMEOUT_S) -> Optional[subprocess.CompletedProcess]:
+def _git(cwd: Optional[Path], *args: str, timeout: int = LOCAL_TIMEOUT_S,
+         env: Optional[dict[str, str]] = None) -> Optional[subprocess.CompletedProcess]:
+    """*env*: variables added to ``git_env`` (scripts/task_checks gives ``GIT_INDEX_FILE``);
+    never one of its own, which are applied last and so always win."""
     try:
         return subprocess.run(["git", *GIT_SAFE_OPTS, *_ssh_opt(), *args], cwd=str(cwd) if cwd else None,
-                              env=git_env(),
+                              env={**(env or {}), **git_env()},
                               capture_output=True, timeout=timeout, check=False, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -662,6 +665,28 @@ def checks_record(workspace: Path, work_id: str) -> list[dict[str, Any]]:
         if isinstance(x, dict):
             out.append(x)
     return out
+
+
+def order_for_repo(workspace: Path, root: Any) -> Optional[str]:
+    """The id of the prepared work order with checks (scripts/task_checks) whose clone of
+    a repository is *root* (``Hive/work/<work_id>/repos/<name>`` of *workspace*, listed
+    in the order under that name), else None. How a pipeline run created on that clone
+    knows it is a dispatched task's (core/run_protocol/next_step). Blocking (one read)."""
+    ws = Path(workspace)
+    try:
+        rel = Path(os.path.realpath(str(root))).relative_to(os.path.realpath(str(ws))).parts
+    except (TypeError, ValueError, OSError):
+        return None
+    if len(rel) != 5 or rel[:2] != WORK_ROOT or rel[3] != "repos" or not WORK_ID_RE.fullmatch(rel[2]):
+        return None
+    order = load(ws, rel[2])
+    if order is None or not isinstance(order.get("checks"), dict):
+        return None
+    want = repo_rel(rel[2], rel[4])
+    if not any(isinstance(r, dict) and r.get("name") == rel[4] and r.get("dir") == want
+               for r in order.get("repos") or []):
+        return None
+    return rel[2]
 
 
 def load(workspace: Path, work_id: str) -> Optional[dict[str, Any]]:
