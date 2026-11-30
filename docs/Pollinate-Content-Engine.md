@@ -164,22 +164,51 @@ subtitle must not wrap, check the other slides too" is every slide with a subtit
 `open`. If one request could mean two different sets of slides, it asks once.
 
 **2. Hand edits are absorbed first.** When the files on disk differ from the current
-version, `open` stores them as `vNNN-user` (`by: user`) and uses that as the base. It also
-says so, because the script cannot prove who made the edit, only that it was on disk and
-not in a version. The agent never redoes or "cleans up" anything in it.
+version, `open` stores them as `vNNN-user` (`by: user`) and uses that as the base. The agent
+never redoes or "cleans up" anything in it.
 
-The agent's own edits cannot slip in this way unseen. With no revision open, `render`
+Who made an edit is decided by a record the product keeps, never by looking at the bytes.
+Every agent tool call that changes a file in a work folder (Write, Edit, MultiEdit,
+NotebookEdit, and a Bash command that names the file: a redirect, `tee`, a `cp`/`mv`
+destination, `sed -i`, or any word or glob of the command that resolves to it) passes a
+SwarmAI hook (`backend/core/work_write_record.py`) that keeps the session, the tool, the
+time and the file's content before and after in `<work>/.pollinate-writes/` (a folder that
+ignores itself in git). A person's edit in the app or an editor is no agent tool call, so
+it is never in the record; with no SwarmAI session (the skill run by hand, CI) there is no
+record. A unit (a slide, a shared file, the deck outside its slides, the slide order) is
+the agent's when the last agent write that changed it left exactly what the source holds
+now; a person changing it afterwards makes it theirs again, and what the person had is its
+content before the agent's writes.
+
+So `open` stores only the person's edits as `vNNN-user`. An edit the record says an agent
+made since the current version stays in this revision as the agent's own work, as `open
+--mine` keeps it, and `open` refuses (exit 2, nothing stored) when it falls outside the
+scope. `--mine` remains for edits the record cannot see. With no revision open, `render`
 refuses a source that differs from the current version, so an edit made before `open` can
-be neither looked at nor delivered. When the edit is the agent's, it opens with `--mine`:
-the edit stays in this revision as the agent's work, and `open` refuses if the guard finds
-any of it outside the scope (otherwise a wrong `--mine` could make the guard demand that a
-person's edit be undone). An agent edit made with no render in between is still stored as
-the person's version: the scripts do not see who wrote a file.
+be neither looked at nor delivered.
 
-**3. Edit only the scope.** The agent reads the source fresh from disk after `open` and
-keeps every other `<section>` byte for byte, with its images, portraits and notes.
+Not in the record: a Bash command that writes the source without naming the file (a script
+file that holds the path, a path built at run time, a recursive copy into a folder). Such a
+change is the person's, as before the record existed. A person's save that lands while an
+agent command naming the same file runs is recorded as the agent's; `cut` keeps what it
+takes out in the version (below), so nothing is lost.
 
-**4. Cut.** The guard compares the new source with the base version:
+**3. Edit only the scope, in the draft.** `open` copies the source into the agent's draft
+(`.pollinate-draft/`) and records every slide's hash (`open.start`); from there the agent
+edits only the draft and the person keeps the source. The agent keeps every other
+`<section>` byte for byte, with its images, portraits and notes.
+
+**4. Cut.** The person's changes to the source since `open` are folded into the draft (a
+slide only they changed keeps their version; one both changed differently is a conflict
+the person decides). A change in the source the record says an agent session made is not
+the person's: it is not folded, `cut` lists it in `agent_writes` and its message says which
+slide and what to do, and a passing cut puts it back in the source as it was before that
+write, keeping what the agent wrote in `.versions/<id>/agent-writes/`. An agent-written
+unit inside the scope that the draft does not have, and an agent write the source still
+holds that cannot be taken apart (too large to record, or its call waited long enough, for
+an approval or a long run, that a person's save in between cannot be ruled out), stop the
+cut (exit 1, nothing written); `open` refuses the same way. Then the guard
+compares the draft with the base version:
 
 | Change | Result |
 |---|---|

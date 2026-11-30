@@ -769,6 +769,21 @@ async def build_hooks(
         registry.register("PostToolUseFailure", notice_post.for_event("PostToolUseFailure"),
                           "feature_map_notice_failure", matcher="Bash")
 
+    # ── Pollinate work write record (docs/Pollinate-Content-Engine.md §5) ──
+    # Records, never denies: PreToolUse keeps what a file an agent Write / Edit / Bash
+    # names inside a Pollinate work folder holds; PostToolUse (and PostToolUseFailure: a
+    # failing Bash may have written) appends the write to the work's .pollinate-writes/,
+    # so work.py open / cut tell an agent's direct edit of the source from the person's
+    # (core/work_write_record.py). Its own matcher string, so it is chained with no other
+    # hook; it bounds itself and fails open.
+    if session_context is not None:
+        from core.work_write_record import MATCHER as _WWR_MATCHER, create_work_write_hooks
+        wwr_pre, wwr_post = create_work_write_hooks(hook_session_context)
+        registry.register("PreToolUse", wwr_pre, "work_write_record_pre", matcher=_WWR_MATCHER)
+        registry.register("PostToolUse", wwr_post, "work_write_record", matcher=_WWR_MATCHER)
+        registry.register("PostToolUseFailure", wwr_post.for_event("PostToolUseFailure"),
+                          "work_write_record_failure", matcher=_WWR_MATCHER)
+
     # ── PostToolUse: batch-independent-calls nudge (all tools) ──
     # Inject-only, never a deny: after a round of tool results, one sentence asks the
     # model to request every independent item in one response (Anthropic's documented

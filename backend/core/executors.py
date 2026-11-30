@@ -53,6 +53,8 @@ another, and MUST never touch the default pool the event loop schedules on):
   feature_map_notice — core/feature_map/notice's commit snapshot and reach (two git
                 calls, ~75 ms); off 'gate' and 'subprocess' so it neither queues a
                 per-call gate nor waits behind auto-commit
+  work_writes — core/work_write_record's before/after reads of a file an agent call
+                names in a Pollinate work folder; off 'gate' so no gate queues behind it
 """
 
 from __future__ import annotations
@@ -92,6 +94,9 @@ _POOL_SPECS: dict[str, int] = {
                       # reach (two git calls, ~75 ms); its own pool so it neither queues
                       # a per-call gate nor waits behind auto-commit on 'subprocess';
                       # 2 so one slow repo does not hold every session's notice.
+    "work_writes": 2, # core/work_write_record: the before/after read of a file an agent
+                      # Write / Edit / Bash names inside a Pollinate work folder (a few
+                      # stats when it is in none). Its own pool so it never queues a gate.
     "maintenance": 1, # post-session context_health refresh/deep check (~16s, and
                       # uncancellable once its timeout fires): alone, so it can
                       # neither hold a 'subprocess' worker nor queue another hook.

@@ -85,8 +85,8 @@ where `$SKILL_DIR` is this skill's base directory (shown when the skill loads).
 |---|---|
 | `work.py init --dir D --kind K --title T [--style S] [--size 1920x1080]` | Creates the folder, `work.json` and an empty source file, and registers the work |
 | `work.py adopt --dir D --kind K [--src <existing html>]` | Registers an existing work in place; adds missing slide ids; makes v001 (`by: user`). A deck with no `<section>` in its source whose script builds the slides (exports of slide tools, shadow DOM) is adopted as a static copy, below |
-| `work.py open --dir D --scope id,id [--add N] [--remove id,id] [--note "…"] [--shared] [--mine]` | Absorbs hand edits first: if the files on disk differ from the current version, saves them as `vNNN-user` (`by: user`) and uses that as the base; records the open scope. Then copies the source into your draft (`.pollinate-draft/`; the file to edit is printed as `edit`). `--mine`: the edits on disk are yours (made before you opened); they stay in this revision, and open refuses if any falls outside the scope |
-| `work.py cut --dir D [--formats html,pdf,png,pptx] [--template T.pptx --keep-head N --base-index I --keep-tail M] [--pptx-pictures \| --pptx-editable] [--reference R] [--override id,id]` | Folds the person's edits to the source since open into your draft → render → measure → craft checks → guard (on your draft) → write a new version; updates `current`, writes the result into the source and removes the draft only if all pass; clears the open scope. A slide the person and you both changed is a conflict (exit 1, nothing written); `--override` only after the person chose your version |
+| `work.py open --dir D --scope id,id [--add N] [--remove id,id] [--note "…"] [--shared] [--mine]` | Absorbs hand edits first: if the files on disk differ from the current version, saves them as `vNNN-user` (`by: user`) and uses that as the base; records the open scope. Then copies the source into your draft (`.pollinate-draft/`; the file to edit is printed as `edit`). `--mine`: the edits on disk are yours (made before you opened); they stay in this revision, and open refuses if any falls outside the scope. An edit SwarmAI's write record says an agent made is kept out of the person's version the same way, without `--mine` (§5) |
+| `work.py cut --dir D [--formats html,pdf,png,pptx] [--template T.pptx --keep-head N --base-index I --keep-tail M] [--pptx-pictures \| --pptx-editable] [--reference R] [--override id,id]` | Folds the person's edits to the source since open into your draft → render → measure → craft checks → guard (on your draft) → write a new version; updates `current`, writes the result into the source and removes the draft only if all pass; clears the open scope. A slide the person and you both changed is a conflict (exit 1, nothing written); `--override` only after the person chose your version. A source change an agent session wrote is not folded: `agent_writes`, put back (§5) |
 | `work.py render --dir D [--formats …]` | Renders to `out/` only; no new version. While a revision is open it renders your draft. Refused (exit 2) when the source differs from the current version and no revision is open: open first |
 | `work.py list` | Prints the registry |
 
@@ -148,9 +148,11 @@ a .pptx template are `cut --reference` and `cut --template`, kinds/deck.md); `re
    for the same issue"), put those slides in the scope too.
    If you already edited before opening, say so with `--mine`: those edits are yours, not
    the person's, and they must fit the scope. Never leave your own edit to be stored as
-   the person's version.
+   the person's version. (SwarmAI records your Write, Edit and Bash writes in the work
+   folder; `open` keeps the ones it sees out of the person's version by itself, §5.)
 3. **Cut.** `work.py cut --dir D`. It folds the person's edits since `open` into your work
-   (they are never yours to undo) and guards only your draft. If the guard fails, your draft
+   (they are never yours to undo) and guards only your draft. A change you wrote straight
+   into `src/` is not folded as theirs: cut names it in `agent_writes` and puts it back. If the guard fails, your draft
    changed something outside the scope: undo that change in your draft. Do not widen the
    scope to make the guard pass, unless the person asked for that change. If cut reports a
    **conflict**, the person changed a slide your draft changed too: show them both and ask
@@ -168,6 +170,24 @@ violation unless the revision was opened with `--shared` (a word in `--note` doe
 template slides (cover, base slides with a footer) also count as outside the scope. A slide
 (or shared file, or the slide order) the person and your draft both changed, differently,
 is a conflict: nothing is written until the person decides.
+
+Who wrote a change in the source is decided by SwarmAI's write record, not by the bytes:
+every agent Write, Edit, MultiEdit, NotebookEdit, and Bash command that names a file of the
+work (a redirect, `tee`, `cp`/`mv`, `sed -i`, or a path or glob in the command) is kept with
+the file's content before and after, in `D/.pollinate-writes/`. The person's own edits are
+no agent tool call and are never in it; run by hand or in CI there is no record and
+nothing below applies. A source change the record says an agent made during the revision
+is **not** the person's: cut leaves it out of `folded`, lists it in `agent_writes` (slide,
+session, tool, time), and a passing cut puts it back in the source as it was before that
+write (what the agent wrote is kept in `.versions/<id>/agent-writes/`). If that slide is in
+your scope and your draft does not have the change, cut stops (exit 1): make the change in
+your draft. If cut says an agent write cannot be told apart from the person's (too large
+to record, or its call waited long), show the person and do what they say. A slide the
+person changed after the agent wrote it is theirs. At `open`, an
+edit the record says an agent made since the current version stays in the revision as the
+agent's (like `--mine`), and open refuses it outside the scope. Not seen: a Bash command
+that writes the source without naming the file (a script holding the path, a path built at
+run time, a recursive copy into a folder); such a change counts as the person's.
 
 The guard answers the complaints that made it: "you reverted my change", "you deleted my
 two slides", "the portraits are gone", "you overwrote what I just fixed".

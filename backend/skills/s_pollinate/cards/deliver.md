@@ -63,6 +63,9 @@ One paragraph, plain words, in this order:
 3. **What review found and what you fixed.** If no review ran, say that.
 4. **What is left**: open findings, checks you could not pass, anything waiting for them.
 5. **What this version changed**: "slides 3 (s-7f3a) and 7 (s-91c0) changed; slide 9 is new".
+   The person's own edits it kept (`folded`) are theirs. A slide in cut's `agent_writes` is
+   not: say an agent session had written it straight into their file and that it was put
+   back.
 
 ## 4. Stop
 

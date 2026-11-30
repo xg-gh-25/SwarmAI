@@ -61,6 +61,10 @@ GATE_CLASS = {
     "agent_tool_audit": OBSERVE,
     "observation_recorder": OBSERVE, "observation_completer": OBSERVE,
     "cdf_usage_observer": OBSERVE,
+    # what an agent call wrote into a Pollinate work folder (work.py tells it from the
+    # person's edits); records only
+    "work_write_record_pre": OBSERVE, "work_write_record": OBSERVE,
+    "work_write_record_failure": OBSERVE,
 }
 
 

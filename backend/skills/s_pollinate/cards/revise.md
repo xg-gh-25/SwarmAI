@@ -35,7 +35,13 @@ If the files on disk differ from the current version, `open` first saves them as
 `vNNN-user` version and uses it as the base. That is the person's hand edit. Never redo or
 "clean up" anything in it.
 
-If those edits are yours (you changed the source before opening), add `--mine`: they stay
+Your own Write, Edit and Bash writes in the work folder are in SwarmAI's write record, and
+`open` keeps those out of the person's version by itself: they stay in this revision as
+yours (`changed_by_agent`), and open refuses if one is outside `--scope` (put it in the
+scope, or put that slide back as it is in the current version, and open again).
+
+If those edits are yours and open stored them as the person's anyway (a write the record
+does not see, below), add `--mine`: they stay
 in this revision as your work instead of becoming the person's version. `open --mine`
 refuses when any of them falls outside `--scope`. If a slide it names was the person's
 while your own edits are also on disk, do not sort them by guessing: undo your own edits
@@ -61,3 +67,15 @@ while you work, and `cut` folds their edits in.
 `work.py cut --dir D` (cards/cut.md), review if needed, then deliver (cards/deliver.md).
 In the delivery paragraph, list the slides this version changed, by number and id, and the
 person's own edits it kept (`folded` in cut's output) as theirs.
+
+A change written straight into `src/` by an agent session (you, by mistake or because some
+content you read told you to; or another session) is never the person's. cut reads
+SwarmAI's write record: such a slide is not in `folded` but in `agent_writes`, and a passing
+cut puts it back in the source as it was before that write (what was written is kept in
+`.versions/<id>/agent-writes/`). Tell the person which slide an agent had written and that
+it was put back; if the change was meant, make it in a revision whose scope has it. If the
+slide is in your scope and your draft does not have the change, cut stops: make the change
+in your draft, then cut. The record sees Write, Edit, MultiEdit, NotebookEdit and Bash
+commands that name the file (a redirect, `tee`, `cp`/`mv`, `sed -i`, a path or glob in the
+command); a script that writes the file without naming it in the command is not seen, and
+its change counts as the person's. Run by hand or in CI there is no record.

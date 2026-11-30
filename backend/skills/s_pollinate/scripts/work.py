@@ -29,6 +29,9 @@ Commands (design section 13.2):
           then record the declared scope (``--scope``, ``--add``, ``--remove``)
           and the chat session running it (SWARM_APP_SESSION_ID, when set; cut
           records it on its version too).
+          An edit SwarmAI's write record (below) says an agent session made is
+          not stored as the person's: it stays in this revision as the agent's
+          own (``changed_by_agent``), and open refuses it outside the scope.
           ``--mine`` says those edits are the agent's own: they stay in this
           revision instead, and only if the guard finds them inside the scope.
           Then it copies the source into the agent's draft (``.pollinate-draft/``, printed as
@@ -39,7 +42,9 @@ Commands (design section 13.2):
           names it after the person chose the draft's), render, measure, run the craft
           checks, run the guard on the draft, export PPTX and store a new version;
           ``current`` moves, and the merge is written to the source, only when
-          everything passes
+          everything passes. A source change the write record says an agent session
+          made is not folded: it is listed in ``agent_writes`` and put back as it was
+          before that write (an in-scope one the draft lacks stops the cut)
   render  render the source on disk into out/ (no version), or the draft while a
           revision is open; refused when the source differs from the current version
           and no revision is open (open first).
@@ -55,8 +60,16 @@ record written before the flag existed is still read that way.) A revision
 opened by an older work.py has no draft: the agent edited the source, and the
 guard compares the source.
 
+Who wrote a change to the source is decided by a record, never guessed from the bytes:
+SwarmAI's hooks (backend/core/work_write_record.py) keep every agent Write / Edit /
+MultiEdit / NotebookEdit, and every Bash command that names a file of the work, with the
+file's content before and after, in ``.pollinate-writes/`` (agent_source_writes reads
+it). The person's edits are no agent tool call and never in it; run by hand or in CI
+there is no record, and open and cut behave as without it.
+
 Every version is a read-only snapshot in ``.versions/<id>/`` (the source,
-checks.json, guard.json, measure.json). After a cut, out/ and review/ hold the
+checks.json, guard.json, measure.json, and agent-writes/ when cut put back an agent's
+direct write to the source). After a cut, out/ and review/ hold the
 current version's outputs (a failed cut's go to review/failed-<id>/); a plain
 ``render`` writes a preview of the source on disk there. Both are ignored by git.
 
@@ -832,7 +845,8 @@ def _merge_revision(meta: dict, rel: str, start: dict, agent: tuple, person: tup
     """Fold the person's changes to the source since open into the agent's draft.
 
     Who made a change is known by where it was made, never guessed from its content: the
-    agent writes only its draft, the person the source; ``start`` is the source's slide
+    agent writes only its draft, the person the source (an agent write to the source that
+    SwarmAI's write record names was already taken out of ``person``, agent_source_writes); ``start`` is the source's slide
     order and hashes that open recorded. ``agent`` and ``person`` are (state, files) of
     the draft and of the source now. Per unit (a slide, a shared file, the deck outside
     its slides, the slide order): a unit one side changed takes that side's version; both
@@ -940,6 +954,299 @@ def _write_source(wdir: Path, meta: dict, root: Path, expected: dict, files: dic
     finally:
         for tmp in temps.values():
             Path(tmp).unlink(missing_ok=True)
+
+
+# ── who wrote the source: the product's record of agent writes ─────────────
+
+# The write record SwarmAI keeps in a work folder (backend/core/work_write_record.py,
+# its RECORD_DIR): one entry per agent tool call that changed a file of the work, with
+# the file's content before and after. A person's edit (in the app, in an editor) is no
+# agent tool call and is never in it; with no SwarmAI session (by hand, CI) there is no
+# record and nothing below changes anything.
+WRITES = ".pollinate-writes"
+_SHA_RE = re.compile(r"[0-9a-f]{64}\Z")
+_WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit", "Bash")
+_SESSION_RE = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
+_FILE_RE = re.compile(r"[^\x00-\x1f]{1,1024}\Z")
+
+
+def _valid_entry(e) -> bool:
+    """A record entry in the shape core/work_write_record writes. Its strings reach the
+    agent in open's and cut's messages, so a planted log (a cloned work) can put no free
+    text there: anything else is dropped."""
+    if not (isinstance(e, dict) and e.get("v") == 1 and isinstance(e.get("t"), (int, float))
+            and e.get("tool") in _WRITE_TOOLS and isinstance(e.get("file"), str)
+            and _FILE_RE.match(e["file"]) and ".." not in e["file"].split("/")
+            and not e["file"].startswith("/")):
+        return False
+    if e.get("session") is not None and not (isinstance(e["session"], str) and _SESSION_RE.match(e["session"])):
+        return False
+    if not isinstance(e.get("at"), str) or _epoch(e["at"]) is None:
+        return False
+    return all(e.get(k) is None or (isinstance(e[k], str) and _SHA_RE.match(e[k])) for k in ("before", "after"))
+
+
+def _epoch(iso):
+    try:
+        return datetime.fromisoformat(iso).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def read_agent_writes(wdir: Path, since) -> list:
+    """Entries of the work's write record at or after ``since`` (epoch seconds), oldest
+    first; [] when there is none or ``since`` is unknown."""
+    log = wdir / WRITES / "log.jsonl"
+    if since is None or (wdir / WRITES).is_symlink() or log.is_symlink() or not log.is_file():
+        return []
+    out = []
+    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if _valid_entry(e) and e["t"] >= since:
+            out.append(e)
+    out.sort(key=lambda e: e["t"])
+    return out
+
+
+def _blob(wdir: Path, sha):
+    """The bytes a record entry names, or None (not kept, missing or not matching)."""
+    if not isinstance(sha, str) or not _SHA_RE.match(sha):
+        return None
+    path = wdir / WRITES / "blobs" / sha
+    if path.is_symlink() or path.parent.is_symlink():
+        return None
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return data if sha256(data) == sha else None
+
+
+def _same_order(a, b) -> bool:
+    """Two slide orders agree on the slides both have (an added or deleted slide is no move)."""
+    a, b = tuple(a or ()), tuple(b or ())
+    common = set(a) & set(b)
+    return [x for x in a if x in common] == [x for x in b if x in common]
+
+
+def _file_units(meta: dict, rel: str, key: str, data):
+    """The units one source file holds, and the hashes of its sections without an id.
+
+    A unit is ("slide", id), ("frame",) (the deck outside its slides), ("order",) or
+    ("file", key); its value is the hash the guard uses (the order: the id tuple), None
+    when absent. Raises UsageError when the deck cannot be read."""
+    if key != rel:
+        return {("file", key): sha256(data) if data is not None else None}, set()
+    if data is None:
+        return {("frame",): None, ("order",): ()}, set()
+    text = dec(data)
+    if meta["kind"] != "deck":
+        return {("slide", WHOLE): norm_hash(text)}, set()
+    slides = parse_slides(text)
+    units = {("slide", s["id"]): norm_hash(s["raw"]) for s in slides if s["id"]}
+    units[("frame",)] = norm_hash(frame_text(text, slides))
+    units[("order",)] = tuple(s["id"] for s in slides if s["id"])
+    return units, {norm_hash(s["raw"]) for s in slides if not s["id"]}
+
+
+def _state_units(meta: dict, rel: str, state: dict) -> dict:
+    """The units of a state or version entry (its slides and hashes), as _file_units names them."""
+    h = state.get("hashes") or {}
+    units = {("slide", sid): h.get(sid) for sid in state.get("slides") or []}
+    for key, val in (h.get(SHARED) or {}).items():
+        units[("frame",) if key == rel else ("file", key)] = val
+    if meta["kind"] == "deck":
+        units[("order",)] = tuple(state.get("slides") or [])
+    return units
+
+
+def _unit_name(unit, rel: str) -> str:
+    return unit[1] if unit[0] in ("slide", "file") else (rel if unit[0] == "frame" else ORDER)
+
+
+def agent_source_writes(wdir: Path, meta: dict, rel: str, ref: dict, files: dict, raw: dict,
+                        since, idless=None) -> dict:
+    """The changes of the source since ``ref`` that the write record says an agent made.
+
+    ``ref`` is the state the changes are counted from (open's ``start`` at cut, the current
+    version at open); ``files`` the source now (sections given ids in memory, ``idless``
+    maps each such id to its section's hash before), ``raw`` the same files as on disk.
+    A unit changed since ``ref`` is the agent's when the last recorded agent write that
+    changed it left exactly what the source holds now; the person changing it after that
+    makes it theirs again. Its content before the agent's writes (the first of a run of
+    agent writes, each starting from what the one before left) is what the person had.
+
+    Returns {"units": [{unit, kind, file, session, tool, at}], "files": the source with
+    those units put back as they were before the agent wrote them (None when the deck
+    cannot be put together again), "opaque": [files an agent write still holds whose
+    content the record could not keep]}. All empty without a record.
+    """
+    out = {"units": [], "files": files, "opaque": []}
+    entries = read_agent_writes(wdir, since)
+    if not entries:
+        return out
+    root, _rel, standard = src_layout(wdir, meta)
+    keys = set(files) | set(raw) | set(((ref.get("hashes") or {}).get(SHARED) or {})) | {rel}
+
+    def key_of(f: str):
+        if standard:
+            return f[len("src/"):] if f.startswith("src/") else None
+        return f
+
+    writes = []         # (entry, key, before units, after units, before content)
+    agent_idless = set()
+    for e in entries:
+        key = key_of(e["file"])
+        if key not in keys:
+            continue
+        bdata = _blob(wdir, e.get("before")) if e.get("before") else None
+        adata = _blob(wdir, e.get("after")) if e.get("after") else None
+        lost = ((e.get("before") and bdata is None) or (key == rel and e.get("after") and adata is None))
+        try:
+            if lost or e.get("unsure"):
+                raise UsageError("content not kept, or the call waited")
+            bu, bidl = _file_units(meta, rel, key, bdata)
+            au, aidl = _file_units(meta, rel, key, adata) if key == rel else (
+                {("file", key): e.get("after")}, set())
+        except UsageError:
+            out["opaque"].append({"file": key, "after": e.get("after"), "entry": e})
+            continue
+        agent_idless |= aidl - bidl
+        writes.append((e, key, bu, au, bdata))
+    cur = _state_units(meta, rel, compute_state(meta, files, rel))
+    base = _state_units(meta, rel, ref)
+    changed = [u for u in dict.fromkeys(list(base) + list(cur))
+               if not (_same_order(cur.get(u), base.get(u)) if u == ("order",) else cur.get(u) == base.get(u))]
+    # an agent write the record could not keep, still on disk as it left it
+    for o in out["opaque"]:
+        now = raw.get(o["file"])
+        if (sha256(now) if now is not None else None) == o["after"] and any(
+                (u[0] in ("slide", "frame", "order") and o["file"] == rel) or u == ("file", o["file"])
+                for u in changed):
+            continue
+        o["stale"] = True
+    out["opaque"] = [{"file": o["file"], "session": o["entry"].get("session"), "tool": o["entry"].get("tool"),
+                      "at": o["entry"].get("at"),
+                      "why": ("the call took long enough for the person to have saved while it waited or "
+                              "ran" if o["entry"].get("unsure") else "the change was too large to record")}
+                     for o in out["opaque"] if not o.get("stale")]
+    found = {}
+    for u in changed:
+        eq = _same_order if u == ("order",) else (lambda a, b: a == b)
+        chain = [w for w in writes if u in w[2] or u in w[3]]
+        chain = [w for w in chain if not eq(w[2].get(u), w[3].get(u))]
+        if not chain or not eq(cur.get(u), chain[-1][3].get(u)):
+            continue
+        t = len(chain) - 1
+        while t > 0 and eq(chain[t - 1][3].get(u), chain[t][2].get(u)):
+            t -= 1
+        if eq(cur.get(u), chain[t][2].get(u)):
+            continue
+        found[u] = (chain[t], chain[-1][0])
+    added = [sid for sid, h in (idless or {}).items() if h in agent_idless]
+    if not found and not added:
+        return out
+    infos = []
+    for u, (_w, last) in found.items():
+        infos.append({"unit": _unit_name(u, rel), "kind": u[0], "file": last["file"],
+                      "session": last.get("session"), "tool": last.get("tool"), "at": last.get("at")})
+    for sid in added:
+        e = next((w[0] for w in reversed(writes) if w[1] == rel), {})
+        infos.append({"unit": sid, "kind": "slide", "file": e.get("file"), "session": e.get("session"),
+                      "tool": e.get("tool"), "at": e.get("at")})
+    out["units"] = infos
+    out["files"] = _undo_units(meta, rel, files, found, added)
+    return out
+
+
+def _undo_units(meta: dict, rel: str, files: dict, found: dict, added: list):
+    """``files`` with every unit in ``found`` put back as it was before the agent's writes
+    and the sections in ``added`` (the agent's, without an id) taken out; None when the
+    deck cannot be put together again."""
+    files = dict(files)
+    deck_units = {u: w for u, w in found.items() if u[0] in ("slide", "frame", "order")}
+    for u, (w, _last) in found.items():
+        if u[0] == "file":
+            if w[4] is None:
+                files.pop(u[1], None)
+            else:
+                files[u[1]] = w[4]
+    if not deck_units and not added:
+        return files
+    if meta["kind"] != "deck":
+        w = deck_units.get(("slide", WHOLE))
+        if w is not None:
+            files[rel] = w[0][4] if w[0][4] is not None else b""
+        return files
+    text = dec(files[rel])
+    slides = parse_slides(text)
+    order = [s["id"] for s in slides]
+    raws = {s["id"]: s["raw"] for s in slides}
+
+    def before(w):
+        btext = dec(w[4]) if w[4] is not None else ""
+        bslides = parse_slides(btext) if btext else []
+        return btext, [s["id"] for s in bslides if s["id"]], {s["id"]: s["raw"] for s in bslides if s["id"]}
+
+    for sid in added:
+        if sid in raws:
+            order.remove(sid)
+            raws.pop(sid)
+    for u, (w, _last) in deck_units.items():
+        if u[0] != "slide":
+            continue
+        _bt, border, braws = before(w)
+        sid = u[1]
+        if sid not in braws:
+            if sid in raws:
+                order.remove(sid)
+                raws.pop(sid)
+            continue
+        raws[sid] = braws[sid]
+        if sid not in order:
+            i = border.index(sid)
+            prev = next((y for y in reversed(border[:i]) if y in order), None)
+            order.insert(order.index(prev) + 1 if prev else 0, sid)
+    if ("order",) in deck_units:
+        _bt, border, _br = before(deck_units[("order",)][0])
+        new = [x for x in border if x in raws]
+        for i, sid in enumerate(order):
+            if sid not in new:
+                prev = next((y for y in reversed(order[:i]) if y in new), None)
+                new.insert(new.index(prev) + 1 if prev else 0, sid)
+        order = new
+    frame = text
+    if ("frame",) in deck_units:
+        frame = before(deck_units[("frame",)][0])[0]
+    built = _build_deck(frame, order, raws)
+    if built is None:
+        return None
+    files[rel] = enc(built)
+    return files
+
+
+def _slide_label(unit: dict, order: list) -> str:
+    if unit["kind"] == "slide":
+        sid = unit["unit"]
+        return f"slide {order.index(sid) + 1} ({sid})" if sid in order else f"slide {sid}"
+    if unit["kind"] == "frame":
+        return "the deck outside its slides"
+    if unit["kind"] == "order":
+        return "the slide order"
+    return f"shared file {unit['unit']}"
+
+
+def _agent_words(units: list, order: list) -> str:
+    """'slide 3 (s-7f3a) (Write, 2026-11-30T08:00:01.123+00:00, session S)' for each unit."""
+    parts = []
+    for u in units:
+        how = ", ".join(x for x in (u.get("tool"), u.get("at"),
+                                    f"session {u['session']}" if u.get("session") else None) if x)
+        parts.append(f"{_slide_label(u, order)} ({how})" if how else _slide_label(u, order))
+    return "; ".join(parts)
 
 
 # ── commands ───────────────────────────────────────────────────────────────
@@ -1232,10 +1539,17 @@ def cmd_open(args) -> int:
         _print({"open": op, "user_version": None, "changed_by_user": [], "changed_by_agent": [],
                 "edit": str(edit) if edit else None, "note": note})
         return 0
-    _assign_ids(wdir, meta)
     root, rel, _ = src_layout(wdir, meta)
+    # Sections without an id get one on disk here; the hash each had before lets the write
+    # record still recognise one an agent added (agent_source_writes).
+    idless_before = _idless_hashes(meta, root / rel)
+    pre_ids = (root / rel).read_bytes() if (root / rel).is_file() else None
+    added_now = _assign_ids(wdir, meta)
+    idless = dict(zip(added_now, idless_before)) if len(added_now) == len(idless_before) else {}
     current = version_entry(meta, meta.get("current"))
     files = collect_files(wdir, meta, keep=(current or {}).get("hashes", {}).get(SHARED, {}))
+    # the source as the write record last saw it: before open gave its sections ids
+    raw = dict(files, **({rel: pre_ids} if pre_ids is not None else {}))
     state = compute_state(meta, files, rel)
     mine = bool(getattr(args, "mine", False))
     # With --mine the edits on disk belong to this revision, so a slide the agent already
@@ -1243,7 +1557,7 @@ def cmd_open(args) -> int:
     known = state["slides"] + ([s for s in current.get("slides", []) if s not in state["slides"]]
                                if mine and current else [])
     _check_ids(meta, scope + remove, known)
-    user_vid, changed = None, []
+    user_vid, changed, agent_changed = None, [], []
     if current is not None:
         changed = _differs(state, current)
         if changed and mine:
@@ -1266,20 +1580,66 @@ def cmd_open(args) -> int:
                   f"this revision's own edits (--mine); cut checks them against the scope.",
                   file=sys.stderr)
         elif changed:
-            user_vid = user_version_id(meta, wdir)
-            stage = stage_snapshot(wdir, user_vid, files)
-            seal_snapshot(wdir, stage, user_vid, {})
-            # Who wrote the edit is not proven, only that it was on disk and not in a
-            # version: the entry says so, and the agent is told to confirm it with the person.
-            meta["versions"].append(_entry(user_vid, "user", [c for c in changed if c != "order"],
-                                           "ok", state, rel, {}, note="edits found on disk at open",
-                                           found_on_disk=True))
-            meta["current"] = user_vid
-            meta["slides"] = state["slides"]
-            print(f"note: {', '.join(changed)} changed on disk since {current['id']} and were stored as "
-                  f"the person's version {user_vid}. If you made these edits yourself, tell the person "
-                  f"(open --mine keeps your own edits as yours and checks them against the scope).",
-                  file=sys.stderr)
+            # What the write record says an agent session wrote since current is not the
+            # person's: it stays in this revision as the agent's own edit (as --mine keeps
+            # it), and only the rest is stored as the person's version.
+            person_files, person_state = files, state
+            agents = agent_source_writes(wdir, meta, rel, current, files, raw,
+                                         _epoch(current.get("at")), idless)
+            if agents["opaque"]:
+                names = "; ".join(f"{o['file']} ({o.get('tool')}, {o.get('at')}: {o['why']})"
+                                  for o in agents["opaque"])
+                raise UsageError(
+                    f"an agent session wrote {names} directly in the source since {current['id']}, so "
+                    f"that change cannot be told apart from the person's edits. Ask the person which "
+                    f"edits are theirs; nothing was stored.")
+            if agents["units"]:
+                person_files = agents["files"]
+                words = _agent_words(agents["units"], current.get("slides") or [])
+                if person_files is None:
+                    raise UsageError(
+                        f"an agent session wrote {words} in the source since {current['id']}, and the "
+                        f"deck cannot be put together without it. Put those slides back as they are in "
+                        f"{current['id']} ({wdir / '.versions' / current['id'] / 'src'}), then open "
+                        f"again; nothing was stored.")
+                person_state = compute_state(meta, person_files, rel)
+                proposed = {"scope": scope, "add": args.add or 0, "remove": remove,
+                            "note": args.note or "", "shared": _shared_allowed(args)}
+                theirs = {"id": current["id"], "slides": person_state["slides"],
+                          "hashes": person_state["hashes"], "source": rel}
+                g = guard(theirs, person_state["raws"], state, proposed)
+                if not g["ok"]:
+                    details = "; ".join(f"{v['slide']} {v['kind']}: {v['detail']}" for v in g["violations"])
+                    raise UsageError(
+                        f"an agent session wrote {words} in the source since {current['id']}; that is "
+                        f"not the person's edit, so it is not stored as their version, and it falls "
+                        f"outside the declared scope ({details}). If this revision should keep it, "
+                        f"put those slides in --scope (or --remove, or --shared for shared files). If "
+                        f"not, put them back in src/ as they are in {current['id']} "
+                        f"({wdir / '.versions' / current['id'] / 'src'}) and open again. Nothing was "
+                        f"stored.")
+                agent_changed = [u["unit"] for u in agents["units"]]
+                print(f"note: an agent session wrote {words} in the source since {current['id']}: "
+                      f"kept as this revision's own edits, not the person's; cut checks them "
+                      f"against the scope.", file=sys.stderr)
+            changed = _differs(person_state, current)
+            if changed:
+                user_vid = user_version_id(meta, wdir)
+                stage = stage_snapshot(wdir, user_vid, person_files)
+                seal_snapshot(wdir, stage, user_vid, {})
+                # The write record names no agent write that left these edits: they are
+                # stored as the person's. Without a SwarmAI session there is no record, so
+                # the entry says only that they were found on disk, and the agent is told
+                # to confirm it with the person.
+                meta["versions"].append(_entry(user_vid, "user", [c for c in changed if c != "order"],
+                                               "ok", person_state, rel, {},
+                                               note="edits found on disk at open", found_on_disk=True))
+                meta["current"] = user_vid
+                meta["slides"] = person_state["slides"]
+                print(f"note: {', '.join(changed)} changed on disk since {current['id']} and were "
+                      f"stored as the person's version {user_vid}. If you made these edits yourself, "
+                      f"tell the person (open --mine keeps your own edits as yours and checks them "
+                      f"against the scope).", file=sys.stderr)
     # The agent edits its own draft; the person keeps the source. ``start`` is what the
     # source held at open, so cut knows each side's changes by hash, not by guessing.
     write_draft(wdir, files)
@@ -1292,9 +1652,20 @@ def cmd_open(args) -> int:
     save_meta(wdir, meta)
     register(wdir, meta)
     _print({"open": meta["open"], "user_version": user_vid,
-            "changed_by_user": [] if mine else changed, "changed_by_agent": changed if mine else [],
+            "changed_by_user": [] if mine else changed,
+            "changed_by_agent": changed if mine else agent_changed,
             "slides": state["slides"], "edit": str(draft_root(wdir) / rel)})
     return 0
+
+
+def _idless_hashes(meta: dict, source: Path) -> list:
+    """Hashes of the deck's sections without an id, in order ([] when none or unreadable)."""
+    if meta["kind"] != "deck" or not source.is_file():
+        return []
+    try:
+        return [norm_hash(x["raw"]) for x in parse_slides(dec(source.read_bytes())) if not x["id"]]
+    except UsageError:
+        return []
 
 
 def _unversioned_changes(wdir: Path, meta: dict):
@@ -1590,6 +1961,7 @@ def cmd_cut(args) -> int:
     base = version_entry(meta, open_.get("base")) if open_.get("base") else None
     override = _parse_ids(getattr(args, "override", None))
     merged = person_raw = None
+    agents = {"units": [], "files": None, "opaque": []}
     if open_.get("draft"):
         draft_src = draft_root(wdir) / rel
         if not draft_src.is_file():
@@ -1602,19 +1974,38 @@ def cmd_cut(args) -> int:
             person_raw = collect_files(wdir, meta, keep=set((base or {}).get("hashes", {}).get(SHARED, {}))
                                        | set((start.get("hashes") or {}).get(SHARED, {})))
             person_files = dict(person_raw)
+            idless = {}
             if meta["kind"] == "deck":
                 # Sections the person added get ids here, in memory: their file is written
                 # only by a passing cut, with the merge.
+                before_ids = [norm_hash(x["raw"]) for x in parse_slides(dec(person_files[rel]))
+                              if not x["id"]]
                 text, more = add_missing_ids(dec(person_files[rel]),
                                              used_ids(meta) | set(agent_state["slides"]))
                 person_files[rel] = enc(text)
                 added_ids += more
+                idless = dict(zip(more, before_ids))
             person_state = compute_state(meta, person_files, rel)
         except UsageError as exc:
             raise UsageError(
                 f"the person's source {root / rel} cannot be read right now ({exc}); they may be in "
                 f"the middle of editing it. Do not edit it yourself: cut again later, or ask the "
                 f"person. Nothing was written.") from None
+        # A change in the source that the write record says an agent session made is not the
+        # person's: it is put back, on the person's side, as it was before that write.
+        agents = agent_source_writes(wdir, meta, rel, start, person_files, person_raw,
+                                     _epoch(open_.get("at")), idless)
+        refused = _agent_write_refusal(agents, open_, start, agent_state, draft_src, rel)
+        if refused:
+            _print({"version": None, "status": "agent_write", "current": meta.get("current"),
+                    "ids_added": added_ids, "agent_writes": agents["units"] or agents["opaque"],
+                    "source": str(root / rel), "draft": str(draft_src), "message": refused})
+            return 1
+        if agents["units"]:
+            person_files = agents["files"]
+            person_state = compute_state(meta, person_files, rel)
+            gone = {u["unit"] for u in agents["units"] if u["unit"] in idless}
+            added_ids = [i for i in added_ids if i not in gone]
         mine, theirs = _differs(agent_state, start), _differs(person_state, start)
         touched = [u for u in theirs if u in set(open_.get("scope") or []) | set(open_.get("remove") or [])]
         if not mine and touched:
@@ -1672,8 +2063,9 @@ def cmd_cut(args) -> int:
             before = _base_counts(wdir, base)
             if before is None and _needs_base_counts(findings, base, state):
                 before = _judge_base(wdir, base, meta, craft, reference, formats, tmp / "base")
-        # A folded slide is judged like any changed one: who wrote src/ is known only by
-        # protocol (the agent edits its draft), so a defect there is never waved through.
+        # A folded slide is judged like any changed one: who wrote src/ is known by protocol
+        # (the agent edits its draft) and the write record, and a write neither sees is
+        # folded as the person's, so a defect there is never waved through.
         if base:
             _carry_over_unchanged(findings, base, state, before or {})
         outputs = res["outputs"]
@@ -1686,6 +2078,15 @@ def cmd_cut(args) -> int:
         if merged is not None:
             folded, overrode = merged["folded"] or None, merged["overrode"] or None
             g["folded"], g["overrode"] = merged["folded"], merged["overrode"]
+        if agents["units"]:
+            # Never the person's: named in guard.json, and what the agent wrote is kept with
+            # the version (the source on disk as cut found it), so nothing is lost.
+            g["agent_writes"] = agents["units"]
+            for key in sorted({u["unit"] if u["kind"] == "file" else rel for u in agents["units"]}):
+                if key in person_raw:
+                    dest = stage / "agent-writes" / key
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(person_raw[key])
         ok = g["ok"] and not any(f.get("level") == "fail" for f in findings)
         if ok and merged is not None:
             # The person's file is written only now, by a passing cut, and only if it still
@@ -1698,7 +2099,8 @@ def cmd_cut(args) -> int:
         status = "ok" if ok else "failed"
         meta["versions"].append(_entry(vid, "agent", open_.get("scope", []), status, state, rel, outputs,
                                        base=g["base"], note=open_.get("note") or None,
-                                       session=_session(), folded=folded, overrode=overrode))
+                                       session=_session(), folded=folded, overrode=overrode,
+                                       agent_writes=[u["unit"] for u in agents["units"]] or None))
         if ok:
             meta["current"] = vid
             meta["open"] = None
@@ -1729,8 +2131,60 @@ def cmd_cut(args) -> int:
            "outputs": str(wdir / "out") if ok else str(wdir / "review" / f"failed-{vid}")}
     if merged is not None:
         out.update({"folded": merged["folded"], "overrode": merged["overrode"]})
+    if agents["units"]:
+        order = list((open_.get("start") or {}).get("slides") or [])
+        out["agent_writes"] = agents["units"]
+        out["agent_writes_note"] = (
+            f"an agent session wrote {_agent_words(agents['units'], order)} directly in the source "
+            f"during this revision, not in your draft. That is not the person's edit and is not "
+            f"kept as theirs: " + (
+                f"this cut put it back in the source as it was before that write (what the agent "
+                f"wrote is kept in {wdir / '.versions' / vid / 'agent-writes'}). "
+                if ok else "a passing cut puts it back in the source as it was before that write. ")
+            + "If the change was meant, make it in your draft inside the scope and cut again. "
+              "Tell the person which of their slides an agent had written and that it was put back.")
     _print(out)
     return 0 if ok else 1
+
+
+def _agent_write_refusal(agents: dict, open_: dict, start: dict, agent_state: dict,
+                         draft_src: Path, rel: str):
+    """Why cut stops for an agent's direct write to the source, or None.
+
+    An agent write the record could not keep (too large) is still in the source: its
+    parts cannot be told from the person's. An agent-written unit inside the revision's
+    scope that the draft does not change: the change went to the wrong file, and putting
+    the source back would drop it."""
+    order = list(start.get("slides") or [])
+    if agents["opaque"]:
+        names = "; ".join(f"{o['file']} ({o.get('tool')}, {o.get('at')}: {o['why']})"
+                          for o in agents["opaque"])
+        return (f"an agent session wrote {names} directly in the source during this revision, so "
+                f"that change cannot be told apart from the person's edits. Do not fold it as theirs: show the person the file, ask what to keep, "
+                f"and put the source back to what they say. Nothing was written and no version "
+                f"was made.")
+    if agents["units"] and agents["files"] is None:
+        return (f"an agent session wrote {_agent_words(agents['units'], order)} directly in the "
+                f"source during this revision, and the deck cannot be put back together without it "
+                f"(it has content between its slides). That change is not the person's: put those "
+                f"slides in the source back as they were at open (your draft has them so), then "
+                f"cut. Nothing was written and no version was made.")
+    scope = set(open_.get("scope") or []) | set(open_.get("remove") or [])
+    sh, ah = start.get("hashes") or {}, agent_state["hashes"]
+    inside = []
+    for u in agents["units"]:
+        if u["kind"] == "slide" and u["unit"] in scope and ah.get(u["unit"]) == sh.get(u["unit"]):
+            inside.append(u)
+        elif u["kind"] in ("file", "frame") and open_.get("shared") and \
+                ah[SHARED].get(u["unit"]) == (sh.get(SHARED) or {}).get(u["unit"]):
+            inside.append(u)
+    if not inside:
+        return None
+    return (f"an agent session wrote {_agent_words(inside, order)} directly in the source, not in "
+            f"your draft ({draft_src}); it is in this revision's scope and your draft does not "
+            f"have it. Make that change in your draft, then cut: cut puts the source back as it "
+            f"was before that write. If the person made it, say so to them. Nothing was written "
+            f"and no version was made.")
 
 
 REFERENCE_COPY = ".reference/measure.json"
