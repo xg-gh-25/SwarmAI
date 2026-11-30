@@ -1,0 +1,470 @@
+<!doctype html>
+<!--
+  Mock r2 for docs/design/2026-11-30-plan-dag-in-chat.md. Open it in a browser (self-contained).
+
+  The card frame is today's DispatchCard (pages/chat/components/DispatchCard.tsx: BOX, BAR, the
+  title block, the footer with btn-sm btn-secondary). The package id chip is .so-wp (index.css),
+  the status colours are components/swarm-out/tone.ts (ok / busy / attention / error / unknown),
+  the dot of a package not sent is PlanView's hollow ring, a package not sent is RunGroup's
+  dashed Ghost, the amber ring of a package that waits on the person is PlanView's. Tokens are
+  copied from index.css :root and :root.dark. Nothing here is a new style.
+
+  r2 (after the review, design §10): nodes have no fill and no outline (only a package not sent
+  has the dashed frame, only the one waiting on you the amber ring); the exception row and the
+  "!" mark are muted; edges are --color-text-muted (4.42 / 4.76 against the card, WCAG 1.4.11);
+  a compact node keeps a state glyph; between zones 18px; the second card of a plan in one turn
+  is its head line only.
+
+  New is only the drawing: rows are the backend's layers (core/dispatch_plan.layers), the order
+  inside a row is a barycenter sweep, an edge that skips a layer passes through a dummy slot,
+  the node width follows the width there is (title shown from 100px, else id only), and the
+  packages nothing connects are a grid band of their own. The script below is that layout
+  (planLayout.ts in the design), run live: resize the window, or switch the width.
+-->
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>计划 DAG 在对话里 — mock r2</title>
+<style>
+  :root {
+    --color-bg: #f8fafc; --color-card: #ffffff; --color-hover: #f1f5f9; --color-border: #dce1e8;
+    --color-text: #1e293b; --color-text-secondary: #475569; --color-text-muted: #64748b; --color-text-dim: #94a3b8;
+    --color-status-success: #16a34a; --color-status-running: #2b6cee; --color-status-error: #dc2626; --color-status-warning: #d97706;
+    --color-bg-chrome: #eef1f5; --color-primary: #2b6cee;
+    --font-family-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+    --font-family-mono: ui-monospace, 'SF Mono', Menlo, 'JetBrains Mono', Consolas, monospace;
+  }
+  :root.dark {
+    --color-bg: #111318; --color-card: #1a1f2b; --color-hover: #252d3a; --color-border: #272d38;
+    --color-text: #e6edf3; --color-text-secondary: #b0bac5; --color-text-muted: #7d8590; --color-text-dim: #545d68;
+    --color-status-success: #22c55e; --color-status-running: #4c8dff; --color-status-error: #ef4444; --color-status-warning: #f59e0b;
+    --color-bg-chrome: #161a21;
+  }
+  /* tone.ts TONE_VAR */
+  :root { --ok: var(--color-status-success); --busy: var(--color-status-running); --attention: var(--color-status-warning);
+          --error: var(--color-status-error); --unknown: var(--color-text-dim); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--color-bg); color: var(--color-text); font: 14px/1.5 var(--font-family-sans); }
+  .page { padding: 28px 32px 80px; }
+  .top { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 4px; }
+  .top h1 { font-size: 15px; font-weight: 600; margin: 0; }
+  .lede { color: var(--color-text-muted); font-size: 12.5px; max-width: 940px; margin: 0 0 6px; }
+  .switches { margin-left: auto; display: flex; gap: 8px; }
+  .case-h { max-width: 940px; margin: 44px auto 10px; font-size: 11px; letter-spacing: .07em; font-weight: 600; color: var(--color-text-muted); }
+  .case-n { max-width: 940px; margin: -6px auto 12px; font-size: 12px; color: var(--color-text-dim); }
+  /* the chat column (index.css chat-column: 940px when the panel fits it) */
+  .col { max-width: 940px; margin: 0 auto; }
+  .col.narrow { max-width: 420px; }
+  .say { font-size: 14px; margin: 0 0 12px; }
+  .pair { display: grid; grid-template-columns: minmax(0, 940px) 420px; gap: 40px; justify-content: center; align-items: start; }
+  @media (max-width: 1460px) { .pair { grid-template-columns: minmax(0, 940px); } }
+
+  /* buttons: index.css btn-sm / btn-secondary */
+  .btn-sm { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 6px;
+            font: 500 12px/1 var(--font-family-sans); white-space: nowrap; flex-shrink: 0; cursor: pointer; }
+  .btn-secondary { background: var(--color-card); color: var(--color-text); border: 1px solid var(--color-border); }
+  .btn-secondary:hover { background: var(--color-hover); }
+  .btn-secondary[aria-pressed="true"] { background: var(--color-hover); font-weight: 600; }
+
+  /* ── DispatchCard's frame, unchanged (BOX, BAR) ── */
+  .box { width: 100%; border-radius: 10px; border: 1px solid var(--color-border); background: var(--color-card); }
+  .bar { display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--color-border);
+         font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--color-text-dim); }
+  .bar .r { margin-left: auto; padding-left: 12px; white-space: nowrap; text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .t-ok { color: var(--ok); } .t-busy { color: var(--busy); } .t-attention { color: var(--attention); } .t-error { color: var(--error); }
+  .head { padding: 14px 14px 0; }
+  .head .title { font-size: 15px; font-weight: 600; }
+  .head .meta { font-size: 12px; color: var(--color-text-muted); margin-left: 8px; font-weight: 400; white-space: nowrap; }
+  .verdict { margin-top: 3px; font-size: 13px; font-weight: 600; }
+  .verdict.quiet { font-weight: 400; color: var(--color-text-muted); }
+  .verdict.you { color: var(--attention); }
+  .graph-zone { padding: 18px 14px 18px; }
+  .except { padding: 0 14px 14px; margin-top: -4px; font-size: 12.5px; color: var(--color-text-muted); }
+  .bar .then { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--color-text-dim); margin-left: 6px; }
+  .compact-card .except { padding: 9px 14px; margin: 0; }
+  .foot { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--color-border); padding: 9px 14px; }
+  .foot .id { font-size: 12.5px; color: var(--color-text-muted); }
+  .mono { font-family: var(--font-family-mono); font-size: 12.5px; }
+  .foot .sp { flex: 1; }
+
+  /* ── the drawing (PlanGraph) ── */
+  .graph { position: relative; overflow-x: auto; overflow-y: hidden; }
+  .graph svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+  .edge { fill: none; stroke: var(--color-text-muted); stroke-width: 1.25; }
+  .edge.pending { stroke-dasharray: 3 3; }
+  .edge.done { stroke-width: 1; }
+  .edge.hot { stroke-width: 2; }
+  .so-wp { font-size: 11px; font-weight: 700; line-height: 17px; padding: 0 5px; border-radius: 5px; color: var(--color-text-secondary);
+           background: var(--color-bg-chrome); box-shadow: inset 0 0 0 1px var(--color-border); white-space: nowrap; }
+  .pn { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 9px;
+        border-radius: 8px; background: transparent; box-shadow: none;
+        cursor: pointer; min-width: 0; text-align: left; font: inherit; color: inherit; border: 0; }
+  .pn:hover { background: var(--color-hover); }
+  .pn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+  .pn.ghost { background: transparent; box-shadow: none; border: 1px dashed var(--color-border); }
+  .pn.ghost:hover { background: var(--color-hover); }
+  .pn.you { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--attention) 60%, transparent); }
+  .pn.open { box-shadow: inset 0 0 0 1px var(--color-text-muted); }
+  .pn .l1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .pn .l2 { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--color-text-muted); padding-left: 13px; }
+  .pn .t { font-size: 12.5px; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .pn.ghost .t { color: var(--color-text-muted); }
+  .pn .w { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .pn .tm { margin-left: auto; color: var(--color-text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pn .mark { color: var(--color-text-muted); font-weight: 700; cursor: help; }
+  .pn .glyph { font-size: 11px; font-weight: 700; color: var(--color-text-muted); }
+  .pn.compact { flex-direction: row; align-items: center; justify-content: flex-start; gap: 5px; padding: 0 6px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; }
+  .detail { margin: 12px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--color-bg-chrome); font-size: 12px; color: var(--color-text-muted);
+            white-space: pre-wrap; }
+  .detail b { color: var(--color-text); font-weight: 600; }
+  .detail .dim { color: var(--color-text-dim); }
+  .fold { font-size: 12px; color: var(--color-text-muted); margin: 0 0 10px; cursor: pointer; }
+  .fold:hover { color: var(--color-text-secondary); }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--color-text); color: var(--color-card);
+           padding: 8px 14px; border-radius: 8px; font-size: 12.5px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.on { opacity: .92; }
+
+  /* Canvas Runs, a folded group (RunGroup head, unchanged) */
+  .g-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 3px; }
+  .g-head h3 { margin: 0; font-size: 14.5px; font-weight: 600; }
+  .g-progress { font-size: 12px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+  .g-progress b { color: var(--color-text-secondary); font-weight: 600; }
+  .g-fold { font-size: 11.5px; color: var(--color-text-dim); }
+  .g-line { margin: 0 0 10px; font-size: 12.5px; color: var(--color-text-secondary); }
+  .pane-t { font-size: 11px; letter-spacing: .07em; color: var(--color-text-muted); font-weight: 600; margin: 0 0 10px; }
+  .notes { max-width: 940px; margin: 56px auto 0; font-size: 12.5px; color: var(--color-text-muted); }
+  .notes b { color: var(--color-text-secondary); }
+  .notes li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="top">
+    <h1>计划 DAG 在对话里 — mock r2</h1>
+    <div class="switches">
+      <button class="btn-sm btn-secondary" id="theme">切换浅色 / 深色</button>
+      <button class="btn-sm btn-secondary" data-w="940" aria-pressed="true">对话宽度 940</button>
+      <button class="btn-sm btn-secondary" data-w="620">Canvas 打开时 620</button>
+    </div>
+  </div>
+  <p class="lede">一份计划在对话里是一张卡：框是今天的 DispatchCard，标题栏说这一次命令做了什么，下面一句是这份计划现在要谁做什么（只有等你时是琥珀色），
+    然后是图：每个包一个节点，等谁就有一条边，节点上是它此刻的状态。点一个已派出的包打开它的大卡（今天的 RunOverlay），点还没派的包在图下展开它的任务和验收。
+    悬停一个节点，它的边会亮。数据是假的，布局是真的：拖窗口宽度，或者用右上角切换宽度。</p>
+
+  <div class="case-h">情形 1 · 两个互不等待的包在跑（dispatch-many）</div>
+  <div class="case-n">没有边的包不进图，排成一个网格；所以 dispatch-many 的 2 到 20 个包都不会挤成一行。</div>
+  <div class="col js-col"><p class="say">两个阻断项分别派到了 Hive，各自在跑；我在这里跟着，有变化告诉你。</p><div id="c1"></div></div>
+
+  <div class="case-h">情形 2 · 5 个包两层：W3 等 W1 和 W2，W1 已完成，W2 等你</div>
+  <div class="case-n">一轮里先 <span class="mono">plan write</span> 再 <span class="mono">plan dispatch W1 W2 W4</span>：第一张是完整的卡（标题栏说"计划已写好"，图是现在的样子），第二张只剩标题栏。
+    整张卡只有一处琥珀色：W2 的描边和那一句。W1→W3 是实线（上游已完成），W2→W3、W4→W5 是虚线（还在等）。</div>
+  <div class="col js-col"><p class="say">我把信任边界拆成 5 单，W3 等 W1 和 W2，W5 等 W4。</p><div id="c2"></div>
+    <p class="say" style="margin-top:18px">先派出了能派的三单，我在这里跟着。W2 在问一件只有你能定的事。</p><div id="c2b"></div></div>
+
+  <div class="case-h">情形 3 · 12 个包三层：一个关掉、一个重派第 2 次、一条跨层的边</div>
+  <div class="case-n">左：对话里的卡（这一张是 <span class="mono">plan dispatch --again W9</span> 那一次画的）。右：同一份计划在 Canvas Runs 里整组收起时的样子，同一个画图组件，
+    420px 宽时节点只剩包号（标题在悬停里），状态仍看得出来。W3→W12 跨过第 1 层，经过一个空位。</div>
+  <div class="pair">
+    <div class="js-col"><p class="say">W9 按修正重新派出了。W8 交回的结果不对、我丢弃了它，查完原因再重派。</p><div id="c3"></div></div>
+    <div><div class="pane-t">CANVAS · RUNS · 收起的组</div><div id="c3b" style="width:420px"></div></div>
+  </div>
+
+  <div class="case-h">情形 4 · 20 个包（计划的上限）四层，和只有 1 个包的计划</div>
+  <div class="case-n">最宽的一层 8 个：940px 下每个节点约 100px，还能露出几个字的标题；再窄就只剩包号。图从不换行，换行会让边穿过节点。</div>
+  <div class="col js-col"><div id="c4"></div></div>
+  <div class="col js-col" style="margin-top:28px"><p class="say">只有一单，照样是一张计划卡：一个节点，没有边。</p><div id="c5"></div></div>
+
+  <div class="notes">
+    <b>对照 design-judgment 的检查：</b>
+    <ul>
+      <li>这张卡回答三件事：有没有要我做的（唯一的琥珀色：等你的那个包和那一句）、在往前走吗（蓝点在跑、绿点完成）、卡在哪（红色只给关掉 / 停掉的包和被它卡住的下游）。agent 自己在答的包（情形 4 的 W10"等回答"）不是琥珀色。</li>
+      <li>没有图例：颜色就是 Swarm Out 面板今天的颜色，状态字写在节点上。没有计数行：进度就是图本身。最长链只在标题后面出现一次。</li>
+      <li>节点没有底色、没有边框、没有图标，只有点和字（悬停才有浅底）；带框的只有两种，而且都带数据：没派的虚线框、等你的琥珀描边。在跑的点是静止的。</li>
+      <li>间距两档：文字区内 ≤ 6px，区与区之间 18px；图里的行距 26px 是画边的地方，网格带间距 10px，每行最多 5 个。</li>
+      <li>Hive、Brain、仓库、验收这些每单的字段不在卡上：点节点进大卡看。卡上只留一行例外（浅色）：本机有没提交的文件没带过去。</li>
+      <li>窄节点（&lt;100px）只剩包号，但完成的带 ✓、关掉的带 –，不只靠颜色。</li>
+    </ul>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+// ── the layout (planLayout.ts in the design) ─────────────────────────────────
+const GAP = 12, FREE_GAP = 10, ROWGAP = 26, DUM = 14, MINW = 64, MAXW = 196, TITLE_FROM = 100, FULL_H = 46, COMPACT_H = 30;
+
+function planLayout(plan, W) {
+  const pk = new Map(plan.packages.map((p, i) => [p.wp, { ...p, order: i }]));
+  const down = new Map();
+  for (const p of plan.packages) for (const a of p.after) (down.get(a) || down.set(a, []).get(a)).push(p.wp);
+  const linked = (p) => p.after.length > 0 || (down.get(p.wp) || []).length > 0;
+  const free = plan.packages.filter((p) => !linked(p)).map((p) => p.wp);
+  const conn = plan.packages.filter(linked);
+  // rows: the backend's layers of the connected packages (contiguous: an upstream of a
+  // connected package is connected too)
+  const levels = [...new Set(conn.map((p) => p.layer))].sort((a, b) => a - b);
+  const rowOf = new Map(levels.map((l, i) => [l, i]));
+  const rows = levels.map(() => []);
+  for (const p of conn) rows[rowOf.get(p.layer)].push({ id: p.wp, real: true, order: pk.get(p.wp).order });
+  // edges; an edge over more than one row passes a dummy slot in each row between
+  const edges = [];
+  for (const v of conn) for (const u of v.after) {
+    const ru = rowOf.get(pk.get(u).layer), rv = rowOf.get(v.layer);
+    const via = [];
+    for (let r = ru + 1; r < rv; r++) {
+      const id = `${u}>${v.wp}#${r}`;
+      rows[r].push({ id, real: false, order: pk.get(v.wp).order + 0.5 });
+      via.push(id);
+    }
+    edges.push({ u, v: v.wp, via });
+  }
+  // order inside a row: plan order, then barycenter sweeps (down, up) x4; stable
+  const preds = new Map(), succs = new Map();
+  const link = (a, b) => { (preds.get(b) || preds.set(b, []).get(b)).push(a); (succs.get(a) || succs.set(a, []).get(a)).push(b); };
+  for (const e of edges) { const chain = [e.u, ...e.via, e.v]; for (let i = 0; i + 1 < chain.length; i++) link(chain[i], chain[i + 1]); }
+  rows.forEach((r) => r.sort((a, b) => a.order - b.order));
+  const pos = new Map();
+  const index = () => rows.forEach((r) => r.forEach((n, i) => pos.set(n.id, i)));
+  index();
+  const bary = (n, nb) => { const xs = (nb.get(n.id) || []).map((x) => pos.get(x)); return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : pos.get(n.id); };
+  for (let s = 0; s < 4; s++) {
+    for (let r = 1; r < rows.length; r++) { rows[r].sort((a, b) => (bary(a, preds) - bary(b, preds)) || (a.order - b.order)); index(); }
+    for (let r = rows.length - 2; r >= 0; r--) { rows[r].sort((a, b) => (bary(a, succs) - bary(b, succs)) || (a.order - b.order)); index(); }
+  }
+  // width: the widest row decides one node width for the whole graph
+  const need = (r, w) => r.filter((n) => n.real).length * w + r.filter((n) => !n.real).length * DUM + Math.max(0, r.length - 1) * GAP;
+  let w = MAXW;
+  for (const r of rows) {
+    const reals = r.filter((n) => n.real).length;
+    if (reals) w = Math.min(w, (W - r.filter((n) => !n.real).length * DUM - (r.length - 1) * GAP) / reals);
+  }
+  w = Math.max(MINW, Math.floor(w));
+  const compact = w < TITLE_FROM;
+  const h = compact ? COMPACT_H : FULL_H;
+  const width = Math.max(W, ...rows.map((r) => need(r, w)));
+  const box = new Map();
+  rows.forEach((r, ri) => {
+    let x = (width - need(r, w)) / 2;
+    for (const n of r) {
+      const nw = n.real ? w : DUM;
+      box.set(n.id, { x, y: ri * (h + ROWGAP), w: nw, h, real: n.real });
+      x += nw + GAP;
+    }
+  });
+  // ports: several edges into (or out of) one node spread along its edge, by the other end's x
+  const spread = (id, others, side) => {
+    const b = box.get(id), m = others.length, step = Math.min(14, (b.w * 0.6) / Math.max(1, m));
+    const sorted = [...others].sort((a, c) => box.get(a).x - box.get(c).x);
+    return new Map(sorted.map((o, i) => [o, b.x + b.w / 2 + (i - (m - 1) / 2) * step]));
+  };
+  const inPort = new Map(), outPort = new Map();
+  for (const n of box.keys()) {
+    if (!box.get(n).real) continue;
+    const firstHop = (e) => (e.via.length ? e.via[e.via.length - 1] : e.u);
+    const ins = edges.filter((e) => e.v === n);
+    inPort.set(n, spread(n, ins.map(firstHop), 'in'));
+    const outs = edges.filter((e) => e.u === n);
+    outPort.set(n, spread(n, outs.map((e) => (e.via.length ? e.via[0] : e.v)), 'out'));
+  }
+  const paths = edges.map((e) => {
+    const hops = [e.u, ...e.via, e.v];
+    const pts = [];
+    const a = box.get(e.u);
+    pts.push([outPort.get(e.u).get(hops[1]), a.y + a.h]);
+    for (const d of e.via) { const b = box.get(d); pts.push([b.x + DUM / 2, b.y]); pts.push([b.x + DUM / 2, b.y + b.h]); }
+    const z = box.get(e.v);
+    pts.push([inPort.get(e.v).get(hops[hops.length - 2]), z.y]);
+    let d = `M${pts[0][0]},${pts[0][1]}`;
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+      if (x0 === x1) { d += ` L${x1},${y1}`; continue; }
+      const k = (y1 - y0) / 2;
+      d += ` C${x0},${y0 + k} ${x1},${y1 - k} ${x1},${y1}`;
+    }
+    return { u: e.u, v: e.v, d };
+  });
+  // the packages nothing connects: a grid band of their own under the graph
+  const gh = rows.length ? rows.length * (h + ROWGAP) - ROWGAP : 0;
+  const k = Math.max(1, Math.min(free.length, 5, Math.floor((W + FREE_GAP) / (168 + FREE_GAP))));
+  const fw = Math.min(240, Math.floor((W - (k - 1) * FREE_GAP) / k));
+  free.forEach((id, i) => {
+    box.set(id, { x: (i % k) * (fw + FREE_GAP), y: (gh ? gh + ROWGAP : 0) + Math.floor(i / k) * (FULL_H + FREE_GAP), w: fw, h: FULL_H, real: true, free: true });
+  });
+  const fh = free.length ? Math.ceil(free.length / k) * (FULL_H + FREE_GAP) - FREE_GAP : 0;
+  return { box, paths, width, height: gh + (gh && fh ? ROWGAP : 0) + fh, compact };
+}
+
+// ── words and tones (stage.ts / tone.ts / PlanView, the existing ones) ────────
+function nodeLook(p) {
+  // tone of the dot, the status word (and its tone), the time on the right
+  if (p.you) return { dot: 'attention', word: p.word || '等你回答', wt: 'attention', you: true };
+  if (p.state === 'done') return { dot: 'ok', word: '完成', glyph: '✓' };
+  if (p.state === 'closed') return { dot: 'error', word: p.word || '已关闭', wt: 'error', glyph: '–' };
+  if (p.state === 'sent' && p.stage === 'stopped') return { dot: 'error', word: '已停止', wt: 'error' };
+  if (p.state === 'sent' && p.stage === 'needs_answer') return { dot: 'busy', word: '等回答' };
+  if (p.state === 'sent' && p.stage === 'awaiting') return { dot: 'busy', word: '待验收' };
+  if (p.state === 'sent') return { dot: 'busy', word: (p.word || '运行中') + (p.dispatches > 1 ? ` · 第 ${p.dispatches} 次` : '') };
+  if (p.state === 'unsure') return { dot: 'hollow-attention', word: '不确定派出去没有', wt: 'attention', ghost: true };
+  if (p.state === 'ready') return { dot: 'hollow', word: '可以派了', ghost: true };
+  if (p.state === 'upstream_closed') return { dot: 'hollow', word: `上游 ${p.closed_upstream.join('、')} 已关闭`, wt: 'error', ghost: true };
+  return { dot: 'hollow', word: `等 ${p.waits_for.join('、')}`, ghost: true };
+}
+function dotCss(t) {
+  if (t === 'hollow') return 'background:transparent;box-shadow:inset 0 0 0 1.5px var(--color-text-dim)';
+  if (t === 'hollow-attention') return 'background:transparent;box-shadow:inset 0 0 0 1.5px var(--attention)';
+  return `background:var(--${t})`;
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ── PlanGraph ────────────────────────────────────────────────────────────────
+function drawGraph(host, plan, W, onPick, openWp) {
+  const L = planLayout(plan, W);
+  const by = new Map(plan.packages.map((p) => [p.wp, p]));
+  let html = `<div class="graph" style="height:${L.height + 2}px"><div style="position:relative;width:${L.width}px;height:${L.height}px">`;
+  html += `<svg width="${L.width}" height="${L.height}">` + L.paths.map((e) => {
+    const done = by.get(e.u).state === 'done';
+    return `<path class="edge ${done ? 'done' : 'pending'}" data-u="${e.u}" data-v="${e.v}" d="${e.d}"/>`;
+  }).join('') + '</svg>';
+  for (const [id, b] of L.box) {
+    if (!b.real) continue;
+    const p = by.get(id), k = nodeLook(p);
+    const cls = ['pn', k.ghost ? 'ghost' : '', k.you ? 'you' : '', openWp === id ? 'open' : '', L.compact && !b.free ? 'compact' : ''].join(' ');
+    const tip = `${p.wp} · ${p.title}\n${k.word}${p.after.length ? `\n等 ${p.after.join('、')}` : ''}${p.mark ? `\n${p.mark}` : ''}`;
+    const mark = p.mark ? `<span class="mark" title="${esc(p.mark)}">!</span>` : '';
+    const inner = L.compact && !b.free
+      ? `<i class="dot" style="${dotCss(k.dot)}"></i><span class="so-wp">${p.wp}</span>${k.glyph ? `<span class="glyph">${k.glyph}</span>` : ''}${mark}`
+      : `<div class="l1"><i class="dot" style="${dotCss(k.dot)}"></i><span class="so-wp">${p.wp}</span><span class="t">${esc(p.title)}</span>${mark}</div>
+         <div class="l2"><span class="w ${k.wt ? 't-' + k.wt : ''}">${esc(k.word)}</span>${p.time ? `<span class="tm">${p.time}</span>` : ''}</div>`;
+    html += `<button class="${cls}" data-wp="${id}" title="${esc(tip)}" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px">${inner}</button>`;
+  }
+  html += '</div></div>';
+  host.innerHTML = html;
+  host.querySelectorAll('.pn').forEach((n) => {
+    const wp = n.dataset.wp;
+    n.addEventListener('mouseenter', () => host.querySelectorAll(`.edge[data-u="${wp}"], .edge[data-v="${wp}"]`).forEach((e) => e.classList.add('hot')));
+    n.addEventListener('mouseleave', () => host.querySelectorAll('.edge.hot').forEach((e) => e.classList.remove('hot')));
+    n.addEventListener('click', () => onPick(by.get(wp)));
+  });
+}
+
+// ── PlanCard (the chat card) ─────────────────────────────────────────────────
+function toast(text) { const t = document.getElementById('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 1800); }
+
+function verdictOf(plan) {
+  // PlanView.planVerdict: the person's wait > all done > ready > the next wait > a closed upstream > all sent
+  const you = plan.packages.filter((p) => p.you).map((p) => p.wp);
+  if (you.length) return { cls: 'you', text: `${you.join('、')} 等你处理` };
+  if (plan.packages.every((p) => p.state === 'done')) return { cls: 'quiet', text: `${plan.packages.length} 个包全部完成` };
+  const ready = plan.packages.filter((p) => p.state === 'ready').map((p) => p.wp);
+  if (ready.length) return { cls: '', text: `可派：${ready.join('、')}` };
+  const w = plan.packages.find((p) => p.state === 'waiting');
+  if (w) return { cls: '', text: `下一步：${w.wp} 等 ${w.waits_for.join('、')}` };
+  const c = plan.packages.find((p) => p.state === 'upstream_closed');
+  if (c) return { cls: '', text: `${c.wp}：上游关了（${c.closed_upstream.join('、')}）` };
+  return { cls: 'quiet', text: '所有包都已派出' };
+}
+
+function drawCompact(id, call) {
+  const host = document.getElementById(id);
+  host.innerHTML = `<div class="box compact-card" data-testid="plan-card-compact">
+    <div class="bar" style="border-bottom:${call.except ? '1px solid var(--color-border)' : '0'}"><span class="t-${call.tone}">${call.status}</span><span class="then">· 计划图在上面</span><span class="r">${call.at}</span></div>
+    ${call.except ? `<div class="except">⚠ ${esc(call.except)}</div>` : ''}
+  </div>`;
+}
+
+function drawCard(id, plan, call) {
+  const host = document.getElementById(id);
+  let openWp = null;
+  const render = () => {
+    const W = host.clientWidth - 28;
+    const v = verdictOf(plan);
+    const detailP = openWp && plan.packages.find((p) => p.wp === openWp);
+    host.innerHTML = `<div class="box" data-testid="plan-card">
+      <div class="bar"><span class="t-${call.tone}">${call.status}</span><span class="r">${call.at}</span></div>
+      <div class="head"><span class="title">${esc(plan.title)}</span><span class="meta">${plan.packages.length} 个包 · 最长链 ${plan.longest}</span>
+        <div class="verdict ${v.cls}">${esc(v.text)}</div></div>
+      <div class="graph-zone"><div class="g"></div>${detailP ? `<div class="detail"><span class="dim">${detailP.state === 'unsure' ? '不确定派出去没有：先在 Swarm Out 里看一眼，再决定是否重派' : '还没派'}</span>
+<b>任务</b>  ${esc(detailP.task || '（计划里的任务全文）')}
+<b>验收</b>  ${esc(detailP.acceptance || '（计划里的验收）')}</div>` : ''}</div>
+      ${call.except ? `<div class="except">⚠ ${esc(call.except)}</div>` : ''}
+      <div class="foot"><span class="id">计划 <span class="mono">${plan.id}</span></span><span class="sp"></span>
+        <button class="btn-sm btn-secondary">⬡ 在 Canvas 查看</button><button class="btn-sm btn-secondary">在 Swarm Out 里看</button></div>
+    </div>`;
+    drawGraph(host.querySelector('.g'), plan, W, (p) => {
+      if (['sent', 'done', 'closed'].includes(p.state) || p.you) { toast(`打开 ${p.wp} 的大卡（今天的 RunOverlay，J / K 走这份计划的包）`); return; }
+      openWp = openWp === p.wp ? null : p.wp; render();
+    }, openWp);
+  };
+  render();
+  new ResizeObserver(() => requestAnimationFrame(render)).observe(host);
+}
+
+function drawFolded(id, plan) {
+  const host = document.getElementById(id);
+  const render = () => {
+    const done = plan.packages.filter((p) => p.state === 'done').length;
+    host.innerHTML = `<section><div class="g-head"><h3>${esc(plan.title)}</h3><span class="g-progress"><b>${done}/${plan.packages.length} 完成</b> · ${plan.longest}</span><span class="g-fold">展开</span></div>
+      <div class="g-line">W8 已关闭 · 等 agent 处理</div><div class="g"></div></section>`;
+    drawGraph(host.querySelector('.g'), plan, host.clientWidth, (p) => toast(`打开 ${p.wp} 的大卡`));
+  };
+  render();
+}
+
+// ── the cases (fake data in the shape of GET /swarm-out/plans) ───────────────
+const P = (wp, title, layer, after, state, more = {}) => ({ wp, title, layer, after, state, waits_for: [], closed_upstream: [], dispatches: state === 'ready' || state === 'waiting' || state === 'upstream_closed' ? 0 : 1, ...more });
+
+const case1 = { id: 'pl_3f9a21c0', title: 'Pollinate 两个阻断项', longest: '12m', packages: [
+  P('W1', 'JS deck 导入修复', 0, [], 'sent', { time: '12m' }),
+  P('W2', '字体下载卡死', 0, [], 'sent', { time: '9m' }),
+]};
+const case2 = { id: 'pl_b009c299', title: '信任边界 r6', longest: '1h12m', packages: [
+  P('W1', '拒绝跨站写请求', 0, [], 'done', { time: '42m' }),
+  P('W2', '调用者凭证，只记日志', 0, [], 'sent', { you: true, time: '31m' }),
+  P('W3', '权限重启后的回归测试', 1, ['W1', 'W2'], 'waiting', { waits_for: ['W2'], task: '在 W1、W2 落地后的 main 上跑权限重启的回归，补 test_permission_restart.py 里缺的两种重启顺序。', acceptance: '两种重启顺序各有一条测试，revert W2 的改动时其中一条变红。' }),
+  P('W4', '关卡读系统记录', 0, [], 'sent', { time: '18m' }),
+  P('W5', '发版说明', 1, ['W4'], 'waiting', { waits_for: ['W4'] }),
+]};
+const case3 = { id: 'pl_7c41e0d2', title: 'i18n 覆盖率补齐', longest: '2h40m', packages: [
+  P('W1', '聊天页文案', 0, [], 'done', { time: '38m' }),
+  P('W2', 'Swarm Out 面板', 0, [], 'done', { time: '51m' }),
+  P('W3', '设置页', 0, [], 'done', { time: '27m' }),
+  P('W4', 'Brain Hub', 0, [], 'done', { time: '44m' }),
+  P('W5', '错误提示', 0, [], 'done', { time: '19m' }),
+  P('W6', '共享词表合并', 1, ['W1', 'W2'], 'sent', { time: '22m' }),
+  P('W7', '复数规则', 1, ['W3'], 'sent', { time: '15m' }),
+  P('W8', 'locale 键对齐脚本', 1, ['W4'], 'closed', { word: '已丢弃', time: '1h05m' }),
+  P('W9', '日期与时区格式', 1, ['W2', 'W5'], 'sent', { dispatches: 2, time: '4m' }),
+  P('W10', '英文回退检查', 2, ['W6', 'W7'], 'waiting', { waits_for: ['W6', 'W7'] }),
+  P('W11', 'CI 键检查', 2, ['W8'], 'upstream_closed', { closed_upstream: ['W8'] }),
+  P('W12', '截图回归', 2, ['W9', 'W3'], 'waiting', { waits_for: ['W9'] }),
+]};
+const names = ['解析器', '词法表', '格式化', '规则集', '缓存层', '配置读取', '报告', 'CLI', '插件接口', '并行调度', '增量模式', '忽略文件',
+  '编辑器集成', '性能基线', '文档', '迁移脚本', '发布清单', '回归集', 'CI 接入', '收尾'];
+const layer4 = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3];
+const after4 = [[], [], [], [], [], [], [], [], ['W1', 'W2'], ['W2'], ['W3', 'W4'], ['W5'], ['W6', 'W7'], ['W8'],
+  ['W9', 'W10'], ['W11'], ['W12', 'W13'], ['W14', 'W4'], ['W15', 'W16'], ['W17', 'W18']];
+const st4 = (i) => (i < 8 ? (i === 6 ? 'sent' : 'done') : i < 14 ? (i === 11 ? 'closed' : 'sent') : 'waiting');
+const case4 = { id: 'pl_e52b9a17', title: '全仓 lint 规则重写', longest: '3h20m', packages: names.map((t, i) => P(`W${i + 1}`, t, layer4[i], after4[i], st4(i), {
+  time: st4(i) === 'waiting' ? null : `${12 + i * 3}m`, you: i === 12, stage: i === 9 ? 'needs_answer' : null,
+  waits_for: st4(i) === 'waiting' ? after4[i].filter((a) => st4(Number(a.slice(1)) - 1) !== 'done') : [],
+  mark: i === 13 ? '先于 W8 完成派出' : null })) };
+const case5 = { id: 'pl_0c3d55aa', title: '发布前查一遍 CHANGELOG', longest: '6m', packages: [P('W1', 'CHANGELOG 和提交对一遍', 0, [], 'sent', { time: '6m' })] };
+
+drawCard('c1', case1, { tone: 'ok', status: '✓ 已派出 W1、W2 到 Hive', at: '16:04' });
+drawCard('c2', case2, { tone: 'ok', status: '✓ 计划已写好 · 还没派', at: '15:18' });
+drawCompact('c2b', { tone: 'ok', status: '✓ 已派出 W1、W2、W4 到 Hive', at: '15:20', except: 'W4：本机有 2 个文件没提交，没有带过去' });
+drawCard('c3', case3, { tone: 'ok', status: '↻ 重新派出 W9 · 第 2 次', at: '17:43' });
+drawFolded('c3b', case3);
+drawCard('c4', case4, { tone: 'ok', status: '✓ 已派出 W9–W14 到 Hive', at: '14:02' });
+drawCard('c5', case5, { tone: 'ok', status: '✓ 已派出 W1 到 Hive', at: '18:10' });
+
+// ── switches ─────────────────────────────────────────────────────────────────
+document.getElementById('theme').addEventListener('click', () => document.documentElement.classList.toggle('dark'));
+document.querySelectorAll('[data-w]').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('[data-w]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  document.querySelectorAll('.js-col').forEach((c) => { c.style.maxWidth = `${b.dataset.w}px`; c.style.margin = '0 auto'; });
+}));
+if (window.matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.classList.add('dark');
+</script>
+</body>
+</html>
