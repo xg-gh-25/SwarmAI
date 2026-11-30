@@ -49,7 +49,6 @@ import FileViewerPanel from '../components/file-viewer/FileViewerPanel';
 import { useCanvasHost } from '../hooks/useCanvasHost';
 import { useRateLimiter, useRateLimitCountdown } from '../hooks';
 import { useUnifiedAttachments } from '../hooks/useUnifiedAttachments';
-import { useTSCCState } from '../hooks/useTSCCState';
 import { useUnifiedTabState } from '../hooks/useUnifiedTabState';
 import { retrySend } from './chat/retrySend';
 import { draftToRestore } from './chat/draftToRestore';
@@ -380,7 +379,6 @@ export default function ChatPage() {
   // isStreaming, refs, and stream handler factories (Phase 0 extraction).
   // Tab state is now managed by useUnifiedTabState; unified hook methods
   // are passed as deps so stream handlers can read/write the Tab_Map.
-  // Called before useTSCCState so sessionId is available for TSCC.
   const {
     messages,
     setMessages,
@@ -443,10 +441,6 @@ export default function ChatPage() {
     }).catch(() => { /* keep what the opener said */ });
     return () => { alive = false; };
   }, [activeHiveSid]);
-
-  // TSCC state management — lifecycle state and UI preferences only.
-  // System prompt metadata is now delivered via SSE and managed by useChatStreamingLifecycle.
-  useTSCCState(sessionId ?? null);
 
   // ─── Voice Conversation Mode ──────────────────────────────────────
   // Derive streaming text content from the last assistant message for TTS.

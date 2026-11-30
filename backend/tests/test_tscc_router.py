@@ -2,30 +2,19 @@
 
 Tests the TSCC API endpoints defined in ``routers/tscc.py``:
 
-- ``GET  /api/chat_threads/{thread_id}/tscc``       — get state
 - ``GET  /api/chat/{session_id}/system-prompt``      — get system prompt metadata
 
-Testing methodology: unit tests with mocked TSCCStateManager
-injected via ``register_tscc_dependencies()``.
+Testing methodology: unit tests against the in-memory session registry.
 
 Key invariants verified:
 - 200 responses for valid resources
-- 404 responses for missing threads/sessions
+- a default result for a missing session
 - All response field names are snake_case
 """
 
 import re
-from datetime import datetime, timezone
-from unittest.mock import AsyncMock
 
-import pytest
 from fastapi.testclient import TestClient
-
-from schemas.tscc import (
-    TSCCContext,
-    TSCCLiveState,
-    TSCCState,
-)
 
 
 # ---------------------------------------------------------------------------
@@ -48,87 +37,6 @@ def _all_keys_snake_case(obj) -> bool:
             if not _all_keys_snake_case(item):
                 return False
     return True
-
-
-def _make_tscc_state(thread_id: str = "thread-1") -> TSCCState:
-    """Build a minimal valid TSCCState for testing."""
-    return TSCCState(
-        thread_id=thread_id,
-        project_id=None,
-        scope_type="workspace",
-        last_updated_at=datetime.now(timezone.utc).isoformat(),
-        lifecycle_state="active",
-        live_state=TSCCLiveState(
-            context=TSCCContext(
-                scope_label="Workspace: SwarmWS (General)",
-                thread_title="Test Thread",
-                mode=None,
-            ),
-        ),
-    )
-
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-@pytest.fixture()
-def mock_managers():
-    """Create mock state manager and register it."""
-    state_mgr = AsyncMock()
-
-    import routers.tscc as tscc_mod
-    tscc_mod._state_manager = state_mgr
-
-    yield state_mgr
-
-    # Reset to None after test
-    tscc_mod._state_manager = None
-
-
-# ---------------------------------------------------------------------------
-# GET /api/chat_threads/{thread_id}/tscc
-# ---------------------------------------------------------------------------
-
-class TestGetTSCCState:
-    """Tests for the GET tscc state endpoint."""
-
-    def test_returns_200_with_valid_state(self, client: TestClient, mock_managers):
-        state_mgr = mock_managers
-        state = _make_tscc_state("thread-abc")
-        state_mgr.get_state.return_value = state
-
-        resp = client.get("/api/chat_threads/thread-abc/tscc")
-
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["thread_id"] == "thread-abc"
-        assert body["lifecycle_state"] == "active"
-
-    def test_returns_default_state_for_missing_thread(self, client: TestClient, mock_managers):
-        """Missing thread returns 200 with default state (not 404).
-
-        The router intentionally returns a default empty state for
-        uninitiated threads to avoid frontend 404 console errors.
-        """
-        state_mgr = mock_managers
-        state_mgr.get_state.return_value = None
-
-        resp = client.get("/api/chat_threads/no-such-thread/tscc")
-
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["thread_id"] == "no-such-thread"
-        assert body["lifecycle_state"] == "new"
-
-    def test_response_fields_are_snake_case(self, client: TestClient, mock_managers):
-        state_mgr = mock_managers
-        state_mgr.get_state.return_value = _make_tscc_state()
-
-        resp = client.get("/api/chat_threads/thread-1/tscc")
-
-        assert resp.status_code == 200
-        assert _all_keys_snake_case(resp.json())
 
 
 # ---------------------------------------------------------------------------

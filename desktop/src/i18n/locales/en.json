@@ -4273,29 +4273,6 @@
       "rateLimitExpired": "✓ Rate limit expired — you may resume.",
       "resumingIn": "⏳ Rate limited — resuming in {{seconds}}s"
     },
-    "TSCCPanel": {
-      "lifecycle": {
-        "newThread": "New thread · Ready",
-        "active": "Updated just now",
-        "paused": "Paused · Waiting for your input",
-        "failed": "Something went wrong — see details below",
-        "cancelled": "Execution stopped · Partial progress saved",
-        "idle": "Idle · Ready for next task"
-      },
-      "justNow": "just now",
-      "minutesAgo_one": "{{count}}m ago",
-      "minutesAgo_other": "{{count}}m ago",
-      "hoursAgo_one": "{{count}}h ago",
-      "hoursAgo_other": "{{count}}h ago",
-      "daysAgo_one": "{{count}}d ago",
-      "daysAgo_other": "{{count}}d ago",
-      "regionLabel": "Thread cognitive context",
-      "fileCount_one": "{{count}} file",
-      "fileCount_other": "{{count}} files",
-      "tokens": "{{value}} tok",
-      "unpin": "Unpin panel",
-      "pin": "Pin panel"
-    },
     "ChannelConfigForm": {
       "botToken": "Bot Token",
       "botTokenPlaceholder": "xoxb-...",
@@ -4660,17 +4637,6 @@
     "SectionedExplorer": {
       "workingFiles": "Working Files",
       "noChanges": "No uncommitted changes"
-    },
-    "TSCCSnapshotCard": {
-      "ariaLabel": "Snapshot: {{reason}}",
-      "agents": "Agents",
-      "capabilities": "Capabilities",
-      "sources": "Sources",
-      "activity": "Activity",
-      "summary": "Summary",
-      "skills": "Skills: {{list}}",
-      "mcps": "MCPs: {{list}}",
-      "tools": "Tools: {{list}}"
     },
     "ToolSelector": {
       "builtInTools": "Built-in Tools",

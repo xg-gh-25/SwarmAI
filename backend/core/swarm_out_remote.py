@@ -94,7 +94,6 @@ ROUTES: tuple[Route, ...] = (
     Route("POST", "chat/compact/{sid}", body=("instructions",)),
     Route("POST", "chat/refresh/{sid}"),
     Route("GET", "chat/turn-diff", query=("git_root", "start", "end", "path")),
-    Route("GET", "chat_threads/{sid}/tscc"),
     Route("GET", "chat/{sid}/system-prompt"),
     Route("GET", "chat/{sid}/recall"),
     Route("GET", "chat/{sid}/security-scan"),

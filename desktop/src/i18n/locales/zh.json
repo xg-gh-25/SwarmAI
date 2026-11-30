@@ -4273,29 +4273,6 @@
       "rateLimitExpired": "✓ 限流已结束，可以继续了。",
       "resumingIn": "⏳ 请求太频繁，{{seconds}} 秒后继续"
     },
-    "TSCCPanel": {
-      "lifecycle": {
-        "newThread": "新对话 · 就绪",
-        "active": "刚刚更新",
-        "paused": "已暂停 · 等你输入",
-        "failed": "出了问题，详情见下方",
-        "cancelled": "已停止 · 部分进度已保存",
-        "idle": "空闲 · 可以开始下一个任务"
-      },
-      "justNow": "刚刚",
-      "minutesAgo_one": "{{count}} 分钟前",
-      "minutesAgo_other": "{{count}} 分钟前",
-      "hoursAgo_one": "{{count}} 小时前",
-      "hoursAgo_other": "{{count}} 小时前",
-      "daysAgo_one": "{{count}} 天前",
-      "daysAgo_other": "{{count}} 天前",
-      "regionLabel": "对话认知上下文",
-      "fileCount_one": "{{count}} 个文件",
-      "fileCount_other": "{{count}} 个文件",
-      "tokens": "{{value}} tok",
-      "unpin": "取消固定面板",
-      "pin": "固定面板"
-    },
     "ChannelConfigForm": {
       "botToken": "Bot Token",
       "botTokenPlaceholder": "xoxb-...",
@@ -4660,17 +4637,6 @@
     "SectionedExplorer": {
       "workingFiles": "改动中的文件",
       "noChanges": "没有未提交的改动"
-    },
-    "TSCCSnapshotCard": {
-      "ariaLabel": "快照：{{reason}}",
-      "agents": "Agent",
-      "capabilities": "能力",
-      "sources": "来源",
-      "activity": "活动",
-      "summary": "摘要",
-      "skills": "Skills：{{list}}",
-      "mcps": "MCP：{{list}}",
-      "tools": "工具：{{list}}"
     },
     "ToolSelector": {
       "builtInTools": "内置工具",

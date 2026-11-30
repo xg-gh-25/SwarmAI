@@ -1,20 +1,15 @@
 /**
  * TSCC (Thread-Scoped Cognitive Context) API service.
  *
- * Provides methods to fetch live TSCC state and system prompt metadata.
+ * Provides methods to fetch system prompt metadata, recall snapshots and
+ * security scans.
  * Handles snake_case → camelCase conversion per the API naming convention.
  *
  * Key exports:
- * - ``toCamelCase``                — Convert snake_case TSCCState to camelCase
- * - ``getTSCCState``               — Fetch current TSCC state for a thread
  * - ``getSystemPromptMetadata``    — Fetch system prompt metadata for a session
  */
 
 import type {
-  TSCCActiveCapabilities,
-  TSCCLiveState,
-  TSCCSource,
-  TSCCState,
   SystemPromptMetadata,
   ProjectAgentFact,
   RecallSnapshot,
@@ -24,76 +19,8 @@ import api from './api';
 import { remotePath } from './remoteSession';
 
 // ---------------------------------------------------------------------------
-// snake_case → camelCase converters
+// snake_case → camelCase converters and API methods
 // ---------------------------------------------------------------------------
-
-/** Convert a snake_case active_capabilities object to camelCase. */
-function capabilitiesToCamelCase(
-  data: Record<string, unknown>,
-): TSCCActiveCapabilities {
-  return {
-    skills: (data.skills as string[]) ?? [],
-    mcps: (data.mcps as string[]) ?? [],
-    tools: (data.tools as string[]) ?? [],
-  };
-}
-
-/** Convert a snake_case source object to camelCase TSCCSource. */
-function sourceToCamelCase(data: Record<string, unknown>): TSCCSource {
-  return {
-    path: data.path as string,
-    origin: data.origin as string,
-  };
-}
-
-/** Convert a snake_case live_state object to camelCase TSCCLiveState. */
-function liveStateToCamelCase(
-  data: Record<string, unknown>,
-): TSCCLiveState {
-  const ctx = data.context as Record<string, unknown>;
-  return {
-    context: {
-      scopeLabel: ctx.scope_label as string,
-      threadTitle: ctx.thread_title as string,
-      mode: (ctx.mode as string) ?? undefined,
-    },
-    activeAgents: (data.active_agents as string[]) ?? [],
-    activeCapabilities: capabilitiesToCamelCase(
-      (data.active_capabilities as Record<string, unknown>) ?? {},
-    ),
-    whatAiDoing: (data.what_ai_doing as string[]) ?? [],
-    activeSources: (
-      (data.active_sources as Record<string, unknown>[]) ?? []
-    ).map(sourceToCamelCase),
-    keySummary: (data.key_summary as string[]) ?? [],
-  };
-}
-
-/**
- * Convert a snake_case TSCCState API response to a camelCase TSCCState.
- */
-export function toCamelCase(data: Record<string, unknown>): TSCCState {
-  return {
-    threadId: data.thread_id as string,
-    projectId: (data.project_id as string) ?? null,
-    scopeType: data.scope_type as TSCCState['scopeType'],
-    lastUpdatedAt: data.last_updated_at as string,
-    lifecycleState: data.lifecycle_state as TSCCState['lifecycleState'],
-    liveState: liveStateToCamelCase(
-      data.live_state as Record<string, unknown>,
-    ),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// API methods
-// ---------------------------------------------------------------------------
-
-/** Fetch the current TSCC state for a thread. */
-export async function getTSCCState(threadId: string): Promise<TSCCState> {
-  const response = await api.get(remotePath(threadId, `/chat_threads/${threadId}/tscc`));
-  return toCamelCase(response.data as Record<string, unknown>);
-}
 
 /** snake_case → camelCase for system prompt metadata.
  *

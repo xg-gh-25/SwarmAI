@@ -1425,14 +1425,6 @@ async def lifespan(app: FastAPI):
     else:
         logger.debug("Settings router already configured (skipping overwrite)")
 
-    # Wire up TSCC state manager for the tscc router
-    from core.tscc_state_manager import TSCCStateManager
-    from routers.tscc import register_tscc_dependencies
-
-    _tscc_state_manager = TSCCStateManager()
-    register_tscc_dependencies(_tscc_state_manager)
-    logger.info("TSCC state manager initialized")
-
     # Kill ALL leftover claude CLI processes from previous instance.
     # At startup, no claude processes should be running — any that exist are
     # zombies from a crash or unclean shutdown. These hold vnodes and can

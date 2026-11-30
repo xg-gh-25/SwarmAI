@@ -1556,68 +1556,6 @@ export interface ThreadBindResponse {
   contextVersion: number;
 }
 
-// ============== TSCC (Thread-Scoped Cognitive Context) Types ==============
-
-/** Thread lifecycle state tracking execution phase. */
-export type ThreadLifecycleState = 'new' | 'active' | 'paused' | 'failed' | 'cancelled' | 'idle';
-
-/** Operational scope: workspace-level or project-level. */
-export type ScopeType = 'workspace' | 'project';
-
-/** Scope and thread metadata for the Current Context module. */
-export interface TSCCContext {
-  scopeLabel: string;
-  threadTitle: string;
-  mode?: string;
-}
-
-/** Grouped capability lists activated during thread execution. */
-export interface TSCCActiveCapabilities {
-  skills: string[];
-  mcps: string[];
-  tools: string[];
-}
-
-/** A source file or material referenced during execution. */
-export interface TSCCSource {
-  path: string;
-  origin: string;
-}
-
-/** Live cognitive state for a single thread. */
-export interface TSCCLiveState {
-  context: TSCCContext;
-  activeAgents: string[];
-  activeCapabilities: TSCCActiveCapabilities;
-  whatAiDoing: string[];
-  activeSources: TSCCSource[];
-  keySummary: string[];
-}
-
-/** Full TSCC state for a chat thread. */
-export interface TSCCState {
-  threadId: string;
-  projectId: string | null;
-  scopeType: ScopeType;
-  lastUpdatedAt: string;
-  lifecycleState: ThreadLifecycleState;
-  liveState: TSCCLiveState;
-}
-
-/** Point-in-time capture of TSCC state, stored as JSON file. */
-export interface TSCCSnapshot {
-  snapshotId: string;
-  threadId: string;
-  timestamp: string;
-  reason: string;
-  lifecycleState: ThreadLifecycleState;
-  activeAgents: string[];
-  activeCapabilities: TSCCActiveCapabilities;
-  whatAiDoing: string[];
-  activeSources: TSCCSource[];
-  keySummary: string[];
-}
-
 // ============== System Prompt Metadata Types ==============
 
 /** Metadata for a single context file loaded into the system prompt. */

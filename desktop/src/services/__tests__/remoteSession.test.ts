@@ -15,7 +15,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import api from '../api';
 import { chatService } from '../chat';
 import { canvasSessionService } from '../canvasSession';
-import { getTSCCState, getSystemPromptMetadata, getRecallSnapshot, getSecurityScan } from '../tscc';
+import { getSystemPromptMetadata, getRecallSnapshot, getSecurityScan } from '../tscc';
 import { getApiBaseUrl } from '../tauri';
 import {
   setRemote, isRemote, remotePath, remoteWrite, relayClientId, startRelay, stopRelay,
@@ -124,8 +124,6 @@ const ROWS: Row[] = [
     call: (s) => chatService.getTurnDiff({ gitRoot: '/r', start: 'a', end: 'b', path: 'x.ts', sessionId: s }),
     local: () => ['/chat/turn-diff', { params: { git_root: '/r', start: 'a', end: 'b', path: 'x.ts' }, validateStatus: expect.any(Function) }],
     path: () => '/chat/turn-diff' },
-  { name: 'tscc getTSCCState', verb: 'get', call: (s) => getTSCCState(s),
-    local: (s) => [`/chat_threads/${s}/tscc`], path: (s) => `/chat_threads/${s}/tscc` },
   { name: 'tscc getSystemPromptMetadata', verb: 'get', call: (s) => getSystemPromptMetadata(s),
     local: (s) => [`/chat/${s}/system-prompt`], path: (s) => `/chat/${s}/system-prompt` },
   { name: 'tscc getRecallSnapshot', verb: 'get', call: (s) => getRecallSnapshot(s),

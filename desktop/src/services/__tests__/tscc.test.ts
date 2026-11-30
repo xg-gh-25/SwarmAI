@@ -2,8 +2,6 @@
  * Unit tests for the TSCC API service.
  *
  * Tests the TSCC service layer including:
- * - ``toCamelCase`` snake_case → camelCase conversion for TSCCState
- * - ``getTSCCState`` URL construction and response mapping
  * - ``getSystemPromptMetadata`` URL construction and response mapping
  *
  * Testing methodology: unit tests with mocked axios API layer.
@@ -20,39 +18,11 @@ vi.mock('../api', () => ({
 }));
 
 import {
-  toCamelCase,
-  getTSCCState,
   getSystemPromptMetadata,
 } from '../tscc';
 import api from '../api';
 
 // --- Sample snake_case backend responses ---
-
-const sampleBackendState = {
-  thread_id: 'thread-abc',
-  project_id: null,
-  scope_type: 'workspace',
-  last_updated_at: '2026-02-26T10:00:00Z',
-  lifecycle_state: 'active',
-  live_state: {
-    context: {
-      scope_label: 'Workspace: SwarmWS (General)',
-      thread_title: 'Test Thread',
-      mode: null,
-    },
-    active_agents: ['SwarmAgent'],
-    active_capabilities: {
-      skills: ['code-review'],
-      mcps: ['filesystem'],
-      tools: ['read_file'],
-    },
-    what_ai_doing: ['Analyzing code'],
-    active_sources: [
-      { path: 'src/main.py', origin: 'Project' },
-    ],
-    key_summary: ['Initial analysis complete'],
-  },
-};
 
 const sampleSystemPromptMetadata = {
   files: [
@@ -67,82 +37,6 @@ const sampleSystemPromptMetadata = {
 describe('TSCC Service - Unit Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-  });
-
-  // ---------------------------------------------------------------
-  // toCamelCase
-  // ---------------------------------------------------------------
-  describe('toCamelCase', () => {
-    it('should convert all top-level snake_case fields', () => {
-      const result = toCamelCase(sampleBackendState);
-      expect(result.threadId).toBe('thread-abc');
-      expect(result.projectId).toBeNull();
-      expect(result.scopeType).toBe('workspace');
-      expect(result.lastUpdatedAt).toBe('2026-02-26T10:00:00Z');
-      expect(result.lifecycleState).toBe('active');
-    });
-
-    it('should convert nested live_state fields', () => {
-      const result = toCamelCase(sampleBackendState);
-      const ls = result.liveState;
-      expect(ls.context.scopeLabel).toBe('Workspace: SwarmWS (General)');
-      expect(ls.context.threadTitle).toBe('Test Thread');
-      expect(ls.context.mode).toBeUndefined();
-      expect(ls.activeAgents).toEqual(['SwarmAgent']);
-      expect(ls.whatAiDoing).toEqual(['Analyzing code']);
-      expect(ls.keySummary).toEqual(['Initial analysis complete']);
-    });
-
-    it('should convert nested active_capabilities', () => {
-      const result = toCamelCase(sampleBackendState);
-      const caps = result.liveState.activeCapabilities;
-      expect(caps.skills).toEqual(['code-review']);
-      expect(caps.mcps).toEqual(['filesystem']);
-      expect(caps.tools).toEqual(['read_file']);
-    });
-
-    it('should convert nested active_sources', () => {
-      const result = toCamelCase(sampleBackendState);
-      expect(result.liveState.activeSources).toEqual([
-        { path: 'src/main.py', origin: 'Project' },
-      ]);
-    });
-
-    it('should handle empty arrays gracefully', () => {
-      const data = {
-        ...sampleBackendState,
-        live_state: {
-          ...sampleBackendState.live_state,
-          active_agents: [],
-          active_sources: [],
-          key_summary: [],
-          what_ai_doing: [],
-        },
-      };
-      const result = toCamelCase(data);
-      expect(result.liveState.activeAgents).toEqual([]);
-      expect(result.liveState.activeSources).toEqual([]);
-    });
-  });
-
-  // ---------------------------------------------------------------
-  // getTSCCState
-  // ---------------------------------------------------------------
-  describe('getTSCCState', () => {
-    it('should call GET with correct URL', async () => {
-      vi.mocked(api.get).mockResolvedValue({ data: sampleBackendState });
-      await getTSCCState('thread-xyz');
-      expect(api.get).toHaveBeenCalledWith('/chat_threads/thread-xyz/tscc');
-    });
-
-    it('should return camelCase TSCCState', async () => {
-      vi.mocked(api.get).mockResolvedValue({ data: sampleBackendState });
-      const result = await getTSCCState('thread-abc');
-      expect(result.threadId).toBe('thread-abc');
-      expect(result.liveState.context.scopeLabel).toBe(
-        'Workspace: SwarmWS (General)',
-      );
-    });
   });
 
   // ---------------------------------------------------------------
