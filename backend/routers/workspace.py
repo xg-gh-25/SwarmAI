@@ -57,6 +57,11 @@ async def ensure_workspace_exists(agent_id: str, workspace_root: Path, base_path
         # User-selected path doesn't exist - can't auto-create
         raise HTTPException(status_code=404, detail=f"Directory not found: {base_path}")
 
+    # Auto-create workspace directory
+    logger.info(f"Auto-creating missing workspace directory for agent {agent_id}")
+    workspace_root.mkdir(parents=True, exist_ok=True)
+    logger.info(f"Workspace directory created: {workspace_root}")
+
 
 def _cdf_revision(path: Path) -> str:
     """Use WRITER's revision helper; hash locally until that module lands."""
@@ -75,10 +80,6 @@ def _cdf_is_governed(path: Path) -> bool:
     except ModuleNotFoundError:
         return False
 
-    # Auto-create workspace directory
-    logger.info(f"Auto-creating missing workspace directory for agent {agent_id}")
-    workspace_root.mkdir(parents=True, exist_ok=True)
-    logger.info(f"Workspace directory created: {workspace_root}")
 
 # File size limits
 MAX_TEXT_FILE_SIZE = 1 * 1024 * 1024  # 1MB for text files
