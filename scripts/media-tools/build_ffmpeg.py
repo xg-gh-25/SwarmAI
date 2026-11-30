@@ -153,6 +153,20 @@ def macos_deployment_target(conf: Path = TAURI_CONF) -> str:
     return str(value)
 
 
+#: the oldest macOS that runs on Apple silicon: an arm64 Mach-O always records at least this, whatever
+#: -mmacosx-version-min asks for, and no Apple-silicon Mac runs an older system
+ARM64_MACOS_FLOOR = "11.0"
+
+
+def deployment_for(target: dict, app_minimum: str) -> str:
+    """The macOS a build of *target* is made for: the app's oldest supported macOS, raised to
+    ARM64_MACOS_FLOOR for an Apple-silicon build (a 10.15 floor on arm64 would refuse every build)."""
+    if target.get("arch") != "arm64":
+        return app_minimum
+    as_list = lambda v: [int(x) for x in v.split(".")]  # noqa: E731
+    return max(app_minimum, ARM64_MACOS_FLOOR, key=as_list)
+
+
 def build_files_digest(repo: Path = REPO) -> str:
     """One SHA-256 over the scripts, the self-test fixture and the pins a build was made with."""
     h = hashlib.sha256()
@@ -738,7 +752,7 @@ def build(target: str, out: Path, work: Path, downloads: Path, jobs: int, *, def
     pins = pins or load_pins()
     check_host(target)
     t = TARGETS[target]
-    deployment = macos_deployment_target() if t["os"] == "darwin" else None
+    deployment = deployment_for(t, macos_deployment_target()) if t["os"] == "darwin" else None
     tools, prefix, src = work / "tools" / "bin", work / "prefix", work / "src"
     for d in (tools, prefix, src):
         d.mkdir(parents=True, exist_ok=True)

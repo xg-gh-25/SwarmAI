@@ -557,3 +557,12 @@ def test_release_writes_the_manifest_the_product_reads(tmp_path):
     assert pin.archives[0].url.endswith(f"/releases/download/{B.mirror_tag(arm['release'])}/{arm['file']}")
     assert M.mirror_tag("9.1") == B.mirror_tag("9.1")
     assert B.load_pins()["repo"] == M.RELEASE_REPO
+
+
+@pytest.mark.parametrize("arch,app_minimum,want", [
+    ("arm64", "10.15", "11.0"),   # no Apple-silicon Mac runs older than 11: a 10.15 floor refused every build
+    ("arm64", "12.3", "12.3"),    # the app's own floor wins when it is newer
+    ("x64", "10.15", "10.15"),    # an Intel build keeps the app's floor
+])
+def test_the_macos_build_target_is_the_apps_floor_raised_to_apple_silicons(arch, app_minimum, want):
+    assert B.deployment_for({"os": "darwin", "arch": arch}, app_minimum) == want
