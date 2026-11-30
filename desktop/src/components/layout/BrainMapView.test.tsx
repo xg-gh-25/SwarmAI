@@ -53,7 +53,7 @@ const DETAIL = {
     { key: 'delivery', members: [{ path: 'bindings.yaml', gitStatus: 'clean' }], entries: [], completeNotBroken: false },
   ],
 };
-const KNOWLEDGE = { brain: 'P', since: 'week', layers: [], gaps: [], counts: { week: 1, all: 4 },
+const KNOWLEDGE = { brain: 'P', since: 'week', layers: [], counts: { week: 1, all: 4 },
   withdrawn: { count: 0, items: [] } };
 const EVAL = {
   project: 'P', computed_at: '2026-11-01T04:00:00Z', window_days: 30,
@@ -65,7 +65,6 @@ const EVAL = {
       rel: 'Projects/P/2-understanding/TECH.md', line: 7 }],
     flagged_total: 1, entries: 1931,
     duplicates: { groups: 0, extra: 0, shown: [] },
-    gaps: { open: 93, oldest_days: 2, oldest_title: 'Old gap' },
   },
   used: {
     min_sample: 10, runs: 8, citing: 3, rate: null, since: '2026-10-25T00:00:00Z',
@@ -199,7 +198,7 @@ describe('BrainMapView', () => {
     expect(top.textContent).toContain('target 90% · 37 scored, since 10-29');
     expect(screen.getByTestId('bm-eval-top-used').textContent).toContain('3 / 8');
     expect(screen.getByTestId('bm-eval-top-used').textContent).toContain('too few to rate (8)');
-    expect(screen.getByTestId('bm-eval-gaps').textContent).toContain('93 · oldest 2 d');
+    expect(screen.queryByTestId('bm-eval-gaps')).toBeNull();
     expect(screen.getByTestId('bm-eval-written-used').textContent).toContain('nothing written 14 days ago yet');
     // an entry to handle opens its file in the Canvas
     fireEvent.click(screen.getByTestId('bm-eval-flag-cand-w.unit'));
@@ -218,7 +217,7 @@ describe('BrainMapView', () => {
 
   it('Eval: a store nobody could read says not measured, a small sample says too few, never a number', () => {
     evalData = { ...EVAL,
-      health: { ...EVAL.health, rate: null, scored: null, counts: null, flagged: [], duplicates: null, gaps: null, entries: null },
+      health: { ...EVAL.health, rate: null, scored: null, counts: null, flagged: [], duplicates: null, entries: null },
       used: { ...EVAL.used, runs: 0, citing: 0, shown: [], missed: null, missed_total: null, written_used: null } };
     render(<BrainEvalView name="P" />);
     expect(screen.getByTestId('bm-eval-top-health').textContent).toContain('not measured');

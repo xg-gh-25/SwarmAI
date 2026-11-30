@@ -16,7 +16,7 @@ import pytest
 from tests.pipeline_v1_rig import SWARM, Rig
 
 pytestmark = pytest.mark.timeout(300)
-REFLECT = {"delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}
+REFLECT = {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}
 
 
 @pytest.fixture

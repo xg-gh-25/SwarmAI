@@ -120,7 +120,7 @@ export function CdfGuideline() {
   const landed = useQuery({ queryKey: ['ingestion', 'landed', '7d'], queryFn: () => ingestionService.landed('7d'), staleTime: 60_000 });
   const kinds: Array<[string, string]> = [
     [say('Lesson', '经验'), say('Principles, corrections, decisions, practices, pitfalls. The only kind that compounds.', '原则、纠正、决定、做法、坑。唯一会复利的一类。')],
-    [say('Gap', '缺口'), say('A weak point still open; closed when an event says it is done.', '还没解决的薄弱点，有事件说做完了才关闭。')],
+    [say('ToDo', '待办'), say('Work a run or a Hive session left for later; it goes to your ToDos, never into a Brain.', '一个 run 或 Hive 会话留到以后做的事；进你的待办，不进大脑。')],
     [say('Event', '事件'), say('What happened and what it changed, summarised by month.', '发生了什么、改变了什么，按月汇总。')],
     [say('Reference', '参考'), say('A document or link worth keeping; recalled, never treated as judgment.', '值得留的文档和链接，能召回，不当判断。')],
   ];
@@ -128,9 +128,10 @@ export function CdfGuideline() {
     [say('About you', '关于你'), say('preference → Steering · profile → User · environment → Tools', '偏好 → Steering · 画像 → User · 环境 → Tools')],
     [say('About the agent', '关于 agent'), say('a correction or a competence → Evolution', '纠正、能力 → Evolution')],
     [say('True anywhere', '处处成立'), 'Memory'],
-    [say('About a project', '关于某个项目'), say('decision → PROJECT · product → PRODUCT · building → TECH · lessons and gaps → IMPROVEMENT', '决定 → PROJECT · 产品 → PRODUCT · 构建 → TECH · 经验和缺口 → IMPROVEMENT')],
+    [say('About a project', '关于某个项目'), say('decision → PROJECT · product → PRODUCT · building → TECH · lessons → IMPROVEMENT', '决定 → PROJECT · 产品 → PRODUCT · 构建 → TECH · 经验 → IMPROVEMENT')],
     [say('No such project', '项目不存在'), say('the General Brain, by subject', '公共大脑，按主题')],
     [say('An event · a reference', '事件 · 参考'), say('Timeline · Library', '时间线 · Library')],
+    [say('A ToDo', '待办'), say('your ToDos, saying which run or Hive it came from', '你的待办，写明来自哪个 run 或 Hive')],
   ];
   const rules = [
     say('The agent that was there decides the meaning; code only checks facts.', '在场的 agent 判断含义，代码只核对事实。'),

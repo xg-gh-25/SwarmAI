@@ -69,7 +69,7 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
           {**lesson, "title": "Same one", "same": "aa11 | Compaction thresholds"}, IMPROVEMENT)
     _seed(conn, 4, "S2", "rejected", "already_exists", {**lesson, "title": "Known one"}, IMPROVEMENT)
     _seed(conn, 5, "S6", "rejected", "project_outside_brain",
-          {"kind": "gap", "gap_kind": "debt", "title": "Gap", "what": "x",
+          {"kind": "todo", "title": "Gap", "what": "x", "next_step": "y",
            "scope": "project:CNTech IVT Tenets"}, None, source_ref=f"hive:run?token={_SECRET}")
     _seed(conn, 6, "S2", "rejected", "speculative", {**lesson, "title": "Old judge"}, IMPROVEMENT)
     _seed(conn, 7, "S2", "written", "new",
@@ -116,7 +116,7 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     ("rejected", "withdrawn", "withdrawn"), ("rejected", "older_than_existing", "older"),
     ("rejected", "noisy", "basic"), ("rejected", "credentialed_url", "basic"),
     ("rejected", "project_outside_brain", "place"), ("rejected", "unknown_project", "no_project"),
-    ("rejected", "gap_without_project", "no_project"), ("rejected", "discarded_backlog", "backlog"),
+    ("rejected", "todo_without_project", "no_project"), ("rejected", "discarded_backlog", "backlog"),
     ("rejected", "speculative", "retired"), ("rejected", "something_new", "other"),
     ("deferred", "missing_section", "waiting"), ("failed_poison", None, "failed"),
     ("expired_unprocessed", "expired_unprocessed", "expired"),
@@ -173,7 +173,7 @@ def test_units_filter_and_read_whole(db: Path):
     assert adds["moved_from"] == "EVOLUTION"
     assert by_title["Same one"]["relation"] == "same"
     assert by_title["Check where units landed"]["text"] == "Search the stores for the title. " * 40
-    assert by_title["Gap"]["type"] == "debt" and by_title["Gap"]["group"] == "place"
+    assert by_title["Gap"]["kind"] == "todo" and by_title["Gap"]["group"] == "place"
     memory = by_title["Same as memory"]
     assert (memory["store"], memory["path"], memory["project"]) == ("MEMORY", ".context/MEMORY.md", None)
     assert by_title["You withdrew it"]["group"] == "withdrawn"

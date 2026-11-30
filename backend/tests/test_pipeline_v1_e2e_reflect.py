@@ -23,7 +23,7 @@ def test_the_agent_cannot_complete_reflect_and_the_landing_does(rig):
     r = rig("direct")
     r.create()
     r.drive(until="deliver")
-    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}))
+    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     out = r.v1("reflect-complete")
     assert out.get("ok") is not True                       # the command is gone
     # the landing's own command runs REFLECT before it returns (standalone §4.6)
@@ -40,7 +40,7 @@ def test_measuring_after_the_daemon_completed_reflect_refreshes_the_final_audit(
     r = rig("direct")
     r.create()
     r.drive(until="deliver")
-    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}))
+    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     r.v1("land", "--message", "fix: swap the operands\n\nCo-Authored-By: Swarm <swarm@swarmai.dev>")
     reflect_job.process_run(r.engine())
     engine = r.engine()

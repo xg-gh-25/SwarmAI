@@ -51,7 +51,7 @@ def test_a_red_at_base_command_lands_and_the_report_lists_it_apart(rig):
     out = r.v1("stage-complete", "--artifact", r.artifact("red", _red_report(r)))
     assert out.get("ok") is True and r.state()["stage"] == "deliver", out
     r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {
-        "delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}))
+        "delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     r.v1("land", "--message", "fix: swap the operands" + SWARM)
     assert r.state().get("landing") == "landed"
     report = (r.engine().run_dir / "REPORT.md").read_text()
@@ -78,7 +78,7 @@ def test_base_tree_is_the_base_outside_the_workspace_and_goes_with_the_worktree(
     assert r.v1("base-tree", "--repo", "nope").get("ok") is False
     r.v1("stage-complete", "--artifact", r.artifact("t", r.report()))
     r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {
-        "delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}))
+        "delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     r.v1("land", "--message", "fix: swap the operands" + SWARM)
     assert r.state().get("landing") == "landed"
     assert not path.exists(), "the worktree release removes the run's base copy"

@@ -128,18 +128,16 @@ def test_routing_touches_no_filesystem_from_a_read_only_cwd(tmp_path, monkeypatc
 
 
 def test_open_work_is_no_cdf_unit():
-    """Design 2026-10-31-continue-lookback-todo D2: work left for later is not a CDF
-    unit, so a follow_up gap and an event's follow_up field are refused; the other gap
-    kinds stay."""
+    """Design 2026-10-31-continue-lookback-todo D2, 2026-11-30-cdf-gaps-out-of-ddd §2.1: an
+    event carries no open work, and the gap kind is gone (work left for later is a todo)."""
     import pydantic
     import pytest as _pytest
     from core.ingestion import contracts_v2 as C
     base = {"kind": "gap", "scope": "project:P", "title": "t", "what": "w", "proposed_next": "n",
             "evidence": ["event:e1"]}
-    for kind in ("debt", "risk", "deferred_finding", "process_issue"):
-        assert C.SOURCE_UNIT.validate_python({**base, "gap_kind": kind}).gap_kind == kind
-    with _pytest.raises(pydantic.ValidationError):
-        C.SOURCE_UNIT.validate_python({**base, "gap_kind": "follow_up"})
+    for kind in ("debt", "risk", "deferred_finding", "process_issue", "follow_up"):
+        with _pytest.raises(pydantic.ValidationError):
+            C.SOURCE_UNIT.validate_python({**base, "gap_kind": kind})
     event = {"kind": "event", "when": "2026-10-31", "title": "t", "what": "w", "outcome": "o",
              "evidence": ["event:e1"]}
     C.SOURCE_UNIT.validate_python(event)
@@ -154,6 +152,6 @@ def test_open_work_is_no_cdf_unit():
 
 def test_the_review_prompt_sends_next_steps_to_todos_not_gaps():
     from core.ingestion.sources import s7_review
-    prompt = " ".join(s7_review.build_prompt(("cognition", "gap", "event"), {}, "", "record").split())
-    assert "the session's own activity summary makes them ToDos" in prompt
-    assert "what is left open as gaps" not in prompt
+    prompt = " ".join(s7_review.build_prompt(("cognition", "event"), {}, "", "record").split())
+    assert "the session's own activity row says where it stopped" in prompt
+    assert " gap" not in prompt

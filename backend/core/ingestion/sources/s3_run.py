@@ -5,7 +5,8 @@
   anchors), so it is enqueued deterministically, in the landing command, with no LLM.
   It is the one door for the run's work: the after-session review (S7) of the session
   that created the run leaves the run's rows to it (``run_coverage``).
-  An event's ``closes`` (the gaps it fixed) stays only when the run landed code.
+  Its ``open_work`` todos become ToDos (the writer's TODO destination); an override
+  stays only when the run landed code.
 - ``extract_human_answers``: the trusted pass. Only person-authored text on
   ``human_answer`` events (an optional annotation, a pipeline human-loop dependency)
   is extracted, with the LLM extractor; option ids and agent-written option labels are
@@ -24,7 +25,8 @@ from . import common
 from .extract_llm import EXTRACTOR_VERSION
 
 logger = logging.getLogger(__name__)
-_ALLOWED = ("cognition", "event", "gap", "reference")
+# what a person's answer in the run may carry: a "do this later" in their words is a todo
+_ALLOWED = ("cognition", "event", "todo", "reference")
 
 
 def _roots(engine: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -59,29 +61,6 @@ def _snapshot(engine: Any) -> dict[str, Any]:
 
 
 LANDED = ("landed", "human_override")
-
-
-def _drop_closes_unless_landed(engine: Any, units: list[Any]) -> list[Any]:
-    """An event keeps only the ``closes`` ids that are open gaps of the run's project,
-    and none when the run landed no code (it fixed nothing; design
-    2026-10-30-cdf-gap-lifecycle §3). Checked again here, not only at prepare: whether
-    the run landed is known only now, and a gap may have closed since. The dropped ids
-    are logged."""
-    from core.ingestion import gaps
-    landing = (engine.projection() or {}).get("landing")
-    allowed = gaps.open_gap_ids(engine.project) if landing in LANDED else set()
-    out = []
-    for unit in units:
-        closes = getattr(unit, "closes", None) or []
-        if not closes:
-            out.append(unit)
-            continue
-        kept = [gap for gap in closes if gap in allowed]
-        if kept != closes:
-            logger.info("S3 %s (%s): closes ignored %s", engine.run_id, landing,
-                        sorted(set(closes) - set(kept)))
-        out.append(unit.model_copy(update={"closes": kept or None}))
-    return out
 
 
 def _drop_overrides_unless_landed(engine: Any, units: list[Any]) -> list[Any]:
@@ -124,8 +103,6 @@ def enqueue_report(engine: Any) -> list[Any]:
     The read set is every root registered for the run (anti selective citation, §9)."""
     _anchors, root_ids = _roots(engine)
     units, invalid = report_units(engine.read_reflect_report())
-    if any(getattr(unit, "closes", None) for unit in units):
-        units = _drop_closes_unless_landed(engine, units)
     if any(getattr(unit, "overrides", None) for unit in units):
         units = _drop_overrides_unless_landed(engine, units)
     attempt = api_v2.ExtractionAttempt(

@@ -80,7 +80,7 @@ def test_review_health_counts_a_withdrawal_recorded_in_production_shape(cdf_env)
     assert (out["agent_self_written"], out["agent_self_withdrawn"]) == (2, 1)
 
 
-# I6 ── what the user withdrew does not come back; a closed gap that recurs is written again
+# I6 ── what the user withdrew does not come back; a closed entry that recurs is written again
 
 from tests.test_cdf_refactor import _cog, _hits, _row, _ws, user_words  # noqa: E402,F401
 from core.ingestion import pipeline_v2  # noqa: E402
@@ -125,7 +125,7 @@ def test_a_unit_declared_against_a_withdrawn_entry_is_refused(tmp_path, user_wor
 
 
 @pytest.mark.parametrize("relation", ["same", "adds"])
-def test_a_closed_gap_that_recurs_is_written_again(tmp_path, user_words, monkeypatch, relation):
+def test_a_closed_entry_that_recurs_is_written_again(tmp_path, user_words, monkeypatch, relation):
     _withdrawn(monkeypatch, status="closed")
     decision = run_unit_v2(_row(_cog_like(**{relation: _withdrawn_ref()})), _ws(tmp_path))
     assert (decision.decision, decision.reason) == ("write", "new")
@@ -152,8 +152,8 @@ def test_withdrawn_records_are_read_from_the_write_journal(cdf_env):
 
 # I5 / I7 ── a finished item leaves the main file; CDF never withdraws an entry on its own
 
-def test_ticked_entries_are_withdrawn_as_done_or_closed(cdf_env):
-    from core.ingestion import gaps, withdrawn
+def test_ticked_entries_are_withdrawn_as_done(cdf_env):
+    from core.ingestion import main_files, withdrawn
     from core.ingestion.api import connect_ro
     path = cdf_env["workspace"] / "Projects/P/2-understanding/PROJECT.md"
     path.write_text("# Project\n\n## Open Items\n\n"
@@ -165,7 +165,7 @@ def test_ticked_entries_are_withdrawn_as_done_or_closed(cdf_env):
     imp.write_text("# Improvement\n\n## What to Watch For\n\n"
                    "- [x] **Tab refresh** fixed. gap kind: follow_up <!-- cand:cand-g1.unit -->\n",
                    encoding="utf-8")
-    assert gaps.withdraw_ticked(cdf_env["workspace"], files=[path, imp]) == 2
+    assert main_files.withdraw_ticked(cdf_env["workspace"], files=[path, imp]) == 2
     text = path.read_text(encoding="utf-8")
     assert "Ship the export" not in text and "Keep exports small" in text
     assert "Parent item" in text and "child still open" in text     # an open sub-item keeps it
@@ -175,8 +175,8 @@ def test_ticked_entries_are_withdrawn_as_done_or_closed(cdf_env):
         got = sorted((r.status, r.text.split("**")[1]) for r in withdrawn.records(conn))
     finally:
         conn.close()
-    assert got == [("closed", "Tab refresh"), ("done", "Ship the export")]
-    assert gaps.withdraw_ticked(cdf_env["workspace"], files=[path]) == 0      # idempotent
+    assert got == [("done", "Ship the export"), ("done", "Tab refresh")]
+    assert main_files.withdraw_ticked(cdf_env["workspace"], files=[path]) == 0      # idempotent
 
 
 def test_cdf_cannot_withdraw_an_entry_only_close_or_finish_one(cdf_env):

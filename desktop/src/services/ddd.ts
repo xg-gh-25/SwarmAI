@@ -199,9 +199,8 @@ export interface KnowledgeItem {
   doc: string;
   path: string;
   section: string;
-  /** one of the seven types, or 'gap' for an open item */
+  /** one of the seven types */
   type: string;
-  gap_kind: string | null;
   layer?: KnowledgeLayer;
   title: string;
   /** the entry without its marker comments, whole */
@@ -232,7 +231,6 @@ export interface BrainKnowledge {
   brain: string;
   since: KnowledgeRange;
   layers: { layer: KnowledgeLayer; items: KnowledgeItem[] }[];
-  gaps: KnowledgeItem[];
   /** entries written in the last 7 days / in all, of the entries in the files now */
   counts: { week: number; all: number };
   /** what the person withdrew from this Brain */
@@ -447,7 +445,6 @@ export interface BrainEvalReport {
     flagged: BrainEvalFlagged[]; flagged_total?: number;
     entries: number | null;
     duplicates: { groups: number; extra: number; shown: { head: string; places: { rel: string; line: number }[] }[] } | null;
-    gaps: { open: number; oldest_days: number | null; oldest_title: string | null } | null;
   };
   used: {
     min_sample: number; runs: number; citing: number; rate: number | null; since: string | null;

@@ -9,7 +9,7 @@ Questions:
   summary is no event to declare against;
 - a later step of an event already recorded is declared ``adds`` to it: the declaration
   survives the contract and the pipeline resolves the event to the earlier one (not
-  written), unless it also finishes a gap (then it is written, so the gap closes);
+  written);
 - the review prompt, the event rule and the run's DELIVER card carry the event standard;
   the knowledge standard carries the DDD unit standard;
 - a unit whose scope names an existing project goes to that project's DDD, never the
@@ -201,31 +201,6 @@ def test_a_later_step_declared_adds_resolves_to_the_earlier_event(cdf_env, p, ti
                            cdf_env["workspace"])
     assert (decision.decision, decision.reason) == ("reject", "already_exists")
     assert decision.version_vector["same_anchor"] == anchor
-
-
-def test_a_later_step_that_finishes_a_gap_is_still_written(cdf_env):
-    """Only a written event closes a gap (overrides.apply, gaps.close_declared read
-    state='written'): a later step that finishes one is written, linked to the earlier."""
-    from core.ingestion.api import connect_rw
-    from core.ingestion.pipeline_v2 import run_unit_v2
-    from tests.test_cdf_extraction_at_task_end import _GAPS, _cand, _pool_ref
-    from tests.test_cdf_refactor import _row
-    firsts = _timeline(cdf_env["workspace"])
-    (cdf_env["ddd"] / "IMPROVEMENT.md").write_text(_GAPS, encoding="utf-8")
-    conn = connect_rw()
-    try:
-        _cand(conn, "cand-eeeeeeeeeeeeeeeeeeeeeeee", "sess-2", kind="gap")
-    finally:
-        conn.close()
-    gap_ref, gap_anchor = _pool_ref(cdf_env, "design doc not yet written")
-    ref, anchor = _ref_of(cdf_env["workspace"], firsts[4])
-    unit = _event_unit("Swarm Out dashboard redesign (v6) shipped and running", "Shipped.",
-                       "Live.", scope="project:P", adds=ref, overrides=[gap_ref]).model_dump(mode="json")
-    decision = run_unit_v2(_row(unit, source="S7", tainted=False, session_project="P",
-                                source_ref="sess-1"), cdf_env["workspace"])
-    assert (decision.decision, decision.reason) == ("write", "adds")
-    assert decision.version_vector["override_closes"] == [gap_anchor]
-    assert {"predicate": "derived_from", "object_anchor": anchor} in decision.version_vector["relation_hints"]
 
 
 def test_an_event_without_a_relation_is_still_written(cdf_env):

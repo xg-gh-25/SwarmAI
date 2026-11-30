@@ -228,7 +228,8 @@ def validate(entry, evidence: Evidence) -> dict:
     if kind == "gap":
         if place != GAP_SECTION:
             raise Rejected(f"a gap goes to {GAP_SECTION[1]}, not {place[1]}", SHAPE)
-        render = {"type": "gap", "title": title, "what": what, "why": _text(entry, "why")}
+        # a section with no evidence yet: written as a guideline (gap is no entry type)
+        render = {"type": "guideline", "title": title, "what": what, "why": _text(entry, "why")}
         nxt = _text(entry, "proposed_next")
         if nxt:
             render["what"] = f"{what} Next: {nxt}"

@@ -110,7 +110,7 @@ _TEMPLATES: dict[str, dict[str, Any]] = {
                        "why": "why it was chosen", "rejected_alternatives": "none",
                        "applicability": "when this choice bears on later work",
                        "evidence": ["<ANCHOR>"]}],
-        "corrections": [], "practices": [], "gaps": [],
+        "corrections": [], "practices": [], "open_work": [],
     },
     # REVIEW: review-address --artifact -
     "review_address": {"pass": 1, "items": [

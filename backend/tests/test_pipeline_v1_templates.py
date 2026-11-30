@@ -78,7 +78,7 @@ def test_trivial_plan_and_reflect_are_accepted_from_their_templates(rig):
     r.drive(until="deliver")
     from core.run_protocol.provenance import run_roots
     r.v1("reflect-prepare", "--artifact", r.artifact("reflect0", {
-        "delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}))
+        "delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     anchor = sorted(run_roots(r.run_id))[0]
     out = r.v1("reflect-prepare", "--artifact", _doc(r, "reflect", **{"<ANCHOR>": anchor}))
     assert out.get("ok") is True and not out["reflect"].get("dropped"), out

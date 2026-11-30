@@ -6,7 +6,6 @@ Questions, one per test:
   and is a weak entry still in force listed with where it is (a gone one not)?
 - below ten scored entries, is the rate None with the count (never a rate from 3)?
 - is an exact copy of an entry in another main file counted as a duplicate?
-- are the open gaps counted, with the oldest one's age?
 - is the used rate the share of runs whose documents cite an entry still in this
   Brain's main files, a Library id or a removed entry not counting, a run without
   documents left out?
@@ -132,12 +131,6 @@ def test_a_copy_across_main_files_is_a_duplicate(ws):
     d = brain_eval.compute("P", workspace=ws, now=NOW)["health"]["duplicates"]
     assert (d["groups"], d["extra"]) == (1, 1)
     assert {p["rel"].split("/")[-1] for p in d["shown"][0]["places"]} == {"TECH.md", "IMPROVEMENT.md"}
-
-
-def test_open_gaps_are_counted_with_the_oldest_age(ws):
-    from core import brain_eval
-    g = brain_eval.compute("P", workspace=ws, now=NOW)["health"]["gaps"]
-    assert g == {"open": 2, "oldest_days": 12, "oldest_title": "Old gap"}
 
 
 def test_used_counts_runs_citing_an_entry_still_in_the_brain(ws):

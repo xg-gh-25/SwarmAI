@@ -4,11 +4,12 @@ nothing here measures runs as runs (their autonomy and cost live in Pipelines an
 Swarm Out); runs are read only to see whether the Brain's knowledge was used.
 
 - **health** — is what the Brain holds right and clean: of the entries written into the
-  Brain that the CDF health judge scored (destinations DDD and GAP, the person's verdict
-  over the judge's), the share judged useful, against the target; the entries judged
-  weak / withdraw that are still in force (where they are); exact duplicates across the
-  main files (PRODUCT / TECH / IMPROVEMENT / PROJECT, which the per-file sweep does not
-  compare); the open gaps and how old the oldest is.
+  Brain that the CDF health judge scored (destination DDD, and GAP for what it scored
+  before CDF stopped writing into IMPROVEMENT's watch list; the person's verdict over the
+  judge's), the share judged useful, against the target; the entries judged weak /
+  withdraw that are still in force (where they are); exact duplicates across the main
+  files (PRODUCT / TECH / IMPROVEMENT / PROJECT, which the per-file sweep does not
+  compare).
 - **used** — did the knowledge reach the work: of the Brain's pipeline runs that wrote a
   REQUIREMENTS or DESIGN_SPEC, the share whose ``knowledge_refs`` cite an entry of this
   Brain that is still in its main files (only DDD ids: a ref may also name a Library
@@ -141,20 +142,6 @@ def _duplicates(units: list) -> dict:
                        "places": [{"rel": u.rel, "line": u.line} for u in g]} for g in dups[:SHOWN]]}
 
 
-def _gaps(project: str, now: datetime) -> dict:
-    from core.ingestion.gaps import all_open_gaps
-    rows = all_open_gaps(project)
-    dated = sorted((r for r in rows if r.get("date")), key=lambda r: r["date"])
-    oldest = dated[0] if dated else None
-    days = None
-    if oldest:
-        try:
-            days = (now.date() - datetime.fromisoformat(oldest["date"]).date()).days
-        except ValueError:
-            days = None
-    return {"open": len(rows), "oldest_days": days, "oldest_title": oldest["title"] if oldest else None}
-
-
 def health(project: str, root: Path | None, now: datetime) -> dict:
     rows = _verdicts(project, now - WINDOW)
     out: dict[str, Any] = {"target": TARGET, "min_sample": MIN_SAMPLE}
@@ -185,7 +172,6 @@ def health(project: str, root: Path | None, now: datetime) -> dict:
                  if u.store == "doc" and u.kind == "entry" and u.doc in MAIN_DOCS]
     out["entries"] = len(units) if root is not None else None
     out["duplicates"] = _duplicates(units) if root is not None else None
-    out["gaps"] = _gaps(project, now) if root is not None else None
     return out
 
 

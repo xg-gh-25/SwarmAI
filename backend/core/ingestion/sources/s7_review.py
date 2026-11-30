@@ -18,7 +18,8 @@
   review (measured 2026-11-02: up to 1.7M tokens written per call, 97% of CDF spend), and
   it left what to read to the model. The record is cut into windows of ``WINDOW_CHARS``
   (``s2_session.windows``).
-- Turn one: the agent writes the units (cognition, gap, reference, event), each citing
+- Turn one: the agent writes the units (cognition, reference, event; on a worker Hive
+  also todo, ``allowed_kinds``), each citing
   what it rests on (the index's user messages and declared checks' Bash exit status, or the record's
   items) and, for the user's words, a ``user_quote`` copied verbatim.
 - Turn two, in the same conversation: for each unit, code retrieves the entries it may
@@ -53,10 +54,16 @@ from . import extract_llm, s2_session
 
 logger = logging.getLogger(__name__)
 
-REVIEW_VERSION = "cdf-review-r18-v1"
-ALLOWED_KINDS = ("cognition", "gap", "reference", "event")
+REVIEW_VERSION = "cdf-review-r19-v1"
+ALLOWED_KINDS = ("cognition", "reference", "event")
+# On a worker Hive the review may also leave a todo (design 2026-11-30-cdf-gaps-out-of-ddd
+# §2.2): the person's ToDos are not on the Hive, so no ToDo can be made in the session, and
+# the dispatched task ends with its last reply. Each todo cites an item of what the agent
+# itself said (that it leaves the work for later), at most TODOS_PER_SESSION per session.
+# On the host the session's own agent makes a ToDo, with the person there.
+WORKER_KINDS = ALLOWED_KINDS + ("todo",)
+TODOS_PER_SESSION = 2
 CORRECTIONS_SHOWN = 8   # the captured corrections closest to a new correction, for `repeats`
-GAPS_SHOWN = 5          # the project's open gaps closest to an event, shown so it may close them
 EARLIER_SHOWN = 10      # this session's earlier units closest to a unit: a long session has hundreds,
                         # and all of them under every unit made the relations prompt pass 1M tokens
 WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
@@ -71,6 +78,12 @@ REVIEW_TIMEOUT_S = 1800
 
 # (session to resume or None, cwd, prompt, schema, fork, model) -> (answer, session id)
 Runner = Callable[..., Any]
+
+
+def allowed_kinds() -> tuple[str, ...]:
+    """The kinds this machine's review records: a worker Hive's include todo."""
+    from core.app_role import is_worker
+    return WORKER_KINDS if is_worker() else ALLOWED_KINDS
 
 
 class Unresumable(Exception):
@@ -341,12 +354,14 @@ _TYPE_QUESTIONS = {
 }
 
 _EXAMPLES = """- research: which sources were reliable and which not, and why; the conclusions and
-  what they rest on; what is still unresolved (gap).
+  what they rest on; what the evidence shows and what it does not (a model or a
+  guideline; write nothing where that cannot be said).
 - documents and decks: what the user's feedback on structure, length and tone showed;
   which writing was accepted and which was changed.
 - mockups and design: what each round changed and why; directions rejected and why.
-- brainstorming: ideas chosen and dropped, and why (decision); open questions (gap);
-  ideas worth bringing back later (reference).
+- brainstorming: ideas chosen and dropped, and why (decision); what the evidence shows
+  and what it does not (a model or a guideline); ideas worth bringing back later
+  (reference).
 - code: the lesson a root cause teaches and a decision with its rejected alternatives,
   only when not obvious; never the particulars of one bug, one module's wiring or a
   construction step (git and the run records hold them).
@@ -381,6 +396,18 @@ _WHERE = """Where a unit goes follows from what you declare and what it rests on
   customer, an outside product) goes under its own name."""
 
 
+def _left_work(allowed: tuple[str, ...]) -> str:
+    """What the review does with work the session leaves for later."""
+    if "todo" not in allowed:
+        return ("Work left for later is not recorded here: the session's activity row says "
+                "where it stopped.")
+    return (f"Work you said in the record that you leave for later is a todo, at most "
+            f"{TODOS_PER_SESSION} for this conversation: one piece of work of one project, "
+            "what is to be done and why it is not done yet, its first concrete step, citing "
+            "the item of what you said where you left it for later. Never a release step "
+            "(push, build, restart, deploy), never work you only inferred was unfinished.")
+
+
 def build_prompt(allowed: tuple[str, ...], sig: dict[str, Any], index: str, record: str,
                  part: tuple[int, int] = (1, 1), projects: list[str] | None = None,
                  general: list[str] | None = None, left_out: list[str] | tuple[str, ...] = ()) -> str:
@@ -405,8 +432,11 @@ def build_prompt(allowed: tuple[str, ...], sig: dict[str, Any], index: str, reco
                                       "holds; when it does not, write nothing there.", *ks.WRITE_WHEN]))
     stays = ks.item(7, " ".join([
         "Record what stays true, as it stands at the end of this record.", ks.NOT_KNOWLEDGE[0],
-        "A problem the record leaves open at its end is a gap; one opened and solved within it "
-        "is not. A decision, milestone or incident is an event, worded as it stands now "
+        "A weak point the record leaves that stays true until it is fixed is a pitfall: the "
+        "condition it goes wrong under and how to recognise it; one opened and solved within "
+        "the record is not. A state of the moment (a test red on main, a review still "
+        "running, a choice waiting for the person) is written nowhere. " + _left_work(allowed),
+        "A decision, milestone or incident is an event, worded as it stands now "
         '("the outage of X resolved by Y", not "root cause of X found" when the fix followed); '
         "a later step of work an event already records is that event, declared in the next "
         "step. "
@@ -414,6 +444,9 @@ def build_prompt(allowed: tuple[str, ...], sig: dict[str, Any], index: str, reco
         "own: it is a step of the work it belonged to, and a lesson is only the general rule "
         "that would have caught it, when that rule holds beyond this one piece of code.",
         *ks.NOT_KNOWLEDGE[1:]]))
+    later = ("Work you said you leave for later is a todo (item 7)." if "todo" in allowed else
+             "The next steps of the work are not recorded here: the session's own activity "
+             "row says where it stopped.")
     return f"""A conversation you had with the person has been quiet for an hour; it may go on
 later, and an earlier review of it may already have recorded part of it. Review the work
 since your last review and record what is worth keeping, by calling {extract_llm.TOOL_NAME}
@@ -426,10 +459,9 @@ concluded is in what you said; that is what to record from.{runs}
 
 1. After-action review. Ask: what was intended? what actually happened? why did the two
    differ (a pitfall or a correction)? what to do next time (a guideline or a process)?
-   Record the trade-offs you made as decisions, the project's weak points still open
-   (debt, a risk, a deferred finding, a process issue) as gaps, and what happened that
-   matters later as events. The next steps of the work are not recorded here: the
-   session's own activity summary makes them ToDos.
+   Record the trade-offs you made as decisions, the project's lasting weak points as
+   pitfalls (with the condition they hold under), and what happened that matters later
+   as events. {later}
 {keep}
 {stands}
 4. The seven types, each recognised by one question:
@@ -493,7 +525,7 @@ def review_schema() -> dict[str, Any]:
     the tool block opens the cached prefix, so with two schemas turn two re-sent all of turn
     one uncached (measured 2026-11-02: cache read 592 tokens of a 51K-77K turn). Each turn's
     prompt says which part to fill; the other is left empty."""
-    schema = extract_llm.unit_schema(ALLOWED_KINDS, extra=())
+    schema = extract_llm.unit_schema(allowed_kinds(), extra=())
     return {**schema, "properties": {**schema["properties"], "relations": RELATIONS}}
 
 
@@ -505,7 +537,6 @@ def relation_prompt(units: list[Any], shown: list[list[Any]],
     """Turn two: for each unit just recorded, the entries it may relate to (retrieval
     only); the agent declares how it relates. *own*: the anchors this session's earlier
     reviews wrote, marked so an event can replace them."""
-    from core.ingestion.overrides import is_open_gap
     own = own or set()
     blocks, listed, order = [], {}, []
     for i, (unit, entries) in enumerate(zip(units, shown), 1):
@@ -528,8 +559,6 @@ def relation_prompt(units: list[Any], shown: list[list[Any]],
     for anchor in order:
         entry = listed[anchor]
         mark = " (this session)" if anchor in own else ""
-        if is_open_gap(entry):
-            mark += " (open gap)"
         entry_lines.append(f"- {entry.shown()}")
         entry_lines.append(f"  ({entry.path}){mark}")
         text = " ".join(re.sub(r"<!--.*?-->", " ", entry.text or "", flags=re.S).split())
@@ -569,11 +598,7 @@ left empty. For each unit:
   the same as an event already recorded is "same".
 - An event about the decision, milestone or incident an event of another conversation
   already records: {contracts_v2.LATER_STEP} So it is "adds" (target = that event), not
-  "new" and not overrides: it is not written as an event of its own, unless it also
-  finishes an open gap.
-- An open gap (marked "(open gap)"), whichever conversation recorded it, that the work
-  this event records finished: the event declares it in overrides and the gap is closed.
-  Only when the work done here finished it, never one that is merely related.
+  "new" and not overrides: it is not written as an event of its own.
 Copy "<id> | <first line>" exactly as shown on its line. Leave a field empty when unsure.
 
 {listing}
@@ -938,10 +963,11 @@ def _candidates(units: list[Any], workspace: Path, project: str | None,
     events = relations_v2.event_entries(workspace)
     withdrawn_pool = relations_v2.withdrawn_entries(pipeline_v2._withdrawn_records())
     corrections = relations_v2.corrections(pool)
-    from core.ingestion.overrides import is_open_gap
-    open_gaps = [e for e in pool if is_open_gap(e)]
     out = []
     for unit in units:
+        if getattr(unit, "kind", "") == "todo":
+            out.append([])           # a todo is no entry: it relates to none of them
+            continue
         text = relations_v2.unit_text(unit)
         # ranked like every other pool: the earlier unit a unit restates or finishes is
         # about the same thing, so it is among the closest
@@ -950,14 +976,72 @@ def _candidates(units: list[Any], workspace: Path, project: str | None,
             also += relations_v2.candidates(text, corrections, top=CORRECTIONS_SHOWN)
         also += relations_v2.candidates(text, withdrawn_pool, top=2)
         # an event is compared with the recorded events (TIMELINE without its month
-        # summaries, ranked as a run's report is shown them) and with the project's open
-        # gaps it may close; the rest with the shared pool
+        # summaries, ranked as a run's report is shown them); the rest with the shared pool
         if getattr(unit, "kind", "") == "event":
-            also += relations_v2.candidates(text, open_gaps, top=GAPS_SHOWN)
             out.append(relations_v2.candidates(text, events, also=also))
         else:
             out.append(relations_v2.candidates(text, pool, also=also))
     return out
+
+
+def _todos_recorded(session_id: str) -> int:
+    """How many todos earlier reviews of this session recorded (its inbox rows)."""
+    from core.ingestion.store import connect_ro
+    try:
+        conn = connect_ro()
+    except Exception:  # noqa: BLE001 -- unknown: none more may be left
+        logger.warning("s7_review: inbox unreadable; no todo recorded", exc_info=True)
+        return TODOS_PER_SESSION
+    try:
+        return int(conn.execute(
+            "SELECT COUNT(*) FROM ingestion_inbox WHERE source_v2='S7' AND source_ref=? "
+            "AND unit_kind='todo'", (session_id,)).fetchone()[0])
+    except sqlite3.Error:
+        logger.warning("s7_review: inbox unreadable; no todo recorded", exc_info=True)
+        return TODOS_PER_SESSION
+    finally:
+        conn.close()
+
+
+def _own_words(session_id: str, evidence: list[str]) -> bool:
+    """Whether *evidence* cites an item of what the agent itself said in this session
+    (a text block of its reply, ``s2_session.window_roots``), read from the record of
+    the session's inputs; the kind of the item decides, never its text."""
+    from core import session_inputs
+    ids = [a[len("event:"):] for a in evidence if a.startswith("event:")]
+    path = session_inputs._db_path()
+    if not ids or not path.exists():
+        return False
+    marks = ",".join("?" for _ in ids)
+    try:
+        with sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True, timeout=5.0) as conn:
+            return conn.execute(
+                f"SELECT 1 FROM session_inputs WHERE session_id=? AND kind='agent_message' "
+                f"AND ref LIKE '%:text' AND event_id IN ({marks}) LIMIT 1",
+                (session_id, *ids)).fetchone() is not None
+    except sqlite3.Error:
+        logger.warning("s7_review: session inputs unreadable; todo not kept", exc_info=True)
+        return False
+
+
+def _todos_kept(units: list[Any], result: Any, session_id: str, left: int) -> tuple[list[Any], int]:
+    """*units* with only the todos a worker review may record: each citing the agent's own
+    words, at most *left* of them (the rest recorded invalid, with why); and how many may
+    still follow."""
+    out = []
+    for unit in units:
+        if getattr(unit, "kind", "") != "todo":
+            out.append(unit)
+            continue
+        if not _own_words(session_id, list(unit.evidence)):
+            result.invalid_units.append({"raw": unit.model_dump(mode="json"),
+                                         "reason": "todo_without_own_words"})
+        elif left <= 0:
+            result.invalid_units.append({"raw": unit.model_dump(mode="json"), "reason": "todo_cap"})
+        else:
+            out.append(unit)
+            left -= 1
+    return out, left
 
 
 def review_session(session_id: str, *, sdk_session_id: str | None, watermark: str | None,
@@ -1016,6 +1100,8 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
     from core.session_inputs import tool_calls
     calls = tool_calls(transcript)
     schema = review_schema()
+    allowed = allowed_kinds()
+    todos_left = TODOS_PER_SESSION - _todos_recorded(session_id) if "todo" in allowed else 0
     from core.project_registry import list_project_names
     projects = list_project_names()
     from core.ingestion.queries import read_general_subjects
@@ -1035,7 +1121,7 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
                                         lead, lead_reply)
         record, shown_anchors, aliases = _record(window, roots, user_events)
         anchors = tuple(dict.fromkeys(anchors + shown_anchors))
-        prompt = build_prompt(ALLOWED_KINDS, sig, index, record, (number, len(chunks)), projects, general,
+        prompt = build_prompt(allowed, sig, index, record, (number, len(chunks)), projects, general,
                               covered.left_out)
         attempt = api_v2.ExtractionAttempt(
             source="S7", attempt_id=f"attempt:{uuid.uuid4().hex}", extractor_version=REVIEW_VERSION,
@@ -1051,13 +1137,18 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
             with attribute("S7"):
                 answer, fork_id = _turn(run, None, cwd, prompt, schema, fork=False, model=model)
                 result = extract_llm._validate(
-                    extract_llm.units_from_answer(_cited(answer, aliases), ALLOWED_KINDS), ALLOWED_KINDS)
+                    extract_llm.units_from_answer(_cited(answer, aliases), allowed), allowed)
+                if "todo" not in allowed:
+                    # a todo list in a host review's answer: no ToDo is left this way here
+                    result.invalid_units += [{"raw": raw, "reason": "todo_not_on_host"} for raw in
+                                             (answer or {}).get("todo_units") or []]
                 bad = [u for u in result.units if not set(u.evidence) <= set(anchors)]
                 for unit in bad:
                     result.invalid_units.append({"raw": unit.model_dump(mode="json"),
                                                  # cites an anchor it was not shown
                                                  "reason": "evidence_not_in_index"})
                 units = [u for u in result.units if u not in bad]
+                units, todos_left = _todos_kept(units, result, session_id, todos_left)
                 if units:
                     own = _earlier_units(session_id, workspace, project)
                     shown = _candidates(units, workspace, project, own + recorded)

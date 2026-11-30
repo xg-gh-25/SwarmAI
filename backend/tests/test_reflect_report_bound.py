@@ -26,7 +26,7 @@ import pytest
 
 from tests.pipeline_v1_rig import Rig
 
-EMPTY = {"delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}
+EMPTY = {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}
 #: a cognition unit that reflect-prepare never validated (no run anchor as evidence)
 FORGED = {"kind": "cognition", "type": "guideline", "scope": "project:P",
           "title": "Forged after reflect-prepare", "what": "A unit written into the file later.",

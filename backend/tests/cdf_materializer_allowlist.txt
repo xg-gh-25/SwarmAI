@@ -205,3 +205,7 @@ scripts/migrate_followups_to_todos.py:_append  # exempt: the migration's decisio
 scripts/migrate_followups_to_todos.py:_tar_backup  # exempt: tar.gz backup of IMPROVEMENT/TIMELINE before the migration; the docs are only read
 scripts/migrate_followups_to_todos.py:backups  # exempt: ToDo list backup JSON (and the tar.gz via _tar_backup)
 scripts/migrate_followups_to_todos.py:review_closed  # exempt: backs up and rewrites the migration's decision record JSONL
+scripts/migrate_gaps_out_of_ddd.py:_append  # exempt: the migration's record JSONL (a path the caller names, app data by default)
+scripts/migrate_gaps_out_of_ddd.py:_tar_backup  # exempt: tar.gz backup of the files before the migration; they are only read
+scripts/migrate_gaps_out_of_ddd.py:_write_archive  # exempt: the retired-gaps archive under Knowledge/Archives (not a governed root; written before any withdrawal)
+scripts/migrate_gaps_out_of_ddd.py:_write_report  # exempt: the dry-run report into the --out directory

@@ -1,6 +1,7 @@
 """S1 user-directive source.
 
-S1 accepts already-typed v2 units, requires one current-turn user evidence anchor,
+S1 accepts already-typed v2 units (never a todo: a ToDo the person wants is created
+directly), requires one current-turn user evidence anchor,
 and delegates freshness, turn-kind, cap, entailment, routing, and echo generation to
 ``api_v2.enqueue_unit``. It never writes a governed file.
 
@@ -68,7 +69,12 @@ def submit_units(units: Iterable[dict[str, Any] | contracts_v2.SourceUnit], *,
         try:
             candidate = ({**raw, "evidence": [anchor]} if isinstance(raw, dict)
                          else raw.model_copy(update={"evidence": [anchor]}))
-            slots.append(contracts_v2.SOURCE_UNIT.validate_python(candidate))
+            unit = contracts_v2.SOURCE_UNIT.validate_python(candidate)
+            if unit.kind == "todo":
+                # a ToDo the person wants is created directly, not through CDF (design
+                # 2026-11-30-cdf-gaps-out-of-ddd §2.2)
+                raise ValueError("a todo is not a directive: create the ToDo directly")
+            slots.append(unit)
         except Exception as exc:
             reason = reason_of(exc)
             invalid.append({"raw": raw, "reason": reason})

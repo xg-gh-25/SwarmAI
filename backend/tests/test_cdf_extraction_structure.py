@@ -1,6 +1,6 @@
 """What an extractor writes is shaped where it is extracted (design
 2026-11-02-cdf-extraction-input; EVOLUTION K007): every knowledge unit says when it
-applies, every gap names its next step, and the structured-output schema every model
+applies, every todo names its next step, and the structured-output schema every model
 extractor answers in requires both, so an entry without them is never produced. The
 session review also sees the exchange just before its window, as context it may not cite."""
 from __future__ import annotations
@@ -19,8 +19,8 @@ def _cognition(**extra):
             "what": "Do X.", "evidence": ["event:e1"], **extra}
 
 
-def _gap(**extra):
-    return {"kind": "gap", "gap_kind": "debt", "scope": "project:P", "title": "T",
+def _todo(**extra):
+    return {"kind": "todo", "scope": "project:P", "title": "T",
             "what": "X is open.", "evidence": ["event:e1"], **extra}
 
 
@@ -32,17 +32,17 @@ def test_a_knowledge_unit_says_when_it_applies():
     assert contracts_v2.SOURCE_UNIT.validate_python(_cognition(applicability="When changing X.")).applicability
 
 
-def test_a_gap_names_its_next_step():
+def test_a_todo_names_its_next_step():
     with pytest.raises(ValueError):
-        contracts_v2.SOURCE_UNIT.validate_python(_gap())
-    assert contracts_v2.SOURCE_UNIT.validate_python(_gap(proposed_next="Measure X first.")).proposed_next
+        contracts_v2.SOURCE_UNIT.validate_python(_todo())
+    assert contracts_v2.SOURCE_UNIT.validate_python(_todo(next_step="Measure X first.")).next_step
 
 
 def test_every_model_extractor_is_asked_for_both():
-    schema = extract_llm.unit_schema(("cognition", "gap", "event"))
+    schema = extract_llm.unit_schema(("cognition", "todo", "event"))
     item = lambda kind: schema["properties"][f"{kind}_units"]["items"]
     assert "applicability" in item("cognition")["required"]
-    assert "proposed_next" in item("gap")["required"]
+    assert "next_step" in item("todo")["required"]
 
 
 def test_the_pipeline_report_template_carries_them():
@@ -71,7 +71,7 @@ def test_a_run_report_row_the_contract_no_longer_accepts_costs_only_itself(monke
     class Engine:
         run_id = "run_x"
         def read_reflect_report(self):
-            return {"delivered": [], "decisions": [], "corrections": [], "practices": [good, old], "gaps": []}
+            return {"delivered": [], "decisions": [], "corrections": [], "practices": [good, old], "open_work": []}
     assert s3_run.enqueue_report(Engine()) == ["ok"]
     assert [u.title for u in enqueued] == ["T"] and len(attempts[0]["invalid_units"]) == 1
 
@@ -82,9 +82,9 @@ def test_a_report_prepared_before_the_contract_changed_does_not_fail_delivery():
     from types import SimpleNamespace
     from core.run_protocol import checks
     old = _cognition()                                   # no applicability: prepared before
-    report = {"delivered": [], "decisions": [], "corrections": [], "practices": [old], "gaps": []}
+    report = {"delivered": [], "decisions": [], "corrections": [], "practices": [old], "open_work": []}
     assert checks._evaluate_check("RF-1", SimpleNamespace(run={"reflect_report": report}))[0] is True
-    broken = {k: v for k, v in report.items() if k != "gaps"}      # not the five-part form
+    broken = {k: v for k, v in report.items() if k != "open_work"}  # not the five-part form
     assert checks._evaluate_check("RF-1", SimpleNamespace(run={"reflect_report": broken}))[0] is False
 
 

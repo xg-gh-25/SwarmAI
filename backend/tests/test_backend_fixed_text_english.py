@@ -28,7 +28,7 @@ MODULES = (
     "core/context_directory_loader.py",
     "core/run_protocol/reflect_library.py",
     "core/ingestion/summary_lane.py",
-    "core/ingestion/gaps.py",
+    "core/ingestion/main_files.py",
     "desktop_main.py",
     "routers/memory.py",
     "core/pipeline_stage_events.py",

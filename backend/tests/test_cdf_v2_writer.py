@@ -64,7 +64,7 @@ def test_tainted_timeline_event_is_last_and_not_injected() -> None:
     assert "taint:external" in content
 
 
-def test_common_ddd_initializes_section_and_gap_round_trips(tmp_path: Path) -> None:
+def test_common_ddd_initializes_its_section_and_round_trips(tmp_path: Path) -> None:
     target = tmp_path / "Knowledge/Learned/repos/widget.md"
     cognition = {"kind": "cognition", "type": "guideline", "title": "One source",
                  "what": "One fact has one owner.", "how": "All readers use that owner.",
@@ -77,7 +77,7 @@ def test_common_ddd_initializes_section_and_gap_round_trips(tmp_path: Path) -> N
                                 rendered).decode()
     assert "source: n/a (multi-unit)" in content
     assert "ingestion_candidate: n/a (multi-unit)" in content
-    assert "## Conventions" in content and "## Open Gaps" in content
+    assert "## Conventions" in content and "Open Gaps" not in content
     assert "**One source** One fact has one owner. **How:** All readers use that owner." in content
     assert "project_hint:\"Widget\"" in content and "taint:external" in content
     # the project hint rides in the identity marker, so the metadata comment still
@@ -85,24 +85,9 @@ def test_common_ddd_initializes_section_and_gap_round_trips(tmp_path: Path) -> N
     [entry] = parse_entries(content)
     assert entry.taint == "external" and entry.source == "S3"
 
-    gap = {"kind": "gap", "gap_kind": "risk", "title": "Missing guard",
-           "what": "The guard is absent.", "why": "Invalid data can pass.",
-           "proposed_next": "Add a deterministic guard.", "source": "S3",
-           "project_hint": "Widget"}
-    gap_block = render_unit(
-        decision("COMMON_DDD", "Knowledge/Learned/repos/widget.md", "Open Gaps",
-                 project="Widget"), "gap.1", gap)
-    content = _compose_intended(content, target, "COMMON_DDD", "Open Gaps", gap,
-                                gap_block).decode()
     target.parent.mkdir(parents=True)
     target.write_text(content, encoding="utf-8")
-    units = parse_units(target, root=tmp_path)
-    assert {unit.identity for unit in units} == {"cand:cog.1", "cand:gap.1"}
-    parsed_gap = next(unit for unit in units if unit.identity == "cand:gap.1")
-    # a gap is written as a guideline through the one renderer (new-brain §5.5)
-    assert parsed_gap.entry_type == "guideline" and parsed_gap.taint == ""
-    assert "**How:** Add a deterministic guard." in parsed_gap.text
-    assert "gap kind: risk" in parsed_gap.text
+    assert {unit.identity for unit in parse_units(target, root=tmp_path)} == {"cand:cog.1"}
 
 
 def test_render_ddd_unit_preserves_title_and_round_trips_external_taint() -> None:

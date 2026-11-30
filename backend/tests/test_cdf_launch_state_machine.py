@@ -22,20 +22,20 @@ import pytest
 from tests.test_cdf_v2_e2e import Extractor, _cognition, _drain, _enqueue_metric_units, cdf_env  # noqa: F401
 
 
-def _gap_to(section_present: bool, env):
-    """One S5 gap unit bound for IMPROVEMENT.md ## What to Watch For."""
+def _lesson_to(section_present: bool, env):
+    """One S5 project lesson bound for IMPROVEMENT.md ## What Failed."""
     from core.ingestion import api_v2
     improvement = env["ddd"] / "IMPROVEMENT.md"
     if not section_present:
         improvement.write_text("# Improvement\n\n## What Worked\n", encoding="utf-8")
     root = api_v2.register_root("metric_window", "week:retry_rate", "0.4", "measured")
-    gap = {"kind": "gap", "gap_kind": "process_issue", "scope": "project:P",
-           "title": "Retry rate remains high", "what": "Four of ten runs required review retries.",
-           "why": "The aggregate retry rate is 0.4.",
-           "proposed_next": "Measure the validation gate over the next window.",
-           "evidence": ["metric:week:retry_rate"]}
+    lesson = {"kind": "cognition", "type": "pitfall", "scope": "project:P", "topic": "lesson",
+              "title": "Retry rate remains high", "what": "Four of ten runs required review retries.",
+              "why": "The aggregate retry rate is 0.4.",
+              "applicability": "When the validation gate changes.",
+              "evidence": ["metric:week:retry_rate"]}
     _enqueue_metric_units("week", {"retry_rate": 0.4}, run_count=10, root_ids=(root,),
-                               llm=Extractor([gap]))
+                               llm=Extractor([lesson]))
 
 
 def _worker(env, owner):
@@ -57,7 +57,7 @@ def _owned(env):
 
 
 def test_a_parked_unit_is_not_ready_and_the_worker_goes_idle(cdf_env):
-    _gap_to(False, cdf_env)
+    _lesson_to(False, cdf_env)
     owner, conn = _owned(cdf_env)
     try:
         worker = _worker(cdf_env, owner)
@@ -70,7 +70,7 @@ def test_a_parked_unit_is_not_ready_and_the_worker_goes_idle(cdf_env):
 
 
 def test_an_error_in_one_unit_is_recorded_on_it(cdf_env, monkeypatch):
-    _gap_to(True, cdf_env)
+    _lesson_to(True, cdf_env)
     import core.ingestion.pipeline_v2 as pv2
     monkeypatch.setattr(pv2, "run_unit_v2", lambda *a, **k: (_ for _ in ()).throw(KeyError("boom")))
     owner, conn = _owned(cdf_env)
@@ -86,7 +86,7 @@ def test_an_error_in_one_unit_is_recorded_on_it(cdf_env, monkeypatch):
 
 
 def test_a_writer_error_before_any_plan_defers_the_unit(cdf_env, monkeypatch):
-    _gap_to(True, cdf_env)
+    _lesson_to(True, cdf_env)
     import core.ingestion.writer as writer
     monkeypatch.setattr(writer, "apply_unit", lambda *a, **k: (_ for _ in ()).throw(OSError("disk")))
     rows = _drain(cdf_env)
@@ -94,7 +94,7 @@ def test_a_writer_error_before_any_plan_defers_the_unit(cdf_env, monkeypatch):
 
 
 def test_a_retry_after_an_abandoned_plan_writes_the_entry(cdf_env, monkeypatch):
-    _gap_to(True, cdf_env)
+    _lesson_to(True, cdf_env)
     import core.ingestion.writer as writer
     real = writer._execute_plan
     calls = []
@@ -160,7 +160,7 @@ def test_an_invalid_relation_is_skipped_with_an_event(cdf_env):
 
 
 def test_a_candidate_left_in_progress_is_recomputed(cdf_env):
-    _gap_to(True, cdf_env)
+    _lesson_to(True, cdf_env)
     _drain(cdf_env)
     from core.ingestion import api
     from core.ingestion.worker import reaggregate_candidates
@@ -173,7 +173,7 @@ def test_a_candidate_left_in_progress_is_recomputed(cdf_env):
 
 
 def test_judge_outages_back_off_for_hours_and_do_not_poison_quickly(cdf_env):
-    _gap_to(True, cdf_env)
+    _lesson_to(True, cdf_env)
     from core.ingestion import worker as w
     owner, conn = _owned(cdf_env)
     try:
@@ -253,7 +253,7 @@ def test_machine_errors_back_off_and_error_poisons_get_a_fresh_start_at_startup(
     off like an outage instead of poisoning after three identical errors. A unit an
     error did poison is queued again at the next startup, when the fix may be in."""
     import sqlite3
-    _gap_to(True, cdf_env)
+    _lesson_to(True, cdf_env)
     from core.ingestion import worker as w
     owner, conn = _owned(cdf_env)
     try:

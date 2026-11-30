@@ -1,14 +1,14 @@
 """CDF unit contract v2 (design r16.5 §5.3): the ONE source for unit kinds, ontology,
 routing, trust floors and source ownership.
 
-Every source submits one ``SourceUnit`` (Cognition | Event | Gap | Reference).
+Every source submits one ``SourceUnit`` (Cognition | Event | Todo | Reference).
 ``route_unit``, the DB CHECK values and the design-doc tables are generated from or
 validated against this module; nothing re-declares them.
 
 Key public symbols:
 - ``TYPES`` / ``TYPE_TO_LAYER`` / ``layer_of`` — the seven cognition types; layer is
   derived from type only (source never supplies it).
-- ``CognitionUnit`` / ``EventUnit`` / ``GapUnit`` / ``ReferenceUnit`` / ``SourceUnit`` /
+- ``CognitionUnit`` / ``EventUnit`` / ``TodoUnit`` / ``ReferenceUnit`` / ``SourceUnit`` /
   ``SOURCE_UNIT`` — what a source submits; ``SEMANTIC_FIELDS`` lists the fields that
   must never be truncated (first principle).
 - ``REFERENCE_FOLDERS``, ``slugify``, ``link_file_for``, ``DestinationV2``,
@@ -73,11 +73,14 @@ def layer_of(type_: str) -> str:
 Scope = str  # "user" | "agent" | "world" | "project:<name>"
 EvidenceAnchor = Annotated[str, Field(min_length=3, pattern=r"^(event|finding|run_event|doc|commit|unit|metric|web):.+")]
 ReferenceKind = Literal["learned", "analysis", "design", "spec", "note", "link"]
-# A gap is a weak point of the project that stays until fixed. Work a session leaves
-# for later is not a gap: the session's activity row says where it stopped, and a ToDo
-# is written by the person or the agent in the session (design
-# 2026-10-31-continue-lookback-todo D2).
-GapKind = Literal["debt", "risk", "deferred_finding", "process_issue"]
+# Work an agent at the end of its work decided to leave for later is a ``todo`` unit,
+# written as a ToDo (design 2026-11-30-cdf-gaps-out-of-ddd §2.1); a lasting weak point
+# is a ``pitfall``; a state of the moment is not written at all.
+TODO_TITLE_MAX = 500          # a ToDo's title (schemas.todo.ToDoCreate)
+TODO_TEXT_MAX = 3000          # what, why, next_step: together they fit a ToDo description whole
+# an open CDF ToDo a run's report says its todo is the same as (``pipeline-v1 events``
+# lists them as open_todos): the ToDo's own id
+TODO_ID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 
 
 # What _valid_scope accepts, in words: shown to the extractor (extract_llm.unit_schema),
@@ -110,7 +113,9 @@ UNIT_RULES: dict[str, tuple[str, ...]] = {
         "scope=user needs user_kind; user_kind only for scope=user",
     ),
     "event": ("needs impact or outcome", "when is an ISO date or timestamp (at least 10 characters)"),
-    "gap": (),
+    "todo": ('scope is "project:<the project>": the work of one Brain',
+             f"title at most {TODO_TITLE_MAX} characters",
+             "next_step is the first concrete step"),
     "reference": ("source_url, when given, is https with a host and no credentials",
                   "reference_kind=link needs source_url"),
 }
@@ -121,10 +126,6 @@ def _valid_scope(value: str | None) -> bool:
         value.startswith("project:") and len(value) > len("project:"))
 
 
-# a gap's id is its candidate id (the ``<!-- cand:<id>.unit -->`` marker the writer puts
-# on it); a run sees at most GAP_LIST_TOP open gaps and may close only those
-GAP_ID_RE = re.compile(r"cand-[0-9a-f]{8,64}")
-GAP_LIST_TOP = 20
 # the entries one unit may declare it makes untrue: a change that removes a mechanism makes
 # every entry about it untrue, and each declaration is checked on its own (overrides.check)
 OVERRIDES_TOP = 10
@@ -220,17 +221,12 @@ class EventUnit(_Unit):
     impact: str | None = None
     outcome: str | None = None
     event_kind: Literal["event", "month_summary", "month_supplement"] = "event"
-    # the open gaps of the run's project this event fixed, by id (a pipeline run's
-    # REFLECT report only; design 2026-10-30-cdf-gap-lifecycle §2)
-    closes: list[str] | None = Field(default=None, max_length=GAP_LIST_TOP)
     # declared in the review's relation step (design 2026-10-31-extraction-at-task-end
     # E3) or by a run's report: the event already recorded (``same``: not written again);
     # the recorded event this one is a later step of (``adds``: designed, approved,
-    # landed, verified; it resolves to that event and is not written again, unless it
-    # also finishes a gap, pipeline_v2); and the events or gaps of this same session this
-    # one completes or restates (``overrides``: retired, a gap as closed).
-    # overrides.check_session_own holds overrides to this session's own entries, and an
-    # open gap of the project.
+    # landed, verified; it resolves to that event and is not written again, pipeline_v2);
+    # and the events of this same session this one completes or restates (``overrides``:
+    # retired). overrides.check_session_own holds overrides to this session's own events.
     same: OverrideRef | None = None
     adds: OverrideRef | None = None
     overrides: list[OverrideRef] = Field(default_factory=list, max_length=OVERRIDES_TOP)
@@ -239,10 +235,11 @@ class EventUnit(_Unit):
     @classmethod
     def _no_follow_up(cls, data):
         """A payload stored, or sent by a Hive, before follow_up was removed (design
-        2026-10-31-continue-lookback-todo D2) still carries the key (null when unset):
-        it is dropped, so the event stays valid. Open work is not a CDF unit."""
-        if isinstance(data, dict) and "follow_up" in data:
-            data = {k: v for k, v in data.items() if k != "follow_up"}
+        2026-10-31-continue-lookback-todo D2) or before gaps left the DDD (``closes``,
+        design 2026-11-30-cdf-gaps-out-of-ddd §2.6) still carries the key: it is
+        dropped, so the event stays valid."""
+        if isinstance(data, dict) and ("follow_up" in data or "closes" in data):
+            data = {k: v for k, v in data.items() if k not in ("follow_up", "closes")}
         return data
 
     @model_validator(mode="after")
@@ -255,27 +252,31 @@ class EventUnit(_Unit):
     def _impact_or_outcome(self):
         if not (self.impact or self.outcome):
             raise ValueError("event needs impact or outcome")
-        bad = [gap for gap in self.closes or () if not GAP_ID_RE.fullmatch(gap)]
-        if bad:
-            raise ValueError(f"closes names no gap id: {bad}")
         return self
 
 
-class GapUnit(_Unit):
-    """A weak point of the project still open: debt, a risk, a deferred finding, a
-    process issue (§5.5 S3 part 5). Never reinforced."""
+class TodoUnit(_Unit):
+    """Work the producing agent, at the end of its work and in its context, decided to
+    leave for later (design 2026-11-30-cdf-gaps-out-of-ddd §2.1): one piece of work of
+    one Brain, written as an ``ai_detected`` ToDo (writer, store TODO). Never a release
+    step and never a state of the moment. Never reinforced."""
 
-    kind: Literal["gap"] = "gap"
-    gap_kind: GapKind
+    kind: Literal["todo"] = "todo"
     scope: Scope
-    title: str = Field(min_length=1)
-    what: str = Field(min_length=1)
-    why: str | None = None
-    # the concrete next step: required, so a note on the progress of the work (which has
-    # none) is not produced as a gap (design 2026-11-02-cdf-extraction-input)
-    proposed_next: str = Field(min_length=1)
-    same: OverrideRef | None = None      # see CognitionUnit
-    adds: OverrideRef | None = None
+    title: str = Field(min_length=1, max_length=TODO_TITLE_MAX)
+    # what is to be done and why it is not done yet: a reader needs no session for it
+    what: str = Field(min_length=1, max_length=TODO_TEXT_MAX)
+    # the first concrete step (a ToDo's linked_context carries one, schemas.todo)
+    next_step: str = Field(min_length=1, max_length=TODO_TEXT_MAX)
+    why: str | None = Field(default=None, max_length=TODO_TEXT_MAX)
+    # the open CDF ToDo this is the same work as (a run's report, from open_todos)
+    same: str | None = Field(default=None, pattern=TODO_ID)
+
+    @model_validator(mode="after")
+    def _project(self):
+        if not str(self.scope or "").startswith("project:"):
+            raise ValueError('a todo is the work of one Brain: scope "project:<name>"')
+        return self
 
 
 class ReferenceUnit(_Unit):
@@ -307,14 +308,14 @@ class ReferenceUnit(_Unit):
 
 
 SourceUnit: TypeAlias = Annotated[
-    CognitionUnit | EventUnit | GapUnit | ReferenceUnit, Field(discriminator="kind")]
+    CognitionUnit | EventUnit | TodoUnit | ReferenceUnit, Field(discriminator="kind")]
 SOURCE_UNIT = TypeAdapter(SourceUnit)
 
 # First principle: these fields are never truncated, regex-stripped or line-folded.
 SEMANTIC_FIELDS: dict[str, tuple[str, ...]] = {
     "cognition": ("title", "what", "how", "why", "applicability", "rejected_alternatives"),
     "event": ("title", "what", "impact", "outcome"),
-    "gap": ("title", "what", "why", "proposed_next"),
+    "todo": ("title", "what", "why", "next_step"),
     "reference": ("title", "summary", "body", "source_url"),
 }
 
@@ -402,7 +403,9 @@ TIMELINE_PATH = ".context/TIMELINE.md"
 # COMMON_DDD is a General Brain document (Knowledge/Library/<subject>.md, sectioned like a
 # DDD): the home of a unit whose project does not exist (route_general). rerouted_from
 # marks a unit its evidence kept out of the every-turn files (pipeline_v2._admitted).
-StoreV2 = Literal["KNOWLEDGE", "COMMON_DDD", "STEERING", "USER", "TOOLS", "EVOLUTION", "DDD", "MEMORY", "TIMELINE"]
+# TODO is no file: the writer creates a ToDo of the unit's project (todo_manager).
+StoreV2 = Literal["KNOWLEDGE", "COMMON_DDD", "STEERING", "USER", "TOOLS", "EVOLUTION", "DDD", "MEMORY",
+                  "TIMELINE", "TODO"]
 
 
 class DestinationV2(BaseModel):
@@ -595,16 +598,14 @@ GENERAL_BRAIN_DIR = "Knowledge/Library"
 
 def route_general(unit: "SourceUnit", subject: str | None) -> DestinationV2:
     """The General Brain home (design 2026-10-30-cdf-agent-decides §3 D7) of a project
-    unit or gap whose project does not exist, and of a unit its evidence keeps out of the
+    unit whose project does not exist, and of a unit its evidence keeps out of the
     every-turn files when it has no project: one Library document per named *subject*,
-    sectioned like a DDD document. Recalled with the Library, never injected."""
+    sectioned like a DDD document. Recalled with the Library, never injected. A todo has
+    none: it is the work of an existing Brain (route_unit)."""
     from .contracts import DDD_MATRIX
     rel = f"{GENERAL_BRAIN_DIR}/{slugify(subject or '') or 'general'}.md"
-    if isinstance(unit, GapUnit):
-        section = "Open Gaps"
-    else:
-        topic = getattr(unit, "topic", None) or _DEFAULT_TOPIC[unit.type]
-        section = DDD_MATRIX[topic][unit.type][1]
+    topic = getattr(unit, "topic", None) or _DEFAULT_TOPIC[unit.type]
+    section = DDD_MATRIX[topic][unit.type][1]
     return DestinationV2(store="COMMON_DDD", relative_path=rel, section=section,
                          project=subject or None, injectable=False)
 
@@ -625,12 +626,10 @@ def route_unit(unit: "SourceUnit", project: str | None) -> DestinationV2:
             rel = REFERENCE_FOLDERS[unit.reference_kind] + "/"
         return DestinationV2(store="KNOWLEDGE", relative_path=rel, project=project, injectable=False)
     from core.ddd_paths import ddd_new_path
-    if isinstance(unit, GapUnit):
+    if isinstance(unit, TodoUnit):
         if not project:
-            raise ValueError("gap_without_project")
-        rel = ddd_new_path(Path("Projects") / project, "IMPROVEMENT.md").as_posix()
-        return DestinationV2(store="DDD", relative_path=rel, section="What to Watch For",
-                             project=project, injectable=False)
+            raise ValueError("todo_without_project")
+        return DestinationV2(store="TODO", relative_path="", project=project, injectable=False)
     scope = unit.scope
     if scope == "user":
         store = USER_KIND_FILE[unit.user_kind or "preference"]

@@ -90,7 +90,7 @@ def _backup(files: list[Path], data_dir: Path) -> Path:
 
 
 def run(workspace: Path, overrides: list[str], apply: bool) -> dict:
-    from core.ingestion.gaps import main_cognition_files, withdraw_ticked
+    from core.ingestion.main_files import main_cognition_files, withdraw_ticked
     from core.ingestion.governed_edit import apply_user_edit, revision_of, withdraw
     files = main_cognition_files(workspace)
     before = {str(f.relative_to(workspace)): counts(f.read_text(encoding="utf-8")) for f in files}

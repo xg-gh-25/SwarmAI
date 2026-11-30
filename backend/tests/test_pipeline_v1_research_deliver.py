@@ -22,7 +22,7 @@ def research(tmp_path, monkeypatch):
     r.drive(until="deliver")
     out = r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {
         "delivered": [], "decisions": [], "corrections": [],
-        "practices": [], "gaps": [],
+        "practices": [], "open_work": [],
     }))
     assert out.get("ok") is True, out
     yield r

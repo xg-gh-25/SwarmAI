@@ -2,8 +2,8 @@
  * BrainLearnedView — what a Brain learned (design docs/design/2026-10-30-brain-change-feed.md).
  *
  * The entries CDF wrote into the Brain's files, newest first, grouped by the three
- * layers of the seven types (meta → cognitive → operational), then the open items
- * (gaps). It reads CDF's own records (GET /api/ddd/brains/{name}/knowledge), never a
+ * layers of the seven types (meta → cognitive → operational). Open work is no entry: it
+ * is a ToDo. It reads CDF's own records (GET /api/ddd/brains/{name}/knowledge), never a
  * git diff, so it works for every Brain — those outside git and the General Brain too.
  *
  * The page answers one decision: is anything here wrong? Knowledge is already in effect
@@ -64,7 +64,7 @@ export function BrainLearnedView({ name, brainLabel }: {
   const [showWithdrawn, setShowWithdrawn] = useState(false);
   const label = brainLabel ?? name;
 
-  const shown = useMemo(() => (data ? data.layers.reduce((s, l) => s + l.items.length, 0) + data.gaps.length : 0), [data]);
+  const shown = useMemo(() => (data ? data.layers.reduce((s, l) => s + l.items.length, 0) : 0), [data]);
 
   if (error) {
     return (
@@ -123,14 +123,6 @@ export function BrainLearnedView({ name, brainLabel }: {
               </Group>
             );
           })}
-          {data.gaps.length > 0 && (
-            <Group testid="learned-gaps" title={t('brainLearned.gaps.name')} desc={t('brainLearned.gaps.desc')}
-              count={data.gaps.length} emptyText="">
-              {data.gaps.map((it) => (
-                <Entry key={it.anchor} item={it} brain={name} brainLabel={label} lang={i18n.language} onWithdrawn={setNote} />
-              ))}
-            </Group>
-          )}
         </div>
       )}
 
@@ -189,7 +181,7 @@ function Group({ testid, title, desc, count, emptyText, children }: {
 
 function TypeTag({ type }: { type: string }) {
   const { t } = useTranslation();
-  const known = (TYPES as readonly string[]).includes(type) || type === 'gap';
+  const known = (TYPES as readonly string[]).includes(type);
   return (
     <span className="mr-2 inline-block px-1.5 rounded text-meta font-semibold align-[1px] text-[var(--color-text-muted)] bg-[var(--color-hover)]">
       {known ? t(`brainLearned.type.${type}`) : type}
@@ -235,7 +227,7 @@ function Entry({ item, brain, brainLabel, lang, onWithdrawn }: {
     <article className="group py-3 border-b border-[color-mix(in_srgb,var(--color-border)_60%,transparent)] last:border-b-0"
       data-testid="learned-entry">
       <div className="text-body font-medium text-[var(--color-text)]">
-        <TypeTag type={item.gap_kind ? 'gap' : item.type} />
+        <TypeTag type={item.type} />
         <span data-testid="learned-entry-title">{item.title}</span>
       </div>
       {body && (

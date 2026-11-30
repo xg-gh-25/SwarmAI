@@ -293,7 +293,7 @@ def head_matches(entry_head: str, declared: str) -> bool:
     """Whether a declared first line names an entry's first line, both normalized
     (``withdrawn.normalize``): the declared line is a prefix of the entry's (it may be cut
     short), or the entry's is a prefix of the declared one (it was copied with what the
-    listing prints after it: the path, "(this session)", "(open gap)"). The second needs
+    listing prints after it: the path, "(this session)"). The second needs
     the entry's line to be at least MIN_HEAD long: an empty first line (a withdrawal
     record's may be) is a prefix of every line. The one rule for ``resolve`` and
     ``overrides.check``."""

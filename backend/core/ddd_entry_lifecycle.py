@@ -325,8 +325,7 @@ def render_ddd_unit(entry: dict, *, date_str: str, source: str = "bootstrap",
           **Applies when:** … (sources: a; b)
           <!-- source:<source>[ | taint:external] -->
 
-    ``entry``: ``type`` (one of VALID_TYPES, or ``gap`` — written as ``guideline``,
-    since a gap is not an ontology type), ``title``, ``what``; optional ``how``,
+    ``entry``: ``type`` (one of VALID_TYPES), ``title``, ``what``; optional ``how``,
     ``why``, ``rejected``, ``applicability``, ``sources`` (list). The title is never
     truncated. ``taint`` is None or ``"external"`` (content read from a repo or
     another outside file). Raises ValueError for what the parser could not read back
@@ -340,8 +339,6 @@ def render_ddd_unit(entry: dict, *, date_str: str, source: str = "bootstrap",
     are MEMORY.md's renderers; they write no taint.)
     """
     etype = str(entry.get("type", "")).strip()
-    if etype == "gap":
-        etype = "guideline"
     if etype not in VALID_TYPES:
         raise ValueError(f"unknown entry type {entry.get('type')!r}")
     title = str(entry.get("title", "")).strip()

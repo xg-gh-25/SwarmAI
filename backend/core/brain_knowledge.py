@@ -15,9 +15,10 @@ Read from the files and the records, never from git: a user's own Brains are not
   written (the write record, else the evaluation archive, else unknown), where it came
   from (source and reference of its candidate), and the entry it adds to (an active
   ``derived_from`` relation whose object is still in a file).
-- A gap (``[gap:<kind>]``) is listed apart: it is no cognition type. An entry of any
-  other type (no layer, not a gap) is not shown, and so not counted either: every count
-  is of what the page lists.
+- An entry of a type with no layer is not shown, and so not counted either: every count
+  is of what the page lists. Nor is an entry CDF wrote as a gap before gaps left the DDD
+  (its text carries ``gap kind:``; design 2026-11-30-cdf-gaps-out-of-ddd): it is open
+  work or a state, never something learned, and leaves the files when it is retired.
 
 Per-file parse results are cached by (path, workspace, mtime, size): a file that did not change is
 not parsed again. A file that is not UTF-8 is skipped (logged), never fails the view.
@@ -44,6 +45,7 @@ _MARKER = re.compile(r"<!--\s*cand:")
 _TOMBSTONE = re.compile(r"^- \[redacted\] \*\*Withdrawn\*\*")
 _COMMENT = re.compile(r"<!--.*?-->", re.S)
 _TYPE = re.compile(r"^\s*-\s*\[([a-z]+)(?::([a-z_-]+))?\]")
+_RETIRED_GAP = "gap kind:"
 _cache: dict[str, tuple[tuple[int, int], list[dict[str, Any]]]] = {}
 _cache_lock = threading.Lock()
 
@@ -63,7 +65,7 @@ def brain_files(workspace: Path, name: str) -> list[Path]:
 
 
 def _parse(path: Path, workspace: Path) -> list[dict[str, Any]]:
-    """The CDF entries and gaps of one file (cached by mtime and size)."""
+    """The CDF entries of one file (cached by mtime and size)."""
     from core.ingestion.units import parse_units
     try:
         st = path.stat()
@@ -91,7 +93,7 @@ def _parse(path: Path, workspace: Path) -> list[dict[str, Any]]:
         out.append({
             "anchor": u.anchor, "unit_id": u.identity[len("cand:"):], "doc": path.name,
             "path": u.path, "section": u.section, "type": kind,
-            "gap_kind": (m.group(2) if m and kind == "gap" else None),
+            "retired_gap": _RETIRED_GAP in u.text,
             "title": u.title, "text": _plain(u.text),
         })
     with _cache_lock:
@@ -105,8 +107,9 @@ def _plain(text: str) -> str:
 
 
 def _shown(entry: dict[str, Any]) -> bool:
-    """An entry the page lists: one of the seven types (it has a layer) or a gap."""
-    return entry["type"] == "gap" or _layer(entry["type"]) is not None
+    """An entry the page lists: one of the seven types (it has a layer), never a gap
+    entry written before gaps left the DDD."""
+    return _layer(entry["type"]) is not None and not entry.get("retired_gap")
 
 
 def _entries(workspace: Path, name: str) -> list[dict[str, Any]]:
@@ -189,7 +192,7 @@ def _connect():
 
 def knowledge(workspace: Path, name: str, since: str = "week",
               now: datetime | None = None) -> dict[str, Any]:
-    """``{"layers": [{"layer", "items"}...], "gaps": [...], "counts": {"week", "all"},
+    """``{"layers": [{"layer", "items"}...], "counts": {"week", "all"},
     "withdrawn": {"count", "items"}}`` for Brain *name*, newest first; *since* is
     ``week`` / ``month`` / ``all`` (an entry of unknown time shows only under ``all``,
     last)."""
@@ -230,9 +233,8 @@ def knowledge(workspace: Path, name: str, since: str = "week",
               + [i for i in kept if not _when(i["written_at"])])
     layers = [{"layer": layer, "items": [i | {"layer": layer} for i in picked
                                           if _layer(i["type"]) == layer]} for layer in LAYERS]
-    gaps = [i for i in picked if i["type"] == "gap"]
     return {"brain": name, "since": since,
-            "layers": layers, "gaps": gaps, "counts": counts, "withdrawn": withdrawn}
+            "layers": layers, "counts": counts, "withdrawn": withdrawn}
 
 
 def _layer(kind: str) -> str | None:

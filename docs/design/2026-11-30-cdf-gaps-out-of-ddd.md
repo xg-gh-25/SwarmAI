@@ -3,13 +3,14 @@ title: CDF：gap 移出 DDD（方案 A）
 created: 2026-11-30
 updated: 2026-11-30
 project: SwarmAI
-status: 设计 r2（r1 经一次零上下文前提评审后修订，§7），待 XG 审阅（未实现，本次不改代码）
+status: 已实现（P1–P5、P7；P6 迁移留待 Host 上与 XG 一起运行）。设计 r2，XG 于 2026-11-30 对 §8 两项做了决定
 follows: 2026-10-30-cdf-gap-lifecycle.md（gap 的关闭，本设计取代它）· 2026-10-31-continue-lookback-todo.md（D2 的一部分被推翻，见 §2.7）
 ---
 
 # CDF：gap 移出 DDD（方案 A）
 
-状态：设计 r2，方案 A 由 XG 选定。本文只是设计，实现要等 XG 审过。文中关于代码的每一句都是本轮读代码得来的，
+状态：已实现（§5 的 P1–P5 和 P7；P6 迁移要在 Host 上由 XG 本人授权后运行，脚本带 dry run）。实现与设计不同的几处见 §9。
+以下是实现前的设计正文。文中关于代码的每一句都是当时读代码得来的，
 行号以 `c35a3aceb` 为准，路径不带前缀的都在 `backend/` 下。数据取自同步到 Hive 的 SwarmAI Brain 的
 `IMPROVEMENT.md`；只有 Host 上才有的数字（近 7 天写入量、关闭数、召回率）沿用任务里给的 Host 实测值，已注明。
 
@@ -487,8 +488,34 @@ IMPROVEMENT 的大小不再增长；Host 上 `gap_retired` 的拒绝数和 Hive 
 这是这份设计唯一的一次前提评审（按 AGENT 的迭代规则）。实现前接下来要做的是对着真实代码写会失败的测试（§6），
 写测试时发现和设计对不上的地方，直接在设计里改，不再开一轮评审。
 
-## 8. 要 XG 定的
+## 8. 要 XG 定的（已定，2026-11-30）
 
 1. §3.1 的规则：1229 条全部以 `closed` 撤出并归档，不建 ToDo、不改写。是否授权，按类还是全部？
+   **XG 的决定（原话）：「授权 1229 个 gap 全部撤出归档」。** §3.1 的规则按原样批准：全部以 `closed` 撤出并归档，
+   不建 ToDo，不改写成 pitfall。这是对规则的批准；真正执行（P6）时，`--apply` 仍要 XG 在自己的桌面聊天里
+   当轮说出的原话（§3.2、§3.4 第 3 步）。
 2. worker Hive 上的 S7 可以产出 todo（§2.2）。这是 ToDo 入口的一个新增；不加的话，Hive 上不走 pipeline 的会话
    留下的工作就只出现在 Swarm Out 结果卡的最后回复里。
+   **XG 的决定（原话）：「允许 worker Hive 上的 S7 产出 todo」。** 按 §2.2 实现：每个会话最多 2 条，每条都要
+   引用 agent 自己在记录里说"留到以后"的那一项。
+
+## 9. 实现说明（与设计正文不同的地方）
+
+- **提交没能拆开。** pipeline run 的 worktree 闸门只允许 landing 做一次提交，"`gaps.py` 的通用函数先搬到
+  `main_files.py`"和"`withdraw_many` 先抽取再扩展"无法各自成为独立提交（在 Host 分支上手工提交也被拒）。
+  两步抽取各自的补丁单独留在交付物里，供审阅时对照；落地的是一个提交。
+- **TODO plan 的形状。** `ingestion_writes.op_kind` 有 CHECK 约束，加新的 op_kind 要重建表，所以 TODO plan
+  仍是 `op_kind='ingestion_unit'`，`target_path='TODO'`，ToDo 的内容和哈希放在 `tree_manifest.todo` 里；
+  `done` 时在 `anchors_present` 记 `todo:<id>`。`recover()` 看到 `tree_manifest.todo` 就走 TODO 分支。
+- **查重放在 writer。** 归一化标题和 S3 声明的 `same: <todo id>` 都在 writer 建 ToDo 前判（`core/cdf_todos.py`，
+  对 data.db 只读）；判中时单元以 `rejected`/`already_exists` 结束，`version_vector.same_todo` 记那条 ToDo。
+  `pipeline_v2` 对 todo 只查来源、项目和 Hive 的 Brain，不看 DDD 条目的关系。
+- **闸门拒绝和基础设施失败分开。** writer 先自己调用 `ToDoManager.gate_ai_detected`：它的拒绝（含扫描器加载
+  不了）是终态 `todo_refused`；之后 `todo_manager.create` 抛出的任何异常都算基础设施失败（`create` 在
+  缺 workspace 配置等情况下也抛 ValueError，不能当成拒绝）。主循环不可用（`main_loop.Unavailable`）按
+  机器故障退避，和 OSError 一样。
+- **Host 上 S7 答案里的 todo 列表**记成无效（`todo_not_on_host`），而不是静默丢掉。
+- **打勾撤出一律 `done`。** `withdraw_ticked` 不再区分 gap（`closed`）和其它条目（`done`）：两者都是允许复发的
+  历史，区分要用到已删除的 gap 识别。
+- **Brain Hub 的旧 gap 条目**（迁移前还在文件里、带 `gap kind:` 的 guideline）不再列出、也不计数。
+- **桥的耗时**：测试里 20 次 `create` 经主循环桥，p50 约 1 ms，p95 约 1 ms（含 data.db 插入）。

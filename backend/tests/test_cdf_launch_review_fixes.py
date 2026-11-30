@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from tests.test_cdf_v2_e2e import _drain, cdf_env  # noqa: F401
-from tests.test_cdf_launch_state_machine import _gap_to, _owned, _worker
+from tests.test_cdf_launch_state_machine import _lesson_to, _owned, _worker
 
 
 def _past(conn):
@@ -44,7 +44,7 @@ def _race_first_write(monkeypatch):
 
 
 def test_an_error_after_an_abandoned_plan_defers_the_unit(cdf_env, monkeypatch):
-    _gap_to(True, cdf_env)
+    _lesson_to(True, cdf_env)
     _race_first_write(monkeypatch)
     _drain(cdf_env)
     import core.ingestion.writer as writer
@@ -56,7 +56,7 @@ def test_an_error_after_an_abandoned_plan_defers_the_unit(cdf_env, monkeypatch):
 
 
 def test_recovery_requeues_a_writing_unit_whose_only_plan_was_abandoned(cdf_env, monkeypatch):
-    _gap_to(True, cdf_env)
+    _lesson_to(True, cdf_env)
     _race_first_write(monkeypatch)
     _drain(cdf_env)
     from core.ingestion import api
@@ -74,7 +74,7 @@ def test_a_plan_whose_entry_is_written_is_finished_not_abandoned(cdf_env, monkey
     """Relations failing after the entry is in the file, then the user editing the file:
     recovery finishes the plan (relations and baseline) and never re-judges the unit,
     whose retry appended the entry a second time."""
-    _gap_to(True, cdf_env)
+    _lesson_to(True, cdf_env)
     import core.ingestion.writer as writer
     real = writer._write_relations
     monkeypatch.setattr(writer, "_relations_postcondition", lambda *a, **k: False)
@@ -98,7 +98,7 @@ def test_a_plan_whose_entry_is_written_is_finished_not_abandoned(cdf_env, monkey
 
 
 def test_the_daily_recovery_leaves_a_unit_that_just_moved(cdf_env):
-    _gap_to(True, cdf_env)
+    _lesson_to(True, cdf_env)
     owner, conn = _owned(cdf_env)
     try:
         _worker(cdf_env, owner)       # the unit row exists once a pass ran

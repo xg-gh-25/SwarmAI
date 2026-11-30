@@ -291,20 +291,18 @@ def test_month_summary_carries_written_content_and_all_anchors(cdf_env, monkeypa
 
 def test_run_report_refuses_a_commit_titled_event_where_its_author_sees_it():
     """A run's delivered event titled as a commit is dropped at reflect-prepare, with the
-    reason, so the author retitles it; refused later by CDF, it would take the gaps it
-    closes with it."""
+    reason, so the author retitles it; refused later by CDF, the event would be lost
+    silently."""
     from core.run_protocol import reflect
 
     row = {"kind": "event", "when": "2026-11-02", "scope": "project:P",
            "title": "feat(cdf): month summaries carry content", "what": "x",
-           "outcome": "y", "evidence": ["run_event:r:e1"], "closes": ["cand-0123abcd"]}
-    out = reflect.prepare_lenient({"delivered": [row]}, allowed_anchors={"run_event:r:e1"},
-                                  open_gap_ids={"cand-0123abcd"})
+           "outcome": "y", "evidence": ["run_event:r:e1"]}
+    out = reflect.prepare_lenient({"delivered": [row]}, allowed_anchors={"run_event:r:e1"})
     assert out["sections"]["delivered"] == []
     assert "commit subject" in out["dropped"][0]["reason"]
     row["title"] = "Month summaries now carry the month's key events"
-    out = reflect.prepare_lenient({"delivered": [row]}, allowed_anchors={"run_event:r:e1"},
-                                  open_gap_ids={"cand-0123abcd"})
+    out = reflect.prepare_lenient({"delivered": [row]}, allowed_anchors={"run_event:r:e1"})
     assert len(out["sections"]["delivered"]) == 1 and out["dropped"] == []
 
 

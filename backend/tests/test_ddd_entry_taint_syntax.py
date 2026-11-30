@@ -38,13 +38,13 @@ def _doc(rendered: str, section: str = "Recent Decisions") -> str:
     return f"# PROJECT\n\n## {section}\n\n{rendered}\n"
 
 
-@pytest.mark.parametrize("etype", list(VALID_TYPES) + ["gap"])
+@pytest.mark.parametrize("etype", list(VALID_TYPES))
 def test_round_trip_keeps_type_title_section_source_taint(etype):
     text = render_ddd_unit(_entry(etype), date_str="2026-10-27", taint="external")
     entries = parse_entries(_doc(text))
     assert len(entries) == 1
     e = entries[0]
-    assert e.entry_type == ("guideline" if etype == "gap" else etype)
+    assert e.entry_type == etype
     assert e.title == _LONG_TITLE, "the title is never truncated"
     assert e.section == "Recent Decisions"
     assert e.source == "bootstrap"

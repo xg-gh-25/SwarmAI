@@ -1,6 +1,8 @@
 """Journaled CDF corpus writer, recovery, and baseline management.
 
-- ``apply_unit`` materializes one judged unit through an immutable write plan.
+- ``apply_unit`` materializes one judged unit through an immutable write plan; a unit
+  routed to store TODO becomes a ToDo instead (``_apply_todo``: its plan records the
+  intent, then the ToDo it made).
 - ``recover`` resumes plans from postconditions and abandons stale plans.
 - ``ensure_baseline`` and ``detect_out_of_band`` preserve baseline sovereignty.
 """
@@ -14,6 +16,7 @@ import os
 import re
 import sqlite3
 import tempfile
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -200,8 +203,7 @@ def _ensure_common_ddd(content: str, target: Path, section: str | None) -> str:
         value = (_multi_unit_frontmatter(title, f"This document holds reusable cognition for {title}.")
                  + f"# {title}\n")
     headings = {" ".join(match.group(1).split()) for match in _H2.finditer(value)}
-    required = [name for name in (section, "Open Gaps") if name]
-    for name in required:
+    for name in [section] if section else []:
         if " ".join(name.split()) not in headings:
             value = value.rstrip() + f"\n\n## {name}\n"
             headings.add(" ".join(name.split()))
@@ -338,24 +340,16 @@ def _ddd_entry(group: Mapping[str, Any], title: str, fallback_body: str,
                answer: Any, effective: Any) -> dict[str, Any]:
     """The unit's fields in the shape ``ddd_entry_lifecycle.render_ddd_unit`` takes.
 
-    Fields are copied whole, never shortened. A gap is written as a guideline (gap is
-    not an ontology type, new-brain design §5.5): ``proposed_next`` is its ``how`` and
-    its ``gap_kind`` its ``applicability``. Card 3b's merged text, when present,
+    Fields are copied whole, never shortened. Card 3b's merged text, when present,
     replaces the body (it already folds the old entry's claims in).
     """
-    if str(group.get("kind") or "cognition") == "gap":
-        entry: dict[str, Any] = {
-            "type": "gap", "title": title, "what": group.get("what") or fallback_body,
-            "why": group.get("why"), "how": group.get("proposed_next"),
-            "applicability": f"gap kind: {group.get('gap_kind') or 'unknown'}"}
-    else:
-        entry = {
-            "type": str(group.get("type") or _model_value(
-                answer, "entry_type", group.get("type_hint") or "guideline")),
-            "title": title, "what": group.get("what") or fallback_body,
-            "how": group.get("how"), "why": group.get("why"),
-            "applicability": group.get("applicability"),
-            "rejected": group.get("rejected_alternatives")}
+    entry: dict[str, Any] = {
+        "type": str(group.get("type") or _model_value(
+            answer, "entry_type", group.get("type_hint") or "guideline")),
+        "title": title, "what": group.get("what") or fallback_body,
+        "how": group.get("how"), "why": group.get("why"),
+        "applicability": group.get("applicability"),
+        "rejected": group.get("rejected_alternatives")}
     if effective:
         entry = {"type": entry["type"], "title": title, "what": str(effective).strip()}
     return {k: v for k, v in entry.items() if v not in (None, "")}
@@ -393,7 +387,7 @@ def _render_ddd(unit_id: str, group: Mapping[str, Any], *, answer: Any = None,
 
 # the text fields of an entry (one line in a governed file); a reference is a document
 _ENTRY_TEXT_FIELDS = frozenset({"title", "what", "how", "why", "applicability", "rejected_alternatives",
-                                "impact", "outcome", "proposed_next", "text"})
+                                "impact", "outcome", "text"})
 
 
 def _defang(text: str) -> str:
@@ -480,13 +474,7 @@ def _render_block(decision: UnitDecision | Mapping[str, Any], unit_id: str,
 
     entry_type = str(group.get("type") or _model_value(answer, "entry_type",
                                                         group.get("type_hint") or "guideline"))
-    if kind == "gap":
-        entry_type = f"gap:{group.get('gap_kind') or 'unknown'}"
-        fields = [("", group.get("what")), ("**Why:** ", group.get("why")),
-                  ("**Next:** ", group.get("proposed_next"))]
-        body = " ".join(f"{label}{value}" for label, value in fields if value not in (None, ""))
-    else:
-        body = str(effective or _cognition_body(group, fallback_body)).strip()
+    body = str(effective or _cognition_body(group, fallback_body)).strip()
     body = _one_line(body)
     marker = f"<!-- cand:{unit_id} -->"
 
@@ -1181,12 +1169,195 @@ def _execute_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
     return str(plan["step"])
 
 
+# ── the TODO destination (design 2026-11-30-cdf-gaps-out-of-ddd §2.3) ─────────────────
+# A todo unit becomes one ai_detected ToDo through todo_manager.create, run on the
+# daemon's main loop (core.ingestion.main_loop). Its plan is an ingestion_unit journal row
+# whose target is TODO_TARGET (no file) and whose tree_manifest carries the ToDo it is
+# for: ``planned`` is the intent; ``done`` records ``todo:<id>`` in anchors_present.
+# Idempotent by the ToDo's source ``cdf:<unit id>``, found in any status (a ToDo the
+# person handled is still the one this unit made): checked before every create, so a
+# retry, a recovery after a crash, or a create that answered after its timeout never
+# makes a second one. Not created, and the unit rejected (terminal): an open CDF ToDo of
+# the project with the same normalized title or the one a run's report declared it the
+# same as (``already_exists``), or the ai_detected gate refusing it (``todo_refused``).
+# Anything else that fails (no main loop, a timeout, the database) abandons the plan and
+# raises: the worker's _unit_failed retries the unit with backoff.
+TODO_TARGET = "TODO"
+TODO_CREATE_TIMEOUT_S = 60.0      # a genuine hang only: a slow create is normal
+
+
+def _todo_of(plan: Mapping[str, Any]) -> dict[str, Any] | None:
+    manifest = plan.get("tree_manifest")
+    todo = manifest.get("todo") if isinstance(manifest, Mapping) else None
+    return dict(todo) if isinstance(todo, Mapping) else None
+
+
+def _todo_spec(decision: UnitDecision | Mapping[str, Any], unit_row: Mapping[str, Any],
+               conn: sqlite3.Connection) -> dict[str, Any]:
+    """The ToDo a judged todo unit is written as, with where it came from."""
+    from .contracts_v2 import HIVE_REF_PREFIX
+    unit_id = str(_row_value(unit_row, "unit_id") or _decision_value(decision, "unit_id"))
+    group = dict(_json_value(_row_value(unit_row, "claim_group"), {}))
+    destination = _decision_value(decision, "destination") or {}
+    project = str(_model_value(destination, "project", "") or "")
+    found = conn.execute("SELECT COALESCE(source_v2, source), source_ref FROM ingestion_inbox "
+                         "WHERE id=?", (_row_value(unit_row, "candidate_id"),)).fetchone()
+    source, ref = (str(found[0] or ""), str(found[1] or "")) if found else ("", "")
+    if ref.startswith(HIVE_REF_PREFIX):
+        origin = ("dispatch_id", ref[len(HIVE_REF_PREFIX):])
+        said = f"Hive dispatch {origin[1]}"
+    else:
+        origin = ("run_id", ref)
+        said = f"run {ref}" if source == "S3" else f"{source} {ref}".strip()
+    what, why, step = (str(group.get(k) or "").strip() for k in ("what", "why", "next_step"))
+    description = "\n\n".join(part for part in (
+        what, f"Why: {why}" if why else "", f"Next step: {step}",
+        f"From {said}, Brain {project}.") if part)
+    linked = {"type": "cdf", "unit_id": unit_id, "project": project, origin[0]: origin[1],
+              "next_step": step, "detection_reason": f"CDF todo unit from {said}"}
+    spec = {"source": f"cdf:{unit_id}", "title": str(group.get("title") or "").strip(),
+            "description": description, "linked_context": linked, "project": project,
+            "same": group.get("same")}
+    spec["hash"] = _hash(json.dumps(spec, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+    return spec
+
+
+def _apply_todo(decision: UnitDecision | Mapping[str, Any], unit_row: Mapping[str, Any],
+                conn: sqlite3.Connection) -> str:
+    """Record the intent of one todo unit's ToDo, then make it (``_execute_todo``)."""
+    unit_id = str(_row_value(unit_row, "unit_id") or _decision_value(decision, "unit_id"))
+    vector = _decision_value(decision, "version_vector", {}) or {}
+    plan = {"op_id": f"ingestion:{unit_id}", "unit_id": unit_id, "target_path": TODO_TARGET,
+            "basis": vector.get("basis"), "before_hash": "", "intended_bytes": None,
+            "after_hash": "", "archive_path": None, "archive_hash": None,
+            "anchors_present": [], "anchors_absent": [], "relations": [],
+            "tree_manifest": {"todo": _todo_spec(decision, unit_row, conn)}}
+    _insert_plan(conn, plan, _current_epoch(conn, unit_row))
+    row = conn.execute("SELECT * FROM ingestion_writes WHERE op_id=?", (plan["op_id"],)).fetchone()
+    return _execute_todo(conn, _load_plan(row))
+
+
+def _create_todo(data: Any) -> str:
+    """Create the ToDo on the daemon's main loop; its id."""
+    from core.todo_manager import todo_manager
+    from .main_loop import run
+    return str(run(todo_manager.create(data), timeout=TODO_CREATE_TIMEOUT_S).id)
+
+
+def _same_todo(spec: Mapping[str, Any]) -> str | None:
+    """The open CDF ToDo of the unit's project this is the same work as: the one its
+    report declared, else one with the same normalized title."""
+    from core.cdf_todos import normalize_title, open_cdf_todos_sync
+    open_todos = open_cdf_todos_sync(str(spec.get("project") or ""))
+    declared = spec.get("same")
+    if declared and any(t["id"] == declared for t in open_todos):
+        return str(declared)
+    title = normalize_title(str(spec.get("title") or ""))
+    return next((t["id"] for t in open_todos if title and normalize_title(t["title"]) == title), None)
+
+
+def _finish_todo(conn: sqlite3.Connection, plan: Mapping[str, Any], todo_id: str) -> str:
+    epoch = int(plan.get("owner_epoch") or 0)
+    manifest = {"todo": {**(_todo_of(plan) or {}), "todo_id": todo_id}}
+    conn.execute("UPDATE ingestion_writes SET step='done',anchors_present=?,tree_manifest=?,"
+                 "intended_bytes=NULL,updated_at=? WHERE op_id=? AND step='planned' AND owner_epoch=?",
+                 (json.dumps([f"todo:{todo_id}"]), json.dumps(manifest, ensure_ascii=False),
+                  _iso(), plan["op_id"], epoch))
+    conn.execute("UPDATE ingestion_units SET state='written',updated_at=? WHERE unit_id=? "
+                 "AND state='writing' AND owner_epoch=?", (_iso(), plan["unit_id"], epoch))
+    conn.commit()
+    return "done"
+
+
+def _abandon_todo(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> None:
+    conn.execute("UPDATE ingestion_writes SET step='abandoned',updated_at=? WHERE op_id=? "
+                 "AND step NOT IN ('done','abandoned')", (_iso(), plan["op_id"]))
+    conn.commit()
+
+
+def _refuse_todo(conn: sqlite3.Connection, plan: Mapping[str, Any], reason: str,
+                 **vector: Any) -> str:
+    """Abandon the plan and end the unit rejected with *reason* (terminal)."""
+    epoch = int(plan.get("owner_epoch") or 0)
+    row = conn.execute("SELECT decision FROM ingestion_units WHERE unit_id=?",
+                       (plan["unit_id"],)).fetchone()
+    decision = _json_value(row[0] if row else None, {})
+    if isinstance(decision, dict):
+        decision.update(decision="reject", action="reject", reason=reason)
+        decision["version_vector"] = {**(decision.get("version_vector") or {}), **vector}
+    conn.execute("UPDATE ingestion_writes SET step='abandoned',updated_at=? WHERE op_id=? "
+                 "AND step='planned'", (_iso(), plan["op_id"]))
+    conn.execute("UPDATE ingestion_units SET state='rejected',action='reject',reason=?,decision=?,"
+                 "updated_at=? WHERE unit_id=? AND state='writing' AND owner_epoch=?",
+                 (reason, json.dumps(decision, ensure_ascii=False, sort_keys=True), _iso(),
+                  plan["unit_id"], epoch))
+    conn.commit()
+    return "abandoned"
+
+
+def _execute_todo(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
+    """Make the ToDo of a TODO plan at ``planned`` (module note above); the final step.
+    Any failure abandons the plan and is raised (the unit is judged again)."""
+    if plan["step"] != "planned":
+        return str(plan["step"])
+    if not _claim_step(conn, str(plan["op_id"]), "planned", int(plan.get("owner_epoch") or 0)):
+        return "fenced"
+    spec = _todo_of(plan) or {}
+    try:
+        with _todo_lock(str(spec.get("project") or "")):
+            return _make_todo(conn, plan, spec)
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        _abandon_todo(conn, plan)
+        raise
+
+
+_TODO_LOCKS: dict[str, threading.Lock] = {}
+_TODO_LOCKS_GUARD = threading.Lock()
+
+
+def _todo_lock(project: str) -> threading.Lock:
+    """One lock per project for the same-work check and the create: the run lane and the
+    ingestion thread both write todos, and two of the same work checked at once would
+    both find nothing and both be created."""
+    with _TODO_LOCKS_GUARD:
+        return _TODO_LOCKS.setdefault(project, threading.Lock())
+
+
+def _make_todo(conn: sqlite3.Connection, plan: dict[str, Any], spec: Mapping[str, Any]) -> str:
+    """Finish on the ToDo already made from this unit, refuse the same work as an open one
+    or what the gate refuses, else create it."""
+    from pydantic import ValidationError
+    from core.cdf_todos import find_by_source_sync
+    from core.todo_manager import ToDoManager
+    from schemas.todo import ToDoCreate, ToDoSourceType
+    made = find_by_source_sync(str(spec["source"]))
+    if made is not None:
+        return _finish_todo(conn, plan, str(made["id"]))
+    same = _same_todo(spec)
+    if same is not None:
+        return _refuse_todo(conn, plan, "already_exists", same_todo=same)
+    try:
+        data = ToDoManager.gate_ai_detected(ToDoCreate(
+            workspace_id="", title=spec["title"], description=spec["description"],
+            source=spec["source"], source_type=ToDoSourceType.AI_DETECTED,
+            linked_context=json.dumps(spec["linked_context"], ensure_ascii=False)))
+    except (ValidationError, ValueError) as exc:
+        logger.info("CDF todo %s refused: %s", plan["unit_id"], exc)
+        return _refuse_todo(conn, plan, "todo_refused")
+    return _finish_todo(conn, plan, _create_todo(data))
+
+
 def apply_unit(decision: UnitDecision | Mapping[str, Any], unit_row: Any,
                conn: sqlite3.Connection) -> str:
     """Plan, commit, and materialize one judged unit; return the final plan step."""
     enriched = {key: _row_value(unit_row, key) for key in (
         "unit_id", "candidate_id", "claim_group", "owner_epoch", "source", "envelope", "project"
     )}
+    destination = _decision_value(decision, "destination") or _decision_value(decision, "card2")
+    if str(_model_value(destination, "store", "")) == "TODO":
+        return _apply_todo(decision, enriched, conn)
     candidate_id = enriched.get("candidate_id")
     if candidate_id and (not enriched.get("source") or not enriched.get("envelope")):
         inbox = conn.execute(
@@ -1208,8 +1379,8 @@ def apply_unit(decision: UnitDecision | Mapping[str, Any], unit_row: Any,
 
 def recover(conn: sqlite3.Connection, *, requeue_grace: timedelta | None = None) -> dict[str, int]:
     """Resume journal plans from postconditions, each on its own (a plan that raises
-    before its entry is in the file is abandoned; after, it is kept and finished by the
-    next recovery), and requeue judged or writing units that have no live plan.
+    before its entry is in the file, or that abandoned itself as it raised, is abandoned
+    and its unit deferred; after, it is kept and finished by the next recovery), and requeue judged or writing units that have no live plan.
 
     With *requeue_grace* a unit is requeued only when it has not moved for that long:
     the daily pass runs while the run lane may be between its claim and its plan (at
@@ -1225,7 +1396,7 @@ def recover(conn: sqlite3.Connection, *, requeue_grace: timedelta | None = None)
                 conn.rollback()
             current = conn.execute("SELECT step FROM ingestion_writes WHERE op_id=?",
                                    (plan["op_id"],)).fetchone()
-            if current is not None and current[0] not in ("planned", "archive_applied"):
+            if current is not None and current[0] not in ("planned", "archive_applied", "abandoned"):
                 # its entry is in the file: kept, and finished by the next recovery
                 logger.warning("CDF recovery of plan %s failed at %s, retried next time: %s: %s",
                                plan.get("op_id"), current[0], type(exc).__name__, exc)
@@ -1250,6 +1421,12 @@ def _recover_plan(conn: sqlite3.Connection, plan: dict[str, Any], counts: dict[s
         from .governed_edit import recover_redact_plan
 
         result = recover_redact_plan(conn, plan)
+        counts["recovered" if result == "done" else "abandoned"] += 1
+        return
+    if _todo_of(plan) is not None:
+        # a ToDo's intent: the ToDo is looked up by its source first, so one made before
+        # the process stopped is recorded, never made twice
+        result = _execute_todo(conn, plan)
         counts["recovered" if result == "done" else "abandoned"] += 1
         return
     target = _absolute(str(plan["target_path"]))

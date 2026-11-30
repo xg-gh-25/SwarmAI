@@ -34,7 +34,7 @@ function basename(p: string): string {
 
 /**
  * Map each canonical ② doc member to its {newCount}: the entries of the week-range
- * knowledge response written into it (gaps included — they are written entries too).
+ * knowledge response written into it.
  *
  * Returns a Map keyed by the FULL member.path (the stable card identity). EVERY passed
  * member gets an entry (zero when nothing new) — the Overview shows a fixed set of doc
@@ -50,7 +50,7 @@ export function docSignalMap(
   const out = new Map<string, DocSignal>();
   for (const m of members) out.set(m.path, { newCount: 0 });
   if (!knowledge) return out;
-  const items = [...knowledge.layers.flatMap((l) => l.items), ...knowledge.gaps];
+  const items = knowledge.layers.flatMap((l) => l.items);
   for (const it of items) {
     const m = members.find((mm) => basename(mm.path) === it.doc);
     if (m) out.get(m.path)!.newCount += 1;

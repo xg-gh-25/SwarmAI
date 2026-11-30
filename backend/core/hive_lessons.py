@@ -8,7 +8,7 @@ A worker Hive (core/app_role) runs no judge of its own, so they stay there until
 host takes them; a run's record (core/hive_records) seals them.
 
 **Hive side — ``collect(session_id)``** (served at ``GET /api/hive/lessons/{session}``,
-routers/hive_brains): the cognition and gap units of that session's main passes, and the
+routers/hive_brains): the cognition and todo units of that session's main passes, and the
 units of every S3 run whose contract names the session as its creator (S7 leaves such a
 run's work to its report, ``sources/run_coverage``, so each lesson comes once), oldest first, all
 of them, whatever their size (a cap of 50 units and a skip of any unit over 8 KB lost
@@ -23,8 +23,13 @@ through the same CDF path as a local unit (``ingest`` → ``api_v2.enqueue_unit`
 same provenance rule, routing and archive of rejected units apply, and the host stays the
 only writer of a Brain; a store that is busy or failing leaves them for the next check:
 
-- only kinds ``cognition`` and ``gap``, and only scope ``project:<the run's Brain>`` or
-  ``world`` (for the General Brain, ``world`` only). Everything else is skipped.
+- only kinds ``cognition`` and ``todo``, and only scope ``project:<the run's Brain>`` or
+  ``world`` (for the General Brain, ``world`` only); a todo only from the Hive's run
+  report (S3) or session review (S7), the agents that leave work for later in their
+  context (design 2026-11-30-cdf-gaps-out-of-ddd §2.2), and a run's todos are queued
+  before a review's, so of two that say the same the run's is kept (the writer's
+  same-title check). Everything else is skipped, the retired gap kind of an older Hive
+  included.
 - the Brain is fixed in code, not by the judge: source ``S6``, source_ref
   ``hive:<dispatch>`` (``contracts_v2.HIVE_REF_PREFIX``), ``project_hint`` = the Brain (none
   for General), and pipeline_v2 rejects (``project_outside_brain``) a Hive unit whose
@@ -64,7 +69,8 @@ logger = logging.getLogger(__name__)
 MAX_BODY_BYTES = 512 * 1024
 INGEST_BUDGET_S = 20.0      # one check's queueing; the rest waits for the next check
 SOURCES = ("S2", "S3", "S7")
-KINDS = ("cognition", "gap")
+KINDS = ("cognition", "todo")
+TODO_SOURCES = ("S3", "S7")
 MAX_RUNS = 500              # newest S3 runs whose contracts are read per request
 # enqueue_unit refusals that are about the unit itself (retrying cannot change them);
 # any other refusal is an infrastructure failure and the unit is tried again
@@ -140,6 +146,20 @@ def _digest(unit: dict) -> str:
                                      separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
+def _takes(item: Any, unit: Any, scopes: frozenset[str]) -> bool:
+    """Whether this Brain takes the kept *unit* (its *item* says which Hive source made it)."""
+    if not isinstance(unit, dict) or unit.get("kind") not in KINDS or unit.get("scope") not in scopes:
+        return False
+    source = item.get("source") if isinstance(item, dict) else None
+    return unit.get("kind") != "todo" or source in TODO_SOURCES
+
+
+def _todo_order(item: Any) -> int:
+    """A review's todos after everything else (a stable sort keeps the rest in order)."""
+    unit = item.get("unit") if isinstance(item, dict) else None
+    return int(isinstance(unit, dict) and unit.get("kind") == "todo" and item.get("source") != "S3")
+
+
 def ingest(dispatch_id: str, brain: str, lessons: list[Any], done: set[str]) -> dict[str, Any]:
     """Queue the Hive's lessons in this machine's CDF, as many as INGEST_BUDGET_S allows
     in this call (the rest waits for the next check). Never raises for one unit.
@@ -159,14 +179,14 @@ def ingest(dispatch_id: str, brain: str, lessons: list[Any], done: set[str]) -> 
     attempt = None
     deadline = time.monotonic() + INGEST_BUDGET_S
     known = set(done)
-    for item in lessons:
+    for item in sorted(lessons, key=_todo_order):
         if time.monotonic() > deadline:
             break                   # this check's time: the rest waits for the next one
         unit = item.get("unit") if isinstance(item, dict) else None
         if not isinstance(unit, dict):
             out["unreadable"] += 1
             continue
-        if unit.get("kind") not in KINDS or unit.get("scope") not in scopes:
+        if not _takes(item, unit, scopes):
             out["skipped"] += 1
             continue
         try:
@@ -312,7 +332,7 @@ def _waiting(dispatch_id: str, brain: str, settled: set) -> tuple[list[dict], in
             continue                       # the same unit from the record and the old path
         else:
             seen.add(d)
-        if d is None or unit.get("kind") not in KINDS or unit.get("scope") not in scopes:
+        if d is None or not _takes(item, unit, scopes):
             skipped += 1
             continue
         if d not in settled:

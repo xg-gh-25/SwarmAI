@@ -199,7 +199,7 @@ def test_normal_land_reports_untracked_files_after_completion(tmp_path, monkeypa
         _git(r.worktree, "add", "backend/core/staged.py")
         r._edited = True
         r.drive(until="deliver")
-        r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}))
+        r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
         worktree = r.worktree
         out = r.v1("land", "--message", "fix: swap the operands" + SWARM)
         assert out.get("ok") is True, out

@@ -18,8 +18,8 @@ model never saw which units came from outside.
 
 A unit is found by its identity marker, ``<!-- cand:<unit_id> -->``
 (``units._MARKER``), and delimited by the one corpus parser (``units.parse_text``: an
-entry with its continuation lines, a TIMELINE / EVOLUTION ``###`` block, a link or gap
-bullet, or a whole document). A unit any of whose markers the store records as external
+entry with its continuation lines, a TIMELINE / EVOLUTION ``###`` block, a link bullet,
+or a whole document). A unit any of whose markers the store records as external
 is fenced. A unit without a cand marker is never fenced: nothing links it to a store
 record. CDF writes every unit with one, but the marker is text in the file: an agent
 that deletes it (a shell command, an edit) unfences that unit. A known limit: the key

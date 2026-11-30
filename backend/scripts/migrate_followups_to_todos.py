@@ -212,7 +212,7 @@ def da_items(da_dir: Path, today: date) -> tuple[list[Item], list[dict]]:
 
 def gap_items(workspace: Path) -> list[Item]:
     """Every IMPROVEMENT entry of gap kind follow_up, in every project."""
-    from core.ingestion.gaps import main_cognition_files
+    from core.ingestion.main_files import main_cognition_files
     from core.ingestion.units import parse_units
     out = []
     for path in main_cognition_files(workspace):
@@ -539,7 +539,7 @@ def _tar_backup(files: list[Path], dest: Path) -> Path:
 
 
 def backups(workspace: Path, root: Path, api) -> list[Path]:
-    from core.ingestion.gaps import main_cognition_files
+    from core.ingestion.main_files import main_cognition_files
     from scripts import da_resummarize as R
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out = [R.backup(workspace / "Knowledge" / "DailyActivity", root)]

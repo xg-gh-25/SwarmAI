@@ -20,8 +20,8 @@ their ``event:`` prefix; the validator refused those units, and they were kept o
 - the rest are enqueued as S7 units of their session, so the normal decision applies
   (where it goes, what it rests on, whether it is already known).
 
-Events, gaps and references among the refused units are not put back: their moment has
-passed, and a gap's lifecycle belongs to its own chain. Dry run by default.
+Events and references among the refused units are not put back: their moment has
+passed. Dry run by default.
 """
 from __future__ import annotations
 

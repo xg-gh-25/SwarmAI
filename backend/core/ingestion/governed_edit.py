@@ -492,9 +492,13 @@ def _redaction_span(target: Path, anchor: str) -> tuple[int, int, str]:
                      if item.anchor == anchor), None)
     if unit is None:
         raise ValueError("redaction anchor does not resolve")
+    return unit.byte_start, _entry_end(target.read_bytes(), unit.byte_end), unit.identity
+
+
+def _entry_end(data: bytes, end: int) -> int:
+    """Where the entry whose parsed unit ends at *end* ends in *data*: with its metadata
+    line and the indented tail after it."""
     import re as _re
-    data = target.read_bytes()
-    end = unit.byte_end
     # the entry's metadata line, either shape (ddd_entry_lifecycle._META_RE)
     meta_start = rb"<!--\s*(?:ref|source|taint|valid_until|superseded_by):"
     metadata = _re.match(rb"\r?\n[ \t]*" + meta_start + rb"[^\r\n]*-->[ \t]*(?:\r?\n)?", data[end:])
@@ -507,7 +511,7 @@ def _redaction_span(target: Path, anchor: str) -> tuple[int, int, str]:
         # entry (ddd_entry_lifecycle._scan_entry): it leaves with it
         tail = _re.match(rb"(?:[ \t]+(?!" + meta_start + rb")[^\s#][^\r\n]*(?:\r?\n|$))*", data[end:])
         end += tail.end() if tail else 0
-    return unit.byte_start, end, unit.identity
+    return end
 
 
 def _folded_span(target: Path, data: bytes, identity: str) -> tuple[bytes, bytes, Path | None] | None:
@@ -562,7 +566,12 @@ def _insert_redact_plan(conn: sqlite3.Connection, *, anchor: str, reason: str,
                         intended: bytes, identity: str, actor: str = "user",
                         status: str = "withdrawn", before_hash: str | None = None,
                         fold_shard: Path | None = None,
-                        carried_by: str | None = None, said: str | None = None) -> dict[str, Any]:
+                        carried_by: str | None = None, said: str | None = None,
+                        batch_lead: str | None = None, after_hash: str | None = None,
+                        commit: bool = True) -> dict[str, Any]:
+    """One withdrawal's journal row. In a batch (``withdraw_many``) every row but the
+    lead's holds no file bytes (*intended* None, *after_hash* the batch's): the lead's
+    row writes the file once (``batch_lead`` names it, ``recover_redact_plan``)."""
     op_id = f"user-redact:{uuid.uuid4().hex}"
     now = _iso()
     owner = conn.execute("SELECT epoch FROM ingestion_owner WHERE id=1").fetchone()
@@ -582,14 +591,16 @@ def _insert_redact_plan(conn: sqlite3.Connection, *, anchor: str, reason: str,
         """INSERT INTO ingestion_writes
         (op_id,op_kind,unit_id,target_path,before_hash,intended_bytes,after_hash,
          archive_path,archive_hash,anchors_present,anchors_absent,relations,
-         baseline_patch,step,step_owner,owner_epoch,created_at,updated_at)
-        VALUES (?,'user_redact',NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (op_id, _relative(target), before_hash or revision_of(target), intended, _hash(intended),
-         str(vault), _hash(original), json.dumps([]),
+         baseline_patch,tree_manifest,step,step_owner,owner_epoch,created_at,updated_at)
+        VALUES (?,'user_redact',NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (op_id, _relative(target), before_hash or revision_of(target), intended,
+         after_hash or _hash(intended), str(vault), _hash(original), json.dumps([]),
          json.dumps([original.decode("utf-8")]), json.dumps([relation_payload]),
-         json.dumps(patch), "planned", "user:redact", epoch, now, now),
+         json.dumps(patch), json.dumps({"batch_lead": batch_lead}) if batch_lead else None,
+         "planned", "user:redact", epoch, now, now),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     return _load_plan(conn.execute("SELECT * FROM ingestion_writes WHERE op_id=?", (op_id,)).fetchone())
 
 
@@ -614,7 +625,7 @@ def recover_redact_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
             if revision_of(target) != plan["after_hash"]:
                 if revision_of(target) != plan["before_hash"]:
                     raise StaleRevision("file changed while redaction was being applied")
-                get_materializer().write_bytes(target, bytes(plan["intended_bytes"]), op_id=plan["op_id"])
+                get_materializer().write_bytes(target, _redact_bytes(conn, plan), op_id=plan["op_id"])
             _advance(conn, plan["op_id"], "archive_applied", "target_applied", epoch)
             plan["step"] = "target_applied"
         if plan["step"] == "target_applied":
@@ -650,6 +661,20 @@ def recover_redact_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
     return str(plan["step"])
 
 
+def _redact_bytes(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> bytes:
+    """The file a redaction plan writes: its own bytes, or for a row of a batch the lead
+    row's (the lead may not have written the file yet when recovery reaches this row)."""
+    if plan.get("intended_bytes") is not None:
+        return bytes(plan["intended_bytes"])
+    manifest = plan.get("tree_manifest") if isinstance(plan.get("tree_manifest"), Mapping) else {}
+    lead = manifest.get("batch_lead") if manifest else None
+    row = conn.execute("SELECT intended_bytes FROM ingestion_writes WHERE op_id=?",
+                       (lead,)).fetchone() if lead else None
+    if row is None or row[0] is None:
+        raise StaleRevision("the batch's file bytes are gone and the file is not as planned")
+    return bytes(row[0])
+
+
 def _table_exists_for_redaction(conn: sqlite3.Connection, table: str) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
                         (table,)).fetchone() is not None
@@ -668,28 +693,22 @@ def redact(anchor: str, reason: str, *, actor: str) -> str:
 #: who may carry out a person's withdrawal for them: the agent, on the person's own words
 #: of this turn (``ingestion.withdraw_on_words``, the ``scripts.knowledge_withdraw`` command)
 CARRIED_BY = frozenset({"agent"})
+#: what such a withdrawal may be: the person's own (refusing a restatement), or a retirement
+#: as history a recurrence may repeat (the gap migration, design 2026-11-30-cdf-gaps-out-of-ddd)
+CARRIED_STATUSES = frozenset({"withdrawn", "closed"})
 
 
-def withdraw(anchor: str, reason: str, *, actor: str, status: str,
-             carried_by: str | None = None, said: str | None = None) -> str:
-    """Remove one resolved unit from its main file (design 2026-10-30-brain-driven §2.2).
-
-    The main file keeps no trace of it: no tombstone, no mark. The original text, status,
-    reason and actor go into the write journal and ``redactions``, and the original into
-    the vault, so the withdrawal can be read (``withdrawn.records``) and undone. ``status``:
-    ``withdrawn`` (the user took it out; only the user may), ``closed`` (a gap a run
-    fixed), ``done`` (an item ticked ``[x]``) or ``overridden`` (a decision context declared
-    a new unit replaces it, ``overrides``); closed and done are history a recurrence may
-    repeat. ``carried_by`` / ``said``: a person's withdrawal (actor ``user``, status
-    ``withdrawn``) the agent ran on the person's own words *said*, checked by the caller
-    (``ingestion.withdraw_on_words``); both are recorded with it. Returns the file's new
-    revision."""
+def _withdraw_checks(anchor: str, reason: str, *, actor: str, status: str,
+                     carried_by: str | None, said: str | None) -> tuple[str, Path, str]:
+    """(the stripped reason, the target file, the unit's identity) when *actor* may
+    withdraw *anchor* with *status* (``withdraw``'s rules); raises ValueError or
+    PermissionError otherwise."""
     if status not in WITHDRAW_STATUSES:
         raise ValueError(f"unknown withdraw status {status!r}")
     if status == "withdrawn" and actor != "user":
-        raise PermissionError("only the user withdraws an entry; CDF closes gaps and done items")
+        raise PermissionError("only the user withdraws an entry; CDF retires done or overridden items")
     if carried_by is not None and (carried_by not in CARRIED_BY or actor != "user"
-                                   or status != "withdrawn" or not (said or "").strip()):
+                                   or status not in CARRIED_STATUSES or not (said or "").strip()):
         raise PermissionError("a withdrawal carried out for the person needs their words")
     reason = reason.strip()
     if not reason or len(reason) > 500 or any(ord(char) < 32 and char not in "\t" for char in reason):
@@ -705,7 +724,7 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str,
     if actor != "user":
         # an automated withdrawal reaches only the main cognition files, and retires as
         # overridden only what CDF wrote (it never removes a person's entry)
-        from .gaps import main_cognition_files
+        from .main_files import main_cognition_files
         reach = {p.resolve(strict=False) for p in main_cognition_files(workspace)}
         if status == "overridden":
             # a later review replaces its own session's TIMELINE event (overrides.
@@ -715,6 +734,25 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str,
             raise PermissionError("an automated withdrawal reaches only the main cognition files")
         if status == "overridden" and not identity.startswith("cand:"):
             raise PermissionError("only a CDF-written entry is overridden automatically")
+    return reason, target, identity
+
+
+def withdraw(anchor: str, reason: str, *, actor: str, status: str,
+             carried_by: str | None = None, said: str | None = None) -> str:
+    """Remove one resolved unit from its main file (design 2026-10-30-brain-driven §2.2).
+
+    The main file keeps no trace of it: no tombstone, no mark. The original text, status,
+    reason and actor go into the write journal and ``redactions``, and the original into
+    the vault, so the withdrawal can be read (``withdrawn.records``) and undone. ``status``:
+    ``withdrawn`` (the user took it out; only the user may), ``closed`` (no longer in
+    force, retired as history), ``done`` (an item ticked ``[x]``) or ``overridden`` (a
+    decision context declared a new unit replaces it, ``overrides``); closed and done are
+    history a recurrence may repeat. ``carried_by`` / ``said``: a person's withdrawal
+    (actor ``user``, status ``withdrawn`` or ``closed``) the agent ran on the person's own
+    words *said*, checked by the caller (``ingestion.withdraw_on_words``, the gap
+    migration); both are recorded with it. Returns the file's new revision."""
+    reason, target, identity = _withdraw_checks(anchor, reason, actor=actor, status=status,
+                                                carried_by=carried_by, said=said)
     data = target.read_bytes()
     before = hashlib.sha256(data).hexdigest()
     # the plan checks the revision of THIS read: a save after it makes the plan stale
@@ -751,6 +789,70 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str,
             raise
         if result != "done":
             raise RuntimeError(f"redaction did not complete: {result}")
+        return revision_of(target)
+    finally:
+        conn.close()
+
+
+def withdraw_many(anchors: list[str], reason: str, *, actor: str, status: str,
+                  carried_by: str | None = None, said: str | None = None) -> str:
+    """``withdraw`` for several units of ONE file at once: the same checks for each, the
+    file read, parsed and rewritten once, and one journal row per unit (each its own
+    withdrawal record, vault copy and undo), the first row carrying the rewrite. A
+    folded EVOLUTION unit is withdrawn on its own (``withdraw``). Returns the file's new
+    revision; on a concurrent edit every row of the batch is abandoned (StaleRevision)."""
+    anchors = list(dict.fromkeys(anchors))
+    if not anchors:
+        raise ValueError("no anchor to withdraw")
+    checked = [_withdraw_checks(a, reason, actor=actor, status=status, carried_by=carried_by,
+                                said=said) for a in anchors]
+    targets = {target for _reason, target, _identity in checked}
+    if len(targets) != 1:
+        raise ValueError("withdraw_many takes the units of one file")
+    reason, target = checked[0][0], checked[0][1]
+    if target.name == "EVOLUTION.md":
+        raise ValueError("withdraw_many does not take EVOLUTION units: withdraw them one by one")
+    from config import get_swarmws
+    from .units import parse_units
+    data = target.read_bytes()
+    before = hashlib.sha256(data).hexdigest()
+    units = {u.anchor: u for u in parse_units(target, root=get_swarmws())}
+    spans = []
+    for anchor in anchors:
+        unit = units.get(anchor)
+        if unit is None:
+            raise ValueError(f"redaction anchor does not resolve: {anchor}")
+        spans.append((unit.byte_start, _entry_end(data, unit.byte_end), anchor, unit.identity))
+    intended = data
+    for start, end, _anchor, _identity in sorted(spans, reverse=True):
+        intended = _without(intended, start, end)
+    if not intended.strip():
+        raise WholeDocument("the batch is the whole document: edit it in the file tree")
+    after = _hash(intended)
+    conn = _connection()
+    try:
+        plans, lead = [], None
+        for start, end, anchor, identity in spans:
+            plan = _insert_redact_plan(
+                conn, anchor=anchor, reason=reason, target=target, vault=_redacted_path(anchor),
+                original=data[start:end], intended=intended if lead is None else None,
+                identity=identity, actor=actor, status=status, before_hash=before,
+                carried_by=carried_by, said=said, batch_lead=lead, after_hash=after,
+                commit=False)
+            lead = lead or plan["op_id"]
+            plans.append(plan)
+        conn.commit()
+        try:
+            for plan in plans:
+                if recover_redact_plan(conn, plan) != "done":
+                    raise RuntimeError(f"redaction did not complete: {plan['op_id']}")
+        except StaleRevision:
+            conn.execute(
+                "UPDATE ingestion_writes SET step='abandoned', updated_at=?, intended_bytes=NULL "
+                f"WHERE op_id IN ({','.join('?' * len(plans))}) AND step NOT IN ('done','abandoned')",
+                (_iso(), *[p["op_id"] for p in plans]))
+            conn.commit()
+            raise
         return revision_of(target)
     finally:
         conn.close()

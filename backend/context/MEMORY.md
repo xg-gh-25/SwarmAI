@@ -16,7 +16,7 @@
 2. **Written only by the knowledge flow (CDF).** Every entry comes in as a candidate the agent declared (type, scope, what it rests on) and is written whole, or not at all. Nothing edits this file by hand.
 3. **Read in every session, so only what changes judgment in most tasks.** Principles, decisions, models, corrections and broad lessons belong here. A fact that matters only when one tool, library, API, project or subject comes up, however reliable, lives with that subject (a project's DDD, or the General Brain) and is recalled when it is relevant.
 4. **Kept true, not trimmed.** The file is injected whole; nothing is cut to fit. An entry leaves when a later decision overrides it or it is withdrawn, never because it is old.
-5. **Not a task list.** Open work is a gap in the project it belongs to, or a ToDo; the state of the moment (not done yet, needs a build) is not memory.
+5. **Not a task list.** Open work is a ToDo; the state of the moment (not done yet, needs a build) is not memory.
 6. **Verify before trusting.** Memory can be stale: check it against the source before acting on it.
 
 ## How This Works

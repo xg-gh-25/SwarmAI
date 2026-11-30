@@ -1,6 +1,6 @@
 """Unified CDF corpus unit parsing and relation traversal.
 
-- ``parse_units`` parses bullet, EVOLUTION, TIMELINE, link, gap, and document units
+- ``parse_units`` parses bullet, EVOLUTION, TIMELINE, link, and document units
   (``parse_text``: the same parser over a text, not a path).
 - ``layer_for`` is the closed layer table.
 - ``active_head`` follows only active ``supersedes`` edges.
@@ -59,7 +59,7 @@ class Unit:
     entry_type: str | None = None
     # A lifecycle entry's taint as ``EntryMetadata.taint`` parsed it from the entry's
     # own metadata comment ("external" or ""); None for a unit that is no lifecycle
-    # entry (EVOLUTION / TIMELINE blocks, link and gap bullets, whole documents).
+    # entry (EVOLUTION / TIMELINE blocks, link bullets, whole documents).
     # It is what the FILE says, which an agent can write: the prompt's UNTRUSTED fence
     # reads the store's ``unit_basis`` instead (core.ingestion.untrusted_fence); the
     # in-file mark only seeds that store once (its migration) and the baseline trust.
@@ -180,7 +180,7 @@ def _parse_special_bullets(content: str, rel: str,
                            baseline: Mapping[str, str]) -> list[Unit]:
     offsets, sections = _Offsets(content), _Sections(content)
     matches = list(re.finditer(
-        r"^- \[(link|gap:[^\]]+)\] \*\*(.+?)\*\*.*$", content, re.MULTILINE))
+        r"^- \[(link)\] \*\*(.+?)\*\*.*$", content, re.MULTILINE))
     out: list[Unit] = []
     for index, match in enumerate(matches):
         boundaries = [len(content)]
@@ -300,12 +300,12 @@ def layer_for(target_section: str, entry_type: str) -> str:
     ddd_sections = {
         "Recent Decisions", "Vision", "What Makes It Different", "Strategic Priorities",
         "Success Criteria", "Non-Goals", "Architecture", "Key Subsystems",
-        "Conventions", "Runtime Traps", "What Worked", "What Failed", "Open Gaps",
+        "Conventions", "Runtime Traps", "What Worked", "What Failed",
         "What to Watch For", "Open Items",
     }
-    if target_section in ddd_sections and (entry_type in {
+    if target_section in ddd_sections and entry_type in {
         "guideline", "pitfall", "decision", "model", "process", "principle", "correction"
-    } or entry_type.startswith("gap:")):
+    }:
         return "domain"
     raise ValueError("invalid_layer_combination")
 

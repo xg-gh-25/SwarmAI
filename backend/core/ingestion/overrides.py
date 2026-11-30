@@ -29,10 +29,9 @@ them (``governed_edit.withdraw``, status ``overridden``) after the unit is writt
 (unit, anchor), recorded in ``ingestion_events``; a retirement a concurrent edit made stale
 is retried by the daily maintenance (``apply_declared``).
 
-An event (S7 only) declares overrides of its own session's earlier events and gaps, held
-by ``check_session_own``; ``apply`` retires the gaps that check approved as ``closed``
-(``override_closes``), anything else as ``overridden``. Like ``check``, it trusts the
-unit's cited evidence (``cited_external``); what the session read but did not cite is
+An event (S7 only) declares overrides of its own session's earlier events, held by
+``check_session_own``; ``apply`` retires them as ``overridden``. Like ``check``, it trusts
+the unit's cited evidence (``cited_external``); what the session read but did not cite is
 not looked at, and what it retires is bounded to this session's own CDF entries.
 
 Public: ``Checked``, ``check``, ``check_session_own``, ``apply``, ``apply_declared``,
@@ -70,7 +69,6 @@ class Checked:
     targets: list[str] = field(default_factory=list)       # CDF anchors to retire
     refused: list[dict] = field(default_factory=list)      # {ref, reason}
     older: bool = False                                     # the unit is older than a target
-    closes: list[str] = field(default_factory=list)        # targets retired as closed (gaps)
     # (anchor, entry text) of every-turn / General Brain targets of a unit resting on the
     # user's words, or that rest on them: retired only when the isolated user check finds
     # the user's words replace them (pipeline_v2)
@@ -305,28 +303,18 @@ def check(conn: sqlite3.Connection, *, workspace: Path, project: str | None, sou
     return out
 
 
-def is_open_gap(entry) -> bool:
-    """An entry of IMPROVEMENT "What to Watch For" with a ``gap kind:``, not ticked done."""
-    from .gaps import SECTION, _PREFIX
-    prefix = _PREFIX.match(entry.text.lstrip())
-    return (entry.path.endswith("IMPROVEMENT.md") and entry.section == SECTION
-            and "gap kind:" in entry.text and bool(prefix) and prefix.group(1).lower() != "x")
-
-
 def check_session_own(conn: sqlite3.Connection, *, workspace: Path, project: str | None,
                       source: str, declared, session_ref: str | None,
                       cited_external: bool = True) -> Checked:
     """The anchors an event's declared overrides may retire: an event that this same
-    session's earlier review wrote (design 2026-10-31-extraction-at-task-end E3), and an
-    open CDF-written gap of the project, whichever session opened it (it is closed).
+    session's earlier review wrote (design 2026-10-31-extraction-at-task-end E3).
 
     The later review of a session completes what an earlier one recorded half done
     ("root cause found" -> "fixed"), so it is the context that may replace it: by id and
-    first line, a live CDF-written TIMELINE event or IMPROVEMENT gap whose candidate's
-    ``source_ref`` is this session. Another session's event, a person's entry, a
-    cognition entry, a gap already closed, or a declaration from any source but S7
-    retires nothing. A later
-    pass is later by construction (its entry is not written yet), so no time is compared.
+    first line, a live CDF-written TIMELINE event whose candidate's ``source_ref`` is this
+    session. Another session's event, a person's entry, a cognition entry, or a
+    declaration from any source but S7 retires nothing. A later pass is later by
+    construction (its entry is not written yet), so no time is compared.
     """
     from . import relations_v2
     out = Checked()
@@ -351,30 +339,16 @@ def check_session_own(conn: sqlite3.Connection, *, workspace: Path, project: str
             continue
         row = conn.execute("SELECT source_ref, unit_kind, COALESCE(source_v2, source) "
                            "FROM ingestion_inbox WHERE id=?", (cand,)).fetchone()
-        if row is not None and row[1] == "gap" and is_open_gap(entry):
-            # a gap closes when an event says it is done, whichever session opened it:
-            # the work that finishes a gap is usually done in a later conversation. Only
-            # an open, CDF-written gap of this project (the pool holds no other's)
-            if entry.anchor not in out.targets:
-                out.targets.append(entry.anchor)
-                out.closes.append(entry.anchor)
-            continue
-        if row is not None and row[1] == "gap":
-            # ticked done, or kept outside a project's IMPROVEMENT (the General Brain)
-            out.refused.append({"ref": ref, "reason": "not_an_open_gap"})
-            continue
-        # an event or anything else: the review's own candidate only (an S1 unit the user
-        # dictated may carry the session id as its ref and is never this review's to retire)
+        # the review's own candidate only (an S1 unit the user dictated may carry the
+        # session id as its ref and is never this review's to retire)
         if row is None or row[0] != session_ref or row[2] != "S7":
             out.refused.append({"ref": ref, "reason": "other_session"})
             continue
-        if row[1] not in ("event", "gap"):
+        if row[1] != "event":
             out.refused.append({"ref": ref, "reason": "kind"})
             continue
         if entry.anchor not in out.targets:
             out.targets.append(entry.anchor)
-            if row[1] == "gap":
-                out.closes.append(entry.anchor)
     return out
 
 
@@ -409,20 +383,15 @@ def _apply(conn: sqlite3.Connection, unit_id: str | None) -> int:
         try:
             vector = json.loads(decision or "{}").get("version_vector", {})
             targets = vector.get("overrides") or []
-            closes = set(vector.get("override_closes") or [])
             title = str(json.loads(payload or "{}").get("title") or "")
         except (TypeError, ValueError):
             continue
         for anchor in targets:
             if (str(uid), anchor) in done:
                 continue
-            # a gap its own session finished later (check_session_own) leaves as closed,
-            # history a recurrence may repeat; anything else as overridden
-            gap = anchor in closes
             try:
-                withdraw(anchor, (f"closed by: {title}" if gap else f"overridden by: {title}")[:500]
-                         or "overridden", actor="cdf:override",
-                         status="closed" if gap else "overridden")
+                withdraw(anchor, f"overridden by: {title}"[:500] or "overridden",
+                         actor="cdf:override", status="overridden")
                 result = "withdrawn"
             except StaleRevision:
                 logger.info("CDF override of %s by %s is stale; retried later", anchor, uid)

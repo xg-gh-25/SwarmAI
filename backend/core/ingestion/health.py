@@ -54,8 +54,8 @@ DB_FILENAME = "cdf_health.db"
 VERDICTS = ("useful", "weak", "withdraw")
 CLASSES = ("wrong_kind", "fixed_in_place", "lookup", "status", "copy", "unclear")
 SAMPLE_PER_DEST = 20          # entries scored per destination per pass
-SAMPLE_PER_BRAIN = 10         # per project Brain and destination (DDD, GAP) per pass
-PER_BRAIN_DESTS = ("DDD", "GAP")   # sampled per project, so every Brain gets its own rate
+SAMPLE_PER_BRAIN = 10         # per project Brain and destination (DDD) per pass
+PER_BRAIN_DESTS = ("DDD",)    # sampled per project, so every Brain gets its own rate
 MIN_SCORED = 10               # a rate needs at least this many scored entries
 MIN_AGREEMENT = 10            # an agreement rate needs this many person verdicts
 BATCH_MAX_ENTRIES = 20
@@ -90,10 +90,6 @@ DESTINATIONS: dict[str, tuple[str, float, str]] = {
     "GENERAL": ("on_demand", 0.9,
                 "the General Brain's lessons, looked up when relevant: lessons and decisions that hold "
                 "beyond any one project."),
-    "GAP": ("other", 0.9,
-            "an open gap of a project: a problem still to solve. Useful when it names a concrete "
-            "problem and what would close it; describing how things stand now is what a gap is, "
-            "not a status note."),
     "TIMELINE": ("on_demand", 0.9,
                  "the timeline of events, read when the work looks back (retrospectives, when and "
                  "why something changed); only its month summaries reach every session. Useful "
@@ -112,7 +108,7 @@ DESTINATIONS: dict[str, tuple[str, float, str]] = {
 DEST_NAMES = {"MEMORY": ("MEMORY", "MEMORY"), "EVOLUTION": ("EVOLUTION", "EVOLUTION"),
               "USER_FILES": ("your rules and preferences", "你的规则和偏好"),
               "TIMELINE": ("the timeline", "Timeline"), "DDD": ("project brains", "项目的 DDD"),
-              "GENERAL": ("the General Brain", "General Brain"), "GAP": ("open gaps", "开着的 gap"),
+              "GENERAL": ("the General Brain", "General Brain"),
               "REFERENCE": ("references", "Reference")}
 CHECK_NAMES = {"C1": ("every session reviewed", "都复盘了"), "C2": ("reviews succeed", "复盘成功"),
                "C3": ("review output valid", "复盘产出有效"), "C4": ("nothing stuck", "没有卡住"),
@@ -278,8 +274,6 @@ def destination_of(unit_kind: str | None, target_path: str) -> str | None:
         return "TIMELINE"
     if unit_kind == "reference":
         return "REFERENCE"
-    if unit_kind == "gap":
-        return "GAP"
     if unit_kind != "cognition":
         return None
     if target_path == ".context/MEMORY.md":
@@ -340,7 +334,7 @@ def store_texts(workspace: Path) -> list[tuple[str, str]]:
     """Every file an entry can live in now (main cognition files, the user's files and the
     timeline), as (workspace-relative path, text). Entries move between files after they
     are written (a migration, a person's move), so where one is now is looked up here."""
-    from .gaps import main_cognition_files
+    from .main_files import main_cognition_files
     paths = list(main_cognition_files(workspace))
     paths += [workspace / ".context" / n for n in ("STEERING.md", "USER.md", "TOOLS.md", "TIMELINE.md")]
     out: list[tuple[str, str]] = []
@@ -484,13 +478,13 @@ Give each entry one verdict:
 - weak: it holds, but is vague, only half a lesson, or much longer than what it says.
 - withdraw, with one class:
   - wrong_kind: written as the wrong kind of thing (an open problem or an event written as a
-    lesson, a lesson written as an event, a lesson in a gap list).
+    lesson, a lesson written as an event).
   - fixed_in_place: a defect found and fixed in the same piece of work, with no rule that
     holds beyond that code.
   - lookup: only restates what one look at the code or data answers (a signature, a column,
     a constant's value, a file layout), with no judgment about it.
   - status: a progress note or a construction log kept where a lesson or decision belongs
-    (an event or an open gap stating how things stand is not this).
+    (an event stating how things stand is not this).
   - copy: a copy or summary of a document the entry itself names as saved elsewhere.
   - unclear: cannot be understood on its own.
 You see only the entry: decide only from what it says itself, for this destination. Whether
@@ -574,7 +568,7 @@ def score(units: list[dict], conn: sqlite3.Connection, *, call: Call, model_id: 
           now: datetime, rng: random.Random,
           renew: Callable[[], None] = lambda: None) -> dict[str, dict[str, int]]:
     """Sample unscored units, judge them and store the verdicts: up to SAMPLE_PER_BRAIN per
-    project and destination for a project's Brain (DDD, GAP: each Brain gets a rate of its
+    project and destination for a project's Brain (DDD: each Brain gets a rate of its
     own, design 2026-11-01-brain-eval-and-runs §2.2), up to SAMPLE_PER_DEST for every other
     destination. Returns per destination how many were sampled, scored and left by a failed
     call."""
@@ -780,7 +774,7 @@ def run_checks(ing: sqlite3.Connection | None, data: sqlite3.Connection | None, 
 
 def _dangling(ing: sqlite3.Connection, workspace: Path) -> dict:
     """C7: active relation endpoints in a main cognition file that point at no entry."""
-    from .gaps import main_cognition_files
+    from .main_files import main_cognition_files
     from .units import parse_units
     files = main_cognition_files(workspace)
     prefixes = [str(f.relative_to(workspace)) + "#" for f in files]
@@ -983,7 +977,7 @@ def reading_prompt(inputs: dict) -> str:
     return f"""You are the health judge of an AI agent's cognition system (CDF). CDF reviews each
 session after it ends and keeps what should change later judgments: entries in files read
 every turn (MEMORY, EVOLUTION, the user's files), project brains (DDD) and a General Brain
-looked up on demand, open gaps, a timeline of events and references.
+looked up on demand, a timeline of events and references.
 
 Below are this window's numbers: the share of sampled new entries a judge scored useful
 (per destination, with targets), the deterministic checks of the pipeline (pass / fail /

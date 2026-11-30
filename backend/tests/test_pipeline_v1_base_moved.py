@@ -227,7 +227,7 @@ def test_main_moving_three_times_then_the_run_lands(rig):
     r = rig
     r.create()
     r.drive(until="deliver")
-    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}))
+    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     for i in range(3):
         # each move also changes a run file (another line of big.py): the report does not
         # carry over (E2), the run tests again
@@ -248,7 +248,7 @@ def test_a_report_stale_before_the_sync_gets_no_prefix(rig):
     r = rig
     r.create()
     r.drive(until="deliver")
-    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}))
+    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     r.edit({"backend/core/other.py": "def other():\n    return 2\n"})   # after TEST
     r.commit_on_main({"elsewhere.py": "y = 1\n"})
     out = _land(r)
@@ -265,7 +265,7 @@ def test_a_failing_report_before_the_sync_gets_no_prefix(rig):
     r = rig
     r.create()
     r.drive(until="deliver")
-    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}))
+    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     r.v1("report-tests", "--artifact", r.artifact("red", r.report("fail")))
     r.commit_on_main({"elsewhere.py": "y = 1\n"})
     out = _land(r)
@@ -278,7 +278,7 @@ def test_main_moving_three_times_with_long_test_commands_still_lands(rig):
     r = rig
     r.create()
     r.drive(until="deliver")
-    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}))
+    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
 
     def long_report() -> dict:
         report = r.report()
@@ -307,7 +307,7 @@ def test_main_moving_by_unrelated_commits_lands_without_testing_again(rig):
     r = rig
     r.create()
     r.drive(until="deliver")
-    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}))
+    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     r.commit_on_main({"elsewhere.py": "y = 1\n"})
     out = _land(r)
     assert r.state().get("landing") == "landed", out
@@ -333,7 +333,7 @@ def test_a_carried_report_needs_the_report_on_the_tree_before_the_sync(rig):
     r = rig
     r.create()
     r.drive(until="deliver")
-    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}))
+    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     r.v1("report-tests", "--artifact", r.artifact("red", r.report("fail")))
     r.commit_on_main({"elsewhere.py": "y = 1\n"})
     out = _land(r)

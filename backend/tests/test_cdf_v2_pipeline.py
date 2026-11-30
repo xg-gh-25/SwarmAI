@@ -83,10 +83,10 @@ def test_a_project_without_a_ddd_goes_to_the_general_brain(tmp_path, words):
           "what": "The CDF pipeline landed.", "impact": "Knowledge now compounds.",
           "event_kind": "event", "evidence": ["event:one"]},
          ("TIMELINE", ".context/TIMELINE.md")),
-        ({"kind": "gap", "gap_kind": "risk", "scope": "project:Widget",
-          "title": "Missing fallback", "what": "The fallback is absent.",
-          "proposed_next": "Add and validate the fallback.", "evidence": ["event:one"]},
-         ("DDD", "Projects/Widget/2-understanding/IMPROVEMENT.md")),
+        ({"kind": "todo", "scope": "project:Widget",
+          "title": "Add the fallback", "what": "The fallback is absent.",
+          "next_step": "Add and validate the fallback.", "evidence": ["event:one"]},
+         ("TODO", "")),
         ({"kind": "reference", "reference_kind": "note", "title": "CDF notes",
           "summary": "These notes explain the complete CDF contract.",
           "body": "The reference remains useful outside the source conversation.",
@@ -96,7 +96,9 @@ def test_a_project_without_a_ddd_goes_to_the_general_brain(tmp_path, words):
 )
 def test_every_non_cognition_kind_reaches_its_store(tmp_path, words, unit, expected) -> None:
     _widget(tmp_path)
-    decision = run_unit_v2(row(unit, project_hint="Widget"), tmp_path)
+    # a todo comes from a run's report (S3) only, among the local sources
+    source = "S3" if unit["kind"] == "todo" else "S2"
+    decision = run_unit_v2(row(unit, project_hint="Widget", source=source), tmp_path)
     assert decision.decision == "write", decision.reason
     assert (decision.destination.store, decision.destination.relative_path) == expected
 
@@ -144,14 +146,14 @@ def test_event_key_duplicate_is_rejected_without_reinforcement(tmp_path: Path) -
     assert (result.decision, result.reason) == ("reject", "already_exists")
 
 
-def test_a_gap_takes_the_project_its_source_declared_in_the_snapshot(tmp_path: Path, words) -> None:
+def test_a_todo_takes_the_project_its_source_declared_in_the_snapshot(tmp_path: Path, words) -> None:
     """S3, S4 and S6 declare the project as ``project_snapshot.project``."""
     _widget(tmp_path)
-    gap = {"kind": "gap", "gap_kind": "risk", "scope": "agent",
-           "title": "Missing fallback", "what": "The fallback is absent.",
-           "proposed_next": "Add and validate the fallback.", "evidence": ["event:one"]}
-    queued = row(gap, source="S3")
+    todo = {"kind": "todo", "scope": "project:Elsewhere",
+            "title": "Add the fallback", "what": "The fallback is absent.",
+            "next_step": "Add and validate the fallback.", "evidence": ["event:one"]}
+    queued = row(todo, source="S3")
     queued["project_snapshot"] = json.dumps({"project": "Widget", "repos": {}})
     decision = run_unit_v2(queued, tmp_path)
     assert decision.decision == "write", decision.reason
-    assert decision.destination.relative_path == "Projects/Widget/2-understanding/IMPROVEMENT.md"
+    assert (decision.destination.store, decision.destination.project) == ("TODO", "Widget")

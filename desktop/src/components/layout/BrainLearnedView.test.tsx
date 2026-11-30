@@ -33,7 +33,7 @@ import { BrainLearnedView, whenText } from './BrainLearnedView';
 const now = new Date().toISOString();
 const item = (title: string, o: Record<string, unknown> = {}) => ({
   anchor: `Projects/P/2-understanding/TECH.md#Arch#cand:${title}`, unit_id: title, doc: 'TECH.md',
-  path: 'Projects/P/2-understanding/TECH.md', section: 'Arch', type: 'decision', gap_kind: null,
+  path: 'Projects/P/2-understanding/TECH.md', section: 'Arch', type: 'decision',
   title, text: `- [decision] **${title}** Key the dir by <task_id>.`, written_at: now, collected: false,
   source: 'S7', source_ref: 'sess-1', adds_to: null, ...o,
 });
@@ -44,6 +44,7 @@ const DATA = {
     { layer: 'cognitive', items: [item('Ship a thin bundle', { adds_to: 'Ship a full clone' })] },
     { layer: 'operational', items: [item('Old lesson', { type: 'pitfall', collected: true }), item('No time', { type: 'guideline', written_at: null })] },
   ],
+  // what a backend from before gaps left the DDD still sends: never shown
   gaps: [item('Open thing', { type: 'gap', gap_kind: 'bug' })],
   counts: { week: 4, all: 10 },
   withdrawn: { count: 1, items: [{ path: 'Projects/P/2-understanding/TECH.md', doc: 'TECH.md', at: now, reason: 'docs need no full run',
@@ -60,15 +61,16 @@ beforeEach(async () => {
 const titles = (el: HTMLElement) => within(el).queryAllByTestId('learned-entry-title').map((e) => e.textContent);
 
 describe('BrainLearnedView', () => {
-  it('groups by layer, then open items, under one verdict line', () => {
+  it('groups by layer under one verdict line, and shows no gap group', () => {
     render(<BrainLearnedView name="P" />);
-    expect(screen.getByTestId('learned-verdict').textContent).toBe('P learned 4 entries this week');
+    expect(screen.getByTestId('learned-verdict').textContent).toBe('P learned 3 entries this week');
     expect(screen.getByTestId('learned-layer-meta-empty').textContent).toBe('Nothing new in this range');
     expect(titles(screen.getByTestId('learned-layer-cognitive'))).toEqual(['Ship a thin bundle']);
     expect(titles(screen.getByTestId('learned-layer-operational'))).toEqual(['Old lesson', 'No time']);
-    expect(titles(screen.getByTestId('learned-gaps'))).toEqual(['Open thing']);
+    expect(screen.queryByTestId('learned-gaps')).toBeNull();
+    expect(screen.queryByText('Open thing')).toBeNull();
     const order = [...document.querySelectorAll('section[data-testid^="learned-"]')].map((e) => e.getAttribute('data-testid'));
-    expect(order).toEqual(['learned-layer-meta', 'learned-layer-cognitive', 'learned-layer-operational', 'learned-gaps']);
+    expect(order).toEqual(['learned-layer-meta', 'learned-layer-cognitive', 'learned-layer-operational']);
   });
 
   it('shows entry text as text, without the title repeated', () => {
@@ -83,7 +85,7 @@ describe('BrainLearnedView', () => {
     expect(knowledge).toHaveBeenLastCalledWith('P', 'week');
     fireEvent.click(screen.getByTestId('learned-range-month'));
     expect(knowledge).toHaveBeenLastCalledWith('P', 'month');
-    expect(screen.getByTestId('learned-verdict').textContent).toBe('P learned 4 entries this month');
+    expect(screen.getByTestId('learned-verdict').textContent).toBe('P learned 3 entries this month');
   });
 
   it('Withdraw confirms inline, sends the anchor and reason, and refreshes the counts', async () => {

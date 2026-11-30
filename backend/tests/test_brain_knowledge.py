@@ -95,8 +95,8 @@ def test_a_brain_not_in_git_shows_what_it_learned_by_layer(ws):
     out = knowledge(ws, "P", "week", now=NOW)
     layers = {l["layer"]: [i["title"] for i in l["items"]] for l in out["layers"]}
     assert layers == {"meta": [], "cognitive": ["New decision"], "operational": ["Adds to it"]}
-    assert [g["title"] for g in out["gaps"]] == ["Open thing"]
-    assert out["counts"] == {"week": 3, "all": 4}       # decision, adds, gap; the 20-day pitfall
+    assert "gaps" not in out
+    assert out["counts"] == {"week": 2, "all": 3}       # decision, adds; the 20-day pitfall
     item = out["layers"][1]["items"][0]
     assert (item["type"], item["layer"], item["section"], item["doc"]) == ("decision", "cognitive", "Architecture", "TECH.md")
     assert (item["source"], item["source_ref"]) == ("S7", "sess-1")
@@ -157,23 +157,6 @@ def test_an_unknown_range_is_the_week_and_the_route_refuses_it(ws, monkeypatch):
     base = next(r.path for r in ddd_brain.router.routes if r.path.endswith("/knowledge")).replace("{name}", "P")
     assert client.get(base, params={"since": "year"}).status_code == 422
     assert client.get(base, params={"since": "month"}).json()["since"] == "month"
-
-
-def test_a_whole_document_refusal_closes_no_gap_and_is_not_retried(monkeypatch, tmp_path):
-    from core.ingestion import gaps, governed_edit
-    doc = tmp_path / "IMPROVEMENT.md"
-    text = "# I\n\n## Open Gaps\n\n- [gap:bug] **X** open. <!-- cand:cand-x.unit -->\n"
-    doc.write_text(text, encoding="utf-8")
-    unit = type("U", (), {"anchor": "a#b#cand:cand-x.unit", "identity": "cand:cand-x.unit", "text": text[text.index("- [gap"):-1],
-                          "byte_start": text.index("- [gap"), "byte_end": len(text) - 1})()
-    monkeypatch.setattr(gaps, "_improvement", lambda project: doc)
-    monkeypatch.setattr(gaps, "_gap_units", lambda path: [unit])
-    monkeypatch.setattr(gaps, "_is_open", lambda u: True)
-
-    def whole(*a, **k):
-        raise governed_edit.WholeDocument("whole")
-    monkeypatch.setattr(governed_edit, "withdraw", whole)
-    assert gaps.close_gap("P", "cand-x", closed_by="run", note="done") == "unparseable"
 
 
 def test_a_file_that_is_not_utf8_is_skipped(ws):
@@ -278,7 +261,7 @@ def test_a_file_that_did_not_change_is_parsed_once(ws, monkeypatch):
 
 def test_the_home_count_is_what_each_brain_learned_this_week(ws):
     from core.brain_knowledge import week_counts
-    assert week_counts(ws, ["P", "General"], now=NOW) == {"P": 3, "General": 1}
+    assert week_counts(ws, ["P", "General"], now=NOW) == {"P": 2, "General": 1}
 
 
 def test_the_knowledge_view_refuses_a_name_that_is_not_a_brain(ws, monkeypatch):

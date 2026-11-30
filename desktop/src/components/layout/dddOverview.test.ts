@@ -23,19 +23,19 @@ const MEMBERS: SectionMember[] = [
 
 const item = (doc: string, title: string, type = 'decision') => ({
   anchor: `Projects/SwarmAI/2-understanding/${doc}#S#cand:${title}`, unit_id: title, doc,
-  path: `Projects/SwarmAI/2-understanding/${doc}`, section: 'S', type, gap_kind: type === 'gap' ? 'bug' : null,
+  path: `Projects/SwarmAI/2-understanding/${doc}`, section: 'S', type,
   title, text: title, written_at: '2026-10-30T10:00:00Z', collected: false, source: 'S7', source_ref: null, adds_to: null,
 });
-// this week: a TECH.md decision and a TECH.md gap (an open item is a written entry too)
+// this week: a TECH.md decision and a TECH.md pitfall
 const KNOWLEDGE: BrainKnowledge = {
   brain: 'SwarmAI', since: 'week',
-  layers: [{ layer: 'meta', items: [] }, { layer: 'cognitive', items: [item('TECH.md', 'a')] }, { layer: 'operational', items: [] }],
-  gaps: [item('TECH.md', 'g', 'gap')],
+  layers: [{ layer: 'meta', items: [] }, { layer: 'cognitive', items: [item('TECH.md', 'a')] },
+    { layer: 'operational', items: [item('TECH.md', 'g', 'pitfall')] }],
   counts: { week: 2, all: 9 }, withdrawn: { count: 0, items: [] },
 };
 
 describe('docSignalMap (AC5, F2a)', () => {
-  it('counts the week\'s entries per canonical doc by basename, gaps included', () => {
+  it('counts the week\'s entries per canonical doc by basename', () => {
     const m = docSignalMap(MEMBERS, KNOWLEDGE);
     expect(m.get('2-understanding/TECH.md')?.newCount).toBe(2);
   });

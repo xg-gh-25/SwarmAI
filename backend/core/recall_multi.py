@@ -30,8 +30,7 @@ Public symbols:
 - ``recall_all``      — the unified multi-domain fan-out
 - ``recall_ddd`` / ``DDD_PURPOSES`` — DDD recall by PURPOSE (run-knowledge §3.6.2):
   each doc ranked on its own with its own quota and char budget, every unit taken
-  whole or named as omitted (never cut), ``- [x]`` done items skipped, typed entries
-  soft-weighted, template sections pinned; REFLECT ranks all docs together
+  whole or named as omitted (never cut), typed entries soft-weighted, template sections pinned; REFLECT ranks all docs together
 - ``DOMAINS``         — the canonical domain key tuple
 """
 from __future__ import annotations
@@ -1250,8 +1249,9 @@ def _take_whole(doc: str, group: list[dict], cap: int, locate=None) -> list[dict
 
 
 def _pooled(query: str, docs_text: dict, cfg: dict, project: Optional[str]) -> list[dict]:
-    """The listed docs' entries ranked in ONE corpus, the best ``cfg['pooled']``,
-    done items left out. A doc that fails to parse is left out alone."""
+    """The listed docs' entries ranked in ONE corpus, the best ``cfg['pooled']``. A doc
+    that fails to parse is left out alone (an entry ticked done is not in it: the daily
+    maintenance withdraws it, ``main_files.withdraw_ticked``)."""
     if not (query or "").strip():
         return []
     texts: dict[str, str] = {}

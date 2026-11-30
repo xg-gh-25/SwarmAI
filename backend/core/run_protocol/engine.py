@@ -3958,12 +3958,7 @@ class RunEngine:
                     "degraded": True}
         sync_run_evidence(self.store, self.run_dir)
         anchors, _root_ids = _roots(self)
-        from core.ingestion import gaps
-        declares = isinstance(report, Mapping) and any(
-            isinstance(row, Mapping) and row.get("closes")
-            for rows in report.values() if isinstance(rows, list) for row in rows)
-        prepared = reflect.prepare_lenient(report, allowed_anchors=set(anchors), open_gap_ids=(
-            gaps.open_gap_ids(self.project) if declares else set()))
+        prepared = reflect.prepare_lenient(report, allowed_anchors=set(anchors))
         dropped = prepared.pop("dropped")
         document = prepared
         path = self.run_dir / "artifacts" / "reflect.json"

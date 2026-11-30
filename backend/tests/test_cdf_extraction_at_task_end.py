@@ -155,7 +155,9 @@ def test_an_event_may_retire_only_its_own_sessions_cdf_events(cdf_env):
     assert s3.targets == [] and external.targets == []
 
 
-def test_a_retired_gap_is_closed_and_a_retired_event_overridden(cdf_env):
+def test_a_legacy_close_retires_as_overridden(cdf_env):
+    """A decision judged before gaps left the DDD may still carry ``override_closes``: it
+    is not read any more, every declared target retires as overridden."""
     from core.ingestion import overrides, withdrawn
     from core.ingestion.api import connect_rw
     from core.ingestion.units import parse_units
@@ -188,7 +190,7 @@ def test_a_retired_gap_is_closed_and_a_retired_event_overridden(cdf_env):
         conn.close()
     assert "Root cause found" not in tl.read_text(encoding="utf-8")
     assert "not done yet" not in imp.read_text(encoding="utf-8")
-    assert statuses == ["closed", "overridden"]
+    assert statuses == ["overridden", "overridden"]
 
 
 def test_an_automated_withdrawal_reaches_timeline_only_for_cdf_entries(cdf_env):
@@ -250,8 +252,7 @@ def test_the_pipeline_records_an_events_own_session_override(cdf_env):
 
 
 def test_a_gap_status_never_leaks_to_a_target_not_named_closed(cdf_env):
-    """Only the targets the check recorded as closes are withdrawn closed; a decision with
-    no override_closes retires everything as overridden."""
+    """A decision retires everything it declared as overridden."""
     from core.ingestion import overrides, withdrawn
     from core.ingestion.api import connect_rw
     from core.ingestion.units import parse_units
@@ -389,66 +390,3 @@ def test_past_the_cap_a_job_due_now_stays_due_and_a_postpone_is_kept(cdf_env, mo
         conn.close()
     assert nb == postponed
     assert datetime.fromisoformat(nb) <= now + s2_jobs.POSTPONE_DELAY + timedelta(minutes=1)
-
-
-# ── a gap closes when an event says it is done, whichever session opened it ────────
-
-_GAPS = ("# IMPROVEMENT\n\n## What to Watch For\n\n"
-         "- [guideline] **Swarm Run design doc not yet written** the doc. gap kind: follow_up "
-         "<!-- cand:cand-eeeeeeeeeeeeeeeeeeeeeeee.unit -->\n"
-         "- [x] **An earlier gap already closed** done. gap kind: debt "
-         "<!-- cand:cand-ffffffffffffffffffffffff.unit -->\n"
-         "- [guideline] **A gap a person wrote** stays. gap kind: risk\n"
-         "\n## What Failed\n\n"
-         "- [pitfall] **A lesson another session wrote** never an event's to retire. "
-         "<!-- cand:cand-999999999999999999999999.unit -->\n")
-
-
-def _pool_ref(cdf_env, title):
-    from core.ingestion import relations_v2
-    entry = next(e for e in relations_v2.pool(cdf_env["workspace"], "P") if title in e.text)
-    return entry.shown(), entry.anchor
-
-
-def test_an_event_closes_an_open_gap_another_session_opened(cdf_env):
-    from core.ingestion.api import connect_rw
-    _timeline(cdf_env, _EV_OTHER)
-    (cdf_env["ddd"] / "IMPROVEMENT.md").write_text(_GAPS, encoding="utf-8")
-    conn = connect_rw()
-    try:
-        _cand(conn, "cand-eeeeeeeeeeeeeeeeeeeeeeee", "sess-2", kind="gap")
-        _cand(conn, "cand-ffffffffffffffffffffffff", "sess-2", kind="gap")
-        _cand(conn, "cand-999999999999999999999999", "sess-2", kind="cognition")
-        _cand(conn, "cand-bbbbbbbbbbbbbbbbbbbbbbbb", "sess-2")
-        gap_ref, gap_anchor = _pool_ref(cdf_env, "design doc not yet written")
-        closed_ref, _ = _pool_ref(cdf_env, "already closed")
-        person_ref, _ = _pool_ref(cdf_env, "A gap a person wrote")
-        lesson_ref, _ = _pool_ref(cdf_env, "A lesson another session wrote")
-        event_ref, _ = _ref(cdf_env, "Release notes")
-        ok = _own(conn, cdf_env, [gap_ref])
-        refused = _own(conn, cdf_env, [closed_ref, person_ref, lesson_ref, event_ref])
-        external = _own(conn, cdf_env, [gap_ref], cited_external=True)
-    finally:
-        conn.close()
-    assert ok.targets == [gap_anchor] and ok.closes == [gap_anchor]
-    assert [r["reason"] for r in refused.refused] == ["not_an_open_gap", "human_written",
-                                                      "other_session", "other_session"]
-    assert external.targets == []
-
-
-def test_an_event_is_shown_the_open_gaps_it_may_close(cdf_env):
-    from core.ingestion.sources import s7_review
-    from core.ingestion.contracts_v2 import EventUnit
-    _timeline(cdf_env, _EV_OLD)
-    (cdf_env["ddd"] / "IMPROVEMENT.md").write_text(_GAPS, encoding="utf-8")
-    unit = EventUnit(when="2026-10-31", title="Swarm Run design doc written",
-                     what="The Swarm Run design doc landed", impact="design settled",
-                     evidence=["event:input:x"], scope="project:P")
-    (shown,) = s7_review._candidates([unit], cdf_env["workspace"], "P", [])
-    gaps = [e for e in shown if "gap kind:" in e.text]
-    assert [e.head for e in gaps] == [
-        "- [guideline] **Swarm Run design doc not yet written** the doc. gap kind: follow_up"]
-    text = s7_review.relation_prompt([unit], [shown])
-    lines = text.splitlines()
-    i = lines.index(f"- {gaps[0].shown()}")      # the copied line carries no mark
-    assert lines[i + 1].strip().endswith("(open gap)"), lines[i + 1]

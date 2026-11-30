@@ -18,7 +18,7 @@ def _event(evidence: list[str]) -> dict:
 
 def _report(evidence: list[str]) -> dict:
     return {"delivered": [_event(evidence)], "decisions": [], "corrections": [],
-            "practices": [], "gaps": []}
+            "practices": [], "open_work": []}
 
 
 def test_events_lists_the_anchors_reflect_accepts(tmp_path, monkeypatch):

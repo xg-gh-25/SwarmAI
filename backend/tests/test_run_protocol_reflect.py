@@ -17,7 +17,7 @@ def _report():
         "kind": "event", "when": "2026-10-27", "scope": "project:P",
         "title": "Run delivered", "what": "The run delivered the source migration.",
         "outcome": "CDF now owns source writes.", "evidence": [ANCHOR]}],
-        "decisions": [], "corrections": [], "practices": [], "gaps": []}
+        "decisions": [], "corrections": [], "practices": [], "open_work": []}
 
 
 def test_prepare_accepts_exact_five_sections():
@@ -34,7 +34,7 @@ def test_old_lesson_list_is_incompatible():
 def test_foreign_anchor_and_wrong_section_are_rejected():
     with pytest.raises(ReflectError, match="outside this run"):
         prepare(_report(), allowed_anchors={"run_event:other"})
-    report = _report(); report["gaps"] = report["delivered"]
+    report = _report(); report["open_work"] = report["delivered"]
     with pytest.raises(ReflectError, match="wrong unit"):
         prepare(report, allowed_anchors={ANCHOR})
 
@@ -46,14 +46,14 @@ def test_lenient_keeps_valid_units_and_names_each_dropped_one():
     report = _report()
     good = report["delivered"][0]
     report["delivered"] = [good, {"kind": "event", "title": "no what"}, good]
-    report["gaps"] = [good]                       # an event is not a gap
+    report["open_work"] = [good]                  # an event is not a todo
     report.pop("practices")                       # a missing section is empty
     report["lessons"] = []                        # an unknown key is dropped
     result = prepare_lenient(report, allowed_anchors={ANCHOR})
     assert len(result["sections"]["delivered"]) == 2
-    assert result["sections"]["practices"] == [] and result["sections"]["gaps"] == []
+    assert result["sections"]["practices"] == [] and result["sections"]["open_work"] == []
     where = [(row["section"], row["index"]) for row in result["dropped"]]
-    assert where == [("lessons", None), ("delivered", 1), ("gaps", 0)]
+    assert where == [("lessons", None), ("delivered", 1), ("open_work", 0)]
 
 
 def test_lenient_still_refuses_the_old_lesson_list():

@@ -1,11 +1,13 @@
 ---
 title: CDF：gap 的关闭
 created: 2026-10-30
-updated: 2026-10-30
+updated: 2026-11-30
 project: SwarmAI
-status: 已实现
+status: superseded by 2026-11-30-cdf-gaps-out-of-ddd
 follows: 2026-10-29-cdf-refactor.md §8
 ---
+
+> **已被取代**：gap 已移出 DDD，开/关机制整体删除，见 `2026-11-30-cdf-gaps-out-of-ddd.md`。本文只作历史记录。
 
 # CDF：gap 的关闭
 

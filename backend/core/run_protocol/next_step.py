@@ -299,8 +299,9 @@ def _next_step(engine, *, previous_stage: str | None = None,
                        why=("record the five-part CDF report before landing: delivered "
                             "(Event plus optional architecture Cognition), decisions "
                             "(decision), corrections (correction or pitfall), practices "
-                            "(guideline or process), and gaps (Gap); every row is a "
-                            "contracts_v2 unit with run evidence, and any section may be empty"))
+                            "(guideline or process), and open_work (todo: work this run "
+                            "leaves for later, at most two); every row is a contracts_v2 "
+                            "unit with run evidence, and any section may be empty"))
         elif lifecycle.deliver_route(state) == "finish":
             # nothing lands: research (no code) or the not-landed path (two-ends §5)
             out.update(action="run", command=_cmd(engine, "stage-complete"),

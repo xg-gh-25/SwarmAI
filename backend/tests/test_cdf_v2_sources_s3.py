@@ -24,7 +24,7 @@ def _event(anchor="run_event:e1"):
 
 def _report():
     return {"delivered": [_event()], "decisions": [], "corrections": [],
-            "practices": [], "gaps": []}
+            "practices": [], "open_work": []}
 
 
 class Store:

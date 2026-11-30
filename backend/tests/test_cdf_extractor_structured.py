@@ -20,8 +20,8 @@ from core.ingestion.prompts import UntypedOutput
 from core.ingestion.sources import extract_llm
 from jobs.bedrock import StructuredOutputError, _check_schema
 
-KIND_SETS = [("reference",), ("cognition",), ("cognition", "event", "gap", "reference"),
-             ("cognition", "gap"), ("event",)]
+KIND_SETS = [("reference",), ("cognition",), ("cognition", "event", "todo", "reference"),
+             ("cognition", "todo"), ("event",)]
 
 
 def _items(kinds):

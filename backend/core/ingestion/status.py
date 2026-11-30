@@ -117,8 +117,11 @@ def north_star(conn: sqlite3.Connection, *, now: datetime | None = None,
     entries written into that project's DDD (``Projects/<project>/``): a Brain's own
     written-then-used rate (Brain Eval)."""
     current = _now(now)
+    from .writer import TODO_TARGET
+    # a CDF todo's plan made a ToDo, not an entry
     writes = _rows(conn, "SELECT unit_id,target_path,created_at FROM ingestion_writes "
-                         "WHERE op_kind='ingestion_unit' AND step='done' AND unit_id IS NOT NULL")
+                         "WHERE op_kind='ingestion_unit' AND step='done' AND unit_id IS NOT NULL "
+                         "AND target_path<>?", (TODO_TARGET,))
     uses: dict[tuple[str, str], list[tuple[str, datetime]]] = defaultdict(list)
     for anchor, kind, at in _rows(conn, "SELECT anchor,kind,at FROM unit_usage WHERE anchor LIKE '%#cand:%'"):
         path, _, identity = str(anchor).partition("#")

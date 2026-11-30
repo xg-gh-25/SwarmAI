@@ -234,7 +234,6 @@ def _hand_to_writer(conn: sqlite3.Connection, owner: Owner, unit_id: str,
         _unit_failed(conn, owner, unit_id, exc)
         return
     if step == "done":
-        _close_declared_gaps(conn, unit_id)
         _apply_overrides(conn, unit_id)
 
 
@@ -253,7 +252,7 @@ def _apply_overrides(conn: sqlite3.Connection, unit_id: str | None = None) -> No
 def _withdraw_ticked(workspace_root) -> None:
     """A ticked ``- [x]`` entry is finished, so it leaves the main files (brain-driven §2.2)."""
     from pathlib import Path
-    from .gaps import withdraw_ticked
+    from .main_files import withdraw_ticked
     try:
         n = withdraw_ticked(Path(workspace_root))
         if n:
@@ -262,25 +261,15 @@ def _withdraw_ticked(workspace_root) -> None:
         logger.warning("CDF maintenance: withdrawing ticked entries failed", exc_info=True)
 
 
-def _close_declared_gaps(conn: sqlite3.Connection, unit_id: str | None = None) -> None:
-    """Close the gaps a written run event declared (core/ingestion/gaps). Never fails
-    the write: the daily maintenance retries what is left open."""
-    from .gaps import close_declared
-    try:
-        close_declared(conn, unit_id)
-    except Exception:  # noqa: BLE001 — retried by _maintain
-        if conn.in_transaction:
-            conn.execute("ROLLBACK")
-        logger.warning("CDF gap close failed for %s; retried later", unit_id or "pending", exc_info=True)
-
-
 def _unit_failed(conn: sqlite3.Connection, owner: Owner, unit_id: str, exc: Exception) -> None:
     """Record *exc* on the unit it happened to. A malformed payload is rejected. A unit
     with a live write plan belongs to ``writer.recover``. Otherwise the unit (queued, or
     ``writing`` with no plan yet) is deferred with the error's fingerprint, so the
     bounded retries apply and it is poisoned instead of retried forever. An OS or
-    sqlite operational error is the machine's, not the unit's (``environment``)."""
+    sqlite operational error, or no daemon loop for a ToDo's create (``main_loop``), is
+    the machine's, not the unit's (``environment``)."""
     from pydantic import ValidationError
+    from .main_loop import Unavailable
     logger.warning("CDF unit %s failed: %s: %s", unit_id, type(exc).__name__, exc)
     fresh = conn.execute("SELECT * FROM ingestion_units WHERE unit_id=?", (unit_id,)).fetchone()
     if fresh is None or fresh["state"] in TERMINAL_STATES:
@@ -301,7 +290,7 @@ def _unit_failed(conn: sqlite3.Connection, owner: Owner, unit_id: str, exc: Exce
         return
     _defer_or_poison(conn, owner, fresh, f"error:{type(exc).__name__}",
                      fingerprint=error_fingerprint(exc),
-                     environment=isinstance(exc, (OSError, sqlite3.OperationalError)))
+                     environment=isinstance(exc, (OSError, sqlite3.OperationalError, Unavailable)))
 
 
 def _json_value(value: Any, default: Any) -> Any:
@@ -681,7 +670,8 @@ class IngestionWorker:
     def _maintain(self, conn: sqlite3.Connection, *, startup: bool = False) -> None:
         """Recovery and housekeeping: resume write plans, recompute stranded
         candidates, clean up, requeue parked units whose domain or section now exists
-        (and, at startup, units an error poisoned: the code may have changed), close the gaps a written run event declared and a concurrent edit left open.
+        (and, at startup, units an error poisoned: the code may have changed), retire what
+        written units declared they override, and withdraw the entries ticked done.
 
         At startup the run lane has not started, so every unit between its claim and
         its plan is stranded; the daily pass leaves alone a unit that moved in the last
@@ -694,7 +684,6 @@ class IngestionWorker:
         requeue_missing_sections(self.workspace_root)
         if startup:
             requeue_error_poisons(conn)
-        _close_declared_gaps(conn)
         _apply_overrides(conn)
         _withdraw_ticked(self.workspace_root)
 
@@ -1064,6 +1053,13 @@ class WorkerHandle:
         extraction and its maintenance only."""
         from core.app_role import is_worker
         self.extract_only = is_worker()
+        try:
+            # the writer creates a ToDo on the daemon's loop, the one this is started from
+            # (core.ingestion.main_loop); started outside a loop (a test), none is recorded
+            from .main_loop import set_loop
+            set_loop(asyncio.get_running_loop())
+        except RuntimeError:
+            pass
         if self.extract_only:
             self.s2_executor.start()
             try:

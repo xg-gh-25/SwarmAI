@@ -19,7 +19,7 @@ Nothing checks an entry against it: it is what the extractor reads, not a gate.
   plain text (``ABSOLUTES``: what a claim without exceptions must rest on)
 - ``WRITE_WHEN`` — when each destination is written; when its condition does not hold,
   nothing is written there (the fields it needs are required by the unit contract,
-  ``contracts_v2``: applicability, a gap's proposed_next)
+  ``contracts_v2``: applicability, a todo's next_step)
 - ``sentences()`` — all of them, in order
 - ``block()`` — all of them as one prompt section, the text extract_llm's prompt carries
 - ``item(n, text)`` — one numbered prompt item, wrapped the way S7 lays its list out
@@ -51,7 +51,11 @@ NOT_KNOWLEDGE = (
     "change) is not knowledge and is not written into any unit.",
     "What one look at the code or the data answers (a signature, a schema, a constant's value, "
     "a file's layout) is no lesson.",
-    "A problem still open is a gap, never a lesson.",
+    "What is still open at the end of the work is one of three things, decided by the agent "
+    "that extracts it: work it decided to leave for later is a todo (where its source may "
+    "write one); a weak point that stays true until it is fixed, with the condition it goes "
+    "wrong under and how to recognise it, is a pitfall; a state of the moment is written "
+    "nowhere.",
     "Commit hashes, run ids, version numbers of a document and approval dates are evidence, "
     "not knowledge: they stay out of a unit's text.",
 )
@@ -59,8 +63,9 @@ NOT_KNOWLEDGE = (
 WRITE_WHEN = (
     "The general knowledge takes a unit only when its rule can be stated in one sentence that "
     "still holds with every project, document and incident taken out.",
-    "A gap is exactly one problem, with a concrete next step; a note on the progress of the "
-    "work is not a gap.",
+    "A todo is exactly one piece of work of one project, with what is to be done, why it is "
+    "not done yet and its first concrete step; a release step (push, build, restart, deploy) "
+    "is never a todo, and a note on the progress of the work is not one.",
     "An event is a decision (and why), a milestone or an incident (and how it was resolved) "
     "that a session looking back a month later would still need; a step begun and finished "
     "within the same piece of work (a defect found and fixed while building it, a sync, a "

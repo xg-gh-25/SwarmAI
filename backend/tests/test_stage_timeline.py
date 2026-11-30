@@ -202,7 +202,7 @@ def test_projection_carries_knowledge_counts(tmp_path, monkeypatch):
     path = engine.run_dir / "artifacts" / "reflect.json"
     bad = {**COGNITION, "type": "not-a-type"}                     # the contract refuses it: not submitted
     engine._record_reflect(path, {"schema": 2, "sections": {
-        "decisions": [COGNITION, bad], "practices": [COGNITION], "delivered": [EVENT], "gaps": []}})
+        "decisions": [COGNITION, bad], "practices": [COGNITION], "delivered": [EVENT], "open_work": []}})
     assert json.loads(engine.write_projection().read_text())["knowledge"]["new"] == 2
     # rows outside the five sections are not what CDF reads either
     engine._record_reflect(path, {"lessons": [COGNITION] * 5})

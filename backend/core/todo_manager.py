@@ -37,6 +37,28 @@ ACTIVE_STATUSES = ("pending", "overdue", "in_discussion")
 _CAS_TRIES = 2
 
 
+def _redact_context(linked_context: Optional[str]) -> Optional[str]:
+    """*linked_context* (a JSON text) with credentials redacted in every text it holds;
+    a text that is not JSON is redacted whole."""
+    from core.credential_patterns import redact_credentials
+    if not linked_context:
+        return linked_context
+    try:
+        value = json.loads(linked_context)
+    except (json.JSONDecodeError, TypeError):
+        return redact_credentials(linked_context)
+
+    def clean(item):
+        if isinstance(item, str):
+            return redact_credentials(item)
+        if isinstance(item, dict):
+            return {key: clean(v) for key, v in item.items()}
+        if isinstance(item, list):
+            return [clean(v) for v in item]
+        return item
+    return json.dumps(clean(value), ensure_ascii=False)
+
+
 class ToDoManager:
     """Manages ToDo entities (Signals) in the Daily Work Operating Loop.
 
@@ -239,9 +261,11 @@ class ToDoManager:
     @staticmethod
     def gate_ai_detected(data: ToDoCreate) -> ToDoCreate:
         """The gate for a ToDo a model wrote (``ai_detected``): every write of one goes
-        through this manager (the session summary, the migration, POST and PUT
-        /api/todos, a review's re-created copy; the radar skill's CLI writes no
-        ai_detected ToDo): credentials redacted, and refused
+        through this manager (the session summary, the migration, CDF's todo units, POST
+        and PUT /api/todos, a review's re-created copy; the radar skill's CLI writes no
+        ai_detected ToDo): credentials redacted (in the title, the description and every
+        text of linked_context, which is shown and put into a dispatched agent's
+        prompt), and refused
         (ValueError) when the injection scanner flags the title or a sentence of the
         description, or cannot load. The text came from a transcript that may hold
         fetched content, and a ToDo is read back into an agent's context."""
@@ -254,7 +278,8 @@ class ToDoManager:
         description = redact_credentials(data.description) if data.description else data.description
         if scan_text(title) or scan_text(description or "", sentence_split=True):
             raise ValueError("ai_detected ToDo refused: injection pattern")
-        return data.model_copy(update={"title": title, "description": description})
+        return data.model_copy(update={"title": title, "description": description,
+                                       "linked_context": _redact_context(data.linked_context)})
 
     async def list_all(self) -> "list[dict]":
         """Every ToDo row, any status (single-workspace model)."""
@@ -271,6 +296,7 @@ class ToDoManager:
         ``suggested``: a model said the work is done (not a recorded outcome); the
         mark ``review_suggested_by`` keeps the 7-day auto-confirm off it, so only a
         person closes it (lifecycle_manager._sweep_auto_confirm_todos)."""
+        from core.credential_patterns import redact_credentials
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
         for _ in range(_CAS_TRIES):
             row = await db.todos.get(todo_id)
@@ -283,6 +309,7 @@ class ToDoManager:
             if not isinstance(ctx, dict):
                 ctx = {}
             existing = ctx.get("notes") or ""
+            note = redact_credentials(note)     # often a model's words, read back into prompts
             ctx["notes"] = f"{existing}\n{note}".strip() if existing else note
             if suggested:
                 ctx["review_suggested_by"] = source
@@ -383,8 +410,9 @@ class ToDoManager:
 
         # an edit that leaves a model-written ToDo (or makes one) passes the same gate
         # as its creation: otherwise PUT could put back what create refused
-        if (updates.get("source_type") or existing.get("source_type")) == "ai_detected" and (
-                {"title", "description", "source_type"} & updates.keys()):
+        # model-written before the edit or after it: a request relabelling it is no way around
+        model_written = "ai_detected" in (updates.get("source_type"), existing.get("source_type"))
+        if model_written and {"title", "description", "source_type"} & updates.keys():
             gated = self.gate_ai_detected(ToDoCreate(
                 workspace_id=str(existing.get("workspace_id") or ""),
                 title=updates.get("title", existing.get("title") or "-"),
@@ -394,6 +422,10 @@ class ToDoManager:
                 updates["title"] = gated.title
             if "description" in updates:
                 updates["description"] = gated.description
+        if "linked_context" in updates and model_written:
+            # the work packet of a model-written ToDo is redacted as on creation (it is
+            # shown, and put into a dispatched agent's prompt)
+            updates["linked_context"] = _redact_context(updates["linked_context"])
 
         result = await db.todos.update(todo_id, updates)
         if not result:

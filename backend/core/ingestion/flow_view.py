@@ -50,7 +50,7 @@ _BASIC = frozenset({"noisy", "credentialed_url", "malformed_payload", "commit_ti
 # a Hive lesson about a project other than its run's Brain (pipeline_v2: project_outside_brain)
 _PLACE = frozenset({"project_outside_brain"})
 # a project that did not exist was dropped before the General Brain took these (D7)
-_NO_PROJECT = frozenset({"unknown_project", "gap_without_project"})
+_NO_PROJECT = frozenset({"unknown_project", "todo_without_project"})
 _KNOWN = frozenset({"already_exists", "brain_rule"})
 _WITHDRAWN = frozenset({"withdrawn"})          # the same as what the user withdrew
 _OLDER = frozenset({"older_than_existing"})    # an existing entry is newer
@@ -196,8 +196,7 @@ def _unit_fields(claim: Any) -> dict[str, Any]:
     only a field over the detail page size is capped, the detail view pages the rest."""
     claim = claim if isinstance(claim, dict) else {}
     kind = claim.get("kind") or "cognition"
-    kind_type = (claim.get("type") or claim.get("gap_kind") or claim.get("event_kind")
-                 or claim.get("reference_kind"))
+    kind_type = (claim.get("type") or claim.get("event_kind") or claim.get("reference_kind"))
     text = claim.get("what") or claim.get("summary") or claim.get("text")
     scope = claim.get("scope")
     return {

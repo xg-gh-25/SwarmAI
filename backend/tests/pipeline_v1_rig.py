@@ -471,7 +471,7 @@ class Rig:
         if stage == "deliver":
             self.v1("reflect-prepare", "--artifact", self.artifact("reflect", {
                 "delivered": [], "decisions": [], "corrections": [],
-                "practices": [], "gaps": [],
+                "practices": [], "open_work": [],
             }))
             if self.repo is None:
                 return self.v1("stage-complete")

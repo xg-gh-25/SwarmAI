@@ -28,7 +28,7 @@ from tests.pipeline_v1_rig import SWARM, Rig, _git, write
 pytestmark = pytest.mark.timeout(300)
 
 MESSAGE = "fix: swap the operands" + SWARM
-REFLECT = {"delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}
+REFLECT = {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}
 
 
 @pytest.fixture

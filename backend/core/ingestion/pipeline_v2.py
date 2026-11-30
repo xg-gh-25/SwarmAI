@@ -26,8 +26,12 @@ producing agent's declaration; this module only checks facts and routes:
 - its declared relations (relations_v2.resolve: id and first line name one entry) and
   overrides (overrides.check);
 - an exact restatement of a withdrawn entry, an event already recorded (by its key, or
-  declared ``same`` as it, or ``adds`` to it when it finishes nothing: a later step of
-  the same work).
+  declared ``same`` as it, or ``adds`` to it when it retires nothing: a later step of
+  the same work);
+- a ``todo`` (design 2026-11-30-cdf-gaps-out-of-ddd §2.2): only from a run's report (S3)
+  or a Hive's lessons (S6 with a ``hive:`` ref), and only for an existing project; it
+  goes to the writer's TODO destination, which creates the ToDo. An inbox payload of the
+  retired ``gap`` kind is refused before it is validated (``gap_retired``).
 
 It never rewrites semantic fields: it routes the original values to the writer.
 """
@@ -50,8 +54,8 @@ from .contracts_v2 import (
     CognitionUnit,
     DestinationV2,
     EventUnit,
-    GapUnit,
     ReferenceUnit,
+    TodoUnit,
     SOURCE_UNIT,
     SourceUnit,
     semantic_urls_have_credentials,
@@ -197,8 +201,8 @@ def _unit_text(unit: SourceUnit) -> str:
                   unit.rejected_alternatives)
     elif isinstance(unit, EventUnit):
         fields = (unit.title, unit.what, unit.impact, unit.outcome)
-    elif isinstance(unit, GapUnit):
-        fields = (unit.title, unit.what, unit.why, unit.proposed_next)
+    elif isinstance(unit, TodoUnit):
+        fields = (unit.title, unit.what, unit.why, unit.next_step)
     else:
         fields = (unit.title, unit.summary, unit.body, unit.source_url)
     return "\n".join(value for value in fields if value is not None)
@@ -297,8 +301,8 @@ def _ddd_exists(root: Path, project: str | None) -> bool:
 
 
 def _section_exists(root: Path, destination: DestinationV2) -> bool:
-    if destination.store in {"KNOWLEDGE", "COMMON_DDD", "TIMELINE"}:
-        return True
+    if destination.store in {"KNOWLEDGE", "COMMON_DDD", "TIMELINE", "TODO"}:
+        return True                  # no section to wait for (TODO: no file at all)
     target = root / destination.relative_path
     if not target.is_file():
         return False
@@ -807,19 +811,25 @@ def _event_known(root: Path, event_key: str) -> bool:
 def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     """Decide one unit from its declaration and the facts of its evidence (module doc)."""
     root = Path(workspace_root)
-    unit = SOURCE_UNIT.validate_python(_json(_get(row, "payload"), {}))
     unit_id = str(_get(row, "unit_id") or f"{_get(row, 'id', 'unit')}.unit")
-    resolved = _resolved(row)
     vectors: list[dict[str, Any]] = []
+    payload = _json(_get(row, "payload"), {})
+    if isinstance(payload, dict) and payload.get("kind") == "gap":
+        # a gap left in the inbox when the kind was retired (design 2026-11-30-cdf-gaps-
+        # out-of-ddd §2.1): refused once, with its reason, never retried as a malformed
+        # payload. What it was (work or knowledge) only its extractor could say.
+        return _decision(unit_id, "reject", "reject", "gap_retired", vectors=vectors)
+    unit = SOURCE_UNIT.validate_python(payload)
+    resolved = _resolved(row)
     card0 = _card0(unit, row)
     if not card0.passed:
         return _decision(unit_id, "reject", "reject", card0.reason, vectors=vectors, card0=card0)
 
     # the project: one a source fixed (an S3 run's Brain, a Hive lesson, S1's explicit
-    # project; the inbox's project_hint) wins for a project unit or gap when it exists;
+    # project; the inbox's project_hint) wins for a project unit or todo when it exists;
     # otherwise the unit's own scope=project:X. The project the session worked in is not
-    # a declaration: it is the project of a gap or project unit that names one that does
-    # not exist.
+    # a declaration: it is the project of a project unit that names one that does not
+    # exist.
     snapshot = _json(_get(row, "project_snapshot"), {})
     declared = _get(row, "project_hint") or snapshot_project(snapshot)
     session_project = snapshot.get("session_project") if isinstance(snapshot, dict) else None
@@ -829,9 +839,14 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
             not declared or _resolve_project(root, scope_project) != _resolve_project(root, declared)):
         # a Hive lesson lands only in the Brain its run used (none for the General Brain)
         return _decision(unit_id, "reject", "reject", "project_outside_brain", vectors=vectors, card0=card0)
-    # only a gap and a project lesson need a project to have a destination; an event or a
+    source = str(_get(row, "source_v2", _get(row, "source", "")))
+    if isinstance(unit, TodoUnit) and not (source == "S3" or _is_hive_lesson(row)):
+        # only an agent at the end of its work, in context, leaves a todo: a run's report,
+        # or a Hive's run or review (they come back as S6 lessons; design §2.2)
+        return _decision(unit_id, "reject", "reject", "todo_source", vectors=vectors, card0=card0)
+    # only a todo and a project lesson need a project to have a destination; an event or a
     # reference goes where its kind says, whatever its scope names
-    wants_project = isinstance(unit, GapUnit) or (isinstance(unit, CognitionUnit) and bool(scope_project))
+    wants_project = isinstance(unit, TodoUnit) or (isinstance(unit, CognitionUnit) and bool(scope_project))
     session_home = _resolve_project(root, session_project)
     subject = declared or scope_project
     if wants_project:
@@ -846,7 +861,7 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         project = _resolve_project(root, declared)
     corpus_project = project or session_home
     try:
-        if wants_project and project is None:
+        if wants_project and project is None and not isinstance(unit, TodoUnit):
             # no such project: the General Brain keeps it under the subject it named (D7)
             destination = contracts_v2.route_general(unit, subject)
         else:
@@ -855,6 +870,14 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         return _decision(unit_id, "reject", "reject", str(exc), vectors=vectors, card0=card0)
 
     facts = _facts(unit, row, resolved)
+    if isinstance(unit, TodoUnit):
+        # a todo is no entry of any file: it has no relations to the brain's entries and
+        # retires nothing. Whether it is the same as an open ToDo, and whether the ToDo
+        # gate takes it, is decided by the writer when it creates the ToDo (design §2.3)
+        result = _decision(unit_id, "write", "add", "new", vectors=vectors, card0=card0,
+                           destination=destination)
+        result.version_vector["basis"] = facts.basis
+        return result
     user_check = None
     if destination.store in USER_CONTEXT_STORES | AGENT_SELF_STORES and facts.user_words:
         # the quote is in the user's message; whether it says what the unit claims is
@@ -928,8 +951,7 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     # the first line name one entry; a declaration that does not stands for nothing
     entries += relations_v2.withdrawn_entries(withdrawn_all)
     if isinstance(unit, EventUnit):
-        # an event is the same as an event only (extraction-at-task-end E2): an open gap
-        # it finishes is retired by its overrides, never taken for the same thing
+        # an event is the same as an event only (extraction-at-task-end E2)
         entries = relations_v2.timeline_entries(root) + [
             e for e in entries if e.path == relations_v2.TIMELINE_FILE]
     refused: list[dict[str, str]] = []
@@ -959,24 +981,21 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         if entry.section[len("withdrawn:"):] in withdrawn.REFUSING:
             # the same as (or more of) what the user took out: it stays out
             return _decision(unit_id, "reject", "reject", "withdrawn", **done)
-        # the same as a closed gap or a done item is a recurrence: written again as new
+        # the same as a closed or done entry is a recurrence: written again as new
         declared_rel.pop(name)
-    if "same" not in declared_rel and isinstance(unit, (CognitionUnit, GapUnit)):
-        known = entries
+    if "same" not in declared_rel and isinstance(unit, CognitionUnit):
+        # an entry withdrawn as closed or done is history a recurrence may repeat: the
+        # same text written again is new, never "already_exists" (withdrawn.REFUSING)
+        known = [e for e in entries if not e.section.startswith(withdrawn.ANCHOR_PREFIX)
+                 or e.section[len(withdrawn.ANCHOR_PREFIX):] in withdrawn.REFUSING]
         if destination.store == "EVOLUTION":
             # a unit folded into a class keeps only its title in the file: its text is in
             # the archive shard, and saying it again is the same unit, not a second fold
             from .writer import folded_entries
-            known = entries + folded_entries(root, destination.relative_path)
+            known = known + folded_entries(root, destination.relative_path)
         again = relations_v2.restated(unit.title, unit.what, known, destination.relative_path)
         if again is not None:
             declared_rel["same"] = again              # the same text written again
-    from .gaps import is_closed_gap
-    same = declared_rel.get("same")
-    if same is not None and is_closed_gap(same.anchor, same.text):
-        # the same as a closed gap ([x]) is a recurrence: written again, derived from the
-        # old one, never dropped as a duplicate (gap-lifecycle §2.5)
-        declared_rel["adds"] = declared_rel.pop("same")
     if "same" in declared_rel:
         # what was declared is kept on every outcome: a correction said again (same as the
         # earlier one) is exactly the repeat the repeat rate counts (queries.corrections)
@@ -1006,19 +1025,16 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     earlier = declared_rel.get("adds")
     if (isinstance(unit, EventUnit) and earlier is not None
             and earlier.path == relations_v2.TIMELINE_FILE
-            and not unit.closes and not (checked is not None and checked.targets)):
+            and not (checked is not None and checked.targets)):
         # a later step of an event already recorded (designed, approved, landed, verified)
         # is that event (contracts_v2.LATER_STEP): it resolves to the earlier one and is
-        # not written again. One that also finishes a gap or retires its own session's
-        # event is written, linked to the earlier one: only a written unit closes a gap
-        # (overrides.apply, gaps.close_declared)
+        # not written again. One that also retires its own session's event is written,
+        # linked to the earlier one: only a written unit retires an entry (overrides.apply)
         return _same_entry(_with_relations(_decision(unit_id, "reject", "reject", "already_exists", **done),
                                            declared_rel, refused), earlier)
     result = _decision(unit_id, "write", "add", "adds" if "adds" in declared_rel else "new", **done)
     if checked is not None and checked.targets:
         result.version_vector["overrides"] = checked.targets
-        if checked.closes:
-            result.version_vector["override_closes"] = checked.closes
     if checked is not None and checked.refused:
         result.version_vector["override_refused"] = checked.refused
     _with_relations(result, declared_rel, refused)

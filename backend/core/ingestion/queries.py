@@ -638,6 +638,7 @@ def brain_changes(conn: sqlite3.Connection, project: str | None = None,
     when the agent ran the person's withdrawal on their words, ``withdraw_on_words``, else
     None) and ``said`` (those words, with ``carried_by``). *project*: only that
     project's DDD (``Projects/<project>/``). Read-only; records live outside the main files."""
+    from .writer import TODO_TARGET
     prefix = f"Projects/{project}/" if project else ""
     def mine(path: str) -> bool:
         return not prefix or path.startswith(prefix)
@@ -651,7 +652,7 @@ def brain_changes(conn: sqlite3.Connection, project: str | None = None,
            WHERE w.step = 'done' AND w.created_at >= ? ORDER BY w.created_at""", (since,)).fetchall()
     for op_kind, path, absent, relations, at, action, reason, source, payload, unit_id in rows:
         path = str(path or "")
-        if not mine(path):
+        if path == TODO_TARGET or not mine(path):    # a CDF todo's plan made a ToDo, not an entry
             continue
         removed = [str(x) for x in _json(absent, []) if isinstance(x, str)]
         if op_kind == "user_redact":

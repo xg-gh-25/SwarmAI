@@ -115,7 +115,7 @@ _V9_DDL = UNIT_BASIS_DDL + _roots_rebuild()
 # v10 (design 2026-10-30-cdf-agent-decides §5): the backlog left by the two deleted
 # paths — units held for the daily write quota and units parked on an unknown domain —
 # is not run again. It was extracted with no relation declarations, so every unit would
-# now be written as new (duplicates, stale gaps). Each such unit becomes rejected with
+# now be written as new (duplicates, stale entries). Each such unit becomes rejected with
 # reason ``discarded_backlog``; what held it stays in ``defer_reason`` (``quota`` /
 # ``unknown_domain``) and the candidate keeps its payload, so it can be put back:
 #   UPDATE ingestion_units SET state='queued', reason=NULL, defer_reason=NULL

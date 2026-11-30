@@ -592,22 +592,29 @@ def _execute_loaded(args, engine: RunEngine) -> dict[str, Any]:
         rows = review_protocol.ReviewOrchestrator(engine.store, engine.run_dir).findings(events)
         return {"ok": True, "findings": review_protocol.closure_view(rows, events)}
     if args.command == "events":
-        # what a REFLECT report may cite and close (RF-2, D1): the run's evidence anchors,
-        # registered and read exactly as reflect-prepare does (one list, so every anchor
-        # shown is accepted and nothing else is), the open gaps an event may close, the
-        # knowledge standard every row is written to (core/knowledge_standard, the one
-        # every CDF door extracts to), the event standard, and the recorded events it may
-        # be the same as. Registering the
-        # run's evidence is idempotent; it changes nothing the run itself records.
+        # what a REFLECT report may cite (RF-2, D1): the run's evidence anchors, registered
+        # and read exactly as reflect-prepare does (one list, so every anchor shown is
+        # accepted and nothing else is), the knowledge standard every row is written to
+        # (core/knowledge_standard, the one every CDF door extracts to), the event
+        # standard, the recorded events it may be the same as, and the open ToDos CDF
+        # made for the project an open_work todo may be the same as (read-only from
+        # data.db). Registering the run's evidence is idempotent; it changes nothing the
+        # run itself records.
+        import sqlite3
         from core import knowledge_standard
-        from core.ingestion import contracts_v2, gaps, relations_v2
+        from core.ingestion import contracts_v2, main_files, relations_v2
+        from core.cdf_todos import open_cdf_todos_sync
         from core.ingestion.sources.s3_run import _roots
         from core.run_protocol.provenance import sync_run_evidence
         sync_run_evidence(engine.store, engine.run_dir)
         anchors, _root_ids = _roots(engine)
-        query = gaps.run_query(engine.run_dir)
+        query = main_files.run_query(engine.run_dir)
+        try:
+            open_todos = open_cdf_todos_sync(str(engine.project or ""))
+        except sqlite3.Error:
+            open_todos = []             # an unreadable ToDo store lists none
         return {"ok": True, "anchors": sorted(anchors),
-            "open_gaps": gaps.open_gaps(engine.project, query),
+            "open_todos": open_todos,
             "knowledge_standard": knowledge_standard.sentences(),
             "event_rule": contracts_v2.EVENT_RULE.strip(),
             "timeline_events": relations_v2.closest_events(

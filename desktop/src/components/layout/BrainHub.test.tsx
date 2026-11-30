@@ -199,14 +199,14 @@ const DETAIL: BrainDetail = {
 const ITEM = {
   anchor: 'Projects/SwarmAI/2-understanding/TECH.md#Architecture#cand:c1.unit', unit_id: 'c1.unit',
   doc: 'TECH.md', path: 'Projects/SwarmAI/2-understanding/TECH.md', section: 'Architecture',
-  type: 'decision', gap_kind: null, layer: 'cognitive' as const, title: 'Ship repos as a thin bundle',
+  type: 'decision', layer: 'cognitive' as const, title: 'Ship repos as a thin bundle',
   text: '- [decision] **Ship repos as a thin bundle** Pack only base..HEAD.',
   written_at: new Date().toISOString(), collected: false, source: 'S7', source_ref: 'sess-1', adds_to: null,
 };
 const KNOWLEDGE = {
   brain: 'SwarmAI', since: 'week',
   layers: [{ layer: 'meta', items: [] }, { layer: 'cognitive', items: [ITEM] }, { layer: 'operational', items: [] }],
-  gaps: [], counts: { week: 1, all: 1 }, withdrawn: { count: 0, items: [] },
+  counts: { week: 1, all: 1 }, withdrawn: { count: 0, items: [] },
 };
 
 beforeEach(() => {

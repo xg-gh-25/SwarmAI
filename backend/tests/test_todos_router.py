@@ -463,6 +463,34 @@ class TestFlowClosureEndpoints:
         ok = client.put(f"/api/todos/{todo['id']}", json={"title": f"Rotate {key}"})
         assert ok.status_code == 200 and key not in ok.json()["title"]
 
+    def test_an_edit_of_linked_context_has_its_credentials_redacted(
+            self, client: TestClient, workspace_id: str):
+        """linked_context is shown and put into a dispatched agent's prompt: an edit of a
+        model-written ToDo's work packet passes the same redaction as its creation."""
+        import json as _json
+        todo = _create_todo(client, workspace_id, title="Retry the push", source_type="ai_detected")
+        key = "AKIA" + "ABCDEFGHIJKLMNOP"
+        ok = client.put(f"/api/todos/{todo['id']}",
+                        json={"linked_context": _json.dumps({"next_step": f"retry with {key}"})})
+        assert ok.status_code == 200
+        after = client.get(f"/api/todos/{todo['id']}").json()
+        assert key not in after["linked_context"]
+        assert _json.loads(after["linked_context"])["next_step"].startswith("retry with")
+        # relabelling it in the same request is no way around the redaction
+        relabel = client.put(f"/api/todos/{todo['id']}", json={
+            "source_type": "manual", "linked_context": _json.dumps({"next_step": f"use {key}"})})
+        assert relabel.status_code == 200
+        assert key not in client.get(f"/api/todos/{todo['id']}").json()["linked_context"]
+
+    def test_a_review_note_has_its_credentials_redacted(self, client: TestClient, workspace_id: str):
+        """A note saying the work is done (often a model's) is kept in linked_context: no
+        credential it quotes is stored."""
+        todo = _create_todo(client, workspace_id, title="Ship the guide")
+        key = "AKIA" + "ABCDEFGHIJKLMNOP"
+        resp = client.post(f"/api/todos/{todo['id']}/suggest-done", json={"note": f"pushed with {key}"})
+        assert resp.status_code == 200 and resp.json()["moved"] is True
+        assert key not in client.get(f"/api/todos/{todo['id']}").json()["linked_context"]
+
     def test_suggest_done_is_a_review_only_a_person_closes(self, client: TestClient, workspace_id: str):
         """An automated writer says a ToDo is done: it goes to review as a suggestion,
         marked so the 7-day auto-confirm skips it; the status stays open."""

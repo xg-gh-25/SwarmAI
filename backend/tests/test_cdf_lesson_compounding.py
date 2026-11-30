@@ -115,9 +115,9 @@ def test_only_a_repeat_opens_evolution(tmp_path, inbox):
 
 def test_the_review_is_told_what_is_no_lesson_and_no_reference():
     from core.ingestion.sources import s7_review
-    prompt = " ".join(s7_review.build_prompt(("cognition", "event", "gap", "reference"), {}, "", "r").split())
+    prompt = " ".join(s7_review.build_prompt(("cognition", "event", "reference"), {}, "", "r").split())
     for rule in ("A bug found and fixed within this record is not a pitfall",
-                 "A problem still open is a gap, never a lesson",
+                 "a state of the moment is written nowhere",
                  "never a copy or summary of one of its versions",
                  "still holds with every project, document and person name taken out",
                  "also when the general knowledge already holds a subject of that name",
@@ -147,7 +147,7 @@ def test_the_general_brain_is_a_main_cognition_file(tmp_path, monkeypatch):
     """An automated withdrawal (cleanup, an override, a ticked item) reaches the General
     Brain documents CDF writes into, and still no other Library document."""
     from core.ingestion import governed_edit
-    from core.ingestion.gaps import main_cognition_files
+    from core.ingestion.main_files import main_cognition_files
     ws = _ws(tmp_path)
     _general(ws)
     files = {p.relative_to(ws).as_posix() for p in main_cognition_files(ws)}

@@ -467,8 +467,6 @@ function EvalPanel({ ev, failed, onOpenFile }: {
   const h = ev.health, u = ev.used;
   const none = t('ui.BrainMapView.notMeasured');
   const dups = h.duplicates == null ? none : String(h.duplicates.extra);
-  const gaps = h.gaps == null ? none : h.gaps.oldest_days == null ? String(h.gaps.open)
-    : t('ui.BrainMapView.gapsOldest', { n: h.gaps.open, days: h.gaps.oldest_days });
   const wu = u.written_used;
   const wuText = wu == null ? none
     : wu.mature_written === 0 ? t('ui.BrainMapView.writtenUsedYoung', { days: wu.window_days })
@@ -496,7 +494,6 @@ function EvalPanel({ ev, failed, onOpenFile }: {
         <div className="flex flex-wrap gap-8 mt-2.5">
           <Fact label={t('ui.BrainMapView.factEntries')} value={h.entries == null ? none : h.entries.toLocaleString()} />
           <Fact label={t('ui.BrainMapView.factDuplicates')} value={dups} testId="bm-eval-dups" />
-          <Fact label={t('ui.BrainMapView.factGaps')} value={gaps} testId="bm-eval-gaps" />
         </div>
         {h.flagged.length > 0 && (
           <ToDo title={t('ui.BrainMapView.toHandle', { n: h.flagged_total ?? h.flagged.length })} testId="bm-eval-flagged">

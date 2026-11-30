@@ -480,7 +480,7 @@ def test_empty_product_section_needs_a_gap(tmp_path):
     assert "Non-Goals" in _detail_of(report, "knowledge/content")
     imp = d / "IMPROVEMENT.md"
     imp.write_text(imp.read_text().rstrip() + "\n" + render_ddd_unit(
-        {"type": "gap", "title": "Non-Goals: no evidence yet",
+        {"type": "guideline", "title": "Non-Goals: no evidence yet",
          "what": "The repo and the person's answers say nothing about non-goals."},
         date_str="2026-10-27") + "\n")
     assert _status_of(gate.verify_project(d), "knowledge/content") == "PASS"

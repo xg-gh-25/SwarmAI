@@ -148,7 +148,7 @@ def _enqueue_s4(unit: dict[str, Any], *, source_ref: str, project: str,
 
 def _enqueue_metric_units(window: str, metrics: dict[str, Any], *, run_count: int,
                           root_ids: tuple[str, ...], llm: Any) -> list[Any]:
-    """Feed cognition / gap units through the scheduled-lane S5 slot, the way the
+    """Feed cognition units through the scheduled-lane S5 slot, the way the
     retired S5 metrics source did, so writer and worker tests have a unit source.
     The S5 id stays in SOURCES_V2 and the store's CHECK; no product code produces it."""
     import json
@@ -158,7 +158,7 @@ def _enqueue_metric_units(window: str, metrics: dict[str, Any], *, run_count: in
     return common.extract_and_enqueue(
         "S5", window, json.dumps(payload), anchors,
         evidence_range={"window": window, "run_count": run_count, "fields": sorted(metrics)},
-        read_root_ids=root_ids, extraction_pass="main", allowed_kinds=("cognition", "gap"),
+        read_root_ids=root_ids, extraction_pass="main", allowed_kinds=("cognition",),
         llm=llm, causal_text_is_inferred=True)
 
 
@@ -548,13 +548,7 @@ def test_s3_real_pipeline_lands_reflects_and_writes_five_parts(
             evidence, scope="project:P", entry_type="guideline",
             how="Use the structured validation report.",
             why="The report then cites measured run evidence.")],
-        "gaps": [{
-            "kind": "gap", "gap_kind": "debt", "scope": "project:P",
-            "title": "Observe report quality", "what": "Report quality needs a production observation window.",
-            "why": "One E2E run cannot establish field precision.",
-            "proposed_next": "Observe each source until it has thirty candidates.",
-            "evidence": evidence,
-        }],
+        "open_work": [],
     }
     prepared = rig.v1("reflect-prepare", "--artifact", rig.artifact("reflect-e2e", report))
     assert prepared.get("ok") is True, prepared
@@ -565,13 +559,12 @@ def test_s3_real_pipeline_lands_reflects_and_writes_five_parts(
 
     env = {"data": rig.data, "workspace": rig.ws}
     rows = _drain(env, run_lane=True)
-    assert len(rows) == 5 and all(row["state"] == "written" for row in rows)
+    assert len(rows) == 4 and all(row["state"] == "written" for row in rows)
     assert "Use one report contract" in (ddd / "PROJECT.md").read_text(encoding="utf-8")
     improvement = (ddd / "IMPROVEMENT.md").read_text(encoding="utf-8")
     assert "Avoid direct reflection writes" in improvement
     assert "Validate before reflection" in improvement
-    assert "Observe report quality" in improvement
-    assert "## What to Watch For" in improvement
+    assert "## What to Watch For" in improvement and "gap kind:" not in improvement
     timeline = (rig.ws / ".context/TIMELINE.md").read_text(encoding="utf-8")
     # the run's own event cites no external content: it goes under its month, where the
     # injected month summary reads it (cited_external)
@@ -608,7 +601,7 @@ def test_s3_project_without_ddd_goes_to_the_general_brain(
             evidence, scope="project:P", entry_type="guideline",
             how="Route it to the repository common DDD file.",
             why="Dropping it would lose validated run knowledge.")],
-        "gaps": [],
+        "open_work": [],
     }
     assert rig.v1("reflect-prepare", "--artifact", rig.artifact("reflect-no-ddd", report)).get("ok")
     assert rig.v1("land", "--message", "test: land no-DDD reflection" + SWARM).get("ok")

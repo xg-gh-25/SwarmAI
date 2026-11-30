@@ -50,7 +50,7 @@ def test_main_moves_by_unrelated_commits_and_the_run_lands_on_that_attempt(rig):
     r = rig("direct")
     r.create()
     r.drive(until="deliver")
-    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "gaps": []}))
+    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     moved = r.commit_on_main({"docs/notes.md": "unrelated\n"})
     r.v1("land", "--message", "fix: swap\n\nCo-Authored-By: Swarm <swarm@swarmai.dev>")
     state = r.drive()

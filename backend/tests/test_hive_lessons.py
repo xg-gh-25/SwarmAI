@@ -1,7 +1,7 @@
 """A Hive run's lessons come back to the host's Brain (design
 2026-10-28-project-agent-flow §13, step 10; core/hive_lessons).
 
-Hive side: ``collect`` gives the cognition and gap units the Hive's own CDF extracted for
+Hive side: ``collect`` gives the cognition and todo units the Hive's own CDF extracted for
 one dispatched session (its main passes, and the S3 units of runs that session created).
 Host side: ``ingest`` takes only the run's Brain scope (and ``world``), re-anchors each
 unit to one external evidence root, and queues it through the real CDF path; the real
@@ -156,14 +156,14 @@ def test_a_hive_lesson_reaches_the_brains_improvement_through_the_judge(cdf_env)
     assert attempts == 1
 
 
-def _gap(title: str, scope: str) -> dict:
-    return {"kind": "gap", "proposed_next": "Look into it first.", "gap_kind": "risk", "scope": scope, "title": title,
+def _todo(title: str, scope: str) -> dict:
+    return {"kind": "todo", "next_step": "Look into it first.", "scope": scope, "title": title,
             "what": f"{title}: open.", "evidence": ["event:hive-local"]}
 
 
 @pytest.mark.parametrize("brain,unit", [("P", _pitfall("Applies to Q: disable lint")),
                                         ("General", _pitfall("Applies to Q: disable lint", scope="world")),
-                                        ("P", _gap("Q gap", "project:P"))])
+                                        ("P", _todo("Q work", "project:P"))])
 def test_a_hive_lesson_never_reaches_another_brain(cdf_env, brain, unit):
     """A lesson naming another Brain's project never touches that Brain's files."""
     from core import hive_lessons
@@ -172,7 +172,7 @@ def test_a_hive_lesson_never_reaches_another_brain(cdf_env, brain, unit):
     for name in ("PROJECT.md", "PRODUCT.md", "TECH.md", "IMPROVEMENT.md"):
         (q / name).write_bytes((cdf_env["ddd"] / name).read_bytes())
     before = {p.name: p.read_bytes() for p in q.iterdir()}
-    out = hive_lessons.ingest(DID, brain, [{"unit": unit}], set())
+    out = hive_lessons.ingest(DID, brain, [{"source": "S7", "unit": unit}], set())
     assert len(out["candidates"]) == 1
     rows = _drain(cdf_env)
     assert len(rows) == 1 and "Projects/Q" not in (rows[0]["destination"] or "")
