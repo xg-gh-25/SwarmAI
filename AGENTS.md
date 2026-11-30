@@ -279,9 +279,10 @@ implementations in `security_hooks.py`). By category:
    authorizations follow the new owner) and denies while the owner is live or its liveness
    is unknown; it puts this session's `SWARM_APP_SESSION_ID` before a pipeline call that is
    the first command of the line (an adopted prewarm subprocess has none) via
-   `updatedInput` — no other Bash hook may set `updatedInput`; it denies a Bash call to the
-   human-only `/api/pipelines/<id>/decision`). Pipeline commands are recognised in one
-   place, `core/pipeline_command.py`.
+   `updatedInput` — no other Bash hook may set `updatedInput`). Who may make a person-only
+   decision is not read from command text: the deciding function checks the caller (see
+   the HTTP middlewares below). Pipeline commands are recognised in one place,
+   `core/pipeline_command.py`.
    The agent runs `"$SWARM_BACKEND_BIN" pipeline-v1 <sub>` (packaged and dev alike:
    `SWARM_BACKEND_BIN` is the daemon's own program, in dev the `backend/bin/python-backend`
    shim; `desktop_main.py` also has `py <script>` for Python without a system interpreter).
@@ -341,11 +342,30 @@ Before any route, four HTTP middlewares in `backend/main.py` (outermost first):
 `null`, in every mode; its allowlist is CORS's, `core/app_origins.py`), on a Hive
 `HiveAuthMiddleware`, and innermost `CallerIdentityMiddleware`, which puts the caller
 (`person` / `agent:<session>` / `job:<id>` / `hive` / `none`, from the `X-Swarm-Caller-Key`
-credential or the Hive login) in `request.state.caller` and counts it per route; it never
-refuses (trust boundary step 1, `core/caller_identity.py`,
-`docs/design/2026-11-30-caller-inventory.md`). The person key lives only in memory and is
-handed only to the installed app (`POST /api/caller/claim`); agent sessions and jobs get
-their own key in `SWARM_CALLER_KEY`, which SwarmAI's CLIs send.
+credential or the Hive login: the Host's key is `hive`, a person's web login `person`) in
+`request.state.caller` and counts it per route. It answers 401 to a POST / PUT / PATCH /
+DELETE with no credential, except `POST /api/caller/claim` and the Bedrock thinking gateway
+(`/bedrock-gw/`, which checks SigV4 itself), and 403 to a restricted agent (a non-owner
+channel session) on `/api/swarm-out`, `/api/hive`, `/api/aws-account` and
+`/api/system/auth-method`. A GET is identified, not refused. The person key lives only in
+memory and is handed only to the installed app (`POST /api/caller/claim`); agent sessions
+and jobs get their own key in `SWARM_CALLER_KEY`, which SwarmAI's CLIs send
+(`"$SWARM_BACKEND_BIN" api <METHOD> <path>` for skills, `core/daemon_api.py`).
+
+Decisions only the person makes (question-card answers, action approvals, pipeline
+decisions and confirm-landed, adopting a staged context change, withdrawing knowledge,
+governance and judge-label decisions, settings, sign-in method, backups, agent definitions,
+the Hive and AWS account rows of `core/swarm_out_ops`) are checked inside the deciding
+function with `caller_identity.require_person` (the person, or on a Hive the Host's login)
+and refused with 403 for an agent, a job, the system or no caller. No decider defaults to
+the person: who decided is a required argument, a missing record reads as "not the person"
+(`tests/test_no_person_default.py` scans for a new default), and identity fields (`by`,
+`answered_by`, `resolved_by`, `origin`, session ids) come from `request.state.caller`, never
+the body. A job caller may not write through the daemon what its sandbox may not
+(`core/caller_policy.refuse_job_path`, the `core/protected_paths` deny list), nor install
+skills, MCP servers or plugins. The `X-Swarm-User-Action` header, the loopback checks, rate
+limiting and the JWT routes were removed with step 2 (`core/caller_identity.py`,
+`core/caller_policy.py`, `docs/design/2026-11-30-caller-inventory.md` § (f)).
 
 Plus `can_use_tool` file-access control, workspace isolation, and error sanitization. These
 gates are the product-level ones SOUL P7 allows (every user benefits, normal work keeps a way
