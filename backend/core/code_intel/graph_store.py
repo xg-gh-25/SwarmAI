@@ -1661,7 +1661,7 @@ class GraphStore:
         Returns a dict with ``updated``, ``skipped``, ``failed``, ``dependents``
         (files with callers into the updated files, for callers that want them).
         """
-        from .parser import parse_file, resolves_inside
+        from .parser import is_indexed_path, parse_file, resolves_inside
 
         repo_root = Path(repo_root)
         updated: list[str] = []
@@ -1686,6 +1686,24 @@ class GraphStore:
                 # A submodule bump or other non-regular path: nothing to parse. Not a
                 # failure, or the caller's commit marker would never move past it.
                 skipped.append(fpath)
+                continue
+            if not is_indexed_path(fpath):
+                # Not a graph member (a file under node_modules/, a README): the full
+                # rebuild never holds it, so the incremental update does not add it,
+                # and removes it if an older graph holds it.
+                held = self._conn.execute(
+                    "SELECT 1 FROM code_nodes WHERE file_path = ? LIMIT 1", (fpath,)
+                ).fetchone()
+                if held is None:
+                    skipped.append(fpath)
+                    continue
+                try:
+                    self.remove_file(fpath)
+                    self.delete_routes_for_file(fpath)
+                    updated.append(fpath)
+                except sqlite3.Error as exc:
+                    logger.warning("incremental_update: removing %s failed: %s", fpath, exc)
+                    failed.append(fpath)
                 continue
             try:
                 content_hash = hashlib.sha256(full.read_bytes()).hexdigest()

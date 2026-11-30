@@ -68,6 +68,32 @@ def test_no_writer_keeps_its_own_list_of_code_files() -> None:
     assert bad == [], "derive from parser.LANGUAGE_MAP / is_indexed_path: " + "; ".join(bad)
 
 
+def test_the_incremental_update_keeps_a_skipped_directory_out(tmp_path) -> None:
+    """A changed file the full rebuild never holds (a tracked file under
+    node_modules/) is not added by the incremental update either."""
+    from core.code_intel.graph_store import GraphStore
+    repo = tmp_path / "repo"
+    for rel in ("node_modules/x/i.js", "src/app.js"):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("export function f() { return 1 }\n", encoding="utf-8")
+    g = GraphStore(tmp_path / "g.db")
+    try:
+        g.incremental_update(repo, ["node_modules/x/i.js", "src/app.js"])
+        assert g.get_nodes_by_file("node_modules/x/i.js") == []
+        assert g.get_nodes_by_file("src/app.js") != []
+        # A graph built before this rule holds the file already: the next update of
+        # it removes its nodes, or the stale nodes would stay past the commit marker.
+        from core.code_intel.parser import parse_file
+        stale = parse_file(repo / "node_modules/x/i.js", repo)
+        g.store_file_nodes_edges("node_modules/x/i.js", stale.nodes, stale.edges, "old")
+        assert g.get_nodes_by_file("node_modules/x/i.js") != []
+        out = g.incremental_update(repo, ["node_modules/x/i.js"])
+        assert g.get_nodes_by_file("node_modules/x/i.js") == []
+        assert out["updated"] == ["node_modules/x/i.js"]
+    finally:
+        g.close()
+
+
 def test_the_scan_sees_a_tuple_a_set_and_a_dict(tmp_path) -> None:
     f = tmp_path / "m.py"
     f.write_text('A = (".py", ".ts")\nB = {".py", ".ts"}\nC = {".py": 1, ".ts": 2}\n')
