@@ -122,6 +122,15 @@ SECRETS_EXCLUDE_LINES_RE = ('|'.join((
 PROVENANCE_FILE = "PROVENANCE.json"
 PROVENANCE_DIGEST_LINE_RE = re.compile(
     r'^\s*"(?:sha256":\s*"[0-9a-f]{64}|commit":\s*"[0-9a-f]{40})",?\s*$')
+# The media tools' pins and manifest hold the same kind of public pins: each source's and each published
+# ffmpeg archive's ``"sha256"`` (the FFmpeg signature's ``"signature_sha256"``), x264's ``"commit"`` /
+# ``"x264_commit"`` and FFmpeg's release-key ``"key_fingerprint"`` (40 uppercase hex). The release step
+# rewrites the manifest on every release, so each would be a new baseline entry. Dropped only in these two
+# files and only in those exact whole-line shapes; any other key, value or file is still scanned.
+MEDIA_TOOLS_DATA_FILES = ("backend/core/media_tools_data/pins.json", "backend/core/media_tools_data/manifest.json")
+MEDIA_TOOLS_DIGEST_LINE_RE = re.compile(
+    r'^\s*"(?:(?:signature_)?sha256":\s*"[0-9a-f]{64}|(?:x264_)?commit":\s*"[0-9a-f]{40}'
+    r'|key_fingerprint":\s*"[0-9A-F]{40})",?\s*$')
 
 # The single severity/confidence policy — used identically for baseline generation
 # AND compare, so they can never drift (Gate-1 MUST-FIX-5).
@@ -390,16 +399,21 @@ def _secret_fingerprints(root: Path) -> dict[str, dict]:
 
 
 def _provenance_digest_lines(root: Path, relpath: str) -> set[int]:
-    """1-based numbers of the provenance digest lines of ``relpath`` (PROVENANCE_DIGEST_LINE_RE),
-    empty for any file not named PROVENANCE.json. A file that cannot be read keeps all its
+    """1-based numbers of the provenance digest lines of ``relpath``: PROVENANCE_DIGEST_LINE_RE in a
+    file named PROVENANCE.json, MEDIA_TOOLS_DIGEST_LINE_RE in the media tools' pins and manifest
+    (MEDIA_TOOLS_DATA_FILES); empty for any other file. A file that cannot be read keeps all its
     findings (fail closed)."""
-    if Path(relpath).name != PROVENANCE_FILE:
+    if Path(relpath).name == PROVENANCE_FILE:
+        rule = PROVENANCE_DIGEST_LINE_RE
+    elif Path(relpath).as_posix() in MEDIA_TOOLS_DATA_FILES:
+        rule = MEDIA_TOOLS_DIGEST_LINE_RE
+    else:
         return set()
     try:
         lines = (root / relpath).read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
         return set()
-    return {i for i, line in enumerate(lines, 1) if PROVENANCE_DIGEST_LINE_RE.match(line)}
+    return {i for i, line in enumerate(lines, 1) if rule.match(line)}
 
 
 def _iterable_literal_has_wildcard(node: ast.AST) -> bool:

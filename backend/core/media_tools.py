@@ -2,41 +2,56 @@
 
 Installed on first use into the app data folder, never relying on an ffmpeg the person happens to
 have, and never bundled in the app: ``<app data>/media_tools/<pin id>/`` holds ``ffmpeg[.exe]``,
-``ffprobe[.exe]``, the build's licence text when its archive carries one, and ``ready.json``. The
-same pattern as the browser runtime (``core.feature_map.runtime``): pinned versions, SHA-256
-checksums held in code, one versioned folder per pin, ``ready.json`` written last (inside a
-staged folder that is renamed into place), so a half-written folder is never used.
+``ffprobe[.exe]``, the build's licence text (and SwarmAI's BUILD-INFO.txt) when its archive carries
+them, and ``ready.json``. The same pattern as the browser runtime (``core.feature_map.runtime``):
+pinned versions, SHA-256 checksums, one versioned folder per pin, ``ready.json`` written last (inside
+a staged folder that is renamed into place), so a half-written folder is never used.
 
-**Licence.** libx264 (the H.264 encoder the motion-video output contract needs) makes an ffmpeg
-build GPL, and SwarmAI's own code is not GPL. Every pin below is an unmodified GPL static build
-made by its publisher. SwarmAI redistributes the same files, byte for byte, on its own GitHub
-Release ``media-tools-ffmpeg-<version>``, together with their corresponding source in that release
-(the FFmpeg and x264 source of each build, its build configuration and the GPL texts;
-``scripts/mirror_media_tools.py`` builds it, never the product; a build whose x264 source cannot be
-named, today the Apple-silicon one, is left out and comes from its publisher only). SwarmAI never
-bundles one in the app or the Hive package, and runs it only as a separate program (arguments and
-pipes), so SwarmAI's code is not a work based on it. No pin is a build configured with
-``--enable-nonfree`` (FFmpeg marks those unredistributable), and every pin carries libx264, which
-``_install`` checks before it writes ``ready.json``. The decision, the rejected options and their sources:
-``docs/design/2026-11-30-media-tools.md``.
+**Two builds per platform.** SwarmAI builds ffmpeg itself, from FFmpeg and x264 only
+(``scripts/media-tools/build_ffmpeg.py``, static, ``--disable-autodetect``; its self-test runs every
+ffmpeg/ffprobe call the product makes), and publishes each target's archive on its own GitHub Release
+``media-tools-ffmpeg-<release>`` (``mirror_tag``) together with exactly the sources and the build script
+it came from (``scripts/media-tools/release_ffmpeg.py``). The release step writes
+``media_tools_data/manifest.json`` (target, file, SHA-256); ``PINS`` is built from it:
 
-**Sources.** A pin's archives are downloaded from its ``sources``, in order: SwarmAI's GitHub
-Release first (https on port 443, versioned, never removed), the publisher's URL second. Every
-source serves the same bytes and is checked against the same SHA-256 held in code. Only a source
-that cannot serve the archive moves the install to the next one: an HTTP 4xx other than 408/429, a
-refused URL or redirect, a checksum mismatch, an unreadable archive. Being offline, a name that does
-not resolve, a timeout, a 5xx, 408/429 or a download cut short end the install, so the next install
-starts again at the first source. ``ready.json`` and the result name the source used
-(``downloaded_from``) and why the earlier ones failed (``fallback_reason``). Every redirect is
-checked like the first URL (``_allowed_url``: https, or plain http to this machine only).
+- a target the manifest names: SwarmAI's build first (downloaded from that release), the publisher
+  build of today's pin as its ``fallback``, installed only when SwarmAI's release is a dead source;
+- a target it does not name (none until the first release is published): the publisher build, from its
+  publisher's URL, so nothing breaks before then.
+
+The publisher builds (``PUBLISHER_PINS``: BtbN, gyan.dev, evermeet.cx, osxexperts.net) are unmodified
+GPL static builds with libx264, downloaded from their publishers; SwarmAI does not redistribute them.
+``media_tools_data/pins.json`` holds the build's inputs and the release repository (``RELEASE_REPO``),
+read by the build script, the release script and this module.
+
+**Licence.** libx264 (the H.264 encoder the motion-video output contract needs) makes an ffmpeg build
+GPL, and SwarmAI's own code is not GPL. SwarmAI's builds are GPL-2.0-or-later, and their complete
+corresponding source is in the same release as the binaries. SwarmAI never bundles a build in the app or
+the Hive package, and runs it only as a separate program (arguments and pipes), so SwarmAI's code is not
+a work based on it. No pin is configured with ``--enable-nonfree`` (FFmpeg marks those
+unredistributable), and every pin carries libx264, which ``_install`` checks before it writes
+``ready.json``. The decision, the rejected options and their sources: ``docs/design/2026-11-30-media-tools.md``.
+
+**Dead source, or a blip.** Only a source that cannot serve the archive moves the install on: an HTTP 4xx
+other than 408/429, a refused URL or redirect, a checksum mismatch, an unreadable archive. When every
+source of SwarmAI's build fails that way, the fallback pin is installed and its ``ready.json`` says so
+(``build``, ``fallback_for``: the SwarmAI pin it replaced, ``fallback_from_reason``); a later call uses
+that folder without a download, so a dead result is kept: that machine stays on the publisher build until a
+new release label (a new pin id) is published. A publisher build installed before the manifest named its target keeps
+working while SwarmAI's build cannot be installed now (``install=False``, or offline: ``pinned_reason`` says
+so); the next install that can switches to SwarmAI's build. Being offline, a name that does not resolve, a timeout, a 5xx, 408/429
+or a download cut short end the install (nothing else is tried), so the next install starts again at
+SwarmAI's build. ``ready.json`` and the result also name the source used (``downloaded_from``) and why
+the pin's earlier sources failed (``fallback_reason``). Every redirect is checked like the first URL
+(``_allowed_url``: https, or plain http to this machine only).
 
 **Resolution order** (deterministic; the result says which binary and which version):
 
 1. ``SWARM_MEDIA_TOOLS`` set: a folder holding ``ffmpeg`` and ``ffprobe`` (or a ``bin/`` inside it),
    or ``system`` for the ones on PATH. Tests and machines that pre-provision the tools use it.
    Nothing else is tried: an explicit choice that does not work is reported, not replaced.
-2. The pinned tools of this platform: used when their folder is ready, installed first when it
-   is not (and ``install`` is true).
+2. The pinned tools of this platform: used when their folder is ready (or the fallback's, installed
+   because SwarmAI's build was a dead source), installed first when it is not (and ``install`` is true).
 3. ffmpeg and ffprobe on PATH, only when the pinned tools cannot be had (no pin for the
    platform, not installed with ``install=False``, a failed download or a checksum mismatch);
    the result carries the pinned reason. An offline machine with its own ffmpeg keeps working.
@@ -55,9 +70,9 @@ A request path that must not wait for a download (voice transcription) calls ``e
 and, when that fails, ``install_in_background()``: one install at a time on its own thread, never on a
 pool the chat path waits on.
 
-Exports: MEDIA_TOOLS_ENV, MIRROR_REPO, PINS, PUBLISHER, Archive, Pin, Source, Tools,
+Exports: MEDIA_TOOLS_ENV, RELEASE_REPO, PINS, PUBLISHER, PUBLISHER_PINS, Archive, Pin, Source, Tools,
 MediaToolsUnavailable, ensure, check, install_in_background, media_tools_dir, mirror_tag,
-pin_for_platform, swarmai_release.
+pin_for_platform, pins_from_manifest, swarmai_release.
 """
 from __future__ import annotations
 
@@ -82,6 +97,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from concurrent.futures import Future
+import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping
@@ -95,11 +111,22 @@ BEAT_EVERY_S = 5                # how often a running install refreshes its lock
 logger = logging.getLogger(__name__)
 RUN_TIMEOUT_S = 60              # `ffmpeg -version` of a freshly extracted binary
 MEMBER_MAX_BYTES = 1 << 30      # no binary in any pinned archive comes near this
+DATA_DIR = Path(__file__).resolve().parent / "media_tools_data"   # pins.json + manifest.json (shipped with the backend)
+
+
+def _read_data(name: str) -> dict:
+    """One of the JSON files in media_tools_data/; {} (and a warning) when it cannot be read."""
+    try:
+        data = json.loads((DATA_DIR / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning("media tools: cannot read %s: %s; SwarmAI's own builds are not used", name, exc)
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 @dataclass(frozen=True)
 class Archive:
-    """One file to download: the publisher's URL, its SHA-256, and which members become which file."""
+    """One file to download: its URL, its SHA-256, and which members become which file."""
     url: str
     sha256: str
     size: int                                   # bytes, for the first-use notice
@@ -111,18 +138,19 @@ class Archive:
         return Path(urllib.parse.urlsplit(self.url).path).name
 
 
-MIRROR_REPO = "xg-gh-25/SwarmAI"                 # whose GitHub Releases host the unmodified builds
+RELEASE_REPO: str | None = _read_data("pins.json").get("repo")   # whose GitHub Releases hold SwarmAI's builds
 
 
-def mirror_tag(version: str) -> str:
-    """The release that holds the builds of one ffmpeg version and their corresponding source."""
-    return f"media-tools-ffmpeg-{version}"
+def mirror_tag(release: str) -> str:
+    """The GitHub Release that holds SwarmAI's builds of one release label (pins.json ``release``) and their
+    complete source."""
+    return f"media-tools-ffmpeg-{release}"
 
 
 @dataclass(frozen=True)
 class Source:
     """Where a pin's archives can be downloaded: ``base`` + each archive's file name, or, with no
-    ``base``, each archive's own (publisher's) URL. Every source of a pin serves the same bytes."""
+    ``base``, each archive's own URL. Every source of a pin serves the same bytes."""
     name: str                                   # names the source in ready.json and the result
     base: str | None = None
 
@@ -133,9 +161,10 @@ class Source:
 PUBLISHER = Source("publisher")
 
 
-def swarmai_release(version: str) -> Source:
-    """SwarmAI's own GitHub Release of *version*'s builds (``scripts/mirror_media_tools.py``)."""
-    return Source("swarmai-release", f"https://github.com/{MIRROR_REPO}/releases/download/{mirror_tag(version)}/")
+def swarmai_release(release: str, repo: str | None = None) -> Source:
+    """SwarmAI's own GitHub Release of *release* (``scripts/media-tools/release_ffmpeg.py`` publishes it)."""
+    return Source("swarmai-release",
+                  f"https://github.com/{repo or RELEASE_REPO}/releases/download/{mirror_tag(release)}/")
 
 
 @dataclass(frozen=True)
@@ -144,30 +173,28 @@ class Pin:
     version: str
     publisher: str
     licence: str
-    source: str                                 # where the publisher points for the build's source
+    source: str                                 # where the build's source is
     archives: tuple[Archive, ...]
     sources: tuple[Source, ...] = (PUBLISHER,)  # tried in order, each checked against the archives' SHA-256
     ffmpeg_commit: str | None = None            # the FFmpeg commit built, when it is not the release `version`
     build_scripts: str | None = None            # the publisher's build-script repository at the build's revision
-    x264_commit: str | None = None              # the x264 commit built, as its publisher names it
+    x264_commit: str | None = None              # the x264 commit built, as its builder names it
+    build: str = "publisher"                    # "swarmai" (SwarmAI's own build) or "publisher"
+    fallback: "Pin | None" = None               # installed only when every source of this pin is dead
 
 
 _GPL3 = "GPL-3.0-or-later (FFmpeg built with --enable-gpl --enable-version3, libx264 GPL-2.0-or-later)"
+_GPL2 = "GPL-2.0-or-later (FFmpeg built with --enable-gpl, with libx264; nothing else from outside FFmpeg)"
 _BTBN = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/"
 _BTBN_TOP = "ffmpeg-n9.0.2-39-g7adfbe40dc-{arch}-gpl-9.0"
 _BTBN_COMMIT = "7adfbe40dcde598f93a6963d2f7b22cd75202ccc"  # pragma: allowlist secret  (public git commit; n9.0.2-39-g7adfbe40dc, release/9.0)
 _BTBN_SCRIPTS = "https://github.com/BtbN/FFmpeg-Builds/tree/autobuild-2026-10-31-12-59"
 _BTBN_X264 = "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"  # pragma: allowlist secret  (public git commit; SCRIPT_COMMIT of scripts.d/50-x264.sh at that tag)
-# SwarmAI's release first (https on 443: reachable where evermeet.cx's redirect to port 4242 is
-# blocked, and kept when osxexperts.net replaces its build), the publisher second.
-_SOURCES_91 = (swarmai_release("9.1"), PUBLISHER)
-_SOURCES_902 = (swarmai_release("9.0.2"), PUBLISHER)
 
 # Every URL and SHA-256 was read on 2026-11-30 from the download itself (and, for the GitHub
-# release assets, also equals the digest GitHub lists). SwarmAI's release holds the same files under
-# the same names. docs/design/2026-11-30-media-tools.md carries the same table; tests/test_media_tools.py
-# checks the two agree.
-PINS: dict[tuple[str, str], Pin] = {
+# release assets, also equals the digest GitHub lists). docs/design/2026-11-30-media-tools.md carries
+# the same table; tests/test_media_tools.py checks the two agree. Downloaded from the publisher only.
+PUBLISHER_PINS: dict[tuple[str, str], Pin] = {
     ("darwin", "arm64"): Pin(
         id="ffmpeg-9.1-osxexperts-darwin-arm64", version="9.1", publisher="osxexperts.net",
         licence=_GPL3, source="https://www.osxexperts.net/ (FFmpeg 9.1: https://ffmpeg.org/releases/)",
@@ -178,8 +205,7 @@ PINS: dict[tuple[str, str], Pin] = {
             Archive("https://www.osxexperts.net/ffprobe91arm.zip",
                     "32e8c86f5373dacdfddb30724342b11ef07dfdbfaa2f8062912e8d719f979c7e",  # pragma: allowlist secret  (public archive checksum)
                     28506341, {"ffprobe": "ffprobe"}),
-        ),
-        sources=_SOURCES_91),
+        )),
     ("darwin", "x64"): Pin(
         id="ffmpeg-9.1-evermeet-darwin-x64", version="9.1", publisher="evermeet.cx",
         licence=_GPL3, source="https://evermeet.cx/ffmpeg/ (FFmpeg 9.1: https://ffmpeg.org/releases/)",
@@ -190,8 +216,7 @@ PINS: dict[tuple[str, str], Pin] = {
             Archive("https://evermeet.cx/ffmpeg/ffprobe-9.1.zip",
                     "fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918",  # pragma: allowlist secret  (public archive checksum)
                     26451133, {"ffprobe": "ffprobe"}),
-        ),
-        sources=_SOURCES_91),
+        )),
     ("win32", "x64"): Pin(
         id="ffmpeg-9.1-gyan-win32-x64", version="9.1", publisher="gyan.dev (GitHub GyanD/codexffmpeg)",
         licence=_GPL3, source="https://github.com/FFmpeg/FFmpeg/commit/74e4393595 (README.txt of the build)",
@@ -201,8 +226,7 @@ PINS: dict[tuple[str, str], Pin] = {
                     119467219, {"ffmpeg.exe": "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe",
                                 "ffprobe.exe": "ffmpeg-9.1-essentials_build/bin/ffprobe.exe",
                                 "LICENSE.txt": "ffmpeg-9.1-essentials_build/LICENSE"}),
-        ),
-        sources=_SOURCES_91),
+        )),
     ("linux", "x64"): Pin(
         id="ffmpeg-9.0.2-btbn-linux-x64", version="9.0.2", publisher="BtbN/FFmpeg-Builds",
         licence=_GPL3, source="https://github.com/FFmpeg/FFmpeg/tree/n9.0.2 (build n9.0.2-39-g7adfbe40dc)",
@@ -213,8 +237,7 @@ PINS: dict[tuple[str, str], Pin] = {
                                 "ffprobe": _BTBN_TOP.format(arch="linux64") + "/bin/ffprobe",
                                 "LICENSE.txt": _BTBN_TOP.format(arch="linux64") + "/LICENSE.txt"}),
         ),
-        sources=_SOURCES_902, ffmpeg_commit=_BTBN_COMMIT, build_scripts=_BTBN_SCRIPTS,
-        x264_commit=_BTBN_X264),
+        ffmpeg_commit=_BTBN_COMMIT, build_scripts=_BTBN_SCRIPTS, x264_commit=_BTBN_X264),
     ("linux", "arm64"): Pin(
         id="ffmpeg-9.0.2-btbn-linux-arm64", version="9.0.2", publisher="BtbN/FFmpeg-Builds",
         licence=_GPL3, source="https://github.com/FFmpeg/FFmpeg/tree/n9.0.2 (build n9.0.2-39-g7adfbe40dc)",
@@ -225,9 +248,65 @@ PINS: dict[tuple[str, str], Pin] = {
                                 "ffprobe": _BTBN_TOP.format(arch="linuxarm64") + "/bin/ffprobe",
                                 "LICENSE.txt": _BTBN_TOP.format(arch="linuxarm64") + "/LICENSE.txt"}),
         ),
-        sources=_SOURCES_902, ffmpeg_commit=_BTBN_COMMIT, build_scripts=_BTBN_SCRIPTS,
-        x264_commit=_BTBN_X264),
+        ffmpeg_commit=_BTBN_COMMIT, build_scripts=_BTBN_SCRIPTS, x264_commit=_BTBN_X264),
 }
+
+_RELEASE_LABEL = re.compile(r"[0-9][0-9A-Za-z.\-]*")
+
+
+def _target(key: tuple[str, str]) -> str:
+    return f"{key[0]}-{key[1]}"
+
+
+def swarmai_pin(key: tuple[str, str], entry: Mapping, fallback: Pin | None, *, repo: str | None = None,
+                base: str | None = None) -> Pin:
+    """The pin of SwarmAI's build of *key* from its manifest *entry* (release, file, sha256, size,
+    ffmpeg_version, x264_commit). *base* replaces the release's download folder (tests, a local check).
+    Raises ValueError for an entry that does not name this target's archive."""
+    target, exe = _target(key), (".exe" if key[0] == "win32" else "")
+    release, name = str(entry.get("release") or ""), str(entry.get("file") or "")
+    ext = ".zip" if key[0] in ("win32", "darwin") else ".tar.xz"
+    if not _RELEASE_LABEL.fullmatch(release) or name != f"ffmpeg-{release}-{target}{ext}":
+        raise ValueError(f"{target}: the manifest entry does not name ffmpeg-<release>-{target}{ext}: {dict(entry)}")
+    sha, size = str(entry.get("sha256") or ""), entry.get("size")
+    if not re.fullmatch(r"[0-9a-f]{64}", sha) or not isinstance(size, int) or size <= 0 \
+            or not entry.get("ffmpeg_version"):
+        raise ValueError(f"{target}: the manifest entry has no SHA-256, size or FFmpeg version: {dict(entry)}")
+    repo = repo or RELEASE_REPO
+    if base is None and not repo:
+        raise ValueError("pins.json names no release repository")
+    source = Source("swarmai-release", base) if base is not None else swarmai_release(release, repo)
+    top = name[: -len(ext)]
+    members = {f"ffmpeg{exe}": f"{top}/ffmpeg{exe}", f"ffprobe{exe}": f"{top}/ffprobe{exe}",
+               "LICENSE.txt": f"{top}/COPYING.GPLv2.txt", "BUILD-INFO.txt": f"{top}/BUILD-INFO.txt"}
+    return Pin(id=f"ffmpeg-{release}-swarmai-{target}", version=str(entry["ffmpeg_version"]), publisher="SwarmAI",
+               licence=_GPL2, source=f"https://github.com/{repo}/releases/tag/{mirror_tag(release)}",
+               archives=(Archive(source.base + name, sha, size, members),), sources=(source,),
+               x264_commit=entry.get("x264_commit"), build="swarmai", fallback=fallback)
+
+
+def pins_from_manifest(manifest: Mapping, publisher: Mapping[tuple[str, str], Pin] | None = None, *,
+                       repo: str | None = None, base: str | None = None) -> dict[tuple[str, str], Pin]:
+    """Each platform's pin: SwarmAI's build (the publisher pin as its fallback) when *manifest* names its
+    target, else the publisher pin. An entry that cannot be read leaves its platform on the publisher pin."""
+    publisher = PUBLISHER_PINS if publisher is None else publisher
+    targets = manifest.get("targets") if isinstance(manifest, Mapping) else None
+    targets = targets if isinstance(targets, Mapping) else {}
+    pins: dict[tuple[str, str], Pin] = {}
+    for key, pub in publisher.items():
+        entry = targets.get(_target(key))
+        if entry is None:
+            pins[key] = pub
+            continue
+        try:
+            pins[key] = swarmai_pin(key, entry if isinstance(entry, Mapping) else {}, pub, repo=repo, base=base)
+        except ValueError as exc:
+            logger.warning("media tools: %s; installing the publisher build", exc)
+            pins[key] = pub
+    return pins
+
+
+PINS: dict[tuple[str, str], Pin] = pins_from_manifest(_read_data("manifest.json"))
 
 
 class MediaToolsUnavailable(RuntimeError):
@@ -245,17 +324,21 @@ class Tools:
     source: str                                  # "override" | "pinned" | "path"
     version: str | None                          # the first line of `ffmpeg -version`
     folder: Path | None = None
-    pinned_reason: str | None = None             # why the pinned tools were not used (source "path")
+    pinned_reason: str | None = None             # why the pinned tools were not used (source "path"), or why
+                                                 # SwarmAI's build is not used yet (a publisher build already here)
     pin: str | None = field(default=None)        # the pin id (source "pinned")
     downloaded_from: str | None = None           # which of the pin's sources it was installed from
     fallback_reason: str | None = None           # why the pin's earlier sources were not used
+    build: str | None = None                     # "swarmai" or "publisher" (source "pinned")
+    fallback_for: str | None = None              # the SwarmAI pin this publisher build replaced, as a dead source
 
     def as_dict(self) -> dict:
         return {"ok": True, "ffmpeg": str(self.ffmpeg), "ffprobe": str(self.ffprobe),
                 "source": self.source, "version": self.version,
                 "folder": str(self.folder) if self.folder else None,
-                "pin": self.pin, "downloaded_from": self.downloaded_from,
-                "fallback_reason": self.fallback_reason, "pinned_reason": self.pinned_reason}
+                "pin": self.pin, "build": self.build, "downloaded_from": self.downloaded_from,
+                "fallback_reason": self.fallback_reason, "fallback_for": self.fallback_for,
+                "pinned_reason": self.pinned_reason}
 
 
 def _one_line(text: object, limit: int = 600) -> str:
@@ -349,7 +432,15 @@ def _read_ready(folder: Path, pin: Pin) -> dict | None:
 def _pinned_tools(folder: Path, pin: Pin, ready: dict) -> Tools:
     return Tools(folder / _exe("ffmpeg"), folder / _exe("ffprobe"), "pinned",
                  ready.get("ffmpeg_version") or pin.version, folder=folder, pin=pin.id,
-                 downloaded_from=ready.get("downloaded_from"), fallback_reason=ready.get("fallback_reason"))
+                 downloaded_from=ready.get("downloaded_from"), fallback_reason=ready.get("fallback_reason"),
+                 build=ready.get("build") or pin.build, fallback_for=ready.get("fallback_for"))
+
+
+def _write_ready(folder: Path, ready: dict) -> None:
+    """ready.json of a finished folder, replaced in one step (never half-written)."""
+    tmp = folder / f".ready-{uuid.uuid4().hex}.json"
+    tmp.write_text(json.dumps(ready, indent=1), encoding="utf-8")
+    os.replace(tmp, folder / "ready.json")
 
 
 # ---------------------------------------------------------------- install
@@ -395,6 +486,11 @@ _OPENER = urllib.request.build_opener(_CheckedRedirects)
 class _SourceFailed(MediaToolsUnavailable):
     """This source cannot serve the pinned archive (gone, refused, replaced or unreadable): the next
     source is tried. Any other ``MediaToolsUnavailable`` during an install ends it."""
+
+
+class _PinDead(MediaToolsUnavailable):
+    """Every source of the pin failed as a dead source (``_SourceFailed``): its fallback pin, when it has
+    one, is installed instead."""
 
 
 def _dead(exc: BaseException) -> bool:
@@ -548,10 +644,14 @@ def _from_source(work: Path, n: int, source: Source, pin: Pin, download: Callabl
     return sums
 
 
-def _install(folder: Path, pin: Pin, download: Callable[[str, Path], None], lock: Path) -> dict:
+def _install(folder: Path, pin: Pin, download: Callable[[str, Path], None], lock: Path, *,
+             record: Mapping | None = None, also_beat: tuple[Path, ...] = ()) -> dict:
+    """Install *pin* into *folder* (the caller holds *lock*); *record* goes into its ready.json, and the
+    locks in *also_beat* are refreshed with *lock* (a fallback install runs under the SwarmAI pin's lock)."""
     folder.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=".install-", dir=str(folder.parent)))
-    _CTX.install = {"paths": (lock, work), "deadline": time.monotonic() + INSTALL_TIMEOUT_S, "last": 0.0}
+    _CTX.install = {"paths": (lock, work, *also_beat), "deadline": time.monotonic() + INSTALL_TIMEOUT_S,
+                    "last": 0.0}
     try:
         failed: list[tuple[str, str]] = []                  # (source name, reason) per source that could not serve
         for n, source in enumerate(pin.sources):
@@ -571,19 +671,20 @@ def _install(folder: Path, pin: Pin, download: Callable[[str, Path], None], lock
         else:
             if not failed:
                 raise MediaToolsUnavailable(f"the pinned ffmpeg {pin.id} has no download source")
-            raise MediaToolsUnavailable((failed[0][1] if len(failed) == 1 else
-                                         f"no source of the pinned ffmpeg {pin.version} could serve it: "
-                                         + _reasons(failed, 250)) + "; nothing installed")
+            raise _PinDead((failed[0][1] if len(failed) == 1 else
+                            f"no source of the pinned ffmpeg {pin.version} could serve it: "
+                            + _reasons(failed, 250)) + "; nothing installed")
         ffmpeg_version, ffprobe_version = _verify(stage)
         system, arch = _platform()
         fallback_reason = _reasons(failed) or None
         if fallback_reason:
             logger.warning("media tools: installed %s from %s because %s", pin.id, source.name, fallback_reason)
-        ready = {"pin": pin.id, "version": pin.version, "publisher": pin.publisher,
+        ready = {"pin": pin.id, "build": pin.build, "version": pin.version, "publisher": pin.publisher,
                  "licence": pin.licence, "source": pin.source, "platform": [system, arch],
                  "downloaded_from": source.name, "fallback_reason": fallback_reason,
                  "archives": sums, "ffmpeg_version": ffmpeg_version,
-                 "ffprobe_version": ffprobe_version, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+                 "ffprobe_version": ffprobe_version, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                 **(record or {})}
         (stage / "ready.json").write_text(json.dumps(ready, indent=1), encoding="utf-8")
         theirs = _read_ready(folder, pin)
         if theirs is not None:                              # another installer finished first: keep its folder
@@ -647,6 +748,62 @@ def _unlock(lock: Path, token: str) -> None:
     shutil.rmtree(lock, ignore_errors=True)
 
 
+def _notice(notice: Callable[[str], None] | None, pin: Pin) -> None:
+    if notice is not None:
+        mb = sum(a.size for a in pin.archives) / 1e6
+        notice(f"SwarmAI is installing ffmpeg {pin.version} ({pin.publisher}, {mb:.0f} MB, "
+               "a one-time download on first use)...")
+
+
+def _ready_fallback(pin: Pin, *, any_reason: bool = False) -> tuple[Path, Pin, dict] | None:
+    """The fallback's ready folder when it was installed because *pin* was a dead source; else None. With
+    *any_reason*, also a publisher build installed before *pin* existed (used only while *pin* cannot be
+    installed now: the next install that can still switches to SwarmAI's build)."""
+    fb = pin.fallback
+    if fb is None:
+        return None
+    folder = media_tools_dir() / fb.id
+    ready = _read_ready(folder, fb)
+    if ready is None or not (any_reason or ready.get("fallback_for") == pin.id):
+        return None
+    return folder, fb, ready
+
+
+def _pending(pin: Pin, why: str) -> Tools | None:
+    """The publisher build already installed here, while SwarmAI's build *pin* cannot be had now (*why*):
+    the tools keep working, and nothing is marked, so the next install that can still switches."""
+    found = _ready_fallback(pin, any_reason=True)
+    if found is None:
+        return None
+    logger.info("media tools: SwarmAI's build %s is not installed yet (%s); using %s", pin.id, why, found[1].id)
+    return dataclasses.replace(_pinned_tools(*found),
+                               pinned_reason=f"SwarmAI's build {pin.id} is not installed yet: {why}")
+
+
+def _install_fallback(pin: Pin, why: str, download: Callable[[str, Path], None],
+                      notice: Callable[[str], None] | None, held: Path) -> Tools:
+    """*pin*'s fallback, because every source of *pin* is dead (*why*); its ready.json records both. A
+    fallback folder already ready (installed before *pin* existed) is kept and marked."""
+    fb = pin.fallback
+    assert fb is not None
+    folder = media_tools_dir() / fb.id
+    record = {"fallback_for": pin.id, "fallback_from_reason": why}
+    lock, token = _lock(folder)
+    try:
+        ready = _read_ready(folder, fb)
+        if ready is None:
+            _notice(notice, fb)
+            ready = _install(folder, fb, download, lock, record=record, also_beat=(held,))
+        elif ready.get("fallback_for") != pin.id:
+            ready = {**ready, **record}
+            _write_ready(folder, ready)
+        logger.warning("media tools: SwarmAI's build %s could not be had (%s); using the publisher build %s",
+                       pin.id, why, fb.id)
+        return _pinned_tools(folder, fb, ready)
+    finally:
+        _unlock(lock, token)
+
+
 def _pinned(pin: Pin | None, install: bool, download: Callable[[str, Path], None],
             notice: Callable[[str], None] | None) -> Tools:
     system, arch = _platform()
@@ -656,19 +813,41 @@ def _pinned(pin: Pin | None, install: bool, download: Callable[[str, Path], None
     ready = _read_ready(folder, pin)
     if ready is not None:
         return _pinned_tools(folder, pin, ready)
+    fallen = _ready_fallback(pin)
+    if fallen is not None:
+        return _pinned_tools(*fallen)
     if not install:
-        raise MediaToolsUnavailable("the pinned ffmpeg is not installed yet (SwarmAI installs it on first use)")
+        why = "the pinned ffmpeg is not installed yet (SwarmAI installs it on first use)"
+        pending = _pending(pin, why)
+        if pending is not None:
+            return pending
+        raise MediaToolsUnavailable(why)
     lock, token = _lock(folder)
     try:
         ready = _read_ready(folder, pin)
         if ready is None:
+            fallen = _ready_fallback(pin)                  # another process may have fallen back meanwhile
+            if fallen is not None:
+                return _pinned_tools(*fallen)
             _sweep_stale(folder.parent)
-            if notice is not None:
-                mb = sum(a.size for a in pin.archives) / 1e6
-                notice(f"SwarmAI is installing ffmpeg {pin.version} ({pin.publisher}, {mb:.0f} MB, "
-                       "a one-time download on first use)...")
+            _notice(notice, pin)
             try:
                 ready = _install(folder, pin, download, lock)
+            except _PinDead as exc:
+                if pin.fallback is None:
+                    raise
+                try:
+                    return _install_fallback(pin, exc.reason, download, notice, lock)
+                except MediaToolsUnavailable as fb_exc:
+                    raise MediaToolsUnavailable(f"{exc.reason}; and the publisher build: {fb_exc.reason}") from fb_exc
+                except OSError as fb_exc:
+                    raise MediaToolsUnavailable(f"{exc.reason}; and the publisher build could not be installed in "
+                                                f"{folder.parent}: {fb_exc}") from fb_exc
+            except MediaToolsUnavailable as exc:     # offline, a timeout, a 5xx: not a dead source
+                pending = _pending(pin, exc.reason)
+                if pending is not None:
+                    return pending
+                raise
             except OSError as exc:          # an unwritable data folder, a rename that fails
                 raise MediaToolsUnavailable(f"the pinned ffmpeg could not be installed in {folder.parent}: "
                                             f"{exc}") from exc

@@ -1,0 +1,5 @@
+{
+ "about": "SwarmAI's published ffmpeg builds, one entry per target, written by scripts/media-tools/release_ffmpeg.py after it published them (never by hand). A target named here installs SwarmAI's build first and its publisher build only when SwarmAI's release is a dead source; a target not named here installs its publisher build (core/media_tools.py).",
+ "schema": 1,
+ "targets": {}
+}

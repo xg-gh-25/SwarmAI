@@ -60,7 +60,8 @@ def font(size):
 
 
 def extract(video, frame_numbers, out_dir):
-    """extract these frame numbers as PNG; returns {frame: file}. -fps_mode passthrough keeps only selected frames"""
+    """extract these frame numbers as BMP (lossless, and needs no zlib: SwarmAI's ffmpeg is FFmpeg + x264 only, so it
+    has no PNG); returns {frame: file}. -fps_mode passthrough keeps only selected frames"""
     want = sorted(set(int(x) for x in frame_numbers if x >= 0))
     out = {}
     for c in range(0, len(want), EXTRACT_BATCH):
@@ -68,10 +69,10 @@ def extract(video, frame_numbers, out_dir):
         expr = "+".join(f"eq(n\\,{k})" for k in part)
         pre = f"f{c // EXTRACT_BATCH:03d}_"
         r = subprocess.run([ffmpeg(), "-y", "-hide_banner", "-loglevel", "error", "-i", video, "-vf", f"select='{expr}'",
-                            "-fps_mode", "passthrough", os.path.join(out_dir, pre + "%05d.png")], capture_output=True, text=True)
+                            "-fps_mode", "passthrough", os.path.join(out_dir, pre + "%05d.bmp")], capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError(f"frame extraction failed: {r.stderr[-300:]}")
-        files = sorted(f for f in os.listdir(out_dir) if f.startswith(pre) and f.endswith(".png"))
+        files = sorted(f for f in os.listdir(out_dir) if f.startswith(pre) and f.endswith(".bmp"))
         out.update({k: os.path.join(out_dir, f) for k, f in zip(part, files)})
     return out
 

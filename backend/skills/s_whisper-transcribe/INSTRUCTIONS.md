@@ -207,10 +207,10 @@ Common language codes:
 For video files, extract audio first (with `$FFMPEG` above):
 
 ```bash
-"$FFMPEG" -i input.mp4 -vn -acodec libmp3lame -q:a 4 /tmp/audio_extract.mp3
+"$FFMPEG" -i input.mp4 -vn -ac 1 -c:a aac -b:a 64k /tmp/audio_extract.m4a
 ```
 
-Then transcribe the extracted audio. This is faster and uses less bandwidth for API calls.
+Then transcribe `/tmp/audio_extract.m4a` (mono AAC, about 0.5 MB a minute; every backend above accepts M4A). This is faster and uses less bandwidth for API calls. SwarmAI's ffmpeg has no MP3 encoder (it is FFmpeg + x264 only), so extract to M4A, not MP3.
 
 If ffmpeg cannot be had, the OpenAI API and local Whisper can both accept video files directly (they extract audio internally), but file size limits still apply.
 

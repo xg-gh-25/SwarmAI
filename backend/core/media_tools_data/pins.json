@@ -1,0 +1,42 @@
+{
+ "about": "The inputs of SwarmAI's own ffmpeg build (scripts/media-tools/build_ffmpeg.py) and where its releases are published. core/media_tools.py reads `repo`; the build and release scripts read all of it. Every file is accepted only by its SHA-256. `release` names the GitHub Release (media-tools-ffmpeg-<release>) and every archive in it: it is the FFmpeg version, and a rebuild of the same version with any other input or script change bumps it (9.1-2), because a published asset is never replaced. Design: docs/design/2026-11-30-media-tools.md.",
+ "schema": 1,
+ "repo": "xg-gh-25/SwarmAI",
+ "release": "9.1",
+ "ffmpeg": {
+  "version": "9.1",
+  "file": "ffmpeg-9.1.tar.xz",
+  "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+  "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
+  "signature_file": "ffmpeg-9.1.tar.xz.asc",
+  "signature_url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz.asc",
+  "signature_sha256": "8c0bf6017492434e11766c6cc841b30e4a6b31e896eaf813de0acd05757fd50e",
+  "key_url": "https://ffmpeg.org/ffmpeg-devel.asc",
+  "key_fingerprint": "FCF986EA15E6E293A5644F10B4322F04D67658D8",
+  "licence": "LGPL-2.1-or-later; GPL-2.0-or-later as built (--enable-gpl, no --enable-version3)"
+ },
+ "x264": {
+  "commit": "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee",
+  "revision": "r3223",
+  "file": "x264-0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee.tar.gz",
+  "url": "https://code.videolan.org/videolan/x264/-/archive/0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee/x264-0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee.tar.gz",
+  "sha256": "d0967a1348c85dfde363bb52610403be898171493100561efa0dd05d5fd1ae50",
+  "licence": "GPL-2.0-or-later"
+ },
+ "nasm": {
+  "about": "Built from this source when the host has no nasm; x264 and FFmpeg need it for their x86-64 assembly. A build tool, not part of any binary.",
+  "version": "2.16.03",
+  "file": "nasm-2.16.03.tar.xz",
+  "url": "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz",
+  "sha256": "1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148",
+  "licence": "BSD-2-Clause"
+ },
+ "musl": {
+  "about": "The C library the Linux binaries are statically linked with, built from this source on every Linux build. Its open advisories as of 1.2.6 (regcomp with untrusted patterns, qsort on 32-bit, iconv) do not reach this build: FFmpeg calls no regcomp, the targets are 64-bit, and iconv is not enabled (--disable-autodetect).",
+  "version": "1.2.6",
+  "file": "musl-1.2.6.tar.gz",
+  "url": "https://musl.libc.org/releases/musl-1.2.6.tar.gz",
+  "sha256": "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a",
+  "licence": "MIT"
+ }
+}

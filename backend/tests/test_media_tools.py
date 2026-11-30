@@ -5,8 +5,10 @@ the real downloader, checksum check, extraction, verification and ready.json flo
 (an empty folder), SWARM_DATA_DIR is the per-test folder conftest sets. The fake tools are POSIX shell
 scripts, so those tests do not run on Windows.
 
-One opt-in test downloads every real pin from each of its sources, SwarmAI's release and the publisher
+One opt-in test downloads every real pin from each of its sources, and its fallback pin's
 (MEDIA_TOOLS_REAL_DOWNLOAD=1; minutes and ~1.2 GB), and one installs and encodes with the one for this machine.
+Another installs a build of scripts/media-tools/build_ffmpeg.py through the real install path from a local
+server and encodes with it (MEDIA_TOOLS_BUILT_ARCHIVE=<archive>, its manifest line beside it).
 """
 from __future__ import annotations
 
@@ -331,10 +333,10 @@ def test_unavailable_reason_is_one_line(clean_env):
 # ---------------------------------------------------------------- the pins and their record
 
 def test_pins_cover_every_shipped_platform():
-    assert set(M.PINS) == SHIPPED
-    ids = [p.id for p in M.PINS.values()]
+    assert set(M.PINS) == SHIPPED and set(M.PUBLISHER_PINS) == SHIPPED
+    ids = [p.id for p in M.PINS.values()] + [p.fallback.id for p in M.PINS.values() if p.fallback]
     assert len(set(ids)) == len(ids)
-    for (system, _arch), pin in M.PINS.items():
+    for (system, _arch), pin in [*M.PINS.items(), *M.PUBLISHER_PINS.items()]:
         assert pin.version and pin.publisher and pin.source and "GPL" in pin.licence
         exe = ".exe" if system == "win32" else ""
         outputs = {name for a in pin.archives for name in a.members}
@@ -345,27 +347,226 @@ def test_pins_cover_every_shipped_platform():
 
 
 def test_design_note_lists_every_pin():
+    """the design note records option A (SwarmAI's own build, its scripts and files) and every publisher pin,
+    the dead-source fallback, URL and checksum"""
     note = DESIGN_NOTE.read_text(encoding="utf-8")
-    for pin in M.PINS.values():
+    for pin in M.PUBLISHER_PINS.values():
         assert pin.id in note
         for a in pin.archives:
             assert a.url in note and a.sha256 in note, a.url
-            for source in pin.sources:                       # SwarmAI's release URL as well as the publisher's
-                assert source.url(a) in note, source.url(a)
+    for words in ("scripts/media-tools/build_ffmpeg.py", "scripts/media-tools/release_ffmpeg.py",
+                  "scripts/media-tools/selftest.py", "backend/core/media_tools_data/pins.json",
+                  "backend/core/media_tools_data/manifest.json", "media-tools-ffmpeg-<release>",
+                  "--disable-autodetect", "Rejected", "Via LA"):
+        assert words in note, words
     assert "--enable-nonfree" in note and "libx264" in note
 
 
-def test_every_pin_tries_swarmai_release_first_then_publisher():
-    for pin in M.PINS.values():
-        assert [s.name for s in pin.sources] == ["swarmai-release", "publisher"], pin.id
-        for a in pin.archives:
-            assert [s.url(a) for s in pin.sources] == [
-                f"https://github.com/xg-gh-25/SwarmAI/releases/download/media-tools-ffmpeg-{pin.version}/{a.name}",
-                a.url], pin.id
-    names: dict[tuple[str, str], str] = {}                   # one release never holds two files under one name
-    for pin in M.PINS.values():
-        for a in pin.archives:
-            assert names.setdefault((pin.version, a.name), a.sha256) == a.sha256, a.name
+def test_publisher_pins_download_from_their_publisher_only():
+    """option A never republishes a third-party build: a publisher pin has no SwarmAI release source"""
+    for pin in M.PUBLISHER_PINS.values():
+        assert pin.sources == (M.PUBLISHER,) and pin.build == "publisher" and pin.fallback is None, pin.id
+
+
+def _entry(key, sha="ab" * 32, release="9.1"):
+    ext = ".zip" if key[0] in ("win32", "darwin") else ".tar.xz"
+    return {"release": release, "file": f"ffmpeg-{release}-{key[0]}-{key[1]}{ext}", "sha256": sha, "size": 9_000_000,
+            "ffmpeg_version": "9.1",
+            "x264_commit": "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"}  # pragma: allowlist secret  (public git commit)
+
+
+def test_pins_fall_back_to_publisher_while_manifest_lacks_target():
+    assert M.pins_from_manifest({"schema": 1, "targets": {}}) == M.PUBLISHER_PINS
+    assert M.pins_from_manifest({}) == M.PUBLISHER_PINS
+    # an entry that cannot be read leaves that platform on its publisher build, never without a pin
+    bad = M.pins_from_manifest({"targets": {"linux-arm64": {**_entry(("linux", "arm64")), "sha256": "nope"},
+                                            "linux-x64": {**_entry(("linux", "x64")), "file": "other.tar.xz"}}})
+    assert bad == M.PUBLISHER_PINS
+    # the committed manifest: every target it does not name keeps its publisher pin
+    named = set((M._read_data("manifest.json").get("targets") or {}))
+    for key in SHIPPED:
+        if f"{key[0]}-{key[1]}" not in named:
+            assert M.PINS[key] is M.PUBLISHER_PINS[key], key
+
+
+def test_pins_use_swarmai_build_once_manifest_names_target():
+    key = ("linux", "arm64")
+    pins = M.pins_from_manifest({"targets": {"linux-arm64": _entry(key, "cd" * 32)}})
+    pin = pins[key]
+    assert pin.build == "swarmai" and pin.id == "ffmpeg-9.1-swarmai-linux-arm64" and pin.publisher == "SwarmAI"
+    assert pin.fallback is M.PUBLISHER_PINS[key]                     # the dead-source fallback
+    assert [s.name for s in pin.sources] == ["swarmai-release"]
+    (a,) = pin.archives
+    assert a.url == ("https://github.com/xg-gh-25/SwarmAI/releases/download/media-tools-ffmpeg-9.1/"
+                     "ffmpeg-9.1-linux-arm64.tar.xz") and a.sha256 == "cd" * 32 and a.size == 9_000_000
+    assert a.members["ffmpeg"] == "ffmpeg-9.1-linux-arm64/ffmpeg" and "LICENSE.txt" in a.members
+    assert "GPL-2.0-or-later" in pin.licence and pin.source.endswith("/releases/tag/media-tools-ffmpeg-9.1")
+    for other in SHIPPED - {key}:
+        assert pins[other] is M.PUBLISHER_PINS[other]
+    win = M.pins_from_manifest({"targets": {"win32-x64": _entry(("win32", "x64"))}})[("win32", "x64")]
+    assert set(win.archives[0].members) >= {"ffmpeg.exe", "ffprobe.exe"} and win.archives[0].url.endswith(".zip")
+
+
+def test_committed_manifest_is_valid():
+    """the manifest the product ships names only entries it can turn into a pin"""
+    manifest = M._read_data("manifest.json")
+    assert manifest.get("schema") == 1 and isinstance(manifest.get("targets"), dict)
+    for target, entry in manifest["targets"].items():
+        key = tuple(target.split("-", 1))
+        assert key in SHIPPED, target
+        assert M.swarmai_pin(key, entry, M.PUBLISHER_PINS[key]).build == "swarmai"
+    assert M.RELEASE_REPO == "xg-gh-25/SwarmAI"
+
+
+def test_backend_bundle_ships_media_tools_data():
+    """the packaged desktop backend carries pins.json and manifest.json next to core/media_tools.py (the Hive
+    package ships every tracked backend file)"""
+    spec = (REPO / "desktop" / "scripts" / "build-backend.sh").read_text(encoding="utf-8")
+    assert "datas += [('core/media_tools_data', 'core/media_tools_data')]" in spec
+
+
+def test_mirror_script_is_gone():
+    """option A replaced the script that republished third-party builds; nothing refers to it any more"""
+    gone = "mirror_" + "media_tools"                 # spelled apart, so this file is not a reference itself
+    assert not (BACKEND / "scripts" / f"{gone}.py").exists()
+    assert not (BACKEND / "tests" / f"test_{gone}.py").exists()
+    if not (REPO / ".git").exists():
+        pytest.skip("not a git checkout: git grep cannot look for references")
+    r = subprocess.run(["git", "-C", str(REPO), "grep", "-l", "-e", gone], capture_output=True, text=True)
+    assert r.returncode in (0, 1), f"git grep did not run: {r.stderr}"      # 1: nothing found
+    assert r.stdout.split() == [], r.stdout
+
+
+def _swarm_pin(www: Path, base: str, *, serve: bool = True, fallback: M.Pin | None = None) -> M.Pin:
+    """SwarmAI's build of this platform as the release step names it, served under base + "rel/" (when *serve*),
+    with the fixture publisher pin as its fallback"""
+    key = M._platform()
+    exe = ".exe" if key[0] == "win32" else ""
+    name = _entry(key, release="9.9")["file"]
+    top = name.rsplit(".zip", 1)[0].rsplit(".tar.xz", 1)[0]
+    files = {f"{top}/ffmpeg{exe}": _fake("ffmpeg"), f"{top}/ffprobe{exe}": _fake("ffprobe"),
+             f"{top}/COPYING.GPLv2.txt": b"GPL v2 fixture", f"{top}/BUILD-INFO.txt": b"SwarmAI ffmpeg 9.9 fixture"}
+    data = _zip(files) if name.endswith(".zip") else _tar_xz(files)
+    (www / "rel").mkdir(exist_ok=True)
+    if serve:
+        (www / "rel" / name).write_bytes(data)
+    entry = {**_entry(key, _sha(data), release="9.9"), "size": len(data)}
+    return M.swarmai_pin(key, entry, fallback or _tar_pin(www, base, pin_id="ffmpeg-9.9-publisher-fixture"),
+                         base=base + "rel/")
+
+
+@posix_only
+def test_swarmai_build_installs_and_records_its_build(server, clean_env):
+    www, base, hits = server
+    pin = _swarm_pin(www, base)
+    tools = M.ensure(pins=_pins(pin))
+    assert (tools.pin, tools.build, tools.downloaded_from, tools.fallback_for) == (pin.id, "swarmai", "swarmai-release",
+                                                                                     None)
+    ready = json.loads((_folder(pin) / "ready.json").read_text())
+    assert ready["build"] == "swarmai" and ready["pin"] == pin.id and "fallback_for" not in ready
+    assert (_folder(pin) / "BUILD-INFO.txt").read_bytes() == b"SwarmAI ffmpeg 9.9 fixture"
+    assert _requests(hits) == ["/rel/" + pin.archives[0].name]          # the publisher is never asked
+    assert tools.as_dict()["build"] == "swarmai"
+
+
+@posix_only
+@pytest.mark.parametrize("dead", ["404", "checksum"])
+def test_dead_swarmai_build_installs_the_publisher_pin(server, clean_env, dead):
+    www, base, hits = server
+    pin = _swarm_pin(www, base, serve=(dead != "404"))
+    if dead == "checksum":
+        (www / "rel" / pin.archives[0].name).write_bytes(b"replaced")
+    tools = M.ensure(pins=_pins(pin))
+    fb = pin.fallback
+    assert (tools.pin, tools.build, tools.fallback_for) == (fb.id, "publisher", pin.id)
+    assert not _folder(pin).exists()
+    ready = json.loads((_folder(fb) / "ready.json").read_text())
+    assert ready["build"] == "publisher" and ready["fallback_for"] == pin.id
+    assert ("404" if dead == "404" else "checksum does not match") in ready["fallback_from_reason"]
+    assert tools.as_dict()["fallback_for"] == pin.id
+    # later calls use the publisher build at once, with no download (and without install too)
+    n = len(hits)
+    again = M.ensure(pins=_pins(pin), install=False)
+    assert (again.pin, again.build, again.fallback_for) == (fb.id, "publisher", pin.id) and len(hits) == n
+    assert M.ensure(pins=_pins(pin)).pin == fb.id and len(hits) == n
+
+
+@posix_only
+@pytest.mark.parametrize("failure", ["dns", "timeout", "503", "429", "cut short"])
+def test_offline_swarmai_build_does_not_fall_back(server, clean_env, failure):
+    www, base, _ = server
+    pin = _swarm_pin(www, base)
+    calls: list[str] = []
+
+    def offline(url, dest):
+        calls.append(url)
+        if failure == "dns":
+            raise urllib.error.URLError(OSError(-2, "Name or service not known"))
+        if failure == "timeout":
+            raise TimeoutError("timed out")
+        if failure.isdigit():
+            raise urllib.error.HTTPError(url, int(failure), "temporary", {}, None)
+        raise http.client.IncompleteRead(b"x", 10)
+    with pytest.raises(M.MediaToolsUnavailable, match="download failed"):
+        M.ensure(pins=_pins(pin), download=offline)
+    assert calls == [pin.archives[0].url]                                 # the publisher build was not tried
+    assert not _folder(pin).exists() and not _folder(pin.fallback).exists()
+
+
+@posix_only
+@pytest.mark.parametrize("now", ["install=False", "offline", "503"])
+def test_a_publisher_build_already_here_keeps_working_until_the_switch(server, clean_env, now):
+    """SwarmAI's build named but not installable now: the publisher build installed before keeps answering
+    (unmarked, with the reason), and the next install that can switches"""
+    www, base, _ = server
+    old = M.ensure(pins=_pins(_tar_pin(www, base, pin_id="ffmpeg-9.9-publisher-fixture")))
+    pin = _swarm_pin(www, base)
+
+    def blip(url, dest):
+        if now == "offline":
+            raise urllib.error.URLError(OSError(-2, "Name or service not known"))
+        raise urllib.error.HTTPError(url, 503, "unavailable", {}, None)
+    tools = (M.ensure(pins=_pins(pin), install=False) if now == "install=False"
+             else M.ensure(pins=_pins(pin), download=blip))
+    assert (tools.source, tools.pin, tools.build, tools.ffmpeg) == ("pinned", old.pin, "publisher", old.ffmpeg)
+    assert pin.id in tools.pinned_reason and tools.fallback_for is None
+    assert "fallback_for" not in json.loads((_folder(pin.fallback) / "ready.json").read_text())
+    assert not _folder(pin).exists()
+    switched = M.ensure(pins=_pins(pin))
+    assert (switched.pin, switched.build, switched.pinned_reason) == (pin.id, "swarmai", None)
+
+
+@posix_only
+def test_a_fallback_that_fails_too_names_both(server, clean_env):
+    www, base, _ = server
+    pin = _swarm_pin(www, base, serve=False)                              # SwarmAI's build: 404, dead
+
+    def dead_then_offline(url, dest):
+        if "/rel/" in url:
+            M._download(url, dest)
+        raise urllib.error.URLError(OSError(-2, "Name or service not known"))
+    with pytest.raises(M.MediaToolsUnavailable) as e:
+        M.ensure(pins=_pins(pin), download=dead_then_offline)
+    assert "404" in e.value.reason and "and the publisher build:" in e.value.reason
+    assert "download failed" in e.value.reason.split("and the publisher build:", 1)[1]
+    assert not _folder(pin).exists() and not _folder(pin.fallback).exists()
+
+
+@posix_only
+def test_a_publisher_build_installed_before_the_manifest_moves_to_swarmai_build(server, clean_env):
+    """a machine that installed the publisher pin before the manifest named its target switches once"""
+    www, base, _ = server
+    old = M.ensure(pins=_pins(_tar_pin(www, base, pin_id="ffmpeg-9.9-publisher-fixture")))
+    assert old.build == "publisher"
+    pin = _swarm_pin(www, base)
+    tools = M.ensure(pins=_pins(pin))
+    assert (tools.pin, tools.build) == (pin.id, "swarmai")
+    # and when SwarmAI's build is then dead, the publisher folder already there is kept and marked
+    (www / "rel" / pin.archives[0].name).unlink()
+    dead = dataclasses.replace(pin, id="ffmpeg-9.9-swarmai-dead")
+    tools = M.ensure(pins=_pins(dead))
+    assert (tools.pin, tools.fallback_for) == ("ffmpeg-9.9-publisher-fixture", dead.id)
+    assert os.stat(tools.ffmpeg).st_ino == os.stat(old.ffmpeg).st_ino
 
 
 # ---------------------------------------------------------------- several sources for the same bytes
@@ -600,25 +801,19 @@ real_only = pytest.mark.skipif(not REAL, reason="downloads every pinned archive:
 @real_only
 @pytest.mark.integration
 @pytest.mark.timeout(1800)
-@pytest.mark.parametrize("platform_key, source", [(k, s.name) for k in sorted(SHIPPED) for s in M.PINS[k].sources],
+@pytest.mark.parametrize("platform_key, pin_id", [(k, p.id) for k in sorted(SHIPPED)
+                                                 for p in (M.PINS[k], M.PINS[k].fallback) if p is not None],
                          ids=lambda v: "-".join(v) if isinstance(v, tuple) else v)
-def test_real_download_every_pin(platform_key, source, tmp_path):
-    """each pinned archive is still where each of the pin's sources says, byte for byte"""
-    pin = M.PINS[platform_key]
-    src = next(s for s in pin.sources if s.name == source)
-    for a in pin.archives:
-        dest = tmp_path / a.name
-        try:
+def test_real_download_every_pin(platform_key, pin_id, tmp_path):
+    """each pinned archive (SwarmAI's build where the manifest names one, and every publisher build) is still
+    where each of its pin's sources says, byte for byte"""
+    pin = M.PINS[platform_key] if M.PINS[platform_key].id == pin_id else M.PINS[platform_key].fallback
+    for src in pin.sources:
+        for a in pin.archives:
+            dest = tmp_path / a.name
             M._download(src.url(a), dest)
-        except urllib.error.HTTPError as exc:
-            # SwarmAI's release may not hold a build yet (the mirror script has not run for it, or it is
-            # left out because its x264 source cannot be named): the install then takes the publisher's
-            # file, so that is reported as a skip, not a failure. Bytes that differ still fail.
-            if src.name == "swarmai-release" and exc.code == 404:
-                pytest.skip(f"not in SwarmAI's release: {src.url(a)} (run scripts/mirror_media_tools.py)")
-            raise
-        assert M._sha256(dest) == a.sha256, src.url(a)
-        dest.unlink()
+            assert M._sha256(dest) == a.sha256, src.url(a)
+            dest.unlink()
 
 
 @real_only
@@ -770,3 +965,26 @@ def test_a_pending_background_install_never_holds_the_process_at_exit(tmp_path):
     r = subprocess.run([sys.executable, "-c", script.read_text()], cwd=str(BACKEND), env=env, capture_output=True,
                        text=True, timeout=30)                  # -c: this backend (the cwd) first on the import path
     assert r.returncode == 0 and "exiting" in r.stdout, r.stderr
+
+
+@pytest.mark.skipif(not os.environ.get("MEDIA_TOOLS_BUILT_ARCHIVE"),
+                    reason="installs a build_ffmpeg.py archive: set MEDIA_TOOLS_BUILT_ARCHIVE=<archive>")
+@pytest.mark.integration
+@pytest.mark.timeout(600)
+def test_built_archive_installs_and_encodes(server, clean_env):
+    """a SwarmAI build (its manifest line beside it, as build_ffmpeg.py writes them) installs through the real
+    install path from a local server, and the product's own check encodes and reads back H.264 + AAC"""
+    www, base, _ = server
+    archive = Path(os.environ["MEDIA_TOOLS_BUILT_ARCHIVE"]).resolve()
+    line = json.loads(archive.with_name(archive.name.rsplit(".zip", 1)[0].rsplit(".tar.xz", 1)[0] + ".json")
+                      .read_text(encoding="utf-8"))
+    if line["target"] != "-".join(M._platform()):
+        pytest.skip(f"{line['target']} does not run here")
+    (www / "rel").mkdir()
+    (www / "rel" / archive.name).write_bytes(archive.read_bytes())
+    pins = M.pins_from_manifest({"targets": {line["target"]: line}}, base=base + "rel/")
+    tools = M.ensure(pins=pins)
+    assert (tools.source, tools.build, tools.downloaded_from) == ("pinned", "swarmai", "swarmai-release")
+    assert tools.version.startswith("ffmpeg version " + line["ffmpeg_version"])
+    assert M.check(tools)["codecs"] == ["aac", "h264"]
+

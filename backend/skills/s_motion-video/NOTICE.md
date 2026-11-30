@@ -33,20 +33,40 @@ bundles on its own.
 ## Media tools (ffmpeg, ffprobe)
 
 Every audio and video step runs ffmpeg/ffprobe, which SwarmAI installs on first use (`core.media_tools`); this skill
-ships no ffmpeg binary. Each platform's build is a GPL static build (FFmpeg configured with `--enable-gpl
---enable-version3`; it carries libx264, which the H.264 output contract needs) made by its publisher:
-BtbN/FFmpeg-Builds (Linux x86_64 and arm64), gyan.dev (Windows x86_64), evermeet.cx (macOS Intel) and osxexperts.net
-(macOS Apple silicon). SwarmAI redistributes these builds unmodified, byte for byte, on its own GitHub Release
-`media-tools-ffmpeg-<version>` (https://github.com/xg-gh-25/SwarmAI/releases), together with their corresponding
-source in that same release: the FFmpeg and x264 source of each build, its build configuration, the GPL texts and
-`MEDIA-TOOLS-SOURCES.md`, which says where each build's source is. The install downloads from that release first and
-from the publisher's own URL second, and accepts a file only if its SHA-256 equals the one held in SwarmAI's code. The
-Apple-silicon build is not in the release while its x264 source cannot be named; it is downloaded from osxexperts.net
-only. SwarmAI runs these builds only as separate programs (arguments and pipes), so its own code is not a work based
-on them. No pinned build is configured with `--enable-nonfree`. Their licences: FFmpeg GPL-3.0-or-later
-(https://ffmpeg.org/legal.html), x264 GPL-2.0-or-later (https://www.videolan.org/developers/x264.html); the
-publishers' licence texts sit beside the binaries when their archives carry one. The decision, the rejected options,
-the sources and the pinned URLs and checksums: `docs/design/2026-11-30-media-tools.md` in SwarmAI's repository.
+ships no ffmpeg binary.
+
+**What SwarmAI distributes.** SwarmAI builds ffmpeg and ffprobe itself for macOS (Apple silicon and Intel), Linux
+(x86_64 and arm64) and Windows (x86_64), from the FFmpeg release source and the x264 source at one commit, and from
+nothing else outside FFmpeg (`--enable-gpl --enable-libx264 --disable-autodetect`, static; on Linux the musl C
+library, built from its source, is linked in). Each build is published on SwarmAI's GitHub Release
+`media-tools-ffmpeg-<release>` (https://github.com/xg-gh-25/SwarmAI/releases), and the install accepts it only if its
+SHA-256 equals the one in SwarmAI's manifest (`backend/core/media_tools_data/manifest.json`). The build script is
+`scripts/media-tools/build_ffmpeg.py` in SwarmAI's repository.
+
+**Licence.** These builds are licensed under the GNU General Public License, version 2 or later: FFmpeg is
+LGPL-2.1-or-later and becomes GPL when built with libx264 (https://ffmpeg.org/legal.html), x264 is GPL-2.0-or-later
+(https://www.videolan.org/developers/x264.html), musl is MIT. The GPL texts are inside every archive and installed
+beside the binaries (`LICENSE.txt`), with `BUILD-INFO.txt`, which records how that binary was built.
+
+**Where the source is.** The same release holds the complete corresponding source of every build: the FFmpeg
+tarball and its signature, the x264 source archive, the musl source, the build script, its self-test and the pins
+file at the commit that built them, the GPL texts, and `MEDIA-TOOLS-SOURCES.md`, which says what each file is and
+which sources each binary came from.
+
+SwarmAI runs these builds only as separate programs (arguments and pipes), so its own code is not a work based on
+them. No build is configured with `--enable-nonfree`.
+
+**Until a platform's build is published**, and afterwards only when SwarmAI's release cannot serve it (gone or
+changed), that platform installs an unmodified GPL static build from its publisher instead, downloaded from the
+publisher's own URL and accepted only by the SHA-256 in SwarmAI's code: BtbN/FFmpeg-Builds (Linux x86_64 and arm64),
+gyan.dev (Windows x86_64), evermeet.cx (macOS Intel) and osxexperts.net (macOS Apple silicon). SwarmAI does not
+redistribute these; their licence (FFmpeg GPL-3.0-or-later) and source are their publishers', and their licence
+texts sit beside the binaries when their archives carry one.
+
+**H.264.** x264 implements H.264, which patents licensed through Via LA's AVC/H.264 pool concern
+(https://www.via-la.com/licensing-2/avc-h-264/). SwarmAI distributes its builds, encoder included, and grants no
+patent licence. The decision, the rejected options, the pinned sources and checksums:
+`docs/design/2026-11-30-media-tools.md` in SwarmAI's repository.
 
 ## Fonts
 

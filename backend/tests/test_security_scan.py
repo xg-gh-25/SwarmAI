@@ -637,6 +637,31 @@ def test_content_hashes_are_not_secrets(scan_tree: Path):
             f"an integrity value inside a longer line is scanned: {line!r}. stdout={r.stdout}"
 
 
+def test_media_tools_pins_are_not_secrets(scan_tree: Path):
+    """The media tools' pins.json and manifest.json: their digest, commit and key-fingerprint lines pass; the
+    same lines in any other file, and a hex value under another key in these files, are still secrets."""
+    (scan_tree / "backend" / "mod.py").write_text("SAFE = 'nothing here'\n")
+    data = scan_tree / "backend" / "core" / "media_tools_data"
+    data.mkdir(parents=True)
+    _make_baseline(scan_tree)
+    body = ('{\n "ffmpeg": {\n  "sha256": "' + _HEX64 + '",\n  "signature_sha256": "' + _HEX64 + '",\n'
+            '  "key_fingerprint": "' + _HEX40.upper() + '"\n },\n "x264": {\n  "commit": "' + _HEX40 + '"\n }\n}\n')
+    manifest = ('{\n "targets": {\n  "linux-arm64": {\n   "sha256": "' + _HEX64 + '",\n   "x264_commit": "'
+                + _HEX40 + '"\n  }\n }\n}\n')
+    (data / "pins.json").write_text(body)
+    (data / "manifest.json").write_text(manifest)
+    r = _run_scan(scan_tree)
+    assert r.returncode == 0, f"the media tools' pins must not block. stdout={r.stdout}"
+    other = scan_tree / "backend" / "core" / "other.json"
+    other.write_text(body)
+    r = _run_scan(scan_tree)
+    assert r.returncode == 1 and "backend/core/other.json" in r.stdout, f"the same lines elsewhere are scanned. {r.stdout}"
+    other.unlink()
+    (data / "manifest.json").write_text('{\n "targets": {\n  "token": "' + _HEX64 + '"\n }\n}\n')
+    r = _run_scan(scan_tree)
+    assert r.returncode == 1, f"a hex value under another key is still a secret. stdout={r.stdout}"
+
+
 def test_the_hash_exclusions_match_whole_lines_only():
     """The rule itself, line by line: a hash shape on a line of its own is skipped; the
     same shape with anything before or after it on the line is not."""
