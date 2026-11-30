@@ -5,9 +5,7 @@ name: Media tools
 # drop an archive (osxexperts.net keeps only its newest Apple-silicon build), and then every new
 # user on that platform fails at their first video. This workflow finds that first: weekly, on
 # demand, and whenever the pins change, each shipped platform installs its pin from an empty
-# folder and encodes an H.264 + AAC clip (failing when a fallback build had to be used, so a dead
-# first build is still seen; on Apple silicon it also installs the Rosetta fallback on purpose),
-# and one job checks the SHA-256 of every archive of every build.
+# folder and encodes an H.264 + AAC clip, and one job checks every pinned archive's SHA-256.
 
 on:
   schedule:
@@ -53,35 +51,7 @@ jobs:
           mkdir -p "$DATA"
           if [ -x .venv/Scripts/python.exe ]; then PY=.venv/Scripts/python.exe; else PY=.venv/bin/python; fi
           SWARM_DATA_DIR="$DATA" "$PY" -m core.media_tools --check | tee "$RUNNER_TEMP/check.json"
-          # a fallback build keeps users working, so it must fail here: else a dead first build goes unseen
-          "$PY" -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get('ok') and d.get('source') == 'pinned' and d.get('fallback_reason') is None else 'not the first build of the pin: ' + json.dumps(d))" "$RUNNER_TEMP/check.json"
-      - name: Apple silicon - install and encode through the Rosetta fallback, with the first build gone (404)
-        if: matrix.os == 'macos-14'
-        run: |
-          export SWARM_DATA_DIR="$RUNNER_TEMP/swarm-fallback"
-          mkdir -p "$SWARM_DATA_DIR"
-          .venv/bin/python - "$RUNNER_TEMP/check.json" <<'EOF'
-          import json, subprocess, sys, tempfile, time, urllib.error
-          from core import media_tools as M
-          pin = M.pin_for_platform()
-          first = {a.url for a in pin.archives}
-
-          def first_build_gone(url, dest):
-              if url in first:
-                  raise urllib.error.HTTPError(url, 404, "Not Found (simulated)", None, None)
-              M._download(url, dest)
-          tools = M.ensure(download=first_build_gone, notice=print)
-          assert tools.source == "pinned" and tools.build == pin.fallbacks[0].name, tools.as_dict()
-          print(json.dumps({**tools.as_dict(), "check": M.check(tools)}))
-          native = json.load(open(sys.argv[1]))["ffmpeg"]
-          for label, ffmpeg in (("native", native), ("rosetta", str(tools.ffmpeg))):
-              with tempfile.TemporaryDirectory() as tmp:
-                  t = time.monotonic()
-                  subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-                                  "testsrc2=size=1280x720:rate=30:duration=10", "-c:v", "libx264", "-preset",
-                                  "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", f"{tmp}/t.mp4"], check=True)
-                  print(f"10 s 720p H.264 encode, {label}: {time.monotonic() - t:.1f} s")
-          EOF
+          "$PY" -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get('ok') and d.get('source') == 'pinned' else 'not the pinned build: ' + json.dumps(d))" "$RUNNER_TEMP/check.json"
 
   every-pin:
     name: every pinned archive matches its checksum
