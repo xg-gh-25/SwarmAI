@@ -88,10 +88,18 @@ def _parse_docs_sections(docs_text: dict[str, str]) -> dict[str, dict[str, str]]
 
     Both callers take an optional ``sections=`` and self-parse when it is None, so every
     existing call site is byte-identical; only the shared path skips the second parse.
+
+    A text that ``_load_ddd_docs_text`` read through the prepared corpus
+    (``core.ddd_corpus``) is not parsed at all: its cached sections are returned, as a
+    fresh dict per call (design 2026-11-30-every-turn-weight §2.3 ①).
     """
-    from core import memory_index
-    return {doc: memory_index.parse_memory_sections(text)
-            for doc, text in docs_text.items()}
+    from core import ddd_corpus, memory_index
+    out: dict[str, dict[str, str]] = {}
+    for doc, text in docs_text.items():
+        corpus = ddd_corpus.lookup(text)
+        out[doc] = dict(corpus.sections) if corpus is not None \
+            else memory_index.parse_memory_sections(text)
+    return out
 
 
 def _ddd_entry_hits(query: str, docs_text: dict[str, str], top_n: int,
@@ -947,6 +955,11 @@ def _load_ddd_docs_text(project: Optional[str]):
     project; a missing or
     unreadable doc is simply absent (a project with zero docs is a complete brain,
     not an error).
+
+    Each doc is read through its prepared corpus (``core.ddd_corpus.load_doc``): read
+    from disk only when the file changed, keyed by the directory chosen above. The texts
+    returned are the corpus's own objects, so ``_parse_docs_sections``, ``_recall_ddd``
+    and ``session_router._best_entry_of_section`` find the prepared views from them.
     """
     from core.project_registry import get_projects_dir
 
@@ -960,15 +973,17 @@ def _load_ddd_docs_text(project: Optional[str]):
     from core.project_registry import get_swarmws
     base = brain_versions.view(get_swarmws(), project, base)
 
+    from core import ddd_corpus
     from core.project_registry import DDD_CANONICAL_DOCS  # Run 0: single source of truth
     from core.ddd_paths import ddd_path  # six-section layout resolver (SSOT)
     docs_text: dict[str, str] = {}
     for doc in DDD_CANONICAL_DOCS:
         p = ddd_path(base, doc)
-        if not p.exists():
-            continue
         try:
-            docs_text[doc] = p.read_text(encoding="utf-8")
+            corpus = ddd_corpus.load_doc(base, doc, p)
+            if corpus is None:
+                continue                                  # no such file
+            docs_text[doc] = corpus.text
         except (OSError, UnicodeDecodeError) as exc:
             # one unreadable doc is absent ALONE; the other docs still answer
             # (run-knowledge §3.6.5 H1: a non-UTF-8 doc used to take every doc down)
@@ -1285,6 +1300,48 @@ def recall_ddd(query: str, project: Optional[str], purpose: str,
     return out
 
 
+def _ddd_section_scores_cached(query: str, corpora: list) -> list[tuple[str, str, float]]:
+    """``_ddd_section_scores_multi`` over prepared corpora ``[(doc, DocCorpus)]``: every
+    doc's ``## `` sections in one corpus, normalized once, highest first."""
+    from core import ddd_corpus, memory_index
+    pieces = [(c.section_index, 0, len(c.sections)) for _doc, c in corpora]
+    raw: dict[tuple[str, str], float] = {}
+    for pn, i, score in ddd_corpus.bm25(query, pieces):
+        doc, corpus = corpora[pn]
+        raw[(doc, corpus.sections[i][0])] = score
+    out = [(doc, section, score)
+           for (doc, section), score in memory_index._normalize_bm25_scores(raw).items()]
+    out.sort(key=lambda t: t[2], reverse=True)
+    return out
+
+
+def _ddd_entry_hits_cached(query: str, corpora: list, top_n: int) -> list[dict]:
+    """``_ddd_entry_hits`` over prepared corpora ``[(doc, DocCorpus)]``: every doc's
+    entries in one corpus, the best *top_n* as content-carrying hits."""
+    from core import ddd_corpus, memory_index
+    pieces = [(c.entry_index, 0, len(c.entries)) for _doc, c in corpora]
+    raw = {(pn, i): score for pn, i, score in ddd_corpus.bm25(query, pieces)}
+    if not raw:
+        return []
+    norm = memory_index._normalize_bm25_scores(raw)
+    ranked = sorted(norm, key=lambda k: norm[k], reverse=True)[:max(1, top_n)]
+    out = []
+    for key in ranked:
+        if norm[key] > 0:
+            doc, corpus = corpora[key[0]]
+            section, text = corpus.entries[key[1]]
+            out.append({"doc": doc, "section": section, "score": norm[key], "content": text})
+    return out
+
+
+def _blob_scores(query: str, blobs) -> dict[str, float]:
+    """``memory_index._bm25_scores(query, {rel: text})`` over prepared whole files
+    ``[(rel, Blob)]``."""
+    from core import ddd_corpus
+    return {blobs[pn][0]: score
+            for pn, _i, score in ddd_corpus.bm25(query, [(b.index, 0, 1) for _r, b in blobs])}
+
+
 def _recall_ddd(query: str, project: Optional[str],
                 max_sections: int) -> tuple[list, str]:
     """Recall over a project's DDD docs via the generic ##-section scorer."""
@@ -1303,16 +1360,19 @@ def _recall_ddd(query: str, project: Optional[str],
     # canonical docs so scores are comparable — a weakly-matching marketing section
     # can no longer peg at 1.0 per-doc and crowd out a genuinely-relevant section /
     # the domain layer. (Was: per-doc _ddd_section_scores → every doc's top = 1.0.)
-    # PERF (run_a1f4c2d8): parse the ## sections ONCE and feed BOTH legs. They each used
-    # to parse the same ~1.6 MB corpus independently — 26.9 ms of duplicate tokenization
-    # per recall (13% of this leg). Output is identical; only the second parse is gone.
-    _sections_by_doc = _parse_docs_sections(_docs_text)
-    scored.extend(_ddd_section_scores_multi(query, _docs_text,
-                                            sections_by_doc=_sections_by_doc))
+    # PERF (design 2026-11-30-every-turn-weight §2.3 ①): every leg scores through the
+    # prepared corpus of each file (core.ddd_corpus): sections, entries and the
+    # whole-file texts are split and indexed once per version of a file, and a query
+    # reads only its own terms' postings. The scores are exactly those of
+    # _ddd_section_scores_multi / _ddd_entry_hits / _bm25_scores over the same corpora
+    # (tests/test_ddd_corpus.py compares them with the implementation they replaced).
+    from core import ddd_corpus
+    corpora = [(doc, ddd_corpus.doc_corpus(doc, text, ddd_path(base, doc), base))
+               for doc, text in _docs_text.items()]
+    scored.extend(_ddd_section_scores_cached(query, corpora))
     # Entry-level leg: score ALL docs' entries in one shared corpus (comparable
     # scores across docs) so a matching cultivated lesson surfaces from any doc.
-    entry_hits: list[dict] = _ddd_entry_hits(query, _docs_text, max_sections,
-                                             sections_by_doc=_sections_by_doc)
+    entry_hits: list[dict] = _ddd_entry_hits_cached(query, corpora, max_sections)
 
     # ② KNOWLEDGE deep-reference leg: s_ddd-persist routes "reference material →
     # Projects/<X>/Knowledge/" — without this scan that write target is unrecallable
@@ -1326,16 +1386,9 @@ def _recall_ddd(query: str, project: Optional[str],
         from core import memory_index
         _K_MAX_FILES = 60          # AIDLC has ~45; cap keeps the hot path bounded
         _K_MAX_BYTES = 64 * 1024   # skip an oversized note (belongs in the Library, not here)
-        kdocs: dict[str, str] = {}
-        for kp in sorted(kdir.rglob("*.md"))[:_K_MAX_FILES]:
-            try:
-                if kp.stat().st_size > _K_MAX_BYTES:
-                    continue
-                kdocs[str(kp.relative_to(base))] = kp.read_text(encoding="utf-8")
-            except OSError:
-                continue
+        kdocs = ddd_corpus.load_blobs(base, kdir, "knowledge", _K_MAX_FILES, _K_MAX_BYTES)
         if kdocs:
-            raw = memory_index._bm25_scores(query, kdocs)
+            raw = _blob_scores(query, kdocs)
             # Downweight: Knowledge/ is a SEPARATELY-normalized corpus, so its top file
             # also hits ~1.0 and would crowd out the 4 judgment docs at a low max_sections.
             # The 4 docs (product/tech/lesson/decision judgment) are primary; deep-reference
@@ -1361,16 +1414,10 @@ def _recall_ddd(query: str, project: Optional[str],
         from core import memory_index
         _DC_MAX_FILES = 20          # a data-contract is fewer/smaller files than Knowledge/
         _DC_MAX_BYTES = 32 * 1024   # stricter skip — contract tables are data, not narrative
-        dcdocs: dict[str, str] = {}
-        for dp in sorted(dc_dir.rglob("*.md"))[:_DC_MAX_FILES]:
-            try:
-                if dp.stat().st_size > _DC_MAX_BYTES:
-                    continue
-                dcdocs[str(dp.relative_to(base))] = dp.read_text(encoding="utf-8")
-            except OSError:
-                continue
+        dcdocs = ddd_corpus.load_blobs(base, dc_dir, "data-contract", _DC_MAX_FILES,
+                                       _DC_MAX_BYTES)
         if dcdocs:
-            raw_dc = memory_index._bm25_scores(query, dcdocs)
+            raw_dc = _blob_scores(query, dcdocs)
             _DC_WEIGHT = 0.5        # below _K_WEIGHT (0.7): machine-contract < cultivated judgment
             for rel, score in memory_index._normalize_bm25_scores(raw_dc).items():
                 scored.append((rel, "(moat contract)", score * _DC_WEIGHT))

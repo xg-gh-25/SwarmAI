@@ -9,7 +9,8 @@ the standard one. What this module decides is who answers for a child and whethe
 child may be dispatched:
 
 - ``lead(run_id)``: the lead run's project, current owner session and status, read from
-  its audit log (re-read only when the log changed). None when it is not a readable v1 run.
+  its audit log (re-read only when the log changed, a failed read included). None when it
+  is not a readable v1 run.
 - ``owner_of(row)``: the session that answers for a dispatched run. A child: the lead
   run's current owner (the run may have been taken over since the child went out;
   responsibility follows the run, design §5.6). Any other run: the session that adopted
@@ -40,6 +41,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Optional
 
@@ -73,8 +75,14 @@ class Lead:
         return self.status in TERMINAL
 
 
-_CACHE: dict[str, tuple[tuple, Lead]] = {}
-#: guards _CACHE and _FREEZE_LOCKS only: held for dictionary reads and writes, never
+#: run_id -> (stamp, Lead, None) or, for a failed read, (stamp, None, (the run's
+#: directories, monotonic expiry))
+_CACHE: dict[str, tuple[tuple, Optional[Lead], Optional[tuple]]] = {}
+#: a failed read is kept at most this long (s): well below the Conductor's ORPHAN_AFTER_S
+FAILURE_TTL_S = 60.0
+#: run_id -> the stamp whose failed read was last warned about
+_WARNED: dict[str, tuple] = {}
+#: guards _CACHE, _WARNED and _FREEZE_LOCKS only: held for dictionary reads and writes, never
 #: while a file is read or a Brain packaged
 _LOCK = threading.Lock()
 #: run_id -> the lock its freeze is made under (one Brain package per run)
@@ -94,9 +102,38 @@ def _stamp(run_id: str) -> Optional[tuple]:
     return (st.st_mtime_ns, st.st_size, ct.st_mtime_ns)
 
 
+def _run_dirs(run_id: str) -> tuple:
+    """Where the run's directory is now, as ``load_engine`` looks for it besides the
+    audit files (``find_run_dir``: exactly one ``Projects/*/.artifacts/runs/<run_id>``):
+    each match with its inode and mtime. Part of a failed read's cache key."""
+    from pathlib import Path
+    from core import pipeline_human
+    out = []
+    for path in sorted((Path(pipeline_human._workspace()) / "Projects").glob(
+            f"*/.artifacts/runs/{run_id}")):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        out.append((str(path), st.st_ino, st.st_mtime_ns))
+    return tuple(out)
+
+
 def lead(run_id: Optional[str]) -> Optional[Lead]:
     """The lead run *run_id* as its audit log says now; None when there is no such v1 run
-    (or its log cannot be read: then nobody answers for its children)."""
+    (or its log cannot be read: then nobody answers for its children).
+
+    Cached under the stamp of its events and contract files, a failed read too (both
+    ``load_engine`` returning None and the load raising): a damaged log is parsed, and
+    warned about, once per version of its files, not on every call (design
+    2026-11-30-every-turn-weight §2.3 ②: two bad logs were re-read six times a turn). A
+    failure is kept only while the run's directory is also as it was (``_run_dirs``):
+    ``load_engine`` finds the run there, so a run directory that was missing, doubled
+    or moved for a moment is read again once it is back, whatever the log does. One
+    that moved while the read ran is not kept at all, and none is kept longer than
+    ``FAILURE_TTL_S``: a cause no stamp sees (the directory moved away and back during
+    the read) recovers well before the Conductor's orphan limit. The warning is logged
+    once per stamp, also when an expired failure is read again."""
     if not isinstance(run_id, str) or not RUN_ID_RE.fullmatch(run_id):
         return None
     stamp = _stamp(run_id)
@@ -104,21 +141,42 @@ def lead(run_id: Optional[str]) -> Optional[Lead]:
         return None
     with _LOCK:
         hit = _CACHE.get(run_id)
-        if hit and hit[0] == stamp:
+    if hit and hit[0] == stamp:
+        if hit[1] is not None:
             return hit[1]
+        where, until = hit[2]
+        if time.monotonic() < until and where == _run_dirs(run_id):
+            return None
+    before = _run_dirs(run_id)
+    found: Optional[Lead] = None
     try:
         from core.pipeline_human import load_engine
         engine = load_engine(run_id)
-        if engine is None:
-            return None
-        state = engine.projection()
-        found = Lead(run_id=run_id, project=engine.project, owner=engine.owner_session(),
-                     status=str(state.get("status") or ""), stage=str(state.get("stage") or ""))
+        if engine is not None:
+            state = engine.projection()
+            found = Lead(run_id=run_id, project=engine.project, owner=engine.owner_session(),
+                         status=str(state.get("status") or ""),
+                         stage=str(state.get("stage") or ""))
     except Exception as exc:                      # a damaged or foreign log answers for nothing
-        logger.warning("swarm_run: lead run %s unreadable (%s)", run_id, type(exc).__name__)
-        return None
+        with _LOCK:
+            warn = _WARNED.get(run_id) != stamp
+            _WARNED[run_id] = stamp
+        if warn:
+            logger.warning("swarm_run: lead run %s unreadable (%s)", run_id,
+                           type(exc).__name__)
+        found = None
+    if found is None:
+        if _run_dirs(run_id) != before:
+            # moved during the read and maybe about to be put back as it was: keyed on
+            # `before` it would then look unchanged, so it is not kept at all
+            return None
+        entry = (stamp, None, (before, time.monotonic() + FAILURE_TTL_S))
+    else:
+        entry = (stamp, found, None)
     with _LOCK:
-        _CACHE[run_id] = (stamp, found)
+        _CACHE[run_id] = entry
+        if found is not None:
+            _WARNED.pop(run_id, None)             # a later failure is a new episode: warn
     return found
 
 

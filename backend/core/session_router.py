@@ -23,9 +23,10 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import threading
 import time
 from core.awake_clock import awake_time  # liveness durations exclude sleep
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import aclosing
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1074,6 +1075,63 @@ def _flatten_recall_hits(result: Any) -> list[dict]:
     return hits
 
 
+# ── recall usage, recorded after the send (design 2026-11-30-every-turn-weight §2.3 ③) ──
+# ``record_recalled_result`` maps a recall's hits to CDF units (21-111 ms when a source
+# file changed). It does not change what the turn sends, so ``_unified_recall_body`` only
+# puts it here, by session; ``_run_conversation_impl`` submits the session's records to
+# the io pool after ``unit.send()``, in the send block's ``finally`` (completion, error,
+# SessionBusyError and a closed stream alike). A recall whose turn never reached the send
+# is submitted by that session's next turn. Bounded: past _PENDING_USAGE_MAX sessions
+# the oldest session's records are submitted at once, never dropped.
+_PENDING_USAGE: "OrderedDict[str, list[tuple[Any, str, Optional[str]]]]" = OrderedDict()
+_PENDING_USAGE_LOCK = threading.Lock()
+_PENDING_USAGE_MAX = 64
+
+
+def _record_usage_now(items: list) -> None:
+    from .ingestion.usage import record_recalled_result
+    for result, session_id, project in items:
+        try:
+            record_recalled_result(result, session_id, project=project)
+        except Exception:  # noqa: BLE001 — usage observability never fails anything
+            logger.debug("recall usage record failed", exc_info=True)
+
+
+def _submit_usage(items: list) -> None:
+    """Submit *items* to the io pool without waiting (safe in an async generator's
+    ``finally``); a pool that refuses (shutting down) is logged."""
+    if not items:
+        return
+    try:
+        from core import executors
+        executors.get_pool("io").submit(_record_usage_now, items)
+    except Exception:  # noqa: BLE001
+        logger.debug("recall usage not submitted (%d)", len(items), exc_info=True)
+
+
+def _defer_recall_usage(result: Any, session_id: str, project: Optional[str]) -> None:
+    """Keep *result*'s usage record for *session_id*'s send. Without a session id there
+    is nothing to record (``record_recalled_result`` records nothing either)."""
+    if not session_id or result is None:
+        return
+    overflow: list = []
+    with _PENDING_USAGE_LOCK:
+        _PENDING_USAGE.setdefault(session_id, []).append((result, session_id, project))
+        _PENDING_USAGE.move_to_end(session_id)
+        while len(_PENDING_USAGE) > _PENDING_USAGE_MAX:
+            overflow += _PENDING_USAGE.popitem(last=False)[1]
+    _submit_usage(overflow)
+
+
+def _flush_recall_usage(session_id: Optional[str]) -> None:
+    """Submit *session_id*'s deferred recall usage records to the io pool. Never raises."""
+    if not session_id:
+        return
+    with _PENDING_USAGE_LOCK:
+        items = _PENDING_USAGE.pop(session_id, None)
+    _submit_usage(items or [])
+
+
 def _unified_recall_body(
     query: str, active_project: Optional[tuple[Optional[str], str]] = None,
     prompt_text: str = "", exclude_session_id: Optional[str] = None,
@@ -1138,8 +1196,9 @@ def _unified_recall_body(
         graph_context = _graph_enrich_recall(query)
         body = render_recall_body(result, project=project, graph_context=graph_context)
         if body:
-            from .ingestion.usage import record_recalled_result
-            record_recalled_result(result, exclude_session_id or "", project=project)
+            # recorded after this turn's send, on the io pool (_flush_recall_usage):
+            # it does not change what is sent, so it is not pre-send work
+            _defer_recall_usage(result, exclude_session_id or "", project)
         # Structured hits from the SAME result object (the real recalled hits with
         # scores) — for the TSCC panel. Extracted here, before the caller discards
         # `result`. None-safe: on empty body the caller falls back and ignores this.
@@ -2002,24 +2061,27 @@ def _best_entry_of_section(hit: dict, base, docs_text: dict, keywords: str) -> d
     so the chat pointer names an entry and its line, not a section heading (knowledge
     addressing §2.6: SwarmAI's TECH.md "Architecture" is ~100K characters). The units
     are split exactly as ``core.addressing`` splits them, so the line and the id agree
-    with ``cognition get``. Unchanged when the doc is not known or nothing matches."""
+    with ``cognition get``. Unchanged when the doc is not known or nothing matches.
+
+    The units, their ids and their index come from the doc's prepared corpus
+    (``core.ddd_corpus``, built once per version of the file); the section's units are
+    ranked as one corpus, exactly as ``memory_index._bm25_scores`` ranked them."""
     doc, sec = str(hit.get("doc") or ""), str(hit.get("section") or "")
     text = (docs_text or {}).get(doc)
     if base is None or text is None or sec.startswith("("):
         return hit
     try:
-        from core import addressing, memory_index
+        from core import ddd_corpus
         from core.ddd_paths import ddd_path
-        path = ddd_path(base, doc)
-        units = [u for u in addressing._file_units("doc", doc, Path(path), Path(base), text)
-                 if u.section == sec]
-        if not units:
+        corpus = ddd_corpus.doc_corpus(doc, text, Path(ddd_path(base, doc)), Path(base))
+        ranges = corpus.unit_ranges.get(sec)
+        if not ranges:
             return hit
-        raw = memory_index._bm25_scores(keywords, {str(i): u.text for i, u in enumerate(units)})
-        best = max(raw.items(), key=lambda kv: kv[1], default=None)   # only scores > 0
+        scored = ddd_corpus.bm25(keywords, [(corpus.unit_index, lo, hi) for lo, hi in ranges])
+        best = max(scored, key=lambda t: t[2], default=None)   # only scores > 0
         if best is None:
             return hit
-        return {**hit, "content": units[int(best[0])].text}
+        return {**hit, "content": corpus.units[best[1]].text}
     except Exception:  # noqa: BLE001 -- a pointer at the heading is still a pointer
         logger.debug("chat DDD: best entry of %s § %s not found", doc, sec, exc_info=True)
         return hit
@@ -2125,7 +2187,8 @@ def _inject_ddd_for_active_project(
             text = str(h.get("content") or "") or str((sections.get(doc) or {}).get(sec) or "")
             if not text and base is not None and sec == "(whole file)":
                 try:
-                    text = (base / doc).read_text(encoding="utf-8")[:65536]
+                    from core import ddd_corpus     # the knowledge leg just read it
+                    text = ddd_corpus.read_text(base, base / doc)[:65536]
                 except OSError:
                     text = ""
             if _coverage(f"{sec}\n{text}", terms) >= need:
@@ -5828,6 +5891,8 @@ class SessionRouter:
         _coalesce_delivered_ok = False
         _coalesce_saw_error: Optional[str] = None
         _coalesce_saw_terminal = False
+        # the key this turn's recall deferred its usage records under (_unified_recall_body)
+        _usage_sid = getattr(unit, "_app_session_id", None) or unit.session_id
         try:
             async for event in unit.send(
                 query_content=query_content,
@@ -6119,6 +6184,9 @@ class SessionRouter:
                 return
             raise  # Re-raise non-SessionBusyError exceptions
         finally:
+            # The recall usage records, after the send and off the pre-send interval
+            # (design 2026-11-30-every-turn-weight §2.3 ③): submitted, never awaited.
+            _flush_recall_usage(_usage_sid)
             # An early spawn this turn's send never adopted (it raised before its spawn
             # step): close its CLI now (a no-op after an adoption).
             unit.release_early_spawn()
