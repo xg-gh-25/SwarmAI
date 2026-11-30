@@ -14,7 +14,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -39,32 +41,79 @@ def _commit(repo: Path, path: str, text: str, msg: str) -> str:
     return git(repo, "rev-parse", "HEAD")
 
 
+#: the identity and config every git command here runs with: no system config, and no
+#: background maintenance, auto-gc or fsync (no test checks them; the host-side code under
+#: test sets none of these keys, and the Hive side scrubs its environment)
+_GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@x", "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false",
+            "GIT_CONFIG_KEY_1": "gc.auto", "GIT_CONFIG_VALUE_1": "0",
+            "GIT_CONFIG_KEY_2": "core.fsync", "GIT_CONFIG_VALUE_2": "none"}
+#: where a world's three repositories sit under its directory
+_ORIGIN, _HOST, _HIVE = Path("origin.git"), Path("host") / "lib", Path("hive") / DIR
+
+
+def _repoint(root: Path, old: Path) -> None:
+    """The host clone's ``remote.origin.url`` is the one absolute path a copied world
+    carries: point it at the origin beside it (*old*: the directory it was copied from)."""
+    cfg = root / _HOST / ".git" / "config"
+    text = cfg.read_text()
+    assert f"url = {old / _ORIGIN}\n" in text
+    cfg.write_text(text.replace(f"url = {old / _ORIGIN}\n", f"url = {root / _ORIGIN}\n"))
+
+
+def _copy_repos(src: Path, dest: Path) -> None:
+    """*src*'s origin, host clone and Hive clone in place of *dest*'s (nothing shared)."""
+    for rel in (_ORIGIN, _HOST, _HIVE):
+        if (dest / rel).exists():
+            shutil.rmtree(dest / rel)
+        shutil.copytree(src / rel, dest / rel, symlinks=True)
+    _repoint(dest, src)
+
+
+@pytest.fixture(scope="module")
+def _git_world(tmp_path_factory):
+    """The git part of a world, built once per module; every test gets its own copy."""
+    root = tmp_path_factory.mktemp("git_world")
+    with pytest.MonkeyPatch.context() as mp:
+        for k, v in _GIT_ENV.items():
+            mp.setenv(k, v)
+        mp.setenv("HOME", str(root))
+        origin = root / _ORIGIN
+        git(root, "init", "-q", "--bare", "-b", "main", str(origin))
+        host = root / _HOST
+        host.parent.mkdir()
+        git(root, "clone", "-q", str(origin), str(host))
+        git(host, "checkout", "-q", "-b", "main")
+        _commit(host, "src/a.py", "a = 1\n", "start")
+        (host / ".swarmai").mkdir()
+        (host / ".swarmai" / "pipeline.toml").write_text('[hive_return]\nprotected = ["scripts/**"]\n')
+        git(host, "add", "-A")
+        git(host, "commit", "-q", "-m", "config")
+        git(host, "push", "-q", "origin", "main")
+        hive = root / _HIVE
+        hive.parent.mkdir(parents=True)
+        git(root, "clone", "-q", str(origin), str(hive))
+        git(hive, "remote", "set-url", "origin", URL)        # the declared repository (no fetch needed)
+    return root
+
+
+@pytest.fixture(scope="module")
+def _rewrites(tmp_path_factory):
+    """``_rewritten``'s scenarios, each built once per module: (hive_file, hive_text) ->
+    (the directory holding its three repositories, the shas it returns)."""
+    return {"factory": tmp_path_factory, "built": {}}
+
+
 @pytest.fixture
-def world(tmp_path, monkeypatch):
+def world(tmp_path, monkeypatch, _git_world, _rewrites):
     """origin (bare) · host checkout (main) · Hive clone · a Brain binding the URL."""
-    for k, v in {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t",
-                 "GIT_COMMITTER_EMAIL": "t@x", "GIT_CONFIG_NOSYSTEM": "1"}.items():
+    for k, v in _GIT_ENV.items():
         monkeypatch.setenv(k, v)
     monkeypatch.setenv("HOME", str(tmp_path))
-    origin = tmp_path / "origin.git"
-    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
-    host = tmp_path / "host" / "lib"
-    host.parent.mkdir()
-    git(tmp_path, "clone", "-q", str(origin), str(host))
-    git(host, "config", "user.name", "t")
-    git(host, "config", "user.email", "t@x")
-    git(host, "checkout", "-q", "-b", "main")
-    _commit(host, "src/a.py", "a = 1\n", "start")
-    (host / ".swarmai").mkdir()
-    (host / ".swarmai" / "pipeline.toml").write_text('[hive_return]\nprotected = ["scripts/**"]\n')
-    git(host, "add", "-A")
-    git(host, "commit", "-q", "-m", "config")
-    git(host, "push", "-q", "origin", "main")
-    hive_ws = tmp_path / "hive"
-    hive = hive_ws / DIR
-    hive.parent.mkdir(parents=True)
-    git(tmp_path, "clone", "-q", str(origin), str(hive))
-    git(hive, "remote", "set-url", "origin", URL)        # the declared repository (no fetch needed)
+    shutil.copytree(_git_world, tmp_path, symlinks=True, dirs_exist_ok=True)
+    _repoint(tmp_path, _git_world)
+    origin, host, hive_ws, hive = tmp_path / _ORIGIN, tmp_path / _HOST, tmp_path / "hive", tmp_path / _HIVE
 
     ws = tmp_path / "ws"
     brain = ws / "Projects" / "Lib"
@@ -86,7 +135,7 @@ def world(tmp_path, monkeypatch):
                              "delivery": "bundle", "acceptance": "a", "gates": [], "validations": []}}
     monkeypatch.setattr(so, "_read_log", lambda: [row])
     w = {"host": host, "hive": hive, "hive_ws": hive_ws, "origin": origin, "row": row, "tmp": tmp_path,
-         "record": None}
+         "record": None, "_fresh": _git_world, "_rewrites": _rewrites}
     monkeypatch.setattr(sor, "load", lambda did: w["record"])
     return w
 
@@ -501,7 +550,6 @@ def test_a_too_large_change_is_never_bundled(world, monkeypatch):
 
 
 def test_a_slow_bundle_keeps_the_facts(world, monkeypatch):
-    import time as _t
     from core import hive_bundle, task_repos
     from core.session_router import SessionRouter
     import database, types
@@ -513,23 +561,28 @@ def test_a_slow_bundle_keeps_the_facts(world, monkeypatch):
     monkeypatch.setattr(database, "db", types.SimpleNamespace(sessions=_Sessions()))
     import core.project_registry as pr
     monkeypatch.setattr(pr, "get_swarmws", lambda: world["hive_ws"])
-    monkeypatch.setattr(hive_bundle, "add_bundles", lambda *a: _t.sleep(2) or a[2])
+    # every bundling outlasts the guard; set at the end, so no pool thread outlives the test
+    slow = threading.Event()
+    monkeypatch.setattr(hive_bundle, "add_bundles", lambda *a: [slow.wait(5), a[2]][-1])
     monkeypatch.setenv("SWARMAI_MODE", "hive")
 
     class _Self:
         TASK_REPO_FACTS_TIMEOUT_S = 30
-        TASK_REPO_BUNDLES_TIMEOUT_S = 0.2
-    facts = asyncio.run(SessionRouter._task_repo_facts(_Self(), SID))
-    assert facts[0]["commits_total"] == 1 and facts[0]["error"] is None
-    assert facts[0]["bundle"] == {"key": hive_bundle.key(DIR), "error": hive_bundle.ERR_FAILED}
-    assert task_repos.ERR_TIMEOUT not in str(facts)
+        TASK_REPO_BUNDLES_TIMEOUT_S = 0.02
 
     class _ReadOnly:
         async def get(self, sid):
             return {"metadata": {"task_repos": [{"url": URL, "ref": "main", "access": "read"}]}, "created_at": None}
-    monkeypatch.setattr(database, "db", types.SimpleNamespace(sessions=_ReadOnly()))
-    facts = asyncio.run(SessionRouter._task_repo_facts(_Self(), SID))
-    assert facts[0]["commits_total"] == 1 and "bundle" not in facts[0]     # a read-only one is never bundled
+    try:
+        facts = asyncio.run(SessionRouter._task_repo_facts(_Self(), SID))
+        assert facts[0]["commits_total"] == 1 and facts[0]["error"] is None
+        assert facts[0]["bundle"] == {"key": hive_bundle.key(DIR), "error": hive_bundle.ERR_FAILED}
+        assert task_repos.ERR_TIMEOUT not in str(facts)
+        monkeypatch.setattr(database, "db", types.SimpleNamespace(sessions=_ReadOnly()))
+        facts = asyncio.run(SessionRouter._task_repo_facts(_Self(), SID))
+        assert facts[0]["commits_total"] == 1 and "bundle" not in facts[0]     # a read-only one is never bundled
+    finally:
+        slow.set()
 
 
 # ── security review ──────────────────────────────────────────────────────────
@@ -643,27 +696,36 @@ CI_AGENT_PATHS = [".github/workflows/ci.yml", ".gitlab-ci.yml", ".circleci/confi
                   "CLAUDE.md", "docs/CLAUDE.md", ".vscode/tasks.json", ".devcontainer/devcontainer.json"]
 
 
-@pytest.mark.parametrize("path", [".github/workflows/ci.yml", "pkg/sub/AGENTS.md", ".claude/settings.json",
-                                  ".mcp.json", ".gitlab-ci.yml"])
-def test_ci_and_agent_config_files_are_held_for_the_person(world, monkeypatch, path):
+#: one CI or agent-configuration path of each shape the person's landing is checked with
+HELD_PATHS = [".github/workflows/ci.yml", "pkg/sub/AGENTS.md", ".claude/settings.json", ".mcp.json",
+              ".gitlab-ci.yml"]
+
+
+def test_ci_and_agent_config_files_are_held_for_the_person(world, monkeypatch):
     """A CI or agent-configuration file from a Hive is held for the person exactly like a
-    git hook: the agent's landing is refused and main stays; the person's lands it and
-    the landed commit names it."""
+    git hook: the agent's landing is refused naming each one and main stays; the person's
+    lands each and the landed commit names exactly them."""
     from core import hive_return
     _no_network(monkeypatch, world)
     _commit(world["hive"], "src/a.py", "a = 2\n", "ordinary")
-    _commit(world["hive"], path, "x: 1\n", "ci or agent config")
+    for path in HELD_PATHS:
+        _commit(world["hive"], path, f"x: {path}\n", "ci or agent config")
     _hive_bundle(world)
     st = asyncio.run(hive_return.prepare(DID, URL))
-    assert st["protected_files"] == [path]
+    assert sorted(st["protected_files"]) == sorted(HELD_PATHS)
     before = git(world["host"], "rev-parse", "main")
     with pytest.raises(hive_return.ReturnError, match="make code run on their own") as e:
         hive_return.land(DID, st["key"], st["tip"], allow_git_exec=False)
-    assert path in str(e.value)
+    for path in HELD_PATHS:
+        assert path in str(e.value)
     assert git(world["host"], "rev-parse", "main") == before
     assert hive_return.land(DID, st["key"], st["tip"])["landed"]   # the person may
-    assert (world["host"] / path).read_text() == "x: 1\n"
-    assert f"Changes protected paths: {path}" in git(world["host"], "log", "--format=%b", f"{before}..main")
+    for path in HELD_PATHS:
+        assert (world["host"] / path).read_text() == f"x: {path}\n"
+    named = [ln for ln in git(world["host"], "log", "--format=%b", f"{before}..main").splitlines()
+             if ln.startswith("Changes protected paths: ")]
+    assert len(named) == 1
+    assert sorted(named[0].removeprefix("Changes protected paths: ").split(", ")) == sorted(HELD_PATHS)
 
 
 def test_a_review_prepared_before_a_path_was_held_still_holds_it(world, monkeypatch):
@@ -881,16 +943,33 @@ def test_the_landed_commit_names_its_dispatch(world, monkeypatch):
 def _rewritten(w, *, hive_file: str = "src/a.py", hive_text: str = "a = 2\n") -> dict:
     """main gets a config line and a feature, the Hive starts from them and commits; then
     main is rewritten (the config line scrubbed, the feature re-applied with a new sha):
-    the bundle's prerequisite is the old feature commit, still in this machine's objects."""
-    host = w["host"]
+    the bundle's prerequisite is the old feature commit, still in this machine's objects.
+    Called on a fresh world: each scenario is built once per module from a copy of the
+    fresh repositories, and every call copies its result into this world's own."""
+    for rel in (_HOST / ".git", _HIVE / ".git", _ORIGIN):     # nothing moved since the copy
+        assert (w["tmp"] / rel / "refs" / "heads" / "main").read_text() == \
+            (w["_fresh"] / rel / "refs" / "heads" / "main").read_text()
+    built = w["_rewrites"]["built"]
+    if (hive_file, hive_text) not in built:
+        root = w["_rewrites"]["factory"].mktemp("rewritten")
+        _copy_repos(w["_fresh"], root)
+        built[hive_file, hive_text] = (root, _rewrite(root, hive_file, hive_text))
+    root, shas = built[hive_file, hive_text]
+    _copy_repos(root, w["tmp"])
+    return dict(shas)
+
+
+def _rewrite(root: Path, hive_file: str, hive_text: str) -> dict:
+    """``_rewritten``'s git steps, on the repositories under *root*."""
+    host, hive, origin = root / _HOST, root / _HIVE, root / _ORIGIN
     start = git(host, "rev-parse", "main")
     _commit(host, "conf.txt", "host = real.example\nport = 1\n", "add the config")
     old = _commit(host, "src/b.py", "b = 1\n", "add the feature")
     git(host, "push", "-q", "origin", "main")
-    git(w["hive"], "remote", "set-url", "origin", str(w["origin"]))
-    git(w["hive"], "pull", "-q", "--ff-only", "origin", "main")
-    git(w["hive"], "remote", "set-url", "origin", URL)
-    hive_tip = _commit(w["hive"], hive_file, hive_text, "the Hive's fix")
+    git(hive, "remote", "set-url", "origin", str(origin))
+    git(hive, "pull", "-q", "--ff-only", "origin", "main")
+    git(hive, "remote", "set-url", "origin", URL)
+    hive_tip = _commit(hive, hive_file, hive_text, "the Hive's fix")
     git(host, "checkout", "-q", "-B", "main", start)              # the scrub: one line differs
     _commit(host, "conf.txt", "host = example.invalid\nport = 1\n", "add the config")
     git(host, "cherry-pick", old)
