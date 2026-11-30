@@ -22,7 +22,6 @@ from typing import Any
 import pytest
 
 
-
 SESSION = "cdf-e2e-session"
 
 
@@ -147,6 +146,22 @@ def _enqueue_s4(unit: dict[str, Any], *, source_ref: str, project: str,
         attempt_id=attempt.attempt_id, extraction_pass="main")
 
 
+def _enqueue_metric_units(window: str, metrics: dict[str, Any], *, run_count: int,
+                          root_ids: tuple[str, ...], llm: Any) -> list[Any]:
+    """Feed cognition / gap units through the scheduled-lane S5 slot, the way the
+    retired S5 metrics source did, so writer and worker tests have a unit source.
+    The S5 id stays in SOURCES_V2 and the store's CHECK; no product code produces it."""
+    import json
+    from core.ingestion.sources import common
+    anchors = tuple(f"metric:{window}:{name}" for name in sorted(metrics))
+    payload = {"window": window, "run_count": run_count, "numeric_fields": metrics}
+    return common.extract_and_enqueue(
+        "S5", window, json.dumps(payload), anchors,
+        evidence_range={"window": window, "run_count": run_count, "fields": sorted(metrics)},
+        read_root_ids=root_ids, extraction_pass="main", allowed_kinds=("cognition", "gap"),
+        llm=llm, causal_text_is_inferred=True)
+
+
 def _cognition(title: str, what: str, evidence: list[str], *, scope: str = "user",
                entry_type: str = "guideline", **extra: Any) -> dict[str, Any]:
     unit: dict[str, Any] = {
@@ -258,39 +273,6 @@ def test_s4_real_non_run_commit_skip_landed(cdf_env) -> None:
     tech = cdf_env["ddd"] / "TECH.md"
     text = tech.read_text(encoding="utf-8")
     assert "Source boundary architecture" in text and "taint:external" in text
-
-
-def test_s5_real_metric_window_writes_evolution_and_gap(cdf_env) -> None:
-    """S5 accepts only a cross-run measured window and emits cognition plus a gap."""
-    from core.ingestion import api_v2
-    from core.ingestion.sources import s5_metrics
-
-    retry = api_v2.register_root("metric_window", "week:retry_rate", "0.4", "measured")
-    failures = api_v2.register_root("metric_window", "week:failures", "4", "measured")
-    cognition = _cognition(
-        "Review retries recur", "Review retries recur across the measured run window.",
-        ["metric:week:retry_rate", "metric:week:failures"], scope="agent",
-        entry_type="correction", how="Strengthen validation before review.")
-    gap = {
-        "kind": "gap", "gap_kind": "process_issue", "scope": "project:P",
-        "title": "Retry rate remains high", "what": "Four of ten runs required review retries.",
-        "why": "The aggregate retry rate is 0.4.",
-        "proposed_next": "Measure the strengthened validation gate over the next window.",
-        "evidence": ["metric:week:retry_rate", "metric:week:failures"],
-    }
-    outcomes = s5_metrics.extract_metrics(
-        "week", {"retry_rate": 0.4, "failures": 4,
-                 "interpretation": "validation may be weak"},
-        run_count=10, root_ids=(retry, failures), llm=Extractor([cognition, gap]))
-    assert len(outcomes) == 2
-    rows = _drain(cdf_env)
-    assert [row["state"] for row in rows[-2:]] == ["written", "written"], [
-        (row["state"], row["reason"]) for row in rows]
-    evolution = (cdf_env["workspace"] / ".context/EVOLUTION.md").read_text(encoding="utf-8")
-    improvement = (cdf_env["ddd"] / "IMPROVEMENT.md").read_text(encoding="utf-8")
-    assert "Review retries recur" in evolution
-    assert "Retry rate remains high" in improvement
-    assert "## What to Watch For" in improvement
 
 
 def test_s6_library_inbox_and_link_rejections(cdf_env, monkeypatch) -> None:
@@ -427,7 +409,6 @@ def test_writer_recovery_and_cutover_restore_match_clean_bytes(cdf_env, monkeypa
     from core.ingestion.pipeline_v2 import run_unit_v2
     from core.ingestion.store import connect_rw
     from core.ingestion.writer import _build_plan, apply_unit, recover
-    from core.ingestion.sources import s5_metrics
     from scripts.cdf_cutover_snapshot import restore, snapshot, verify
 
     baseline_conn = connect_rw()
@@ -441,7 +422,7 @@ def test_writer_recovery_and_cutover_restore_match_clean_bytes(cdf_env, monkeypa
     root = api_v2.register_root("metric_window", "recovery:retry_rate", "0.2", "measured")
     unit = _cognition("Recover journal writes", "Journal recovery finishes interrupted writes.",
                       ["metric:recovery:retry_rate"], scope="agent")
-    s5_metrics.extract_metrics("recovery", {"retry_rate": 0.2}, run_count=2,
+    _enqueue_metric_units("recovery", {"retry_rate": 0.2}, run_count=2,
                                root_ids=(root,), llm=Extractor([unit]))
     owner = acquire()
     assert owner is not None

@@ -15,20 +15,19 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from tests.test_cdf_v2_e2e import _drain, cdf_env  # noqa: F401
+from tests.test_cdf_v2_e2e import _drain, _enqueue_metric_units, cdf_env  # noqa: F401
 from tests.test_cdf_launch_state_machine import _owned, _worker
 
 
 def _memory_unit(env):
     from core.ingestion import api_v2
-    from core.ingestion.sources import s5_metrics
     from tests.test_cdf_v2_e2e import Extractor
     root = api_v2.register_root("metric_window", "week:retry_rate", "0.4", "measured")
     unit = {"kind": "cognition", "type": "guideline", "scope": "world",
             "title": "Check the retry rate weekly",
             "what": "Read the weekly retry rate before changing the review gate.",
             "applicability": "When tuning the review gate.", "evidence": ["metric:week:retry_rate"]}
-    s5_metrics.extract_metrics("week", {"retry_rate": 0.4}, run_count=10, root_ids=(root,),
+    _enqueue_metric_units("week", {"retry_rate": 0.4}, run_count=10, root_ids=(root,),
                                llm=Extractor([unit]))
 
 

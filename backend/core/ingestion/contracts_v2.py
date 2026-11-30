@@ -528,6 +528,8 @@ SOURCES_V2: dict[str, dict] = {
     "S2": {"name": "session", "lane": "session"},
     "S3": {"name": "run", "lane": "run"},
     "S4": {"name": "code_change", "lane": "scheduled"},
+    # S5: the cross-run metrics source was deleted (it had no producer); the id stays so
+    # stored rows and the store's CHECK keep their meaning.
     "S5": {"name": "metrics", "lane": "scheduled"},
     "S6": {"name": "external", "lane": "scheduled"},
     # S7: the after-session review in a fork of the same session (2026-10-29-cdf-session-review.md)

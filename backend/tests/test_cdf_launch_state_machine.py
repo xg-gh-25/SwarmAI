@@ -19,13 +19,12 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from tests.test_cdf_v2_e2e import Extractor, _cognition, _drain, cdf_env  # noqa: F401
+from tests.test_cdf_v2_e2e import Extractor, _cognition, _drain, _enqueue_metric_units, cdf_env  # noqa: F401
 
 
 def _gap_to(section_present: bool, env):
     """One S5 gap unit bound for IMPROVEMENT.md ## What to Watch For."""
     from core.ingestion import api_v2
-    from core.ingestion.sources import s5_metrics
     improvement = env["ddd"] / "IMPROVEMENT.md"
     if not section_present:
         improvement.write_text("# Improvement\n\n## What Worked\n", encoding="utf-8")
@@ -35,7 +34,7 @@ def _gap_to(section_present: bool, env):
            "why": "The aggregate retry rate is 0.4.",
            "proposed_next": "Measure the validation gate over the next window.",
            "evidence": ["metric:week:retry_rate"]}
-    s5_metrics.extract_metrics("week", {"retry_rate": 0.4}, run_count=10, root_ids=(root,),
+    _enqueue_metric_units("week", {"retry_rate": 0.4}, run_count=10, root_ids=(root,),
                                llm=Extractor([gap]))
 
 
