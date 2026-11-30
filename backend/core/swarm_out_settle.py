@@ -823,6 +823,8 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
     out["funnel"] = swarm_out_record.funnel(row, rec, {**out, "files_done": files_done,
                                                        "result_final": _final(res)})
     out["person_decisions"] = swarm_out_record.person_decisions(rec, bool(row.get("dispatched_from")))
+    # read with the rest of this row, so a wake pass never pairs it with an older state
+    out["person_handled"] = swarm_out_record.person_handled(rec)
     return out
 
 
@@ -1072,6 +1074,7 @@ def _show_settled(r: dict, s: dict) -> None:
                                                    "code": s.get("code"), "files_done": True,
                                                    "result_final": True})
     r["person_decisions"] = swarm_out_record.person_decisions(rec, bool(r.get("dispatched_from")))
+    r["person_handled"] = swarm_out_record.person_handled(rec)
 
 
 def annotate(rows: list[dict], can_tell: bool = True) -> list[dict]:
@@ -1106,6 +1109,7 @@ def annotate(rows: list[dict], can_tell: bool = True) -> list[dict]:
                                "result_lost": d["result_lost"]}
                 r["note"] = d["note"]
                 r["funnel"], r["person_decisions"] = d["funnel"], d["person_decisions"]
+                r["person_handled"] = d["person_handled"]
                 r["cleanup_soon"] = idle is not None and idle >= hive_records.RETENTION_DAYS - REMIND_DAYS
                 continue
             s = _settle_now(r, d if d["settles"] else {**d, "verdict": "expired"}) \

@@ -27,6 +27,7 @@ from a request. Entries written before this record existed have only ``command``
 - ``judgment_pending``  — the agent landed commits and has not judged them yet
 - ``ask``               — the run's ask-person record (state open / keep / revert / reverted)
 - ``person_decisions``  — how many decisions the person made (None: an older record)
+- ``person_handled``    — when the person passed, discarded or stopped it, if that is the latest decision
 - ``funnel``            — the gates passed and the current one, for the run card
 - ``ask_person`` / ``answer_ask`` / ``reverted`` — the three steps of handing a landed
   result to the person
@@ -236,6 +237,28 @@ def person_decisions(rec: dict, by_agent: bool) -> Optional[int]:
         return None
     return sum(1 for e in entries(rec) if e.get("by") == "person" and e.get("decision") != "dispatch"
                and (by_agent or e.get("decision") in _STEERING))
+
+
+#: the person's decisions that pass (a pass, a landing by hand, keeping an asked result,
+#: settling an accepted run without its files), discard or stop a run: the session that
+#: answers for it is woken once about each (core/swarm_out_wake ``candidates``)
+_PERSON_HANDLED = ("accept", "land", "keep", "settle_without_files", "discard", "stop")
+
+
+def person_handled(rec: dict) -> Optional[str]:
+    """When the person passed, discarded or stopped the run, if that is its latest
+    decision (design 2026-11-30-session-dispatch-plan §4.4): the entry's ``at``, else None.
+    The product's own lines after it (the settle that follows a pass or a discard, files
+    placed) do not count; the person only steering the run (``said``, ``answer_wait``),
+    dispatching it or handing it to a new session (``adopt``) is not handling it, and any
+    later decision of the agent's ends it."""
+    for e in reversed(entries(rec)):
+        if e.get("by") == "product":
+            continue
+        if e.get("by") == "person" and e["decision"] in _PERSON_HANDLED:
+            return str(e.get("at") or "") or None
+        return None
+    return None
 
 
 def funnel(row: dict, rec: dict, d: dict) -> dict[str, Any]:

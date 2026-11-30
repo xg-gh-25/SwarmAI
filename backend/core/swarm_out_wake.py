@@ -11,7 +11,14 @@ it and that it has not seen gets one system message:
 
 - **needs it** (core/swarm_out_record.actionable): a result to review, land or judge, a
   stopped or expiring run, a wait of the agent's own class, a revert the person asked
-  for. An open ask (the person's), a running or a settled run do not wake anyone.
+  for. An open ask (the person's), a running or a settled run do not wake anyone, with
+  one exception: a run whose latest decision is the person passing, discarding or
+  stopping it (core/swarm_out_record ``person_handled``, on the row; design
+  2026-11-30-session-dispatch-plan §4.4) wakes its owner while the owner has not seen
+  the run since that decision, so once per decision: once its seen record holds a state
+  of the run after the decision, ``person_told.json`` keeps that, and a later change (its
+  Hive stopping, the run released) wakes no one. It never counts towards a re-wake or a
+  Needs You item. A decision the agent made itself wakes no one.
 - **not seen**: the run's follow fingerprint differs from the session's seen record
   (core/swarm_out_follow ``digest``); the woken turn's own digest marks it seen, so one
   change wakes the session once.
@@ -131,23 +138,104 @@ def wake_metadata(data: Optional[dict[str, Any]], ids: list[str], kind: str) -> 
 
 
 def candidates(data: Optional[dict[str, Any]]) -> dict[str, list[str]]:
-    """Each live session that answers for runs -> the dispatch ids of its runs that need it now."""
+    """Each live session that answers for runs -> the dispatch ids of its runs that need it
+    now: ``actionable``, or handled by the person in a state it has not seen
+    (``_person_handled_unseen``). Blocking (file reads)."""
+    return _candidates(data)[0]
+
+
+def _candidates(data: Optional[dict[str, Any]]) -> tuple[dict[str, list[str]], set[str]]:
+    """``candidates``, and the ids among them that only the person's decision put there:
+    those are never woken again nor counted (``_rewake``, ``rewake_due``)."""
     from core import swarm_out_record, swarm_run
     if not isinstance(data, dict):
-        return {}
+        return {}, set()
     asks = [a for a in data.get("asks") or [] if isinstance(a, dict)]
     out: dict[str, list[str]] = {}
-    for r in data.get("runs") or []:
-        owner = swarm_run.owner_of(r)
-        if not owner:
-            continue
-        if swarm_run.is_child(r):
-            found = swarm_run.lead(r.get("parent_run"))
-            if found is None or found.ended:
-                continue           # an ended run's children are closed by the Conductor
-        if swarm_out_record.actionable(r, asks) and swarm_out_record.owner_alive(r):
-            out.setdefault(owner, []).append(str(r.get("dispatch_id")))
-    return out
+    person_only: set[str] = set()
+    seen: dict[str, dict[str, str]] = {}
+    with _TOLD_LOCK:
+        told = _load_told()
+        before = dict(told)
+        for r in data.get("runs") or []:
+            owner = swarm_run.owner_of(r)
+            if not owner:
+                continue
+            if swarm_run.is_child(r):
+                found = swarm_run.lead(r.get("parent_run"))
+                if found is None or found.ended:
+                    continue           # an ended run's children are closed by the Conductor
+            did = str(r.get("dispatch_id"))
+            # on every row, actionable or not: an owner woken while the run was still
+            # actionable (a stopped run) has been told the decision all the same
+            person = _person_handled_unseen(r, owner, data, seen, told)
+            if swarm_out_record.actionable(r, asks):
+                if swarm_out_record.owner_alive(r):
+                    out.setdefault(owner, []).append(did)
+            elif person and swarm_out_record.owner_alive(r):
+                out.setdefault(owner, []).append(did)
+                person_only.add(did)
+        listed = {str(r.get("dispatch_id")) for r in data.get("runs") or [] if isinstance(r, dict)}
+        told = {k: v for k, v in told.items() if k in listed}
+        if told != before:
+            _save_told(told)
+    return out, person_only
+
+
+# ── the person's decisions (design 2026-11-30-session-dispatch-plan §4.4) ──────
+
+_TOLD_LOCK = threading.Lock()
+
+
+def _told_path():
+    from core import swarm_out
+    return swarm_out._state_dir() / "person_told.json"
+
+
+def _load_told() -> dict[str, str]:
+    """dispatch id -> the person's decision (``person_handled``) its owner has seen the run
+    after, in a state the digest showed it."""
+    try:
+        d = json.loads(_told_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in d.items() if isinstance(k, str) and isinstance(v, str)} \
+        if isinstance(d, dict) else {}
+
+
+def _save_told(d: dict[str, str]) -> None:
+    p = _told_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.parent / f".{p.name}.{secrets.token_hex(6)}.tmp"
+    tmp.write_text(json.dumps(d), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def _person_handled_unseen(r: dict, owner: str, data: dict[str, Any],
+                           seen: dict[str, dict[str, str]], told: dict[str, str]) -> bool:
+    """The person passed, discarded or stopped the run (its latest decision, the row's
+    ``person_handled``: read with the rest of the row, core/swarm_out_settle) and *owner*
+    has not seen the run since: its fingerprint differs from the owner's seen record
+    (*seen*: those read in this pass, by session), and the owner has not seen it in any
+    state after that decision (*told*, updated here: once the owner's seen record holds
+    the run's current state, the decision is told). Holds once per decision: a later
+    change to the run (its Hive stopping, released, started again) wakes no one, and the
+    re-wake count and Needs You never see it (``actionable`` alone decides those)."""
+    from core import swarm_out_follow
+    decided = r.get("person_handled")
+    if not isinstance(decided, str) or not decided:
+        return False
+    did = str(r.get("dispatch_id") or "")
+    if told.get(did) == decided:
+        return False
+    if r.get("state") == "unknown" and r.get("state_reason") != "no_session_id":
+        return False          # the digest leaves it out until its Hive answers: no wake yet
+    if owner not in seen:
+        seen[owner] = swarm_out_follow._load_seen(owner)
+    if seen[owner].get(did) == swarm_out_follow._hash(swarm_out_follow.fingerprint(r, data)):
+        told[did] = decided   # it has seen the run as it is after the decision
+        return False
+    return True
 
 
 async def _idle(router: Any, session: str) -> bool:
@@ -318,7 +406,7 @@ async def wake_sessions(router: Any = None) -> list[str]:
         rows = {str(r.get("dispatch_id")): r for r in (data or {}).get("runs") or [] if isinstance(r, dict)}
         woken: list[str] = []
         # session lookups and file reads: off the event loop
-        cands = await asyncio.to_thread(candidates, data)
+        cands, person_only = await asyncio.to_thread(_candidates, data)
         needing = {d for ids in cands.values() for d in ids}
         for session, ids in cands.items():
             if len(woken) >= MAX_WAKES_PER_PASS:
@@ -330,7 +418,10 @@ async def wake_sessions(router: Any = None) -> list[str]:
             if not unseen:
                 # it saw these already: woken again only once one stayed unchanged for
                 # REWAKE_AFTER_S, at most MAX_REWAKES times (module doc)
-                if await _rewake(router, session, ids, rows, data, needing):
+                # never about a run only the person's decision made a candidate: it
+                # wakes once (``_person_handled_unseen``)
+                if await _rewake(router, session, [i for i in ids if i not in person_only],
+                                 rows, data, needing):
                     woken.append(session)
                 continue
             if not await _idle(router, session):
