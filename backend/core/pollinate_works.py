@@ -526,10 +526,14 @@ def _guard(guard: Any) -> Optional[dict]:
 
 
 def _fail_counts(findings: list[dict]) -> dict[str, int]:
+    """check -> how many fail-level texts or elements; a grouped craft finding (font_floor) counts its
+    ``count``, the same rule as the skill's work.py, so the overlay's numbers do not drop with grouping."""
     out: dict[str, int] = {}
     for f in findings:
         if f["level"] == "fail":
-            out[f["check"]] = out.get(f["check"], 0) + 1
+            n = f.get("count")
+            n = n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 1
+            out[f["check"]] = out.get(f["check"], 0) + n
     return out
 
 

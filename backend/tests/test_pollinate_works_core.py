@@ -292,3 +292,11 @@ def test_work_view_reads_the_brief_through_the_bounded_reader(ws, monkeypatch):
     monkeypatch.setattr(pw, "_read_bounded", lambda p, limit, **kw: calls.append((p.name, limit, kw)) or real(p, limit, **kw))
     assert pw.work_view(ws, "Projects/P/assets/d")["brief"] == "who: x"
     assert ("brief.md", pw.MAX_BRIEF_BYTES, {"truncate": True}) in calls
+
+
+def test_fail_counts_sum_a_grouped_finding():
+    """a font_floor finding groups texts of one cause and carries count: the overlay counts texts, not findings"""
+    from core import pollinate_works as pw
+    findings = [{"check": "font_floor", "level": "fail", "count": 5}, {"check": "font_floor", "level": "warn", "count": 9},
+                {"check": "overlap", "level": "fail"}, {"check": "overlap", "level": "fail", "count": "x"}]
+    assert pw._fail_counts(findings) == {"font_floor": 5, "overlap": 2}

@@ -289,7 +289,17 @@ PROBE_JS = r"""
     }
     return parts;
   };
-  const inferRole = (el) => {
+  // A letter-spaced (>= 0.05em) or CSS-uppercased short text is styled as a label (an eyebrow, a kicker), even
+  // without a label class; a running footer, page number, source or note line is a caption.
+  const CAPTION_PARTS = ['caption', 'cap', 'foot', 'footer', 'footnote', 'page', 'pagenum', 'folio', 'source', 'note'];
+  const LABEL_PARTS = ['label', 'lbl', 'tag', 'badge', 'eyebrow', 'kicker', 'chip'];
+  const LABEL_MAX_CHARS = 40;
+  const styledAsLabel = (cs, text) => {
+    if (text.replace(/\s/g, '').length > LABEL_MAX_CHARS) { return false; }
+    const fs = parseFloat(cs.fontSize) || 0, ls = parseFloat(cs.letterSpacing) || 0;
+    return cs.textTransform === 'uppercase' || (fs > 0 && ls >= 0.05 * fs);
+  };
+  const inferRole = (el, cs, text) => {
     const decl = closestIn(el, '[data-role]');
     if (decl) {
       const v = (decl.getAttribute('data-role') || '').trim().toLowerCase();
@@ -303,8 +313,10 @@ PROBE_JS = r"""
     if (tag === 'H1' || tag === 'H2' || parts.has('title') || parts.has('headline')) {
       return 'title';
     }
-    if (tag === 'FIGCAPTION' || parts.has('caption')) { return 'caption'; }
-    if (tag === 'LABEL' || ['label', 'tag', 'badge', 'eyebrow', 'kicker', 'chip'].some((p) => parts.has(p))) {
+    if (tag === 'FIGCAPTION' || tag === 'SMALL' || closestIn(el, 'footer') || CAPTION_PARTS.some((p) => parts.has(p))) {
+      return 'caption';
+    }
+    if (tag === 'LABEL' || LABEL_PARTS.some((p) => parts.has(p)) || styledAsLabel(cs, text)) {
       return 'label';
     }
     return null;
@@ -385,7 +397,7 @@ PROBE_JS = r"""
     const color = parseColor(cs.color);
     addColor(color, 'text', chars);
     texts.push({
-      text: text, role: inferRole(owner),
+      text: text, role: inferRole(owner, cs, text),
       font_px: r1(fontPx), lines: lineBoxes.length, nowrap: nowrapOf(owner, cs),
       box: rel({left: L, top: T, width: R - L, height: B - T}),
       container: cont === root ? [0, 0, r1(W), r1(H)] : rel(cont.getBoundingClientRect()),
@@ -685,15 +697,22 @@ def _finding(sl: _Slide, check: str, msg: str, where: str) -> dict:
 # the checks
 # --------------------------------------------------------------------------
 
+FONT_FLOOR_EXAMPLES = 3
+_HAS_WORD = re.compile(r"[^\W_]")   # a letter, a digit or a CJK character
+
+
 def _check_font_floor(sl: _Slide) -> list[dict]:
+    """One finding per cause: the texts of one role at one size below one floor on a slide, with how many
+    (``count``) and up to FONT_FLOOR_EXAMPLES of them. A text with no letter, digit or CJK character (an arrow,
+    a bullet glyph) is not judged: it is not read as text."""
     cfg = sl.cfg
     short = min(sl.W, sl.H)
     titles = [t["font_px"] for t in sl.texts if t["role"] == "title"]
     anchor = max(titles) if titles else None
-    out = []
+    groups: dict = {}
     for t in sl.texts:
         role = t["role"]
-        if role not in cfg["font_canvas_ratio"]:
+        if role not in cfg["font_canvas_ratio"] or not _HAS_WORD.search(t["text"]):
             continue
         floor_canvas = cfg["font_canvas_ratio"][role] * short
         floor_anchor = cfg["font_anchor_ratio"].get(role, 0) * anchor if anchor else 0.0
@@ -705,10 +724,19 @@ def _check_font_floor(sl: _Slide) -> list[dict]:
             else:
                 why = (f"{cfg['font_canvas_ratio'][role]:g} of the canvas short side "
                        f"({short:g}px)")
-            out.append(_finding(sl, "font_floor",
-                                f"{role} text is {t['font_px']:g}px; the floor here is "
-                                f"{floor:.1f}px ({why}). Make it larger (字太小).",
-                                _short(t["text"])))
+            groups.setdefault((role, t["font_px"], round(floor, 1), why), []).append(_short(t["text"]))
+    out = []
+    for (role, px, floor, why), texts in groups.items():
+        n = len(texts)
+        what = f"{role} text is" if n == 1 else f"{n} {role} texts are"
+        where = "; ".join(texts[:FONT_FLOOR_EXAMPLES])
+        if n > FONT_FLOOR_EXAMPLES:
+            where += f" (+{n - FONT_FLOOR_EXAMPLES} more)"
+        f = _finding(sl, "font_floor",
+                     f"{what} {px:g}px; the floor here is {floor:.1f}px ({why}). Make it larger (字太小).",
+                     where)
+        f["count"] = n
+        out.append(f)
     return out
 
 
@@ -1021,7 +1049,8 @@ def evaluate(measure: dict, canvas: dict | None = None, config: dict | None = No
     raise ValueError). ``reference``: a measurement of a reference deck; when
     given, type scale, margins and palette drift are reported.
 
-    Each finding is ``{"slide", "check", "level", "msg", "where"}``.
+    Each finding is ``{"slide", "check", "level", "msg", "where"}``; a font_floor finding stands for every
+    text of one role at one size on a slide and also carries ``count`` (how many texts; ``where`` names a few).
     Raises ValueError when the measure, the canvas or the config is invalid.
     """
     cfg = merge_config(config)

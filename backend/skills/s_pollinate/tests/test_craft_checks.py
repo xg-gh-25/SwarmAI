@@ -63,7 +63,7 @@ def test_bad_fixture_triggers_only_its_check(check):
     assert findings, f"bad_{check}.json gave no findings"
     assert checks_of(findings) == {check}, findings
     for f in findings:
-        assert set(f) == {"slide", "check", "level", "msg", "where"}
+        assert set(f) == {"slide", "check", "level", "msg", "where"} | ({"count"} if check == "font_floor" else set())
         assert f["slide"] == measure["slide"]
         assert f["level"] == "fail"
         assert f["msg"] and isinstance(f["where"], str)
@@ -105,9 +105,10 @@ def test_font_floor_scales_with_canvas():
     big["w"], big["h"] = 3840, 2160
     floors = [f for f in cc.evaluate(big, None) if f["check"] == "font_floor"]
     # title/subtitle/body floor 0.022 x 2160 = 47.5 px, label 0.0167 x 2160 = 36.1 px:
-    # every text of good.json but the 72 px title is below its 4K floor
-    assert sorted(f["where"] for f in floors) == sorted(
-        t["text"] for t in good["texts"] if t["role"] != "title")
+    # every text of good.json but the 72 px title is below its 4K floor; the two 30 px body texts are one cause
+    small = [t["text"] for t in good["texts"] if t["role"] != "title"]
+    assert sum(f["count"] for f in floors) == len(small) and len(floors) == 3
+    assert all(any(text in f["where"] for f in floors) for text in small)
     assert all("47.5px" in f["msg"] or "36.1px" in f["msg"] for f in floors)
     # The floor also follows the largest title on the slide.
     huge_title = copy.deepcopy(good)
@@ -489,3 +490,51 @@ def test_probe_scopes_to_slide_and_scale(probe_page):
 
     with pytest.raises(Exception, match="no slide"):
         probe_page.evaluate(cc.PROBE_JS, "s-ffff")
+
+
+# ------------------------------------------------- font_floor: one finding per cause
+
+def _slide_with(texts):
+    m = load("good.json")
+    m["texts"] = m["texts"][:1] + texts   # keep the title
+    return m
+
+
+def _text(text, px, role="body", top=400):
+    return {"text": text, "role": role, "font_px": px, "lines": 1, "nowrap": False,
+            "box": [160, top, 600, px * 1.3], "container": [0, 0, 1920, 1080], "chars": len(text.replace(" ", "")),
+            "color": "#1a1a2e"}
+
+
+def test_font_floor_groups_texts_of_one_cause():
+    texts = [_text(f"Point {i}", 14, top=300 + 60 * i) for i in range(5)] + [_text("Note", 12, top=700)]
+    hits = [f for f in cc.evaluate(_slide_with(texts), None) if f["check"] == "font_floor"]
+    by_px = {f["msg"].split("px")[0].split()[-1]: f for f in hits}
+    assert set(by_px) == {"14", "12"}
+    assert by_px["14"]["count"] == 5 and by_px["14"]["msg"].startswith("5 body texts are 14px")
+    assert by_px["14"]["where"] == "Point 0; Point 1; Point 2 (+2 more)"
+    assert by_px["12"]["count"] == 1 and by_px["12"]["msg"].startswith("body text is 12px")
+
+
+def test_font_floor_skips_texts_without_a_word():
+    texts = [_text("→", 11, top=500), _text("▼ ↺ •", 11, top=560), _text("第3步", 11, top=620)]
+    hits = [f for f in cc.evaluate(_slide_with(texts), None) if f["check"] == "font_floor"]
+    assert [f["where"] for f in hits] == ["第3步"]
+
+
+def test_work_fail_counts_sum_grouped_findings():
+    sys.path.insert(0, str(SCRIPT.parent))
+    import work
+    grouped = [{"slide": "s-1", "check": "font_floor", "level": "fail", "count": 5},
+               {"slide": "s-1", "check": "overlap", "level": "fail"},
+               {"slide": "s-1", "check": "font_floor", "level": "fail", "count": True}]
+    assert work._fail_counts(grouped) == {("s-1", "font_floor"): 6, ("s-1", "overlap"): 1}
+
+
+def test_probe_reads_roles_from_styling(probe_page):
+    m = probe_page.evaluate(cc.PROBE_JS, "s-7a8b")
+    assert by_text(m, "CHAPTER ONE")["role"] == "label"          # letter-spaced eyebrow
+    assert by_text(m, "pipeline")["role"] == "label"             # CSS text-transform: uppercase
+    assert by_text(m, "AI-NATIVE TRANSFORMATION")["role"] == "caption"   # inside <footer>
+    assert by_text(m, "03 / 19")["role"] == "caption"            # page-no class
+    assert by_text(m, "BMS 2.0")["role"] == "body"               # capitals in the text alone are not a label

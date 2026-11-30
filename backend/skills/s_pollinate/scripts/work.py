@@ -1332,13 +1332,21 @@ NEVER_CARRIED = {"craft"}    # the checks could not judge the slide: not somethi
 
 
 def _fail_counts(findings: list) -> dict:
-    """(slide, check) -> how many fail-level findings (carried ones count as fails)."""
+    """(slide, check) -> how many fail-level texts or elements (carried ones count as fails); a grouped
+    finding counts its ``count``, so grouping never hides that an edit added one more small text."""
     counts: dict = {}
     for f in findings or []:
         if f.get("slide") and (f.get("level") == "fail" or f.get("carried")):
             key = (f["slide"], f.get("check"))
-            counts[key] = counts.get(key, 0) + 1
+            counts[key] = counts.get(key, 0) + _finding_count(f)
     return counts
+
+
+def _finding_count(f: dict) -> int:
+    """how many texts or elements a finding stands for: craft checks group one cause into one finding with a
+    ``count`` (font_floor), every other finding is one"""
+    n = f.get("count")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 1
 
 
 def _base_counts(wdir: Path, base):
