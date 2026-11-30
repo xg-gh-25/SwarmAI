@@ -131,6 +131,11 @@ elif [ -x "${VENV_PYTHON}" ]; then
     echo "[swarmai-backend] ada: $(which ada 2>/dev/null || echo 'NOT FOUND')"
 
     cd "${BACKEND_DIR}"
+    # A source start: the App index is not committed (it hashes every file an App
+    # declares), so render it from this tree first. The backend never rebuilds it
+    # (core/app_registry); a failure stops the start here (set -e). The binary above
+    # carries the one its build rendered.
+    "${VENV_PYTHON}" scripts/generate_app_registry.py --index-only
     exec caffeinate -i "${VENV_PYTHON}" -m uvicorn main:app \
         --host 127.0.0.1 \
         --port "${DAEMON_PORT}" \

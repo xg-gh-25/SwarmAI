@@ -582,20 +582,6 @@ def test_inv8b_tracked_file_is_scanned_even_when_an_ignore_rule_matches(scan_tre
         assert kind in r.stdout, (kind, r.stdout)
 
 
-def test_the_generated_app_index_is_not_secret_scanned_but_its_siblings_are():
-    """apps_index.json holds a sha256 per packaged file; each regeneration made new
-    'Hex High Entropy' findings and blocked CI. Only that generated file is skipped."""
-    import importlib.util
-    import re
-    spec = importlib.util.spec_from_file_location("security_scan_mod", SCAN_PY)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    pattern = re.compile(mod.SECRETS_EXCLUDE_RE)
-    assert pattern.search("backend/generated/apps_index.json")
-    assert not pattern.search("backend/generated/app_bindings.py")
-    assert not pattern.search("backend/apps/pollinate/app.json")
-
-
 # ── content hashes (provenance digests, upstream pins, SRI) are not secrets; the same
 #    values in any other shape still are. The values are made here, not written out: a
 #    literal digest in this file would itself be a scan finding.

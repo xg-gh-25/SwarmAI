@@ -66,6 +66,14 @@ if [ -x "${VENV_PYTHON}" ]; then
     echo "[hive] PATH: ${PATH}"
 
     cd "${BACKEND_DIR}"
+    # A Hive started from a source checkout (hive/setup.sh clones the repo) has no App
+    # index: it is not committed (it hashes every file an App declares), so render it from
+    # this tree on every start. A release package carries the one hive/release.sh rendered,
+    # and its BUILD.json (core/build_identity) is what tells the two apart. The backend
+    # never rebuilds it (core/app_registry); a failure stops the start here (set -e).
+    if [ ! -f "${SCRIPT_DIR}/../BUILD.json" ]; then
+        "${VENV_PYTHON}" scripts/generate_app_registry.py --index-only
+    fi
     # Bind to 127.0.0.1 — Caddy reverse-proxies locally.
     # Never bind 0.0.0.0: if Caddy crashes, backend would be directly exposed.
     exec "${VENV_PYTHON}" -m uvicorn main:app \

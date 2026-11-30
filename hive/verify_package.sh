@@ -82,6 +82,7 @@ check "^backend/routers/"              "routers/ module"
 check "^backend/skills/"               "skills/ directory"
 check "^backend/context/"              "context/ templates"
 check "^backend/hive/"                 "hive/ module (provisioner, etc.)"
+check "^backend/generated/apps_index.json$" "generated App index (hive/release.sh renders it)"
 
 echo ""
 echo "Frontend:"

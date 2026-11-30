@@ -2,10 +2,13 @@
 
 The source manifests are build inputs; runtime reads one immutable generated index and
 never scans manifests. Pollinate remains catalog-only and exposes no lifecycle action.
+The index is not committed (it hashes every file an App declares), so every test here
+renders it from the tree instead of reading a file on disk.
 """
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -14,20 +17,59 @@ from fastapi.testclient import TestClient
 
 from core.app_registry import AppRegistry, UpstreamSource, UpstreamSourceEntry
 from routers.apps import create_router
-from scripts.generate_app_registry import _validate_binding_sources, render_outputs
+from scripts.generate_app_registry import (
+    COMMITTED_OUTPUTS,
+    OUTPUT_INDEX,
+    _validate_binding_sources,
+    main,
+    render_outputs,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _index_text() -> str:
+    return render_outputs(ROOT)[OUTPUT_INDEX]
+
+
+def _index_payload() -> dict:
+    return json.loads(_index_text())
+
+
+def _write_index(tmp_path: Path) -> Path:
+    index = tmp_path / "apps_index.json"
+    index.write_text(_index_text(), encoding="utf-8")
+    return index
+
+
 def test_generated_app_outputs_are_fresh() -> None:
     expected = render_outputs(ROOT)
-    for relative, content in expected.items():
-        assert (ROOT / relative).read_text(encoding="utf-8") == content, relative
+    assert set(expected) == {*COMMITTED_OUTPUTS, OUTPUT_INDEX}
+    for relative in COMMITTED_OUTPUTS:
+        assert (ROOT / relative).read_text(encoding="utf-8") == expected[relative], relative
+    # The index is generated where it is used, never compared with a committed copy:
+    # what keeps it right is that the same tree always renders the same bytes.
+    assert render_outputs(ROOT)[OUTPUT_INDEX] == expected[OUTPUT_INDEX]
+
+
+def test_generator_check_ignores_the_index_and_index_only_writes_just_it(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    assert main(["--index-only", "--root", str(ROOT), "--out-root", str(out)]) == 0
+    written = sorted(p.relative_to(out) for p in out.rglob("*") if p.is_file())
+    assert written == [OUTPUT_INDEX]
+    assert (out / OUTPUT_INDEX).read_text(encoding="utf-8") == _index_text()
+    # --check reads only the four committed outputs: a stale index does not fail it,
+    # a stale committed output does.
+    assert main(["--root", str(ROOT), "--out-root", str(out)]) == 0
+    (out / OUTPUT_INDEX).write_text("{}\n", encoding="utf-8")
+    assert main(["--check", "--root", str(ROOT), "--out-root", str(out)]) == 0
+    (out / COMMITTED_OUTPUTS[0]).write_text("stale\n", encoding="utf-8")
+    assert main(["--check", "--root", str(ROOT), "--out-root", str(out)]) == 1
 
 
 def test_generated_index_has_pollinate_and_no_lifecycle_controls() -> None:
-    payload = json.loads((ROOT / "backend/generated/apps_index.json").read_text())
+    payload = _index_payload()
     assert payload["schema_version"] == 1
     apps = {app["app_id"]: app for app in payload["apps"]}
     assert apps["pollinate"]["evidence_state"] == "catalog-only"
@@ -36,10 +78,7 @@ def test_generated_index_has_pollinate_and_no_lifecycle_controls() -> None:
 
 
 def test_apps_api_is_read_only_and_reports_all_profiles(tmp_path: Path) -> None:
-    source = ROOT / "backend/generated/apps_index.json"
-    index = tmp_path / "apps_index.json"
-    index.write_bytes(source.read_bytes())
-    registry = AppRegistry(index)
+    registry = AppRegistry(_write_index(tmp_path))
     app = FastAPI()
     app.include_router(create_router(registry), prefix="/api/apps")
     client = TestClient(app)
@@ -72,7 +111,37 @@ def test_registry_loads_index_once_without_manifest_scan(tmp_path: Path) -> None
     assert registry.list_apps() == ()
 
 
-def test_main_application_mounts_read_only_apps_api(client) -> None:
+def test_registry_without_an_index_fails_by_name(tmp_path: Path) -> None:
+    registry = AppRegistry(tmp_path / "apps_index.json")
+    with pytest.raises(RuntimeError, match="generate_app_registry.py --index-only"):
+        registry.list_apps()
+
+
+@pytest.mark.parametrize(("script", "start"), [
+    ("dev.sh", "python main.py"),
+    ("desktop/scripts/dev-with-backend.sh", "python main.py"),
+    ("backend/channels/swarmai_backend.sh", "-m uvicorn main:app"),
+    ("hive/swarmai-hive.sh", "-m uvicorn main:app"),
+    ("backend/Makefile", "-m uvicorn main:app"),
+    ("hive/release.sh", 'tar czf "${PACKAGE_NAME}.tar.gz"'),
+])
+def test_every_source_start_and_the_hive_package_render_the_index_first(script: str, start: str) -> None:
+    """The index is not committed, so each place that starts the backend from a source
+    tree, and the Hive package, renders it before the start (or the archive)."""
+    text = (ROOT / script).read_text(encoding="utf-8")
+    render = re.search(r'generate_app_registry\.py"? --index-only', text)
+    assert render is not None, script
+    assert start in text and render.start() < text.rindex(start), script
+
+
+def test_main_application_mounts_read_only_apps_api(client, tmp_path, monkeypatch) -> None:
+    from core.app_registry import app_registry
+
+    # The process-wide registry reads backend/generated/apps_index.json, which only a build
+    # or a source start writes: point it at the index rendered from this tree.
+    monkeypatch.setattr(app_registry, "_index_path", _write_index(tmp_path))
+    monkeypatch.setattr(app_registry, "_index", None)
+    monkeypatch.setattr(app_registry, "_by_id", None)
     response = client.get("/api/apps")
     assert response.status_code == 200
     apps = {app["app_id"]: app for app in response.json()["apps"]}
@@ -186,7 +255,7 @@ def test_provenance_outside_canonical_package_path_is_rejected(tmp_path: Path) -
 
 def test_source_tier_derived_for_all_four_apps() -> None:
     """Verify source tiers for Pollinate and the four external canaries."""
-    payload = json.loads((ROOT / "backend/generated/apps_index.json").read_text())
+    payload = _index_payload()
     apps_by_id = {app["app_id"]: app for app in payload["apps"]}
 
     # Pollinate: no provenance, source_tier=built-in
@@ -218,10 +287,7 @@ def test_source_tier_derived_for_all_four_apps() -> None:
 
 def test_upstream_source_included_in_api_response(tmp_path: Path) -> None:
     """Verify upstream_source is serialized in the API response for external apps."""
-    source = ROOT / "backend/generated/apps_index.json"
-    index = tmp_path / "apps_index.json"
-    index.write_bytes(source.read_bytes())
-    registry = AppRegistry(index)
+    registry = AppRegistry(_write_index(tmp_path))
     app = FastAPI()
     app.include_router(create_router(registry), prefix="/api/apps")
     client = TestClient(app)
@@ -272,7 +338,7 @@ def test_upstream_source_types_model_validation() -> None:
 
 def test_pptx_maker_all_profiles_blocked() -> None:
     """PPTX-maker has all resources unsupported, so all profiles are blocked."""
-    payload = json.loads((ROOT / "backend/generated/apps_index.json").read_text())
+    payload = _index_payload()
     apps_by_id = {app["app_id"]: app for app in payload["apps"]}
 
     pptx = apps_by_id["pptx-maker"]

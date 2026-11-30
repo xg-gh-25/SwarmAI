@@ -124,6 +124,11 @@ _start_backend() {
     source .venv/bin/activate
     uv sync --group dev
     _bundle_grammars
+    # The App index is not committed (it hashes every file an App declares): render it from
+    # this tree before every start. The backend reads it and never rebuilds it, so a start
+    # without it fails (core/app_registry) — stop here instead.
+    python scripts/generate_app_registry.py --index-only \
+        || { _err "App index not generated (backend/scripts/generate_app_registry.py)"; return 1; }
 
     # Start in background, log to separate dev file (don't clobber daemon's backend.log)
     # SWARMAI_MODE=dev prevents channel gateway startup (avoids Slack Socket Mode conflict

@@ -93,6 +93,9 @@ def test_desktop_build_wires_and_bundles_execution_attestation() -> None:
     bundle = (root / "desktop/src-tauri/tauri.bundle.conf.json").read_text(encoding="utf-8")
     verifier = (root / "scripts/verify_installer.sh").read_text(encoding="utf-8")
     assert "generate_app_registry.py --check" in build
+    # The index is not committed: the build renders it before it bundles or attests it.
+    assert build.index("generate_app_registry.py --index-only") < build.index(
+        "generated/apps_index.json', 'generated'")
     assert "npm run build" in prebuild
     assert prebuild.index("npm run build") < prebuild.index("generate_app_execution_releases.py")
     assert '"bundle-backend/app-execution-releases.json"' in bundle

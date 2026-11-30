@@ -315,6 +315,20 @@ numbered text options ("reply with a number"). Only this question.
      tests and review. The person may land them from the run's card; never send a landing
      in the person's name. A repository's `[hive_return] protected` adds paths to read
      with care; it cannot remove these.
+     A run never carries a generated file, in any repository (a file the repository's own
+     generator writes from its sources: its header or the repository's guidance names the
+     generator). When the run's commits change one, land by hand without it (below: keep
+     this machine's version of that file, `git checkout <the branch's tip> -- <path>` in the
+     worktree, or `git rm <path>` when the run added it), then, as part of qualifying the
+     landing, run the repository's own generator there and commit what it writes on the
+     tree that landed, and name the file with `--dropped`. That generator is the landed
+     tree's, so its output matches the landed sources: when the run changed the generator
+     or code it imports, it runs Hive-written code here like the tests do, so read that
+     diff first and say in `--why` what it changes. `return-land` itself never runs a
+     generator: it builds the commit from git objects so that nothing a Hive wrote runs
+     here before the landing is qualified. Lock files (`uv.lock`, `package-lock.json` and
+     the like) are not generated files in this sense: they record a dependency decision, so
+     they land with the change.
      When `return-land` answers a conflict (or a change larger than its review shows),
      land it by hand: `"$SWARM_BACKEND_BIN" py -m scripts.session_worktree create <repo>`,
      bring the run's commits in from the `refs/hive/...` ref it names (`git cherry-pick

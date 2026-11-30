@@ -110,6 +110,13 @@ class AppRegistry:
         with self._lock:
             if self._index is not None:
                 return
+            # Not committed: a build, a package or a source start writes it. A start that
+            # skipped that fails here, by name, and never falls back to a manifest scan.
+            if not self._index_path.is_file():
+                raise RuntimeError(
+                    f"generated App index missing: {self._index_path}; write it with "
+                    "`python backend/scripts/generate_app_registry.py --index-only`"
+                )
             raw = json.loads(self._index_path.read_text(encoding="utf-8"))
             index = AppIndex.model_validate(raw)
             by_id = {app.app_id: app for app in index.apps}

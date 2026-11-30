@@ -2,7 +2,17 @@
 
 Key public symbols:
 - ``render_outputs`` — pure deterministic generation used by tests and builds.
-- ``main`` — write outputs or fail when committed generated files are stale.
+- ``COMMITTED_OUTPUTS`` — the four outputs kept in git; ``--check`` compares only these.
+- ``main`` — write outputs, write only the index, or fail when committed files are stale.
+
+The App index (``OUTPUT_INDEX``) is not committed: it holds a sha256 over every file an
+App declares, so any edit to one moves it, and no commit, rebase or merge keeps it fresh.
+It is written where it is used, from the tree being built or started: the backend build
+(desktop/scripts/build-backend.sh), the Hive package (hive/release.sh) and the source
+starts (dev.sh, desktop/scripts/dev-with-backend.sh, backend/Makefile ``dev``, the macOS
+daemon's venv fallback backend/channels/swarmai_backend.sh, hive/swarmai-hive.sh, with
+``--index-only``). The runtime reads it, never rebuilds it, and fails by name when it is
+missing (core/app_registry).
 """
 from __future__ import annotations
 
@@ -31,6 +41,7 @@ OUTPUT_SCHEMA = Path("backend/generated/app_manifest.schema.json")
 OUTPUT_PROVENANCE_SCHEMA = Path("backend/generated/app_provenance.schema.json")
 OUTPUT_PY = Path("backend/generated/app_bindings.py")
 OUTPUT_TS = Path("desktop/src/generated/appBindings.ts")
+COMMITTED_OUTPUTS = (OUTPUT_SCHEMA, OUTPUT_PROVENANCE_SCHEMA, OUTPUT_PY, OUTPUT_TS)
 
 
 def _json_text(value: object) -> str:
@@ -347,23 +358,35 @@ def render_outputs(root: Path) -> dict[Path, str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="fail if generated files are stale")
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true",
+                      help="fail if a committed generated file is stale (the index is not "
+                           "committed, so it is not checked)")
+    mode.add_argument("--index-only", action="store_true",
+                      help="write only the App index (a source start or a package build)")
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2],
+                        help="the source tree the outputs are rendered from")
+    parser.add_argument("--out-root", type=Path, default=None,
+                        help="write under this tree instead of --root (a package staging tree)")
     args = parser.parse_args(argv)
     outputs = render_outputs(args.root)
-    stale: list[str] = []
-    for relative, content in outputs.items():
-        path = args.root / relative
-        if args.check:
-            if not path.is_file() or path.read_text(encoding="utf-8") != content:
-                stale.append(relative.as_posix())
-            continue
+    out_root = args.out_root if args.out_root is not None else args.root
+    if args.check:
+        stale = [
+            relative.as_posix() for relative in COMMITTED_OUTPUTS
+            if not (out_root / relative).is_file()
+            or (out_root / relative).read_text(encoding="utf-8") != outputs[relative]
+        ]
+        if stale:
+            print("stale generated App files: " + ", ".join(stale), file=sys.stderr)
+            return 1
+        return 0
+    selected = (OUTPUT_INDEX,) if args.index_only else tuple(outputs)
+    for relative in selected:
+        path = out_root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        path.write_text(outputs[relative], encoding="utf-8")
         print(f"generated {relative}")
-    if stale:
-        print("stale generated App files: " + ", ".join(stale), file=sys.stderr)
-        return 1
     return 0
 
 

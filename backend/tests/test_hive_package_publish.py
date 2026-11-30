@@ -47,7 +47,8 @@ def _verify(*args: str) -> subprocess.CompletedProcess:
 # the smallest package every structure check accepts
 BASE = ["VERSION", "BUILD.json", "backend/main.py", "backend/pyproject.toml", "backend/core/a.py",
         "backend/database/a.py", "backend/routers/a.py", "backend/skills/s_x/SKILL.md",
-        "backend/context/SOUL.md", "backend/hive/a.py", "desktop/dist/index.html",
+        "backend/context/SOUL.md", "backend/hive/a.py", "backend/generated/apps_index.json",
+        "desktop/dist/index.html",
         "desktop/dist/assets/a.js", "hive/swarmai-hive.sh", "hive/swarmai-hive.service",
         "hive/Caddyfile", "hive/bin/task-tools", "hive/replay-host.sh", "hive/seed/config-hive.json",
         *[f"hive/seed/context/{n}.md" for n in ("SWARMAI", "IDENTITY", "SOUL", "AGENT", "SELF")]]
@@ -57,6 +58,14 @@ def test_a_clean_package_passes_the_public_check(tmp_path):
     r = _verify("--public", str(_tar(tmp_path, BASE)))
     assert r.returncode == 0, r.stdout
     assert "✅ Seed holds only config + public context" in r.stdout
+
+
+def test_a_package_without_the_app_index_fails(tmp_path):
+    """The index is not committed: hive/release.sh renders it into the package, and a
+    package built without that step must not pass."""
+    r = _verify(str(_tar(tmp_path, [f for f in BASE if f != "backend/generated/apps_index.json"])))
+    assert r.returncode == 1, r.stdout
+    assert "generated App index" in r.stdout and "MISSING" in r.stdout
 
 
 @pytest.mark.parametrize("extra", [

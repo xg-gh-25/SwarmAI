@@ -35,9 +35,13 @@ case "$TARGET" in
   *-apple-darwin) APP_PROFILE="desktop-daemon" ;;
   *) APP_PROFILE="desktop-subprocess" ;;
 esac
+# The App index is not committed: the backend build writes it (build-backend.sh). Missing
+# means that build did not run on this tree, and an attestation needs the index it bundled.
+APPS_INDEX="$REPO_ROOT/backend/generated/apps_index.json"
+[ -f "$APPS_INDEX" ] || { echo "ERROR: $APPS_INDEX missing; the backend build writes it (desktop/scripts/build-backend.sh)" >&2; exit 1; }
 PY=python3; python3 -c '' >/dev/null 2>&1 || PY=python
 "$PY" "$REPO_ROOT/backend/scripts/generate_app_execution_releases.py" \
-  --apps-index "$REPO_ROOT/backend/generated/apps_index.json" \
+  --apps-index "$APPS_INDEX" \
   --install-manifest "$INSTALL_MANIFEST" \
   --profile "$APP_PROFILE" \
   --frontend-dir "$PROJECT_ROOT/dist" \

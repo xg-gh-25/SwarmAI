@@ -55,6 +55,7 @@ test-ci:
 
 ## Start backend in dev mode
 dev:
+	$(PYTHON) scripts/generate_app_registry.py --index-only
 	$(PYTHON) -m uvicorn main:app --reload --port 8000
 
 ## Show this help

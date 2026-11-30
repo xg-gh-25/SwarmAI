@@ -46,6 +46,11 @@ _start_backend() {
     python scripts/bundle_tree_sitter_grammars.py generated/tree_sitter_grammars --deadline 120 \
         || echo "[swarm] ⚠️  tree-sitter grammars not bundled: code intel uses its regex path for the missing languages"
 
+    # The App index is not committed (it hashes every file an App declares): render it from
+    # this tree before every start. The backend never rebuilds it (core/app_registry), so a
+    # failure stops the start here (set -e).
+    python scripts/generate_app_registry.py --index-only
+
     # SWARMAI_DEV_ORIGINS=1: the Vite UI's origin (localhost:1420) is an App origin for
     # CORS and the Origin guard (backend/core/app_origins.py); production has none. It
     # changes nothing else (DEBUG=true would also turn on uvicorn reload and /api/dev).

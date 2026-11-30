@@ -355,9 +355,9 @@ _SOURCE_SCAN_SUITES = (
 _NOT_SOURCE_SCANS = ("backend/tests/test_skill_python.py",
                      "backend/tests/test_pipeline_v1_acceptance_matrix.py")
 # The generated App index hashes every file an App declares (backend/apps/*/app.json
-# "source"), frontend files included: a change to one leaves the index stale and the
-# packaged build fails on it (af8274c5e edited PollinateOverlay.tsx, 10-27). No import
-# edge reaches the freshness test, so select it by path.
+# "source"), frontend files included, and the generator refuses a declared source that is
+# gone or no longer binds: a change to one changes what the build renders, and only the
+# App registry tests render it. No import edge reaches them, so select them by path.
 _APP_INDEX_SUITES = ("backend/tests/test_app_registry.py",)
 
 

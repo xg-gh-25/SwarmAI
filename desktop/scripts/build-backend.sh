@@ -147,9 +147,16 @@ echo "Installing dependencies with uv (locked)..."
 uv sync --extra dev
 
 # App Platform Phase A: generated bindings/index are build inputs, never a runtime
-# filesystem discovery fallback. Check the SOURCE tree after dependencies exist so
-# a stale manifest cannot be packaged under an old catalog or binding attestation.
+# filesystem discovery fallback. The App index is not committed (it hashes every file an
+# App declares, so no commit keeps it fresh): write it from the SOURCE tree after the
+# dependencies exist, then check the four committed outputs there, so a stale manifest
+# cannot be packaged under an old catalog or binding attestation. The copy above holds only
+# what git ships, so the index is copied into it for PyInstaller's datas below, and
+# pre-build.sh reads the source tree's copy after the build.
+python scripts/generate_app_registry.py --index-only --root "$PROJECT_ROOT/.."
 python scripts/generate_app_registry.py --check --root "$PROJECT_ROOT/.."
+mkdir -p generated
+cp "$BACKEND_DIR/generated/apps_index.json" generated/apps_index.json
 
 # The release gate binds an eval report to the eval's own source files
 # (eval_runner.compute_code_digest). A packaged daemon has none, so hash them here,

@@ -127,6 +127,17 @@ rsync -a --files-from="${BACKEND_LIST}" "${PROJECT_ROOT}/" "${STAGING}/"
 echo "[release]   backend files: $(wc -l < "${BACKEND_LIST}" | tr -d ' ')"
 rm -f "${BACKEND_LIST}"
 
+# The App index is not committed (it hashes every file an App declares, so no commit keeps
+# it fresh), so the list above leaves it out: render it from this checkout into the staging
+# tree. The generator imports the backend's own code, so it runs with the backend's
+# dependencies (its .venv when there is one; CI puts that venv first on PATH). A failure
+# aborts the package (set -e): a Hive without the index cannot serve its App catalog.
+echo "[release] Generating the App index..."
+APP_INDEX_PY="${PROJECT_ROOT}/backend/.venv/bin/python"
+[ -x "${APP_INDEX_PY}" ] || APP_INDEX_PY="python3"
+"${APP_INDEX_PY}" "${PROJECT_ROOT}/backend/scripts/generate_app_registry.py" --index-only \
+    --root "${PROJECT_ROOT}" --out-root "${STAGING}"
+
 echo "[release] Copying pre-built frontend..."
 mkdir -p "${STAGING}/desktop/dist"
 rsync -a "${PROJECT_ROOT}/desktop/dist/" "${STAGING}/desktop/dist/"
