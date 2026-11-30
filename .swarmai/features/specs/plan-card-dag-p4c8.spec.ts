@@ -1,0 +1,74 @@
+import { test, expect, type Page, type Route } from '@playwright/test';
+import { freshTab, tabList, view } from './chat-helpers';
+
+// A dispatch-many of two packages draws ONE plan card in the chat, from the records the
+// call left (design docs/design/2026-11-30-plan-dag-in-chat.md §6.4): the scripted model's
+// Bash call (fixtures/model/scripts/plan-card.yaml) stands in for the CLI, the sandbox
+// having no Hive, and keeps the plan and its two dispatch log rows; the backend draws the
+// card and answers GET /swarm-out/plans?plan= itself. Only the runs answer is stubbed
+// (no Hive to ask): a node opens its big card, and J walks to the other package.
+const PLAN = 'pl_0a1b2c3d';
+const TITLE = 'Trust boundary r6';
+const TITLES: Record<string, string> = { W1: 'Caller credentials, log only', W2: 'Gates read the system record' };
+const IDS: Record<string, string> = { W1: 'so_00000000a001', W2: 'so_00000000a002' };
+
+function row(sid: string, wp: string) {
+  const sent = new Date(Date.now() - 2 * 60_000).toISOString();
+  const id = IDS[wp];
+  return {
+    dispatch_id: id, hive_id: 'h1', hive: 'explorer', session_id: `hs-${id}`, title: `${wp} · ${TITLES[wp]}`,
+    origin: 'swarm-out', sent_at: sent, state: 'running', state_reason: 'streaming', stage: 'running',
+    actions: [{ key: 'stop', primary: true }], why: null, result: null,
+    settle: { code: 'none', why_not: ['verdict'], settled: null },
+    project_agent: { brain: 'SwarmAI', mode: 'code-change', revision: 'r1', profile: null, acceptance: 'tests pass', returns: 'commits' },
+    dispatched_from: sid, owner_session: sid, needs_person: false, plan: PLAN, wp,
+  };
+}
+
+async function stubRuns(page: Page, sid: () => string | null) {
+  const json = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route((url) => url.pathname.endsWith('/api/swarm-out/runs'), (route) => {
+    const s = sid();
+    return json(route, { runs: s ? [row(s, 'W1'), row(s, 'W2')] : [], asks: [], answered: [], errors: [] });
+  });
+  await page.route((url) => url.pathname.endsWith('/api/swarm-out/fleet'), (route) => json(route, { hives: [] }));
+}
+
+test('a dispatch-many of two packages is one plan card in the chat, its nodes open their big cards', { tag: '@start:chat' }, async ({ page, request }) => {
+  test.setTimeout(150_000);
+  let sid: string | null = null;
+  await stubRuns(page, () => sid);
+  const { input } = await freshTab(page);
+  await input.fill('plan card walk [fm:plan-card]');
+  await input.press('Enter');
+  await expect(view(page)('turn-answer').last()).toContainText('Both packages went out as one plan', { timeout: 60_000 });
+  const sessions = await (await request.get(`${process.env.VITE_API_URL}/api/chat/sessions?limit=20`)).json();
+  sid = (sessions as { id: string; title?: string }[]).find((s) => (s.title ?? '').includes('plan card walk'))?.id
+    ?? (sessions as { id: string }[])[0].id;
+  expect(sid).toBeTruthy();
+  // one plan card, no dispatch card for its two packages
+  const cards = view(page)('plan-card');
+  await expect(cards).toHaveCount(1);
+  await expect(view(page)('dispatch-card')).toHaveCount(0);
+  const card = cards.first();
+  await expect(card.getByTestId('plan-card-bar')).toContainText('Dispatched W1, W2 to Hives');
+  await expect(card.getByTestId('plan-card-title')).toHaveText(TITLE);
+  const graph = card.getByTestId('so-plan-graph');
+  await expect(graph.getByTestId('so-plan-pkg')).toHaveCount(2);
+  // the same card after a reload: the block is persisted, the graph read live
+  await page.reload();
+  const mine = tabList(page).filter({ hasText: 'plan card walk' }).last();
+  await mine.click();
+  await expect(mine).toHaveAttribute('aria-selected', 'true');
+  const again = view(page)('plan-card').first();
+  await expect(again.getByTestId('so-plan-pkg')).toHaveCount(2);
+  // a node opens its package's big card; J walks to the other package of the plan
+  await again.getByTestId('so-plan-pkg').filter({ hasText: 'W1' }).click();
+  const big = page.getByRole('dialog');
+  await expect(big).toBeVisible();
+  await expect(big.getByTestId('swarm-out-review-position')).toHaveText(`${TITLE} · W1 · 1 / 2`);
+  await page.keyboard.press('j');
+  await expect(big.getByTestId('swarm-out-review-position')).toHaveText(`${TITLE} · W2 · 2 / 2`);
+  await page.keyboard.press('Escape');
+  await expect(big).toHaveCount(0);
+});

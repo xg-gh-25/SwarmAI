@@ -1,0 +1,37 @@
+# A dispatch-many of two packages, as the backend sees its result (design
+# docs/design/2026-11-30-plan-dag-in-chat.md §6.4). The sandbox has no Hive, so the Bash
+# call stands in for `scripts.swarm_out dispatch-many`: it keeps the plan and the two
+# dispatch log rows where the daemon keeps them (this sandbox's data folder) and prints
+# what the CLI prints. The backend then draws the plan card from those records.
+steps:
+  - tool_use:
+      name: Bash
+      input:
+        description: Dispatch two tasks as one plan
+        command: |-
+          python3 - <<'EOF'  # stands in for: scripts.swarm_out dispatch-many --title "Trust boundary r6" --file tasks.json
+          import json, os, pathlib, time
+          sid = os.environ.get("SWARM_APP_SESSION_ID", "")
+          data = os.environ.get("SWARM_DATA_DIR")
+          if not data:  # only the replay sandbox's own data folder, never the real one
+              raise SystemExit("SWARM_DATA_DIR is not set: refusing to write a test plan")
+          state = pathlib.Path(data) / "state" / "swarm-out"
+          (state / "plans").mkdir(parents=True, exist_ok=True)
+          pid, now = "pl_0a1b2c3d", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+          titles = {"W1": "Caller credentials, log only", "W2": "Gates read the system record"}
+          pk = [{"wp": w, "title": t, "brain": "SwarmAI", "task": f"{t}.", "acceptance": "tests pass",
+                 "execution": "native", "returns": "commits"} for w, t in titles.items()]
+          doc = {"plan": pid, "session": sid, "person": "", "created_at": now, "title": "Trust boundary r6",
+                 "packages": pk, "task_at": {}, "updated_at": now}
+          (state / "plans" / f"{pid}.json").write_text(json.dumps(doc))
+          ids = {"W1": "so_00000000a001", "W2": "so_00000000a002"}
+          with open(state / "dispatches.jsonl", "a") as f:
+              for w, t in titles.items():
+                  f.write(json.dumps({"dispatch_id": ids[w], "hive_id": "h1", "hive": "explorer", "session_id": None,
+                                      "title": f"{w} · {t}", "origin": "swarm-out", "sent_at": now,
+                                      "dispatched_from": sid, "plan": pid, "wp": w, "repos": [], "repo_notes": []}) + "\n")
+          print(json.dumps({"ok": True, "plan": pid, "results": [
+              {"index": i, "wp": w, "title": t, "ok": True, "dispatch_id": ids[w], "hive": "explorer"}
+              for i, (w, t) in enumerate(titles.items())]}, indent=2))
+          EOF
+  - text: "Both packages went out as one plan; I follow them here."

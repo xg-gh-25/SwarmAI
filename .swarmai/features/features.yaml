@@ -299,3 +299,15 @@ features:
       - desktop/src/components/swarm-out/runGroups.ts
       - desktop/src/components/swarm-out/RunGroup.tsx
     spec: specs/runs-grouped-plan-g7k2.spec.ts
+  - id: plan-card-dag-p4c8
+    title: A dispatch-many of two packages is one plan card in the chat, and its nodes open their big cards
+    reach: In a chat tab, the agent dispatches two tasks with one dispatch-many
+    expect: One plan card (no dispatch card) with both packages as nodes, still there after a reload; a node opens its big card saying the plan, the package and 1 / 2; J goes to the other package
+    target: app
+    owns:
+      - backend/core/swarm_out_plan_card.py
+      - backend/core/swarm_out_dispatch_index.py
+      - desktop/src/components/swarm-out/PlanGraph.tsx
+      - desktop/src/components/swarm-out/planLayout.ts
+      - desktop/src/pages/chat/components/PlanCard.tsx
+    spec: specs/plan-card-dag-p4c8.spec.ts
