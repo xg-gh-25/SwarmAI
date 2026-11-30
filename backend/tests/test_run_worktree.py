@@ -447,6 +447,36 @@ def test_two_sweeps_at_once_do_not_fail_each_others_branch_bundle(env, monkeypat
     assert (rw.ledger_root() / RUN / "branch" / "branch.bundle").is_file()
 
 
+@pytest.mark.parametrize("where, argv", [("wt", ("rev-parse", "--git-common-dir")),
+                                         ("main", ("worktree", "list"))])
+def test_sweep_keeps_with_reason_when_git_cannot_answer(env, monkeypatch, where, argv):
+    """Bugfix: on a daemon start macOS asks whether the new python-backend build may
+    read ~/Desktop (TCC, kTCCServiceSystemPolicyDesktopFolder); until the person
+    answers, every git call into a checkout there waits and times out. The sweep then
+    could not tell whether a run worktree is registered (run_3fe60e51, run_82c0dafd,
+    2026-11-30 16:11 and 19:19), kept it -- right -- but filed that under errors and
+    failed the job. Not knowing is a keep, with the reason, never a failure, and never
+    a release or quarantine."""
+    ws = env["tmp"] / "ws"
+    (ws / "Projects").mkdir(parents=True)
+    rw.create(RUN, "swarmai", env["main"], workspace=ws)
+    wt = rw.wt_path(RUN, "swarmai")
+    target = str(wt if where == "wt" else env["main"])
+    monkeypatch.setattr(rw, "_REV_MEMO", {})
+    real_git = rw.git
+
+    def blocked(cwd, *args, **kw):
+        if str(cwd) == target and args[:2] == argv:
+            raise rw.WorktreeError("git_timeout", f"git {args[0]} timed out after 60s")
+        return real_git(cwd, *args, **kw)
+    monkeypatch.setattr(rw, "git", blocked)
+    rep = rw.sweep(ws, owner_active=lambda sid: False, release_orphans=True)
+    assert rep["errors"] == [], rep
+    assert any(k.startswith(f"{RUN}/swarmai: git could not tell") and "timed out" in k
+               for k in rep["kept"]), rep
+    assert wt.is_dir() and not rep["released"] and not rep["quarantined"]
+
+
 def test_sweep_keeps_a_legacy_row_whose_main_is_another_repo(env):
     other = _init_repo(env["tmp"] / "else" / "x", env["hooks"])
     ws, rd = _legacy_run(env, other)

@@ -36,6 +36,8 @@ def run_worktree_sweep() -> dict:
         return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
     if rep["released"] or rep["quarantined"] or rep["errors"]:
         logger.warning("worktree sweep: %s", rep)
+    elif rep["kept"]:
+        logger.info("worktree sweep kept: %s", rep["kept"])
     return {"status": "error" if rep["errors"] else "success",
             "released": len(rep["released"]), "quarantined": len(rep["quarantined"]),
             "branches": len(rep["branches"]), "errors": rep["errors"][:5]}

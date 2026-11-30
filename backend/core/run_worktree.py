@@ -1269,12 +1269,29 @@ def _safe_to_touch(run_id: str, repo_name: str, main: Path) -> Path:
 def is_listed(main, path: "str | Path") -> "bool | None":
     """True/False: *path* is / is not a LINKED worktree of *main* (any branch, detached
     included; never the main worktree itself). None: git could not tell."""
+    return _listed(main, path)[0]
+
+
+def _listed(main, path) -> "tuple[bool | None, str]":
+    """``is_listed`` plus, when it is None, what git said."""
     want = os.path.realpath(str(path))
     try:
         items = _worktree_list(main)
-    except WorktreeError:
-        return None
-    return any(w.get("path") == want for w in items[1:]) and items[0].get("path") != want
+    except WorktreeError as exc:
+        return None, exc.message
+    return any(w.get("path") == want for w in items[1:]) and items[0].get("path") != want, ""
+
+
+def _registration(wd) -> "tuple[Path | None, bool | None, str]":
+    """(main checkout, ``is_listed``, why git could not tell) for a dir under WT_ROOT."""
+    try:
+        common = _common_dir(wd)
+    except WorktreeError as exc:
+        return None, None, exc.message
+    if os.path.basename(common) != ".git":
+        return None, None, f"its git common dir {common} is no main checkout's .git"
+    main = Path(common).parent
+    return (main, *_listed(main, wd))
 
 
 def _remove(run_id: str, entry: dict, main: Path, merged: bool,
@@ -1813,10 +1830,14 @@ def _sweep(workspace, owner_active, now, release_orphans) -> dict:
             if os.path.islink(wd) or not wd.is_dir() or not (wd / ".git").exists():
                 _quarantine(wd, report)  # certainly not a worktree git knows
                 continue
-            main = main_of(wd)
-            listed = is_listed(main, wd) if main is not None else None
+            main, listed, why = _registration(wd)
             if listed is None:
-                report["errors"].append(f"{rd.name}/{wd.name}: git could not tell — kept")
+                # Not knowing is a keep, not a fault: the next sweep asks again. Seen on
+                # a daemon start, when git calls into a main checkout under ~/Desktop
+                # wait on macOS's folder-access prompt for the new build past their
+                # timeout (run_3fe60e51, run_82c0dafd, 2026-11-30); as an error it
+                # failed the job.
+                report["kept"].append(f"{rd.name}/{wd.name}: git could not tell ({why}) — kept")
                 continue
             if listed is False:
                 _quarantine(wd, report)
