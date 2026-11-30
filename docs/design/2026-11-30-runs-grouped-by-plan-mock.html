@@ -1,0 +1,191 @@
+<!doctype html>
+<!--
+  Mock for docs/design/2026-11-30-runs-grouped-by-plan.md §4.3. Static: open it in a browser.
+  Three panes: the Canvas Runs tab (this session), the Swarm Out panel (every session), and the
+  big card of a package that was dispatched twice.
+
+  What each pane answers (design-judgment.md: a card answers a decision): is anything mine to
+  do, is each piece of work moving, where is it stuck. So per group: one title line (name ·
+  one progress figure · how long the longest chain has run), one line that stands out (amber
+  only when something waits on the person), the packages as small labels by layer. A loose
+  run keeps today's card. Nothing is shown twice.
+-->
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Runs grouped by plan — mock</title>
+<style>
+  :root {
+    --bg: #0f1115; --card: #161a21; --border: #262c36; --text: #e6e8ec; --muted: #8b93a1; --dim: #5d6472;
+    --ok: #3fb950; --busy: #58a6ff; --attention: #d29922; --error: #f85149; --chrome: #1d222b;
+  }
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font: 13px/1.5 -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+         margin: 0; padding: 32px; display: grid; grid-template-columns: 440px 560px; gap: 48px 56px; align-items: start; }
+  h1 { grid-column: 1 / -1; font-size: 15px; margin: 0; font-weight: 600; }
+  h1 small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; margin-top: 4px; }
+  .pane-title { font-size: 11.5px; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin: 0 0 4px; }
+  .pane-note { color: var(--dim); font-size: 11.5px; margin: 0 0 18px; }
+  .verdict-top { font-weight: 600; margin: 0 0 22px; }
+  .verdict-top.you { color: var(--attention); }
+  .section { font-size: 11.5px; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin: 26px 0 12px; display: flex; gap: 8px; }
+  .section .n { color: var(--dim); font-weight: 400; }
+
+  /* a group: no box, separated by whitespace and one hairline */
+  .group { padding: 0 0 16px; margin: 0 0 16px; border-bottom: 1px solid var(--border); cursor: default; }
+  .g-head { display: flex; gap: 8px; align-items: baseline; }
+  .g-head b { font-size: 13.5px; font-weight: 600; }
+  .g-head .meta { color: var(--muted); font-size: 12px; }
+  .g-head .from { color: var(--dim); font-size: 11.5px; margin-left: auto; white-space: nowrap; }
+  .g-line { margin: 4px 0 9px; color: var(--text); }
+  .g-line.you { color: var(--attention); font-weight: 600; }
+  .g-line.quiet { color: var(--muted); }
+  .layer { display: flex; flex-wrap: wrap; gap: 6px; margin: 5px 0; align-items: center; }
+  .layer .n { width: 14px; color: var(--dim); font-size: 11px; }
+  .pkg { display: inline-flex; gap: 6px; align-items: center; height: 24px; padding: 0 9px; border-radius: 999px;
+         background: var(--chrome); color: var(--muted); font-size: 12px; max-width: 220px; cursor: pointer; }
+  .pkg:hover { color: var(--text); }
+  .pkg .wp { color: var(--text); font-weight: 600; }
+  .pkg .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pkg .try { color: var(--dim); font-size: 11px; }
+  .pkg.you { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--attention) 60%, transparent); color: var(--text); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .dot.ok { background: var(--ok); } .dot.busy { background: var(--busy); } .dot.you { background: var(--attention); }
+  .dot.off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--dim); }
+
+  /* a loose run: today's card, unchanged */
+  .card { border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px; background: var(--card); margin-bottom: 10px; }
+  .card .row1 { display: flex; gap: 8px; align-items: center; }
+  .card .row1 b { font-weight: 600; }
+  .card .row2 { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  .card .stage { margin-left: auto; color: var(--busy); font-size: 12px; }
+
+  .done { color: var(--muted); font-size: 12.5px; padding: 7px 0; border-bottom: 1px solid var(--border); display: flex; gap: 8px; }
+  .done .ok { color: var(--ok); }
+  .done .when { margin-left: auto; color: var(--dim); }
+
+  /* big card fragment */
+  .big { grid-column: 1 / -1; width: 760px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px 22px; }
+  .big .top { display: flex; gap: 12px; align-items: baseline; }
+  .big .top b { font-size: 16px; }
+  .big .top .plan { color: var(--muted); font-size: 12px; }
+  .big .top .walk { margin-left: auto; color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  .btn { border: 1px solid var(--border); border-radius: 7px; padding: 1px 8px; color: var(--text); font-size: 13px; }
+  .big .now { margin: 12px 0 16px; }
+  .tries-h { font-size: 11.5px; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin: 0 0 6px; }
+  .try-row { display: grid; grid-template-columns: 70px 1fr 120px; gap: 10px; color: var(--muted); font-size: 12.5px; padding: 5px 0; border-top: 1px solid var(--border); }
+  .try-row.cur { color: var(--text); }
+  .ann { grid-column: 1 / -1; color: var(--dim); font-size: 11.5px; border-left: 2px solid var(--border); padding-left: 10px; }
+</style>
+</head>
+<body>
+
+<h1>Runs 按任务分组 — mock
+  <small>一件事是一组：一行说走到哪、卡在哪、要不要你；点包才看每一单。零散单照旧是卡片。同一单只出现一次。</small></h1>
+
+<!-- ─────────────── Canvas Runs (this session) ─────────────── -->
+<div>
+  <div class="pane-title">CANVAS · RUNS（本会话）</div>
+  <div class="pane-note">今天这里先有一节"计划"，下面 Running 又把同一批单列一遍；改后只剩分组。</div>
+
+  <div class="verdict-top you">1 件事要你决定：Pollinate 发版 · W2 等你选方案</div>
+
+  <div class="section">RUNNING <span class="n">3</span></div>
+
+  <div class="group">
+    <div class="g-head"><b>Pollinate 发版</b><span class="meta">1/3 完成 · 最长链 1h12m</span></div>
+    <div class="g-line you">W2 等你选：字体托管走 A 还是 B</div>
+    <div class="layer"><span class="n">1</span>
+      <span class="pkg"><span class="dot ok"></span><span class="wp">W1</span><span class="t">JS deck 导入修复</span></span>
+      <span class="pkg you"><span class="dot you"></span><span class="wp">W2</span><span class="t">字体下载卡死</span></span>
+    </div>
+    <div class="layer"><span class="n">2</span>
+      <span class="pkg"><span class="dot off"></span><span class="wp">W3</span><span class="t">发版说明</span><span class="try">等 W2</span></span>
+    </div>
+  </div>
+
+  <div class="group">
+    <div class="g-head"><b>信任边界 r6</b><span class="meta">1/3 完成 · 最长链 2h40m</span></div>
+    <div class="g-line">W1 在 REVIEW，W3 在 BUILD</div>
+    <div class="layer"><span class="n">1</span>
+      <span class="pkg"><span class="dot ok"></span><span class="wp">W0</span><span class="t">拒绝跨站写请求</span></span>
+      <span class="pkg"><span class="dot busy"></span><span class="wp">W1</span><span class="t">调用者凭证</span><span class="try">第 2 次</span></span>
+      <span class="pkg"><span class="dot busy"></span><span class="wp">W3</span><span class="t">关卡读系统记录</span></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row1"><span class="dot busy"></span><b>查 Elastic 为什么没有 2.6.0 镜像</b><span class="stage">运行中 · 18m</span></div>
+    <div class="row2">elastic · 只要回答 · 零散单</div>
+  </div>
+
+  <div class="section">最近完成 <span class="n">2</span></div>
+  <div class="done"><span class="ok">✓</span>Bots 全功能落地 · 4 个包全部通过<span class="when">2h 前</span></div>
+  <div class="done"><span class="ok">✓</span>Feature map 不再作为放置条件<span class="when">5h 前</span></div>
+</div>
+
+<!-- ─────────────── Swarm Out panel (every session) ─────────────── -->
+<div>
+  <div class="pane-title">SWARM OUT 面板（所有会话）</div>
+  <div class="pane-note">今天总面板不读计划，所有单平铺；改后同样分组，组名右边浅色写派单会话。</div>
+
+  <div class="verdict-top you">1 件事要你决定：Pollinate 发版 · W2 等你选方案</div>
+
+  <div class="section">RUNNING <span class="n">4</span></div>
+
+  <div class="group">
+    <div class="g-head"><b>Pollinate 发版</b><span class="meta">1/3 完成 · 1h12m</span><span class="from">来自 “Pollinate 发版阻断项”</span></div>
+    <div class="g-line you">W2 等你选：字体托管走 A 还是 B</div>
+    <div class="layer"><span class="n">1</span>
+      <span class="pkg"><span class="dot ok"></span><span class="wp">W1</span><span class="t">JS deck 导入修复</span></span>
+      <span class="pkg you"><span class="dot you"></span><span class="wp">W2</span><span class="t">字体下载卡死</span></span>
+    </div>
+    <div class="layer"><span class="n">2</span>
+      <span class="pkg"><span class="dot off"></span><span class="wp">W3</span><span class="t">发版说明</span><span class="try">等 W2</span></span>
+    </div>
+  </div>
+
+  <div class="group">
+    <div class="g-head"><b>信任边界 r6</b><span class="meta">1/3 完成 · 2h40m</span><span class="from">来自 本会话</span></div>
+    <div class="g-line">W1 在 REVIEW，W3 在 BUILD</div>
+    <div class="layer"><span class="n">1</span>
+      <span class="pkg"><span class="dot ok"></span><span class="wp">W0</span><span class="t">拒绝跨站写请求</span></span>
+      <span class="pkg"><span class="dot busy"></span><span class="wp">W1</span><span class="t">调用者凭证</span><span class="try">第 2 次</span></span>
+      <span class="pkg"><span class="dot busy"></span><span class="wp">W3</span><span class="t">关卡读系统记录</span></span>
+    </div>
+  </div>
+
+  <div class="group">
+    <div class="g-head"><b>Swarm Run · 系统性能根治</b><span class="meta">2/4 完成 · 3h05m</span><span class="from">来自 “系统性能体检”</span></div>
+    <div class="g-line quiet">下一步：W4 等 W3</div>
+    <div class="layer"><span class="n">1</span>
+      <span class="pkg"><span class="dot ok"></span><span class="wp">W1</span><span class="t">pre_send 热路径</span></span>
+      <span class="pkg"><span class="dot ok"></span><span class="wp">W2</span><span class="t">死代码清理</span></span>
+    </div>
+    <div class="layer"><span class="n">2</span>
+      <span class="pkg"><span class="dot busy"></span><span class="wp">W3</span><span class="t">技能清单瘦身</span></span>
+      <span class="pkg"><span class="dot off"></span><span class="wp">W4</span><span class="t">回归测量</span><span class="try">等 W3</span></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row1"><span class="dot busy"></span><b>查 Elastic 为什么没有 2.6.0 镜像</b><span class="stage">运行中 · 18m</span></div>
+    <div class="row2">elastic · 只要回答 · 来自 本会话</div>
+  </div>
+</div>
+
+<!-- ─────────────── big card of a package dispatched twice ─────────────── -->
+<div class="big">
+  <div class="top">
+    <b>W1 · 调用者凭证，只记日志</b><span class="plan">信任边界 r6</span>
+    <span class="walk">第 2 / 3 单 <span class="btn" title="上一单 (K)">‹</span><span class="btn" title="下一单 (J)">›</span></span>
+  </div>
+  <div class="now">在 Hive 上 · REVIEW · 45m（这里是今天的大卡内容：阶段条、验收、命令，不变）</div>
+  <div class="tries-h">这个包的尝试</div>
+  <div class="try-row cur"><span>第 2 次</span><span>运行中 · REVIEW</span><span>16:00 派出</span></div>
+  <div class="try-row"><span>第 1 次</span><span>会话停了，没有交回结果 · 已丢弃</span><span>14:12 – 15:56</span></div>
+  <div class="ann">以前的尝试只在这里列出，不在面板上各占一张卡。J / K 在这一组派出的包之间走（W0 → W1 → W3）。</div>
+</div>
+
+</body>
+</html>
