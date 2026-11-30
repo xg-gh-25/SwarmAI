@@ -1,0 +1,150 @@
+name: Media tools build
+
+# SwarmAI builds its own ffmpeg/ffprobe: FFmpeg + x264 only, static, from the pinned sources in
+# backend/core/media_tools_data/pins.json (scripts/media-tools/build_ffmpeg.py, design
+# docs/design/2026-11-30-media-tools.md). Every target is built and self-tested (every ffmpeg call the
+# product makes) on a push that changes the build or the pins. Publishing is a separate, manual step:
+# run this workflow by hand with "publish" on. It creates (or completes) the media-tools-ffmpeg-<release>
+# GitHub Release with the archives and their exact corresponding source, and hands back the manifest
+# as an artifact. Users switch to SwarmAI's build only once a maintainer commits that manifest to
+# backend/core/media_tools_data/manifest.json: this workflow never writes to the repository.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Create or complete the GitHub Release from these builds
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - scripts/media-tools/**
+      - backend/core/media_tools_data/pins.json
+      - .github/workflows/media-tools-build.yml
+
+concurrency:
+  group: media-tools-build-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64,    runs-on: ubuntu-24.04,     extra: '' }
+          - { target: linux-arm64,  runs-on: ubuntu-24.04-arm, extra: '' }
+          - { target: win32-x64,    runs-on: ubuntu-24.04,     extra: '--defer-selftest' }
+          - { target: darwin-arm64, runs-on: macos-15,         extra: '' }
+          - { target: darwin-x64,   runs-on: macos-15-intel,   extra: '' }
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Build tools
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q build-essential gnupg xz-utils ${{ matrix.target == 'win32-x64' && 'mingw-w64' || '' }}
+          elif ! command -v gpg >/dev/null; then
+            brew install gnupg
+          fi
+      - name: Backend environment (the self-test runs the product's own ffmpeg code)
+        working-directory: ./backend
+        run: |
+          pip install uv
+          uv venv .venv
+          uv sync --locked --active
+          cp .env.example .env
+      - name: Build and self-test
+        run: python scripts/media-tools/build_ffmpeg.py build --target ${{ matrix.target }} --out dist ${{ matrix.extra }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  selftest-windows:
+    name: self-test win32-x64 on Windows
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Backend environment
+        working-directory: ./backend
+        run: |
+          pip install uv
+          uv venv .venv
+          uv sync --locked --active
+          cp .env.example .env
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-win32-x64
+          path: dist
+      - name: Self-test
+        run: |
+          shopt -s nullglob
+          archives=(dist/ffmpeg-*-win32-x64.zip)
+          [ ${#archives[@]} -eq 1 ] || { echo "expected one win32-x64 archive, found ${#archives[@]}"; exit 1; }
+          python scripts/media-tools/build_ffmpeg.py selftest --archive "${archives[0]}" --python backend/.venv/Scripts/python.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-win32-x64-selftest
+          path: dist/*.selftest.json
+          if-no-files-found: error
+
+  release:
+    name: publish the release
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [build, selftest-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: sudo apt-get install -y -q gnupg
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ffmpeg-*
+          path: dist
+          merge-multiple: true
+      - name: Create or complete the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/media-tools/release_ffmpeg.py --builds dist --out "$RUNNER_TEMP/release" \
+            --target "$GITHUB_SHA" --manifest "$RUNNER_TEMP/manifest.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: media-tools-manifest
+          path: ${{ runner.temp }}/manifest.json
+          if-no-files-found: error
+      - name: Next step
+        run: |
+          {
+            echo "### Release published"
+            echo "Commit the media-tools-manifest artifact as backend/core/media_tools_data/manifest.json;"
+            echo "that commit is what switches users to SwarmAI's build."
+          } >> "$GITHUB_STEP_SUMMARY"
