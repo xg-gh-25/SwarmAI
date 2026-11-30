@@ -1415,7 +1415,17 @@ def _python_argv() -> list[str]:
     return [sys.executable, "py"] if getattr(sys, "frozen", False) else [sys.executable]
 
 
+def _wants_text_layer(meta: dict, formats: list) -> bool:
+    """A deck exported to PPTX gets its text layer (editable text), unless the work chose
+    the all-picture export (``cut --pptx-pictures``)."""
+    return (meta["kind"] == "deck" and "pptx" in formats
+            and not (meta.get("pptx") or {}).get("pictures"))
+
+
 def _export_pptx(meta: dict, slides_dir: Path, dest: Path, findings: list, outputs: dict) -> None:
+    """Run export_pptx.py: editable text over the text-free pictures of the deck's text
+    layer (``out/text-layer/``, written by the render), or ``--pictures`` when the work
+    chose the all-picture export."""
     script = Path(__file__).resolve().parent / "export_pptx.py"
     if not script.is_file():
         findings.append({"slide": "", "check": "pptx", "level": "warn",
@@ -1425,6 +1435,10 @@ def _export_pptx(meta: dict, slides_dir: Path, dest: Path, findings: list, outpu
     cmd = [*_python_argv(), str(script), "--slides", str(slides_dir), "--out", str(dest),
            "--size", f"{size['w']}x{size['h']}"]
     opts = meta.get("pptx") or {}
+    if opts.get("pictures"):
+        cmd += ["--pictures"]
+    else:
+        cmd += ["--text-layer", str(slides_dir.parent / work_render.TEXT_LAYER_DIR)]
     if opts.get("template"):
         cmd += ["--template", str(opts["template"])]
         for key, flag in (("keep_head", "--keep-head"), ("base_index", "--base-index"),
@@ -1598,7 +1612,8 @@ def cmd_cut(args) -> int:
             res = work_render.render(stage / "src", rel, meta["kind"], meta["size"], tmp / "out",
                                      tmp / "review", formats,
                                      probe_js=craft.PROBE_JS if craft else None,
-                                     extra_sizes=meta.get("sizes"))
+                                     extra_sizes=meta.get("sizes"),
+                                     text_layer=_wants_text_layer(meta, formats))
         except work_render.RenderEnvError:
             shutil.rmtree(stage, ignore_errors=True)
             raise
@@ -1675,16 +1690,22 @@ def _apply_cut_options(wdir: Path, meta: dict, args) -> None:
     """Store cut's --template / --reference choices in work.json so later cuts reuse them.
 
     --template T.pptx with --keep-head / --base-index / --keep-tail: the PPTX export puts the
-    slides into the person's template (design 13.5). --reference R: R is another work's
-    folder (its current version's measure.json is used) or a measure.json file; it is copied
-    into this work, because a reference must live inside the work it judges.
+    slides into the person's template (design 13.5). --pptx-pictures: the PPTX export gives
+    one picture per slide instead of editable text; --pptx-editable goes back to editable.
+    --reference R: R is another work's folder (its current version's measure.json is used)
+    or a measure.json file; it is copied into this work, because a reference must live
+    inside the work it judges.
     """
+    pictures, editable = getattr(args, "pptx_pictures", False), getattr(args, "pptx_editable", False)
+    if pictures and editable:
+        raise UsageError("--pptx-pictures and --pptx-editable do not go together")
     template = getattr(args, "template", None)
     if template:
         tpath = Path(template).expanduser().resolve()
         if not tpath.is_file() or tpath.suffix.lower() != ".pptx":
             raise UsageError(f"--template must be an existing .pptx file: {template}")
-        meta["pptx"] = {"template": str(tpath)}
+        kept = {"pictures": True} if (meta.get("pptx") or {}).get("pictures") else {}
+        meta["pptx"] = {"template": str(tpath), **kept}
         for key in ("keep_head", "base_index", "keep_tail"):
             val = getattr(args, key, None)
             if val is not None:
@@ -1693,6 +1714,12 @@ def _apply_cut_options(wdir: Path, meta: dict, args) -> None:
                 meta["pptx"][key] = val
     elif any(getattr(args, k, None) is not None for k in ("keep_head", "base_index", "keep_tail")):
         raise UsageError("--keep-head / --base-index / --keep-tail need --template")
+    if pictures:
+        meta["pptx"] = {**(meta.get("pptx") or {}), "pictures": True}
+    elif editable and meta.get("pptx"):
+        meta["pptx"].pop("pictures", None)
+        if not meta["pptx"]:
+            meta.pop("pptx")
     ref = getattr(args, "reference", None)
     if ref:
         rpath = Path(ref).expanduser().resolve()
@@ -1785,7 +1812,8 @@ def cmd_render(args) -> int:
 def _render_into(meta: dict, src_root: Path, rel: str, out: Path, review, formats: list) -> int:
     craft = _load_craft()
     res = work_render.render(src_root, rel, meta["kind"], meta["size"], out, review, formats,
-                             probe_js=craft.PROBE_JS if craft else None, extra_sizes=meta.get("sizes"))
+                             probe_js=craft.PROBE_JS if craft else None, extra_sizes=meta.get("sizes"),
+                             text_layer=_wants_text_layer(meta, formats))
     if meta["kind"] == "deck" and "pptx" in formats:
         _export_pptx(meta, out / "slides", out / "deck.pptx", res["findings"], res["outputs"])
     fails = [f for f in res["findings"] if f.get("level") == "fail"]
@@ -1837,6 +1865,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--keep-head", dest="keep_head", type=int, help="template slides kept at the start")
     p.add_argument("--base-index", dest="base_index", type=int, help="template slide (1-based) used as the base")
     p.add_argument("--keep-tail", dest="keep_tail", type=int, help="template slides kept at the end")
+    p.add_argument("--pptx-pictures", dest="pptx_pictures", action="store_true",
+                   help="PPTX as one picture per slide, text not editable (kept for later cuts)")
+    p.add_argument("--pptx-editable", dest="pptx_editable", action="store_true",
+                   help="back to the default PPTX: editable text over a background picture")
     p.add_argument("--reference", help="a reference work folder or measure.json to match (kept for later cuts)")
     p.add_argument("--override", help="slide ids (or shared files, or 'order') the person and the draft both "
                                       "changed, where the person chose the draft's version, comma separated")

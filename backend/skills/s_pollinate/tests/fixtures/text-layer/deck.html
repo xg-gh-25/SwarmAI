@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Text layer fixture</title>
+<style>
+  html, body { margin: 0; padding: 0; }
+  section { position: relative; width: 1920px; height: 1080px; overflow: hidden;
+            background: #f6f4ef; color: #1a1a1a; font-family: 'Inter', 'Noto Sans SC', sans-serif; }
+  section > * { position: absolute; margin: 0; }
+  .title { left: 120px; top: 96px; width: 1680px; font: 700 72px/88px 'Inter', 'Noto Sans SC', sans-serif; }
+  .lead { left: 120px; top: 260px; width: 900px; font-size: 40px; line-height: 56px; color: #333333; }
+  .para { left: 120px; top: 400px; width: 600px; font-size: 32px; line-height: 44px; }
+  .number { left: 1400px; top: 600px; width: 400px; text-align: right;
+            font: 700 96px/112px 'Inter', sans-serif; color: #0b5cad; letter-spacing: 2px;
+            text-shadow: 3px 3px 0 #9ecbff; }
+  .side { left: 60px; top: 700px; width: 300px; height: 60px; font-size: 36px; line-height: 60px;
+          font-weight: 600; text-transform: uppercase; transform: rotate(-90deg); color: #7a2e8f;
+          transition-property: transform; transition-timing-function: linear; }
+  .pill-row { left: 120px; top: 900px; font-size: 32px; line-height: 40px; }
+  .pill { display: inline-block; background: #00aa77; color: #ffffff; padding: 8px 20px; }
+  ul.points { left: 1100px; top: 260px; width: 700px; font-size: 36px; line-height: 50px;
+              padding-left: 48px; color: #d00000; }
+  .grad { left: 1100px; top: 900px; font: 800 64px/80px sans-serif;
+          background: linear-gradient(90deg, #ff0066, #3300ff);
+          -webkit-background-clip: text; background-clip: text; color: transparent; }
+  svg.chart { left: 1500px; top: 40px; }
+  .status { left: 500px; top: 620px; font-size: 32px; line-height: 40px; white-space: nowrap; }
+  .tag { display: inline-block; background: #ffd23f; padding: 0 16px; margin: 0 12px; }
+  .flow { left: 500px; top: 700px; width: 360px; font-size: 28px; line-height: 36px; }
+  .flow img { vertical-align: middle; }
+  .row { left: 500px; top: 820px; display: flex; gap: 40px; font-size: 32px; line-height: 40px; }
+  .col { left: 1450px; top: 760px; display: flex; flex-direction: column; gap: 10px;
+         font-size: 28px; line-height: 36px; }
+  .mono { left: 500px; top: 960px; font: 32px/40px monospace; }
+  .mono-wrap { left: 1500px; top: 920px; width: 380px; font: 24px/40px monospace; }
+  .reveal { left: 1100px; top: 420px; overflow: hidden; }
+  .reveal h2 { margin: 0; font: 700 96px/1 sans-serif; }
+  .rclip { left: 1700px; top: 400px; width: 120px; height: 100px; overflow: hidden; }
+  .rclip div { position: absolute; left: -90px; top: 30px; width: 300px;
+               font: 700 40px/1 sans-serif; transform: rotate(90deg); }
+  .card { left: 1000px; top: 760px; width: 200px; height: 50px; overflow: hidden; background: #ddeeff; }
+  .card p { margin: 0; width: 600px; font-size: 28px; line-height: 50px; }
+  .centre { left: 0; top: 0; width: 1920px; height: 1080px; display: flex;
+            align-items: center; justify-content: center; font-size: 80px; line-height: 96px; }
+</style>
+</head>
+<body>
+<section data-slide-id="s-0001">
+  <h1 class="title">季度业绩回顾 Q3 Review</h1>
+  <p class="lead">Revenue grew <b>32%</b> in 2026, 收入增长 <span style="color:#d0021b">显著</span>.</p>
+  <p class="para">A longer paragraph that has to wrap over more than one line in a box that is six hundred pixels wide.</p>
+  <div class="number">1,234</div>
+  <div class="side" style="transition-duration: 5s">side label</div>
+  <div class="pill-row"><span class="pill">NEW 新</span></div>
+  <ul class="points"><li>First point</li><li>第二点</li></ul>
+  <div class="grad">Gradient</div>
+  <svg class="chart" width="300" height="100"><text x="10" y="60" font-size="40">SVG 42</text></svg>
+  <p class="status">Status: <span class="tag">NEW</span> shipped today</p>
+  <p class="flow">Words before <img width="40" height="28" alt="" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='28'%3E%3Crect width='40' height='28' fill='%23ff8800'/%3E%3C/svg%3E"> and many more words after it that wrap</p>
+  <div class="row">Left <b>Mid</b> Right</div>
+  <div class="col">Top<b>Middle</b>Bottom</div>
+  <div class="card"><p>Clipped text that runs past the edge</p></div>
+  <p class="mono">Status:
+    <b>NEW</b>
+    shipped</p>
+  <p class="mono-wrap">Plain words
+    <b>bold</b>
+    and more words</p>
+  <div class="reveal"><h2>REVEAL</h2></div>
+  <div class="rclip"><div>ROTATED CLIP</div></div>
+</section>
+<section data-slide-id="s-0002">
+  <div class="centre">Thank you 谢谢</div>
+</section>
+</body>
+</html>

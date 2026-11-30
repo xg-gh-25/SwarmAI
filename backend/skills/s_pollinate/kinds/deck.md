@@ -87,8 +87,29 @@ the images; drop decoration (page numbers, empty shapes). The .pptx is never the
 
 ## PPTX export
 
-- **No template:** `work.py cut --dir D --formats html,pdf,png,pptx`. Each slide becomes
-  one full-size picture in the PPTX.
+What the PPTX gives: every slide's text as native PowerPoint text the person can edit (a
+word, a number, a typo), placed and styled as the HTML renders it, over a picture of
+everything that is not text (backgrounds, boxes, images, charts, bullets). The renderer
+measures the text in the rendered page (`out/text-layer/`), so a bold or coloured word
+inside a sentence stays its own run, and right-aligned or rotated text stays so. A one-line
+text never wraps differently; a paragraph wraps at its HTML width, so with another font its
+lines may break elsewhere. Text a text box cannot reproduce stays in the picture and is not
+editable: gradient or transparent text, SVG text (charts), text in form controls, skewed or
+mirrored text, vertical writing, text cut off by its box or a parent box, and a paragraph that
+wraps around an inline picture or box; `cut`'s export notes it. A one-line text with a pill
+or an icon in the middle becomes one text box per piece, each where the page draws it. Fonts:
+each run names the deck's own font (PowerPoint uses it when it is installed, else a font it
+has) and a CJK font for Chinese, Japanese and Korean (the deck's, else Microsoft YaHei, or
+SimSun for serif), so Chinese never falls back to a Latin font.
+
+- **No template:** `work.py cut --dir D --formats html,pdf,png,pptx`. Each slide is its
+  background picture with the text boxes over it.
+- **Pictures only:** `cut ... --pptx-pictures` makes each slide one full-size picture with
+  no editable text, as the export did before. Use it when the person wants the slides to
+  look exactly like the HTML and will not edit them, or when the look depends on text
+  effects a text box cannot reproduce (text over a photo with blend modes, text-shadow
+  stacks, animated or masked text). The choice is stored in `work.json`; `--pptx-editable`
+  goes back. Run by hand, `export_pptx.py --pictures` does the same.
 - **With the person's template** (cover slides, base slides with a footer): give the template
   to `cut`, so the template slides stay exactly as they are:
   ```
@@ -97,11 +118,13 @@ the images; drop decoration (page numbers, empty shapes). The .pptx is never the
   `--keep-head N`: the first N template slides stay as they are (for example the cover).
   `--keep-tail M`: the last M template slides stay. `--base-index I`: the template slide
   (counted from 1) that each content slide is built on; its footer and logo stay, and the
-  slide picture goes into its content area. Never replace or restyle a template slide.
+  slide picture goes into its content area with the text boxes over it, scaled with the
+  picture. Never replace or restyle a template slide.
   The choice is stored in `work.json`; later cuts reuse it without the flags.
 
 PDF pages and PPTX slides must equal the number of source slides (head + content + tail with
-a template); `cut` and `export_pptx.py` check this.
+a template); `cut` and `export_pptx.py` check this, and that every measured text block is a
+text frame with the same text at its place on its slide.
 
 ## Reference deck
 

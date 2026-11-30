@@ -7,7 +7,9 @@ real modules, so they prove the hooks of design 13.3 and 13.5 are joined:
   warning, see test_work_smoke_fixes);
 - the same slide marked data-layout="cover" passes the fill check;
 - a craft check that cannot read a measure becomes a failed check, not a crash;
-- cut --formats pptx makes out/deck.pptx with one slide per page;
+- cut --formats pptx makes out/deck.pptx with one slide per page, its text editable
+  (out/text-layer/ holds what the export read); cut --pptx-pictures makes the all-picture
+  PPTX and later cuts keep that choice until --pptx-editable;
 - cut --template keeps the template's head slide and stores the choice for later cuts;
 - cut --reference copies the reference measure into the work and judges against it;
 - with a brand file, a poster without the signature fails the brand check and one with
@@ -107,6 +109,57 @@ def test_cut_exports_pptx_one_slide_per_page(env, capsys):
     assert code == 0, out
     prs = pptx.Presentation(str(d / "out" / "deck.pptx"))
     assert len(prs.slides) == 3
+
+
+def _text_frames(prs):
+    return [[s.text_frame.text for s in sl.shapes if s.has_text_frame] for sl in prs.slides]
+
+
+def test_cut_exports_editable_pptx(env, capsys):
+    """The default PPTX: each slide's text is editable text over a text-free picture."""
+    need_browser()
+    d = _deck(env["tmp"] / "w", [FULL.format(attr="", title=t) for t in ("Alpha", "Bravo")])
+    code, out = _adopt_and_cut(d, capsys, "--formats", "html,png,pptx")
+    assert code == 0, out
+    assert sorted(p.name for p in (d / "out" / "text-layer").iterdir()) == sorted(
+        [p.stem + ".json" for p in (d / "out" / "slides").glob("*.png")]
+        + [p.name for p in (d / "out" / "slides").glob("*.png")])
+    frames = _text_frames(pptx.Presentation(str(d / "out" / "deck.pptx")))
+    assert [f[0] for f in frames] == ["Alpha", "Bravo"]
+    assert all(len(f) == 4 for f in frames)
+    assert "The right column carries the evidence" in frames[1][2]
+
+
+def test_cut_pptx_pictures_is_remembered(env, capsys):
+    need_browser()
+    d = _deck(env["tmp"] / "w", [FULL.format(attr="", title=t) for t in ("A", "B")])
+    code, out = _adopt_and_cut(d, capsys, "--formats", "html,png,pptx", "--pptx-pictures")
+    assert code == 0, out
+    assert meta(d)["pptx"] == {"pictures": True}
+    assert not (d / "out" / "text-layer").exists()
+    assert _text_frames(pptx.Presentation(str(d / "out" / "deck.pptx"))) == [[], []]
+    # a later cut keeps the choice, also when a template is given then
+    tpl = env["tmp"] / "brand.pptx"
+    prs = pptx.Presentation()
+    for _ in range(2):
+        prs.slides.add_slide(prs.slide_layouts[6])
+    prs.save(str(tpl))
+    run(["open", "--dir", str(d), "--scope", ""], capsys)
+    code, out = run(["cut", "--dir", str(d), "--formats", "html,png,pptx", "--template", str(tpl),
+                     "--keep-head", "1", "--base-index", "2", "--keep-tail", "0"], capsys)
+    assert code == 0, out
+    assert meta(d)["pptx"]["pictures"] is True
+    assert _text_frames(pptx.Presentation(str(d / "out" / "deck.pptx")))[1:] == [[], []]
+    # --pptx-editable goes back to editable text
+    run(["open", "--dir", str(d), "--scope", ""], capsys)
+    code, out = run(["cut", "--dir", str(d), "--formats", "html,png,pptx", "--pptx-editable"], capsys)
+    assert code == 0, out
+    assert "pictures" not in meta(d)["pptx"]
+    frames = _text_frames(pptx.Presentation(str(d / "out" / "deck.pptx")))
+    assert [f[0] for f in frames[1:]] == ["A", "B"]
+    code, _ = _adopt_and_cut(_deck(env["tmp"] / "w2", [FULL.format(attr="", title="C")]), capsys,
+                             "--pptx-pictures", "--pptx-editable")
+    assert code == 2
 
 
 def test_cut_template_keeps_head_and_is_remembered(env, capsys):

@@ -10,6 +10,9 @@ outputs of design section 13.2:
   off. A print style gives one page per slide.
 * ``deck.pdf``: printed from ``deck.html``, one page per slide.
 * ``slides/NN-<id>.png``: one PNG per slide at the canvas size.
+* ``text-layer/NN-<id>.json`` and ``text-layer/NN-<id>.png`` (when the caller asks for the
+  text layer, for the editable PPTX export): the slide's measured text blocks and a picture
+  of the slide with that text hidden (``TEXT_LAYER_JS``).
 * ``poster.png`` (and ``poster@<w>x<h>.png``) for a poster, ``page.png`` and
   ``page.html`` for a page, ``copy.md`` for copy.
 * ``sheet.jpg``: a contact sheet of all slides with page number and id.
@@ -670,6 +673,563 @@ _MARK_CURRENT_JS = (
     " s.toggleAttribute('data-pollinate-current', on); s.toggleAttribute('data-deck-active', on); }); }")
 
 
+# ── text layer (the editable PPTX export) ──────────────────────────────────
+#
+# TEXT_LAYER_JS measures every visible text block of one slide as the browser laid it out
+# and then hides exactly that text, so the next screenshot is the slide without it: the
+# background picture of an editable PPTX slide (export_pptx.py puts the text back as text
+# boxes). TEXT_LAYER_RESTORE_JS undoes the hiding. Both run through the driver's "eval".
+#
+# A block is the text a block container (the nearest ancestor whose display is not inline)
+# holds directly: its text nodes and <br>s, in order, with nested blocks being blocks of
+# their own. Per block: its box in slide pixels (unrotated; ``rot`` in degrees clockwise),
+# the lines as laid out, alignment, line height, a first-line indent, and its runs (text
+# with one computed style each: font family list, size, weight, style, colour, letter
+# spacing, underline, strike, caps, baseline shift, shadow).
+#
+# The text is hidden with a CSS custom highlight over exactly those text nodes, which paints
+# their fill and decorations transparent (``text-shadow: none`` goes on their owner
+# elements, because a highlight does not remove the originating shadow). Paint only: layout
+# cannot move, and unlike ``visibility: hidden`` the element's own background, border, list
+# marker and pseudo-element content stay in the picture.
+#
+# A block a text box cannot reproduce stays visible in the picture and is listed under
+# ``kept_as_picture`` with the reason: transparent or gradient-clipped fill, a skewed,
+# mirrored or 3D transform, vertical writing, text cut off by its box, SVG or form text.
+TEXT_LAYER_JS = r"""
+(slideId) => {
+  const NAME = 'pollinate-text-layer';
+  const root = document.querySelector('[data-slide-id="' + CSS.escape(slideId) + '"]');
+  if (!root) return null;
+  const r0 = root.getBoundingClientRect();
+  const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
+  const round2 = (v) => Math.round(v * 100) / 100;
+
+  // Any CSS colour (oklch, color(), named, ...) to sRGB bytes + alpha, through a canvas pixel.
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const colours = new Map();
+  const rgba = (css) => {
+    if (colours.has(css)) return colours.get(css);
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = '#000';
+    ctx.fillStyle = css;
+    ctx.fillRect(0, 0, 1, 1);
+    const d = ctx.getImageData(0, 0, 1, 1).data;
+    const out = [d[0], d[1], d[2], round2(d[3] / 255)];
+    colours.set(css, out);
+    return out;
+  };
+
+  // The 2x2 linear part of an element's own transform (translate does not change it);
+  // null when it is not a 2D transform.
+  const ANGLE = /^-?[\d.]+(deg|rad|turn|grad)$/;
+  const ownLinear = (cs) => {
+    let m = new DOMMatrix();
+    if (cs.rotate && cs.rotate !== 'none') {
+      if (!ANGLE.test(cs.rotate.trim())) return null;
+      m = m.multiply(new DOMMatrix('rotate(' + cs.rotate + ')'));
+    }
+    if (cs.scale && cs.scale !== 'none') {
+      const s = cs.scale.trim().split(/\s+/).map(parseFloat);
+      if (s.length > 2 || s.some(v => !Number.isFinite(v))) return null;
+      m = m.multiply(new DOMMatrix('scale(' + s[0] + ',' + (s.length > 1 ? s[1] : s[0]) + ')'));
+    }
+    if (cs.transform && cs.transform !== 'none') {
+      const t = new DOMMatrix(cs.transform);
+      if (!t.is2D) return null;
+      m = m.multiply(t);
+    }
+    return m;
+  };
+  // The accumulated transform from el up to the slide (the slide's own is not counted).
+  const chainOf = (el) => {
+    let total = new DOMMatrix();
+    const moved = [];
+    for (let e = el; e && e !== root; e = e.parentElement) {
+      const m = ownLinear(getComputedStyle(e));
+      if (m === null) return null;
+      if (!m.isIdentity) moved.push(e);
+      total = m.multiply(total);
+    }
+    return { m: total, moved };
+  };
+  // Transforms off for measuring the layout frame. Transitions go off first (a transition
+  // wins over !important, so the box would be read mid-way), and come back only after the
+  // transforms are back and the style is computed, so nothing animates. Each element's
+  // style attribute is put back exactly as it was (longhands included).
+  const TRANSFORMS = ['transform', 'rotate', 'scale', 'translate'];
+  const untransform = (els) => {
+    const saved = els.map(e => [e, e.getAttribute('style')]);
+    const put = (e, v) => { if (v === null) e.removeAttribute('style'); else e.setAttribute('style', v); };
+    for (const e of els) e.style.setProperty('transition', 'none', 'important');
+    for (const e of els) getComputedStyle(e).transition;
+    for (const e of els) for (const p of TRANSFORMS) e.style.setProperty(p, 'none', 'important');
+    return () => {
+      for (const [e, v] of saved) { put(e, v); e.style.setProperty('transition', 'none', 'important'); }
+      for (const e of els) getComputedStyle(e).transform;
+      for (const [e, v] of saved) put(e, v);
+    };
+  };
+
+  const inlineDisplay = (d) => d === 'inline' || d === 'contents' || d.startsWith('ruby');
+  const blockOf = (node) => {
+    let el = node.parentElement;
+    while (el && el !== root && inlineDisplay(getComputedStyle(el).display)) el = el.parentElement;
+    return el || root;
+  };
+  const opacityOf = (el) => {
+    let o = 1;
+    for (let e = el; e; e = e.parentElement) {
+      o *= num(getComputedStyle(e).opacity);
+      if (e === root) break;
+    }
+    return o;
+  };
+  const clippedText = (el) => {
+    for (let e = el; e && e !== root; e = e.parentElement) {
+      if (getComputedStyle(e).backgroundClip === 'text' ||
+          getComputedStyle(e).webkitBackgroundClip === 'text') return true;
+    }
+    return false;
+  };
+  const decorationOf = (el, block) => {
+    const lines = new Set();
+    for (let e = el; e; e = e.parentElement) {
+      for (const l of (getComputedStyle(e).textDecorationLine || '').split(/\s+/)) lines.add(l);
+      if (e === block || e === root) break;
+    }
+    return { underline: lines.has('underline'), strike: lines.has('line-through') };
+  };
+  const shadowOf = (cs) => {
+    const t = cs.textShadow;
+    if (!t || t === 'none') return null;
+    const first = t.split(/,(?![^(]*\))/)[0];
+    const colour = (first.match(/(rgba?|oklch|oklab|lab|lch|color|hsla?)\([^)]*\)|#[0-9a-f]+/i) || ['rgb(0,0,0)'])[0];
+    const lens = first.replace(colour, '').trim().split(/\s+/).map(num);
+    return { color: rgba(colour), x: lens[0] || 0, y: lens[1] || 0, blur: lens[2] || 0 };
+  };
+  // True when an ancestor that clips its overflow (a card with overflow:hidden) cuts the
+  // text: a text box would show the part the page hides. ``flat``: no transform between the
+  // block and the slide, so the rectangles are in the frame the CSS line-height is in.
+  const clippedByAncestor = (block, parts, flat) => {
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const p of parts) {
+      const range = document.createRange();
+      range.selectNodeContents(p.node);
+      // vertically the line boxes count (what the page lays out), not the font's taller
+      // content area: a heading at line-height 1 in a wrapper of its own height is not cut
+      // (ink a glyph draws beyond its line box, a descender, is not looked at). Rotated or
+      // scaled text keeps its whole rectangle: those are not in the line-height's frame.
+      const lh = !flat || p.cs.lineHeight === 'normal' ? 0 : num(p.cs.lineHeight);
+      for (const q of range.getClientRects()) {
+        if (q.width <= 0 && q.height <= 0) continue;
+        const inset = lh && q.height > lh ? (q.height - lh) / 2 : 0;
+        l = Math.min(l, q.left); t = Math.min(t, q.top + inset);
+        r = Math.max(r, q.right); b = Math.max(b, q.bottom - inset);
+      }
+    }
+    if (!(r > l)) return false;
+    for (let e = block.parentElement; e && e !== root; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      const cx = cs.overflowX !== 'visible', cy = cs.overflowY !== 'visible';
+      if (!cx && !cy) continue;
+      const er = e.getBoundingClientRect();
+      const x0 = er.left + e.clientLeft, y0 = er.top + e.clientTop;
+      if (cx && (l < x0 - 1 || r > x0 + e.clientWidth + 1)) return true;
+      if (cy && (t < y0 - 1 || b > y0 + e.clientHeight + 1)) return true;
+    }
+    return false;
+  };
+  const SKIP = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'TEXTAREA', 'SELECT', 'OPTION',
+                        'BUTTON', 'IFRAME', 'OBJECT', 'CANVAS', 'VIDEO', 'AUDIO']);
+
+  // 1. Walk the slide: text nodes and <br>s, grouped by block in document order.
+  const blocks = new Map();
+  const kept = [];
+  const keptText = (el) => (el.textContent || '').replace(/\s+/g, ' ').trim();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(n) {
+      if (n.nodeType === 1) {
+        if (n.namespaceURI === 'http://www.w3.org/2000/svg' || SKIP.has(n.tagName)) {
+          const cs = getComputedStyle(n);
+          const t = keptText(n);
+          if (t && cs.display !== 'none' && n.tagName !== 'SCRIPT' && n.tagName !== 'STYLE'
+              && n.tagName !== 'TEMPLATE' && n.tagName !== 'NOSCRIPT') {
+            kept.push({ text: t.slice(0, 200), reason: n.namespaceURI === 'http://www.w3.org/2000/svg'
+              ? 'SVG text' : 'text inside a form control or embedded object' });
+          }
+          return NodeFilter.FILTER_REJECT;
+        }
+        return getComputedStyle(n).display === 'none' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  // In a flex or grid container each run of text between two child elements is its own
+  // (anonymous) item, placed on its own: each is a block of its own.
+  const segmentOf = (n, block) => {
+    if (n.parentElement !== block || !/flex|grid/.test(getComputedStyle(block).display)) return 0;
+    let k = 0;
+    for (let s = n.previousSibling; s; s = s.previousSibling) if (s.nodeType === 1) k++;
+    return k;
+  };
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.nodeType === 1 && n.tagName !== 'BR') continue;
+    const block = blockOf(n);
+    if (!blocks.has(block)) blocks.set(block, new Map());
+    const segs = blocks.get(block);
+    const seg = segmentOf(n, block);
+    if (!segs.has(seg)) segs.set(seg, []);
+    segs.get(seg).push(n);
+  }
+
+  // 2. Measure each block.
+  const out = [];
+  const hideNodes = [];
+  const ownersWithShadow = new Set();
+  const groups = [];
+  for (const [block, segs] of blocks) for (const items of segs.values()) groups.push([block, items]);
+  for (const [block, items] of groups) {
+    const bcs = getComputedStyle(block);
+    const parts = [];          // {node, cs, text, style} or {br: true}
+    let reason = null;
+    for (const n of items) {
+      if (n.nodeType === 1) { parts.push({ br: true }); continue; }
+      const owner = n.parentElement;
+      const cs = getComputedStyle(owner);
+      if (cs.visibility !== 'visible') continue;
+      const opacity = opacityOf(owner);
+      if (opacity < 0.01) continue;
+      const solid = n.data.trim() !== '';
+      if (solid) {
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        if (!Array.from(range.getClientRects()).some(r => r.width > 0 && r.height > 0)) continue;
+        const fill = rgba(cs.webkitTextFillColor || cs.color);
+        if (fill[3] === 0 || clippedText(owner)) reason = reason || 'transparent or gradient text fill';
+        if ((cs.writingMode || 'horizontal-tb') !== 'horizontal-tb') reason = reason || 'vertical writing mode';
+      }
+      parts.push({ node: n, cs, opacity, solid });
+    }
+    const solidParts = parts.filter(p => p.solid);
+    if (!solidParts.length) continue;
+    const blockText = () => solidParts.map(p => p.node.data).join(' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+    const chain = chainOf(block);
+    let scale = 1, angle = 0;
+    if (chain === null) {
+      reason = reason || 'a skewed, mirrored or 3D transform';
+    } else {
+      const [a, b, c, d] = [chain.m.a, chain.m.b, chain.m.c, chain.m.d];
+      scale = Math.hypot(a, b);
+      angle = Math.atan2(b, a) * 180 / Math.PI;
+      if (scale < 1e-6 || Math.abs(c + b) > 1e-3 * scale || Math.abs(d - a) > 1e-3 * scale) {
+        reason = reason || 'a skewed, mirrored or 3D transform';
+      }
+    }
+    if (!reason) {
+      const ox = bcs.overflowX, oy = bcs.overflowY;
+      const clips = (ox !== 'visible' || oy !== 'visible' || bcs.textOverflow === 'ellipsis'
+                     || (bcs.webkitLineClamp && bcs.webkitLineClamp !== 'none'));
+      if (clips && (block.scrollWidth > block.clientWidth + 1 || block.scrollHeight > block.clientHeight + 1)) {
+        reason = 'text cut off by its box';
+      }
+    }
+    if (!reason && clippedByAncestor(block, solidParts, !chain.moved.length)) {
+      reason = 'text cut off by its box';
+    }
+    if (reason) { kept.push({ text: blockText(), reason }); continue; }
+
+    const before = block.getBoundingClientRect();
+    const restore = chain.moved.length ? untransform(chain.moved) : null;
+    let geos;
+    try {
+      geos = measureGroup(block, bcs, parts);
+    } finally {
+      if (restore) restore();
+    }
+    if (geos.kept) { kept.push({ text: blockText(), reason: geos.kept }); continue; }
+    if (!geos.length) continue;
+    for (const geo of geos) {
+      let [x, y, w, h] = geo.box;
+      if (restore) {
+        // place the unrotated box around the transformed centre of the same point
+        const ub = geo.borderBox;
+        const dx = x + w / 2 - (ub[0] + ub[2] / 2), dy = y + h / 2 - (ub[1] + ub[3] / 2);
+        const m = chain.m;
+        const cx = before.left - r0.left + before.width / 2 + m.a * dx + m.c * dy;
+        const cy = before.top - r0.top + before.height / 2 + m.b * dx + m.d * dy;
+        w *= scale; h *= scale;
+        x = cx - w / 2; y = cy - h / 2;
+      }
+      const runs = geo.runs.map(r => Object.assign(r, {
+        font_px: round2(r.font_px * scale), letter_spacing_px: round2(r.letter_spacing_px * scale),
+      }));
+      out.push({
+        text: runs.map(r => r.text).join(''),
+        box: [round2(x), round2(y), round2(w), round2(h)],
+        rot: round2(((angle % 360) + 360) % 360),
+        align: geo.align, rtl: bcs.direction === 'rtl', wrap: geo.wrap,
+        line_height_px: round2(geo.lineHeight * scale), line_height_normal: geo.lineHeightNormal,
+        indent_px: round2(geo.indent * scale),
+        lines: geo.lines.map(l => ({ text: l.text, box: [round2(l.x * scale), round2(l.y * scale),
+                                                         round2(l.w * scale), round2(l.h * scale)] })),
+        runs,
+      });
+    }
+    for (const p of parts) {
+      if (!p.node) continue;
+      hideNodes.push(p.node);
+      if (p.cs.textShadow && p.cs.textShadow !== 'none') ownersWithShadow.add(p.node.parentElement);
+    }
+  }
+
+  // A block's text as one box, or as one box per piece when something that is not text (an
+  // inline picture, a pill, a padded inline box) sits between two pieces of one line: one
+  // text box would draw them packed together. Several lines around such a gap stay a
+  // picture: their wrap cannot be rebuilt from boxes.
+  function measureGroup(block, bcs, parts) {
+    const geo = measureBlock(block, bcs, parts, false);
+    if (!geo) return [];
+    if (!geo.gaps.length) return [geo];
+    if (geo.lines.length > 1) return { kept: 'text flows around an inline box or picture' };
+    const out = [];
+    let start = 0;
+    for (const cut of geo.gaps.concat([parts.length])) {
+      const piece = measureBlock(block, bcs, parts.slice(start, cut), true);
+      if (piece) out.push(piece);
+      start = cut;
+    }
+    return out;
+  }
+
+  // Measure one block in its current (untransformed) frame, relative to the slide. ``tight``:
+  // the box is the text's own extent (an anonymous flex item, or a piece of a line).
+  function measureBlock(block, bcs, parts, tight) {
+    const rect = block.getBoundingClientRect();
+    const ws = bcs.whiteSpace || 'normal';
+    const runs = [];
+    let text = '';
+    const keyOf = (s) => JSON.stringify([s.family, s.font_px, s.weight, s.italic, s.color,
+      s.letter_spacing_px, s.underline, s.strike, s.caps, s.baseline, s.shadow]);
+    const push = (piece, style) => {
+      if (!piece) return;
+      const last = runs[runs.length - 1];
+      if (last && last.key === keyOf(style)) last.text += piece;
+      else runs.push(Object.assign({ text: piece, key: keyOf(style) }, style));
+      text += piece;
+    };
+    let lastStyle = null;
+    for (const p of parts) {
+      if (p.br) {
+        // a space before a forced break is not shown
+        if (runs.length) { const l = runs[runs.length - 1]; l.text = l.text.replace(/ +$/, ''); text = text.replace(/ +$/, ''); }
+        if (lastStyle) push('\n', lastStyle);
+        continue;
+      }
+      const cs = p.cs;
+      const pws = cs.whiteSpace || ws;
+      // control characters draw nothing, and PowerPoint text cannot hold them
+      let t = p.node.data.replace(/[\u0000-\u0008\u000b\u000e-\u001f\u007f]/g, '');
+      const keep = pws === 'pre' || pws === 'pre-wrap' || pws === 'break-spaces';
+      if (keep) t = t.replace(/\r\n?/g, '\n');
+      else if (pws === 'pre-line') t = t.replace(/[ \t\f\r]+/g, ' ').replace(/ ?\n ?/g, '\n');
+      else t = t.replace(/[ \t\n\r\f]+/g, ' ');
+      if (!keep && t.startsWith(' ') && (text === '' || /[ \n]$/.test(text))) t = t.slice(1);
+      const tt = cs.textTransform;
+      if (tt === 'lowercase') t = t.toLowerCase();
+      else if (tt === 'capitalize') t = t.replace(/(^|[\s\-])(\S)/g, (m, a, b) => a + b.toUpperCase());
+      const fill = rgba(cs.webkitTextFillColor || cs.color);
+      const deco = decorationOf(p.node.parentElement, block);
+      const va = cs.verticalAlign;
+      const style = {
+        family: cs.fontFamily, font_px: num(cs.fontSize), weight: parseInt(cs.fontWeight, 10) || 400,
+        italic: cs.fontStyle !== 'normal',
+        color: [fill[0], fill[1], fill[2], round2(fill[3] * p.opacity)],
+        letter_spacing_px: cs.letterSpacing === 'normal' ? 0 : num(cs.letterSpacing),
+        underline: deco.underline, strike: deco.strike,
+        caps: tt === 'uppercase' ? 'all' : (cs.fontVariantCaps === 'small-caps' || cs.fontVariant === 'small-caps') ? 'small' : null,
+        baseline: va === 'super' ? 30 : va === 'sub' ? -25 : 0,
+        shadow: shadowOf(cs),
+      };
+      lastStyle = style;
+      push(t, style);
+    }
+    // trailing spaces at the end of the block and before each break are not shown
+    while (runs.length && /^[ ]*$/.test(runs[runs.length - 1].text) && ws.indexOf('pre') < 0) runs.pop();
+    if (runs.length && ws.indexOf('pre') < 0) runs[runs.length - 1].text = runs[runs.length - 1].text.replace(/[ \n]+$/, '');
+    for (const r of runs) { if (ws.indexOf('pre') < 0) r.text = r.text.replace(/ +\n/g, '\n'); delete r.key; }
+    const clean = runs.filter(r => r.text !== '');
+    if (!clean.map(r => r.text).join('').trim()) return null;
+
+    // lines, from one rectangle per character
+    const lines = [];
+    const range = document.createRange();
+    const geoOf = new Map();
+    for (const p of parts) {
+      if (!p.node) continue;
+      const data = p.node.data;
+      for (let i = 0; i < data.length; i++) {
+        const code = data.charCodeAt(i);
+        const step = code >= 0xd800 && code <= 0xdbff ? 2 : 1;
+        const ch = data.slice(i, i + step);
+        const space = /\s/.test(ch);       // a newline or tab the page draws as a space too
+        range.setStart(p.node, i);
+        range.setEnd(p.node, i + step);
+        const rr = Array.from(range.getClientRects()).find(r => r.width > 0 || r.height > 0);
+        i += step - 1;
+        if (!rr) continue;
+        const top = rr.top - r0.top, bottom = rr.bottom - r0.top;
+        const cur = lines[lines.length - 1];
+        const mid = (top + bottom) / 2;
+        const same = cur && mid >= cur.top - 1 && mid <= cur.bottom + 1;
+        if (!same && (space || !p.solid)) continue;          // a space never starts a line
+        const g = geoOf.get(p) || {};
+        const at = { left: rr.left - r0.left, right: rr.right - r0.left, line: same ? lines.length - 1 : lines.length };
+        if (!g.first) g.first = at;
+        g.last = at;
+        geoOf.set(p, g);
+        if (same) {
+          cur.left = Math.min(cur.left, rr.left - r0.left);
+          cur.right = Math.max(cur.right, rr.right - r0.left);
+          cur.top = Math.min(cur.top, top); cur.bottom = Math.max(cur.bottom, bottom);
+          if (!space) cur.text += ch;
+          else if (!/ $/.test(cur.text)) cur.text += ' ';
+        } else {
+          if (cur) cur.text = cur.text.replace(/ +$/, '');
+          lines.push({ left: rr.left - r0.left, right: rr.right - r0.left, top, bottom, text: ch });
+        }
+      }
+    }
+    if (!lines.length) return null;
+    lines[lines.length - 1].text = lines[lines.length - 1].text.replace(/ +$/, '');
+    // a gap between two pieces of one line that no character fills
+    const gaps = [];
+    let prev = null;
+    parts.forEach((p, idx) => {
+      if (p.br) { prev = null; return; }
+      const g = geoOf.get(p);
+      if (!g) return;
+      if (prev && prev.g.last.line === g.first.line) {
+        const gap = bcs.direction === 'rtl' ? prev.g.last.left - g.first.right : g.first.left - prev.g.last.right;
+        const allow = Math.max(2, 0.3 * num(p.cs.fontSize)) + Math.max(0, num(prev.p.cs.letterSpacing));
+        if (gap > allow) gaps.push(idx);
+      }
+      prev = { p, g };
+    });
+
+    const bl = num(bcs.borderLeftWidth), br = num(bcs.borderRightWidth);
+    const bt = num(bcs.borderTopWidth), pl = num(bcs.paddingLeft), pr = num(bcs.paddingRight);
+    const ptop = num(bcs.paddingTop);
+    const anonymous = tight || (/flex|grid/.test(bcs.display) && block !== root);
+    let x, w;
+    if (anonymous) {
+      x = Math.min(...lines.map(l => l.left));
+      w = Math.max(...lines.map(l => l.right)) - x;
+    } else {
+      x = rect.left - r0.left + bl + pl;
+      w = rect.width - bl - br - pl - pr;
+    }
+    const centre0 = (lines[0].top + lines[0].bottom) / 2;
+    const normal = bcs.lineHeight === 'normal';
+    let lh;
+    if (!normal) lh = num(bcs.lineHeight);
+    else if (lines.length > 1) lh = ((lines[lines.length - 1].top + lines[lines.length - 1].bottom) / 2 - centre0) / (lines.length - 1);
+    else lh = lines[0].bottom - lines[0].top;
+    if (!(lh > 0)) lh = num(bcs.fontSize) * 1.2;
+    const contentTop = rect.top - r0.top + bt + ptop;
+    let y = centre0 - lh / 2;
+    if (!anonymous && Math.abs(contentTop - y) <= 2) y = contentTop;
+    const h = lh * lines.length;
+    let align = bcs.textAlign;
+    const rtl = bcs.direction === 'rtl';
+    if (align === 'start' || align === '-webkit-auto') align = rtl ? 'right' : 'left';
+    else if (align === 'end') align = rtl ? 'left' : 'right';
+    else if (align === '-webkit-left') align = 'left';
+    else if (align === '-webkit-right') align = 'right';
+    else if (align === '-webkit-center') align = 'center';
+    if (!['left', 'right', 'center', 'justify'].includes(align)) align = 'left';
+    const indent = (align === 'left' || align === 'justify') && !anonymous ? Math.max(0, lines[0].left - x) : 0;
+    const nowrap = /^(nowrap|pre)$/.test(ws);
+    return {
+      box: [x, y, w, h], borderBox: [rect.left - r0.left, rect.top - r0.top, rect.width, rect.height],
+      runs: clean, align: tight ? (bcs.direction === 'rtl' ? 'right' : 'left') : align,
+      wrap: lines.length > 1 && !nowrap, lineHeight: lh, lineHeightNormal: normal, gaps,
+      indent: indent > 0.5 ? indent : 0,
+      lines: lines.map(l => ({ text: l.text, x: l.left - x, y: l.top - y, w: l.right - l.left, h: l.bottom - l.top })),
+    };
+  }
+
+  const CJK = [[0x2e80, 0x9fff], [0xac00, 0xd7af], [0xf900, 0xfaff], [0xff00, 0xffef], [0x20000, 0x2fa1f]];
+  const coversCjk = (range) => {
+    if (!range || /^U\+0+-10FFFF$/i.test(range.trim())) return false;
+    return range.split(',').some(part => {
+      const m = /U\+([0-9a-f?]+)(?:-([0-9a-f]+))?/i.exec(part.trim());
+      if (!m) return false;
+      const lo = parseInt(m[1].replace(/\?/g, '0'), 16);
+      const hi = m[2] ? parseInt(m[2], 16) : parseInt(m[1].replace(/\?/g, 'f'), 16);
+      return CJK.some(([a, b]) => lo <= b && hi >= a);
+    });
+  };
+  const webFonts = new Map();
+  for (const f of document.fonts) {
+    if (f.status !== 'loaded') continue;
+    const fam = f.family.replace(/^["']|["']$/g, '');
+    webFonts.set(fam, (webFonts.get(fam) || false) || coversCjk(f.unicodeRange));
+  }
+  // 3. Hide the measured text, as the last step (nothing can fail after it): a highlight
+  //    over exactly those text nodes, and no shadow on their owners (elements below an
+  //    owner whose text stays get their shadow back).
+  if (hideNodes.length) {
+    const shadows = [];
+    for (const el of root.querySelectorAll('*')) {
+      if (ownersWithShadow.has(el)) continue;
+      let p = el.parentElement, under = false;
+      for (; p && p !== root.parentElement; p = p.parentElement) if (ownersWithShadow.has(p)) { under = true; break; }
+      if (!under) continue;
+      const t = getComputedStyle(el).textShadow;
+      if (t && t !== 'none') shadows.push([el, t]);
+    }
+    const ranges = hideNodes.map(n => { const r = document.createRange(); r.selectNodeContents(n); return r; });
+    CSS.highlights.set(NAME, new Highlight(...ranges));
+    let css = '::highlight(' + NAME + '){color:transparent;-webkit-text-fill-color:transparent;' +
+      'text-decoration-color:transparent;-webkit-text-stroke-color:transparent;text-emphasis-color:transparent}' +
+      '[data-pollinate-tl-noshadow]{text-shadow:none!important}';
+    shadows.forEach(([el, t], i) => {
+      el.setAttribute('data-pollinate-tl-shadow', String(i));
+      css += '[data-pollinate-tl-shadow="' + i + '"]{text-shadow:' + t + '!important}';
+    });
+    for (const el of ownersWithShadow) el.setAttribute('data-pollinate-tl-noshadow', '');
+    const style = document.createElement('style');
+    style.id = NAME;
+    style.textContent = css;
+    document.head.appendChild(style);
+  }
+
+  return {
+    schema: 1, slide: slideId, w: Math.round(r0.width), h: Math.round(r0.height),
+    blocks: out, kept_as_picture: kept,
+    web_fonts: Array.from(webFonts, ([family, cjk]) => ({ family, cjk })),
+  };
+}
+"""
+
+TEXT_LAYER_RESTORE_JS = r"""
+() => {
+  CSS.highlights.delete('pollinate-text-layer');
+  const style = document.getElementById('pollinate-text-layer');
+  if (style) style.remove();
+  for (const el of document.querySelectorAll('[data-pollinate-tl-noshadow],[data-pollinate-tl-shadow]')) {
+    el.removeAttribute('data-pollinate-tl-noshadow');
+    el.removeAttribute('data-pollinate-tl-shadow');
+  }
+}
+"""
+
+TEXT_LAYER_DIR = "text-layer"
+
+
 def _insert_head(text: str, snippet: str) -> str:
     m = re.search(r"</head\s*>", text, re.I)
     if m:
@@ -941,6 +1501,7 @@ def _write_sheet(browser: _Browser, items: list, path: Path) -> None:
 def _clear_outputs(out_dir: Path) -> None:
     """Remove only the files this renderer writes; leave anything else alone."""
     shutil.rmtree(out_dir / "slides", ignore_errors=True)
+    shutil.rmtree(out_dir / TEXT_LAYER_DIR, ignore_errors=True)
     for pattern in ("deck.html", "deck.pdf", "deck.pptx", "poster.png", "poster@*.png",
                     "page.png", "page.html", "copy.md", "sheet.jpg"):
         for p in out_dir.glob(pattern):
@@ -949,11 +1510,15 @@ def _clear_outputs(out_dir: Path) -> None:
 
 
 def render(src_root: Path, source_rel: str, kind: str, size: dict, out_dir: Path,
-           review_dir, formats: list, probe_js=None, extra_sizes=None) -> dict:
+           review_dir, formats: list, probe_js=None, extra_sizes=None,
+           text_layer: bool = False) -> dict:
     """Render one work source. Returns outputs (sha256), measure and findings.
 
     ``src_root`` is the folder the source and its local files live in; nothing
     outside it is read. ``review_dir`` gets ``sheet.jpg`` (None: no sheet).
+    ``text_layer`` (decks only): also write ``out/text-layer/NN-<id>.json`` (the slide's
+    measured text blocks, TEXT_LAYER_JS) and ``out/text-layer/NN-<id>.png`` (the slide
+    with that text hidden), which the editable PPTX export reads.
     Raises RenderEnvError when the browser cannot run, RenderError when a browser
     request fails during the render.
     """
@@ -999,7 +1564,8 @@ def render(src_root: Path, source_rel: str, kind: str, size: dict, out_dir: Path
             for fam in page.evaluate(_SETTLE_JS):
                 findings.append(_finding("font_load", "fail", f"font '{fam}' failed to load", where=fam))
             if kind == "deck":
-                _capture_deck(page, w, h, out_dir, doc, formats, findings, outputs, measures, probe)
+                _capture_deck(page, w, h, out_dir, doc, formats, findings, outputs, measures, probe,
+                              text_layer)
             else:
                 page.evaluate("() => document.body.setAttribute('data-slide-id', 'main')")
                 if kind == "poster":
@@ -1052,7 +1618,8 @@ def render(src_root: Path, source_rel: str, kind: str, size: dict, out_dir: Path
     return result
 
 
-def _capture_deck(page, w, h, out_dir, doc, formats, findings, outputs, measures, probe):
+def _capture_deck(page, w, h, out_dir, doc, formats, findings, outputs, measures, probe,
+                  text_layer=False):
     ids = page.evaluate(_MARK_SLIDES_JS)
     if not ids:
         findings.append(_finding("slides", "fail", "the deck has no <section> slides"))
@@ -1060,6 +1627,9 @@ def _capture_deck(page, w, h, out_dir, doc, formats, findings, outputs, measures
     page.add_style_tag(_CAPTURE_CSS)
     slides_dir = out_dir / "slides"
     slides_dir.mkdir(parents=True, exist_ok=True)
+    layer_dir = out_dir / TEXT_LAYER_DIR
+    if text_layer:
+        layer_dir.mkdir(parents=True, exist_ok=True)
     shas = {}
     page.evaluate("() => document.body.setAttribute('data-pollinate-capture', '')")
     for i, sid in enumerate(ids):
@@ -1079,6 +1649,8 @@ def _capture_deck(page, w, h, out_dir, doc, formats, findings, outputs, measures
             (slides_dir / f"{i + 1:02d}-{sid}.png").write_bytes(png)
         shas[sid] = sha256_bytes(png)
         measures.append(page.evaluate(probe, sid))
+        if text_layer:
+            _capture_text_layer(page, sel, sid, layer_dir / f"{i + 1:02d}-{sid}", findings)
     page.evaluate("() => document.body.removeAttribute('data-pollinate-capture')")
     outputs["slides"] = shas
     if "pdf" in formats:
@@ -1092,6 +1664,31 @@ def _capture_deck(page, w, h, out_dir, doc, formats, findings, outputs, measures
         outputs["pdf"] = sha256_file(pdf)
     if "html" in formats:
         outputs["html"] = sha256_file(doc)
+
+
+def _capture_text_layer(page, sel: str, sid: str, stem: Path, findings: list) -> None:
+    """Measure the slide's text, screenshot it with that text hidden, restore the page.
+
+    Writes ``<stem>.json`` (the text layer) and ``<stem>.png`` (the background). The page
+    is restored even when the screenshot fails, so later slides and the PDF are unchanged.
+    """
+    try:
+        try:
+            layer = page.evaluate(TEXT_LAYER_JS, sid)
+            png = page.screenshot(sel)
+        finally:
+            page.evaluate(TEXT_LAYER_RESTORE_JS)
+    except RenderError as exc:
+        findings.append(_finding("text_layer", "fail",
+                                 f"the slide's text could not be measured for the PPTX: {_one_line(str(exc), 300)}",
+                                 sid))
+        return
+    if not isinstance(layer, dict):
+        findings.append(_finding("text_layer", "fail", "the slide was not found to measure its text", sid))
+        return
+    stem.parent.joinpath(stem.name + ".json").write_text(
+        json.dumps(layer, ensure_ascii=False, indent=1), encoding="utf-8")
+    stem.parent.joinpath(stem.name + ".png").write_bytes(png)
 
 
 _BLANK_LOOKS = 4          # screenshots of a slide before it counts as blank

@@ -86,7 +86,7 @@ where `$SKILL_DIR` is this skill's base directory (shown when the skill loads).
 | `work.py init --dir D --kind K --title T [--style S] [--size 1920x1080]` | Creates the folder, `work.json` and an empty source file, and registers the work |
 | `work.py adopt --dir D --kind K [--src <existing html>]` | Registers an existing work in place; adds missing slide ids; makes v001 (`by: user`) |
 | `work.py open --dir D --scope id,id [--add N] [--remove id,id] [--note "…"] [--shared] [--mine]` | Absorbs hand edits first: if the files on disk differ from the current version, saves them as `vNNN-user` (`by: user`) and uses that as the base; records the open scope. Then copies the source into your draft (`.pollinate-draft/`; the file to edit is printed as `edit`). `--mine`: the edits on disk are yours (made before you opened); they stay in this revision, and open refuses if any falls outside the scope |
-| `work.py cut --dir D [--formats html,pdf,png,pptx] [--template T.pptx --keep-head N --base-index I --keep-tail M] [--reference R] [--override id,id]` | Folds the person's edits to the source since open into your draft → render → measure → craft checks → guard (on your draft) → write a new version; updates `current`, writes the result into the source and removes the draft only if all pass; clears the open scope. A slide the person and you both changed is a conflict (exit 1, nothing written); `--override` only after the person chose your version |
+| `work.py cut --dir D [--formats html,pdf,png,pptx] [--template T.pptx --keep-head N --base-index I --keep-tail M] [--pptx-pictures \| --pptx-editable] [--reference R] [--override id,id]` | Folds the person's edits to the source since open into your draft → render → measure → craft checks → guard (on your draft) → write a new version; updates `current`, writes the result into the source and removes the draft only if all pass; clears the open scope. A slide the person and you both changed is a conflict (exit 1, nothing written); `--override` only after the person chose your version |
 | `work.py render --dir D [--formats …]` | Renders to `out/` only; no new version. While a revision is open it renders your draft. Refused (exit 2) when the source differs from the current version and no revision is open: open first |
 | `work.py list` | Prints the registry |
 
@@ -96,8 +96,10 @@ environment error (fix the command or the setup; do not "fix" the content).
 
 Fixed outputs in `out/`: `deck.html` (self-contained: CSS, images and fonts inlined, every
 slide visible with JavaScript off), `deck.pdf`, `slides/NN-<id>.png` (NN from 01, in slide
-order, 1× canvas size), `deck.pptx`; a poster gives `poster.png` (and `poster@<w>x<h>.png`);
-a page gives `page.png`.
+order, 1× canvas size), `deck.pptx` (each slide's text editable over a text-free picture,
+read from `text-layer/`; one picture per slide with `cut --pptx-pictures`, kinds/deck.md
+§ PPTX export); a poster gives `poster.png` (and `poster@<w>x<h>.png`); a page gives
+`page.png`.
 
 The renderer is the Chromium of SwarmAI's pinned browser runtime (the one Feature Map uses:
 Node, Playwright and Chromium, installed into the app data folder on first use, one time)

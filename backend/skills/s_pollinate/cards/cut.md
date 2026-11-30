@@ -17,7 +17,9 @@ render → measure → craft checks → guard (on your draft) → write the new 
 moves to the new version, the result is written into the source and the draft is removed
 only when all of them pass. The open scope is cleared.
 Leave out `--formats` to get the kind's usual outputs; ask for `pptx` only when the person
-wants a PPTX.
+wants a PPTX. The PPTX has every slide's text as editable text over a picture of the rest
+(kinds/deck.md § PPTX export); `--pptx-pictures` makes it one picture per slide instead,
+and later cuts keep that choice until `--pptx-editable`.
 
 ## Read the result
 

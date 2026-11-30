@@ -1,11 +1,27 @@
 #!/usr/bin/env python3
-"""Export a rendered deck (one PNG per slide) to a PPTX file, with or without a template.
+"""Export a rendered deck to a PPTX file whose text is editable, with or without a template.
 
 Input: a folder of slide pictures named ``NN-<id>.png`` (NN starts at 01, in page
-order), as ``work.py`` writes them to ``out/slides/``.
+order), as ``work.py`` writes them to ``out/slides/``, and the deck's text layer
+(``out/text-layer/``, next to ``out/slides/`` unless ``--text-layer`` names it): per page
+``NN-<id>.json``, the text blocks measured in the rendered page, and ``NN-<id>.png``, the
+page with that text hidden (``work_render.py``, ``TEXT_LAYER_JS``).
 
-Without a template, every page becomes one slide that is filled by its picture. The
-slide size follows the picture's aspect ratio (or ``--size``).
+By default every page becomes one slide with the text-free picture as its background and
+each text block as a native PowerPoint text box over it: at the measured position (pixels
+scaled to EMU), with the measured runs (a bold word or a coloured word inside a sentence
+stays its own run), size, weight, style, colour, letter spacing, alignment, line spacing
+and rotation; no autofit; a one-line block does not wrap, a longer one wraps at the
+measured width. Fonts: each run's Latin typeface is the deck's own family (generic and
+browser-only families map to fonts Office has), and its East-Asian typeface is the deck's
+CJK family or an Office CJK font, so Chinese never falls back to a Latin font. Text the
+renderer could not turn into a box (gradient text, SVG text, ...) stays in the picture.
+
+``--pictures`` gives the all-picture export instead: each page is one picture (the full
+render ``NN-<id>.png``) and has no text box; no text layer is read. Use it for a deck
+whose look text boxes cannot reproduce.
+
+Without a template, the slide size follows the picture's aspect ratio (or ``--size``).
 
 With a template (``--template T.pptx``):
   * the first N template slides (``--keep-head``) and the last M (``--keep-tail``)
@@ -13,7 +29,8 @@ With a template (``--template T.pptx``):
   * for each page, template slide I (``--base-index``, 1-based) is copied as the
     base, so its footer, logo and other shapes stay; the picture goes into the base's
     content area (its largest empty content placeholder, or else the slide area
-    without the header and footer shapes), keeping the picture's aspect ratio;
+    without the header and footer shapes), keeping the picture's aspect ratio, and the
+    text boxes go over it with the same scale and offset (font sizes scaled with it);
   * empty placeholders on the new content slides are removed, so no
     "Click to add text" shows;
   * the other template slides (between head and tail, the base included) are not
@@ -25,33 +42,40 @@ With a template (``--template T.pptx``):
     link to a slide that leaves the deck (the result notes that too).
 
 After writing, the script opens the result again and checks it: slide count, kept
-slides unchanged, one picture per content page, no empty placeholder left, sections
-in deck order.
+slides unchanged, one picture per content page, every text block of every content page
+present as a text frame with the same text at its place, no duplicate shape id on a
+content slide, no empty placeholder left, sections in deck order.
 
 Usage:
   export_pptx.py --slides out/slides --out out/deck.pptx [--size 1920x1080]
+  export_pptx.py --slides out/slides --out out/deck.pptx --pictures
   export_pptx.py --slides out/slides --out out/deck.pptx \
       --template brand.pptx --keep-head 2 --base-index 3 --keep-tail 2
 
 Exit codes: 0 = written and checked, 1 = the result failed its check,
-2 = usage or environment error (bad arguments, missing files, no python-pptx).
+2 = usage or environment error (bad arguments, missing files or text layer, no python-pptx).
 """
 from __future__ import annotations
 
 import argparse
 import copy
 import json
+import math
 import os
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 try:
+    from lxml import etree
     from PIL import Image
     from pptx import Presentation
+    from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
+    from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
     from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+    from pptx.oxml.ns import qn
     from pptx.util import Emu
 except ImportError as exc:  # pragma: no cover - environment problem
     print(f"export_pptx: python-pptx and Pillow are needed ({exc}). "
@@ -166,26 +190,353 @@ def fit(img_w: int, img_h: int, area: Box) -> Box:
     return Box(area.x + (area.w - w) // 2, area.y + (area.h - h) // 2, w, h)
 
 
+# ---------------------------------------------------------------- text layer
+
+TEXT_LAYER_DIR = "text-layer"     # work_render.TEXT_LAYER_DIR, next to the slides folder
+BACKGROUND_NAME = "Pollinate background"
+TEXT_NAME = "Pollinate text {n}"
+ALIGNS = {"left": PP_ALIGN.LEFT, "right": PP_ALIGN.RIGHT, "center": PP_ALIGN.CENTER,
+          "justify": PP_ALIGN.JUSTIFY}
+
+# CSS generic families and families only a browser or one platform has, mapped to the font
+# Office ships with (the Liberation, Arimo/Tinos/Cousine fonts Chromium uses on Linux have
+# the metrics of Arial, Times New Roman and Courier New).
+OFFICE_FONT = {
+    "sans-serif": "Arial", "system-ui": "Arial", "ui-sans-serif": "Arial", "ui-rounded": "Arial",
+    "-apple-system": "Arial", "blinkmacsystemfont": "Arial",
+    "serif": "Times New Roman", "ui-serif": "Times New Roman",
+    "monospace": "Courier New", "ui-monospace": "Courier New",
+    "cursive": "Comic Sans MS", "fantasy": "Impact",
+    "liberation sans": "Arial", "arimo": "Arial",
+    "liberation serif": "Times New Roman", "tinos": "Times New Roman",
+    "liberation mono": "Courier New", "cousine": "Courier New",
+}
+GENERIC = {"serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-sans-serif",
+           "ui-serif", "ui-monospace", "ui-rounded", "emoji", "math", "fangsong",
+           "-apple-system", "blinkmacsystemfont"}
+# East-Asian typefaces when the deck names none: fonts every Office install has.
+EA_DEFAULT = {"serif": "SimSun", "ui-serif": "SimSun"}
+EA_FALLBACK = "Microsoft YaHei"
+CJK_FAMILY_RE = re.compile(
+    r"(?i)(\b(sc|tc|hk|jp|kr|cjk)\b|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]|yahei|pingfang|"
+    r"hiragino|heiti|songti|kaiti|fangsong|simsun|simhei|dengxian|mingliu|jhenghei|meiryo|"
+    r"yu gothic|yu mincho|ms gothic|ms mincho|malgun|batang|gulim|dotum|source han|wenkai|"
+    r"zcool|yozai|smiley sans|lxgw|hanyi|stheiti|stsong|stkaiti)")
+KANA_RE = re.compile(r"[\u3040-\u30ff]")
+HANGUL_RE = re.compile(r"[\uac00-\ud7af\u1100-\u11ff]")
+HAN_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U0002fa1f]")
+
+
+@dataclass
+class Page:
+    """One content page: the picture on the slide and, when editable, its text blocks."""
+    name: str                      # NN-<id>.png, the full render
+    background: Path               # the text-free picture (editable) or the full render
+    width: int                     # the background's size in pixels
+    height: int
+    blocks: list = field(default_factory=list)
+    kept: list = field(default_factory=list)
+    web_fonts: dict = field(default_factory=dict)
+
+
+def css_families(value: str) -> list[str]:
+    """The names of a CSS font-family list, without quotes."""
+    names = re.findall(r"""\s*(?:"([^"]*)"|'([^']*)'|([^,]+))\s*(?:,|$)""", value or "")
+    return [(a or b or c).strip() for a, b, c in names if (a or b or c).strip()]
+
+
+def map_fonts(family: str, web_fonts: dict) -> tuple[str, str]:
+    """(Latin typeface, East-Asian typeface) for a run's CSS font-family list.
+
+    Latin: the first family that is neither generic nor CJK (the deck's web font keeps its
+    name: PowerPoint uses it when the font is installed and substitutes one otherwise);
+    browser-only and generic families map to an Office font. East-Asian: the first CJK
+    family (by the loaded web font's unicode-range or by its name), else an Office CJK font.
+    """
+    latin = ea = generic = None
+    for name in css_families(family):
+        key = name.lower()
+        if key in GENERIC:
+            generic = generic or key
+            continue
+        if web_fonts.get(name) or CJK_FAMILY_RE.search(name):
+            ea = ea or name
+        elif latin is None:
+            latin = OFFICE_FONT.get(key, name)
+    if latin is None:
+        latin = ea or OFFICE_FONT.get(generic or "sans-serif") or "Arial"
+    if ea is None:
+        ea = EA_DEFAULT.get(generic or "", EA_FALLBACK)
+    return latin, ea
+
+
+CJK_CHAR_RE = re.compile(r"[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\ufe30-\ufe4f"
+                         r"\uff00-\uffef\U00020000-\U0002fa1f]")
+
+
+def script_pieces(text: str) -> list[str]:
+    """``text`` cut where it changes between CJK and other characters (spaces stay with
+    the piece before them), so a CJK run can carry its language while ',' and digits next
+    to it keep the Latin font, as PowerPoint itself writes mixed text."""
+    pieces: list[str] = []
+    kind = None
+    for ch in text:
+        k = None if ch.isspace() else bool(CJK_CHAR_RE.match(ch))
+        if pieces and (k is None or k == kind or kind is None):
+            pieces[-1] += ch
+            if kind is None:
+                kind = k
+        else:
+            pieces.append(ch)
+            kind = k
+    return pieces
+
+
+def lang_of(text: str) -> str | None:
+    if KANA_RE.search(text):
+        return "ja-JP"
+    if HANGUL_RE.search(text):
+        return "ko-KR"
+    if HAN_RE.search(text):
+        return "zh-CN"
+    return None
+
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _check_run(run, where: str) -> None:
+    if not isinstance(run, dict) or not isinstance(run.get("text"), str):
+        raise UsageError(f"{where}: a run has no text")
+    if not isinstance(run.get("family"), str):
+        raise UsageError(f"{where}: a run has no font family")
+    if not (_num(run.get("font_px")) and run["font_px"] > 0):
+        raise UsageError(f"{where}: a run has no font size")
+    color = run.get("color")
+    if not (isinstance(color, list) and len(color) == 4 and all(_num(c) for c in color)
+            and all(0 <= c <= 255 for c in color[:3]) and 0 <= color[3] <= 1):
+        raise UsageError(f"{where}: a run's colour is not [r, g, b, alpha]")
+    for key in ("weight", "letter_spacing_px", "baseline"):
+        if key in run and not _num(run[key]):
+            raise UsageError(f"{where}: a run's {key} is not a number")
+    shadow = run.get("shadow")
+    if shadow is not None and not (isinstance(shadow, dict)
+                                   and all(_num(shadow.get(k)) for k in ("x", "y", "blur"))
+                                   and isinstance(shadow.get("color"), list)
+                                   and len(shadow["color"]) == 4
+                                   and all(_num(c) for c in shadow["color"])):
+        raise UsageError(f"{where}: a run's shadow is not {{x, y, blur, color}}")
+
+
+def _check_layer(data, path: Path) -> None:
+    """Refuse a text layer that is not the renderer's shape (exit 2, the file named)."""
+    if not isinstance(data, dict) or data.get("schema") != 1:
+        raise UsageError(f"{path}: not a text layer (schema 1)")
+    if not (_num(data.get("w")) and _num(data.get("h")) and data["w"] > 0 and data["h"] > 0):
+        raise UsageError(f"{path}: the layer has no page size")
+    if not isinstance(data.get("blocks"), list):
+        raise UsageError(f"{path}: the layer has no blocks list")
+    for i, block in enumerate(data["blocks"], 1):
+        where = f"{path} block {i}"
+        if not isinstance(block, dict) or not isinstance(block.get("text"), str) \
+                or not block["text"].strip():
+            raise UsageError(f"{where}: no text")
+        box = block.get("box")
+        if not (isinstance(box, list) and len(box) == 4 and all(_num(v) for v in box)
+                and box[2] >= 0 and box[3] >= 0):
+            raise UsageError(f"{where}: the box is not [x, y, w, h]")
+        if block.get("align") not in ALIGNS or not isinstance(block.get("wrap"), bool):
+            raise UsageError(f"{where}: no alignment or wrap")
+        for key in ("rot", "line_height_px", "indent_px"):
+            if not _num(block.get(key)):
+                raise UsageError(f"{where}: {key} is not a number")
+        runs = block.get("runs")
+        if not isinstance(runs, list) or not runs:
+            raise UsageError(f"{where}: no runs")
+        for run in runs:
+            _check_run(run, where)
+        if "".join(r["text"] for r in runs) != block["text"]:
+            raise UsageError(f"{where}: the runs do not add up to the block's text")
+
+
+def load_pages(pictures: list[Path], layer_dir: Path | None) -> list[Page]:
+    """The pages to export. With ``layer_dir`` (editable) every page needs its text layer:
+    ``NN-<id>.json`` and the text-free ``NN-<id>.png`` of the same size as the slide."""
+    pages = []
+    for pic in pictures:
+        if layer_dir is None:
+            w, h = image_size(pic)
+            pages.append(Page(pic.name, pic, w, h))
+            continue
+        js, bg = layer_dir / (pic.stem + ".json"), layer_dir / pic.name
+        if not js.is_file() or not bg.is_file():
+            missing = js if not js.is_file() else bg
+            raise UsageError(f"the text layer of {pic.name} is missing ({missing}); render the "
+                             "deck with its text layer (work.py does for the pptx format), or "
+                             "export pictures only with --pictures")
+        try:
+            data = json.loads(js.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise UsageError(f"cannot read the text layer {js}: {exc}") from exc
+        _check_layer(data, js)
+        w, h = image_size(bg)
+        if (w, h) != (round(data["w"]), round(data["h"])):
+            raise UsageError(f"{bg} is {w}x{h}, its text layer says {data['w']}x{data['h']}")
+        fonts = {}
+        for f in data.get("web_fonts") or []:
+            if isinstance(f, dict) and isinstance(f.get("family"), str):
+                fonts[f["family"]] = bool(f.get("cjk"))
+        kept = [k for k in data.get("kept_as_picture") or [] if isinstance(k, dict)]
+        pages.append(Page(pic.name, bg, w, h, data["blocks"], kept, fonts))
+    return pages
+
+
+def text_box(block: dict, k: float, at: Box) -> tuple[int, int, int, int]:
+    """The block's (left, top, width, height) in EMU on a slide whose picture is at ``at``
+    and drawn ``k`` EMU per pixel."""
+    x, y, w, h = block["box"]
+    return (at.x + round(x * k), at.y + round(y * k), max(1, round(w * k)), max(1, round(h * k)))
+
+
+def _srgb(parent, color: list) -> None:
+    clr = etree.SubElement(parent, qn("a:srgbClr"))
+    clr.set("val", "%02X%02X%02X" % tuple(int(round(c)) for c in color[:3]))
+    if color[3] < 1:
+        etree.SubElement(clr, qn("a:alpha")).set("val", str(int(round(color[3] * 100000))))
+
+
+def _style_run(r, run: dict, k: float, web_fonts: dict, used: set) -> None:
+    font = r.font
+    font.size = Emu(round(run["font_px"] * k))
+    font.bold = run.get("weight", 400) >= 600
+    font.italic = bool(run.get("italic"))
+    if run.get("underline"):
+        font.underline = True
+    rpr = r._r.get_or_add_rPr()
+    color = run["color"]
+    font.color.rgb = RGBColor(*(int(round(c)) for c in color[:3]))
+    if color[3] < 1:
+        clr = rpr.find(qn("a:solidFill")).find(qn("a:srgbClr"))
+        etree.SubElement(clr, qn("a:alpha")).set("val", str(int(round(color[3] * 100000))))
+    shadow = run.get("shadow")
+    if shadow:
+        fx = etree.Element(qn("a:effectLst"))
+        sh = etree.SubElement(fx, qn("a:outerShdw"))
+        sh.set("blurRad", str(max(0, round(shadow["blur"] * k))))
+        sh.set("dist", str(round(math.hypot(shadow["x"], shadow["y"]) * k)))
+        sh.set("dir", str(round((math.degrees(math.atan2(shadow["y"], shadow["x"])) % 360) * 60000)))
+        sh.set("algn", "ctr")
+        sh.set("rotWithShape", "0")
+        _srgb(sh, shadow["color"])
+        rpr.find(qn("a:solidFill")).addnext(fx)
+    latin, ea = map_fonts(run["family"], web_fonts)
+    font.name = latin
+    ea_el = etree.Element(qn("a:ea"))
+    ea_el.set("typeface", ea)
+    rpr.find(qn("a:latin")).addnext(ea_el)
+    used.update((latin, ea))
+    lang = lang_of(r.text)
+    if lang:
+        rpr.set("lang", lang)
+        rpr.set("altLang", "en-US")
+    spacing = run.get("letter_spacing_px") or 0
+    if spacing:
+        rpr.set("spc", str(round(spacing * k / 127)))          # hundredths of a point
+    if run.get("strike"):
+        rpr.set("strike", "sngStrike")
+    if run.get("caps") in ("all", "small"):
+        rpr.set("cap", run["caps"])
+    if run.get("baseline"):
+        rpr.set("baseline", str(int(run["baseline"] * 1000)))
+
+
+def add_text_block(slide, block: dict, n: int, k: float, at: Box, web_fonts: dict,
+                   used: set):
+    """One measured text block as a text box: measured place, runs, no autofit, no insets."""
+    left, top, width, height = text_box(block, k, at)
+    shape = slide.shapes.add_textbox(Emu(left), Emu(top), Emu(width), Emu(height))
+    shape.name = TEXT_NAME.format(n=n)
+    if block["rot"]:
+        shape.rotation = block["rot"]
+    tf = shape.text_frame
+    tf.word_wrap = block["wrap"]
+    tf.auto_size = MSO_AUTO_SIZE.NONE
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = Emu(0)
+    tf.vertical_anchor = MSO_ANCHOR.TOP
+    p = tf.paragraphs[0]
+    p.alignment = ALIGNS[block["align"]]
+    if not block.get("line_height_normal"):
+        p.line_spacing = Emu(round(block["line_height_px"] * k))
+    ppr = p._p.get_or_add_pPr()
+    if block.get("rtl"):
+        ppr.set("rtl", "1")
+    if block["indent_px"] > 0:
+        ppr.set("marL", "0")
+        ppr.set("indent", str(round(block["indent_px"] * k)))
+    last = None
+    for run in block["runs"]:
+        for j, piece in enumerate(run["text"].split("\n")):
+            if j:
+                br = p._p.add_br()
+                brpr = etree.SubElement(br, qn("a:rPr"))
+                brpr.set("sz", str(round(run["font_px"] * k / 127)))
+            for part in script_pieces(piece):
+                r = p.add_run()
+                r.text = part
+                _style_run(r, run, k, web_fonts, used)
+        last = run
+    if last is not None:
+        p._p.get_or_add_endParaRPr().set("sz", str(round(last["font_px"] * k / 127)))
+    return shape
+
+
+def place_page(slide, page: Page, area: Box, used: set) -> Box:
+    """The page's picture fitted in ``area`` and, when editable, its text boxes over it."""
+    b = fit(page.width, page.height, area)
+    pic = slide.shapes.add_picture(str(page.background), Emu(b.x), Emu(b.y), Emu(b.w), Emu(b.h))
+    if page.blocks:
+        pic.name = BACKGROUND_NAME
+    k = b.w / page.width
+    for n, block in enumerate(page.blocks, 1):
+        add_text_block(slide, block, n, k, b, page.web_fonts, used)
+    return b
+
+
+def layer_notes(pages: list[Page], used: set, notes: list[str]) -> None:
+    for n, page in enumerate(pages, 1):
+        if page.kept:
+            what = "; ".join(f"{k.get('reason', '?')}: '{str(k.get('text', ''))[:40]}'"
+                             for k in page.kept[:4])
+            more = f" and {len(page.kept) - 4} more" if len(page.kept) > 4 else ""
+            notes.append(f"page {n} ({page.name}): {len(page.kept)} text block(s) stay in the "
+                         f"picture, not editable ({what}{more})")
+    if used:
+        notes.append("fonts in the text boxes: " + ", ".join(sorted(used)) + "; PowerPoint "
+                     "shows a font the computer does not have in a font it has")
+
+
 # ---------------------------------------------------------------- no template
 
 
-def build_plain(pictures: list[Path], size: tuple[int, int] | None, notes: list[str]):
-    canvas = size or image_size(pictures[0])
+def build_plain(pages: list[Page], size: tuple[int, int] | None, notes: list[str]):
+    canvas = size or (pages[0].width, pages[0].height)
     sw, sh = slide_emu(*canvas)
     prs = Presentation()
     prs.slide_width, prs.slide_height = Emu(sw), Emu(sh)
     layout = min(prs.slide_layouts, key=lambda lay: len(lay.placeholders))
     full = Box(0, 0, sw, sh)
-    for pic in pictures:
-        iw, ih = image_size(pic)
+    used: set = set()
+    for page in pages:
+        iw, ih = page.width, page.height
         if abs(iw / ih - canvas[0] / canvas[1]) > 0.01 * canvas[0] / canvas[1]:
-            notes.append(f"{pic.name}: aspect {iw}x{ih} differs from the slide "
+            notes.append(f"{page.name}: aspect {iw}x{ih} differs from the slide "
                          f"{canvas[0]}x{canvas[1]}; it is fitted inside, not stretched")
         slide = prs.slides.add_slide(layout)
         for ph in list(slide.placeholders):
             ph._element.getparent().remove(ph._element)
-        b = fit(iw, ih, full)
-        slide.shapes.add_picture(str(pic), Emu(b.x), Emu(b.y), Emu(b.w), Emu(b.h))
+        place_page(slide, page, full, used)
+    layer_notes(pages, used, notes)
     return prs
 
 
@@ -377,7 +728,7 @@ def copy_slide(prs, base, dropped_parts: set, notes: set[str]):
     return new
 
 
-def build_templated(pictures: list[Path], template: Path, head: int, base_index: int | None,
+def build_templated(pages: list[Page], template: Path, head: int, base_index: int | None,
                     tail: int, notes: list[str]):
     try:
         prs = Presentation(str(template))
@@ -412,18 +763,18 @@ def build_templated(pictures: list[Path], template: Path, head: int, base_index:
     dropped_parts = {template_slides[i].part for i in range(total) if i not in kept_idx}
 
     copy_notes: set[str] = set()
-    for pic in pictures:
-        iw, ih = image_size(pic)
+    used: set = set()
+    for page in pages:
         slide = copy_slide(prs, base, dropped_parts, copy_notes)
         for shape in list(slide.shapes):
             if _is_empty_placeholder(shape) or (
                     used_idx is not None and shape.is_placeholder
                     and shape.placeholder_format.idx == used_idx):
                 shape._element.getparent().remove(shape._element)
-        b = fit(iw, ih, area)
-        slide.shapes.add_picture(str(pic), Emu(b.x), Emu(b.y), Emu(b.w), Emu(b.h))
+        place_page(slide, page, area, used)
 
     notes.extend(sorted(copy_notes))
+    layer_notes(pages, used, notes)
     position = {sl.part: i + 1 for i, sl in enumerate(template_slides)}
     for i in kept_idx:
         for rel in template_slides[i].part.rels.values():
@@ -510,13 +861,56 @@ def _slide_signature(slide) -> bytes:
     return etree.tostring(slide._element, method="c14n")
 
 
-def verify(out: Path, pictures: list[Path], template: Path | None, head: int, tail: int,
+def _duplicate_ids(slide) -> list[str]:
+    seen, dup = set(), []
+    for el in slide._element.iter(qn("p:cNvPr")):
+        sid = el.get("id")
+        if sid in seen and sid not in dup:
+            dup.append(sid)
+        seen.add(sid)
+    return dup
+
+
+def _frame_text(shape) -> str:
+    # python-pptx gives a line break inside a paragraph as a vertical tab
+    return shape.text_frame.text.replace("\v", "\n")
+
+
+def _check_text(n: int, slide, page: Page, at: Box) -> list[str]:
+    """Every text block of the page is a text frame with its text at its place."""
+    problems = []
+    named = {}
+    for s in slide.shapes:
+        named.setdefault(s.name, s)
+    pics = [s for s in slide.shapes
+            if s.shape_type == MSO_SHAPE_TYPE.PICTURE and s.name == BACKGROUND_NAME]
+    if len(pics) != 1 or pics[0].image.blob != page.background.read_bytes():
+        problems.append(f"slide {n} does not have the text-free background picture once")
+    k = at.w / page.width
+    for i, block in enumerate(page.blocks, 1):
+        shape = named.get(TEXT_NAME.format(n=i))
+        label = f"slide {n}: text block {i} ('{block['text'][:40]}')"
+        if shape is None or not shape.has_text_frame:
+            problems.append(f"{label} is not on the slide as a text frame")
+            continue
+        if _frame_text(shape) != block["text"]:
+            problems.append(f"{label} has the text '{_frame_text(shape)[:40]}'")
+        got = _box(shape)
+        want = text_box(block, k, at)
+        if got is None or any(abs(a - b) > 1 for a, b in zip((got.x, got.y, got.w, got.h), want)):
+            problems.append(f"{label} is not at its measured place")
+        if abs(((shape.rotation - block["rot"]) + 180) % 360 - 180) > 0.01:
+            problems.append(f"{label} is not rotated {block['rot']} degrees")
+    return problems
+
+
+def verify(out: Path, pages: list[Page], template: Path | None, head: int, tail: int,
            area: Box | None) -> list[str]:
     """Open the written file again and list every way it is wrong."""
     problems = []
     prs = Presentation(str(out))
     slides = list(prs.slides)
-    want = len(pictures) + head + tail
+    want = len(pages) + head + tail
     if len(slides) != want:
         problems.append(f"the file has {len(slides)} slides, expected {want}")
         return problems
@@ -535,7 +929,7 @@ def verify(out: Path, pictures: list[Path], template: Path | None, head: int, ta
             problems.append("the PowerPoint sections do not list the slides in deck order")
     sw, sh = int(prs.slide_width), int(prs.slide_height)
     box = area or Box(0, 0, sw, sh)
-    for n, slide in enumerate(slides[head:head + len(pictures)], start=head + 1):
+    for n, (slide, page) in enumerate(zip(slides[head:head + len(pages)], pages), start=head + 1):
         inside = [s for s in slide.shapes
                   if s.shape_type == MSO_SHAPE_TYPE.PICTURE and _box(s)
                   and box.contains(_box(s))]
@@ -544,6 +938,11 @@ def verify(out: Path, pictures: list[Path], template: Path | None, head: int, ta
                             "expected 1")
         if any(_is_empty_placeholder(s) for s in slide.shapes):
             problems.append(f"slide {n} still has an empty placeholder")
+        dup = _duplicate_ids(slide)
+        if dup:
+            problems.append(f"slide {n} has shapes with the same id: {', '.join(dup)}")
+        if page.blocks:
+            problems.extend(_check_text(n, slide, page, fit(page.width, page.height, box)))
     return problems
 
 
@@ -565,7 +964,8 @@ def save_atomic(prs, out: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="Export slide pictures (NN-<id>.png) to a PPTX, optionally on a template.")
+        description="Export a rendered deck (NN-<id>.png and its text layer) to a PPTX with "
+                    "editable text, optionally on a template.")
     ap.add_argument("--slides", required=True, type=Path,
                     help="folder with the slide pictures NN-<id>.png")
     ap.add_argument("--out", required=True, type=Path, help="the .pptx file to write")
@@ -577,18 +977,29 @@ def main(argv: list[str] | None = None) -> int:
                     help="1-based template slide to copy for each page (default: the "
                          "first slide after the kept head)")
     ap.add_argument("--keep-tail", type=int, help="template slides to keep at the end")
+    ap.add_argument("--pictures", action="store_true",
+                    help="one picture per slide and no text boxes (the text is not editable); "
+                         "for a deck whose look text boxes cannot reproduce")
+    ap.add_argument("--text-layer", type=Path,
+                    help="the folder with the text layer NN-<id>.json and NN-<id>.png "
+                         f"(default: {TEXT_LAYER_DIR}/ next to the slides folder)")
     ap.add_argument("--json", action="store_true", help="print the result as JSON")
     args = ap.parse_args(argv)
 
     notes: list[str] = []
     try:
+        if args.pictures and args.text_layer is not None:
+            raise UsageError("--text-layer is not used with --pictures")
         pictures = find_slides(args.slides)
+        layer_dir = None if args.pictures else (
+            args.text_layer or args.slides.parent / TEXT_LAYER_DIR)
+        pages = load_pages(pictures, layer_dir)
         size = parse_size(args.size) if args.size else None
         template_opts = (args.keep_head, args.base_index, args.keep_tail)
         if args.template is None:
             if any(v is not None for v in template_opts):
                 raise UsageError("--keep-head, --base-index and --keep-tail need --template")
-            prs, area = build_plain(pictures, size, notes), None
+            prs, area = build_plain(pages, size, notes), None
             head = tail = 0
         else:
             if not args.template.is_file():
@@ -601,7 +1012,7 @@ def main(argv: list[str] | None = None) -> int:
                              "size is kept")
             head = args.keep_head or 0
             tail = args.keep_tail or 0
-            prs, area = build_templated(pictures, args.template, head, args.base_index,
+            prs, area = build_templated(pages, args.template, head, args.base_index,
                                         tail, notes)
         save_atomic(prs, args.out)
     except UsageError as exc:
@@ -616,12 +1027,15 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        problems = verify(args.out, pictures, args.template, head, tail, area)
+        problems = verify(args.out, pages, args.template, head, tail, area)
     except Exception as exc:  # noqa: BLE001 - an unreadable result is a failed check
         problems = [f"cannot read the written file back: {type(exc).__name__}: {exc}"]
     result = {"ok": not problems, "out": str(args.out), "pages": len(pictures),
               "slides": len(pictures) + head + tail, "template": str(args.template)
-              if args.template else None, "notes": notes, "problems": problems}
+              if args.template else None,
+              "mode": "pictures" if args.pictures else "editable",
+              "text_blocks": sum(len(p.blocks) for p in pages),
+              "notes": notes, "problems": problems}
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
@@ -631,7 +1045,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"FAIL: {p}")
         if not problems:
             print(f"ok: wrote {args.out} ({result['slides']} slides, "
-                  f"{len(pictures)} pages)")
+                  f"{len(pictures)} pages, {result['mode']}, "
+                  f"{result['text_blocks']} text boxes)")
     return 1 if problems else 0
 
 

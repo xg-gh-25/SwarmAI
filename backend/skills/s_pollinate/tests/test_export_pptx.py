@@ -1,6 +1,6 @@
-"""Tests for scripts/export_pptx.py (slide pictures to PPTX, optional template).
+"""Tests for scripts/export_pptx.py (a rendered deck to PPTX, optional template).
 
-What must hold:
+What must hold for the all-picture export (--pictures, the export before editable text):
   * without a template: one slide per picture, filled by it, and the slide has the
     picture's aspect ratio;
   * with a template (N=2, I=3, M=2): 2 + pages + 2 slides; the kept cover and tail
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -26,6 +27,7 @@ from lxml import etree  # noqa: E402
 from PIL import Image  # noqa: E402
 from pptx import Presentation  # noqa: E402
 from pptx.enum.shapes import MSO_SHAPE_TYPE  # noqa: E402
+from pptx.enum.text import PP_ALIGN  # noqa: E402
 from pptx.util import Emu, Inches, Pt  # noqa: E402
 
 SKILL = Path(__file__).resolve().parent.parent
@@ -35,6 +37,7 @@ sys.path.insert(0, str(SKILL / "scripts"))
 import export_pptx as ex  # noqa: E402
 
 W169, H169 = 12192000, 6858000
+PICT = ["--pictures"]   # the all-picture export: what every test above the editable ones checks
 COLORS = [(200, 40, 40), (40, 160, 60), (40, 70, 200), (220, 180, 30), (120, 30, 150)]
 
 
@@ -130,7 +133,7 @@ def build_template(path: Path, tmp: Path, base_layout: int = 6) -> dict:
 def test_no_template_one_full_slide_per_picture(tmp_path):
     pngs = make_pngs(tmp_path / "slides", 4)
     out = tmp_path / "out" / "deck.pptx"
-    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out)]) == 0
+    assert ex.main([*PICT, "--slides", str(tmp_path / "slides"), "--out", str(out)]) == 0
 
     prs = Presentation(str(out))
     slides = list(prs.slides)
@@ -149,7 +152,7 @@ def test_no_template_one_full_slide_per_picture(tmp_path):
 def test_no_template_slide_follows_png_aspect(tmp_path, size):
     make_pngs(tmp_path / "slides", 4, size=size)
     out = tmp_path / "deck.pptx"
-    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out)]) == 0
+    assert ex.main([*PICT, "--slides", str(tmp_path / "slides"), "--out", str(out)]) == 0
     prs = Presentation(str(out))
     assert len(prs.slides) == 4
     assert abs(int(prs.slide_width) / int(prs.slide_height) - size[0] / size[1]) < 0.001
@@ -160,7 +163,7 @@ def test_no_template_page_order_follows_number_not_name(tmp_path):
     pngs = make_pngs(folder, 3, ids=["s-ffff", "s-0001", "s-aaaa"])
     (folder / "notes.txt").write_text("not a slide")
     out = tmp_path / "deck.pptx"
-    assert ex.main(["--slides", str(folder), "--out", str(out)]) == 0
+    assert ex.main([*PICT, "--slides", str(folder), "--out", str(out)]) == 0
     got = [image_blobs(s)[0] for s in Presentation(str(out)).slides]
     assert got == [hashlib.sha256(p.read_bytes()).hexdigest() for p in pngs]
 
@@ -175,7 +178,7 @@ def test_template_keeps_head_and_tail_and_fills_base(tmp_path):
     pngs = make_pngs(tmp_path / "slides", 3)
     out = tmp_path / "deck.pptx"
 
-    code = ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out),
+    code = ex.main([*PICT, "--slides", str(tmp_path / "slides"), "--out", str(out),
                     "--template", str(tpl), "--keep-head", "2", "--base-index", "3",
                     "--keep-tail", "2"])
     assert code == 0
@@ -229,7 +232,7 @@ def test_template_base_with_placeholders_uses_largest_and_drops_empty(tmp_path):
     body_box = box(body)
     make_pngs(tmp_path / "slides", 2)
     out = tmp_path / "deck.pptx"
-    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out),
+    assert ex.main([*PICT, "--slides", str(tmp_path / "slides"), "--out", str(out),
                     "--template", str(tpl), "--keep-head", "2", "--base-index", "3",
                     "--keep-tail", "2"]) == 0
     o = list(Presentation(str(out)).slides)
@@ -247,7 +250,7 @@ def test_template_without_tail_and_default_base(tmp_path):
     make_pngs(tmp_path / "slides", 2)
     out = tmp_path / "deck.pptx"
     # base defaults to the slide after the head (3); slides 3-5 are not kept
-    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out),
+    assert ex.main([*PICT, "--slides", str(tmp_path / "slides"), "--out", str(out),
                     "--template", str(tpl), "--keep-head", "2"]) == 0
     o = list(Presentation(str(out)).slides)
     assert len(o) == 4
@@ -264,7 +267,7 @@ def test_usage_errors_exit_2(tmp_path, capsys):
     s = str(tmp_path / "slides")
     out = str(tmp_path / "o.pptx")
     (tmp_path / "empty").mkdir()
-    cases = [
+    cases = [[*PICT, *c] for c in [
         ["--slides", str(tmp_path / "empty"), "--out", out],
         ["--slides", s, "--out", out, "--keep-head", "1"],
         ["--slides", s, "--out", out, "--size", "wide"],
@@ -273,7 +276,7 @@ def test_usage_errors_exit_2(tmp_path, capsys):
         ["--slides", s, "--out", out, "--template", str(tpl), "--base-index", "9"],
         ["--slides", s, "--out", out, "--template", str(tpl), "--keep-head", "4",
          "--keep-tail", "2"],
-    ]
+    ]]
     before = sha(tpl)
     for argv in cases:
         assert ex.main(argv) == 2, argv
@@ -283,7 +286,7 @@ def test_usage_errors_exit_2(tmp_path, capsys):
 def test_cli_json(tmp_path):
     make_pngs(tmp_path / "slides", 2)
     out = tmp_path / "deck.pptx"
-    r = subprocess.run([sys.executable, str(SCRIPT), "--slides", str(tmp_path / "slides"),
+    r = subprocess.run([sys.executable, str(SCRIPT), "--pictures", "--slides", str(tmp_path / "slides"),
                         "--out", str(out), "--json"], capture_output=True, text=True,
                        timeout=60)
     assert r.returncode == 0, r.stderr
@@ -333,7 +336,7 @@ def test_template_sections_follow_the_new_slide_list(tmp_path, head, tail, group
     add_sections(tpl, groups)
     make_pngs(tmp_path / "slides", 3)
     out = tmp_path / "deck.pptx"
-    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out),
+    assert ex.main([*PICT, "--slides", str(tmp_path / "slides"), "--out", str(out),
                     "--template", str(tpl), "--keep-head", str(head), "--base-index", "3",
                     "--keep-tail", str(tail)]) == 0
     prs = Presentation(str(out))
@@ -361,7 +364,7 @@ def test_template_custom_show_loses_only_dropped_slides(tmp_path):
     prs.save(str(tpl))
     make_pngs(tmp_path / "slides", 1)
     out = tmp_path / "deck.pptx"
-    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out),
+    assert ex.main([*PICT, "--slides", str(tmp_path / "slides"), "--out", str(out),
                     "--template", str(tpl), "--keep-head", "2", "--base-index", "3",
                     "--keep-tail", "2"]) == 0
     got = Presentation(str(out))
@@ -392,7 +395,7 @@ def slide_parts_in_package(prs) -> set:
 def run_template(tmp_path, tpl, n_pages=2, extra=()):
     make_pngs(tmp_path / "slides", n_pages)
     out = tmp_path / "deck.pptx"
-    code = ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out),
+    code = ex.main([*PICT, "--slides", str(tmp_path / "slides"), "--out", str(out),
                     "--template", str(tpl), "--keep-head", "2", "--base-index", "3",
                     "--keep-tail", "2", *extra])
     return code, out
@@ -487,9 +490,9 @@ def test_environment_errors_exit_2_and_leave_no_temp_file(tmp_path, capsys):
     make_pngs(tmp_path / "slides", 1)
     folder = tmp_path / "is_a_folder.pptx"
     folder.mkdir()
-    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(folder)]) == 2
+    assert ex.main([*PICT, "--slides", str(tmp_path / "slides"), "--out", str(folder)]) == 2
     # every slide kept as head and no --base-index: say what is missing
-    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(tmp_path / "o.pptx"),
+    assert ex.main([*PICT, "--slides", str(tmp_path / "slides"), "--out", str(tmp_path / "o.pptx"),
                     "--template", str(tpl), "--keep-head", "5"]) == 2
     assert "give --base-index" in capsys.readouterr().err
     assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
@@ -554,3 +557,312 @@ def test_used_placeholder_found_by_idx_not_shape_id(tmp_path):
     assert code == 0
     for slide in list(Presentation(str(out)).slides)[2:4]:
         assert "Base Logo" in {s.name for s in slide.shapes}
+
+
+# ---------------------------------------------------------------- editable text (default)
+#
+# The default export reads the deck's text layer (work_render.py writes it): per page
+# NN-<id>.json with the measured text blocks and NN-<id>.png, the page without its text.
+# These tests write layers by hand, so they need no browser; test_text_layer.py checks the
+# renderer's side on a real render.
+
+A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+PX = 6350          # EMU per pixel on a 1920 px wide slide (12192000 / 1920)
+FULL = (250, 250, 250)
+CLEAN = (240, 200, 160)    # the text-free background differs from the full render
+
+
+def run(text, **kw):
+    r = {"text": text, "family": "'Inter', 'Noto Sans SC', sans-serif", "font_px": 40,
+         "weight": 400, "italic": False, "color": [26, 26, 26, 1], "letter_spacing_px": 0,
+         "underline": False, "strike": False, "caps": None, "baseline": 0, "shadow": None}
+    r.update(kw)
+    return r
+
+
+def block(runs, box, **kw):
+    runs = [run(r) if isinstance(r, str) else r for r in runs]
+    b = {"text": "".join(r["text"] for r in runs), "box": list(box), "rot": 0, "align": "left",
+         "rtl": False, "wrap": False, "line_height_px": box[3], "line_height_normal": False,
+         "indent_px": 0, "lines": [], "runs": runs}
+    b.update(kw)
+    return b
+
+
+def sample_blocks():
+    return [
+        block(["季度业绩回顾 Q3 Review"], (120, 96, 1680, 88)),
+        block(["Revenue grew ", run("32%", weight=700), " in 2026, 收入增长 ",
+               run("显著", color=[208, 2, 27, 1]), "."], (120, 260, 900, 56)),
+        block([run("1,234", font_px=96, weight=700, letter_spacing_px=2,
+                   color=[11, 92, 173, 0.5])], (1400, 600, 400, 112), align="right"),
+        block([run("side label", font_px=36, caps="all")], (60, 700, 300, 60), rot=270),
+        block(["A longer paragraph that wraps over more than one line"], (120, 400, 600, 132),
+              wrap=True, line_height_px=44),
+        block(["line one\nline two"], (120, 560, 600, 88), line_height_px=44),
+    ]
+
+
+def make_deck(tmp: Path, pages: list[list[dict]], size=(1920, 1080), ids=None, kept=None):
+    """slides/NN-<id>.png (the full render) and text-layer/ (layer + text-free picture)."""
+    slides = make_pngs(tmp / "slides", len(pages), size=size, ids=ids)
+    layer = tmp / "text-layer"
+    layer.mkdir(parents=True, exist_ok=True)
+    for i, (png, blocks) in enumerate(zip(slides, pages)):
+        Image.new("RGB", size, FULL).save(png)
+        Image.new("RGB", size, (CLEAN[0], CLEAN[1], CLEAN[2] - i)).save(layer / png.name)
+        data = {"schema": 1, "slide": png.stem.split("-", 1)[1], "w": size[0], "h": size[1],
+                "blocks": blocks, "kept_as_picture": (kept or {}).get(i, []),
+                "web_fonts": [{"family": "Brand CJK", "cjk": True}]}
+        (layer / (png.stem + ".json")).write_text(json.dumps(data, ensure_ascii=False))
+    return slides
+
+
+def text_shapes(slide):
+    return sorted((s for s in slide.shapes if s.name.startswith("Pollinate text ")),
+                  key=lambda s: int(s.name.rsplit(" ", 1)[1]))
+
+
+def rprs(shape):
+    return list(shape._element.iter(f"{A}rPr"))
+
+
+def assert_package_sound(path: Path) -> None:
+    """The OOXML package: every relationship target exists, every part has a content
+    type, and no slide repeats a shape id (what makes PowerPoint offer a repair)."""
+    import posixpath
+    import zipfile
+
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        ct = etree.fromstring(z.read("[Content_Types].xml"))
+        ns = "{http://schemas.openxmlformats.org/package/2006/content-types}"
+        defaults = {e.get("Extension").lower() for e in ct.iter(f"{ns}Default")}
+        overrides = {e.get("PartName") for e in ct.iter(f"{ns}Override")}
+        for name in names:
+            if name.endswith("/") or name == "[Content_Types].xml":
+                continue
+            ext = name.rsplit(".", 1)[-1].lower()
+            assert "/" + name in overrides or ext in defaults, f"{name} has no content type"
+        for name in names:
+            if not name.endswith(".rels"):
+                continue
+            base = posixpath.dirname(posixpath.dirname(name))
+            for rel in etree.fromstring(z.read(name)):
+                if rel.get("TargetMode") == "External":
+                    continue
+                target = posixpath.normpath(posixpath.join(base, rel.get("Target"))).lstrip("/")
+                assert target in names, f"{name}: {rel.get('Target')} is not in the package"
+        for name in names:
+            if re.fullmatch(r"ppt/slides/slide\d+\.xml", name):
+                ids = [e.get("id") for e in etree.fromstring(z.read(name)).iter(
+                    "{http://schemas.openxmlformats.org/presentationml/2006/main}cNvPr")]
+                assert len(ids) == len(set(ids)), f"{name} repeats a shape id"
+    Presentation(str(path))
+
+
+def test_editable_text_boxes_at_measured_positions(tmp_path):
+    blocks = sample_blocks()
+    slides = make_deck(tmp_path, [blocks, blocks[:1]])
+    out = tmp_path / "deck.pptx"
+    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out)]) == 0
+    prs = Presentation(str(out))
+    assert (int(prs.slide_width), int(prs.slide_height)) == (W169, H169)
+    s1 = prs.slides[0]
+    pics = pictures(s1)
+    assert len(pics) == 1 and box(pics[0]) == (0, 0, W169, H169)
+    clean = (tmp_path / "text-layer" / slides[0].name).read_bytes()
+    assert pics[0].image.blob == clean, "the background is the text-free picture"
+    shapes = text_shapes(s1)
+    assert len(shapes) == len(blocks)
+    for shape, b in zip(shapes, blocks):
+        x, y, w, h = b["box"]
+        got = box(shape)
+        for g, want in zip(got, (x, y, w, h)):
+            assert abs(g / PX - want) <= 1, (b["text"], got)
+        assert shape.text_frame.text.replace("\v", "\n") == b["text"]
+        assert shape.rotation == b["rot"]
+        body = shape._element.find(f".//{A}bodyPr")
+        assert body.get("wrap") == ("square" if b["wrap"] else "none")
+        assert body.find(f"{A}noAutofit") is not None, "no autofit"
+        assert [body.get(k) for k in ("lIns", "tIns", "rIns", "bIns")] == ["0"] * 4
+        para = shape.text_frame.paragraphs[0]
+        want_align = {"left": PP_ALIGN.LEFT, "right": PP_ALIGN.RIGHT}[b["align"]]
+        assert para.alignment == want_align
+        assert para.line_spacing.pt == pytest.approx(b["line_height_px"] * PX / 12700, abs=0.01)
+    # a forced break stays a line break inside the paragraph
+    assert shapes[5]._element.find(f".//{A}br") is not None
+    assert len(text_shapes(prs.slides[1])) == 1
+    assert_package_sound(out)
+
+
+def test_editable_runs_fonts_and_colours(tmp_path):
+    serif = block([run("Serif 宋体", family="Georgia, serif"),
+                   run(" brand 品牌", family="'Brand CJK', sans-serif")], (100, 900, 800, 56))
+    generic = block([run("plain 文字", family="sans-serif", italic=True, underline=True)],
+                    (1000, 900, 800, 56))
+    make_deck(tmp_path, [sample_blocks() + [serif, generic]])
+    out = tmp_path / "deck.pptx"
+    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out)]) == 0
+    shapes = text_shapes(Presentation(str(out)).slides[0])
+
+    def runs_of(shape):
+        out = []
+        for r in shape.text_frame.paragraphs[0].runs:
+            rpr = r._r.find(f"{A}rPr")
+            out.append({"text": r.text, "bold": r.font.bold, "italic": r.font.italic,
+                        "underline": r.font.underline, "pt": r.font.size.pt,
+                        "rgb": str(r.font.color.rgb), "latin": r.font.name,
+                        "ea": rpr.find(f"{A}ea").get("typeface"), "lang": rpr.get("lang"),
+                        "spc": rpr.get("spc"), "cap": rpr.get("cap"),
+                        "alpha": [a.get("val") for a in rpr.iter(f"{A}alpha")]})
+        return out
+
+    title = runs_of(shapes[0])
+    assert "".join(r["text"] for r in title) == "季度业绩回顾 Q3 Review"
+    assert all(r["latin"] == "Inter" and r["ea"] == "Noto Sans SC" for r in title)
+    assert all(r["pt"] == pytest.approx(20) for r in title)     # 40 px at 0.5 pt per px
+    # the Chinese part carries its language, the Latin part does not
+    assert [(r["text"], r["lang"]) for r in title] == [("季度业绩回顾 ", "zh-CN"), ("Q3 Review", None)]
+
+    lead = runs_of(shapes[1])
+    bold = [r["text"] for r in lead if r["bold"]]
+    assert bold == ["32%"]
+    red = [r["text"] for r in lead if r["rgb"] == "D0021B"]
+    assert red == ["显著"]
+    assert {r["rgb"] for r in lead if r["text"] not in red} == {"1A1A1A"}
+
+    number = runs_of(shapes[2])[0]
+    assert number["bold"] and number["pt"] == pytest.approx(48)
+    assert number["spc"] == "100"           # 2 px = 1 pt = 100 hundredths
+    assert number["alpha"] == ["50000"]
+    assert runs_of(shapes[3])[0]["cap"] == "all"
+
+    s = runs_of(shapes[6])
+    # a CJK family first in the list draws the Latin letters too (no Latin family named)
+    assert [(r["latin"], r["ea"]) for r in s] == [("Georgia", "SimSun"), ("Georgia", "SimSun"),
+                                                  ("Brand CJK", "Brand CJK"),
+                                                  ("Brand CJK", "Brand CJK")]
+    g = runs_of(shapes[7])
+    assert {(r["latin"], r["ea"]) for r in g} == {("Arial", "Microsoft YaHei")}
+    assert all(r["italic"] and r["underline"] for r in g)
+
+
+def test_missing_text_layer_exits_2(tmp_path, capsys):
+    make_pngs(tmp_path / "slides", 2)
+    out = tmp_path / "deck.pptx"
+    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert "text layer" in err and "--pictures" in err and "01-" in err
+    assert not out.exists()
+    # a layer whose runs do not add up to its text is refused, naming the file
+    make_deck(tmp_path / "bad", [[block(["Hello"], (0, 0, 100, 40))]])
+    js = next((tmp_path / "bad" / "text-layer").glob("*.json"))
+    data = json.loads(js.read_text())
+    data["blocks"][0]["text"] = "Hello world"
+    js.write_text(json.dumps(data))
+    assert ex.main(["--slides", str(tmp_path / "bad" / "slides"), "--out", str(out)]) == 2
+    assert js.name in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_pictures_flag_keeps_todays_output(tmp_path):
+    """--pictures ignores a text layer that is there and gives one full picture per slide."""
+    slides = make_deck(tmp_path, [sample_blocks(), sample_blocks()])
+    out = tmp_path / "deck.pptx"
+    assert ex.main(["--pictures", "--slides", str(tmp_path / "slides"), "--out", str(out),
+                    "--json"]) == 0
+    prs = Presentation(str(out))
+    for slide, png in zip(prs.slides, slides):
+        assert [s.shape_type for s in slide.shapes] == [MSO_SHAPE_TYPE.PICTURE]
+        assert box(slide.shapes[0]) == (0, 0, W169, H169)
+        assert slide.shapes[0].image.blob == png.read_bytes(), "the full render, not the layer"
+    assert ex.main(["--pictures", "--text-layer", str(tmp_path / "text-layer"), "--slides",
+                    str(tmp_path / "slides"), "--out", str(tmp_path / "o.pptx")]) == 2
+
+
+def test_template_editable_text_in_content_area(tmp_path):
+    tpl = tmp_path / "brand.pptx"
+    info = build_template(tpl, tmp_path)
+    blocks = sample_blocks()
+    make_deck(tmp_path, [blocks, blocks])
+    out = tmp_path / "deck.pptx"
+    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out),
+                    "--template", str(tpl), "--keep-head", "2", "--base-index", "3",
+                    "--keep-tail", "2"]) == 0
+    t = list(Presentation(str(tpl)).slides)
+    o = list(Presentation(str(out)).slides)
+    assert len(o) == 6
+    for got, want in [(o[0], t[0]), (o[1], t[1]), (o[4], t[3]), (o[5], t[4])]:
+        assert signature(got) == signature(want)
+        assert not text_shapes(got)
+    lx, ly, lw, lh = info["logo"]
+    fx, fy, fw, fh = info["footer"]
+    content = (0, ly + lh, W169, fy - (ly + lh))
+    for slide in o[2:4]:
+        assert "Footer Box" in {s.name for s in slide.shapes}
+        page = [p for p in pictures(slide) if p.name != "Base Logo"]
+        assert len(page) == 1
+        px, py, pw, ph = box(page[0])
+        assert inside((px, py, pw, ph), content)
+        k = pw / 1920
+        shapes = text_shapes(slide)
+        assert len(shapes) == len(blocks)
+        for shape, b in zip(shapes, blocks):
+            x, y, w, h = b["box"]
+            want = (px + x * k, py + y * k, w * k, h * k)
+            for g, e in zip(box(shape), want):
+                assert abs(g - e) <= 1
+            if not b["rot"]:
+                assert inside(box(shape), content)
+        # font sizes scale with the picture
+        assert shapes[0].text_frame.paragraphs[0].runs[0].font.size.pt == pytest.approx(
+            40 * k / 12700, abs=0.01)
+    assert_package_sound(out)
+
+
+def test_verify_reports_missing_text_and_duplicate_ids(tmp_path):
+    """The post-write check, on a written file changed after the fact."""
+    make_deck(tmp_path, [sample_blocks()])
+    out = tmp_path / "deck.pptx"
+    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out)]) == 0
+    pages = ex.load_pages(ex.find_slides(tmp_path / "slides"), tmp_path / "text-layer")
+    assert ex.verify(out, pages, None, 0, 0, None) == []
+
+    prs = Presentation(str(out))
+    shapes = text_shapes(prs.slides[0])
+    shapes[1].text_frame.paragraphs[0].runs[1].text = "33%"          # a changed text
+    shapes[2]._element.getparent().remove(shapes[2]._element)        # a missing block
+    shapes[3].left = shapes[3].left + 4 * PX                         # a moved block
+    shapes[4]._element.nvSpPr.cNvPr.set("id", str(shapes[0].shape_id))   # a repeated id
+    prs.save(str(out))
+    problems = ex.verify(out, pages, None, 0, 0, None)
+    joined = "\n".join(problems)
+    assert "text block 2" in joined and "33%" in joined
+    assert "text block 3" in joined and "not on the slide" in joined
+    assert "text block 4" in joined and "measured place" in joined
+    assert "same id" in joined
+
+    # and the export itself fails (exit 1) when its own output misses a block
+    original = ex.add_text_block
+
+    def drop_second(slide, block, n, *a, **kw):
+        return None if n == 2 else original(slide, block, n, *a, **kw)
+
+    ex.add_text_block = drop_second
+    try:
+        assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out)]) == 1
+    finally:
+        ex.add_text_block = original
+
+
+def test_kept_text_and_fonts_are_noted(tmp_path, capsys):
+    make_deck(tmp_path, [sample_blocks()],
+              kept={0: [{"text": "Gradient", "reason": "transparent or gradient text fill"}]})
+    out = tmp_path / "deck.pptx"
+    assert ex.main(["--slides", str(tmp_path / "slides"), "--out", str(out), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["mode"] == "editable" and data["text_blocks"] == 6
+    notes = "\n".join(data["notes"])
+    assert "stay in the picture" in notes and "Gradient" in notes
+    assert "Inter" in notes and "Noto Sans SC" in notes

@@ -23,7 +23,7 @@ give their paths instead. Do not use the Read tool to show an image.
 
 - out/deck.html · v003 · 1920×1080, 14 slides
 - out/deck.pdf · v003 · 14 pages, 3.1 MB
-- out/deck.pptx · v003 · 14 slides, 5.4 MB
+- out/deck.pptx · v003 · 14 slides, 5.4 MB, text editable in PowerPoint
 
 ![slide 1](/abs/path/out/slides/01-s-2b1c.png) ![slide 3](/abs/path/out/slides/03-s-7f3a.png)
 
@@ -42,6 +42,9 @@ give their paths instead. Do not use the Read tool to show an image.
 Rules:
 
 - One line per output: file, version, size (pixels, pages or slides, and file size).
+  For the PPTX, say whether its text is editable (the default) or the slides are pictures
+  (`--pptx-pictures`); when the export noted text that stayed in the picture or fonts the
+  person may not have, say that in the paragraph (item 4).
 - Each platform's copy is plain text, ready to paste, with no notes mixed in. Use the
   platform's own fields: 小红书 has a title, body and tags; 朋友圈 is one block; X is one
   post (≤ 280 characters) or a short thread; LinkedIn is one post.
