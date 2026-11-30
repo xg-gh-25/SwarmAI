@@ -72,7 +72,7 @@ def replay_max_tabs() -> Optional[int]:
             return None
         get_app_data_dir().resolve().relative_to(sandbox)   # ValueError: outside
         value = int(raw.strip())
-    except (OSError, ValueError, RuntimeError):
+    except (ImportError, OSError, ValueError, RuntimeError):
         return None
     return max(ResourceMonitor._MIN_TABS_FLOOR,
                min(value, ResourceMonitor._MAX_TABS_CEILING))

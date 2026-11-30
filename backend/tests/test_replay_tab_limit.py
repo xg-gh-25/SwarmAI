@@ -171,3 +171,12 @@ async def test_endpoint_fallback_reports_replay_value(sandbox, monkeypatch):
         response = await get_max_tabs()
     assert (response.max_tabs, response.chat_max) == (REPLAY_MAX_TABS, REPLAY_MAX_TABS - 1)
     assert response.memory_pressure == "critical"
+
+
+def test_unimportable_config_falls_back_to_ram(sandbox, monkeypatch):
+    """The docstring promises 'never raises': config that cannot be imported (a tool
+    loading resource_monitor without backend/ on sys.path) means the memory limit."""
+    import sys
+    _apply(monkeypatch, _replay_env(sandbox))
+    monkeypatch.setitem(sys.modules, "config", None)     # import config -> ImportError
+    assert replay_max_tabs() is None
