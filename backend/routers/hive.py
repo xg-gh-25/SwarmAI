@@ -1412,7 +1412,7 @@ async def ssh_machines():
                     item["tunnel_error"] = ssh_tunnel.last_error(r["id"])
                 item.update(reachable=probe is not None, cert_valid_until=(probe or {}).get("cert_valid_until"))
         out.append(item)
-    host_cert = await asyncio.to_thread(hive_ssh_mode.cert_valid_until) if out else None
+    host_cert = await executors.run_nav(hive_ssh_mode.cert_valid_until) if out else None
     return {"machines": out, "host_cert_valid_until": host_cert}
 
 

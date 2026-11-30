@@ -177,9 +177,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, ensure_ascii=False, indent=1))
         return 0
 
+    from config import get_app_data_dir
     from core.ingestion.governed_edit import apply_user_edit, revision_of
     from core.ingestion.materializer import is_governed
-    backup = args.backup_dir or Path.home() / ".swarm-ai" / "backups" / (
+    backup = args.backup_dir or get_app_data_dir() / "backups" / (
         datetime.now().strftime("%Y-%m-%d-%H%M%S") + "-meta-shape")
     for path, before, _, _ in plan:
         dest = backup / path.relative_to(ws)

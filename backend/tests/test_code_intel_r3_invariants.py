@@ -289,8 +289,18 @@ def test_only_bind_local_and_the_job_migration_add_a_local_root():
     assert sorted({c.split(":")[0] for c in callers}) == [
         "jobs/handlers/code_intel_reindex.py", "scripts/artifact_cli.py",
         "scripts/probe_code_intel.py"], callers
-    writes = _product_grep(r"""["']state["'] *[:=] *["']confirmed|local_roots.*CONFIRMED""")
-    assert [w for w in writes if not w.startswith("core/attention_authority.py")] == [], writes
+    # a WRITE of the owned state, setting it to CONFIRMED / "confirmed": a dict
+    # literal or item assignment (``"state": X``, ``d["state"] = X``), a keyword
+    # (``.update(state=X)``, ``dict(state=X)``), or ``.setdefault("state", X)``.
+    # Reading the constant (``r.get("state") == CONFIRMED``) is not a write: after
+    # ``=`` only spaces may come before the value, so ``==`` never matches.
+    # POSIX ERE (git grep -E): no lookahead.
+    owned = r"""(CONFIRMED|["']confirmed)"""
+    writes = _product_grep(
+        rf"""["']state["'] *\]? *(:|=) *{owned}"""
+        rf"""|(^|[^A-Za-z0-9_])state *= *{owned}"""
+        rf"""|setdefault\( *["']state["'] *, *{owned}""")
+    assert writes == [], writes
 
 
 # ── 4. the daemon never parses ───────────────────────────────────────────────
