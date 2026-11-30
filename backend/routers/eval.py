@@ -703,7 +703,12 @@ async def get_report(filename: str):
         raise HTTPException(status_code=403, detail="Access denied")
 
     content = await executors.run_nav(report_path.read_text, encoding="utf-8")
-    return HTMLResponse(content=content)
+    # The report is opened as a page in the backend's own origin (CasesTab openExternal).
+    # The sandbox makes it an opaque origin, as the raw file route does: on a Hive the
+    # Origin guard trusts the Hive's own origin, and an agent can write this file.
+    from routers.workspace_api import _SANDBOX_CSP
+    return HTMLResponse(content=content, headers={
+        "Content-Security-Policy": _SANDBOX_CSP, "X-Content-Type-Options": "nosniff"})
 
 
 def _parse_staleness_finding(finding: str) -> dict:

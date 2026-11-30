@@ -40,13 +40,13 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8000
 
-    # CORS - Tauri origins for the desktop app (production default).
-    # Security (TT V2265734761 — Cataphract Critical, fix 4): dev-only browser
-    # origins (Vite localhost:5173, CRA localhost:3000) are NOT in the production
-    # default — a page served on those origins could otherwise issue cross-origin
-    # PUT/POST to the daemon. They are re-added ONLY under settings.debug (see the
-    # debug block in main.py). localhost:1420 is the Tauri devUrl and stays.
-    cors_origins: list[str] = ["http://localhost:1420", "tauri://localhost", "https://tauri.localhost", "http://tauri.localhost"]
+    # CORS - the Tauri webview's origins (production default): tauri://localhost on
+    # macOS/Linux, http(s)://tauri.localhost on Windows. The same list is the Origin
+    # guard's (core/app_origins.py, middleware/origin_guard.py). Dev-only browser origins
+    # (the Vite devUrl localhost:1420, Vite 5173, CRA 3000) are NOT here: a page served
+    # on one of those ports, or any process holding it, would be treated as the App. They
+    # are added only in dev mode (core/app_origins.dev_mode).
+    cors_origins: list[str] = ["tauri://localhost", "https://tauri.localhost", "http://tauri.localhost"]
 
     # Feature Map (design 2026-11-18-feature-map §13 D2): a failed walk that a pipeline
     # run's change reaches keeps the run in TEST. False = the one switch that makes those

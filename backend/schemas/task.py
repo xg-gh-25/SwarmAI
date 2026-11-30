@@ -17,7 +17,7 @@ background agent execution system.  Key public symbols:
 from datetime import datetime
 from enum import Enum
 from typing import Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class TaskStatus(str, Enum):
@@ -36,14 +36,12 @@ class TaskStatus(str, Enum):
 
 
 class TaskCreate(BaseModel):
-    """Request to create a new task.
+    """Request to create a new task: a Claude agent conversation run in the background.
 
-    Supports two types:
-    - ``agent`` (default): runs a Claude agent conversation in the background
-    - ``script``: runs a shell command as a subprocess owned by the daemon
+    ``type`` accepts only ``agent``; the removed ``script`` type (a shell command) is
+    refused with 422.
     """
-    # Task type: "agent" (Claude conversation) or "script" (shell subprocess)
-    type: Literal["agent", "script"] = "agent"
+    type: Literal["agent"] = "agent"
 
     # Agent task fields
     agent_id: Optional[str] = None  # Required for type="agent"
@@ -57,11 +55,6 @@ class TaskCreate(BaseModel):
     description: Optional[str] = None
     required_skills: Optional[list[str]] = None
     required_mcps: Optional[list[str]] = None
-
-    # Script task fields
-    command: Optional[str] = None  # Required for type="script"
-    cwd: Optional[str] = None  # Working directory (defaults to HOME)
-    timeout: int = Field(default=600, ge=1, le=3600)  # 1s to 1h max
 
 
 class TaskResponse(BaseModel):
@@ -92,10 +85,6 @@ class TaskResponse(BaseModel):
     work_dir: Optional[str] = None
     review_required: bool = False
     review_risk_level: Optional[str] = None
-    # Script task fields
-    pid: Optional[int] = None
-    exit_code: Optional[int] = None
-    log_path: Optional[str] = None
 
 
 class TaskMessageRequest(BaseModel):

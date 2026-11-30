@@ -34,6 +34,8 @@ from channels.gateway import channel_gateway
 from middleware.error_handler import setup_error_handlers
 from middleware.hive_auth import HiveAuthMiddleware
 from middleware.loopback_host import LoopbackHostMiddleware
+from middleware.origin_guard import OriginGuardMiddleware
+from core.app_origins import app_origins, dev_mode
 from middleware.rate_limit import limiter
 from database import initialize_database
 
@@ -1958,27 +1960,16 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-# Configure CORS
-# In production, you should set CORS_ORIGINS environment variable
-# to restrict origins to your domain(s)
-cors_origins = settings.cors_origins
-if settings.debug:
-    # In debug mode, also allow common development origins
-    cors_origins = list(set(cors_origins + [
-        "http://localhost:5173",  # Vite default
-        "http://localhost:3000",  # CRA default
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:3000",
-    ]))
-
-# Hive mode: Caddy serves frontend on the same origin, so CORS isn't strictly
-# needed. But add the domain explicitly for direct API access from other tools.
-# Only HTTPS — Caddy enforces TLS termination; HTTP should never reach the app.
-_hive_domain = os.environ.get("HIVE_DOMAIN", "")
-if _hive_domain:
-    cors_origins = list(set(cors_origins + [
-        f"https://{_hive_domain}",
-    ]))
+# The App's browser origins: ONE list for CORS (who may read an answer) and for the
+# Origin guard (who may change anything), so the two cannot drift (core/app_origins.py).
+# Production holds the Tauri origins only (or what CORS_ORIGINS sets); the dev UIs'
+# origins (Vite on 1420, 5173, CRA on 3000) only in dev mode (SWARMAI_DEV_ORIGINS=1,
+# SWARMAI_MODE=dev or settings.debug); https://$HIVE_DOMAIN when set. Never the daemon's
+# own origin.
+cors_origins = list(app_origins(
+    settings.cors_origins, dev=dev_mode(settings.debug),
+    hive_domain=os.environ.get("HIVE_DOMAIN", ""),
+))
 
 # Hive app-layer auth (defense-in-depth INNER layer). Pure-ASGI, mode-gated to
 # SWARMAI_MODE=hive; a no-op pass-through off-hive. Added BEFORE CORSMiddleware so
@@ -2019,6 +2010,12 @@ app.add_middleware(
     ],
     max_age=600,  # Cache preflight requests for 10 minutes
 )
+
+# Outside CORS and Hive auth: an unsafe-method request whose Origin is foreign or null
+# (a page on another site, an agent page in a sandboxed frame) is refused 403 before any
+# credential or route is looked at, in every mode, a Hive included; no Origin passes
+# (CLI, jobs, Hive dispatch). Same list as CORS (middleware/origin_guard.py).
+app.add_middleware(OriginGuardMiddleware, allowed=cors_origins)
 
 # Outermost: a loopback connection whose Host is not a loopback name is a DNS-rebinding
 # page, refused before CORS or any route sees it (middleware/loopback_host.py). Off on a Hive.

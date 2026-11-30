@@ -334,6 +334,12 @@ One operator switch replaces the ten per-gate `SWARM_*_FORCE=1` variables (2026-
 (groups `commit_gate`, `expert_gate`). Each use is logged as `force_bypass`. `session_link_gate`
 cannot be forced: every run gate keys on the link it protects.
 
+Before any route, three HTTP middlewares in `backend/main.py` (outermost first):
+`LoopbackHostMiddleware` (421 for a DNS-rebinding Host, off on a Hive),
+`OriginGuardMiddleware` (403 for an unsafe-method request whose `Origin` is foreign or
+`null`, in every mode; its allowlist is CORS's, `core/app_origins.py`) and, on a Hive,
+`HiveAuthMiddleware`.
+
 Plus `can_use_tool` file-access control, workspace isolation, and error sanitization. These
 gates are the product-level ones SOUL P7 allows (every user benefits, normal work keeps a way
 through). When adding one, register

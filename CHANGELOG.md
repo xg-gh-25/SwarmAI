@@ -7,6 +7,16 @@
   SKILL.md frontmatter says `visibility: internal`. Skill names no longer make a skill
   internal: the old reserved prefixes (`cmhk-`, `ivt-`, `internal-`, `meddpicc`) are gone.
   Before upgrading, add `visibility: internal` to every skill you kept private by its name.
+- The backend refuses with 403 every POST, PUT, PATCH or DELETE whose `Origin` header is
+  not one of the App's origins (`null` included), on the desktop and on a Hive. Requests
+  without `Origin` (CLIs, jobs, Hive dispatch, curl) are unchanged. A tool that calls the
+  API from a web page needs its origin in `CORS_ORIGINS`. The Vite dev origin
+  (`localhost:1420`) and the other dev ports are trusted only in dev mode
+  (`SWARMAI_DEV_ORIGINS=1`, set by `npm run dev:full`; `SWARMAI_MODE=dev`, set by
+  `./dev.sh`; or `DEBUG=true`), even when an old `backend/.env` still lists them in
+  `CORS_ORIGINS`: remove that line from your `.env`.
+- `POST /api/tasks` no longer accepts `type: "script"` (a shell command), and
+  `GET /api/tasks/{id}/logs` is gone. Scheduled jobs of type `script` are not affected.
 
 ## [2.1.0] - 2026-09-07
 

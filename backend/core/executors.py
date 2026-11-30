@@ -21,7 +21,7 @@ from the default pool, so the default pool (and thus /health scheduling +
 the sampler) is never starved by a briefing/LLM/git burst.
 
 This mirrors the existing per-purpose pools (``session_unit.subprocess_executor``,
-``rss_executor``, ``task_manager._script_executor``) but centralizes them so
+``rss_executor``) but centralizes them so
 callers route by CLASS instead of each rolling their own or falling back to the
 default pool. EVOLUTION O006/O020: "blocking >1s → dedicated executor, never the
 default pool" — this module is where that rule is finally enforced structurally.

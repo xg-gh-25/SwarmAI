@@ -49,7 +49,7 @@ def test_autouse_guard_prevents_production_path_resolution():
 
 
 # ---------------------------------------------------------------------------
-# AC2: the 3 daemon-pathed constants must resolve via get_app_data_dir() AT CALL
+# AC2: the daemon-pathed constants must resolve via get_app_data_dir() AT CALL
 # TIME (functionized), not freeze the value at import. A module-level constant
 # `X = Path.home()/'.swarm-ai'/...` captures the value BEFORE conftest sets
 # SWARM_DATA_DIR → the daemon would write to the live production tree even under
@@ -58,18 +58,6 @@ def test_autouse_guard_prevents_production_path_resolution():
 # _isolate_app_data_dir guard already sets SWARM_DATA_DIR to a temp dir, so the
 # resolvers must return a path UNDER that temp dir, never ~/.swarm-ai.
 # ---------------------------------------------------------------------------
-
-def test_task_manager_tasks_dir_resolves_at_call_time():
-    """AC2: task_manager tasks dir honors the live SWARM_DATA_DIR (call-time)."""
-    from core.task_manager import _tasks_dir
-
-    resolved = _tasks_dir()
-    assert resolved == get_app_data_dir() / "tasks"
-    assert resolved != Path.home() / ".swarm-ai" / "tasks", (
-        "tasks dir froze at import — a frozen constant ignores SWARM_DATA_DIR and "
-        "the daemon would write into the live production tree"
-    )
-
 
 def test_ddd_bindings_default_root_resolves_at_call_time():
     """AC2: ddd_bindings default bindings root honors the live SWARM_DATA_DIR."""
