@@ -2,6 +2,9 @@
 
 Thin layer over ``core/swarm_out.py``. Every route refuses on a Hive (a Hive must not
 dispatch to other Hives or read their credentials, same rule as ``routers/hive.py``).
+Who acts is the caller credential's (``request.state.caller``): the person, or an agent
+whose session is the one in its key (``_session_of``); a session or a ``by`` in a body
+counts only from the person.
 Errors the person can act on come back as 400 with the module's safe message; anything
 else is a generic 500 with no internal detail.
 """
@@ -11,13 +14,15 @@ import logging
 import os
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
-from core import swarm_out
+from core import caller_identity, swarm_out
+from core.caller_policy import ops_guard
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+# who may call each route: core/swarm_out_ops, checked from the caller credential
+router = APIRouter(dependencies=[Depends(ops_guard)])
 
 
 def _require_desktop() -> None:
@@ -66,11 +71,32 @@ class DispatchBody(BaseModel):
 
 
 class ActorBody(BaseModel):
-    """Who gives a command on a run (core/swarm_out_actor): ``person`` from the App,
-    anything else is an agent's (the CLI says ``agent``, with its session and why)."""
+    """A command on a run (core/swarm_out_actor). Who gives it is the caller's
+    (``_actor``): ``by`` is ignored, and ``session`` counts only from the person (an
+    agent's must be the one in its key)."""
     by: Optional[str] = Field(default=None, max_length=10)
     session: Optional[str] = Field(default=None, max_length=80)
     why: Optional[str] = Field(default=None, max_length=1000)
+
+
+def _session_of(request: Request, named: Optional[str]) -> Optional[str]:
+    """The session a request acts for: from the person (or the Host on a Hive) the one the
+    body names; from an agent the one in its caller key, and a different one in the body is
+    refused (403); a job or anyone else has none (a body's is refused)."""
+    caller = caller_identity.of_request(request)
+    if caller_identity.speaks_for_person(caller):
+        return named
+    own = caller.id if caller.kind == "agent" else None
+    if named and named != own:
+        raise HTTPException(status_code=403, detail=(
+            "a session id in the body is the person's to name; this request acts for the "
+            "session of its own caller credential"))
+    return own
+
+
+def _dispatched_by(request: Request) -> str:
+    """Who dispatched a task, for the first line of its decision record."""
+    return "person" if caller_identity.speaks_for_person(caller_identity.of_request(request)) else "agent"
 
 
 class RouteBody(BaseModel):
@@ -126,9 +152,9 @@ async def _call(coro) -> Any:
 
 
 @router.post("/dispatch")
-async def dispatch(body: DispatchBody) -> dict[str, Any]:
+async def dispatch(body: DispatchBody, request: Request) -> dict[str, Any]:
     _require_desktop()
-    return await _call(swarm_out.dispatch_spec(**_dispatch_args(body)))
+    return await _call(swarm_out.dispatch_spec(**_dispatch_args(body, request)))
 
 
 class BatchBody(BaseModel):
@@ -156,9 +182,10 @@ def _item_error(e: BaseException) -> dict[str, Any]:
     return {"status": 500, "detail": "Swarm Out request failed"}
 
 
-def _dispatch_args(body: DispatchBody) -> dict[str, Any]:
+def _dispatch_args(body: DispatchBody, request: Request) -> dict[str, Any]:
     """``swarm_out.dispatch_spec``'s arguments for one /dispatch body (what ``dispatch``
-    passes), or HTTPException 400 for what /dispatch refuses before it."""
+    passes), or HTTPException 400 for what /dispatch refuses before it (403 for a body
+    session that is not the caller's: ``_session_of``)."""
     if not body.brain:
         raise HTTPException(status_code=400, detail=(
             "say which Brain the task belongs to (route it first); General sends it to the "
@@ -169,12 +196,13 @@ def _dispatch_args(body: DispatchBody) -> dict[str, Any]:
             "acceptance": body.acceptance or "", "mode": body.mode, "execution": body.execution,
             "origin": body.origin, "seen_revision": body.revision, "brief": body.brief or "",
             "why": body.why or "", "returns": body.returns, "needs_private": body.needs_private or "",
-            "dispatched_from": body.session, "base": body.base, "parent_run": body.parent_run,
-            "wp": body.wp, "again": bool(body.again), "plan": body.plan}
+            "dispatched_from": _session_of(request, body.session), "base": body.base,
+            "parent_run": body.parent_run, "wp": body.wp, "again": bool(body.again), "plan": body.plan,
+            "dispatched_by": _dispatched_by(request)}
 
 
 @router.post("/dispatch/batch")
-async def dispatch_batch(body: BatchBody) -> dict[str, Any]:
+async def dispatch_batch(body: BatchBody, request: Request) -> dict[str, Any]:
     """Several dispatches at once (core/swarm_out.dispatch_batch, at most BATCH_CONCURRENCY
     at a time, within one DISPATCH_DEADLINE_S): ``{"results": [{index, ok, ...}]}`` in the
     items' order, each the row /dispatch returns (``ok: true``) or its own failure
@@ -188,7 +216,7 @@ async def dispatch_batch(body: BatchBody) -> dict[str, Any]:
     for i, raw in enumerate(body.items):
         try:
             item = DispatchBody.model_validate({**({"session": body.session} if body.session else {}), **raw})
-            calls.append((i, _dispatch_args(item)))
+            calls.append((i, _dispatch_args(item, request)))
         except ValidationError as e:
             fields = [{"field": ".".join(str(x) for x in err.get("loc", ())), "error": err.get("msg", "")}
                       for err in e.errors()]
@@ -210,9 +238,13 @@ class ReturnBody(ActorBody):
     summary: Optional[str] = Field(default=None, max_length=8000)
 
 
-def _actor(body: "Optional[ActorBody]"):
+def _actor(request: Request, body: "Optional[ActorBody]"):
+    """The actor of a command: the person, or the agent of the caller's own session
+    (``_session_of``), never what the body's ``by`` says."""
     from core import swarm_out_actor
-    return swarm_out_actor.actor(body.by if body else None, body.session if body else None,
+    caller = caller_identity.of_request(request)
+    by = "person" if caller_identity.speaks_for_person(caller) else "agent"
+    return swarm_out_actor.actor(by, _session_of(request, body.session if body else None),
                                  body.why if body else None)
 
 
@@ -278,14 +310,14 @@ async def _return(fn, *args) -> dict[str, Any]:
 
 
 @router.post("/runs/{dispatch_id}/return/prepare")
-async def return_prepare(dispatch_id: str, body: ReturnBody) -> dict[str, Any]:
+async def return_prepare(dispatch_id: str, body: ReturnBody, request: Request) -> dict[str, Any]:
     """Take one declared repository's commits back from the Hive and check them
     (core/hive_return): nothing lands. The panel shows the result for review."""
     _require_desktop()
     from core import hive_return
     if not body.url:
         raise HTTPException(status_code=400, detail="name the repository")
-    actor = _actor(body)
+    actor = _actor(request, body)
     await _allowed(actor, "return_prepare", dispatch_id)
     out = await _return(hive_return.prepare, dispatch_id, body.url)
     _recorded(actor, "return_prepare", dispatch_id)
@@ -316,7 +348,7 @@ async def return_file(dispatch_id: str, url: str = "", path: str = "") -> dict[s
 
 
 @router.post("/runs/{dispatch_id}/return/land")
-async def return_land(dispatch_id: str, body: ReturnBody) -> dict[str, Any]:
+async def return_land(dispatch_id: str, body: ReturnBody, request: Request) -> dict[str, Any]:
     """Land the prepared commits: the panel's button, or the dispatching agent's command.
     The agent lands the repository's protected paths it reviewed (design
     2026-11-02-hive-run-decision-record §2: the funnel lands or re-runs, it never hands
@@ -327,7 +359,7 @@ async def return_land(dispatch_id: str, body: ReturnBody) -> dict[str, Any]:
     _require_desktop()
     import asyncio
     from core import hive_return
-    actor = _actor(body)
+    actor = _actor(request, body)
     await _allowed(actor, "return_land", dispatch_id)
     out = await _return(asyncio.to_thread, hive_return.land, dispatch_id, body.key or "", body.tip or "",
                         not actor.agent, body.summary)
@@ -426,7 +458,7 @@ async def _settle(fn, *args) -> dict[str, Any]:
 
 
 @router.post("/runs/{dispatch_id}/verdict")
-async def run_verdict(dispatch_id: str, body: VerdictBody) -> dict[str, Any]:
+async def run_verdict(dispatch_id: str, body: VerdictBody, request: Request) -> dict[str, Any]:
     """The pass on an answer or a document (run-review §1.1), the person's or the
     dispatching agent's (core/swarm_out_actor); on commits the dispatching agent landed,
     its judgment of them (design 2026-11-02-hive-run-decision-record §1, gate 3): that
@@ -434,7 +466,7 @@ async def run_verdict(dispatch_id: str, body: VerdictBody) -> dict[str, Any]:
     _require_desktop()
     import asyncio
     from core import swarm_out_actor, swarm_out_settle
-    actor = _actor(body)
+    actor = _actor(request, body)
     await _allowed(actor, "accept", dispatch_id, ended_at=body.ended_at)
     out = await _settle(swarm_out_settle.set_verdict, dispatch_id, body.value, body.note or actor.why,
                         body.ended_at)
@@ -450,11 +482,12 @@ async def run_verdict(dispatch_id: str, body: VerdictBody) -> dict[str, Any]:
 
 
 @router.post("/runs/{dispatch_id}/manual-landed")
-async def run_manual_landed(dispatch_id: str, body: Optional[ActorBody] = None) -> dict[str, Any]:
+async def run_manual_landed(dispatch_id: str, request: Request,
+                            body: Optional[ActorBody] = None) -> dict[str, Any]:
     """The commits were landed by hand: the code is handled and the task passes."""
     _require_desktop()
     from core import swarm_out_settle
-    actor = _actor(body)
+    actor = _actor(request, body)
     await _allowed(actor, "manual_landed", dispatch_id)
     out = await _settle(swarm_out_settle.set_manual_landed, dispatch_id)
     _recorded(actor, "manual_landed", dispatch_id)
@@ -470,7 +503,7 @@ class LandedByHandBody(ActorBody):
 
 
 @router.post("/runs/{dispatch_id}/landed-by-hand")
-async def run_landed_by_hand(dispatch_id: str, body: LandedByHandBody) -> dict[str, Any]:
+async def run_landed_by_hand(dispatch_id: str, body: LandedByHandBody, request: Request) -> dict[str, Any]:
     """The dispatching agent landed the run's commits by hand (return-land answered a
     conflict) and names the commits: git here checks them before anything is written
     (core/swarm_out_settle.set_landed_by_hand), then the run settles accepted, kept as
@@ -478,7 +511,7 @@ async def run_landed_by_hand(dispatch_id: str, body: LandedByHandBody) -> dict[s
     the person's button is manual-landed."""
     _require_desktop()
     from core import swarm_out_settle
-    actor = _actor(body)
+    actor = _actor(request, body)
     if not actor.agent:
         raise HTTPException(status_code=403, detail="you say the commits were landed by hand with the "
                                                     "run's Landed by hand button")
@@ -498,11 +531,11 @@ class DiscardBody(ActorBody):
 
 
 @router.post("/runs/{dispatch_id}/rerun")
-async def run_rerun(dispatch_id: str, body: RerunBody) -> dict[str, Any]:
+async def run_rerun(dispatch_id: str, body: RerunBody, request: Request) -> dict[str, Any]:
     """Re-run with a correction: the text goes into the run's own Hive session."""
     _require_desktop()
     from core import swarm_out_actor
-    actor = _actor(body)
+    actor = _actor(request, body)
     await _allowed(actor, "rerun", dispatch_id)
     try:
         # an agent's re-send is counted before it is sent (two at once cannot both pass)
@@ -527,10 +560,10 @@ async def run_rerun(dispatch_id: str, body: RerunBody) -> dict[str, Any]:
 
 
 @router.post("/runs/{dispatch_id}/stop")
-async def run_stop(dispatch_id: str, body: Optional[ActorBody] = None) -> dict[str, Any]:
+async def run_stop(dispatch_id: str, request: Request, body: Optional[ActorBody] = None) -> dict[str, Any]:
     """Stop the run's current turn; its session and workspace stay."""
     _require_desktop()
-    actor = _actor(body)
+    actor = _actor(request, body)
     await _allowed(actor, "stop", dispatch_id)
     out = await _call(swarm_out.stop_run(dispatch_id))
     _recorded(actor, "stop", dispatch_id)
@@ -538,11 +571,11 @@ async def run_stop(dispatch_id: str, body: Optional[ActorBody] = None) -> dict[s
 
 
 @router.post("/runs/{dispatch_id}/discard")
-async def run_discard(dispatch_id: str, body: DiscardBody) -> dict[str, Any]:
+async def run_discard(dispatch_id: str, body: DiscardBody, request: Request) -> dict[str, Any]:
     """Discard the run: stop it, close it, release its Hive workspace. Final. An agent
     may discard only when nothing would be lost (core/swarm_out_actor.discard_blocker)."""
     _require_desktop()
-    actor = _actor(body)
+    actor = _actor(request, body)
     await _allowed(actor, "discard", dispatch_id)
     out = await _call(swarm_out.discard_run(dispatch_id, body.note or actor.why))
     _recorded(actor, "discard", dispatch_id)
@@ -550,7 +583,7 @@ async def run_discard(dispatch_id: str, body: DiscardBody) -> dict[str, Any]:
 
 
 @router.post("/runs/{dispatch_id}/settle-without-files")
-async def run_settle_without_files(dispatch_id: str, body: ActorBody) -> dict[str, Any]:
+async def run_settle_without_files(dispatch_id: str, body: ActorBody, request: Request) -> dict[str, Any]:
     """Settle a run held back only by returned files that never came back
     (core/swarm_out_settle.settle_without_files): its Hive is pulled once more first, when
     it answers; the files still missing then count as never coming, a recorded decision
@@ -558,7 +591,7 @@ async def run_settle_without_files(dispatch_id: str, body: ActorBody) -> dict[st
     _require_desktop()
     import asyncio
     from core import swarm_out_actor, swarm_out_settle
-    actor = _actor(body)
+    actor = _actor(request, body)
     if not actor.why:
         raise HTTPException(status_code=403, detail="say why (--why): the person sees the reason")
     await _allowed(actor, "settle_without_files", dispatch_id)
@@ -581,15 +614,17 @@ async def run_settle_without_files(dispatch_id: str, body: ActorBody) -> dict[st
 
 
 @router.post("/runs/{dispatch_id}/adopt")
-async def run_adopt(dispatch_id: str, body: ActorBody) -> dict[str, Any]:
+async def run_adopt(dispatch_id: str, body: ActorBody, request: Request) -> dict[str, Any]:
     """A session of the same person takes over a run whose owner session no longer exists
     (core/swarm_out_actor.adopt_blocker): it answers for the run from now on."""
     _require_desktop()
     import asyncio
     from core import swarm_out_actor, swarm_run
-    actor = _actor(body)
-    # its own checks whoever the body says it is: a body saying ``person`` skips
-    # ``_allowed``'s agent checks, and the person never adopts this way
+    actor = _actor(request, body)
+    # the person never adopts this way (their hand-over is sessions/hand-over); an agent
+    # adopts for the session of its own key
+    if not actor.agent or not actor.session:
+        raise HTTPException(status_code=403, detail="a run is adopted by an agent session, for itself")
     await _allowed(actor, "adopt", dispatch_id)
     row = await _call(swarm_out.run_row(dispatch_id))
     why = await asyncio.to_thread(swarm_out_actor.adopt_blocker, actor, row)
@@ -619,10 +654,12 @@ class HandOverBody(BaseModel):
 
 
 @router.post("/sessions/hand-over")
-async def sessions_hand_over(body: HandOverBody) -> dict[str, Any]:
+async def sessions_hand_over(body: HandOverBody, request: Request) -> dict[str, Any]:
     """The person started a new session in the Swarm Out tab: the old session's open runs
-    answer to the new one (core/swarm_out_actor.hand_over; the person's only)."""
+    answer to the new one (core/swarm_out_actor.hand_over; the person's only: 403 for any
+    other caller)."""
     _require_desktop()
+    caller_identity.require_person(caller_identity.of_request(request), "handing a session's runs over")
     import asyncio
     from core import swarm_out_actor
 
@@ -668,14 +705,15 @@ class WatchBody(BaseModel):
 
 
 @router.post("/watch")
-async def watch(body: WatchBody) -> dict[str, Any]:
+async def watch(body: WatchBody, request: Request) -> dict[str, Any]:
     """Wait until one of the runs changes, or ``wait_s`` (at most WATCH_MAX_S) passes
     (core/swarm_out_follow). Read only: Host fields, no text a Hive wrote."""
     _require_desktop()
     from core import swarm_out_follow
     wait = min(body.wait_s if body.wait_s is not None else swarm_out_follow.WATCH_MAX_S,
                swarm_out_follow.WATCH_MAX_S)
-    return await _call(swarm_out_follow.watch(body.ids, body.since, body.session, wait))
+    return await _call(swarm_out_follow.watch(body.ids, body.since, _session_of(request, body.session),
+                                              wait))
 
 
 class PlanBody(BaseModel):
@@ -691,7 +729,7 @@ class PlanBody(BaseModel):
 
 
 @router.post("/plans")
-async def plan_write(body: PlanBody) -> dict[str, Any]:
+async def plan_write(body: PlanBody, request: Request) -> dict[str, Any]:
     """Check and keep a session plan; the answer is the plan as ``GET /plans`` shows it,
     with its text DAG. Refused (400) with the rule it breaks: a self-dependency or a cycle
     names its packages; a package that went out keeps its work."""
@@ -699,10 +737,11 @@ async def plan_write(body: PlanBody) -> dict[str, Any]:
     import asyncio
     from core import swarm_out_plans
     raw = {"title": body.title, "packages": body.packages, **({"brain": body.brain} if body.brain else {})}
+    session = _session_of(request, body.session)
 
     def write() -> dict[str, Any]:
-        person = swarm_out._person_of(body.session) if body.plan is None else None
-        doc = swarm_out_plans.write(body.session, raw, body.plan, person=person)
+        person = swarm_out._person_of(session) if body.plan is None else None
+        doc = swarm_out_plans.write(session, raw, body.plan, person=person)
         return swarm_out_plans.view(doc, swarm_out._read_log(), swarm_out.snapshot())
     try:
         return {"ok": True, "plan": await asyncio.to_thread(write)}
@@ -763,7 +802,7 @@ async def swarm_run_view(run_id: str) -> dict[str, Any]:
 
 
 @router.post("/swarm-runs/{run_id}/stop")
-async def swarm_run_stop(run_id: str, body: ActorBody) -> dict[str, Any]:
+async def swarm_run_stop(run_id: str, body: ActorBody, request: Request) -> dict[str, Any]:
     """The person stops a whole Swarm Run: each child still running or waiting, and the
     lead run's current turn (design 2026-10-31-swarm-run §5.9). The person's only. Each
     child stopped gets the person's stop in its decision record, as ``run_stop`` keeps it;
@@ -771,7 +810,7 @@ async def swarm_run_stop(run_id: str, body: ActorBody) -> dict[str, Any]:
     _require_desktop()
     import asyncio
     from core import swarm_run
-    actor = _actor(body)
+    actor = _actor(request, body)
     if actor.agent:
         raise HTTPException(status_code=403, detail="stopping a whole Swarm Run is the person's")
     found = await asyncio.to_thread(swarm_run.lead, run_id)
@@ -838,34 +877,36 @@ async def _record_step(fn, *args) -> dict[str, Any]:
 
 
 @router.post("/runs/{dispatch_id}/ask-person")
-async def run_ask_person(dispatch_id: str, body: AskPersonBody) -> dict[str, Any]:
+async def run_ask_person(dispatch_id: str, body: AskPersonBody, request: Request) -> dict[str, Any]:
     """Hand a landed result the dispatching agent cannot judge to the person (design
     2026-11-02-hive-run-decision-record §1): only a result on this host; refused with
     nothing written otherwise."""
     _require_desktop()
     from core import swarm_out_record
     row = await _call(swarm_out.run_row(dispatch_id))
-    return await _record_step(swarm_out_record.ask_person, dispatch_id, row, body.session,
-                              body.decide, body.judgment, body.why)
+    return await _record_step(swarm_out_record.ask_person, dispatch_id, row,
+                              _session_of(request, body.session), body.decide, body.judgment, body.why)
 
 
 @router.post("/runs/{dispatch_id}/ask-person/answer")
-async def run_ask_answer(dispatch_id: str, body: AskAnswerBody) -> dict[str, Any]:
-    """The person keeps what landed, or has it reverted (the person's only: ops registry)."""
+async def run_ask_answer(dispatch_id: str, body: AskAnswerBody, request: Request) -> dict[str, Any]:
+    """The person keeps what landed, or has it reverted (the person's only: 403 for any
+    other caller)."""
     _require_desktop()
+    caller_identity.require_person(caller_identity.of_request(request), "keeping or reverting a landed result")
     from core import swarm_out_record
     return await _record_step(swarm_out_record.answer_ask, dispatch_id, body.pick, body.note)
 
 
 @router.post("/runs/{dispatch_id}/reverted")
-async def run_reverted(dispatch_id: str, body: RevertedBody) -> dict[str, Any]:
+async def run_reverted(dispatch_id: str, body: RevertedBody, request: Request) -> dict[str, Any]:
     """The dispatching agent carried out the person's revert: checked here before the
     run settles."""
     _require_desktop()
     from core import swarm_out_record
     row = await _call(swarm_out.run_row(dispatch_id))
-    return await _record_step(swarm_out_record.reverted, dispatch_id, row, body.session,
-                              body.commits, body.why)
+    return await _record_step(swarm_out_record.reverted, dispatch_id, row,
+                              _session_of(request, body.session), body.commits, body.why)
 
 
 @router.get("/runs/{dispatch_id}/result")
@@ -931,13 +972,16 @@ class EscalateBody(BaseModel):
 
 
 @router.post("/runs/{dispatch_id}/waits/{request_id}/answer-host")
-async def wait_answer_host(dispatch_id: str, request_id: str, body: HostAnswerBody) -> dict[str, Any]:
+async def wait_answer_host(dispatch_id: str, request_id: str, body: HostAnswerBody,
+                           request: Request) -> dict[str, Any]:
     """The dispatching agent answers a wait it answers for (core/swarm_out_wait_card
     ``answer_as_host``); recorded on the Hive as the host's answer, never the person's."""
     _require_desktop()
     from core import swarm_out_wait_card
+    session = _session_of(request, body.session)   # its own 403, outside the catch-all below
     try:
-        return await swarm_out_wait_card.answer_as_host(body.session, dispatch_id, request_id,
+        return await swarm_out_wait_card.answer_as_host(session, dispatch_id,
+                                                        request_id,
                                                         body.picks if body.picks is not None else body.answers,
                                                         body.why, pick=body.pick)
     except swarm_out_wait_card.CardError as e:
@@ -963,12 +1007,14 @@ async def wait_view(dispatch_id: str, request_id: str) -> dict[str, Any]:
 
 
 @router.post("/runs/{dispatch_id}/waits/{request_id}/escalate")
-async def wait_escalate(dispatch_id: str, request_id: str, body: EscalateBody) -> dict[str, Any]:
+async def wait_escalate(dispatch_id: str, request_id: str, body: EscalateBody,
+                        request: Request) -> dict[str, Any]:
     """The dispatching agent hands a wait to the person (Needs You, with its reason)."""
     _require_desktop()
     from core import swarm_out_wait_card
+    session = _session_of(request, body.session)   # its own 403, outside the catch-all below
     try:
-        return await swarm_out_wait_card.escalate(body.session, dispatch_id, request_id, body.why)
+        return await swarm_out_wait_card.escalate(session, dispatch_id, request_id, body.why)
     except swarm_out_wait_card.CardError as e:
         raise HTTPException(status_code=e.status, detail=str(e))
     except Exception:
@@ -977,9 +1023,13 @@ async def wait_escalate(dispatch_id: str, request_id: str, body: EscalateBody) -
 
 
 @router.post("/asks/{hive_id}/{session_id}/{request_id}/answer")
-async def answer(hive_id: str, session_id: str, request_id: str, body: AnswerBody) -> dict[str, Any]:
+async def answer(hive_id: str, session_id: str, request_id: str, body: AnswerBody,
+                 request: Request) -> dict[str, Any]:
+    """The person answers a Hive's wait from the Swarm Out tab (the person's only: 403 for
+    any other caller; the dispatching agent answers its own with answer-host)."""
     _require_desktop()
+    caller_identity.require_person(caller_identity.of_request(request), "answering a Hive's wait")
     return await _call(swarm_out.answer(hive_id, session_id, request_id,
                                         answers=body.answers, decision=body.decision,
                                         shown_sha256=body.shown_sha256,
-                                        option_id=body.option_id))
+                                        option_id=body.option_id, answered_by="person"))

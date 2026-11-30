@@ -7,7 +7,7 @@ Agent rule records (``project_agent_rules.rules_dir``). An unattended session ca
 write it either: it has no file-writing tool, and its Bash runs only the allowlist of
 ``core.unattended_gate``. A scheduled job's sandbox writes only the workspace and the
 temp dir. The only writers are the routes in ``routers.bots``, which refuse any caller
-in the backend's process tree (``core.inbox.caller``), for proposals and the ledger the
+but the person (``core.caller_identity.require_person``), for proposals and the ledger the
 Bot executor, and, once, when a Bot is made from a product template
 (``core.bots.templates``): its default policy and the acceptance of the shipped SOP.
 

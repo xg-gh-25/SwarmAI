@@ -856,15 +856,18 @@ def _approval_key(tool_use_id: "str | None", command: str) -> "tuple[str, str]":
     return (str(tool_use_id or ""), hashlib.sha256(command.encode()).hexdigest())
 
 
-def record_land_approval(tool_use_id: "str | None", command: str, by: str = "person") -> None:
+def record_land_approval(tool_use_id: "str | None", command: str, by: str) -> None:
     """dangerous_command_gate: THIS v1 authorization (this tool call) was approved, by
     the person or (``host``) the agent that answers for the run: on a Hive the agent
-    that dispatched it, on this machine the run's own agent landing it."""
+    that dispatched it, on this machine the run's own agent landing it. *by* is required:
+    anything but ``person`` / ``host`` is refused (ValueError), never read as the person."""
+    if by not in ("person", "host"):
+        raise ValueError(f"an approval is the person's or the host's, not {by!r}")
     now = time.monotonic()
     for k, (t, _by) in list(_LAND_APPROVALS.items()):
         if now - t > _LAND_APPROVAL_TTL:
             _LAND_APPROVALS.pop(k, None)
-    _LAND_APPROVALS[_approval_key(tool_use_id, command)] = (now, "host" if by == "host" else "person")
+    _LAND_APPROVALS[_approval_key(tool_use_id, command)] = (now, by)
 
 
 def consume_land_approval(tool_use_id: "str | None", command: str) -> "str | None":
@@ -898,9 +901,11 @@ def _count_required_approval_soon(session_id: "str | None"):
 
 #: v1 authorizations the run's own agent gives itself, like a native commit: landing the
 #: run on this machine's integration branch (local, reversible; the REPORT says how it
-#: landed) and recording a landing made outside the run. Deleting a kept snapshot and
+#: landed) and recording a landing made outside the run. Landing WITHOUT its tests
+#: (``land_skip_tests``) is approved by the person, or on a Hive by the session that
+#: dispatched the run, never by the run's own session; deleting a kept snapshot and
 #: accepting a finding stay the person's.
-AGENT_AUTHORIZED_ACTIONS = frozenset({"land", "land_skip_tests", "confirm_landed"})
+AGENT_AUTHORIZED_ACTIONS = frozenset({"land", "confirm_landed"})
 
 
 def _v1_request_action(command: str) -> "str | None":
@@ -2727,7 +2732,7 @@ def create_ask_question_gate(
             # person's
             from . import pipeline_human
             await asyncio.to_thread(pipeline_human.record_card_answer, actual_session_id, answer,
-                                    **({"by": "host"} if answered_by == "host" else {}))
+                                    answered_by)
 
         # answer is the user's answers dict.
         return {
@@ -3197,6 +3202,11 @@ def create_dangerous_command_gate(
         decided_by = permission_mgr.pop_decided_by(request_id)
         logger.info("Decision for %s: %s (by %s)", request_id, decision, decided_by)
         permission_mgr.remove_pending_request(request_id)
+        if decision == "approve" and decided_by not in ("person", "host"):
+            # an approval with no record of who gave it is no approval (a missing
+            # record never reads as the person's)
+            logger.warning("[DENIED] approval of %s has no decider record", request_id)
+            decision = "deny"
         _log_prompt(hit, decision if decision in ("approve", "timeout") else "deny",
                     input_data, actual_session_id, reason_text)
 
@@ -3389,6 +3399,10 @@ def create_external_approval_gate(
         })
         permission_mgr.remove_pending_request(request_id)
         decided_by = permission_mgr.pop_decided_by(request_id)
+        if decision == "approve" and decided_by not in ("person", "host"):
+            # an approval with no record of who gave it is no approval
+            logger.warning("[DENIED] approval of %s has no decider record", request_id)
+            decision = "deny"
         # one row per prompt, so this gate's prompt volume can be measured (r2 §G)
         _log_prompt({"rule": "external_tool", "match": tool_name},
                     decision if decision in ("approve", "timeout") else "deny",
@@ -6909,44 +6923,6 @@ def knowledge_command_denial(command: str) -> "str | None":
     return None
 
 
-# Swarm Out by name, and the Hive-management routes (core/swarm_out_ops: a non-owner
-# channel agent is never a caller of either)
-_SWARM_OUT_WORD_RE = re.compile(r"swarm[_-]?out|/api/+hive\b", re.IGNORECASE)
-# a Swarm Run's child commands dispatch to the owner's Hives through the pipeline CLI
-# (core/run_protocol/child_cli), whose command line names neither of the words above
-_SWARM_RUN_CHILD_RE = re.compile(r"\bpipeline[-_]v1\b[^\n;&|]*\bchild\b", re.IGNORECASE)
-# the owner's AWS account: who it is, and (with a token) its credentials
-_AWS_ACCOUNT_WORD_RE = re.compile(
-    r"/api/+aws-account\b|/api/+system/+auth-method\b|(?<![\w-])aws-credentials\b"
-    r"|\bswarm-ai/+aws/|\baws/+daemon\.json\b",
-    re.IGNORECASE)
-
-
-def owner_command_denial(command: str) -> "str | None":
-    """Why a Bash *command* in a restricted (non-owner channel) session is denied, or
-    None: the knowledge command (``knowledge_command_denial``), and anything that names
-    Swarm Out (the CLI ``scripts.swarm_out``, the daemon's ``/api/swarm-out`` routes, or a
-    Swarm Run's ``pipeline-v1 child`` commands) or the Hive-management routes (``/api/hive``), or the owner's AWS account
-    (``/api/aws-account``, the ``aws-credentials`` subcommand, ``<data dir>/aws/``):
-    dispatching to the owner's Hives sends their code out and spends their money, and
-    ``runs`` shows their dispatches (design 2026-10-30-swarm-out-dispatch-card §4).
-    Checked with quotes and backslashes removed, also URL-decoded with ``.``/``..`` and
-    doubled slashes collapsed (``run_owner_gate._as_routed``). A usability guard like the knowledge
-    one, not a boundary; the CLI refuses on its own as well (``RESTRICTED_ENV``)."""
-    why = knowledge_command_denial(command)
-    if why:
-        return why
-    from core.run_owner_gate import _as_routed
-    bare = re.sub(r"[\"'\\]", "", command or "")
-    if _SWARM_OUT_WORD_RE.search(bare) or _SWARM_OUT_WORD_RE.search(_as_routed(bare)):
-        return "Swarm Out is only available to the owner"
-    if _SWARM_RUN_CHILD_RE.search(bare):
-        return "Swarm Out is only available to the owner: a Swarm Run's children go to the owner's Hives"
-    if _AWS_ACCOUNT_WORD_RE.search(bare) or _AWS_ACCOUNT_WORD_RE.search(_as_routed(bare)):
-        return "the SwarmAI AWS account is only available to the owner"
-    return None
-
-
 def create_file_access_permission_handler(
     allowed_directories: list[str],
     readonly_files: list[str] | None = None,
@@ -6958,8 +6934,10 @@ def create_file_access_permission_handler(
         allowed_directories: Directory paths allowed for file access. The grant
             is RECURSIVE (any file at any depth under the dir) and READ+WRITE.
         deny_knowledge: True for a non-owner channel session: a Bash command using
-            the knowledge command or Swarm Out is denied (owner_command_denial). False =
-            the owner's own session.
+            the knowledge command is denied (knowledge_command_denial; the command reads
+            files, so no route can refuse it). Swarm Out, the Hives and the AWS account
+            are refused by the daemon from the session's restricted caller key
+            (middleware/caller_identity.py). False = the owner's own session.
         readonly_files: EXACT file paths granted READ-ONLY access (Read/Glob/Grep
             allowed; Write/Edit denied). Unlike ``allowed_directories`` this is an
             EXACT-match, non-recursive grant — used for the L3 shared lane
@@ -7057,7 +7035,7 @@ def create_file_access_permission_handler(
                 return {"behavior": "allow"}
 
             if deny_knowledge:
-                why = owner_command_denial(command)
+                why = knowledge_command_denial(command)
                 if why:
                     logger.warning(f"[OWNER COMMAND DENIED] {why}: {command[:100]}")
                     return {"behavior": "deny", "message": f"Command denied: {why}",

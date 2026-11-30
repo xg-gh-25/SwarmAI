@@ -38,9 +38,11 @@ async def _isolate_background_provisioning(monkeypatch):
 async def client():
     # Lazy import: a collection-time `import main` attaches main's file log
     # handler to the LIVE ~/.swarm-ai before conftest's per-test sandbox exists.
+    from core import caller_identity
     from main import app
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as c:
+    async with AsyncClient(transport=transport, base_url="http://test",
+                           headers={caller_identity.HEADER: caller_identity.start_person()}) as c:
         yield c
 
 

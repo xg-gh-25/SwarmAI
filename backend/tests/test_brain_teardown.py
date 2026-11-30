@@ -148,7 +148,7 @@ async def test_delete_project_runs_the_teardown(env, monkeypatch):
         seen.append(("refresh", Path(ws)))
     monkeypatch.setattr(brain_teardown, "refresh_registries", _refresh)
     monkeypatch.setattr(mgr, "_find_project_dir", lambda pid, ws: env["gone"])
-    await mgr.delete_project("some-id", str(env["ws"]))
+    await mgr.delete_project("some-id", str(env["ws"]), actor="user")
     assert seen == [("Gone", ".trash"), ("refresh", env["ws"])]
 
 

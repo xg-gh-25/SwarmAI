@@ -72,12 +72,12 @@ def test_align_project_is_dry_run_by_default(tmp_path, monkeypatch):
     (proj / "2-understanding").mkdir(parents=True)
     tech = proj / "2-understanding" / "TECH.md"
     tech.write_text("# T\n\n## Architecture\nx\n", encoding="utf-8")
-    report = sk.align_project(proj)
+    report = sk.align_project(proj, actor="user")
     assert report["docs"]["TECH.md"]["to_add"] == ["Key Subsystems", "Conventions", "Runtime Traps"]
     assert report["docs"]["TECH.md"]["added"] == [] and report["unresolved"] is True
     assert tech.read_text(encoding="utf-8") == "# T\n\n## Architecture\nx\n"
     assert report["docs"]["PRODUCT.md"] == {"exists": False}
-    sk.align_project(proj, apply=True)
+    sk.align_project(proj, apply=True, actor="user")
     assert sk.missing_sections("TECH.md", tech.read_text(encoding="utf-8")) == []
     assert not (proj / "2-understanding" / "PRODUCT.md").exists(), "never creates a doc"
 
@@ -105,7 +105,7 @@ def test_align_keeps_crlf_line_endings(tmp_path, monkeypatch):
     proj.mkdir(parents=True)
     tech = proj / "TECH.md"
     tech.write_bytes(b"# T\r\n\r\n## Architecture\r\nbody")
-    sk.align_project(proj, apply=True)
+    sk.align_project(proj, apply=True, actor="user")
     data = tech.read_bytes()
     assert data.startswith(b"# T\r\n\r\n## Architecture\r\nbody\r\n")
     assert b"\n" not in data.replace(b"\r\n", b"")

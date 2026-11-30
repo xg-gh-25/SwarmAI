@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 
 from routers.settings import router, set_config_manager
 from core.app_config_manager import AppConfigManager, DEFAULT_CONFIG, SECRET_KEYS
+from tests.caller_helpers import NOT_PERSON, with_caller
 
 
 # ---------------------------------------------------------------------------
@@ -78,8 +79,21 @@ def client(_isolated_config) -> TestClient:
     """Standalone TestClient with ONLY the settings router mounted."""
     app = FastAPI()
     app.include_router(router, prefix="/api/settings")
+    with_caller(app)
     with TestClient(app) as tc:
         yield tc
+
+
+@pytest.mark.parametrize("caller", NOT_PERSON, ids=lambda c: c.kind)
+def test_only_the_person_changes_the_settings(_isolated_config, caller):
+    """PUT /api/settings is the person's decision (core.caller_policy.person_only)."""
+    app = FastAPI()
+    app.include_router(router, prefix="/api/settings")
+    with_caller(app, caller)
+    with TestClient(app) as tc:
+        r = tc.put("/api/settings", json={"ui_language": "zh"})
+        assert r.status_code == 403, r.text
+        assert tc.get("/api/settings").json()["ui_language"] != "zh"
 
 
 # ===================================================================
@@ -432,6 +446,7 @@ class TestLegacyConfigUpgradePath:
         set_config_manager(mgr)
         app = FastAPI()
         app.include_router(router, prefix="/api/settings")
+        with_caller(app)
         with TestClient(app) as tc:
             yield tc
         set_config_manager(None)

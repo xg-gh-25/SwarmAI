@@ -23,6 +23,16 @@ from routers import workspace as ws
 
 
 @pytest.fixture
+def client():
+    """The full app, every request carrying the person's caller key (a write without a
+    caller is refused 401 by ``CallerIdentityMiddleware``)."""
+    from core import caller_identity
+    from main import app
+    with TestClient(app, headers={caller_identity.HEADER: caller_identity.start_person()}) as c:
+        yield c
+
+
+@pytest.fixture
 def tmp_ws(tmp_path, monkeypatch):
     """A tmp workspace whose Services/swarm-jobs/ holds the job-control files."""
     workspace = tmp_path / "SwarmWS"

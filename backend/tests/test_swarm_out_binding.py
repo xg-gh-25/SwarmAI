@@ -167,11 +167,11 @@ def answer_env(monkeypatch):
 
 def test_an_approve_without_the_shown_content_is_refused(answer_env):
     with pytest.raises(swarm_out.SwarmOutError, match="changed"):
-        asyncio.run(swarm_out.answer("h1", "s1", "r1", decision="approve", shown_sha256=None))
+        asyncio.run(swarm_out.answer("h1", "s1", "r1", decision="approve", shown_sha256=None, answered_by="person"))
 
 
 def test_a_deny_is_written_without_a_content_check(answer_env):
-    asyncio.run(swarm_out.answer("h1", "s1", "r1", decision="deny"))
+    asyncio.run(swarm_out.answer("h1", "s1", "r1", decision="deny", answered_by="person"))
     assert json.loads(answer_env.objects[B + "answer/s1/r1.json"])["decision"] == "deny"
 
 

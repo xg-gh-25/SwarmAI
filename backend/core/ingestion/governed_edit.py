@@ -16,7 +16,10 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
+
+if TYPE_CHECKING:  # the annotation only; core.caller_identity is imported where it is used
+    from core.caller_identity import Caller
 
 from config import get_app_data_dir, get_swarmws
 from core.memory_guard import MemoryGuard
@@ -241,7 +244,7 @@ def _insert_user_plan(conn: sqlite3.Connection, *, op_id: str, path: Path,
 
 
 def apply_user_edit(path: Path, new_bytes: bytes | None, *, expected_revision: str,
-                    actor: str = "user", moved_from: Path | None = None) -> str:
+                    actor: str, moved_from: Path | None = None) -> str:
     """Apply one optimistic, archive-first governed edit and revise the baseline.
     *moved_from*: the governed file whose bytes this edit copies here (a move); the guard
     compares with them instead of the empty new path."""
@@ -324,7 +327,7 @@ def tree_revision_of(root: Path | str) -> str:
     return _manifest_digest(_tree_files(Path(root).expanduser().resolve(strict=False)))
 
 
-def move_tree(src: Path, dst: Path, *, actor: str = "user") -> None:
+def move_tree(src: Path, dst: Path, *, actor: str) -> None:
     """Project rename / trash move. Journaled when the tree holds governed files,
     a plain rename otherwise (nothing governed to protect)."""
     source = Path(src).expanduser().resolve(strict=False)
@@ -441,7 +444,7 @@ def recover_tree_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
 
 
 def apply_user_tree_move(src: Path, dst: Path | None, *, expected_manifest: str,
-                         actor: str = "user") -> None:
+                         actor: str) -> None:
     """Journal and apply a project rename or recoverable trash move."""
     source = Path(src).expanduser().resolve(strict=False)
     files = _tree_files(source)
@@ -563,7 +566,7 @@ def _archive_fields(conn: sqlite3.Connection, identity: str) -> dict[str, Any]:
 
 def _insert_redact_plan(conn: sqlite3.Connection, *, anchor: str, reason: str,
                         target: Path, vault: Path, original: bytes,
-                        intended: bytes, identity: str, actor: str = "user",
+                        intended: bytes, identity: str, actor: str,
                         status: str = "withdrawn", before_hash: str | None = None,
                         fold_shard: Path | None = None,
                         carried_by: str | None = None, said: str | None = None,
@@ -683,10 +686,13 @@ def _table_exists_for_redaction(conn: sqlite3.Connection, table: str) -> bool:
 WITHDRAW_STATUSES = frozenset({"withdrawn", "closed", "done", "overridden"})
 
 
-def redact(anchor: str, reason: str, *, actor: str) -> str:
-    """Withdraw one resolved unit at the user's request; callable only as actor ``user``."""
-    if actor != "user":
-        raise PermissionError("redaction is user-only")
+def redact(anchor: str, reason: str, *, caller: "Caller") -> str:
+    """Withdraw one resolved unit at the person's request (the Flow view's or the Brain
+    page's button, ``routers/ingestion_redact``): *caller* must be the person
+    (``caller_identity.require_person`` raises NotThePerson for anyone else, before
+    anything is planned); journaled as actor ``user``."""
+    from core import caller_identity
+    caller_identity.require_person(caller, "withdrawing written knowledge")
     return withdraw(anchor, reason, actor="user", status="withdrawn")
 
 

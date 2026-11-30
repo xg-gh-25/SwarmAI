@@ -114,8 +114,9 @@ def may_ask(decisions_answered: int, cap: int) -> bool:
 
 
 def answer(decision: Mapping[str, Any], *, request_id: str,
-           option_id: str, answered_by: str = "user") -> dict[str, Any]:
-    """Bind an answer to the current decision and one of its declared options."""
+           option_id: str, answered_by: str) -> dict[str, Any]:
+    """Bind an answer to the current decision and one of its declared options.
+    *answered_by* (required): ``user`` (the person), ``host`` or ``evidence``."""
     if request_id != decision.get("request_id"):
         raise DecisionError("answer is not for the current decision")
     options = decision.get("options") or []

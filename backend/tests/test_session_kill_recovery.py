@@ -132,7 +132,7 @@ async def _continue(unit, read_exc):
         pm.is_open = MagicMock(return_value=True)
         pm.update_pending_request = MagicMock()
         pm.set_permission_decision = MagicMock()
-        events = [e async for e in unit.continue_with_permission("req-1", True)]
+        events = [e async for e in unit.continue_with_permission("req-1", True, by="person")]
     return events, retry
 
 

@@ -46,7 +46,8 @@ from typing import Any
 from core.feature_map.files import Feature, FeatureMap
 from core.feature_map import replay_user
 from core.feature_map.runtime import Runtime, RuntimeUnavailable, ensure, headless_shell
-from core.feature_map.sandbox import Sandbox, SandboxError, _kill_group, loopback_url
+from core.feature_map.sandbox import (CALLER_KEY_HEADER, Sandbox, SandboxError, _kill_group,
+                                     loopback_url)
 
 PLAYWRIGHT_TIMEOUT_S = 1800     # a hang guard for one Playwright run, never a budget
 VIEWPORTS = (("regular", 1440, 900), ("compact", 1024, 640))
@@ -101,10 +102,18 @@ def _config(sb: Sandbox, folder_copy: Path, rt: Runtime, base_url: str, locale: 
         "projects": [{"name": n, "use": {"viewport": {"width": w, "height": h}}}
                      for n, w, h in VIEWPORTS],
     }
+    # The sandbox's person key goes on every request the browser and the request fixture
+    # make (a SwarmAI backend refuses a write without a caller key): read from the
+    # environment when the config loads (Sandbox.env gives it to Playwright), so the key
+    # is never written into this file.
+    key_header = json.dumps(CALLER_KEY_HEADER)
     # a new file, never one at a name a process of the sandbox could have set up (Sandbox.write_new)
     return sb.write_new("playwright.config", ".mjs",
                         f"import {{ defineConfig }} from {json.dumps(url)};\n"
-                        f"export default defineConfig({json.dumps(cfg)});\n")
+                        f"const config = {json.dumps(cfg)};\n"
+                        "const personKey = process.env.FEATURE_MAP_PERSON_KEY;\n"
+                        f"if (personKey) config.use.extraHTTPHeaders = {{ {key_header}: personKey }};\n"
+                        "export default defineConfig(config);\n")
 
 
 def _pw(rt: Runtime, sb: Sandbox, target, args: list[str], cwd: Path) -> subprocess.CompletedProcess:

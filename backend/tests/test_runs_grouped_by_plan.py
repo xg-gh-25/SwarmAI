@@ -46,13 +46,18 @@ class _Resp(io.BytesIO):
         return False
 
 
-def _app():
+def _app(caller=None):
+    """The routes as *caller* calls them (default the person, as the App does); the CLI
+    runs as the agent of session SID (routers/swarm_out._session_of)."""
     from fastapi import FastAPI
 
+    from core.caller_identity import PERSON
     from middleware.error_handler import setup_error_handlers
     from routers.swarm_out import router
+    from tests.caller_helpers import with_caller
     app = FastAPI()
     setup_error_handlers(app)
+    with_caller(app, caller or PERSON)
     app.include_router(router, prefix="/api/swarm-out")
     return app
 
@@ -90,15 +95,18 @@ def daemon(tmp_path, monkeypatch):
     sent: list[dict] = []
 
     async def hive_side(deadline, ws, lead, hive_ref, title, brain, task, acceptance, mode, execution, origin, *,
-                        seen_revision, brief, why, returns, needs_private, dispatched_from, base, wp, plan=None):
+                        seen_revision, brief, why, returns, needs_private, dispatched_from, base, wp, plan=None,
+                        dispatched_by):
         did = f"so_{len(log) + 1:012x}"
         sent.append({"dispatch_id": did, "hive_ref": hive_ref, "title": title, "needs_private": needs_private,
-                     "plan": plan, "wp": wp, "revision": seen_revision, "session": dispatched_from, "task": task})
+                     "plan": plan, "wp": wp, "revision": seen_revision, "session": dispatched_from, "task": task,
+                     "by": dispatched_by})
         log.append({"dispatch_id": did, "plan": plan, "wp": wp, "title": title, "hive": hive_ref or "h1",
                     "sent_at": "2026-11-30T08:00:00Z", "stage": "running", "dispatched_from": dispatched_from})
         return {"dispatch_id": did, "hive": hive_ref or "h1"}
     monkeypatch.setattr(swarm_out, "_dispatch_spec", hive_side)
-    client = TestClient(_app())
+    from core.caller_identity import Caller
+    client = TestClient(_app(Caller("agent", SID)))
     calls: list[tuple[str, str, dict]] = []
 
     def urlopen(req, timeout=None):
@@ -149,6 +157,7 @@ def test_i1_dispatch_many_needs_a_title_and_sends_one_batch_with_plan_and_wp(dae
     assert [(i["plan"], i["wp"]) for i in batch["items"]] == [(pid, "W1"), (pid, "D9")]
     assert batch["session"] == SID and all(i["revision"] == "rev1" for i in batch["items"])
     assert [(s["plan"], s["wp"]) for s in d["sent"]] == [(pid, "W1"), (pid, "D9")]
+    assert {(s["session"], s["by"]) for s in d["sent"]} == {(SID, "agent")}    # the agent of its own key
     # the results in the file's order, the plan's id and its graph
     assert [(r["index"], r["wp"], r["ok"]) for r in out["results"]] == [(0, "W1", True), (1, "D9", True)]
     assert all(r["dispatch_id"].startswith("so_") for r in out["results"])

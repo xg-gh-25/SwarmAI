@@ -317,13 +317,17 @@ def test_the_status_names_the_chosen_account(switch, monkeypatch):
 
 def test_only_the_person_switches_elastic_workers():
     from core import swarm_out_ops
-    from core.run_owner_gate import _user_only_deny
+    from core.caller_identity import PERSON as THE_PERSON, CallerRefused
+    from core.caller_policy import _decide
     from core.swarm_out_ops import PERSON
     from routers.settings import WRITABLE_KEYS
+    from tests.caller_helpers import AGENT, JOB
     by_name = {op.name: op for op in swarm_out_ops.ops()}
     assert by_name["hive.elastic.standby"].callers == {PERSON}
-    assert _user_only_deny("curl -s -X PUT http://127.0.0.1:18321/api/hive/elastic/standby "
-                           "-d '{\"on\": true}'") is not None
+    for caller in (AGENT, JOB):
+        with pytest.raises(CallerRefused):
+            _decide("PUT", "/api/hive/elastic/standby", caller)
+    _decide("PUT", "/api/hive/elastic/standby", THE_PERSON)
     assert ep.STANDBY_SETTING not in WRITABLE_KEYS and ep.ACCOUNT_SETTING not in WRITABLE_KEYS
 
 

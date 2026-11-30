@@ -23,7 +23,7 @@ Error mapping:
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from core.swarm_workspace_manager import swarm_workspace_manager
@@ -63,8 +63,16 @@ async def _get_workspace_path() -> str:
 # Endpoints
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _source(http: Request) -> str:
+    """Who a project change is recorded for (``update_history`` source and the governed
+    journal), from the caller (``request.state.caller``): ``user`` for the person, else
+    the caller's label (``agent:<session>``, ``job:<id>``)."""
+    from core import caller_identity
+    return caller_identity.journal_actor(caller_identity.of_request(http))
+
+
 @router.post("", response_model=ProjectResponse, status_code=201)
-async def create_project(request: ProjectCreate):
+async def create_project(request: ProjectCreate, http: Request):
     """Create a new project in the workspace.
 
     Returns 201 with the full project metadata on success.
@@ -73,7 +81,7 @@ async def create_project(request: ProjectCreate):
     expanded_path = await _get_workspace_path()
     try:
         metadata = await swarm_workspace_manager.create_project(
-            request.name, expanded_path, assets=request.assets
+            request.name, expanded_path, source=_source(http), assets=request.assets
         )
     except ValueError as exc:
         detail = str(exc)
@@ -140,7 +148,7 @@ async def get_project(project_id: str):
 
 
 @router.put("/{project_id}", response_model=ProjectResponse)
-async def update_project(project_id: str, request: ProjectUpdate):
+async def update_project(project_id: str, request: ProjectUpdate, http: Request):
     """Update an existing project's metadata.
 
     Uses ``exclude_unset=True`` so only fields the client explicitly sent
@@ -169,7 +177,7 @@ async def update_project(project_id: str, request: ProjectUpdate):
 
     try:
         metadata = await swarm_workspace_manager.update_project(
-            project_id, updates, source="user", workspace_path=expanded_path
+            project_id, updates, source=_source(http), workspace_path=expanded_path
         )
     except ValueError as exc:
         detail = str(exc)
@@ -187,14 +195,15 @@ async def update_project(project_id: str, request: ProjectUpdate):
 
 
 @router.delete("/{project_id}", status_code=204)
-async def delete_project(project_id: str):
+async def delete_project(project_id: str, http: Request):
     """Delete a project by its UUID.
 
     Returns 204 on success, 404 if the project is not found.
     """
     expanded_path = await _get_workspace_path()
     try:
-        await swarm_workspace_manager.delete_project(project_id, expanded_path)
+        await swarm_workspace_manager.delete_project(project_id, expanded_path,
+                                                     actor=_source(http))
     except ValueError:
         raise HTTPException(status_code=404, detail="Project not found")
     except OSError as exc:

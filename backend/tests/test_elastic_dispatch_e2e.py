@@ -265,7 +265,7 @@ def _dispatch(w):
     from core.project_agent import revision
     rev = revision(w.ws / "Projects" / "Lib")
     return asyncio.run(so.dispatch_spec(None, "fix it", "Lib", "fix the signer", "tests pass",
-                                        execution="native", returns="commits", seen_revision=rev))
+                                        execution="native", returns="commits", seen_revision=rev, dispatched_by="person"))
 
 
 def _log_lines(w) -> list[str]:
@@ -395,13 +395,13 @@ def test_an_open_rounds_wait_is_listed_and_answered_on_its_own_bridge(world, mon
     assert a["dispatch_title"] == "fix it" and runs["errors"] == []
     assert (runs["runs"][0]["state"], runs["runs"][0]["state_reason"]) == ("waiting", "waiting_input")
     # answered on the round's own bridge, nothing sent to its session
-    assert asyncio.run(so.answer("ac1", "chat-round-1", "q1", answers={"Which?": "A"}))["ok"] is True
+    assert asyncio.run(so.answer("ac1", "chat-round-1", "q1", answers={"Which?": "A"}, answered_by="person"))["ok"] is True
     # one S3 client per purpose (read, manage), made once and shared: never one per read
     assert world.made["s3"] <= 2, world.made
     got = json.loads(world.s3.objects[f"bridge/{sid}/answer/chat-round-1/q1.json"])
     assert got["answers"] == {"Which?": "A"} and got["answered_by"] == "person"
     with pytest.raises(so.SwarmOutError, match="already answered"):
-        asyncio.run(so.answer("ac1", "chat-round-1", "q1", answers={"Which?": "B"}))
+        asyncio.run(so.answer("ac1", "chat-round-1", "q1", answers={"Which?": "B"}, answered_by="person"))
     assert world.seen == []
 
 
@@ -579,7 +579,7 @@ def test_a_wait_no_elastic_run_names_is_not_answered_on_any_bridge(world):
     out = _dispatch(world)
     sid = ac.session_id_for(out["dispatch_id"], 1)
     with pytest.raises(so.SwarmOutError):
-        asyncio.run(so.answer("ac1", "chat-of-another-run", "q1", answers={"Which?": "A"}))
+        asyncio.run(so.answer("ac1", "chat-of-another-run", "q1", answers={"Which?": "A"}, answered_by="person"))
     assert not any(k.startswith(f"bridge/{sid}/answer/") for k in world.s3.objects)
 
 

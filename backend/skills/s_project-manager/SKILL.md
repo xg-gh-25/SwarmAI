@@ -106,7 +106,7 @@ project** gets ⑤ on BIND with `remote_kind: github-pr`.
 
 **Backfilling an existing project:** a project created before this scaffold (or lacking
 `.project.json`) is migrated idempotently via
-`swarm_workspace_manager.migrate_project_to_six_section(name)` — it writes `.project.json`
+`swarm_workspace_manager.migrate_project_to_six_section(name, actor="agent")` — it writes `.project.json`
 with a deliberate stable id (never `create_project`) then fills the skeleton only-if-absent,
 preserving all hand-authored ②/⑤ content. Safe to re-run; done per-project on demand.
 
@@ -299,14 +299,15 @@ Create + register the project via the daemon's projects API (it delegates to
 six-section skeleton — no path/CWD guessing, no manual `mkdir`):
 
 ```bash
-# Register + scaffold in one call. 201 = created (it starts as setting-up in Brain Hub).
+# Register + scaffold in one call. Exit 0 = created (it starts as setting-up in Brain Hub).
 # "assets": the P0 list (a repository URL or a local path each); [] for a pure-knowledge brain.
-# 409 = a Brain with that name ALREADY EXISTS: create "<Name>-2" (then -3, …) instead.
-# Never write into the existing one — that is another Brain's knowledge.
-# 400 = the name breaks the naming rule: make it valid (letters, numbers, - _ .) and retry.
-curl -sS -X POST "http://127.0.0.1:${SWARM_BACKEND_PORT:-18321}/api/projects" \
-  -H 'Content-Type: application/json' \
-  -d '{"name": "ProjectName", "assets": ["https://github.com/acme/app.git"]}'
+# Exit 1 prints "HTTP <status>: <reason>" on stderr:
+#   409 = a Brain with that name ALREADY EXISTS: create "<Name>-2" (then -3, …) instead.
+#   Never write into the existing one — that is another Brain's knowledge.
+#   400 = the name breaks the naming rule: make it valid (letters, numbers, - _ .) and retry.
+# `api` sends this session's caller credential itself (a write without one is refused).
+"$SWARM_BACKEND_BIN" api POST /api/projects \
+  --json '{"name": "ProjectName", "assets": ["https://github.com/acme/app.git"]}'
 ```
 
 - **Importing an EXISTING code dir that lacks `.project.json`?** Do NOT use the create API
@@ -760,9 +761,9 @@ its folder (code graphs, clones, its scheduled jobs, registry rows, projected sk
 ```bash
 # The project's id is in its .project.json.
 ID=$("$SWARM_BACKEND_BIN" py -c "import json,sys; print(json.load(open(sys.argv[1]))['id'])" "Projects/ProjectName/.project.json")
-# 204 = moved to Projects/.trash/. 404 = no project with that id. 500 = the move failed.
-curl -sS -o /dev/null -w '%{http_code}\n' -X DELETE \
-  "http://127.0.0.1:${SWARM_BACKEND_PORT:-18321}/api/projects/$ID"
+# Exit 0 = moved to Projects/.trash/. Exit 1 prints "HTTP <status>: <reason>" on stderr
+# (404 = no project with that id, 500 = the move failed). Exit 2 = the daemon is not running.
+"$SWARM_BACKEND_BIN" api DELETE "/api/projects/$ID" && echo "deleted" || echo "failed: exit $?"
 ```
 
 - **Never** `mv`/`rm` the directory yourself and never fall back to a permanent delete:

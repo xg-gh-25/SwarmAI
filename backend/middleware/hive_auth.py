@@ -290,18 +290,19 @@ def login_caller_kind(user: str, from_access_list: bool) -> str:
     the Host's dispatch key, ``person`` for a person's web login.
 
     On the access list the Host's key has its own users (``hive.access.HOST_USERS``) and
-    every other user is a person. With only the ``HIVE_USER`` pair, an SSH machine's or an
-    AgentCore Hive's pair is the Host's key (never shown to a person), while an EC2 Hive the
-    access list has not reached yet still shares its one legacy login between the Host and
-    the people it was given to: counted as person until that Hive is updated."""
+    every other user is a person (the old shared password of a Hive moved to the list is the
+    person entry ``admin``). With only the ``HIVE_USER`` pair (an SSH machine, an AgentCore
+    Hive, an EC2 Hive the access list has not reached yet) the pair is the Host's dispatch
+    key: ``hive``. An EC2 Hive's update moves it to the access list (``hive/access.migrate``),
+    and only then does a person get a login of their own; until then a person who was given
+    the shared password is the Host on that Hive, which on a Hive speaks for the person
+    (``caller_identity.speaks_for_person``) but is never a person's login."""
     from hive.access import HOST_USERS
     if user in HOST_USERS:
         return "hive"
     if from_access_list:
         return "person"
-    if os.environ.get("SWARMAI_CARRIER") in ("ssh", "agentcore"):
-        return "hive"
-    return "person"
+    return "hive"
 
 
 class _ChecksBusy(Exception):

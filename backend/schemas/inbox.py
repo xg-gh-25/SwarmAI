@@ -12,9 +12,9 @@ Routes:
 - ``GET  /api/inbox/items/{id}/draft``          -> ``DraftOut``      (the latest draft; made on first read)
 - ``POST /api/inbox/items/{id}/redraft``        -> ``DraftOut``
 - ``POST /api/inbox/items/{id}/draft/shown`` ``DraftShownRequest`` -> ``DraftShownOut`` (the desktop UI
-  displayed that draft with that text; 403 caller is not the desktop UI, 409 ``draft_mismatch`` /
+  displayed that draft with that text; 403 caller is not the person, 409 ``draft_mismatch`` /
   ``text_mismatch``; the only writer of a draft's shown record, which a Slack Send button needs)
-- ``POST /api/inbox/items/{id}/send``  ``SendRequest`` -> ``SendOut`` (403 caller is not the desktop UI;
+- ``POST /api/inbox/items/{id}/send``  ``SendRequest`` -> ``SendOut`` (403 caller is not the person;
   409 ``target_changed`` / ``redacted`` / ``not_open``; the only route that sends)
 - ``POST /api/inbox/items/{id}/action`` ``ItemActionRequest`` -> ``ItemOut`` (later / dismiss / done /
   to_aware / mute_sender; applies to every open item of the thread in the item's lane)
@@ -26,10 +26,9 @@ Routes:
 - ``GET  /api/inbox/trends/summary``            -> ``TrendSummaryOut``
 - ``GET  /api/inbox/sources``                   -> ``list[SourceOut]`` (each with its ``latency``:
   arrival -> stored and arrival -> first draft, p50 / p90 over the last 7 days)
-- ``GET  /api/inbox/sources/available``         -> ``list[AvailableSourceOut]`` (what this machine can
+- ``POST /api/inbox/sources/available``         -> ``list[AvailableSourceOut]`` (what this machine can
   connect without typing anything: a configured MCP server whose tool list matches a shipped
-  mapping, ``gh`` when it is logged in; ``?refresh=true`` probes again; needs
-  ``X-Swarm-User-Action``, since it starts the servers)
+  mapping, ``gh`` when it is logged in; ``?refresh=true`` probes again)
 - ``POST /api/inbox/sources``  ``SourceCreateRequest`` -> ``SourceOut`` (stored only after the
   source's ``whoami`` succeeded; 400 ``whoami_failed`` with ``fix``, 409 ``already_added``,
   422 ``invalid_source``: ``SourceRefusalOut``, nothing stored)
@@ -44,13 +43,16 @@ Routes:
   ``GET/POST /api/inbox/feeds``, ``PUT/DELETE /api/inbox/feeds/{id}``,
   ``POST/DELETE /api/inbox/feeds/{id}/members``. ``GET /api/inbox/feeds`` -> ``FeedsOut``.
 
-**Writes carry ``X-Swarm-User-Action``.** Every POST, PUT, PATCH and DELETE above, the feed
-routes included, is refused with 403 without it (a web page cannot set that header). The
-three routes that send or unlock a send, ``/draft/shown``, and the source
-writes (add, change, remove, store a secret), also pass the caller check
-(``core/inbox/caller.py``).
+**Writes carry a caller credential.** Every POST, PUT, PATCH and DELETE above, the feed
+routes included, is refused with 401 without one (``middleware/caller_identity.py``). The
+three routes that send or unlock a send, ``/draft/shown``, and the source writes (add,
+change, remove, store a secret) are the person's decision
+(``core.caller_identity.require_person``: 403 ``{"detail": "<what> is the person's
+decision ...", "code": "not_the_person"}`` for any other caller); a feed write is refused
+(403, ``"code": "caller_refused"``) to a job's caller, since a feed is fetched by a
+scheduled job.
 
-**Errors** use FastAPI's envelope ``{"detail": ...}``. The 403/409 of ``/send``,
+**Errors** use FastAPI's envelope ``{"detail": ...}``. The 409 of ``/send``,
 ``/not-sent``, ``/resend`` and ``/draft/shown`` is ``SendRefusalBody`` (``detail`` is a ``SendRefusalOut``);
 a refused source write is ``SourceRefusalBody``.
 
@@ -253,8 +255,7 @@ class RedactionSpan(BaseModel):
 
 
 class SendRefusalOut(BaseModel):
-    """Why a send was not attempted: ``forbidden`` (403: no X-Swarm-User-Action, or the
-    caller is not the desktop UI), ``target_changed`` (with the fresh ``target``),
+    """Why a send was not attempted: ``target_changed`` (with the fresh ``target``),
     ``redacted`` (with ``spans``), ``not_open``, ``cannot_send``, ``not_unknown``,
     ``not_failed``, ``source_removed`` (409); from ``/draft/shown``: ``draft_mismatch`` (the draft
     is not that item's) and ``text_mismatch`` (the sha is not that draft's text) (409)."""
@@ -262,7 +263,7 @@ class SendRefusalOut(BaseModel):
     message: str = ""
     spans: list[RedactionSpan] = Field(default_factory=list)
     target: Optional[TargetOut] = None
-    reason: str = ""             # 403 from the caller check: which check refused
+    reason: str = ""             # unused since the caller check is the person's (kept for clients)
 
 
 class SendRefusalBody(BaseModel):
@@ -328,7 +329,7 @@ class SecretRequest(BaseModel):
 class SourceRefusalOut(BaseModel):
     """A refused source write: ``whoami_failed`` (400, with the source's ``fix``),
     ``already_added`` / ``send_in_flight`` / ``pull_running`` (409), ``invalid_source`` / ``feed_source`` /
-    ``invalid_secret`` (422), ``not_found`` (404), ``forbidden`` (403)."""
+    ``invalid_secret`` (422), ``not_found`` (404)."""
     code: str
     message: str = ""
     fix: str = ""

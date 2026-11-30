@@ -13,7 +13,7 @@ from core import executors
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 # Module-scope (not lazy): both /context-health and /context-health/lite use it, and
@@ -33,17 +33,6 @@ router = APIRouter()
 # definitions cleanly (Gate-2 HIGH-2 — was a call-time-safe forward ref; hoisted
 # for legibility). Single source of truth for the source allowlist.
 _ARCHIVE_SOURCES = {"memory", "evolution"}
-
-
-def _json_body(request: Request) -> None:
-    """The endpoints that run a case's commands or store a case accept a JSON body
-    only. A cross-site page can send a body WITHOUT a content type as a "simple"
-    request (no CORS preflight), which FastAPI would still parse as JSON; requiring
-    the header makes the browser preflight it, and the preflight is refused for an
-    origin not on the CORS list."""
-    ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if ctype != "application/json":
-        raise HTTPException(status_code=415, detail="Content-Type must be application/json")
 
 
 # ─── Request Models ──────────────────────────────────────────────────────────
@@ -164,11 +153,16 @@ async def get_judges():
     return await executors.run_nav(get_eval_service().get_judges)
 
 
-@router.post("/calibration", dependencies=[Depends(_json_body)])
-async def record_calibration(req: CalibrationRequest):
-    """The owner labels an online-judge score: a low one, or a normal one drawn at random."""
+@router.post("/calibration")
+async def record_calibration(req: CalibrationRequest, request: Request):
+    """The owner labels an online-judge score: a low one, or a normal one drawn at random
+    (the person's label: 403 for any other caller)."""
+    from core import caller_identity
+    caller = caller_identity.of_request(request)
+    caller_identity.require_person(caller, "labelling a judge's score")
     try:
-        return await executors.run_nav(get_eval_service().record_calibration, req.session_id, req.human)
+        return await executors.run_nav(lambda: get_eval_service().record_calibration(
+            req.session_id, req.human, caller=caller))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -196,7 +190,7 @@ async def get_run_detail(run_id: str):
 # ─── POST Endpoints (P3 — Mutations) ────────────────────────────────────────
 
 
-@router.post("/golden-set/try", dependencies=[Depends(_json_body)])
+@router.post("/golden-set/try")
 async def try_case(req: CreateCaseRequest):
     """Run every admission check on a case without saving it: the validator gates
     and, for a quick check, a trial run of its command and negative command. Runs
@@ -205,7 +199,7 @@ async def try_case(req: CreateCaseRequest):
     return await executors.run_in("subprocess", svc.try_case, req.model_dump(exclude_none=True))
 
 
-@router.post("/golden-set", dependencies=[Depends(_json_body)])
+@router.post("/golden-set")
 async def create_case(req: CreateCaseRequest):
     """Create one of the user's own cases (full admission, then stamped)."""
     svc = get_eval_service()
@@ -216,7 +210,7 @@ async def create_case(req: CreateCaseRequest):
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@router.put("/golden-set/{case_id}", dependencies=[Depends(_json_body)])
+@router.put("/golden-set/{case_id}")
 async def update_case(case_id: str, req: UpdateCaseRequest):
     """Update an existing golden set case."""
     svc = get_eval_service()
@@ -751,15 +745,19 @@ async def get_pending_governance():
 
 
 @router.post("/governance/decision")
-async def decide_governance(req: GovernanceDecisionRequest):
+async def decide_governance(req: GovernanceDecisionRequest, request: Request):
     """Accept or reject (the verdict is written into the GC row) or defer.
 
     NEVER writes SOUL/AGENT/STEERING: writing an accepted rule into a governance
     file is the s_self-evolution path, on the user's approval. Runs off the event
     loop: the write-back waits on EVOLUTION.md's file lock.
     """
+    from core import caller_identity
+    caller = caller_identity.of_request(request)
+    caller_identity.require_person(caller, "deciding a governance proposal")
     svc = get_eval_service()
-    result = await executors.run_nav(svc.decide_governance, req.proposal_id, req.decision)
+    result = await executors.run_nav(lambda: svc.decide_governance(req.proposal_id, req.decision,
+                                                                   caller=caller))
     if result.get("status") == "not_found":
         raise HTTPException(status_code=404, detail=f"proposal {req.proposal_id} not found")
     if result.get("status") == "error":

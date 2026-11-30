@@ -169,7 +169,7 @@ async def test_f3_answer_after_register_not_dropped():
     m = AskQuestionManager()
     m.register_waiter("tid")
     # Answer arrives in the surface→await window (non-human auto-answer).
-    m.set_answer("tid", {"q1": "yes"})
+    m.set_answer("tid", {"q1": "yes"}, "person")
     # Now the hook finally awaits — must see the answer, not a dropped/empty.
     result = await m.wait_for_answer("tid", timeout=1)
     assert result == {"q1": "yes"}, f"answer dropped: {result}"

@@ -187,7 +187,7 @@ async def _dispatch(place: str, bot_id: str, brain: str, task: str, workspace: P
     return await swarm_out.dispatch_spec(hive_ref, f"{TITLE}: {bot_id}", brain, task, ACCEPTANCE, None,
                                          "native", origin=f"bot:{bot_id}", seen_revision=spec["revision"],
                                          brief=f"Research for Bot {bot_id}, delegated by its definition",
-                                         why=WHY, returns="answer")
+                                         why=WHY, returns="answer", dispatched_by="product")
 
 
 async def _answer(dispatch_id: str, place: str, context: dict) -> dict:

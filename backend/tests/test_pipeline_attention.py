@@ -24,6 +24,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from core.caller_identity import PERSON
+
 from core import pipeline_stage_events as pse
 from core.context_injector import _filter_tool_only_messages
 from core.session_router import SessionRouter
@@ -330,8 +332,8 @@ async def test_products_before_a_pause_reach_the_turns_result(path):
         for ev in (_fc("out/before.pptx", "content"), {"type": "ask_user_question", "toolUseId": "q"}):
             await router._persist_stream_event("sid", ev, [], files=router._turn_files_of(unit))
         assert set(unit._turn_files) == {"/ws/out/before.pptx"}
-        cont = (router.continue_with_answer("sid", "a", tool_use_id="q") if path == "answer"
-                else router.continue_with_cmd_permission("sid", "r", True))
+        cont = (router.continue_with_answer("sid", "a", tool_use_id="q", caller=PERSON) if path == "answer"
+                else router.continue_with_cmd_permission("sid", "r", True, caller=PERSON))
         out = [ev async for ev in cont]
     # the turn's own assistant blocks: ONE turn_deliverables block with both segments'
     # files; after `result` only the turn's turn_outcome block (session_router: written

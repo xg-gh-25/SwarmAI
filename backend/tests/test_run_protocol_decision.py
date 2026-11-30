@@ -120,13 +120,25 @@ def test_decision_cap_is_numeric_and_deterministic():
 
 def test_answer_binds_current_request_and_declared_option():
     doc = requirement_decision()
-    answer = dc.answer(doc, request_id="q1", option_id="B")
+    answer = dc.answer(doc, request_id="q1", option_id="B", answered_by="user")
     assert answer == {"request_id": "q1", "option_id": "B",
                       "choice": "replace API", "answered_by": "user"}
     with pytest.raises(dc.DecisionError, match="current"):
-        dc.answer(doc, request_id="q2", option_id="B")
+        dc.answer(doc, request_id="q2", option_id="B", answered_by="user")
     with pytest.raises(dc.DecisionError, match="declared"):
-        dc.answer(doc, request_id="q1", option_id="C")
+        dc.answer(doc, request_id="q1", option_id="C", answered_by="user")
+
+
+def test_an_answer_names_who_gave_it():
+    """Who answered is required and is the person (user), the host or evidence: a
+    forgotten one is an error, an agent's is refused (core/caller_identity.py)."""
+    doc = requirement_decision()
+    with pytest.raises(TypeError):
+        dc.answer(doc, request_id="q1", option_id="B")
+    for bad in ("agent", "person", "", None):
+        with pytest.raises(dc.DecisionError, match="answered_by"):
+            dc.answer(doc, request_id="q1", option_id="B", answered_by=bad)
+    assert dc.answer(doc, request_id="q1", option_id="B", answered_by="host")["answered_by"] == "host"
 
 
 def test_agent_after_cap_needs_evidence_and_marks_dc2_failed():

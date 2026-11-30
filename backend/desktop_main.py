@@ -28,13 +28,16 @@ system Python:
   overview (s_memory-distill's manual trigger). It never processes work either.
 - ``aws-credentials`` — the ``credential_process`` of SwarmAI's ``swarmai`` AWS profile:
   asks the daemon for credentials pinned to the SwarmAI account (``core/aws_account.py``).
+- ``api <METHOD> <path> [--json J | --json-file F] [--query k=v ...]`` — a skill's or
+  job's call to the local daemon's ``/api/`` routes, carrying the session's or job's
+  caller credential from ``SWARM_CALLER_KEY`` (``core/daemon_api.py``).
 - ``py <script.py> [args]`` / ``py -m <module> [args]`` / ``py -c <code> [args]`` — run
   Python with the interpreter and modules this program carries (``runpy``). Product code
   that used to spawn a system ``python`` (MCP scripts, the self-upgrader, scheduled jobs,
   skill scripts) uses this instead.
 
 Public: ``main(argv)``, ``run_py(argv)``, ``run_pipeline_v1(argv)``, ``run_hook(argv)``,
-``run_knowledge(argv)``, ``run_aws_credentials(argv)``, ``reroute_hint(...)``,
+``run_knowledge(argv)``, ``run_aws_credentials(argv)``, ``run_api(argv)``, ``reroute_hint(...)``,
 ``WINDOWS_PIPELINE_MESSAGE``.
 """
 import json
@@ -150,29 +153,44 @@ def run_inbox(argv: "list[str]") -> int:
     return inbox_main(argv)
 
 
+def run_api(argv: "list[str]") -> int:
+    """``api <METHOD> <path> ...``: a skill's or job's call to the local daemon, carrying
+    its caller credential from the environment (core/daemon_api.py)."""
+    from core.daemon_api import main as api_main
+    return api_main(argv)
+
+
 # ── aws-credentials ───────────────────────────────────────────────────────────
 
 def run_aws_credentials(argv: "list[str]") -> int:
     """``credential_process`` for SwarmAI's ``swarmai`` AWS profile.
 
-    Asks the running daemon (port + per-boot token in ``<data dir>/aws/daemon.json``)
-    for short-term credentials pinned to the SwarmAI account and prints them in the
-    ``credential_process`` JSON format. Holds no credentials itself and refreshes
-    nothing: the daemon is the only place that resolves (design
-    2026-10-31-swarmai-aws-account §5.3). Exit 1 with a one-line reason on stderr."""
+    Asks the running daemon (its port in ``<data dir>/aws/daemon.json``; an older file's
+    ``token`` key is ignored) for short-term credentials pinned to the SwarmAI account and
+    prints them in the ``credential_process`` JSON format. The daemon answers only a caller
+    credential: the ``SWARM_CALLER_KEY`` of the SwarmAI agent session or job this runs in,
+    sent as the caller header (``core.caller_identity.client_headers``); without one it says
+    so and exits 1 without calling. Holds no credentials itself and refreshes nothing: the
+    daemon is the only place that resolves (design 2026-10-31-swarmai-aws-account §5.3).
+    Exit 1 with a one-line reason on stderr."""
     import urllib.error
     import urllib.request
 
     data_dir = os.environ.get("SWARM_DATA_DIR") or str(Path.home() / ".swarm-ai")
     try:
         endpoint = json.loads((Path(data_dir) / "aws" / "daemon.json").read_text(encoding="utf-8"))
-        port, token = int(endpoint["port"]), str(endpoint["token"])
+        port = int(endpoint["port"])
     except (OSError, ValueError, KeyError, TypeError):
         print("SwarmAI: the daemon is not running (no aws/daemon.json)", file=sys.stderr)
         return 1
     from core.caller_identity import client_headers
+    headers = client_headers()
+    if not headers:
+        print("SwarmAI: no caller credential (SWARM_CALLER_KEY); run this from a SwarmAI "
+              "session", file=sys.stderr)
+        return 1
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/aws-account/credentials",
-                                 headers={"X-Swarm-Credentials-Token": token, **client_headers()})
+                                 headers=headers)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         # hang guard: the daemon may run ada (seconds) and STS; it never takes minutes
@@ -543,6 +561,8 @@ commands:
   ingest submit | wake <args>    hand a CDF candidate to the daemon, or wake its worker
   aws-credentials                credential_process of the swarmai AWS profile
   inbox submit [--sent] --json F hand a proposed reply, or a record of a sent one, to the Inbox
+  api <METHOD> <path> [--json J | --json-file F] [--query k=v ...]
+                                 call the local daemon's API with this session's credential
 """
 
 
@@ -568,6 +588,7 @@ _SUBCOMMANDS = {
     "ingest": lambda rest: run_ingest(rest),
     "aws-credentials": lambda rest: run_aws_credentials(rest),
     "inbox": lambda rest: run_inbox(rest),
+    "api": lambda rest: run_api(rest),
 }
 
 

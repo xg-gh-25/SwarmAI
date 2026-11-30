@@ -287,37 +287,40 @@ def test_check_repeated_event_fails(env):
     assert c6["status"] == "fail" and c6["value"] == {"repeated": 1}
 
 
-# ── §9.9 the route validates against its model; a verdict and a re-check need a local
-#    user action; a re-check takes the lease before it returns ───────────────────────
+# ── §9.9 the route validates against its model; a verdict is the person's only; a
+#    re-check takes the lease before it returns ───────────────────────────────────────
 
-def _client(host: str):
+def _client():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from routers import cognition_health
+    from tests.caller_helpers import with_caller
     app = FastAPI()
     app.include_router(cognition_health.router)
-    return TestClient(app, client=(host, 50000))
+    holder = with_caller(app)
+    return TestClient(app), holder
 
 
 def test_routes(env, monkeypatch):
+    from tests.caller_helpers import NOT_PERSON, PERSON
     add_unit(env["ing"], "cand-a.unit")
     write(env["ws"], ".context/MEMORY.md", "<!-- cand:cand-a.unit -->\n")
     run(env, Judge())
-    local, remote = _client("127.0.0.1"), _client("10.0.0.5")
-    assert local.get("/api/ingestion/cognition-health?window=30d").status_code == 200
-    assert local.get("/api/ingestion/cognition-health?window=24h").status_code == 422
+    client, holder = _client()
+    assert client.get("/api/ingestion/cognition-health?window=30d").status_code == 200
+    assert client.get("/api/ingestion/cognition-health?window=24h").status_code == 422
     url = "/api/ingestion/cognition-health/verdicts/cand-a.unit"
-    mark = {"X-Swarm-User-Action": "verdict"}
-    assert local.put(url, json={"verdict": "useful"}).status_code == 403          # no header
-    assert remote.put(url, json={"verdict": "useful"}, headers=mark).status_code == 403
-    assert local.put(url, json={"verdict": "maybe"}, headers=mark).status_code == 422
-    assert local.put(url, json={"verdict": "weak"}, headers=mark).status_code == 200
-    assert local.put(url.replace("cand-a", "cand-z"), json={"verdict": "weak"}, headers=mark).status_code == 404
+    for caller in NOT_PERSON:                       # the person's verdict calibrates the judge
+        holder["caller"] = caller
+        assert client.put(url, json={"verdict": "useful"}).status_code == 403, caller
+    holder["caller"] = PERSON
+    assert client.put(url, json={"verdict": "maybe"}).status_code == 422
+    assert client.put(url, json={"verdict": "weak"}).status_code == 200
+    assert client.put(url.replace("cand-a", "cand-z"), json={"verdict": "weak"}).status_code == 404
     started = []
     monkeypatch.setattr(health, "run", lambda **kw: started.append(kw))
     recheck = "/api/ingestion/cognition-health/recheck"
-    assert local.post(recheck).status_code == 403
-    assert local.post(recheck, headers={"X-Swarm-User-Action": "recheck"}).status_code == 200
+    assert client.post(recheck).status_code == 200
     assert started and started[0]["holder"]
 
 

@@ -386,6 +386,21 @@ async def _record_task_repos(session_id: str, repos: list) -> None:
         logger.error("task_repos: recording failed for session %s: %s", session_id, exc)
 
 
+def _input_origin(request: Request, chat_request: ChatRequest) -> str:
+    """Whose words a chat message is (CDF provenance, ``session_inputs``), from the caller
+    (``request.state.caller``): the person's for the person; on a Hive the Host's message is
+    the person's (what the person typed in the Host's tab for this session, forwarded) unless
+    the Host says it is its own agent's correction (``origin: host``, swarm-run §5.10); an
+    agent's or a job's message is ``system``. The body's ``origin`` counts only from the Host."""
+    from core import caller_identity
+    caller = caller_identity.of_request(request)
+    if not caller_identity.speaks_for_person(caller):
+        return "system"
+    if caller.kind == "hive" and chat_request.origin == "host":
+        return "host"
+    return "person"
+
+
 @router.post("/stream")
 async def chat_stream(request: Request):
     """Stream chat responses via SSE."""
@@ -528,8 +543,8 @@ async def chat_stream(request: Request):
                 terminal_context=chat_request.terminal_context.model_dump() if chat_request.terminal_context else None,
                 client_id=chat_request.client_id,
                 project_agent=project_agent_pin,
-                # a Host agent's correction is not the person's words (swarm-run §5.10)
-                input_origin="host" if chat_request.origin == "host" else "person",
+                # whose words these are comes from the caller (_input_origin), never the body
+                input_origin=_input_origin(request, chat_request),
                 work_id=work_id,
             )
             async for msg in _turn_stream:
@@ -679,6 +694,12 @@ async def answer_question(request: Request):
             detail=str(e),
         )
 
+    # A question card is the person's to answer (on a Hive the Host forwards the person's
+    # answer from its person-only proxy route): refused 403 before anything streams.
+    from core import caller_identity
+    caller = caller_identity.of_request(request)
+    caller_identity.require_person(caller, "answering a question card")
+
     # Verify agent exists (lightweight check — no config assembly)
     if not await agent_exists(answer_request.agent_id):
         raise AgentNotFoundException(
@@ -731,6 +752,7 @@ async def answer_question(request: Request):
                 session_id=answer_request.session_id,
                 answer=answer_text,
                 tool_use_id=answer_request.tool_use_id,
+                caller=caller,
             ):
                 logger.debug(f"Yielding message: {msg.get('type')}")
                 yield msg
@@ -1652,6 +1674,12 @@ async def cmd_permission_continue(request: Request):
             detail=str(e),
         )
 
+    # Approving or denying an action is the person's (on a Hive the Host forwards the
+    # person's decision from its person-only proxy route): refused 403 before anything.
+    from core import caller_identity
+    caller = caller_identity.of_request(request)
+    caller_identity.require_person(caller, "approving or denying an action")
+
     # Verify permission request exists
     perm_req = _pm.get_pending_request(permission_request.request_id)
     if not perm_req:
@@ -1746,6 +1774,7 @@ async def cmd_permission_continue(request: Request):
                 session_id=permission_request.session_id,
                 request_id=permission_request.request_id,
                 allowed=allowed,
+                caller=caller,
             ):
                 logger.debug(f"Yielding message: {msg.get('type')}")
                 yield msg

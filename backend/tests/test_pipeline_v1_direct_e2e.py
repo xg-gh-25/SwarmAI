@@ -65,7 +65,8 @@ def test_direct_run_reaches_landed_completed(tmp_path, monkeypatch):
     from core.run_protocol import landing, request_ctx
     # the daemon's hook records the person's approval; the CLI then lands as the owner
     landing.approve_from_event(engine.store, request_id,
-                               now=__import__("time").time(), at="2026-10-23T00:00:00Z")
+                               now=__import__("time").time(), at="2026-10-23T00:00:00Z",
+                               authorized_by="person")
     with request_ctx.active(request_ctx.Request(session_id="s")):
         landed = engine.execute_land_request(
             request_id, message="feat: value\n\nCo-Authored-By: Swarm <swarm@swarmai.dev>")

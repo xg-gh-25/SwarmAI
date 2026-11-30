@@ -1,11 +1,9 @@
 """FastAPI application entry point."""
-from fastapi import FastAPI, Header
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.background import BackgroundTask
 from contextlib import asynccontextmanager
-from slowapi import _rate_limit_exceeded_handler
-from slowapi.errors import RateLimitExceeded
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import logging
@@ -21,7 +19,7 @@ from config import settings, get_app_data_dir, get_log_file_path, get_swarmws
 from core import session_registry
 from core import hive_boot  # imported first: its STARTED_AT is this process's start
 from utils.bundle_paths import get_resource_file
-from routers import agents_router, skills_router, experts_router, mcp_router, chat_router, chat_threads_router, auth_router, workspace_router, settings_router, plugins_router, tasks_router, channels_router, system_router, todos_router, search_router, workspace_config_router, workspace_api_router, projects_router, tscc_router, artifacts_router, escalations_router, attention_router, voice_router, hive_router, apps_router
+from routers import agents_router, skills_router, experts_router, mcp_router, chat_router, chat_threads_router, workspace_router, settings_router, plugins_router, tasks_router, channels_router, system_router, todos_router, search_router, workspace_config_router, workspace_api_router, projects_router, tscc_router, artifacts_router, escalations_router, attention_router, voice_router, hive_router, apps_router
 from routers.ingestion import router as ingestion_router
 from routers.aws_account import router as aws_account_router
 from routers.ingestion_redact import router as ingestion_redact_router
@@ -37,7 +35,6 @@ from middleware.hive_auth import HiveAuthMiddleware
 from middleware.loopback_host import LoopbackHostMiddleware
 from middleware.origin_guard import OriginGuardMiddleware
 from core.app_origins import app_origins, dev_mode
-from middleware.rate_limit import limiter
 from database import initialize_database
 
 # Runtime flag to track if lifespan startup has completed
@@ -1059,7 +1056,10 @@ async def lifespan(app: FastAPI):
     from core import caller_claim as _caller_claim, caller_identity as _caller_identity
     from core.caller_log import run_flush_loop as _caller_flush_loop
     if _detect_run_mode() != "hive":
-        _caller_identity.start_person()
+        # a Feature Map replay's own throwaway backend uses the key the replay made
+        # (core/resource_monitor.replay_person_key: None for every other daemon)
+        from core.resource_monitor import replay_person_key
+        _caller_identity.start_person(replay_person_key())
         _caller_claim.record_launch_parent()
     _caller_flush_task = asyncio.create_task(_caller_flush_loop())
 
@@ -1071,7 +1071,6 @@ async def lifespan(app: FastAPI):
     logger.info(f"Starting {settings.app_name} v{settings.app_version}")
     logger.info(f"Debug mode: {settings.debug}")
     logger.info(f"Database type: {settings.database_type}")
-    logger.info(f"Rate limit: {settings.rate_limit_per_minute}/minute")
 
     # NOTE: SWARMAI_OWNER_PID is set in claude_environment._configure_claude_environment()
     # which runs before any child process is spawned.  Do NOT duplicate it here.
@@ -1974,10 +1973,6 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Configure rate limiter
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-
 # The App's browser origins: ONE list for CORS (who may read an answer) and for the
 # Origin guard (who may change anything), so the two cannot drift (core/app_origins.py).
 # Production holds the Tauri origins only (or what CORS_ORIGINS sets); the dev UIs'
@@ -1997,8 +1992,9 @@ cors_origins = list(app_origins(
 # MUST be pure-ASGI (not BaseHTTPMiddleware) to avoid buffering the SSE StreamingResponse
 # routes (/api/chat/stream) — see middleware/hive_auth.py header.
 # Innermost: who is calling (core/caller_identity.py) into request.state.caller, counted per
-# route; it never refuses (trust boundary step 1). Inside HiveAuth, so on a Hive it sees the
-# verified login's class. Pure ASGI (SSE).
+# route; a write with no credential is refused 401 (and a restricted agent on the owner's
+# routes 403) before any route runs. Inside HiveAuth, so on a Hive it sees the verified
+# login's class. Pure ASGI (SSE).
 app.add_middleware(CallerIdentityMiddleware)
 app.add_middleware(HiveAuthMiddleware)
 
@@ -2014,7 +2010,6 @@ app.add_middleware(
         "Origin",
         "X-Requested-With",
         "X-Request-ID",
-        "X-Swarm-User-Action",
         # the caller credential (core/caller_identity.HEADER): the webview's writes carry it
         "X-Swarm-Caller-Key",
         # Conditional GETs (chat history, workspace tree) send If-None-Match: not a
@@ -2027,9 +2022,6 @@ app.add_middleware(
         "ETag",          # chat history 304 caching (services/chat.ts)
         "X-Has-More",    # chat history: older turns remain (routers/chat.py)
         "X-Transcript-Rev",  # chat history: the snapshot's transcript rev (resync)
-        "X-RateLimit-Limit",
-        "X-RateLimit-Remaining",
-        "X-RateLimit-Reset",
         "Retry-After",
     ],
     max_age=600,  # Cache preflight requests for 10 minutes
@@ -2049,7 +2041,6 @@ app.add_middleware(LoopbackHostMiddleware)
 setup_error_handlers(app)
 
 # Include routers
-app.include_router(auth_router, prefix="/api/auth", tags=["auth"])
 app.include_router(agents_router, prefix="/api/agents", tags=["agents"])
 app.include_router(skills_router, prefix="/api/skills", tags=["skills"])
 app.include_router(experts_router, prefix="/api/experts", tags=["experts"])
@@ -2494,9 +2485,7 @@ async def _schedule_child_exit() -> None:
 
 
 @app.post("/shutdown")
-async def shutdown(
-    user_action: "str | None" = Header(default=None, alias="X-Swarm-User-Action"),
-):
+async def shutdown(request: Request):
     """Graceful shutdown endpoint - disconnects all Claude SDK clients.
 
     Blocked in daemon and hive modes — these run 24/7 background services
@@ -2505,9 +2494,8 @@ async def shutdown(
     Allowed in dev and subprocess modes (no persistent background services). In
     subprocess mode (the desktop app's child) the process then tears down, kills its
     children and exits by itself, after the response (``_exit_after_shutdown``).
-    In those two modes the request must carry ``X-Swarm-User-Action`` (the desktop app
-    sends it): the header is not CORS-safelisted, so a web page cannot send it
-    without a preflight the backend refuses, and cannot stop the backend.
+    In those two modes only the person stops it (the desktop app's shell sends the person
+    key, ``core/caller_identity.py``): an agent or a job cannot stop the backend.
     """
     mode = _detect_run_mode()
     if mode in ("daemon", "hive"):
@@ -2516,11 +2504,13 @@ async def shutdown(
             status_code=403,
             content={"status": "forbidden", "reason": f"shutdown disabled in {mode} mode"},
         )
-    if not user_action:
-        logger.warning("Shutdown endpoint refused: no X-Swarm-User-Action header")
+    from core import caller_identity
+    caller = caller_identity.of_request(request)
+    if not caller_identity.speaks_for_person(caller):
+        logger.warning("Shutdown endpoint refused: the caller is %s, not the person", caller.kind)
         return JSONResponse(
             status_code=403,
-            content={"status": "forbidden", "reason": "X-Swarm-User-Action required"},
+            content={"status": "forbidden", "reason": "only the person stops the backend"},
         )
     logger.info("Shutdown endpoint called - disconnecting all clients")
     t0 = time.monotonic()

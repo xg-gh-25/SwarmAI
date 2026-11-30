@@ -30,7 +30,7 @@ class TestAnswerSetWaitRoundTrip:
         async def set_after_brief_delay():
             # Yield so wait_for_answer registers the event first.
             await asyncio.sleep(0.01)
-            mgr.set_answer(tool_use_id, answers)
+            mgr.set_answer(tool_use_id, answers, "person")
 
         wait_task = asyncio.create_task(mgr.wait_for_answer(tool_use_id, timeout=5))
         set_task = asyncio.create_task(set_after_brief_delay())
@@ -45,7 +45,7 @@ class TestAnswerSetWaitRoundTrip:
 
         async def answer_b():
             await asyncio.sleep(0.01)
-            mgr.set_answer("id_b", {"q": "B"})
+            mgr.set_answer("id_b", {"q": "B"}, "person")
 
         wait_b = asyncio.create_task(mgr.wait_for_answer("id_b", timeout=5))
         asyncio.create_task(answer_b())
@@ -67,7 +67,7 @@ class TestHasLiveWaiter:
             # Give the waiter a tick to register.
             await asyncio.sleep(0.01)
             assert mgr.has_live_waiter(tool_use_id) is True
-            mgr.set_answer(tool_use_id, {"q": "x"})
+            mgr.set_answer(tool_use_id, {"q": "x"}, "person")
 
         wait_task = asyncio.create_task(mgr.wait_for_answer(tool_use_id, timeout=5))
         await check_then_answer()
@@ -111,7 +111,7 @@ class TestSetAnswerNoWaiter:
 
     def test_set_answer_without_waiter_is_cleaned(self):
         mgr = AskQuestionManager()
-        mgr.set_answer("orphan", {"q": "y"})
+        mgr.set_answer("orphan", {"q": "y"}, "person")
         # No waiter existed → result is dropped immediately, no leak.
         assert mgr.has_live_waiter("orphan") is False
 

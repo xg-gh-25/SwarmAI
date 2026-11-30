@@ -45,6 +45,12 @@ def test_awaiting_human_maps_to_paused_and_completed_card_survives():
     assert done.audit_card == "Run Audit · run_d"
 
 
+def _person_client(app) -> TestClient:
+    """The app with the person key: a write without a caller credential is a 401."""
+    from core import caller_identity
+    return TestClient(app, headers={caller_identity.HEADER: caller_identity.start_person()})
+
+
 def _real_v1(tmp_path, monkeypatch, run_id: str, profile: str = "direct") -> tuple[RunEngine, TestClient]:
     workspace = tmp_path / "workspace"
     data_dir = tmp_path / "data"
@@ -56,7 +62,7 @@ def _real_v1(tmp_path, monkeypatch, run_id: str, profile: str = "direct") -> tup
     from main import app
     patcher = patch("routers.pipelines._get_swarmws", return_value=workspace)
     patcher.start()
-    client = TestClient(app)
+    client = _person_client(app)
     client._v1_patcher = patcher  # type: ignore[attr-defined]
     return engine, client
 
@@ -123,7 +129,7 @@ def test_a_run_without_a_v1_contract_is_not_found(tmp_path, monkeypatch):
     run_file.write_text(original)
     from main import app
     with patch("routers.pipelines._get_swarmws", return_value=workspace):
-        client = TestClient(app)
+        client = _person_client(app)
         for action in ("cancel", "resume"):
             response = client.patch(f"/api/pipelines/run_legacy1/{action}")
             assert response.status_code == 404

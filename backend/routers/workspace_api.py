@@ -50,7 +50,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict
 from send2trash import send2trash
@@ -821,6 +821,41 @@ async def expand_tree_directory(
 # ─────────────────────────────────────────────────────────────────────────────
 # Workspace file content endpoint
 # ─────────────────────────────────────────────────────────────────────────────
+
+
+def _holds_context_file(target: Path) -> bool:
+    """*target* is, or (a directory) holds, a context file read into every prompt
+    (``core.context_staging.protected_target``: any protected name in a ``.context``
+    directory)."""
+    from core import context_staging
+    if context_staging.protected_target(str(target)) is not None:
+        return True
+    try:
+        if target.is_dir():
+            if target.name == ".context":
+                return True
+            return any(True for _ in target.rglob(".context"))
+    except OSError:
+        return True   # cannot tell: treated as holding one
+    return False
+
+
+def write_actor(http: Request, *targets: Path) -> str:
+    """The governed-edit journal actor for this request's write of *targets*, after the
+    caller checks every workspace write route makes (``request.state.caller``,
+    core/caller_identity.py): a context file read into every prompt is the person's to
+    edit from the app (``require_person``: 403 for an agent, a job or the system; an
+    agent's file-tool write to one is staged by governance_file_gate instead); a job may
+    not write what its own sandbox may not (``caller_policy.refuse_job_path``). Returns
+    ``user`` for the person, else the caller's label."""
+    from core import caller_identity
+    from core.caller_policy import refuse_job_path
+    caller = caller_identity.of_request(http)
+    for target in targets:
+        if _holds_context_file(target):
+            caller_identity.require_person(caller, "editing a context file read into every prompt")
+        refuse_job_path(caller, target)
+    return caller_identity.journal_actor(caller)
 
 
 def _is_readonly_context_file(relative_path: str) -> bool:
@@ -1822,6 +1857,7 @@ async def get_workspace_file_committed(
 
 @router.put("/workspace/file")
 async def put_workspace_file(
+    http: Request,
     path: str = Query(..., description="Absolute or workspace-relative file path"),
     body: dict = None,
     location: Optional[str] = Query(None, include_in_schema=False),
@@ -1840,6 +1876,7 @@ async def put_workspace_file(
     expanded_path = await _get_workspace_path()
     workspace_root = Path(expanded_path)
     target, is_external = _resolve_file_path(path, workspace_root)
+    actor = await asyncio.to_thread(write_actor, http, target)
 
     # Security (TT V2265734761 — Cataphract Critical, fix 3): deny overwriting the
     # job-system control files (RCE chain write link). This endpoint is a SECOND
@@ -1873,7 +1910,7 @@ async def put_workspace_file(
         try:
             revision = await asyncio.to_thread(
                 apply_user_edit, target, body["content"].encode("utf-8"),
-                expected_revision=expected, actor="user",
+                expected_revision=expected, actor=actor,
             )
         except StaleRevision:
             raise HTTPException(
@@ -1923,7 +1960,7 @@ async def put_workspace_file(
 
 
 @router.post("/workspace/file")
-async def create_file(request: FolderCreateRequest):
+async def create_file(request: FolderCreateRequest, http: Request):
     """Create an empty file inside the workspace.
 
     Creates parent directories as needed.  Returns HTTP 409 if the file
@@ -1932,6 +1969,7 @@ async def create_file(request: FolderCreateRequest):
     """
     expanded_path = await _get_workspace_path()
     target = _validate_relative_path(request.path, expanded_path)
+    actor = await asyncio.to_thread(write_actor, http, target)
 
     # Security (TT V2265734761 — Cataphract Critical, fix 3): deny CREATING a
     # job-control file too. The exists()→409 below stops overwriting an existing
@@ -1970,7 +2008,7 @@ async def create_file(request: FolderCreateRequest):
         try:
             revision = await asyncio.to_thread(
                 apply_user_edit, target, b"", expected_revision=expected,
-                actor="user",
+                actor=actor,
             )
         except StaleRevision:
             raise HTTPException(status_code=409, detail="The target revision is stale")
@@ -1990,7 +2028,7 @@ async def create_file(request: FolderCreateRequest):
 
 
 @router.post("/workspace/folders")
-async def create_folder(request: FolderCreateRequest):
+async def create_folder(request: FolderCreateRequest, http: Request):
     """Create a folder inside the workspace.
 
     Increments project_files_version for context cache invalidation
@@ -1998,6 +2036,7 @@ async def create_folder(request: FolderCreateRequest):
     """
     expanded_path = await _get_workspace_path()
     target = _validate_relative_path(request.path, expanded_path)
+    await asyncio.to_thread(write_actor, http, target)
 
     # Validate depth
     is_valid, error_msg = swarm_workspace_manager.validate_depth(request.path)
@@ -2016,7 +2055,7 @@ async def create_folder(request: FolderCreateRequest):
 
 
 @router.delete("/workspace/folders", status_code=204)
-async def delete_folder(request: FolderDeleteRequest):
+async def delete_folder(request: FolderDeleteRequest, http: Request):
     """Delete a folder or file inside the workspace.
 
     Returns HTTP 403 if the target is a system-managed directory
@@ -2035,6 +2074,7 @@ async def delete_folder(request: FolderDeleteRequest):
 
     if not target.exists():
         raise HTTPException(status_code=404, detail="Path not found")
+    actor = await asyncio.to_thread(write_actor, http, target)
 
     from core.ingestion.api import StaleRevision, apply_user_edit
     if target.is_dir():
@@ -2054,7 +2094,7 @@ async def delete_folder(request: FolderDeleteRequest):
         try:
             await asyncio.to_thread(
                 apply_user_edit, target, None,
-                expected_revision=expected, actor="user",
+                expected_revision=expected, actor=actor,
             )
         except StaleRevision:
             raise HTTPException(status_code=409, detail="The target revision is stale")
@@ -2080,7 +2120,7 @@ async def delete_folder(request: FolderDeleteRequest):
 
 
 @router.post("/workspace/trash")
-async def trash_item(request: FolderDeleteRequest):
+async def trash_item(request: FolderDeleteRequest, http: Request):
     """Move a file or folder to the OS trash (recoverable from the Trash / Recycle Bin).
 
     Never falls back to permanent delete — if trashing fails, the error is
@@ -2115,6 +2155,7 @@ async def trash_item(request: FolderDeleteRequest):
 
     if not target.exists() and not unresolved_path.is_symlink():
         raise HTTPException(status_code=404, detail="Path not found")
+    actor = await asyncio.to_thread(write_actor, http, target, unresolved_path)
 
     from core.ingestion.api import StaleRevision, apply_user_edit
     if target.is_dir():
@@ -2134,7 +2175,7 @@ async def trash_item(request: FolderDeleteRequest):
         try:
             await asyncio.to_thread(
                 apply_user_edit, target, None,
-                expected_revision=expected, actor="user",
+                expected_revision=expected, actor=actor,
             )
         except StaleRevision:
             raise HTTPException(status_code=409, detail="The target revision is stale")
@@ -2174,7 +2215,7 @@ async def trash_item(request: FolderDeleteRequest):
 
 
 @router.put("/workspace/rename")
-async def rename_item(request: FolderRenameRequest):
+async def rename_item(request: FolderRenameRequest, http: Request):
     """Rename or move an item inside the workspace.
 
     Increments project_files_version for context cache invalidation
@@ -2204,6 +2245,7 @@ async def rename_item(request: FolderRenameRequest):
 
     if not old_target.exists():
         raise HTTPException(status_code=404, detail="Source path not found")
+    actor = await asyncio.to_thread(write_actor, http, old_target, new_target)
 
     if new_target.exists():
         raise HTTPException(status_code=409, detail=f"Destination already exists: {request.new_path}")
@@ -2240,11 +2282,11 @@ async def rename_item(request: FolderRenameRequest):
         def _governed_rename() -> None:
             # two journaled governed edits; a crash between them leaves a copy, never a loss
             data = old_target.read_bytes()
-            apply_user_edit(new_target, data, expected_revision="", actor="user",
+            apply_user_edit(new_target, data, expected_revision="", actor=actor,
                             moved_from=old_target)
             # the revision of the bytes copied: a change made since refuses the delete
             apply_user_edit(old_target, None, expected_revision=hashlib.sha256(data).hexdigest(),
-                            actor="user")
+                            actor=actor)
         from core.memory_guard import MemoryGuardError
         try:
             await asyncio.to_thread(_governed_rename)

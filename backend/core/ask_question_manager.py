@@ -162,16 +162,18 @@ class AskQuestionManager:
                 and tool_use_id not in self._answer_results)
 
     def set_answer(self, tool_use_id: str, answers: dict[str, Any],
-                   answered_by: str = "person") -> None:
-        """Record the user's answers and signal the waiting hook. *answered_by* is
-        ``person`` (a human clicked) or ``auto`` (an unattended channel pick)."""
+                   answered_by: str) -> None:
+        """Record the answers and signal the waiting hook. *answered_by* (required) is
+        ``person`` (the person answered: a caller the route checked, or the Host's word on
+        a Hive), ``host`` (the agent that dispatched this Hive's run: its own decision,
+        never recorded as the person's) or ``auto`` (an unattended channel pick); anything
+        else is a ValueError, never the person's."""
+        if answered_by not in ("person", "host", "auto"):
+            raise ValueError(f"an answer is the person's, the host's or automatic, not {answered_by!r}")
         self._answer_results[tool_use_id] = answers
         event = self._answer_events.get(tool_use_id)
         if event is not None:
-            # "host": the agent that dispatched this Hive's run answered it (its own
-            # decision, never recorded as the person's); anything else is the person's
-            self._answered_by[tool_use_id] = (answered_by if answered_by in ("auto", "host")
-                                              else "person")
+            self._answered_by[tool_use_id] = answered_by
             event.set()
         else:
             # No waiter — clean up immediately to prevent a leak (mirrors
@@ -180,7 +182,7 @@ class AskQuestionManager:
 
 
     def pop_answered_by(self, tool_use_id: str) -> str | None:
-        """``person`` / ``auto`` for an answered question (once), else None."""
+        """``person`` / ``host`` / ``auto`` for an answered question (once), else None."""
         return self._answered_by.pop(tool_use_id, None)
 
 

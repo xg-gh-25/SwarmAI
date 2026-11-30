@@ -184,7 +184,7 @@ RUN_LAND = ('"$SWARM_BACKEND_BIN" pipeline-v1 run-land --project P --run-id run_
 def test_an_unapproved_run_land_is_still_denied_in_the_approved_phase(monkeypatch):
     from core import security_hooks
     _allow_with_session(monkeypatch)
-    monkeypatch.setattr(security_hooks, "consume_land_approval", lambda *a: False)
+    monkeypatch.setattr(security_hooks, "consume_land_approval", lambda *a: None)   # no record
     out = _run(RUN_LAND, phase="approved")
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert "updatedInput" not in out["hookSpecificOutput"]
@@ -193,7 +193,7 @@ def test_an_unapproved_run_land_is_still_denied_in_the_approved_phase(monkeypatc
 def test_an_approved_run_land_gets_the_same_rewrite_in_both_phases(monkeypatch):
     from core import security_hooks
     _allow_with_session(monkeypatch)
-    monkeypatch.setattr(security_hooks, "consume_land_approval", lambda *a: True)
+    monkeypatch.setattr(security_hooks, "consume_land_approval", lambda *a: "person")   # who approved
     approved = _rewritten(_run(RUN_LAND, phase="approved"))
     assert approved == _rewritten(_run(RUN_LAND)) == EXPORT + _with_session(RUN_LAND, SID)
 

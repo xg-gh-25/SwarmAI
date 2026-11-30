@@ -26,6 +26,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
+
+def _cli_actor() -> str:
+    """Who this CLI's governed edits are journaled for: the agent session that runs it
+    (``SWARM_APP_SESSION_ID``), never the person's ``user``."""
+    sid = os.environ.get("SWARM_APP_SESSION_ID") or "cli"
+    return f"agent:{sid}"
+
 def _get_workspace() -> Path:
     """Resolve workspace root from environment or default."""
     from config import get_swarmws
@@ -653,7 +660,7 @@ def cmd_ddd_format(args, reg) -> None:
     if "/" in args.project or args.project in (".", "..") or not project_dir.is_dir():
         print(json.dumps({"error": f"Brain '{args.project}' not found"}), file=sys.stderr)
         sys.exit(2)
-    report = ddd_format.apply_project(project_dir, apply=args.apply)
+    report = ddd_format.apply_project(project_dir, apply=args.apply, actor=_cli_actor())
     print(json.dumps(report, indent=2, ensure_ascii=False))
     if any(v.get("after") or v.get("error") for v in report["docs"].values()):
         sys.exit(1)
@@ -730,7 +737,7 @@ def cmd_ddd_skeleton_align(args, reg) -> None:
         print(json.dumps({"error": f"Project '{args.project}' not found"}), file=sys.stderr)
         sys.exit(2)
     from core.ddd_skeleton import align_project
-    report = align_project(project_dir, apply=args.apply)
+    report = align_project(project_dir, apply=args.apply, actor=_cli_actor())
     print(json.dumps(report, indent=2, ensure_ascii=False))
     if report["unresolved"]:
         # A missing doc or a heading to rename is left for the person: say so by exit code.

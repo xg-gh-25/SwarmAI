@@ -1,24 +1,20 @@
-"""FastAPI endpoint for authenticated CDF worker wakeups.
+"""FastAPI endpoint for CDF worker wakeups.
 
-- ``wake_ingestion`` accepts no data and only signals the local owner event.
+- ``wake_ingestion`` accepts no data and only signals the local owner event. Like every
+  write it needs a caller credential (``middleware/caller_identity.py`` answers 401
+  without one); any caller that has one may wake the worker.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Response
 
-from core.ingestion.wake import authenticate, signal_local
+from core.ingestion.wake import signal_local
 
 router = APIRouter(prefix="/api/ingestion", tags=["ingestion"])
 
 
 @router.post("/wake", status_code=204)
-async def wake_ingestion(
-    request: Request,
-    x_swarm_wake: str | None = Header(default=None, alias="X-Swarm-Wake"),
-) -> Response:
-    """Signal the in-process worker after loopback and credential checks."""
-    peer = request.client.host if request.client else None
-    if not authenticate(peer, x_swarm_wake):
-        raise HTTPException(status_code=403, detail="Forbidden")
+async def wake_ingestion() -> Response:
+    """Signal the in-process worker."""
     signal_local()
     return Response(status_code=204)

@@ -39,7 +39,7 @@ async def _decide(pm: PermissionManager, decision: str) -> None:
         open_ids = [rid for rid in list(pm._pending_requests) if pm.is_open(rid)]
         if open_ids:
             pm.update_pending_request(open_ids[0], {"status": decision})
-            pm.set_permission_decision(open_ids[0], decision)
+            pm.set_permission_decision(open_ids[0], decision, "person")
             return
         await asyncio.sleep(0.005)
     raise AssertionError("the gate never asked")
@@ -60,7 +60,7 @@ def _restart_and_replay(path):
 
     async def spy(session_id, item, timeout=None):
         asked.append(item)
-        pm2.set_permission_decision(item["requestId"], "approve")   # would approve if asked
+        pm2.set_permission_decision(item["requestId"], "approve", "person")   # would approve if asked
         return "approve"
 
     pm2.request_decision = spy  # type: ignore[method-assign]

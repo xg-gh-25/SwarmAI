@@ -144,6 +144,7 @@ def test_cutover_snapshot_restore_drill(safety_corpus: dict[str, Path]) -> None:
         memory,
         b"# Memory\n\n## Guidelines\n\n- [guideline] **Writer** Mutated.\n",
         expected_revision=revision_of(memory),
+        actor="user",
     )
     tech.write_text("# Tech\n\n## Conventions\n\n- [guideline] **Manual** Mutated.\n")
     connection = _connect(safety_corpus["database"])

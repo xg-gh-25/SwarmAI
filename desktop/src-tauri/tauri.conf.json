@@ -12,7 +12,8 @@
   "app": {
     "windows": [],
     "security": {
-      "csp": "img-src 'self' http://localhost:* http://127.0.0.1:* http://tauri.localhost http://asset.localhost asset: data: blob:"
+      "csp": "img-src 'self' http://localhost:* http://127.0.0.1:* http://tauri.localhost http://asset.localhost asset: data: blob:; script-src 'self'; object-src 'none'; frame-src http://localhost:* http://127.0.0.1:* data:",
+      "devCsp": "img-src 'self' http://localhost:* http://127.0.0.1:* http://tauri.localhost http://asset.localhost asset: data: blob:; object-src 'none'; frame-src http://localhost:* http://127.0.0.1:* data:"
     }
   },
   "bundle": {

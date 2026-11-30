@@ -422,7 +422,9 @@ async def _forward(session, questions, answers):
     if isinstance(kwargs, str):
         return _not(rec, kwargs)
     try:
-        await swarm_out.answer(rec["hive_id"], rec["session_id"], rec["request_id"], via="chat", **kwargs)
+        # the ask gate forwards only an answer its decision record says the person gave
+        await swarm_out.answer(rec["hive_id"], rec["session_id"], rec["request_id"], via="chat",
+                               answered_by="person", **kwargs)
     except swarm_out.SwarmOutError as e:
         return _not(rec, str(e))
     rec["forward"] = {"status": "forwarded", "at": _now()}

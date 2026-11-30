@@ -20,10 +20,17 @@
 #   tree — the same artifact a real new user runs.
 #
 # HOW (isolation — the load-bearing safety property)
-#   config.get_app_data_dir() = Path.home()/".swarm-ai", which reads $HOME with
-#   NO env override (verified backend/config.py). So launching the binary under
-#   `env -i HOME=<throwaway-tmp>` points the ENTIRE backend at a brand-new data
-#   dir — a genuine fresh install — WITHOUT touching the production ~/.swarm-ai.
+#   config.get_app_data_dir() = Path.home()/".swarm-ai" unless SWARM_DATA_DIR is
+#   set (backend/config.py); `env -i` drops SWARM_DATA_DIR. So launching the binary
+#   under `env -i HOME=<throwaway-tmp>/home` points the ENTIRE backend at a brand-new
+#   data dir — a genuine fresh install — WITHOUT touching the production ~/.swarm-ai.
+#   The backend refuses a write without a caller key, and only the desktop app holds
+#   the person's. So it is started as a Feature Map replay-style backend:
+#   FEATURE_MAP_SANDBOX=<throwaway-tmp>, HOME its `home`, the data dir inside it, and
+#   FEATURE_MAP_PERSON_KEY a random key made here (core.resource_monitor.
+#   replay_person_key: honoured only inside such a sandbox). The key is read from 0600
+#   files in the tmp dir (the backend's environment, curl's `-H @<file>`), never put on
+#   a command line.
 #   SWARMAI_MODE=subprocess keeps the channel gateway OFF (no Slack/launchd
 #   contention with the real daemon). Port is dynamically chosen free (never the
 #   production 18321). A pre-flight assert REFUSES to run if isolation can't be
@@ -74,7 +81,8 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/swarm-newuser.XXXXXX")" || { echo "❌ mktemp 
 # option -- m"). os.path.realpath normalizes `..`/symlinks identically on macOS+Linux
 # and works even though tmp/.swarm-ai does not exist yet. (REVIEW finding, run_bba97015.)
 _norm(){ python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null || echo "$1"; }
-ISO_DATA_DIR="$(_norm "$TMP/.swarm-ai")"
+ISO_HOME="$TMP/home"
+ISO_DATA_DIR="$(_norm "$ISO_HOME/.swarm-ai")"
 REAL_DATA_DIR="$(_norm "$REAL_HOME/.swarm-ai")"
 case "$ISO_DATA_DIR" in
   "$REAL_DATA_DIR"|"$REAL_DATA_DIR"/*)
@@ -113,6 +121,8 @@ if curl -s -m 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
 fi
 
 LOG="$TMP/backend.log"
+KEY_FILE="$TMP/person.key"          # the backend's FEATURE_MAP_PERSON_KEY (0600)
+HDR_FILE="$TMP/caller-key.header"   # curl -H @file: "X-Swarm-Caller-Key: <key>" (0600)
 BASE="http://127.0.0.1:$PORT"
 BPID=""
 PASS=0; FAIL=0
@@ -132,8 +142,22 @@ cleanup(){
 }
 trap cleanup EXIT INT TERM
 
+# The sandbox home and its person key: made before the launch; the key comes from
+# python's secrets and is written by printf (a builtin), so no process list shows it.
+mkdir -m 700 "$ISO_HOME" || { echo "❌ could not create $ISO_HOME"; exit 3; }
+PERSON_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))' 2>/dev/null)"
+case "$PERSON_KEY" in
+  ''|*[!A-Za-z0-9_-]*) echo "❌ could not make a person key"; exit 3 ;;
+esac
+( umask 077
+  printf '%s\n' "$PERSON_KEY" > "$KEY_FILE" &&
+  printf 'X-Swarm-Caller-Key: %s\n' "$PERSON_KEY" > "$HDR_FILE" ) \
+  || { echo "❌ could not write the person key files"; exit 3; }
+unset PERSON_KEY
+
 echo "=== FRESH-USER E2E SMOKE ($MODE) ==="
-echo "isolated HOME : $TMP"
+echo "sandbox       : $TMP"
+echo "isolated HOME : $ISO_HOME"
 echo "isolated data : $ISO_DATA_DIR   (real: $REAL_DATA_DIR)"
 echo "port          : $PORT           binary: $BIN"
 
@@ -141,11 +165,17 @@ echo "port          : $PORT           binary: $BIN"
 # SWARMAI_NO_CLI_SWEEP=1: the startup "kill leftover claude CLIs" sweep is
 # system-wide (pgrep), not HOME-scoped — without this a smoke run could kill the
 # live daemon's CLIs (an untagged process, or a `ps` hiccup reading the tag).
-env -i HOME="$TMP" PATH="$PATH" \
+# FEATURE_MAP_SANDBOX + HOME=<sandbox>/home: a replay-style backend, which takes its
+# person key from FEATURE_MAP_PERSON_KEY; the shell below reads it from the 0600 file
+# (the `read` builtin) and execs the backend, so the key is in no argv.
+env -i HOME="$ISO_HOME" PATH="$PATH" \
     SWARMAI_MODE=subprocess SWARMAI_PORT="$PORT" SWARMAI_NO_CLI_SWEEP=1 \
+    FEATURE_MAP_SANDBOX="$TMP" FM_KEY_FILE="$KEY_FILE" \
     CLAUDE_CODE_USE_BEDROCK="${CLAUDE_CODE_USE_BEDROCK:-}" \
     AWS_REGION="${AWS_REGION:-us-east-1}" \
     AWS_PROFILE="${AWS_PROFILE:-}" \
+    /bin/bash -c 'IFS= read -r FEATURE_MAP_PERSON_KEY < "$FM_KEY_FILE" || exit 3
+                  export FEATURE_MAP_PERSON_KEY; unset FM_KEY_FILE; exec "$@"' _ \
     "$BIN" --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1 &
 BPID=$!
 echo "spawned PID=$BPID"
@@ -193,7 +223,7 @@ except Exception: print("ERR")' 2>/dev/null)"
 
 # ── PHASE 3: complete onboarding → flag flips (returning-user path) ───────────
 echo "--- PHASE 3: PUT /api/system/onboarding-complete → flag flips ---"
-CODE="$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/system/onboarding-complete" 2>/dev/null)"
+CODE="$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H @"$HDR_FILE" -X PUT "$BASE/api/system/onboarding-complete" 2>/dev/null)"
 if [ "$CODE" = "200" ]; then
   ok "PUT onboarding-complete → 200"
   OC2="$(curl -s -m 5 "$BASE/api/system/status" 2>/dev/null | python3 -c 'import sys,json
@@ -213,7 +243,7 @@ if [ "$MODE" = "full" ]; then
   # below treats "stream opened but no token/error by timeout" as the expected
   # no-creds SKIP (O030: don't stretch a timeout to race a slow external probe).
   CODE="$(curl -s -m 45 -o "$TMP/chat.out" -w '%{http_code}' -N \
-     -X POST "$BASE/api/chat/stream" -H 'Content-Type: application/json' \
+     -X POST "$BASE/api/chat/stream" -H 'Content-Type: application/json' -H @"$HDR_FILE" \
      -d '{"agent_id":"default","message":"Reply with exactly: E2E_OK","session_id":null}' 2>/dev/null)"
   if [ "$CODE" = "200" ]; then
     # Classify the SSE stream. Three outcomes (adversarial F1, run_bba97015):

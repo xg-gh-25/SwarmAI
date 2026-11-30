@@ -4,37 +4,40 @@ Design: ``docs/design/2026-11-20-inbox.md`` §7-§8. The route list and the shap
 contract in ``schemas/inbox.py``; the domain work is in ``core/inbox/`` (store, runner,
 send, caller).
 
-- The three routes that send or unlock a send (``/items/{id}/send``,
-  ``/sends/{id}/not-sent``, ``/sends/{id}/resend``) require ``X-Swarm-User-Action`` and
-  pass the caller check (``core/inbox/caller.py``): a request from the backend itself or
-  from any process it started is 403, as is one whose peer process cannot be found. The
-  other writes (``/redraft``, ``/action``, ``/refresh``, every ``/sources`` POST, PATCH
-  and DELETE) require the header too, so a web page cannot trigger them.
+- The routes that send or unlock a send (``/items/{id}/send``, ``/sends/{id}/not-sent``,
+  ``/sends/{id}/resend``) are the person's decision: ``core.caller_identity.require_person``
+  on the request's caller, 403 for an agent, a job, the system or a keyless caller. The
+  other writes (``/redraft``, ``/action``, ``/items/actions``, ``/sources/{id}/retry``,
+  ``/refresh``) need only a caller credential, which ``middleware/caller_identity.py``
+  requires of every write (401 without one).
 - ``POST /items/{id}/draft/shown`` records that the desktop UI displayed a draft to the
-  person (design ``docs/design/2026-11-27-bots.md`` §18 item 8, §22): the same header and
-  caller check as ``/send``, then the draft must be that item's and the sha the sha256 of
-  its text, else 409 and nothing is recorded. It is the only writer of a draft's
-  ``shown_at`` / ``shown_sha``, which a Send button on a Bot's Slack DM needs
+  person (design ``docs/design/2026-11-27-bots.md`` §18 item 8, §22): the person's decision
+  like ``/send``, then the draft must be that item's and the sha the sha256 of its text,
+  else 409 and nothing is recorded. It is the only writer of a draft's ``shown_at`` /
+  ``shown_sha``, which a Send button on a Bot's Slack DM needs
   (``core/inbox/slack_button.py``). ``GET /items/{id}/draft`` has no caller check and
   makes the draft on its first read, so it never counts as the draft being shown.
-- Their 403/409 answers carry ``detail`` = ``schemas.inbox.SendRefusalOut``:
+- Their 409 answers carry ``detail`` = ``schemas.inbox.SendRefusalOut``:
   ``target_changed`` (with the fresh ``target``), ``redacted`` (with ``spans``),
-  ``not_open``, ``cannot_send``, ``not_unknown``, ``not_failed``, ``source_removed``,
-  ``forbidden``. A refused source write carries ``SourceRefusalOut`` (with the source's
-  ``fix`` when its ``whoami`` failed); adding, changing and removing sources is
-  ``core/inbox/connect.py``.
-- The source writes (add, change, remove, store a secret) pass the same caller check:
+  ``not_open``, ``cannot_send``, ``not_unknown``, ``not_failed``, ``source_removed``. A
+  caller refused is 403 ``{"detail": "<what> is the person's decision ...", "code":
+  "not_the_person"}``. A refused
+  source write carries ``SourceRefusalOut`` (with the source's ``fix`` when its ``whoami``
+  failed); adding, changing and removing sources is ``core/inbox/connect.py``.
+- The source writes (add, change, remove, store a secret) are the person's decision too:
   they decide whose messages are read and whose credentials are used. Listing what can be
-  connected needs the header (it starts the configured MCP servers to list their tools).
+  connected is a read (it starts the configured MCP servers to list their tools).
 - The draft's history is the person's own messages of the thread plus, when the source
   offers ``own_messages_to(thread)``, their recent messages to the one person a reply to
   this thread reaches (the source returns none when a reply reaches anyone else: a channel
   thread, a Reply-To elsewhere); any message by someone else is dropped before drafting.
 - Feed configuration (``/api/inbox/feeds``, moved from the deleted Community page): its
   bodies, validation and status codes are the old ones, every write goes through the one
-  write path ``jobs.config_io.mutate_config``, and every write needs X-Swarm-User-Action.
-- Blocking work (config.yaml reads and writes) runs on ``executors.run_nav``, the caller
-  check on the Inbox pool (``store.run_blocking``); nothing blocks the event loop.
+  write path ``jobs.config_io.mutate_config``. A feed is fetched by a scheduled job, so a
+  job's caller may not write one (``core.caller_policy.refuse_job``, 403); any other caller
+  with a credential may.
+- Blocking work (config.yaml reads and writes) runs on ``executors.run_nav``; nothing
+  blocks the event loop.
 """
 from __future__ import annotations
 
@@ -42,13 +45,13 @@ import asyncio
 import json
 import logging
 from datetime import datetime, time as dtime, timedelta
-from typing import Literal, Optional
+from typing import Literal
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from core import executors
-from core.inbox import caller, connect, drafting, feedback, runner, send, store
+from core import caller_identity, caller_policy, executors
+from core.inbox import connect, drafting, feedback, runner, send, store
 from core.inbox.models import ItemState, Lane, SendStatus
 from schemas.inbox import (
     AvailableSourceOut,
@@ -83,30 +86,23 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/inbox", tags=["inbox"])
 
 SNOOZE_S = 3 * 3600
-_UA = Header(default=None, alias="X-Swarm-User-Action")
-_SEND_ERRORS = {403: {"model": SendRefusalBody}, 409: {"model": SendRefusalBody}}
-_SOURCE_ERRORS = {400: {"model": SourceRefusalBody}, 403: {"model": SourceRefusalBody},
+#: 403 of a person-only route: ``{"detail": "<what> is the person's decision (asked by: <kind>)"}``
+_NOT_THE_PERSON = {"description": "the caller is not the person (caller_identity.NotThePerson)"}
+_SEND_ERRORS = {403: _NOT_THE_PERSON, 409: {"model": SendRefusalBody}}
+_SOURCE_ERRORS = {400: {"model": SourceRefusalBody}, 403: _NOT_THE_PERSON,
                   404: {"model": SourceRefusalBody}, 409: {"model": SourceRefusalBody},
                   422: {"model": SourceRefusalBody}}
 
 
-def _require_app(user_action: Optional[str]) -> None:
-    if not user_action:
-        raise HTTPException(status_code=403, detail=SendRefusalOut(
-            code="forbidden", message="X-Swarm-User-Action required").model_dump())
+def _the_person(request: Request, what: str) -> None:
+    """Design §8 step 0: only the person may send, record a draft as shown, or change a
+    source (``caller_identity.require_person``: 403 for any other caller)."""
+    caller_identity.require_person(caller_identity.of_request(request), what)
 
 
-async def _require_desktop_ui(request: Request, user_action: Optional[str]) -> None:
-    """Design §8 step 0: only the desktop UI may send (and record a draft as shown)."""
-    _require_app(user_action)
-    client = (request.client.host, request.client.port) if request.client else None
-    server = request.scope.get("server")
-    try:
-        await store.run_blocking(caller.check_caller, client, tuple(server) if server else None)
-    except caller.CallerRefused as exc:
-        logger.warning("inbox: send refused, caller is not the desktop UI (%s)", exc.reason)
-        raise HTTPException(status_code=403, detail=SendRefusalOut(
-            code="forbidden", message="only the desktop UI may send", reason=exc.reason).model_dump())
+def _no_job(request: Request) -> None:
+    """A feed write creates or changes a scheduled job: a job may not (403)."""
+    caller_policy.refuse_job(caller_identity.of_request(request), "create or change a feed's job")
 
 
 def _refused(exc: send.SendRefused) -> HTTPException:
@@ -188,20 +184,18 @@ async def get_draft(item_id: str) -> DraftOut:
 
 
 @router.post("/items/{item_id}/redraft", response_model=DraftOut)
-async def redraft(item_id: str, user_action: Optional[str] = _UA) -> DraftOut:
-    _require_app(user_action)
+async def redraft(item_id: str) -> DraftOut:
     return _draft_out(await _make_draft(await _item(item_id)))
 
 
 @router.post("/items/{item_id}/draft/shown", response_model=DraftShownOut, responses=_SEND_ERRORS)
-async def mark_draft_shown(item_id: str, body: DraftShownRequest, request: Request,
-                           user_action: Optional[str] = _UA) -> DraftShownOut:
+async def mark_draft_shown(item_id: str, body: DraftShownRequest, request: Request) -> DraftShownOut:
     """The desktop UI displayed this draft to the person (module docstring). Only the
-    desktop UI; the draft must be the item's and the sha its text's; the first time is
+    person; the draft must be the item's and the sha its text's; the first time is
     kept."""
     from core.inbox.slack_button import text_sha
     from database import db
-    await _require_desktop_ui(request, user_action)
+    _the_person(request, "recording a draft as shown")
     await _item(item_id)
     draft = await db.inbox_get_draft(body.draft_id)
     if draft is None or draft["item_id"] != item_id:
@@ -219,10 +213,9 @@ async def mark_draft_shown(item_id: str, body: DraftShownRequest, request: Reque
 
 
 @router.post("/items/{item_id}/send", response_model=SendOut, responses=_SEND_ERRORS)
-async def send_reply(item_id: str, body: SendRequest, request: Request,
-                     user_action: Optional[str] = _UA) -> SendOut:
+async def send_reply(item_id: str, body: SendRequest, request: Request) -> SendOut:
     """The only route that sends (design §8)."""
-    await _require_desktop_ui(request, user_action)
+    _the_person(request, "sending a message")
     try:
         return SendOut(**await send.send_item(item_id, body.text, body.target_sha, body.draft_id))
     except send.SendRefused as exc:
@@ -230,8 +223,7 @@ async def send_reply(item_id: str, body: SendRequest, request: Request,
 
 
 @router.post("/items/{item_id}/action", response_model=ItemOut)
-async def item_action(item_id: str, body: ItemActionRequest,
-                      user_action: Optional[str] = _UA) -> ItemOut:
+async def item_action(item_id: str, body: ItemActionRequest) -> ItemOut:
     """One action on a row of a list, applied to every item of its thread in the same lane
     and state (the list shows one row per thread; a PROPOSED draft is only itself).
 
@@ -243,7 +235,6 @@ async def item_action(item_id: str, body: ItemActionRequest,
     - ``mute_sender`` (REPLY only): ``to_aware``, plus the sender joins the source's
       ``quiet_senders`` and every open or snoozed REPLY item of that sender moves to AWARE."""
     from database import db
-    _require_app(user_action)
     item = await _item(item_id)
     stamp = store.now()
     if item["state"] not in (ItemState.OPEN.value, ItemState.SNOOZED.value):
@@ -330,11 +321,10 @@ def snooze_until(until: str, now: datetime) -> datetime:
 
 
 @router.post("/items/actions", response_model=ItemsActionOut)
-async def items_action(body: ItemsActionRequest, user_action: Optional[str] = _UA) -> ItemsActionOut:
+async def items_action(body: ItemsActionRequest) -> ItemsActionOut:
     """``done`` for many rows at once ("这一天的都知道了"): each row and the open items of
     its thread in the same lane. A row that is not open is skipped."""
     from database import db
-    _require_app(user_action)
     stamp = store.ts(store.now())
     handled: set[str] = set()
     for item_id in dict.fromkeys(body.ids):
@@ -374,8 +364,8 @@ async def list_sends(filter: Literal["all", "mine", "auto"] = "all") -> SendsOut
 
 
 @router.post("/sends/{send_id}/not-sent", response_model=SendOut, responses=_SEND_ERRORS)
-async def mark_not_sent(send_id: str, request: Request, user_action: Optional[str] = _UA) -> SendOut:
-    await _require_desktop_ui(request, user_action)
+async def mark_not_sent(send_id: str, request: Request) -> SendOut:
+    _the_person(request, "marking a send as not sent")
     try:
         return SendOut(**await send.not_sent(send_id))
     except send.SendRefused as exc:
@@ -383,8 +373,8 @@ async def mark_not_sent(send_id: str, request: Request, user_action: Optional[st
 
 
 @router.post("/sends/{send_id}/resend", response_model=SendOut, responses=_SEND_ERRORS)
-async def resend(send_id: str, request: Request, user_action: Optional[str] = _UA) -> SendOut:
-    await _require_desktop_ui(request, user_action)
+async def resend(send_id: str, request: Request) -> SendOut:
+    _the_person(request, "sending a message again")
     try:
         return SendOut(**await send.resend(send_id))
     except send.SendRefused as exc:
@@ -435,25 +425,6 @@ def _source_refused(exc: connect.ConnectRefused) -> HTTPException:
     return HTTPException(status_code=exc.status, detail=SourceRefusalOut(**exc.detail()).model_dump())
 
 
-def _require_app_source(user_action: Optional[str]) -> None:
-    if not user_action:
-        raise HTTPException(status_code=403, detail=SourceRefusalOut(
-            code="forbidden", message="X-Swarm-User-Action required").model_dump())
-
-
-async def _require_desktop_ui_source(request: Request, user_action: Optional[str]) -> None:
-    """The source writes pass the caller check of the send routes (design §8)."""
-    _require_app_source(user_action)
-    client = (request.client.host, request.client.port) if request.client else None
-    server = request.scope.get("server")
-    try:
-        await store.run_blocking(caller.check_caller, client, tuple(server) if server else None)
-    except caller.CallerRefused as exc:
-        logger.warning("inbox: source write refused, caller is not the desktop UI (%s)", exc.reason)
-        raise HTTPException(status_code=403, detail=SourceRefusalOut(
-            code="forbidden", message="only the desktop UI may change channels").model_dump())
-
-
 async def _source_out(source_id: str) -> SourceOut:
     for out in await _sources_out():
         if out.id == source_id:
@@ -462,19 +433,19 @@ async def _source_out(source_id: str) -> SourceOut:
         code="not_found", message="no such source").model_dump())
 
 
-@router.get("/sources/available", response_model=list[AvailableSourceOut], responses=_SOURCE_ERRORS)
-async def available_sources(refresh: bool = False, user_action: Optional[str] = _UA) -> list[AvailableSourceOut]:
-    """What this machine can connect without typing anything (``core/inbox/connect.py``).
-    Needs the header: it starts the configured MCP servers to list their tools."""
-    _require_app_source(user_action)
+@router.post("/sources/available", response_model=list[AvailableSourceOut], responses=_SOURCE_ERRORS)
+async def available_sources(refresh: bool = False) -> list[AvailableSourceOut]:
+    """What this machine can connect without typing anything (``core/inbox/connect.py``;
+    it starts the configured MCP servers to list their tools, bounded and cached there).
+    A POST although it reads: starting the servers is a side effect, so it needs what every
+    write needs (a caller credential, an Origin of the app), which a GET would not."""
     return [AvailableSourceOut(**a) for a in await connect.available(refresh=refresh)]
 
 
 @router.post("/sources", response_model=SourceOut, responses=_SOURCE_ERRORS)
-async def add_source(body: SourceCreateRequest, request: Request,
-                     user_action: Optional[str] = _UA) -> SourceOut:
+async def add_source(body: SourceCreateRequest, request: Request) -> SourceOut:
     """Add a conversation source; stored only after its ``whoami`` succeeded."""
-    await _require_desktop_ui_source(request, user_action)
+    _the_person(request, "adding an Inbox source")
     secrets = {name: value.get_secret_value() for name, value in body.secrets.items()}
     try:
         row = await connect.add(body.kind, body.backend, body.options, secrets)
@@ -484,9 +455,8 @@ async def add_source(body: SourceCreateRequest, request: Request,
 
 
 @router.patch("/sources/{source_id}", response_model=SourceOut, responses=_SOURCE_ERRORS)
-async def update_source(source_id: str, body: SourcePatchRequest, request: Request,
-                        user_action: Optional[str] = _UA) -> SourceOut:
-    await _require_desktop_ui_source(request, user_action)
+async def update_source(source_id: str, body: SourcePatchRequest, request: Request) -> SourceOut:
+    _the_person(request, "changing an Inbox source")
     try:
         await connect.update(source_id, enabled=body.enabled, interval_s=body.interval_s,
                              lists={"watched_channels": body.watched_channels,
@@ -498,9 +468,8 @@ async def update_source(source_id: str, body: SourcePatchRequest, request: Reque
 
 
 @router.delete("/sources/{source_id}", response_model=SourceDeletedOut, responses=_SOURCE_ERRORS)
-async def delete_source(source_id: str, request: Request,
-                        user_action: Optional[str] = _UA) -> SourceDeletedOut:
-    await _require_desktop_ui_source(request, user_action)
+async def delete_source(source_id: str, request: Request) -> SourceDeletedOut:
+    _the_person(request, "removing an Inbox source")
     try:
         return SourceDeletedOut(**await connect.remove(source_id))
     except connect.ConnectRefused as exc:
@@ -508,10 +477,9 @@ async def delete_source(source_id: str, request: Request,
 
 
 @router.post("/sources/{source_id}/secret", response_model=SourceOut, responses=_SOURCE_ERRORS)
-async def set_source_secret(source_id: str, body: SecretRequest, request: Request,
-                            user_action: Optional[str] = _UA) -> SourceOut:
+async def set_source_secret(source_id: str, body: SecretRequest, request: Request) -> SourceOut:
     """Store a token or password of the source; the value is never returned or logged."""
-    await _require_desktop_ui_source(request, user_action)
+    _the_person(request, "setting an Inbox source's secret")
     try:
         await connect.set_secret(source_id, body.name, body.value.get_secret_value())
     except connect.ConnectRefused as exc:
@@ -520,9 +488,8 @@ async def set_source_secret(source_id: str, body: SecretRequest, request: Reques
 
 
 @router.post("/sources/{source_id}/retry", response_model=SourceOut)
-async def retry_source(source_id: str, user_action: Optional[str] = _UA) -> SourceOut:
+async def retry_source(source_id: str) -> SourceOut:
     from database import db
-    _require_app(user_action)
     if await db.inbox_get_source(source_id) is None:
         await store.sync_feed_source()
         if await db.inbox_get_source(source_id) is None:
@@ -536,9 +503,8 @@ async def retry_source(source_id: str, user_action: Optional[str] = _UA) -> Sour
 
 
 @router.post("/refresh", response_model=InboxCounts)
-async def refresh(user_action: Optional[str] = _UA) -> InboxCounts:
+async def refresh() -> InboxCounts:
     """Pull every enabled source now (the person's click: interval and window ignored)."""
-    _require_app(user_action)
     await runner.pull_now()
     return InboxCounts(**await store.counts())
 
@@ -629,10 +595,10 @@ def _validate_member(key: str, value: str) -> None:
 
 
 @router.post("/feeds")
-async def add_feed(feed: NewFeed, user_action: Optional[str] = _UA) -> dict:
+async def add_feed(feed: NewFeed, request: Request) -> dict:
     """Add a feed (managed_by:user). 422 on an empty id, an unknown type or tier, or an
     invalid url in config.urls; 409 on a duplicate id."""
-    _require_app(user_action)
+    _no_job(request)
     if not feed.id.strip():
         raise HTTPException(status_code=422, detail="Feed id cannot be empty")
     if not _valid_type(feed.type):
@@ -672,10 +638,10 @@ async def add_feed(feed: NewFeed, user_action: Optional[str] = _UA) -> dict:
 
 
 @router.put("/feeds/{feed_id}")
-async def update_feed(feed_id: str, patch: FeedPatch, user_action: Optional[str] = _UA) -> dict:
+async def update_feed(feed_id: str, patch: FeedPatch, request: Request) -> dict:
     """Toggle enabled and/or change tier. 404 if absent, 422 on an invalid tier; the edit
     stamps managed_by:user."""
-    _require_app(user_action)
+    _no_job(request)
     if patch.tier is not None and not _valid_tier(patch.tier):
         raise HTTPException(status_code=422, detail=f"Invalid tier '{patch.tier}'")
 
@@ -704,9 +670,9 @@ async def update_feed(feed_id: str, patch: FeedPatch, user_action: Optional[str]
 
 
 @router.delete("/feeds/{feed_id}")
-async def delete_feed(feed_id: str, user_action: Optional[str] = _UA) -> dict:
+async def delete_feed(feed_id: str, request: Request) -> dict:
     """Remove a feed. Idempotent: a missing id is a 200 with removed=false."""
-    _require_app(user_action)
+    _no_job(request)
     from jobs.config_io import mutate_config
 
     def _mutator(config: dict) -> bool:
@@ -722,10 +688,10 @@ async def delete_feed(feed_id: str, user_action: Optional[str] = _UA) -> dict:
 
 
 @router.post("/feeds/{feed_id}/members")
-async def add_member(feed_id: str, body: MemberBody, user_action: Optional[str] = _UA) -> dict:
+async def add_member(feed_id: str, body: MemberBody, request: Request) -> dict:
     """Add a string member to a feed. 422 empty / no editable members / invalid for its
     kind, 409 duplicate, 404 missing feed; stamps managed_by:user."""
-    _require_app(user_action)
+    _no_job(request)
     value = body.value.strip()
     if not value:
         raise HTTPException(status_code=422, detail="Member value cannot be empty")
@@ -778,9 +744,9 @@ async def add_member(feed_id: str, body: MemberBody, user_action: Optional[str] 
 
 
 @router.delete("/feeds/{feed_id}/members")
-async def delete_member(feed_id: str, body: MemberBody, user_action: Optional[str] = _UA) -> dict:
+async def delete_member(feed_id: str, body: MemberBody, request: Request) -> dict:
     """Remove a string member. Idempotent: an absent member is a 200 with removed=false."""
-    _require_app(user_action)
+    _no_job(request)
     value = body.value.strip()
 
     from jobs.config_io import mutate_config

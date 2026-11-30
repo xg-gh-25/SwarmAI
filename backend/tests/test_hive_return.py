@@ -388,8 +388,11 @@ def test_the_hive_serves_a_bundle_only_on_a_hive(world, monkeypatch):
     import routers.hive_brains as hb
     _commit(world["hive"], "src/a.py", "a = 2\n", "x")
     b = _hive_bundle(world)
+    from core.caller_identity import HIVE
+    from tests.caller_helpers import with_caller
     monkeypatch.setattr(hb, "_workspace", lambda: world["hive_ws"])
     app = FastAPI()
+    with_caller(app, HIVE)       # hive.serve.bundle: the Host's call (core/caller_policy)
     app.include_router(hb.router, prefix="/api/hive")
     c = TestClient(app)
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
@@ -406,7 +409,9 @@ def test_the_return_routes_are_host_only_and_say_why_they_refuse(monkeypatch):
     from fastapi.testclient import TestClient
     from core import hive_return
     from routers.swarm_out import router
+    from tests.caller_helpers import with_caller
     app = FastAPI()
+    with_caller(app)             # the person's caller credential
     app.include_router(router, prefix="/api/swarm-out")
     c = TestClient(app)
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
@@ -414,11 +419,11 @@ def test_the_return_routes_are_host_only_and_say_why_they_refuse(monkeypatch):
     def refuse(*a, **k):
         raise hive_return.ReturnError("the bundle has 2 refs; one is expected")
     monkeypatch.setattr(hive_return, "land", refuse)
-    # the person's commands (a request that does not say person is an agent's, which
-    # is checked against the run first: core/swarm_out_actor)
-    r = c.post(f"/api/swarm-out/runs/{DID}/return/land", json={"key": "k" * 16, "tip": "t" * 40, "by": "person"})
+    # the person's commands (the actor is the caller, not the body: routers/swarm_out._actor;
+    # an agent's is checked against the run first: core/swarm_out_actor)
+    r = c.post(f"/api/swarm-out/runs/{DID}/return/land", json={"key": "k" * 16, "tip": "t" * 40})
     assert r.status_code == 409 and "2 refs" in r.json()["detail"]
-    assert c.post(f"/api/swarm-out/runs/{DID}/return/prepare", json={"by": "person"}).status_code == 400
+    assert c.post(f"/api/swarm-out/runs/{DID}/return/prepare", json={}).status_code == 400
     monkeypatch.setenv("SWARMAI_MODE", "hive")
     for path in ("prepare", "land"):
         assert c.post(f"/api/swarm-out/runs/{DID}/return/{path}", json={"url": URL}).status_code == 403

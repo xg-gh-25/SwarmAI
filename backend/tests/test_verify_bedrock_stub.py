@@ -295,13 +295,16 @@ def test_hive_account_check_signs_bedrock_with_the_account_not_an_env_token(
     monkeypatch.setattr(hive_router, "_provisioner", provisioner)
     monkeypatch.setattr(ha, "swarmai_account", lambda: None)
 
-    client.post("/api/hive/accounts", json={"account_id": "222222222222"})
+    from core import caller_identity
+    person = {caller_identity.HEADER: caller_identity.start_person()}  # the App's writes
+    added = client.post("/api/hive/accounts", json={"account_id": "222222222222"}, headers=person)
+    assert added.status_code < 300, added.text
     acct = [r for r in client.get("/api/hive/accounts").json()
             if r["account_id"] == "222222222222"][0]["id"]
     try:
-        r = client.post(f"/api/hive/accounts/{acct}/verify").json()
+        r = client.post(f"/api/hive/accounts/{acct}/verify", headers=person).json()
     finally:
-        client.delete(f"/api/hive/accounts/{acct}")
+        client.delete(f"/api/hive/accounts/{acct}", headers=person)
 
     assert r["checks"]["bedrock"]["status"] == "pass", r
     assert [q["authorization"][:40] for q in stub.requests] == [

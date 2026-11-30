@@ -134,7 +134,7 @@ class TestResolve:
             project="P", pipeline_stage="evaluate",
             evidence=["doc1"],
         )
-        resolved = resolve(esc, "A")
+        resolved = resolve(esc, "A", resolved_by="user")
         assert resolved.project == "P"
         assert resolved.pipeline_stage == "evaluate"
         assert resolved.evidence == ["doc1"]
@@ -221,7 +221,7 @@ class TestPersistence:
         esc2 = block(title="Open2", situation="S", options=[], project="TestProject")
         esc3 = resolve(
             block(title="Resolved", situation="S", options=[], project="TestProject"),
-            resolution="Done",
+            resolution="Done", resolved_by="user",
         )
         save_escalation(workspace, esc1)
         save_escalation(workspace, esc2)
@@ -403,8 +403,10 @@ class TestEscalationAPI:
         from routers.escalations import router
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
+        from tests.caller_helpers import with_caller
         app = FastAPI()
         app.include_router(router)
+        self.caller = with_caller(app)
         return TestClient(app)
 
     def test_list_empty(self, client):
@@ -443,9 +445,22 @@ class TestEscalationAPI:
 
         loaded = load_escalation(workspace, "P", esc.id)
         assert loaded.status == "resolved"
+        assert loaded.resolved_by == "user"
+
+    def test_who_resolved_is_the_caller_not_the_body(self, client, workspace):
+        from tests.caller_helpers import AGENT
+        esc = block("Q", "S", _sample_options(), project="P")
+        save_escalation(workspace, esc)
+        self.caller["caller"] = AGENT
+        resp = client.post(
+            f"/api/escalations/P/{esc.id}/resolve",
+            json={"resolution": "Go with A", "resolved_by": "user"},
+        )
+        assert resp.status_code == 200
+        assert load_escalation(workspace, "P", esc.id).resolved_by == AGENT.label
 
     def test_resolve_already_resolved_409(self, client, workspace):
-        esc = resolve(block("Q", "S", _sample_options(), project="P"), "Done")
+        esc = resolve(block("Q", "S", _sample_options(), project="P"), "Done", resolved_by="user")
         save_escalation(workspace, esc)
         resp = client.post(
             f"/api/escalations/P/{esc.id}/resolve",

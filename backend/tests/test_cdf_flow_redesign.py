@@ -346,13 +346,14 @@ def test_a_listed_anchor_withdraws_the_entry_through_the_route(tmp_path: Path, m
 
     rows = {item["unit_id"]: item for item in flow_view.list_units({"window": "7d"})["items"]}
     assert rows["cand-w.unit"]["can_redact"] and rows["cand-e.unit"]["entry_id"] == "C225"
+    from tests.caller_helpers import with_caller
     app = FastAPI()
     app.include_router(ingestion_redact.router)
-    client = TestClient(app, client=("127.0.0.1", 50000))
+    with_caller(app)                                    # the person's click
+    client = TestClient(app)
     assert rows["cand-g.unit"]["can_redact"] and rows["cand-l.unit"]["can_redact"]
     for unit in places:
-        response = client.post("/api/ingestion/redact", json={"anchor": rows[unit]["redaction_anchor"], "reason": "wrong"},
-                               headers={"X-Swarm-User-Action": "redact"})
+        response = client.post("/api/ingestion/redact", json={"anchor": rows[unit]["redaction_anchor"], "reason": "wrong"})
         assert response.status_code == 200, response.text
     assert "cand-w.unit" not in (workspace / doc).read_text(encoding="utf-8")
     assert "cand-k.unit" in (workspace / doc).read_text(encoding="utf-8")

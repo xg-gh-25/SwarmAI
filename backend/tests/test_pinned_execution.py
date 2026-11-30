@@ -18,6 +18,7 @@ import pytest
 
 from core import project_agent_session as pas, swarm_out
 from tests.test_project_agent_session import PIN, _bash, _ctx, _router, _run, _ws
+from tests.test_project_agent_session import async_client  # noqa: F401 — the fixture (person key)
 from tests.test_task_spec import ws  # noqa: F401 — the fixture
 
 RUN = "run_0123abcd"

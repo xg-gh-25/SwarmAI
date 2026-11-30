@@ -388,8 +388,8 @@ async fn get_caller_key(
 // Send graceful shutdown request to backend via HTTP.
 // This allows the backend to properly terminate Claude CLI child processes before being killed.
 // Sent natively with reqwest (no curl / PowerShell process, so no header and no key ever
-// sits on a command line). It carries X-Swarm-User-Action, which the backend requires on
-// /shutdown (a web page cannot send it cross-site), and the person key when one is held.
+// sits on a command line). It carries the person key when one is held: the backend's
+// /shutdown, like every write, refuses a request without it.
 // The request runs on a thread of its own: a fresh thread has no async runtime context, so
 // blocking on it is safe from the sync callers and from async ones alike.
 fn send_shutdown_request(port: u16) -> bool {
@@ -402,8 +402,7 @@ fn send_shutdown_request(port: u16) -> bool {
                 .build()
                 .map_err(|e| e.to_string())?;
             let mut req = client
-                .post(format!("http://127.0.0.1:{}/shutdown", port))
-                .header("X-Swarm-User-Action", "shutdown");
+                .post(format!("http://127.0.0.1:{}/shutdown", port));
             if let Some(k) = key {
                 req = req.header(CALLER_KEY_HEADER, k);
             }

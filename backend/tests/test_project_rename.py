@@ -53,6 +53,7 @@ async def _create_project(
     return await manager.create_project(
         project_name=name,
         workspace_path=workspace_path,
+        source="user",
     )
 
 
@@ -72,7 +73,8 @@ class TestRenameFilesystem:
         project_id = created["id"]
 
         await manager.update_project(
-            project_id, {"name": "renamed-project"}, workspace_path=ws
+            project_id, {"name": "renamed-project"}, workspace_path=ws,
+            source="user",
         )
 
         old_dir = tmp_path / "Projects" / "original-project"
@@ -89,7 +91,8 @@ class TestRenameFilesystem:
         project_id = created["id"]
 
         await manager.update_project(
-            project_id, {"name": "renamed-project"}, workspace_path=ws
+            project_id, {"name": "renamed-project"}, workspace_path=ws,
+            source="user",
         )
 
         project_json_path = tmp_path / "Projects" / "renamed-project" / ".project.json"
@@ -114,7 +117,8 @@ class TestRenameIdentity:
         project_id = created["id"]
 
         updated = await manager.update_project(
-            project_id, {"name": "new-name"}, workspace_path=ws
+            project_id, {"name": "new-name"}, workspace_path=ws,
+            source="user",
         )
 
         assert updated["id"] == project_id
@@ -128,7 +132,8 @@ class TestRenameIdentity:
         original_created_at = created["created_at"]
 
         updated = await manager.update_project(
-            project_id, {"name": "new-name"}, workspace_path=ws
+            project_id, {"name": "new-name"}, workspace_path=ws,
+            source="user",
         )
 
         assert updated["created_at"] == original_created_at
@@ -151,7 +156,8 @@ class TestRenameVersioning:
         original_version = created["version"]
 
         updated = await manager.update_project(
-            project_id, {"name": "new-name"}, workspace_path=ws
+            project_id, {"name": "new-name"}, workspace_path=ws,
+            source="user",
         )
 
         assert updated["version"] == original_version + 1
@@ -165,7 +171,8 @@ class TestRenameVersioning:
         original_updated_at = created["updated_at"]
 
         updated = await manager.update_project(
-            project_id, {"name": "new-name"}, workspace_path=ws
+            project_id, {"name": "new-name"}, workspace_path=ws,
+            source="user",
         )
 
         assert updated["updated_at"] >= original_updated_at
@@ -188,7 +195,8 @@ class TestRenameHistory:
         project_id = created["id"]
 
         updated = await manager.update_project(
-            project_id, {"name": "new-name"}, workspace_path=ws
+            project_id, {"name": "new-name"}, workspace_path=ws,
+            source="user",
         )
 
         # Should have 2 entries: initial "created" + "renamed"
@@ -219,7 +227,8 @@ class TestRenameErrorCases:
 
         with pytest.raises(ValueError, match="already exists"):
             await manager.update_project(
-                created_b["id"], {"name": "project-a"}, workspace_path=ws
+                created_b["id"], {"name": "project-a"}, workspace_path=ws,
+                source="user",
             )
 
     @pytest.mark.asyncio
@@ -230,7 +239,8 @@ class TestRenameErrorCases:
 
         with pytest.raises(ValueError):
             await manager.update_project(
-                created["id"], {"name": "invalid/name!"}, workspace_path=ws
+                created["id"], {"name": "invalid/name!"}, workspace_path=ws,
+                source="user",
             )
 
 
@@ -277,7 +287,8 @@ class TestPropertyRenamePreservesIdentity:
         manager._uuid_index = {}
 
         created = await manager.create_project(
-            project_name=original_name, workspace_path=ws
+            project_name=original_name, workspace_path=ws,
+            source="user",
         )
         original_id = created["id"]
         original_created_at = created["created_at"]
@@ -289,7 +300,8 @@ class TestPropertyRenamePreservesIdentity:
             return  # Skip — collision with existing dir
 
         updated = await manager.update_project(
-            original_id, {"name": new_name}, workspace_path=ws
+            original_id, {"name": new_name}, workspace_path=ws,
+            source="user",
         )
 
         # UUID preserved

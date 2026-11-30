@@ -378,8 +378,8 @@ def later_answers(rows: list[dict]) -> list[dict]:
     the wait without its answer, decided after the turn ended), the newest
     ``MAX_LATER_ANSWERS``: ``{toolUseId, answers, answered_by}`` of each answered
     ``ask_user_question`` block and ``{requestId, decision, decided_by}`` of each decided
-    ``cmd_permission_request`` block (``decided_by`` ``host`` when the dispatching agent
-    decided it, else ``person``)."""
+    ``cmd_permission_request`` block (``decided_by`` ``person`` / ``host``, None when the
+    block names nobody)."""
     out: list[dict] = []
     for r in rows:
         for b in r.get("content") if isinstance(r, dict) and isinstance(r.get("content"), list) else []:
@@ -390,7 +390,10 @@ def later_answers(rows: list[dict]) -> list[dict]:
             elif isinstance(b, dict) and b.get("type") == "cmd_permission_request" \
                     and isinstance(b.get("requestId"), str) and b.get("decision") in _PERMISSION_DECISIONS:
                 out.append({"requestId": _cap(b["requestId"], FIELD_MAX), "decision": b["decision"],
-                            "decided_by": "host" if b.get("decided_by") == "host" else "person"})
+                            # who decided, as the block records it; an older block that
+                            # names nobody is not read as the person's
+                            "decided_by": (b.get("decided_by") if b.get("decided_by") in ("person", "host")
+                                           else None)})
     return out[-MAX_LATER_ANSWERS:]
 
 
@@ -773,8 +776,8 @@ def turn_rows(dispatch_id: str) -> tuple[list[dict], bool, bool]:
                     and b.get("decision") not in _PERMISSION_DECISIONS and b.get("requestId") in decisions:
                 got = decisions[b["requestId"]]
                 b["decision"] = got["decision"]
-                if got.get("decided_by") == "host":
-                    b["decided_by"] = "host"
+                if got.get("decided_by") in ("person", "host"):
+                    b["decided_by"] = got["decided_by"]
     return rows, complete, partial
 
 

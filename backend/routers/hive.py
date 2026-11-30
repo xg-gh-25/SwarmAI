@@ -18,7 +18,9 @@ from typing import Optional
 
 import aiosqlite
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+
+from core.caller_policy import ops_guard
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from database import db
@@ -27,7 +29,8 @@ from hive.provisioner import ALLOWED_INSTANCE_TYPES, HiveProvisioner, HIVE_NAME_
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+# who may call each route: core/swarm_out_ops, checked from the caller credential
+router = APIRouter(dependencies=[Depends(ops_guard)])
 
 # Lazy-init provisioner (needs db_path which is set at import time)
 _provisioner: Optional[HiveProvisioner] = None

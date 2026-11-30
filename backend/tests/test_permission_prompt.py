@@ -138,10 +138,13 @@ async def test_update_permission_decision_real_sqlite(tmp_path):
 @pytest.mark.asyncio
 async def test_record_decision_rejects_anything_but_approve_or_deny():
     with patch("database.db.messages.update_permission_decision", AsyncMock(return_value=True)) as upd:
-        assert await pp.record_decision("s1", "perm_1", "approve") is True
-        assert await pp.record_decision("s1", "perm_1", "maybe") is False
-        assert await pp.record_decision("s1", "", "deny") is False
-    upd.assert_awaited_once_with("s1", "perm_1", "approve")
+        assert await pp.record_decision("s1", "perm_1", "approve", "person") is True
+        assert await pp.record_decision("s1", "perm_1", "maybe", "person") is False
+        assert await pp.record_decision("s1", "", "deny", "person") is False
+        # a decision is the person's or the host's: anyone else's is not recorded
+        for by in ("agent", "auto", ""):
+            assert await pp.record_decision("s1", "perm_1", "approve", by) is False
+    upd.assert_awaited_once_with("s1", "perm_1", "approve", decided_by="person")
 
 
 @pytest.mark.asyncio
@@ -157,20 +160,20 @@ async def test_the_decision_is_recorded_only_once_the_hook_has_it():
     unit._transition(SessionState.STREAMING)
     recorded = []
 
-    async def _rec(sid, rid, decision):
-        recorded.append((rid, decision, pm.is_open(rid)))
+    async def _rec(sid, rid, decision, by):
+        recorded.append((rid, decision, pm.is_open(rid), by))
         return True
 
     with patch("core.permission_prompt.record_decision", _rec):
         with pytest.raises(RuntimeError):
-            [e async for e in unit.continue_with_permission("perm_nobody", False)]
+            [e async for e in unit.continue_with_permission("perm_nobody", False, by="person")]
         assert recorded == []
         waiter = asyncio.ensure_future(pm.request_decision("s1", {"requestId": "perm_1"}))
         await asyncio.sleep(0)
-        [e async for e in unit.continue_with_permission("perm_1", False)]
+        [e async for e in unit.continue_with_permission("perm_1", False, by="person")]
     assert await asyncio.wait_for(waiter, 2) == "deny"
     await asyncio.sleep(0)  # the record runs in the background
-    assert recorded == [("perm_1", "deny", False)]  # recorded after delivery
+    assert recorded == [("perm_1", "deny", False, "person")]  # recorded after delivery
 
 
 def test_annotate_marks_only_dead_undecided_prompts_expired():

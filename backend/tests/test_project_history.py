@@ -47,6 +47,7 @@ async def _create_test_project(
     return await manager.create_project(
         project_name=name,
         workspace_path=workspace_path,
+        source="user",
     )
 
 
@@ -392,19 +393,18 @@ class TestSourcePropagation:
         assert updated["update_history"][-1]["source"] == "system"
 
     @pytest.mark.asyncio
-    async def test_default_source_is_user(self, tmp_path: Path):
-        """When source is not specified, it defaults to 'user'."""
+    async def test_source_is_required(self, tmp_path: Path):
+        """No source is assumed: an update without one is refused before it writes."""
         ws = str(tmp_path)
         manager = SwarmWorkspaceManager()
         created = await _create_test_project(manager, ws)
 
-        updated = await manager.update_project(
-            created["id"],
-            {"description": "Updated"},
-            workspace_path=ws,
-        )
-
-        assert updated["update_history"][-1]["source"] == "user"
+        with pytest.raises(TypeError):
+            await manager.update_project(
+                created["id"],
+                {"description": "Updated"},
+                workspace_path=ws,
+            )
 
 
 # ---------------------------------------------------------------------------

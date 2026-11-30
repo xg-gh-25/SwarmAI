@@ -200,8 +200,22 @@ async def generic_exception_handler(request: Request, exc: Exception) -> JSONRes
     )
 
 
+async def caller_refused_handler(request: Request, exc: Exception) -> JSONResponse:
+    """A caller that may not do this (``core.caller_identity.CallerRefused``: a decision
+    only the person makes, a job writing a protected path): 403 with the message, which
+    names the action and the caller's kind, never a key or an internal detail."""
+    logger.warning("caller refused: %s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(status_code=403, content={"detail": str(exc), "code": "not_the_person"
+                                                  if exc.__class__.__name__ == "NotThePerson"
+                                                  else "caller_refused"})
+
+
 def setup_error_handlers(app: FastAPI) -> None:
     """Register all error handlers with the FastAPI app."""
+    from core.caller_identity import CallerRefused
+    # a caller refused a decision or a write (core/caller_identity.py): 403
+    app.add_exception_handler(CallerRefused, caller_refused_handler)
+
     # Custom application exceptions
     app.add_exception_handler(AppException, app_exception_handler)
 

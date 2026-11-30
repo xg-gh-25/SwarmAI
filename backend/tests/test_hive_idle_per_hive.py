@@ -101,8 +101,10 @@ async def _no_aws(monkeypatch):
 
 @pytest.fixture
 async def client():
+    from core import caller_identity
     from main import app
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           headers={caller_identity.HEADER: caller_identity.start_person()}) as c:
         yield c
 
 

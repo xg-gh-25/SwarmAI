@@ -312,11 +312,11 @@ export async function getLocalRoots(brain: string): Promise<LocalRoot[]> {
 }
 
 /** POST …/local-roots/remove — stop reading the repository into this Brain. The
- *  route takes a JSON write from the app only (`X-Swarm-User-Action`). */
+ *  route takes a JSON write only. */
 export async function removeLocalRoot(brain: string, path: string): Promise<LocalRoot[]> {
   const resp = await api.post<{ localRoots: LocalRoot[] }>(
     `/ddd/brains/${encodeURIComponent(brain)}/local-roots/remove`, { path },
-    { headers: { 'Content-Type': 'application/json', 'X-Swarm-User-Action': 'remove-local-root' } });
+    { headers: { 'Content-Type': 'application/json' } });
   return resp.data.localRoots ?? [];
 }
 

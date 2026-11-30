@@ -247,10 +247,13 @@ def test_agent_lands_protected_but_not_git_executing_paths(env, monkeypatch):
                 "actions": [{"key": "accept", "variant": "land"}], "stage": "awaiting"}
     monkeypatch.setattr(swarm_out, "run_row", row)
     monkeypatch.setattr(swarm_out, "_refresh_soon", lambda: None)
+    from core.caller_identity import Caller
+    from tests.caller_helpers import with_caller
     app = FastAPI()
+    with_caller(app, Caller("agent", SID))   # the dispatching session's own agent key
     app.include_router(so_router.router)
     c = TestClient(app)
-    r = c.post(f"/runs/{DID}/return/land", json={"by": "agent", "session": SID, "why": "reviewed the diff",
+    r = c.post(f"/runs/{DID}/return/land", json={"session": SID, "why": "reviewed the diff",
                                                  "key": "0123456789abcdef", "tip": "a" * 40})
     assert r.status_code == 200, r.text
     _did, _key, _tip, allow_git_exec, _summary = calls[-1]

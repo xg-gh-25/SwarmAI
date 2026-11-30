@@ -138,18 +138,24 @@ async def add_item(source_id: str = "s1", external_id: str = "e1", *, lane: str 
     return await db.inbox_get_item(stored[external_id][0])
 
 
-def app():
-    """A FastAPI app with only the Inbox router: no lifespan, no runner."""
+def app(caller=None):
+    """A FastAPI app with only the Inbox router: no lifespan, no runner. Every request's
+    caller is *caller* (the person by default), changeable through ``app.state.caller``
+    (``tests/caller_helpers.with_caller``'s holder)."""
     from fastapi import FastAPI
     from routers.inbox import router as inbox_router
+    from tests.caller_helpers import PERSON, with_caller
     application = FastAPI()
     application.include_router(inbox_router)
+    application.state.caller = with_caller(application, PERSON if caller is None else caller)
     return application
 
 
-def client():
+def client(caller=None):
+    """An httpx client of :func:`app`; ``client.caller["caller"]`` changes the caller of
+    the next requests."""
     from httpx import ASGITransport, AsyncClient
-    return AsyncClient(transport=ASGITransport(app=app()), base_url="http://127.0.0.1:18321")
-
-
-UA = {"X-Swarm-User-Action": "send"}
+    application = app(caller)
+    http = AsyncClient(transport=ASGITransport(app=application), base_url="http://127.0.0.1:18321")
+    http.caller = application.state.caller
+    return http

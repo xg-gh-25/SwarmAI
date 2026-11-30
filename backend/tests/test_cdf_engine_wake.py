@@ -1,7 +1,8 @@
-"""ASGI boundary tests for the CDF wake endpoint.
+"""ASGI boundary test for the CDF wake endpoint.
 
-The tests send empty POST requests with explicit client addresses and verify both
-independent authorization layers: loopback origin and constant-time secret match.
+The route takes no data and only signals the owner worker's event. It has no secret
+or peer check of its own any more: like every write it needs a caller credential,
+which ``middleware/caller_identity.py`` checks before the route runs (401 without one).
 """
 from __future__ import annotations
 
@@ -15,21 +16,19 @@ from routers.ingestion_wake import router
 
 
 @pytest.mark.asyncio
-async def test_wake_rejects_bad_secret_and_remote_peer(tmp_path, monkeypatch):
+async def test_wake_signals_the_owner_event(tmp_path, monkeypatch):
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
     from core.ingestion.wake import install_owner_event, uninstall_owner_event
 
     event = asyncio.Event()
-    secret = install_owner_event(event, asyncio.get_running_loop())
+    install_owner_event(event, asyncio.get_running_loop())
     app = FastAPI()
     app.include_router(router)
     try:
-        local = httpx.ASGITransport(app=app, client=("127.0.0.1", 1234))
-        async with httpx.AsyncClient(transport=local, base_url="http://test") as client:
-            assert (await client.post("/api/ingestion/wake", headers={"X-Swarm-Wake": "bad"})).status_code == 403
-            assert (await client.post("/api/ingestion/wake", headers={"X-Swarm-Wake": secret})).status_code == 204
-        remote = httpx.ASGITransport(app=app, client=("10.0.0.2", 1234))
-        async with httpx.AsyncClient(transport=remote, base_url="http://test") as client:
-            assert (await client.post("/api/ingestion/wake", headers={"X-Swarm-Wake": secret})).status_code == 403
+        transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 1234))
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            assert (await client.post("/api/ingestion/wake")).status_code == 204
+        await asyncio.wait_for(event.wait(), timeout=1)
+        assert not (tmp_path / "state" / "ingestion_wake.key").exists()   # no key file
     finally:
         uninstall_owner_event()

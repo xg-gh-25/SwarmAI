@@ -98,6 +98,7 @@ class TestProjectCreationScaffold:
         result = await manager.create_project(
             project_name=name,
             workspace_path=str(workspace_dir),
+            source="user",
         )
 
         project_dir = projects_dir / name
@@ -218,6 +219,7 @@ class TestProjectCRUDRoundTrip:
         created = await manager.create_project(
             project_name=name,
             workspace_path=ws,
+            source="user",
         )
         project_id = created["id"]
 
@@ -256,7 +258,7 @@ class TestProjectCRUDRoundTrip:
         assert by_name["created_at"] == created["created_at"]
 
         # ── DELETE ───────────────────────────────────────────────────
-        deleted = await manager.delete_project(project_id, workspace_path=ws)
+        deleted = await manager.delete_project(project_id, workspace_path=ws, actor="user")
         assert deleted is True
 
         # ── GET after delete raises ValueError ───────────────────────
@@ -275,13 +277,13 @@ class TestDeleteProjectPreserves:
         ws = tmp_path / "ws"
         (ws / "Projects").mkdir(parents=True)
         manager = SwarmWorkspaceManager()
-        created = await manager.create_project(project_name="Precious", workspace_path=str(ws))
+        created = await manager.create_project(project_name="Precious", workspace_path=str(ws), source="user")
         pid = created["id"]
         pdir = ws / "Projects" / "Precious"
         # drop a unique sentinel so we can prove the bytes survived
         (pdir / "PRODUCT.md").write_text("DO_NOT_LOSE_THIS_KNOWLEDGE")
 
-        deleted = await manager.delete_project(pid, workspace_path=str(ws))
+        deleted = await manager.delete_project(pid, workspace_path=str(ws), actor="user")
         assert deleted is True
 
         # GONE from the live tree + listings
@@ -300,7 +302,7 @@ class TestDeleteProjectPreserves:
         """The preserve-refactor must not weaken the existing default-project guard."""
         manager = SwarmWorkspaceManager()
         with pytest.raises(ValueError):
-            await manager.delete_project("swarmai-default", workspace_path=str(tmp_path / "ws"))
+            await manager.delete_project("swarmai-default", workspace_path=str(tmp_path / "ws"), actor="user")
 
 
 # ---------------------------------------------------------------------------
@@ -335,7 +337,7 @@ class TestSixSectionScaffold:
         ws = tmp_path / "ws"
         (ws / "Projects").mkdir(parents=True)
         manager = SwarmWorkspaceManager()
-        await manager.create_project(project_name="SixSecProj", workspace_path=str(ws))
+        await manager.create_project(project_name="SixSecProj", workspace_path=str(ws), source="user")
         pdir = ws / "Projects" / "SixSecProj"
 
         # D1/D6 SSOT: every SECTION_SCAFFOLD file exists + non-empty.
@@ -426,7 +428,7 @@ class TestSixSectionScaffold:
         pdir.mkdir()
         manager = SwarmWorkspaceManager()
         await manager.migrate_project_to_six_section(
-            "IntProj", workspace_path=str(ws), internal=True)
+            "IntProj", workspace_path=str(ws), internal=True, actor="agent")
 
         # 3 native + 3 internal skills all physically present (④ 4-capabilities/)
         for skill in DDD_NATIVE_SKILLS + INTERNAL_DDD_SKILLS:
@@ -463,7 +465,7 @@ class TestSixSectionScaffold:
         (pdir / "skills" / "s_custom" / "SKILL.md").write_text("HUMAN_MARKER_S", encoding="utf-8")
 
         manager = SwarmWorkspaceManager()
-        await manager.migrate_project_to_six_section("LegacyDDD", workspace_path=str(ws))
+        await manager.migrate_project_to_six_section("LegacyDDD", workspace_path=str(ws), actor="agent")
 
         # Docs relocated into 2-understanding/, content preserved, root copies gone.
         assert (pdir / "2-understanding" / "TECH.md").read_text(encoding="utf-8").endswith("HUMAN_MARKER_T")
@@ -482,7 +484,7 @@ class TestSixSectionScaffold:
 
         # ① AGENTS.md provisioned at root; re-run is idempotent (no crash, no dup).
         assert (pdir / "AGENTS.md").is_file()
-        await manager.migrate_project_to_six_section("LegacyDDD", workspace_path=str(ws))
+        await manager.migrate_project_to_six_section("LegacyDDD", workspace_path=str(ws), actor="agent")
         assert (pdir / "2-understanding" / "TECH.md").read_text(encoding="utf-8").endswith("HUMAN_MARKER_T")
 
     @pytest.mark.asyncio
@@ -491,7 +493,7 @@ class TestSixSectionScaffold:
         ws = tmp_path / "ws"
         (ws / "Projects").mkdir(parents=True)
         manager = SwarmWorkspaceManager()
-        await manager.create_project(project_name="IdemProj", workspace_path=str(ws))
+        await manager.create_project(project_name="IdemProj", workspace_path=str(ws), source="user")
         # second provision pass over the now-populated project → zero new files
         created_second = await manager.provision_project_ddd("IdemProj", workspace_path=str(ws))
         assert created_second == [], f"re-provision must be a no-op, got: {created_second}"
@@ -521,7 +523,7 @@ class TestSixSectionScaffold:
         (pdir / "agent-sops" / "deploy.sop.md").write_text("real human SOP", encoding="utf-8")
 
         manager = SwarmWorkspaceManager()
-        await manager.migrate_project_to_six_section("MigTest", workspace_path=str(ws))
+        await manager.migrate_project_to_six_section("MigTest", workspace_path=str(ws), actor="agent")
 
         # Human gates/README survives — pruned FIRST (content diverges from stub →
         # kept), THEN relocated into the numbered ③ dir. Data preserved, new path.
@@ -547,7 +549,7 @@ class TestSixSectionScaffold:
         ws = tmp_path / "ws"
         (ws / "Projects").mkdir(parents=True)
         manager = SwarmWorkspaceManager()
-        await manager.create_project(project_name="RefProj", workspace_path=str(ws))
+        await manager.create_project(project_name="RefProj", workspace_path=str(ws), source="user")
         body = (ws / "Projects" / "RefProj" / "REFRESHER.md").read_text(encoding="utf-8").lower()
         assert "bind" in body, "REFRESHER must explain it activates when a repo is bound (⑤)"
         assert ("no-op" in body or "no repo" in body or "not-yet-built" in body), (
@@ -563,7 +565,7 @@ class TestSixSectionScaffold:
         ws = tmp_path / "ws"
         (ws / "Projects").mkdir(parents=True)
         manager = SwarmWorkspaceManager()
-        await manager.create_project(project_name="NumTree", workspace_path=str(ws))
+        await manager.create_project(project_name="NumTree", workspace_path=str(ws), source="user")
         pdir = ws / "Projects" / "NumTree"
 
         # ② the 4 canonical docs live UNDER 2-understanding/, not at root.

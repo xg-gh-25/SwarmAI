@@ -44,6 +44,12 @@ ENDED = "2026-11-02T10:00:00Z"
 OUT_FILE = f"Outputs/{DID}/report.md"
 
 
+def _request(caller):
+    """A request as CallerIdentityMiddleware leaves it: only its caller is read."""
+    from types import SimpleNamespace
+    return SimpleNamespace(state=SimpleNamespace(caller=caller))
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -234,8 +240,9 @@ def test_the_route_pulls_once_before_settling_without_files(env, monkeypatch):
         return {"result_error": "hive_not_running"}
     monkeypatch.setattr(swarm_out, "run_row", run_row)
     monkeypatch.setattr(swarm_out, "refresh_result", refresh)
+    from core.caller_identity import Caller
     out = asyncio.run(route.run_settle_without_files(
-        DID, route.ActorBody(by="agent", session=SID, why="its Hive is gone")))
+        DID, route.ActorBody(session=SID, why="its Hive is gone"), _request(Caller("agent", SID))))
     assert pulls == [DID] and out == {"skipped": [OUT_FILE], "pulled": False}
 
 
@@ -464,8 +471,9 @@ def test_rewake_is_bounded_then_one_needs_you_item(env, monkeypatch):
 
 # ── what the review found ────────────────────────────────────────────────────
 
-def test_the_adopt_route_checks_whoever_the_body_says_it_is(env, monkeypatch):
+def test_the_adopt_route_checks_its_caller_not_what_the_body_says(env, monkeypatch):
     from fastapi import HTTPException
+    from core.caller_identity import PERSON, Caller
     from routers import swarm_out as route
     rows, kept, _p = env
     r = _gone_owner_row(env)
@@ -473,13 +481,18 @@ def test_the_adopt_route_checks_whoever_the_body_says_it_is(env, monkeypatch):
     async def run_row(d):
         return r
     monkeypatch.setattr(swarm_out, "run_row", run_row)
-    for body in (route.ActorBody(by="person", session=SID2, why="mine now"),
-                 route.ActorBody(by="agent", session=None, why="mine now")):
+    # the person never adopts (whatever the body's by says); a caller with no session
+    # cannot; an agent names no session but its own
+    for caller, body in ((PERSON, route.ActorBody(by="person", session=SID2, why="mine now")),
+                         (PERSON, route.ActorBody(by="agent", session=SID2, why="mine now")),
+                         (Caller("job", "job-x"), route.ActorBody(by="agent", session=None, why="mine now")),
+                         (Caller("agent", SID), route.ActorBody(by="agent", session=SID2, why="mine now"))):
         with pytest.raises(HTTPException) as e:
-            asyncio.run(route.run_adopt(DID, body))
+            asyncio.run(route.run_adopt(DID, body, _request(caller)))
         assert e.value.status_code == 403
         assert swarm_run.adopted(DID) is None
-    out = asyncio.run(route.run_adopt(DID, route.ActorBody(by="agent", session=SID2, why="its session was closed")))
+    out = asyncio.run(route.run_adopt(DID, route.ActorBody(session=SID2, why="its session was closed"),
+                                      _request(Caller("agent", SID2))))
     assert out == {"adopted": True, "from_session": "gone"} and swarm_run.adopted(DID) == SID2
 
 
@@ -547,6 +560,7 @@ def test_a_truncated_decision_is_never_answered_by_the_agent(hive):
 
 def test_the_route_refuses_a_result_the_pull_replaced(env, monkeypatch):
     from fastapi import HTTPException
+    from core.caller_identity import Caller
     from routers import swarm_out as route
     rows, kept, _p = env
     r = _annotated(_files_only(env), kept)
@@ -560,5 +574,6 @@ def test_the_route_refuses_a_result_the_pull_replaced(env, monkeypatch):
     monkeypatch.setattr(swarm_out, "run_row", run_row)
     monkeypatch.setattr(swarm_out, "refresh_result", refresh)
     with pytest.raises(HTTPException) as e:
-        asyncio.run(route.run_settle_without_files(DID, route.ActorBody(by="agent", session=SID, why="w")))
+        asyncio.run(route.run_settle_without_files(DID, route.ActorBody(session=SID, why="w"),
+                                                   _request(Caller("agent", SID))))
     assert e.value.status_code == 400 and "files_skipped" not in st.load(DID)

@@ -351,21 +351,22 @@ class PermissionManager:
                     self._pending_requests.pop(request_id, None)
             self._drop_prompt(request_id)
 
-    def pop_decided_by(self, request_id: str) -> str:
-        """Who made the decision the gate just received: ``host`` or ``person``."""
-        return self._decided_by.pop(request_id, None) or "person"
+    def pop_decided_by(self, request_id: str) -> "str | None":
+        """Who made the decision the gate just received: ``person`` or ``host``; None when
+        nothing was recorded (never read as the person's)."""
+        return self._decided_by.pop(request_id, None)
 
-    def set_permission_decision(self, request_id: str, decision: str, by: str = "person") -> None:
-        """Set the permission decision and signal waiting tasks. *by*: who decided
-        (``host``: on a Hive, the agent that dispatched the run, design
-        2026-10-31-hive-approvals §2.4), kept with the decision for the gate that waits
-        (``pop_decided_by``), so it never outlives the decision it belongs to."""
+    def set_permission_decision(self, request_id: str, decision: str, by: str) -> None:
+        """Set the permission decision and signal waiting tasks. *by* (required): who
+        decided, ``person`` (a caller the route checked, ``session_router``) or ``host``
+        (on a Hive, the agent that dispatched the run, design 2026-10-31-hive-approvals
+        §2.4); kept with the decision for the gate that waits (``pop_decided_by``), so it
+        never outlives the decision it belongs to. Anything else is a ValueError."""
+        if by not in ("person", "host"):
+            raise ValueError(f"a permission decision is the person's or the host's, not {by!r}")
         self._permission_results[request_id] = decision
         if request_id in self._permission_events:
-            if by == "host":
-                self._decided_by[request_id] = "host"
-            else:
-                self._decided_by.pop(request_id, None)
+            self._decided_by[request_id] = by
             self._permission_events[request_id].set()
         else:
             # No waiter — clean up immediately to prevent memory leak

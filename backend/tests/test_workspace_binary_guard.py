@@ -25,6 +25,16 @@ BINARY = bytes(range(256)) * 8  # NULs and invalid UTF-8
 
 
 @pytest.fixture
+def client():
+    """The full app, every request carrying the person's caller key (a write without a
+    caller is refused 401 by ``CallerIdentityMiddleware``)."""
+    from core import caller_identity
+    from main import app
+    with TestClient(app, headers={caller_identity.HEADER: caller_identity.start_person()}) as c:
+        yield c
+
+
+@pytest.fixture
 def tmp_ws(tmp_path, monkeypatch):
     workspace = tmp_path / "SwarmWS"
     workspace.mkdir()

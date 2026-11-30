@@ -111,6 +111,15 @@ class TestInstallDaemonEndpoint:
             resp = client.post("/api/system/install-daemon")
             assert resp.status_code == 500
 
+    def test_an_agent_cannot_install_the_daemon(self, client):
+        from core import caller_identity
+        agent = {caller_identity.HEADER: caller_identity.agent_key("sess-install-daemon-test")}
+        with patch("routers.system.sys.platform", "darwin"), \
+             patch("routers.system._run_install_daemon") as mock_install:
+            resp = client.post("/api/system/install-daemon", headers=agent)
+            assert resp.status_code == 403, resp.text
+            mock_install.assert_not_called()
+
     def test_macos_only(self, client):
         """On non-macOS, endpoint returns 400."""
         with patch("routers.system.sys.platform", "linux"):
@@ -147,6 +156,9 @@ def client():
     try:
         # NOTE: deliberately NOT `with TestClient(...)` — the context-manager form
         # triggers lifespan startup. A bare TestClient serves routes without it.
-        yield TestClient(main.app)
+        # the App's caller key: install-daemon is the person's (caller_policy.person_only)
+        from core import caller_identity
+        yield TestClient(main.app,
+                         headers={caller_identity.HEADER: caller_identity.start_person()})
     finally:
         main._startup_complete = original

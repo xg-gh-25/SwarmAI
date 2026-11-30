@@ -262,8 +262,10 @@ async def test_the_hives_chat_advances_the_pin_and_the_live_hooks_read_it(async_
     async def no_hive(sid):
         return False
     monkeypatch.setattr("core.swarm_out_remote.is_dispatched_hive_session", no_hive)
+    from core import caller_identity
     body = {"agent_id": "default", "message": "fix", "session_id": "s-live",
             "project_agent": {"execution": new["execution"]}}
+    async_client.headers[caller_identity.HEADER] = caller_identity.start_person()   # the person's UI
     r = await async_client.post("/api/chat/stream", json=body)
     assert r.status_code == 200
     assert got == [("s-live", new["execution"])] and ctx[pas.PIN_KEY] == new

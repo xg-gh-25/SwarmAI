@@ -1,11 +1,11 @@
-"""Caller credentials, step 1 (log only): the key registry, the identity middleware, the counts.
+"""Caller credentials: the key registry, the identity middleware, the counts.
 
 Questions these tests answer:
 
 - does every credential class resolve to its own Caller, and nothing else (unknown,
   malformed, too long, revoked) resolve at all?
 - does CallerIdentityMiddleware put the right Caller in ``request.state.caller`` for each
-  class and ``none`` without one, while never answering or refusing a request itself?
+  class and ``none`` without one, and answer a write with no credential itself (401)?
 - are requests counted per route template, method and kind, with no key material, and do
   the counts survive a failed write?
 - does the report list the unsafe-method routes reached with no credential?
@@ -203,7 +203,7 @@ def fresh_log(monkeypatch):
     return log
 
 
-def test_middleware_sets_caller_per_class_and_never_rejects(fresh_log):
+def test_middleware_sets_caller_per_class_and_refuses_keyless_writes(fresh_log):
     person = caller_identity.start_person()
     agent = caller_identity.agent_key("sess-A")
     job = caller_identity.issue_job("job-7")
@@ -220,22 +220,29 @@ def test_middleware_sets_caller_per_class_and_never_rejects(fresh_log):
         for headers, want in cases:
             for method in ("GET", "POST", "DELETE"):
                 r = client.request(method, "/w/1", headers=headers)
+                if want["kind"] == "none" and method != "GET":
+                    # a write with no credential (or a key this daemon did not issue)
+                    assert r.status_code == 401, (method, headers.keys(), r.text)
+                    assert HEADER in r.json()["detail"]
+                    continue
                 assert r.status_code == 200, (method, headers.keys(), r.text)
                 assert r.json() == want
-        # a route's own answer is passed on untouched: the middleware never answers itself
-        r = client.post("/boom", headers={HEADER: "nope"})
+        # a route's own answer is passed on untouched
+        r = client.post("/boom", headers={HEADER: agent})
         assert r.status_code == 418 and r.json() == {"route": "answered"}
         # a 404 is the router's, counted under one bucket
-        assert client.post("/missing").status_code == 404
+        assert client.post("/missing", headers={HEADER: agent}).status_code == 404
     finally:
         caller_identity.revoke(job)
     snap = fresh_log.snapshot()
     assert snap["POST /w/{item}"]["person"] == 1
     assert snap["POST /w/{item}"]["agent"] == 1
-    assert snap["DELETE /w/{item}"]["none"] == 3
-    assert snap["DELETE /w/{item}"][BAD_KEY] == 2
-    assert snap["POST /boom"] == {"none": 1, BAD_KEY: 1}
-    assert snap["POST <unmatched>"] == {"none": 1}
+    assert snap["GET /w/{item}"]["none"] == 3
+    assert snap["GET /w/{item}"][BAD_KEY] == 2
+    # refused before routing: counted under the unmatched bucket, with the bad keys
+    assert snap["DELETE <unmatched>"] == {"none": 3, BAD_KEY: 2}
+    assert snap["POST /boom"] == {"agent": 1}
+    assert snap["POST <unmatched>"]["agent"] == 1
     dumped = json.dumps(snap)
     for key in (person, agent, job):
         assert key not in dumped

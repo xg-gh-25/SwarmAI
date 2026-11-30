@@ -149,7 +149,7 @@ def test_curated_categories_not_archived(kdir: Path):
 # ── 6. archive MOVES raw logs to Archives/ (reversible) ──────────────────────
 def test_archive_moves_raw_logs_into_archives(kdir: Path):
     src = _write(kdir / "JobResults" / "2026-01-01-run.md", content="DAY", age_days=OLD_LOG_DAYS + 5)
-    result = apply_action(kdir, "archive_old_logs", ["JobResults/2026-01-01-run.md"])
+    result = apply_action(kdir, "archive_old_logs", ["JobResults/2026-01-01-run.md"], actor="user")
     assert result["status"] == "success" and result["applied"] == 1
     assert result["bytes"] == 3
     assert not src.exists()
@@ -163,7 +163,7 @@ def test_archive_action_refuses_what_the_scan_would_not_propose(kdir: Path):
     index = _write(kdir / "JobResults" / ".job-results.jsonl", age_days=OLD_LOG_DAYS + 5)
     day = _write(kdir / "DailyActivity" / "2026-01-01.md", age_days=OLD_LOG_DAYS + 5)
     result = apply_action(kdir, "archive_old_logs",
-                          ["JobResults/today.md", "JobResults/.job-results.jsonl", "DailyActivity/2026-01-01.md"])
+                          ["JobResults/today.md", "JobResults/.job-results.jsonl", "DailyActivity/2026-01-01.md"], actor="user")
     assert result["applied"] == 0 and len(result["errors"]) == 3
     assert young.exists() and index.exists() and day.exists()
 
@@ -171,7 +171,7 @@ def test_archive_action_refuses_what_the_scan_would_not_propose(kdir: Path):
 def test_archive_refuses_a_path_that_is_not_a_raw_log(kdir: Path):
     note = _write(kdir / "Notes" / "keep.md", age_days=OLD_LOG_DAYS + 5)
     lock = _write(kdir / "JobResults" / "x.md.lock", content="", age_days=OLD_LOG_DAYS + 5)
-    result = apply_action(kdir, "archive_old_logs", ["Notes/keep.md", "JobResults/x.md.lock"])
+    result = apply_action(kdir, "archive_old_logs", ["Notes/keep.md", "JobResults/x.md.lock"], actor="user")
     assert result["applied"] == 0 and len(result["errors"]) == 2
     assert note.exists() and lock.exists()
 
@@ -180,11 +180,11 @@ def test_archive_refuses_a_path_that_is_not_a_raw_log(kdir: Path):
 def test_delete_requires_confirm(kdir: Path):
     empty = _write(kdir / "Notes" / "empty.md", content="")
     # without confirm → no-op
-    r1 = apply_action(kdir, "delete_empty", ["Notes/empty.md"], confirm=False)
+    r1 = apply_action(kdir, "delete_empty", ["Notes/empty.md"], confirm=False, actor="user")
     assert r1["status"] == "confirm_required"
     assert empty.exists()  # untouched
     # with confirm → deleted
-    r2 = apply_action(kdir, "delete_empty", ["Notes/empty.md"], confirm=True)
+    r2 = apply_action(kdir, "delete_empty", ["Notes/empty.md"], confirm=True, actor="user")
     assert r2["status"] == "success"
     assert r2["applied"] == 1
     assert not empty.exists()
@@ -193,7 +193,7 @@ def test_delete_requires_confirm(kdir: Path):
 # ── 8. traversal guard ───────────────────────────────────────────────────────
 def test_traversal_path_rejected(kdir: Path, tmp_path: Path):
     outside = _write(tmp_path / "secret.txt", content="")
-    result = apply_action(kdir, "delete_empty", ["../secret.txt"], confirm=True)
+    result = apply_action(kdir, "delete_empty", ["../secret.txt"], confirm=True, actor="user")
     assert outside.exists()  # NEVER touched
     assert result["applied"] == 0
     assert any("outside Knowledge" in e for e in result["errors"])
@@ -202,7 +202,7 @@ def test_traversal_path_rejected(kdir: Path, tmp_path: Path):
 # ── 9. stale path skipped (not an error) ─────────────────────────────────────
 def test_stale_path_skipped(kdir: Path):
     # path in the report but already gone → skipped, not errored
-    result = apply_action(kdir, "archive_old_logs", ["JobResults/already-gone.md"])
+    result = apply_action(kdir, "archive_old_logs", ["JobResults/already-gone.md"], actor="user")
     assert result["status"] == "success"
     assert result["applied"] == 0
     assert result["skipped"] == 1
@@ -215,7 +215,7 @@ def test_archive_never_clobbers(kdir: Path):
                       content="ARCHIVED-ORIGINAL")
     src = _write(kdir / "JobResults" / "run.md",
                  content="INCOMING", age_days=OLD_LOG_DAYS + 5)
-    result = apply_action(kdir, "archive_old_logs", ["JobResults/run.md"])
+    result = apply_action(kdir, "archive_old_logs", ["JobResults/run.md"], actor="user")
     assert result["applied"] == 1
     assert not src.exists()
     assert existing.read_text() == "ARCHIVED-ORIGINAL"

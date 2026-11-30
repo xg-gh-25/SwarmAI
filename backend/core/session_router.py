@@ -42,6 +42,7 @@ from .session_unit import SessionState, SessionUnit
 from .turn_phase import PREPARING as TURN_PHASE_PREPARING, turn_phase_event
 
 if TYPE_CHECKING:
+    from .caller_identity import Caller
     from .prompt_builder import PromptBuilder
     from .app_config_manager import AppConfigManager
 
@@ -6528,11 +6529,32 @@ class SessionRouter:
 
     async def continue_with_answer(
         self, session_id: str, answer: str,
-        tool_use_id: str | None = None, answered_by: str = "person",
+        tool_use_id: str | None = None, *, caller: "Caller",
     ) -> AsyncIterator[dict]:
-        """Continue a turn with the user's answer, published to the session hub.
+        """The person answers a question card (``routers/chat.py`` answer-question,
+        ``core/task_manager`` for a background task's pending question): *caller* must be
+        the person (``caller_identity.require_person``: an agent, a job, the system or none
+        raises NotThePerson before anything is delivered). Recorded as the person's.
+        Code that is not an HTTP request (the Swarm Out bridge, the channel gateway)
+        uses :meth:`answer_in_code` with its own label."""
+        from core import caller_identity
+        caller_identity.require_person(caller, "answering a question card")
+        async for ev in self.answer_in_code(session_id, answer, tool_use_id,
+                                            answered_by="person"):
+            yield ev
+
+    async def answer_in_code(
+        self, session_id: str, answer: str,
+        tool_use_id: str | None = None, *, answered_by: str,
+    ) -> AsyncIterator[dict]:
+        """Continue a turn with an answer, published to the session hub. *answered_by*
+        (required): ``person`` (checked by :meth:`continue_with_answer`, or the Host's
+        word on a Hive through the bridge file it wrote), ``host`` (on a Hive, the agent
+        that dispatched the run) or ``auto`` (a channel's unattended pick).
 
         No unit → the SESSION_NOT_FOUND reply goes to the caller only (no turn)."""
+        if answered_by not in ("person", "host", "auto"):
+            raise ValueError(f"an answer is the person's, the host's or automatic, not {answered_by!r}")
         row_key = self._continuation_client_id(session_id)
         writer = TurnWriter(self, session_id, row_key=self._continuation_row_key(session_id),
                             label="answer")
@@ -6553,8 +6575,8 @@ class SessionRouter:
 
     async def _continue_with_answer_impl(
         self, session_id: str, answer: str,
-        tool_use_id: str | None = None, answered_by: str = "person",
-        *, writer: TurnWriter,
+        tool_use_id: str | None = None,
+        *, answered_by: str, writer: TurnWriter,
     ) -> AsyncIterator[dict]:
         """Delegate to SessionUnit.continue_with_answer().
 
@@ -6565,6 +6587,7 @@ class SessionRouter:
             answer: JSON-encoded answer text.
             tool_use_id: The AskUserQuestion tool_use block ID so the CLI
                 links this response back to the correct tool call.
+            answered_by: who answered (``answer_in_code``).
         """
         unit = self.get_unit(session_id)
         if unit is None:
@@ -6595,12 +6618,29 @@ class SessionRouter:
             yield event
 
     async def continue_with_cmd_permission(
-        self, session_id: str, request_id: str, allowed: bool, by: str = "person",
+        self, session_id: str, request_id: str, allowed: bool, *, caller: "Caller",
+    ) -> AsyncIterator[dict]:
+        """The person approves or denies a dangerous or off-machine action
+        (``routers/chat.py`` cmd-permission-continue): *caller* must be the person
+        (``caller_identity.require_person``; anyone else raises NotThePerson before the
+        decision reaches the hook). The Swarm Out bridge, which is no request, uses
+        :meth:`permission_in_code`."""
+        from core import caller_identity
+        caller_identity.require_person(caller, "approving or denying an action")
+        async for ev in self.permission_in_code(session_id, request_id, allowed, by="person"):
+            yield ev
+
+    async def permission_in_code(
+        self, session_id: str, request_id: str, allowed: bool, *, by: str,
     ) -> AsyncIterator[dict]:
         """Continue a turn after a permission decision, published to the session hub.
-        *by*: who decided (``host`` from the Swarm Out bridge, else the person).
+        *by* (required): ``person`` (checked by :meth:`continue_with_cmd_permission`, or the
+        Host's word on a Hive through its bridge file) or ``host`` (on a Hive, the agent
+        that dispatched the run).
 
         No unit → the SESSION_NOT_FOUND reply goes to the caller only (no turn)."""
+        if by not in ("person", "host"):
+            raise ValueError(f"a permission decision is the person's or the host's, not {by!r}")
         row_key = self._continuation_client_id(session_id)
         writer = TurnWriter(self, session_id, row_key=self._continuation_row_key(session_id),
                             label="permission")
@@ -6620,7 +6660,7 @@ class SessionRouter:
 
     async def _continue_with_cmd_permission_impl(
         self, session_id: str, request_id: str, allowed: bool,
-        *, writer: TurnWriter, by: str = "person",
+        *, writer: TurnWriter, by: str,
     ) -> AsyncIterator[dict]:
         """Delegate to SessionUnit.continue_with_permission().
 
@@ -6638,8 +6678,7 @@ class SessionRouter:
         # The unit records the decision on the stored prompt once the hook has
         # it (core/permission_prompt) -- never for a decision that went nowhere.
         # Row key: the originating turn's client_id, as in continue_with_answer.
-        async for event in unit.continue_with_permission(
-                request_id, allowed, **({"by": "host"} if by == "host" else {})):
+        async for event in unit.continue_with_permission(request_id, allowed, by=by):
             for _extra in await writer.write(
                 event, files=self._turn_files_of(unit), changes=getattr(unit, "_turn_changes", None),
             ):

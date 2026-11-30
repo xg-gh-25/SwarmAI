@@ -12,8 +12,8 @@ Design: ``docs/design/2026-11-20-inbox.md`` §4 ("加一个渠道"). The routes 
   each bounded by ``PROBE_TIMEOUT_S``, and one probe per server configuration at a time
   (concurrent requests share it). The answer is kept ``CACHE_TTL_S``, failures too, so
   opening the settings page does not start every server each time. Entries already added
-  are marked with their source id. The route needs ``X-Swarm-User-Action``: it starts
-  processes, so a web page must not be able to trigger it.
+  are marked with their source id. The route is a read (no caller check); what bounds the
+  processes it starts is the concurrency limit, the timeout and the cache above.
 - **Adding a source** (``add``) stores a row only after the source's own ``whoami``
   succeeded. Secrets given with the request (the Slack user token, the IMAP password) are
   stored in the OS credential store under the new source id first, because ``whoami``

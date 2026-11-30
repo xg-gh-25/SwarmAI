@@ -7,16 +7,19 @@ a single launchd plist (`com.swarmai.scheduler`).
 
 ## Tool — REST API (preferred)
 
+`"$SWARM_BACKEND_BIN" api` calls the local daemon and sends this session's caller
+credential itself (a write without one is refused): exit 0 on success, 1 with
+`HTTP <status>: <reason>` on stderr, 2 when the daemon is not running.
+
 ```bash
 # List all jobs with status
-curl -s http://localhost:PORT/api/jobs/ | "$SWARM_BACKEND_BIN" py -m json.tool
+"$SWARM_BACKEND_BIN" api GET /api/jobs/ | "$SWARM_BACKEND_BIN" py -m json.tool
 
 # Force-run a specific job
-curl -s -X POST http://localhost:PORT/api/jobs/run \
-  -H "Content-Type: application/json" -d '{"job_id":"weekly-maintenance"}'
+"$SWARM_BACKEND_BIN" api POST /api/jobs/run --json '{"job_id":"weekly-maintenance"}'
 
 # Scheduler status overview
-curl -s http://localhost:PORT/api/jobs/status | "$SWARM_BACKEND_BIN" py -m json.tool
+"$SWARM_BACKEND_BIN" api GET /api/jobs/status | "$SWARM_BACKEND_BIN" py -m json.tool
 ```
 
 ## Tool — CLI (when backend unavailable)

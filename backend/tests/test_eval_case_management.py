@@ -241,28 +241,6 @@ def test_assertions_read_back_so_an_edit_does_not_wipe_them(svc):
     assert svc.get_case_detail("OFF_ASSERT")["assertions"] == ["reply_cjk"]
 
 
-def test_write_endpoints_take_json_only(svc, monkeypatch):
-    """A cross-site page can POST a body with no content type without a CORS
-    preflight; those endpoints run or store commands, so they refuse it."""
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    import json as _json
-    import routers.eval as eval_router
-
-    monkeypatch.setattr(eval_router, "get_eval_service", lambda: svc)
-    app = FastAPI()
-    app.include_router(eval_router.router, prefix="/api/eval")
-    client = TestClient(app)
-    raw = _json.dumps(_quick("QC_CSRF")).encode()
-    for method, url in (("POST", "/api/eval/golden-set/try"), ("POST", "/api/eval/golden-set"),
-                        ("PUT", "/api/eval/golden-set/QC_CSRF"), ("POST", "/api/eval/calibration")):
-        r = client.request(method, url, content=raw, headers={"content-type": "text/plain"})
-        assert r.status_code == 415, (method, url, r.status_code)
-        r = client.request(method, url, content=raw)  # no content type at all
-        assert r.status_code == 415, (method, url, r.status_code)
-    assert svc.get_case_detail("QC_CSRF") is None
-
-
 def test_stamp_dry_run_reports_what_the_real_run_would_reject(svc):
     from scripts.stamp_golden_cases import stamp_all
     svc._cases.append({**_quick("QC_STALE", neg_prints="OK"), "_origin": "private",

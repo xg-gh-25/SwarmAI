@@ -151,7 +151,7 @@ def test_the_session_job_thread_survives_a_failing_recovery(cdf_env, monkeypatch
 
 def test_an_installed_package_file_cannot_leave_its_project(cdf_env, monkeypatch):
     from fastapi import HTTPException
-    from tests.test_cdf_launch_explorer import api_ws
+    from tests.test_cdf_launch_explorer import PERSON_HTTP, api_ws
     api, ws = api_ws.__wrapped__(cdf_env, monkeypatch)
     pkg = ws / "Projects/Pkg"
     (pkg / ".swarmai").mkdir(parents=True)
@@ -166,13 +166,13 @@ def test_an_installed_package_file_cannot_leave_its_project(cdf_env, monkeypatch
     for dest in ("Projects/Mine/2-understanding/TECH.md", "Projects/Other/2-understanding/TECH.md"):
         with pytest.raises(HTTPException) as exc:
             asyncio.run(api.rename_item(api.FolderRenameRequest(
-                old_path="Projects/Pkg/2-understanding/TECH.md", new_path=dest)))
+                old_path="Projects/Pkg/2-understanding/TECH.md", new_path=dest), http=PERSON_HTTP))
         assert exc.value.status_code == 409 and (pkg / "2-understanding/TECH.md").exists()
 
 
 def test_a_rename_refuses_a_change_made_after_the_copy(cdf_env, monkeypatch):
     from fastapi import HTTPException
-    from tests.test_cdf_launch_explorer import api_ws
+    from tests.test_cdf_launch_explorer import PERSON_HTTP, api_ws
     import core.ingestion.api as ingestion_api
     api, ws = api_ws.__wrapped__(cdf_env, monkeypatch)
     note = ws / "Knowledge/Notes/a.md"
@@ -189,7 +189,7 @@ def test_a_rename_refuses_a_change_made_after_the_copy(cdf_env, monkeypatch):
     monkeypatch.setattr(ingestion_api, "apply_user_edit", edit)
     with pytest.raises(HTTPException) as exc:
         asyncio.run(api.rename_item(api.FolderRenameRequest(
-            old_path="Knowledge/Notes/a.md", new_path="Knowledge/Notes/b.md")))
+            old_path="Knowledge/Notes/a.md", new_path="Knowledge/Notes/b.md"), http=PERSON_HTTP))
     assert exc.value.status_code == 409 and note.read_text() == "changed after the copy\n"
 
 

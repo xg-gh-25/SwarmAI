@@ -38,7 +38,7 @@ def test_publish_makes_a_live_open_prompt_and_reading_takes_nothing():
 
 def test_decision_takes_the_prompt_off_the_board():
     pm.publish_prompt(SID, _item("p2"))
-    pm.set_permission_decision("p2", "deny")
+    pm.set_permission_decision("p2", "deny", "person")
     assert pm.open_prompts(SID) == []
 
 
@@ -57,7 +57,7 @@ async def test_request_decision_returns_the_decision_and_cleans_up():
     task = asyncio.ensure_future(pm.request_decision(SID, _item("p4")))
     await asyncio.sleep(0)
     assert [i["requestId"] for i in pm.open_prompts(SID)] == ["p4"]
-    pm.set_permission_decision("p4", "approve")
+    pm.set_permission_decision("p4", "approve", "person")
     assert await asyncio.wait_for(task, 2) == "approve"
     assert pm.open_prompts(SID) == [] and not pm.has_live_waiter("p4")
 
@@ -78,7 +78,7 @@ def test_question_is_open_while_its_waiter_is_unanswered():
         pm.publish_prompt(SID, {"kind": "ask_user_question", "sessionId": SID,
                                 "tool_use_id": "tu_q", "questions": []})
         assert [i["tool_use_id"] for i in pm.open_prompts(SID)] == ["tu_q"]
-        aqm.set_answer("tu_q", {"a": "b"})
+        aqm.set_answer("tu_q", {"a": "b"}, "person")
         assert pm.open_prompts(SID) == []
     finally:
         aqm.discard_waiter("tu_q")

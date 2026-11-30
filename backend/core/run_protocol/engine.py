@@ -22,7 +22,10 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
+
+if TYPE_CHECKING:  # the annotation only; core.caller_identity is imported where it is used
+    from core.caller_identity import Caller
 
 from core import run_worktree
 from core.doc_paths import is_doc_path, is_test_path
@@ -2010,13 +2013,16 @@ class RunEngine:
 
     @_one_operation
     def answer_decision(self, *, request_id: str, option_id: str,
-                        by: str = "person") -> dict[str, Any]:
+                        by: str) -> dict[str, Any]:
         """Record the answer to the pending decision. Called only from the daemon (the
-        chat question card or the dashboard decision card); the agent's CLI has no answer
-        command. ``by="host"``: on a Hive, the agent that dispatched this run answered it
+        chat question card or the dashboard decision card, each after a caller check:
+        core/pipeline_human); the agent's CLI has no answer command. *by* (required):
+        ``person``, or ``host``: on a Hive, the agent that dispatched this run answered it
         through the bridge (design 2026-10-31-hive-approvals §2.4): logged as
         ``host_answer``, never as the person's."""
         from core.run_protocol import decision
+        if by not in ("person", "host"):
+            raise EngineError(f"a decision is answered by the person or the host, not {by!r}")
         state = self.projection()
         if state["status"] != "awaiting_human" or state.get("pending_decision") != request_id:
             raise EngineError("decision answer is not for the current pending decision")
@@ -2471,23 +2477,28 @@ class RunEngine:
                 "action": action, "state": self.projection()}
 
     @_one_operation
-    def confirm_landed_by_person(self, commits: Mapping[str, str]) -> dict[str, Any]:
-        """A person confirms from the dashboard (``POST /api/pipelines/{id}/confirm-landed``,
-        a route only the App calls: run_owner_gate refuses it from a command) that this
-        abandoned run's change is on main as *commits*, where the engine could not show it.
+    def confirm_landed_by_person(self, commits: Mapping[str, str], *,
+                                 caller: "Caller") -> dict[str, Any]:
+        """A person confirms from the dashboard (``POST /api/pipelines/{id}/confirm-landed``)
+        that this abandoned run's change is on main as *commits*, where the engine could not
+        show it. *caller* must be the person (``caller_identity.require_person`` raises
+        NotThePerson for anyone else, before anything is written).
         The same records as the chat path, in one operation: the ``confirm_landed``
         land_request, the person's ``auth`` (``landing.approve_from_event``, as the
         daemon writes it after an approval in chat), its consumption, and the
         ``landed_as`` bound to the request, so the rescue is counted the same way
         (core.run_interventions). Raises EngineError for what nobody can confirm (a run
         not abandoned or already recorded, a commit not on its branch)."""
+        from core import caller_identity
         from core.run_protocol import landing
+        caller_identity.require_person(caller, "confirming a run's landing")
         prepared = self.prepare_authorized_action(action="confirm_landed",
                                                   target=json.dumps(dict(commits)))
         request = prepared["request"]
         request_id, bindings = request["request_id"], request["bindings"]
         now = time.time()
-        landing.approve_from_event(self.store, request_id, now=now, at=_now())
+        landing.approve_from_event(self.store, request_id, now=now, at=_now(),
+                                   authorized_by="person")
         try:
             landing.consume_authorization(self.store, request_id, session_id=self.owner_session(),
                                           bindings=bindings, at=_now(), now=now)

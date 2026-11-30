@@ -24,6 +24,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from core import swarm_out, swarm_out_settle as st
+from tests.caller_helpers import with_caller
 
 DID = "so_bbbbbbbbbbbb"
 SID = "sess-r1"
@@ -302,11 +303,12 @@ def proxy(world, monkeypatch):
         return None
     monkeypatch.setattr(session_manager, "get_session", none)
     app = FastAPI()
+    with_caller(app)                                         # the person, from the App
     app.include_router(remote_router.router, prefix="/api/swarm-out/remote")
     return TestClient(app), seen
 
 
-H = {"Content-Type": "application/json", "X-Swarm-User-Action": "1"}
+H = {"Content-Type": "application/json"}
 
 
 def test_the_proxy_forwards_nothing_of_a_discarded_run(proxy):
@@ -386,12 +388,13 @@ def test_the_command_routes_answer_and_validate(world, monkeypatch):
     from routers.swarm_out import router
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
     app = FastAPI()
+    with_caller(app)                                         # the person, from the App
     app.include_router(router, prefix="/api/swarm-out")
     c = TestClient(app)
     base = f"/api/swarm-out/runs/{DID}"
     assert c.post(f"{base}/rerun", json={"text": ""}).status_code == 422
-    # the panel's commands are the person's (core/swarm_out_actor)
-    person = {"by": "person"}
+    # the panel's commands are the person's (core/swarm_out_actor: the caller is the person)
+    person = {}
     assert c.post(f"{base}/stop", json=person).json() == {"stopped": True}
     assert c.post(f"{base}/discard", json=person).json()["discarded"] is True
     r = c.post(f"{base}/stop", json=person)
@@ -473,7 +476,7 @@ def test_accepting_settles_now_not_at_the_next_look(world, monkeypatch):
     monkeypatch.setattr(swarm_out, "_refresh_soon", lambda: soon.append(1))
     monkeypatch.setattr(st, "set_verdict", lambda *a: {"ok": True})
     app = FastAPI()
+    with_caller(app)                                         # the person, from the App
     app.include_router(router, prefix="/api/swarm-out")
-    r = TestClient(app).post(f"/api/swarm-out/runs/{DID}/verdict", json={"value": "pass", "note": "", "ended_at": "x",
-                                                                                  "by": "person"})
+    r = TestClient(app).post(f"/api/swarm-out/runs/{DID}/verdict", json={"value": "pass", "note": "", "ended_at": "x"})
     assert r.status_code == 200 and soon == [1]

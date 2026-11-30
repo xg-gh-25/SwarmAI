@@ -20,6 +20,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from core.caller_identity import PERSON
+
 import core.session_manager  # noqa: F401
 import routers.chat  # noqa: F401
 from core import session_events
@@ -90,7 +92,7 @@ async def test_decision_stop_compaction_and_removal_are_published_with_their_rev
     unit = await _turn(r, sid, "local-f2", _gen(
         {"type": "cmd_permission_request", "requestId": "perm_f", "toolName": "Bash",
          "toolInput": {"command": "make clean"}, "reason": "x", "options": ["approve", "deny"]}))
-    await record_decision(sid, "perm_f", "approve")
+    await record_decision(sid, "perm_f", "approve", "person")
     last = _feed(hub, sid)[-1]
     assert last["type"] == "transcript_row" and last["rev"] == await db.transcript_rev(sid)
     assert any(b.get("decision") == "approve" for b in last["row"]["content"])
@@ -122,7 +124,8 @@ async def test_a_question_and_its_answer_are_stored(hub):
         yield {"type": "assistant", "content": [{"type": "text", "text": "took A"}], "model": "m"}
         yield {"type": "result", "sessionId": sid}
     unit.continue_with_answer = cont
-    async for _ in r.continue_with_answer(sid, json.dumps({"Which one?": "A"}), tool_use_id="toolu_q"):
+    async for _ in r.continue_with_answer(sid, json.dumps({"Which one?": "A"}), tool_use_id="toolu_q",
+                                           caller=PERSON):
         pass
     import routers.chat as chat_router
     import database

@@ -83,7 +83,7 @@ def test_a_finding_waiting_for_r2_can_be_accepted(tmp_path, monkeypatch):
                                      request_id="auth_wait")
     from core.run_protocol import findings, landing, request_ctx
     landing.approve_from_event(engine.store, "auth_wait", now=__import__("time").time(),
-                               at="2026-10-27T00:00:00Z")
+                               at="2026-10-27T00:00:00Z", authorized_by="person")
     with request_ctx.active(request_ctx.Request(session_id=SESSION)):
         engine.execute_authorized_action("auth_wait")
     rows = {row["canonical_id"]: row for row in findings.fold(rig.events(), engine.authority)}

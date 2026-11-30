@@ -5,24 +5,21 @@
     POST /api/context-staging/{id}/adopt    → 200 record | 403 | 404 | 409 conflict / not adoptable | 422 guard
     POST /api/context-staging/{id}/discard  → 200 record | 403 | 404 | 409 already adopted
 
-Both POSTs need ``X-Swarm-User-Action`` (the desktop app sends it): it is not a
-CORS-safelisted header, so a web page cannot send it without a preflight the daemon
-refuses, and so cannot adopt a staged change behind the person's back (403 otherwise).
+Both POSTs are the person's (``context_staging.adopt`` / ``discard`` check the request's
+caller, ``core.caller_identity.require_person``): an agent, a job or a request with no
+credential gets 403 (401 without a credential, from the middleware).
 
 The person's actions for a Needs You item (the chat card path is
 ``security_hooks.create_ask_question_gate`` → ``context_staging.record_card_answer``).
-An agent's Bash call to this route is not refused: no gate parses command text, and the
-daemon has no person-versus-agent authentication (an accepted known limit, module
-docstring of core.context_staging).
 """
 from __future__ import annotations
 
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
-from core import context_staging, executors
+from core import caller_identity, context_staging, executors
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +43,11 @@ def _one(record_id: str) -> dict[str, Any]:
     return _view(record)
 
 
-async def _act(fn, record_id: str) -> dict[str, Any]:
+async def _act(fn, record_id: str, caller) -> dict[str, Any]:
     from core.memory_guard import MemoryGuardError
+    caller_identity.require_person(caller, "deciding a staged context change")
     try:
-        record = await executors.run_nav(fn, record_id, actor="person")
+        record = await executors.run_nav(lambda: fn(record_id, caller=caller))
     except LookupError:
         raise HTTPException(status_code=404, detail="No such staged change")
     except (context_staging.StagedConflict, context_staging.NotAdoptable) as exc:
@@ -76,20 +74,11 @@ async def get_staged(record_id: str):
         raise HTTPException(status_code=404, detail="No such staged change")
 
 
-def _require_app(user_action: "str | None") -> None:
-    if not user_action:
-        raise HTTPException(status_code=403, detail="X-Swarm-User-Action required")
-
-
 @router.post("/{record_id}/adopt")
-async def adopt_staged(record_id: str,
-                       user_action: "str | None" = Header(default=None, alias="X-Swarm-User-Action")):
-    _require_app(user_action)
-    return await _act(context_staging.adopt, record_id)
+async def adopt_staged(record_id: str, request: Request):
+    return await _act(context_staging.adopt, record_id, caller_identity.of_request(request))
 
 
 @router.post("/{record_id}/discard")
-async def discard_staged(record_id: str,
-                         user_action: "str | None" = Header(default=None, alias="X-Swarm-User-Action")):
-    _require_app(user_action)
-    return await _act(context_staging.discard, record_id)
+async def discard_staged(record_id: str, request: Request):
+    return await _act(context_staging.discard, record_id, caller_identity.of_request(request))

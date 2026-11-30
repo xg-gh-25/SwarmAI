@@ -24,7 +24,9 @@ from fastapi.testclient import TestClient
 from core.bots import hosted, hosting, ledger, runner, runtime, store
 from core.bots.inputs import PersonalFact
 from core.carriers.base import SSH, TIER_WARM, Offer
+from core.caller_identity import HIVE, CallerRefused
 from routers import hive_bots
+from tests.caller_helpers import with_caller
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT, FakeUnit
 
@@ -40,8 +42,13 @@ def _no_home_checks_from_other_tests(monkeypatch):
 
 
 
-def _hive_app() -> FastAPI:
+def _hive_app(caller=HIVE) -> FastAPI:
+    """The machine's Hive API; every request is the Host's (*caller* ``hive``: the
+    hive.serve.bot_* routes are the Host's call, core/caller_policy), or, with
+    *caller* None, whoever the test's own middleware identifies."""
     app = FastAPI()
+    if caller is not None:
+        with_caller(app, caller)
     app.include_router(hive_bots.router, prefix="/api/hive")
     return app
 
@@ -250,8 +257,13 @@ def test_the_routes_are_behind_the_hive_credential(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "hive_user", "host", raising=False)
     monkeypatch.setattr(settings, "hive_pass_hash",
                         bcrypt.hashpw(b"host-pw", bcrypt.gensalt(4)).decode(), raising=False)
-    app = _hive_app()
+    from middleware.caller_identity import CallerIdentityMiddleware
+    from middleware.error_handler import caller_refused_handler
+    app = _hive_app(caller=None)
+    # as main.py: the caller is the class of the login HiveAuth verified
+    app.add_middleware(CallerIdentityMiddleware)
     app.add_middleware(hive_auth.HiveAuthMiddleware)
+    app.add_exception_handler(CallerRefused, caller_refused_handler)
     c = TestClient(app)
     good = {"Authorization": "Basic " + base64.b64encode(b"host:host-pw").decode()}
     bad = {"Authorization": "Basic " + base64.b64encode(b"host:guess").decode()}

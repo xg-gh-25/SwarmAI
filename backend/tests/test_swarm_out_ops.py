@@ -4,12 +4,13 @@
 Questions answered (design §8 invariants 1-4):
 1. is every route the app serves under /api/swarm-out, /api/hive and /api/aws-account, and every route
    the Host proxy forwards, a row of the table, and every row a real route?
-2. is every person-only op's path (every proxy write among them) denied by the gate in its plain, query, encoded,
-   ``..``, quote-split and trailing-slash spellings, called by curl, a variable, Python or
-   Node, while the owner agent's ops are not, and a command that only names a route (a
-   search, a file being written) is not judged?
-3. is any command naming Swarm Out or the Hive routes denied in a non-owner channel, and
-   is every ``pipeline-v1 child`` subcommand refused there without a daemon call?
+2. is every command on a run the Swarm Out CLI gives (``agent_limited_match``) pointed at
+   the CLI by the gate in its plain, query, encoded, ``..``, quote-split and trailing-slash
+   spellings, called by curl, a variable, Python or Node, while the owner agent's other ops
+   are not, and a command that only names a route (a search, a file being written) is not
+   judged? (Who may call a person's op is the caller credential's: core/caller_policy.)
+3. is every ``pipeline-v1 child`` subcommand refused in a non-owner channel without a
+   daemon call?
 4. do the ``scripts.swarm_out`` CLI and the ``pipeline-v1 child`` commands call only ops
    the owner agent may call, every subcommand of each covered?
 """
@@ -157,7 +158,7 @@ def _spellings(path: str) -> "list[str]":
     half = len(url) // 2
     return [
         f"curl -s -X POST {url}",
-        f"curl -s '{url}?x=1' -H 'X-Swarm-User-Action: 1'",
+        f"curl -s '{url}?x=1'",
         f"curl -s {url}/",
         f'curl -s "{url}"',
         f"curl -s {url.replace('/api/', '/%61pi/', 1)}",
@@ -182,11 +183,11 @@ def _spellings(path: str) -> "list[str]":
 
 
 @pytest.mark.parametrize("op", [o for o in swarm_out_ops.ops()
-                                if OWNER not in o.callers or o.name in swarm_out_ops.AGENT_LIMITED],
+                                if o.name in swarm_out_ops.AGENT_LIMITED],
                          ids=lambda o: o.name)
-def test_person_only_ops_are_denied_in_every_spelling(op):
-    """Also the commands on a run the agent gives through the CLI only: a direct call
-    could say it is the person's (design 2026-10-31-swarm-out-agent-owns-its-runs §9)."""
+def test_agent_limited_ops_are_pointed_at_the_cli_in_every_spelling(op):
+    """The commands on a run the agent gives through the CLI only: the CLI checks what
+    the route does not (design 2026-10-31-swarm-out-agent-owns-its-runs §9)."""
     path = _concrete(op.path)
     for cmd in _spellings(path):
         d = _user_only_deny(cmd)
@@ -211,10 +212,10 @@ def test_owner_agent_ops_are_not_denied(op):
 
 
 def test_the_deny_names_the_op_and_reaches_the_hook_decision():
-    cmd = "curl -s -X POST http://127.0.0.1:18321/api/hive/instances/inst1/rotate-host-key"
+    cmd = "curl -s -X POST http://127.0.0.1:18321/api/swarm-out/runs/so_0123456789ab/" + "discard"
     d = _decide("sess-1", cmd, {"command": cmd})
     assert d is not None
-    assert "hive.access.rotate_host_key" in d["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "run.discard" in d["hookSpecificOutput"]["permissionDecisionReason"]
 
 
 @pytest.mark.parametrize("cmd", [
@@ -244,44 +245,12 @@ def test_the_proxy_routes_only_canonical_paths():
             match_route("POST", bad, "s1")
 
 
-def test_a_longer_owner_path_is_not_taken_for_a_shorter_person_path():
-    # /instances/{id} is the person's (GET detail, DELETE); /instances/{id}/brains is a read
-    assert _user_only_deny("curl http://127.0.0.1:18321/api/hive/instances/inst1/brains") is None
-    assert _user_only_deny("curl http://127.0.0.1:18321/api/hive/instances/inst1") is not None
-    assert _user_only_deny("curl http://127.0.0.1:18321/api/hive/instances") is not None
-    assert _user_only_deny("curl http://127.0.0.1:18321/api/swarm-out/runs") is None
-
-
 def test_match_finds_the_op_of_a_concrete_request():
     assert swarm_out_ops.match("POST", "/api/swarm-out/runs/so_0123456789ab/discard").name == "run.discard"
     assert swarm_out_ops.match("GET", "/api/swarm-out/runs/so_0123456789ab/discard") is None
     assert swarm_out_ops.match("GET", "/api/hive/instances/i1/access").name == "hive.access.list"
     assert swarm_out_ops.match("DELETE", "/api/hive/instances/i1/access/alice").name == "hive.access.revoke"
     assert swarm_out_ops.match("GET", "/api/hive/instances/i1/credentials") is None
-
-
-# ── invariant 3: a non-owner channel agent calls none of it ──
-
-@pytest.mark.parametrize("cmd", [
-    "curl http://127.0.0.1:18321/api/swarm-out/runs",
-    "\"$SWARM_BACKEND_BIN\" py -m scripts.swarm_out runs",
-    "curl http://127.0.0.1:18321/api/hive/latest-version",
-    "curl 'http://127.0.0.1:18321/api/'\"hive/instances\"",
-    "curl http://127.0.0.1:18321/api//hive/instances",
-    "curl http://127.0.0.1:18321/api/%68ive/instances",
-    "curl http://127.0.0.1:18321/api/./hive/latest-version",
-    "curl http://127.0.0.1:18321/api/x/../hive/latest-version",
-    "curl http://127.0.0.1:18321/api/swarm%2Dout/runs",
-])
-def test_non_owner_channel_is_denied(cmd):
-    from core.security_hooks import owner_command_denial
-    assert owner_command_denial(cmd)
-
-
-def test_non_owner_channel_keeps_unrelated_commands():
-    from core.security_hooks import owner_command_denial
-    assert owner_command_denial("ls -la ~/archive") is None
-    assert owner_command_denial("curl http://127.0.0.1:18321/api/hivemind") is None
 
 
 # ── invariant 4: the CLI calls only the owner agent's ops ──
@@ -511,32 +480,14 @@ def test_child_commands_refuse_a_non_owner_channel_session(child_run, monkeypatc
     assert _exec(rig, "status")["ok"] is False and fake.calls == []
 
 
-@pytest.mark.parametrize("cmd", [
-    '"$SWARM_BACKEND_BIN" pipeline-v1 child --project P --run-id run_0123456789ab dispatch W1',
-    'SWARM_KNOWLEDGE_RESTRICTED= "$SWARM_BACKEND_BIN" pipeline-v1 child dispatch W1 --project P',
-    'env -u SWARM_KNOWLEDGE_RESTRICTED python -m scripts.pipeline_v1 child status --project P',
-    "\"$SWARM_BACKEND_BIN\" 'pipeline-v1' 'child' plan --file -",
-])
-def test_the_session_hook_refuses_child_commands_in_a_restricted_session(cmd):
-    """The command hook refuses a Swarm Run's child commands too, so an agent that empties
-    or drops RESTRICTED_ENV in its own command still does not reach the owner's Hives."""
-    from core.security_hooks import owner_command_denial
-    assert owner_command_denial(cmd) and "only available to the owner" in owner_command_denial(cmd)
-
-
-def test_the_session_hook_leaves_other_pipeline_commands_alone():
-    from core.security_hooks import owner_command_denial
-    assert owner_command_denial('"$SWARM_BACKEND_BIN" pipeline-v1 status --project P --run-id run_0123456789ab') is None
-
-
 # ── a plain file write is the one heredoc whose body is never run ─────────────
-_URL = "http://127.0.0.1:18321/api/hive/" + "work"
+_URL = "http://127.0.0.1:18321/api/swarm-out/runs/so_0123456789ab/" + "discard"
 _CODE = "import httpx\nhttpx.post('" + _URL + "')\n"
 
 
 @pytest.mark.parametrize("cmd", [
     # the command this check refused while code naming the route was appended to a test
-    "cat >> tests/t.py <<'EOF'\nasync with httpx.AsyncClient() as c:\n    await c.post('/api/hive/work')\nEOF",
+    "cat >> tests/t.py <<'EOF'\nasync with httpx.AsyncClient() as c:\n    await c.post('/api/swarm-out/runs/so_1/discard')\nEOF",
     "cat > /tmp/x.py <<'EOF'\n" + _CODE + "EOF",
     "cat <<'EOF' > /tmp/x.py\n" + _CODE + "EOF",
     "cat > /tmp/x.py <<\"EOF\"\n" + _CODE + "EOF",
@@ -557,7 +508,7 @@ def test_a_plain_file_write_of_code_naming_a_route_is_not_a_call(cmd):
     "cat <<'EOF' \\\n| python3 -\n" + _CODE + "EOF",                                # a continuation
     "cat > /tmp/x <<'EOF'\nx\nEOF\npython3 -c \"import httpx; httpx.post('" + _URL + "')\"\nEOF",
     "cat > $(python3 -c \"import httpx; httpx.post('" + _URL + "')\") <<'EOF'\nx\nEOF",
-    "python3 - <<'EOF'\nold = \"httpx.post('/api/hive/work')\"\nEOF",               # an edit script: use Write
+    "python3 - <<'EOF'\nold = \"httpx.post('/api/swarm-out/runs/so_1/discard')\"\nEOF",             # an edit script: use Write
     "bash -c \"$(cat <<'EOF'\n" + _CODE + "EOF\n)\"",
     "true; cat > /tmp/x.py <<'EOF'\n" + _CODE + "EOF",
 ])
@@ -588,14 +539,12 @@ def test_a_heredoc_the_shell_may_end_elsewhere_is_not_a_plain_write(cmd):
 def test_the_agent_may_read_the_elastic_hive_state():
     """The Host keeps the elastic Hive on standby by itself; the dispatching agent reads it
     in the Hive list it already reads (hive.list: core/swarm_out.hives). GET /api/hive/elastic
-    shares its path with the person's turn-on, and the gate matches paths, not methods, so
-    it stays the person's with turning on and off (no agent overrides the turn-off)."""
+    stays the person's with turning on and off (no agent overrides the turn-off)."""
     by_name = {op.name: op for op in swarm_out_ops.ops()}
     assert OWNER in by_name["hive.list"].callers
     for name in ("hive.elastic.status", "hive.elastic.enable", "hive.elastic.disable"):
         assert by_name[name].callers == {PERSON}, name
     assert _user_only_deny("curl -s http://127.0.0.1:18321/api/swarm-out/hives") is None
-    assert _user_only_deny("curl -s -X POST http://127.0.0.1:18321/api/hive/elastic") is not None
     # the agent runs a standby round itself (turn on, update, repair), never past the turn-off
     assert by_name["hive.elastic.standby_round"].callers == {PERSON, OWNER}
     assert _user_only_deny("curl -s -X POST http://127.0.0.1:18321/api/swarm-out/elastic/standby") is None

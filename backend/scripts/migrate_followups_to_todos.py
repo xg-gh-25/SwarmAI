@@ -327,9 +327,9 @@ class TodoApi:
         """This session's caller key (SWARM_CALLER_KEY, core/caller_identity.py), sent only
         to a daemon on this machine: ``--api`` can name any URL."""
         import urllib.parse
-        key = os.environ.get("SWARM_CALLER_KEY", "").strip()
+        from core.caller_identity import client_headers
         host = urllib.parse.urlparse(self.base).hostname
-        return {"X-Swarm-Caller-Key": key} if key and host in ("127.0.0.1", "localhost", "::1") else {}
+        return client_headers() if host in ("127.0.0.1", "localhost", "::1") else {}
 
     def _call(self, method: str, path: str, body=None):
         data = json.dumps(body).encode() if body is not None else None

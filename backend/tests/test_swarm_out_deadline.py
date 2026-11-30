@@ -116,7 +116,7 @@ def test_one_deadline_is_shared_by_every_step_of_dispatch_spec(hive, monkeypatch
     hive["delay"]["/api/hive/work"] = 0.6
     with pytest.raises(so.SwarmOutError) as e:
         _timed(so.dispatch_spec("worker-1", "t", "Lib", "fix it", "tests pass", execution="native",
-                                returns="commits", seen_revision=rev))
+                                returns="commits", seen_revision=rev, dispatched_by="person"))
     assert e.value.elapsed < 1.5
     assert "preparing the workspace" in str(e.value) and "nothing was sent" in str(e.value)
     assert not (hive["dir"] / "dispatches.jsonl").exists()

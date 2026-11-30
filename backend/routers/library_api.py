@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from core.initialization_manager import initialization_manager
 
@@ -400,6 +400,7 @@ async def library_health() -> dict:
 
 @router.post("/health/action")
 async def library_health_action(
+    http: Request,
     kind: str = Body(..., embed=True),
     paths: list[str] = Body(..., embed=True),
     confirm: bool = Body(default=False, embed=True),
@@ -420,11 +421,13 @@ async def library_health_action(
     if kind not in valid_kinds:
         raise HTTPException(status_code=400, detail=f"unknown action kind: {kind}")
     kdir = _knowledge_dir()
+    from core import caller_identity
+    actor = caller_identity.journal_actor(caller_identity.of_request(http))
 
     # the moves / deletes and the rescan touch many files: one worker thread on the
     # action pool, never the event loop (run_a1f4c2d8)
     def _act() -> dict:
-        result = apply_action(kdir, kind, paths, confirm=confirm)  # type: ignore[arg-type]
+        result = apply_action(kdir, kind, paths, confirm=confirm, actor=actor)  # type: ignore[arg-type]
         # Refresh the cached report so the next GET (and other open overlays) are
         # current. Atomic (same helper as the job) — a concurrent GET never sees a torn file.
         if result.get("status") in ("success", "partial"):

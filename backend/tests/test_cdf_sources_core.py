@@ -9,10 +9,17 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 import aiosqlite
 import pytest
 from fastapi import HTTPException
+
+from tests.caller_helpers import PERSON
+
+#: the request a route function called directly is given: the person's (what
+#: ``CallerIdentityMiddleware`` puts on ``request.state.caller``)
+PERSON_HTTP = SimpleNamespace(state=SimpleNamespace(caller=PERSON))
 
 
 def _provenance_schema(path: Path) -> None:
@@ -82,13 +89,13 @@ async def test_governed_put_requires_expected_revision(monkeypatch, tmp_path):
     monkeypatch.setattr(api, "is_governed", lambda path: True)
 
     with pytest.raises(HTTPException) as missing:
-        await workspace_api.put_workspace_file(path="MEMORY.md", body={"content": "new"})
+        await workspace_api.put_workspace_file(path="MEMORY.md", body={"content": "new"}, http=PERSON_HTTP)
     assert missing.value.status_code == 409
 
     monkeypatch.setattr(api, "apply_user_edit", lambda *a, **k: (_ for _ in ()).throw(api.StaleRevision()))
     with pytest.raises(HTTPException) as stale:
         await workspace_api.put_workspace_file(
-            path="MEMORY.md", body={"content": "new", "expected_revision": "old"})
+            path="MEMORY.md", body={"content": "new", "expected_revision": "old"}, http=PERSON_HTTP)
     assert stale.value.status_code == 409 and target.read_text() == "old"
 
 
@@ -104,7 +111,7 @@ async def test_directory_delete_rejects_governed_descendant(monkeypatch, tmp_pat
     monkeypatch.setattr(workspace_api, "_get_workspace_path", lambda: _async_value(str(tmp_path)))
     monkeypatch.setattr(api, "is_governed", lambda path: path == governed)
     with pytest.raises(HTTPException) as blocked:
-        await workspace_api.delete_folder(workspace_api.FolderDeleteRequest(path="custom"))
+        await workspace_api.delete_folder(workspace_api.FolderDeleteRequest(path="custom"), http=PERSON_HTTP)
     assert blocked.value.status_code == 409 and governed.exists()
 
 

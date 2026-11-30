@@ -12,7 +12,9 @@
  *     503 secret_store_unavailable, whose body is `{detail: SourceRefusalOut}`.
  * The shared axios interceptor would flatten FastAPI's `{detail: {...}}` body (the
  * reason code, the redacted spans, the fix), so these accept those statuses through
- * `validateStatus` and parse the body here. No method in this file retries.
+ * `validateStatus` and parse the body here. No method in this file retries (the api
+ * instance sends a write again once only when the daemon refused it before any route
+ * ran, for want of a caller key: services/callerKey.ts).
  *
  * Secrets (a Slack user token, a mail password) are sent once in a request body and
  * never come back: no type below has a field that could hold one.
@@ -20,8 +22,6 @@
  * Feed configuration (`/api/inbox/feeds`, moved from the deleted Community page in the
  * same shape, `FeedsOut`); `listFeeds` maps it to the `FeedSource` shape the feed editor
  * reads.
- *
- * Every write carries `X-Swarm-User-Action` (USER_ACTION_HEADER).
  *
  * Key exports: `inboxService`, the schema types, `parseSendRefusal`,
  * `parseSourceRefusal`, `channelKey`.
@@ -297,12 +297,6 @@ export function channelKey(sourceKind: string): ChannelKey {
 
 const enc = encodeURIComponent;
 
-/** Every Inbox write carries this header: a cross-site page cannot set it (it is not a
- *  CORS-safelisted header), so the router can refuse a write that did not come from
- *  the app (design §8; the same convention as awsAccount / ingestion). */
-export const USER_ACTION_HEADER = 'X-Swarm-User-Action';
-const ua = (action: string) => ({ headers: { [USER_ACTION_HEADER]: `inbox-${action}` } });
-
 /** sha256 (hex) of the UTF-8 text: the backend's `hashlib.sha256(text.encode("utf-8"))`. */
 export async function textSha(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -383,19 +377,18 @@ export const inboxService = {
     return (await api.get<DraftOut>(`/inbox/items/${enc(id)}/draft`)).data;
   },
   async redraft(id: string): Promise<DraftOut> {
-    return (await api.post<DraftOut>(`/inbox/items/${enc(id)}/redraft`, undefined, ua('redraft'))).data;
+    return (await api.post<DraftOut>(`/inbox/items/${enc(id)}/redraft`)).data;
   },
   /** The person was shown this draft with this text (the reply view calls it when the draft
    *  is displayed). A Send button on a Bot's Slack DM needs it (design 2026-11-27-bots §18
    *  item 8); reading the draft never counts. */
   async markShown(id: string, draftId: string, text: string): Promise<DraftShownOut> {
     const body = { draft_id: draftId, text_sha: await textSha(text) };
-    return (await api.post<DraftShownOut>(`/inbox/items/${enc(id)}/draft/shown`, body, ua('draft-shown'))).data;
+    return (await api.post<DraftShownOut>(`/inbox/items/${enc(id)}/draft/shown`, body)).data;
   },
   /** The only call that sends. One POST, never retried; 403/409 come back as a refusal. */
   async send(id: string, body: SendRequest): Promise<SendResult> {
     const res = await api.post(`/inbox/items/${enc(id)}/send`, body, {
-      ...ua('send'),
       validateStatus: (s) => (s >= 200 && s < 300) || s === 403 || s === 409,
     });
     if (res.status === 403 || res.status === 409) return { ok: false, refusal: parseSendRefusal(res.status, res.data) };
@@ -403,11 +396,11 @@ export const inboxService = {
   },
   async action(id: string, action: ItemAction, until?: SnoozeUntil): Promise<ItemOut> {
     const body = until ? { action, until } : { action };
-    return (await api.post<ItemOut>(`/inbox/items/${enc(id)}/action`, body, ua('action'))).data;
+    return (await api.post<ItemOut>(`/inbox/items/${enc(id)}/action`, body)).data;
   },
   /** 知道了 for many rows at once (each row's open thread included). */
   async doneMany(ids: string[]): Promise<number> {
-    const d = (await api.post(`/inbox/items/actions`, { ids, action: 'done' }, ua('actions'))).data as { handled?: number };
+    const d = (await api.post(`/inbox/items/actions`, { ids, action: 'done' })).data as { handled?: number };
     return typeof d?.handled === 'number' ? d.handled : 0;
   },
   async sends(filter: SendsFilter): Promise<SendsOut> {
@@ -420,10 +413,10 @@ export const inboxService = {
     };
   },
   async notSent(sendId: string): Promise<SendOut> {
-    return (await api.post<SendOut>(`/inbox/sends/${enc(sendId)}/not-sent`, undefined, ua('not-sent'))).data;
+    return (await api.post<SendOut>(`/inbox/sends/${enc(sendId)}/not-sent`)).data;
   },
   async resend(sendId: string): Promise<SendOut> {
-    return (await api.post<SendOut>(`/inbox/sends/${enc(sendId)}/resend`, undefined, ua('resend'))).data;
+    return (await api.post<SendOut>(`/inbox/sends/${enc(sendId)}/resend`)).data;
   },
   async trendSummary(): Promise<TrendSummaryOut> {
     const d = (await api.get('/inbox/trends/summary')).data as Partial<TrendSummaryOut> | undefined;
@@ -438,35 +431,35 @@ export const inboxService = {
     return list<SourceOut>((await api.get('/inbox/sources')).data);
   },
   async retrySource(id: string): Promise<SourceOut> {
-    return (await api.post<SourceOut>(`/inbox/sources/${enc(id)}/retry`, undefined, ua('retry'))).data;
+    return (await api.post<SourceOut>(`/inbox/sources/${enc(id)}/retry`)).data;
   },
   /** What this machine can connect without typing anything; `refresh` probes again. It
    *  starts the configured MCP servers to list their tools, so it carries the header too. */
   async availableSources(refresh = false): Promise<AvailableSourceOut[]> {
-    return list<AvailableSourceOut>((await api.get(`/inbox/sources/available${refresh ? '?refresh=true' : ''}`, ua('available'))).data);
+    // a POST: listing starts the configured MCP servers (a side effect a GET must not have)
+    return list<AvailableSourceOut>((await api.post(`/inbox/sources/available${refresh ? '?refresh=true' : ''}`)).data);
   },
   /** One POST; the backend stores the source only after its whoami succeeded. A refusal
    *  (whoami failed with its fix, already added, invalid) comes back as a value. */
   async addSource(body: SourceCreateRequest): Promise<AddSourceResult> {
     const res = await api.post('/inbox/sources', body, {
-      ...ua('add-source'),
       validateStatus: (s) => (s >= 200 && s < 300) || s === 400 || s === 409 || s === 422 || s === 503,
     });
     if (res.status >= 400) return { ok: false, refusal: parseSourceRefusal(res.status, res.data) };
     return { ok: true, source: res.data as SourceOut };
   },
   async updateSource(id: string, patch: SourcePatchRequest): Promise<SourceOut> {
-    return (await api.patch<SourceOut>(`/inbox/sources/${enc(id)}`, patch, ua('update-source'))).data;
+    return (await api.patch<SourceOut>(`/inbox/sources/${enc(id)}`, patch)).data;
   },
   async removeSource(id: string): Promise<SourceDeletedOut> {
-    return (await api.delete<SourceDeletedOut>(`/inbox/sources/${enc(id)}`, ua('remove-source'))).data;
+    return (await api.delete<SourceDeletedOut>(`/inbox/sources/${enc(id)}`)).data;
   },
   /** Store a token or password of a source; it is never returned. */
   async setSourceSecret(id: string, name: string, value: string): Promise<SourceOut> {
-    return (await api.post<SourceOut>(`/inbox/sources/${enc(id)}/secret`, { name, value }, ua('secret'))).data;
+    return (await api.post<SourceOut>(`/inbox/sources/${enc(id)}/secret`, { name, value })).data;
   },
   async refresh(): Promise<InboxCounts> {
-    return toCounts((await api.post('/inbox/refresh', undefined, ua('refresh'))).data);
+    return toCounts((await api.post('/inbox/refresh')).data);
   },
 
   // ── feed configuration (config.yaml `feeds:`) ──
@@ -487,19 +480,19 @@ export const inboxService = {
     }));
   },
   async addFeed(feed: { id: string; name: string; type: string; tier?: string }): Promise<void> {
-    await api.post('/inbox/feeds', feed, ua('feeds'));
+    await api.post('/inbox/feeds', feed);
   },
   async updateFeed(id: string, patch: { enabled?: boolean; tier?: string }): Promise<void> {
-    await api.put(`/inbox/feeds/${enc(id)}`, patch, ua('feeds'));
+    await api.put(`/inbox/feeds/${enc(id)}`, patch);
   },
   async deleteFeed(id: string): Promise<void> {
-    await api.delete(`/inbox/feeds/${enc(id)}`, ua('feeds'));
+    await api.delete(`/inbox/feeds/${enc(id)}`);
   },
   // member values hold slashes (URLs): sent in the body, never the path
   async addFeedMember(id: string, value: string): Promise<void> {
-    await api.post(`/inbox/feeds/${enc(id)}/members`, { value }, ua('feeds'));
+    await api.post(`/inbox/feeds/${enc(id)}/members`, { value });
   },
   async deleteFeedMember(id: string, value: string): Promise<void> {
-    await api.delete(`/inbox/feeds/${enc(id)}/members`, { data: { value }, ...ua('feeds') });
+    await api.delete(`/inbox/feeds/${enc(id)}/members`, { data: { value } });
   },
 };

@@ -305,8 +305,11 @@ def test_parse_takes_a_work_orders_worktree_and_nothing_else(world):
 def test_the_hive_routes(world, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+    from core.caller_identity import HIVE
     from routers import hive_brains
+    from tests.caller_helpers import with_caller
     app = FastAPI()
+    with_caller(app, HIVE)       # hive.serve.work*: the Host's call (core/caller_policy)
     app.include_router(hive_brains.router, prefix="/api/hive")
     client = TestClient(app)
     monkeypatch.setattr(hive_brains, "_workspace", lambda: world["ws"])
@@ -344,15 +347,17 @@ async def test_a_session_starts_only_on_a_prepared_order_and_is_bound_to_it(asyn
             yield {"type": "session_start", "sessionId": "s-stub"}
             yield {"type": "result", "sessionId": "s-stub"}
     monkeypatch.setattr(chat_router, "_get_router", lambda: _Router())
+    from core import caller_identity
     body = {"agent_id": "default", "message": "hi", "work_id": W1}
-    r = await async_client.post("/api/chat/stream", json=body)
+    key = {caller_identity.HEADER: caller_identity.start_person()}
+    r = await async_client.post("/api/chat/stream", json=body, headers=key)
     assert r.status_code in (400, 422) and not ran                     # no such order here
     hw.prepare(ws, W1, [])
-    r = await async_client.post("/api/chat/stream", json=body)
+    r = await async_client.post("/api/chat/stream", json=body, headers=key)
     assert r.status_code == 200 and len(ran) == 1
     assert hw.load(ws, W1)["session_id"] == "s-stub"
     assert recorded == {} or recorded == {"s-stub": []}                 # no repository: nothing to record
-    r = await async_client.post("/api/chat/stream", json=body)
+    r = await async_client.post("/api/chat/stream", json=body, headers=key)
     assert r.status_code in (400, 422) and len(ran) == 1               # an order runs one session
 
 

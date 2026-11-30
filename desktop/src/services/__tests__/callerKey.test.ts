@@ -7,6 +7,8 @@
  *  - does a raw fetch / an axios call carry X-Swarm-Caller-Key on POST/PUT/PATCH/DELETE to
  *    the daemon's own origin, and never on a GET or to another origin?
  *  - with no key (a refused claim, a Hive in a browser) does nothing change?
+ *  - is a write the daemon refused for want of a valid key (401) sent again exactly once
+ *    with a freshly claimed key, and never a GET, a route's own 401 or a streamed body?
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 
@@ -127,6 +129,123 @@ describe('callerKey', () => {
     await api.get('/items');
     expect(sent[0].headers[CALLER_KEY_HEADER]).toBe('k-5');
     expect(sent[1].headers[CALLER_KEY_HEADER]).toBeUndefined();
+  });
+
+  describe('a write refused for want of a valid key', () => {
+    const REFUSAL = { detail: 'This request changes something and carries no caller credential (X-Swarm-Caller-Key).' };
+    type Sent = { method?: string; url?: string; key: unknown };
+
+    async function axiosWith(answer: (n: number, config: { method?: string }) => number) {
+      const { default: api } = await import('../api');
+      const { AxiosError } = await import('axios');
+      const sent: Sent[] = [];
+      api.defaults.adapter = async (config) => {
+        sent.push({ method: config.method, url: config.url, key: (config.headers as Record<string, unknown>)[CALLER_KEY_HEADER] });
+        const status = answer(sent.length, config);
+        const response = { data: status === 401 ? REFUSAL : { ok: true }, status, statusText: '', headers: {}, config };
+        if (status >= 400) throw new AxiosError('refused', 'ERR_BAD_REQUEST', config, null, response);
+        return response;
+      };
+      return { api, sent };
+    }
+
+    it('retries a write once with a refreshed key after a 401', async () => {
+      const { api, sent } = await axiosWith((n) => (n === 1 ? 401 : 200));
+      mod._setCallerKeyForTest('k-old');
+      invokeMock.mockResolvedValueOnce('k-new');
+      const r = await api.post('/items', { a: 1 });
+      expect(r.data).toEqual({ ok: true });
+      expect(invokeMock).toHaveBeenCalledTimes(1);
+      expect(invokeMock).toHaveBeenCalledWith('get_caller_key', { refresh: true });
+      expect(sent.map((s) => s.key)).toEqual(['k-old', 'k-new']);
+      expect(sent.map((s) => s.url)).toEqual(['/items', '/items']);
+    });
+
+    it('a write sent before the key arrived is retried with the key', async () => {
+      const { api, sent } = await axiosWith((n) => (n === 1 ? 401 : 200));
+      invokeMock.mockResolvedValueOnce('k-first');
+      await api.delete('/items/1');
+      expect(sent.map((s) => s.key)).toEqual([undefined, 'k-first']);
+    });
+
+    it('does not retry a write twice', async () => {
+      const { api, sent } = await axiosWith(() => 401);
+      mod._setCallerKeyForTest('k-a');
+      invokeMock.mockResolvedValueOnce('k-b').mockResolvedValueOnce('k-c');
+      await expect(api.put('/items/1', {})).rejects.toMatchObject({ statusCode: 401 });
+      expect(sent).toHaveLength(2);
+      expect(invokeMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('a GET is not retried and does not get the key', async () => {
+      const { api, sent } = await axiosWith(() => 401);
+      mod._setCallerKeyForTest('k-g');
+      await expect(api.get('/items')).rejects.toMatchObject({ statusCode: 401 });
+      expect(sent).toEqual([{ method: 'get', url: '/items', key: undefined }]);
+      expect(invokeMock).not.toHaveBeenCalled();
+    });
+
+    it("a route's own 401 (not the key refusal) is not retried", async () => {
+      const { default: api } = await import('../api');
+      const { AxiosError } = await import('axios');
+      let calls = 0;
+      api.defaults.adapter = async (config) => {
+        calls++;
+        const response = { data: { detail: 'needs_login' }, status: 401, statusText: '', headers: {}, config };
+        throw new AxiosError('refused', 'ERR_BAD_REQUEST', config, null, response);
+      };
+      mod._setCallerKeyForTest('k-r');
+      await expect(api.post('/aws-account/verify', null)).rejects.toMatchObject({ statusCode: 401 });
+      expect(calls).toBe(1);
+      expect(invokeMock).not.toHaveBeenCalled();
+    });
+
+    function fetchWith(answer: (n: number) => number) {
+      const seen: Array<{ method: string; key: string | null; body: unknown }> = [];
+      window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const isReq = input instanceof Request;
+        seen.push({
+          method: init?.method ?? (isReq ? (input as Request).method : 'GET'),
+          key: new Headers(init?.headers ?? (isReq ? (input as Request).headers : undefined)).get(CALLER_KEY_HEADER),
+          body: init?.body,
+        });
+        const status = answer(seen.length);
+        return new Response(JSON.stringify(status === 401 ? REFUSAL : {}), { status });
+      }) as typeof window.fetch;
+      mod._resetFetchForTest();
+      mod.installCallerKeyFetch();
+      return seen;
+    }
+
+    it('a raw fetch write is retried once with a refreshed key', async () => {
+      const seen = fetchWith((n) => (n === 1 ? 401 : 200));
+      mod._setCallerKeyForTest('k-f1');
+      invokeMock.mockResolvedValueOnce('k-f2');
+      const r = await window.fetch('http://localhost:18321/api/w', { method: 'POST', body: '{"a":1}' });
+      expect(r.status).toBe(200);
+      expect(seen.map((s) => [s.key, s.body])).toEqual([['k-f1', '{"a":1}'], ['k-f2', '{"a":1}']]);
+    });
+
+    it('a raw fetch write is not retried twice, nor with a streamed body, nor a GET', async () => {
+      let seen = fetchWith(() => 401);
+      mod._setCallerKeyForTest('k-s1');
+      invokeMock.mockResolvedValue('k-s2');
+      expect((await window.fetch('http://localhost:18321/api/w', { method: 'POST' })).status).toBe(401);
+      expect(seen).toHaveLength(2);
+
+      seen = fetchWith(() => 401);
+      mod._setCallerKeyForTest('k-s3');
+      const stream = new ReadableStream({ start(c) { c.close(); } });
+      expect((await window.fetch('http://localhost:18321/api/w', { method: 'POST', body: stream })).status).toBe(401);
+      expect(seen).toHaveLength(1);
+
+      seen = fetchWith(() => 401);
+      mod._setCallerKeyForTest('k-s4');
+      invokeMock.mockClear();
+      expect((await window.fetch('http://localhost:18321/api/r')).status).toBe(401);
+      expect(seen).toEqual([{ method: 'GET', key: null, body: undefined }]);
+      expect(invokeMock).not.toHaveBeenCalled();
+    });
   });
 
   it('fetches the key again when the shell re-claimed it', async () => {

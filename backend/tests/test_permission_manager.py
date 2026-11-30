@@ -90,7 +90,7 @@ class TestPermissionDecisionSetWaitRoundTrip:
         async def set_after_brief_delay():
             # Yield control so wait_for_permission_decision registers the event first
             await asyncio.sleep(0.01)
-            pm.set_permission_decision(request_id, decision)
+            pm.set_permission_decision(request_id, decision, "person")
 
         wait_task = asyncio.create_task(
             pm.wait_for_permission_decision(request_id, timeout=5)
@@ -175,7 +175,7 @@ class TestLiveWaiterAndSessionLookup:
         )
         await asyncio.sleep(0.01)  # let the event register
         assert pm.has_live_waiter("req_live") is True
-        pm.set_permission_decision("req_live", "approve")
+        pm.set_permission_decision("req_live", "approve", "person")
         await wait_task
         # After resolution the event is popped → no live waiter.
         assert pm.has_live_waiter("req_live") is False

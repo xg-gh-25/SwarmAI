@@ -96,8 +96,9 @@ describe('inbox client: the schema is covered', () => {
   });
 });
 
-describe('inbox client: writes say they come from the app', () => {
-  it('every write carries X-Swarm-User-Action', async () => {
+describe('inbox client: writes carry no constant app header', () => {
+  // who calls is the caller key the api instance adds (services/callerKey.ts), not a header here
+  it('no write carries X-Swarm-User-Action', async () => {
     await inboxService.redraft('i1');
     await inboxService.markShown('i1', 'd1', 'x');
     await inboxService.send('i1', { draft_id: null, text: 'x', target_sha: 's' });
@@ -118,7 +119,7 @@ describe('inbox client: writes say they come from the app', () => {
     expect(calls).toHaveLength(17);
     for (const c of calls) {
       const cfg = (c.method === 'DELETE' ? c.body : c.config) as { headers?: Record<string, string> } | undefined;
-      expect([c.url, cfg?.headers?.['X-Swarm-User-Action']]).toEqual([c.url, expect.stringMatching(/^inbox-/)]);
+      expect([c.url, cfg?.headers?.['X-Swarm-User-Action']]).toEqual([c.url, undefined]);
     }
   });
 });
@@ -176,9 +177,7 @@ describe('inbox client: sources', () => {
     await inboxService.availableSources(true);
     expect(calls[0]).toMatchObject({ method: 'POST', url: '/inbox/sources/s%201/secret', body: { name: 'user_token', value: 'xoxp-1' } });
     expect(calls[1]).toMatchObject({ method: 'PATCH', url: '/inbox/sources/s%201', body: { watched_channels: ['#a'] } });
-    expect(calls[2]).toMatchObject({ method: 'GET', url: '/inbox/sources/available?refresh=true' });
-    // listing starts the configured MCP servers: it says it comes from the app as well
-    expect((calls[2].body as { headers?: Record<string, string> }).headers?.['X-Swarm-User-Action']).toMatch(/^inbox-/);
+    expect(calls[2]).toMatchObject({ method: 'POST', url: '/inbox/sources/available?refresh=true' });
     expect(calls.map((c) => c.url).join(' ')).not.toContain('xoxp-1');
   });
 });

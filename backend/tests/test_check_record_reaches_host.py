@@ -33,11 +33,20 @@ import yaml
 from core import hive_agentcore, hive_workspace as hw, swarm_out as so, swarm_out_results as res
 from core.carriers import agentcore as ac
 from scripts import task_checks
-from tests.test_elastic_dispatch_e2e import _close_round, _dispatch, world  # noqa: F401 — the fixture
+from tests.test_elastic_dispatch_e2e import _close_round, world  # noqa: F401 — the fixture
 from tests.test_swarm_out_results import INST, A, T, U, out
 from tests.test_task_spec import DEF, ws  # noqa: F401 — the Brain fixture
 
 OTHER = "so_" + "b" * 12           # another work order on the same Hive
+
+
+def _dispatch(w):
+    """The person's dispatch of the Lib task (``dispatched_by`` is required)."""
+    from core.project_agent import revision
+    rev = revision(w.ws / "Projects" / "Lib")
+    return asyncio.run(so.dispatch_spec(None, "fix it", "Lib", "fix the signer", "tests pass",
+                                        execution="native", returns="commits", seen_revision=rev,
+                                        dispatched_by="person"))
 
 
 def _hive_runs(hive_ws: Path, work_id: str, commands: dict[str, str], run: list[str], monkeypatch,

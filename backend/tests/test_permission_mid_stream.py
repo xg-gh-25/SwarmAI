@@ -55,7 +55,7 @@ async def test_decision_mid_stream_reaches_the_blocked_hook():
     await asyncio.sleep(0)
     assert pm.has_live_waiter(rid)
 
-    events = [e async for e in unit.continue_with_permission(rid, True)]
+    events = [e async for e in unit.continue_with_permission(rid, True, by="person")]
 
     assert events == []                       # the running stream carries the turn
     assert await asyncio.wait_for(waiter, 2) == "approve"
@@ -69,4 +69,4 @@ async def test_decision_for_nobody_waiting_still_refused_outside_waiting_input()
     unit._transition(SessionState.IDLE)
     unit._transition(SessionState.STREAMING)
     with pytest.raises(RuntimeError):
-        [e async for e in unit.continue_with_permission("perm_nobody", True)]
+        [e async for e in unit.continue_with_permission("perm_nobody", True, by="person")]

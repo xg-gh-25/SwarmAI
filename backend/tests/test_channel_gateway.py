@@ -502,7 +502,7 @@ class TestGenericChannelContext:
         with patch.object(gateway, "_resolve_session", new=AsyncMock(return_value=("sid-1", "csid-1", False, None))):
             with patch("channels.gateway.session_registry") as mock_sr:
                 mock_sr.session_router.run_conversation = run
-                mock_sr.session_router.continue_with_answer = answer
+                mock_sr.session_router.answer_in_code = answer   # an unattended pick, answered_by="auto"
                 with patch.object(gateway, "_prepare_message_text", new=AsyncMock(return_value="x")):
                     with patch.object(gateway, "_should_reply", new=AsyncMock(return_value=True)):
                         await gateway.handle_inbound_message(msg)

@@ -9,9 +9,20 @@ workspace path to avoid touching real filesystem.
 """
 
 
+import pytest
 from fastapi.testclient import TestClient
 
 from core.swarm_workspace_manager import SYSTEM_MANAGED_FOLDERS
+
+
+@pytest.fixture
+def client():
+    """The full app, every request carrying the person's caller key (a write without a
+    caller is refused 401 by ``CallerIdentityMiddleware``)."""
+    from core import caller_identity
+    from main import app
+    with TestClient(app, headers={caller_identity.HEADER: caller_identity.start_person()}) as c:
+        yield c
 
 
 class TestSystemManagedFolderProtection:

@@ -1,6 +1,6 @@
 """Open loops (core/bots/loops.py; design docs/design/2026-11-27-bots.md §8.2 C, B3c).
 
-With a fake reader, input adapter, DM delivery and caller check (no Slack, no model):
+With a fake reader, input adapter and DM delivery (no Slack, no model):
 
 - the person's own message "I'll send the deck by Friday" to a colleague, seen by the
   Inbox ingest, opens one commitment due that Friday; processing it again opens none;
@@ -11,7 +11,7 @@ With a fake reader, input adapter, DM delivery and caller check (no Slack, no mo
   one follow-up draft, and no second one the same day; a due commitment gets a DM only;
   a wake with only loop work runs no research;
 - a later message of theirs that reads as done closes the commitment; the Bot page
-  closes one through the caller-checked route; research cannot close one;
+  closes one through the person-only route; research cannot close one;
 - ``open_loops`` lists both kinds for the SOP, the digest and the page;
 - a reader failure fails the wake and retries only the threads not yet processed.
 """
@@ -27,10 +27,10 @@ from fastapi.testclient import TestClient
 
 from core.bots import dm, executor, ledger, loops, reader, runner
 from core.bots.inputs import Participant
-from core.inbox import caller
 from core.inbox.models import Identity, Message, SourceCategory, ThreadRef
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT
+from tests.caller_helpers import NOT_PERSON, PERSON, with_caller
 
 LOCAL = timezone(timedelta(hours=8))
 MON_10 = datetime(2026, 11, 30, 10, 0, tzinfo=LOCAL)       # a Monday, local time
@@ -359,11 +359,12 @@ def client(bot):
     from routers import bots as bots_router
     app = FastAPI()
     app.include_router(bots_router.router)
-    return TestClient(app)
+    tc = TestClient(app)
+    tc.caller = with_caller(app)          # the person; a test may change it
+    return tc
 
 
-def test_close_loop_route_is_caller_checked(bot, client, monkeypatch):
-    import os
+def test_close_loop_route_is_the_persons(bot, client, monkeypatch):
     ws, _adapter, _sent = bot
     own_reader(monkeypatch, {**QUESTION, "commitments": [{"to": "U_PRIYA", "what": "send the deck",
                                                          "due": FRIDAY}]})
@@ -375,18 +376,17 @@ def test_close_loop_route_is_caller_checked(bot, client, monkeypatch):
     item = page["open_loops"]["promised"][0]["item"]
     url = f"/api/bots/{BOT}/loops/{item}/close"
 
-    assert client.post(url, json={}).status_code == 403
-    monkeypatch.setattr(caller, "check_caller", lambda c, s: (_ for _ in ()).throw(
-        caller.CallerRefused(caller.in_backend_tree(os.getpid()))))
-    assert client.post(url, json={}, headers={"X-Swarm-User-Action": "bots-loop"}).status_code == 403
+    for who in NOT_PERSON:
+        client.caller["caller"] = who
+        assert client.post(url, json={}).status_code == 403, who
     assert records("close") == []
 
-    monkeypatch.setattr(caller, "check_caller", lambda c, s: 4242)
-    r = client.post(url, json={"why": "done"}, headers={"X-Swarm-User-Action": "bots-loop"})
+    client.caller["caller"] = PERSON
+    r = client.post(url, json={"why": "done"})
     assert r.status_code == 200 and r.json() == {"closed": item}
     [closed] = records("close")
     assert closed["item"] == item and closed["by"] == "person"
-    assert client.post(url, json={}, headers={"X-Swarm-User-Action": "bots-loop"}).status_code == 404
+    assert client.post(url, json={}).status_code == 404
     page = client.get(f"/api/bots/{BOT}").json()
     assert page["open_loops"]["promised"] == [] and len(page["open_loops"]["waiting"]) == 1
 

@@ -240,8 +240,10 @@ class Rig:
         from core import run_owner_gate
         tool_input = {"command": command}
         for phase in ("check", "approved"):
+            # the approved phase follows the person's approval of the prompt
             decision = run_owner_gate._decide(session, tool_input["command"], tool_input,
-                                              phase=phase)
+                                              phase=phase,
+                                              approved_by="person" if phase == "approved" else None)
             out = (decision or {}).get("hookSpecificOutput") or {}
             if out.get("permissionDecision") == "deny":
                 return {"ok": False, "denied": out.get("permissionDecisionReason", "")}
@@ -320,7 +322,7 @@ class Rig:
         from core import pipeline_human
         payload = self.v1("status")["decision"]["ask_user_question"]
         question = payload["questions"][0]["question"]
-        return pipeline_human.record_card_answer(SESSION, {question: label})
+        return pipeline_human.record_card_answer(SESSION, {question: label}, "person")
 
     def stop_session(self) -> list[str]:
         from core import pipeline_human

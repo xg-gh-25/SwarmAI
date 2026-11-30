@@ -27,6 +27,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from core.caller_identity import Caller
+
 try:
     import yaml
 except ImportError:
@@ -605,8 +610,9 @@ class EvalService:
                 "calibrated": summary["calibrated"], "low": summary["low"], "normal": summary["normal"],
                 "min_labels": summary["min_labels"]}
 
-    def record_calibration(self, session_id: str, human: str) -> dict:
-        """The owner labels a score the online judge gave, scored by the current judge
+    def record_calibration(self, session_id: str, human: str, *, caller: "Caller") -> dict:
+        """The owner labels a score the online judge gave (*caller* must be the person:
+        ``caller_identity.require_person``; the label is the person's), scored by the current judge
         prompt (an older batch would calibrate a prompt that no longer runs): a session of
         the last run it scored low ("agree": there was a problem), or one drawn at random
         that it scored normal ("agree": there was none; "disagree": the judge missed a
@@ -617,6 +623,8 @@ class EvalService:
 
         from core.session_scorer import JUDGE_PROMPT_SHA
 
+        from core import caller_identity
+        caller_identity.require_person(caller, "labelling a judge's score")
         if human not in self._CALIBRATION_LABELS:
             raise ValueError(f"label must be one of {list(self._CALIBRATION_LABELS)}")
         state = self._context_state(".session-quality-state.json") or {}
@@ -1549,8 +1557,10 @@ class EvalService:
             out["accepted"] = accepted_outcomes(self._evolution_md())
         return out
 
-    def decide_governance(self, proposal_id: str, decision: str) -> dict:
-        """Accept / reject / defer a governance proposal.
+    def decide_governance(self, proposal_id: str, decision: str, *, caller: "Caller") -> dict:
+        """Accept / reject / defer a governance proposal: the person's decision (*caller*
+        must be the person: ``caller_identity.require_person`` raises NotThePerson for
+        anyone else, before anything is read).
 
         accept / reject: write ✔ ACCEPTED / ✖ REJECTED into the GC row's Count cell,
                 so it is never proposed again. Writing the rule into a governance
@@ -1559,6 +1569,8 @@ class EvalService:
 
         NEVER writes SOUL/AGENT/STEERING (Gate-1 Check-7).
         """
+        from core import caller_identity
+        caller_identity.require_person(caller, "deciding a governance proposal")
         if decision not in ("accept", "reject", "defer"):
             return {"status": "error", "error": f"invalid decision: {decision}"}
 

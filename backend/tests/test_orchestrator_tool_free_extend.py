@@ -310,7 +310,7 @@ async def test_decided_prompt_is_not_surfaced():
     orch, parent = _make_orchestrator(verdict="wedged")
     pm = _pm_mod.permission_manager
     _publish_live(pm, parent.session_id, "perm_done")
-    pm.set_permission_decision("perm_done", "approve")
+    pm.set_permission_decision("perm_done", "approve", "person")
     with pytest.raises(RuntimeError, match="Streaming timeout"):
         await _drain(orch)
 

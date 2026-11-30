@@ -239,31 +239,34 @@ def test_a_refused_default_vpc_is_missing(account, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_the_route_is_the_persons_and_needs_the_app_header():
+async def test_the_route_is_the_persons(monkeypatch):
     from httpx import ASGITransport, AsyncClient
 
-    from core import swarm_out_ops
+    from core import caller_identity, swarm_out_ops
     from main import app
+    called = []
+    monkeypatch.setattr(aa, "create_default_vpc", lambda r: called.append(r))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        assert (await c.post("/api/aws-account/default-vpc", json={"region": "eu-west-1"})).status_code == 403
+        for key in (caller_identity.agent_key("sess-vpc"), caller_identity.issue_job("job-vpc")):
+            r = await c.post("/api/aws-account/default-vpc", json={"region": "eu-west-1"},
+                             headers={caller_identity.HEADER: key})
+            assert r.status_code == 403
+    assert called == []
     op = next(o for o in swarm_out_ops._STATIC if o.name == "aws_account.default_vpc")
     assert op.weight == "off_machine" and op.callers == frozenset({swarm_out_ops.PERSON})
 
 
 @pytest.mark.asyncio
-async def test_the_route_is_refused_on_a_hive_and_to_the_agent(monkeypatch):
+async def test_the_route_is_refused_on_a_hive(monkeypatch):
     from fastapi import HTTPException
 
-    from core.run_owner_gate import _user_only_deny
     from routers import aws_account as route
     monkeypatch.setenv("SWARMAI_MODE", "hive")
     called = []
     monkeypatch.setattr(aa, "create_default_vpc", lambda r: called.append(r))
     with pytest.raises(HTTPException) as exc:     # the route itself, behind the Hive's own auth
-        await route.default_vpc(route.DefaultVpc(region="eu-west-1"), user_action="1")
+        await route.default_vpc(route.DefaultVpc(region="eu-west-1"))
     assert exc.value.status_code == 403 and called == []
-    assert _user_only_deny("curl -X POST -H 'X-Swarm-User-Action: 1' "
-                           "http://127.0.0.1:18321/api/aws-account/default-vpc -d '{}'")
 
 
 # ── 5. a bucket name another account took ─────────────────────────────────────
@@ -331,7 +334,7 @@ async def test_the_route_answers_a_sign_in_problem_with_its_own_status(monkeypat
         raise aa.AccountError("needs_login", "Midway has expired")
     monkeypatch.setattr(aa, "create_default_vpc", expired)
     with pytest.raises(HTTPException) as exc:
-        await route.default_vpc(route.DefaultVpc(region="eu-west-1"), user_action="1")
+        await route.default_vpc(route.DefaultVpc(region="eu-west-1"))
     assert exc.value.status_code == 401
 
 

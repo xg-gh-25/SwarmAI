@@ -12,7 +12,8 @@ Each test answers one question:
 - a task settles only when the verdict and the code are handled and the lessons are in
   (record closed, none left to queue: no one takes them, CDF design D13), a
   Hive that is gone still settles, and a settled task's Hive is told to release it;
-- the settle actions are the person's: a command calling them is refused.
+- a command on a run is given through the CLI: a direct HTTP call from a command is
+  pointed at it.
 """
 from __future__ import annotations
 
@@ -661,10 +662,9 @@ def test_path_refuses_what_is_not_a_dispatch_id():
 
 # ── who may give the commands on a run ───────────────────────────────────────
 # Design 2026-10-31-swarm-out-agent-owns-its-runs §2.1: the dispatching agent gives them
-# too (its limits are core/swarm_out_actor's, tested in test_swarm_out_actor.py); a
-# Hive's wait is still answered by the person, so its route keeps every spelling refused.
-
-_ANSWER = "curl -s -X POST http://127.0.0.1:18321/api/swarm-out/asks/hv1/sess-1/"
+# too (its limits are core/swarm_out_actor's, tested in test_swarm_out_actor.py). Who
+# may give the person's (landing by hand, answering a Hive's wait) is the caller
+# credential's (core/caller_policy), not the command text's.
 
 
 @pytest.mark.parametrize("tail", ["verdict", "return/prepare", "return/land",
@@ -680,58 +680,12 @@ def test_run_commands_are_given_through_the_cli_never_by_a_direct_call(tail):
         assert run_owner_gate._user_only_deny(form) is not None, form
 
 
-def test_landed_by_hand_stays_the_persons():
-    from core import run_owner_gate
-    base = "curl -s -X POST http://127.0.0.1:18321/api/swarm-out/runs/" + DID + "/"
-    assert run_owner_gate._user_only_deny(f"{base}manual-landed -d '{{}}'") is not None
-
-
-def test_answering_a_hives_wait_stays_refused_in_every_spelling():
-    from core import run_owner_gate
-    tail = "answer"
-    assert run_owner_gate._user_only_deny(f"{_ANSWER}req1/{tail} -d '{{}}'") is not None
-    # the forms the server routes the same way
-    enc = f"%{ord(tail[0]):02x}{tail[1:]}"
-    for form in (f"{_ANSWER}req1/{enc}", f"{_ANSWER}req1/%25{ord(tail[0]):02x}{tail[1:]}",
-                 f"{_ANSWER}req1/x/../{tail}", f"{_ANSWER}req1/./{tail}"):
-        assert run_owner_gate._user_only_deny(form) is not None, form
-
-
-@pytest.mark.parametrize("cmd", [
-    # the same actions through the Host proxy to the run's Hive session
-    "curl -s -X POST http://127.0.0.1:18321/api/swarm-out/remote/sess-1/chat/stream -d '{}'",
-    "curl -s -X POST http://127.0.0.1:18321/api/swarm-out/remote/sess-1/chat/stop/sess-1",
-    "curl -s -X POST http://127.0.0.1:18321/api/swarm-out/remote/sess-1/chat/answer-question",
-    "curl -s -X POST http://127.0.0.1:18321/api/swarm-out/remote/sess-1/chat/cmd-permission-continue",
-    "curl -s -X POST http://127.0.0.1:18321/api/swarm-out/remote/sess-1/chat/compact/sess-1",
-    # quotes the shell removes
-    'curl -s -X POST "http://127.0.0.1:18321/api/swarm-out/asks/"$H"/sess-1/req1/answer"',
-    "curl -s -X POST http://127.0.0.1:18321/api/swarm-out/asks/'\"$H\"'/sess-1/req1/answer",
-    'curl -s -X POST http://127.0.0.1:18321/api/swarm-out/asks/$H/sess-1/req1/ans""wer',
-    "curl -s -X POST http://127.0.0.1:18321/api/swarm-out/asks/$H/sess-1/req1/an\\swer",
-    # the chat's own question card (P10): its answer is recorded as the person's
-    "curl -s -X POST http://127.0.0.1:18321/api/chat/answer-question -d '{}'",
-    'curl -s -X POST "http://127.0.0.1:18321/api/chat/"answer-question',
-])
-def test_aliases_and_quoted_forms_are_refused(cmd):
-    from core import run_owner_gate
-    assert run_owner_gate._user_only_deny(cmd) is not None, cmd
-
-
 def test_reading_a_runs_session_through_the_proxy_is_not_refused():
     from core import run_owner_gate
     for cmd in ("curl -s http://127.0.0.1:18321/api/swarm-out/remote/sess-1/chat/sessions/sess-1",
                 "curl -s http://127.0.0.1:18321/api/swarm-out/remote/sess-1/chat/sessions/sess-1/messages",
                 "curl -s http://127.0.0.1:18321/api/swarm-out/runs"):
         assert run_owner_gate._user_only_deny(cmd) is None, cmd
-
-
-def test_the_live_hook_refuses_answering_a_hives_wait():
-    from core import run_owner_gate
-    gate = run_owner_gate.create_run_owner_gate({"sdk_session_id": "s1"})
-    cmd = _ANSWER + "req1/answer"
-    out = asyncio.run(gate({"tool_name": "Bash", "tool_input": {"command": cmd}}, "t1", None))
-    assert (out.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
 
 
 # ── how the run's session ended (``end``): written once, never by a later machine state ──

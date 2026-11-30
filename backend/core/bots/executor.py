@@ -729,13 +729,13 @@ async def settle_reminders(ctx: WakeContext) -> list[dict]:
     return rows
 
 
-def close_loop(bot_id: str, item: str, why: str = "closed on the Bot page") -> bool:
-    """The person closed open loop *item* on the Bot page: a ``close`` record. False when
-    no such loop is open."""
+def close_loop(bot_id: str, item: str, why: str, *, by: str) -> bool:
+    """The person closed open loop *item* on the Bot page: a ``close`` record with the
+    decider *by* (the route's caller label: ``person``). False when no such loop is open."""
     from core.bots import loops
     if not any(i.get("item") == item for i in loops.loop_items(ledger.summary(bot_id)["open_items"])):
         return False
-    record(bot_id, "close", item=item, why=why, by="person")
+    record(bot_id, "close", item=item, why=why, by=by)
     return True
 
 
@@ -953,10 +953,11 @@ _PROPOSAL_ZH = {"line": "以后给 {name}（{where}{public}）的回复自动发
                 "dm": "私信", "thread": "线程", "public": "，公开"}
 
 
-def approve_class(bot_id: str, escalation: str) -> dict:
+def approve_class(bot_id: str, escalation: str, *, by: str) -> dict:
     """The person approved reply-class proposal *escalation* on the Bot page (its route
     is this function's only caller): the class goes into the policy, the proposal closes,
-    a ``class_change`` record. Returns the entry. Raises LookupError when no such proposal
+    a ``class_change`` record with the decider *by* (the route's caller label: ``person``).
+    Returns the entry. Raises LookupError when no such proposal
     is open, ``policy.PolicyError`` when the class cannot be stored. Blocking."""
     from core.bots import store
     found, cls = _class_proposal(ledger.summary(bot_id)["open_escalations"], escalation)
@@ -971,7 +972,7 @@ def approve_class(bot_id: str, escalation: str) -> dict:
     store.add_auto_class(bot_id, entry)
     record(bot_id, "escalation_closed", escalation=escalation, why="approved")
     record(bot_id, "class_change", **{"class": cls.id},
-           change="approved", why="you approved it on the Bot page", by="person", entry=entry,
+           change="approved", why="you approved it on the Bot page", by=by, entry=entry,
            escalation=escalation, send=None)
     return entry
 

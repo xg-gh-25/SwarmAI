@@ -1,8 +1,9 @@
 """The Inbox send path: a reply goes out only on the person's click, to the target they saw,
 at most once.
 
-Design: ``docs/design/2026-11-20-inbox.md`` §8. The route (``routers/inbox.py``) runs the
-caller check (``core/inbox/caller.py``) first; this module does the rest, in order:
+Design: ``docs/design/2026-11-20-inbox.md`` §8. The route (``routers/inbox.py``) checks
+that the caller is the person (``core.caller_identity.require_person``) first; this module
+does the rest, in order:
 
 1. read the item; fetch the thread fresh (``source.thread``), fingerprint its target and
    compare it with the ``target_sha`` the UI showed -> ``target_changed``. Recipients only

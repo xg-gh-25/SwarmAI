@@ -315,20 +315,16 @@ export const ingestionService = {
   cognitionLevel: () => getMapped<CognitionLevelData>('/ingestion/cognition-level'),
   cognitionHealth: (window: HealthWindow) => getMapped<CognitionHealth>('/ingestion/cognition-health', { window }),
   recheckHealth: async () => {
-    const response = await api.post('/ingestion/cognition-health/recheck', undefined, {
-      headers: { 'X-Swarm-User-Action': 'recheck' },
-    });
+    const response = await api.post('/ingestion/cognition-health/recheck');
     return mapIngestionValue<{ started: boolean }>(response.data);
   },
   setHealthVerdict: async (unitId: string, verdict: HealthVerdict) => {
     const response = await api.put(`/ingestion/cognition-health/verdicts/${encodeURIComponent(unitId)}`,
-      { verdict }, { headers: { 'X-Swarm-User-Action': 'verdict' } });
+      { verdict });
     return mapIngestionValue<{ unitId: string; userVerdict: HealthVerdict }>(response.data);
   },
   redact: async (anchor: string, reason: string) => {
-    const response = await api.post('/ingestion/redact', { anchor, reason }, {
-      headers: { 'X-Swarm-User-Action': 'redact' },
-    });
+    const response = await api.post('/ingestion/redact', { anchor, reason });
     return mapIngestionValue<{ revision: string }>(response.data);
   },
 };

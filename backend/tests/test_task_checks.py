@@ -166,13 +166,13 @@ def test_dispatch_sends_checks_by_id_only_to_a_capable_hive(ws, monkeypatch):  #
     rev = revision(_brain(ws))
     calls = _fake_hive(monkeypatch, "0" * 64)
     asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
-                                 returns="commits", seen_revision=rev))
+                                 returns="commits", seen_revision=rev, dispatched_by="person"))
     old = calls["dispatch"][-1]
     assert old["checks"] is None and old["agent"]["checks_by_id"] is False
     assert "task_checks" not in old["segment"]
     calls["caps"]["task_checks"] = True
     asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
-                                 returns="commits", seen_revision=rev))
+                                 returns="commits", seen_revision=rev, dispatched_by="person"))
     new = calls["dispatch"][-1]
     assert new["agent"]["checks_by_id"] is True
     assert {v["id"] for v in new["checks"]["validations"]} == {v["id"] for v in new["agent"]["validations"]}
@@ -207,9 +207,12 @@ def test_prepare_work_sends_checks_only_when_given():
 def test_the_routes_take_checks_and_return_the_record(world, order, monkeypatch):  # noqa: F811
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+    from core.caller_identity import HIVE
     from routers import hive_brains
+    from tests.caller_helpers import with_caller
     app = FastAPI()
     app.include_router(hive_brains.router, prefix="/api/hive")
+    with_caller(app, HIVE)                                  # the Host's daemon, served on a Hive
     client = TestClient(app)
     monkeypatch.setattr(hive_brains, "_workspace", lambda: world["ws"])
     monkeypatch.setenv("SWARMAI_MODE", "hive")

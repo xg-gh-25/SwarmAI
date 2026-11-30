@@ -20,16 +20,15 @@ mail source; the SOP stays as accepted), ``PUT /brain-visibility/{brain}``, and 
 ladder's two (design §6.3, §20, B5): ``POST /{id}/reply-classes/approve`` (the person approves a
 reply-class proposal: the only way a class becomes one the Bot sends itself) and
 ``POST /{id}/reply-classes/{class}/demote`` (the person recalled or edited an automatic
-reply, or no longer wants the class: it stops at once). Each one refuses (403) unless the request
-carries ``X-Swarm-User-Action`` and the process holding its TCP connection is outside
-the backend's process tree (``core.inbox.caller.check_caller``, the Inbox send routes'
-check, design 2026-11-20-inbox §8 step 0): no agent CLI, job or script SwarmAI started
-can change what a Bot may do. What they write is the protected store
-(``core.bots.store``), which no session can write either.
+reply, or no longer wants the class: it stops at once). Each one is the person's decision
+(``core.caller_identity.require_person`` on the request's caller, 403 for anyone else): no
+agent CLI, job or script SwarmAI started can change what a Bot may do, and a route that
+records who decided passes the caller's label (``person``) to the executor. What they
+write is the protected store (``core.bots.store``), which no session can write either.
 
-Every file read and write, and the caller check (it walks the machine's sockets), runs on
-the ``nav`` pool: never on the event loop, never on a pool the chat path waits on (the
-reply-class evidence is the Inbox database's own async reads).
+Every file read and write runs on the ``nav`` pool: never on the event loop, never on a
+pool the chat path waits on (the reply-class evidence is the Inbox database's own async
+reads).
 """
 from __future__ import annotations
 
@@ -37,15 +36,13 @@ import logging
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from core.inbox import caller
+from core import caller_identity
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/bots", tags=["bots"])
-
-_UA = Header(default=None, alias="X-Swarm-User-Action")
 
 
 class PolicyIn(BaseModel):
@@ -106,20 +103,12 @@ async def _nav(fn, *args):
     return await executors.run_in("nav", fn, *args)
 
 
-async def _require_desktop_ui(request: Request, user_action: Optional[str]) -> None:
-    """Only the desktop UI may change a Bot (module docstring)."""
-    if not user_action:
-        raise HTTPException(status_code=403, detail={
-            "code": "forbidden", "message": "X-Swarm-User-Action required"})
-    client = (request.client.host, request.client.port) if request.client else None
-    server = request.scope.get("server")
-    try:
-        await _nav(caller.check_caller, client, tuple(server) if server else None)
-    except caller.CallerRefused as exc:
-        logger.warning("bots: change refused, caller is not the desktop UI (%s)", exc.reason)
-        raise HTTPException(status_code=403, detail={
-            "code": "forbidden", "message": "only the desktop UI may change a Bot",
-            "reason": exc.reason})
+def _the_person(request: Request, what: str) -> str:
+    """Only the person may change a Bot (module docstring): 403 for any other caller.
+    Returns the decider label the ledger records (``person``)."""
+    caller = caller_identity.of_request(request)
+    caller_identity.require_person(caller, what)
+    return "person"
 
 
 def _bot_or_404(bot_id: str) -> str:
@@ -283,9 +272,8 @@ async def get_brain_visibility() -> dict:
 
 
 @router.put("/brain-visibility/{brain}")
-async def put_brain_visibility(brain: str, body: VisibilityIn, request: Request,
-                               user_action: Optional[str] = _UA) -> dict:
-    await _require_desktop_ui(request, user_action)
+async def put_brain_visibility(brain: str, body: VisibilityIn, request: Request) -> dict:
+    _the_person(request, "changing a Brain's visibility to Bots")
     from core.bots import store
     try:
         value = await _nav(store.set_brain_visibility, _workspace(), brain, body.visibility)
@@ -314,9 +302,8 @@ async def get_bot(bot_id: str) -> dict:
 
 
 @router.put("/{bot_id}/policy")
-async def put_policy(bot_id: str, body: PolicyIn, request: Request,
-                     user_action: Optional[str] = _UA) -> dict:
-    await _require_desktop_ui(request, user_action)
+async def put_policy(bot_id: str, body: PolicyIn, request: Request) -> dict:
+    _the_person(request, "changing a Bot's policy")
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
     from core.bots.policy import PolicyError, policy_to_dict
@@ -328,9 +315,8 @@ async def put_policy(bot_id: str, body: PolicyIn, request: Request,
 
 
 @router.put("/{bot_id}/goal")
-async def put_goal(bot_id: str, body: GoalIn, request: Request,
-                   user_action: Optional[str] = _UA) -> dict:
-    await _require_desktop_ui(request, user_action)
+async def put_goal(bot_id: str, body: GoalIn, request: Request) -> dict:
+    _the_person(request, "changing a Bot's goal")
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
     try:
@@ -341,9 +327,8 @@ async def put_goal(bot_id: str, body: GoalIn, request: Request,
 
 
 @router.put("/{bot_id}/watch")
-async def put_watch(bot_id: str, body: WatchIn, request: Request,
-                    user_action: Optional[str] = _UA) -> dict:
-    await _require_desktop_ui(request, user_action)
+async def put_watch(bot_id: str, body: WatchIn, request: Request) -> dict:
+    _the_person(request, "changing a Bot's watch list")
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
     try:
@@ -354,9 +339,8 @@ async def put_watch(bot_id: str, body: WatchIn, request: Request,
 
 
 @router.post("/{bot_id}/accept")
-async def accept(bot_id: str, body: AcceptIn, request: Request,
-                 user_action: Optional[str] = _UA) -> dict:
-    await _require_desktop_ui(request, user_action)
+async def accept(bot_id: str, body: AcceptIn, request: Request) -> dict:
+    _the_person(request, "accepting a Bot's SOP")
     await _nav(_bot_or_404, bot_id)
     from core.bots import executor, store
     try:
@@ -380,11 +364,10 @@ def _add_input(bot_id: str, kind: str) -> dict:
 
 
 @router.post("/{bot_id}/inputs/{kind}")
-async def add_input_route(bot_id: str, kind: str, request: Request,
-                          user_action: Optional[str] = _UA) -> dict:
+async def add_input_route(bot_id: str, kind: str, request: Request) -> dict:
     """The person adds an input to their Bot (``store.add_input``; only ``calendar``, and
     only with an Outlook mail source)."""
-    await _require_desktop_ui(request, user_action)
+    _the_person(request, "adding an input to a Bot")
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
     try:
@@ -395,10 +378,9 @@ async def add_input_route(bot_id: str, kind: str, request: Request,
 
 
 @router.post("/{bot_id}/escalations/{escalation}/close")
-async def close_escalation(bot_id: str, escalation: str, body: CloseIn, request: Request,
-                           user_action: Optional[str] = _UA) -> dict:
+async def close_escalation(bot_id: str, escalation: str, body: CloseIn, request: Request) -> dict:
     """The person answered or dismissed what the Bot asked (its one Needs You REVIEW)."""
-    await _require_desktop_ui(request, user_action)
+    _the_person(request, "answering a Bot's escalation")
     await _nav(_bot_or_404, bot_id)
     from core.bots import executor
     if not await _nav(executor.close_escalation, bot_id, escalation, body.why):
@@ -408,24 +390,23 @@ async def close_escalation(bot_id: str, escalation: str, body: CloseIn, request:
 
 
 @router.post("/{bot_id}/loops/{item}/close")
-async def close_loop(bot_id: str, item: str, body: LoopCloseIn, request: Request,
-                     user_action: Optional[str] = _UA) -> dict:
+async def close_loop(bot_id: str, item: str, body: LoopCloseIn, request: Request) -> dict:
     """The person closed an open loop (you promised / you wait for) on the Bot page."""
-    await _require_desktop_ui(request, user_action)
+    by = _the_person(request, "closing a Bot's open loop")
     await _nav(_bot_or_404, bot_id)
     from core.bots import executor
-    if not await _nav(executor.close_loop, bot_id, item, f"closed on the Bot page: {body.why}"):
+    why = f"closed on the Bot page: {body.why}"
+    if not await _nav(lambda: executor.close_loop(bot_id, item, why, by=by)):
         raise HTTPException(status_code=404, detail={"code": "not_found",
                                                      "message": "no such open loop"})
     return {"closed": item}
 
 
 @router.post("/{bot_id}/reply-classes/approve")
-async def approve_reply_class(bot_id: str, body: ApproveIn, request: Request,
-                              user_action: Optional[str] = _UA) -> dict:
+async def approve_reply_class(bot_id: str, body: ApproveIn, request: Request) -> dict:
     """The person approves a reply-class proposal: from now on the Bot sends that class's
     drafts itself and tells them after (design §6.3, B5). Only this route adds a class."""
-    await _require_desktop_ui(request, user_action)
+    by = _the_person(request, "authorising a Bot's automatic reply")
     await _nav(_bot_or_404, bot_id)
     from core.bots import executor
     from core.bots.definition import load_bot
@@ -444,7 +425,7 @@ async def approve_reply_class(bot_id: str, body: ApproveIn, request: Request,
             "message": "the sends this proposal rests on changed since: it is no longer due"
             if held == executor.BROKEN else "the Bot has no policy to add the class to"})
     try:
-        entry = await _nav(executor.approve_class, bot_id, body.escalation)
+        entry = await _nav(lambda: executor.approve_class(bot_id, body.escalation, by=by))
     except LookupError as exc:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": str(exc)})
     except PolicyError as exc:
@@ -453,22 +434,21 @@ async def approve_reply_class(bot_id: str, body: ApproveIn, request: Request,
 
 
 @router.post("/{bot_id}/reply-classes/{class_id}/demote")
-async def demote_reply_class(bot_id: str, class_id: str, body: DemoteIn, request: Request,
-                             user_action: Optional[str] = _UA) -> dict:
+async def demote_reply_class(bot_id: str, class_id: str, body: DemoteIn, request: Request) -> dict:
     """The class stops being one the Bot sends itself, at once; the next proposal needs
     fresh unedited sends."""
-    await _require_desktop_ui(request, user_action)
+    by = _the_person(request, "authorising a Bot's automatic reply")
     await _nav(_bot_or_404, bot_id)
     from core.bots import executor
     if not await _nav(lambda: executor.demote_class(bot_id, class_id, _DEMOTE_WHY[body.why],
-                                                    by="person", send=body.send)):
+                                                    by=by, send=body.send)):
         raise HTTPException(status_code=404, detail={"code": "not_found",
                                                      "message": "no such automatic reply class"})
     return {"demoted": class_id}
 
 
-async def _set_paused(bot_id: str, paused: bool, request: Request, user_action: Optional[str]) -> dict:
-    await _require_desktop_ui(request, user_action)
+async def _set_paused(bot_id: str, paused: bool, request: Request) -> dict:
+    _the_person(request, "pausing or resuming a Bot")
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
     await _nav(store.set_paused, bot_id, paused)
@@ -476,10 +456,10 @@ async def _set_paused(bot_id: str, paused: bool, request: Request, user_action: 
 
 
 @router.post("/{bot_id}/pause")
-async def pause(bot_id: str, request: Request, user_action: Optional[str] = _UA) -> dict:
-    return await _set_paused(bot_id, True, request, user_action)
+async def pause(bot_id: str, request: Request) -> dict:
+    return await _set_paused(bot_id, True, request)
 
 
 @router.post("/{bot_id}/resume")
-async def resume(bot_id: str, request: Request, user_action: Optional[str] = _UA) -> dict:
-    return await _set_paused(bot_id, False, request, user_action)
+async def resume(bot_id: str, request: Request) -> dict:
+    return await _set_paused(bot_id, False, request)

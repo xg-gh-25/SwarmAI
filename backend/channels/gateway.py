@@ -2185,7 +2185,7 @@ class ChannelGateway:
                     )
                     try:
                         async for follow_event in (
-                            session_registry.session_router.continue_with_answer(
+                            session_registry.session_router.answer_in_code(
                                 session_id, answer_text,
                                 tool_use_id=ask_tool_use_id,
                                 answered_by="auto",

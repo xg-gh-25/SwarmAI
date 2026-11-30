@@ -40,7 +40,7 @@ def _item(w, title, **kw):
     rev = revision(w.ws / "Projects" / "Lib")
     return {"hive_ref": None, "title": title, "brain": "Lib", "task": f"fix the signer ({title})",
             "acceptance": "tests pass", "execution": "native", "returns": "commits",
-            "seen_revision": rev, **kw}
+            "seen_revision": rev, "dispatched_by": "person", **kw}
 
 
 def _slow_starts(w, monkeypatch, seconds):
@@ -165,12 +165,16 @@ def test_an_item_whose_turn_comes_too_late_sends_nothing(monkeypatch):
 # ── 5. the route: each item validated and answered on its own ────────────────
 
 def _app():
+    """The router as the person calls it (the session a body names counts from the person:
+    routers/swarm_out._session_of)."""
     from fastapi import FastAPI
 
     from middleware.error_handler import setup_error_handlers
     from routers.swarm_out import router
+    from tests.caller_helpers import with_caller
     app = FastAPI()
     setup_error_handlers(app)
+    with_caller(app)
     app.include_router(router, prefix="/api/swarm-out")
     return app
 

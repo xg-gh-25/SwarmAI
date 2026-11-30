@@ -47,12 +47,17 @@ Path syntax: ``~/…`` under the home directory and ``//…`` for any other abso
 A single leading ``/`` is read relative to the settings' project, and such a rule was
 measured to deny nothing.
 
+The daemon's own routes read the same list for a job caller (``job_denied``,
+``core.caller_policy.refuse_job_path``): a job may not write through the daemon what its
+sandbox may not write.
+
 Public: ``rule_path``, ``credential_rules``, ``credential_paths``, ``control_rules``, ``startup_rules``,
 ``protected_write_rules``, ``runs_later_rules``, ``workspace_settings_rules``,
-``deny_rules``, ``CREDENTIAL_ENV_VARS``.
+``deny_rules``, ``job_write_denied_rules``, ``job_denied``, ``CREDENTIAL_ENV_VARS``.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Iterable
 
@@ -215,3 +220,52 @@ def deny_rules(*, read: Iterable[str] = (), edit: Iterable[str] = ()) -> list[st
             if rule not in out:
                 out.append(rule)
     return out
+
+
+def job_write_denied_rules() -> list[str]:
+    """The rule paths an unattended job may not write (``jobs.executor._job_settings``'s
+    ``Edit`` deny list): what runs later, SwarmAI's settings in the workspace, credential
+    stores and the protected writes."""
+    return [*runs_later_rules(), *workspace_settings_rules(), *credential_rules(),
+            *protected_write_rules()]
+
+
+def _rule_regex(rule: str) -> "re.Pattern[str] | None":
+    """A rule path (``~/…`` or ``//…``, ``*`` one segment, ``**`` any depth) as a regex over
+    an absolute POSIX path; None for a rule that is neither form."""
+    if rule.startswith("~/"):
+        base = Path.home().as_posix().rstrip("/") + "/" + rule[2:]
+    elif rule.startswith("//"):
+        base = rule[1:]
+    else:
+        return None
+    parts = base.split("/")
+    out = []
+    for i, part in enumerate(parts):
+        last = i == len(parts) - 1
+        if part == "**":
+            out.append(".*" if last else "(?:[^/]+/)*")
+            continue
+        seg = "".join("[^/]*" if ch == "*" else re.escape(ch) for ch in part)
+        out.append(seg if last else seg + "/")
+    rx = "".join(out)
+    if rx.endswith("/.*"):
+        rx = rx[:-3] + "(?:/.*)?"   # ``dir/**`` covers the directory itself too
+    return re.compile("^" + rx + "$")
+
+
+def job_denied(path: Path) -> bool:
+    """Whether an unattended job may not write *path* (``job_write_denied_rules``), checked on
+    the path as given (made absolute) and on its resolved form (a link into a denied
+    place is denied)."""
+    import os
+    candidates = {Path(os.path.abspath(path)).as_posix()}
+    try:
+        candidates.add(Path(path).resolve().as_posix())
+    except OSError:
+        pass
+    for rule in job_write_denied_rules():
+        rx = _rule_regex(rule)
+        if rx is not None and any(rx.match(c) for c in candidates):
+            return True
+    return False

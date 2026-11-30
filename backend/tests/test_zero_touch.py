@@ -73,7 +73,7 @@ def test_z1_a_brain_with_no_name_and_no_answers_is_ready(tmp_path):
     from core.swarm_workspace_manager import SwarmWorkspaceManager
     from core import task_spec
     proj = tmp_path / "Projects" / "Brain-20261101"        # the desktop's default name
-    _loop_run(SwarmWorkspaceManager().create_project(proj.name, str(tmp_path), assets=[]))
+    _loop_run(SwarmWorkspaceManager().create_project(proj.name, str(tmp_path), assets=[], source="user"))
     assert read_setup_state(proj) == "setting-up"
     # P1: the description; P2d: a gap for every section without evidence, nobody asked
     aim = json.loads((proj / "aim.json").read_text())
@@ -294,7 +294,7 @@ def test_z8_a_stalled_setup_is_resumed(tmp_path, monkeypatch):
         raise OSError("disk full")
     monkeypatch.setattr(mgr, "provision_project_ddd", broken)
     with pytest.raises(OSError):
-        _loop_run(mgr.create_project("Half", str(tmp_path), assets=["https://github.com/acme/app.git"]))
+        _loop_run(mgr.create_project("Half", str(tmp_path), assets=["https://github.com/acme/app.git"], source="user"))
     half = tmp_path / "Projects" / "Half"
     assert read_setup_state(half) == "setting-up"                     # a failed create can be continued
     assert read_setup_assets(half) == ["https://github.com/acme/app.git"]
@@ -318,6 +318,7 @@ def test_f3_a_failed_resume_is_retried(tmp_path, monkeypatch):
     write_setup_state(b, "setting-up")
     old = time.time() - 3 * 3600
     os.utime(b / ".artifacts" / "setup.json", (old, old))
+    monkeypatch.setattr(job, "_daemon_loop", lambda: object())          # inside the daemon
     monkeypatch.setattr(job, "start_session", lambda prompt: None)      # the daemon did not take it
     now = time.time()
     assert job.run(tmp_path / "Projects", now)["status"] == "failed"
@@ -535,6 +536,7 @@ def test_a_setup_is_continued_at_most_three_times_a_day_apart(tmp_path, monkeypa
     old = time.time() - 3 * 3600
     os.utime(b / ".artifacts" / "setup.json", (old, old))
     started: list = []
+    monkeypatch.setattr(job, "_daemon_loop", lambda: object())          # inside the daemon
     monkeypatch.setattr(job, "start_session", lambda prompt: started.append(prompt) or "s-new")
     now = time.time()
     assert job.run(tmp_path / "Projects", now)["status"] == "success" and len(started) == 1
@@ -909,5 +911,5 @@ def test_a_new_brain_has_no_dangling_reference(tmp_path):
     # assets/data-source/, so every new Brain carried a P6 references PENDING
     from core.ddd_format import dangling_references
     from core.swarm_workspace_manager import SwarmWorkspaceManager
-    _loop_run(SwarmWorkspaceManager().create_project("Fresh", str(tmp_path), assets=[]))
+    _loop_run(SwarmWorkspaceManager().create_project("Fresh", str(tmp_path), assets=[], source="user"))
     assert dangling_references(tmp_path / "Projects" / "Fresh") == []

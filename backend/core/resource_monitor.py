@@ -15,6 +15,10 @@ Public symbols:
   (``FEATURE_MAP_MAX_TABS``, set by ``core.feature_map.sandbox``), or None anywhere
   else: the tab limit a replay sees must not depend on the host's free memory (whether
   a session may start still does: ``spawn_budget``).
+- ``in_replay_backend`` — True only in a Feature Map replay's own backend (the sandbox
+  predicate ``replay_max_tabs`` and ``replay_person_key`` share).
+- ``replay_person_key`` — That backend's person key (``FEATURE_MAP_PERSON_KEY``, one
+  random key per sandbox), or None anywhere else.
 - ``SystemMemory``     — Frozen dataclass for system RAM state.
 - ``ProcessMetrics``   — Frozen dataclass for per-subprocess metrics.
 - ``SpawnBudget``      — Frozen dataclass for can-spawn decision + reasoning.
@@ -40,6 +44,34 @@ logger = logging.getLogger(__name__)
 #: for the services it starts, next to ``FEATURE_MAP_SANDBOX`` (the sandbox folder).
 REPLAY_MAX_TABS_ENV = "FEATURE_MAP_MAX_TABS"
 _REPLAY_SANDBOX_ENV = "FEATURE_MAP_SANDBOX"
+#: The replay's own person key, set by the same launcher (one random key per sandbox).
+REPLAY_PERSON_KEY_ENV = "FEATURE_MAP_PERSON_KEY"
+_KEY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+
+
+def in_replay_backend() -> bool:
+    """True when this process IS a Feature Map replay's own backend, else False.
+
+    ``FEATURE_MAP_SANDBOX`` names an existing folder, ``HOME`` is its ``home`` folder
+    and the data dir (``config.get_app_data_dir``) resolves inside it. A normal daemon
+    keeps the person's data dir outside any sandbox, so no variable in its environment
+    switches this on, and no setting is read. Never raises."""
+    box = os.environ.get(_REPLAY_SANDBOX_ENV)
+    if not box:
+        return False
+    try:
+        from config import get_app_data_dir
+
+        sandbox = Path(box).resolve(strict=True)
+        if not sandbox.is_dir():
+            return False
+        home = Path(os.environ.get("HOME") or "").resolve()
+        if home != sandbox / "home":
+            return False
+        get_app_data_dir().resolve().relative_to(sandbox)   # ValueError: outside
+    except (ImportError, OSError, ValueError, RuntimeError):
+        return False
+    return True
 
 
 def replay_max_tabs() -> Optional[int]:
@@ -47,35 +79,39 @@ def replay_max_tabs() -> Optional[int]:
 
     A replay drives the UI of a throwaway backend; its walks must report the
     product, not how much free memory the host has, so the launcher gives that
-    backend a fixed limit. It is honoured only when this process IS that backend:
-    ``FEATURE_MAP_SANDBOX`` names an existing folder, ``HOME`` is its ``home``
-    folder and the data dir (``config.get_app_data_dir``) resolves inside it. A
-    normal daemon keeps the person's data dir outside any sandbox, so no variable
-    in its environment switches this on, and no setting is read. A value that is
-    not an integer is ignored; one out of range is clamped to [floor, ceiling].
+    backend a fixed limit. It is honoured only when this process IS that backend
+    (``in_replay_backend``). A value that is not an integer is ignored; one out of
+    range is clamped to [floor, ceiling].
 
     Only the tab limit (a UX count) follows it: spawn_budget, eviction and memory
     pressure keep reading the host's real memory. Never raises.
     """
     raw = os.environ.get(REPLAY_MAX_TABS_ENV)
-    box = os.environ.get(_REPLAY_SANDBOX_ENV)
-    if not raw or not box:
+    if not raw or not in_replay_backend():
         return None
     try:
-        from config import get_app_data_dir
-
-        sandbox = Path(box).resolve(strict=True)
-        if not sandbox.is_dir():
-            return None
-        home = Path(os.environ.get("HOME") or "").resolve()
-        if home != sandbox / "home":
-            return None
-        get_app_data_dir().resolve().relative_to(sandbox)   # ValueError: outside
         value = int(raw.strip())
-    except (ImportError, OSError, ValueError, RuntimeError):
+    except ValueError:
         return None
     return max(ResourceMonitor._MIN_TABS_FLOOR,
                min(value, ResourceMonitor._MAX_TABS_CEILING))
+
+
+def replay_person_key() -> Optional[str]:
+    """The person key of a Feature Map replay's own backend (``FEATURE_MAP_PERSON_KEY``),
+    else None.
+
+    Nothing in a replay (its ``curl`` setup lines, Playwright in plain Chromium) can
+    obtain the person key a daemon gives only to the installed app, so the launcher makes
+    one random key per sandbox and hands it to every process there; the replay's backend
+    accepts it as the person. Honoured only when this process IS that backend
+    (``in_replay_backend``) and the value looks like a key (20..256 characters of
+    ``[A-Za-z0-9_-]``): a normal daemon never takes a person key from its environment.
+    Never raises (``in_replay_backend`` does not)."""
+    raw = os.environ.get(REPLAY_PERSON_KEY_ENV)
+    if not raw or not 20 <= len(raw) <= 256 or not set(raw) <= _KEY_CHARS:
+        return None
+    return raw if in_replay_backend() else None
 
 
 # ── Attempt psutil import ──────────────────────────────────────────

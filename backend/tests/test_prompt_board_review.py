@@ -64,7 +64,7 @@ async def test_decision_switches_state_with_no_await_in_between():
 
     with patch("core.permission_prompt.record_decision", _blocked_record), \
          patch.object(SessionUnit, "_read_formatted_response", lambda self: _reads()):
-        gen = unit.continue_with_permission(rid, True)
+        gen = unit.continue_with_permission(rid, True, by="person")
         first = await gen.__anext__()
         assert first == {"type": "assistant"}
         assert unit.state == SessionState.STREAMING and unit._pending_question is None
@@ -82,7 +82,7 @@ async def test_permission_while_waiting_on_a_question_does_not_resume():
     waiter = asyncio.ensure_future(pm.request_decision(unit.session_id, {"requestId": "perm_B"}))
     await asyncio.sleep(0)
     try:
-        events = [e async for e in unit.continue_with_permission("perm_B", True)]
+        events = [e async for e in unit.continue_with_permission("perm_B", True, by="person")]
         assert events == []
         assert await asyncio.wait_for(waiter, 2) == "approve"
         assert unit.state == SessionState.WAITING_INPUT

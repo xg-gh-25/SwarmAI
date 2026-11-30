@@ -384,6 +384,35 @@ def test_default_runner_writes_the_html_report(tmp_path, monkeypatch):
     monkeypatch.setattr(er, "run_eval", lambda *a, **k: result)
     monkeypatch.setattr(er, "write_run", lambda r, root: None)
     monkeypatch.setattr(er, "generate_html_report", lambda r, gs, root: written.append(r))
-    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: (_ for _ in ()).throw(OSError("no daemon")))
+    import core.eval_service as es
+
+    class _Svc:
+        reloads = 0
+
+        def reload(self):
+            type(self).reloads += 1
+
+    monkeypatch.setattr(es, "get_eval_service", lambda: _Svc())
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("the scheduled eval must not call the daemon over HTTP")))
     out = mod._default_runner(tmp_path)
     assert out["this"] is result and written == [result]
+    assert _Svc.reloads == 1  # the in-memory service reloaded in process
+
+
+def test_default_runner_reload_failure_is_non_fatal(tmp_path, monkeypatch):
+    import jobs.handlers.eval_scheduled as mod
+    import scripts.eval_runner as er
+    import core.eval_service as es
+
+    result = {"run_id": "r", "cases": []}
+    monkeypatch.setattr(er, "load_merged_golden_set", lambda root: {"cases": []})
+    monkeypatch.setattr(er, "run_eval", lambda *a, **k: result)
+    monkeypatch.setattr(er, "write_run", lambda r, root: None)
+    monkeypatch.setattr(er, "generate_html_report", lambda r, gs, root: None)
+
+    def _boom():
+        raise RuntimeError("no service")
+
+    monkeypatch.setattr(es, "get_eval_service", _boom)
+    assert mod._default_runner(tmp_path)["this"] is result

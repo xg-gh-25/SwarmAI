@@ -135,11 +135,12 @@ def _default_runner(root: Path) -> dict:
         logger.warning("eval-scheduled report failed (non-fatal): %s", e)
     # Refresh the daemon's in-memory EvalService singleton so the GUI
     # (/api/eval/health + /history) reflects this run — write_run only touches
-    # disk (Gate-1 D: the deleted CLI job did this via curl /api/eval/reload).
+    # disk (Gate-1 D). This job runs inside the daemon (the in-process scheduler),
+    # so it reloads the singleton directly: never over the daemon's own HTTP API,
+    # which refuses a write that carries no caller credential.
     try:
-        import urllib.request
-        urllib.request.urlopen("http://127.0.0.1:18321/api/eval/reload",
-                               data=b"", timeout=5).read()
+        from core.eval_service import get_eval_service
+        get_eval_service().reload()
     except Exception as e:
         logger.warning("eval-scheduled GUI reload failed (non-fatal): %s", e)
     return {"this": result}

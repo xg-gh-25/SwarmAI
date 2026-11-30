@@ -67,7 +67,12 @@ def test_prepare_approve_execute_binds_report_and_lands(tmp_path):
     assert kinds.count("check") == 3                 # LG-1, LG-3, LG-4 (S6-1)
     assert kinds.index("land_intent") < kinds.index("render") < len(kinds) - 1
     assert kinds[-1] == "land_request"
-    approve_from_event(store, "q1", now=0, at=AT)     # the daemon, after the person
+    # an authorization is the person's or the host's: anyone else's is refused, unrecorded
+    for by in ("agent", "auto", ""):
+        with pytest.raises(LandingError):
+            approve_from_event(store, "q1", now=0, at=AT, authorized_by=by)
+    assert "auth" not in [row["kind"] for row in store.read_events()]
+    approve_from_event(store, "q1", now=0, at=AT, authorized_by="person")   # the daemon, after the person
     commits = execute_request(
         store, "q1", session_id="session_1",
         repos={"repo": str(worktree)}, integration_roots={"repo": str(main)},
@@ -91,7 +96,7 @@ def test_tree_change_after_prepare_refuses_before_consuming(tmp_path):
         repos={"repo": str(worktree)}, context=context, at=AT, request_id="q1",
         integration_roots={"repo": str(main)},
         render_report=lambda *_: b"# Report\n")
-    approve_from_event(store, "q1", now=0, at=AT)
+    approve_from_event(store, "q1", now=0, at=AT, authorized_by="person")
     (worktree / "a.py").write_text("changed again\n")
     with pytest.raises(LandingError, match="trees changed"):
         execute_request(store, "q1", session_id="session_1",
@@ -140,7 +145,7 @@ def test_the_landed_commit_names_its_run(tmp_path):
     prepare_request(store, run_id="run_one", session_id="session_1", action="land",
                     repos={"repo": str(worktree)}, context=context, at=AT, request_id="q1",
                     integration_roots={"repo": str(main)}, render_report=lambda *_: b"# Report\n")
-    approve_from_event(store, "q1", now=0, at=AT)
+    approve_from_event(store, "q1", now=0, at=AT, authorized_by="person")
     execute_request(store, "q1", session_id="session_1", repos={"repo": str(worktree)},
                     integration_roots={"repo": str(main)}, message="feat: land", at=AT, now=1)
     trailers = _git(main, "log", "-1", "--format=%(trailers:only,unfold)").splitlines()

@@ -1342,13 +1342,12 @@ async def get_starter_kind(path: str) -> dict:
 @router.post("/brains/{name}/local-roots/remove")
 async def remove_local_root(name: str, body: LocalRootBody, request: Request) -> dict:
     """Stop reading a local repository into this Brain (its graph file is left; the
-    removal is remembered). A write from the app only: ``Content-Type:
-    application/json`` and ``X-Swarm-User-Action``, which a cross-site page cannot
-    send without a preflight the daemon refuses; 403 off the desktop."""
+    removal is remembered). A JSON write with a caller credential (the middleware
+    answers 401 without one); 403 off the desktop."""
     from core.code_intel.local_roots import LocalRootError, local_mode, remove
     ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
-    if ctype != "application/json" or not request.headers.get("x-swarm-user-action"):
-        raise HTTPException(status_code=415, detail="a JSON request from the app is required")
+    if ctype != "application/json":
+        raise HTTPException(status_code=415, detail="a JSON request is required")
     if not local_mode():
         raise HTTPException(status_code=403, detail="Local repositories are managed on the desktop")
 

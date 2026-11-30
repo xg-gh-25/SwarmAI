@@ -293,10 +293,16 @@ async def test_preflight_stops_on_a_broken_setup_and_goes_ahead_on_a_slow_check(
     spawn.assert_called()
 
 
-def test_a_non_owner_channel_cannot_repoint_the_account():
-    from core.security_hooks import owner_command_denial
-    assert owner_command_denial(
-        "curl -X POST http://127.0.0.1:18321/api/system/auth-method -d '{\"method\":\"sso\"}'")
+def test_a_non_owner_channel_cannot_repoint_the_account(cfg):
+    from fastapi.testclient import TestClient
+    from core import caller_identity
+    from main import app
+    before = cfg.get("auth_method")
+    key = caller_identity.agent_key("sess-non-owner-channel", restricted=True)
+    r = TestClient(app).post("/api/system/auth-method", json={"method": "sso"},
+                             headers={caller_identity.HEADER: key})
+    assert r.status_code == 403
+    assert cfg.get("auth_method") == before
 
 
 def test_polly_follows_an_account_connected_after_the_first_call(cfg, account, monkeypatch):

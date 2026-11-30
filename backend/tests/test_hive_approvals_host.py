@@ -91,11 +91,11 @@ class _Router:
     async def _gen(self):
         yield {"type": "assistant"}
 
-    def continue_with_answer(self, session_id, answer, tool_use_id=None, answered_by="person"):
+    def answer_in_code(self, session_id, answer, tool_use_id=None, *, answered_by):
         self.calls.append(("answer", tool_use_id, json.loads(answer), answered_by))
         return self._gen()
 
-    def continue_with_cmd_permission(self, session_id, request_id, allowed, by="person"):
+    def permission_in_code(self, session_id, request_id, allowed, *, by):
         self.calls.append(("permission", request_id, allowed, by))
         return self._gen()
 
@@ -204,20 +204,31 @@ def test_an_answer_says_person_or_host_or_it_is_refused(bridge):
     calls, closed = _run(bridge, lambda: _question(pm, router), "toolu_1", "sess-1",
                          {"request_id": "toolu_1", "answers": {"Which DB?": "sqlite"}, "answered_by": "boss"})
     assert calls == [] and closed["reason"] == "no_option"
-    # an older Host writes no answered_by: the person's, as before
+    # a file that names nobody is never read as the person's: refused, not delivered
     router.calls.clear()
-    calls, _ = _run(bridge, lambda: _question(pm, router, tid="toolu_3"), "toolu_3", "sess-1",
-                    {"request_id": "toolu_3", "answers": {"Which DB?": "free text is fine for a person"}})
-    assert calls == [("answer", "toolu_3", {"Which DB?": "free text is fine for a person"}, "person")]
+    calls, closed = _run(bridge, lambda: _question(pm, router, tid="toolu_3"), "toolu_3", "sess-1",
+                         {"request_id": "toolu_3", "answers": {"Which DB?": "free text is fine for a person"}})
+    assert calls == [] and closed["reason"] == "no_option"
+    # the person's own answer, named as such, may be free text
+    router.calls.clear()
+    calls, _ = _run(bridge, lambda: _question(pm, router, tid="toolu_4"), "toolu_4", "sess-1",
+                    {"request_id": "toolu_4", "answers": {"Which DB?": "free text is fine for a person"},
+                     "answered_by": "person"})
+    assert calls == [("answer", "toolu_4", {"Which DB?": "free text is fine for a person"}, "person")]
 
 
 def test_the_ask_manager_keeps_host():
     from core.ask_question_manager import AskQuestionManager
     m = AskQuestionManager()
-    for by, want in (("host", "host"), ("auto", "auto"), ("person", "person"), ("anything", "person")):
+    for by, want in (("host", "host"), ("auto", "auto"), ("person", "person")):
         m.register_waiter(f"t-{by}")
         m.set_answer(f"t-{by}", {"q": "a"}, answered_by=by)
         assert m.pop_answered_by(f"t-{by}") == want
+    # anyone else is refused, never kept as the person's
+    m.register_waiter("t-anything")
+    with pytest.raises(ValueError):
+        m.set_answer("t-anything", {"q": "a"}, answered_by="anything")
+    assert m.pop_answered_by("t-anything") is None
 
 
 def test_a_host_decision_on_a_pipeline_card_is_recorded_as_the_hosts(monkeypatch):
@@ -309,7 +320,7 @@ def test_the_host_and_the_person_share_the_runs_one_decision_cap(engine):
     _ask(engine, "q0")
     engine.answer_decision(request_id="q0", option_id="a", by="host")
     _ask(engine, "q1")
-    engine.answer_decision(request_id="q1", option_id="a")          # the person
+    engine.answer_decision(request_id="q1", option_id="a", by="person")   # the person
     for i in range(2, cap):
         _ask(engine, f"q{i}")
         engine.answer_decision(request_id=f"q{i}", option_id="a", by="host")
@@ -345,7 +356,11 @@ def test_an_authorization_the_host_gave_says_so():
 def test_the_land_approval_remembers_who_approved():
     from core.security_hooks import consume_land_approval, record_land_approval
     record_land_approval("t1", "pipeline land", by="host")
-    record_land_approval("t2", "pipeline land")
+    record_land_approval("t2", "pipeline land", by="person")
+    for nobody in ("agent", None, ""):                                 # only the person or the host
+        with pytest.raises(ValueError):
+            record_land_approval("t3", "pipeline land", by=nobody)
+    assert consume_land_approval("t3", "pipeline land") is None
     assert consume_land_approval("t1", "pipeline land") == "host"
     assert consume_land_approval("t2", "pipeline land") == "person"
     assert consume_land_approval("t1", "pipeline land") is None       # one use
@@ -498,7 +513,7 @@ def test_the_host_side_answer_refuses_a_class_that_is_not_the_hosts(monkeypatch)
     rec["approval_class"] = "hive_local"
     asyncio.run(swarm_out.answer("h", "hs-1", "ap-9", decision="deny", answered_by="host"))
     assert rec["written"]["answered_by"] == "host"
-    asyncio.run(swarm_out.answer("h", "hs-1", "ap-9", decision="deny"))
+    asyncio.run(swarm_out.answer("h", "hs-1", "ap-9", decision="deny", answered_by="person"))
     assert rec["written"]["answered_by"] == "person"
 
 
@@ -670,21 +685,24 @@ def test_the_dangerous_gate_posts_its_class_and_counts_only_the_persons_approval
     monkeypatch.setenv("SWARM_GATE_LOG", str(tmp_path / "gate.jsonl"))
     counted, posted = [], []
     monkeypatch.setattr(sh, "_count_required_approval_soon", lambda sid: counted.append(sid))
-    for by, want in (("host", []), ("person", ["s-1"])):
+    for by, want in (("host", []), ("person", ["s-1"]), (None, [])):
         counted.clear()
         pm = PermissionManager(persist_path=tmp_path / f"p-{by}.json")
 
         async def _decide(session_id, payload, timeout=None, pm=pm, by=by):
             posted.append(payload["approval_class"])
-            if by == "host":          # what set_permission_decision(..., by="host") keeps
-                pm._decided_by[payload["requestId"]] = "host"
+            if by is not None:        # what set_permission_decision(..., by=by) keeps
+                pm._decided_by[payload["requestId"]] = by
             return "approve"
         pm.request_decision = _decide  # type: ignore[method-assign]
         gate = sh.create_dangerous_command_gate({"sdk_session_id": "s-1"}, "s-1", pm, True)
         out = asyncio.run(gate({"tool_name": "Bash", "tool_input": {"command": "chmod 777 /opt/app"}},
                                f"toolu_{by}", None))
-        assert out == {"decision": "approve"} and counted == want, by
-    assert posted == [ac.HIVE_LOCAL, ac.HIVE_LOCAL]
+        if by is None:                # an approval with no decider record is denied
+            assert out.get("hookSpecificOutput", {}).get("permissionDecision") == "deny" and counted == []
+        else:
+            assert out == {"decision": "approve"} and counted == want, by
+    assert posted == [ac.HIVE_LOCAL, ac.HIVE_LOCAL, ac.HIVE_LOCAL]
 
 
 def test_a_land_approval_the_host_gave_is_recorded_as_the_hosts(monkeypatch):
@@ -695,7 +713,7 @@ def test_a_land_approval_the_host_gave_is_recorded_as_the_hosts(monkeypatch):
     monkeypatch.setattr(landing, "approve_from_event",
                         lambda store, rid, now, at, authorized_by="person": seen.append(authorized_by))
     assert gate._record_approval("run_x", "lr-1", "host") is None
-    assert gate._record_approval("run_x", "lr-2") is None
+    assert gate._record_approval("run_x", "lr-2", "person") is None
     assert seen == ["host", "person"]
 
 
@@ -747,7 +765,7 @@ def test_who_decided_travels_with_the_decision_and_never_outlives_it(tmp_path):
     pm = PermissionManager(persist_path=tmp_path / "p.json")
     # no gate waits: nothing is kept, so a later decision is not taken for the host's
     pm.set_permission_decision("r1", "approve", by="host")
-    assert pm.pop_decided_by("r1") == "person"
+    assert pm.pop_decided_by("r1") is None                 # unknown: never read as the person's
 
     async def go():
         waiter = asyncio.ensure_future(pm.wait_for_permission_decision("r2", timeout=5))
@@ -755,7 +773,10 @@ def test_who_decided_travels_with_the_decision_and_never_outlives_it(tmp_path):
         pm.set_permission_decision("r2", "approve", by="host")
         assert await waiter == "approve"
         return pm.pop_decided_by("r2"), pm.pop_decided_by("r2")
-    assert asyncio.run(go()) == ("host", "person")
+    assert asyncio.run(go()) == ("host", None)
+    for nobody in ("agent", None):                          # only the person or the host decides
+        with pytest.raises(ValueError):
+            pm.set_permission_decision("r3", "approve", by=nobody)
 
 
 def test_the_bridge_hands_who_decided_to_the_continuation(bridge):
@@ -773,15 +794,24 @@ def test_the_hives_refusal_for_class_is_its_own_reason():
     assert "not_host_class" in swarm_out.REFUSAL_REASONS
 
 
-def test_the_routes_say_what_kind_of_refusal(host, monkeypatch):
+def _host_route_client(monkeypatch, caller):
+    """The swarm_out router on a bare app, every request from *caller*."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from core import swarm_out_wait_card as wc
     from routers import swarm_out as r
+    from tests.caller_helpers import with_caller
     monkeypatch.setattr(r, "_require_desktop", lambda: None)
     app = FastAPI()
+    holder = with_caller(app, caller)
     app.include_router(r.router, prefix="/api/swarm-out")
-    c = TestClient(app)
+    return TestClient(app), holder
+
+
+def test_the_routes_say_what_kind_of_refusal(host, monkeypatch):
+    from core import swarm_out_wait_card as wc
+    from core.caller_identity import Caller
+    # the dispatching agent: its session is the one in its caller key
+    c, holder = _host_route_client(monkeypatch, Caller("agent", SESSION))
 
     def post(rid, **body):
         return c.post(f"/api/swarm-out/runs/{DID}/waits/{rid}/answer-host", json={"why": "x", **body}).status_code
@@ -790,11 +820,26 @@ def test_the_routes_say_what_kind_of_refusal(host, monkeypatch):
     assert post("q-1", session=SESSION, pick="A") == 400                         # no card yet
     asyncio.run(wc.card(DID, "q-1"))
     asyncio.run(wc.card(DID, "ap-2"))
+    holder["caller"] = Caller("agent", "sess-other")                           # another session's agent
     assert post("q-1", session="sess-other", pick="A") == 403                   # not its session
+    holder["caller"] = Caller("agent", SESSION)
     assert post("ap-2", session=SESSION, pick="Approve") == 403                  # the person's class
     assert post("q-1", session=SESSION, pick="Z") == 400                         # not an option
     assert post("q-1", session=SESSION, pick="A") == 200
     assert post("q-1", session=SESSION, pick="A") == 409                         # already answered
+
+
+def test_an_agent_naming_another_session_on_the_host_answer_route_is_refused(host, monkeypatch):
+    """The session a host answer acts for is the agent's own (its caller key): a body
+    naming another is refused as such (403), and nothing is sent to the Hive."""
+    from core import swarm_out_wait_card as wc
+    from core.caller_identity import Caller
+    c, _holder = _host_route_client(monkeypatch, Caller("agent", SESSION))
+    asyncio.run(wc.card(DID, "q-1"))
+    res = c.post(f"/api/swarm-out/runs/{DID}/waits/q-1/answer-host",
+                 json={"why": "x", "session": "sess-other", "pick": "A"})
+    assert host[0] == []
+    assert res.status_code == 403
 
 
 def test_one_answer_at_a_time_per_card_and_the_lock_map_empties():

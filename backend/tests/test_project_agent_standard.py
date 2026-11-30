@@ -123,12 +123,14 @@ def test_no_project_may_be_created_or_renamed_to_the_general_brains_name(tmp_pat
     mgr = SwarmWorkspaceManager()
     (tmp_path / "Projects").mkdir()
     with pytest.raises(ValueError, match="built-in"):
-        asyncio.run(mgr.create_project(name, str(tmp_path)))
+        asyncio.run(mgr.create_project(name, str(tmp_path), source="user"))
     assert not (tmp_path / "Projects" / name).exists()
-    made = asyncio.run(mgr.create_project("Mine", str(tmp_path)))
+    made = asyncio.run(mgr.create_project("Mine", str(tmp_path), source="user"))
     with pytest.raises(ValueError, match="built-in"):
-        asyncio.run(mgr.update_project(made["id"], {"name": name}, workspace_path=str(tmp_path)))
-    renamed = asyncio.run(mgr.update_project(made["id"], {"name": "Other"}, workspace_path=str(tmp_path)))
+        asyncio.run(mgr.update_project(made["id"], {"name": name}, source="user",
+                                       workspace_path=str(tmp_path)))
+    renamed = asyncio.run(mgr.update_project(made["id"], {"name": "Other"}, source="user",
+                                             workspace_path=str(tmp_path)))
     assert renamed["name"] == "Other"
 
 

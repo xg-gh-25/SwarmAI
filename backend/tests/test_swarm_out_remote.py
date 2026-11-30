@@ -1,6 +1,6 @@
 """Swarm Out remote session proxy (routers/swarm_out_remote.py, core/swarm_out_remote.py).
 
-Questions: does the proxy reach only a session this Host dispatched, from the app, in
+Questions: does the proxy reach only a session this Host dispatched, from the person (writes), in
 desktop mode (R1); is what it sends the Hive rebuilt from the route's keys, with the
 Hive's credentials and none of the client's headers (R2); is what comes back treated
 as untrusted — no redirect, a few headers, no Hive error text, no oversized line, no
@@ -17,12 +17,13 @@ from fastapi.testclient import TestClient
 
 from core import swarm_out, swarm_out_remote
 from routers import swarm_out_remote as remote_router
+from tests.caller_helpers import NOT_PERSON, with_caller
 
 SID = "sess-1"
 INST = {"id": "h1", "name": "worker-1", "status": "running", "cloudfront_domain": "abc123.cloudfront.net",
         "s3_bucket": "swarmai-hive-2361-us-east-1", "region": "us-east-1",
         "auth_user": "admin", "auth_password": "s3cret-pass", "account_ref": "a1"}
-APP_HEADERS = {"Content-Type": "application/json", "X-Swarm-User-Action": "1"}
+APP_HEADERS = {"Content-Type": "application/json"}
 
 
 class FakeHive:
@@ -77,6 +78,7 @@ def hive(monkeypatch):
 def api():
     app = FastAPI()
     app.include_router(remote_router.router, prefix="/api/swarm-out/remote")
+    with_caller(app)            # the person (the remote.write rows are the person's)
     return TestClient(app)
 
 
@@ -131,15 +133,28 @@ def test_a_stored_local_session_without_a_unit_is_refused(hive, api, monkeypatch
 
 
 @pytest.mark.parametrize("headers", [
-    {"X-Swarm-User-Action": "1"},                                       # no JSON content type
-    {"Content-Type": "text/plain", "X-Swarm-User-Action": "1"},
-    {"Content-Type": "application/json"},                               # no user-action header
+    {},                                                                 # no JSON content type
+    {"Content-Type": "text/plain"},
 ])
-def test_a_write_not_from_the_app_is_refused(hive, api, headers):
+def test_a_write_that_is_not_json_is_refused(hive, api, headers):
     hive.routes[f"/api/chat/stop/{SID}"] = lambda r: httpx.Response(200, json={"status": "ok"})
     r = api.post(f"{BASE}/chat/stop/{SID}", headers=headers, content=b"{}")
     assert r.status_code == 415
     assert api.request("DELETE", f"{BASE}/relay", headers=headers, content=b'{"client_id":"w1"}').status_code == 415
+    assert hive.seen == []
+
+
+@pytest.mark.parametrize("who", NOT_PERSON, ids=lambda c: c.kind)
+def test_a_write_not_from_the_person_is_refused(hive, who):
+    """Writing into a Hive session is the person's (rows remote.write.*: ops_guard)."""
+    app = FastAPI()
+    app.include_router(remote_router.router, prefix="/api/swarm-out/remote")
+    with_caller(app, who)
+    client = TestClient(app)
+    hive.routes[f"/api/chat/stop/{SID}"] = lambda r: httpx.Response(200, json={"status": "ok"})
+    assert client.post(f"{BASE}/chat/stop/{SID}", headers=APP_HEADERS, json={}).status_code == 403
+    assert client.post(f"{BASE}/chat/stream", headers=APP_HEADERS,
+                       json={"session_id": SID, "message": "hi"}).status_code == 403
     assert hive.seen == []
 
 
@@ -426,6 +441,8 @@ async def test_a_local_send_under_a_hive_sessions_id_is_refused(hive, async_clie
             seen.append(kw["session_id"])
             yield {"type": "result", "sessionId": kw["session_id"]}
     monkeypatch.setattr(chat_router, "_get_router", lambda: _Router())
+    from core import caller_identity
+    async_client.headers[caller_identity.HEADER] = caller_identity.start_person()
     r = await async_client.post("/api/chat/stream", json={"agent_id": "default", "message": "hi", "session_id": SID})
     assert r.status_code == 409 and "Hive session" in r.json()["detail"] and seen == []
     # any other id this Host did not dispatch goes through as before

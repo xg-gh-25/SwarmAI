@@ -40,7 +40,8 @@ def test_project_delete_goes_through_the_projects_api_with_no_permanent_fallback
     # failed mv fell back to an unrecoverable rm -rf.
     assert "~/.Trash" not in delete
     assert "rm -rf" not in code and not re.search(r"^\s*mv\b", code, re.MULTILINE)
-    assert "-X DELETE" in code and "/api/projects/$ID" in code
+    # the daemon CLI's `api` subcommand (core/daemon_api.py) sends the caller key
+    assert re.search(r'"\$SWARM_BACKEND_BIN" api DELETE "/api/projects/\$ID"', code), code
     assert "Projects/.trash/" in delete
 
 

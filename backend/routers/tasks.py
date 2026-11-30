@@ -9,7 +9,7 @@ import json
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from schemas.task import TaskCreate, TaskResponse, TaskMessageRequest, RunningTaskCount
@@ -156,12 +156,15 @@ async def cancel_task(task_id: str):
 
 
 @router.post("/{task_id}/message")
-async def send_message(task_id: str, request: TaskMessageRequest):
-    """Send a message to a running task."""
+async def send_message(task_id: str, request: TaskMessageRequest, http: Request):
+    """Send a message to a running task: the person's answer to its question (403 for
+    any other caller, ``task_manager.send_message``)."""
+    from core import caller_identity
     success = await task_manager.send_message(
         task_id=task_id,
         message=request.message,
         content=request.content,
+        caller=caller_identity.of_request(http),
     )
     if not success:
         raise HTTPException(status_code=400, detail=f"Task {task_id} is not running or not accepting messages")

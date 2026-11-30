@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from jobs.paths import SWARMWS
@@ -36,9 +36,9 @@ def _get_workspace_root() -> Path:
 
 
 class ResolveRequest(BaseModel):
-    """Request body for resolving an escalation."""
+    """Request body for resolving an escalation. Who resolved it is the caller's
+    (``request.state.caller``), never the body's."""
     resolution: str
-    resolved_by: str = "user"
 
 
 def _validate_project(project: str) -> str:
@@ -86,7 +86,8 @@ async def get_escalation(project: str, escalation_id: str):
 
 
 @router.post("/{project}/{escalation_id}/resolve")
-async def resolve_escalation(project: str, escalation_id: str, body: ResolveRequest):
+async def resolve_escalation(project: str, escalation_id: str, body: ResolveRequest,
+                             http: Request):
     """Resolve an open escalation with the human's decision.
 
     Also marks the associated Radar todo as handled.
@@ -102,12 +103,14 @@ async def resolve_escalation(project: str, escalation_id: str, body: ResolveRequ
             detail=f"Escalation {escalation_id} is already {esc.status}",
         )
 
-    resolved_esc = resolve(esc, resolution=body.resolution, resolved_by=body.resolved_by)
+    from core import caller_identity
+    resolved_by = caller_identity.journal_actor(caller_identity.of_request(http))
+    resolved_esc = resolve(esc, resolution=body.resolution, resolved_by=resolved_by)
     save_escalation(_get_workspace_root(), resolved_esc)
 
     logger.info(
         "escalation.resolved id=%s resolution=%s resolved_by=%s project=%s",
-        escalation_id, body.resolution, body.resolved_by, project,
+        escalation_id, body.resolution, resolved_by, project,
     )
 
     return {

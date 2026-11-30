@@ -10,6 +10,18 @@ Validates:
 import os
 from unittest.mock import patch, MagicMock
 
+import pytest
+from fastapi.testclient import TestClient
+
+from core import caller_identity
+
+
+@pytest.fixture
+def client():
+    """The full app, called as the App: every write needs the person's caller key."""
+    from main import app
+    with TestClient(app, headers={caller_identity.HEADER: caller_identity.start_person()}) as c:
+        yield c
 
 
 # ── AC1: verify-auth returns success/error with model, latency, error taxonomy ──
@@ -617,6 +629,19 @@ class TestAuthPersistEndpoints:
         assert resp.status_code == 200
         assert called.get("aws_bearer_token_bedrock") == "bedrock-secret-xyz"
         assert "bedrock-secret-xyz" not in resp.text
+
+    def test_an_agent_cannot_change_sign_in(self, client):
+        """auth-method and bedrock-api-key are the person's (core.caller_policy.person_only)."""
+        agent = {caller_identity.HEADER: caller_identity.agent_key("sess-onboarding-test")}
+        with patch("core.app_config_manager.AppConfigManager.update") as upd, \
+             patch("core.app_config_manager.AppConfigManager.set_secret") as sec:
+            r1 = client.post("/api/system/auth-method", headers=agent,
+                             json={"method": "sso", "deployment_context": "external"})
+            r2 = client.post("/api/system/bedrock-api-key", headers=agent,
+                             json={"bearer_token": "bedrock-secret-xyz"})
+        assert (r1.status_code, r2.status_code) == (403, 403), (r1.text, r2.text)
+        upd.assert_not_called()
+        sec.assert_not_called()
 
     def test_set_bedrock_api_key_rejects_empty(self, client):
         resp = client.post("/api/system/bedrock-api-key", json={"bearer_token": ""})

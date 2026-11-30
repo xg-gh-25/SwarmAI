@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core import session_scorer as ss  # noqa: E402
+from core.caller_identity import PERSON  # noqa: E402
 from core.eval_service import EvalService  # noqa: E402
 from scripts import eval_runner as er  # noqa: E402
 from tests._eval_golden_fixture import install_golden_fixture  # noqa: E402
@@ -85,8 +86,8 @@ def test_the_offline_judge_formats_the_shared_prompt(monkeypatch):
 def test_a_label_is_stored_and_counted_latest_wins(ws):
     _state(ws)
     svc = EvalService(workspace_root=ws)
-    assert svc.record_calibration("s1", "disagree")["agreement"] == 0.0
-    out = svc.record_calibration("s1", "agree")
+    assert svc.record_calibration("s1", "disagree", caller=PERSON)["agreement"] == 0.0
+    out = svc.record_calibration("s1", "agree", caller=PERSON)
     assert (out["labels"], out["agree"], out["agreement"]) == (1, 1, 1.0)
     lines = (ws / ".context" / ".judge-calibration.jsonl").read_text().splitlines()
     assert [json.loads(x)["judge_prompt_sha"] for x in lines] == [ss.JUDGE_PROMPT_SHA] * 2
@@ -105,7 +106,7 @@ def test_a_label_is_refused_outside_the_current_low_batch(ws, state, sid, human,
     _state(ws, **state)
     svc = EvalService(workspace_root=ws)
     with pytest.raises(ValueError, match=needle):
-        svc.record_calibration(sid, human)
+        svc.record_calibration(sid, human, caller=PERSON)
     assert not (ws / ".context" / ".judge-calibration.jsonl").exists()
 
 
@@ -116,14 +117,14 @@ def test_a_random_normal_scored_session_takes_a_label(ws):
     _state(ws, normal_details=[{"session_id": "n1", "goal_score": 0.9, "tool_score": 1.0, "layer": "random"},
                                {"session_id": "t1", "goal_score": 0.9, "tool_score": 1.0, "layer": "targeted"}])
     svc = EvalService(workspace_root=ws)
-    out = svc.record_calibration("n1", "disagree")       # the judge said normal; there was a problem
+    out = svc.record_calibration("n1", "disagree", caller=PERSON)       # the judge said normal; there was a problem
     assert out["normal"] == {"labels": 1, "problem": 1, "rate": 1.0} and out["low"]["labels"] == 0
     line = json.loads((ws / ".context" / ".judge-calibration.jsonl").read_text().splitlines()[-1])
     assert (line["session_id"], line["judge"], line["human"]) == ("n1", "normal", "disagree")
     for sid in ("t1", "zz"):
         with pytest.raises(ValueError, match="Not a low-scored or randomly drawn"):
-            svc.record_calibration(sid, "agree")
-    assert svc.record_calibration("s1", "agree")["low"] == {"labels": 1, "agree": 1, "rate": 1.0}
+            svc.record_calibration(sid, "agree", caller=PERSON)
+    assert svc.record_calibration("s1", "agree", caller=PERSON)["low"] == {"labels": 1, "agree": 1, "rate": 1.0}
     view = svc.get_session_quality()
     assert [d["session_id"] for d in view["normal_details"]] == ["n1", "t1"]
     assert view["normal_details"][0]["layer"] == "random" and view["calibration"]["labels"] == {"n1": "disagree", "s1": "agree"}
@@ -172,6 +173,7 @@ def test_labels_for_an_older_prompt_do_not_count(ws):
 def test_api_judges_and_calibration(ws, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+    from tests.caller_helpers import NOT_PERSON, with_caller
     import routers.eval as eval_router
 
     _state(ws)
@@ -179,10 +181,18 @@ def test_api_judges_and_calibration(ws, monkeypatch):
     monkeypatch.setattr(eval_router, "get_eval_service", lambda: svc)
     app = FastAPI()
     app.include_router(eval_router.router, prefix="/api/eval")
+    holder = with_caller(app)
     client = TestClient(app)
     assert client.get("/api/eval/judges").json()["judges"][0]["id"] == "offline_decision"
     assert client.post("/api/eval/calibration", json={"session_id": "s1", "human": "agree"}).status_code == 200
     assert client.post("/api/eval/calibration", json={"session_id": "zz", "human": "agree"}).status_code == 400
+    # the label is the person's: an agent's or a job's is refused and nothing is written
+    before = (ws / ".context" / ".judge-calibration.jsonl").read_text()
+    for caller in NOT_PERSON:
+        holder["caller"] = caller
+        r = client.post("/api/eval/calibration", json={"session_id": "s1", "human": "disagree"})
+        assert r.status_code == 403, (caller, r.status_code)
+    assert (ws / ".context" / ".judge-calibration.jsonl").read_text() == before
 
 
 def test_calibration_file_is_gitignored_for_new_and_existing_workspaces():

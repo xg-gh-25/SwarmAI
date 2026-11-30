@@ -53,6 +53,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from core.caller_identity import PERSON
+
 # Imported before anything patches database.db: both bind `db` at import time.
 import core.session_manager  # noqa: F401
 import routers.chat  # noqa: F401
@@ -695,7 +697,8 @@ async def _run(turns: list[dict], sid: str, hub) -> tuple[list[dict], SessionRou
             unit.continue_with_answer = scripted(_frames(turn, n, sid, session_start=False), None)
 
             async def answered(tid=pending_q["toolUseId"]):
-                async for _ in router.continue_with_answer(sid, json.dumps(answers), tool_use_id=tid):
+                async for _ in router.continue_with_answer(sid, json.dumps(answers), tool_use_id=tid,
+                                                       caller=PERSON):
                     pass
             await drive(answered(), killed, hard=bool(net and net["kind"] == "crash"))
             pending_q = None
@@ -704,21 +707,21 @@ async def _run(turns: list[dict], sid: str, hub) -> tuple[list[dict], SessionRou
             steps.append({"kind": "decide", "requestId": rid, "decision": turn["decision"]})
             inner = scripted(_frames(turn, n, sid, session_start=False), None)
 
-            def contp(request_id, allowed, inner=inner):
+            def contp(request_id, allowed, *, by, inner=inner):
                 async def gen():
                     # as SessionUnit._deliver_permission_decision (note now, record after)
                     from core.permission_prompt import note_decision, record_decision
                     d = "approve" if allowed else "deny"
-                    note_decision(request_id, d)
+                    note_decision(request_id, d, by)
                     unit._pending_question = None
-                    await record_decision(sid, request_id, d)
+                    await record_decision(sid, request_id, d, by)
                     async for ev in inner():
                         yield ev
                 return gen()
             unit.continue_with_permission = contp
 
             async def decided(rid=rid, ok=turn["decision"] == "approve"):
-                async for _ in router.continue_with_cmd_permission(sid, rid, ok):
+                async for _ in router.continue_with_cmd_permission(sid, rid, ok, caller=PERSON):
                     pass
             await drive(decided(), killed, hard=bool(net and net["kind"] == "crash"))
             pending_p = None

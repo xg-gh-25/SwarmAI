@@ -575,10 +575,13 @@ def with_task_env(session_env: "dict | None", session_context: "dict | None") ->
     if not isinstance(extra, dict) or not extra:
         return session_env
     return {**(session_env or {}), **{k: v for k, v in extra.items() if isinstance(v, str)}}
-def with_caller_key(session_env: "dict | None", session_context: "dict | None") -> dict:
+def with_caller_key(session_env: "dict | None", session_context: "dict | None",
+                    restricted: bool = False) -> dict:
     """*session_env* plus ``SWARM_CALLER_KEY``: this session's caller key
     (``core/caller_identity.py``), which SwarmAI's CLIs send on their calls to the daemon,
-    so they are identified as ``agent:<session>``. Every spawn of one session gets the same
+    so they are identified as ``agent:<session>``. *restricted*: a non-owner channel
+    session, whose key the daemon refuses the owner's Swarm Out, Hive and AWS-account routes
+    (``middleware/caller_identity.py``). Every spawn of one session gets the same
     key (a retry reuses these options, so the key must outlive a dead unit), until the
     session is deleted; a prewarmed unit's key is issued under its temporary id and re-bound to the real
     session when the unit is adopted (``session_router.adopt_prewarmed_unit``). A spawn with
@@ -587,7 +590,8 @@ def with_caller_key(session_env: "dict | None", session_context: "dict | None") 
     from uuid import uuid4
     from core import caller_identity
     sid = (session_context or {}).get("sdk_session_id") or f"spawn-{uuid4()}"
-    return {**(session_env or {}), caller_identity.ENV: caller_identity.agent_key(str(sid))}
+    return {**(session_env or {}),
+            caller_identity.ENV: caller_identity.agent_key(str(sid), restricted=restricted)}
 
 
 
@@ -2781,8 +2785,9 @@ class PromptBuilder:
         # the real id before each pipeline call.
         session_env = with_app_session_id(session_env, session_context)
         session_env = with_task_env(session_env, session_context)
-        # this session's caller key (trust boundary step 1: identified, never refused)
-        session_env = with_caller_key(session_env, session_context)
+        # this session's caller key; a non-owner channel session's is restricted
+        session_env = with_caller_key(session_env, session_context,
+                                      restricted=bool(_channel_sender_dir))
         if _channel_sender_dir:
             # The knowledge command is the owner's (knowledge addressing §2.4): it
             # refuses in a non-owner channel session; the Bash handler denies it too.

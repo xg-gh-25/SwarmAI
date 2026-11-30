@@ -13,7 +13,10 @@ import json
 import logging
 from contextlib import aclosing
 from datetime import datetime, timezone
-from typing import Optional, AsyncIterator
+from typing import TYPE_CHECKING, Optional, AsyncIterator
+
+if TYPE_CHECKING:  # the annotation only; core.caller_identity is imported where it is used
+    from core.caller_identity import Caller
 from uuid import uuid4
 
 from database import db
@@ -355,6 +358,7 @@ class TaskManager:
                     session_id=session_id,
                     answer=self._answer_for(question, self._reply_text(msg_data)),
                     tool_use_id=question.get("toolUseId"),
+                    caller=msg_data.get("caller"),
                 )) as conversation:
                     async for event in conversation:
                         await self._emit_event(task_id, event)
@@ -457,11 +461,17 @@ class TaskManager:
         task_id: str,
         message: Optional[str] = None,
         content: Optional[list[dict]] = None,
+        *,
+        caller: "Caller",
     ) -> bool:
-        """Send a message to a running task.
+        """Send a message to a running task: the answer to the question it paused on, which
+        is the person's (*caller* must be the person: ``caller_identity.require_person``
+        raises NotThePerson for anyone else, before anything is queued).
 
         Returns True if message was queued, False if task not found/not running.
         """
+        from core import caller_identity
+        caller_identity.require_person(caller, "answering a task's question")
         if task_id not in self._message_queues:
             return False
 
@@ -472,6 +482,7 @@ class TaskManager:
         await self._message_queues[task_id].put({
             "message": message,
             "content": content,
+            "caller": caller,
         })
         return True
 

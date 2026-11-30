@@ -310,8 +310,11 @@ class Bridge:
             return None, "no_option"
         if not isinstance(ans, dict) or ans.get("request_id") != key:
             return None, "no_option"
-        by = ans.get("answered_by", "person")
+        # who answered, as the Host wrote it (core/swarm_out.answer always names it): a
+        # file without it is not delivered (a missing decider never reads as the person)
+        by = ans.get("answered_by")
         if by not in ("person", "host"):
+            logger.warning("swarm_out_bridge: answer for %s names no person or host; not delivered", key)
             return None, "no_option"
         if by == "host":
             # the dispatching agent answers only what stays inside the work it manages
@@ -360,15 +363,17 @@ class Bridge:
         return {"decision": decision, "by": by}, ""
 
     def _deliver(self, key: str, mirrored: _Mirrored, answer: dict[str, Any]) -> None:
-        by = "host" if answer.get("by") == "host" else "person"
+        # ``by`` was checked by _valid (person / host): the Host's word, from the bridge file
+        # it wrote; no HTTP request is involved, so the in-code entries take the label
+        by = answer["by"]
         if mirrored.kind == "question":
-            gen = self.router.continue_with_answer(
+            gen = self.router.answer_in_code(
                 mirrored.session_id, json.dumps(answer["answers"], ensure_ascii=False),
                 tool_use_id=key, answered_by=by)
         else:
             # who decided travels with the decision to the gate that waits
             # (permission_manager.set_permission_decision / pop_decided_by)
-            gen = self.router.continue_with_cmd_permission(
+            gen = self.router.permission_in_code(
                 mirrored.session_id, key, answer["decision"] == "approve", by=by)
         task = asyncio.create_task(self._drain(key, gen), name=f"swarm-out-answer-{key}")
         self._tasks.add(task)

@@ -30,8 +30,9 @@ What it provides (steps 1-2 of design §9; Hive is step 3):
 - ``write_profile_file``: ``<data dir>/aws/config``, one profile ``swarmai`` whose
   ``credential_process`` is the same subcommand, for a tool that wants the SwarmAI account
   explicitly (``AWS_CONFIG_FILE=… AWS_PROFILE=swarmai``); nothing sets it by default;
-- ``write_daemon_endpoint`` / ``token_ok``: how that subcommand reaches this daemon
-  (``<data dir>/aws/daemon.json``, port + a per-boot token, 0600);
+- ``write_daemon_endpoint``: where that subcommand finds this daemon
+  (``<data dir>/aws/daemon.json``, the port, 0600); it sends its process's caller
+  credential (``SWARM_CALLER_KEY``), which the credentials route requires;
 - ``run_capability_checks``: Bedrock, Hive, cloud storage, voice (design §7.2). Hive
   and storage are "can it create" checks (``core.aws_permissions``: DryRun and policy
   simulation, nothing created);
@@ -47,12 +48,10 @@ design §8). The capability checks call Bedrock once (one output token). Callers
 from __future__ import annotations
 
 import configparser
-import hmac
 import json
 import logging
 import os
 import re
-import secrets
 import shlex
 import shutil
 import subprocess
@@ -769,20 +768,10 @@ def write_profile_file(region: str) -> Path:
     return path
 
 
-_token: Optional[str] = None
-
-
 def write_daemon_endpoint(port: int) -> None:
-    """Where ``aws-credentials`` finds this daemon: port + a token made at each boot."""
-    global _token
-    _token = secrets.token_urlsafe(32)
-    _write_private(daemon_endpoint_file(), json.dumps({"port": int(port), "token": _token}))
-
-
-def token_ok(presented: Optional[str]) -> bool:
-    if not _token or not presented:
-        return False
-    return hmac.compare_digest(_token.encode("utf-8"), presented.encode("utf-8", "replace"))
+    """Where ``aws-credentials`` finds this daemon: its port (the subcommand authenticates
+    with its own caller credential, never a value from this file)."""
+    _write_private(daemon_endpoint_file(), json.dumps({"port": int(port)}))
 
 
 # ── capability checks (design §7.2) ─────────────────────────────────────────

@@ -12,7 +12,7 @@ Requirements: 19.6, 19.7, 19.8, 25.5, 29.9, 29.10
 import json
 import logging
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from schemas.workspace_config import (
@@ -100,16 +100,27 @@ async def get_effective_skills(workspace_id: str):
     ]
 
 
+def _changed_by(http: Request) -> str:
+    """Who an audit entry is for, from the caller (``request.state.caller``): ``user`` for
+    the person, else the caller's label."""
+    from core import caller_identity
+    return caller_identity.journal_actor(caller_identity.of_request(http))
+
+
 @router.put("/{workspace_id}/skills", response_model=list[WorkspaceSkillConfig])
-async def update_skill_configs(workspace_id: str, data: WorkspaceSkillConfigUpdate):
+async def update_skill_configs(workspace_id: str, data: WorkspaceSkillConfigUpdate, http: Request):
     """Update skill configurations for a workspace.
 
     In the single-workspace filesystem model, skill enable/disable is a
     no-op for the runtime (all skills are always available), but we still
     log changes to the audit trail for traceability.
 
-    Requirement 19.6: PUT /api/workspaces/{id}/skills.
+    Requirement 19.6: PUT /api/workspaces/{id}/skills. A job may not change skills
+    (``caller_policy.refuse_job``).
     """
+    from core import caller_identity
+    from core.caller_policy import refuse_job
+    refuse_job(caller_identity.of_request(http), "change the workspace's skills")
     for config in data.configs:
         # In the filesystem model all skills are always enabled at runtime.
         # Only log an audit entry when the caller requests a state change
@@ -122,7 +133,7 @@ async def update_skill_configs(workspace_id: str, data: WorkspaceSkillConfigUpda
                 entity_id=config.skill_id,
                 old_value=json.dumps({"enabled": True}),
                 new_value=json.dumps({"enabled": False}),
-                changed_by="user",
+                changed_by=_changed_by(http),
             )
 
     return await get_effective_skills(workspace_id)
@@ -164,14 +175,18 @@ async def get_effective_mcps(workspace_id: str):
 
 
 @router.put("/{workspace_id}/mcps", response_model=list[WorkspaceMcpConfig])
-async def update_mcp_configs(workspace_id: str, data: WorkspaceMcpConfigUpdate):
+async def update_mcp_configs(workspace_id: str, data: WorkspaceMcpConfigUpdate, http: Request):
     """Update MCP server configurations for a workspace.
 
     Updates the enabled/disabled state of MCP servers for the workspace
     and logs changes to the audit trail.
 
-    Requirement 19.7: PUT /api/workspaces/{id}/mcps.
+    Requirement 19.7: PUT /api/workspaces/{id}/mcps. A job may not change MCP servers
+    (``caller_policy.refuse_job``).
     """
+    from core import caller_identity
+    from core.caller_policy import refuse_job
+    refuse_job(caller_identity.of_request(http), "change the workspace's MCP servers")
     from datetime import datetime, timezone
     from uuid import uuid4
 
@@ -211,7 +226,7 @@ async def update_mcp_configs(workspace_id: str, data: WorkspaceMcpConfigUpdate):
                     entity_id=config.mcp_server_id,
                     old_value=json.dumps({"enabled": old_enabled}),
                     new_value=json.dumps({"enabled": config.enabled}),
-                    changed_by="user",
+                    changed_by=_changed_by(http),
                 )
 
         # Return updated effective MCPs
@@ -241,7 +256,7 @@ async def get_knowledgebases(workspace_id: str):
 
 
 @router.post("/{workspace_id}/knowledgebases", response_model=WorkspaceKnowledgebaseConfig, status_code=201)
-async def add_knowledgebase(workspace_id: str, data: WorkspaceKnowledgebaseCreate):
+async def add_knowledgebase(workspace_id: str, data: WorkspaceKnowledgebaseCreate, http: Request):
     """Add a new knowledgebase source to a workspace.
 
     Requirement 19.8: POST /api/workspaces/{id}/knowledgebases.
@@ -272,7 +287,7 @@ async def add_knowledgebase(workspace_id: str, data: WorkspaceKnowledgebaseCreat
         entity_type=EntityType.KNOWLEDGEBASE,
         entity_id=kb_id,
         new_value=json.dumps({"display_name": data.display_name, "source_type": kb_dict["source_type"]}),
-        changed_by="user",
+        changed_by=_changed_by(http),
     )
 
     return WorkspaceKnowledgebaseConfig(
@@ -286,7 +301,8 @@ async def add_knowledgebase(workspace_id: str, data: WorkspaceKnowledgebaseCreat
 
 
 @router.put("/{workspace_id}/knowledgebases/{kb_id}", response_model=WorkspaceKnowledgebaseConfig)
-async def update_knowledgebase(workspace_id: str, kb_id: str, data: WorkspaceKnowledgebaseUpdate):
+async def update_knowledgebase(workspace_id: str, kb_id: str, data: WorkspaceKnowledgebaseUpdate,
+                               http: Request):
     """Update an existing knowledgebase source.
 
     Requirement 19.8: PUT /api/workspaces/{id}/knowledgebases/{kb_id}.
@@ -322,14 +338,14 @@ async def update_knowledgebase(workspace_id: str, kb_id: str, data: WorkspaceKno
         entity_id=kb_id,
         old_value=json.dumps({"display_name": existing.get("display_name")}),
         new_value=json.dumps({"display_name": updated.get("display_name", existing.get("display_name"))}),
-        changed_by="user",
+        changed_by=_changed_by(http),
     )
 
     return _dict_to_kb_config(updated)
 
 
 @router.delete("/{workspace_id}/knowledgebases/{kb_id}")
-async def delete_knowledgebase(workspace_id: str, kb_id: str):
+async def delete_knowledgebase(workspace_id: str, kb_id: str, http: Request):
     """Delete a knowledgebase source from a workspace.
 
     Requirement 19.8: DELETE /api/workspaces/{id}/knowledgebases/{kb_id}.
@@ -348,7 +364,7 @@ async def delete_knowledgebase(workspace_id: str, kb_id: str):
         entity_type=EntityType.KNOWLEDGEBASE,
         entity_id=kb_id,
         old_value=json.dumps({"display_name": existing.get("display_name")}),
-        changed_by="user",
+        changed_by=_changed_by(http),
     )
 
     return {"status": "deleted", "knowledgebase_id": kb_id}

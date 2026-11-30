@@ -3,7 +3,8 @@ import json
 import logging
 from datetime import datetime
 from typing import Optional
-from fastapi import APIRouter
+from fastapi import Depends, APIRouter
+from core.caller_policy import refuse_job_writes
 from schemas.marketplace import (
     MarketplaceCreate,
     MarketplaceUpdate,
@@ -22,7 +23,8 @@ from core.exceptions import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+# a job may not install or change what this router writes (core/caller_policy.py)
+router = APIRouter(dependencies=[Depends(refuse_job_writes)])
 
 
 # ============== Marketplace Endpoints ==============

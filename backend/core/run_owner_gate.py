@@ -43,14 +43,12 @@ For a ``pipeline_v1.py`` command:
   if needed and writes the ``auth`` event from the run's ``land_request``
   (``_record_approval``).
 - a Bash command that sends an HTTP request (``_makes_http_call``; one that only names a
-  route, in a search or a file being edited, is not judged) to the human-only
-  ``/api/pipelines/<id>/decision`` or ``/confirm-landed`` is denied, and so is
-  one to the user-only CDF redaction ``/api/ingestion/redact`` (CDF §13 tombstone: only
-  the person triggers it, from the Flow view or the Brain page; the agent withdraws on the
-  person's words of this turn with ``scripts.knowledge_withdraw`` instead), one to the chat's question-card answer
-  ``/api/chat/answer-question`` (it records the answer as the person's), and one to any
-  Swarm Out / Hive route the owner agent may not call (``core.swarm_out_ops``, the table the regexes are
-  generated from).
+  route, in a search or a file being edited, is not judged) to a command on a run the
+  Swarm Out CLI gives (``core.swarm_out_ops.agent_limited_match``) is pointed at the CLI,
+  which checks what the route does not. The person's own decisions (a pipeline decision,
+  confirm-landed, a question card's answer, a redaction, the person's Swarm Out and Hive
+  operations) are not judged here: the deciding function checks the caller credential
+  (``core.caller_identity.require_person``), whatever the command looks like.
 
 Fail-open on its own errors (never blocks a command because the gate broke).
 Public: ``create_run_owner_gate``, ``parse_cli_calls``, ``AFTER_APPROVAL``.
@@ -78,27 +76,6 @@ _TAKEOVER = frozenset({
     "landed-as",
 })
 _V1_MUTATIONS = frozenset({"create", *_TAKEOVER})
-# The daemon's human-only pipeline endpoints: a decision's answer
-# (docs/design/pipeline-v1-human-loop.md) and a person's "it landed as these commits"
-# (design 2026-11-01-brain-eval-and-runs §4.2; the run's agent records it itself with
-# landed-as --prepare / --request).
-_HUMAN_ONLY_API_RE = re.compile(r"/api/pipelines/[^\s/'\"]+/(?:decision|confirm-landed)\b")
-# The user-only CDF tombstone endpoint (CDF design §13; routers/ingestion_redact.py).
-_USER_ONLY_REDACT_RE = re.compile(r"/api/ingestion/redact\b")
-# The chat's own question-card answer (routers/chat.py answer-question): it records the
-# answer as the person's (answered_by "person"), which a pipeline decision and a Hive
-# wait forwarded from the chat both rely on, so only the App sends it (design
-# 2026-10-31-swarm-out-agent-owns-its-runs P10).
-_USER_ONLY_CHAT_ANSWER_RE = re.compile(r"/api/chat/answer-question\b")
-# A command on a run says who gives it (``by``; core/swarm_out_actor), which the route
-# cannot verify. So an agent gives these commands only through the Swarm Out CLI (its own
-# process sends ``by: agent``); an HTTP call to one of them from a command is refused
-# whatever its body says (design 2026-10-31-swarm-out-agent-owns-its-runs §9, option A).
-# The person's Swarm Out and Hive operations (landing commits by hand, answering a Hive's
-# question, its session through the Host proxy, a Hive's password, creating / deleting a
-# Hive …) are not listed here: they are the rows of
-# core.swarm_out_ops whose callers leave out the owner agent, and the gate's regexes
-# are generated from that table (docs/design/2026-10-31-swarm-out-ops-registry.md §5.2).
 # Actions the person approves first: handled by the
 # phase="approved" registration, after dangerous_command_gate.
 AFTER_APPROVAL = frozenset({"run-land", "accept-finding", "discard-snapshot", "landed-as"})
@@ -453,16 +430,14 @@ def _makes_http_call(command: str) -> bool:
 
 
 def _user_only_deny(command: str) -> "dict | None":
-    """The deny for a command that calls a route only the person may call (the
-    pipeline decision route, the redaction route, the chat answer route; a Swarm Out or
-    Hive operation the owner
-    agent may not call, ``core.swarm_out_ops``), else None.
+    """The deny for a command that calls a command on a run the Swarm Out CLI gives
+    (``core.swarm_out_ops.agent_limited_match``), pointing at the CLI, else None.
     Pure string work: the gate runs it on every Bash command, before any filter. Only a
     command that sends an HTTP request is judged (``_makes_http_call``): naming a route
     in a search, a file's text or an edit is not calling it. The command is also matched
     URL-decoded with ``.``/``..`` path segments collapsed, as the server would route it.
-    This is a speed bump, not a boundary: a path assembled at run time (variables, a
-    script file) is not seen; the agent and the daemon share an OS user (boundary A)."""
+    A redirect to the CLI, not a boundary: who may do what is the route's, from the
+    caller credential."""
     if not _makes_http_call(command):
         return None
     deny = _user_only_deny_of(command)
@@ -473,9 +448,9 @@ def _user_only_deny(command: str) -> "dict | None":
     return deny
 
 
-#: added to every refusal of a person-only route: a command that only writes text naming
-#: the route is read as a call when it is not one of the plain file writes this check
-#: knows run nothing (``_only_writes_a_file``)
+#: added to every redirect: a command that only writes text naming the route is read as a
+#: call when it is not one of the plain file writes this check knows run nothing
+#: (``_only_writes_a_file``)
 _NAMING_HINT = (" If this command only writes or edits text that names the route (code, a "
                 "test, a doc), make that change with the Write or Edit tool instead of a "
                 "command.")
@@ -483,28 +458,10 @@ _NAMING_HINT = (" If this command only writes or edits text that names the route
 
 def _user_only_deny_of(command: str) -> "dict | None":
     """``_user_only_deny`` for a command that sends an HTTP request."""
-    if _HUMAN_ONLY_API_RE.search(command):
-        if re.search(r"/confirm-landed\b", command):
-            return _deny("the dashboard's confirm-landed is the person's button. Record it "
-                         "yourself: landed-as --prepare with the commits, then landed-as "
-                         "--request <request id>, as one command.")
-        return _deny("a pipeline decision is answered by a person (the chat question card "
-                     "or the dashboard), never by a command. Ask with AskUserQuestion using "
-                     "the run's ask_user_question payload, then wait for the answer.")
     # also with shell quotes and backslashes removed: the shell joins "…/runs/"$D"/stop"
     # into the path the server routes
     bare = re.sub(r"[\"'\\]", "", command)
     command = f"{command}\n{_as_routed(command)}\n{bare}\n{_as_routed(bare)}"
-    if _USER_ONLY_CHAT_ANSWER_RE.search(command):
-        return _deny("a question card is answered by the person in the chat, never by a "
-                     "command. Ask with AskUserQuestion and wait for their answer.")
-    if _USER_ONLY_REDACT_RE.search(command):
-        return _deny("withdrawing written knowledge is the person's action, never a direct "
-                     "call of the redaction route. When the person asks for it in their message "
-                     "of this turn, run `\"$SWARM_BACKEND_BIN\" py -m scripts.knowledge_withdraw "
-                     "--at <path>:<line> --said \"<their words, whole sentences>\"`; otherwise "
-                     "tell them which entry you think should be withdrawn and why (the Brain "
-                     "page's 撤回 button), and they decide.")
     from core import swarm_out_ops
     run_op = swarm_out_ops.agent_limited_match(command)
     hive_cli = {"hive.start": "start-hive", "hive.restart": "restart-hive"}
@@ -519,23 +476,19 @@ def _user_only_deny_of(command: str) -> "dict | None":
     if run_op is not None:
         return _deny(f"`{run_op.name}` is given with the Swarm Out CLI "
                      "(`\"$SWARM_BACKEND_BIN\" py -m scripts.swarm_out <command> <dispatch_id> --why …`), "
-                     "never as a direct HTTP call: the CLI says the command is the agent's, and the "
-                     "daemon then checks it against the run.")
-    op = swarm_out_ops.person_only_match(command)
-    if op is not None:
-        return _deny(f"`{op.name}` ({op.method} {op.path}) is the person's to do in the App "
-                     "(the Swarm Out tab, or Swarm Out › settings), never a command. "
-                     "Tell the user what you think should be done and why; they decide.")
+                     "never as a direct HTTP call: the CLI records why, and the daemon then checks "
+                     "it against the run.")
     return None
 
 
 def _decide(sid: str, command: str, tool_input: dict,
             phase: str = "check", cwd: "str | None" = None,
-            approved_by: str = "person") -> "dict | None":
+            approved_by: "str | None" = None) -> "dict | None":
     """The decision for one Bash command (module docstring). S6-3: pipeline commands
     run in the agent's own process; the hook hands them no token, only this session's
     id (``_with_session``), and records the approval of an approved action (the
-    person's, or ``host``: the agent that answers for the run)."""
+    person's, or ``host``: the agent that answers for the run). *approved_by*: who
+    approved it, from the approval record (phase ``approved``), None in phase ``check``."""
     user_only = _user_only_deny(command or "")
     if user_only is not None:
         return user_only
@@ -583,6 +536,9 @@ def _decide(sid: str, command: str, tool_input: dict,
             if reason:
                 return _deny(reason)
         if approved:
+            if approved_by not in ("person", "host"):
+                return _deny("this request was not approved (no approval was recorded for "
+                             "this command); rerun it as ONE command so it is asked")
             why = _record_approval(rid, request_ids[0], approved_by)
             if why:
                 return _deny(why)
@@ -688,7 +644,7 @@ def _session_worktree_export(command: str, sid: str, turn_id: "str | None",
 _TURN_ENV = "SWARM_TURN_ID"
 
 
-def _record_approval(run_id: str, request_id: str, by: str = "person") -> "str | None":
+def _record_approval(run_id: str, request_id: str, by: str) -> "str | None":
     """This command was approved (by the person, or ``host``: on a Hive, the agent that
     dispatched the run): the daemon records the ``auth`` fact for the logged land_request
     it names (fixing spec C1/C3: no CLI process can write it), with who authorized it.
@@ -812,16 +768,16 @@ def create_run_owner_gate(session_context: "dict[str, Any]", phase: str = "check
     async def _pipeline_decision(command, tool_input, input_data, tool_use_id):
         if phase == "approved" and not any(c in command for c in AFTER_APPROVAL):
             return {"decision": "approve"}  # nothing of this phase in the command
-        approved_by = "person"
+        approved_by = None
         if phase == "approved":
             from core.security_hooks import _is_v1_land_request, consume_land_approval
             if _is_v1_land_request(command):
                 who = consume_land_approval(tool_use_id, command)
-                if not who:
+                if who not in ("person", "host"):
                     return _deny("this request was not approved by the user (no approval was "
                                  "recorded for this command); rerun it as ONE command so the "
                                  "user is asked")
-                approved_by = "host" if who == "host" else "person"
+                approved_by = who
         sid = str(session_context.get("sdk_session_id") or "")
         from core.app_session_id import valid_app_session_id
         if not valid_app_session_id(sid):

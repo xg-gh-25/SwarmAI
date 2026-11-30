@@ -50,17 +50,19 @@ itself, so it is what adopt applies). A record is read back only when ``stage`` 
 have written it (``_checked``: its id is the digest of its kind, path and payload, the
 path is a protected file; the name, location and adoptable shown or used are derived
 again), because the folder is writable by the agent. ``routers/context_staging`` exposes the same adopt/discard for a
-Needs You button. The agent has no adopt command: the CLI below only reads.
+Needs You button; ``adopt`` / ``discard`` take the request's caller and refuse anyone but
+the person (``core.caller_identity.require_person``). The agent has no adopt command: the
+CLI below only reads.
 
 Known limits: Edit, MultiEdit and Write are covered; Bash writes are not staged. The
 gate decides only from the file tool's path, never from command text an agent can
 write (which cannot show ``cp DIR``, rsync, dd, ``$VAR`` or a script), so a shell
-command, and any code the agent runs, can write a protected file or call adopt here
-or on the route. That is an accepted known limit: for the repo's protected files
-(templates, stage cards, gate prompts) git and review diffs are the fallback; a
-workspace ``.context`` file is not git-tracked, so a Bash write there has none. The
-daemon has no person-versus-agent authentication (an adopt the agent calls is not told
-from the person's; caller credentials are a separate change).
+command, and any code the agent runs, can write a protected file or import this module
+and call ``_adopt`` itself. That is an accepted known limit (an agent that knows the
+internals is not defended on this machine): for the repo's protected files (templates,
+stage cards, gate prompts) git and review diffs are the fallback; a workspace
+``.context`` file is not git-tracked, so a Bash write there has none. Over HTTP an agent's
+adopt is refused: the route checks the caller credential.
 
 CLI (read-only): ``python -m core.context_staging {list,show ID,card ID...}``.
 """
@@ -79,7 +81,10 @@ import tempfile
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Iterable, Optional
+
+if TYPE_CHECKING:
+    from core.caller_identity import Caller
 
 from config import get_app_data_dir
 
@@ -533,10 +538,29 @@ def _replace(path: str, new: bytes, expected: str) -> str:
     return _revision(path)
 
 
-def adopt(record_id: str, *, actor: str = "person") -> dict[str, Any]:
-    """Apply a pending record to its file and mark it adopted. Raises LookupError (no
-    such record), NotAdoptable, StagedConflict or MemoryGuardError; on a conflict or a
-    refusal nothing is written and the record stays pending with ``last_error``."""
+def adopt(record_id: str, *, caller: "Caller") -> dict[str, Any]:
+    """The person adopts a staged change (``routers/context_staging``): *caller* must be
+    the person (``caller_identity.require_person`` raises NotThePerson for anyone else,
+    before the record is read). Then :func:`_adopt`."""
+    from core import caller_identity
+    caller_identity.require_person(caller, "adopting a staged context change")
+    return _adopt(record_id, decided_by="person")
+
+
+def discard(record_id: str, *, caller: "Caller") -> dict[str, Any]:
+    """The person discards a staged change: *caller* must be the person. Then
+    :func:`_discard`."""
+    from core import caller_identity
+    caller_identity.require_person(caller, "discarding a staged context change")
+    return _discard(record_id, decided_by="person")
+
+
+def _adopt(record_id: str, *, decided_by: str) -> dict[str, Any]:
+    """Apply a pending record to its file and mark it adopted. *decided_by* is who decided,
+    already checked (:func:`adopt`, or :func:`record_card_answer` on the person's card
+    answer). Raises LookupError (no such record), NotAdoptable, StagedConflict or
+    MemoryGuardError; on a conflict or a refusal nothing is written and the record stays
+    pending with ``last_error``."""
     from core.ingestion.materializer import is_governed
     from core.memory_guard import MemoryGuardError
     from utils.file_lock import md_lock
@@ -561,7 +585,7 @@ def adopt(record_id: str, *, actor: str = "person") -> dict[str, Any]:
                 from core.ingestion.governed_edit import apply_user_edit
                 try:
                     revision = apply_user_edit(Path(path), new, expected_revision=expected,
-                                               actor=f"user:{actor}:staged-change")
+                                               actor=f"user:{decided_by}:staged-change")
                 except StaleRevision as exc:
                     raise StagedConflict(str(exc)) from exc
             else:
@@ -570,16 +594,16 @@ def adopt(record_id: str, *, actor: str = "person") -> dict[str, Any]:
             record["last_error"] = str(exc)
             _save(record)
             raise
-        record.update(status=ADOPTED, decided_at=_now(), decided_by=actor,
+        record.update(status=ADOPTED, decided_at=_now(), decided_by=decided_by,
                       last_error=None, revision=revision)
         _save(record)
-    logger.info("context_staging: %s adopted change %s to %s", actor, record_id, path)
+    logger.info("context_staging: %s adopted change %s to %s", decided_by, record_id, path)
     return record
 
 
-def discard(record_id: str, *, actor: str = "person") -> dict[str, Any]:
+def _discard(record_id: str, *, decided_by: str) -> dict[str, Any]:
     """Mark a pending record discarded (the file is untouched); a discarded one is
-    returned as it is; an adopted one cannot be discarded."""
+    returned as it is; an adopted one cannot be discarded. *decided_by*: already checked."""
     from utils.file_lock import md_lock
 
     if get(record_id) is None:
@@ -592,9 +616,9 @@ def discard(record_id: str, *, actor: str = "person") -> dict[str, Any]:
             return record
         if record.get("status") != PENDING:
             raise NotAdoptable(f"already {record.get('status')}")
-        record.update(status=DISCARDED, decided_at=_now(), decided_by=actor)
+        record.update(status=DISCARDED, decided_at=_now(), decided_by=decided_by)
         _save(record)
-    logger.info("context_staging: %s discarded change %s", actor, record_id)
+    logger.info("context_staging: %s discarded change %s", decided_by, record_id)
     return record
 
 
@@ -717,11 +741,13 @@ def record_card_answer(questions: Any, answers: Any,
                                "did not build; nothing applied", rid)
                 out.append({"id": rid, "outcome": "card altered"})
                 continue
+            # the decision record says the person answered (checked above: answered_by,
+            # written by a caller-checked function)
             if label == LABEL_ADOPT and record.get("adoptable"):
-                adopt(rid, actor="person")
+                _adopt(rid, decided_by="person")
                 out.append({"id": rid, "outcome": ADOPTED})
             elif label == LABEL_DISCARD:
-                discard(rid, actor="person")
+                _discard(rid, decided_by="person")
                 out.append({"id": rid, "outcome": DISCARDED})
             else:
                 out.append({"id": rid, "outcome": PENDING})

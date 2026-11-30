@@ -68,7 +68,7 @@ def test_create_project_starts_setting_up(tmp_path):
     from core.swarm_workspace_manager import SwarmWorkspaceManager
     mgr = SwarmWorkspaceManager()
     (tmp_path / "Projects").mkdir()
-    asyncio.run(mgr.create_project("Fresh", str(tmp_path)))
+    asyncio.run(mgr.create_project("Fresh", str(tmp_path), source="user"))
     assert read_setup_state(tmp_path / "Projects" / "Fresh") == "setting-up"
 
 
@@ -121,7 +121,7 @@ def test_the_assets_a_brain_is_created_with_are_kept_across_writes(tmp_path):
     from core.swarm_workspace_manager import SwarmWorkspaceManager
     (tmp_path / "Projects").mkdir()
     url = "https://github.com/acme/app.git"
-    asyncio.run(SwarmWorkspaceManager().create_project("Gov", str(tmp_path), assets=[url]))
+    asyncio.run(SwarmWorkspaceManager().create_project("Gov", str(tmp_path), assets=[url], source="user"))
     b = tmp_path / "Projects" / "Gov"
     assert read_setup_assets(b) == [url]
     write_setup_state(b, "setting-up", counts={"PASS": 3})           # a P6 --record

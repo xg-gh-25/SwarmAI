@@ -176,17 +176,18 @@ SHOWN = swarm_out.approval_digest("", "rm -rf /tmp/x")   # what the card shows f
 
 def test_answer_is_written_under_the_hives_answer_prefix(monkeypatch):
     s3 = _answer_env(monkeypatch, {ASK: APPROVAL})
-    asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="approve", shown_sha256=SHOWN))
+    asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="approve", answered_by="person", shown_sha256=SHOWN))
     body = json.loads(s3.objects[ANS])
     assert body["request_id"] == "req-1" and body["decision"] == "approve"
     assert body["shown_sha256"] == SHOWN
+    assert body["answered_by"] == "person"
 
 
 def test_an_approval_of_a_changed_ask_is_refused(monkeypatch):
     """The ask was rewritten after the card was shown (fixing spec B3)."""
     s3 = _answer_env(monkeypatch, {ASK: APPROVAL})
     with pytest.raises(swarm_out.SwarmOutError, match="changed"):
-        asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="approve",
+        asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="approve", answered_by="person",
                                      shown_sha256=swarm_out.approval_digest("", "ls")))
     assert ANS not in s3.objects
 
@@ -199,9 +200,9 @@ def test_a_truncated_command_cannot_be_approved_but_can_be_denied(monkeypatch):
     rec = swarm_out._clean_ask(json.loads(long), "worker-1")
     assert rec["truncated"] is True and len(rec["command"]) == swarm_out.MAX_COMMAND_CHARS
     with pytest.raises(swarm_out.SwarmOutError, match="too long"):
-        asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="approve",
+        asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="approve", answered_by="person",
                                      shown_sha256=rec["shown_sha256"]))
-    asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="deny",
+    asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="deny", answered_by="person",
                                  shown_sha256=rec["shown_sha256"]))
     assert json.loads(s3.objects[ANS])["decision"] == "deny"
 
@@ -234,14 +235,14 @@ def test_a_dispatch_that_timed_out_is_recorded_without_a_session(patched, monkey
 def test_answer_refused_when_closed_or_already_answered(monkeypatch, extra):
     _answer_env(monkeypatch, {ASK: APPROVAL, extra: b"{}"})
     with pytest.raises(swarm_out.SwarmOutError):
-        asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="approve"))
+        asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="approve", answered_by="person"))
 
 
 @pytest.mark.parametrize("sid,rid", [("../x", "req-1"), ("sess-1", "a/b"), ("", "req-1")])
 def test_answer_refuses_malformed_ids(monkeypatch, sid, rid):
     _answer_env(monkeypatch, {})
     with pytest.raises(swarm_out.SwarmOutError):
-        asyncio.run(swarm_out.answer("h1", sid, rid, decision="approve"))
+        asyncio.run(swarm_out.answer("h1", sid, rid, decision="approve", answered_by="person"))
 
 
 # ── IAM: no Hive reads the whole bucket; the bridge is scoped to the Hive's own name ──
@@ -291,9 +292,9 @@ def test_two_answers_at_once_the_second_is_refused(monkeypatch):
     # both callers pass the "already answered?" check before either writes
     monkeypatch.setattr(s3, "get_object", lambda Bucket, Key: real_get(Bucket, Key) if "/answer/" not in Key
                         else (_ for _ in ()).throw(s3.exceptions.NoSuchKey()))
-    asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="approve", shown_sha256=SHOWN))
+    asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="approve", answered_by="person", shown_sha256=SHOWN))
     with pytest.raises(swarm_out.SwarmOutError, match="already answered"):
-        asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="deny", shown_sha256=SHOWN))
+        asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="deny", answered_by="person", shown_sha256=SHOWN))
     assert json.loads(s3.objects[ANS])["decision"] == "approve"
 
 
@@ -302,7 +303,7 @@ def test_an_ask_older_than_the_longest_wait_is_refused(monkeypatch):
                       "asked_at": "2020-01-01T00:00:00Z"}).encode()
     _answer_env(monkeypatch, {ASK: old})
     with pytest.raises(swarm_out.SwarmOutError, match="no longer open"):
-        asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="approve"))
+        asyncio.run(swarm_out.answer("h1", "sess-1", "req-1", decision="approve", answered_by="person"))
 
 
 # ── Hive-written asks are rebuilt from known fields before they reach the webview ──

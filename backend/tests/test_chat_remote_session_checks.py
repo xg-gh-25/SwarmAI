@@ -8,8 +8,11 @@ session while its relay is registered (R5.1)?
 """
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
+
+from core.caller_identity import PERSON
 
 from core.permission_manager import permission_manager as pm
 from core import session_events, swarm_out_relay
@@ -19,6 +22,7 @@ from routers import chat as chat_router
 class FakeRequest:
     def __init__(self, body):
         self._body = body
+        self.state = SimpleNamespace(caller=PERSON)   # what CallerIdentityMiddleware sets
 
     async def json(self):
         return self._body
@@ -38,11 +42,11 @@ class FakeRouter:
     def list_units(self):
         return []
 
-    async def continue_with_answer(self, session_id, answer, tool_use_id):
+    async def continue_with_answer(self, session_id, answer, tool_use_id, *, caller):
         self.answers.append((session_id, tool_use_id))
         yield {"type": "result"}
 
-    async def continue_with_cmd_permission(self, session_id, request_id, allowed, **kw):
+    async def continue_with_cmd_permission(self, session_id, request_id, allowed, *, caller):
         self.decisions.append((session_id, request_id, allowed))
         yield {"type": "result"}
 

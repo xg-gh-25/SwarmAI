@@ -5,7 +5,9 @@ API endpoints use ``build_agent_config`` to return fresh runtime config, never t
 stale DB marker row.  Custom agents remain fully DB-driven.
 """
 import logging
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from core.caller_policy import person_only
 from pydantic import BaseModel
 from schemas.agent import AgentCreateRequest, AgentUpdateRequest, AgentResponse
 from database import db
@@ -120,7 +122,7 @@ async def get_agent_working_directory(agent_id: str):
     )
 
 
-@router.post("", response_model=AgentResponse, status_code=201)
+@router.post("", response_model=AgentResponse, status_code=201, dependencies=[Depends(person_only("creating an agent definition"))])
 async def create_agent(request: AgentCreateRequest):
     """Create a new agent."""
     # Global User Mode requires allow_all_skills=True (skill restrictions not supported)
@@ -164,7 +166,7 @@ async def create_agent(request: AgentCreateRequest):
     return agent
 
 
-@router.put("/{agent_id}", response_model=AgentResponse)
+@router.put("/{agent_id}", response_model=AgentResponse, dependencies=[Depends(person_only("changing an agent definition"))])
 async def update_agent(agent_id: str, request: AgentUpdateRequest):
     """Update an existing agent.
 
@@ -273,7 +275,7 @@ async def update_agent(agent_id: str, request: AgentUpdateRequest):
     return agent
 
 
-@router.delete("/{agent_id}", status_code=204)
+@router.delete("/{agent_id}", status_code=204, dependencies=[Depends(person_only("deleting an agent definition"))])
 async def delete_agent(agent_id: str):
     """Delete an agent and all associated tasks (cascade delete)."""
     if agent_id == "default":

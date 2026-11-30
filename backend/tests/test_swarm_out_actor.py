@@ -14,6 +14,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from core import swarm_out, swarm_out_actor as act, swarm_out_settle
+from core.caller_identity import NONE, PERSON, Caller
+from tests.caller_helpers import with_caller
 
 DID = "so_aaaaaaaaaaaa"
 
@@ -168,6 +170,8 @@ def client(state, monkeypatch):
     from routers.swarm_out import router
     app = FastAPI()
     app.include_router(router, prefix="/api/swarm-out")
+    # the agent of the session that dispatched the runs (routers/swarm_out._actor)
+    holder = with_caller(app, AGENT_CALLER)
     calls: list = []
 
     async def discard_run(dispatch_id, note=""):
@@ -181,7 +185,18 @@ def client(state, monkeypatch):
         return {"sent": True}
     monkeypatch.setattr(swarm_out, "discard_run", discard_run)
     monkeypatch.setattr(swarm_out, "rerun", rerun)
-    return TestClient(app), calls
+    return _Client(TestClient(app), holder), calls
+
+
+class _Client:
+    """``post`` as the agent; ``post(..., caller=PERSON)`` as someone else."""
+
+    def __init__(self, client, holder):
+        self.client, self.holder = client, holder
+
+    def post(self, url, *, caller=None, **kw):
+        self.holder["caller"] = caller or AGENT_CALLER
+        return self.client.post(url, **kw)
 
 
 def _rows(monkeypatch, row):
@@ -190,7 +205,8 @@ def _rows(monkeypatch, row):
     monkeypatch.setattr(swarm_out, "run_row", run_row)
 
 
-AGENT = {"by": "agent", "session": "s-abc123", "why": "w"}
+AGENT = {"session": "s-abc123", "why": "w"}
+AGENT_CALLER = Caller("agent", "s-abc123")
 
 
 def test_the_discard_route_refuses_an_agent_while_code_is_not_landed(client, monkeypatch):
@@ -199,10 +215,14 @@ def test_the_discard_route_refuses_an_agent_while_code_is_not_landed(client, mon
     r = c.post(f"/api/swarm-out/runs/{DID}/discard", json=AGENT)
     assert r.status_code == 403 and "not landed" in r.json()["detail"]
     assert calls == []
-    # a bare request is an agent's too
-    assert c.post(f"/api/swarm-out/runs/{DID}/discard", json={"why": "w"}).status_code == 403
+    # the body's by is not who acts: the agent saying "person" is still the agent, and a
+    # caller with no credential is no person either
+    assert c.post(f"/api/swarm-out/runs/{DID}/discard", json={**AGENT, "by": "person"}).status_code == 403
+    assert c.post(f"/api/swarm-out/runs/{DID}/discard", json={"by": "person", "why": "w"},
+                  caller=NONE).status_code == 403
+    assert calls == []
     # the person discards whatever is left
-    assert c.post(f"/api/swarm-out/runs/{DID}/discard", json={"by": "person", "note": "n"}).status_code == 200
+    assert c.post(f"/api/swarm-out/runs/{DID}/discard", json={"note": "n"}, caller=PERSON).status_code == 200
     assert calls == [("discard", DID, "n")]
 
 
@@ -217,9 +237,14 @@ def test_the_discard_route_lets_an_agent_discard_and_keeps_why(client, monkeypat
 def test_the_routes_refuse_an_agent_of_another_session(client, monkeypatch):
     c, calls = client
     _rows(monkeypatch, _offer("rerun", "discard"))
-    body = {**AGENT, "session": "s-other"}
-    assert c.post(f"/api/swarm-out/runs/{DID}/discard", json=body).status_code == 403
-    assert c.post(f"/api/swarm-out/runs/{DID}/rerun", json={**body, "text": "x"}).status_code == 403
+    # the agent of another session, and an agent naming another session in its body
+    other = Caller("agent", "s-other")
+    body = {"why": "w"}
+    assert c.post(f"/api/swarm-out/runs/{DID}/discard", json=body, caller=other).status_code == 403
+    assert c.post(f"/api/swarm-out/runs/{DID}/rerun", json={**body, "text": "x"}, caller=other).status_code == 403
+    assert c.post(f"/api/swarm-out/runs/{DID}/discard", json={**AGENT, "session": "s-other"}).status_code == 403
+    assert c.post(f"/api/swarm-out/runs/{DID}/rerun", json={**AGENT, "session": "s-other", "text": "x"}
+                  ).status_code == 403
     assert calls == []
 
 
@@ -269,7 +294,7 @@ def test_the_land_route_lets_an_agent_land_reviewed_protected_paths_but_never_gi
     # its summary becomes the landed commit's message body
     assert landed == [(DID, "k", "t", False, "s")]
     assert c.post(f"/api/swarm-out/runs/{DID}/return/land",
-                  json={"by": "person", "key": "k", "tip": "t"}).status_code == 200
+                  json={"key": "k", "tip": "t"}, caller=PERSON).status_code == 200
     # the person's landing needs no separate approval of protected paths either
     assert landed[-1] == (DID, "k", "t", True, None)
 
@@ -284,9 +309,23 @@ def test_the_dispatch_route_passes_the_dispatching_session(state, monkeypatch):
         seen.update(k)
         return {"dispatch_id": DID}
     monkeypatch.setattr(swarm_out, "dispatch_spec", dispatch_spec)
-    r = TestClient(app).post("/api/swarm-out/dispatch", json={
-        "title": "t", "task": "x", "brain": "B", "revision": "r", "session": "s-abc123"})
-    assert r.status_code == 200 and seen["dispatched_from"] == "s-abc123"
+    holder = with_caller(app, AGENT_CALLER)
+    c = TestClient(app)
+    body = {"title": "t", "task": "x", "brain": "B", "revision": "r"}
+    # an agent dispatches for the session of its own key, named or not
+    for extra in ({"session": "s-abc123"}, {}):
+        seen.clear()
+        r = c.post("/api/swarm-out/dispatch", json={**body, **extra})
+        assert r.status_code == 200 and seen["dispatched_from"] == "s-abc123"
+        assert seen["dispatched_by"] == "agent"
+    # another session in an agent's body is refused, nothing dispatched
+    seen.clear()
+    assert c.post("/api/swarm-out/dispatch", json={**body, "session": "s-other"}).status_code == 403
+    assert seen == {}
+    # the person names the session it dispatches from
+    holder["caller"] = PERSON
+    r = c.post("/api/swarm-out/dispatch", json={**body, "session": "s-abc123"})
+    assert r.status_code == 200 and seen["dispatched_from"] == "s-abc123" and seen["dispatched_by"] == "person"
 
 
 # ── a command on a run goes through the CLI, never a direct call (design §9, A) ──
@@ -391,7 +430,7 @@ def test_an_agents_correction_is_sent_as_the_hosts_and_the_persons_is_not(client
         return {"sent": True}
     monkeypatch.setattr(swarm_out, "rerun", rerun)
     assert c.post(f"/api/swarm-out/runs/{DID}/rerun", json={**AGENT, "text": "x"}).status_code == 200
-    assert c.post(f"/api/swarm-out/runs/{DID}/rerun", json={"by": "person", "text": "x"}).status_code == 200
+    assert c.post(f"/api/swarm-out/runs/{DID}/rerun", json={"text": "x"}, caller=PERSON).status_code == 200
     assert origins == ["host", None]
 
 
@@ -409,7 +448,7 @@ def test_an_agent_does_not_land_over_an_errored_check(client, monkeypatch):
     assert landed == []                                              # nothing landed
     # the person lands it all the same
     assert c.post(f"/api/swarm-out/runs/{DID}/return/land",
-                  json={"by": "person", "key": "k", "tip": "t"}).status_code == 200
+                  json={"key": "k", "tip": "t"}, caller=PERSON).status_code == 200
     # checks that ran, or that the Host did not see run, do not refuse the agent
     for status in ("ran", "not_seen", "unknown"):
         checks["result"]["checks"] = [{"id": "test", "status": status}]
@@ -422,7 +461,7 @@ def test_an_agent_does_not_land_over_an_errored_check(client, monkeypatch):
         r = c.post(f"/api/swarm-out/runs/{DID}/return/land", json=body)
         assert r.status_code == 403 and "cannot be read" in r.json()["detail"]
     assert c.post(f"/api/swarm-out/runs/{DID}/return/land",
-                  json={"by": "person", "key": "k", "tip": "t"}).status_code == 200
+                  json={"key": "k", "tip": "t"}, caller=PERSON).status_code == 200
 
 
 # ── landing over a check that failed (land_blocker) ─────────────────────────────

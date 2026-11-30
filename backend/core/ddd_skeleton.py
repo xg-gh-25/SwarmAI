@@ -117,7 +117,7 @@ def align(filename: str, text: str) -> tuple[list[str], dict[str, str], str]:
     return added, near, head + nl + tail
 
 
-def align_project(project_dir: str | Path, *, apply: bool = False) -> dict:
+def align_project(project_dir: str | Path, *, apply: bool = False, actor: str) -> dict:
     """Report (and with *apply*, add) the skeleton sections an existing brain lacks.
 
     Per doc: ``missing`` sections; ``rename`` — headings that only resemble a missing
@@ -139,10 +139,12 @@ def align_project(project_dir: str | Path, *, apply: bool = False) -> dict:
             text = fh.read()
         to_add, near, new_text = align(doc, text)
         if apply and to_add:
-            # An explicit command on the user's behalf: a journaled governed edit, so
-            # the CDF baseline follows it (nothing writes a DDD doc around it).
+            # An explicit command (``artifact_cli ddd-skeleton-align --apply``): a journaled
+            # governed edit by *actor*, so the CDF baseline follows it (nothing writes a
+            # DDD doc around it).
             from core.ingestion.governed_edit import apply_user_edit, revision_of
-            apply_user_edit(path, new_text.encode("utf-8"), expected_revision=revision_of(path))
+            apply_user_edit(path, new_text.encode("utf-8"), expected_revision=revision_of(path),
+                            actor=actor)
         docs[doc] = {"exists": True, "missing": missing_sections(doc, text), "rename": near,
                      "to_add": to_add, "added": to_add if apply else []}
     unresolved = any(not v["exists"] or v.get("rename") for v in docs.values())

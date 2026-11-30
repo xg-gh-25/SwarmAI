@@ -6,8 +6,8 @@ What is tested, against real v1 runs (RunEngine.create in a tmp workspace):
   hands the same payload back for a later turn;
 - only a PERSON's pick on that card records ``human_answer`` (daemon side); free
   text, another question, or the channel gateway's unattended pick record nothing;
-- the agent has no answer command, and its Bash call to the dashboard's decision
-  endpoint is denied;
+- the agent has no answer command, and the dashboard's decision endpoint refuses
+  every caller but the person (403, nothing recorded);
 - Stop / a closed tab pause an active run and leave a waiting run waiting; the
   chat stop endpoint records it;
 - a takeover is a signed ``owner_transfer``: the projection and every later
@@ -24,7 +24,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from core import pipeline_human
+from core import caller_identity, pipeline_human
 from core import run_owner_gate as gate
 from core.ask_question_manager import AskQuestionManager
 from core.run_protocol import decision as decision_protocol
@@ -79,6 +79,10 @@ def _card_answer(payload: dict, label: str) -> dict:
     return {payload["questions"][0]["question"]: label}
 
 
+#: the person's requests carry the person key (core/caller_identity.py)
+_PERSON = {caller_identity.HEADER: caller_identity.start_person()}
+
+
 def _state(engine: RunEngine) -> dict:
     return json.loads((engine.run_dir / "run.json").read_text())
 
@@ -109,7 +113,7 @@ def test_option_from_answer_ignores_free_text_and_other_questions():
 
 def test_a_person_card_pick_records_human_answer(run):
     payload = _ask(run)["ask_user_question"]
-    recorded = pipeline_human.record_card_answer(OWNER, _card_answer(payload, "b — sqlite"))
+    recorded = pipeline_human.record_card_answer(OWNER, _card_answer(payload, "b — sqlite"), "person")
     assert recorded == [{"run_id": "run_human1", "request_id": "q1", "option_id": "b"}]
     assert _state(run)["status"] == "active"
     answers = [e for e in run.store.read_events() if e["kind"] == "human_answer"]
@@ -118,8 +122,10 @@ def test_a_person_card_pick_records_human_answer(run):
 
 def test_free_text_or_another_session_records_nothing(run):
     payload = _ask(run)["ask_user_question"]
-    assert pipeline_human.record_card_answer(OWNER, _card_answer(payload, "maybe")) == []
-    assert pipeline_human.record_card_answer(OTHER, _card_answer(payload, "a — files")) == []
+    assert pipeline_human.record_card_answer(OWNER, _card_answer(payload, "maybe"), "person") == []
+    assert pipeline_human.record_card_answer(OTHER, _card_answer(payload, "a — files"), "person") == []
+    # a pick with no person / host record (an unattended channel pick) records nothing
+    assert pipeline_human.record_card_answer(OWNER, _card_answer(payload, "a — files"), "auto") == []
     assert _state(run)["status"] == "awaiting_human"
 
 
@@ -160,23 +166,6 @@ def test_the_agent_has_no_answer_command():
                                  "--request-id", "q1", "--option-id", "a"])
 
 
-def test_agent_bash_call_to_the_decision_endpoint_is_denied():
-    command = ("curl -X POST http://127.0.0.1:18321/api/pipelines/run_human1/decision "
-               "-d '{\"request_id\":\"q1\",\"option_id\":\"a\"}'")
-    result = gate._decide(OWNER, command, {"command": command})
-    assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert "answered by a person" in result["hookSpecificOutput"]["permissionDecisionReason"]
-
-
-def test_agent_bash_call_to_the_cdf_redact_endpoint_is_denied():
-    """CDF §13: a tombstone is the person's action only; an agent's Bash call is denied."""
-    command = ("curl -s -X POST http://127.0.0.1:18321/api/ingestion/redact "
-               "-H 'X-Swarm-User-Action: redact' -d '{\"anchor\":\"cand:x\",\"reason\":\"r\"}'")
-    result = gate._decide(OWNER, command, {"command": command})
-    assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert "person's action" in result["hookSpecificOutput"]["permissionDecisionReason"]
-
-
 # ── stop and resume ─────────────────────────────────────────────────────────
 
 def test_stop_pauses_active_and_resume_reactivates(run):
@@ -203,7 +192,7 @@ def test_chat_stop_endpoint_pauses_the_owned_run(run):
         async def interrupt_session(self, _sid):
             return {"success": True, "message": "stopped"}
     with patch("routers.chat._get_router", return_value=_Router()):
-        response = TestClient(app).post(f"/api/chat/stop/{OWNER}")
+        response = TestClient(app, headers=_PERSON).post(f"/api/chat/stop/{OWNER}")
     assert response.status_code == 200 and response.json()["status"] == "stopped"
     assert _state(run)["status"] == "paused"
 
@@ -248,7 +237,7 @@ def test_gate_takeover_records_owner_transfer(run, monkeypatch):
 def client(run):
     from main import app
     with patch("routers.pipelines._get_swarmws", return_value=run.workspace):
-        yield TestClient(app)
+        yield TestClient(app, headers=_PERSON)
 
 
 def test_dashboard_shows_the_question_and_answers_it(run, client):
@@ -258,6 +247,13 @@ def test_dashboard_shows_the_question_and_answers_it(run, client):
     assert detail["decision"]["question"] == "Which storage?"
     assert [o["id"] for o in detail["decision"]["options"]] == ["a", "b"]
     assert client.patch("/api/pipelines/run_human1/resume").status_code == 409
+    # an agent (its own session's key) or a job may not answer it: 403, nothing recorded
+    for key in (caller_identity.agent_key(OWNER), caller_identity.issue_job("job-human-loop")):
+        refused = client.post("/api/pipelines/run_human1/decision",
+                              headers={caller_identity.HEADER: key},
+                              json={"request_id": "q1", "option_id": "b"})
+        assert refused.status_code == 403
+        assert _state(run)["status"] == "awaiting_human"
     answered = client.post("/api/pipelines/run_human1/decision",
                            json={"request_id": "q1", "option_id": "b"})
     assert answered.status_code == 200 and answered.json()["owner_session_id"] == OWNER
@@ -276,21 +272,3 @@ def test_dashboard_stopped_and_idle(run, client, monkeypatch):
     assert client.get("/api/pipelines/run_human1").json()["pause_kind"] == "stopped"
     resumed = client.patch("/api/pipelines/run_human1/resume").json()
     assert resumed["status"] == "running" and resumed["owner_session_id"] == OWNER
-
-
-
-def test_the_live_hook_denies_the_person_only_route():
-    """Through the real PreToolUse hook, not _decide: a plain curl names no pipeline
-    command, and the pre-filter used to let it through before the deny was reached."""
-    import asyncio
-    hook = gate.create_run_owner_gate({"sdk_session_id": OWNER})
-    for command, words in (
-        ("curl -s -X POST http://127.0.0.1:18321/api/ingestion/redact -H 'X-Swarm-User-Action: redact' "
-         "-d '{\"anchor\":\"cand:x\",\"reason\":\"r\"}'", "person's action"),
-    ):
-        out = asyncio.run(hook({"tool_name": "Bash", "tool_input": {"command": command}}, "t1", None))
-        assert out["hookSpecificOutput"]["permissionDecision"] == "deny", command
-        assert words in out["hookSpecificOutput"]["permissionDecisionReason"]
-    reading = asyncio.run(hook({"tool_name": "Bash", "tool_input": {
-        "command": "curl -s http://127.0.0.1:18321/api/ingestion/health"}}, "t2", None))
-    assert reading == {"decision": "approve"}

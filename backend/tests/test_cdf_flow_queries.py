@@ -176,17 +176,22 @@ def test_access_log_queue_is_drained_only_by_worker(seeded: Path, tmp_path: Path
     rw.close()
 
 
-def test_redaction_route_requires_explicit_user_action(monkeypatch: pytest.MonkeyPatch):
+def test_redaction_route_is_the_persons_only(monkeypatch: pytest.MonkeyPatch):
     from routers import ingestion_redact
+    from tests.caller_helpers import NOT_PERSON, PERSON, with_caller
     calls = []
-    monkeypatch.setattr(ingestion_redact, "redact", lambda anchor, reason, actor: calls.append(
-        (anchor, reason, actor)) or "revision")
+    monkeypatch.setattr(ingestion_redact, "redact", lambda anchor, reason, *, caller: calls.append(
+        (anchor, reason, caller)) or "revision")
     app = FastAPI(); app.include_router(ingestion_redact.router)
-    client = TestClient(app, client=("127.0.0.1", 50000))
+    holder = with_caller(app)
+    client = TestClient(app)
     payload = {"anchor": "Knowledge/x.md#S#cand:u", "reason": "Incorrect fact"}
-    assert client.post("/api/ingestion/redact", json=payload).status_code == 403
-    response = client.post("/api/ingestion/redact", json=payload,
-                           headers={"X-Swarm-User-Action": "redact"})
+    for caller in NOT_PERSON:
+        holder["caller"] = caller
+        assert client.post("/api/ingestion/redact", json=payload).status_code == 403, caller
+    assert calls == []
+    holder["caller"] = PERSON
+    response = client.post("/api/ingestion/redact", json=payload)
     assert response.status_code == 200
     assert response.json() == {"revision": "revision"}
-    assert calls == [(payload["anchor"], payload["reason"], "user")]
+    assert calls == [(payload["anchor"], payload["reason"], PERSON)]

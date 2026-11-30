@@ -19,7 +19,8 @@ import logging
 import os
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import Depends, APIRouter
+from core.caller_policy import refuse_job_writes
 
 from core.mcp_config_loader import (
     get_mcp_file_paths,
@@ -40,7 +41,8 @@ from utils.mcp_validation import (
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+# a job may not install or change what this router writes (core/caller_policy.py)
+router = APIRouter(dependencies=[Depends(refuse_job_writes)])
 
 
 # ---------------------------------------------------------------------------

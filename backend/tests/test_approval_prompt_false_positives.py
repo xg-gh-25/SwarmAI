@@ -160,6 +160,7 @@ def _gate(answer, captured):
         captured.append(payload)
         return answer
     pm.request_decision = _decide  # type: ignore[method-assign]
+    pm.pop_decided_by = lambda request_id: "person"  # type: ignore[method-assign]  # the person decided
     return create_dangerous_command_gate({"sdk_session_id": "s-1"}, "s-1", pm, True)
 
 

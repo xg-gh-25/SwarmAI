@@ -27,6 +27,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from core.caller_identity import PERSON
+
 from core.session_router import SessionRouter
 
 
@@ -132,7 +134,8 @@ class TestContinuationClientIdStash:
         ctx, mock_db = _patch_db()
         router = self._router_with_unit("local-XYZ")
         with ctx:
-            async for _ in router.continue_with_answer("sess-1", "the answer", tool_use_id="t1"):
+            async for _ in router.continue_with_answer("sess-1", "the answer", tool_use_id="t1",
+                                                     caller=PERSON):
                 pass
         mock_db.messages.put.assert_awaited_once()
         row = mock_db.messages.put.await_args.args[0]
@@ -144,7 +147,7 @@ class TestContinuationClientIdStash:
         ctx, mock_db = _patch_db()
         router = self._router_with_unit("local-XYZ")
         with ctx:
-            async for _ in router.continue_with_cmd_permission("sess-1", "req-1", True):
+            async for _ in router.continue_with_cmd_permission("sess-1", "req-1", True, caller=PERSON):
                 pass
         row = mock_db.messages.put.await_args.args[0]
         assert row["metadata"] == {"client_id": "local-XYZ-asst"}
@@ -157,7 +160,7 @@ class TestContinuationClientIdStash:
         ctx, mock_db = _patch_db()
         router = self._router_with_unit(None)
         with ctx:
-            async for _ in router.continue_with_answer("sess-1", "a", tool_use_id="t1"):
+            async for _ in router.continue_with_answer("sess-1", "a", tool_use_id="t1", caller=PERSON):
                 pass
         row = mock_db.messages.put.await_args.args[0]
         assert "metadata" not in row

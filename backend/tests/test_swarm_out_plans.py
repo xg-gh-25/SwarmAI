@@ -22,6 +22,15 @@ from tests.test_task_spec import _brain, _fake_hive, ws  # noqa: F401 — the fi
 SID, OTHER = "s-abc123", "s-zzz999"
 
 
+def _as(sid):
+    """A request from the agent of session *sid* (what routers/swarm_out reads the caller
+    from: request.state.caller)."""
+    from types import SimpleNamespace
+
+    from core.caller_identity import Caller
+    return SimpleNamespace(state=SimpleNamespace(caller=Caller("agent", sid)))
+
+
 @pytest.fixture
 def host(ws, tmp_path, monkeypatch):  # noqa: F811
     state = tmp_path / "state"
@@ -59,7 +68,7 @@ def test_p3_wp_alone_is_refused_and_only_the_owner_dispatches(host, monkeypatch)
     rev = revision(_brain(ws))
     with pytest.raises(swarm_out.SwarmOutError, match="goes with its plan"):
         asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
-                                            returns="commits", seen_revision=rev, dispatched_from=SID, wp="W1"))
+                                            returns="commits", seen_revision=rev, dispatched_from=SID, dispatched_by="agent", wp="W1"))
     doc = _write(_plan())
     pid = doc["plan"]
     with pytest.raises(sp.PlanRefused, match="only the session that answers"):
@@ -90,7 +99,7 @@ def test_only_the_owner_rewrites_a_plan_and_the_routes_answer_with_the_picture(h
     from routers import swarm_out as routes
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
     monkeypatch.setattr(swarm_out, "_person_of", lambda sid: "")
-    out = asyncio.run(routes.plan_write(routes.PlanBody(session=SID, **_plan())))
+    out = asyncio.run(routes.plan_write(routes.PlanBody(session=SID, **_plan()), _as(SID)))
     pid = out["plan"]["plan"]
     assert out["plan"]["text"].startswith(f"plan {pid} · Two steps · 2 packages")
     assert "layer 1  W2 waits for W1" in out["plan"]["text"]
@@ -104,8 +113,13 @@ def test_only_the_owner_rewrites_a_plan_and_the_routes_answer_with_the_picture(h
         asyncio.run(routes.plans(session=SID, run="run_0123456789ab"))
     with pytest.raises(HTTPException) as e:
         asyncio.run(routes.plan_write(routes.PlanBody(session=SID, title="loop", packages=[
-            {**_plan()["packages"][0], "after": ["W2"]}, _plan()["packages"][1]])))
+            {**_plan()["packages"][0], "after": ["W2"]}, _plan()["packages"][1]]), _as(SID)))
     assert "packages on the cycle" in str(e.value.detail)
+    # an agent writes plans for its own session only: another named in the body is refused
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(routes.plan_write(routes.PlanBody(session=OTHER, **_plan()), _as(SID)))
+    assert e.value.status_code == 403
+    assert asyncio.run(routes.plans(session=OTHER))["plans"] == []
 
 
 # ── P4 ──────────────────────────────────────────────────────────────────────
@@ -138,7 +152,7 @@ def test_p4_a_sent_packages_work_stays_as_sent(host):
     with pytest.raises(swarm_out.SwarmOutError, match="changed since spec"):
         asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "document it", "docs say it", execution="native",
                                             returns="document", seen_revision="not-the-revision",
-                                            dispatched_from=SID, plan=pid, wp="W2"))
+                                            dispatched_from=SID, dispatched_by="agent", plan=pid, wp="W2"))
     assert "W2" not in sp._read_sent(pid) and "W1" in sp._read_sent(pid)
     assert dispatch_plan._INFLIGHT == {}
     raw = _plan(task="document it twice")
@@ -158,7 +172,7 @@ def test_p8_plan_dispatch_records_plan_and_wp_and_goes_out_unready(host, monkeyp
     # W2 waits for W1, which never went out: W2 goes out anyway
     asyncio.run(swarm_out.dispatch_spec("hive3", "W2 · docs", "Lib", "document it", "docs say it",
                                         execution="native", returns="document", seen_revision=rev,
-                                        dispatched_from=SID, plan=pid, wp="W2"))
+                                        dispatched_from=SID, dispatched_by="agent", plan=pid, wp="W2"))
     extra = calls["dispatch"][-1]["extra"]
     assert (extra["plan"], extra["wp"], extra["dispatched_from"]) == (pid, "W2", SID)
     assert "parent_run" not in extra and "project" not in extra
@@ -171,7 +185,7 @@ def test_p8_plan_dispatch_records_plan_and_wp_and_goes_out_unready(host, monkeyp
     assert w2["state"] == "sent" and w2["early"] == ["W1"] and "W2 running [sent before W1 was done]" in v["text"]
     # a dispatch without a plan carries neither field, as before
     asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
-                                        returns="commits", seen_revision=rev, dispatched_from=SID))
+                                        returns="commits", seen_revision=rev, dispatched_from=SID, dispatched_by="agent"))
     plain = calls["dispatch"][-1]["extra"]
     assert "plan" not in plain and "wp" not in plain and "parent_run" not in plain
 
@@ -179,7 +193,7 @@ def test_p8_plan_dispatch_records_plan_and_wp_and_goes_out_unready(host, monkeyp
 def test_a_plan_and_a_swarm_run_at_once_is_refused(host):
     with pytest.raises(swarm_out.SwarmOutError, match="belongs to one plan"):
         asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "x", "y", execution="native", returns="answer",
-                                            seen_revision="r", dispatched_from=SID, plan="pl_0123abcd",
+                                            seen_revision="r", dispatched_from=SID, dispatched_by="agent", plan="pl_0123abcd",
                                             parent_run="run_0123456789ab", wp="W1"))
     assert swarm_run.adopted("pl_0123abcd") is None
 
@@ -198,7 +212,7 @@ def test_a_dispatch_that_ends_any_way_but_maybe_sent_frees_its_mark_unless_a_row
     monkeypatch.setattr(swarm_out, "_dispatch_spec", boom)
     with pytest.raises(OSError):
         asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
-                                            returns="commits", seen_revision="r", dispatched_from=SID,
+                                            returns="commits", seen_revision="r", dispatched_from=SID, dispatched_by="agent",
                                             plan=pid, wp="W1"))
     assert sp._read_sent(pid) == set() and dispatch_plan._INFLIGHT == {}
 
@@ -208,7 +222,7 @@ def test_a_dispatch_that_ends_any_way_but_maybe_sent_frees_its_mark_unless_a_row
     monkeypatch.setattr(swarm_out, "_dispatch_spec", maybe)
     with pytest.raises(swarm_out.SwarmOutMaybeSent):
         asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
-                                            returns="commits", seen_revision="r", dispatched_from=SID,
+                                            returns="commits", seen_revision="r", dispatched_from=SID, dispatched_by="agent",
                                             plan=pid, wp="W1"))
     assert sp._read_sent(pid) == {"W1"}
 
@@ -246,7 +260,8 @@ def test_the_plan_of_an_adopted_run_never_fails_the_adoption(host, monkeypatch):
     def broken(*a):
         raise OSError("owners.json")
     monkeypatch.setattr(swarm_out_plans, "adopt_plan", broken)
-    out = asyncio.run(routes.run_adopt("so_000000000001", routes.ActorBody(by="agent", session=SID, why="gone")))
+    out = asyncio.run(routes.run_adopt("so_000000000001", routes.ActorBody(session=SID, why="gone"),
+                                     _as(SID)))
     assert out == {"adopted": True, "from_session": "gone"}
 
 

@@ -31,6 +31,19 @@ from core.security_hooks import (_is_reserved_action, create_dangerous_command_g
 ALL = ["push", "open_pr", "publish_release", "send_external_message"]
 
 
+@pytest.fixture
+async def async_client():
+    """The full app, called with the person key (core/caller_identity.py): a write
+    without a caller credential is refused 401 before any route runs."""
+    from httpx import ASGITransport, AsyncClient
+
+    from core import caller_identity
+    from main import app
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           headers={caller_identity.HEADER: caller_identity.start_person()}) as ac:
+        yield ac
+
+
 # ── the predicate ────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("command,action", [

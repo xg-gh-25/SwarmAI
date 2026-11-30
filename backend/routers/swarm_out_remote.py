@@ -13,9 +13,10 @@ session-tab.md §6):
   generic message, SSE events are cleaned (``clean_event``).
 
 Every route: desktop mode only, and a write (POST / DELETE) needs
-``Content-Type: application/json`` and ``X-Swarm-User-Action`` (a cross-site page
-cannot send that without a preflight the daemon's CORS refuses). Only a session in
-this Host's dispatch log is reachable (``resolve_session``).
+``Content-Type: application/json``; who may call each route is in
+``core/swarm_out_ops`` (rows ``remote.*``), checked from the caller credential by
+``core.caller_policy.ops_guard``: writing into a Hive session is the person's. Only a
+session in this Host's dispatch log is reachable (``resolve_session``).
 """
 from __future__ import annotations
 
@@ -27,6 +28,8 @@ from typing import Any, AsyncIterator
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
+
+from core.caller_policy import ops_guard
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from core import swarm_out, swarm_out_relay
@@ -46,11 +49,11 @@ async def _guard(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Swarm Out is not available on a Hive")
     if request.method in ("POST", "DELETE"):
         ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
-        if ctype != "application/json" or not request.headers.get("x-swarm-user-action"):
-            raise HTTPException(status_code=415, detail="a JSON request from the app is required")
+        if ctype != "application/json":
+            raise HTTPException(status_code=415, detail="a JSON request is required")
 
 
-router = APIRouter(dependencies=[Depends(_guard)])
+router = APIRouter(dependencies=[Depends(_guard), Depends(ops_guard)])
 
 
 async def _json(request: Request) -> Any:
@@ -162,7 +165,8 @@ async def proxy(sid: str, path: str, request: Request):
         await client.aclose()
         return _status_error(r.status_code)
     # what the person does in the run's Hive tab is the person's decision on the run,
-    # one entry of its record (design 2026-11-02-hive-run-decision-record §3)
+    # one entry of its record (design 2026-11-02-hive-run-decision-record §3); only the
+    # person reaches a write here (ops_guard: the remote.write rows are the person's)
     _PERSON_STEP = {"chat/stream": ("said", "message"), "chat/answer-question": ("answer_wait", "answer"),
                     "chat/cmd-permission-continue": ("answer_wait", "approval")}
     step = _PERSON_STEP.get(route.template) if request.method == "POST" else None

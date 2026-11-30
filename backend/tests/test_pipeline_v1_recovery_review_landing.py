@@ -124,7 +124,7 @@ def test_decision_answer_resumes_same_stage_and_run_land_refuses_fake_oracle(tmp
             {"id": "b", "choice": "two", "consequence": "y",
              "reversible": True, "risk": "low"}]}
     assert engine.request_decision(decision, document="REQUIREMENTS")["state"]["status"] == "awaiting_human"
-    answered = engine.answer_decision(request_id="q1", option_id="b")
+    answered = engine.answer_decision(request_id="q1", option_id="b", by="person")
     assert answered["state"]["status"] == "active"
     assert answered["answer"]["choice"] == "two"
     with pytest.raises(EngineError, match="no land_request 'land_1'"):
@@ -272,7 +272,8 @@ def test_accept_finding_requires_the_persons_approval_and_the_owner(tmp_path, mo
 
     from core.run_protocol import landing   # the daemon, after the person approved
     landing.approve_from_event(engine.store, "auth_accept",
-                               now=__import__("time").time(), at="2026-10-23T00:00:00Z")
+                               now=__import__("time").time(), at="2026-10-23T00:00:00Z",
+                               authorized_by="person")
     from core.run_protocol import request_ctx
     with request_ctx.active(request_ctx.Request(session_id="session_1")):
         engine.execute_authorized_action("auth_accept")
@@ -292,7 +293,8 @@ def test_discard_snapshot_requires_authorized_snapshot_identity(tmp_path, monkey
 
     from core.run_protocol import landing   # the daemon, after the person approved
     landing.approve_from_event(engine.store, "auth_discard",
-                               now=__import__("time").time(), at="2026-10-23T00:00:00Z")
+                               now=__import__("time").time(), at="2026-10-23T00:00:00Z",
+                               authorized_by="person")
     from core.run_protocol import request_ctx
     with request_ctx.active(request_ctx.Request(session_id="session_1")):
         result = engine.execute_authorized_action("auth_discard")

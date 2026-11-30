@@ -1,9 +1,29 @@
 """Tests for chat API endpoints."""
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 
+from core import caller_identity
 from database import db
+
+
+# The app's requests carry the person key (core/caller_identity.py): a write without a
+# caller credential is refused 401 before any route runs.
+@pytest.fixture
+def client():
+    from main import app
+    with TestClient(app, headers={caller_identity.HEADER: caller_identity.start_person()}) as c:
+        yield c
+
+
+@pytest.fixture
+async def async_client():
+    from main import app
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           headers={caller_identity.HEADER: caller_identity.start_person()}) as ac:
+        yield ac
 
 
 class TestChatStream:
@@ -192,10 +212,10 @@ class TestChatStreamAsync:
 
 
 class TestChatOrigin:
-    async def test_a_hosts_message_is_recorded_as_the_hosts(self, async_client: AsyncClient, monkeypatch):
-        """A message the Host's agent sends into a Hive session (``origin: host``, a
-        Swarm Run lead run's correction, design 2026-10-31-swarm-run §5.10) reaches the
-        router as the host's; any other message stays the person's."""
+    async def test_whose_words_a_message_is_comes_from_the_caller(self, async_client: AsyncClient,
+                                                                  monkeypatch):
+        """The person's message reaches the router as the person's whatever its body says
+        (``origin: host`` counts only from the Host); an agent's message is ``system``."""
         from routers import chat as chat_router
         seen = []
 
@@ -205,10 +225,30 @@ class TestChatOrigin:
                 yield {"type": "result", "sessionId": "s-stub"}
 
         monkeypatch.setattr(chat_router, "_get_router", lambda: _Router())
-        for body in ({"origin": "host"}, {}):
-            r = await async_client.post("/api/chat/stream", json={"agent_id": "default", "message": "x", **body})
+        agent = {caller_identity.HEADER: caller_identity.agent_key("sess-origin-agent")}
+        for body, headers in (({"origin": "host"}, None), ({}, None), ({}, agent)):
+            r = await async_client.post("/api/chat/stream", headers=headers,
+                                        json={"agent_id": "default", "message": "x", **body})
             assert r.status_code == 200
-        assert seen == ["host", "person"]
+        assert seen == ["person", "person", "system"]
+
+    def test_on_a_hive_the_hosts_correction_is_the_hosts(self, monkeypatch):
+        """A message the Host's agent sends into a Hive session (``origin: host``, a
+        Swarm Run lead run's correction, design 2026-10-31-swarm-run §5.10) is the host's;
+        any other message the Host forwards is the person's. Off a Hive the ``hive`` caller
+        does not speak for the person."""
+        from routers import chat as chat_router
+        from schemas.message import ChatRequest
+        host = SimpleNamespace(state=SimpleNamespace(caller=caller_identity.HIVE))
+
+        def origin(**body):
+            return chat_router._input_origin(host, ChatRequest(agent_id="default", message="x", **body))
+
+        monkeypatch.setenv("SWARMAI_MODE", "hive")
+        assert origin(origin="host") == "host"
+        assert origin() == "person"
+        monkeypatch.setenv("SWARMAI_MODE", "daemon")
+        assert origin(origin="host") == "system"
 
 
 class TestChatErrorHandling:

@@ -174,11 +174,14 @@ def test_ingestion_wake_sends_the_key(captured, monkeypatch, tmp_path):
     monkeypatch.setattr(wake_mod, "signal_local", lambda: False)
     monkeypatch.setattr(wake_mod, "get_app_data_dir", lambda: tmp_path)
     (tmp_path / "backend.json").write_text(json.dumps({"port": 18321}))
-    key_file = tmp_path / "wake.key"
-    key_file.write_text("wake-cred", encoding="ascii")
-    monkeypatch.setattr(wake_mod, "key_path", lambda: key_file)
     wake_mod.wake()
     assert _hdr(captured[0]) == "agent-key-xyz"
+    # the caller credential is the only one: no file secret travels with it
+    assert {k.lower() for k, _ in captured[0].header_items()} == {HEADER.lower()}
+    # a process with no credential does not call (the daemon would refuse it)
+    monkeypatch.delenv(ENV)
+    wake_mod.wake()
+    assert len(captured) == 1
 
 
 def test_followups_migration_sends_the_key_only_to_this_machine(captured, monkeypatch):

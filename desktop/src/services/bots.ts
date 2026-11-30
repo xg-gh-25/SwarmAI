@@ -6,9 +6,8 @@
  * may send itself with their evidence and its automatic replies) and every Brain's
  * visibility mark. Changes (policy, goal, the watch list, accept, closing what the Bot
  * asked or an open loop, approving or demoting a reply class, pause/resume, a Brain's
- * visibility) carry X-Swarm-User-Action;
- * the backend also checks
- * that the caller is this desktop app, not a process SwarmAI started.
+ * visibility) are the person's: the backend checks that the caller is this desktop app
+ * (its caller key), not a process SwarmAI started.
  *
  * Types mirror the backend's JSON in snake_case.
  */
@@ -193,7 +192,6 @@ export interface BotDetail extends BotCard {
 export type DemoteWhy = 'recalled' | 'edited' | 'not wanted';
 
 const enc = encodeURIComponent;
-const ua = (action: string) => ({ headers: { 'X-Swarm-User-Action': `bots-${action}` } });
 
 export const botsService = {
   async list(): Promise<BotCard[]> {
@@ -204,49 +202,49 @@ export const botsService = {
     return (await api.get<BotDetail>(`/bots/${enc(id)}`)).data;
   },
   async setPaused(id: string, paused: boolean): Promise<BotCard> {
-    return (await api.post<BotCard>(`/bots/${enc(id)}/${paused ? 'pause' : 'resume'}`, null, ua(paused ? 'pause' : 'resume'))).data;
+    return (await api.post<BotCard>(`/bots/${enc(id)}/${paused ? 'pause' : 'resume'}`, null)).data;
   },
   async setGoal(id: string, said: string): Promise<void> {
-    await api.put(`/bots/${enc(id)}/goal`, { said }, ua('goal'));
+    await api.put(`/bots/${enc(id)}/goal`, { said });
   },
   async setPolicy(id: string, policy: unknown): Promise<void> {
-    await api.put(`/bots/${enc(id)}/policy`, { policy }, ua('policy'));
+    await api.put(`/bots/${enc(id)}/policy`, { policy });
   },
   async setWatch(id: string, watch: WatchList): Promise<void> {
-    await api.put(`/bots/${enc(id)}/watch`, watch, ua('watch'));
+    await api.put(`/bots/${enc(id)}/watch`, watch);
   },
   /** Accept the SOP and measure scripts as they are, or a proposed SOP: then *sha* is the
    *  hash of the text the page showed, and only that text is accepted. */
   async accept(id: string, proposal?: { id: string; sha: string }): Promise<void> {
     await api.post(`/bots/${enc(id)}/accept`,
-      proposal ? { proposal_id: proposal.id, proposal_sha: proposal.sha } : {}, ua('accept'));
+      proposal ? { proposal_id: proposal.id, proposal_sha: proposal.sha } : {});
   },
   /** Add an input the page offers (the calendar): the SOP stays as it was accepted. */
   async addInput(id: string, kind: string): Promise<void> {
-    await api.post(`/bots/${enc(id)}/inputs/${enc(kind)}`, null, ua('input'));
+    await api.post(`/bots/${enc(id)}/inputs/${enc(kind)}`, null);
   },
   /** The person answered (or dismissed) what the Bot asked. */
   async closeEscalation(id: string, escalation: string, why: 'answered' | 'dismissed' = 'answered'): Promise<void> {
-    await api.post(`/bots/${enc(id)}/escalations/${enc(escalation)}/close`, { why }, ua('close'));
+    await api.post(`/bots/${enc(id)}/escalations/${enc(escalation)}/close`, { why });
   },
   /** The person closed an open loop (done, or not needed any more). */
   async closeLoop(id: string, item: string, why: 'done' | 'not needed' = 'done'): Promise<void> {
-    await api.post(`/bots/${enc(id)}/loops/${enc(item)}/close`, { why }, ua('loop'));
+    await api.post(`/bots/${enc(id)}/loops/${enc(item)}/close`, { why });
   },
   /** The person approves a reply-class proposal: the Bot sends that class itself from now on. */
   async approveClass(id: string, escalation: string): Promise<void> {
-    await api.post(`/bots/${enc(id)}/reply-classes/approve`, { escalation }, ua('approve-class'));
+    await api.post(`/bots/${enc(id)}/reply-classes/approve`, { escalation });
   },
   /** The class stops being sent automatically, at once (a recalled or edited reply, or not wanted). */
   async demoteClass(id: string, classId: string, why: DemoteWhy, send?: string): Promise<void> {
     await api.post(`/bots/${enc(id)}/reply-classes/${enc(classId)}/demote`,
-      send ? { why, send } : { why }, ua('demote-class'));
+      send ? { why, send } : { why });
   },
   async brainVisibility(): Promise<Record<string, Visibility>> {
     const data = (await api.get<{ brains?: Record<string, Visibility> }>('/bots/brain-visibility')).data;
     return data?.brains ?? {};
   },
   async setBrainVisibility(brain: string, visibility: Visibility): Promise<void> {
-    await api.put(`/bots/brain-visibility/${enc(brain)}`, { visibility }, ua('visibility'));
+    await api.put(`/bots/brain-visibility/${enc(brain)}`, { visibility });
   },
 };

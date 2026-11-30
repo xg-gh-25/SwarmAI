@@ -180,3 +180,56 @@ def test_unimportable_config_falls_back_to_ram(sandbox, monkeypatch):
     _apply(monkeypatch, _replay_env(sandbox))
     monkeypatch.setitem(sys.modules, "config", None)     # import config -> ImportError
     assert replay_max_tabs() is None
+
+
+# ── the replay's own person key ─────────────────────────────────────
+
+_KEY = "Sandbox_Person-Key" + "0123456789" + "a" * 15   # 43 characters: every class of the key alphabet
+
+
+def test_the_launcher_writes_a_key_of_every_character_class(tmp_path):
+    """The key the launcher makes is drawn from the whole alphabet: one with capitals,
+    digits, ``_`` and ``-`` reaches home/.curlrc whole."""
+    make_env_files(tmp_path, _KEY)
+    assert (tmp_path / "home" / ".curlrc").read_text() == f'header = "X-Swarm-Caller-Key: {_KEY}"\n'
+
+
+def test_the_launcher_hands_the_person_key_after_the_target_env(sandbox):
+    env = allowed_env(sandbox, Path.home(), {"FEATURE_MAP_PERSON_KEY": "x" * 30,
+                                             "SWARM_CALLER_KEY": "y" * 30}, person_key=_KEY)
+    assert env["FEATURE_MAP_PERSON_KEY"] == env["SWARM_CALLER_KEY"] == _KEY
+    assert "FEATURE_MAP_PERSON_KEY" not in allowed_env(sandbox, Path.home())
+
+
+def test_replay_person_key_only_inside_the_replay_backend(sandbox, tmp_path, monkeypatch):
+    from core.resource_monitor import in_replay_backend, replay_person_key
+    monkeypatch.delenv("FEATURE_MAP_PERSON_KEY", raising=False)
+    # a normal daemon: the variable alone switches nothing on
+    _apply(monkeypatch, {"HOME": str(tmp_path / "person"),
+                         "SWARM_DATA_DIR": str(tmp_path / "person" / ".swarm-ai")})
+    monkeypatch.setenv("FEATURE_MAP_PERSON_KEY", _KEY)
+    assert in_replay_backend() is False and replay_person_key() is None
+    # the replay's own backend
+    _apply(monkeypatch, _replay_env(sandbox))
+    assert in_replay_backend() is True and replay_person_key() == _KEY
+    for bad in ("short", "x" * 257, "has space and is long enough", "quote\"is-long-enough-xx"):
+        monkeypatch.setenv("FEATURE_MAP_PERSON_KEY", bad)
+        assert replay_person_key() is None
+    monkeypatch.delenv("FEATURE_MAP_PERSON_KEY")
+    assert replay_person_key() is None
+
+
+@pytest.mark.parametrize("case", ["sandbox_missing", "home_outside", "data_dir_outside"])
+def test_replay_person_key_ignored_outside_the_sandbox(case, sandbox, tmp_path, monkeypatch):
+    from core.resource_monitor import replay_person_key
+    env = _replay_env(sandbox)
+    person = tmp_path / "person"
+    if case == "sandbox_missing":
+        env["FEATURE_MAP_SANDBOX"] = str(tmp_path / "gone")
+    elif case == "home_outside":
+        env["HOME"] = str(person)
+    else:
+        env["SWARM_DATA_DIR"] = str(person / ".swarm-ai")
+    _apply(monkeypatch, env)
+    monkeypatch.setenv("FEATURE_MAP_PERSON_KEY", _KEY)
+    assert replay_person_key() is None

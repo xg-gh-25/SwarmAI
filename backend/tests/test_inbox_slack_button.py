@@ -611,15 +611,12 @@ async def test_unseen_draft_gets_no_button(monkeypatch):
 
 
 async def test_draft_shown_through_the_route_gets_a_button(monkeypatch):
-    from core.inbox import caller
     bot = FakeBot()
     await _setup(monkeypatch, bot=bot)
     item = await ib.add_item("e1")
     draft_id = await _draft(item["id"], shown=False)
-    monkeypatch.setattr(caller, "check_caller", lambda client, server: 4242)
     async with fx.client() as http:
-        r = await http.post(f"/api/inbox/items/{item['id']}/draft/shown", headers=fx.UA,
-                            json={"draft_id": draft_id, "text_sha": slack_button.text_sha(DRAFT)})
+        r = await http.post(f"/api/inbox/items/{item['id']}/draft/shown", json={"draft_id": draft_id, "text_sha": slack_button.text_sha(DRAFT)})
     assert r.status_code == 200, r.text
     assert await bot_input.deliver_to_owner(_message(item["id"])) == \
         "sent to you on Slack (1 with a Send button)"

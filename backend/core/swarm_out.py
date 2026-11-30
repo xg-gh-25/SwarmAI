@@ -1150,7 +1150,8 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
                         needs_private: str = "", dispatched_from: Optional[str] = None,
                         base: Optional[list[str]] = None, parent_run: Optional[str] = None,
                         wp: Optional[str] = None, again: bool = False,
-                        deadline_s: Optional[float] = None, plan: Optional[str] = None) -> dict[str, Any]:
+                        deadline_s: Optional[float] = None, plan: Optional[str] = None,
+                        dispatched_by: str) -> dict[str, Any]:
     """Dispatch under *brain*'s Project Agent (design 2026-10-28-project-agent-flow §7):
     the host builds the Task Spec from the definition (``core.task_spec``), refuses it
     when the definition is not the revision ``/spec`` returned (``seen_revision``) or admission fails (naming the rule), syncs the Brain when the
@@ -1171,9 +1172,13 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
     plan and the task is the package's as the plan has it; its ``after`` is not checked:
     an unready package goes out, the plan marks it). ``wp`` with neither is refused.
     ``deadline_s``: what is left of a batch's deadline (``dispatch_batch``), instead of a
-    whole DISPATCH_DEADLINE_S."""
+    whole DISPATCH_DEADLINE_S. *dispatched_by* (required): who dispatched it, for the first
+    line of its decision record: ``person`` / ``agent`` from the route's caller, ``product``
+    for SwarmAI's own code (a Bot's delegated research)."""
     from core import swarm_run
     from core.project_registry import get_swarmws
+    if dispatched_by not in ("person", "agent", "product"):
+        raise SwarmOutError("who dispatched the task is unknown")
     if wp and not parent_run and not plan:
         raise SwarmOutError("a work package goes with its plan (plan) or its Swarm Run (parent_run); "
                             "a task of neither is dispatched without wp")
@@ -1183,7 +1188,8 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
         return await _dispatch_planned(plan, hive_ref, title, brain, task, acceptance, mode, execution, origin,
                                        seen_revision=seen_revision, brief=brief, why=why, returns=returns,
                                        needs_private=needs_private, dispatched_from=dispatched_from, base=base,
-                                       wp=wp or "", again=again, deadline_s=deadline_s)
+                                       wp=wp or "", again=again, deadline_s=deadline_s,
+                                       dispatched_by=dispatched_by)
     deadline = _Deadline(DISPATCH_DEADLINE_S if deadline_s is None else deadline_s)
     ws = get_swarmws()
     lead = None
@@ -1200,7 +1206,8 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
         return await _dispatch_spec(deadline, ws, lead, hive_ref, title, brain, task, acceptance, mode,
                                     execution, origin, seen_revision=seen_revision, brief=brief, why=why,
                                     returns=returns, needs_private=needs_private,
-                                    dispatched_from=dispatched_from, base=base, wp=wp)
+                                    dispatched_from=dispatched_from, base=base, wp=wp,
+                                    dispatched_by=dispatched_by)
     finally:
         if lead is not None:
             swarm_run.release(lead.run_id, wp or "")
@@ -1210,7 +1217,8 @@ async def _dispatch_planned(plan: str, hive_ref: Optional[str], title: str, brai
                             acceptance: str, mode: Optional[str], execution: Optional[str], origin: str, *,
                             seen_revision: str, brief: str, why: str, returns: Optional[str],
                             needs_private: str, dispatched_from: Optional[str], base: Optional[list[str]],
-                            wp: str, again: bool, deadline_s: Optional[float]) -> dict[str, Any]:
+                            wp: str, again: bool, deadline_s: Optional[float],
+                            dispatched_by: str) -> dict[str, Any]:
     """``dispatch_spec`` for package *wp* of session plan *plan*: checked, counted and
     marked going out by core/swarm_out_plans before anything is asked of a Hive, the row
     naming the plan and the package. A dispatch that may have reached a Hive writes a row
@@ -1233,7 +1241,8 @@ async def _dispatch_planned(plan: str, hive_ref: Optional[str], title: str, brai
         return await _dispatch_spec(deadline, get_swarmws(), None, hive_ref, title, brain, task, acceptance, mode,
                                     execution, origin, seen_revision=seen_revision, brief=brief, why=why,
                                     returns=returns, needs_private=needs_private,
-                                    dispatched_from=dispatched_from, base=base, wp=wp, plan=plan)
+                                    dispatched_from=dispatched_from, base=base, wp=wp, plan=plan,
+                                    dispatched_by=dispatched_by)
     except SwarmOutMaybeSent:
         raise                                    # it may run: its row holds the mark
     except BaseException:
@@ -1249,7 +1258,8 @@ async def _dispatch_spec(deadline: "_Deadline", ws: Path, lead: Any, hive_ref: O
                          execution: Optional[str], origin: str, *, seen_revision: str, brief: str,
                          why: str, returns: Optional[str], needs_private: str,
                          dispatched_from: Optional[str], base: Optional[list[str]],
-                         wp: Optional[str], plan: Optional[str] = None) -> dict[str, Any]:
+                         wp: Optional[str], plan: Optional[str] = None,
+                         dispatched_by: str) -> dict[str, Any]:
     from core import brain_sync_host, task_spec
     try:
         spec = await asyncio.to_thread(task_spec.build, ws, brain, task, acceptance, mode, execution, why,
@@ -1322,7 +1332,8 @@ async def _dispatch_spec(deadline: "_Deadline", ws: Path, lead: Any, hive_ref: O
         mark.at(handle.location_id)                 # the Hive's id, now that it was read
         deadline.opened = handle
         return await _dispatch_spec_on(deadline, ws, lead, handle, placement, spec, frozen,
-                                       brain, title, origin, brief, dispatched_from, wp, dispatch_id, plan=plan)
+                                       brain, title, origin, brief, dispatched_from, wp, dispatch_id, plan=plan,
+                                       dispatched_by=dispatched_by)
 
 
 #: what one carrier's offers may take (design docs/design/2026-11-24-swarm-out-ssh-machine.md
@@ -1420,7 +1431,7 @@ async def _dispatch_spec_on(deadline: "_Deadline", ws: Path, lead: Any, handle: 
                             spec: dict[str, Any], frozen: Optional[dict[str, Any]],
                             brain: str, title: str, origin: str, brief: str,
                             dispatched_from: Optional[str], wp: Optional[str], dispatch_id: str,
-                            plan: Optional[str] = None) -> dict[str, Any]:
+                            plan: Optional[str] = None, *, dispatched_by: str) -> dict[str, Any]:
     """The rest of ``_dispatch_spec`` once the round is opened on its location (started
     when it was stopped, checked able to take the task): sync the Brain, ship the
     repositories, dispatch, every step through the round's connection (its carrier's
@@ -1443,7 +1454,7 @@ async def _dispatch_spec_on(deadline: "_Deadline", ws: Path, lead: Any, handle: 
     from core import swarm_out_record
     await asyncio.to_thread(
         swarm_out_record.append_quietly, row["dispatch_id"],
-        "agent" if _session_or_none(dispatched_from) else "person", "dispatch", spec["execution_why"],
+        dispatched_by, "dispatch", spec["execution_why"],
         _session_or_none(dispatched_from), "dispatch", None,
         {"hive": inst.get("name"), "brain": brain, "execution": spec["execution"]["how"],
          "returns": spec["returns"], "revision": agent.get("revision")})
@@ -2073,8 +2084,8 @@ def _open_asks(s3, bucket: str, hive: str,
                 "answered_at": str(answer.get("answered_at", ""))[:40] if isinstance(answer, dict) else "",
                 # who answered (the Host wrote it): the dispatching agent's own answer is
                 # the host's, shown and counted apart from the person's
-                "answered_by": "host" if isinstance(answer, dict) and answer.get("answered_by") == "host"
-                               else "person",
+                "answered_by": (answer.get("answered_by") if isinstance(answer, dict)
+                                and answer.get("answered_by") in ("person", "host") else None),
                 "approval_class": rec.get("approval_class")}
 
     out = []
@@ -3343,8 +3354,8 @@ def _check_answer(rec: dict[str, Any], answers: Any, decision: Any,
 async def answer(hive_ref: str, session_id: str, request_id: str,
                  answers: Any = None, decision: Any = None,
                  shown_sha256: Any = None, option_id: Any = None,
-                 via: Optional[str] = None, answered_by: str = "person") -> dict[str, Any]:
-    """Write an answer for an open question to the bridge, the person's or
+                 via: Optional[str] = None, *, answered_by: str) -> dict[str, Any]:
+    """Write an answer for an open question to the bridge (*answered_by* required), the person's or
     (``answered_by="host"``) the dispatching agent's (core/swarm_out_wait_card
     ``answer_as_host``; design 2026-10-31-hive-approvals §2.3), which the Hive records as
     the host's and takes only for a class in ``approval_class.HOST_CLASSES``. ``via="chat"``:

@@ -92,7 +92,7 @@ async def test_a_decision_reads_as_decided_before_and_after_its_record_lands():
         return await real_record(*a)
 
     with patch("core.permission_prompt.record_decision", held_record):
-        assert unit._deliver_permission_decision(rid, False) is True
+        assert unit._deliver_permission_decision(rid, False, "person") is True
         unit._transition(SessionState.STREAMING)
         unit._pending_question = None
         window = await _history(sid, unit)

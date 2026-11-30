@@ -291,3 +291,46 @@ def test_a_state_whose_services_fail_to_start_is_not_run(tmp_path, app_data, run
     assert by["state-c4"]["result"] == "pass", by["state-c4"]
     rows = [r for r in results if r["feature"] == "state-b2"]
     assert rows and all(r["result"] == "not_run" and r["reason"] == "launch failed" for r in rows), rows
+
+
+def test_the_config_sends_the_sandbox_key_read_from_env(tmp_path):
+    """Every request of the browser and of the request fixture carries the sandbox's
+    person key (a SwarmAI backend refuses a write without one); the key is read from
+    FEATURE_MAP_PERSON_KEY when the config loads and is never written into the file."""
+    import os
+    from types import SimpleNamespace
+    from core.feature_map.replay import _config
+
+    pkg = tmp_path / "pw"
+    pkg.mkdir()
+    (pkg / "index.mjs").write_text("export const defineConfig = (c) => c;\n")
+    key = "sandbox-person-key-for-the-config-test-0123"
+    written: list = []
+
+    def write_new(stem, suffix, text):
+        path = tmp_path / f"{stem}{suffix}"
+        path.write_text(text)
+        written.append(path)
+        return path
+
+    sb = SimpleNamespace(write_new=write_new, person_key=key)
+    rt = SimpleNamespace(playwright_pkg=pkg)
+    path = _config(sb, tmp_path / "specs", rt, "http://127.0.0.1:1/", "en-US",
+                   tmp_path / "out", tmp_path / "report.json")
+    text = path.read_text()
+    assert key not in text
+    assert "process.env.FEATURE_MAP_PERSON_KEY" in text and "X-Swarm-Caller-Key" in text
+    node = shutil.which("node")
+    if node is None:
+        return
+    probe = ("import(process.argv[1]).then(m => "
+             "console.log(JSON.stringify(m.default.use.extraHTTPHeaders ?? null)))")
+    env = {**os.environ, "FEATURE_MAP_PERSON_KEY": key}
+    out = subprocess.run([node, "-e", probe, str(path)], env=env, capture_output=True,
+                         text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == {"X-Swarm-Caller-Key": key}
+    env.pop("FEATURE_MAP_PERSON_KEY")
+    out = subprocess.run([node, "-e", probe, str(path)], env=env, capture_output=True,
+                         text=True, timeout=60)
+    assert json.loads(out.stdout) is None             # no key: no header

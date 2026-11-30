@@ -116,7 +116,7 @@ def _dispatch(ws, hive_ref=None):
     from core.project_agent import revision
     rev = revision(_brain(ws))
     return asyncio.run(so.dispatch_spec(hive_ref, "t", "Lib", "fix it", "tests pass", execution="native",
-                                        returns="commits", seen_revision=rev))
+                                        returns="commits", seen_revision=rev, dispatched_by="person"))
 
 
 def _log(tmp):
@@ -309,7 +309,7 @@ def test_a_row_without_rounds_fetches_settles_stops_and_answers(world, monkeypat
            "questions": [{"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]}]}
     s3.objects["bridge/worker-1/ask/sess-legacy/q1.json"] = json.dumps(ask).encode()
     monkeypatch.setattr(so, "_s3", lambda inst, purpose="manage": s3)
-    assert asyncio.run(so.answer("h1", "sess-legacy", "q1", answers={"Which?": "A"}))["ok"] is True
+    assert asyncio.run(so.answer("h1", "sess-legacy", "q1", answers={"Which?": "A"}, answered_by="person"))["ok"] is True
     assert json.loads(s3.objects["bridge/worker-1/answer/sess-legacy/q1.json"])["answers"] == {"Which?": "A"}
 
 

@@ -1,4 +1,5 @@
 import api from './api';
+import { getApiBaseUrl } from './tauri';
 import type { ToastSeverity } from '../types';
 
 // ============== Interfaces ==============
@@ -325,7 +326,6 @@ export const systemService = {
    * :360 break + :437 escape UI). This is a hang-guard, NOT a total-duration cap
    * (O030: never guillotine slow-but-progressing work). */
   async *restoreBackup(repoUrl: string, token?: string, externalSignal?: AbortSignal): AsyncGenerator<RestoreEvent> {
-    const baseUrl = api.defaults.baseURL || '';
     const controller = new AbortController();
     // Link an optional caller-owned signal (e.g. component unmount) to our
     // controller. Aborting it errors the fetch → the in-flight reader.read()
@@ -336,7 +336,9 @@ export const systemService = {
       if (externalSignal.aborted) controller.abort();
       else externalSignal.addEventListener('abort', () => controller.abort(), { once: true });
     }
-    const response = await fetch(`${baseUrl}/system/backup/restore`, {
+    // An absolute daemon URL (the axios instance sets its base per request, never on
+    // api.defaults), so the fetch wrapper adds the caller key (services/callerKey.ts).
+    const response = await fetch(`${getApiBaseUrl()}/api/system/backup/restore`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ repo_url: repoUrl, token }),

@@ -21,7 +21,9 @@ connection only when all of these hold:
    c. only in a source run of the daemon (not a frozen build), the debug shell of the same
       checkout, ``desktop/src-tauri/target/debug/swarmai`` (``npm run tauri dev``).
 
-No setting or environment variable widens these rules (the agent can edit both). No app
+No setting or environment variable widens these rules (the agent can edit both). (A
+Feature Map replay's own throwaway backend is given its person key by the replay instead,
+``resource_monitor.replay_person_key``: never claimed, and only in that backend.) No app
 running (a headless daemon, jobs before the app starts) means nobody can claim: no person
 exists. A Hive daemon has no person key at all (the person there is the Hive web login).
 

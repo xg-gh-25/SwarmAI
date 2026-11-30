@@ -332,3 +332,40 @@ def test_a_state_name_that_is_not_a_folder_name_is_refused(tmp_path):
             assert err.value.reason == "bad file", name
         assert (outside / "keep").is_file() and (sb.dir / "state/.prepare").is_dir()
         assert [p.pid for _sid, p in sb.procs] == running, "nothing was stopped"
+
+
+def test_the_sandbox_supplies_its_own_person_key(tmp_path, monkeypatch):
+    """A SwarmAI backend refuses a write without a caller key: the sandbox makes one
+    random key, hands it to every process after the target's env (a target cannot
+    override it, the caller's own key never leaks in) and to curl through home/.curlrc."""
+    import stat as _stat
+    monkeypatch.setenv("SWARM_CALLER_KEY", "the-callers-own-agent-key-0123456789")
+    keep = _free()
+    dump = tmp_path / "env.json"
+    root, fmap = _repo(tmp_path, f"""id: web
+kind: web
+services:
+  - {{id: ui, argv: [{sys.executable}, svc.py, "{{port.ui}}", "{keep}", "{dump}"], ready: "http://127.0.0.1:{{port.ui}}/"}}
+env: {{FEATURE_MAP_PERSON_KEY: "target-chosen-key-0123456789", SWARM_CALLER_KEY: "target-chosen-key-0123456789"}}
+""")
+    with Sandbox(root) as sb:
+        key = sb.person_key
+        assert key and len(key) >= 40
+        curlrc = sb.dir / "home" / ".curlrc"
+        assert curlrc.read_text() == f'header = "X-Swarm-Caller-Key: {key}"\n'
+        assert _stat.S_IMODE(curlrc.stat().st_mode) == 0o644
+        sb.start(fmap, fmap.targets["web"])
+        env = json.loads(dump.read_text())["env"]
+        assert env["FEATURE_MAP_PERSON_KEY"] == key and env["SWARM_CALLER_KEY"] == key
+        assert Path(env["HOME"]) == sb.dir / "home"     # where curl finds the .curlrc
+    with Sandbox(root) as other:
+        assert other.person_key != key                   # one key per sandbox
+
+
+def test_make_env_files_refuses_what_is_not_a_key(tmp_path):
+    from core.feature_map.sandbox import make_env_files
+    with pytest.raises(ValueError):
+        make_env_files(tmp_path, 'x" \nheader = "Other: 1')
+    assert not (tmp_path / "home" / ".curlrc").exists()
+    make_env_files(tmp_path)                             # no key: no .curlrc
+    assert not (tmp_path / "home" / ".curlrc").exists()

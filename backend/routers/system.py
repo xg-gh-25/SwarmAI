@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Optional
 
 import boto3
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
+
+from core.caller_policy import person_only
 from pydantic import BaseModel
 
 from config import get_bedrock_model_id, get_app_data_dir
@@ -401,7 +403,7 @@ class SetAuthMethodRequest(BaseModel):
 _VALID_AUTH_METHODS = {"ada", "sso", "iam_role", "bedrock_api_key"}
 
 
-@router.post("/bedrock-api-key")
+@router.post("/bedrock-api-key", dependencies=[Depends(person_only("storing a Bedrock API key"))])
 async def set_bedrock_api_key(req: SetBearerTokenRequest):
     """Persist the user's Bedrock bearer token (AWS_BEARER_TOKEN_BEDROCK).
 
@@ -419,7 +421,7 @@ async def set_bedrock_api_key(req: SetBearerTokenRequest):
     return {"status": "ok", "configured": True}
 
 
-@router.post("/auth-method")
+@router.post("/auth-method", dependencies=[Depends(person_only("changing how SwarmAI signs in"))])
 async def set_auth_method(req: SetAuthMethodRequest):
     """Persist the chosen auth method (+ optional deployment_context).
 
@@ -950,7 +952,7 @@ async def get_token_usage() -> dict:
     }
 
 
-@router.post("/reset-to-defaults", response_model=ResetToDefaultsResponse)
+@router.post("/reset-to-defaults", response_model=ResetToDefaultsResponse, dependencies=[Depends(person_only("resetting SwarmAI to its defaults"))])
 async def reset_to_defaults() -> ResetToDefaultsResponse:
     """Reset application to default state and re-run initialization.
     
@@ -989,7 +991,7 @@ def _run_install_daemon() -> dict:
     return {"status": "installed", "port": 18321}
 
 
-@router.post("/install-daemon")
+@router.post("/install-daemon", dependencies=[Depends(person_only("installing the backend daemon"))])
 async def install_daemon():
     """Install the SwarmAI backend daemon (launchd plist).
 
@@ -1015,7 +1017,7 @@ async def install_daemon():
         )
 
 
-@router.post("/uninstall-cleanup")
+@router.post("/uninstall-cleanup", dependencies=[Depends(person_only("the uninstall cleanup"))])
 async def uninstall_cleanup():
     """Clean up before the app is deleted: the legacy macOS scheduler plist (if any),
     the managed subsidiary services and the port file. Each step records what it did
@@ -1082,7 +1084,7 @@ _BACKUP_COOLDOWN_SECONDS = 300  # 5 minutes between backups
 _last_backup_time: float = 0.0
 
 
-@router.post("/backup")
+@router.post("/backup", dependencies=[Depends(person_only("backing up (pushing) the workspace"))])
 async def run_backup() -> dict:
     """Run an immediate workspace backup.
 
@@ -1108,7 +1110,7 @@ async def backup_status() -> dict:
     return mgr.get_status()
 
 
-@router.put("/backup/config")
+@router.put("/backup/config", dependencies=[Depends(person_only("changing the backup settings"))])
 async def backup_config(body: BackupConfigBody) -> dict:
     """Update backup configuration: repo_url, token, schedule."""
     mgr = _get_backup_manager()
@@ -1125,7 +1127,7 @@ class RestoreBody(BaseModel):
     token: Optional[str] = None
 
 
-@router.post("/backup/restore")
+@router.post("/backup/restore", dependencies=[Depends(person_only("restoring the workspace from a backup"))])
 async def restore_backup(body: RestoreBody):
     """Restore workspace from a backup repo. Returns SSE event stream.
 

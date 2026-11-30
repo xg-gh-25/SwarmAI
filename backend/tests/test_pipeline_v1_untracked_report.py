@@ -258,7 +258,7 @@ def test_run_land_reports_untracked_files(tmp_path, monkeypatch):
     prepared = engine.prepare_land_request(action="land", note="approved test")
     request_id = prepared["prepared"]["request"]["request_id"]
     landing.approve_from_event(engine.store, request_id, now=time.time(),
-                               at="2026-10-23T00:00:00Z")
+                               at="2026-10-23T00:00:00Z", authorized_by="person")
     with request_ctx.active(request_ctx.Request(session_id="s")):
         engine.execute_land_request(
             request_id, message="feat: value\n\nCo-Authored-By: Swarm <swarm@swarmai.dev>")

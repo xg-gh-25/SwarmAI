@@ -31,6 +31,8 @@ from fastapi.testclient import TestClient
 
 from core import (hive_bundle, hive_return, swarm_out, swarm_out_record as rc, swarm_out_results,
                   swarm_out_settle as st)
+from core.caller_identity import PERSON, Caller
+from tests.caller_helpers import with_caller
 
 DID = "so_aaaaaaaaaaaa"
 SID = "s-abc123"
@@ -39,7 +41,9 @@ URL = "https://github.com/acme/lib.git"
 DIR = "Hive/work/x/repos/lib"
 URL2 = "https://github.com/acme/app.git"
 DIR2 = "Hive/work/x/repos/app"
-AGENT = {"by": "agent", "session": SID, "why": "resolved the conflict in src/a.py and landed it"}
+AGENT = {"session": SID, "why": "resolved the conflict in src/a.py and landed it"}
+#: the dispatching agent: who acts is the caller credential's (routers/swarm_out._actor)
+AGENT_CALLER = Caller("agent", SID)
 #: the run's src/a.py, and the agent's resolution of the conflict with main's edit: it keeps
 #: the run's lines
 RUN_A = "a = 1\n\ndef signer(key):\n    return key.strip()\n"
@@ -127,9 +131,15 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(swarm_out, "run_row", run_row)
     from routers.swarm_out import router
     app = FastAPI()
+    w["holder"] = with_caller(app, AGENT_CALLER)
     app.include_router(router, prefix="/api/swarm-out")
     w["client"] = TestClient(app)
     return w
+
+
+def _as_person(w):
+    w["holder"]["caller"] = PERSON
+    return w["client"]
 
 
 def _hand_land(w, files: dict, repo_key: str = "lib") -> str:
@@ -137,10 +147,11 @@ def _hand_land(w, files: dict, repo_key: str = "lib") -> str:
     return _commit(w[repo_key]["repo"], files, "land the run by hand")
 
 
-def _post(w, commits, dropped=None, body=None):
+def _post(w, commits, dropped=None, body=None, caller=None):
     payload = {**(body or AGENT), "commits": commits}
     if dropped is not None:
         payload["dropped"] = dropped
+    w["holder"]["caller"] = caller or AGENT_CALLER
     return w["client"].post(f"/api/swarm-out/runs/{DID}/landed-by-hand", json=payload)
 
 
@@ -504,9 +515,14 @@ def test_an_earlier_turns_return_land_is_not_counted_as_handled(world):
 
 def test_the_route_refuses_a_child_another_session_and_the_person(world, monkeypatch):
     sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"})
-    r = _post(world, [sha], body={**AGENT, "session": "s-other"})
+    # the agent of another session; and an agent naming another session in its body
+    r = _post(world, [sha], body={"why": AGENT["why"]}, caller=Caller("agent", "s-other"))
     assert r.status_code == 403 and "another session" in r.json()["detail"]
-    r = _post(world, [sha], body={"by": "person", "why": "w"})
+    r = _post(world, [sha], body={**AGENT, "session": "s-other"})
+    assert r.status_code == 403
+    _nothing_recorded()
+    # the person: their button is manual-landed
+    r = _post(world, [sha], body={"why": "w"}, caller=PERSON)
     assert r.status_code == 403
     r = _post(world, [sha], body={**AGENT, "why": ""})
     assert r.status_code == 403 and "say why" in r.json()["detail"]
@@ -618,7 +634,7 @@ def test_a_person_only_file_the_capped_review_does_not_show_is_still_refused(wor
 def test_the_person_lands_the_person_only_files_by_hand_from_the_run_card(world):
     _ci_run(world)
     _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n", CI: "on: push\n"})
-    r = world["client"].post(f"/api/swarm-out/runs/{DID}/manual-landed", json={"by": "person"})
+    r = _as_person(world).post(f"/api/swarm-out/runs/{DID}/manual-landed", json={})
     assert r.status_code == 200, r.text
     assert st.load(DID)["manual_landed_at"]
     assert _derived(world)["code"] == "landed"
@@ -629,7 +645,7 @@ def test_the_person_lands_the_person_only_files_by_hand_from_the_run_card(world)
 def test_the_persons_manual_landed_still_settles_and_refuses_nothing_new(world):
     # not prepared here, nothing landed on main: the person's word is enough, as before
     (world["state"] / "returns" / DID / f"{world['lib']['key']}.json").unlink()
-    r = world["client"].post(f"/api/swarm-out/runs/{DID}/manual-landed", json={"by": "person"})
+    r = _as_person(world).post(f"/api/swarm-out/runs/{DID}/manual-landed", json={})
     assert r.status_code == 200, r.text
     rec = st.load(DID)
     assert rec["manual_landed_at"] and "manual_landed_by" not in rec and "manual_landed" not in rec
@@ -640,8 +656,11 @@ def test_the_persons_manual_landed_still_settles_and_refuses_nothing_new(world):
 
 
 def test_the_agent_still_may_not_say_manual_landed(world):
-    r = world["client"].post(f"/api/swarm-out/runs/{DID}/manual-landed", json=AGENT)
-    assert r.status_code == 403 and "landed-by-hand" in r.json()["detail"]
+    # manual-landed is the person's (core/swarm_out_ops run.manual_landed): the agent's
+    # caller is refused, whatever its body's by says
+    for body in (AGENT, {**AGENT, "by": "person"}):
+        r = world["client"].post(f"/api/swarm-out/runs/{DID}/manual-landed", json=body)
+        assert r.status_code == 403 and r.json()["code"] == "not_the_person", r.text
     _nothing_recorded()
 
 

@@ -20,7 +20,7 @@ import mimetypes
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 
 
 from schemas.workspace import (
@@ -528,7 +528,7 @@ ALLOWED_UPLOAD_EXTENSIONS = {".txt", ".csv"}
 
 
 @router.post("/{agent_id}/upload", response_model=WorkspaceUploadResponse)
-async def upload_file(agent_id: str, request: WorkspaceUploadRequest):
+async def upload_file(agent_id: str, request: WorkspaceUploadRequest, http: Request):
     """Upload a file to the agent's workspace.
 
     This endpoint is used for uploading TXT/CSV files that Claude
@@ -596,6 +596,10 @@ async def upload_file(agent_id: str, request: WorkspaceUploadRequest):
         target_path = target_dir / f"{original_stem}_{counter}{original_suffix}"
         counter += 1
 
+    # the caller's checks and journal actor (routers/workspace_api.write_actor)
+    from routers.workspace_api import write_actor
+    actor = await asyncio.to_thread(write_actor, http, target_path)
+
     # Write file off the event loop (run_b2d3ece0)
     if _cdf_is_governed(target_path):
         if request.expected_revision is None:
@@ -605,7 +609,7 @@ async def upload_file(agent_id: str, request: WorkspaceUploadRequest):
         try:
             await asyncio.to_thread(
                 apply_user_edit, target_path, file_bytes,
-                expected_revision=request.expected_revision, actor="user",
+                expected_revision=request.expected_revision, actor=actor,
             )
         except StaleRevision:
             raise HTTPException(status_code=409, detail="The target revision is stale")
@@ -640,6 +644,7 @@ async def upload_file(agent_id: str, request: WorkspaceUploadRequest):
 async def write_file(
     agent_id: str,
     request: WorkspaceWriteRequest,
+    http: Request,
     base_path: str | None = Query(None, description="Custom base path for file browser")
 ):
     """Write content to a file.
@@ -662,6 +667,9 @@ async def write_file(
 
     # Validate and resolve the path
     file_path = validate_path(workspace_root, request.path)
+    # the caller's checks and journal actor (routers/workspace_api.write_actor)
+    from routers.workspace_api import write_actor
+    actor = await asyncio.to_thread(write_actor, http, file_path)
 
     # Security (TT V2265734761 — Cataphract Critical, fix 3): deny writing the
     # job-system control files — the scheduler turns them into shell execution,
@@ -697,7 +705,7 @@ async def write_file(
         try:
             revision = await asyncio.to_thread(
                 apply_user_edit, file_path, content_bytes,
-                expected_revision=request.expected_revision, actor="user",
+                expected_revision=request.expected_revision, actor=actor,
             )
         except StaleRevision:
             raise HTTPException(

@@ -14,8 +14,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../api', () => ({
-  default: { defaults: { baseURL: '' }, get: vi.fn() },
+  default: { defaults: {}, get: vi.fn() },
 }));
+vi.mock('../tauri', () => ({ getApiBaseUrl: () => 'http://localhost:18321' }));
 
 import { systemService, RESTORE_STALL_TIMEOUT_MS } from '../system';
 
@@ -49,6 +50,16 @@ describe('restoreBackup() stall-guard', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('posts to the daemon\'s absolute restore URL', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500, body: null });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const gen = systemService.restoreBackup('https://x/repo.git');
+    const first = await gen.next();
+    expect(first.value?.error).toMatch(/HTTP 500/);
+    expect(fetchMock).toHaveBeenCalledWith('http://localhost:18321/api/system/backup/restore',
+      expect.objectContaining({ method: 'POST' }));
   });
 
   it('AC1: a stalled stream yields a terminal .error event after the idle timeout', async () => {

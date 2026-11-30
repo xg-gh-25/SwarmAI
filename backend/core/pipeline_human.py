@@ -28,7 +28,10 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
+
+if TYPE_CHECKING:
+    from core.caller_identity import Caller
 
 logger = logging.getLogger(__name__)
 
@@ -130,12 +133,17 @@ def record_required_approval(session_id: str) -> list[str]:
     return counted
 
 
-def record_card_answer(session_id: str, answers: Any, by: str = "person") -> list[dict[str, str]]:
+def record_card_answer(session_id: str, answers: Any, by: str) -> list[dict[str, str]]:
     """An AskUserQuestion card in *session_id* was answered: record the pick for each
-    run this session owns whose pending decision that card asked. ``by="host"``: on a
-    Hive, the agent that dispatched the run picked it (recorded as ``host_answer``)."""
+    run this session owns whose pending decision that card asked. *by* is the decision
+    record the ask gate read (``ask_question_manager.pop_answered_by``, written by a
+    caller-checked function): ``person``, or ``host`` (on a Hive, the agent that
+    dispatched the run, recorded as ``host_answer``). Anything else (an unattended
+    channel pick, no record) records nothing."""
     from core.run_protocol import decision as decision_protocol
     recorded = []
+    if by not in ("person", "host"):
+        return recorded
     try:
         for engine in _owned_engines(session_id):
             pending = engine.pending_decision()
@@ -156,11 +164,27 @@ def record_card_answer(session_id: str, answers: Any, by: str = "person") -> lis
 
 
 def answer_from_dashboard(run_id: str, request_id: str, option_id: str,
-                          workspace: Optional[Path] = None,
-                          source: str = "dashboard", by: str = "person") -> dict[str, Any]:
-    """Record a decision pick made off the chat card: a dashboard click, or
-    (``source="swarm_out"``) a pick on the Host for this Hive's run, the person's or
-    (``by="host"``) the dispatching agent's. Raises on a stale or unknown request."""
+                          workspace: Optional[Path] = None, *, caller: "Caller") -> dict[str, Any]:
+    """The person picks an option for a run's pending decision on the dashboard
+    (``POST /api/pipelines/{id}/decision``): *caller* must be the person
+    (``caller_identity.require_person`` raises NotThePerson for anyone else, before the
+    run is read). Raises on a stale or unknown request."""
+    from core import caller_identity
+    caller_identity.require_person(caller, "answering a pipeline decision")
+    return _answer_off_card(run_id, request_id, option_id, workspace, "dashboard", "person")
+
+
+def answer_from_host(run_id: str, request_id: str, option_id: str, *, by: str) -> dict[str, Any]:
+    """A pick made on the Host for this Hive's run (core/swarm_out_decisions, which reads
+    it from the bridge file the Host wrote; no HTTP request): the person's (``by="person"``)
+    or the dispatching agent's (``by="host"``)."""
+    if by not in ("person", "host"):
+        raise ValueError(f"a decision is the person's or the host's, not {by!r}")
+    return _answer_off_card(run_id, request_id, option_id, None, "swarm_out", by)
+
+
+def _answer_off_card(run_id: str, request_id: str, option_id: str,
+                     workspace: Optional[Path], source: str, by: str) -> dict[str, Any]:
     engine = load_engine(run_id, workspace)
     if engine is None:
         raise LookupError(run_id)

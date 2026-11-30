@@ -188,6 +188,12 @@ from routers.inbox import (
     NewFeed, FeedPatch, add_feed, update_feed, delete_feed,
 )
 from fastapi import HTTPException
+from types import SimpleNamespace
+
+from tests.caller_helpers import PERSON
+
+#: the request a handler called directly reads its caller from (``caller_identity.of_request``)
+_PERSON_REQ = SimpleNamespace(state=SimpleNamespace(caller=PERSON))
 
 
 @pytest.fixture
@@ -240,7 +246,7 @@ def _run(coro):
 
 
 def test_add_feed_writes_managed_by_user(tmp_config: Path) -> None:
-    _run(add_feed(NewFeed(id="new1", name="New", type="rss", tier="leaders")))
+    _run(add_feed(NewFeed(id="new1", name="New", type="rss", tier="leaders"), _PERSON_REQ))
     data = yaml.safe_load(tmp_config.read_text())
     new = next(f for f in data["feeds"] if f["id"] == "new1")
     assert new["managed_by"] == "user"  # an edit made in the Inbox feed settings
@@ -250,24 +256,24 @@ def test_add_feed_writes_managed_by_user(tmp_config: Path) -> None:
 
 def test_add_feed_rejects_invalid_type(tmp_config: Path) -> None:
     with pytest.raises(HTTPException) as ei:
-        _run(add_feed(NewFeed(id="x", name="X", type="not-a-real-type")))
+        _run(add_feed(NewFeed(id="x", name="X", type="not-a-real-type"), _PERSON_REQ))
     assert ei.value.status_code == 422
 
 
 def test_add_feed_rejects_invalid_tier(tmp_config: Path) -> None:
     with pytest.raises(HTTPException) as ei:
-        _run(add_feed(NewFeed(id="x", name="X", type="rss", tier="platinum")))
+        _run(add_feed(NewFeed(id="x", name="X", type="rss", tier="platinum"), _PERSON_REQ))
     assert ei.value.status_code == 422
 
 
 def test_add_feed_rejects_duplicate_id(tmp_config: Path) -> None:
     with pytest.raises(HTTPException) as ei:
-        _run(add_feed(NewFeed(id="existing", name="Dup", type="rss")))
+        _run(add_feed(NewFeed(id="existing", name="Dup", type="rss"), _PERSON_REQ))
     assert ei.value.status_code == 409  # feeds is a list — no silent dup
 
 
 def test_update_feed_toggle_and_tier(tmp_config: Path) -> None:
-    _run(update_feed("existing", FeedPatch(enabled=False, tier="frontier")))
+    _run(update_feed("existing", FeedPatch(enabled=False, tier="frontier"), _PERSON_REQ))
     data = yaml.safe_load(tmp_config.read_text())
     f = next(x for x in data["feeds"] if x["id"] == "existing")
     assert f["enabled"] is False
@@ -284,7 +290,7 @@ def test_add_feed_rejects_ssrf_metadata_url_in_config(tmp_config: Path) -> None:
     # The exact bypass payload: an AWS metadata IP as an rss url in the config blob.
     with pytest.raises(HTTPException) as ei:
         _run(add_feed(NewFeed(id="ssrf", name="S", type="rss",
-                              config={"urls": ["http://169.254.169.254/latest/meta-data/"]})))
+                              config={"urls": ["http://169.254.169.254/latest/meta-data/"]}), _PERSON_REQ))
     assert ei.value.status_code == 422
     # and it must NOT have been written
     data = yaml.safe_load(tmp_config.read_text())
@@ -294,13 +300,13 @@ def test_add_feed_rejects_ssrf_metadata_url_in_config(tmp_config: Path) -> None:
 def test_add_feed_rejects_non_http_scheme_url(tmp_config: Path) -> None:
     with pytest.raises(HTTPException) as ei:
         _run(add_feed(NewFeed(id="fileurl", name="F", type="rss",
-                              config={"urls": ["file:///etc/passwd"]})))
+                              config={"urls": ["file:///etc/passwd"]}), _PERSON_REQ))
     assert ei.value.status_code == 422
 
 
 def test_add_feed_accepts_valid_public_urls(tmp_config: Path) -> None:
     _run(add_feed(NewFeed(id="okurls", name="OK", type="rss",
-                          config={"urls": ["https://example.com/feed.xml"]})))
+                          config={"urls": ["https://example.com/feed.xml"]}), _PERSON_REQ))
     data = yaml.safe_load(tmp_config.read_text())
     f = next(x for x in data["feeds"] if x["id"] == "okurls")
     assert f["config"]["urls"] == ["https://example.com/feed.xml"]
@@ -309,7 +315,7 @@ def test_add_feed_accepts_valid_public_urls(tmp_config: Path) -> None:
 def test_add_feed_no_urls_key_unaffected(tmp_config: Path) -> None:
     # A non-url feed (keywords) or a feed with no urls key must still succeed.
     _run(add_feed(NewFeed(id="kw", name="KW", type="hacker-news",
-                          config={"keywords": ["agent"]})))
+                          config={"keywords": ["agent"]}), _PERSON_REQ))
     data = yaml.safe_load(tmp_config.read_text())
     assert any(f["id"] == "kw" for f in data["feeds"])
 
@@ -317,25 +323,25 @@ def test_add_feed_no_urls_key_unaffected(tmp_config: Path) -> None:
 def test_add_feed_non_list_urls_does_not_crash(tmp_config: Path) -> None:
     # Defensive: a malformed config where urls is not a list must not crash the
     # validator (it should skip url validation, letting the value through as-is).
-    _run(add_feed(NewFeed(id="weird", name="W", type="rss", config={"urls": "notalist"})))
+    _run(add_feed(NewFeed(id="weird", name="W", type="rss", config={"urls": "notalist"}), _PERSON_REQ))
     data = yaml.safe_load(tmp_config.read_text())
     assert any(f["id"] == "weird" for f in data["feeds"])
 
 
 def test_update_feed_404_missing(tmp_config: Path) -> None:
     with pytest.raises(HTTPException) as ei:
-        _run(update_feed("ghost", FeedPatch(enabled=False)))
+        _run(update_feed("ghost", FeedPatch(enabled=False), _PERSON_REQ))
     assert ei.value.status_code == 404
 
 
 def test_update_feed_422_invalid_tier(tmp_config: Path) -> None:
     with pytest.raises(HTTPException) as ei:
-        _run(update_feed("existing", FeedPatch(tier="platinum")))
+        _run(update_feed("existing", FeedPatch(tier="platinum"), _PERSON_REQ))
     assert ei.value.status_code == 422
 
 
 def test_delete_feed_removes(tmp_config: Path) -> None:
-    res = _run(delete_feed("existing"))
+    res = _run(delete_feed("existing", _PERSON_REQ))
     assert res["removed"] is True
     data = yaml.safe_load(tmp_config.read_text())
     assert all(f["id"] != "existing" for f in data["feeds"])
@@ -343,7 +349,7 @@ def test_delete_feed_removes(tmp_config: Path) -> None:
 
 def test_delete_feed_idempotent_missing(tmp_config: Path) -> None:
     # deleting a missing id is a 200 no-op, NOT a 500 — safe double-click/retry
-    res = _run(delete_feed("ghost"))
+    res = _run(delete_feed("ghost", _PERSON_REQ))
     assert res["ok"] is True
     assert res["removed"] is False
 
@@ -351,7 +357,7 @@ def test_delete_feed_idempotent_missing(tmp_config: Path) -> None:
 def test_add_feed_yaml_special_chars_roundtrip(tmp_config: Path) -> None:
     # A feed id/name with YAML-special chars (colon, braces) must round-trip through
     # yaml.dump→safe_load without corrupting the file or the id (Gate-2 chaos).
-    _run(add_feed(NewFeed(id="my:feed{1}", name="A: B [c]", type="rss")))
+    _run(add_feed(NewFeed(id="my:feed{1}", name="A: B [c]", type="rss"), _PERSON_REQ))
     data = yaml.safe_load(tmp_config.read_text())
     f = next(x for x in data["feeds"] if x["id"] == "my:feed{1}")
     assert f["name"] == "A: B [c]"  # exact round-trip, not truncated at the colon
@@ -433,7 +439,7 @@ def test_member_key_edits_the_same_list_the_adapter_reads() -> None:
 def test_add_member_appends_and_stamps_user(tmp_config_members: Path) -> None:
     from routers.inbox import add_member, MemberBody
 
-    _run(add_member("rssf", MemberBody(value="https://c.com/feed")))
+    _run(add_member("rssf", MemberBody(value="https://c.com/feed"), _PERSON_REQ))
     data = yaml.safe_load(tmp_config_members.read_text())
     f = next(x for x in data["feeds"] if x["id"] == "rssf")
     assert "https://c.com/feed" in f["config"]["urls"]
@@ -446,14 +452,14 @@ def test_add_member_rejects_invalid_url_for_rss(tmp_config_members: Path) -> Non
     from routers.inbox import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
-        _run(add_member("rssf", MemberBody(value="hello world")))
+        _run(add_member("rssf", MemberBody(value="hello world"), _PERSON_REQ))
     assert ei.value.status_code == 422
 
 
 def test_add_member_accepts_valid_url_for_rss(tmp_config_members: Path) -> None:
     from routers.inbox import add_member, MemberBody
 
-    _run(add_member("rssf", MemberBody(value="https://valid.com/feed.xml")))
+    _run(add_member("rssf", MemberBody(value="https://valid.com/feed.xml"), _PERSON_REQ))
     data = yaml.safe_load(tmp_config_members.read_text())
     f = next(x for x in data["feeds"] if x["id"] == "rssf")
     assert "https://valid.com/feed.xml" in f["config"]["urls"]
@@ -469,10 +475,10 @@ def test_add_member_rejects_invalid_repo_shape(tmp_config_members: Path, monkeyp
     from routers.inbox import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
-        _run(add_member("ghr", MemberBody(value="noslash")))
+        _run(add_member("ghr", MemberBody(value="noslash"), _PERSON_REQ))
     assert ei.value.status_code == 422
     with pytest.raises(HTTPException) as ei2:
-        _run(add_member("ghr", MemberBody(value="too/many/slashes")))
+        _run(add_member("ghr", MemberBody(value="too/many/slashes"), _PERSON_REQ))
     assert ei2.value.status_code == 422
 
 
@@ -483,7 +489,7 @@ def test_add_member_accepts_valid_repo(tmp_config_members: Path) -> None:
     tmp_config_members.write_text(cio.CONFIG_HEADER + yaml.dump(data, sort_keys=False))
     from routers.inbox import add_member, MemberBody
 
-    _run(add_member("ghr2", MemberBody(value="owner/repo")))
+    _run(add_member("ghr2", MemberBody(value="owner/repo"), _PERSON_REQ))
     got = yaml.safe_load(tmp_config_members.read_text())
     f = next(x for x in got["feeds"] if x["id"] == "ghr2")
     assert "owner/repo" in f["config"]["repos"]
@@ -497,7 +503,7 @@ def test_add_member_keyword_is_free_text(tmp_config_members: Path) -> None:
     tmp_config_members.write_text(cio.CONFIG_HEADER + yaml.dump(data, sort_keys=False))
     from routers.inbox import add_member, MemberBody
 
-    _run(add_member("hnf", MemberBody(value="context engineering")))  # spaces OK for keywords
+    _run(add_member("hnf", MemberBody(value="context engineering"), _PERSON_REQ))  # spaces OK for keywords
     got = yaml.safe_load(tmp_config_members.read_text())
     f = next(x for x in got["feeds"] if x["id"] == "hnf")
     assert "context engineering" in f["config"]["keywords"]
@@ -507,7 +513,7 @@ def test_add_member_rejects_empty(tmp_config_members: Path) -> None:
     from routers.inbox import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
-        _run(add_member("rssf", MemberBody(value="   ")))
+        _run(add_member("rssf", MemberBody(value="   "), _PERSON_REQ))
     assert ei.value.status_code == 422
 
 
@@ -515,7 +521,7 @@ def test_add_member_rejects_duplicate(tmp_config_members: Path) -> None:
     from routers.inbox import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
-        _run(add_member("rssf", MemberBody(value="https://a.com/feed")))
+        _run(add_member("rssf", MemberBody(value="https://a.com/feed"), _PERSON_REQ))
     assert ei.value.status_code == 409
 
 
@@ -524,7 +530,7 @@ def test_add_member_rejects_no_member_type(tmp_config_members: Path) -> None:
     from routers.inbox import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
-        _run(add_member("gtf", MemberBody(value="anything")))
+        _run(add_member("gtf", MemberBody(value="anything"), _PERSON_REQ))
     assert ei.value.status_code == 422
 
 
@@ -532,14 +538,14 @@ def test_add_member_missing_feed_404(tmp_config_members: Path) -> None:
     from routers.inbox import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
-        _run(add_member("ghost", MemberBody(value="x")))
+        _run(add_member("ghost", MemberBody(value="x"), _PERSON_REQ))
     assert ei.value.status_code == 404
 
 
 def test_delete_member_removes(tmp_config_members: Path) -> None:
     from routers.inbox import delete_member, MemberBody
 
-    res = _run(delete_member("rssf", MemberBody(value="https://a.com/feed")))
+    res = _run(delete_member("rssf", MemberBody(value="https://a.com/feed"), _PERSON_REQ))
     assert res["removed"] is True
     data = yaml.safe_load(tmp_config_members.read_text())
     f = next(x for x in data["feeds"] if x["id"] == "rssf")
@@ -551,7 +557,7 @@ def test_delete_member_idempotent_missing(tmp_config_members: Path) -> None:
     # deleting an absent member is a 200 no-op (not 500) — safe double-click.
     from routers.inbox import delete_member, MemberBody
 
-    res = _run(delete_member("rssf", MemberBody(value="https://not-there.com")))
+    res = _run(delete_member("rssf", MemberBody(value="https://not-there.com"), _PERSON_REQ))
     assert res["ok"] is True
     assert res["removed"] is False
 
@@ -560,7 +566,7 @@ def test_add_member_slash_value_roundtrips(tmp_config_members: Path) -> None:
     # A member value with slashes (URL) round-trips (body param, not path param).
     from routers.inbox import add_member, MemberBody
 
-    _run(add_member("rssf", MemberBody(value="https://x.com/a/b/c?d=e")))
+    _run(add_member("rssf", MemberBody(value="https://x.com/a/b/c?d=e"), _PERSON_REQ))
     data = yaml.safe_load(tmp_config_members.read_text())
     f = next(x for x in data["feeds"] if x["id"] == "rssf")
     assert "https://x.com/a/b/c?d=e" in f["config"]["urls"]
@@ -578,10 +584,7 @@ def test_delete_member_body_arrives_over_http(tmp_config_members: Path) -> None:
     app = FastAPI()
     app.include_router(router)
     client = TestClient(app)
-    resp = client.request(
-        "DELETE", "/api/inbox/feeds/rssf/members", json={"value": "https://a.com/feed"},
-        headers={"X-Swarm-User-Action": "feeds"},
-    )
+    resp = client.request("DELETE", "/api/inbox/feeds/rssf/members", json={"value": "https://a.com/feed"})
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["removed"] is True and body["value"] == "https://a.com/feed"
@@ -597,7 +600,7 @@ def test_member_writes_serialize_on_the_config_lock(tmp_config_members: Path) ->
     from routers.inbox import add_member, MemberBody
 
     def _add(i: int) -> None:
-        _run(add_member("rssf", MemberBody(value=f"https://feed{i}.com/f")))
+        _run(add_member("rssf", MemberBody(value=f"https://feed{i}.com/f"), _PERSON_REQ))
 
     threads = [threading.Thread(target=_add, args=(i,)) for i in range(8)]
     for t in threads:
@@ -631,7 +634,7 @@ def test_add_member_rejects_ssrf_ip_url_for_rss(tmp_config_members: Path, bad_ur
     from routers.inbox import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
-        _run(add_member("rssf", MemberBody(value=bad_url)))
+        _run(add_member("rssf", MemberBody(value=bad_url), _PERSON_REQ))
     assert ei.value.status_code == 422, f"{bad_url} should be rejected 422"
 
 
@@ -643,7 +646,7 @@ def test_add_member_rejects_ssrf_ip_url_for_rss(tmp_config_members: Path, bad_ur
 def test_add_member_accepts_public_url_for_rss(tmp_config_members: Path, ok_url: str) -> None:
     # The SSRF guard must NOT over-reach — public hosts + public IP literals still validate.
     from routers.inbox import add_member, MemberBody
-    _run(add_member("rssf", MemberBody(value=ok_url)))
+    _run(add_member("rssf", MemberBody(value=ok_url), _PERSON_REQ))
     data = yaml.safe_load(tmp_config_members.read_text())
     f = next(x for x in data["feeds"] if x["id"] == "rssf")
     assert ok_url in f["config"]["urls"]
@@ -656,7 +659,7 @@ def test_add_member_rejects_http_url_for_rss(tmp_config_members: Path) -> None:
     from routers.inbox import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
-        _run(add_member("rssf", MemberBody(value="http://blog.aws.amazon.com/rss")))
+        _run(add_member("rssf", MemberBody(value="http://blog.aws.amazon.com/rss"), _PERSON_REQ))
     assert ei.value.status_code == 422
     assert "https" in str(ei.value.detail).lower()
 

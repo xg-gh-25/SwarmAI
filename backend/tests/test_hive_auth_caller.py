@@ -84,8 +84,11 @@ def test_cached_login_keeps_its_class(hive):
                            headers=_basic("host", _HOST_PASS)).json() == {"kind": "hive"}
 
 
-@pytest.mark.parametrize("carrier,want", [("ssh", "hive"), ("agentcore", "hive"), (None, "person")])
+@pytest.mark.parametrize("carrier,want", [("ssh", "hive"), ("agentcore", "hive"), (None, "hive")])
 def test_environment_pair_is_classified_by_carrier(monkeypatch, carrier, want):
+    """The environment pair is the Host's dispatch key on every carrier: on an EC2 Hive the
+    access list has not reached yet too (its update moves the shared password to the
+    person's ``admin`` entry); only an access-list login is a person's."""
     if carrier:
         monkeypatch.setenv("SWARMAI_CARRIER", carrier)
     else:
@@ -109,3 +112,24 @@ def test_refused_request_never_reaches_identity(hive):
     hive.write_text(f"host {_h(_HOST_PASS)}\n")
     r = _client().post("/api/swarm-out/dispatch")
     assert r.status_code == 401
+
+
+def test_host_and_person_logins_split(monkeypatch):
+    """The Host's key is ``hive`` and a person's access-list login is ``person``, and the
+    Hive's Host-only routes (core/swarm_out_ops ``hive.serve.*``) take only the Host."""
+    from core import caller_identity, caller_policy
+    from core.caller_identity import CallerRefused
+    monkeypatch.setenv("SWARMAI_MODE", "hive")
+    monkeypatch.delenv("SWARMAI_CARRIER", raising=False)
+    assert login_caller_kind("host", from_access_list=True) == "hive"
+    assert login_caller_kind("host-b", from_access_list=True) == "hive"
+    assert login_caller_kind("alice", from_access_list=True) == "person"
+    assert login_caller_kind("admin", from_access_list=True) == "person"   # the old password, now a person's
+    assert login_caller_kind("admin", from_access_list=False) == "hive"    # still the Host's, before the move
+    for method, path in (("POST", "/api/hive/work"), ("PUT", "/api/hive/repos"),
+                         ("PUT", "/api/hive/brains/B"), ("GET", "/api/hive/records/s1")):
+        caller_policy._decide(method, path, caller_identity.HIVE)
+        with pytest.raises(CallerRefused):
+            caller_policy._decide(method, path, caller_identity.PERSON)
+    # on a Hive the Host speaks for the person (it forwards what its person-only routes took)
+    assert caller_identity.speaks_for_person(caller_identity.HIVE)

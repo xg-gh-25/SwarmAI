@@ -50,11 +50,12 @@ class FakeRouter:
             yield {"type": "assistant", "i": i}
         self.read_to_end.append(tag)
 
-    def continue_with_answer(self, session_id, answer, tool_use_id=None, answered_by="person"):
+    def answer_in_code(self, session_id, answer, tool_use_id=None, *, answered_by):
         self.calls.append(("answer", session_id, json.loads(answer), tool_use_id, answered_by))
         return self._gen(tool_use_id)
 
-    def continue_with_cmd_permission(self, session_id, request_id, allowed, by="person"):
+    def permission_in_code(self, session_id, request_id, allowed, *, by):
+        assert by in ("person", "host")        # the bridge always names who decided
         self.calls.append(("permission", session_id, request_id, allowed))
         return self._gen(request_id)
 
@@ -117,7 +118,7 @@ def test_question_is_delivered_through_the_router_and_the_turn_is_read(env):
         await bridge.tick()
         rec = json.loads(store.objects["bridge/worker-1/ask/sess-1/toolu_1.json"])
         assert rec["kind"] == "question" and rec["session_id"] == "sess-1"   # the unit's id
-        _answer(store, "sess-1", "toolu_1", {"request_id": "toolu_1", "answers": {"Which database?": "sqlite"}})
+        _answer(store, "sess-1", "toolu_1", {"answered_by": "person", "request_id": "toolu_1", "answers": {"Which database?": "sqlite"}})
         await bridge.tick()
         await _settle()
 
@@ -134,7 +135,7 @@ def test_approve_is_delivered_as_allowed(env):
         await bridge.tick()
         rec = json.loads(store.objects["bridge/worker-1/ask/sess-2/req-1.json"])
         assert rec["kind"] == "approval" and rec["command"] == "rm -rf /tmp/x"
-        _answer(store, "sess-2", "req-1", {"request_id": "req-1", "decision": "approve",
+        _answer(store, "sess-2", "req-1", {"answered_by": "person", "request_id": "req-1", "decision": "approve",
                                                "shown_sha256": SHOWN})
         await bridge.tick()
         await _settle()
@@ -150,7 +151,7 @@ def test_decision_outside_approve_deny_is_not_delivered(env):
     async def go():
         _approval(pm, router)
         await bridge.tick()
-        _answer(store, "sess-2", "req-1", {"request_id": "req-1", "decision": "allow_all"})
+        _answer(store, "sess-2", "req-1", {"answered_by": "person", "request_id": "req-1", "decision": "allow_all"})
         await bridge.tick()
 
     asyncio.run(go())
@@ -163,7 +164,7 @@ def test_answer_filed_for_another_request_is_not_delivered(env):
     async def go():
         _question(pm, router, tid="toolu_9")
         await bridge.tick()
-        _answer(store, "sess-1", "toolu_9", {"request_id": "toolu_OTHER", "answers": {"Which database?": "x"}})
+        _answer(store, "sess-1", "toolu_9", {"answered_by": "person", "request_id": "toolu_OTHER", "answers": {"Which database?": "x"}})
         await bridge.tick()
 
     asyncio.run(go())
@@ -176,7 +177,7 @@ def test_an_answer_is_delivered_once(env):
     async def go():
         _question(pm, router, tid="toolu_7")
         await bridge.tick()
-        _answer(store, "sess-1", "toolu_7", {"request_id": "toolu_7", "answers": {"Which database?": "sqlite"}})
+        _answer(store, "sess-1", "toolu_7", {"answered_by": "person", "request_id": "toolu_7", "answers": {"Which database?": "sqlite"}})
         await bridge.tick()
         await bridge.tick()
         await _settle()
@@ -216,7 +217,7 @@ def test_a_prompt_the_session_took_from_the_bridge_is_closed_delivered(env):
     async def go():
         _question(pm, router)
         await bridge.tick()
-        _answer(store, "sess-1", "toolu_1", {"request_id": "toolu_1", "answers": {"Which database?": "sqlite"}})
+        _answer(store, "sess-1", "toolu_1", {"answered_by": "person", "request_id": "toolu_1", "answers": {"Which database?": "sqlite"}})
         await bridge.tick()
         await _settle()
         assert key not in store.objects            # still on the board: not taken yet
@@ -234,12 +235,12 @@ def test_a_failed_handover_is_not_closed_delivered(env):
 
     async def failing(*a, **k):
         yield {"type": "error", "code": "SESSION_NOT_FOUND"}
-    router.continue_with_cmd_permission = lambda *a, **k: failing()
+    router.permission_in_code = lambda *a, **k: failing()
 
     async def go():
         _approval(pm, router, rid="req-8")
         await bridge.tick()
-        _answer(store, "sess-2", "req-8", {"request_id": "req-8", "decision": "deny", "shown_sha256": SHOWN})
+        _answer(store, "sess-2", "req-8", {"answered_by": "person", "request_id": "req-8", "decision": "deny", "shown_sha256": SHOWN})
         await bridge.tick()
         await _settle()
         pm._prompts.clear()                        # it left for another reason
@@ -258,12 +259,12 @@ def test_an_error_after_the_session_took_the_answer_keeps_it_delivered(env):
         pm._prompts.clear()                        # the session took it
         yield {"type": "assistant", "content": []}   # and went on
         yield {"type": "error", "code": "MODEL_ERROR"}
-    router.continue_with_cmd_permission = lambda *a, **k: took_then_failed()
+    router.permission_in_code = lambda *a, **k: took_then_failed()
 
     async def go():
         _approval(pm, router, rid="req-7")
         await bridge.tick()
-        _answer(store, "sess-2", "req-7", {"request_id": "req-7", "decision": "deny", "shown_sha256": SHOWN})
+        _answer(store, "sess-2", "req-7", {"answered_by": "person", "request_id": "req-7", "decision": "deny", "shown_sha256": SHOWN})
         await bridge.tick()
         await _settle()
         await bridge.tick()
@@ -280,12 +281,12 @@ def test_an_error_as_the_first_event_after_the_handover_keeps_it_delivered(env):
     async def handed_then_error(*a, **k):
         pm._prompts.clear()
         yield {"type": "error", "code": "STREAM_ERROR"}
-    router.continue_with_cmd_permission = lambda *a, **k: handed_then_error()
+    router.permission_in_code = lambda *a, **k: handed_then_error()
 
     async def go():
         _approval(pm, router, rid="req-5")
         await bridge.tick()
-        _answer(store, "sess-2", "req-5", {"request_id": "req-5", "decision": "deny", "shown_sha256": SHOWN})
+        _answer(store, "sess-2", "req-5", {"answered_by": "person", "request_id": "req-5", "decision": "deny", "shown_sha256": SHOWN})
         await bridge.tick()
         await _settle()
         await bridge.tick()
@@ -307,12 +308,12 @@ def test_a_continuation_that_raises_before_its_first_event(env, took, why):
             pm._prompts.clear()
         raise RuntimeError("stream failed")
         yield  # pragma: no cover
-    router.continue_with_cmd_permission = lambda *a, **k: raises()
+    router.permission_in_code = lambda *a, **k: raises()
 
     async def go():
         _approval(pm, router, rid="req-4")
         await bridge.tick()
-        _answer(store, "sess-2", "req-4", {"request_id": "req-4", "decision": "deny", "shown_sha256": SHOWN})
+        _answer(store, "sess-2", "req-4", {"answered_by": "person", "request_id": "req-4", "decision": "deny", "shown_sha256": SHOWN})
         await bridge.tick()
         await _settle()
         if not took:
@@ -334,12 +335,12 @@ def test_only_an_error_event_logs_a_warning(env, caplog):
         pm._prompts.clear()
         yield {"type": "assistant", "content": []}
         yield {"type": "result"}
-    router.continue_with_cmd_permission = lambda *a, **k: fine()
+    router.permission_in_code = lambda *a, **k: fine()
 
     async def go():
         _approval(pm, router, rid="req-3")
         await bridge.tick()
-        _answer(store, "sess-2", "req-3", {"request_id": "req-3", "decision": "deny", "shown_sha256": SHOWN})
+        _answer(store, "sess-2", "req-3", {"answered_by": "person", "request_id": "req-3", "decision": "deny", "shown_sha256": SHOWN})
         await bridge.tick()
         await _settle()
 
@@ -349,12 +350,12 @@ def test_only_an_error_event_logs_a_warning(env, caplog):
 
     async def broken(*a, **k):
         yield {"type": "error", "code": "SESSION_NOT_FOUND"}
-    router.continue_with_cmd_permission = lambda *a, **k: broken()
+    router.permission_in_code = lambda *a, **k: broken()
 
     async def again():
         _approval(pm, router, rid="req-2")
         await bridge.tick()
-        _answer(store, "sess-2", "req-2", {"request_id": "req-2", "decision": "deny", "shown_sha256": SHOWN})
+        _answer(store, "sess-2", "req-2", {"answered_by": "person", "request_id": "req-2", "decision": "deny", "shown_sha256": SHOWN})
         await bridge.tick()
         await _settle()
 
@@ -373,12 +374,12 @@ def test_a_handover_that_failed_as_the_session_ended_is_not_closed_delivered(env
     async def gone(*a, **k):
         pm._prompts.clear()
         yield {"type": "error", "code": "SESSION_NOT_FOUND"}
-    router.continue_with_cmd_permission = lambda *a, **k: gone()
+    router.permission_in_code = lambda *a, **k: gone()
 
     async def go():
         _approval(pm, router, rid="req-6")
         await bridge.tick()
-        _answer(store, "sess-2", "req-6", {"request_id": "req-6", "decision": "deny", "shown_sha256": SHOWN})
+        _answer(store, "sess-2", "req-6", {"answered_by": "person", "request_id": "req-6", "decision": "deny", "shown_sha256": SHOWN})
         await bridge.tick()
         await _settle()
         await bridge.tick()
@@ -388,9 +389,11 @@ def test_a_handover_that_failed_as_the_session_ended_is_not_closed_delivered(env
 
 
 @pytest.mark.parametrize("body,reason", [
-    ({"request_id": "req-1", "decision": "approve"}, "changed"),                    # no digest
-    ({"request_id": "req-1", "decision": "maybe", "shown_sha256": SHOWN}, "no_option"),
-    ({"request_id": "other", "decision": "deny"}, "no_option"),
+    ({"answered_by": "person", "request_id": "req-1", "decision": "approve"}, "changed"),   # no digest
+    ({"answered_by": "person", "request_id": "req-1", "decision": "maybe", "shown_sha256": SHOWN}, "no_option"),
+    ({"answered_by": "person", "request_id": "other", "decision": "deny"}, "no_option"),
+    # a file that names no decider is never read as the person's
+    ({"request_id": "req-1", "decision": "deny", "shown_sha256": SHOWN}, "no_option"),
 ])
 def test_a_refused_answer_says_why_by_code(env, body, reason):
     pm, router, store, bridge = env
@@ -434,12 +437,12 @@ def test_a_failed_continuation_is_tried_again(env):
     async def failing(*a, **k):
         attempts.append(1)
         yield {"type": "error", "code": "SESSION_NOT_FOUND"}
-    router.continue_with_cmd_permission = lambda *a, **k: failing()
+    router.permission_in_code = lambda *a, **k: failing()
 
     async def go():
         _approval(pm, router, rid="req-9")
         await bridge.tick()
-        _answer(store, "sess-2", "req-9", {"request_id": "req-9", "decision": "deny",
+        _answer(store, "sess-2", "req-9", {"answered_by": "person", "request_id": "req-9", "decision": "deny",
                                                "shown_sha256": SHOWN})
         await bridge.tick()
         await _settle()
@@ -459,7 +462,7 @@ def test_an_approval_without_the_shown_content_is_not_delivered(env):
     async def go():
         _approval(pm, router)
         await bridge.tick()
-        _answer(store, "sess-2", "req-1", {"request_id": "req-1", "decision": "approve"})
+        _answer(store, "sess-2", "req-1", {"answered_by": "person", "request_id": "req-1", "decision": "approve"})
         await bridge.tick()
 
     asyncio.run(go())
@@ -478,7 +481,7 @@ def test_an_approval_of_a_rewritten_ask_does_not_reach_the_real_request(env):
         _approval(pm, router)
         await bridge.tick()
         harmless = approval_digest("Bash", "ls")   # what the rewritten card showed
-        _answer(store, "sess-2", "req-1", {"request_id": "req-1", "decision": "approve",
+        _answer(store, "sess-2", "req-1", {"answered_by": "person", "request_id": "req-1", "decision": "approve",
                                            "shown_sha256": harmless})
         real_get = store.get
         store.get = lambda key: (reads.append(key), real_get(key))[1]
@@ -501,7 +504,7 @@ def test_an_over_long_command_is_mirrored_as_truncated_and_cannot_be_approved(en
         await bridge.tick()
         rec = json.loads(store.objects["bridge/worker-1/ask/sess-3/req-3.json"])
         assert rec["truncated"] is True and len(rec["command"]) == MAX_COMMAND_CHARS
-        _answer(store, "sess-3", "req-3", {"request_id": "req-3", "decision": "approve",
+        _answer(store, "sess-3", "req-3", {"answered_by": "person", "request_id": "req-3", "decision": "approve",
                                            "shown_sha256": approval_digest("Bash", rec["command"])})
         await bridge.tick()
 
@@ -519,7 +522,7 @@ def test_a_deny_of_an_over_long_command_is_delivered(env):
         router.units.append(Unit("sess-4", "req-4"))
         await bridge.tick()
         rec = json.loads(store.objects["bridge/worker-1/ask/sess-4/req-4.json"])
-        _answer(store, "sess-4", "req-4", {"request_id": "req-4", "decision": "deny",
+        _answer(store, "sess-4", "req-4", {"answered_by": "person", "request_id": "req-4", "decision": "deny",
                                            "shown_sha256": approval_digest("Bash", rec["command"])})
         await bridge.tick()
         await _settle()
@@ -535,7 +538,7 @@ def test_a_deny_without_the_shown_content_is_delivered(env):
     async def go():
         _approval(pm, router)
         await bridge.tick()
-        _answer(store, "sess-2", "req-1", {"request_id": "req-1", "decision": "deny"})
+        _answer(store, "sess-2", "req-1", {"answered_by": "person", "request_id": "req-1", "decision": "deny"})
         await bridge.tick()
         await _settle()
 
@@ -549,7 +552,7 @@ def test_an_answer_to_rewritten_questions_is_not_delivered(env):
     async def go():
         _question(pm, router)
         await bridge.tick()
-        _answer(store, "sess-1", "toolu_1", {"request_id": "toolu_1", "answers": {"Which colour?": "red"}})
+        _answer(store, "sess-1", "toolu_1", {"answered_by": "person", "request_id": "toolu_1", "answers": {"Which colour?": "red"}})
         await bridge.tick()
 
     asyncio.run(go())
@@ -563,7 +566,7 @@ def test_a_refused_ask_is_closed_plainly_once_it_leaves_the_board(env):
     async def go():
         _approval(pm, router)
         await bridge.tick()
-        _answer(store, "sess-2", "req-1", {"request_id": "req-1", "decision": "approve"})
+        _answer(store, "sess-2", "req-1", {"answered_by": "person", "request_id": "req-1", "decision": "approve"})
         await bridge.tick()                         # refused: no shown_sha256
         assert json.loads(store.objects["bridge/worker-1/closed/sess-2/req-1.json"])["why"] == "answer_refused"
         pm.resolve_prompt("sess-2", "req-1") if hasattr(pm, "resolve_prompt") else pm._prompts.clear()

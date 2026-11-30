@@ -203,7 +203,12 @@ locale: en-US
 ```
 
 Placeholders: `{port.<service>}` (a free port per service), `{sandbox}`, `{checkout}`. All
-commands are argv lists, never shell strings. The writing standard for features and specs
+commands are argv lists, never shell strings. A SwarmAI backend refuses a write without a
+caller credential, so the sandbox makes one random key per replay and supplies it: `curl`
+reads it from `<sandbox>/home/.curlrc` (the `home` setup line above needs no header),
+Playwright sends it on every request (`extraHTTPHeaders`, read from
+`FEATURE_MAP_PERSON_KEY` when the config loads), and the sandbox's own backend accepts it as
+the person (`core.resource_monitor.replay_person_key`). The writing standard for features and specs
 (what a feature is: something a user does and can see the result of, small enough that one
 walk shows it; the product's main paths first; stable handles — role and name where the
 label is product copy, test id where it is not; the in-viewport rule) ships with the

@@ -28,7 +28,8 @@ import os
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import Depends, APIRouter, HTTPException, Request
+from core.caller_policy import refuse_job_writes
 from fastapi.responses import StreamingResponse
 
 from core import session_registry  # Skill creator uses SessionRouter
@@ -44,7 +45,8 @@ from schemas.skill import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+# a job may not install or change what this router writes (core/caller_policy.py)
+router = APIRouter(dependencies=[Depends(refuse_job_writes)])
 
 # ---------------------------------------------------------------------------
 # Module-level singletons

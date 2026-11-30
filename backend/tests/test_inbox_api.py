@@ -5,11 +5,13 @@
 - Each read returns its model's shape; the draft is made on first read (once) and
   redraft adds one; later / dismiss / done move the item.
 - Feed configuration under /api/inbox/feeds keeps the status codes the Community page's
-  routes had (pinned below) and writes config.yaml; every feed write needs the
-  X-Swarm-User-Action header.
+  routes had (pinned below) and writes config.yaml, for the person and for an agent; a
+  job's caller is refused every feed write (a feed is a scheduled job's work).
+- The person-only routes (send, not-sent, resend, draft shown, the source writes) answer
+  403 to every other caller and change nothing.
 - The draft's history holds the person's own messages only: the thread's and, when the
   source offers them, those to the same counterparty; another person's never.
-- The 403/409 of the sending routes are SendRefusalOut bodies.
+- The 409 of the sending routes are SendRefusalOut bodies.
 """
 from __future__ import annotations
 
@@ -19,11 +21,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from core.inbox import caller, drafts, runner
+from core.inbox import drafts, runner
 from core.inbox.models import Lane
 from routers.inbox import router
 from schemas import inbox as contract
 from tests import inbox_fakes as fx
+from tests.caller_helpers import AGENT, JOB, NOT_PERSON, PERSON
 
 
 def _contract_routes() -> set[tuple[str, str]]:
@@ -49,7 +52,7 @@ def test_every_contract_route_exists():
     expected = {(m, _norm(p)) for m, p in _contract_routes()}
     assert len(expected) >= 25
     assert {("PATCH", "/api/inbox/sources/{id}"), ("DELETE", "/api/inbox/sources/{id}"),
-            ("POST", "/api/inbox/sources"), ("GET", "/api/inbox/sources/available"),
+            ("POST", "/api/inbox/sources"), ("POST", "/api/inbox/sources/available"),
             ("POST", "/api/inbox/sources/{id}/secret")} <= expected
     assert expected - served == set()
 
@@ -71,14 +74,13 @@ def test_routes_return_the_contract_models():
     assert by_route[("POST", "/api/inbox/sources/{id}/retry")] is contract.SourceOut
     assert by_route[("POST", "/api/inbox/refresh")] is contract.InboxCounts
     assert by_route[("GET", "/api/inbox/feeds")] is contract.FeedsOut
-    assert by_route[("GET", "/api/inbox/sources/available")] == list[contract.AvailableSourceOut]
+    assert by_route[("POST", "/api/inbox/sources/available")] == list[contract.AvailableSourceOut]
     assert by_route[("POST", "/api/inbox/sources")] is contract.SourceOut
     assert by_route[("PATCH", "/api/inbox/sources/{id}")] is contract.SourceOut
     assert by_route[("DELETE", "/api/inbox/sources/{id}")] is contract.SourceDeletedOut
     assert by_route[("POST", "/api/inbox/sources/{id}/secret")] is contract.SourceOut
     declared = {(m, _norm(r.path)): r.responses for r in router.routes for m in r.methods}
     for path in ("/api/inbox/items/{id}/send", "/api/inbox/sends/{id}/not-sent", "/api/inbox/sends/{id}/resend"):
-        assert declared[("POST", path)][403]["model"] is contract.SendRefusalBody
         assert declared[("POST", path)][409]["model"] is contract.SendRefusalBody
 
 
@@ -93,7 +95,6 @@ async def env(monkeypatch, tmp_path):
     import jobs.paths
     monkeypatch.setattr(jobs.config_io, "CONFIG_FILE", cfg)
     monkeypatch.setattr(jobs.paths, "CONFIG_FILE", cfg)
-    monkeypatch.setattr(caller, "check_caller", lambda client, server: 4242)
     made = []
 
     async def make_draft(thread, me, history):
@@ -134,8 +135,8 @@ async def test_draft_is_made_on_first_read_only(env):
     two = contract.DraftOut(**(await http.get(f"/api/inbox/items/{item['id']}/draft")).json())
     assert one.id == two.id and one.text == "draft 1" and len(made) == 1
     assert made[0][1] == ["mine"], "history is the person's own messages of this thread"
-    assert (await http.post(f"/api/inbox/items/{item['id']}/redraft")).status_code == 403
-    three = await http.post(f"/api/inbox/items/{item['id']}/redraft", headers=fx.UA)
+    http.caller["caller"] = AGENT            # a write that needs only a credential
+    three = await http.post(f"/api/inbox/items/{item['id']}/redraft")
     assert three.json()["text"] == "draft 2"
     latest = (await http.get(f"/api/inbox/items/{item['id']}/draft")).json()
     assert latest["id"] == three.json()["id"]
@@ -179,24 +180,45 @@ async def test_send_refusals_are_send_refusal_out_bodies(env, monkeypatch):
     fake, http, _made, _cfg = env
     item = await fx.add_item()
     sha = (await http.get(f"/api/inbox/items/{item['id']}/target")).json()["target_sha"]
-    no_header = await http.post(f"/api/inbox/items/{item['id']}/send", json={"text": "x", "target_sha": sha})
-    assert no_header.status_code == 403
-    assert contract.SendRefusalBody(**no_header.json()).detail.code == "forbidden"
     fake.target = fx.ReplyTarget(label="Other", recipients=("other@example.com",))
-    changed = await http.post(f"/api/inbox/items/{item['id']}/send", headers=fx.UA,
-                              json={"text": "x", "target_sha": sha})
+    changed = await http.post(f"/api/inbox/items/{item['id']}/send", json={"text": "x", "target_sha": sha})
     body = contract.SendRefusalBody(**changed.json()).detail
     assert changed.status_code == 409 and body.code == "target_changed"
     assert body.target is not None and body.target.recipients == ["other@example.com"]
-    monkeypatch.setattr(caller, "check_caller", _refuse)
-    refused = await http.post(f"/api/inbox/items/{item['id']}/send", headers=fx.UA,
-                              json={"text": "x", "target_sha": sha})
-    detail = contract.SendRefusalBody(**refused.json()).detail
-    assert refused.status_code == 403 and detail.code == "forbidden" and detail.reason == "in the backend tree"
+    http.caller["caller"] = AGENT
+    refused = await http.post(f"/api/inbox/items/{item['id']}/send", json={"text": "x", "target_sha": sha})
+    assert refused.status_code == 403
+    assert refused.json() == {"detail": "sending a message is the person's decision (asked by: agent)",
+                              "code": "not_the_person"}
 
 
-def _refuse(client, server):
-    raise caller.CallerRefused("in the backend tree")
+#: every person-only route, with a body it validates
+_PERSON_ONLY = [
+    ("post", "/api/inbox/items/{item}/send", {"text": "x", "target_sha": "0" * 64}),
+    ("post", "/api/inbox/items/{item}/draft/shown", {"draft_id": "d-1", "text_sha": "0" * 64}),
+    ("post", "/api/inbox/sends/snd-1/not-sent", None),
+    ("post", "/api/inbox/sends/snd-1/resend", None),
+    ("post", "/api/inbox/sources", {"kind": "fake", "backend": "fake"}),
+    ("patch", "/api/inbox/sources/s1", {"enabled": False}),
+    ("delete", "/api/inbox/sources/s1", None),
+    ("post", "/api/inbox/sources/s1/secret", {"name": "user_token", "value": "xoxp-1"}),
+]
+
+
+@pytest.mark.parametrize("who", NOT_PERSON, ids=lambda c: c.kind)
+async def test_person_only_routes_refuse_every_other_caller(env, who):
+    from database import db
+    fake, http, _made, _cfg = env
+    item = await fx.add_item()
+    http.caller["caller"] = who
+    for method, path, body in _PERSON_ONLY:
+        url = path.format(item=item["id"])
+        r = await (getattr(http, method)(url, json=body) if body is not None else getattr(http, method)(url))
+        assert r.status_code == 403, url
+        assert "the person's decision" in r.json()["detail"] and who.kind in r.json()["detail"], url
+    assert fake.calls.get("reply", 0) == 0 and await db.inbox_sends(("sent", "failed", "unknown")) == []
+    assert [s["id"] for s in await db.inbox_list_sources()] == ["s1"]
+    assert (await db.inbox_get_source("s1"))["enabled"]
 
 
 async def test_item_actions(env):
@@ -205,15 +227,11 @@ async def test_item_actions(env):
     a = await fx.add_item("s1", "a")
     b = await fx.add_item("s1", "b", thread=2)
     c = await fx.add_item("s1", "c", thread=3)
-    assert (await http.post(f"/api/inbox/items/{a['id']}/action", json={"action": "dismiss"})).status_code == 403
-    r = await http.post(f"/api/inbox/items/{a['id']}/action", json={"action": "later"}, headers=fx.UA)
+    r = await http.post(f"/api/inbox/items/{a['id']}/action", json={"action": "later"})
     assert r.json()["state"] == "snoozed"
-    assert (await http.post(f"/api/inbox/items/{b['id']}/action", json={"action": "dismiss"},
-                            headers=fx.UA)).json()["state"] == "dismissed"
-    assert (await http.post(f"/api/inbox/items/{c['id']}/action", json={"action": "done"},
-                            headers=fx.UA)).json()["state"] == "done"
-    assert (await http.post(f"/api/inbox/items/{c['id']}/action", json={"action": "done"},
-                            headers=fx.UA)).status_code == 409
+    assert (await http.post(f"/api/inbox/items/{b['id']}/action", json={"action": "dismiss"})).json()["state"] == "dismissed"
+    assert (await http.post(f"/api/inbox/items/{c['id']}/action", json={"action": "done"})).json()["state"] == "done"
+    assert (await http.post(f"/api/inbox/items/{c['id']}/action", json={"action": "done"})).status_code == 409
     fb = await db.inbox_recent_feedback("s1")
     assert [f["action"] for f in fb] == ["dismiss"]
     assert (await http.get("/api/inbox/counts")).json()["reply"] == 0
@@ -233,12 +251,12 @@ async def test_refresh_and_retry_pull_now(env, monkeypatch):
 
     monkeypatch.setattr(triage, "triage", no_triage)
     fake.messages = [fx.msg("e1")]
-    assert (await http.post("/api/inbox/refresh")).status_code == 403
-    counts = (await http.post("/api/inbox/refresh", headers=fx.UA)).json()
+    http.caller["caller"] = AGENT            # a write that needs only a credential
+    counts = (await http.post("/api/inbox/refresh")).json()
     assert counts["reply"] == 1 and counts["updated_at"]
-    retry = (await http.post("/api/inbox/sources/s1/retry", headers=fx.UA)).json()
+    retry = (await http.post("/api/inbox/sources/s1/retry")).json()
     assert retry["id"] == "s1" and fake.calls["pull"] == 2
-    assert (await http.post("/api/inbox/sources/none/retry", headers=fx.UA)).status_code == 404
+    assert (await http.post("/api/inbox/sources/none/retry")).status_code == 404
 
 
 _FEED_STEPS = [
@@ -280,29 +298,33 @@ async def _apply(http, prefix: str, headers: dict | None = None) -> list[int]:
     return codes
 
 
-async def test_feed_routes_keep_their_status_codes(env):
+@pytest.mark.parametrize("who", (PERSON, AGENT), ids=lambda c: c.kind)
+async def test_feed_routes_keep_their_status_codes(env, who):
     fake, http, _made, inbox_cfg = env
-    assert await _apply(http, "/api/inbox", fx.UA) == _FEED_CODES
+    http.caller["caller"] = who
+    assert await _apply(http, "/api/inbox") == _FEED_CODES
     assert (yaml.safe_load(inbox_cfg.read_text()) or {}).get("feeds") == []
 
 
-async def test_feed_writes_need_the_user_action_header(env):
+async def test_a_job_writes_no_feed(env):
     fake, http, _made, inbox_cfg = env
     before = inbox_cfg.read_text()
+    http.caller["caller"] = JOB
     assert set(await _apply(http, "/api/inbox")) == {403}
+    r = await http.post("/api/inbox/feeds", json={"id": "hn", "name": "HN", "type": "hacker-news"})
+    assert r.json() == {"detail": "a job may not create or change a feed's job", "code": "caller_refused"}
     assert inbox_cfg.read_text() == before, "a refused write never touches config.yaml"
 
 
 async def test_feed_list_and_the_feed_source(env):
     from database import db
     fake, http, _made, cfg = env
-    assert (await http.post("/api/inbox/feeds", headers=fx.UA,
-                            json={"id": "hn", "name": "HN", "type": "hacker-news"})).status_code == 200
+    assert (await http.post("/api/inbox/feeds", json={"id": "hn", "name": "HN", "type": "hacker-news"})).status_code == 200
     listed = (await http.get("/api/inbox/feeds")).json()
     assert listed["count"] == 1 and listed["sources"][0]["id"] == "hn"
     sources = {s["id"]: s for s in (await http.get("/api/inbox/sources")).json()}
     assert sources["feed"]["detail"] == "1 feed" and sources["feed"]["interval_s"] == 21600
-    await http.put("/api/inbox/feeds/hn", json={"enabled": False}, headers=fx.UA)
+    await http.put("/api/inbox/feeds/hn", json={"enabled": False})
     await http.get("/api/inbox/sources")
     assert (await db.inbox_get_source("feed"))["enabled"] == 0, "no enabled feed: the source is off"
 

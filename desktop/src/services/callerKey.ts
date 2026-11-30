@@ -15,6 +15,14 @@
  * The daemon makes a new key each time it starts; the shell claims it again and sends
  * `caller-key-changed`, and this module fetches it again. Off the desktop (a Hive in a
  * browser) there is no key: the person is the Hive web login.
+ *
+ * A write the daemon refuses for want of a valid key (401 whose detail names
+ * X-Swarm-Caller-Key, backend middleware/caller_identity.py: it is answered before any
+ * route runs, so nothing happened) is sent again once with a fresh key (`keyForRetry`):
+ * the key may have changed under it (a daemon restart the event has not reached yet) or
+ * not have arrived yet (a write at startup). A 401 a route answers itself (an AWS login
+ * that expired) is not retried. The axios instance retries in `api.ts`; raw fetches here,
+ * when their body can be sent twice (never a stream).
  */
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -28,6 +36,7 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 let callerKey: string | null = null;
 let fetchInstalled = false;
 let listening = false;
+let refreshing: Promise<void> | null = null;
 
 /** Fetch the key from the shell (``refresh``: the shell claims it from the daemon first). */
 export async function refreshCallerKey(refresh = false): Promise<void> {
@@ -61,11 +70,65 @@ export function isDaemonUrl(url: string): boolean {
   }
 }
 
+/** Whether ``method`` changes something (POST / PUT / PATCH / DELETE): only those carry the key. */
+export function isUnsafeMethod(method: string | undefined): boolean {
+  return UNSAFE_METHODS.has((method || 'GET').toUpperCase());
+}
+
 /** ``{X-Swarm-Caller-Key: key}`` for a state-changing request to the daemon, else ``{}``. */
 export function callerKeyHeader(method: string | undefined, url: string): Record<string, string> {
   if (!callerKey) return {};
-  if (!UNSAFE_METHODS.has((method || 'GET').toUpperCase())) return {};
+  if (!isUnsafeMethod(method)) return {};
   return isDaemonUrl(url) ? { [CALLER_KEY_HEADER]: callerKey } : {};
+}
+
+/** Whether a daemon answer is its refusal of a write without a valid key: 401 with a
+ *  ``detail`` naming the header (not a 401 a route answers itself). */
+export function isCallerKeyRefusal(status: number | undefined, body: unknown): boolean {
+  if (status !== 401) return false;
+  let data = body;
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data);
+    } catch {
+      return false;
+    }
+  }
+  const detail = data && typeof data === 'object' ? (data as { detail?: unknown }).detail : undefined;
+  return typeof detail === 'string' && detail.toLowerCase().includes(CALLER_KEY_HEADER.toLowerCase());
+}
+
+/** The key to send a refused write again with, or null (do not retry). ``sentKey`` is the
+ *  key the refused write carried (null: none). A key fetched since then is used as it is;
+ *  else the shell claims it again, once for all the writes refused at the same time. */
+export async function keyForRetry(sentKey: string | null): Promise<string | null> {
+  if (!isDesktop()) return null;
+  if (callerKey && callerKey !== sentKey) return callerKey;
+  if (!refreshing) {
+    refreshing = refreshCallerKey(true).finally(() => {
+      refreshing = null;
+    });
+  }
+  await refreshing;
+  return callerKey && callerKey !== sentKey ? callerKey : null;
+}
+
+/** Whether a fetch's body can be sent a second time: none, or one held in memory (never
+ *  a stream, which the first send consumed). */
+function canResend(input: RequestInfo | URL, init: RequestInit | undefined, isRequest: boolean): boolean {
+  if (init?.body !== undefined && init.body !== null) {
+    const b = init.body;
+    return (
+      typeof b === 'string' ||
+      (typeof Blob !== 'undefined' && b instanceof Blob) ||
+      (typeof FormData !== 'undefined' && b instanceof FormData) ||
+      (typeof URLSearchParams !== 'undefined' && b instanceof URLSearchParams) ||
+      b instanceof ArrayBuffer ||
+      ArrayBuffer.isView(b)
+    );
+  }
+  // a Request's own body is a stream the first send consumed
+  return !isRequest || (input as Request).body === null;
 }
 
 function requestUrl(input: RequestInfo | URL): string {
@@ -74,25 +137,40 @@ function requestUrl(input: RequestInfo | URL): string {
   return input.url;
 }
 
-/** Wrap ``window.fetch`` once so every raw fetch to the daemon carries the key on writes. */
+/** Wrap ``window.fetch`` once so every raw fetch to the daemon carries the key on writes,
+ *  and a write the daemon refused for want of a valid key is sent again once. */
 export function installCallerKeyFetch(): void {
   if (fetchInstalled || typeof window === 'undefined' || typeof window.fetch !== 'function') return;
   fetchInstalled = true;
   const original = window.fetch.bind(window);
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    let isRequest = false;
     try {
-      const isRequest = typeof Request !== 'undefined' && input instanceof Request;
+      isRequest = typeof Request !== 'undefined' && input instanceof Request;
       const method = init?.method ?? (isRequest ? (input as Request).method : 'GET');
-      const extra = callerKeyHeader(method, requestUrl(input));
-      if (extra[CALLER_KEY_HEADER]) {
-        const headers = new Headers(init?.headers ?? (isRequest ? (input as Request).headers : undefined));
-        if (!headers.has(CALLER_KEY_HEADER)) headers.set(CALLER_KEY_HEADER, extra[CALLER_KEY_HEADER]);
-        return original(input, { ...init, headers });
-      }
+      if (!isUnsafeMethod(method) || !isDaemonUrl(requestUrl(input))) return original(input, init);
     } catch {
-      // fall through: the request goes out as it was
+      return original(input, init); // the request goes out as it was
     }
-    return original(input, init);
+    const withKey = (key: string | null, replace: boolean): RequestInit | undefined => {
+      if (!key) return init;
+      const headers = new Headers(init?.headers ?? (isRequest ? (input as Request).headers : undefined));
+      if (replace || !headers.has(CALLER_KEY_HEADER)) headers.set(CALLER_KEY_HEADER, key);
+      return { ...init, headers };
+    };
+    const sentKey = callerKey;
+    const resendable = canResend(input, init, isRequest);
+    const first = await original(input, withKey(sentKey, false));
+    if (first.status !== 401 || !resendable) return first;
+    let refused = false;
+    try {
+      refused = isCallerKeyRefusal(first.status, await first.clone().json());
+    } catch {
+      refused = false;
+    }
+    if (!refused) return first;
+    const key = await keyForRetry(sentKey);
+    return key ? original(input, withKey(key, true)) : first;
   };
 }
 
@@ -116,4 +194,9 @@ export async function initCallerKey(): Promise<void> {
 /** Tests only. */
 export function _setCallerKeyForTest(key: string | null): void {
   callerKey = key;
+}
+
+/** Tests only: let ``installCallerKeyFetch`` wrap ``window.fetch`` again. */
+export function _resetFetchForTest(): void {
+  fetchInstalled = false;
 }

@@ -47,13 +47,16 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from core.caller_policy import ops_guard
 from pydantic import BaseModel, Field
 
 from core import brain_sync, brain_use, brain_versions
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+# who may call each route: core/swarm_out_ops, checked from the caller credential
+router = APIRouter(dependencies=[Depends(ops_guard)])
 
 
 

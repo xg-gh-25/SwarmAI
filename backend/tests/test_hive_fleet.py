@@ -29,7 +29,6 @@ from hive import fleet
 
 ACCT = "111111111111"
 MODE = {"account_id": ACCT, "region": "us-east-1"}
-UA = {"X-Swarm-User-Action": "test"}
 
 
 @pytest.fixture(autouse=True)
@@ -51,8 +50,10 @@ async def _no_real_deploys(monkeypatch):
 
 @pytest.fixture
 async def client():
+    from core import caller_identity
     from main import app
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           headers={caller_identity.HEADER: caller_identity.start_person()}) as c:
         yield c
 
 
@@ -84,11 +85,11 @@ async def _rows(where="1=1"):
 @pytest.mark.asyncio
 async def test_raising_creates_exactly_the_difference(client, _no_real_deploys):
     await _seed(1)
-    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 3}, headers=UA)
+    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 3})
     assert r.status_code == 200 and r.json()["hive"]["state"] == "ready"
     assert len(await _rows("status = 'pending'")) == 2
     assert _no_real_deploys.deploy.await_count == 2
-    await client.put("/api/aws-account/hive-fleet", json={"desired_count": 3}, headers=UA)
+    await client.put("/api/aws-account/hive-fleet", json={"desired_count": 3})
     assert len(await _rows("status = 'pending'")) == 2           # repeated: nothing more
 
 
@@ -103,24 +104,22 @@ async def test_concurrent_raises_create_only_the_difference(client, monkeypatch)
         return n
     import hive.accounts as mod
     monkeypatch.setattr(mod, "counted", slow)
-    await asyncio.gather(*(client.put("/api/aws-account/hive-fleet", json={"desired_count": 4},
-                                      headers=UA) for _ in range(4)))
+    await asyncio.gather(*(client.put("/api/aws-account/hive-fleet", json={"desired_count": 4}) for _ in range(4)))
     assert len(await _rows("status = 'pending'")) == 3
 
 
 @pytest.mark.asyncio
 async def test_never_above_eight_and_lowering_creates_nothing(client):
     await _seed(2)
-    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 9}, headers=UA)
+    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 9})
     assert r.status_code == 409
-    assert (await client.put("/api/aws-account/hive-fleet", json={"desired_count": 1},
-                             headers=UA)).json()["hive"] | {} and len(await _rows()) == 2
+    assert (await client.put("/api/aws-account/hive-fleet", json={"desired_count": 1})).json()["hive"] | {} and len(await _rows()) == 2
     st = await fleet.status(_db())
     assert st["state"] == "over" and st["over"] == 1
     await _seed(7, prefix="o", ref="swarmai")                    # 9 already (over the limit)
-    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 8}, headers=UA)
+    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 8})
     assert r.status_code == 200 and len(await _rows("status = 'pending'")) == 0
-    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 8}, headers=UA)
+    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 8})
     assert len(await _rows("status = 'pending'")) == 0
 
 
@@ -128,17 +127,24 @@ async def test_never_above_eight_and_lowering_creates_nothing(client):
 async def test_hives_of_another_account_count_toward_eight(client):
     await _seed(6, ref="kept-old", prefix="k")                   # kept from the previous account
     await _seed(1)
-    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 3}, headers=UA)
+    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 3})
     assert r.status_code == 409                                   # 7 + 2 would be 9
     assert len(await _rows("status = 'pending'")) == 0
-    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 2}, headers=UA)
+    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 2})
     assert r.status_code == 200 and len(await _rows("status = 'pending'")) == 1
 
 
 @pytest.mark.asyncio
-async def test_the_route_needs_the_app_header(client):
-    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 2})
-    assert r.status_code == 403
+async def test_the_route_is_the_persons(client, _no_real_deploys):
+    """Raising the count is the person's consent: an agent's or a job's key is refused."""
+    from core import caller_identity
+    await _seed(1)
+    for key in (caller_identity.agent_key("sess-fleet"), caller_identity.issue_job("job-fleet")):
+        r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 2},
+                             headers={caller_identity.HEADER: key})
+        assert r.status_code == 403
+    assert len(await _rows("status = 'pending'")) == 0
+    assert _no_real_deploys.deploy.await_count == 0
 
 
 @pytest.mark.asyncio
@@ -297,7 +303,7 @@ async def test_a_refused_raise_changes_no_default(client):
     await _seed(8, prefix="full")
     fleet._save_config({"instance_type": "m7g.xlarge", "region": "us-east-1"})
     r = await client.put("/api/aws-account/hive-fleet", json={
-        "desired_count": 9, "instance_type": "t4g.large", "region": "eu-west-1"}, headers=UA)
+        "desired_count": 9, "instance_type": "t4g.large", "region": "eu-west-1"})
     assert r.status_code == 409
     assert fleet.get_config() == {"instance_type": "m7g.xlarge", "region": "us-east-1"}
 

@@ -61,8 +61,16 @@ _build_time() {
 _post_deploy_canary() {
     _log "Running eval canary (semantic correctness check)..."
     local canary_result canary_status canary_problem canary_rc
+    # The daemon refuses a write without a caller key (X-Swarm-Caller-Key). The key of
+    # the SwarmAI session this runs in is in SWARM_CALLER_KEY; it goes to curl on stdin
+    # (printf is a shell builtin), never on a command line a process list shows.
+    if [ -z "${SWARM_CALLER_KEY:-}" ]; then
+        _warn "Eval canary skipped: the daemon needs a caller key (SWARM_CALLER_KEY); run the release from a SwarmAI session"
+        return 0
+    fi
     set +e
-    canary_result=$(curl -sf -X POST "http://127.0.0.1:18321/api/eval/canary" 2>/dev/null)
+    canary_result=$(printf 'X-Swarm-Caller-Key: %s\n' "$SWARM_CALLER_KEY" \
+        | curl -sf -X POST -H @- "http://127.0.0.1:18321/api/eval/canary" 2>/dev/null)
     canary_status=$?
     if [ $canary_status -ne 0 ]; then
         canary_problem="request failed (curl exit $canary_status)"

@@ -209,7 +209,7 @@ def _client(env, monkeypatch):
     return TestClient(app)
 
 
-def test_remove_needs_a_json_write_from_the_app(env, monkeypatch):
+def test_remove_needs_a_json_write(env, monkeypatch):
     from core.code_intel import owned_repo_roots
     from core.code_intel.local_roots import declare
     declare("Demo", env["repo"])
@@ -218,11 +218,8 @@ def test_remove_needs_a_json_write_from_the_app(env, monkeypatch):
     body = json.dumps({"path": str(env["repo"])})
     r = client.post(url, content=body)                 # a cross-site no-cors post
     assert r.status_code == 415
-    r = client.post(url, content=body, headers={"Content-Type": "application/json"})
-    assert r.status_code == 415
     assert owned_repo_roots(env["project"]) == [str(env["repo"].resolve())]
-    r = client.post(url, content=body, headers={"Content-Type": "application/json",
-                                                "X-Swarm-User-Action": "remove-local-root"})
+    r = client.post(url, content=body, headers={"Content-Type": "application/json"})
     assert r.status_code == 200 and owned_repo_roots(env["project"]) == []
 
 

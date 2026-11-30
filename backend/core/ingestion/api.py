@@ -230,7 +230,7 @@ def revision_of(path: Path) -> str:
 
 
 def apply_user_edit(path: Path, new_bytes: bytes | None, *, expected_revision: str,
-                    actor: str = "user", moved_from: Path | None = None) -> str:
+                    actor: str, moved_from: Path | None = None) -> str:
     """governed_edit: journaled user write/create/delete (new_bytes=None deletes, archive-first).
     Raises StaleRevision. Revises baseline (§13). Returns new revision. *moved_from*: the
     governed file a move copies here (the guard compares with it)."""
@@ -246,7 +246,7 @@ def tree_revision_of(root: Path) -> str:
 
 
 def apply_user_tree_move(src: Path, dst: Path | None, *, expected_manifest: str,
-                         actor: str = "user") -> None:
+                         actor: str) -> None:
     """Journaled project rename (dst) / delete (dst=None -> trash). Raises StaleRevision."""
     from .governed_edit import apply_user_tree_move as _impl
     return _impl(src, dst, expected_manifest=expected_manifest, actor=actor)

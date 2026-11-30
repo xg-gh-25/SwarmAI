@@ -16,6 +16,16 @@ REASON = "Content rejected by MemoryGuard: print_instructions — reword or remo
 
 
 @pytest.fixture
+def client():
+    """The full app, every request carrying the person's caller key (a write without a
+    caller is refused 401 by ``CallerIdentityMiddleware``)."""
+    from core import caller_identity
+    from main import app
+    with TestClient(app, headers={caller_identity.HEADER: caller_identity.start_person()}) as c:
+        yield c
+
+
+@pytest.fixture
 def refusing(tmp_path, monkeypatch):
     from core.memory_guard import MemoryGuardError
     workspace = tmp_path / "SwarmWS"
@@ -67,7 +77,7 @@ def test_the_api_wrapper_forwards_moved_from(monkeypatch):
         seen.update(kw)
         return "r"
     monkeypatch.setattr(governed_edit, "apply_user_edit", inner)
-    api.apply_user_edit(Path("x.md"), b"x", expected_revision="", moved_from=Path("y.md"))
+    api.apply_user_edit(Path("x.md"), b"x", expected_revision="", actor="user", moved_from=Path("y.md"))
     assert seen["moved_from"] == Path("y.md")
 
 
@@ -75,7 +85,7 @@ def test_the_rename_route_answers_422_with_the_reason(cdf_env, monkeypatch):
     import asyncio
     from fastapi import HTTPException
     from core.memory_guard import MemoryGuardError
-    from tests.test_cdf_launch_explorer import api_ws
+    from tests.test_cdf_launch_explorer import PERSON_HTTP, api_ws
     import core.ingestion.api as ingestion_api
     api, ws = api_ws.__wrapped__(cdf_env, monkeypatch)
     (ws / "Knowledge/Notes/a.md").write_text("first\n", encoding="utf-8")
@@ -85,5 +95,5 @@ def test_the_rename_route_answers_422_with_the_reason(cdf_env, monkeypatch):
     monkeypatch.setattr(ingestion_api, "apply_user_edit", refuse)
     with pytest.raises(HTTPException) as exc:
         asyncio.run(api.rename_item(api.FolderRenameRequest(
-            old_path="Knowledge/Notes/a.md", new_path="Knowledge/Notes/b.md")))
+            old_path="Knowledge/Notes/a.md", new_path="Knowledge/Notes/b.md"), http=PERSON_HTTP))
     assert exc.value.status_code == 422 and exc.value.detail == REASON

@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from core import session_events
+from core.caller_identity import PERSON
 from core.session_router import SessionRouter
 from core.session_unit import SessionState, SessionUnit
 
@@ -159,7 +160,7 @@ async def test_continuations_publish_every_event(hub, monkeypatch, method, unit_
     monkeypatch.setattr(r, "get_unit", lambda sid: unit)
     monkeypatch.setattr(r, "_persist_stream_event", AsyncMock(return_value=[]))
     monkeypatch.setattr(r, "_turn_files_of", lambda u: None)
-    got = [e async for e in getattr(r, method)(*args)]
+    got = [e async for e in getattr(r, method)(*args, caller=PERSON)]
     pub = _published(hub, "S1")
     assert [e["type"] for e in pub] == ["turn_start", "text_delta", "result", "assistant", "turn_end"]
     assert all(e["turnClientId"] == "local-c9-asst" for e in pub)
@@ -169,7 +170,7 @@ async def test_continuations_publish_every_event(hub, monkeypatch, method, unit_
 async def test_missing_unit_continuation_publishes_nothing(hub, monkeypatch):
     r = _router()
     monkeypatch.setattr(r, "get_unit", lambda sid: None)
-    got = [e async for e in r.continue_with_answer("S1", "ans")]
+    got = [e async for e in r.continue_with_answer("S1", "ans", caller=PERSON)]
     assert got[0]["code"] == "SESSION_NOT_FOUND"
     assert _published(hub, "S1") == []
 

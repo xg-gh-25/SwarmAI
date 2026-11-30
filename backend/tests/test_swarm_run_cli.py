@@ -369,12 +369,16 @@ def test_only_the_person_stops_a_whole_swarm_run(monkeypatch, tmp_path):
     monkeypatch.setattr(swarm_out, "stop_run", stop)
     monkeypatch.setattr(session_registry, "session_router", _Router())
     monkeypatch.setattr(route, "_require_desktop", lambda: None)
+    from core.caller_identity import PERSON, Caller
+    from tests.caller_helpers import with_caller
     app = FastAPI()
     app.include_router(route.router, prefix="/api/swarm-out")
+    holder = with_caller(app, Caller("agent", SESSION))          # the lead run's own agent
     c = TestClient(app)
-    assert c.post(f"/api/swarm-out/swarm-runs/{run_id}/stop", json={"by": "agent", "session": SESSION, "why": "w"}).status_code == 403
+    assert c.post(f"/api/swarm-out/swarm-runs/{run_id}/stop", json={"session": SESSION, "why": "w"}).status_code == 403
     assert all(swarm_out_settle.load(f"so_00000000000{i}") == {} for i in range(1, 5))  # the agent's 403: nothing kept
-    r = c.post(f"/api/swarm-out/swarm-runs/{run_id}/stop", json={"by": "person"})
+    holder["caller"] = PERSON
+    r = c.post(f"/api/swarm-out/swarm-runs/{run_id}/stop", json={})
     assert r.status_code == 200
     assert r.json() == {"stopped": ["so_000000000001"], "not_stopped": ["so_000000000004"], "lead_turn_stopped": True}
     assert stopped == ["so_000000000001", SESSION]
@@ -383,7 +387,7 @@ def test_only_the_person_stops_a_whole_swarm_run(monkeypatch, tmp_path):
     assert swarm_out_record.person_decisions(swarm_out_settle.load("so_000000000001"), by_agent=True) == 1
     for other in ("so_000000000002", "so_000000000003", "so_000000000004"):   # not running / not this run / not stopped
         assert swarm_out_record.entries(swarm_out_settle.load(other)) == []
-    assert c.post("/api/swarm-out/swarm-runs/run_ffffffffffff/stop", json={"by": "person"}).status_code == 404
+    assert c.post("/api/swarm-out/swarm-runs/run_ffffffffffff/stop", json={}).status_code == 404
 
 
 def test_a_research_run_fans_out_from_think_without_a_worktree(tmp_path, monkeypatch):

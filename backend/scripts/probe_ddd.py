@@ -31,7 +31,7 @@ def _skeleton_holds(scaffold) -> tuple[bool, str]:
         ws = d / "ws"
         (ws / "Projects").mkdir(parents=True)
         with scaffold:
-            arun(SwarmWorkspaceManager().create_project(project_name="ProbeProj",
+            arun(SwarmWorkspaceManager().create_project(project_name="ProbeProj", source="system",
                                                          workspace_path=str(ws)))
         p = ws / "Projects" / "ProbeProj"
         missing = [r for r in SECTION_SCAFFOLD if not (p / r).is_file() or not (p / r).read_text().strip()]
@@ -46,7 +46,7 @@ def _skeleton_holds(scaffold) -> tuple[bool, str]:
         if skills:
             return False, f"the new project is missing its default skills {skills}"
         try:
-            arun(SwarmWorkspaceManager().create_project(project_name="ProbeProj",
+            arun(SwarmWorkspaceManager().create_project(project_name="ProbeProj", source="system",
                                                          workspace_path=str(ws)))
             return False, "a second project with the same name was created"
         except ValueError:
@@ -73,7 +73,7 @@ def _skeleton_holds_broken(patch) -> tuple[bool, str]:
         ws = d / "ws"
         (ws / "Projects").mkdir(parents=True)
         with patch:
-            arun(SwarmWorkspaceManager().create_project(project_name="ProbeProj",
+            arun(SwarmWorkspaceManager().create_project(project_name="ProbeProj", source="system",
                                                          workspace_path=str(ws)))
         p = ws / "Projects" / "ProbeProj"
         missing = [r for r in real if not (p / r).is_file()]

@@ -1,23 +1,21 @@
-"""Who is calling the Inbox send routes: the desktop UI, or something SwarmAI started.
+"""Who holds a request's TCP connection: the process-tree peer check used by the person-key
+claim (``core/caller_claim.py``, ``POST /api/caller/claim``) and nothing else.
 
-Design: ``docs/design/2026-11-20-inbox.md`` §8 step 0. The local API does not know its
-callers (``backend.json`` holds only pid / port / mode; ``X-Swarm-User-Action`` only stops a
-cross-site web page; an agent can add any header with curl, and a job's agent runs with
-``--bare``, past every hook). So the send routes look at who holds the connection: the
-process on the other end of the request's TCP connection. Every agent CLI, job and script
-SwarmAI runs is in the backend's process tree; the desktop UI is not (on macOS the app is
-its own process; on Windows / Linux the backend is the app's child, so the app is its
-parent, never its descendant).
+The claim hands the person key only to a process outside the backend's tree. Every
+agent CLI, job and script SwarmAI runs is in the backend's process tree; the desktop UI
+is not (on macOS the app is its own process; on Windows / Linux the backend is the app's
+child, so the app is its parent, never its descendant). Every other route decides from
+the caller credential the claim hands out (``core/caller_identity.py``).
 
 - peer is the backend process itself, or any of its descendants -> refused
 - peer process cannot be found (no matching connection, pid hidden, already gone) -> refused
 - anything else -> allowed
 
-Residual risk (design §8, accepted): a descendant that double-forks and is re-parented to
-init leaves the tree. ``background_command_guard`` already refuses long-lived background
+Residual risk (accepted): a descendant that double-forks and is re-parented to init
+leaves the tree. ``background_command_guard`` already refuses long-lived background
 processes from an agent, so the path is narrow.
 
-Blocking (psutil walks the machine's sockets): call through ``store.run_blocking``.
+Blocking (psutil walks the machine's sockets): call it off the event loop.
 
 Public: ``CallerRefused``, ``check_caller``, ``find_peer_pid``, ``in_backend_tree``.
 """

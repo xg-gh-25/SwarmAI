@@ -32,6 +32,16 @@ from fastapi.testclient import TestClient
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
+def client():
+    """The full app, every request carrying the person's caller key (a write without
+    a caller is refused 401 by ``CallerIdentityMiddleware``)."""
+    from core import caller_identity
+    from main import app
+    with TestClient(app, headers={caller_identity.HEADER: caller_identity.start_person()}) as c:
+        yield c
+
+
+@pytest.fixture
 def workspace_path(client: TestClient):
     """Set up a temporary workspace with Projects/ directory for testing.
 

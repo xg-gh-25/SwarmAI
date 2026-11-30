@@ -11,7 +11,7 @@ Questions answered:
    nothing is guessed when nothing points at an account)?
 4. delivery: is the ``swarmai`` profile file private and does its credential_process
    run this backend's subcommand; does the subcommand print the daemon's credentials
-   and fail with one line otherwise; does the route answer only the boot token?
+   and fail with one line otherwise; does the route answer only a caller with a credential?
 5. ownership: can ``PUT /api/settings`` write the record, the chat path or the fleet;
    does the view hold any secret; is the account refused to a non-owner channel?
 """
@@ -253,25 +253,26 @@ def test_process_json_is_the_credential_process_format():
     assert "Expiration" not in aa.Creds("AK", "SK", None, None).process_json()
 
 
-def test_the_credentials_route_answers_only_the_boot_token(cfg, sts, monkeypatch):
+def test_the_credentials_route_answers_only_a_caller_with_a_credential(cfg, sts, monkeypatch):
     from fastapi.testclient import TestClient
+    from core import caller_identity
     from main import app
     _record(cfg)
     monkeypatch.setitem(aa._RESOLVERS, "profile", lambda rec: _creds("ASIAROUTE"))
     aa.write_daemon_endpoint(18321)
-    token = json.loads(aa.daemon_endpoint_file().read_text())["token"]
+    # daemon.json names only the port: no secret to read from the file
+    assert json.loads(aa.daemon_endpoint_file().read_text()) == {"port": 18321}
     client = TestClient(app)
     assert client.get("/api/aws-account/credentials").status_code == 403
     assert client.get("/api/aws-account/credentials",
-                      headers={"X-Swarm-Credentials-Token": "x" + token}).status_code == 403
-    ok = client.get("/api/aws-account/credentials", headers={"X-Swarm-Credentials-Token": token})
+                      headers={caller_identity.HEADER: "not-a-key"}).status_code == 403
+    key = {caller_identity.HEADER: caller_identity.agent_key("sess-aws-creds")}
+    ok = client.get("/api/aws-account/credentials", headers=key)
     assert ok.status_code == 200 and ok.json()["AccessKeyId"] == "ASIAROUTE"
     _, answer = sts
     answer.update(Account=OTHER)
     aa._reset_cache()
-    aa.write_daemon_endpoint(18321)
-    token = json.loads(aa.daemon_endpoint_file().read_text())["token"]
-    bad = client.get("/api/aws-account/credentials", headers={"X-Swarm-Credentials-Token": token})
+    bad = client.get("/api/aws-account/credentials", headers=key)
     assert bad.status_code == 409 and bad.json()["error"] == "account_mismatch"
 
 
@@ -280,7 +281,8 @@ class _Stub(http.server.BaseHTTPRequestHandler):
     seen: list = []
 
     def do_GET(self):  # noqa: N802
-        type(self).seen.append((self.path, self.headers.get("X-Swarm-Credentials-Token")))
+        type(self).seen.append((self.path, self.headers.get("X-Swarm-Caller-Key"),
+                                self.headers.get("X-Swarm-Credentials-Token")))
         code, body = type(self).reply
         data = json.dumps(body).encode()
         self.send_response(code)
@@ -294,7 +296,8 @@ class _Stub(http.server.BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def stub_daemon():
+def stub_daemon(monkeypatch):
+    monkeypatch.setenv("SWARM_CALLER_KEY", "agent-key-for-the-test")
     srv = http.server.HTTPServer(("127.0.0.1", 0), _Stub)
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
@@ -312,7 +315,23 @@ def test_the_subcommand_prints_the_daemons_credentials(stub_daemon, capsys):
     stub_daemon.reply = (200, body)
     assert main(["aws-credentials"]) == 0
     assert json.loads(capsys.readouterr().out) == body
-    assert stub_daemon.seen == [("/api/aws-account/credentials", "tok")]
+    # the caller credential from the environment, and never the old file token
+    assert stub_daemon.seen == [("/api/aws-account/credentials", "agent-key-for-the-test", None)]
+    # a daemon.json that names only the port works the same
+    path = Path(os.environ["SWARM_DATA_DIR"]) / "aws" / "daemon.json"
+    path.write_text(json.dumps({"port": json.loads(path.read_text())["port"]}))
+    assert main(["aws-credentials"]) == 0
+    assert json.loads(capsys.readouterr().out) == body
+
+
+def test_the_subcommand_needs_a_caller_credential(stub_daemon, capsys, monkeypatch):
+    from desktop_main import main
+    monkeypatch.delenv("SWARM_CALLER_KEY", raising=False)
+    assert main(["aws-credentials"]) == 1
+    err = capsys.readouterr()
+    assert err.out == "" and err.err.strip() == (
+        "SwarmAI: no caller credential (SWARM_CALLER_KEY); run this from a SwarmAI session")
+    assert stub_daemon.seen == []  # nothing was called
 
 
 def test_the_subcommand_fails_with_one_line(stub_daemon, capsys, tmp_path, monkeypatch):
@@ -335,7 +354,9 @@ def test_settings_put_cannot_write_the_account_chat_or_fleet(cfg):
     _record(cfg)
     settings_router._config_manager = cfg
     try:
-        r = TestClient(app).put("/api/settings", json={
+        from core import caller_identity
+        r = TestClient(app).put("/api/settings", headers={
+            caller_identity.HEADER: caller_identity.start_person()}, json={
             aa.RECORD_KEY: {"source": "keys", "account_id": OTHER},
             aa.CHAT_KEY: {"via": "anthropic"}, aa.HIVE_FLEET_KEY: {"desired_count": 99}})
         assert r.status_code == 200
@@ -360,15 +381,14 @@ def test_the_view_holds_no_secret(cfg, sts, monkeypatch):
     assert v["state"] == aa.CONNECTED and v["account"]["account_id"] == ACCT
 
 
-@pytest.mark.parametrize("cmd", [
-    "curl http://127.0.0.1:18321/api/aws-account",
-    "curl http://127.0.0.1:18321/api//aws-account/credentials",
-    "\"$SWARM_BACKEND_BIN\" aws-credentials",
-    "cat ~/.swarm-ai/aws/daemon.json",
-])
-def test_a_non_owner_channel_is_refused_the_account(cmd):
-    from core.security_hooks import owner_command_denial
-    assert owner_command_denial(cmd) == "the SwarmAI AWS account is only available to the owner"
+@pytest.mark.parametrize("path", ["/api/aws-account", "/api/aws-account/credentials"])
+def test_a_non_owner_channel_is_refused_the_account(cfg, path):
+    from fastapi.testclient import TestClient
+    from core import caller_identity
+    from main import app
+    key = caller_identity.agent_key("sess-non-owner-channel", restricted=True)
+    r = TestClient(app).get(path, headers={caller_identity.HEADER: key})
+    assert r.status_code == 403
 
 
 # ── review fixes (expert review, round 1) ──────────────────────────────────────
@@ -456,18 +476,6 @@ def test_only_a_denial_is_reported_as_missing():
     assert aa._verdict(ConnectionError("down"), "s3:ListAllMyBuckets")["status"] == "unknown"
 
 
-def test_no_token_and_odd_tokens_are_refused(cfg):
-    from fastapi.testclient import TestClient
-    from main import app
-    aa._token = None  # the backend that does not own backend.json, or a Hive
-    client = TestClient(app)
-    assert client.get("/api/aws-account/credentials",
-                      headers={"X-Swarm-Credentials-Token": "anything"}).status_code == 403
-    aa.write_daemon_endpoint(18321)
-    # a header Starlette decodes as latin-1 into non-ASCII text: refused, not a crash
-    assert aa.token_ok("caf\u00e9") is False
-
-
 def test_startup_writes_the_endpoint_even_when_the_record_cannot_be_made(cfg, monkeypatch):
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
     monkeypatch.setattr(aa, "ensure_record", lambda c: (_ for _ in ()).throw(RuntimeError("bad config")))
@@ -481,12 +489,6 @@ def test_a_word_a_shell_would_expand_is_never_written():
         aa._quote("/tmp/$(id)/python-backend")
     with pytest.raises(ValueError):
         aa._quote('/tmp/a"b')
-
-
-def test_the_channel_denial_is_not_too_wide():
-    from core.security_hooks import owner_command_denial
-    assert owner_command_denial("grep configure-aws-credentials .github/workflows/ci.yml") is None
-    assert owner_command_denial("cd ~/.swarm-ai && cat aws/daemon.json")
 
 
 def test_startup_moves_off_anthropic_even_when_the_record_cannot_be_made(cfg, monkeypatch):

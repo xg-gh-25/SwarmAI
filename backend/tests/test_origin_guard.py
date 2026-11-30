@@ -24,6 +24,7 @@ from starlette.testclient import TestClient
 
 import main
 from config import settings
+from core import caller_identity
 from core.app_origins import app_origins, dev_mode
 from middleware.origin_guard import OriginGuardMiddleware
 
@@ -62,6 +63,12 @@ _STUB = _stub_app()
 
 def _client() -> TestClient:
     return TestClient(_STUB, base_url=BASE)
+
+
+def _person() -> "dict[str, str]":
+    """The App's caller credential: a write with none is refused (401) by
+    CallerIdentityMiddleware, inside this guard."""
+    return {caller_identity.HEADER: caller_identity.start_person()}
 
 
 def _url(path: str) -> str:
@@ -117,7 +124,7 @@ def test_no_origin_and_app_origins_pass_every_unsafe_route(monkeypatch, method, 
     for mode in MODES:
         _set_mode(monkeypatch, mode)
         for headers in [{}] + [{"Origin": o} for o in main.cors_origins]:
-            r = c.request(method, _url(path), headers=headers)
+            r = c.request(method, _url(path), headers={**headers, **_person()})
             assert not _refused_by_guard(r), f"{mode}: {method} {path} {headers} refused"
             if mode == "local":   # off a Hive nothing else stands between it and the stub
                 assert r.text == REACHED, f"{method} {path} {headers}: {r.status_code}"

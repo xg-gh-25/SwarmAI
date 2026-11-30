@@ -7,7 +7,8 @@ Questions, one per test:
   the commands in one read?
 - can a person confirm from the dashboard that an abandoned run landed as a commit the
   engine could not match, recorded as the chat path records it (a rescue), and is it
-  refused for a run that is not abandoned and for a command (run_owner_gate)?
+  refused for a run that is not abandoned and for any caller but the person (an agent,
+  a job: 403, nothing recorded)?
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from schemas.pipeline_run import PipelineDecision, PipelineRunSummary
+from tests.caller_helpers import AGENT, JOB, PERSON, with_caller
 from tests.pipeline_v1_rig import Rig, _git, write
 
 pytestmark = pytest.mark.timeout(300)
@@ -60,10 +62,11 @@ def rig(tmp_path, monkeypatch):
     r.close()
 
 
-def _client() -> TestClient:
+def _client(caller=PERSON) -> TestClient:
     from routers.pipelines import router
     app = FastAPI()
     app.include_router(router, prefix="/api/pipelines")
+    with_caller(app, caller)
     return TestClient(app)
 
 
@@ -98,6 +101,12 @@ def test_a_person_confirms_a_hand_landing_from_the_dashboard(rig):
     landed = _hand_landing(rig)
     before = _client().get(f"/api/pipelines/{rig.run_id}/view").json()
     assert ("confirm_landed", True) in [(a["key"], a["primary"]) for a in before["actions"]]
+    # the person's only: an agent (the run's own) or a job is refused, nothing recorded
+    for caller in (AGENT, JOB):
+        refused = _client(caller).post(f"/api/pipelines/{rig.run_id}/confirm-landed",
+                                       json={"commits": {"repo": landed}})
+        assert refused.status_code == 403, refused.text
+    assert not [e for e in rig.events() if e["kind"] in ("landed_as", "auth")]
     out = _client().post(f"/api/pipelines/{rig.run_id}/confirm-landed", json={"commits": {"repo": landed}})
     assert out.status_code == 200, out.text
     assert out.json()["landed_as"] == {"repo": landed}
@@ -121,15 +130,6 @@ def test_confirm_landed_is_refused_for_a_live_run_and_a_bad_body(rig):
     assert c.post(f"/api/pipelines/{rig.run_id}/confirm-landed", json={"commits": {"repo": head}}).status_code == 409
     assert c.post(f"/api/pipelines/{rig.run_id}/confirm-landed", json={"commits": {}}).status_code == 422
     assert c.post(f"/api/pipelines/{rig.run_id}/confirm-landed", json={"commits": "x"}).status_code == 422
-
-
-def test_a_command_cannot_confirm_a_landing():
-    from core.run_owner_gate import _user_only_deny
-    deny = _user_only_deny("curl -X POST http://localhost:18321/api/pipelines/run_ab12/confirm-landed -d '{}'")
-    assert deny is not None and "person" in json.dumps(deny)
-    # the way that is left is the agent's own: landed-as, not asking the person
-    assert "yourself" in json.dumps(deny) and "landed-as --prepare" in json.dumps(deny)
-    assert _user_only_deny("grep -rn confirm-landed backend/routers") is None
 
 
 def test_the_earlier_owners_survive_the_projection(rig):

@@ -197,7 +197,7 @@ def scan_library_health(knowledge_dir: Path, now: float | None = None) -> dict:
 
 
 def apply_action(knowledge_dir: Path, kind: ActionKind, paths: list[str],
-                 confirm: bool = False, now: float | None = None) -> dict:
+                 confirm: bool = False, now: float | None = None, *, actor: str) -> dict:
     """Execute a cleanup action on the given Knowledge-relative paths.
 
     - archive_old_logs → MOVE each file into Archives/<original-category-path>
@@ -208,7 +208,9 @@ def apply_action(knowledge_dir: Path, kind: ActionKind, paths: list[str],
 
     Every path is re-validated: it must resolve UNDER knowledge_dir (no traversal)
     and still exist (the report may be stale — a file already moved is skipped, not
-    an error). Returns {status, applied, skipped, errors, bytes}.
+    an error). *actor* (required): who the governed deletes are journaled for: the
+    route's caller (``caller_identity.journal_actor``), ``system`` for the weekly job.
+    Returns {status, applied, skipped, errors, bytes}.
     """
     if kind == "delete_empty" and not confirm:
         return {"status": "confirm_required", "applied": 0, "skipped": len(paths), "errors": []}
@@ -247,7 +249,7 @@ def apply_action(knowledge_dir: Path, kind: ActionKind, paths: list[str],
             elif kind == "delete_empty":
                 from core.ingestion.api import apply_user_edit, revision_of
                 apply_user_edit(
-                    target, None, expected_revision=revision_of(target), actor="user",
+                    target, None, expected_revision=revision_of(target), actor=actor,
                 )
                 applied += 1
         except OSError as exc:
@@ -283,7 +285,8 @@ def auto_archive(knowledge_dir: Path, now: float | None = None) -> dict:
     old = next((f for f in first["findings"] if f["kind"] == "archive_old_logs"), None)
     result = {"applied": 0, "bytes": 0, "errors": []}
     if old is not None:
-        result = apply_action(knowledge_dir, "archive_old_logs", old["paths"], now=now)
+        result = apply_action(knowledge_dir, "archive_old_logs", old["paths"], now=now,
+                              actor="system")
         if result["errors"]:
             logger.warning("library health: %d archive move(s) failed, first: %s",
                            len(result["errors"]), "; ".join(result["errors"][:3]))

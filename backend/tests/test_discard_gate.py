@@ -287,6 +287,7 @@ async def test_a_discard_approval_is_not_reused(repos, router):
     async def _answer(request_id, timeout=300):
         return next(answers)
     pm.wait_for_permission_decision = _answer  # type: ignore[method-assign]
+    pm.pop_decided_by = lambda request_id: "person"  # type: ignore[method-assign]  # the person decided
     gate = create_dangerous_command_gate(me, ME, pm, enable_human_approval=True)
     call = {"tool_name": "Bash", "cwd": str(repos.main),
             "tool_input": {"command": "git reset --hard"}}

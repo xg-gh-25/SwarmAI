@@ -6,31 +6,29 @@ not a framework: one row per HTTP operation of ``/api/swarm-out``, ``/api/hive``
 plus one per Host-proxy route (generated from ``core.swarm_out_remote.ROUTES``).
 
 Readers:
-- ``core.run_owner_gate`` denies an agent's Bash command that names the path of an
-  operation the owner's agent may not call (``person_only_match``). The regexes are
-  generated here, so a person-only route cannot be left out of the gate by hand.
+- ``core.caller_policy.ops_guard``, the dependency of every router these routes are on:
+  it looks the request up here (``match``) and checks the caller credential
+  (``request.state.caller``, ``core/caller_identity.py``): a change only the person makes
+  needs the person, a route the Host's daemon calls on a Hive needs the Host (caller
+  ``hive``), a person's read refuses an agent's or a job's key.
+- ``core.run_owner_gate`` redirects an agent's direct HTTP call to a command the Swarm
+  Out CLI gives (``agent_limited_match``): the CLI checks what the route does not (when a
+  Hive may be started, a restart's end).
 - ``tests/test_swarm_out_ops.py``: every route the app serves under those prefixes is
-  in this table (a new route without a row turns it red), every person-only path is
-  denied in its encoded / ``..`` / quote-split spellings, the owner agent's reads are
-  not, and the two CLIs an agent calls these routes through, ``scripts.swarm_out`` and
-  the ``pipeline-v1 child`` commands (``core.run_protocol.child_cli``), call only
-  operations the owner agent may call and refuse a non-owner channel session.
+  in this table (a new route without a row turns it red), and the two CLIs an agent calls
+  these routes through, ``scripts.swarm_out`` and the ``pipeline-v1 child`` commands
+  (``core.run_protocol.child_cli``), call only operations the owner agent may call.
 
-What this is NOT: a boundary. The gate reads command text, and the agent and the
-daemon share an OS user (design §2.4: the Hive's password and the account's AWS keys
-are readable, so a determined agent need not call the Host at all). "Person-only" here
-is a speed bump until the person-signature phase (design §6).
+The threat this serves (docs/design/2026-11-30-caller-inventory.md): an agent led astray
+by what it read must not make the person's decisions. An agent that reads the daemon's
+memory or drives the UI is not defended on this machine.
 
-Callers: ``person`` (the desktop App) · ``owner_agent`` (the owner's agent through its
-Bash) · ``internal:<name>`` (backend code; ``internal:host`` = the Host's daemon calling
-a Hive over the network). A non-owner channel agent is never a caller: it is refused
-any command naming Swarm Out (``security_hooks.owner_command_denial``).
+Callers: ``person`` (the desktop App) · ``owner_agent`` (the owner's agent, with its
+session's key) · ``internal:<name>`` (backend code; ``internal:host`` = the Host's daemon
+calling a Hive over the network). A non-owner channel agent is never a caller: its key is
+restricted and the middleware refuses it these prefixes (``middleware/caller_identity.py``).
 
-The gate matches PATHS, not methods (a curl's method is not reliably readable from the
-text), so a path shared by a person-only op and an owner-agent op would block both; the
-test keeps such paths from existing.
-
-Public: ``Op``, ``ops``, ``WILDCARD_ROUTES``, ``match``, ``person_only_match``.
+Public: ``Op``, ``ops``, ``WILDCARD_ROUTES``, ``match``, ``agent_limited_match``.
 """
 from __future__ import annotations
 
@@ -319,27 +317,12 @@ def _segments_re(template: str) -> "re.Pattern[str]":
         for p in re.split(r"(\{[^}]+\})", template)) + "$")
 
 
-@lru_cache(maxsize=1)
-def _person_only() -> "tuple[tuple[Op, re.Pattern[str]], ...]":
-    return tuple((op, re.compile(_template_re(op.path)))
-                 for op in ops() if OWNER not in op.callers)
-
-
-def person_only_match(text: str) -> "Op | None":
-    """The first op the owner agent may not call whose path appears in *text*
-    (the caller passes the command already decoded / de-quoted), else None."""
-    for op, rx in _person_only():
-        if rx.search(text):
-            return op
-    return None
-
-
-#: the commands on a run an agent may give with its limits (core/swarm_out_actor): a
-#: request says who gives it (``by``), which the routes cannot verify, so an agent gives
-#: them only through the Swarm Out CLI (``scripts.swarm_out``) or a Swarm Run lead's
-#: ``pipeline-v1 child`` commands (``core.run_protocol.child_cli``, on the run's own
-#: children), and core/run_owner_gate refuses a direct HTTP call to any of them from a
-#: command
+#: the commands on a run an agent gives through the Swarm Out CLI (``scripts.swarm_out``)
+#: or a Swarm Run lead's ``pipeline-v1 child`` commands (``core.run_protocol.child_cli``,
+#: on the run's own children): the CLI checks what the route does not (when a Hive may be
+#: started, a restart's end, the reason it records), so core/run_owner_gate points an
+#: agent's direct HTTP call to one of them at the CLI. Who gives a command is the caller
+#: credential's, never the request's (routers/swarm_out.py ``_actor``)
 AGENT_LIMITED = frozenset({"run.accept", "run.return_prepare", "run.return_land", "run.landed_by_hand",
                            "run.rerun", "run.stop", "run.discard",
                            "run.settle_without_files", "run.adopt",
@@ -364,8 +347,7 @@ def _agent_limited() -> "tuple[tuple[Op, re.Pattern[str]], ...]":
 
 def agent_limited_match(text: str) -> "Op | None":
     """The first command on a run whose path appears in *text* (decoded, de-quoted by
-    the caller), else None: the gate makes sure such a call cannot say it is the
-    person's (core/run_owner_gate)."""
+    the caller), else None (core/run_owner_gate points the call at the CLI)."""
     for op, rx in _agent_limited():
         if rx.search(text):
             return op

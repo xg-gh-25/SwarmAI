@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.pipeline_v1_rig import Rig, documents
+from tests.pipeline_v1_rig import SESSION, Rig, documents
 from tests.pipeline_v1_e2e_common import (  # noqa: F401  (rig is a fixture)
     CODE_PROFILES, _decision, _landed_clean, _main, _not_landed_tests_red, _prepare,
     _reason, _request, rig)
@@ -68,8 +68,15 @@ def test_a_person_answers_and_the_agent_cannot(rig):
     assert asked.get("ok") is True and r.state()["status"] == "awaiting_human"
     agent = r.v1("decision-answer", "--request-id", "q1", "--option", "a")
     assert agent.get("_rc") == 2 and "human_answer" not in r.kinds()
-    api = r.bash(f"curl -s -X POST http://127.0.0.1:1/api/pipelines/{r.run_id}/decision")
-    assert api.get("denied"), api
+    # the dashboard's answer refuses the run's own agent (its caller credential), and
+    # an unattended pick on the card records nothing
+    from core import pipeline_human
+    from core.caller_identity import Caller, NotThePerson
+    with pytest.raises(NotThePerson):
+        pipeline_human.answer_from_dashboard(r.run_id, "q1", "a", caller=Caller("agent", SESSION))
+    question = r.v1("status")["decision"]["ask_user_question"]["questions"][0]["question"]
+    assert pipeline_human.record_card_answer(SESSION, {question: "a — swap"}, "auto") == []
+    assert "human_answer" not in r.kinds() and r.state()["status"] == "awaiting_human"
     assert r.answer_card("b — rewrite")
     assert r.kinds().count("human_answer") == 1 and r.state()["status"] == "active"
 

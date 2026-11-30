@@ -64,8 +64,11 @@ def test_canary_check_cli_fails_on_non_json(tmp_path):
     assert good.returncode == 0
 
 
-def _run_prod_canary(tmp_path, curl_rc: int, body: str) -> tuple[int, str]:
-    """Run prod.sh's _post_deploy_canary under ``set -e`` with curl stubbed."""
+def _run_prod_canary(tmp_path, curl_rc: int, body: str,
+                     key: "str | None" = "release-session-key-0123456789") -> tuple[int, str]:
+    """Run prod.sh's _post_deploy_canary under ``set -e`` with curl stubbed (it records
+    its argv and stdin); *key* is the SWARM_CALLER_KEY it runs with (None: unset)."""
+    import os
     import subprocess
     repo = Path(__file__).resolve().parents[2]
     fn = subprocess.run(["sed", "-n", "/^_post_deploy_canary() {/,/^}/p", str(repo / "prod.sh")],
@@ -75,12 +78,15 @@ def _run_prod_canary(tmp_path, curl_rc: int, body: str) -> tuple[int, str]:
     script = f"""set -e
 PROJECT_ROOT={repo}
 _log() {{ :; }}; _ok() {{ echo "OK $*"; }}; _warn() {{ echo "WARN $*"; }}
-curl() {{ cat {tmp_path / "body.json"}; return {curl_rc}; }}
+curl() {{ printf '%s\n' "$@" > {tmp_path / "argv.txt"}; cat > {tmp_path / "stdin.txt"}; cat {tmp_path / "body.json"}; return {curl_rc}; }}
 {fn}
 _post_deploy_canary
 echo "after rc=$?"
 """
-    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    env = {k: v for k, v in os.environ.items() if k != "SWARM_CALLER_KEY"}
+    if key is not None:
+        env["SWARM_CALLER_KEY"] = key
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
     return r.returncode, r.stdout
 
 
@@ -99,6 +105,17 @@ def test_prod_canary_http_error_warns_and_does_not_abort(tmp_path):
 def test_prod_canary_pass(tmp_path):
     rc, out = _run_prod_canary(tmp_path, 0, json.dumps(_RECORD_OK))
     assert rc == 0 and "OK Eval canary passed" in out
+    # the caller key goes to curl on stdin as a header, never on its command line
+    key = "release-session-key-0123456789"
+    assert (tmp_path / "stdin.txt").read_text() == f"X-Swarm-Caller-Key: {key}\n"
+    argv = (tmp_path / "argv.txt").read_text().splitlines()
+    assert key not in "\n".join(argv) and "@-" in argv
+
+
+def test_prod_canary_without_a_key_is_skipped_with_the_reason(tmp_path):
+    rc, out = _run_prod_canary(tmp_path, 0, json.dumps(_RECORD_OK), key=None)
+    assert rc == 0 and "WARN Eval canary skipped" in out and "SWARM_CALLER_KEY" in out
+    assert "after rc=0" in out and not (tmp_path / "argv.txt").exists()   # curl never ran
 
 
 # ── C2: judge collapse alerts, spawn flakes do not ────────────────────────────

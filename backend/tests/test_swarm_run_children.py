@@ -177,19 +177,19 @@ def test_a_child_dispatch_is_recorded_with_its_lead_run_and_package(leads, ws, m
     calls = _fake_hive(monkeypatch, "0" * 64)
     monkeypatch.setattr(swarm_out, "_read_log", lambda: [])
     asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
-                                        returns="commits", seen_revision=rev, dispatched_from=LEAD,
+                                        returns="commits", seen_revision=rev, dispatched_from=LEAD, dispatched_by="agent",
                                         parent_run=RUN, wp="W1"))
     extra = calls["dispatch"][-1]["extra"]
     assert (extra["parent_run"], extra["wp"], extra["project"], extra["dispatched_from"]) == (RUN, "W1", "Lib", LEAD)
     assert dispatch_plan._INFLIGHT == {}                                  # released when it ended
     with pytest.raises(swarm_out.SwarmOutError, match="only the session that drives"):
         asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
-                                            returns="commits", seen_revision=rev, dispatched_from="s-other",
+                                            returns="commits", seen_revision=rev, dispatched_from="s-other", dispatched_by="agent",
                                             parent_run=RUN, wp="W1"))
     leads[RUN] = swarm_run.Lead(RUN, "Other", LEAD, "active", "build")
     with pytest.raises(swarm_out.SwarmOutError, match="its children go under that Brain"):
         asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
-                                            returns="commits", seen_revision=rev, dispatched_from=LEAD,
+                                            returns="commits", seen_revision=rev, dispatched_from=LEAD, dispatched_by="agent",
                                             parent_run=RUN, wp="W1"))
     assert dispatch_plan._INFLIGHT == {}
 
@@ -302,7 +302,7 @@ def test_the_children_of_an_ended_lead_run_are_stopped_and_handled(leads, env, m
 
 def _child_dispatch(rev, **kw):
     return asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
-                                               returns="commits", seen_revision=rev, dispatched_from=LEAD,
+                                               returns="commits", seen_revision=rev, dispatched_from=LEAD, dispatched_by="agent",
                                                parent_run=RUN, **kw))
 
 
@@ -342,7 +342,8 @@ def test_another_version_of_a_frozen_brain_is_not_put_where_the_run_uses_it(lead
     log = [{"dispatch_id": DID, "parent_run": RUN, "wp": "W1", "project": "Lib", "hive_id": "i1"}]
     monkeypatch.setattr(swarm_out, "_read_log", lambda: log)
     (b / "2-understanding" / "PRODUCT.md").write_text("# PRODUCT\nanother version\n")
-    plain = dict(execution="native", returns="commits", seen_revision=rev, dispatched_from="s-abc123")
+    plain = dict(execution="native", returns="commits", seen_revision=rev, dispatched_from="s-abc123",
+                 dispatched_by="agent")
     with pytest.raises(swarm_out.SwarmOutError, match="holds Lib for a running Swarm Run"):
         asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "x", "y", **plain))
     # the run's own children may go there, and once it has ended anyone may
@@ -456,15 +457,18 @@ def test_a_hosts_user_row_is_marked_and_a_persons_is_not():
 # ── the first review's fixes: the person's path, the spec, a lead run that ended ──
 
 def _client(monkeypatch, row):
+    """The routes as the person calls them from the App."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from routers import swarm_out as route
+    from tests.caller_helpers import with_caller
 
     async def run_row(did):
         return row if did == row["dispatch_id"] else None
     monkeypatch.setattr(swarm_out, "run_row", run_row)
     monkeypatch.setattr(route, "_require_desktop", lambda: None)
     app = FastAPI()
+    with_caller(app)
     app.include_router(route.router, prefix="/api/swarm-out")
     return TestClient(app)
 
@@ -475,7 +479,7 @@ def test_the_person_cannot_land_take_or_correct_a_child_through_the_routes(leads
     for path, body in (("return/land", {"url": "https://github.com/acme/r.git", "key": "k1", "tip": "a" * 40}),
                        ("manual-landed", {}), ("verdict", {"value": "pass", "ended_at": "2026-11-03T00:00:00Z"}),
                        ("rerun", {"text": "again"})):
-        r = c.post(f"/api/swarm-out/runs/{DID}/{path}", json={"by": "person", **body})
+        r = c.post(f"/api/swarm-out/runs/{DID}/{path}", json=body)
         assert r.status_code == 403 and "child of Swarm Run" in r.json()["detail"], (path, r.text)
 
 
@@ -603,7 +607,7 @@ def test_the_persons_refusal_reads_the_log_when_the_snapshot_lacks_the_row(leads
     """R: a child missing from the runs snapshot is still a child for the person."""
     c = _client(monkeypatch, {"dispatch_id": "so_000000000000"})
     monkeypatch.setattr(swarm_out, "_log_row_of", lambda did: _child() if did == DID else {})
-    r = c.post(f"/api/swarm-out/runs/{DID}/manual-landed", json={"by": "person"})
+    r = c.post(f"/api/swarm-out/runs/{DID}/manual-landed", json={})
     assert r.status_code == 403 and "child of Swarm Run" in r.json()["detail"]
 
 

@@ -165,3 +165,70 @@ async def test_stuck_streaming_probe_passes_when_none_stalled():
     assert name == "no_stuck_streaming"
     assert status == "pass"
     assert r.all_passed is True
+
+
+# ─── caller key: writes need one ──────────────────────────────────
+
+
+def _mock_daemon(monkeypatch):
+    """A fake daemon answering the smoke's reads; every request is recorded."""
+    import httpx
+    import smoke_e2e
+
+    seen: list = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, request.headers.get("X-Swarm-Caller-Key")))
+        path = request.url.path
+        if path == "/health":
+            return httpx.Response(200, json={"status": "healthy"})
+        if path == "/api/chat/sessions/streaming-state":
+            return httpx.Response(200, json={"sessions": {}})
+        if path == "/api/chat/sessions":
+            return httpx.Response(200, json=[{"id": "s1", "title": "smoke_ok leftover"}])
+        if path.startswith("/api/chat/sessions/") and path.endswith("/messages"):
+            return httpx.Response(200, json=[])
+        if path == "/api/workspace/tree":
+            return httpx.Response(200, json=[{"name": "x"}])
+        if path == "/api/agents/default":
+            return httpx.Response(200, json={"id": "default"})
+        if path == "/api/chat/sessions/admission-state":
+            return httpx.Response(200, json={"saturated": False, "stalled_streaming": 0})
+        if path == "/api/eval/health":
+            return httpx.Response(200, json={})
+        return httpx.Response(401, json={"detail": "a write needs a caller credential"})
+
+    def client(base_url, timeout):
+        return httpx.AsyncClient(headers=smoke_e2e._caller_headers(), base_url=base_url,
+                                 timeout=timeout, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(smoke_e2e, "_client", client)
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_without_a_key_the_write_checks_are_skipped_not_failed(monkeypatch):
+    import smoke_e2e
+    monkeypatch.delenv("SWARM_CALLER_KEY", raising=False)
+    seen = _mock_daemon(monkeypatch)
+    result = await smoke_e2e.run_smoke("http://daemon", scope="full")
+    statuses = {name: status for name, status, _ in result.results}
+    assert statuses["chat_stream"] == statuses["disconnect_recovery"] == "skip"
+    assert statuses["health"] == statuses["sessions_list"] == "pass"   # reads still ran
+    assert result.all_passed
+    assert all(method == "GET" for method, _, _ in seen), seen          # no write attempted
+
+
+@pytest.mark.asyncio
+async def test_every_request_carries_the_key_from_the_environment(monkeypatch):
+    import smoke_e2e
+    key = "agent-key-for-the-smoke-test-0123456789"
+    monkeypatch.setenv("SWARM_CALLER_KEY", key)
+    seen = _mock_daemon(monkeypatch)
+    result = await smoke_e2e.run_smoke("http://daemon", scope="frontend-only")
+    assert result.all_passed
+    assert seen and all(k == key for _, _, k in seen)
+    assert ("DELETE", "/api/chat/sessions/s1", key) in seen             # the orphan cleanup
+    assert smoke_e2e._caller_headers() == {"X-Swarm-Caller-Key": key}
+    monkeypatch.setenv("SWARM_CALLER_KEY", "  ")
+    assert smoke_e2e._caller_headers() == {}

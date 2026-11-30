@@ -34,6 +34,20 @@ from core import hive_workspace as hw
 from scripts import task_checks
 from tests.test_hive_workspace import W1, _repo, _ship, world  # noqa: F401 — the fixture
 
+
+@pytest.fixture
+async def async_client():
+    """The full app, called with the person key (core/caller_identity.py): a write
+    without a caller credential is refused 401 before any route runs."""
+    from httpx import ASGITransport, AsyncClient
+
+    from core import caller_identity
+    from main import app
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           headers={caller_identity.HEADER: caller_identity.start_person()}) as ac:
+        yield ac
+
+
 SID = "sid-of-the-task"
 
 

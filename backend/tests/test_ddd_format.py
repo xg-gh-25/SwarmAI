@@ -159,14 +159,14 @@ def _workspace_project(tmp_path, monkeypatch):
 def test_apply_writes_reference_files_then_the_doc_and_leaves_nothing_to_do(tmp_path, monkeypatch):
     proj = _workspace_project(tmp_path, monkeypatch)
     tech = proj / "2-understanding" / "TECH.md"
-    dry = F.apply_project(proj)
+    dry = F.apply_project(proj, actor="user")
     assert tech.read_text(encoding="utf-8") == MESSY_TECH and not (proj / "2-understanding" / "knowledge").exists()
     assert dry["docs"]["TECH.md"]["changed"] and dry["docs"]["TECH.md"]["after"] == []
-    F.apply_project(proj, apply=True)
+    F.apply_project(proj, apply=True, actor="user")
     assert F.check("TECH.md", tech.read_text(encoding="utf-8")) == []
     k = proj / "2-understanding" / "knowledge" / "tech"
     assert "- a plain bullet with no title" in (k / "dev-commands.md").read_text(encoding="utf-8")
-    again = F.apply_project(proj, apply=True)
+    again = F.apply_project(proj, apply=True, actor="user")
     assert not any(v.get("changed") for v in again["docs"].values())
 
 
@@ -179,7 +179,7 @@ def test_p6_reports_the_shape(tmp_path, monkeypatch):
     checks = {n: (st, dt) for n, st, dt in mod._check_knowledge(proj)}
     status, detail = checks["② Knowledge/format"]
     assert status == mod.STATUS_FAIL and "TECH.md" in detail and "ddd-format --project Lib --apply" in detail
-    F.apply_project(proj, apply=True)
+    F.apply_project(proj, apply=True, actor="user")
     checks = {n: st for n, st, _dt in mod._check_knowledge(proj)}
     assert checks["② Knowledge/format"] == mod.STATUS_PASS
 
@@ -199,11 +199,11 @@ def test_an_interrupted_apply_does_not_move_a_block_twice(tmp_path, monkeypatch)
 
     monkeypatch.setattr(governed_edit, "apply_user_edit", fail)
     try:
-        F.apply_project(proj, apply=True)
+        F.apply_project(proj, apply=True, actor="user")
     except RuntimeError:
         pass
     monkeypatch.setattr(governed_edit, "apply_user_edit", real)
-    F.apply_project(proj, apply=True)
+    F.apply_project(proj, apply=True, actor="user")
     dev = (proj / "2-understanding" / "knowledge" / "tech" / "dev-commands.md").read_text(encoding="utf-8")
     assert dev.count("- a plain bullet with no title") == 1
 
@@ -240,7 +240,7 @@ def test_a_short_block_already_in_the_reference_file_is_still_moved(tmp_path, mo
     k.mkdir(parents=True)
     (k / "architecture-notes.md").write_text("# Lib — Architecture (notes)\n\nUses Xavier for builds.\n",
                                              encoding="utf-8")
-    F.apply_project(proj, apply=True)
+    F.apply_project(proj, apply=True, actor="user")
     assert "\nUses X\n" in (k / "architecture-notes.md").read_text(encoding="utf-8") + "\n"
     assert "Uses X" not in (proj / "2-understanding" / "TECH.md").read_text(encoding="utf-8")
 
@@ -258,7 +258,7 @@ def test_one_doc_failing_is_reported_and_the_others_are_written(tmp_path, monkey
         return real(path, *a, **k)
 
     monkeypatch.setattr(governed_edit, "apply_user_edit", fail)
-    report = F.apply_project(proj, apply=True)
+    report = F.apply_project(proj, apply=True, actor="user")
     assert "disk full" in report["docs"]["TECH.md"]["error"]
     assert re.search(r"- \[\w+\] \*\*Untyped\*\* decision\.\n  <!-- source:manual -->", (proj / "2-understanding" / "PROJECT.md").read_text(encoding="utf-8"))
 

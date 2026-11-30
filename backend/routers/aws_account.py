@@ -1,12 +1,13 @@
 """The SwarmAI AWS account API (design docs/design/2026-10-31-swarmai-aws-account.md).
 
 Who may call each route is in ``core/swarm_out_ops.py`` (rows ``aws_account.*``,
-design §7.7): reading, re-verifying, the capability checks and the automatic detection
-are the person's and the agent's; signing in, connecting or changing the account,
-storing keys, checking a profile that runs another program and raising the Hive count
-are the person's. Every POST needs ``X-Swarm-User-Action`` (``_require_app``). The one
-route that hands out credentials answers only a caller holding this boot's token from
-``<data dir>/aws/daemon.json`` (the ``python-backend aws-credentials`` subcommand).
+design §7.7), checked from the caller credential by ``core.caller_policy.ops_guard`` (this
+router's dependency): reading, re-verifying, the capability checks and the automatic
+detection are the person's and the agent's; signing in, connecting or changing the
+account, storing keys, checking a profile that runs another program and raising the Hive
+count are the person's. The one route that hands out credentials answers any caller with
+a credential (the ``python-backend aws-credentials`` subcommand sends its process's
+``SWARM_CALLER_KEY``), never one without.
 
 Connecting never locks the person out: the candidate is verified first, and a failure
 leaves the current account exactly as it was.
@@ -17,16 +18,16 @@ import asyncio
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from core import aws_account, aws_detect, aws_permissions, aws_signin, executors
 from core.app_config_manager import AppConfigManager
+from core.caller_policy import ops_guard
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
-_UA = Header(default=None, alias="X-Swarm-User-Action")
+router = APIRouter(dependencies=[Depends(ops_guard)])
 #: detection checks at a time (each in its own process)
 _detect_slots = asyncio.Semaphore(4)
 #: one connect at a time: the "is the account changing" decision, moving the old
@@ -59,19 +60,9 @@ async def get_account():
     return await _view()
 
 
-def _require_app(user_action: str | None) -> None:
-    """A POST that does work (ada, STS, a Bedrock call) comes from the app or the agent,
-    never from a web page: ``X-Swarm-User-Action`` is not a CORS-safelisted header, so a
-    cross-site page cannot send it without a preflight the daemon refuses."""
-    if not user_action:
-        raise HTTPException(status_code=403, detail="X-Swarm-User-Action required")
-
-
 @router.post("/verify")
-async def verify_account(
-        user_action: str | None = Header(default=None, alias="X-Swarm-User-Action")):
+async def verify_account():
     """Resolve and pin again now (one STS call; ada or the profile may run)."""
-    _require_app(user_action)
     try:
         await executors.run_in("aws_account", aws_account.resolve, True)
     except aws_account.AccountError:
@@ -84,10 +75,9 @@ class CheckRequest(BaseModel):
 
 
 @router.post("/check")
-async def check_capabilities(body: Optional[CheckRequest] = None, user_action: str | None = _UA):
+async def check_capabilities(body: Optional[CheckRequest] = None):
     """Run the capability checks: one 1-token Bedrock call, and "can it create" checks
     for Hive and storage (DryRun and policy simulation: nothing is created)."""
-    _require_app(user_action)
     region = (body.region if body else None) or None
     if region:
         try:
@@ -123,16 +113,14 @@ async def _verify_row(profile: str, user_asked: bool) -> dict:
 
 
 @router.post("/detect/verify")
-async def detect_verify(body: DetectVerify, user_action: str | None = _UA):
+async def detect_verify(body: DetectVerify):
     """Stage 2 for one row that is safe to check unasked (no prompt, no file written)."""
-    _require_app(user_action)
     return await _verify_row(body.profile, False)
 
 
 @router.post("/detect/check")
-async def detect_check(body: DetectVerify, user_action: str | None = _UA):
+async def detect_check(body: DetectVerify):
     """The person asked to check a row whose program may prompt (Touch ID, MFA, keychain)."""
-    _require_app(user_action)
     return await _verify_row(body.profile, True)
 
 
@@ -149,8 +137,7 @@ class SsoStart(BaseModel):
 
 
 @router.post("/sso/start")
-async def sso_start(body: SsoStart, user_action: str | None = _UA):
-    _require_app(user_action)
+async def sso_start(body: SsoStart):
     try:
         return await executors.run_in("aws_account", aws_signin.sso_start, body.start_url,
                                       body.sso_region)
@@ -163,8 +150,7 @@ class SsoPoll(BaseModel):
 
 
 @router.post("/sso/poll")
-async def sso_poll(body: SsoPoll, user_action: str | None = _UA):
-    _require_app(user_action)
+async def sso_poll(body: SsoPoll):
     try:
         return await executors.run_in("aws_account", aws_signin.sso_poll, body.flow_id)
     except aws_signin.SigninError as exc:
@@ -178,8 +164,7 @@ class LoginStart(BaseModel):
 
 
 @router.post("/login/start")
-async def login_start(body: LoginStart, user_action: str | None = _UA):
-    _require_app(user_action)
+async def login_start(body: LoginStart):
     try:
         return await executors.run_in("aws_account", aws_signin.login_start, body.region)
     except aws_signin.SigninError as exc:
@@ -197,9 +182,8 @@ class StoreKeys(BaseModel):
 
 
 @router.post("/keys")
-async def store_keys(body: StoreKeys, user_action: str | None = _UA):
+async def store_keys(body: StoreKeys):
     """Keep access keys for the ``keys`` source (the secret store; never returned)."""
-    _require_app(user_action)
     try:
         key_id = await executors.run_in("aws_account", aws_signin.store_keys, body.access_key_id,
                                         body.secret_access_key)
@@ -217,11 +201,10 @@ class Connect(BaseModel):
 
 
 @router.post("/connect")
-async def connect(body: Connect, user_action: str | None = _UA):
+async def connect(body: Connect):
     """Verify the candidate, then make it the SwarmAI account. When the current account
     has Hives and the new one is another account, the person decides first: keep them
     (stop and delete only) or delete them before changing (409 lists them)."""
-    _require_app(user_action)
     async with _connect_lock:
         return await _connect_locked(body)
 
@@ -302,10 +285,9 @@ class Fleet(BaseModel):
 
 
 @router.put("/hive-fleet")
-async def set_fleet(body: Fleet, user_action: str | None = _UA):
+async def set_fleet(body: Fleet):
     """Raising the count creates exactly the difference (the person's consent: the
     button names the count, the monthly estimate and the account)."""
-    _require_app(user_action)
     if aws_account.is_hive_mode():
         raise HTTPException(status_code=403, detail="Hive management is only available from the desktop app.")
     from hive import fleet
@@ -329,10 +311,9 @@ class DefaultVpc(BaseModel):
 
 
 @router.post("/default-vpc")
-async def default_vpc(body: DefaultVpc, user_action: str | None = _UA):
+async def default_vpc(body: DefaultVpc):
     """Create the default VPC a Hive needs in *region* (the person clicked it on the
     capability line; off-machine, so the person's), then check that region again."""
-    _require_app(user_action)
     if aws_account.is_hive_mode():
         raise HTTPException(status_code=403, detail="Only available from the desktop app.")
     try:
@@ -349,10 +330,9 @@ _STATUS = {"unconnected": 404, "needs_login": 401, "account_mismatch": 409}
 
 
 @router.get("/credentials")
-async def get_credentials(x_swarm_credentials_token: str | None = Header(default=None)):
-    """Short-term credentials in the ``credential_process`` format, pinned to the account."""
-    if not aws_account.token_ok(x_swarm_credentials_token):
-        return JSONResponse({"error": "forbidden"}, status_code=403)
+async def get_credentials():
+    """Short-term credentials in the ``credential_process`` format, pinned to the account.
+    Only for a caller with a credential (``ops_guard``: row ``aws_account.credentials``)."""
     try:
         creds = await executors.run_in("aws_account", aws_account.resolve)
     except aws_account.AccountError as exc:

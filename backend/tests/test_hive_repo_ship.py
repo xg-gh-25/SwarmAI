@@ -207,7 +207,10 @@ def test_the_hive_endpoint_keeps_the_upload(world, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     import routers.hive_brains as hb
+    from core.caller_identity import HIVE
+    from tests.caller_helpers import with_caller
     app = FastAPI()
+    with_caller(app, HIVE)       # hive.serve.repo: the Host's call (core/caller_policy)
     app.include_router(hb.router, prefix="/api/hive")
     client = TestClient(app)
     params = {"url": URL, "branch": "main", "sha": world["c"]}

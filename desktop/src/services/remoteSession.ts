@@ -12,9 +12,9 @@
  * session every helper here gives back what the caller had: a service method calls
  * exactly what it called before (design I1).
  *
- * The proxy refuses a write (POST / DELETE) without `Content-Type: application/json`
- * and `X-Swarm-User-Action`, so a remote write sends both and a JSON body, `{}` when
- * the local call sends none (`remoteWrite`, `REMOTE_WRITE_HEADERS`).
+ * The proxy refuses a write (POST / DELETE) without `Content-Type: application/json`,
+ * so a remote write sends it and a JSON body, `{}` when the local call sends none
+ * (`remoteWrite`, `REMOTE_WRITE_HEADERS`).
  *
  * Exports: isRemoteId, setRemote, isRemote, remotePath, remoteWrite,
  * REMOTE_WRITE_HEADERS, relayClientId, startRelay, stopRelay.
@@ -52,7 +52,6 @@ export function remotePath(sid: string | null | undefined, path: string): string
 /** The headers every remote write carries. */
 export const REMOTE_WRITE_HEADERS: Readonly<Record<string, string>> = Object.freeze({
   'Content-Type': 'application/json',
-  'X-Swarm-User-Action': '1',
 });
 
 /** The axios config of a write to the remote session; null for any other session

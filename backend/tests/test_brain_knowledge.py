@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.caller_helpers import PERSON
+
 NOW = datetime(2026, 10, 31, 12, 0, tzinfo=timezone.utc)
 DOC = "Projects/P/2-understanding/TECH.md"
 
@@ -136,8 +138,8 @@ def test_a_withdrawal_from_the_general_brain_stays_listed_after_its_files_last_e
     from core.brain_knowledge import knowledge
     from core.ingestion import governed_edit
     path = "Knowledge/Library/general-knowledge.md"
-    governed_edit.redact(f"{path}#Pitfalls#cand:cand-w.unit", "wrong", actor="user")
-    governed_edit.redact(f"{path}#Pitfalls#cand:cand-l.unit", "wrong too", actor="user")
+    governed_edit.redact(f"{path}#Pitfalls#cand:cand-w.unit", "wrong", caller=PERSON)
+    governed_edit.redact(f"{path}#Pitfalls#cand:cand-l.unit", "wrong too", caller=PERSON)
     assert "cand:" not in (ws / path).read_text(encoding="utf-8")
     out = knowledge(ws, "General", "all", now=NOW)
     assert out["withdrawn"]["count"] == 2 and _titles(out) == []
@@ -169,7 +171,7 @@ def test_a_withdrawal_deletes_the_entry_keeps_its_record_and_reaches_the_export(
     from core.brain_knowledge import knowledge
     from core.ingestion import eval_log, governed_edit
     from core.ingestion.store import connect_ro
-    governed_edit.redact(f"{DOC}#Architecture#cand:cand-n.unit", "wrong", actor="user")
+    governed_edit.redact(f"{DOC}#Architecture#cand:cand-n.unit", "wrong", caller=PERSON)
     text = (ws / DOC).read_text(encoding="utf-8")
     assert "New decision" not in text and text.count("redacted:") == 1     # only the old tombstone
     assert "\n\n\n" not in text                                    # the metadata line left with it
@@ -206,7 +208,7 @@ def test_a_whole_document_unit_is_not_withdrawn(ws):
     doc.write_text("# Product\n\nOne paragraph, no entry.\n", encoding="utf-8")
     (unit,) = parse_units(doc, root=ws)
     with pytest.raises(ValueError):
-        governed_edit.redact(unit.anchor, "x", actor="user")
+        governed_edit.redact(unit.anchor, "x", caller=PERSON)
     assert doc.read_text(encoding="utf-8") == "# Product\n\nOne paragraph, no entry.\n"
 
 
@@ -217,15 +219,17 @@ def test_a_stale_withdrawal_answers_409_not_500(ws, monkeypatch):
     from routers import ingestion_redact as route
     calls = []
 
-    def stale(anchor, reason, *, actor):
-        calls.append(1)
+    from types import SimpleNamespace
+
+    def stale(anchor, reason, *, caller):
+        calls.append(caller)
         raise StaleRevision("changed")
     monkeypatch.setattr(route, "redact", stale)
-    request = type("R", (), {"client": type("C", (), {"host": "127.0.0.1"})()})()
+    request = SimpleNamespace(state=SimpleNamespace(caller=PERSON))
     with pytest.raises(HTTPException) as exc:
         asyncio.run(route.redact_ingestion_unit(route.RedactRequest(anchor="a#b#c", reason="r"),
-                                                request, user_action="redact"))
-    assert exc.value.status_code == 409 and len(calls) == 2
+                                                request))
+    assert exc.value.status_code == 409 and calls == [PERSON, PERSON]
 
 
 def test_a_withdrawn_evolution_number_is_not_given_again():

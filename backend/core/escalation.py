@@ -278,8 +278,9 @@ def consult(
     )
 
 
-def resolve(esc: Escalation, resolution: str, resolved_by: str = "user") -> Escalation:
-    """Resolve an open escalation with the human's decision.
+def resolve(esc: Escalation, resolution: str, *, resolved_by: str) -> Escalation:
+    """Resolve an open escalation. *resolved_by* (required): ``user`` for the person, the
+    caller's label for anyone else (``routers/escalations``), ``timeout`` for the expiry.
 
     Returns a new Escalation with updated status.  Does not mutate the input.
     """

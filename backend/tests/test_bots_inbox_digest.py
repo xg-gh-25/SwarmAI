@@ -3,11 +3,10 @@
 R8: the 08:30 timer sends today's must-handle items, 3 to 5, ranked, one reason each,
 across channels, with no model call; once the day's digest went out, a changed list is
 sent again once; a thread of a watched person is told even when it needs no reply; the
-watch list changes only from the desktop UI.
+watch list changes only by the person.
 """
 from __future__ import annotations
 
-import os
 import re
 from datetime import date
 
@@ -16,10 +15,11 @@ from httpx import ASGITransport, AsyncClient
 
 from core.bots import ledger, runner, store
 from core.bots.executor import record
-from core.inbox import bot_input, caller
+from core.inbox import bot_input
 from tests import bots_fixtures as bf
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
+from tests.caller_helpers import JOB, PERSON, with_caller
 
 TODAY = date(2026, 11, 29)
 
@@ -142,25 +142,21 @@ async def test_watched_person_thread_is_told(tmp_path, monkeypatch):
     assert _last()["dm"]["threads"] == ["t-sam"]
 
 
-async def test_watch_change_refused_outside_desktop(tmp_path, monkeypatch):
+async def test_watch_change_is_the_persons(tmp_path, monkeypatch):
     from routers import bots as bots_router
     ws = ib.make_workspace(tmp_path, monkeypatch)
     ib.ready_inbox_bot(ws)
     app = FastAPI()
     app.include_router(bots_router.router)
+    who = with_caller(app, JOB)
     url = f"/api/bots/{ib.BOT}/watch"
     body = {"people": ["Sam"], "projects": ["Alpha"]}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as c:
-        assert (await c.put(url, json=body)).status_code == 403
-
-        def backend_peer(client_addr, server_addr):
-            raise caller.CallerRefused(caller.in_backend_tree(os.getpid()))
-        monkeypatch.setattr(caller, "check_caller", backend_peer)
-        r = await c.put(url, json=body, headers={"X-Swarm-User-Action": "bots-watch"})
-        assert r.status_code == 403 and r.json()["detail"]["reason"] == "backend_process"
+        r = await c.put(url, json=body)
+        assert r.status_code == 403 and "the person's decision" in r.json()["detail"]
         assert store.get_watch(ib.BOT) == {"people": [], "projects": []}
-        monkeypatch.setattr(caller, "check_caller", lambda client, server: 4242)
-        r = await c.put(url, json=body, headers={"X-Swarm-User-Action": "bots-watch"})
+        who["caller"] = PERSON
+        r = await c.put(url, json=body)
         assert r.status_code == 200 and r.json()["watch"] == body
         page = (await c.get(f"/api/bots/{ib.BOT}")).json()
     assert page["watch"] == body

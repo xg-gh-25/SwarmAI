@@ -370,5 +370,5 @@ class TestThrowawayInstancesSkipSweep:
 
     def test_newuser_smoke_sets_no_cli_sweep(self):
         src = (REPO / "backend" / "scripts" / "newuser_smoke_e2e.sh").read_text()
-        launch = src[src.index('env -i HOME="$TMP"'):src.index('"$BIN" --host')]
+        launch = src[src.index('env -i HOME="$ISO_HOME"'):src.index('"$BIN" --host')]
         assert "SWARMAI_NO_CLI_SWEEP=1" in launch

@@ -16,10 +16,18 @@ from pydantic import ValidationError
 from starlette.testclient import TestClient
 
 import main
+from core import caller_identity
 from core import task_manager as task_manager_module
 from schemas.task import TaskCreate
 
 BASE = "http://127.0.0.1:18321"
+
+
+def _client() -> TestClient:
+    """The app with the person key (a write without a caller credential is a 401 before
+    any route runs). No `with`: the lifespan is not run."""
+    return TestClient(main.app, base_url=BASE,
+                      headers={caller_identity.HEADER: caller_identity.start_person()})
 
 
 @pytest.fixture
@@ -39,7 +47,7 @@ def spawned(monkeypatch):
 
 def test_script_task_refused_without_subprocess(spawned, monkeypatch):
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
-    c = TestClient(main.app, base_url=BASE)   # no `with`: the lifespan is not run
+    c = _client()
     body = {"type": "script", "command": "touch /tmp/swarm-should-not-exist", "cwd": "/tmp"}
     for r in (c.post("/api/tasks", json=body),
               # no Content-Type: FastAPI still parses the body as JSON
@@ -71,7 +79,7 @@ def test_script_code_removed():
 
 def test_agent_task_path_unchanged(monkeypatch):
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
-    c = TestClient(main.app, base_url=BASE)
+    c = _client()
     assert TaskCreate().type == "agent"
     for body in ({"message": "hi"}, {"type": "agent", "message": "hi"}):
         r = c.post("/api/tasks", json=body)

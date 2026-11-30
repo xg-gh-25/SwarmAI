@@ -336,6 +336,7 @@ _SOURCE_SCAN_SUITES = (
     "backend/tests/test_guard_contracts.py",
     "backend/tests/test_handler_log_safety.py",
     "backend/tests/test_job_model_ssot.py",
+    "backend/tests/test_no_person_default.py",
     "backend/tests/test_nav_routers_import.py",
     "backend/tests/test_output_degeneration.py",
     "backend/tests/test_pipeline_command.py",

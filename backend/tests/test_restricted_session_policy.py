@@ -11,7 +11,8 @@ Questions answered:
 3. does build_options put the gate first, drop add_dirs, Bash, setting sources and skill
    shell, only for a non-owner? (``~`` paths and the CLI's own config files in the folder
    are denied: the CLI expands ``~`` itself, and project settings could add hooks.)
-4. are the account's work-doing POSTs refused without X-Swarm-User-Action?
+4. are the account's work-doing POSTs refused without a caller credential, and to a
+   non-owner channel session's key?
 5. does WebFetch reach only public web addresses (never the daemon on loopback, the local
    network, cloud metadata, or a public name that resolves to any of them)?
 
@@ -124,16 +125,20 @@ def test_the_gate_denies_on_its_own_error(tmp_path):
     assert _decide(gate, "Read", {"file_path": str(tmp_path / "x")}) == "deny"
 
 
-def test_work_doing_posts_need_the_app_header(tmp_path, monkeypatch):
+def test_work_doing_posts_need_a_caller_and_refuse_a_channel_session(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from main import app
+    from core import caller_identity
     from core.app_config_manager import AppConfigManager
     monkeypatch.setattr(AppConfigManager, "_instance",
                         AppConfigManager(config_path=tmp_path / "config.json"))
     client = TestClient(app)
+    channel = {caller_identity.HEADER: caller_identity.agent_key("sess-restricted-policy", restricted=True)}
     for path in ("/api/aws-account/verify", "/api/aws-account/check"):
-        assert client.post(path).status_code == 403, path
-    ok = client.post("/api/aws-account/verify", headers={"X-Swarm-User-Action": "aws-account"})
+        assert client.post(path).status_code == 401, path                    # no credential
+        assert client.post(path, headers=channel).status_code == 403, path   # a channel session
+    ok = client.post("/api/aws-account/verify",
+                     headers={caller_identity.HEADER: caller_identity.start_person()})
     assert ok.status_code == 200 and ok.json()["state"] == "unconnected"
 
 

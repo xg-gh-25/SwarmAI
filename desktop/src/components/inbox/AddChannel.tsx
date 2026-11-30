@@ -3,7 +3,7 @@
  * docs/design/2026-11-20-inbox.md §4, §7).
  *
  * The one decision here is "connect this channel?":
- *   - what this machine can connect without typing anything (`GET /sources/available`:
+ *   - what this machine can connect without typing anything (`POST /sources/available`:
  *     a configured MCP server whose tools match a shipped mapping, a logged-in `gh`),
  *     one row each with a single 接入 button; an added one says 已接入;
  *   - by hand, behind disclosure: Slack Web API (a user token) and IMAP/SMTP.

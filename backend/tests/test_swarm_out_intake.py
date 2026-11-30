@@ -93,7 +93,7 @@ def test_a_refusal_is_recorded_on_its_own_before_anything_is_sent(ws, monkeypatc
     b = _brain(ws)
     with pytest.raises(so.SwarmOutRefused) as e:
         asyncio.run(so.dispatch_spec(None, "T", "Lib", "fix", "ok", execution="native", returns="commits",
-                                     seen_revision=revision(b), needs_private="it needs the corp VPN"))
+                                     seen_revision=revision(b), needs_private="it needs the corp VPN", dispatched_by="person"))
     assert e.value.private and touched == []                          # no Hive chosen, nothing synced
     rows = [json.loads(x) for x in (tmp_path / "refusals.jsonl").read_text().splitlines()]
     assert rows[0]["brain"] == "Lib" and rows[0]["private"] is True and rows[0]["title"] == "T"
@@ -103,7 +103,7 @@ def test_a_refusal_is_recorded_on_its_own_before_anything_is_sent(ws, monkeypatc
     monkeypatch.setattr(so, "_record_refusal", lambda *a: (_ for _ in ()).throw(OSError("full")))
     with pytest.raises(so.SwarmOutRefused):
         asyncio.run(so.dispatch_spec(None, "T", "Lib", "fix", "ok", execution="native", returns="commits",
-                                     seen_revision=revision(b), needs_private="vpn"))
+                                     seen_revision=revision(b), needs_private="vpn", dispatched_by="person"))
     from fastapi import HTTPException
     from routers import swarm_out as route
 

@@ -15,6 +15,13 @@ The repo's commands do not decide it:
   it as its tab limit (``core.resource_monitor.replay_max_tabs``) instead of one sized by
   the host's free memory, so a walk sees the same tab limit on every machine (whether a
   session may start still follows the host's real memory); another app ignores it;
+- one random person key per sandbox (made when it is entered): a SwarmAI backend refuses
+  a write without a caller key, and nothing in a replay can obtain the person's. It is
+  ``FEATURE_MAP_PERSON_KEY`` and ``SWARM_CALLER_KEY`` (set after the target's ``env``),
+  ``home/.curlrc`` sends it on every ``curl`` (a target's setup line needs no header),
+  the Playwright config sends it on every request (``replay``), and the replay's own
+  backend accepts it as the person (``core.resource_monitor.replay_person_key``). It
+  opens only that throwaway backend: a normal daemon never takes it;
 - free ports chosen here, below the OS's ephemeral range (``PORT_RANGE``); a port
   that already answers is refused;
 - every service in its own session / process group (a new process group on Windows),
@@ -55,7 +62,7 @@ missing``, ``needs <command>``, ``launch failed``, ``not ready``, ``port taken``
 A readiness URL and a base URL must be http(s) to a loopback host (``loopback_url``):
 a target file cannot make the person's machine poll another host.
 
-Exports: REPLAY_MAX_TABS, Sandbox, SandboxError, allowed_env, cache_dirs, loopback_url,
+Exports: CALLER_KEY_HEADER, REPLAY_MAX_TABS, Sandbox, SandboxError, allowed_env, cache_dirs, loopback_url,
 make_env_files.
 """
 from __future__ import annotations
@@ -63,6 +70,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import secrets
 import signal
@@ -152,21 +160,42 @@ class SandboxError(RuntimeError):
 REPLAY_MAX_TABS = 5
 
 
-def make_env_files(sandbox: Path) -> None:
-    """The folders and the file ``allowed_env`` points at: ``home``, ``tmp`` and ``empty``
-    in *sandbox*. Made once, before any process runs in it (never written again: by then a
-    process of another user may have replaced them with links)."""
+#: The caller-key header a SwarmAI backend refuses a write without
+#: (``core.caller_identity.HEADER``; not imported: this module stays import-light).
+CALLER_KEY_HEADER = "X-Swarm-Caller-Key"
+_KEY_RE = re.compile(r"[A-Za-z0-9_-]{20,256}")
+
+
+def make_env_files(sandbox: Path, person_key: str | None = None) -> None:
+    """The folders and the files ``allowed_env`` points at: ``home``, ``tmp`` and ``empty``
+    in *sandbox*, and with *person_key* ``home/.curlrc``, which makes every ``curl`` there
+    send it as the caller key (``header = "X-Swarm-Caller-Key: <key>"``; mode 0644: the
+    replay user reads it). Made once, before any process runs in it (never written again:
+    by then a process of another user may have replaced them with links)."""
     (sandbox / "home").mkdir(exist_ok=True)
     (sandbox / "tmp").mkdir(exist_ok=True)
     fd = os.open(sandbox / "empty", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW, 0o644)
     os.close(fd)
+    if person_key is None:
+        return
+    if not _KEY_RE.fullmatch(person_key):
+        raise ValueError("the person key is not a key")   # never echoed: it may be one
+    fd = os.open(sandbox / "home" / ".curlrc",
+                 os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW | _BINARY, 0o644)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o644)                       # the umask may have dropped bits
+        os.write(fd, f'header = "{CALLER_KEY_HEADER}: {person_key}"\n'.encode("ascii"))
+    finally:
+        os.close(fd)
 
 
 def allowed_env(sandbox: Path, real_home: Path, extra: Mapping[str, str] | None = None,
-                *, own_caches: bool = True) -> dict[str, str]:
+                *, own_caches: bool = True, person_key: str | None = None) -> dict[str, str]:
     """The services' environment: the allowlist, a sandbox HOME, empty AWS files,
     the real package caches, then *extra* (the target's own ``env``), then the replay's
-    fixed ``FEATURE_MAP_MAX_TABS`` (a target cannot change it). It writes nothing:
+    fixed ``FEATURE_MAP_MAX_TABS`` and, with *person_key*, ``FEATURE_MAP_PERSON_KEY`` and
+    ``SWARM_CALLER_KEY`` set to it (a target cannot change them). It writes nothing:
     the folders and the empty file are ``make_env_files``'s. *own_caches* False (another
     user runs the services): the caches under *real_home* only, never the person's own
     cache variables, and no proxy variables."""
@@ -183,6 +212,12 @@ def allowed_env(sandbox: Path, real_home: Path, extra: Mapping[str, str] | None 
     env.setdefault("LANG", "C.UTF-8")
     env.update(dict(extra or {}))
     env["FEATURE_MAP_MAX_TABS"] = str(REPLAY_MAX_TABS)
+    if person_key is not None:
+        # the sandbox's own person key: its SwarmAI backend accepts it as the person
+        # (core.resource_monitor.replay_person_key), Playwright sends it on every request
+        # (replay._config) and a SwarmAI CLI in the sandbox sends it as its caller key
+        env["FEATURE_MAP_PERSON_KEY"] = person_key
+        env["SWARM_CALLER_KEY"] = person_key
     return env
 
 
@@ -305,6 +340,7 @@ class Sandbox:
         self.features: Path | None = None       # the sandbox copy of the feature folder
         self._logs_fd: int | None = None        # logs/, opened before the folder was given away
         self._log_fds: dict[str, int] = {}      # log name -> its file, opened once
+        self.person_key: str | None = None      # one random key per sandbox (__enter__)
 
     def __enter__(self) -> "Sandbox":
         # the real path: on macOS the temp folder is reached through /var -> /private/var,
@@ -317,7 +353,8 @@ class Sandbox:
             self._logs_fd = os.open(self.dir / "logs", os.O_RDONLY | os.O_DIRECTORY)
         self.state_dir = self.dir / "state" / PREPARE_STATE
         self.state_dir.mkdir(parents=True)
-        make_env_files(self.dir)
+        self.person_key = secrets.token_urlsafe(32)
+        make_env_files(self.dir, self.person_key)
         if self.user is not None:
             self.user.grant(self.dir)
         return self
@@ -469,7 +506,7 @@ class Sandbox:
     def env(self, target: Target) -> dict[str, str]:
         env = allowed_env(self.dir, self.real_home,
                           {k: self.expand(v) for k, v in target.env.items()},
-                          own_caches=self.user is None)
+                          own_caches=self.user is None, person_key=self.person_key)
         if self.user is not None:
             # the replay user has no way into the Hive user's home: its tools are elsewhere
             # (replay_user.shared_dir), and one found in the home would not start

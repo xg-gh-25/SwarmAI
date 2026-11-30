@@ -2,7 +2,7 @@
 
 A reply class is (source, counterpart, DM or thread, target.public), never model output:
 ask_kind can only narrow one. Ten unedited sends of one class make exactly one proposal
-(the Bot's Needs You REVIEW); only the caller-checked approve route adds it to the policy;
+(the Bot's Needs You REVIEW); only the approve route, the person's, adds it to the policy;
 a draft in an approved class is sent through the Inbox send path (fresh recipients, the
 draft's target sha), origin ``auto:bot:<id>``, and the self-DM tells the person after; a
 draft whose research held an owner-only Brain is held; a recall, or the counterpart's
@@ -21,14 +21,14 @@ from httpx import ASGITransport, AsyncClient
 from core.bots import executor, ladder, ledger, runner, store
 from core.bots.ladder import Evidence, ReplyClass
 from core.bots.policy import ALLOW, HOLD, PolicyError, parse_policy
-from core.inbox import bot_input, caller, drafting, send, store as inbox_store
+from core.inbox import bot_input, drafting, send, store as inbox_store
 from core.inbox.models import ReplyTarget, SendReceipt, Thread
 from tests import bots_fixtures as bf
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
 from tests.bots_fixtures import FakeUnit
+from tests.caller_helpers import AGENT, PERSON, with_caller
 
-UA = {"X-Swarm-User-Action": "bots-change"}
 PRIYA_AUDIENCE = ladder.audience_of(["D0PRIYA01"])
 PRIYA_CLASS = {"source": "slack-1", "counterpart": ib.PRIYA, "kind": "dm", "public": False,
                "external": False, "audience": PRIYA_AUDIENCE}
@@ -211,19 +211,20 @@ def _class_proposals() -> list[dict]:
 def _client():
     from fastapi import FastAPI
     from routers import bots as bots_router
+    global _holder
     app = FastAPI()
     app.include_router(bots_router.router)
+    _holder = with_caller(app)            # the person, until _as says otherwise
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:18321")
 
 
-def _desktop(monkeypatch):
-    monkeypatch.setattr(caller, "check_caller", lambda client, server: 4242)
+#: the caller holder of the latest _client()
+_holder: dict = {}
 
 
-def _agent(monkeypatch):
-    def refused(client, server):
-        raise caller.CallerRefused("backend_descendant")
-    monkeypatch.setattr(caller, "check_caller", refused)
+def _as(who) -> None:
+    """The next requests of the latest _client() come from *who*."""
+    _holder["caller"] = who
 
 
 async def _approved(ws, monkeypatch) -> str:
@@ -231,10 +232,9 @@ async def _approved(ws, monkeypatch) -> str:
         await _owner_sends_bot_draft()
     assert await _wake(ws) == "done"
     (proposal,) = _class_proposals()
-    _desktop(monkeypatch)
     async with _client() as c:
         r = await c.post(f"/api/bots/{ib.BOT}/reply-classes/approve",
-                         json={"escalation": proposal["escalation"]}, headers=UA)
+                         json={"escalation": proposal["escalation"]})
     assert r.status_code == 200, r.text
     return proposal["auto_class"]["id"]
 
@@ -292,7 +292,7 @@ async def test_ten_unedited_sends_make_exactly_one_proposal(tmp_path, monkeypatc
     assert store.get_policy(ib.BOT).auto_classes == ()
 
 
-async def test_approve_route_adds_class_only_from_desktop(tmp_path, monkeypatch):
+async def test_approve_route_adds_class_only_from_the_person(tmp_path, monkeypatch):
     ws, _fake = await _env(tmp_path, monkeypatch)
     for _ in range(10):
         await _owner_sends_bot_draft()
@@ -301,17 +301,16 @@ async def test_approve_route_adds_class_only_from_desktop(tmp_path, monkeypatch)
     url = f"/api/bots/{ib.BOT}/reply-classes/approve"
     body = {"escalation": proposal["escalation"]}
     async with _client() as c:
-        assert (await c.post(url, json=body)).status_code == 403, "no user-action header"
-        _agent(monkeypatch)
-        r = await c.post(url, json=body, headers=UA)
-        assert r.status_code == 403 and r.json()["detail"]["reason"] == "backend_descendant"
+        _as(AGENT)
+        r = await c.post(url, json=body)
+        assert r.status_code == 403 and "the person's decision" in r.json()["detail"]
         assert store.get_policy(ib.BOT).auto_classes == ()
         # the executor writes no class itself, and a proposal id that is not open is refused
-        _desktop(monkeypatch)
-        assert (await c.post(url, json={"escalation": "ac-nope"}, headers=UA)).status_code == 404
-        r = await c.post(url, json=body, headers=UA)
+        _as(PERSON)
+        assert (await c.post(url, json={"escalation": "ac-nope"})).status_code == 404
+        r = await c.post(url, json=body)
         assert r.status_code == 200
-        assert (await c.post(url, json=body, headers=UA)).status_code == 404, "approved once"
+        assert (await c.post(url, json=body)).status_code == 404, "approved once"
         page = (await c.get(f"/api/bots/{ib.BOT}")).json()
     (entry,) = store.get_policy(ib.BOT).auto_classes
     assert {k: entry[k] for k in PRIYA_CLASS} == PRIYA_CLASS
@@ -324,17 +323,16 @@ async def test_approve_route_adds_class_only_from_desktop(tmp_path, monkeypatch)
 
 async def test_policy_route_cannot_add_auto_classes(tmp_path, monkeypatch):
     ws, _fake = await _env(tmp_path, monkeypatch)
-    _desktop(monkeypatch)
     policy = {**store.policy_to_dict(store.get_policy(ib.BOT)), "auto_classes": [PRIYA_CLASS]}
     async with _client() as c:
-        r = await c.put(f"/api/bots/{ib.BOT}/policy", json={"policy": policy}, headers=UA)
+        r = await c.put(f"/api/bots/{ib.BOT}/policy", json={"policy": policy})
     assert r.status_code == 422 and "approving a proposal" in r.json()["detail"]["message"]
     assert store.get_policy(ib.BOT).auto_classes == ()
     # once approved, a policy edit that leaves the list out keeps it
     cid = await _approved(ws, monkeypatch)
     plain = {k: v for k, v in policy.items() if k != "auto_classes"}
     async with _client() as c:
-        r = await c.put(f"/api/bots/{ib.BOT}/policy", json={"policy": plain}, headers=UA)
+        r = await c.put(f"/api/bots/{ib.BOT}/policy", json={"policy": plain})
     assert r.status_code == 200
     assert [ReplyClass.from_dict(e).id for e in store.get_policy(ib.BOT).auto_classes] == [cid]
 
@@ -419,16 +417,16 @@ async def test_recall_demotes_at_once(tmp_path, monkeypatch):
     async with _client() as c:
         page = (await c.get(f"/api/bots/{ib.BOT}")).json()
         assert [s["send"] for s in page["auto_sends"]] == [auto["id"]]
-        _agent(monkeypatch)
+        _as(AGENT)
         r = await c.post(f"/api/bots/{ib.BOT}/reply-classes/{cid}/demote",
-                         json={"why": "recalled", "send": auto["id"]}, headers=UA)
+                         json={"why": "recalled", "send": auto["id"]})
         assert r.status_code == 403 and len(store.get_policy(ib.BOT).auto_classes) == 1
-        _desktop(monkeypatch)
+        _as(PERSON)
         r = await c.post(f"/api/bots/{ib.BOT}/reply-classes/{cid}/demote",
-                         json={"why": "recalled", "send": auto["id"]}, headers=UA)
+                         json={"why": "recalled", "send": auto["id"]})
         assert r.status_code == 200
         assert (await c.post(f"/api/bots/{ib.BOT}/reply-classes/{cid}/demote",
-                             json={"why": "recalled"}, headers=UA)).status_code == 404
+                             json={"why": "recalled"})).status_code == 404
     assert store.get_policy(ib.BOT).auto_classes == ()
     change = ledger.read_ledger(ib.BOT, kinds=("class_change",))[-1]
     assert (change["change"], change["by"], change["send"]) == ("demoted", "person", auto["id"])
@@ -524,10 +522,9 @@ async def test_a_proposal_whose_fields_are_not_its_class_is_not_approved(tmp_pat
     executor.record(ib.BOT, "escalation", escalation="ac-forged", asks="policy-change-request",
                     summary="Send replies to Priya automatically?", thread=None, proposal=None,
                     auto_class=wider, sends=proposal["sends"], wake="w-x")
-    _desktop(monkeypatch)
     async with _client() as c:
         r = await c.post(f"/api/bots/{ib.BOT}/reply-classes/approve",
-                         json={"escalation": "ac-forged"}, headers=UA)
+                         json={"escalation": "ac-forged"})
     assert r.status_code == 404, r.text
     assert store.get_policy(ib.BOT).auto_classes == ()
 
@@ -547,8 +544,7 @@ async def test_policy_editor_without_classes_keeps_them(tmp_path, monkeypatch):
     policy = store.policy_to_dict(store.get_policy(ib.BOT))
     async with _client() as c:
         # fewer classes than stored (say one was demoted while the editor was open): kept
-        r = await c.put(f"/api/bots/{ib.BOT}/policy", json={"policy": {**policy, "auto_classes": []}},
-                        headers=UA)
+        r = await c.put(f"/api/bots/{ib.BOT}/policy", json={"policy": {**policy, "auto_classes": []}})
     assert r.status_code == 200
     assert [ReplyClass.from_dict(e).id for e in store.get_policy(ib.BOT).auto_classes] == [cid]
 
@@ -618,10 +614,9 @@ async def test_a_proposal_whose_evidence_broke_is_withdrawn(tmp_path, monkeypatc
     await _wake(ws)
     (proposal,) = _class_proposals()
     await _owner_sends_bot_draft(edit=True)       # the person changed the next draft
-    _desktop(monkeypatch)
     async with _client() as c:
         r = await c.post(f"/api/bots/{ib.BOT}/reply-classes/approve",
-                         json={"escalation": proposal["escalation"]}, headers=UA)
+                         json={"escalation": proposal["escalation"]})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "evidence_changed"
     assert store.get_policy(ib.BOT).auto_classes == ()
     await _wake(ws)
@@ -698,7 +693,6 @@ async def test_approve_is_not_misreported_when_nothing_can_be_judged(tmp_path, m
         await _owner_sends_bot_draft()
     await _wake(ws)
     (proposal,) = _class_proposals()
-    _desktop(monkeypatch)
 
     readable = bot_input.InboxAdapter.reply_evidence
 
@@ -707,12 +701,12 @@ async def test_approve_is_not_misreported_when_nothing_can_be_judged(tmp_path, m
     monkeypatch.setattr(bot_input.InboxAdapter, "reply_evidence", unreadable)
     url = f"/api/bots/{ib.BOT}/reply-classes/approve"
     async with _client() as c:
-        r = await c.post(url, json={"escalation": proposal["escalation"]}, headers=UA)
+        r = await c.post(url, json={"escalation": proposal["escalation"]})
         assert r.status_code == 503 and r.json()["detail"]["code"] == "evidence_unavailable"
         # an escalation that is not a class proposal is answered as such, not as changed evidence
         executor.record(ib.BOT, "escalation", escalation="e-ask", asks="only-person-can-decide",
                         summary="Acme wants a discount")
-        r = await c.post(url, json={"escalation": "e-ask"}, headers=UA)
+        r = await c.post(url, json={"escalation": "e-ask"})
         assert r.status_code == 404
         # an open proposal of a Bot whose policy is gone: refused, nothing added
         monkeypatch.setattr(bot_input.InboxAdapter, "reply_evidence", readable)
@@ -723,7 +717,7 @@ async def test_approve_is_not_misreported_when_nothing_can_be_judged(tmp_path, m
         def never(*_a, **_k):
             raise AssertionError("the gate refuses before approve_class runs")
         monkeypatch.setattr(executor, "approve_class", never)
-        r = await c.post(url, json={"escalation": proposal["escalation"]}, headers=UA)
+        r = await c.post(url, json={"escalation": proposal["escalation"]})
         assert r.status_code == 409 and r.json()["detail"]["code"] == "not_approved"
         assert not policy_file.exists()
         policy_file.write_text(saved, encoding="utf-8")

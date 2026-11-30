@@ -13,15 +13,22 @@ import asyncio
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
 
 import main
+from core import caller_identity
 
-# what the desktop app sends with its /shutdown (desktop/src-tauri/src/lib.rs)
-_APP = {"X-Swarm-User-Action": "shutdown"}
+# what the desktop app sends with its /shutdown (desktop/src-tauri/src/lib.rs): the person key
+_APP = {caller_identity.HEADER: caller_identity.start_person()}
+
+
+def _request(caller=caller_identity.PERSON):
+    """A request as CallerIdentityMiddleware leaves it, for calling the handler directly."""
+    return SimpleNamespace(state=SimpleNamespace(caller=caller))
 
 
 @pytest.fixture
@@ -85,7 +92,7 @@ async def test_exit_is_the_responses_background_task(monkeypatch, calls):
     """The handler body never starts the exit itself: it is attached to the response,
     which Starlette runs only after the body has been sent."""
     monkeypatch.setenv("SWARMAI_MODE", "subprocess")
-    resp = await main.shutdown(user_action="shutdown")
+    resp = await main.shutdown(_request())
     assert calls == []
     assert resp.background is not None
     assert resp.background.func is main._schedule_child_exit
@@ -97,7 +104,7 @@ async def test_supervised_modes_never_exit(monkeypatch, calls, mode):
     of them attaches or schedules an exit, tears down or exits. (The handler is
     called directly: in hive mode the auth middleware would answer first.)"""
     monkeypatch.setenv("SWARMAI_MODE", mode)
-    resp = await main.shutdown(user_action="shutdown")
+    resp = await main.shutdown(_request())
     if mode == "dev":
         assert resp == {"status": "shutting_down"}
         main.session_registry.disconnect_all.assert_awaited_once()
@@ -215,12 +222,31 @@ def test_kill_descendants_kills_whole_tree(monkeypatch):
 
 
 @pytest.mark.parametrize("mode", ["subprocess", "dev"])
-def test_shutdown_without_the_app_header_is_refused(monkeypatch, calls, mode):
-    """A web page cannot send X-Swarm-User-Action cross-site: a /shutdown without it
-    disconnects nothing and starts no exit."""
+def test_shutdown_by_anyone_but_the_person_is_refused(monkeypatch, calls, mode):
+    """Only the person stops the backend: a /shutdown with no caller key (401, the
+    middleware) or an agent's or a job's key (403, the handler) disconnects nothing and
+    starts no exit."""
     monkeypatch.setenv("SWARMAI_MODE", mode)
-    resp = TestClient(main.app).post("/shutdown")
+    c = TestClient(main.app)
+    assert c.post("/shutdown").status_code == 401
+    job = caller_identity.issue_job("shutdown-test")
+    try:
+        for key in (caller_identity.agent_key("sess-shutdown-test"), job):
+            resp = c.post("/shutdown", headers={caller_identity.HEADER: key})
+            assert resp.status_code == 403, resp.text
+    finally:
+        caller_identity.revoke(job)
+    main.session_registry.disconnect_all.assert_not_awaited()
+    assert calls == []
+
+
+@pytest.mark.parametrize("caller", [caller_identity.SYSTEM, caller_identity.NONE,
+                                    caller_identity.Caller("agent", "s")])
+async def test_the_handler_refuses_a_caller_that_is_not_the_person(monkeypatch, calls, caller):
+    monkeypatch.setenv("SWARMAI_MODE", "subprocess")
+    resp = await main.shutdown(_request(caller))
     assert resp.status_code == 403
+    assert resp.background is None
     main.session_registry.disconnect_all.assert_not_awaited()
     assert calls == []
 

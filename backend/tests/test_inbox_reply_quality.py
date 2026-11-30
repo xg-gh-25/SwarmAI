@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from core.inbox import caller, runner, store, triage
+from core.inbox import runner, store, triage
 from core.inbox.models import Candidate, ItemState, Lane, SourceCategory, TriageResult
 from core.inbox.prompts import TRIAGE_SYSTEM
 from core.inbox.sources.mail import is_automated_address
@@ -82,7 +82,6 @@ async def env(monkeypatch):
     await fx.clear()
     fake = fx.install(fx.FakeSource())
     await fx.add_source()
-    monkeypatch.setattr(caller, "check_caller", lambda client, server: 4242)
     answers: dict = {"lane": Lane.REPLY}
 
     async def fake_triage(candidates, context):
@@ -148,12 +147,12 @@ async def test_to_aware_moves_the_thread_and_teaches_triage(env):
     fake, http, answers = env
     a = await _put("a", thread=1, minutes=0)
     b = await _put("b", thread=1, minutes=5)
-    r = await http.post(f"/api/inbox/items/{b['id']}/action", json={"action": "to_aware"}, headers=fx.UA)
+    r = await http.post(f"/api/inbox/items/{b['id']}/action", json={"action": "to_aware"})
     assert r.status_code == 200 and r.json()["lane"] == "aware"
     assert (await db.inbox_get_item(a["id"]))["lane"] == "aware", "the whole thread moves"
     fb = await db.inbox_recent_feedback("s1")
     assert [(f["action"], f["from_lane"], f["to_lane"]) for f in fb] == [("relane", "reply", "aware")]
-    again = await http.post(f"/api/inbox/items/{b['id']}/action", json={"action": "to_aware"}, headers=fx.UA)
+    again = await http.post(f"/api/inbox/items/{b['id']}/action", json={"action": "to_aware"})
     assert again.status_code == 409, "only an item waiting on a reply can move"
     fake.messages = [fx.msg("n", thread=9)]
     await runner.pull_source(await _source())
@@ -164,7 +163,7 @@ async def test_handled_elsewhere_teaches_triage_nothing(env):
     """A dismiss means the person answered outside the Inbox: it is no lane correction."""
     fake, http, answers = env
     a = await _put("a")
-    await http.post(f"/api/inbox/items/{a['id']}/action", json={"action": "dismiss"}, headers=fx.UA)
+    await http.post(f"/api/inbox/items/{a['id']}/action", json={"action": "dismiss"})
     fake.messages = [fx.msg("n", thread=9)]
     await runner.pull_source(await _source())
     assert answers["examples"] == ()
@@ -199,7 +198,7 @@ async def test_mute_without_a_sender_moves_no_other_item(env):
     _fake, http, _ = env
     a = await _put("a", thread=1, author="")
     b = await _put("b", thread=2, author="")
-    r = await http.post(f"/api/inbox/items/{a['id']}/action", json={"action": "mute_sender"}, headers=fx.UA)
+    r = await http.post(f"/api/inbox/items/{a['id']}/action", json={"action": "mute_sender"})
     assert r.status_code == 200 and r.json()["lane"] == "aware"
     assert (await db.inbox_get_item(b["id"]))["lane"] == "reply", "an authorless row is nobody's"
     assert store.quiet_senders(await _source()) == frozenset()
@@ -213,7 +212,7 @@ async def test_proposed_drafts_are_one_row_each(env):
     rows = (await http.get("/api/inbox/items?lane=proposed")).json()
     assert [r["id"] for r in rows] == [b["id"], a["id"]] and [r["thread_count"] for r in rows] == [1, 1]
     assert (await http.get("/api/inbox/counts")).json()["proposed"] == 2
-    await http.post(f"/api/inbox/items/{b['id']}/action", json={"action": "dismiss"}, headers=fx.UA)
+    await http.post(f"/api/inbox/items/{b['id']}/action", json={"action": "dismiss"})
     assert (await db.inbox_get_item(a["id"]))["state"] == "open", "the unseen draft is not swept"
 
 
@@ -254,7 +253,7 @@ async def test_mute_sender_moves_the_sender_and_is_remembered(env):
     c = await _put("c", thread=3, author="U_PRIYA")
     await db.inbox_update_item(b["id"], store.ts(store.now()), state="snoozed",
                                snooze_until="2999-01-01T00:00:00.000000+00:00")
-    r = await http.post(f"/api/inbox/items/{a['id']}/action", json={"action": "mute_sender"}, headers=fx.UA)
+    r = await http.post(f"/api/inbox/items/{a['id']}/action", json={"action": "mute_sender"})
     assert r.status_code == 200
     assert (await db.inbox_get_item(a["id"]))["lane"] == "aware"
     moved = await db.inbox_get_item(b["id"])
@@ -263,7 +262,7 @@ async def test_mute_sender_moves_the_sender_and_is_remembered(env):
     assert store.quiet_senders(await _source()) == frozenset({"u_bot"})
     sources = (await http.get("/api/inbox/sources")).json()
     assert [s["options"].get("quiet_senders") for s in sources if s["id"] == "s1"] == [["u_bot"]]
-    undo = await http.patch("/api/inbox/sources/s1", json={"quiet_senders": []}, headers=fx.UA)
+    undo = await http.patch("/api/inbox/sources/s1", json={"quiet_senders": []})
     assert undo.status_code == 200 and store.quiet_senders(await _source()) == frozenset()
 
 
@@ -273,7 +272,7 @@ async def test_later_covers_the_thread_until_the_chosen_time(env):
     a = await _put("a", thread=1)
     b = await _put("b", thread=1, minutes=2)
     r = await http.post(f"/api/inbox/items/{b['id']}/action",
-                        json={"action": "later", "until": "tomorrow"}, headers=fx.UA)
+                        json={"action": "later", "until": "tomorrow"})
     assert r.json()["state"] == "snoozed"
     for item in (a, b):
         row = await db.inbox_get_item(item["id"])
@@ -300,9 +299,7 @@ async def test_done_many_marks_rows_and_their_threads(env):
     a2 = await _put("a2", thread=1, lane="aware", minutes=1)
     b = await _put("b", thread=2, lane="aware")
     c = await _put("c", thread=3, lane="aware")
-    assert (await http.post("/api/inbox/items/actions", json={"ids": [a2["id"]], "action": "done"})).status_code == 403
-    r = await http.post("/api/inbox/items/actions", json={"ids": [a2["id"], b["id"], "nope"], "action": "done"},
-                        headers=fx.UA)
+    r = await http.post("/api/inbox/items/actions", json={"ids": [a2["id"], b["id"], "nope"], "action": "done"})
     assert r.status_code == 200 and r.json() == {"handled": 3}
     states = {x["id"]: (await db.inbox_get_item(x["id"]))["state"] for x in (a, a2, b, c)}
     assert states == {a["id"]: "done", a2["id"]: "done", b["id"]: "done", c["id"]: "open"}
@@ -315,8 +312,7 @@ async def test_sending_from_a_thread_row_answers_the_whole_conversation(env):
     newer = await _put("n", thread=1, minutes=5)
     other = await _put("x", thread=2, minutes=1)
     sha = (await http.get(f"/api/inbox/items/{newer['id']}/target")).json()["target_sha"]
-    r = await http.post(f"/api/inbox/items/{newer['id']}/send", headers=fx.UA,
-                        json={"text": "done", "target_sha": sha})
+    r = await http.post(f"/api/inbox/items/{newer['id']}/send", json={"text": "done", "target_sha": sha})
     assert r.status_code == 200 and r.json()["status"] == "sent"
     assert (await db.inbox_get_item(newer["id"]))["state"] == "replied"
     assert (await db.inbox_get_item(older["id"]))["state"] == "replied", "the row was the thread"

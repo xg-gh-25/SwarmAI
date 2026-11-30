@@ -98,7 +98,9 @@ class Env:
                 raise OSError("a run could not be read")
             return list(self.decisions)
 
-        def record(run_id, request_id, option_id):
+        def record(run_id, request_id, option_id, by):
+            # the mirror always names who decided (core/swarm_out_decisions)
+            assert by in ("person", "host"), by
             if self.record_error is not None:
                 raise self.record_error
             self.recorded.append((run_id, request_id, option_id))
@@ -131,7 +133,7 @@ class Env:
 
     def answer(self, key, option, sid=SID, **over):
         body = {"request_id": key, "option_id": option, "shown_sha256": self.shown(key)["shown_sha256"],
-                **over}
+                "answered_by": "person", **over}
         _answer(self.store, sid, key, body)
 
     def asks(self):
@@ -375,11 +377,11 @@ def test_a_card_answer_whose_turn_failed_is_delivered_once_the_run_took_it(tmp_p
     env = Env(tmp_path, [_item(pending)])
     env.card(pending)
     key = _key(pending)
-    def failing(session_id, answer, tool_use_id=None, answered_by="person"):
+    def failing(session_id, answer, tool_use_id=None, *, answered_by):
         async def gen():
             yield {"type": "error", "code": "MODEL_ERROR"}
         return gen()
-    env.router.continue_with_answer = failing
+    env.router.answer_in_code = failing
 
     async def go():
         await _pass(env)
@@ -441,7 +443,8 @@ def test_a_rewritten_card_cannot_swap_what_an_option_stands_for(tmp_path):
         a["choice"], b["choice"] = b["choice"], a["choice"]   # "a" now reads "sqlite"
         forged["options"] = [a, b]
         shown = swarm_out._clean_decision(forged, "worker-1")["shown_sha256"]
-        _answer(env.store, SID, key, {"request_id": key, "option_id": "a", "shown_sha256": shown})
+        _answer(env.store, SID, key, {"request_id": key, "option_id": "a", "shown_sha256": shown,
+                                      "answered_by": "person"})
         await _pass(env, n=2)
     _run(go())
     assert env.recorded == [] and env.router.calls == []
@@ -450,7 +453,9 @@ def test_a_rewritten_card_cannot_swap_what_an_option_stands_for(tmp_path):
 
 @pytest.mark.parametrize("over,reason", [({"option_id": "c"}, "no_option"), ({"option_id": None}, "no_option"),
                                          ({"request_id": "dc-other"}, "no_option"),
-                                         ({"shown_sha256": None}, "changed"), ({"shown_sha256": "0" * 64}, "changed")])
+                                         ({"shown_sha256": None}, "changed"), ({"shown_sha256": "0" * 64}, "changed"),
+                                         # a file naming no decider is never read as the person's
+                                         ({"answered_by": None}, "no_option"), ({"answered_by": "agent"}, "no_option")])
 def test_an_answer_that_names_no_option_or_another_card_is_refused(tmp_path, over, reason):
     env = Env(tmp_path, [_item()])
     key = _key()
@@ -653,12 +658,14 @@ def test_host_writes_the_option_and_what_it_showed(monkeypatch):
     for kw, match in (({"option_id": "b", "shown_sha256": "0" * 64}, "changed"),
                       ({"option_id": "c", "shown_sha256": shown}, "options")):
         with pytest.raises(swarm_out.SwarmOutError, match=match):
-            asyncio.run(swarm_out.answer("h1", SID, "dc-abc", **kw))
-    asyncio.run(swarm_out.answer("h1", SID, "dc-abc", option_id="b", shown_sha256=shown))
+            asyncio.run(swarm_out.answer("h1", SID, "dc-abc", answered_by="person", **kw))
+    asyncio.run(swarm_out.answer("h1", SID, "dc-abc", option_id="b", shown_sha256=shown, answered_by="person"))
     body = json.loads(s3.objects[f"bridge/worker-1/answer/{SID}/dc-abc.json"])
     assert (body["request_id"], body["option_id"], body["shown_sha256"]) == ("dc-abc", "b", shown)
+    assert body["answered_by"] == "person"
     with pytest.raises(swarm_out.SwarmOutError, match="already answered"):
-        asyncio.run(swarm_out.answer("h1", SID, "dc-abc", option_id="a", shown_sha256=shown))
+        asyncio.run(swarm_out.answer("h1", SID, "dc-abc", option_id="a", shown_sha256=shown,
+                                     answered_by="person"))
 
 
 @pytest.mark.parametrize("entries,closed", [([], False), ([_entry()], True), ([_entry(truncated=True)], False),
@@ -669,7 +676,8 @@ def test_host_refuses_an_answer_to_a_decision_it_cannot_answer(monkeypatch, entr
         s3.objects[f"bridge/worker-1/closed/{SID}/dc-abc.json"] = b'{"why": "answer_refused"}'
     shown = swarm_out._clean_decision(entries[0], "worker-1")["shown_sha256"] if entries else None
     with pytest.raises(swarm_out.SwarmOutError):
-        asyncio.run(swarm_out.answer("h1", SID, "dc-abc", option_id="b", shown_sha256=shown))
+        asyncio.run(swarm_out.answer("h1", SID, "dc-abc", option_id="b", shown_sha256=shown,
+                                     answered_by="person"))
     assert not [k for k in s3.objects if "/answer/" in k]
 
 
@@ -712,7 +720,8 @@ def test_e2e_no_card_the_host_pick_lands_on_the_run(real_run, tmp_path):
         entry = next(e for e in json.loads(store.objects[SNAP])["decisions"] if e["request_id"] == key)
         shown = swarm_out._clean_decision(entry, "worker-1")["shown_sha256"]
         store.put(f"bridge/worker-1/answer/{OWNER}/{key}.json",
-                  json.dumps({"request_id": key, "option_id": "b", "shown_sha256": shown}).encode())
+                  json.dumps({"request_id": key, "option_id": "b", "shown_sha256": shown,
+                              "answered_by": "person"}).encode())
         await bridge.tick()
         for _ in range(50):
             await asyncio.sleep(0.01)
@@ -733,7 +742,7 @@ def test_e2e_card_open_the_delivered_pick_is_recorded_by_the_card_path(real_run)
     option = next(o for o in pending["decision"]["options"] if o["id"] == "a")
     delivered = {question: decision_protocol._label(option)}   # what the bridge sends the card
     # the ask gate passes a person's card answer to record_card_answer (security_hooks)
-    recorded = pipeline_human.record_card_answer(OWNER, delivered)
+    recorded = pipeline_human.record_card_answer(OWNER, delivered, "person")
     assert recorded == [{"run_id": "run_e2e1", "request_id": "q1", "option_id": "a"}]
     assert _human_answers(engine) == [{"request_id": "q1", "option_id": "a"}]
 

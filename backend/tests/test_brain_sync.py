@@ -272,7 +272,10 @@ def hive_app(tmp_path, monkeypatch):
     async def refresh(w):
         refreshed.append(w)
     monkeypatch.setattr(hb, "refresh_skills", refresh)
+    from core.caller_identity import HIVE
+    from tests.caller_helpers import with_caller
     app = FastAPI()
+    with_caller(app, HIVE)       # hive.serve.brain_*: the Host's call (core/caller_policy)
     app.include_router(hb.router, prefix="/api/hive")
     return app, ws, refreshed, hb
 

@@ -14,6 +14,15 @@ import pytest
 from fastapi import HTTPException
 
 
+from types import SimpleNamespace
+
+from tests.caller_helpers import PERSON
+
+#: the request a route function called directly is given: the person's (what
+#: ``CallerIdentityMiddleware`` puts on ``request.state.caller``)
+PERSON_HTTP = SimpleNamespace(state=SimpleNamespace(caller=PERSON))
+
+
 @pytest.fixture
 def api_ws(tmp_path, monkeypatch):
     from routers import workspace_api
@@ -46,7 +55,7 @@ def test_a_file_goes_to_the_os_trash(api_ws):
     api, ws, trashed, bin_dir = api_ws
     note = ws / "Scratch" / "draft.txt"
     note.write_text("draft\n", encoding="utf-8")
-    result = asyncio.run(api.trash_item(api.FolderDeleteRequest(path="Scratch/draft.txt")))
+    result = asyncio.run(api.trash_item(api.FolderDeleteRequest(path="Scratch/draft.txt"), http=PERSON_HTTP))
     assert result["trashed"] is True
     assert not note.exists()
     assert trashed == [str(note.resolve())]
@@ -58,7 +67,7 @@ def test_a_folder_goes_to_the_os_trash(api_ws):
     folder = ws / "Scratch" / "old"
     folder.mkdir()
     (folder / "a.txt").write_text("a\n", encoding="utf-8")
-    asyncio.run(api.trash_item(api.FolderDeleteRequest(path="Scratch/old")))
+    asyncio.run(api.trash_item(api.FolderDeleteRequest(path="Scratch/old"), http=PERSON_HTTP))
     assert not folder.exists() and trashed == [str(folder.resolve())]
 
 
@@ -67,7 +76,7 @@ def test_a_path_outside_the_workspace_is_refused(api_ws, tmp_path):
     outside = tmp_path / "outside.txt"
     outside.write_text("keep\n", encoding="utf-8")
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(api.trash_item(api.FolderDeleteRequest(path="../outside.txt")))
+        asyncio.run(api.trash_item(api.FolderDeleteRequest(path="../outside.txt"), http=PERSON_HTTP))
     assert 400 <= exc.value.status_code < 500
     assert outside.exists() and trashed == []
 
@@ -81,5 +90,5 @@ def test_a_trash_failure_is_reported_not_deleted(api_ws, monkeypatch):
         raise OSError("no trash here")
     monkeypatch.setattr(api, "send2trash", failing, raising=False)
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(api.trash_item(api.FolderDeleteRequest(path="Scratch/stuck.txt")))
+        asyncio.run(api.trash_item(api.FolderDeleteRequest(path="Scratch/stuck.txt"), http=PERSON_HTTP))
     assert exc.value.status_code == 500 and note.exists()

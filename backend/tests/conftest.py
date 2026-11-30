@@ -649,16 +649,22 @@ def _cleanup_test_db():
 
 @pytest.fixture
 def client() -> Generator[TestClient, None, None]:
+    """The full app as the desktop app calls it: every request carries the person key
+    (core/caller_identity.py; a write without a credential is 401)."""
     from main import app
-    with TestClient(app) as test_client:
+    from core import caller_identity
+    with TestClient(app, headers={caller_identity.HEADER: caller_identity.start_person()}) as test_client:
         yield test_client
 
 
 @pytest.fixture
 async def async_client() -> AsyncGenerator[AsyncClient, None]:
+    """As ``client``, async: the requests carry the person key."""
     from main import app
+    from core import caller_identity
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with AsyncClient(transport=transport, base_url="http://test",
+                           headers={caller_identity.HEADER: caller_identity.start_person()}) as ac:
         yield ac
 
 

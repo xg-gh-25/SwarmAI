@@ -1,10 +1,10 @@
 import axios from 'axios';
 import i18next from 'i18next';
-import type { AxiosError, AxiosResponse } from 'axios';
+import type { AxiosError, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import type { ErrorResponse, RateLimitErrorResponse } from '../types';
 import { ErrorCodes } from '../types';
 import { getApiBaseUrl } from './tauri';
-import { callerKeyHeader } from './callerKey';
+import { CALLER_KEY_HEADER, callerKeyHeader, isCallerKeyRefusal, isDaemonUrl, isUnsafeMethod, keyForRetry } from './callerKey';
 
 // ---------------------------------------------------------------------------
 // Global rate-limit registration callback
@@ -31,10 +31,15 @@ const api = axios.create();
 //   Desktop (Tauri):  http://localhost:{port}/api
 //   Hive (browser):   /api  (same-origin, Caddy reverse-proxies)
 //   Dev (Vite):       http://localhost:8000/api
+/** The absolute URL of a request (``config.baseURL`` is set by the request interceptor). */
+function fullUrl(config: InternalAxiosRequestConfig): string {
+  return /^https?:/i.test(config.url ?? '') ? (config.url as string) : `${config.baseURL ?? ''}${config.url ?? ''}`;
+}
+
 api.interceptors.request.use((config) => {
   config.baseURL = `${getApiBaseUrl()}/api`;
   // the person's caller key on writes to the daemon (services/callerKey.ts)
-  const url = /^https?:/i.test(config.url ?? '') ? (config.url as string) : `${config.baseURL}${config.url ?? ''}`;
+  const url = fullUrl(config);
   for (const [name, value] of Object.entries(callerKeyHeader(config.method, url))) {
     config.headers[name] = value;
   }
@@ -223,10 +228,29 @@ export class ApiError extends Error {
   }
 }
 
+/** A request config marked once it was sent again after a caller-key refusal. */
+type RetriableConfig = InternalAxiosRequestConfig & { _callerKeyRetried?: boolean };
+
+/** A write the daemon refused for want of a valid caller key, sent again once with a fresh
+ *  key (services/callerKey.ts keyForRetry); null when it is not such a write or has no key. */
+async function retryWithFreshKey(error: AxiosError): Promise<AxiosResponse | null> {
+  const config = error.config as RetriableConfig | undefined;
+  if (!config || config._callerKeyRetried) return null;
+  if (!isCallerKeyRefusal(error.response?.status, error.response?.data)) return null;
+  if (!isUnsafeMethod(config.method) || !isDaemonUrl(fullUrl(config))) return null;
+  const sent = config.headers?.[CALLER_KEY_HEADER];
+  const key = await keyForRetry(typeof sent === 'string' && sent ? sent : null);
+  if (!key) return null;
+  config._callerKeyRetried = true;
+  return api.request(config); // the request interceptor adds the fresh key
+}
+
 // Response interceptor with enhanced error handling
 api.interceptors.response.use(
   (response: AxiosResponse) => response,
-  (error: AxiosError) => {
+  async (error: AxiosError) => {
+    const retried = await retryWithFreshKey(error);
+    if (retried) return retried;
     const parsedError = parseApiError(error);
     const statusCode = error.response?.status || 500;
 

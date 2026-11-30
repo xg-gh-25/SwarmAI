@@ -13,8 +13,9 @@ What is tested, one question per test:
   corpus or a whole-document unit refused, and does ``withdraw`` refuse ``carried_by``
   without the person's words or for any actor but the person?
 - does the run owner gate hand this session's id to the command, deny it from a sub-agent
-  or when it sets the session variables itself, leave a read or a test run of it alone,
-  and still deny a direct call of the redaction route, pointing to the command?
+  or when it sets the session variables itself, and leave a read or a test run of it alone?
+  (A direct call of the redaction route is the route's to refuse, from the caller
+  credential: core.caller_identity.require_person.)
 - does the product rule text name the command?
 Methodology: a temp workspace and app data dir with a Brain document and the CDF store;
 the person's message is the session input the command reads (session_inputs is replaced
@@ -274,14 +275,6 @@ def test_the_gate_hands_the_session_and_denies_the_rest():
                 "python -m pytest tests/test_knowledge_withdraw.py -q"):
         out = _gate_decision(cmd)
         assert out.get("decision") == "approve" or "updatedInput" not in out.get("hookSpecificOutput", {}), cmd
-
-    # a direct call of the redaction route stays the person's, and the refusal names the command
-    for cmd in ("curl -s -X POST http://127.0.0.1:18321/api/ingestion/redact -H 'X-Swarm-User-Action: redact' "
-                f"-d '{{\"anchor\": \"{ANCHOR}\", \"reason\": \"x\"}}'",
-                "python -c \"import httpx; httpx.post('http://localhost:18321/api/ingestion/redact')\""):
-        out = _gate_decision(cmd)["hookSpecificOutput"]
-        assert out["permissionDecision"] == "deny"
-        assert "scripts.knowledge_withdraw" in out["permissionDecisionReason"]
 
 
 def test_the_rule_text_names_the_command():

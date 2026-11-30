@@ -24,7 +24,8 @@ import {
 const SID = 'hive-sess-1';
 const OTHER = 'local-sess-9';
 const PREFIX = `/swarm-out/remote/${SID}`;
-const WRITE_HEADERS = { 'Content-Type': 'application/json', 'X-Swarm-User-Action': '1' };
+// the Host proxy requires a JSON content type on a write; nothing else (no X-Swarm-User-Action)
+const WRITE_HEADERS = { 'Content-Type': 'application/json' };
 
 const get = vi.spyOn(api, 'get');
 const post = vi.spyOn(api, 'post');
@@ -76,6 +77,7 @@ describe('which session is remote', () => {
     expect(remotePath(OTHER, '/chat/stream')).toBe('/chat/stream');
     expect(remotePath(undefined, '/chat/stream')).toBe('/chat/stream');
     expect(remoteWrite(SID)).toEqual({ headers: WRITE_HEADERS });
+    expect(remoteWrite(SID)?.headers).not.toHaveProperty('X-Swarm-User-Action');
     expect(remoteWrite(OTHER)).toBeNull();
   });
 });

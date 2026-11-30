@@ -15,7 +15,9 @@ Public symbols:
 import asyncio
 import json
 import logging
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from core.caller_policy import person_only
 
 from config import get_app_data_dir
 from core.app_config_manager import AppConfigManager, DEFAULT_CONFIG, SECRET_KEYS
@@ -312,7 +314,7 @@ async def list_bedrock_models():
         }
 
 
-@router.put("")
+@router.put("", dependencies=[Depends(person_only("changing the app's settings"))])
 async def update_app_configuration(request: Request):
     """Update application configuration (partial update, generic dict).
 

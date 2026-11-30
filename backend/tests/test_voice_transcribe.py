@@ -192,7 +192,7 @@ class TestTranscribeEndpoint:
     def test_endpoint_rejects_no_file(self):
         """POST without audio file returns 400."""
         from main import app
-        client = TestClient(app)
+        client = TestClient(app, headers=_PERSON)
         response = client.post("/api/chat/transcribe")
         assert response.status_code in (400, 422)
 
@@ -200,7 +200,7 @@ class TestTranscribeEndpoint:
     def test_endpoint_accepts_audio(self):
         """POST with valid audio file returns transcript JSON."""
         from main import app
-        client = TestClient(app)
+        client = TestClient(app, headers=_PERSON)
         wav_data = _create_minimal_wav(sample_rate=16000, duration_s=1.0)
 
         with _mock_transcribe_streaming("hello from endpoint"):
@@ -309,7 +309,7 @@ class TestEndpointValidation:
     def test_endpoint_rejects_text_field(self):
         """Sending audio as text field (not file) should return 400."""
         from main import app
-        client = TestClient(app)
+        client = TestClient(app, headers=_PERSON)
         response = client.post(
             "/api/chat/transcribe",
             data={"audio": "not-a-file"},
@@ -321,6 +321,15 @@ class TestEndpointValidation:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def _person_headers() -> dict:
+    """The App's caller key: a write without one is refused (401)."""
+    from core import caller_identity
+    return {caller_identity.HEADER: caller_identity.start_person()}
+
+
+_PERSON = _person_headers()
+
 
 def _create_minimal_wav(sample_rate: int = 16000, duration_s: float = 0.1) -> bytes:
     """Create a minimal valid WAV file with silence."""

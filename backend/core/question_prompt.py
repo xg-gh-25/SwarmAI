@@ -37,7 +37,7 @@ def question_block(event: dict) -> Optional[dict]:
 
 
 async def record_answer(session_id: str, tool_use_id: str, answer_json: str,
-                        answered_by: Optional[str] = None) -> bool:
+                        answered_by: str) -> bool:
     """Write the answers (the JSON the answer endpoint sends on) onto the block, with who
     gave them (``person`` / ``host``; the Swarm Out result counts it)."""
     try:

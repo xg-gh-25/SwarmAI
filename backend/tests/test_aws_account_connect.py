@@ -32,7 +32,6 @@ from core.app_config_manager import AppConfigManager
 from hive import accounts as ha
 
 A, B = "111111111111", "222222222222"
-UA = {"X-Swarm-User-Action": "test"}
 
 
 @pytest.fixture
@@ -137,8 +136,10 @@ def test_remediation_names_the_new_sources(cfg, source, method):
 
 @pytest.fixture
 async def client():
+    from core import caller_identity
     from main import app
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           headers={caller_identity.HEADER: caller_identity.start_person()}) as c:
         yield c
 
 
@@ -158,14 +159,21 @@ async def _hive_in_swarmai_row():
 
 
 @pytest.mark.asyncio
-async def test_the_route_needs_the_app_header(client, cfg, sts):
-    assert (await client.post("/api/aws-account/connect", json={"candidate": ADA})).status_code == 403
+async def test_the_route_is_the_persons(client, cfg, sts):
+    """Connecting is the person's change: an agent's or a job's key is refused, nothing changes."""
+    from core import caller_identity
+    aa.save_record(None)
+    for key in (caller_identity.agent_key("sess-connect"), caller_identity.issue_job("job-connect")):
+        r = await client.post("/api/aws-account/connect", json={"candidate": ADA},
+                              headers={caller_identity.HEADER: key})
+        assert r.status_code == 403
+    assert aa.get_record() is None
 
 
 @pytest.mark.asyncio
 async def test_a_mismatch_answers_with_both_accounts(client, cfg, sts):
     sts["Account"] = B
-    r = await client.post("/api/aws-account/connect", json={"candidate": ADA}, headers=UA)
+    r = await client.post("/api/aws-account/connect", json={"candidate": ADA})
     assert r.status_code == 409
     assert r.json()["detail"] | {} == {**r.json()["detail"], "expected": A, "actual": B}
 
@@ -176,12 +184,12 @@ async def test_changing_with_hives_asks_then_keeps_them(client, cfg, sts, monkey
     await _hive_in_swarmai_row()
     sts["Account"] = B
     r = await client.post("/api/aws-account/connect",
-                          json={"candidate": {**ADA, "account_id": B}}, headers=UA)
+                          json={"candidate": {**ADA, "account_id": B}})
     assert r.status_code == 409 and r.json()["detail"]["kind"] == "old_hives"
     assert [h["id"] for h in r.json()["detail"]["hives"]] == ["h1"] and r.json()["detail"]["can_keep"]
     assert aa.get_record()["account_id"] == A                    # nothing changed yet
     r = await client.post("/api/aws-account/connect", json={
-        "candidate": {**ADA, "account_id": B}, "old_hives": "keep"}, headers=UA)
+        "candidate": {**ADA, "account_id": B}, "old_hives": "keep"})
     assert r.status_code == 200 and aa.get_record()["account_id"] == B
     async with aiosqlite.connect(str(_db())) as c:
         ref = (await (await c.execute("SELECT account_ref FROM hive_instances WHERE id='h1'")).fetchone())[0]
@@ -206,14 +214,14 @@ async def test_every_sign_in_method_can_be_kept(client, cfg, sts, monkeypatch):
     aa.save_record({**ADA, "source": "keys", "keys_id": "AKIAOLD", "account_id": A, "ada": None})
     await _hive_in_swarmai_row()
     r = await client.post("/api/aws-account/connect", json={
-        "candidate": {**ADA, "account_id": A}, "old_hives": "keep"}, headers=UA)
+        "candidate": {**ADA, "account_id": A}, "old_hives": "keep"})
     assert r.status_code == 200                                   # same account: no question
     aa.save_record({**ADA, "source": "keys", "keys_id": "AKIAOLD", "account_id": A, "ada": None})
     sts["Account"] = B
-    r = await client.post("/api/aws-account/connect", json={"candidate": {**ADA, "account_id": B}}, headers=UA)
+    r = await client.post("/api/aws-account/connect", json={"candidate": {**ADA, "account_id": B}})
     assert r.status_code == 409 and r.json()["detail"]["can_keep"] is True
     r = await client.post("/api/aws-account/connect", json={
-        "candidate": {**ADA, "account_id": B}, "old_hives": "keep"}, headers=UA)
+        "candidate": {**ADA, "account_id": B}, "old_hives": "keep"})
     assert r.status_code == 200 and aa.get_record()["account_id"] == B
     (kept,) = await ha.kept_records(_db())
     assert kept["keys_id"] == "AKIAOLD"                           # its own key pair, not the new one
@@ -232,7 +240,7 @@ async def test_the_hive_rows_account_decides_not_only_the_record(client, cfg, st
     aa.save_record(None)                                          # no record for A
     sts["Account"] = B
     r = await client.post("/api/aws-account/connect", json={
-        "candidate": {**ADA, "account_id": B}, "old_hives": "keep"}, headers=UA)
+        "candidate": {**ADA, "account_id": B}, "old_hives": "keep"})
     assert r.status_code == 409 and r.json()["detail"]["can_keep"] is False
     assert aa.get_record() is None                                # nothing adopted A's Hives
 
@@ -248,7 +256,7 @@ async def test_a_failed_commit_puts_the_hives_back(client, cfg, sts, monkeypatch
     monkeypatch.setattr(aa, "commit", boom)
     with pytest.raises(RuntimeError):
         await client.post("/api/aws-account/connect", json={
-            "candidate": {**ADA, "account_id": B}, "old_hives": "keep"}, headers=UA)
+            "candidate": {**ADA, "account_id": B}, "old_hives": "keep"})
     async with aiosqlite.connect(str(_db())) as c:
         ref = (await (await c.execute("SELECT account_ref FROM hive_instances WHERE id='h1'")).fetchone())[0]
         kept = (await (await c.execute("SELECT COUNT(*) FROM hive_accounts WHERE auth_method='record'")).fetchone())[0]
@@ -265,7 +273,7 @@ async def test_only_the_sign_ins_still_used_are_kept_after_a_commit(client, cfg,
     await _hive_in_swarmai_row()
     sts["Account"] = B
     r = await client.post("/api/aws-account/connect", json={
-        "candidate": {**ADA, "account_id": B}, "old_hives": "keep"}, headers=UA)
+        "candidate": {**ADA, "account_id": B}, "old_hives": "keep"})
     assert r.status_code == 200
     (records,) = seen
     assert [x["account_id"] for x in records] == [B, A]           # the new record, the kept one
@@ -285,7 +293,7 @@ async def test_one_connect_at_a_time(client, cfg, sts, monkeypatch):
         inside["n"] -= 1
         return real(cand)
     monkeypatch.setattr(aa, "verify_candidate", slow)
-    await asyncio.gather(*(client.post("/api/aws-account/connect", json={"candidate": ADA}, headers=UA)
+    await asyncio.gather(*(client.post("/api/aws-account/connect", json={"candidate": ADA})
                            for _ in range(3)))
     assert inside["max"] == 1
 

@@ -227,20 +227,14 @@ def test_the_card_is_not_conversation():
 
 def test_a_non_owner_channel_session_is_refused(monkeypatch, capsys, tmp_path):
     from core.knowledge_cli import RESTRICTED_ENV
-    from core.security_hooks import create_file_access_permission_handler, owner_command_denial
+    from core.security_hooks import create_file_access_permission_handler
     from scripts import swarm_out as cli
     monkeypatch.setenv(RESTRICTED_ENV, "1")
     for argv in (["runs"], ["hives"], ["dispatch", "--title", "t", "--brain", "B", "--task", "x", "--execution", "native",
                                        "--returns", "answer", "--acceptance", "a", "--revision", "r"]):
         assert cli.main(argv) == 1 and "only available to the owner" in capsys.readouterr().out
-    for c in ('"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --brain B',
-              "curl -s http://127.0.0.1:18321/api/swarm-out/dispatch -d @x",
-              "python -m scripts.swa''rm_out runs"):
-        assert owner_command_denial(c) == "Swarm Out is only available to the owner"
-    assert owner_command_denial("git status") is None
-    channel = create_file_access_permission_handler([str(tmp_path)], [], deny_knowledge=True)
-    res = asyncio.run(channel("Bash", {"command": '"$SWARM_BACKEND_BIN" py -m scripts.swarm_out runs'}, {}))
-    assert res["behavior"] == "deny" and "owner" in res["message"]
+    # the routes refuse a restricted session's caller key (middleware/caller_identity.py);
+    # the hook no longer denies the command by its text
     owner = create_file_access_permission_handler([str(tmp_path)])
     assert asyncio.run(owner("Bash", {"command": '"$SWARM_BACKEND_BIN" py -m scripts.swarm_out runs'}, {}))["behavior"] == "allow"
 

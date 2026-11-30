@@ -151,16 +151,18 @@ class DecisionMirror:
 
     def __init__(self, hive: str, store, router: Callable[[], Any], key_re,
                  decisions: Optional[Callable[[], list]] = None,
-                 record_decision: Optional[Callable[[str, str, str], Any]] = None):
+                 record_decision: Optional[Callable[[str, str, str, str], Any]] = None):
         from . import pipeline_human
         self.hive = hive
         self.store = store
         self._router = router
         self._key_re = key_re
         self._decisions = decisions or pipeline_human.pending_decisions
+        # who answered is the Host's word, from the bridge file it wrote (person / host):
+        # no HTTP request is involved, so the in-code entry takes the label
         self._record = record_decision or (
-            lambda run_id, request_id, option_id, by="person": pipeline_human.answer_from_dashboard(
-                run_id, request_id, option_id, source="swarm_out", by=by))
+            lambda run_id, request_id, option_id, by: pipeline_human.answer_from_host(
+                run_id, request_id, option_id, by=by))
         self.prefix = f"bridge/{hive}/"
         self._items: dict[str, dict[str, Any]] = {}   # key -> the run's pending decision
         self._cards: dict[str, tuple[str, str]] = {}  # key -> (board key, card question)
@@ -285,7 +287,8 @@ class DecisionMirror:
         except ValueError:
             ans = None
         option = ans.get("option_id") if isinstance(ans, dict) and ans.get("request_id") == key else None
-        by = ans.get("answered_by", "person") if isinstance(ans, dict) else None
+        # a file that names nobody is not delivered (a missing decider never reads as the person)
+        by = ans.get("answered_by") if isinstance(ans, dict) else None
         if not isinstance(option, str) or option not in {o["id"] for o in entry["options"]} \
                 or by not in ("person", "host"):
             why, code = "names no option of the waiting decision", "no_option"
@@ -377,10 +380,13 @@ class DecisionMirror:
         sid = str(d["session_id"])
         option = next(o for o in d["decision"]["options"] if o.get("id") == option_id)
         card = None if key in self._no_card else self._cards.get(key)
-        by = self._by.get(key, "person")
+        by = self._by.get(key)
+        if by not in ("person", "host"):
+            await self._refuse(key, "no_option")
+            return
         if card:
             card_key, asked = card
-            ok = await self._drain(self._router().continue_with_answer(
+            ok = await self._drain(self._router().answer_in_code(
                 sid, json.dumps({asked: decision_protocol._label(option)}, ensure_ascii=False),
                 tool_use_id=card_key, answered_by=by))
             if ok:
@@ -390,7 +396,7 @@ class DecisionMirror:
             return
         try:
             args = (str(d.get("run_id")), str(d["decision"].get("request_id")), option_id)
-            await asyncio.to_thread(self._record, *args, *(("host",) if by == "host" else ()))
+            await asyncio.to_thread(self._record, *args, by)
         except EngineError as e:
             # the run refuses it: it moved on, or another answer came first
             logger.warning("swarm_out_decisions: the run refused %s (%s)", key, e)

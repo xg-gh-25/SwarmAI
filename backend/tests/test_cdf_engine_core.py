@@ -8,9 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import sqlite3
-import stat
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -270,23 +268,6 @@ class TestBackupAndSafety:
         assert classify_store(Path("/any/data/ingestion.db")) is StoreClass.IRREPLACEABLE
 
 class TestWakeAndCli:
-    def test_wake_credential_and_mode(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
-        from core.ingestion.wake import authenticate, install_owner_event, uninstall_owner_event
-
-        loop = asyncio.new_event_loop()
-        event = asyncio.Event()
-        credential = install_owner_event(event, loop)
-        try:
-            assert authenticate("127.0.0.1", credential)
-            assert authenticate("::1", credential)
-            assert not authenticate("127.0.0.1", "wrong")
-            assert not authenticate("10.0.0.1", credential)
-            assert stat.S_IMODE(os.stat(tmp_path / "state" / "ingestion_wake.key").st_mode) == 0o600
-        finally:
-            uninstall_owner_event()
-            loop.close()
-
     def test_cli_wait_never_imports_worker(self, tmp_path, monkeypatch, capsys):
         """The ingest CLI only enqueues (S1) and polls; it never runs the worker."""
         monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))

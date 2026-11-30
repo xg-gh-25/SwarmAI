@@ -1499,9 +1499,12 @@ class SwarmWorkspaceManager:
 
     async def migrate_project_to_six_section(
         self, project_name: str, workspace_path: str = None,
-        internal: bool = False,
+        internal: bool = False, *, actor: str,
     ) -> dict:
         """Backfill an EXISTING project to the six-section canonical structure.
+
+        *actor* (required): who the governed moves are journaled for (an agent running
+        the s_project-manager skill passes ``agent``; never the person's ``user``).
 
         ``internal=True`` also copies the internal Brazil/CRUX toolchain skills +
         the no_git_push gate (for a repo-bound internal DDD like AIDLC).
@@ -1644,8 +1647,9 @@ class SwarmWorkspaceManager:
                     # A governed doc moves as two journaled edits (create, then
                     # delete), so the baseline follows it and nothing writes a
                     # governed file outside governed_edit (CDF §3.2).
-                    apply_user_edit(new, old.read_bytes(), expected_revision=revision_of(new))
-                    apply_user_edit(old, None, expected_revision=revision_of(old))
+                    apply_user_edit(new, old.read_bytes(), expected_revision=revision_of(new),
+                                    actor=actor)
+                    apply_user_edit(old, None, expected_revision=revision_of(old), actor=actor)
                 else:
                     shutil.move(str(old), str(new))
                 moved.append(label)
@@ -2619,7 +2623,7 @@ class SwarmWorkspaceManager:
     # ── Project CRUD ─────────────────────────────────────────────────────
 
     async def create_project(
-        self, project_name: str, workspace_path: str = None, source: str = "user",
+        self, project_name: str, workspace_path: str = None, *, source: str,
         assets: "Optional[list[str]]" = None,
     ) -> dict:
         """Create a new project under Projects/.
@@ -2736,7 +2740,8 @@ class SwarmWorkspaceManager:
         self,
         project_id: str,
         updates: dict,
-        source: str = "user",
+        *,
+        source: str,
         workspace_path: str = None,
     ) -> dict:
         """Update project metadata and record change in update_history.
@@ -2823,7 +2828,7 @@ class SwarmWorkspaceManager:
             if renaming:
                 await self._atomic_rename_project(
                     project_id, project_dir, metadata, new_name,
-                    old_name, workspace_path, original_metadata,
+                    old_name, workspace_path, original_metadata, actor=source,
                 )
             else:
                 await anyio.to_thread.run_sync(
@@ -2841,6 +2846,8 @@ class SwarmWorkspaceManager:
         old_name: str,
         workspace_path: str,
         original_metadata: dict,
+        *,
+        actor: str,
     ) -> None:
         """Perform an atomic rename: write metadata, rename dir, revert on failure.
 
@@ -2853,6 +2860,7 @@ class SwarmWorkspaceManager:
             workspace_path: Expanded workspace root path.
             original_metadata: Snapshot of metadata before any updates,
                 used to fully revert on rename failure.
+            actor: Who renames it, for the governed journal (``update_project``'s source).
         """
         new_dir = Path(workspace_path) / "Projects" / new_name
 
@@ -2864,7 +2872,7 @@ class SwarmWorkspaceManager:
         # Step 2: Rename directory
         def _rename():
             from core.ingestion.governed_edit import move_tree  # journaled (CDF §3.2)
-            move_tree(project_dir, new_dir)
+            move_tree(project_dir, new_dir, actor=actor)
 
         try:
             await anyio.to_thread.run_sync(_rename)
@@ -2935,7 +2943,7 @@ class SwarmWorkspaceManager:
                     )
 
     async def delete_project(
-        self, project_id: str, workspace_path: str = None
+        self, project_id: str, workspace_path: str = None, *, actor: str
     ) -> bool:
         """Delete a project by UUID.
 
@@ -2995,7 +3003,7 @@ class SwarmWorkspaceManager:
                 owned = brain_teardown.collect(project_dir)
                 from core.ingestion.governed_edit import move_tree  # journaled (CDF §3.2)
                 dest = trash_root / f"{name}-{stamp}"
-                move_tree(project_dir, dest)
+                move_tree(project_dir, dest, actor=actor)
                 brain_teardown.take_away(owned, dest, workspace_path)
                 return name
 

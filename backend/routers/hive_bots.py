@@ -22,10 +22,13 @@ import json
 import logging
 import os
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+
+from core.caller_policy import ops_guard
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+# who may call each route: core/swarm_out_ops, checked from the caller credential
+router = APIRouter(dependencies=[Depends(ops_guard)])
 
 
 def _hive_only() -> None:

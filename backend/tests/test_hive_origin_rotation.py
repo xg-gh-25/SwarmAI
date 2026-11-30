@@ -327,8 +327,10 @@ async def test_rotation_refuses_a_hive_it_cannot_rotate(tmp_path):
 
 @pytest.fixture
 async def client():
+    from core import caller_identity
     from main import app
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           headers={caller_identity.HEADER: caller_identity.start_person()}) as c:
         yield c
 
 

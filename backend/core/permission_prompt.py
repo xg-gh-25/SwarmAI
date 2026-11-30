@@ -12,10 +12,11 @@ backend at read time, never by a stored flag alone:
 
 - ``permission_block(event)``  — the stored block for a ``cmd_permission_request``
   event (the same shape the frontend builds from the event, so the two dedupe).
-- ``note_decision(request_id, decision)`` — the decision is with its hook; until its
-  record lands a reload reads it from here, not as ``expired`` (synchronous).
-- ``record_decision(session_id, request_id, decision)`` — writes ``approve`` /
-  ``deny`` onto the stored block when the user decides.
+- ``note_decision(request_id, decision, by)`` — the decision is with its hook; until its
+  record lands a reload reads it (and who made it) from here, not as ``expired``
+  (synchronous).
+- ``record_decision(session_id, request_id, decision, by)`` — writes ``approve`` /
+  ``deny`` and ``decided_by`` onto the stored block when the person (or the host) decides.
 - ``live_request_ids(unit, session_id)`` — the requests a hook is blocked on NOW.
 - ``annotate(messages, live)`` — a stored prompt with no decision that is not live
   any more (the turn was stopped, the process restarted, it timed out) reads
@@ -51,16 +52,16 @@ def permission_block(event: dict) -> Optional[dict]:
 
 
 async def record_decision(session_id: str, request_id: str, decision: str,
-                          by: str = "person") -> bool:
-    """Write the decision onto the stored prompt, and who made it when it was not the
-    person (``by="host"``: on a Hive, the agent that dispatched the run). True when a row
+                          by: str) -> bool:
+    """Write the decision onto the stored prompt, and who made it (*by*, required:
+    ``person``, or ``host``: on a Hive, the agent that dispatched the run). True when a row
     changed."""
-    if decision not in DECISIONS or not request_id:
+    if decision not in DECISIONS or not request_id or by not in ("person", "host"):
         return False
     try:
         from database import db
-        extra = {"decided_by": "host"} if by == "host" else {}
-        ok = await db.messages.update_permission_decision(session_id, request_id, decision, **extra)
+        ok = await db.messages.update_permission_decision(session_id, request_id, decision,
+                                                          decided_by=by)
         _IN_FLIGHT.pop(str(request_id), None)   # the block carries it now
         return ok
     except Exception as exc:  # noqa: BLE001 — the decision itself already went to the hook
@@ -95,21 +96,23 @@ def live_request_ids(unit: Any, session_id: str) -> set[str]:
 # Decisions handed to their hook whose record onto the stored block has not landed
 # yet (record_decision runs in a background task). Set synchronously by
 # note_decision on the decision path, dropped when the record lands. Bounded.
-_IN_FLIGHT: "dict[str, str]" = {}
+_IN_FLIGHT: "dict[str, tuple[str, str | None]]" = {}
 _IN_FLIGHT_MAX = 256
 
 
-def note_decision(request_id: str, decision: str) -> None:
+def note_decision(request_id: str, decision: str, by: str) -> None:
     """The decision is with its hook; its record onto the stored block follows.
-    Synchronous, so a history read before the record shows it decided."""
+    Synchronous, so a history read before the record shows it decided, by whom
+    (*by*: ``person`` / ``host``, as ``record_decision`` will write it; anything else is
+    not written)."""
     if decision not in DECISIONS or not request_id:
         return
     if len(_IN_FLIGHT) >= _IN_FLIGHT_MAX:
         _IN_FLIGHT.pop(next(iter(_IN_FLIGHT)))
-    _IN_FLIGHT[str(request_id)] = decision
+    _IN_FLIGHT[str(request_id)] = (decision, by if by in ("person", "host") else None)
 
 
-def _decided(request_id: Any) -> "str | None":
+def _decided(request_id: Any) -> "tuple[str, str | None] | None":
     return _IN_FLIGHT.get(str(request_id)) if request_id else None
 
 
@@ -124,7 +127,13 @@ def annotate(messages: Iterable[dict], live: set[str]) -> None:
         for blk in content or []:
             if (isinstance(blk, dict) and blk.get("type") == BLOCK_TYPE
                     and not blk.get("decision") and blk.get("requestId") not in live):
-                blk["decision"] = _decided(blk.get("requestId")) or "expired"
+                held = _decided(blk.get("requestId"))
+                if held is None:
+                    blk["decision"] = "expired"
+                    continue
+                blk["decision"] = held[0]
+                if held[1]:
+                    blk["decided_by"] = held[1]
 
 
 def etag_part(live: set[str]) -> str:

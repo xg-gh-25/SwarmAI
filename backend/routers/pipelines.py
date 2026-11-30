@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
 from core import executors, pipeline_metrics as pm
 from jobs.paths import SWARMWS
@@ -227,13 +227,17 @@ async def resume_pipeline(run_id: str) -> dict:
 
 
 @router.post("/{run_id}/decision")
-async def answer_pipeline_decision(run_id: str, body: PipelineDecisionAnswer) -> dict:
+async def answer_pipeline_decision(run_id: str, body: PipelineDecisionAnswer,
+                                   request: Request) -> dict:
     """A person answers a v1 run's pending decision from the dashboard.
 
-    Human-only: run_owner_gate denies an agent's Bash call to this route, and the
-    agent's CLI has no answer command (docs/design/pipeline-v1-human-loop.md).
+    The person's only: ``pipeline_human.answer_from_dashboard`` refuses any other caller
+    (403), and the agent's CLI has no answer command (docs/design/pipeline-v1-human-loop.md).
     """
     from fastapi.responses import JSONResponse
+    from core import caller_identity
+    caller = caller_identity.of_request(request)
+    caller_identity.require_person(caller, "answering a pipeline decision")
 
     if not _valid_run_id(run_id):
         return JSONResponse(status_code=404, content={"status": "not_found", "run_id": run_id})
@@ -244,7 +248,7 @@ async def answer_pipeline_decision(run_id: str, body: PipelineDecisionAnswer) ->
         from core.run_protocol.engine import EngineError
         try:
             return ("answered", pipeline_human.answer_from_dashboard(
-                run_id, body.request_id, body.option_id, _get_swarmws()))
+                run_id, body.request_id, body.option_id, _get_swarmws(), caller=caller))
         except LookupError:
             return ("missing", None)
         except (EngineError, DecisionError) as exc:
@@ -732,13 +736,16 @@ async def pipeline_run_view(run_id: str):
 
 
 @router.post("/{run_id}/confirm-landed")
-async def confirm_landed(run_id: str, body: dict) -> dict:
+async def confirm_landed(run_id: str, body: dict, request: Request) -> dict:
     """A person says this abandoned run's change is on main as ``body.commits``
     (repo -> commit; a single-repo run may give ``{"": commit}``), where the engine
-    could not show it. Human-only: run_owner_gate refuses this route from a command
-    (``_HUMAN_ONLY_API_RE``); an agent asks the person through ``landed-as --prepare``
-    and ``--request`` in chat."""
+    could not show it. The person's only (``engine.confirm_landed_by_person`` refuses
+    any other caller, 403); an agent records a landing itself through ``landed-as
+    --prepare`` and ``--request`` in chat."""
     from fastapi.responses import JSONResponse
+    from core import caller_identity
+    caller = caller_identity.of_request(request)
+    caller_identity.require_person(caller, "confirming a run's landing")
     if not _valid_run_id(run_id):
         return JSONResponse(status_code=404, content={"status": "not_found", "run_id": run_id})
     commits = body.get("commits") if isinstance(body, dict) else None
@@ -755,7 +762,7 @@ async def confirm_landed(run_id: str, body: dict) -> dict:
             if engine is None:
                 return ("missing", None)
             return ("confirmed", engine.confirm_landed_by_person(
-                {k: v.strip() for k, v in commits.items()})["landed_as"])
+                {k: v.strip() for k, v in commits.items()}, caller=caller)["landed_as"])
         except EngineError as exc:
             return ("conflict", str(exc)[:400])
         except Exception:

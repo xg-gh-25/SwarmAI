@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from httpx import ASGITransport, AsyncClient
 
 from core.bots import ledger, runner
-from core.inbox import caller, feedback, runner as inbox_runner, store
+from core.inbox import feedback, runner as inbox_runner, store
 from core.inbox.models import Identity, SourceCategory
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
@@ -97,7 +97,6 @@ async def test_owner_actions_write_feedback_with_facts(monkeypatch):
     await fx.clear()
     fake = fx.install(fx.FakeSource())
     row = await fx.add_source()
-    monkeypatch.setattr(caller, "check_caller", lambda client, server: 4242)
     # replied elsewhere: the person's own message seen at a pull
     answered = await fx.add_item(external_id="e1", thread=1)
     me = Identity(ids=frozenset({"U_ME"}))
@@ -112,15 +111,13 @@ async def test_owner_actions_write_feedback_with_facts(monkeypatch):
     # dismissed in the Inbox
     gone = await fx.add_item(external_id="e2", thread=2)
     async with fx.client() as http:
-        r = await http.post(f"/api/inbox/items/{gone['id']}/action", headers=fx.UA,
-                            json={"action": "dismiss"})
+        r = await http.post(f"/api/inbox/items/{gone['id']}/action", json={"action": "dismiss"})
         assert r.status_code == 200, r.text
         # an edited Bot draft sent from the Inbox
         sent = await fx.add_item(external_id="e3", thread=3)
         draft = await _bot_draft(sent)
         sha = (await http.get(f"/api/inbox/items/{sent['id']}/target")).json()["target_sha"]
-        r = await http.post(f"/api/inbox/items/{sent['id']}/send", headers=fx.UA,
-                            json={"text": "Sure, Friday works.", "target_sha": sha,
+        r = await http.post(f"/api/inbox/items/{sent['id']}/send", json={"text": "Sure, Friday works.", "target_sha": sha,
                                   "draft_id": draft["id"]})
         assert r.status_code == 200 and r.json()["status"] == "sent", r.text
     assert [r["item_id"] for r in await _rows("dismissed")] == [gone["id"]]

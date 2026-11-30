@@ -59,6 +59,10 @@ start_states:
   home: {setup: [[curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]]}
 ```
 
+A SwarmAI backend refuses a write that carries no caller credential; the replay sandbox
+supplies one, so a setup line or spec needs no header: `curl` reads it from the sandbox
+home's `.curlrc` and Playwright sends it on every request.
+
 ### Which changes replay which walks: `ignore` and `owns` (schema 2)
 
 By default a change under a target's `root` or `paths` replays every feature of the

@@ -81,7 +81,9 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(hive_router, "_conn", conn)
     monkeypatch.setattr(hive_router, "_get_provisioner", lambda: fake)
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
+    from tests.caller_helpers import with_caller
     app = FastAPI()
+    with_caller(app)             # hive.retry: the person's decision (core/caller_policy)
     app.include_router(hive_router.router, prefix="/api/hive")
 
     def row():

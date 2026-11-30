@@ -366,7 +366,8 @@ def test_the_host_dispatches_a_changed_brain_to_a_busy_hive(hive_app, monkeypatc
         await brain_use.hold("Lib", "turn-of-task-1", "sess-1")      # the first task runs
         (b / "2-understanding" / "PRODUCT.md").write_text("# PRODUCT\n\n- changed by CDF\n")
         out = await so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
-                                     returns="commits", seen_revision=revision(b))
+                                     returns="commits", seen_revision=revision(b),
+                                     dispatched_by="person")
         brain_use.release("Lib", "turn-of-task-1")
         await _settle()
         return out

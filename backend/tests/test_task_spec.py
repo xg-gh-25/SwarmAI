@@ -329,7 +329,8 @@ def test_a_dispatch_records_the_agent_session_that_follows_it(ws, monkeypatch):
     calls = _fake_hive(monkeypatch, "0" * 64)
     for given, kept in (("s-abc123", "s-abc123"), ("../x", None), (None, None)):
         asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
-                                     returns="commits", seen_revision=rev, dispatched_from=given))
+                                     returns="commits", seen_revision=rev, dispatched_from=given,
+                                     dispatched_by="agent" if given else "person"))
         assert calls["dispatch"][-1]["extra"]["dispatched_from"] == kept, given
 
 
@@ -340,7 +341,7 @@ def test_a_dispatch_syncs_an_out_of_date_brain_and_pins_the_session(ws, monkeypa
     b = _brain(ws)
     rev = revision(b)
     calls = _fake_hive(monkeypatch, "0" * 64)
-    out = asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native", returns="commits", seen_revision=rev))
+    out = asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native", returns="commits", seen_revision=rev, dispatched_by="person"))
     assert calls["sync"] == ["Lib"] and out["brain_sync"] == "synced"
     d = calls["dispatch"][0]
     assert d["repos"] == [{"url": "https://github.com/acme/lib.git", "ref": "main", "name": "lib", "access": "write"}]
@@ -354,7 +355,7 @@ def test_a_dispatch_syncs_an_out_of_date_brain_and_pins_the_session(ws, monkeypa
     # a pipeline task: its run is named after the dispatch, in the section and the pin
     calls["dispatch"].clear()
     asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="pipeline:bugfix",
-                                 returns="commits", seen_revision=rev))
+                                 returns="commits", seen_revision=rev, dispatched_by="person"))
     p = calls["dispatch"][0]
     run_id = so.pipeline_run_id(p["dispatch_id"])
     assert p["agent"]["run_id"] == run_id and f"pipeline run `{run_id}`" in p["segment"]
@@ -363,16 +364,16 @@ def test_a_dispatch_syncs_an_out_of_date_brain_and_pins_the_session(ws, monkeypa
     # up to date: no sync
     digest = host.local_brain(ws, "Lib")["digest"]
     calls = _fake_hive(monkeypatch, digest)
-    out = asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native", returns="commits", seen_revision=rev))
+    out = asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native", returns="commits", seen_revision=rev, dispatched_by="person"))
     assert calls["sync"] == [] and len(calls["dispatch"]) == 1 and out["brain_sync"] == "up to date"
     # the same version, but the Hive changed files of it: restored
     calls = _fake_hive(monkeypatch, digest, current="1" * 64)
-    out = asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native", returns="commits", seen_revision=rev))
+    out = asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native", returns="commits", seen_revision=rev, dispatched_by="person"))
     assert calls["sync"] == ["Lib"] and out["brain_sync"].startswith("restored 2")
     # a definition changed since the person was shown it
     calls = _fake_hive(monkeypatch, digest)
     with pytest.raises(so.SwarmOutError, match="changed since spec returned it"):
-        asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native", returns="commits", seen_revision="0" * 64))
+        asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native", returns="commits", seen_revision="0" * 64, dispatched_by="person"))
     assert calls["dispatch"] == []
 
 
@@ -397,7 +398,7 @@ def test_no_hive_named_picks_one_and_the_row_keeps_the_card_fields(ws, monkeypat
     monkeypatch.setattr(so, "_admission", admission)
     monkeypatch.setattr(accounts, "swarmai_account", lambda: None)
     asyncio.run(so.dispatch_spec(None, "t", "Lib", "fix it", "tests pass", execution="native", returns="commits", seen_revision=rev,
-                                 brief="  fix   the\nthing  "))
+                                 brief="  fix   the\nthing  ", dispatched_by="person"))
     d = calls["dispatch"][0]
     assert d["hive"] == "calm"
     assert d["extra"] == {"brief": "fix the thing", "hive_reason": "idle", "brain_sync": "synced",
@@ -406,7 +407,7 @@ def test_no_hive_named_picks_one_and_the_row_keeps_the_card_fields(ws, monkeypat
                           "repo_notes": [{"name": d["extra"]["repo_notes"][0]["name"],
                                           "url": "https://github.com/acme/lib.git", "dirty": 0}]}
     calls = _fake_hive(monkeypatch, "0" * 64)
-    asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native", returns="commits", seen_revision=rev))
+    asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native", returns="commits", seen_revision=rev, dispatched_by="person"))
     assert calls["dispatch"][0]["hive"] == "hive3" and calls["dispatch"][0]["extra"]["hive_reason"] == "named"
 
 
@@ -418,15 +419,15 @@ def test_a_refused_spec_or_an_old_hive_sends_nothing(ws, monkeypatch):
     (d / "ci.yml").unlink()                              # admission refuses it
     calls = _fake_hive(monkeypatch, None)
     with pytest.raises(so.SwarmOutError, match="source ci.yml not found"):
-        asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "x", "y", execution="native", returns="commits", seen_revision=revision(d)))
+        asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "x", "y", execution="native", returns="commits", seen_revision=revision(d), dispatched_by="person"))
     ok = _brain(ws, "Ok")
     calls = _fake_hive(monkeypatch, None, supported=False)
     with pytest.raises(so.SwarmOutError, match="update it once"):
-        asyncio.run(so.dispatch_spec("hive3", "t", "Ok", "x", "y", execution="native", returns="commits", seen_revision=revision(ok)))
+        asyncio.run(so.dispatch_spec("hive3", "t", "Ok", "x", "y", execution="native", returns="commits", seen_revision=revision(ok), dispatched_by="person"))
     assert calls["dispatch"] == [] and calls["sync"] == []
     calls = _fake_hive(monkeypatch, None, sync_error=httpx.ReadTimeout("slow"))
     with pytest.raises(so.SwarmOutError, match="nothing was sent"):
-        asyncio.run(so.dispatch_spec("hive3", "t", "Ok", "x", "y", execution="native", returns="commits", seen_revision=revision(ok)))
+        asyncio.run(so.dispatch_spec("hive3", "t", "Ok", "x", "y", execution="native", returns="commits", seen_revision=revision(ok), dispatched_by="person"))
     assert calls["dispatch"] == []
 
 
@@ -516,8 +517,10 @@ def test_the_dispatch_route_needs_a_brain(monkeypatch):
     from fastapi.testclient import TestClient
     from routers.swarm_out import router
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
+    from tests.caller_helpers import with_caller
     app = FastAPI()
     app.include_router(router, prefix="/api/swarm-out")
+    with_caller(app)                                        # the person
     c = TestClient(app)
     r = c.post("/api/swarm-out/dispatch", json={"hive": "h", "title": "t", "task": "x"})
     assert r.status_code == 400 and "route it first" in r.json()["detail"]
@@ -586,8 +589,10 @@ def test_the_dispatch_route_answers_504_when_the_task_may_be_running(monkeypatch
 
     async def refused(*a, **k):
         raise so.SwarmOutError("a draft")
+    from tests.caller_helpers import with_caller
     app = FastAPI()
     app.include_router(router, prefix="/api/swarm-out")
+    with_caller(app)                                        # the person
     body = {"title": "t", "task": "x", "brain": "Lib", "revision": "r"}
     monkeypatch.setattr(so, "dispatch_spec", maybe)
     assert TestClient(app).post("/api/swarm-out/dispatch", json=body).status_code == 504
@@ -611,8 +616,10 @@ def test_the_route_endpoint_passes_the_deterministic_signals(ws, monkeypatch):
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
     _brain(ws)
     _brain(ws, "Other")
+    from tests.caller_helpers import with_caller
     app = FastAPI()
     app.include_router(router, prefix="/api/swarm-out")
+    with_caller(app)                                        # the person
     r = TestClient(app).post("/api/swarm-out/route", json={"text": "fix the failing test",
                                                           "session_bound_project": "Other"})
     assert r.json()["brain"] == "Other" and r.json()["signal"] == "signal2_bound_repo"

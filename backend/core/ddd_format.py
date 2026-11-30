@@ -383,7 +383,8 @@ def project_report(project_dir: Path) -> dict[str, list[Problem]]:
     return out
 
 
-def apply_project(project_dir: Path, *, apply: bool = False, today: Optional[str] = None) -> dict:
+def apply_project(project_dir: Path, *, apply: bool = False, today: Optional[str] = None,
+                  actor: str) -> dict:
     """Normalize the Brain's four docs. Without *apply*, report only. With it, the
     reference files are written first (appended to when one is there), then each doc
     through the journaled governed edit (archive-first, so the CDF baseline follows)."""
@@ -415,7 +416,7 @@ def apply_project(project_dir: Path, *, apply: bool = False, today: Optional[str
             for rel, body in res.moved.items():
                 _append_moved(kdir / rel, body)
             from core.ingestion.governed_edit import apply_user_edit
-            apply_user_edit(path, res.text.encode("utf-8"), expected_revision=rev)
+            apply_user_edit(path, res.text.encode("utf-8"), expected_revision=rev, actor=actor)
         except Exception as exc:  # noqa: BLE001 — reported per doc; the next run retries it
             report["docs"][doc]["error"] = f"{type(exc).__name__}: {exc}"
     return report

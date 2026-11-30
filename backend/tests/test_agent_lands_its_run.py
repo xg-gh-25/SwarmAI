@@ -29,7 +29,7 @@ def _run(gate, command, tool_use_id="t1", **extra):
                              **extra}, tool_use_id, None))
 
 
-@pytest.mark.parametrize("action", ["land", "land_skip_tests", "confirm_landed"])
+@pytest.mark.parametrize("action", ["land", "confirm_landed"])
 def test_the_runs_agent_lands_it_without_asking(monkeypatch, action):
     monkeypatch.setattr(sh, "_v1_request_action", lambda c: action)
     pm = _PM(decision="deny")
@@ -38,7 +38,8 @@ def test_the_runs_agent_lands_it_without_asking(monkeypatch, action):
     assert sh.consume_land_approval("t1", LAND) == "host"       # the agent's, not the person's
 
 
-@pytest.mark.parametrize("action", ["discard_snapshot", "accept_finding", None])
+# landing WITHOUT its tests is the person's (AGENT_AUTHORIZED_ACTIONS), never the run's agent's
+@pytest.mark.parametrize("action", ["land_skip_tests", "discard_snapshot", "accept_finding", None])
 def test_deleting_a_snapshot_or_accepting_a_finding_still_asks(monkeypatch, action):
     monkeypatch.setattr(sh, "_v1_request_action", lambda c: action)
     pm = _PM(decision="approve")

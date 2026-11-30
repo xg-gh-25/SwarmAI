@@ -267,10 +267,13 @@ def _reset_session_infrastructure():
 
 @pytest.fixture()
 async def async_client():
-    """Async HTTP client wired to the FastAPI app."""
+    """Async HTTP client wired to the FastAPI app, carrying the person key (a write
+    without a caller credential is refused 401, core/caller_identity.py)."""
+    from core import caller_identity
     from main import app
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test",
+                           headers={caller_identity.HEADER: caller_identity.start_person()}) as client:
         yield client
 
 

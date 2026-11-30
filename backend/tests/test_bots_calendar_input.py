@@ -5,7 +5,7 @@ morning digest lists, ranked across inputs, a meeting within 2 hours whose atten
 on a reply and today's unanswered invitation, each as time and title only, and not an
 accepted meeting nobody waits on; no event text reaches the reader or research; the Inbox
 Bot template lists calendar only with an Outlook mail source; an existing Bot gets it only
-from the Bot page (desktop UI), and an input the person never accepted is not read; the
+from the Bot page (the person), and an input the person never accepted is not read; the
 input is registered in the backend. Live Outlook is not reachable here: the connector is
 a fake.
 """
@@ -23,7 +23,7 @@ from core.bots import inputs, ledger, runner, store
 from core.bots.definition import load_bot
 from core.bots.executor import record
 from core.bots.templates import INBOX_BOT, seed_inbox_bot, template_dir
-from core.inbox import bot_input, caller
+from core.inbox import bot_input
 from core.inbox import store as inbox_store
 from core.inbox.calendar_input import CalendarAdapter, event_thread_id
 from core.inbox.models import Identity
@@ -32,6 +32,7 @@ from core.inbox.sources.common import SourceUnavailable
 from tests import bots_fixtures as bf
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
+from tests.caller_helpers import AGENT, PERSON, with_caller
 
 TODAY = date(2026, 11, 29)
 NOW = datetime(2026, 11, 29, 8, 30).astimezone()
@@ -386,9 +387,7 @@ async def test_calendar_not_used_until_accepted(tmp_path, monkeypatch):
     assert inputs.accepted_inputs({k: v for k, v in accepted.items() if k != "inputs"}) == {"inbox"}
 
 
-async def test_add_calendar_route_desktop_only(tmp_path, monkeypatch):
-    import os
-
+async def test_add_calendar_route_is_the_persons(tmp_path, monkeypatch):
     from routers import bots as bots_router
     ws, _slack = await _setup(monkeypatch, tmp_path, outlook=False)
     folder = ws / "Bots" / INBOX_BOT
@@ -398,18 +397,13 @@ async def test_add_calendar_route_desktop_only(tmp_path, monkeypatch):
     accepted = store.get_accepted(INBOX_BOT)
     app = FastAPI()
     app.include_router(bots_router.router)
+    who = with_caller(app, AGENT)
     url = f"/api/bots/{INBOX_BOT}/inputs/calendar"
-    hdr = {"X-Swarm-User-Action": "bots-input"}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as c:
         assert (await c.post(url)).status_code == 403
-
-        def backend_peer(client_addr, server_addr):
-            raise caller.CallerRefused(caller.in_backend_tree(os.getpid()))
-        monkeypatch.setattr(caller, "check_caller", backend_peer)
-        assert (await c.post(url, headers=hdr)).status_code == 403
         assert yaml_path.read_text(encoding="utf-8") == before
-        monkeypatch.setattr(caller, "check_caller", lambda client, server: 4242)
-        r = await c.post(url, headers=hdr)
+        who["caller"] = PERSON
+        r = await c.post(url)
         assert r.status_code == 422, "no Outlook mail source: nothing to add"
         assert (await c.get(f"/api/bots/{INBOX_BOT}")).json()["offers"] == []
         await add_outlook_source()
@@ -417,8 +411,8 @@ async def test_add_calendar_route_desktop_only(tmp_path, monkeypatch):
         assert page["offers"] == ["calendar"] and page["accepted"]["inputs"] == ["inbox"]
         # a session changed the SOP meanwhile: adding the calendar does not accept it
         (folder / "SOP.md").write_text("# changed by a session\n", encoding="utf-8")
-        assert (await c.post(f"/api/bots/{INBOX_BOT}/inputs/slack", headers=hdr)).status_code == 422
-        r = await c.post(url, headers=hdr)
+        assert (await c.post(f"/api/bots/{INBOX_BOT}/inputs/slack")).status_code == 422
+        r = await c.post(url)
         assert r.status_code == 200 and r.json()["inputs"] == ["inbox", "calendar"]
         page = (await c.get(f"/api/bots/{INBOX_BOT}")).json()
     assert page["offers"] == [] and page["definition"]["inputs"] == ["inbox", "calendar"]

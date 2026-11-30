@@ -28,6 +28,7 @@ def test_approval_scoped_to_cwd(tmp_path, monkeypatch):
         return "approve"
 
     pm.request_decision = _decide
+    pm.pop_decided_by = lambda request_id: "person"    # the person approved it
     gate = sh.create_dangerous_command_gate({"sdk_session_id": "s9"}, "s9", pm, True)
 
     def run(cwd, n):

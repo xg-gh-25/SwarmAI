@@ -189,11 +189,11 @@ def test_a_spec_dispatch_with_no_hive_named_starts_a_stopped_one(hive, stopped, 
     _offered(monkeypatch, [{"id": INST["id"], "name": "worker-1", "status": "stopped"}])
     with pytest.raises(so.SwarmOutError, match="worker-1: unknown_version"):
         asyncio.run(so.dispatch_spec(None, "t", "Lib", "fix it", "tests pass", execution="native",
-                                     returns="commits", seen_revision=rev))
+                                     returns="commits", seen_revision=rev, dispatched_by="person"))
     assert stopped["starts"] == 0
     _offered(monkeypatch, [{"id": INST["id"], "name": "worker-1", "status": "stopped"}], capable={INST["id"]})
     out = asyncio.run(so.dispatch_spec(None, "t", "Lib", "fix it", "tests pass", execution="native",
-                                       returns="commits", seen_revision=rev))
+                                       returns="commits", seen_revision=rev, dispatched_by="person"))
     assert stopped["starts"] == 1 and out["hive_reason"] == "started"
     assert out["placement"]["layer"] == 3 and out["placement"]["location"] == "worker-1"
     steps = [t["step"] for t in out["timings"]]
@@ -229,7 +229,7 @@ def test_no_hive_named_skips_a_stopped_hive_another_swarm_run_holds(hive, stoppe
     monkeypatch.setattr(so, "_require_work_orders", nothing)
     monkeypatch.setattr(so, "_ship_repos", nothing)
     go = so.dispatch_spec(None, "t", "Lib", "fix it", "tests pass", execution="native",
-                          returns="commits", seen_revision=rev)
+                          returns="commits", seen_revision=rev, dispatched_by="person")
     if len(held) == 2:
         # every stopped Hive is held: refused for that (each one named), nothing started
         with pytest.raises(so.SwarmOutError, match="worker-0: held; worker-1: held"):
@@ -279,7 +279,7 @@ def test_no_hive_named_skips_a_running_hive_another_swarm_run_holds(hive, stoppe
     monkeypatch.setattr(so, "_require_work_orders", nothing)
     monkeypatch.setattr(so, "_ship_repos", nothing)
     out = asyncio.run(so.dispatch_spec(None, "t", "Lib", "fix it", "tests pass", execution="native",
-                                       returns="commits", seen_revision=rev))
+                                       returns="commits", seen_revision=rev, dispatched_by="person"))
     assert refs[0] == INST["id"] and out["hive_reason"] == "only_free" and stopped["starts"] == 0
     assert ["worker-0", "held"] in out["placement"]["skipped"]
 

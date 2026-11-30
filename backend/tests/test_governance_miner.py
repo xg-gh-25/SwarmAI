@@ -110,6 +110,7 @@ def test_only_a_pending_row_gets_the_verdict(evolution):
 def test_a_refused_write_says_why_and_writes_nothing(cdf_env):
     """A row quoting a phrase the memory guard blocks cannot take a verdict through the
     governed path: the decision returns the reason, the file is unchanged."""
+    from core.caller_identity import PERSON
     from core.eval_service import EvalService
     from core.ingestion.api import connect_rw
     from core.ingestion.writer import ensure_baseline
@@ -123,7 +124,8 @@ def test_a_refused_write_says_why_and_writes_nothing(cdf_env):
     finally:
         conn.close()
     before = path.read_bytes()
-    result = EvalService(workspace_root=cdf_env["workspace"]).decide_governance("GC1", "accept")
+    result = EvalService(workspace_root=cdf_env["workspace"]).decide_governance(
+        "GC1", "accept", caller=PERSON)
     assert result["status"] == "error" and "memory guard" in result["error"]
     assert path.read_bytes() == before
 

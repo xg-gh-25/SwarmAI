@@ -2,20 +2,18 @@
 
 - ``GET /api/ingestion/cognition-health?window=7d|30d``: what the tab shows; reads only.
 - ``POST /api/ingestion/cognition-health/recheck``: one pass in a background thread
-  (``core.ingestion.health.start_recheck``); 409 while a pass runs. Needs a loopback
-  request marked ``X-Swarm-User-Action: recheck`` (each pass spends model calls).
+  (``core.ingestion.health.start_recheck``); 409 while a pass runs. Like every write it
+  needs a caller credential (the middleware answers 401 without one).
 - ``GET /api/ingestion/cognition-level``: Swarm's cognition level (first Needs You tab).
 - ``PUT /api/ingestion/cognition-health/verdicts/{unit_id}``: the person's verdict on a
-  sampled entry. Like the redaction route it needs a loopback request marked as a user
-  action (``X-Swarm-User-Action: verdict``): the person's verdict is what calibrates the
-  judge. This is not an authentication boundary (any local process can send the header).
+  sampled entry: the person's only (``caller_identity.require_person``, 403 for any other
+  caller), because the person's verdict is what calibrates the judge.
 """
 from __future__ import annotations
 
-import ipaddress
 from typing import Literal
 
-from fastapi import APIRouter, Header, HTTPException, Path, Query, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from core import executors
@@ -251,18 +249,6 @@ async def get_cognition_health(window: str = Query("7d", pattern="^(7d|30d)$")) 
     return HealthOverview.model_validate(await executors.run_nav(health.overview, window))
 
 
-def _user_action(request: Request, header: str | None, expected: str) -> None:
-    """Refuse unless the request is a loopback one marked as this user action. A custom
-    header also makes a browser preflight a cross-site request, which CORS then refuses."""
-    peer = request.client.host if request.client else ""
-    try:
-        loopback = ipaddress.ip_address(peer).is_loopback
-    except ValueError:
-        loopback = False
-    if not loopback or header != expected:
-        raise HTTPException(status_code=403, detail="This needs a local user action")
-
-
 @level_router.get("", response_model=CognitionLevel)
 async def get_cognition_level() -> CognitionLevel:
     """Swarm's cognition level for the first Needs You tab (core/ingestion/cognition_level)."""
@@ -271,11 +257,7 @@ async def get_cognition_level() -> CognitionLevel:
 
 
 @router.post("/recheck", response_model=RecheckResponse)
-async def recheck(
-    request: Request,
-    user_action: str | None = Header(default=None, alias="X-Swarm-User-Action"),
-) -> RecheckResponse:
-    _user_action(request, user_action, "recheck")
+async def recheck() -> RecheckResponse:
     if not await executors.run_nav(health.start_recheck):
         raise HTTPException(status_code=409, detail="A health check is already running")
     return RecheckResponse(started=True)
@@ -286,9 +268,10 @@ async def set_verdict(
     body: VerdictRequest,
     request: Request,
     unit_id: str = Path(..., min_length=3, max_length=200),
-    user_action: str | None = Header(default=None, alias="X-Swarm-User-Action"),
 ) -> VerdictResponse:
-    _user_action(request, user_action, "verdict")
+    # the person's verdict is what calibrates the check: theirs only (403 otherwise)
+    from core import caller_identity
+    caller_identity.require_person(caller_identity.of_request(request), "giving a verdict on a sampled entry")
     if not await executors.run_nav(health.set_user_verdict, unit_id, body.verdict):
         raise HTTPException(status_code=404, detail="This entry was not sampled")
     return VerdictResponse(unit_id=unit_id, user_verdict=body.verdict)

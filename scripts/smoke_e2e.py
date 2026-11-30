@@ -19,6 +19,7 @@ Usage:
 import argparse
 import asyncio
 import json
+import os
 import sys
 import time
 
@@ -27,6 +28,31 @@ try:
 except ImportError:
     print("ERROR: httpx not installed. Run: pip install httpx")
     sys.exit(1)
+
+
+#: The daemon refuses a write (POST/PUT/PATCH/DELETE) that carries no caller key
+#: (backend/middleware/caller_identity.py). A SwarmAI agent session or job holds its key in
+#: SWARM_CALLER_KEY; this script sends it on every request (the header of
+#: core.caller_identity.client_headers), never on a command line or in its output.
+CALLER_KEY_ENV = "SWARM_CALLER_KEY"
+CALLER_KEY_HEADER = "X-Swarm-Caller-Key"
+NO_KEY_REASON = ("no caller key: the write checks need SWARM_CALLER_KEY "
+                 "(run this from a SwarmAI session)")
+
+
+def _caller_headers() -> dict:
+    """``{"X-Swarm-Caller-Key": <SWARM_CALLER_KEY>}``, or ``{}`` when there is none."""
+    key = os.environ.get(CALLER_KEY_ENV, "").strip()
+    return {CALLER_KEY_HEADER: key} if key else {}
+
+
+def _client(base_url: str, timeout: float) -> "httpx.AsyncClient":
+    """A client of the daemon that sends the caller key (when there is one)."""
+    return httpx.AsyncClient(headers=_caller_headers(), base_url=base_url, timeout=timeout)
+
+
+def can_write() -> bool:
+    return bool(_caller_headers())
 
 
 TIMEOUT = 60.0  # Wall-clock deadline for chat stream (cold model call can be slow)
@@ -115,7 +141,7 @@ async def _check_no_stuck_streaming(base_url: str, result: "SmokeResult") -> Non
     saturated — the saturation path must NOT lose the wedge detector (Q1).
     Records a passing/failing 'no_stuck_streaming' check; never raises."""
     try:
-        async with httpx.AsyncClient(base_url=base_url, timeout=HEALTH_TIMEOUT) as c:
+        async with _client(base_url, HEALTH_TIMEOUT) as c:
             r = await c.get("/api/chat/sessions/admission-state")
             adm = r.json()
             stalled = adm.get("stalled_streaming", 0)
@@ -160,7 +186,7 @@ async def _check_disconnect_recovery(
     first_content = ""
     try:
         async with asyncio.timeout(TIMEOUT):
-            async with httpx.AsyncClient(base_url=base_url, timeout=TIMEOUT) as c:
+            async with _client(base_url, TIMEOUT) as c:
                 async with c.stream(
                     "POST",
                     "/api/chat/stream",
@@ -239,7 +265,7 @@ async def _check_disconnect_recovery(
     persisted = False
     try:
         deadline = time.monotonic() + 12.0  # poll up to ~12s for the bg flush
-        async with httpx.AsyncClient(base_url=base_url, timeout=HEALTH_TIMEOUT) as c:
+        async with _client(base_url, HEALTH_TIMEOUT) as c:
             while time.monotonic() < deadline:
                 # Teeth #2: session PRESENT in streaming-state. Absent reads as
                 # streaming=true (→ fail), never a vanished-session false green.
@@ -277,7 +303,7 @@ async def _check_disconnect_recovery(
     finally:
         # Best-effort cleanup of this run's session.
         try:
-            async with httpx.AsyncClient(base_url=base_url, timeout=HEALTH_TIMEOUT) as c:
+            async with _client(base_url, HEALTH_TIMEOUT) as c:
                 await c.delete(f"/api/chat/sessions/{session_id}")
         except Exception:
             pass
@@ -293,8 +319,10 @@ async def cleanup_orphans(base_url: str) -> int:
     Returns count of orphans cleaned.
     """
     cleaned = 0
+    if not can_write():
+        return 0  # deleting needs a caller key: left for a run that has one
     try:
-        async with httpx.AsyncClient(base_url=base_url, timeout=HEALTH_TIMEOUT) as c:
+        async with _client(base_url, HEALTH_TIMEOUT) as c:
             r = await c.get("/api/chat/sessions", params={"limit": 100})
             if r.status_code != 200:
                 return 0
@@ -328,7 +356,7 @@ async def run_smoke(
 
     # ── 1. Health ──
     try:
-        async with httpx.AsyncClient(base_url=base_url, timeout=HEALTH_TIMEOUT) as c:
+        async with _client(base_url, HEALTH_TIMEOUT) as c:
             r = await c.get("/health")
             health_ok = r.status_code == 200 and r.json().get("status") == "healthy"
             result.record("health", health_ok, f"status={r.status_code}")
@@ -346,7 +374,7 @@ async def run_smoke(
 
     # ── 2. Streaming state endpoint (works for all scopes) ──
     try:
-        async with httpx.AsyncClient(base_url=base_url, timeout=HEALTH_TIMEOUT) as c:
+        async with _client(base_url, HEALTH_TIMEOUT) as c:
             r = await c.get("/api/chat/sessions/streaming-state")
             state_data = r.json()
             has_sessions_key = "sessions" in state_data
@@ -356,7 +384,7 @@ async def run_smoke(
 
     # ── 3. Sessions list endpoint (works for all scopes) ──
     try:
-        async with httpx.AsyncClient(base_url=base_url, timeout=HEALTH_TIMEOUT) as c:
+        async with _client(base_url, HEALTH_TIMEOUT) as c:
             r = await c.get("/api/chat/sessions", params={"limit": 5})
             sessions_ok = r.status_code == 200 and isinstance(r.json(), list)
             result.record("sessions_list", sessions_ok, f"status={r.status_code}")
@@ -365,7 +393,7 @@ async def run_smoke(
 
     # ── 3b. Workspace tree endpoint (Gap #18) ──
     try:
-        async with httpx.AsyncClient(base_url=base_url, timeout=HEALTH_TIMEOUT) as c:
+        async with _client(base_url, HEALTH_TIMEOUT) as c:
             r = await c.get("/api/workspace/tree", params={"depth": 1})
             data = r.json()
             # API returns either a list (flat nodes) or dict with children
@@ -384,7 +412,7 @@ async def run_smoke(
     # ── 3c. Session persistence (Gap #19) ──
     # Verify that sessions created are actually persisted (survive daemon restart)
     try:
-        async with httpx.AsyncClient(base_url=base_url, timeout=HEALTH_TIMEOUT) as c:
+        async with _client(base_url, HEALTH_TIMEOUT) as c:
             r = await c.get("/api/chat/sessions", params={"limit": 1})
             if r.status_code == 200:
                 sessions = r.json()
@@ -409,9 +437,7 @@ async def run_smoke(
     if scope == "frontend-only":
         # Also check eval health (API that frontend uses)
         try:
-            async with httpx.AsyncClient(
-                base_url=base_url, timeout=HEALTH_TIMEOUT
-            ) as c:
+            async with _client(base_url, HEALTH_TIMEOUT) as c:
                 r = await c.get("/api/eval/health")
                 eval_ok = r.status_code == 200
                 result.record("eval_health", eval_ok, f"status={r.status_code}")
@@ -426,7 +452,7 @@ async def run_smoke(
     # ── 4. Get default agent ──
     agent_id = ""
     try:
-        async with httpx.AsyncClient(base_url=base_url, timeout=HEALTH_TIMEOUT) as c:
+        async with _client(base_url, HEALTH_TIMEOUT) as c:
             r = await c.get("/api/agents/default")
             agent = r.json()
             agent_id = agent.get("id", "")
@@ -442,7 +468,7 @@ async def run_smoke(
     # broken when the daemon is merely busy. Skip (not fail) in that case.
     # Read-only probe, starts no stream.
     try:
-        async with httpx.AsyncClient(base_url=base_url, timeout=HEALTH_TIMEOUT) as c:
+        async with _client(base_url, HEALTH_TIMEOUT) as c:
             r = await c.get("/api/chat/sessions/admission-state")
             adm = r.json()
             if adm.get("saturated"):
@@ -481,11 +507,19 @@ async def run_smoke(
         if verbose:
             print(f"  ℹ admission-state unavailable ({e}) — running full stream test")
 
+    # Without a caller key the daemon refuses the chat stream and the session delete
+    # (401): those write checks are skipped, not failed; every read-only check above ran.
+    if not can_write():
+        result.skip("chat_stream", NO_KEY_REASON)
+        result.skip("disconnect_recovery", NO_KEY_REASON)
+        await _check_no_stuck_streaming(base_url, result)
+        return result
+
     # ── 5. Chat stream with wall-clock timeout ──
     session_id = None
     try:
         async with asyncio.timeout(TIMEOUT):
-            async with httpx.AsyncClient(base_url=base_url, timeout=TIMEOUT) as c:
+            async with _client(base_url, TIMEOUT) as c:
                 events: list[dict] = []
                 async with c.stream(
                     "POST",
@@ -572,9 +606,7 @@ async def run_smoke(
     # ── 6. Verify session not stuck streaming ──
     if session_id:
         try:
-            async with httpx.AsyncClient(
-                base_url=base_url, timeout=HEALTH_TIMEOUT
-            ) as c:
+            async with _client(base_url, HEALTH_TIMEOUT) as c:
                 r = await c.get("/api/chat/sessions/streaming-state")
                 state_data = r.json()
                 sessions_in_state = state_data.get("sessions", {})
@@ -605,9 +637,7 @@ async def run_smoke(
 
         # ── 7. Cleanup this run's session ──
         try:
-            async with httpx.AsyncClient(
-                base_url=base_url, timeout=HEALTH_TIMEOUT
-            ) as c:
+            async with _client(base_url, HEALTH_TIMEOUT) as c:
                 r = await c.delete(f"/api/chat/sessions/{session_id}")
                 result.record(
                     "cleanup",
@@ -655,6 +685,8 @@ def main():
     print(f"  SwarmAI E2E Smoke Test")
     print(f"  Target: {base_url} | Scope: {args.scope}")
     print(f"{'='*50}\n")
+    if not can_write():
+        print(f"  {NO_KEY_REASON}; those checks are skipped.\n")
 
     start = time.time()
     result = asyncio.run(run_smoke(base_url, scope=args.scope, verbose=args.verbose))

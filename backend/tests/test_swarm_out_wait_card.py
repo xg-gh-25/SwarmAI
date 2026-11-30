@@ -110,20 +110,20 @@ def test_the_persons_decision_pick_is_forwarded_as_its_option(hive):
     qs = _card("dc-1")
     out = _forward(qs, {qs[0]["question"]: "b — conftest"})
     assert out["status"] == "forwarded"
-    assert hive == [("hv1", "hs-1", "dc-1", {"via": "chat", "option_id": "b", "shown_sha256": "h" * 64})]
+    assert hive == [("hv1", "hs-1", "dc-1", {"via": "chat", "answered_by": "person", "option_id": "b", "shown_sha256": "h" * 64})]
     assert wc.status(DID, "dc-1")["status"] == "forwarded"
 
 
 def test_an_approval_is_forwarded_as_approve_or_deny(hive):
     qs = _card("ap-1")
     _forward(qs, {qs[0]["question"]: "Deny"})
-    assert hive[-1][3] == {"via": "chat", "decision": "deny", "shown_sha256": "s" * 64}
+    assert hive[-1][3] == {"via": "chat", "answered_by": "person", "decision": "deny", "shown_sha256": "s" * 64}
 
 
 def test_a_questions_answer_is_forwarded_under_the_hives_own_question(hive):
     qs = _card("q-1")
     _forward(qs, {qs[0]["question"]: "an answer of my own"})     # free text is fine for a question
-    assert hive[-1][3] == {"via": "chat", "answers": {"How long?": "an answer of my own"}}
+    assert hive[-1][3] == {"via": "chat", "answered_by": "person", "answers": {"How long?": "an answer of my own"}}
 
 
 @pytest.mark.parametrize("how", ["other session", "edited", "free text", "two picks"])
