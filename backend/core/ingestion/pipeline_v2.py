@@ -433,11 +433,15 @@ def _class_basis(anchor: str) -> str:
     try:
         conn = connect_ro()
     except Exception:  # noqa: BLE001 -- not folded on a guess
+        logger.warning("cdf: class basis not read (store unreadable): %s counts as user", anchor,
+                       exc_info=True)
         return "user"
     try:
         row = conn.execute("SELECT basis FROM unit_basis WHERE unit_id=?",
                            (identity[len("cand:"):],)).fetchone()
     except sqlite3.Error:
+        logger.warning("cdf: class basis not read (query failed): %s counts as user", anchor,
+                       exc_info=True)
         row = None
     finally:
         conn.close()

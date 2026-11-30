@@ -89,6 +89,9 @@ dev = [
     # the CI checker MUST run the identical version. bandit pinned for parity.
     "bandit==1.9.4",
     "detect-secrets==1.5.0",
+    # uv itself, in the venv's bin: tests/test_precommit_uv_lock.py runs `uv lock` and the
+    # pre-commit lock check; a shell whose PATH has no uv (a Hive agent's) still finds this one.
+    "uv>=0.5.0",
 ]
 
 [build-system]
@@ -145,6 +148,7 @@ dev = [
     # Kept in sync with [project.optional-dependencies].dev — see note there.
     "bandit==1.9.4",
     "detect-secrets==1.5.0",
+    "uv>=0.5.0",
 ]
 
 # The package index the lock records. Declared here so `uv lock` writes the same

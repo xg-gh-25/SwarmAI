@@ -437,6 +437,34 @@ def test_i6_weaker_basis_not_folded(judged):
     assert judged(class_basis="user", unit_basis="user").version_vector.get("fold") == CLASS_ANCHOR
 
 
+class _QueryFails:
+    def execute(self, *a, **k):
+        raise sqlite3.OperationalError("no such table: unit_basis")
+
+    def close(self):
+        pass
+
+
+def _store_cannot_open():
+    raise sqlite3.OperationalError("unable to open database file")
+
+
+@pytest.mark.parametrize("connect", [_store_cannot_open, _QueryFails], ids=["open_fails", "query_fails"])
+def test_class_basis_logs_an_unreadable_store(monkeypatch, caplog, connect):
+    """A store that cannot be opened or read counts as the strongest basis, ``user``
+    (nothing is folded on a guess), and says so in the log: the failure is not swallowed."""
+    import logging
+
+    from core.ingestion import api, pipeline_v2
+
+    monkeypatch.setattr(api, "connect_ro", connect)
+    with caplog.at_level(logging.WARNING, logger=pipeline_v2.logger.name):
+        assert pipeline_v2._class_basis("EVOLUTION.md#cand:abc") == "user"
+    logged = [r for r in caplog.records if r.levelno == logging.WARNING and r.name == pipeline_v2.logger.name]
+    assert logged and "EVOLUTION.md#cand:abc" in logged[0].getMessage()
+    assert logged[0].exc_info and logged[0].exc_info[0] is sqlite3.OperationalError
+
+
 def test_i7_adds_to_a_plain_block_is_not_folded(judged):
     plain = judged(class_basis="user", unit_basis="user", target=PLAIN_ANCHOR)
     assert plain.decision == "write" and "fold" not in plain.version_vector
