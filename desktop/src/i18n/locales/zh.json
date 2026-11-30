@@ -334,15 +334,7 @@
         "copied": "已复制",
         "openLink": "打开链接"
       },
-      "summary": {
-        "doc": {
-          "requirements": "需求 · 根因 · 澄清",
-          "design": "方案 · 架构与流程 · 不变量",
-          "review": "Gates · 专家审查 · 每条发现的处置",
-          "report": "完整运行报告",
-          "fixing": "修复 · 每条发现及其 break test"
-        }
-      },
+      "summary": {},
       "backToLatest": "↓ 回到最新",
       "backgroundAgentsRunning_one": "{{count}} 个后台 agent 在跑",
       "backgroundAgentsRunning_other": "{{count}} 个后台 agent 在跑",
@@ -3570,12 +3562,6 @@
       "update": "更新",
       "keyHint": "{{mod}}+Enter 保存 · Esc 取消"
     },
-    "FolderPickerModal": {
-      "home": "主目录",
-      "loadFailed": "无法加载目录",
-      "tryAgain": "重试",
-      "noSubdirectories": "没有子目录"
-    },
     "MCPSettingsPanel": {
       "defaultValue": "（默认：{{value}}）",
       "saveEnv": "保存环境变量"
@@ -4576,11 +4562,6 @@
       "providerConduit": "Conduit",
       "adaSummary": "ADA · {{role}} · {{provider}}",
       "keyIdPlaceholder": "AKIA…"
-    },
-    "FileBrowser": {
-      "root": "根目录",
-      "loadFailed": "加载文件失败",
-      "empty": "空目录"
     },
     "FileContextMenu": {
       "trashTitle": "移到废纸篓？",

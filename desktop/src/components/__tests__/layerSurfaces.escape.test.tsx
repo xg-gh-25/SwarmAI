@@ -8,7 +8,6 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useRef, type ReactNode } from 'react';
 import { DeployHiveDialog } from '../settings/hiveComponents';
-import { FolderPickerModal } from '../workspace/FolderPickerModal';
 import FileContextMenu from '../workspace-explorer/FileContextMenu';
 import type { FileTreeItem } from '../workspace-explorer/FileTreeNode';
 import { useEscape } from '../../hooks/useLayer';
@@ -45,25 +44,6 @@ describe('DeployHiveDialog', () => {
     fireEvent.keyDown(name, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(overlay).not.toHaveBeenCalled();
-  });
-});
-
-describe('FolderPickerModal', () => {
-  it('takes focus, Escape closes it (only it), and focus goes back to what opened it', () => {
-    const onClose = vi.fn();
-    const overlay = vi.fn();
-    const opener = document.createElement('button');
-    document.body.appendChild(opener);
-    opener.focus();
-    const rerender = openOver(overlay, <FolderPickerModal isOpen onClose={onClose} onSelect={vi.fn()} />);
-    const dialog = screen.getByRole('dialog');
-    expect(dialog.contains(document.activeElement)).toBe(true);
-    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(overlay).not.toHaveBeenCalled();
-    rerender(<FolderPickerModal isOpen={false} onClose={onClose} onSelect={vi.fn()} />);
-    expect(document.activeElement).toBe(opener);
-    opener.remove();
   });
 });
 

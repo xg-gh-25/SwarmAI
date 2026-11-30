@@ -334,15 +334,7 @@
         "copied": "Copied",
         "openLink": "Open link"
       },
-      "summary": {
-        "doc": {
-          "requirements": "Requirements · root cause · clarifications",
-          "design": "Approach · architecture & flow · invariants",
-          "review": "Gates · expert reviews · how each finding was settled",
-          "report": "Full run report",
-          "fixing": "Fixes · each finding with its break test"
-        }
-      },
+      "summary": {},
       "backToLatest": "↓ Back to latest",
       "backgroundAgentsRunning_one": "{{count}} background agent running",
       "backgroundAgentsRunning_other": "{{count}} background agents running",
@@ -3570,12 +3562,6 @@
       "update": "Update",
       "keyHint": "{{mod}}+Enter to save · Esc to cancel"
     },
-    "FolderPickerModal": {
-      "home": "Home",
-      "loadFailed": "Failed to load directories",
-      "tryAgain": "Try again",
-      "noSubdirectories": "No subdirectories"
-    },
     "MCPSettingsPanel": {
       "defaultValue": "(default: {{value}})",
       "saveEnv": "Save Env"
@@ -4576,11 +4562,6 @@
       "providerConduit": "Conduit",
       "adaSummary": "ADA · {{role}} · {{provider}}",
       "keyIdPlaceholder": "AKIA…"
-    },
-    "FileBrowser": {
-      "root": "Root",
-      "loadFailed": "Failed to load files",
-      "empty": "Empty directory"
     },
     "FileContextMenu": {
       "trashTitle": "Move to Trash?",
