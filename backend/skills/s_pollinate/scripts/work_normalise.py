@@ -171,10 +171,20 @@ async (i) => {
   if (getComputedStyle(el).display === 'none') force(el, 'display', shown || 'block');
   force(el, 'visibility', 'visible');
   force(el, 'opacity', '1');
+  // A deck runtime often scales its stage to fit the window: the slide is captured at its
+  // authored size, so a scale on it or on any ancestor (transform, scale, zoom) is undone.
+  const unscale = (n) => {
+    const cs = getComputedStyle(n);
+    if (cs.transform && cs.transform !== 'none') force(n, 'transform', 'none');
+    if (cs.scale && cs.scale !== 'none') force(n, 'scale', 'none');
+    if (cs.zoom && cs.zoom !== '1' && cs.zoom !== 'normal') force(n, 'zoom', '1');
+  };
+  unscale(el);
   const isSlide = new Set(slides);
   for (let n = el; n && n !== document.body && n !== document.documentElement; n = parentOf(n)) {
     const p = parentOf(n);
     if (!p) break;
+    unscale(p);
     if (p !== document.body && p !== document.documentElement) {
       const cs = getComputedStyle(p);
       if (cs.display === 'none') force(p, 'display', 'block');
@@ -401,6 +411,9 @@ async (ctx) => {
     if (tag === 'canvas') outTag = 'img';
     const def = defaultsFor(outTag, ns === SVG ? SVG : 'html');
     const decls = declarations(cs, parentStyle, def, top ? TOP_DROP : null).map(d => cssRewrite(d, el));
+    // The slide's own place on the page is dropped (TOP_DROP), but a positioned slide is the
+    // containing block of its absolutely positioned children: it stays one, in flow.
+    if (top && cs.position !== 'static') decls.push('position:relative');
     if (top && cs.backgroundImage === 'none' && /^(transparent|rgba\(0, 0, 0, 0\))$/.test(cs.backgroundColor)) {
       // a transparent slide shows the stage behind it: the nearest coloured ancestor's colour
       for (let a = parentOf(el); a && a !== document.body && a !== document.documentElement; a = parentOf(a)) {
@@ -733,10 +746,12 @@ def document(cap: dict, fonts: str, title: str, origin_name: str) -> str:
             f"<body{bs}>\n{sections}\n</body>\n</html>\n")
 
 
-def normalise(src_root: Path, rel: str, size: dict, title: str) -> dict:
+def normalise(src_root: Path, rel: str, size: dict, title: str, infer_size: bool = False) -> dict:
     """Write ``<name>.static.html`` next to the source with the built slides as static
     sections, check it renders as the page does, and return the report (``source`` is the
-    new file relative to ``src_root``). Raises NormaliseError (nothing left behind)."""
+    new file relative to ``src_root``). With *infer_size* (no size was asked for), the
+    slides' own authored size, when they all share one, is the canvas: it is in the report
+    as ``size``. Raises NormaliseError (nothing left behind)."""
     src_root = Path(src_root).resolve()
     source = (src_root / rel).resolve()
     dest = source.with_name(source.stem + STATIC_SUFFIX + source.suffix)
@@ -766,6 +781,14 @@ def normalise(src_root: Path, rel: str, size: dict, title: str) -> dict:
         raise NormaliseError(
             "the built slides use files outside the work folder: " + ", ".join(outside)
             + "; copy them into the work and link them there", report)
+    if infer_size:
+        from PIL import Image  # Pillow ships with the SwarmAI backend
+        sizes = {Image.open(BytesIO(s["png"])).size for s in cap["slides"]}
+        if len(sizes) == 1:
+            (sw, sh), = sizes
+            if (sw, sh) != (w, h):
+                size = {"w": sw, "h": sh}
+            report["size"] = {"w": sw, "h": sh}
     findings: list = []
     fonts = font_head(work_render.read_text(source), source, src_root, findings)
     _write_new(dest, document(cap, fonts, title, source.name).encode("utf-8", "surrogateescape"))

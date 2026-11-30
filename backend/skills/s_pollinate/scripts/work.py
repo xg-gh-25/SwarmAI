@@ -1105,11 +1105,14 @@ def cmd_adopt(args) -> int:
         # The slides exist only once a script runs: adopt a static copy (work_normalise),
         # checked slide by slide against the page; the original stays as the origin.
         try:
-            normalised = work_normalise.normalise(root, rel, meta["size"], meta["title"])
+            normalised = work_normalise.normalise(root, rel, meta["size"], meta["title"],
+                                                  infer_size=not args.size)
         except work_normalise.NormaliseError as exc:
             _print({"error": str(exc), "normalise": exc.report})
             print(f"error: {exc}", file=sys.stderr)
             return 1
+        if normalised.get("size"):
+            meta["size"] = normalised["size"]      # the slides' own size, when none was asked for
         meta["origin"] = {"src": src_rel, "sha256": sha256(original), "at": now_iso(),
                           "built_by_script": True}
         src_rel = (Path(src_rel).parent / Path(normalised["source"]).name).as_posix()

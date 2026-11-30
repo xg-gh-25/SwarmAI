@@ -263,3 +263,40 @@ def test_rendered_slides_pair_in_slide_order():
             (Path(tmp) / n).write_bytes(b"")
         order = [p.name for p in work.work_normalise.rendered_in_order(Path(tmp))]
     assert order == ["02-a.png", "11-b.png", "99-z.png", "100-c.png"]
+
+
+@pytest.mark.parametrize("where", ["stage", "slide"])
+def test_a_stage_scaled_to_the_window_adopts_at_the_slides_own_size(env, capsys, where):
+    """a deck runtime that scales its stage to fit the window (here 0.94, as real slide-tool
+    exports do), or each slide, is captured at the slides' authored size, and with no --size
+    the adopt takes that size as the canvas"""
+    need_browser()
+    d = copy_built(env["tmp"] / f"scaled-{where}")
+    if where == "stage":
+        _variant(d, "const root = this.attachShadow({ mode: 'open' });",
+                 "const root = this.attachShadow({ mode: 'open' });\n"
+                 "    this.style.transform = 'scale(0.94)'; this.style.transformOrigin = '0 0';")
+    else:
+        _variant(d, "sec.style.background = s.tone;",
+                 "sec.style.background = s.tone; sec.style.scale = '0.94'; sec.style.transformOrigin = '0 0';")
+    code, out = run(["adopt", "--dir", str(d), "--kind", "deck", "--src", "deck.html"], capsys)
+    assert code == 0, out
+    norm = out["normalised"]
+    assert norm["size"] == {"w": 640, "h": 360}
+    assert all(s["diff"] <= norm["threshold"] for s in norm["slides"]), norm["slides"]
+    assert meta(d)["size"] == {"w": 640, "h": 360}
+
+
+def test_absolutely_placed_parts_keep_their_place_in_a_bordered_slide(env, capsys):
+    """a slide with a border whose parts are placed absolutely (a corner logo, an edge bar)
+    stays their containing block in the static copy, so nothing moves by the border's width"""
+    need_browser()
+    d = copy_built(env["tmp"] / "placed")
+    _variant(d, "section { position: absolute; inset: 0;",
+             ".mark { position: absolute; top: 10px; right: 12px; width: 30px; height: 30px; background: #111; }\n"
+             "      .bar { position: absolute; top: 0; bottom: 0; right: 0; width: 6px; background: #c0392b; }\n"
+             "      section { position: absolute; inset: 0; border: 3px solid #555;")
+    _variant(d, "sec.innerHTML = `<h1>", "sec.innerHTML = `<i class=\"mark\"></i><i class=\"bar\"></i><h1>")
+    code, out = run(["adopt", "--dir", str(d), *ADOPT], capsys)
+    assert code == 0, out
+    assert all(s["diff"] <= out["normalised"]["threshold"] for s in out["normalised"]["slides"]), out
