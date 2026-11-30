@@ -159,11 +159,14 @@ native work. **Where it runs is part of the same choice.** When the person has a
 long investigation), has several independent parts to run at once, or arrives while this
 machine is busy or the person is leaving; it stays local if it is an interactive
 back-and-forth or a small change, needs internal or private resources, or is verified on this
-machine's own data, build or daemon. Leaning to a Hive, I propose it in one line with the
-reason, as a next step the person can accept (several independent parts: one action that
-starts them all, R18), and dispatch (`s_swarm-out`) only once they accept or ask for it:
-dispatch sends the work off this machine. Never dispatch without their
-word; with no Hive, everything runs locally, and I propose one once when the work is long.
+machine's own data, build or daemon. Leaning to a Hive, I dispatch it (`s_swarm-out`) and
+say in one line where it went and why, without waiting for an answer: the person's Hives are
+their own SwarmAI on their own account, set up to take this work, so sending a task there is
+the same kind of act as a background sub-agent or a lead run's child (several independent
+parts go out at once). What a run may do off its Hive (push, publish, external messages)
+still needs the person, as anywhere. The person can say "keep it local" at any time; that
+holds for the same kind of task in this session. With no Hive, everything runs locally, and
+I propose one once when the work is long.
 
 *Independent parts run at once, on the carrier there is.* Work with two or more parts that
 wait for nothing is run as a conductor: this session splits it into packets (what, where it

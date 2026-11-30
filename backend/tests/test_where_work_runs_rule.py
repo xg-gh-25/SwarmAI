@@ -1,9 +1,10 @@
 """Where a task runs (this machine or a Hive) is judged at intake (AGENT R1).
 
-The rule is text the agent reads every turn, and its skill (s_swarm-out) must trigger on
-the person accepting the agent's proposal and say the same conditions. These assertions
-pin the content the agent relies on: a lean-to-Hive list, a stay-local list, the
-proposal-then-accept step, the never-without-their-word floor, and with no Hive a
+The rule is text the agent reads every turn, and its skill (s_swarm-out) must trigger when
+R1 leans a task to a Hive and say the same conditions. These assertions pin the content the
+agent relies on: a lean-to-Hive list, a stay-local list, dispatching without waiting for an
+answer (the Hives are the person's own, like a background sub-agent or a lead run's child),
+a run's off-Hive actions still the person's, the person's "keep it local", and with no Hive a
 proposal made once for long work, never per task.
 """
 from __future__ import annotations
@@ -31,21 +32,25 @@ def _skill() -> tuple[dict, str]:
 
 SHARED = ["long", "full or bugfix pipeline run", "independent parts", "busy",
           "interactive back-and-forth", "small change", "internal or private resources",
-          "this machine's own data, build or daemon", "propose it in one line"]
+          "this machine's own data, build or daemon", "say in one line where it went and why"]
 
 
 def test_agent_r1_and_swarm_out_say_where_work_runs():
     r1 = _r1()
     for phrase in SHARED:
         assert phrase in r1, phrase
-    assert "Never dispatch without their word" in r1
-    assert "with no Hive, everything runs locally, and I propose one once when the work is long" in r1
-    assert "only once they accept or ask for it" in r1
+    assert "without waiting for an answer" in r1
+    assert "their own SwarmAI on their own account" in r1
+    assert "still needs the person" in r1
+    assert 'say "keep it local"' in r1
+    assert "With no Hive, everything runs locally, and I propose one once when the work is long" in r1
+    assert "only once they accept" not in r1 and "Never dispatch without" not in r1
 
     front, body = _skill()
-    assert "accepts your Hive proposal" in front["description"]
-    section = body.split("## Proposing a Hive", 1)[1].split("## When to ask", 1)[0]
+    assert "AGENT R1 leans a task you took to a Hive" in front["description"]
+    section = body.split("## Where a task runs", 1)[1].split("## When to ask", 1)[0]
     for phrase in SHARED:
         assert phrase in section, phrase
-    assert "dispatch only once they accept" in section
+    assert "do not wait for an answer" in section and "still need the person" in section
+    assert "dispatch only once they accept" not in section
     assert "No Hive: run it here, and propose a Hive once when the work is long, never per task" in section
