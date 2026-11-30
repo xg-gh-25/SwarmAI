@@ -1,0 +1,251 @@
+---
+title: 派单计划 — 对话会话做 conductor 时，也有一份系统认得的计划和依赖图
+created: 2026-11-30
+updated: 2026-11-30
+project: SwarmAI
+status: r2 design（无代码）。r1 经一次零上下文前提审查，13 条发现按原因合并改完（§13）；待 XG 在方案 A / B 之间选
+tags: [swarm-out, conductor, hive, dag, plan]
+related:
+  - docs/design/2026-10-31-swarm-run.md（lead run 的子单；本设计和它共用计划格式）
+  - docs/design/2026-11-03-swarm-run-impl.md（`children.json`、`child plan` 的实现）
+  - docs/design/2026-10-31-swarm-out-agent-owns-its-runs.md（派单会话跟单、`watch`、变化块、adopt）
+  - docs/design/2026-11-02-hive-run-decision-record.md（叫醒派单会话）
+  - AGENT.md R1 / R18（conductor 是默认做法：独立的部分同时跑）
+---
+
+# 派单计划
+
+## 0. 一句话
+
+一个对话会话把一件大事拆成几单派到 Hive 时，可以把"拆成哪几单、谁等谁"写成一份计划，存在 Host 上。人在这个会话的 Canvas Runs tab 里看到整张图（已派的、还没派的、谁等谁、最长一条链走到哪）；会话被压缩以后，下一条消息前的变化块里有计划的一行，不靠模型记。依赖是**提示**，不是拦截：没满足就派，照样派出，图上标出"先于上游派出"。计划格式、校验、画图和 lead run 的 `children.json` 共用一份代码。
+
+另外两处跟计划无关、对所有派单都成立的修复一起做：人在面板上处理了一单（通过、丢弃、停止），派它的会话被叫醒一次；lead run 的计划加环检查，子单派出去以后依赖线留在 Swarm Run 卡上。
+
+## 1. 为什么要做
+
+| 观察（2026-11-30 量的） | 出处 |
+|---|---|
+| 有派单会话的 24 个会话里，21 个派过 2 单以上的普通单；Swarm Run 一共 5 次 | `state/swarm-out/dispatches.jsonl`：`parent_run` 为空、`dispatched_from` 不为空的行按会话分组 |
+| 对话会话派多单只有 `dispatch-many`：一份 JSON 列表，没有包 id、没有依赖 | `scripts/swarm_out.py` `_MANY_KEYS`、`_dispatch_many`；`routers/swarm_out.py` `BatchBody` |
+| 依赖只有 skill 里的一句话："A dependent task waits until the one it needs is done" | `skills/s_swarm-out/SKILL.md` 第 4 步 |
+| 人在面板上通过一单，单子了结；`actionable` 对已了结的单返回 False，于是没有人被叫醒 | `core/swarm_out_record.py` `actionable`（第一个判断就是 `settled` → False）；`core/swarm_out_wake.py` |
+| 会话的 Canvas Runs tab 只列已派的单 | `RunBoard.tsx`（`scope='session'`）；`runsPoll.ts` `sessionScope` |
+| lead run 的计划：`_clean_plan` 只查 `after` 里的 id 存在，不查自依赖和环；`dispatch` 不读 `after`；`RunList` 的 `pending` 只画还没派的，派出后依赖线消失 | `core/run_protocol/child_cli.py` `_clean_plan`、`dispatch`；`RunList.tsx` |
+
+**诚实地说证据到哪为止：** 派发记录只证明会话常派多单，**没有**证明出过"下游被忘、派早"的事（派发记录里没有依赖，量不出来）。已证实的只有两件：上游被人处理后没人被叫醒；整张图（尤其还没派的部分）在任何界面上都看不到。XG 的问题正是"任务的 DAG 有没有 print 出来"。所以这份设计的价值在**看得见**和**压缩后不丢**，不在拦住错派。
+
+## 2. 两个方案
+
+| | A（推荐）：轻量的会话计划 + 两处通用修复 | B：只做两处通用修复 |
+|---|---|---|
+| 内容 | §4 全部 | §4.4 人处理后叫醒、§4.5 环检查和 Swarm Run 卡的依赖线 |
+| 对话会话里能看到整张图吗 | 能：已派、没派、谁等谁、最长链 | 不能：没有计划对象，还没派的部分无处可画 |
+| 压缩后知道还剩什么吗 | 能：变化块里有计划一行，`plan show` 打印全图 | 只能靠模型记 |
+| 工作量和风险 | 新模块一个、路由三条、派发记录多两个字段、前端一个组件 | 很小 |
+| 删得掉吗 | 计划是可选的：不写计划，一切和今天一样 | — |
+
+B 的部分全都包含在 A 里，而且不依赖 A 的其它部分，所以**不论选哪个，B 先做**（§10）。选 A，再接着做计划；选 B，就到此为止，等真出了依赖上的问题再说。我推荐 A，因为 B 回答不了 XG 问的"DAG 有没有打印出来"：对话会话里，还没派的那部分图只有计划对象才画得出来。
+
+## 3. 目标和非目标（方案 A）
+
+**目标**
+- G1 对话会话可以写一份计划：几个工作包，每个有完整的任务、验收、交回什么、`after`、可选的 `base`。计划在 Host 上，压缩、重启、self-healing 都不丢。
+- G2 人和 agent 都能看到同一张图：`plan show` 打印的文字图，Canvas Runs tab 的计划一节；Swarm Run 卡用同一个组件。图由后端从记录算出来。
+- G3 一种格式、一个模块（`core/dispatch_plan.py`），两种归属：会话的计划，lead run 的计划。
+- G4 人在面板上处理了任何一单，派它的会话被叫醒一次（对所有 agent 派的单成立，不只计划里的单）。
+
+**非目标**
+- 不拦截依赖没满足的派发。agent 可以改 `after`，也可以不用计划，所以硬拦挡不住什么，只会多一道手续；改成把"先于上游派出"算出来、标在图上，人和 agent 都看得见。
+- Conductor 不自动派下游，也不为计划另做叫醒、重叫醒或 Needs You。下游什么时候派是派单 agent 的判断；它被叫醒的时机有两个：上游变化（今天就有），以及人处理了上游（G4）。
+- 不要求人确认计划；不加并发、花费上限（STEERING #2）。轮次计数沿用（每个包最多 3 次，每份计划最多 40 次，SOUL P5）。
+- 不保证下游拿得到上游的**内容**，除非上游交回 commits、并且和下游落在同一个 Brain 的同一个仓库（§4.2）。
+- 不从 pipeline PLAN 阶段的任务图生成计划草稿（另一件事）。
+
+## 4. 设计
+
+### 4.1 计划格式（`core/dispatch_plan.py`）
+
+- 字段就是今天 `children.json` 的（`wp title brief task acceptance execution why returns mode base after`）。会话计划多一个 `brain`（不同包可以属于不同 Brain）；lead run 的包不带它，用 run 的 project。
+- 校验（写计划时，确定性）：今天 `_clean_plan` 的全部，加上**不能自依赖、不能有环**（拓扑排序排不完就拒绝，报出环上的包）。对 lead run 来说这是一处行为变化：今天能写进去的环，以后会被拒。
+- 已派的包冻结的字段：今天的 `_SENT_KEYS`（`task acceptance execution returns mode base`），会话计划再加 `brain`。标题、`why`、`after` 可以改；没派的包可以随便增删改。
+- 一个会话可以有几份计划，每份有 id（`pl_<hex>`）和标题。
+
+**算出来的东西（只算，不存）：**
+
+| 名字 | 怎么算 |
+|---|---|
+| 层 | 拓扑排序后，一个包的层 = 它所有 `after` 的最大层 + 1 |
+| 完成 | 这个包最新一单的 `stage` 是 `accepted`（普通单：通过；子单：lead run 接走，`handled`） |
+| 没派的包 | 上游都完成 → **可派**；有上游没完成 → **等 X**；有上游最新一单是 `closed`（丢弃、Hive 没了、过期、撤回）→ **上游关了** |
+| 已派的包 | 最新一单的 `stage`；另外两个标记：**先于上游派出**（它的 `sent_at` 早于某个上游的完成时间，或派出时那个上游还没完成）、**上游后来关了**（它派出以后某个上游变成 `closed`，比如被撤回） |
+| 最长链 | 按层找最长的一条依赖链；每个包的用时 = 它最新一单从派出到完成（没完成的算到现在） |
+
+### 4.2 依赖满足了，下游拿到什么
+
+- **上游交回 commits，和下游同一个 Brain 同一个仓库：** 上游通过时落到本机主 checkout 当前所在的分支（`hive_return.land`，要和声明的分支一致），下游派发时默认从主 checkout 当前的 commit 开始（`dispatch_spec` → `task_spec._brain_repos`），里面就有上游的改动。
+- **其它情况**（上游交回 answer / document，或者在另一个 Brain、另一个仓库）：下游拿不到上游的东西，除非 agent 在派发前把上游的结论写进下游的任务（下游还没派，任务可以改）。`plan show` 和 `plan dispatch` 的输出对这种包写一行"W1 交回的是 document：派 W6 前把它的结论写进 W6 的任务"；如果 W6 的任务在 W1 完成后没改过就派，输出再提醒一次（不拦）。skill 写明这条。
+- **lead run 的子单：** 照今天，lead run 先 `child merge` 再 `child accept`，然后才算完成；`base: ["@worktree"]` 的下游从 worktree 的快照开始，上游铺没铺进 worktree（`child apply`）是 lead run 的事。本设计不对这一点做保证。
+
+### 4.3 归属、存储和命令
+
+- **计划由 daemon 写：** `POST /swarm-out/plans`（新建或改写）。计划文件在 `state/swarm-out/plans/<plan>.json`，"派到一半"的标记在 `<plan>.sent.json`；都在 daemon 的一把锁里写。CLI 只调路由，不直接写文件（lead run 的 `children.json` 照旧由 CLI 在 run 的锁里写，不动）。
+- **归属放在 `owners.json`：** 键是计划 id，值和今天单子的接手记录同一种格式；没有记录时 owner 是写计划的会话。读写都在 `_OWNERS_LOCK` 里。
+- **移动：** `hand_over`（人在 Swarm Out tab 开新会话）把旧会话的**每一份**进行中的计划交给新会话，不管它的单子了没了结（单子全了结、剩下的包还没派的计划，正是最需要交过去的）。`adopt`（原会话不在了，另一个会话接手某一单）：如果这一单属于一份计划、计划的 owner 会话也不在了，计划一起交过去；计划的 owner 还在，就只交这一单（和今天一样）。
+- **派发记录多两个字段：** `plan`、`wp`。`DispatchBody` 加 `plan`。`dispatch_spec` 改成：有 `parent_run` 走今天的子单检查；有 `plan` 走计划检查（调用会话是计划的 owner、包在计划里、轮次计数、冻结字段、`wp` 不能重复派，除非 `again`）；只有 `wp` 没有前两个就拒绝。
+- **轮次计数：** `swarm_run.check_child_dispatch` 里计数的那部分挪进 `dispatch_plan`，两边都调它。
+- **CLI（`scripts.swarm_out plan …`）：**
+
+| 命令 | 做什么 |
+|---|---|
+| `plan write --file F [--plan P]` | 校验并保存；回复里有计划 id 和按层排好的文字图 |
+| `plan show [--plan P]` | 同一张图，每个包带状态；不带 `--plan` 列出这个会话进行中的计划 |
+| `plan dispatch [--plan P] W1 W2 …` | 每个包先 `/spec` 拿 revision，再 `/dispatch`，最多 4 个同时（和 `child_cli._send_one` 同一个函数）；结果逐项返回；没满足依赖的照样派，结果里写明 |
+| `plan dispatch --again W --note-file F` | 重派一个包（新的一单，计入 3 次） |
+
+文字图（`plan write` / `plan show` / `plan dispatch` 打印。agent 原样贴进回复：这是命令的输出，不是模型自己写的）：
+
+```
+计划 pl_3f9a1c2e · Elastic Hive 接入派发链路 · 8 个包
+层0  W1 ✓  W2 ✓  W3 ✓  W4 ✓  W5 ✓
+层1  W6 跑着   W7 ✓
+层2  W8 等 W6
+最长链  W1 35m → W6 1h12m… → W8    已走 1h47m
+可派  —
+```
+
+- 不写计划的 `dispatch` / `dispatch-many` 完全不变。skill 写：两单以上、其中有一单要等另一单时，用计划（一句话，不是 gate）。
+- 操作登记表加三行：`plan.write`、`plan.dispatch`（owner_agent）、`plan.view`（person、owner_agent；read）。
+
+### 4.4 人处理了一单，派它的会话被叫醒一次（通用，A、B 都做）
+
+- 今天：人在面板上通过、丢弃或停止一单，单子了结或停下；`actionable` 对已了结的单返回 False，没人被叫醒，下一条消息前的变化块才会说。
+- 改：`actionable` 加一条：**这一单最近一条决定是人做的，而 owner 会话还没看过这个状态** → True。只在这时成立一次：会话被叫醒以后，变化块把这个状态记为已看过（今天的"已看过"记录，键还是 dispatch id，不加新键），之后不再叫醒。沿用今天的空闲规则、固定开头、`client_id` 去重和重叫醒上限，不新加开头文字。
+- 这对计划正好够用：人通过了上游，会话被叫醒，变化块里那一单的后面跟着计划那一行（§4.5），agent 看到"W6 可派"。
+
+### 4.5 变化块里的计划一行；lead run 的两处
+
+- **变化块：** 列出的单子里只要有一单属于某份计划，就在它后面加计划一行："计划 <标题>：W6 可派；W8 等 W6"（只有 Host 字段：标题是本机 agent 写的）。这一行不需要单独的"已看过"记录：它跟着单子的变化出现。会话没被叫醒、也没有单子变化时，`plan show` 随时能看。
+- **lead run 的计划加环检查**（§4.1）。
+- **Swarm Run 卡用计划组件**（§4.6），替换今天"还没派"的平铺列表，子单派出去以后依赖线还在。B 只做这一处时，组件只用于 Swarm Run 卡。
+
+### 4.6 人看到的：Canvas Runs tab 的计划一节
+
+先读了 `s_frontend-design/data/design-judgment.md`。人在这里只判断两件事：**事情在往前走吗？有没有要我做的？** 所以这一节只回答"还剩什么、卡在哪"，不把每个包的字段铺成一墙格子。
+
+- 位置：Running 上面，每份进行中的计划一块；全部完成后收进最近完成。
+- 一块：一行标题（计划名 · N 个包 · 最长链已走多久），下面一层一行，每个包一个小标签（`W6 · 标题前几个字 · 状态点`）；等上游的写"等 W1"；"先于上游派出""上游后来关了"用一个小记号，悬停看说明。点已派的包打开今天的大卡片（`RunOverlay`），点没派的包看它的任务和验收。
+- 只突出一样东西：有包等人时用今天的琥珀色规则（只有人的等待才算），否则是"下一步：W8 等 W6"或"可派：W7"，其余都是灰色。
+- 已派的包在 Running / 最近完成里照旧有自己的卡片，计划一节不重复它们的详细状态。
+- 数据：`GET /swarm-out/plans?session=<id>`（Swarm Run 卡用 `?run=<id>`）；层、状态、标记、最长链都由后端算好，前端只画。按计划的 owner 查（`owners.json`），不按 `dispatched_from`。
+- 动手之前先出 HTML mock 给 XG 看。
+
+**顺带发现、另做的一处：** 今天会话的 Runs tab 按 `dispatched_from` 过滤单子（`runsPoll.ts` `sessionScope`），被 `hand_over` / `adopt` 交到新会话的单子不出现在新会话的 tab 里。它和本设计无关，作为一个单独的小修复（按当前 owner 过滤）。
+
+## 5. 状态（一个包，从计划看；全部是算出来的）
+
+```mermaid
+stateDiagram-v2
+  [*] --> waiting: 有上游没完成
+  [*] --> ready: 上游都完成（或没有上游）
+  waiting --> ready: 上游都完成
+  waiting --> upstream_closed: 有上游关了
+  upstream_closed --> waiting: 改计划 / 上游重派
+  ready --> sent: plan dispatch
+  waiting --> sent: plan dispatch（标"先于上游派出"）
+  sent --> done: 最新一单 accepted
+  sent --> closed: 最新一单 closed
+  closed --> sent: --again（新的一单，计入 3 次）
+  done --> [*]
+```
+
+计划文件里只存计划本身和"派到一半"的标记；状态都从计划、派发记录和 Swarm Out 快照算。
+
+## 6. 每个事实只有一个来源
+
+| 事实 | 来源 | 谁写 | 谁读 |
+|---|---|---|---|
+| 会话计划 | `state/swarm-out/plans/<plan>.json` | daemon（`POST /plans`） | `/plans`、派发检查、变化块 |
+| lead run 计划 | run 目录的 `children.json` | CLI（`child plan`，run 的锁） | 同上 |
+| 计划归谁 | `owners.json`（键是计划 id；没有记录 = 写它的会话） | `hand_over`、`adopt`（`_OWNERS_LOCK`） | 所有归属检查、`/plans` |
+| 哪个包派了哪一单 | 派发记录的 `plan` / `parent_run` 和 `wp` | 派单中心 | 状态、图 |
+| 派到一半 | `<plan>.sent.json` / `children.sent.json` | daemon / CLI | 改写计划、派发 |
+| 一单的状态 | `refresh_runs` 快照、`derive` 的 `stage` | 派单中心 | 包的状态 |
+| 会话看过哪些变化 | `seen/<session>.json`（今天的，键是 dispatch id） | 变化块、`watch` | 叫醒 |
+
+## 7. 失败和恢复
+
+- **派发没答复（`maybe_sent`）：** 包留在"派到一半"里，不能改、不能重派，按 work id 核实后再说（和子单一样）。
+- **daemon 重启：** 计划是文件，状态重新算。
+- **会话被压缩或 self-healing：** 计划在 Host 上；单子一变，变化块就带出计划那一行；`plan show` 随时可看。
+- **会话不在了：** 单子照今天的规则。没派的包不产生 Needs You（没有东西在等人）；人开新会话（`hand_over`）或别的会话接手（`adopt`）时，计划跟过去（§4.3）。
+- **上游被丢弃或撤回：** 没派的下游变成"上游关了"，已派的标"上游后来关了"，下一次变化块和图里都看得到；怎么办由派单 agent 定。
+
+## 8. 风险和局限
+
+| 风险 | 怎么兜 | 剩下的 |
+|---|---|---|
+| 计划没人用（agent 照旧 `dispatch-many`） | skill 里一句话；`plan dispatch` 替它跑 `spec`，比手写带 revision 的 JSON 省事 | 用不用取决于模型；§11 先量 |
+| 依赖写错或不遵守 | 不拦，但图上标"先于上游派出"，人和 agent 都看得到 | 判断质量取决于模型 |
+| 下游拿不到上游的内容 | §4.2：只保证同仓库的 commits；其它情况输出里提醒 | 提醒不是保证 |
+| 人处理后的叫醒多一轮 turn | 每个状态只叫醒一次；只在空闲时 | 和今天的叫醒一样 |
+
+**局限：** 计划不跨会话合并；不支持"等任意一个上游"这种或的依赖。
+
+## 9. 验证计划（最后跑的不变量）
+
+| # | 不变量 | 测试 |
+|---|---|---|
+| P1 | 自依赖、环在写计划时被拒（会话计划和 `child plan` 都是），报出环上的包；合法的图通过 | `test_dispatch_plan.py`；`test_swarm_run_children.py` 加一条 |
+| P2 | 人在面板上通过 / 丢弃 / 停止一单后，空闲的 owner 会话被叫醒一次；同一状态不叫醒第二次；会话忙时不叫醒；agent 自己做的决定不触发 | `test_swarm_out_wake.py` 加 |
+| P3 | 只带 `wp`、不带 `parent_run` 和 `plan` 的派发被拒；带 `plan` 时只有计划的 owner 能派，轮次 3 / 40 照算 | 路由测试、`test_dispatch_plan.py` |
+| P4 | 已派的包，冻结字段（含会话计划的 `brain`）不能改；派到一半改计划被拒 | 沿用 `child_cli` 的测试，对 `dispatch_plan` 再跑 |
+| P5 | 层、状态、"先于上游派出""上游后来关了"、最长链只从计划、派发记录和快照算 | `test_dispatch_plan.py` |
+| P6 | `hand_over` 把旧会话的每份进行中计划交给新会话，单子全了结的计划也交；`adopt` 只在计划 owner 不在时带走计划 | `test_swarm_out_actor.py` 加 |
+| P7 | 变化块里，属于某份计划的单子后面有计划一行，没有新的"已看过"键 | `test_swarm_out_follow.py` 加 |
+| P8 | 不写计划的 `dispatch` / `dispatch-many` 行为不变 | 已有的 Swarm Out 测试（受影响的文件） |
+| P9 | Canvas Runs tab 和 Swarm Run 卡用同一个计划组件；子单派出后依赖线还在；只有人的等待用琥珀色 | `planView.test.tsx` |
+
+每条修法写先红后绿的测试，并做变异检查（`scripts.mutation_check`）。
+
+## 10. 执行计划
+
+| 部分 | 内容 | 等谁 | 在哪跑 | 审查 |
+|---|---|---|---|---|
+| B1 | §4.4 人处理后叫醒一次 | 无 | Hive | concurrency + state-machine |
+| B2 | §4.1 的环检查进 `child_cli._clean_plan`；Swarm Run 卡的依赖线（先在 `RunList` 里给已派的子单保留 `after`） | 无 | Hive | correctness + ux |
+| — | 下面只在选 A 时做 | | | |
+| A1 | `core/dispatch_plan.py`：格式、校验、算出来的东西、轮次计数；`child_cli` / `swarm_run` 改成调它（含 B2 的环检查） | B2 | 本机或 Hive | correctness |
+| A2 | 会话计划：`/plans` 路由、`owners.json` 归属、`DispatchBody.plan`、`dispatch_spec` 分支、`hand_over` / `adopt`、CLI、操作登记 | A1 | Hive | security + api-contract |
+| A3 | 变化块里的计划一行 | A1 | Hive | concurrency |
+| A4 | 计划组件的 HTML mock | 无 | 本机（XG 看） | XG |
+| A5 | 前端：计划组件、放进 Canvas Runs tab，替换 B2 在 Swarm Run 卡上的临时做法 | A2 的路由形状、A4 通过 | 本机或 Hive | ux |
+| A6 | `s_swarm-out` SKILL、BUILD / THINK.research 卡 | A2 | 本机 | skills-lint |
+| C | Runs tab 按当前 owner 过滤（§4.6 顺带发现的） | 无 | 本机或 Hive | correctness |
+
+B1、B2、C、A4 互不依赖，同时开始。A 作为一个 pipeline run（跨模块，改了派发记录的形状和公开命令），A1–A6 是它的任务；A2、A3 不改同一批文件，可以作为这个 run 的子单派到 Hive。B1、B2、C 各是一个小改动，native 做，审查按上表。
+
+上一轮建议里的"pipeline：after 校验 + DAG 卡"已经并进这里（B2、A1、A5），不另起。
+
+## 11. 先量的（不设阈值）
+
+- 选 A 以后：有依赖的多单派发里，用计划的占多少；"先于上游派出"出现几次；人处理上游后，下游隔多久派出。
+- B1 以后：人处理一单后的叫醒次数，以及叫醒后 agent 做了什么。
+
+## 12. 已定和待定
+
+**已定（本稿定的，XG 可以推翻）：** 依赖是提示，不拦；计划由 daemon 写，归属放在 `owners.json`；不为计划另做叫醒，靠 §4.4 的通用叫醒和变化块；计划一节放在 Running 上面；不论选 A 还是 B，B 先做。
+
+**待定（XG）：** 选 A 还是 B。
+
+## 13. 修订记录
+
+- r1（2026-11-30）：初稿。
+- r2（2026-11-30）：零上下文前提审查的 13 条发现，按原因合并改完：
+  ① 前提（审查：证据只说明会话常派多单，没证明出过依赖问题；已证实的空当只有"人处理后没人醒"）→ §1 写清证据到哪为止，新增 §2 方案 A / B，B 先做。
+  ② 硬拦依赖挡不住什么（`after` 可改、可以不用计划）→ 改成提示加算出来的"先于上游派出"，去掉 `--ignore-after`。
+  ③ 计划专用的叫醒和 Needs You 前后矛盾，"已看过"的键会被 `mark_seen(keep=…)` 清掉 → 去掉计划专用叫醒，改为通用的"人处理后叫醒一次"（§4.4）加跟着单子出现的计划一行（§4.5）。
+  ④ 归属：`hand_over` 跳过已了结的单，`adopt` 一单一单地移，CLI 的文件锁和 daemon 的 `_OWNERS_LOCK` 不是一把 → 计划由 daemon 写、归属进 `owners.json`，`hand_over` 按计划移动（§4.3）。
+  ⑤ 下游拿不到 answer / document 上游的内容，跨 Brain 也拿不到 → 只保证同仓库的 commits，其它情况写进输出提醒（§4.2）。
+  ⑥ 改正对代码的说法：`_send_one` 是逐单 `/dispatch`，不是 `/dispatch/batch`；只带 `wp` 会被 `dispatch_spec` 当成子单拒绝，要加 `plan` 分支；"落到本机 main"改成"落到主 checkout 当前所在的分支"；子单的 `handled` 不保证上游已铺进 worktree；环检查对 lead run 是行为变化；会话计划的冻结字段加 `brain`；会话数改成 24 / 21；不新加叫醒开头。
+  ⑦ 新加"上游后来关了"标记（被撤回的上游）。
+  ⑧ 顺带发现：Runs tab 按 `dispatched_from` 过滤，接手的单子不出现 → 单列为 C。
