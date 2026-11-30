@@ -248,3 +248,24 @@ def test_the_plan_of_an_adopted_run_never_fails_the_adoption(host, monkeypatch):
     monkeypatch.setattr(swarm_out_plans, "adopt_plan", broken)
     out = asyncio.run(routes.run_adopt("so_000000000001", routes.ActorBody(by="agent", session=SID, why="gone")))
     assert out == {"adopted": True, "from_session": "gone"}
+
+
+def test_v8_a_plan_is_read_by_its_id_also_once_handed_over(host, monkeypatch):
+    """``?plan=<id>`` (design 2026-11-30-plan-dag-in-chat §4.2): the plan's view, [] for
+    an id with no plan, 400 for a malformed id or with another parameter; a plan handed
+    to another session is still found (``?session=`` of its writer no longer lists it)."""
+    from fastapi import HTTPException
+    from routers import swarm_out as routes
+    monkeypatch.delenv("SWARMAI_MODE", raising=False)
+    pid = _write(_plan())["plan"]
+    (v,) = asyncio.run(routes.plans(plan=pid))["plans"]
+    assert v["plan"] == pid and [p["wp"] for p in v["packages"]] == ["W1", "W2"] and v["owner"] == SID
+    assert asyncio.run(routes.plans(plan="pl_deadbeef"))["plans"] == []
+    for bad in ({"plan": "../owners"}, {"plan": "pl_XYZ"}, {"plan": pid, "session": SID}, {"plan": pid, "scope": "all"}):
+        with pytest.raises(HTTPException) as e:
+            asyncio.run(routes.plans(**bad))
+        assert e.value.status_code == 400
+    swarm_run.set_owner(pid, OTHER, SID, "person", "2026-11-30T11:00:00Z")
+    assert asyncio.run(routes.plans(session=SID))["plans"] == []
+    (moved,) = asyncio.run(routes.plans(plan=pid))["plans"]
+    assert moved["owner"] == OTHER

@@ -583,6 +583,37 @@
         "doHereHint": "It can be done on this machine",
         "doHerePrompt": "Do this on this machine (Swarm Out refused it: {{why}}). {{title}}\n\n{{task}}",
         "doHereAsk": "It can be done on this machine: say \"do it here\""
+      },
+      "plan": {
+        "sent": "✓ Dispatched {{wps}} to Hives",
+        "again": "↻ Dispatched {{wps}} again · attempt {{n}}",
+        "sentPart": "✓ Dispatched {{wps}}",
+        "failedPart": "✕ {{wps}} did not go out",
+        "unsure": "? Not sure it was dispatched: {{wps}}",
+        "unsureNone": "? Not sure it was dispatched",
+        "wrote": "✓ Plan written · nothing dispatched yet",
+        "rewrote": "✓ Plan rewritten",
+        "none": "✕ Did not go out: {{wps}}",
+        "above": "· the plan's graph is above",
+        "dirty_one": "⚠ {{wp}}: {{count}} uncommitted file here was not sent",
+        "dirty_other": "⚠ {{wp}}: {{count}} uncommitted files here were not sent",
+        "unreadable": "This plan's graph cannot be drawn",
+        "sentNow": "Sent this time: {{wps}}",
+        "id": "Plan",
+        "unsureDetail": "Not sure it went out: look in Swarm Out before dispatching it again",
+        "foldShow_one": "✓ Layers {{from}}–{{to}}: {{count}} package done · show",
+        "foldShow_other": "✓ Layers {{from}}–{{to}}: {{count}} packages done · show",
+        "foldHide": "Layers {{from}}–{{to}} · hide",
+        "node": {
+          "done": "Done",
+          "answering": "Being answered",
+          "ready": "Ready to dispatch",
+          "waits": "waits for {{wps}}",
+          "upstreamClosed": "upstream {{wps}} closed",
+          "notSent": "Did not go out",
+          "unsure": "Not sure it went out",
+          "aria": "{{wp}} {{title}}, {{state}}"
+        }
       }
     }
   },

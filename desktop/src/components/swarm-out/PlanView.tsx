@@ -5,32 +5,38 @@
  *
  * A Swarm Run card's plan (its lead run's, SwarmRunCard). The run boards draw a plan as a
  * group of its runs instead (RunGroup, design docs/design/2026-11-30-runs-grouped-by-plan.md
- * §4.3), with ``PlanLayers`` (this graph's rows) when a group is folded. It answers two
- * questions only: is the work moving, and is anything mine to do? So:
+ * §4.3), with the same graph (PlanGraph) when a group is folded; a chat's plan card
+ * (PlanCard) draws it too. It answers two questions only: is the work moving, and is
+ * anything mine to do? So:
  *  - a head line: the plan's name · N packages · how long its longest chain has taken;
  *  - one line that stands out (``planVerdict``): a package that waits on the person, in
  *    the amber of runReview.waitsOnPerson (only the person's waits count; a wait on the
  *    agent or the Hive never turns it amber), else the next step ("Ready to dispatch: W7",
  *    "Next: W8 waits for W6"), else that every package is done;
- *  - one row per layer, each package a small label (its id, the start of its title, a
- *    status dot; "waits for W1" on one not sent, "← W1" on one that went out, so a child's
- *    dependencies stay on the Swarm Run card after it is dispatched). "Sent before its
- *    upstream" and "upstream closed later" are one small mark, explained on hover.
+ *  - the plan's DAG (PlanGraph, design docs/design/2026-11-30-plan-dag-in-chat.md §4.4):
+ *    each package a node in its layer's row, each ``after`` an edge, so a child's
+ *    dependencies stay on the Swarm Run card after it is dispatched. "Sent before its
+ *    upstream" and "upstream closed later" are one small muted mark, explained on hover.
  * A click on a package that went out opens its big card (the caller's RunOverlay); on one
- * not sent it shows that package's task and acceptance. Everything else is grey. The
- * graph, states and marks are the backend's (GET /swarm-out/plans): nothing is computed
- * here but which colour a dot takes and which line stands out.
+ * not sent it shows that package's task and acceptance. The graph, states and marks are
+ * the backend's (GET /swarm-out/plans): nothing is computed here but which line stands
+ * out (``planVerdict``).
  */
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { swarmOutService, type DispatchPlanPackage, type DispatchPlanView, type SwarmOutRun } from '../../services/swarmOut';
 import { waitsOnPerson } from './runReview';
+import { PLANS_POLL_MS } from './runsPoll';
+import { ErrorBoundary } from '../common/ErrorBoundary';
 import { TONE_VAR } from './tone';
 
 const muted = 'text-[var(--color-text-muted)]';
 const dim = 'text-[var(--color-text-dim)]';
-/** how often a mounted plan is read again (a plan changes when one of its runs does) */
-export const PLANS_POLL_MS = 15_000;
+export { PLANS_POLL_MS };
+// loaded with the first plan drawn: this module is in the app's main chunk (the run board
+// reads planDuration), the drawing is not; one that fails to load leaves the plan's head
+// and verdict standing (its own boundary)
+const PlanGraph = lazy(() => import('./PlanGraph').then((m) => ({ default: m.PlanGraph })));
 
 /** "35m", "1h12m", "2d3h" (the backend's text DAG says the same: core/dispatch_plan.duration). */
 export function planDuration(seconds: number | null | undefined): string {
@@ -96,62 +102,6 @@ export function planVerdict(plan: DispatchPlanView, rows: Map<string, SwarmOutRu
   return { kind: 'sent' };
 }
 
-function dotOf(p: DispatchPlanPackage, you: boolean): React.CSSProperties {
-  if (you) return { background: TONE_VAR.attention };
-  if (p.state === 'done') return { background: TONE_VAR.ok };
-  if (p.state === 'closed') return { background: TONE_VAR.error };
-  if (p.state === 'sent') return { background: TONE_VAR.busy };
-  return { background: 'transparent', boxShadow: 'inset 0 0 0 1.5px var(--color-text-dim)' };
-}
-
-function PackageLabel({ p, you, open, onClick }: { p: DispatchPlanPackage; you: boolean; open: boolean; onClick: () => void }) {
-  const { t } = useTranslation();
-  const join = (xs?: string[]) => (xs ?? []).join(', ');
-  const tail = p.state === 'waiting' ? ` · ${t('swarmOut.plan.waitsFor', { wps: join(p.waits_for) })}`
-    : p.state === 'upstream_closed' ? ` · ${t('swarmOut.plan.upstreamClosed', { wps: join(p.closed_upstream) })}` : '';
-  const marks = [p.early?.length ? t('swarmOut.plan.early', { wps: join(p.early) }) : null,
-    p.closed_later?.length ? t('swarmOut.plan.closedLater', { wps: join(p.closed_later) }) : null].filter(Boolean) as string[];
-  const after = !tail && p.after.length ? `← ${p.after.join(', ')}` : null;
-  return (
-    <button type="button" onClick={onClick} aria-expanded={!p.sent ? open : undefined}
-      title={[`${p.wp} · ${p.title}`, t(`swarmOut.plan.state.${p.state}`), ...marks].join('\n')}
-      className={`btn-sm inline-flex items-center gap-1.5 max-w-[200px] rounded-full bg-[var(--color-bg-chrome)] hover:text-[var(--color-text)] ${you || open ? 'text-[var(--color-text)]' : muted}`}
-      style={you ? { boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${TONE_VAR.attention} 60%, transparent)` } : undefined}
-      data-testid="so-plan-pkg" data-wp={p.wp} data-state={p.state} data-you={you || undefined}>
-      <span aria-hidden className="w-[7px] h-[7px] rounded-full flex-none" style={dotOf(p, you)} data-testid="so-plan-dot" />
-      <span className="truncate">
-        <span className="font-semibold text-[var(--color-text)]">{p.wp}</span> {p.title}{tail}
-        {after && <span className={dim} data-testid="so-plan-after"> {after}</span>}
-      </span>
-      {marks.length > 0 && <span className="font-bold" style={{ color: TONE_VAR.attention }} data-testid="so-plan-mark">!</span>}
-    </button>
-  );
-}
-
-/** The plan's graph, one row per layer, each package a small label (see the header). */
-export function PlanLayers({ plan, runs, shown = null, onClick }: {
-  plan: DispatchPlanView; runs: SwarmOutRun[]; shown?: string | null; onClick: (p: DispatchPlanPackage) => void;
-}) {
-  const rows = new Map(runs.map((r) => [r.dispatch_id, r]));
-  const by = new Map(plan.packages.map((p) => [p.wp, p]));
-  return (
-    <>
-      {plan.layers.map((wps, i) => (
-        <div key={i} className="flex flex-wrap items-center gap-1.5 my-1" data-testid="so-plan-layer" data-layer={i}>
-          <span className={`w-3.5 text-[11px] tabular-nums ${dim}`}>{i}</span>
-          {wps.map((wp) => by.get(wp)).filter(Boolean).map((p) => {
-            const pkg = p as DispatchPlanPackage;
-            return (
-              <PackageLabel key={pkg.wp} p={pkg} you={packageWaitsOnPerson(pkg, rows)} open={shown === pkg.wp}
-                onClick={() => onClick(pkg)} />
-            );
-          })}
-        </div>
-      ))}
-    </>
-  );
-}
-
 export function PlanView({ plan, runs, onOpenRun, title }: {
   plan: DispatchPlanView;
   /** the runs answer's rows (the shared poll): whose waits are the person's */
@@ -186,8 +136,12 @@ export function PlanView({ plan, runs, onOpenRun, title }: {
         {verdict}
       </div>
       {plan.error && <div className={`text-[12px] mb-1.5 ${muted}`}>{t('swarmOut.plan.unreadable', { why: plan.error })}</div>}
-      <PlanLayers plan={plan} runs={runs} shown={shown}
-        onClick={(pkg) => (pkg.sent && pkg.dispatch_id ? onOpenRun(pkg.dispatch_id) : setShown((s) => (s === pkg.wp ? null : pkg.wp)))} />
+      <ErrorBoundary fallback={null}>
+        <Suspense fallback={null}>
+          <PlanGraph plan={plan} runs={runs} open={shown} label={title ?? plan.title}
+            onPick={(pkg) => (pkg.sent && pkg.dispatch_id ? onOpenRun(pkg.dispatch_id) : setShown((s) => (s === pkg.wp ? null : pkg.wp)))} />
+        </Suspense>
+      </ErrorBoundary>
       {detail && !detail.sent && (
         <div className={`mt-2 ml-5 px-2.5 py-2 rounded-lg bg-[var(--color-bg-chrome)] text-[12px] whitespace-pre-wrap break-words ${muted}`}
           data-testid="so-plan-detail">

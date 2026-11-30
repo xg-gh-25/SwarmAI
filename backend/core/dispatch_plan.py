@@ -20,7 +20,8 @@ Everything here is deterministic and reads no file:
   stored: each package's layer, its state (ready / waits for X / upstream closed, or sent
   with its Swarm Out stage, done, closed), the marks "sent before its upstream" and
   "upstream closed later", the ready packages and the longest chain with durations.
-- ``render_text(view)``: the layered text DAG ``plan show`` prints and the agent pastes.
+- ``render_text(view)``: the layered text DAG ``plan show`` prints for the agent, and a
+  channel reply carries (core/swarm_out_plan_card).
 - ``reserve(...)`` / ``release(...)``: the dispatch counters every plan shares (at most
   MAX_WP_DISPATCHES per work package, a cap per plan, in-flight dispatches included),
   moved here from ``core/swarm_run.check_child_dispatch``, which calls them for a lead

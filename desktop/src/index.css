@@ -2048,6 +2048,35 @@ body {
 .so-rail > li { position: relative; min-width: 0; }
 .so-rail > li::before { content: ""; position: absolute; left: -13px; top: 17px; width: 9px; height: 1px; background: var(--color-border); }
 .so-wp { font-size: 11px; font-weight: 700; line-height: 17px; padding: 0 5px; border-radius: 5px; color: var(--color-text-secondary); background: var(--color-bg-chrome); box-shadow: inset 0 0 0 1px var(--color-border); white-space: nowrap; }
+/* PlanGraph: a dispatch plan drawn as its DAG (design docs/design/2026-11-30-plan-dag-in-chat.md
+   §4.3-4.5). A node has no fill and no outline: only a package not sent has the dashed frame
+   (RunGroup's ghost) and only one that waits on the person the amber ring; a hover is the one
+   light fill. Edges are --color-text-muted (above 3:1 against the card, WCAG 1.4.11). */
+.so-pg { position: relative; overflow-x: auto; overflow-y: hidden; padding: 3px; }
+.so-pg-canvas { position: relative; }
+.so-pg-canvas > svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.so-pg-edge { fill: none; stroke: var(--color-text-muted); stroke-width: 1.25; }
+.so-pg-edge--pending { stroke-dasharray: 3 3; }
+.so-pg-edge--done { stroke-width: 1; }
+.so-pg-edge--hot { stroke-width: 2; }
+.so-pg-node { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 9px; border-radius: 8px; background: transparent; border: 0; box-shadow: none; cursor: pointer; min-width: 0; text-align: left; font: inherit; color: inherit; }
+.so-pg-node:hover { background: var(--color-hover); }
+.so-pg-node:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.so-pg-node--ghost { border: 1px dashed var(--color-border); }
+.so-pg-node--you { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-status-warning) 60%, transparent); }
+.so-pg-node--open { box-shadow: inset 0 0 0 1px var(--color-text-muted); }
+.so-pg-node--compact { flex-direction: row; align-items: center; justify-content: flex-start; gap: 5px; padding: 0 6px; }
+.so-pg-l1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.so-pg-l2 { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--color-text-muted); padding-left: 13px; }
+.so-pg-title { font-size: 12.5px; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.so-pg-node--ghost .so-pg-title { color: var(--color-text-muted); }
+.so-pg-word { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.so-pg-time { margin-left: auto; color: var(--color-text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.so-pg-mark { color: var(--color-text-muted); font-weight: 700; cursor: help; }
+.so-pg-glyph { font-size: 11px; font-weight: 700; color: var(--color-text-muted); }
+.so-pg-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; }
+.so-pg-fold { display: block; margin: 0 0 10px; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; color: var(--color-text-muted); cursor: pointer; }
+.so-pg-fold:hover { color: var(--color-text-secondary); }
 @media (prefers-reduced-motion: reduce) {
   .so-live, .so-card--you, .so-enter, .so-fresh, .so-pop, .so-bump,
   .so-view-in { animation: none; }

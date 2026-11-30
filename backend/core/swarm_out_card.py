@@ -7,10 +7,12 @@ command: after every Bash result the streaming orchestrator draws a card for eac
 its session sent while that call ran and no card claimed yet (core/
 swarm_out_dispatch_index; ``cards_of_claimed``), so a wrapper script, a loop or an alias
 that dispatches shows its cards like ``scripts.swarm_out dispatch`` does. A Swarm Run's
-child row draws its run's card once (core/swarm_run_card), never a card per child.
+child row draws its run's card once (core/swarm_run_card), never a card per child; a
+session plan's rows draw one plan card per call (core/swarm_out_plan_card), never a
+card per package.
 
-A literal ``scripts.swarm_out dispatch`` call (``watched``; ``dispatch-many`` is not one:
-its rows draw their cards from the log, and each refused item is in what it printed) is
+A literal ``scripts.swarm_out dispatch`` call (``dispatch_watched``; ``dispatch-many``
+and ``plan dispatch`` are not one: they are the plan card's, core/swarm_out_plan_card) is
 also read from what it printed, through ``cards``, because a refusal writes no row: a dispatch that went out is
 shown from its log row with the ``dispatch_id`` the call printed (``from_row``), never
 from the printed text: what the card says is what was sent. A call that printed nothing
@@ -34,10 +36,12 @@ channel reply (the gateway appends ``channel_text``: the whole card in a DM, its
 last line in a group; a channel cannot render the card or open the Hive tab). It is not
 conversation (core/context_injector) and is persisted as its own row.
 
-- ``watched(command)`` — the call is a literal Swarm Out dispatch (not text inside a heredoc body)
+- ``watched(command)`` — the call is a literal Swarm Out dispatch, Swarm Run child dispatch
+  or plan call (not text inside a heredoc body): the streaming orchestrator keeps its command
+- ``dispatch_watched(command)`` — the call is a literal dispatch whose result ``cards`` reads
 - ``card(command, output, since)`` — the block for a literal call's result, or None
 - ``cards(command, output, since)`` — every block for a literal call's result
-- ``cards_of_claimed(dispatch_ids, runs)`` — the cards of rows the index claimed
+- ``cards_of_claimed(dispatch_ids, runs, plans)`` — the cards of rows the index claimed
 - ``literal_title(command)`` — the ``--title`` a literal call sent, as the log keeps it
 - ``channel_text(block, direct)`` — what a channel reply carries
 - ``from_row(row)`` / ``failure(...)`` / ``text_of(block)`` / ``hive_reason_text(code)``
@@ -77,10 +81,21 @@ def _without_heredoc_bodies(command: str) -> str:
 
 
 def watched(command: Any) -> bool:
+    """A literal call whose result draws a card from what it printed: a dispatch
+    (``dispatch_watched``) or a plan call (core/swarm_out_plan_card). A call that
+    dispatches some other way (a wrapper script) is not watched; its rows draw their
+    cards all the same (``cards_of_claimed``)."""
+    if not isinstance(command, str):
+        return False
+    from core import swarm_out_plan_card, swarm_run_card
+    text = _without_heredoc_bodies(command)
+    return (bool(_DISPATCH_RE.search(text)) or swarm_out_plan_card.matches(text)
+            or swarm_run_card.watched(command))
+
+
+def dispatch_watched(command: Any) -> bool:
     """A literal dispatch call: Swarm Out's, or a Swarm Run's child dispatch (its card
-    is core/swarm_run_card's, made through ``cards``). A call that dispatches some other
-    way (a wrapper script) is not watched; its rows draw their cards all the same
-    (``cards_of_claimed``)."""
+    is core/swarm_run_card's, made through ``cards``)."""
     if not isinstance(command, str):
         return False
     if bool(_DISPATCH_RE.search(_without_heredoc_bodies(command))):
@@ -232,20 +247,25 @@ def literal_title(command: str) -> Optional[str]:
     return " ".join(title.split())[:swarm_out.MAX_TITLE_CHARS]
 
 
-def cards_of_claimed(dispatch_ids: list[str], runs: list[tuple[str, float]]) -> list[dict]:
+def cards_of_claimed(dispatch_ids: list[str], runs: list[tuple[str, float]],
+                     plans: Optional[list[tuple[str, float, list[tuple[str, str]]]]] = None) -> list[dict]:
     """The cards of the rows core/swarm_out_dispatch_index claimed for a Bash call, from
     one read of the dispatch log: each dispatch id's row (``from_row``), in the order
     given, then each Swarm Run's card (``runs``: ``(run_id, since)``) when the call seen
-    at ``since`` sent its first children (core/swarm_run_card ``card_of_run``). An id the
-    log does not hold draws nothing."""
-    if not dispatch_ids and not runs:
+    at ``since`` sent its first children (core/swarm_run_card ``card_of_run``), then each
+    plan's card (``plans``: ``(plan_id, since, [(wp, dispatch_id), …])``,
+    core/swarm_out_plan_card ``card_of_plan``: a dispatch card per row when the plan
+    cannot be read). An id the log does not hold draws nothing."""
+    if not dispatch_ids and not runs and not plans:
         return []
-    from core import swarm_out, swarm_run_card
+    from core import swarm_out, swarm_out_plan_card, swarm_run_card
     log = swarm_out._read_log()
     by_id = {r.get("dispatch_id"): r for r in log}
     out = [from_row(by_id[d]) for d in dispatch_ids if d in by_id]
     for run_id, since in runs:
         out += swarm_run_card.card_of_run(run_id, since, log)
+    for plan_id, since, sent in plans or []:
+        out += swarm_out_plan_card.card_of_plan(plan_id, since, sent, log)
     return out
 
 

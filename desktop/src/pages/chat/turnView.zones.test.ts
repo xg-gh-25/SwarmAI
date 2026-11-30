@@ -375,3 +375,24 @@ describe('turnZones — a segment a steer continued (chat-steer frontend §7)', 
     expect(kinds(turnZones(u, false, false, true))).not.toContain('stopped');
   });
 });
+
+describe('a dispatch plan card in the turn (V12)', () => {
+  const plan = (cardId: string): ContentBlock => ({
+    type: 'swarm_out_plan', cardId, planId: 'pl_0123abcd', title: 'r6', did: 'sent', compact: false,
+    sent: [{ wp: 'W1', dispatchId: 'so_000000000001', attempt: 1 }], notSent: [], dirty: [], at: '2026-11-30T15:20:04+08:00',
+  }) as ContentBlock;
+
+  it('is a dispatch zone keyed by its card id, the same while streaming and after the reconcile', () => {
+    // while streaming the turn holds the call's result; the reconcile drops it (and thoughts)
+    const live = zones([tx('go'), th('which'), tu('a'), tr('a'), plan('pc_5d1e0a9c3b72'), tx('both out')], true);
+    const settled = zones([tx('go'), tu('a'), plan('pc_5d1e0a9c3b72'), tx('both out')], false);
+    const idOf = (zs: Zone[]) => zs.filter((z) => z.kind === 'dispatch').map((z) => z.id);
+    expect(idOf(live)).toEqual(['sp-pc_5d1e0a9c3b72']);
+    expect(idOf(settled)).toEqual(idOf(live));
+    const z = live.find((x) => x.kind === 'dispatch');
+    expect(z && z.kind === 'dispatch' && z.block.type).toBe('swarm_out_plan');
+    // two cards of one plan in one turn are two zones
+    const two = zones([tx('go'), tu('a'), tr('a'), plan('pc_000000000001'), tu('b'), tr('b'), plan('pc_000000000002')], true);
+    expect(idOf(two)).toEqual(['sp-pc_000000000001', 'sp-pc_000000000002']);
+  });
+});

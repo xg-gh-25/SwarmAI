@@ -22,10 +22,12 @@ snapshot every time it is read.
   carries the package's work as the plan has it (its frozen fields), and the counters
   (core/dispatch_plan.reserve) let it through. Dependencies are not checked: an unready
   package is sent, and the view marks it.
-- ``view`` / ``session_views`` / ``run_view`` / ``all_views``: what ``GET
+- ``view`` / ``session_views`` / ``run_view`` / ``all_views`` / ``plan_view``: what ``GET
   /api/swarm-out/plans`` answers (``?session=``, ``?run=``, ``?scope=all``: every plan of
   this person on this Host, for the Swarm Out panel; design
-  docs/design/2026-11-30-runs-grouped-by-plan.md §4.2), each package with its
+  docs/design/2026-11-30-runs-grouped-by-plan.md §4.2; ``?plan=``: one plan by its id,
+  for a plan card in a chat, design docs/design/2026-11-30-plan-dag-in-chat.md §4.2),
+  each package with its
   ``attempts``; ``digest_line``: the plan's line in the change block before the next
   message (core/swarm_out_follow.digest).
 
@@ -413,6 +415,18 @@ def session_views(session: str, *, now: Any = None) -> list[dict[str, Any]]:
         if _shown(v, d, t_now):
             out.append(v)
     return out
+
+
+def plan_view(plan_id: str, *, now: Any = None) -> Optional[dict[str, Any]]:
+    """What ``GET /plans?plan=`` answers: the plan *plan_id* as ``view`` shows it, whoever
+    answers for it now and however long ago it was done (a plan card in a chat's history
+    reads it by its id); None when there is no such plan. Reads files; call it off the
+    event loop."""
+    from core import swarm_out
+    doc = load(plan_id)
+    if doc is None:
+        return None
+    return view(doc, swarm_out._read_log(), swarm_out.snapshot(), now=now)
 
 
 def _shown(v: dict[str, Any], doc: dict[str, Any], t_now: float) -> bool:

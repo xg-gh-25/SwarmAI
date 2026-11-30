@@ -44,11 +44,12 @@ logger = logging.getLogger(__name__)
 # a stored question with its answer, core/question_prompt; turn_product is one product
 # of a call, core/turn_products; turn_outcome is how a turn ended, core/turn_outcome;
 # swarm_out_dispatch is a dispatch card, core/swarm_out_card; swarm_run a Swarm Run's
-# card, core/swarm_run_card).
+# card, core/swarm_run_card; swarm_out_plan a dispatch plan's card,
+# core/swarm_out_plan_card).
 _TOOL_ONLY_TYPES = {"tool_use", "tool_result", "pipeline_stage", "pipeline_run", "pipeline_summary",
                     "pipeline_attention", "turn_deliverables", "turn_changes", "turn_notice",
                     "turn_stop", "cmd_permission_request", "ask_user_question", "turn_product",
-                    "turn_outcome", "swarm_out_dispatch", "swarm_run"}
+                    "turn_outcome", "swarm_out_dispatch", "swarm_run", "swarm_out_plan"}
 
 # ─── Section headers & preamble ─────────────────────────────────────
 

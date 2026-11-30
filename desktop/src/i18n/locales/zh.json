@@ -583,6 +583,37 @@
         "doHereHint": "可以在本机做",
         "doHerePrompt": "在本机做这个任务（Swarm Out 拒收了：{{why}}）。{{title}}\n\n{{task}}",
         "doHereAsk": "可以在本机做：说一句「在本机做」"
+      },
+      "plan": {
+        "sent": "✓ 已派出 {{wps}} 到 Hive",
+        "again": "↻ 重新派出 {{wps}} · 第 {{n}} 次",
+        "sentPart": "✓ 已派出 {{wps}}",
+        "failedPart": "✕ {{wps}} 没派出去",
+        "unsure": "? 不确定派出去没有：{{wps}}",
+        "unsureNone": "? 不确定派出去没有",
+        "wrote": "✓ 计划已写好 · 还没派",
+        "rewrote": "✓ 计划已改写",
+        "none": "✕ 没派出去：{{wps}}",
+        "above": "· 计划图在上面",
+        "dirty_one": "⚠ {{wp}}：本机有 {{count}} 个文件没提交，没有带过去",
+        "dirty_other": "⚠ {{wp}}：本机有 {{count}} 个文件没提交，没有带过去",
+        "unreadable": "画不出这份计划的图",
+        "sentNow": "这一次派出的：{{wps}}",
+        "id": "计划",
+        "unsureDetail": "不确定派出去没有：先在 Swarm Out 里看一眼，再决定是否重派",
+        "foldShow_one": "✓ 第 {{from}}–{{to}} 层 {{count}} 个包完成 · 展开",
+        "foldShow_other": "✓ 第 {{from}}–{{to}} 层 {{count}} 个包完成 · 展开",
+        "foldHide": "第 {{from}}–{{to}} 层 · 收起",
+        "node": {
+          "done": "完成",
+          "answering": "等回答",
+          "ready": "可以派了",
+          "waits": "等 {{wps}}",
+          "upstreamClosed": "上游 {{wps}} 已关闭",
+          "notSent": "没派出去",
+          "unsure": "不确定派出去没有",
+          "aria": "{{wp}} {{title}}，{{state}}"
+        }
       }
     }
   },

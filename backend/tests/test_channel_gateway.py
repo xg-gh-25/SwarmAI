@@ -511,6 +511,41 @@ class TestGenericChannelContext:
         assert "Dispatched to a Hive: weekly report" in posted and "dispatch so_1" in posted
         assert ("SECRET" in posted) is (chat_type == "im")
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("chat_type", ["im", "channel"])
+    async def test_a_plan_card_reaches_the_reply_as_text(self, gateway, mock_db, chat_type):
+        """A plan card (core/swarm_out_plan_card) cannot be drawn in a channel either: a
+        DM gets its text with the plan's layers, a group its first and last line."""
+        from channels.base import InboundMessage
+        mock_db.channels.get.return_value = {
+            "id": "slack-1", "channel_type": "slack", "agent_id": "default",
+            "config": json.dumps({"bot_token": "xoxb-test"}), "access_mode": "open",
+            "rate_limit_per_minute": 10, "enable_skills": False, "enable_mcp": False,
+        }
+        msg = InboundMessage(channel_id="slack-1", external_chat_id="C017ZD4PUKT",
+                             external_sender_id="REDACTED_ID1", external_message_id="1729600000.0004",
+                             text="send them", metadata={"chat_type": chat_type, "message_type": "text"})
+        adapter = AsyncMock()
+        adapter.supports_streaming = False
+        gateway._adapters["slack-1"] = adapter
+
+        async def run(**kwargs):
+            yield {"type": "assistant", "model": None, "content": [{"type": "swarm_out_plan", "compact": False,
+                   "text": "✓ Dispatched W1, W2 to Hives · plan pl_0123abcd · r6 · 2 packages\n"
+                           "layer 0  W1 sent   W2 sent\nProgress and results: Swarm Out in SwarmAI (plan pl_0123abcd)"}]}
+            yield {"type": "result", "subtype": "success"}
+
+        with patch.object(gateway, "_resolve_session", new=AsyncMock(return_value=("sid-1", "csid-1", False, None))):
+            with patch("channels.gateway.session_registry") as mock_sr:
+                mock_sr.session_router.run_conversation = run
+                with patch.object(gateway, "_prepare_message_text", new=AsyncMock(return_value="x")):
+                    with patch.object(gateway, "_should_reply", new=AsyncMock(return_value=True)):
+                        await gateway.handle_inbound_message(msg)
+
+        posted = " ".join(str(c) for c in adapter.method_calls)
+        assert "Dispatched W1, W2 to Hives" in posted and "Swarm Out in SwarmAI (plan pl_0123abcd)" in posted
+        assert ("layer 0" in posted) is (chat_type == "im")
+
     def test_inject_channel_mcp_slack(self):
         """inject_channel_mcp adds Slack-specific env vars."""
         from core.mcp_config_loader import inject_channel_mcp

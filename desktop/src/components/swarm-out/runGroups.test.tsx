@@ -303,8 +303,8 @@ describe('the card, the walk and the sections', () => {
 
   it('folds a long group and keeps the fold', async () => {
     const pk = ['W1', 'W2', 'W3'].map((w, i) => pkg(w, { state: 'done', dispatch_id: `d${i}` }));
-    plansFn.mockResolvedValue([plan('pl_00000001', [...pk, pkg('W4', { dispatch_id: 'r1', layer: 1 }),
-      ...['W5', 'W6', 'W7'].map((w) => pkg(w, { layer: 2, sent: false, state: 'waiting', waits_for: ['W4'], dispatches: 0, seconds: null }))])]);
+    plansFn.mockResolvedValue([plan('pl_00000001', [...pk, pkg('W4', { dispatch_id: 'r1', layer: 1, after: ['W3'] }),
+      ...['W5', 'W6', 'W7'].map((w) => pkg(w, { layer: 2, after: ['W4'], sent: false, state: 'waiting', waits_for: ['W4'], dispatches: 0, seconds: null }))])]);
     const rows = [...pk.map((p, i) => run(`d${i}`, 'accepted', { plan: 'pl_00000001', wp: p.wp })),
       run('r1', 'running', { plan: 'pl_00000001', wp: 'W4' })];
     board(rows);
@@ -312,7 +312,12 @@ describe('the card, the walk and the sections', () => {
     expect(screen.getByTestId('so-group-more-ghost').textContent).toBe('3 waiting for upstream · W5, W6, W7');
     fireEvent.click(screen.getByTestId('so-group-fold'));
     expect(screen.queryByTestId('so-group-rail')).toBeNull();
-    expect(screen.getAllByTestId('so-plan-layer')).toHaveLength(3);
+    // folded: the plan's DAG (PlanGraph, V16), its edges, no layered labels
+    const graph = await within(screen.getByTestId('so-group-layers')).findByTestId('so-plan-graph');
+    expect(within(graph).getAllByTestId('so-plan-pkg')).toHaveLength(7);
+    expect(within(graph).getAllByTestId('so-pg-edge').map((e) => `${e.dataset.u}>${e.dataset.v}`))
+      .toEqual(['W3>W4', 'W4>W5', 'W4>W6', 'W4>W7']);
+    expect(screen.queryAllByTestId('so-plan-layer')).toHaveLength(0);
     expect(screen.getByTestId('so-group-line-says').textContent).toBe('1 running · 3 wait for W4');
     cleanup();
     board(rows);                                                    // the fold is kept

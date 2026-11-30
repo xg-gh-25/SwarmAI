@@ -31,8 +31,9 @@
  *                 textOrdinal, so text that turns from answer into note never moves).
  * - `interrupt` — a block that needs the user (question / permission / escalation).
  *                 Never folded; also splits the process.
- * - `dispatch`  — a `swarm_out_dispatch` block: the card of a Swarm Out dispatch the
- *                 BACKEND wrote after the call's result. Splits the process like products.
+ * - `dispatch`  — a `swarm_out_dispatch` block (the card of a Swarm Out dispatch), a
+ *                 `swarm_run` block or a `swarm_out_plan` block (a dispatch plan's card)
+ *                 the BACKEND wrote after the call's result. Splits the process like products.
  *
  * The first level of the turn (THOUGHTS · restatement · WORKED · note · … · pipeline ·
  * RESULT) is laid out by `turnZones` (turnZones.ts, chat turn spec v6) from these
@@ -81,6 +82,7 @@ import type {
   TurnDeliverable,
   TurnChangesContent,
   SwarmOutDispatchContent,
+  SwarmOutPlanContent,
   SwarmRunContent,
   TurnStopContent,
   TurnProductContent,
@@ -165,8 +167,10 @@ export type TurnUnit =
    *  ends the open work, like a question. A sub-agent's products are on the card only. */
   | { kind: 'products'; blocks: TurnProductContent[]; index: number }
   /** A Swarm Out dispatch card (`swarm_out_dispatch`, backend core/swarm_out_card): what
-   *  the dispatch call just before it sent, or why nothing went. First level, like products. */
-  | { kind: 'dispatch'; block: SwarmOutDispatchContent | SwarmRunContent; index: number };
+   *  the dispatch call just before it sent, or why nothing went; a Swarm Run's card; a
+   *  dispatch plan's card (`swarm_out_plan`, core/swarm_out_plan_card). First level, like
+   *  products. */
+  | { kind: 'dispatch'; block: SwarmOutDispatchContent | SwarmRunContent | SwarmOutPlanContent; index: number };
 
 export interface ThoughtUnit {
   kind: 'thought';
@@ -599,7 +603,7 @@ export function deriveTurnView(
       else units.push({ kind: 'products', blocks: [block], index });
       return;
     }
-    if (block.type === 'swarm_out_dispatch' || block.type === 'swarm_run') {
+    if (block.type === 'swarm_out_dispatch' || block.type === 'swarm_run' || block.type === 'swarm_out_plan') {
       seg = null;
       units.push({ kind: 'dispatch', block, index });
       return;

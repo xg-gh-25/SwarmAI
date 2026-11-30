@@ -4,7 +4,8 @@
  *  - does a chat tab's Canvas Runs tab (RunBoard, session scope) draw a plan as a group of
  *    its runs (design 2026-11-30-runs-grouped-by-plan §4.3), and a Swarm Run card show it
  *    with PlanView?
- *  - does a child that went out keep its dependency (``← W1``) on the Swarm Run card?
+ *  - does a child that went out keep its dependency (an edge of the plan's graph,
+ *    PlanGraph) on the Swarm Run card, and is PlanLayers gone (V16)?
  *  - is only a wait on the person amber: a package whose run waits on the agent, or that
  *    simply runs, never is, and then the next step is the line that stands out?
  *  - does a package not sent show its task and acceptance on a click, and a sent one open
@@ -89,7 +90,7 @@ describe('PlanView', () => {
     expect(within(w6).getByTestId('so-mark').getAttribute('title')).toContain('sent before upstream W1 was done');
   });
 
-  it('turns amber only for a wait on the person', () => {
+  it('turns amber only for a wait on the person', async () => {
     const rows = ROWS();
     rows[2] = run('so_000000000006', { state: 'waiting', state_reason: 'question', stage: 'needs_answer', needs_person: true });
     render(<PlanView plan={plan()} runs={rows} onOpenRun={() => undefined} />);
@@ -97,14 +98,14 @@ describe('PlanView', () => {
     expect(verdict.dataset.kind).toBe('you');
     expect(verdict.textContent).toBe('W6 waits for you');
     expect(verdict.getAttribute('style')).toContain('var(--color-status-warning)');
-    const you = screen.getAllByTestId('so-plan-pkg').filter((e) => e.dataset.you);
+    const you = (await screen.findAllByTestId('so-plan-pkg')).filter((e) => e.dataset.you);
     expect(you.map((e) => e.dataset.wp)).toEqual(['W6']);          // W2 waits on the agent: not amber
   });
 
-  it('opens a sent package and shows a package not sent', () => {
+  it('opens a sent package and shows a package not sent', async () => {
     const open = vi.fn();
     render(<PlanView plan={plan()} runs={ROWS()} onOpenRun={open} />);
-    const pkgs = screen.getAllByTestId('so-plan-pkg');
+    const pkgs = await screen.findAllByTestId('so-plan-pkg');
     fireEvent.click(pkgs.find((e) => e.dataset.wp === 'W6')!);
     expect(open).toHaveBeenCalledWith('so_000000000006');
     fireEvent.click(pkgs.find((e) => e.dataset.wp === 'W8')!);
@@ -129,11 +130,18 @@ describe('PlanView', () => {
     const card = await screen.findByTestId('swarm-run-plan');
     expect(svc.plans).toHaveBeenCalledWith({ run: RUN });
     const p = within(card).getByTestId('so-plan');                 // the same component
-    const w2 = within(p).getAllByTestId('so-plan-pkg').find((e) => e.dataset.wp === 'W2')!;
+    const graph = await within(p).findByTestId('so-plan-graph');    // drawn by PlanGraph (V16)
+    expect(within(p).queryAllByTestId('so-plan-layer')).toHaveLength(0);
+    const w2 = within(graph).getAllByTestId('so-plan-pkg').find((e) => e.dataset.wp === 'W2')!;
     expect(w2.dataset.state).toBe('sent');
-    expect(within(w2).getByTestId('so-plan-after').textContent).toBe(' ← W1');
-    const w3 = within(p).getAllByTestId('so-plan-pkg').find((e) => e.dataset.wp === 'W3')!;
+    // the sent child keeps its dependency: an edge W1 -> W2
+    expect(within(graph).getAllByTestId('so-pg-edge').map((e) => `${e.dataset.u}>${e.dataset.v}`)).toEqual(['W1>W2', 'W1>W3']);
+    const w3 = within(graph).getAllByTestId('so-plan-pkg').find((e) => e.dataset.wp === 'W3')!;
     expect(w3.textContent).toContain('waits for W1');
+    // "sent before its upstream" is one muted mark in the graph, never amber
+    const mark = within(w2).getByTestId('so-plan-mark');
+    expect(mark.getAttribute('title')).toContain('W1');
+    expect(mark.getAttribute('style') ?? '').not.toContain('warning');
     await waitFor(() => expect(screen.queryByTestId('swarm-run-pending')).toBeNull());
   });
 

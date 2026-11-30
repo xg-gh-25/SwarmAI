@@ -347,8 +347,8 @@ def _no_session() -> int:
 
 
 def _print_plans(out: dict) -> int:
-    """``plan show``'s answer: each plan's text DAG (core/dispatch_plan.render_text), as
-    the agent pastes it."""
+    """``plan show``'s answer: each plan's text DAG (core/dispatch_plan.render_text), what
+    the agent reads; the chat draws the card from the plan record."""
     if out.get("ok") is False:
         print(json.dumps(out, ensure_ascii=False))
         return 1
@@ -540,7 +540,7 @@ def _parser() -> argparse.ArgumentParser:
     pw.add_argument("--file", required=True, help='JSON {"title", "packages": [{"wp", "title", "brain", "task", '
                                                   '"acceptance", "execution", "returns", "after", ...}]}')
     pw.add_argument("--plan", default=None, help="the plan to rewrite (its id, pl_…)")
-    ps = pls.add_parser("show", help="the layered text DAG of this session's plans (paste it in your reply)")
+    ps = pls.add_parser("show", help="the layered text DAG of this session's plans (for you: the chat shows the plan as a card)")
     ps.add_argument("--plan", default=None)
     pd = pls.add_parser("dispatch", help="dispatch packages of a plan, in one batch")
     pd.add_argument("wp", nargs="*")

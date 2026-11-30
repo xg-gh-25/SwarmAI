@@ -88,8 +88,12 @@ describe('SwarmRunCard', () => {
     expect(within(you).getByText('0')).toBeTruthy();
     expect(screen.queryByTestId('swarm-out-cmd-accept')).toBeNull();
     const plan = await screen.findByTestId('swarm-run-plan');
-    const w3 = within(plan).getAllByTestId('so-plan-pkg').find((e) => e.dataset.wp === 'W3')!;
-    expect(w3.textContent).toContain('W3 docs · waits for W1, W2');
+    // the plan is drawn by PlanGraph (V16): a node per package, its waits in words
+    const graph = await within(plan).findByTestId('so-plan-graph');
+    const w3 = within(graph).getAllByTestId('so-plan-pkg').find((e) => e.dataset.wp === 'W3')!;
+    expect(w3.textContent).toContain('docs');
+    expect(w3.textContent).toContain('waits for W1, W2');
+    expect(within(plan).queryAllByTestId('so-plan-layer')).toHaveLength(0);
   });
 
   it('stops the whole run from its head while a child runs', async () => {

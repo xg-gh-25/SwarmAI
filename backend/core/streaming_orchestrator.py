@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, AsyncIterator, Optional
 from . import executors
 from . import pipeline_stage_events as _pse
 from . import swarm_out_card as _swarm_out_card
+from . import swarm_out_plan_card as _swarm_out_plan_card
 from . import turn_products as _turn_products
 from .compaction_guard import EscalationLevel
 from .process_compat import probe_pid
@@ -269,6 +270,8 @@ class StreamingOrchestrator:
             "task_parent": {}, "subagent_last": {}, "pending_stage_watch": {},
             "background_agents": {}, "agent_inputs": {}, "product_candidates": {},
             "pending_dispatch_watch": {}, "bash_since": {},
+            # plan ids that have a plan card in this turn (its next card is compact)
+            "plans_drawn": {},
         }
 
     def reset_turn_carry(self) -> None:
@@ -515,16 +518,24 @@ class StreamingOrchestrator:
         ``dispatch_id`` and ``dispatched_from``), whatever the command looked like, so a
         wrapper script's dispatches show like a literal one's.
 
-        1. A literal dispatch call (*watch*: ``swarm_out_card.watched``) first gets its
-           own cards (``swarm_out_card.cards``: its log row, or a refusal / "not sure"),
-           each claiming its dispatch or run id; one an overlapping call already drew is
-           dropped. A "not sure" card claims the rows it may stand for (its literal
-           ``--title``), so the same task is not also drawn as sent.
+        1. A literal call (*watch*: ``swarm_out_card.watched``) first gets its own cards:
+           a plan call (``swarm_out_plan_card.watched``: ``plan write|dispatch``,
+           ``dispatch-many``) its plan card (``swarm_out_plan_card.cards``: what went
+           out checked in the log, each row claimed by id, then the plan's other rows
+           of the call's window); a dispatch call (``swarm_out_card.dispatch_watched``)
+           its dispatch cards (``swarm_out_card.cards``: its log row, or a refusal /
+           "not sure"), each claiming its dispatch or run id; one an overlapping call
+           already drew is dropped. A "not sure" card claims the rows it may stand for
+           (its literal ``--title``), so the same task is not also drawn as sent.
         2. Every row of this session sent within ``[since - skew, now]`` that nothing
            claimed is claimed and drawn from the log (``swarm_out_card.cards_of_claimed``;
-           a Swarm Run child's row draws its run's card once). A session with no rows
-           costs one dict lookup; the claim is an in-memory filter (no I/O); only
-           drawing reads the log, off the event loop in the io pool.
+           a Swarm Run child's row draws its run's card once, a plan's rows one plan
+           card). A session with no rows costs one dict lookup; the claim is an
+           in-memory filter (no I/O); only drawing reads the log, off the event loop in
+           the io pool.
+
+        The second plan card of one plan in a turn is ``compact`` (its head line only:
+        the graph is in the card above); the turn's ``plans_drawn`` remembers them.
 
         Fail-safe: an error -> the cards drawn so far (the turn goes on); what a failed
         draw claimed stays claimed and is drawn at the session's next Bash result
@@ -532,7 +543,14 @@ class StreamingOrchestrator:
         from . import swarm_out_dispatch_index as _index
         sid = self._session_id
         blocks: list[dict] = []
-        if watch is not None:
+        if watch is not None and _swarm_out_plan_card.watched(watch[0]):
+            try:
+                from .turn_products import result_text
+                blocks += await executors.run_in("io", _swarm_out_plan_card.cards, watch[0], result_text(content),
+                                                 watch[1], sid)
+            except Exception as e:  # noqa: BLE001 — a display aid must never break the turn
+                logger.warning("plan card failed: %s", type(e).__name__)
+        if watch is not None and _swarm_out_card.dispatch_watched(watch[0]):
             command, seen = watch
             try:
                 from .turn_products import result_text
@@ -550,13 +568,19 @@ class StreamingOrchestrator:
                 if block.get("type") == _swarm_out_card.BLOCK_TYPE and block.get("maybeSent"):
                     _index.claim(sid, seen, time.time(), title=_swarm_out_card.literal_title(command))
         if _index.has(sid):
-            ids, runs = _index.claim(sid, since, time.time())
-            if ids or runs:
+            ids, runs, plans = _index.claim(sid, since, time.time())
+            if ids or runs or plans:
                 try:
-                    blocks += await executors.run_in("io", _swarm_out_card.cards_of_claimed, ids, runs)
+                    blocks += await executors.run_in("io", _swarm_out_card.cards_of_claimed, ids, runs, plans)
                 except Exception as e:  # noqa: BLE001 — a display aid must never break the turn
-                    _index.undrawn(sid, ids, runs)
+                    _index.undrawn(sid, ids, runs, plans)
                     logger.warning("dispatch card from the log failed: %s", type(e).__name__)
+        drawn = self._turn_carry.setdefault("plans_drawn", {})
+        for block in blocks:
+            if block.get("type") == _swarm_out_plan_card.BLOCK_TYPE:
+                if block.get("planId") in drawn:
+                    block["compact"] = True
+                drawn[block.get("planId")] = True
         return [{"type": "assistant", "content": [block], "model": None} for block in blocks]
 
     def _clear_completed_sub_agents(self, message: Any) -> None:
@@ -1640,7 +1664,9 @@ class StreamingOrchestrator:
         # tool_use_id → (command, when seen) of a literal Bash `scripts.swarm_out dispatch`
         # call: its result (gone out, refused, or not sure) becomes persisted
         # swarm_out_dispatch cards (one per task a loop of dispatches sent) built from the
-        # dispatch log (core/swarm_out_card.cards), not from what the model writes.
+        # dispatch log (core/swarm_out_card.cards), not from what the model writes; of a
+        # literal plan call (`plan write|dispatch`, `dispatch-many`): its plan card
+        # (core/swarm_out_plan_card.cards).
         _pending_dispatch_watch: dict[str, tuple[str, float]] = self._turn_carry.setdefault("pending_dispatch_watch", {})
         # tool_use_id → when EVERY Bash call was seen: at its result, each dispatch log row
         # this session sent since then that has no card yet draws one, however the
@@ -2516,7 +2542,8 @@ class StreamingOrchestrator:
                                 _pending_file_deletes[block.id] = _del_targets
                             # ── Dispatch cards: the moment every Bash call was seen (a card
                             # shows only a row sent after it), and a literal Swarm Out
-                            # dispatch call's command (its refusal / "not sure" card).
+                            # dispatch or plan call's command (its refusal / "not sure"
+                            # card, its plan card).
                             _bash_since[block.id] = _seen = time.time()
                             if _swarm_out_card.watched(_cmd):
                                 _pending_dispatch_watch[block.id] = (_cmd, _seen)

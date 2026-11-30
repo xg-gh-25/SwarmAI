@@ -103,7 +103,7 @@ B 的部分全都包含在 A 里，而且不依赖 A 的其它部分，所以**�
 | `plan dispatch [--plan P] W1 W2 …` | 每个包先 `/spec` 拿 revision，再**一次** `POST /dispatch/batch`，每一项带 `plan` 和 `wp`（`dispatch_plan.send_batch`，`dispatch-many` 和 `child_cli.dispatch` 也走它；`docs/design/2026-11-30-runs-grouped-by-plan.md` §4.1 取代了原来的逐单 `/dispatch`）；结果逐项返回；没满足依赖的照样派，结果里写明；不带 `--plan` 时用这个会话唯一一份进行中的计划 |
 | `plan dispatch --again W --note-file F` | 重派一个包（新的一单，计入 3 次） |
 
-文字图（`plan write` / `plan show` / `plan dispatch` 打印。agent 原样贴进回复：这是命令的输出，不是模型自己写的）：
+文字图（`plan write` / `plan show` / `plan dispatch` 打印。agent 原样贴进回复：这是命令的输出，不是模型自己写的。**已被取代**：agent 不再贴图，对话里由后端画一张计划卡，见 `docs/design/2026-11-30-plan-dag-in-chat.md` §4.1、§4.9）：
 
 ```
 plan pl_3f9a1c2e · Elastic Hive dispatch chain · 8 packages

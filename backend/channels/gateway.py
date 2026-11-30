@@ -1995,16 +1995,22 @@ class ChannelGateway:
             ctx.flush_task = asyncio.create_task(legacy_periodic(ctx))
 
         reply_text = ""
-        # Swarm Out dispatch cards of this turn (core/swarm_out_card): a channel cannot
-        # render the card, so its plain-text form is appended to the reply
-        # A Swarm Out dispatch card (core/swarm_out_card) cannot be drawn in a channel:
-        # its text goes after the reply, the whole card only in a direct message.
+        # A Swarm Out dispatch card (core/swarm_out_card), a Swarm Run card or a plan card
+        # (core/swarm_out_plan_card) cannot be drawn in a channel: its text goes after
+        # the reply, the whole card only in a direct message.
         card_texts: list[str] = []
 
         def take_card(blk: Any) -> bool:
             if isinstance(blk, dict) and blk.get("type") == "swarm_run":
                 from core import swarm_run_card
                 card_texts.append(swarm_run_card.channel_text(blk))
+                return True
+            if isinstance(blk, dict) and blk.get("type") == "swarm_out_plan":
+                # a plan card (core/swarm_out_plan_card): its layers in a DM, one line in a group
+                from core import swarm_out_plan_card
+                text = swarm_out_plan_card.channel_text(blk, direct=chat_type == "im")
+                if text:
+                    card_texts.append(text)
                 return True
             if not (isinstance(blk, dict) and blk.get("type") == _swarm_out_card.BLOCK_TYPE):
                 return False

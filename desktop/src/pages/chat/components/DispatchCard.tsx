@@ -16,7 +16,8 @@
  * Text a Hive or the backend wrote (title, brief, error, acceptance) is data and is
  * never translated; the labels come from chat.swarmOut.dispatch.* in the locales.
  *
- * @exports DispatchCard, useDispatchedRun, useRunsPoll, reloadRunsPoll, hiveReasonLabel, syncLabel, liveWord
+ * @exports DispatchCard, useDispatchedRun, useRunsPoll, reloadRunsPoll, hiveReasonLabel, syncLabel, liveWord,
+ *   BOX, BAR, TONE_TEXT (the frame the plan card shares)
  */
 import { useContext, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -114,9 +115,10 @@ function clock(iso: string): string {
 
 // ── layout ─────────────────────────────────────────────────────────────────────
 
-const BOX = 'w-full rounded-[10px] border border-[var(--color-border)] bg-[var(--color-card)]';
-const BAR = 'flex items-baseline gap-2 px-3 py-1.5 border-b border-[var(--color-border)] text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-text-dim)]';
-const TONE_TEXT: Record<Tone, string> = {
+/** The card's frame and its head bar, shared with the plan card (PlanCard). */
+export const BOX = 'w-full rounded-[10px] border border-[var(--color-border)] bg-[var(--color-card)]';
+export const BAR = 'flex items-baseline gap-2 px-3 py-1.5 border-b border-[var(--color-border)] text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-text-dim)]';
+export const TONE_TEXT: Record<Tone, string> = {
   ok: 'text-[var(--color-status-success)]', busy: 'text-[var(--color-primary)]',
   attention: 'text-[var(--color-status-warning)]', error: 'text-[var(--color-status-error)]',
   unknown: 'text-[var(--color-text-dim)]',

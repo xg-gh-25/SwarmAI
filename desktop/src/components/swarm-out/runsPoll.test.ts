@@ -9,10 +9,10 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { swarmOutService, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
-import { FRESH_MS, POLL_MS, _resetSharedPolls, reloadRuns, sessionScope, useSharedRuns } from './runsPoll';
+import { swarmOutService, type DispatchPlanView, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
+import { FIRST_READ_TRIES, FRESH_MS, PLANS_POLL_MS, POLL_MS, _resetSharedPolls, reloadRuns, sessionScope, usePlanView, useSharedRuns } from './runsPoll';
 
-vi.mock('../../services/swarmOut', () => ({ swarmOutService: { runs: vi.fn(), fleet: vi.fn() } }));
+vi.mock('../../services/swarmOut', () => ({ swarmOutService: { runs: vi.fn(), fleet: vi.fn(), plans: vi.fn() } }));
 const runs = vi.mocked(swarmOutService.runs);
 const answer = (title: string): SwarmOutRuns => ({ runs: [{ dispatch_id: title, title } as SwarmOutRun], asks: [], errors: [] });
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -21,6 +21,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
   vi.setSystemTime(Date.parse('2026-11-24T06:00:00Z'));
   runs.mockReset();
+  vi.mocked(swarmOutService.plans).mockReset();
   _resetSharedPolls();
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -138,5 +139,96 @@ describe('sessionScope', () => {
     expect(s1.runs.map((x) => x.dispatch_id)).toEqual(['kept', 'old']);
     expect(s1.asks.map((x) => x.session_id)).toEqual(['hs-kept']);
     expect(s1.answered).toEqual([]);
+  });
+});
+
+
+/** A plan view whose packages are in *states* (design 2026-11-30-plan-dag-in-chat §4.2). */
+function planOf(id: string, states: DispatchPlanView['packages'][number]['state'][]): DispatchPlanView {
+  return {
+    kind: 'plan', plan: id, title: 't', owner: 's', done: states.every((x) => x === 'done'), ready: [], notes: [], text: '',
+    layers: [states.map((_x, i) => `W${i + 1}`)], longest: { chain: [], seconds: 0 },
+    packages: states.map((state, i) => ({ wp: `W${i + 1}`, title: 'x', after: [], layer: 0, dispatches: 1,
+      sent: ['sent', 'done', 'closed'].includes(state), state, seconds: null })),
+  };
+}
+
+describe('a plan read by its id (V15)', () => {
+  const plans = () => vi.mocked(swarmOutService.plans);
+
+  it('polls every 15 s while a package is out, and two cards of one plan make one request', async () => {
+    plans().mockResolvedValue([planOf('pl_00000001', ['sent', 'waiting'])]);
+    const one = renderHook(() => usePlanView('pl_00000001'));
+    renderHook(() => usePlanView('pl_00000001'));
+    await flush();
+    expect(plans()).toHaveBeenCalledTimes(1);
+    expect(plans()).toHaveBeenCalledWith({ plan: 'pl_00000001' });
+    expect(one.result.current.data?.plan).toBe('pl_00000001');
+    await act(async () => { vi.advanceTimersByTime(PLANS_POLL_MS); });
+    await flush();
+    expect(plans()).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads once when nothing is out, a closed package included, and again for a card mounted later', async () => {
+    plans().mockResolvedValue([planOf('pl_00000002', ['closed', 'done', 'upstream_closed'])]);
+    renderHook(() => usePlanView('pl_00000002'));
+    await flush();
+    await act(async () => { vi.advanceTimersByTime(PLANS_POLL_MS * 4); });
+    await flush();
+    expect(plans()).toHaveBeenCalledTimes(1);
+    // the agent sent more: a new card mounts and reads it again, and the store polls on
+    plans().mockResolvedValue([planOf('pl_00000002', ['closed', 'done', 'sent'])]);
+    vi.setSystemTime(Date.now() + FRESH_MS + 1);
+    const later = renderHook(() => usePlanView('pl_00000002'));
+    await flush();
+    expect(plans()).toHaveBeenCalledTimes(2);
+    expect(later.result.current.data?.packages[2].state).toBe('sent');
+    await act(async () => { vi.advanceTimersByTime(PLANS_POLL_MS); });
+    await flush();
+    expect(plans()).toHaveBeenCalledTimes(3);
+  });
+
+  it('tries a plan it could not read yet again, and stops once it reads one at rest', async () => {
+    plans().mockRejectedValueOnce(new Error('503')).mockResolvedValue([planOf('pl_00000004', ['done'])]);
+    const h = renderHook(() => usePlanView('pl_00000004'));
+    await flush();
+    expect(h.result.current.failed).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(PLANS_POLL_MS); });
+    await flush();
+    expect(h.result.current.data?.plan).toBe('pl_00000004');
+    await act(async () => { vi.advanceTimersByTime(PLANS_POLL_MS * 3); });
+    await flush();
+    expect(plans()).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up on a plan that never reads after FIRST_READ_TRIES reads', async () => {
+    plans().mockRejectedValue(new Error('400: name one session'));
+    renderHook(() => usePlanView('pl_00000005'));
+    await flush();
+    for (let i = 0; i < 6; i++) {
+      await act(async () => { vi.advanceTimersByTime(PLANS_POLL_MS); });
+      await flush();
+    }
+    expect(plans()).toHaveBeenCalledTimes(FIRST_READ_TRIES);
+  });
+
+  it('counts a read that hangs like one that fails', async () => {
+    plans().mockImplementation(() => new Promise(() => {}));
+    renderHook(() => usePlanView('pl_00000006'));
+    await flush();
+    for (let i = 0; i < 6; i++) {
+      await act(async () => { vi.advanceTimersByTime(PLANS_POLL_MS); });
+      await flush();
+    }
+    expect(plans()).toHaveBeenCalledTimes(FIRST_READ_TRIES);
+  });
+
+  it('says a plan it cannot read failed, and has none for no id', async () => {
+    plans().mockRejectedValue(new Error('400'));
+    const h = renderHook(() => usePlanView('pl_00000003'));
+    await flush();
+    expect(h.result.current).toEqual({ data: null, failed: true });
+    const none = renderHook(() => usePlanView(null));
+    expect(none.result.current).toEqual({ data: null, failed: false });
   });
 });

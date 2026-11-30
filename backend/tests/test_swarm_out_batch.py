@@ -277,9 +277,10 @@ def test_dispatch_many_sends_one_batch_and_exits_1_on_a_failed_item(tmp_path, mo
 
 
 def test_dispatch_many_is_not_taken_for_a_literal_dispatch_call():
+    # dispatch-many is the plan card's (core/swarm_out_plan_card), never read as one dispatch
     from core import swarm_out_card
-    assert not swarm_out_card.watched('"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --file s.json')
-    assert swarm_out_card.watched('"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title t')
+    assert not swarm_out_card.dispatch_watched('"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --file s.json')
+    assert swarm_out_card.dispatch_watched('"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title t')
 
 
 # ── 7. the field and the limit of a task that is too long ────────────────────

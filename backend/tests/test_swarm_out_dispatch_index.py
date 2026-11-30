@@ -70,7 +70,7 @@ def test_the_index_is_fed_by_the_logs_writer(monkeypatch, caplog):
     _send(D1)
     _send(D2, sid=None)
     assert index.has(SID) and not index.has(None)
-    assert index.claim(SID, time.time(), time.time()) == ([D1], [])
+    assert index.claim(SID, time.time(), time.time()) == ([D1], [], [])
     assert [r["dispatch_id"] for r in swarm_out._read_log()] == [D1, D2]
 
     def boom(row):
@@ -189,9 +189,9 @@ def test_a_failed_draw_is_drawn_at_the_next_result(monkeypatch):
     assert not index.mark(SID, D1)                   # still claimed: nothing else draws it
     monkeypatch.setattr(swarm_out_card, "cards_of_claimed", real)
     later = time.time() + 3600                        # a call long after: outside the row's window
-    ids, runs = index.claim(SID, later, later)
+    ids, runs, plans = index.claim(SID, later, later)
     assert ids == [D1] and [r for r, _ in runs] == ["run_abcdef12"]
-    index.undrawn(SID, ids, runs)
+    index.undrawn(SID, ids, runs, plans)
     events = _drive([_bash("tu2", "ls"), _res("tu2", "")])
     assert _ids(events) == [D1] and [b["runId"] for b in _run_cards(events)] == ["run_abcdef12"]
     assert _cards(_drive([_bash("tu3", "ls"), _res("tu3", "")])) == []
@@ -294,3 +294,94 @@ def test_the_per_result_cost_is_one_indexed_lookup(monkeypatch, capsys):
                       "sent_at": _at(-600), "title": "t"})
     events = _drive([_bash("tu1", "git status"), _res("tu1", "clean")])
     assert _cards(events) == [] and hops == []
+
+
+# ── a dispatch plan: one plan card per call (design 2026-11-30-plan-dag-in-chat §6.1) ──
+
+PLAN_ID = "pl_0123abcd"
+PLAN_CLI = '"$SWARM_BACKEND_BIN" py -m scripts.swarm_out'
+
+
+def _plan_cards(events):
+    return [b for e in events if e.get("type") == "assistant"
+            for b in e.get("content") or [] if isinstance(b, dict) and b.get("type") == "swarm_out_plan"]
+
+
+def _keep_plan(pid: str = PLAN_ID, wps=("W1", "W2", "W3")) -> None:
+    from core import dispatch_plan, swarm_out_plans
+    pk = dispatch_plan.validate({"packages": [
+        {"wp": w, "title": f"title of {w}", "brain": "SwarmAI", "task": "do it", "acceptance": "ok",
+         "execution": "native", "returns": "commits"} for w in wps]}, session=True)
+    swarm_out_plans._write(swarm_out_plans._path(pid), {
+        "plan": pid, "session": SID, "person": "", "title": "Trust boundary r6", "packages": pk,
+        "task_at": {}, "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"})
+
+
+def _plan_out(items, pid=PLAN_ID):
+    return json.dumps({"ok": all(i["ok"] for i in items), "plan": pid, "dispatched": items, "notes": []}, indent=2)
+
+
+def test_v1_a_direct_plan_dispatch_draws_one_plan_card():
+    """`plan dispatch W1 W2`: one plan card naming both (each checked in the log), and
+    no dispatch card for either row; a package that did not go out is on the same card."""
+    _keep_plan()
+    _send(D1, plan=PLAN_ID, wp="W1")
+    _send(D2, plan=PLAN_ID, wp="W2")
+    items = [{"wp": "W1", "ok": True, "dispatch_id": D1, "index": 0},
+             {"wp": "W2", "ok": True, "dispatch_id": D2, "index": 1}]
+    events = _drive([_bash("tu1", f"{PLAN_CLI} plan dispatch W1 W2 --plan {PLAN_ID}"), _res("tu1", _plan_out(items))])
+    (b,) = _plan_cards(events)
+    assert (b["planId"], b["did"]) == (PLAN_ID, "sent")
+    assert [(s["wp"], s["dispatchId"]) for s in b["sent"]] == [("W1", D1), ("W2", D2)]
+    assert _cards(events) == []
+    _send(D3, plan=PLAN_ID, wp="W3")
+    items = [{"wp": "W3", "ok": True, "dispatch_id": D3, "index": 0},
+             {"wp": "W1", "ok": False, "detail": "W1 went out already", "index": 1}]
+    events = _drive([_bash("tu2", f"{PLAN_CLI} plan dispatch W3 W1 --plan {PLAN_ID}"), _res("tu2", _plan_out(items))])
+    (c,) = _plan_cards(events)
+    assert [s["wp"] for s in c["sent"]] == ["W3"] and [n["wp"] for n in c["notSent"]] == ["W1"]
+    assert _cards(events) == []
+
+
+def test_v2_a_wrapper_sending_a_plans_packages_draws_one_plan_card():
+    """A wrapper sends three packages of one plan and one task of no plan: one plan card
+    with the three, and the other task's dispatch card; two plans in one call: two cards."""
+    _keep_plan()
+    _send(D1, plan=PLAN_ID, wp="W1")
+    _send(D2, plan=PLAN_ID, wp="W2")
+    _send(D3, plan=PLAN_ID, wp="W3")
+    d4 = "so_" + "d" * 12
+    _send(d4, title="on its own")
+    events = _drive([_bash("tu1", WRAPPER), _res("tu1", "")])
+    (b,) = _plan_cards(events)
+    assert [s["wp"] for s in b["sent"]] == ["W1", "W2", "W3"] and b["did"] == "sent"
+    assert _ids(events) == [d4]
+    other = "pl_4567cdef"
+    _keep_plan(other, wps=("A1",))
+    _send("so_" + "e" * 12, plan=PLAN_ID, wp="W1", again_of=D1)
+    _send("so_" + "f" * 12, plan=other, wp="A1")
+    events = _drive([_bash("tu2", WRAPPER), _res("tu2", "")])
+    assert sorted(b["planId"] for b in _plan_cards(events)) == sorted([PLAN_ID, other]) and _cards(events) == []
+
+
+def test_v3_overlapping_calls_draw_a_plan_row_once():
+    """Two calls in one step whose windows both hold W1's row: whichever result comes
+    first draws it; the other drew nothing new and draws no card."""
+    from claude_agent_sdk import AssistantMessage, ToolUseBlock
+
+    def step(a, b):
+        return AssistantMessage(content=[ToolUseBlock(id=a[0], name="Bash", input={"command": a[1]}),
+                                         ToolUseBlock(id=b[0], name="Bash", input={"command": b[1]})], model="m")
+    _keep_plan()
+    literal = f"{PLAN_CLI} plan dispatch W1 --plan {PLAN_ID}"
+    _send(D1, plan=PLAN_ID, wp="W1")
+    out = _plan_out([{"wp": "W1", "ok": True, "dispatch_id": D1, "index": 0}])
+    events = _drive([step(("tu1", WRAPPER), ("tu2", literal)), _res("tu1", ""), _res("tu2", out)])
+    assert [[s["wp"] for s in b["sent"]] for b in _plan_cards(events)] == [["W1"]]
+    _send(D2, plan=PLAN_ID, wp="W2")
+    literal2 = f"{PLAN_CLI} plan dispatch W2 --plan {PLAN_ID}"
+    out2 = _plan_out([{"wp": "W2", "ok": True, "dispatch_id": D2, "index": 0}])
+    events = _drive([step(("tu3", literal2), ("tu4", WRAPPER)), _res("tu3", out2), _res("tu4", "")])
+    assert [[s["wp"] for s in b["sent"]] for b in _plan_cards(events)] == [["W2"]] and _cards(events) == []
+    # a later call that names W2 again sent nothing new: no card
+    assert _plan_cards(_drive([_bash("tu5", literal2), _res("tu5", out2)])) == []

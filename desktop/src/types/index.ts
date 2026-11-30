@@ -690,10 +690,36 @@ export interface SwarmRunContent {
   project: string | null;
 }
 
+/** A dispatch plan's card in the chat (backend core/swarm_out_plan_card, design
+ *  docs/design/2026-11-30-plan-dag-in-chat.md §4.1): one per call that wrote or sent the
+ *  plan, written by the backend from the plan and dispatch records, never from model
+ *  text. It holds ids and what that call did; the card reads the plan's live state. */
+export interface SwarmOutPlanContent {
+  type: 'swarm_out_plan';
+  /** the backend's id of this card (a zone's key: never a content index) */
+  cardId: string;
+  planId: string;
+  /** the plan's title when the card was drawn (shown when the plan cannot be read) */
+  title: string;
+  /** what this call did */
+  did: 'sent' | 'wrote' | 'rewrote' | 'unsure';
+  /** what this call sent, in sent order; ``attempt`` counted when the card was drawn */
+  sent: { wp: string; dispatchId: string; attempt: number }[];
+  /** what this call meant to send and did not (or may have: ``maybeSent``) */
+  notSent: { wp: string; detail: string; maybeSent: boolean }[];
+  /** uncommitted files on this machine a sent package went without */
+  dirty: { wp: string; count: number }[];
+  /** the plan's second card in one turn: its head line only (the graph is above) */
+  compact: boolean;
+  at: string;
+  /** the card as plain lines, for a channel reply */
+  text?: string;
+}
+
 export type ContentBlock = TextContent | ToolUseContent | ToolResultContent | AskUserQuestionContent | CmdPermissionContent | ThinkingContent | EscalationContent | PipelineStageContent
   | PipelineRunContent | PipelineAttentionContent | PipelineSummaryContent | TurnDeliverablesContent | TurnChangesContent
   | TurnNoticeContent | BackgroundFinishedContent | TurnStopContent | TurnProductContent
-  | TurnOutcomeContent | SwarmOutDispatchContent | SwarmRunContent;
+  | TurnOutcomeContent | SwarmOutDispatchContent | SwarmRunContent | SwarmOutPlanContent;
 
 export interface Message {
   id: string;

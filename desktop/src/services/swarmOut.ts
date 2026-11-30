@@ -724,9 +724,10 @@ export const swarmOutService = {
     const { data } = await api.get('/swarm-out/runs');
     return data as SwarmOutRuns;
   },
-  /** The dispatch plans of a session (``session``), of a lead run (``run``), or every
-   *  plan of this person on this Host (``scope: 'all'``, the Swarm Out panel). */
-  async plans(q: { session?: string; run?: string; scope?: 'all' }): Promise<DispatchPlanView[]> {
+  /** The dispatch plans of a session (``session``), of a lead run (``run``), one plan by
+   *  its id (``plan``: a plan card in a chat), or every plan of this person on this Host
+   *  (``scope: 'all'``, the Swarm Out panel). */
+  async plans(q: { session?: string; run?: string; plan?: string; scope?: 'all' }): Promise<DispatchPlanView[]> {
     const { data } = await api.get('/swarm-out/plans', { params: q });
     return ((data as { plans?: DispatchPlanView[] })?.plans ?? []);
   },

@@ -199,8 +199,9 @@ numbered text options ("reply with a number"). Only this question.
    **Two tasks or more of one piece of work go out as one plan**, never as one
    `dispatch` after another (each waits for its Hive to come up). The plan keeps the
    packages and what each waits for on the Host, so nothing is lost when this
-   conversation is compacted, and the person sees them as one group in the chat's Runs
-   tab and in Swarm Out. There are two ways in, and both send the packages the same way:
+   conversation is compacted, and the person sees them as one plan card in this
+   conversation (its graph, each package's live state) and as one group in the chat's
+   Runs tab and in Swarm Out. There are two ways in, and both send the packages the same way:
    each one's `spec` runs for you, then all of them go out in one batch (one dispatch's
    time for the whole batch, a few at a time), each dispatch naming the plan and its
    package.
@@ -239,8 +240,9 @@ numbered text options ("reply with a number"). Only this question.
      (corrections included); a package goes out at most three times. More than 20 tasks:
      make two plans.
    - The result lists every item in the file's order (`index`, `wp`, its `dispatch_id`
-     or why it did not go out), the plan's id and its graph. Each item that went out
-     draws its own dispatch card; follow every one (step 5; `watch` takes several ids).
+     or why it did not go out), the plan's id and its graph. The packages that went out
+     show on the plan card, not as a dispatch card each; follow every one (step 5;
+     `watch` takes several ids).
      Send again only what says nothing was sent, never one that "may be running".
    - `needs_private` is part of a package's work: once it went out it stays as sent.
      `hive` is not: a new attempt may go to another Hive.
@@ -250,8 +252,11 @@ numbered text options ("reply with a number"). Only this question.
    send a new loose `dispatch` instead: the new one would be a stranger to the plan, its
    count and its group on the board.
 
-   **Paste the graph `plan write`, `plan show`, `plan dispatch` or `dispatch-many`
-   printed into your reply as it is** (it is the command's output, not yours to redraw).
+   **Do not paste or redraw the graph** these commands print: it is for you. After
+   `plan write`, `plan dispatch` and `dispatch-many` the backend draws the plan as a card
+   in this conversation (in a channel reply its text goes after yours). Do not repeat the
+   card: say in one or two sentences how you follow it, and what, if anything, needs the
+   person.
    Dispatch a package when what it waits for is done; a package dispatched earlier still
    goes out, and the graph marks it "sent before W1 was done". What it does not get from
    its upstream: only commits of the same Brain reach it (they land in this machine's

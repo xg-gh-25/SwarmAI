@@ -47,6 +47,9 @@ import { ErrorBoundary } from '../../../components/common/ErrorBoundary';
 // loaded only when a turn has a Swarm Run: it brings the Swarm Out panel (RunList, its
 // live module and the locale setup that module runs), which the chat view does not need
 const SwarmRunCard = lazy(() => import('./SwarmRunCard').then((m) => ({ default: m.SwarmRunCard })));
+// lazy like the Swarm Run card: the plan's graph reads runReview, which binds the app's
+// i18n when it is imported, and a chat message must not load it at import
+const PlanCard = lazy(() => import('./PlanCard').then((m) => ({ default: m.PlanCard })));
 import { TurnZoneList, ZONE_GAP } from './TurnZones';
 import type { ZoneContext } from './TurnZones';
 import { deriveTurnView, extractNextSteps, hasTurnChanges } from '../turnView';
@@ -452,7 +455,9 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
     renderDispatch: (z) => (z.block.type === 'swarm_run'
       // its own boundary: a card that fails to load leaves the rest of the turn standing
       ? <ErrorBoundary fallback={null}><Suspense fallback={null}><SwarmRunCard block={z.block} /></Suspense></ErrorBoundary>
-      : <DispatchCard block={z.block} sessionId={sessionId} />),
+      : z.block.type === 'swarm_out_plan'
+        ? <ErrorBoundary fallback={null}><Suspense fallback={null}><PlanCard block={z.block} sessionId={sessionId} /></Suspense></ErrorBoundary>
+        : <DispatchCard block={z.block} sessionId={sessionId} />),
   };
   // The ending (spec §8): one output card. Code changes come only from turn_changes;
   // a deliverable is not listed again as a changed file; a pipeline run's documents are

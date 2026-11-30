@@ -712,19 +712,29 @@ async def plan_write(body: PlanBody) -> dict[str, Any]:
 
 @router.get("/plans")
 async def plans(session: Optional[str] = None, run: Optional[str] = None,
-                scope: Optional[str] = None) -> dict[str, Any]:
+                scope: Optional[str] = None, plan: Optional[str] = None) -> dict[str, Any]:
     """The plans a session answers for (``?session=``: open ones, and those done in the
-    last days), a lead run's plan (``?run=``), or every plan of this person on this Host
-    (``?scope=all``: the Swarm Out panel; the App asking is the install's owner, so only
-    the owner's plans and lead runs), each with every package's layer, state and
-    attempts, the marks, the longest chain and the text DAG, all computed from the plan,
-    the dispatch log and the runs snapshot (core/swarm_out_plans)."""
+    last days), a lead run's plan (``?run=``), one plan by its id (``?plan=``: a plan card
+    in a chat, also once the plan was handed to another session or done long ago; like
+    ``?session=`` it is the App's, which is the install's owner, so any plan on this Host
+    by its id, whoever's person it is), or
+    every plan of this person on this Host (``?scope=all``: the Swarm Out panel; the App
+    asking is the install's owner, so only the owner's plans and lead runs), each with
+    every package's layer, state and attempts, the marks, the longest chain and the text
+    DAG, all computed from the plan, the dispatch log and the runs snapshot
+    (core/swarm_out_plans)."""
     _require_desktop()
     import asyncio
     from core import swarm_out_plans
     from core.app_session_id import valid_app_session_id
-    if sum(x is not None for x in (session, run, scope)) != 1:
-        raise HTTPException(status_code=400, detail="name one session (?session=), one lead run (?run=) or ?scope=all")
+    if sum(x is not None for x in (session, run, scope, plan)) != 1:
+        raise HTTPException(status_code=400, detail=("name one session (?session=), one lead run (?run=), "
+                                                     "one plan (?plan=) or ?scope=all"))
+    if plan is not None:
+        if not swarm_out_plans.valid_id(plan):
+            raise HTTPException(status_code=400, detail="not a plan id")
+        got = await asyncio.to_thread(swarm_out_plans.plan_view, plan)
+        return {"plans": [got] if got else []}
     if scope is not None:
         if scope != "all":
             raise HTTPException(status_code=400, detail="scope is all")

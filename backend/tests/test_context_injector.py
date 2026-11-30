@@ -966,3 +966,13 @@ class TestCheckpointPreambleCompletenessCaveat:
         from core.context_injector import _CHECKPOINT_PREAMBLE
         # the existing anti-re-execution guard must be preserved
         assert "Do NOT re-execute" in _CHECKPOINT_PREAMBLE
+
+
+class TestDisplayCardsAreNotConversation:
+    """A card the backend draws in the chat is never fed back to the model."""
+
+    def test_a_plan_card_is_tool_only(self):
+        card = {"type": "swarm_out_plan", "cardId": "pc_0123456789ab", "planId": "pl_0123abcd",
+                "text": "plan pl_0123abcd · t · 2 packages"}
+        messages = [{"content": [card]}, {"content": [{"type": "text", "text": "sent"}]}]
+        assert _filter_tool_only_messages(messages) == [messages[1]]
