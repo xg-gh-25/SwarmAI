@@ -90,7 +90,6 @@ from .ddd_entry_lifecycle import (
     MEMORY_PERMANENT_SECTIONS,
     MEMORY_ACTIVE_SECTIONS,
     MEMORY_EVERGREEN_SECTIONS,
-    MEMORY_SECTION_NAMES,
     MEMORY_PREFIX_MAP,
     MEMORY_PREFIX_TO_SECTION,
 )
@@ -177,8 +176,6 @@ _REF_PREFIX_TO_SECTION: dict[str, str] = {
 }
 
 
-
-
 # ── Index Generation ──────────────────────────────────────────────────
 
 
@@ -241,11 +238,7 @@ def parse_memory_sections(content: str) -> dict[str, str]:
     return sections
 
 
-
-
 # ── Keyword Relevance ─────────────────────────────────────────────────
-
-
 
 
 # ── Okapi-BM25 keyword scorer (run_1e2e663b, recall semantic upgrade) ──
@@ -561,10 +554,6 @@ def _normalize_bm25_scores(raw: dict[str, float]) -> dict[str, float]:
 # ── Section Selection ─────────────────────────────────────────────────
 
 
-
-
-
-
 # ── SessionRecall singleton cache ────────────────────────────────────
 
 _session_recall_cache: dict[str, object] = {}  # db_path_str → SessionRecall
@@ -593,20 +582,6 @@ def _get_session_recall(db_path: Path) -> object:
 # queries (run_c1624c89 G2). Deriving from the source-of-truth fixes the root
 # cause once and cannot drift again.
 _KEY_TO_SECTION = _REF_PREFIX_TO_SECTION
-
-
-def _key_to_section(key: str) -> Optional[str]:
-    """Map an index entry key like 'GUI01' / 'PIT12' / 'COE03' to a section name.
-
-    Longest-prefix match: sort prefixes by length descending so a longer prefix
-    (e.g. a hypothetical 'COE') is preferred over a shorter one that is its
-    prefix. The current schema has no such collision, but this is cheap
-    insurance against a future short prefix shadowing a longer one.
-    """
-    for prefix in sorted(_KEY_TO_SECTION, key=len, reverse=True):
-        if key.startswith(prefix):
-            return _KEY_TO_SECTION[prefix]
-    return None
 
 
 def _strip_superseded_entries(body: str, superseded_keys: set[str]) -> str:
@@ -680,19 +655,6 @@ def _section_body_scores(
     return _normalize_bm25_scores(raw)
 
 
-# Back-compat alias: the injection path (STEP1) calls the operational-only scorer.
-def _operational_section_scores(
-    user_message: str,
-    sections: dict[str, str],
-    superseded_keys: set[str] | None = None,
-) -> dict[str, float]:
-    """Injection-path scorer: operational sections only (evergreen always-injected).
-
-    Thin wrapper over ``_section_body_scores(include_evergreen=False)`` — kept as a
-    named entry point so the injection call site + its tests read intently."""
-    return _section_body_scores(user_message, sections, superseded_keys, include_evergreen=False)
-
-
 def _extract_superseded_keys(memory_content: str) -> set[str]:
     """Extract set of entry keys that are marked superseded in MEMORY.md.
 
@@ -710,16 +672,10 @@ def _extract_superseded_keys(memory_content: str) -> set[str]:
     return superseded
 
 
-
-
 # ── Memory Injection ──────────────────────────────────────────────────
 
 
 # ── Index Injection / Extraction ──────────────────────────────────────
-
-
-
-
 
 
 def extract_body_without_index(content: str) -> str:

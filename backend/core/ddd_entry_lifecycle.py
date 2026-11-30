@@ -882,7 +882,6 @@ def reclaim_duplicate_entries(
     today: date,
     project_dir: Path,
     *,
-    evergreen_sections: "frozenset[str] | set[str] | None" = None,
     archive_name: str = "IMPROVEMENT-archive.md",
     source_path: "Path | None" = None,
     skip_h3_spans: bool = False,

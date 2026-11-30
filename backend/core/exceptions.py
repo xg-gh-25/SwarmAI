@@ -166,14 +166,6 @@ class AgentExecutionException(AppException):
     suggested_action = "Please try again or contact support"
 
 
-class AgentTimeoutException(AgentExecutionException):
-    """Raised when agent execution times out."""
-
-    code = "AGENT_TIMEOUT"
-    message = "Agent response timed out. Your conversation has been saved."
-    suggested_action = "Your conversation is saved. Send your message again to continue."
-
-
 class SessionBusyError(ConflictException):
     """Raised when a new send() arrives while the session is actively streaming.
 

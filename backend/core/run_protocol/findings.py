@@ -142,23 +142,6 @@ def proof_verdict(old: list[str], new: str | None) -> tuple[str, str]:
     return ("valid", "proven") if new == "pass" else ("invalid", "new_not_pass")
 
 
-def reported_push_effect(row: Mapping[str, Any]) -> bool:
-    """V13 E5 rule for an unprojected review row: only unresolved HIGH/CRITICAL."""
-    if not isinstance(row, Mapping) or row.get("resolved") is True \
-            or str(row.get("status") or "open") in {
-                "closed_proven", "closed_asserted", "refuted", "accepted", "closed_gate0"}:
-        return False
-    try:
-        return normalize_severity(str(row.get("severity") or "")) in {"HIGH", "CRITICAL"}
-    except FindingError:
-        return False
-
-
-def old_runs_needed(old: list[str]) -> int:
-    verdict, _ = proof_verdict(old, "pass")
-    return 0 if verdict == "invalid" else max(0, 2 - len(old or []))
-
-
 def _occurrence(event: Mapping[str, Any]) -> dict[str, Any]:
     payload = event["payload"]
     if payload["finding_kind"] not in KINDS:

@@ -4226,10 +4226,6 @@ def _same_repo(option: str, value: str, root: str) -> bool:
     return other == root or (other is None and option == "-C")
 
 
-def _effective_commit_dir(dir_path: str, command: str) -> str:
-    return _commit_dirs(dir_path, command)[1]
-
-
 def _commit_dirs(dir_path: str, command: str) -> "tuple[str, str]":
     """(the shell's directory when the first ``git … commit`` of *command* starts, the
     directory that commit runs in): *dir_path*, moved by each ``cd <dir>`` before it (R1
@@ -6959,7 +6955,6 @@ _AUDIT_FILE_TOOLS = {
     "Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
     "NotebookEdit": "notebook_path",
 }
-
 
 
 def _audit_file_tool_hit(path: str, cwd: "str | None" = None) -> bool:

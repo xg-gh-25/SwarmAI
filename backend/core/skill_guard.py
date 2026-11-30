@@ -128,9 +128,6 @@ class SkillGuard:
         self._cache[content_hash] = result
         return result
 
-    def trust_gate(self, result: SkillScanResult) -> bool:
-        """Apply trust-level-based gate to a scan result."""
-        return self.trust_gate_check(result.trust_level, result.findings)
 
     @staticmethod
     def trust_gate_check(trust_level: TrustLevel, findings: list[SkillFinding]) -> bool:

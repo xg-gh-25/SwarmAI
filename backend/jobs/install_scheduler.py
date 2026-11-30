@@ -53,11 +53,6 @@ def _resolve_python() -> str:
     return shutil.which("python3") or "python3"
 
 
-def _resolve_backend_dir() -> str:
-    """Find the backend directory."""
-    return str(Path(__file__).parent.parent)
-
-
 def _resolve_log_dir() -> str:
     """Log directory for scheduler output."""
     log_dir = LOG_DIR

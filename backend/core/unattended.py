@@ -212,12 +212,6 @@ def _credential_paths() -> list[str]:
     return [os.path.realpath(p) for p in credential_paths()]
 
 
-def check_read(tool: str, tool_input: dict, scope: ReadScope,
-               credentials: Optional[list[str]] = None) -> Optional[str]:
-    """Why *tool* with *tool_input* may not read under *scope*, or None when it may."""
-    return resolve_read(tool, tool_input, scope, credentials)[0]
-
-
 def resolve_read(tool: str, tool_input: dict, scope: ReadScope,
                  credentials: Optional[list[str]] = None) -> tuple[Optional[str], str]:
     """(why it may not read, or None; the resolved path it reads). Pure apart from

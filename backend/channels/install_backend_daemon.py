@@ -24,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from jobs.paths import APP_DATA_DIR, DAEMON_DIR
+from jobs.paths import APP_DATA_DIR
 
 DAEMON_LABEL = "com.swarmai.backend"
 LAUNCH_AGENTS = Path.home() / "Library" / "LaunchAgents"

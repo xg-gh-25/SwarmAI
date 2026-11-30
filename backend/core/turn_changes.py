@@ -246,12 +246,6 @@ def session_trees(session_id: Optional[str]) -> list[tuple[str, str]]:
     return out
 
 
-def _created_tree(top: str, branch: str) -> Optional[str]:
-    """The tree of the commit *branch* was created at, or None (see _created_commit)."""
-    commit = _created_commit(top, branch)
-    return _tree_of(top, commit) if commit else None
-
-
 def _tree_of(top: str, commit: str) -> Optional[str]:
     try:
         return _git(top, "rev-parse", f"{commit}^{{tree}}").strip() or None

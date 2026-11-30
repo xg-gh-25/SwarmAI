@@ -290,7 +290,3 @@ def summary_line(eval_result: dict) -> str:
             + (f" — {'; '.join(reasons)}" if reasons else ""))
 
 
-def handle_eval_scheduled(job, state) -> dict:
-    """Job-system entry point. `job`/`state` accepted for the executor contract."""
-    dry = bool(getattr(job, "config", {}).get("dry_run", False)) if job else False
-    return run_eval_scheduled(dry_run=dry)

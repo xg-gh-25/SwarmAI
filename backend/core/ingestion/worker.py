@@ -1071,9 +1071,6 @@ class WorkerHandle:
         self._thread.start()
         self.s2_executor.start()
 
-    def wake_run(self) -> None:
-        """Notify the dedicated executor after an S3 report is enqueued."""
-        self.run_executor.wake()
 
     def stop_and_join(self, timeout: float = 30) -> None:
         """Stop and join all worker activity, then release ownership."""

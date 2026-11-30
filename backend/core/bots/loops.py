@@ -66,7 +66,7 @@ import logging
 import threading
 from collections import deque
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Iterable, Optional
 
 from core.bots.inputs import BotThread, Participant
@@ -369,5 +369,3 @@ def loop_thread(loop: dict) -> BotThread:
                      public=bool(loop.get("public")), ref=dict(loop.get("ref") or {}))
 
 
-def local_day(at: datetime, tz) -> date:
-    return at.astimezone(tz).date() if tz is not None else at.date()

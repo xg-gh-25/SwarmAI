@@ -753,11 +753,6 @@ def _qualify(name: str, file_path: str, enclosing_class: str | None = None) -> s
     return f"{file_path}{QUALIFIED_SEPARATOR}{name}"
 
 
-def _file_hash(path: Path) -> str:
-    """SHA-256 of file content for incremental skip."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _should_skip_dir(component: str) -> bool:
     """Check if a single path COMPONENT is a tool-reserved skip dir.
 
@@ -1005,7 +1000,6 @@ def _build_file_scope_regex(content: str, language: str) -> tuple[dict[str, str]
             defined_names.add(m.group(1))
 
     return import_map, defined_names
-
 
 
 def _resolve_call_target(
@@ -1802,11 +1796,6 @@ def _call_parts(node) -> tuple[str | None, str | None]:
         fn = fn.child_by_field_name("function") or fn
     recv = _receiver_of(fn)
     return _callee_name(fn), (_receiver_root(recv) if recv is not None else None)
-
-
-def _get_call_name(node, language: str) -> str | None:
-    """The called name of a call node (``obj.method()`` → ``method``)."""
-    return _call_parts(node)[0]
 
 
 # ── Regex Fallback ──────────────────────────────────────────────────────

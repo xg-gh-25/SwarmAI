@@ -716,56 +716,6 @@ def change_patch_id(wt: "str | Path", base: str, tree: str) -> str:
     return out[0] if out else ""
 
 
-def drop_snapshots(cwd: "str | Path", run_id: str) -> "list[str]":
-    """Delete every ``refs/swarm/snapshots/<run_id>/*`` ref; returns the deleted refs."""
-    _check_ids(run_id)
-    refs = [r for r in _out(cwd, "for-each-ref", "--format=%(refname)",
-                            f"{SNAPSHOT_REF_PREFIX}{run_id}/").split("\n") if r]
-    for r in refs:
-        git(cwd, "update-ref", "-d", r)
-    return refs
-
-
-def overlay_commit(wt: "str | Path", base_sha: str, paths: "Iterable[str]") -> dict:
-    """A commit of *base_sha*'s tree with each of *paths* replaced by the worktree's
-    current file (a path missing from the worktree is removed). Built on a private
-    index, so the worktree is never touched. Content-addressed (``_FIXED_ID``): the
-    same base and the same bytes give the same sha. When nothing differs from the base
-    the base itself is returned. Returns ``{"sha", "tree", "blobs": {path: blob|None}}``."""
-    root = os.path.realpath(str(wt))
-    fd, tmp = tempfile.mkstemp(prefix="swarm-ovl-")
-    os.close(fd)
-    os.unlink(tmp)  # read-tree writes a fresh index here
-    env = {"GIT_INDEX_FILE": tmp}
-    try:
-        _out(wt, "read-tree", base_sha, env=env)
-        blobs: dict = {}
-        for rel in sorted(set(paths)):
-            if not isinstance(rel, str) or not rel or os.path.isabs(rel) \
-                    or ".." in Path(rel).parts:
-                raise WorktreeError("bad_path", f"overlay path {rel!r} is not repo-relative")
-            p = os.path.join(root, rel)
-            if not os.path.realpath(p).startswith(root + os.sep):
-                raise WorktreeError("bad_path", f"overlay path {rel!r} leaves the worktree")
-            if os.path.isfile(p) and not os.path.islink(p):
-                blob = _out(wt, "hash-object", "-w", "--", rel).strip()
-                mode = "100755" if os.access(p, os.X_OK) else "100644"
-                _out(wt, "update-index", "--add", "--cacheinfo", f"{mode},{blob},{rel}", env=env)
-                blobs[rel] = blob
-            else:
-                _out(wt, "update-index", "--force-remove", "--", rel, env=env)
-                blobs[rel] = None
-        tree = _out(wt, "write-tree", env=env).strip()
-        if tree == _out(wt, "rev-parse", base_sha + "^{tree}").strip():
-            return {"sha": base_sha, "tree": tree, "blobs": blobs}
-        sha = _out(wt, "commit-tree", tree, "-p", base_sha, "-m", "swarm overlay",
-                   env={**env, **_FIXED_ID}).strip()
-        return {"sha": sha, "tree": tree, "blobs": blobs}
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-
-
 def _patch_id(wt, a: str, b: str, run_id: str) -> str:
     diff = _out(wt, "diff", "--binary", "--no-renames", a, b, "--", ".",
                 f":(exclude){deliverable_prefix(run_id).rstrip('/')}", timeout=120)
@@ -927,13 +877,6 @@ def _finish_rebase(run_id: str, entry: dict, wt: Path, onto: str, old_base: str)
     changed = bool(snap) and _patch_id(wt, old_base, snap, run_id) != _patch_id(wt, onto, new_tree, run_id)
     return {"status": "rebased", "base": onto, "patch_changed": changed,
             "pre_sync_tip": snap}
-
-
-def range_diff(wt: "str | Path", old_base: str, snap: str, new_base: str, run_id: str) -> str:
-    """`git range-diff` of the run's change before and after the sync (re-review input)."""
-    new_snap = _snapshot(wt, new_base, change_tree(wt, run_id), "swarm: post-sync snapshot")
-    p = git(wt, "range-diff", f"{old_base}..{snap}", f"{new_base}..{new_snap}", timeout=120)
-    return p.stdout if p.returncode == 0 else ""
 
 
 # ── landing (deliver stage-complete, §7.4) ───────────────────────────────────

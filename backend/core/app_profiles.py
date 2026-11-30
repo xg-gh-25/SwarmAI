@@ -143,5 +143,3 @@ def account_profiles(manifest: AppManifest) -> tuple[ProfileAccounting, ...]:
     return tuple(reports)
 
 
-def profile_by_name(name: ProfileName) -> HostProfile:
-    return _PROFILES[name]

@@ -23,7 +23,7 @@ import time
 from core.awake_clock import awake_time  # liveness durations exclude sleep
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, AsyncIterator, Optional, Protocol
+from typing import TYPE_CHECKING, Any, AsyncIterator, Optional
 
 from . import executors
 from . import pipeline_stage_events as _pse
@@ -92,34 +92,8 @@ def _is_injected_turn(unit: Any) -> bool:
     return getattr(ts, "kind", None) == "injected"
 
 
-# ═══════════════════════════════════════════════════════════════════
-# Callbacks Protocol (Phase 3 target — not used yet)
-# ═══════════════════════════════════════════════════════════════════
-
-
 # What the read loop's SDK read returns when the turn's stream is exhausted.
 _STREAM_END = object()
-
-
-class StreamingCallbacks(Protocol):
-    """Interface contract between StreamingOrchestrator and SessionUnit.
-
-    Phase 2 (current): Not used — orchestrator accesses parent directly.
-    Phase 3 (future): SessionUnit implements this protocol; orchestrator
-    calls through it instead of holding a parent reference.
-    """
-
-    def on_state_transition(self, new_state: Any) -> None:
-        """Notify parent of state change (e.g., STREAMING → IDLE)."""
-        ...
-
-    async def on_kill_needed(self) -> None:
-        """Request parent to kill the subprocess."""
-        ...
-
-    def get_session_id(self) -> str:
-        """Get the owning session's ID."""
-        ...
 
 
 # ═══════════════════════════════════════════════════════════════════

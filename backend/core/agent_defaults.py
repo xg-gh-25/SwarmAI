@@ -211,16 +211,13 @@ async def build_agent_config(agent_id: str) -> dict | None:
     return config
 
 
-async def ensure_default_agent(skip_registration: bool = False) -> dict:
+async def ensure_default_agent() -> dict:
     """Ensure the default agent DB marker exists.
 
     Called during application startup.  The DB record is a **minimal marker**
     used only for existence checks (``agent_exists``, ``quick_validation``).
     All runtime configuration is assembled fresh by ``build_agent_config``
     from ``default-agent.json`` + ``config.json`` — never from the DB record.
-
-    Args:
-        skip_registration: Legacy arg, kept for API compat. Ignored.
 
     Returns:
         The freshly assembled default agent config (from ``build_agent_config``).

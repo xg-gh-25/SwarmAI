@@ -195,7 +195,7 @@ class PluginManager:
 
             # No marketplace.json - treat repo as a single plugin
             logger.info(f"No marketplace.json found, treating repo as single plugin")
-            plugin = self._detect_repo_as_plugin(market_cache, marketplace_name)
+            plugin = self._detect_repo_as_plugin(market_cache)
             if plugin:
                 return SyncResult(
                     plugins=[plugin],
@@ -314,7 +314,7 @@ class PluginManager:
             logger.warning(f"Failed to parse marketplace.json {path}: {e}")
             return [], "Unknown"
 
-    def _detect_repo_as_plugin(self, repo_path: Path, fallback_name: str) -> Optional[AvailablePlugin]:
+    def _detect_repo_as_plugin(self, repo_path: Path) -> Optional[AvailablePlugin]:
         """Detect if a repo is itself a single plugin.
 
         Checks for:

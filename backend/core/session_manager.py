@@ -95,12 +95,6 @@ class SessionManager:
         self._cache[session_id] = session_info
         return session_info
 
-    async def session_exists(self, session_id: str) -> bool:
-        """Check if session exists."""
-        if session_id in self._cache:
-            return True
-        existing = await db.sessions.get(session_id)
-        return existing is not None
 
     async def get_session(self, session_id: str) -> Optional[SessionInfo]:
         """Get session information."""
@@ -162,15 +156,6 @@ class SessionManager:
             sessions = sessions[:limit]
 
         return sessions
-
-    async def update_title(self, session_id: str, title: str) -> bool:
-        """Update session title."""
-        updated = await db.sessions.update(session_id, {"title": title})
-        if updated:
-            if session_id in self._cache:
-                self._cache[session_id].title = title
-            return True
-        return False
 
 
 # Global instance

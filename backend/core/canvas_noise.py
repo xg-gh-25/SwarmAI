@@ -216,12 +216,6 @@ def _root_exceptions() -> tuple[Path, ...]:
     return tuple(out)
 
 
-def clear_noise_cache() -> None:
-    """Drop the cached root tables (tests that repoint ``$HOME``/``$TMPDIR``)."""
-    _noise_roots.cache_clear()
-    _root_exceptions.cache_clear()
-
-
 def _noise_shape(p: Path) -> bool:
     """The basename / extension / segment rules of ``is_noise_path`` (no roots)."""
     name = p.name

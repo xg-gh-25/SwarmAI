@@ -1407,7 +1407,6 @@ class PromptBuilder:
         channel_context: Optional[dict] = None,
         editor_context: Optional[dict] = None,
         terminal_context: Optional[dict] = None,
-        context_percent_used: float = 0.0,
         include_ephemeral: bool = True,
     ) -> Any:
         """Build the system prompt with centralized context directory.

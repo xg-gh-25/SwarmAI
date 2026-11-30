@@ -41,13 +41,6 @@ logger = logging.getLogger(__name__)
 _cultivation_write_lock: asyncio.Lock | None = None
 
 
-def _get_cultivation_lock() -> asyncio.Lock:
-    """Get or create the cultivation write lock (lazy init)."""
-    global _cultivation_write_lock
-    if _cultivation_write_lock is None:
-        _cultivation_write_lock = asyncio.Lock()
-    return _cultivation_write_lock
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Module-level constants
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1137,7 +1130,6 @@ class SwarmWorkspaceManager:
         await self._ensure_default_project(root)
 
 
-
         # Provision job system default config (Services/swarm-jobs/).
         # MUST run here too, not only in verify_integrity(): the fresh-create path
         # returns without calling verify_integrity, so omitting this left a
@@ -2218,7 +2210,6 @@ class SwarmWorkspaceManager:
         await self._ensure_default_project(root)
 
 
-
         # Provision job system default config
         await anyio.to_thread.run_sync(lambda: self._provision_job_system(root))
 
@@ -3158,8 +3149,6 @@ class SwarmWorkspaceManager:
             return metadata.get("update_history", [])
 
         return await anyio.to_thread.run_sync(_read_history)
-
-
 
 
 # Global instance

@@ -110,9 +110,6 @@ class ChannelMessageQueue:
     def cancelled(self) -> bool:
         return self._cancel_event.is_set()
 
-    def request_cancel(self) -> None:
-        """Signal cancellation of the current processing task."""
-        self._cancel_event.set()
 
     async def enqueue(self, msg: QueuedMessage) -> str:
         """Add a message to the queue.

@@ -157,18 +157,6 @@ _AUTH_ERROR_CODES = frozenset({
 })
 
 
-class SlackAuthError(Exception):
-    """Raised when a Slack API call fails due to authentication.
-
-    Distinguishes auth failures (permanent until re-auth) from transient
-    network errors.  The gateway uses this to skip retries and circuit-break.
-    """
-
-    def __init__(self, message: str, error_code: str = ""):
-        super().__init__(message)
-        self.error_code = error_code
-
-
 def _is_auth_error(exc: Exception) -> bool:
     """Return True if *exc* is a Slack auth failure (not transient).
 
@@ -268,26 +256,6 @@ class SlackChannelAdapter(ChannelAdapter):
                 return False, f"AUTH_ERROR: {exc}"
             return False, f"Slack credential check error: {exc}"
 
-    async def revalidate_auth(self) -> bool:
-        """Re-check token validity (called on suspected auth failures).
-
-        Returns True if auth is still good, False if expired/revoked.
-        Lightweight — single API call, no restart.
-        """
-        if not self._slack_client:
-            return False
-        try:
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(
-                None, self._slack_client.auth_test,
-            )
-            ok = result.get("ok", False)
-            if ok:
-                self._last_auth_check = time.time()
-            return ok
-        except Exception as exc:
-            logger.warning("Auth revalidation failed: %s", exc)
-            return False
 
     async def start(self) -> None:
         """Start the adapter — Socket Mode primary, polling fallback.

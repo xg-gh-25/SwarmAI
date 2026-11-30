@@ -1304,17 +1304,6 @@ class SQLitePluginsTable(SQLiteTable[T], Generic[T]):
                 rows = await cursor.fetchall()
                 return [self._row_to_dict(row) for row in rows]
 
-    async def list_by_marketplace(self, marketplace_id: str) -> list[T]:
-        """List all plugins for a specific marketplace."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE marketplace_id = ? ORDER BY installed_at DESC",
-                (marketplace_id,)
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
 
 class SQLiteTasksTable(SQLiteTable[T], Generic[T]):
     """Specialized SQLite table for tasks with status filtering and counting."""
@@ -1472,50 +1461,9 @@ class SQLiteChannelSessionsTable(SQLiteTable[T], Generic[T]):
                 rows = await cursor.fetchall()
                 return [self._row_to_dict(row) for row in rows]
 
-    async def find_by_user_key(
-        self, user_key: str, exclude_threaded: bool = False,
-    ) -> Optional[T]:
-        """Find a channel session by user_key (cross-channel sharing).
-
-        When *exclude_threaded* is True, only returns sessions without
-        a thread ID (top-level conversations).
-        """
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            if exclude_threaded:
-                query = (
-                    f"SELECT * FROM {self.table_name} "
-                    "WHERE user_key = ? AND external_thread_id IS NULL "
-                    "ORDER BY last_message_at DESC LIMIT 1"
-                )
-            else:
-                query = (
-                    f"SELECT * FROM {self.table_name} "
-                    "WHERE user_key = ? ORDER BY last_message_at DESC LIMIT 1"
-                )
-            async with conn.execute(query, (user_key,)) as cursor:
-                row = await cursor.fetchone()
-                return self._row_to_dict(row) if row else None
-
 
 class SQLiteChannelUserIdentitiesTable(SQLiteTable[T], Generic[T]):
     """Maps platform-specific sender IDs to unified user keys."""
-
-    async def resolve_user_key(
-        self, platform: str, external_sender_id: str,
-    ) -> Optional[str]:
-        """Resolve an external sender ID to a user_key.
-
-        Returns the user_key string or None if no mapping exists.
-        """
-        async with self._get_connection() as conn:
-            async with conn.execute(
-                f"SELECT user_key FROM {self.table_name} "
-                "WHERE platform = ? AND external_sender_id = ?",
-                (platform, external_sender_id),
-            ) as cursor:
-                row = await cursor.fetchone()
-                return row[0] if row else None
 
 
 class SQLiteChannelMessagesTable(SQLiteTable[T], Generic[T]):
@@ -1676,10 +1624,6 @@ class SQLiteToDosTable(WorkspaceScopedTable[T], Generic[T]):
                 rows = await cursor.fetchall()
                 return [self._row_to_dict(row) for row in rows]
 
-    # Backward-compatible alias
-    async def count_by_workspace_and_status(self, workspace_id: str, status: str) -> int:
-        """Count ToDos by workspace and status."""
-        return await self.count_by_workspace_and_filter(workspace_id, status)
 
     async def list_history(self, limit: int = 500, window_days: int | None = None) -> list[T]:
         """List todos for the History view — a DIRECT query that BYPASSES the

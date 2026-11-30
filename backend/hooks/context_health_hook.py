@@ -74,12 +74,6 @@ _CANARY_DAILY_MAX_DEFERRALS = 3
 _CANARY_DAILY_MIN_CASE_BUDGET = 3.0
 
 
-def _is_canary_state_path(path: str) -> bool:
-    """True if a (porcelain) path names canary runtime state, not a context file."""
-    name = path.strip().strip('"').rstrip("/").rsplit("/", 1)[-1]
-    return name.startswith(_CANARY_STATE_PREFIX)
-
-
 def _is_runtime_state_path(path: str) -> bool:
     """True if a (porcelain) .context path is machine-written runtime state: a
     dotfile (.code_change_feed_last_commit.txt, .eval-*, .memory-usage*,
@@ -1772,17 +1766,6 @@ class ContextHealthHook:
     # Helpers
     # ------------------------------------------------------------------
 
-    def _git_rev(self, ws_path: str) -> Optional[str]:
-        """Get current HEAD rev, or None."""
-        try:
-            result = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=ws_path, capture_output=True, text=True,
-                timeout=5,
-            )
-            return result.stdout.strip() if result.returncode == 0 else None
-        except (subprocess.TimeoutExpired, OSError):
-            return None
 
     @staticmethod
     def _extract_title(filepath: Path) -> Optional[str]:
