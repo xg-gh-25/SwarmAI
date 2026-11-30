@@ -45,7 +45,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import MarkdownRenderer from '../common/MarkdownRenderer';
-import { swarmOutService, type SwarmOutAction, type SwarmOutAsk, type SwarmOutDecision, type SwarmOutFileVersions, type SwarmOutHostAnswer, type SwarmOutResult, type SwarmOutRun } from '../../services/swarmOut';
+import { swarmOutService, type DispatchPlanAttempt, type SwarmOutAction, type SwarmOutAsk, type SwarmOutDecision, type SwarmOutFileVersions, type SwarmOutHostAnswer, type SwarmOutResult, type SwarmOutRun, type SwarmOutStage } from '../../services/swarmOut';
 import { OPEN_FILE_VERSIONS_EVENT, openFileVersions } from '../file-viewer/utils/fileVersions';
 import { AskPersonCard, DecisionsList } from './funnel';
 import { Stats } from './LiveDispatches';
@@ -59,7 +59,8 @@ import { agentFacts, checksLine, executionLine, gateLine, lessonsLine, resultErr
 import { useDialogLayer } from '../../hooks/useLayer';
 import { getOverlayCtxBridge } from '../layout/overlayRegistry';
 import { PanelHiddenContext, useOpenRun } from './openSession';
-import { actionsOf, ago, autonomyWord, commandForKey, commandMeta, machineChecks, STAGE_TONE, stageLabel, stageOf, typingIn, waitingSince, waitsOf } from './runReview';
+import { actionsOf, ago, autonomyWord, clock, commandForKey, commandMeta, machineChecks, STAGE_TONE, stageLabel, stageOf, typingIn, waitingSince, waitsOf } from './runReview';
+import { stripWp } from './runGroups';
 import { DIMENSIONS, DIMENSION_ROLE } from './shapes';
 import { DispatchHero, DoneWhen, EndLine, NowLine, SentAs, ZoneLabel } from './runCard';
 import { railState, visibleTabs, type CardTab } from './runCardRules';
@@ -672,6 +673,38 @@ function ParentRun({ runId }: { runId: string }) {
   return <span data-testid="swarm-out-child-of-run">{t('swarmOut.review.swarmRun.childOf', { run: title ?? runId })}</span>;
 }
 
+/** "This package's attempts" (design 2026-11-30-runs-grouped-by-plan §4.3): every dispatch
+ *  of the package, the latest first: which attempt, how it ended (its row's stage and why
+ *  when the board has it, else the stage the plan read) and on which Hive, and when.
+ *  Read only. */
+function Attempts({ attempts, runs, now }: { attempts: DispatchPlanAttempt[]; runs: SwarmOutRun[]; now: number }) {
+  const { t } = useTranslation();
+  const rows = new Map(runs.map((r) => [r.dispatch_id, r]));
+  const shown = attempts.map((a, i) => ({ a, n: i + 1 })).reverse();
+  return (
+    <section data-testid="swarm-out-review-attempts">
+      <ZoneLabel>{t('swarmOut.review.attempts.title')}</ZoneLabel>
+      <div className="flex flex-col">
+        {shown.map(({ a, n }, k) => {
+          const r = rows.get(a.dispatch_id);
+          const stage = (r ? stageOf(r) : a.stage) as SwarmOutStage | null;
+          const what = [stage ? stageLabel(stage, r?.why) : null, a.hive].filter(Boolean).join(' · ');
+          const when = a.ended ? t('swarmOut.review.attempts.span', { from: clock(a.sent_at, now), to: clock(a.ended, now) })
+            : t('swarmOut.review.attempts.sent', { at: clock(a.sent_at, now) });
+          return (
+            <div key={a.dispatch_id} className={`grid grid-cols-[76px_minmax(0,1fr)_auto] gap-2.5 py-1.5 border-t border-[var(--color-border)] text-[12.5px] ${k === 0 ? 'text-[var(--color-text)]' : muted}`}
+              data-testid="swarm-out-review-attempt" data-id={a.dispatch_id}>
+              <span>{t('swarmOut.review.attempts.n', { n })}</span>
+              <span className="truncate">{what}</span>
+              <span className="tabular-nums whitespace-nowrap">{when}</span>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 /** The position label and the previous / next labels of each walk: "waiting for you"
  *  only where the order is the runs that wait for the person. */
 const WALK_KEYS = {
@@ -680,8 +713,13 @@ const WALK_KEYS = {
   records: { position: 'swarmOut.review.positionRecords', previous: 'swarmOut.review.previousRecord', next: 'swarmOut.review.nextRecord' },
 } as const;
 
-export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting', id, onSelect, onSettled, onClose, onFileOpened, onReload, now }: {
+export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting', id, onSelect, onSettled, onClose, onFileOpened, onReload, now, places, attempts }: {
   runs: SwarmOutRun[]; asks: SwarmOutAsk[];
+  /** a package's run -> its plan's title and its package id (the run board's groups): the
+   *  title starts with the package id and names the plan, the position says where it is */
+  places?: Map<string, { plan: string; wp: string }>;
+  /** a package's run -> every attempt of its package (listed from the second one on) */
+  attempts?: Map<string, DispatchPlanAttempt[]>;
   /** the waits answered from here: each stays on the card as its one line */
   answered?: SwarmOutAsk[];
   /** the runs J / K walk, frozen when the card opened: the runs waiting for you, a
@@ -828,6 +866,8 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
   const res = full ?? r?.result ?? null;
   const word = useMemo(() => autonomyWord(res, r?.person_decisions), [res, r?.person_decisions]);
   if (!r) return null;
+  const place = places?.get(id) ?? null;
+  const tries = attempts?.get(id) ?? [];
   const waits = waitsOf(r, asks, answered);
   const leaveTo = () => { onClose(); };
   const facts = agentFacts(r);
@@ -871,7 +911,10 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
         <div className="run-card-head flex flex-wrap items-start gap-x-3 gap-y-2 px-6 pt-[18px] pb-4 border-b border-[var(--color-border)] min-w-0">
           <div className="min-w-0 flex-1 basis-[280px]">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="text-[17px] leading-[1.3] font-semibold truncate text-[var(--color-text)]" title={r.title}>{r.title}</div>
+              <div className="text-[17px] leading-[1.3] font-semibold truncate text-[var(--color-text)]" title={r.title} data-testid="swarm-out-review-title">
+                {place ? <><span className="so-wp mr-2 align-[2px] text-[12px]">{place.wp}</span>{stripWp(r.title, place.wp)}
+                  <span className={`ml-3 text-[12px] font-normal ${muted}`} data-testid="swarm-out-review-plan">{place.plan}</span></> : r.title}
+              </div>
               <span className="inline-flex items-center gap-1.5 shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-semibold whitespace-nowrap"
                 style={{ color: pillTone, background: `color-mix(in srgb, ${pillTone} 14%, transparent)` }} data-testid="swarm-out-review-pill" data-stage={stageNow}>
                 <span aria-hidden className={`w-[7px] h-[7px] rounded-full ${stageNow === 'running' ? 'swarm-out-icon--busy' : ''}`} style={{ background: 'currentColor' }} />
@@ -886,7 +929,9 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
           </div>
           <div className={`ml-auto flex flex-wrap items-center gap-1.5 text-[12px] ${muted}`}>
             {pos >= 0 && (walk === 'waiting' || order.length > 1) && <>
-              <span className="whitespace-nowrap" data-testid="swarm-out-review-position">{t(WALK_KEYS[walk].position, { n: pos + 1, total: order.length })}</span>
+              <span className="whitespace-nowrap" data-testid="swarm-out-review-position">{place && walk === 'runs'
+                ? t('swarmOut.review.positionPlan', { plan: place.plan, wp: place.wp, n: pos + 1, total: order.length })
+                : t(WALK_KEYS[walk].position, { n: pos + 1, total: order.length })}</span>
               {order.length > 1 && <>
                 <button type="button" className={btn} onClick={() => step(-1)} disabled={keeps} data-testid="swarm-out-review-previous"
                   aria-label={t(WALK_KEYS[walk].previous)} title={t('swarmOut.review.withKey', { label: t(WALK_KEYS[walk].previous), key: 'K' })}>‹</button>
@@ -919,6 +964,7 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
               </div>
             )}
             <SentAs r={r} />
+            {tries.length > 1 && <Attempts attempts={tries} runs={runs} now={now} />}
             {(acceptance || checks.length > 0) && (
               <section className="flex flex-col gap-4" data-testid="swarm-out-review-acceptance">
                 <DoneWhen acceptance={acceptance}

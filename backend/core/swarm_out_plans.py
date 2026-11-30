@@ -22,9 +22,12 @@ snapshot every time it is read.
   carries the package's work as the plan has it (its frozen fields), and the counters
   (core/dispatch_plan.reserve) let it through. Dependencies are not checked: an unready
   package is sent, and the view marks it.
-- ``view`` / ``session_views`` / ``run_view``: what ``GET /api/swarm-out/plans`` answers;
-  ``digest_line``: the plan's line in the change block before the next message
-  (core/swarm_out_follow.digest).
+- ``view`` / ``session_views`` / ``run_view`` / ``all_views``: what ``GET
+  /api/swarm-out/plans`` answers (``?session=``, ``?run=``, ``?scope=all``: every plan of
+  this person on this Host, for the Swarm Out panel; design
+  docs/design/2026-11-30-runs-grouped-by-plan.md §4.2), each package with its
+  ``attempts``; ``digest_line``: the plan's line in the change block before the next
+  message (core/swarm_out_follow.digest).
 
 Everything shown is a Host field: ids and titles this machine's agent wrote, stages,
 times. No text a Hive wrote reaches a plan.
@@ -206,7 +209,7 @@ def check_dispatch(plan_id: str, wp: str, session: Optional[str], fields: dict[s
                    again: bool = False, log: "Callable[[], list[dict]]" = _log) -> None:
     """Let one dispatch of package *wp* of plan *plan_id* through, or raise PlanRefused.
     The caller must own the plan now, the package must be in it, and *fields* (the
-    dispatch's ``brain task acceptance execution returns mode base``) must be the
+    dispatch's ``brain task acceptance execution returns mode base needs_private``) must be the
     package's (with *again*, the task may carry the correction after it). Counted by
     ``dispatch_plan.reserve`` (each one let through is ``dispatch_ended`` later), and
     marked as going out before anything is sent, so a rewrite meanwhile cannot change it."""
@@ -348,16 +351,34 @@ def view(doc: dict[str, Any], log: Iterable[dict], snapshot: Optional[dict], *, 
     return out
 
 
+def attempts(wp: str, rows: list[dict], facts: dict) -> list[dict[str, Any]]:
+    """Every dispatch of package *wp* among *rows* (the plan's own: ``plan`` or
+    ``parent_run`` already matched), in the log's order: ``{dispatch_id, sent_at, hive,
+    stage, ended}``, ``ended`` when it was accepted or closed (None while open). The one
+    link between a package and its dispatches: ids, never titles."""
+    out = []
+    for r in rows:
+        if r.get("wp") != wp:
+            continue
+        f = facts.get(str(r.get("dispatch_id") or "")) or {}
+        st = f.get("stage")
+        out.append({"dispatch_id": r.get("dispatch_id"), "sent_at": r.get("sent_at"), "hive": r.get("hive"),
+                    "stage": st, "ended": f.get("done_at") if st == dispatch_plan.DONE
+                    else f.get("closed_at") if st == dispatch_plan.CLOSED else None})
+    return out
+
+
 def _derived(packages: list[dict], rows: list[dict], facts: dict, now: Any) -> dict[str, Any]:
     out = dispatch_plan.derive(packages, rows, facts, now)
     by = {c["wp"]: c for c in packages}
     for i in out["packages"]:
         c = by[i["wp"]]
         i.update({k: c.get(k) for k in ("brief", "task", "acceptance", "returns", "execution", "brain", "mode",
-                                        "base", "why") if c.get(k) is not None})
+                                        "base", "why", "hive", "needs_private") if c.get(k) is not None})
         f = facts.get(str(i.get("dispatch_id") or "")) or {}
         if f.get("done_at"):
             i["done_at"] = f["done_at"]
+        i["attempts"] = attempts(i["wp"], rows, facts)
     return out
 
 
@@ -389,14 +410,139 @@ def session_views(session: str, *, now: Any = None) -> list[dict[str, Any]]:
     out = []
     for d in docs:
         v = view(d, log, snap, now=now)
-        # done when its last package was accepted; a record without that time: when the
-        # plan was last written (never 0: the plan would vanish the moment it is done)
-        last = max([dispatch_plan._epoch(i.get("done_at")) or 0 for i in v["packages"]]
-                   + [dispatch_plan._epoch(d.get("updated_at")) or t_now])
-        if v["done"] and t_now - last > DONE_SHOWN_DAYS * 86400:
-            continue
-        out.append(v)
+        if _shown(v, d, t_now):
+            out.append(v)
     return out
+
+
+def _shown(v: dict[str, Any], doc: dict[str, Any], t_now: float) -> bool:
+    """Open, or done within DONE_SHOWN_DAYS: done when its last package was accepted; a
+    record without that time: when the plan was last written (never 0: the plan would
+    vanish the moment it is done)."""
+    last = max([dispatch_plan._epoch(i.get("done_at")) or 0 for i in v["packages"]]
+               + [dispatch_plan._epoch(doc.get("updated_at")) or t_now])
+    return not (v["done"] and t_now - last > DONE_SHOWN_DAYS * 86400)
+
+
+# ── every plan of this person (the Swarm Out panel) ──────────────────────────
+
+#: how long one ``all_views`` answer is kept with the same inputs: a plan's durations run
+#: to now, so an answer is never kept longer than this
+ALL_CACHE_S = 60
+#: the last ``all_views`` answer: its key, the snapshot it read (the same object) and the
+#: answer
+_ALL: dict[str, Any] = {"key": None, "snap": None, "value": None}
+_ALL_LOCK = threading.Lock()
+
+
+def _stamp(path: Path) -> Optional[tuple[int, int]]:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def _live(row: dict) -> bool:
+    return row.get("stage") not in (dispatch_plan.DONE, dispatch_plan.CLOSED)
+
+
+def all_views(person: str = "", *, now: Any = None) -> list[dict[str, Any]]:
+    """What ``GET /plans?scope=all`` answers: every plan on this Host of *person* (the
+    plan's ``person``; "" the install's owner, who the App is), open or done within
+    DONE_SHOWN_DAYS, and the plan of each lead run the runs snapshot has a live child of
+    (that person's), the latest written first, each with ``owner_title`` (the title of
+    the session that answers for it). The dispatch log is read once; a plan file (and its
+    sent mark) not changed in DONE_SHOWN_DAYS is not read unless the snapshot has a live
+    run of it; the answer is kept until the log, the plans folder, the owners file, a
+    lead run's ``children.json`` or the snapshot change, at most ALL_CACHE_S (a session
+    renamed meanwhile shows its new title within that). Reads files; call it off the
+    event loop."""
+    from core import swarm_out, swarm_run
+    snap = swarm_out.snapshot()
+    t_now = dispatch_plan._epoch(now) if now is not None else datetime.now(timezone.utc).timestamp()
+    children = tuple((run_id, _stamp(path) if path else None)
+                     for run_id in _live_leads(snap, person) for path in [_children_path(run_id)])
+    key = (person, _stamp(swarm_out._log_path()), _stamp(_dir()), _stamp(swarm_run._owners_path()), children,
+           int(t_now // ALL_CACHE_S))
+    with _ALL_LOCK:
+        if _ALL["key"] == key and _ALL["snap"] is snap and _ALL["value"] is not None:
+            return _ALL["value"]
+    value = _all_views(person, snap, t_now, now)
+    with _ALL_LOCK:
+        _ALL.update(key=key, snap=snap, value=value)
+    return value
+
+
+def _live_leads(snap: Optional[dict], person: str) -> list[str]:
+    """The lead runs the snapshot has a live child of, of *person*."""
+    from core import swarm_out_actor
+    rows = [r for r in (snap or {}).get("runs") or [] if isinstance(r, dict)]
+    return sorted({str(r.get("parent_run")) for r in rows if r.get("parent_run") and _live(r)
+                   and swarm_out_actor.run_person(r) == person})
+
+
+def _all_views(person: str, snap: Optional[dict], t_now: float, now: Any) -> list[dict[str, Any]]:
+    from core import swarm_out
+    rows = [r for r in (snap or {}).get("runs") or [] if isinstance(r, dict)]
+    live_plans = {str(r.get("plan")) for r in rows if r.get("plan") and _live(r)}
+    leads = _live_leads(snap, person)
+    try:
+        names = sorted(n.name for n in _dir().glob("pl_*.json") if not n.name.endswith(".sent.json"))
+    except OSError:
+        names = []
+    cutoff = t_now - DONE_SHOWN_DAYS * 86400
+    log: Optional[list[dict]] = None
+    out = []
+    for name in names:
+        pid = name[:-5]
+        if pid not in live_plans:
+            touched = [s[0] / 1e9 for s in (_stamp(_dir() / name), _stamp(_dir() / f"{pid}.sent.json")) if s]
+            if not touched or max(touched) < cutoff:
+                continue
+        doc = load(pid)
+        if doc is None or str(doc.get("person") or "") != person:
+            continue
+        if log is None:
+            log = swarm_out._read_log()
+        v = view(doc, log, snap, now=now)
+        if _shown(v, doc, t_now):
+            out.append(v)
+    out.sort(key=lambda v: str(v.get("updated_at") or ""), reverse=True)
+    for run_id in leads:
+        if log is None:
+            log = swarm_out._read_log()
+        v = run_view(run_id, now=now, log=log, snapshot=snap)
+        if v and v.get("packages"):
+            out.append(v)
+    titles = _session_titles({str(v["owner"]) for v in out if v.get("owner")})
+    for v in out:
+        v["owner_title"] = titles.get(str(v.get("owner") or ""))
+    return out
+
+
+def _session_titles(ids: set[str]) -> dict[str, str]:
+    """session id -> its title, from this Host's session table (one read-only query); a
+    table that cannot be read gives none."""
+    import sqlite3
+    from config import get_app_data_dir
+    if not ids:
+        return {}
+    db = Path(get_app_data_dir()) / "data.db"
+    if not db.exists():
+        return {}
+    marks = ",".join("?" for _ in ids)
+    try:
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5.0)
+        try:
+            got = conn.execute(f"SELECT id, title FROM sessions WHERE id IN ({marks})",  # nosec B608 — placeholders only
+                               sorted(ids)).fetchall()
+        finally:
+            conn.close()
+    except (OSError, sqlite3.Error) as exc:
+        logger.debug("swarm_out_plans: session titles unreadable (%s)", type(exc).__name__)
+        return {}
+    return {str(i): str(t) for i, t in got if t}
 
 
 def _children_path(run_id: str) -> Optional[Path]:

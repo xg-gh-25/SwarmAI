@@ -1,0 +1,321 @@
+/**
+ * Runs grouped by plan, the boards (design docs/design/2026-11-30-runs-grouped-by-plan.md
+ * §4.3, the invariants of §5).
+ *
+ * Questions:
+ *  - I5: on both boards, does each run appear once, and does a run that names a plan whose
+ *    document is not loaded, failed to load or is another session's still appear, in a
+ *    group built from the runs?
+ *  - I6: is a group only its runs' ``plan`` / ``parent_run``: two runs with the same title
+ *    and different plans in two groups, runs with neither each on their own?
+ *  - I7: does a package sent twice show only its latest run, its live stage saying
+ *    "attempt 2", and its big card list both attempts?
+ *  - I8: is a group with a run that waits on the person first, its frame (head, line,
+ *    rail) never amber, and a group that waits only on the agent not moved first?
+ *  - I9: are the section count and the verdict counted in pieces of work (a group or a
+ *    loose run is one, a piece that waits on the person counted once)?
+ *  - is today's RunningCard drawn unchanged inside a group (only the package id, what it
+ *    waits for and the attempt added); do J / K walk the runs in the order shown; is the
+ *    Canvas plan section gone?
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { DispatchPlanPackage, DispatchPlanView, SwarmOutAction, SwarmOutRun, SwarmOutRuns } from '../../services/swarmOut';
+import { swarmOutService } from '../../services/swarmOut';
+import i18n from '../../i18n';
+import { RunBoard } from './RunBoard';
+import { boardPieces, groupKey } from './runGroups';
+import { boardParts } from './runReview';
+import { _resetSharedPolls } from './runsPoll';
+
+vi.mock('../../services/swarmOut', () => {
+  const never = () => new Promise(() => {});
+  const svc: Record<string, unknown> = { runs: vi.fn(), plans: vi.fn(), fleet: vi.fn(async () => ({ hives: [] })) };
+  return {
+    swarmOutService: new Proxy(svc, {
+      get: (t, k: string) => (k in t ? t[k] : (t[k] = vi.fn(never))),
+    }),
+  };
+});
+const plansFn = vi.mocked(swarmOutService.plans);
+
+beforeAll(async () => { await i18n.changeLanguage('en'); });
+beforeEach(() => { plansFn.mockReset(); plansFn.mockResolvedValue([]); _resetSharedPolls(); window.localStorage.clear(); });
+afterEach(() => { cleanup(); });
+
+const NOW = Date.parse('2026-11-30T12:00:00Z');
+const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
+const A = (key: SwarmOutAction['key'], primary = false, variant?: SwarmOutAction['variant']): SwarmOutAction =>
+  ({ key, primary, ...(variant ? { variant } : {}) });
+const ACTIONS: Record<string, SwarmOutAction[]> = {
+  running: [A('stop', true), A('open_session'), A('discard')],
+  needs_answer: [A('answer', false, 'hint'), A('open_session'), A('discard')],
+  awaiting: [A('accept', true, 'verdict'), A('rerun'), A('open_session'), A('discard')],
+  accepted: [A('open_session', false, 'read_only')],
+  closed: [],
+};
+
+function run(id: string, stage: NonNullable<SwarmOutRun['stage']>, over: Partial<SwarmOutRun> = {}): SwarmOutRun {
+  return {
+    dispatch_id: id, hive_id: 'h1', hive: 'explorer', session_id: `hs-${id}`, title: `task ${id}`,
+    origin: 'swarm-out', sent_at: at(60),
+    state: stage === 'running' ? 'running' : stage === 'needs_answer' ? 'waiting' : 'stopped', state_reason: 'idle',
+    project_agent: { brain: 'SwarmAI', mode: 'code-change', revision: 'r1', profile: 'full', acceptance: 'tests', returns: 'commits' },
+    result: null, stage, actions: ACTIONS[stage] ?? [], why: null,
+    settle: { code: 'none', why_not: ['verdict'], settled: stage === 'accepted' || stage === 'closed' ? { at: at(30) } : null },
+    dispatched_from: 'S1', owner_session: 'S1', needs_person: stage === 'accepted' || stage === 'closed' ? null : false,
+    live_stage: stage === 'running' ? { run_id: `run_${id}`, stage: 'build', stages: ['evaluate', 'plan', 'build', 'review', 'test', 'deliver', 'reflect'], at: null } : null,
+    live_now: stage === 'running' ? { text: null, tool: 'Edit', object: 'backend/x.py', checked_at: at(1) } : null,
+    ...over,
+  } as SwarmOutRun;
+}
+const youRun = (id: string, over: Partial<SwarmOutRun> = {}) => run(id, 'needs_answer', { needs_person: true, state_reason: 'question', ...over });
+
+function pkg(wp: string, over: Partial<DispatchPlanPackage> = {}): DispatchPlanPackage {
+  return { wp, title: `${wp} work`, after: [], layer: 0, dispatches: 1, sent: true, state: 'sent', seconds: 600, ...over };
+}
+function plan(id: string, packages: DispatchPlanPackage[], over: Partial<DispatchPlanView> = {}): DispatchPlanView {
+  const layers: string[][] = [];
+  for (const p of packages) (layers[p.layer] ??= []).push(p.wp);
+  return { kind: 'plan', plan: id, title: `Plan ${id}`, owner: 'S1', packages, layers, ready: [], done: false,
+    longest: { chain: [], seconds: 4320 }, notes: [], text: '', ...over };
+}
+const data = (runs: SwarmOutRun[]): SwarmOutRuns => ({ runs, asks: [], answered: [], errors: [] }) as SwarmOutRuns;
+const source = (runs: SwarmOutRun[]) => ({ data: data(runs), failed: false, reload: () => undefined });
+const board = (runs: SwarmOutRun[], scope: 'all' | 'session' = 'session') =>
+  render(<RunBoard scope={scope} sessionId="S1" source={source(runs)} now={NOW} />);
+const cardIds = () => screen.getAllByTestId('so-run-card').map((c) => c.getAttribute('data-id'));
+const groups = () => screen.queryAllByTestId('so-group');
+
+describe('I5: every run once, and a run of a plan never lost', () => {
+  for (const [why, answer] of [['not loaded', () => new Promise(() => {})], ['failed', () => Promise.reject(new Error('down'))],
+    ['another session\'s', () => Promise.resolve([])]] as const) {
+    it(`a run whose plan is ${why} is in a group built from the runs`, async () => {
+      plansFn.mockImplementation(answer as never);
+      const rows = [run('a1', 'running', { plan: 'pl_00000001', wp: 'W1', title: 'W1 · parser' }),
+        run('a2', 'running', { plan: 'pl_00000001', wp: 'W2', title: 'W2 · docs' }), run('l1', 'running')];
+      for (const scope of ['session', 'all'] as const) {
+        board(rows, scope);
+        await waitFor(() => expect(plansFn).toHaveBeenCalled());
+        const [g] = groups();
+        expect(g.dataset.group).toBe('plan:pl_00000001');
+        expect(within(g).getAllByTestId('so-run-card').map((c) => c.dataset.id)).toEqual(['a1', 'a2']);
+        expect(cardIds().sort()).toEqual(['a1', 'a2', 'l1']);       // each once, none lost
+        cleanup();
+      }
+    });
+  }
+
+  it('a done package is a line in its group, never also a row of Recently done', async () => {
+    plansFn.mockResolvedValue([plan('pl_00000001', [pkg('W1', { state: 'done', stage: 'accepted', dispatch_id: 'd1' }),
+      pkg('W2', { dispatch_id: 'd2' })])]);
+    board([run('d1', 'accepted', { plan: 'pl_00000001', wp: 'W1', title: 'W1 · parser' }),
+      run('d2', 'running', { plan: 'pl_00000001', wp: 'W2', title: 'W2 · docs' })]);
+    const g = (await screen.findAllByTestId('so-group'))[0];
+    await waitFor(() => expect(within(g).getByTestId('so-group-progress').textContent).toContain('1/2 done'));
+    expect(within(g).getByTestId('so-group-line').dataset.wp).toBe('W1');
+    expect(screen.queryAllByTestId('so-done-row')).toHaveLength(0);
+    expect(cardIds()).toEqual(['d2']);
+  });
+});
+
+describe('I6: a group is the id written at dispatch, never the title', () => {
+  it('two runs with one title and two plans are two groups; runs of neither stand alone', () => {
+    board([run('p1', 'running', { plan: 'pl_0000000a', wp: 'W1', title: 'Fix login' }),
+      run('p2', 'running', { plan: 'pl_0000000b', wp: 'W1', title: 'Fix login' }),
+      run('l1', 'running', { title: 'Fix login' }), run('l2', 'running', { title: 'Fix login' }),
+      run('c1', 'running', { parent_run: 'run_0000000000aa', wp: 'W1', title: 'Fix login' })]);
+    expect(groups().map((g) => g.dataset.group).sort()).toEqual(['plan:pl_0000000a', 'plan:pl_0000000b', 'run:run_0000000000aa']);
+    const inGroups = groups().flatMap((g) => within(g).getAllByTestId('so-run-card').map((c) => c.dataset.id));
+    expect(inGroups.sort()).toEqual(['c1', 'p1', 'p2']);
+    expect(cardIds().filter((id) => !inGroups.includes(id)).sort()).toEqual(['l1', 'l2']);
+    expect([groupKey({ plan: null, parent_run: null }), groupKey({ plan: 'pl_x', parent_run: null }),
+      groupKey({ plan: null, parent_run: 'run_y' })]).toEqual([null, 'plan:pl_x', 'run:run_y']);
+  });
+});
+
+describe('I7: a package sent again', () => {
+  it('shows its latest run, says the attempt, and its big card lists both', async () => {
+    const first = run('t1', 'closed', { plan: 'pl_00000001', wp: 'W1', title: 'W1 · parser', sent_at: at(120), why: 'discarded' });
+    const second = run('t2', 'running', { plan: 'pl_00000001', wp: 'W1', title: 'W1 · parser', sent_at: at(20) });
+    plansFn.mockResolvedValue([plan('pl_00000001', [pkg('W1', { dispatches: 2, dispatch_id: 't2', attempts: [
+      { dispatch_id: 't1', sent_at: first.sent_at, hive: 'elastic', stage: 'closed', ended: at(100) },
+      { dispatch_id: 't2', sent_at: second.sent_at, hive: 'explorer', stage: 'running', ended: null }] })])]);
+    board([first, second]);
+    await screen.findByTestId('so-group');
+    await waitFor(() => expect(screen.getByTestId('so-run-title').textContent).toContain('parser'));
+    expect(cardIds()).toEqual(['t2']);                              // the earlier attempt is not a card
+    expect(screen.queryAllByTestId('so-group-line')).toHaveLength(0);
+    expect(screen.getByTestId('so-attempt').textContent).toBe(' · attempt 2');
+    expect(screen.getByTestId('so-station-sub').textContent).toBe('BUILD 3/7 · attempt 2');
+    expect(screen.getByTestId('so-run-title').textContent).not.toContain('attempt');
+    fireEvent.click(screen.getByTestId('so-run-title'));
+    const tries = await screen.findAllByTestId('swarm-out-review-attempt');
+    expect(tries.map((x) => x.dataset.id)).toEqual(['t2', 't1']);   // the latest first
+    expect(tries[0].textContent).toContain('attempt 2');
+    expect(tries[1].textContent).toContain('attempt 1');
+    expect(tries[1].textContent).toContain('elastic');
+  });
+
+  it('counts the attempt from the runs when the plan is not read', async () => {
+    plansFn.mockImplementation(() => new Promise(() => {}));
+    board([run('t1', 'closed', { plan: 'pl_00000001', wp: 'W1', sent_at: at(120) }),
+      run('t2', 'running', { plan: 'pl_00000001', wp: 'W1', sent_at: at(20) })]);
+    expect(cardIds()).toEqual(['t2']);
+    expect(screen.getByTestId('so-attempt').textContent).toBe(' · attempt 2');
+  });
+});
+
+describe('I8: what waits on you comes first, said by its card, never by the frame', () => {
+  it('orders the group waiting on you first, the agent-only group by its last change, and keeps the frame quiet', async () => {
+    const rows = [
+      // a group waiting on the agent only, changed long ago
+      run('g1', 'awaiting', { plan: 'pl_0000000a', wp: 'W1', sent_at: at(300), result: { ended_at: at(290) } as never }),
+      // a loose run that changed a minute ago
+      run('l1', 'running', { sent_at: at(1) }),
+      // a group with a run that waits on the person, older than both
+      run('y1', 'running', { plan: 'pl_0000000b', wp: 'W1', sent_at: at(400) }),
+      youRun('y2', { plan: 'pl_0000000b', wp: 'W2', sent_at: at(500) }),
+    ];
+    board(rows);
+    const order = screen.getAllByTestId('so-run-card').map((c) => c.dataset.id);
+    expect(order).toEqual(['y2', 'y1', 'l1', 'g1']);               // the you group, its you card first
+    const you = groups().find((g) => g.dataset.group === 'plan:pl_0000000b')!;
+    expect(you.dataset.you).toBe('true');
+    for (const id of ['so-group-head', 'so-group-rail']) {
+      const el = within(you).getByTestId(id);
+      expect(el.outerHTML.replace(/<div[^>]*so-run-card[\s\S]*$/, '')).not.toMatch(/status-warning|attention/);
+    }
+    expect(within(you).getByTestId('so-group-head').outerHTML).not.toMatch(/status-warning/);
+    // the card says it: its amber bar and decide strip
+    const card = within(you).getAllByTestId('so-run-card')[0];
+    expect(card.className).toContain('so-card--you');
+    // a group waiting on you is not folded away
+    expect(within(you).queryByTestId('so-group-fold')).toBeNull();
+  });
+
+  it('a loose run waiting on you comes before a group that waits on nobody', () => {
+    board([run('g1', 'running', { plan: 'pl_0000000a', wp: 'W1', sent_at: at(1) }),
+      run('g2', 'running', { plan: 'pl_0000000a', wp: 'W2', sent_at: at(1) }), youRun('y1', { sent_at: at(300) })]);
+    expect(screen.getAllByTestId('so-run-card').map((c) => c.dataset.id)).toEqual(['y1', 'g1', 'g2']);
+  });
+
+  it('the line under the head says only what the rail does not, never in amber', async () => {
+    plansFn.mockResolvedValue([plan('pl_00000001', [
+      pkg('W1', { dispatch_id: 'a1' }),
+      pkg('W2', { layer: 1, after: ['W1'], sent: false, state: 'waiting', waits_for: ['W1'], dispatches: 0, seconds: null }),
+      pkg('W3', { sent: false, state: 'ready', dispatches: 0, seconds: null })])]);
+    board([run('a1', 'running', { plan: 'pl_00000001', wp: 'W1' })]);
+    const says = await screen.findByTestId('so-group-line-says');
+    expect(says.textContent).toBe('W3 ready · for the agent to send · W2 waits for W1');
+    expect(says.getAttribute('style') ?? '').not.toMatch(/warning/);
+    const ghosts = screen.getAllByTestId('so-group-ghost');
+    expect(ghosts.map((g) => g.dataset.wp)).toEqual(['W3', 'W2']);      // layer, then package id
+    expect(within(ghosts[1]).getByTestId('so-after').textContent).toBe('← W1');
+    fireEvent.click(ghosts[1]);
+    expect(screen.getByTestId('so-group-ghost-detail')).toBeTruthy();
+  });
+});
+
+describe('I9: counted in pieces of work', () => {
+  it('a group and a loose run are one each; a piece waiting on you is counted once', () => {
+    const rows = [youRun('y1', { plan: 'pl_0000000a', wp: 'W1' }), youRun('y2', { plan: 'pl_0000000a', wp: 'W2' }),
+      run('a1', 'running', { plan: 'pl_0000000b', wp: 'W1' }), run('a2', 'running', { plan: 'pl_0000000b', wp: 'W2' }),
+      run('l1', 'running')];
+    board(rows);
+    const v = screen.getByTestId('so-session-verdict');
+    expect([v.dataset.you, v.dataset.follows, v.dataset.others]).toEqual(['1', '2', '0']);
+    expect(v.textContent).toBe('1 piece of work needs your decision · Swarm follows the other 2');
+    const head = screen.getByTestId('so-running').querySelector('span.inline-block')!;
+    expect(head.textContent).toBe('3');
+    const parts = boardParts(rows, [], NOW);
+    expect(boardPieces({ ...parts, all: rows, plans: null }).counts).toEqual({ running: 3, you: 1, follows: 2, others: 0, recent: 0 });
+  });
+});
+
+describe('I9: a plan with nothing running is not "followed"', () => {
+  it('an open plan whose packages are not sent yet is a piece under Running, neither followed nor running', () => {
+    const doc = plan('pl_00000001', [pkg('W1', { sent: false, state: 'ready', dispatches: 0, seconds: null })]);
+    const rows = [run('l1', 'running')];
+    const parts = boardParts(rows, [], NOW);
+    expect(boardPieces({ ...parts, all: rows, plans: [doc] }).counts).toEqual({ running: 2, you: 0, follows: 1, others: 0, recent: 0 });
+  });
+});
+
+describe('the card, the walk and the sections', () => {
+  it('draws today\'s RunningCard unchanged inside a group', () => {
+    const loose = run('c1', 'running', { title: 'parser' });
+    const { unmount } = board([loose]);
+    const strip = (el: HTMLElement) => {
+      const copy = el.cloneNode(true) as HTMLElement;
+      const title = copy.querySelector('[data-testid="so-run-title"]')!;
+      title.textContent = '';
+      title.removeAttribute('title');            // the run's own title differs: it names the package
+      return copy.outerHTML;
+    };
+    const alone = strip(screen.getByTestId('so-run-card'));
+    unmount();
+    board([run('c1', 'running', { title: 'W1 · parser', plan: 'pl_00000001', wp: 'W1' })]);
+    const inGroup = screen.getByTestId('so-run-card');
+    expect(within(screen.getByTestId('so-group')).getByTestId('so-run-card')).toBe(inGroup);
+    expect(strip(inGroup)).toBe(alone);
+    expect(within(inGroup).getByTestId('so-wp').textContent).toBe('W1');
+    expect(within(inGroup).getByTestId('so-run-title').textContent).toBe('W1 parser');
+    // the five stations, the still partial fill after the current one, the now line
+    expect(within(inGroup).getAllByTestId('so-station')).toHaveLength(5);
+    expect(inGroup.querySelectorAll('.so-flow')).toHaveLength(1);
+    expect(within(inGroup).getByTestId('so-now').textContent).toContain('backend/x.py');
+  });
+
+  it('J walks the runs in the order shown: the groups as sorted, then the loose runs', async () => {
+    plansFn.mockResolvedValue([plan('pl_00000001', [pkg('W1', { dispatch_id: 'a1' }), pkg('W2', { dispatch_id: 'a2' })])]);
+    board([run('l1', 'running', { sent_at: at(90) }),
+      run('a1', 'running', { plan: 'pl_00000001', wp: 'W1', title: 'W1 · parser', sent_at: at(5) }),
+      run('a2', 'running', { plan: 'pl_00000001', wp: 'W2', title: 'W2 · docs', sent_at: at(5) })]);
+    await waitFor(() => expect(screen.getByTestId('so-group').textContent).toContain('Plan pl_00000001'));
+    fireEvent.click(within(screen.getByTestId('so-group')).getAllByTestId('so-run-title')[0]);
+    const pos = await screen.findByTestId('swarm-out-review-position');
+    expect(pos.textContent).toBe('Plan pl_00000001 · W1 · 1 / 3');
+    expect(screen.getByTestId('swarm-out-review-plan').textContent).toBe('Plan pl_00000001');
+    await act(async () => { fireEvent.keyDown(window, { key: 'j' }); });
+    expect(screen.getByTestId('swarm-out-review-position').textContent).toBe('Plan pl_00000001 · W2 · 2 / 3');
+    await act(async () => { fireEvent.keyDown(window, { key: 'j' }); });
+    expect(screen.getByTestId('swarm-out-review-position').textContent).toBe('Run 3 / 3');
+    await act(async () => { fireEvent.keyDown(window, { key: 'k' }); });
+    expect(screen.getByTestId('swarm-out-review-title').textContent).toContain('docs');
+  });
+
+  it('has no separate plan section, and a done plan is one line in Recently done', async () => {
+    plansFn.mockResolvedValue([plan('pl_00000001', [pkg('W1', { state: 'done', dispatch_id: 'd1' })], { done: true })]);
+    board([run('d1', 'accepted', { plan: 'pl_00000001', wp: 'W1' })]);
+    expect(await screen.findByTestId('so-plan-done')).toBeTruthy();
+    expect(screen.queryByTestId('so-plans')).toBeNull();
+    expect(screen.queryAllByTestId('so-done-row')).toHaveLength(0);
+    expect(screen.queryAllByTestId('so-group')).toHaveLength(0);
+  });
+
+  it('the Swarm Out panel reads every plan of this person, and names where each came from', async () => {
+    plansFn.mockResolvedValue([plan('pl_00000001', [pkg('W1', { dispatch_id: 'a1' })], { owner_title: 'Pollinate 发版阻断项' })]);
+    render(<RunBoard source={source([run('a1', 'running', { plan: 'pl_00000001', wp: 'W1' })])} now={NOW} />);
+    expect((await screen.findByTestId('so-group-from')).textContent).toBe('from “Pollinate 发版阻断项”');
+    expect(plansFn).toHaveBeenCalledWith({ scope: 'all' });
+  });
+
+  it('folds a long group and keeps the fold', async () => {
+    const pk = ['W1', 'W2', 'W3'].map((w, i) => pkg(w, { state: 'done', dispatch_id: `d${i}` }));
+    plansFn.mockResolvedValue([plan('pl_00000001', [...pk, pkg('W4', { dispatch_id: 'r1', layer: 1 }),
+      ...['W5', 'W6', 'W7'].map((w) => pkg(w, { layer: 2, sent: false, state: 'waiting', waits_for: ['W4'], dispatches: 0, seconds: null }))])]);
+    const rows = [...pk.map((p, i) => run(`d${i}`, 'accepted', { plan: 'pl_00000001', wp: p.wp })),
+      run('r1', 'running', { plan: 'pl_00000001', wp: 'W4' })];
+    board(rows);
+    expect((await screen.findByTestId('so-group-more-done')).textContent).toBe('✓ 3 landed · W1, W2, W3');
+    expect(screen.getByTestId('so-group-more-ghost').textContent).toBe('3 waiting for upstream · W5, W6, W7');
+    fireEvent.click(screen.getByTestId('so-group-fold'));
+    expect(screen.queryByTestId('so-group-rail')).toBeNull();
+    expect(screen.getAllByTestId('so-plan-layer')).toHaveLength(3);
+    expect(screen.getByTestId('so-group-line-says').textContent).toBe('1 running · 3 wait for W4');
+    cleanup();
+    board(rows);                                                    // the fold is kept
+    await waitFor(() => expect(screen.getByTestId('so-group').dataset.folded).toBe('true'));
+  });
+});

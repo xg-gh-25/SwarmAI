@@ -1943,7 +1943,6 @@
       "positionRecords": "Record {{n}} / {{total}}",
       "previousRecord": "Previous record",
       "nextRecord": "Next record",
-      "withKey": "{{label}} ({{key}})",
       "hint": {
         "answer": "Answer it on the card on the left (pick, then submit); the run goes on."
       },
@@ -2007,7 +2006,14 @@
           "judge": "It reviews, lands and judges; what it cannot decide comes to you.",
           "stop": "Re-run it with a correction, or discard it."
         }
-      }
+      },
+      "attempts": {
+        "title": "Attempts at this package",
+        "n": "attempt {{n}}",
+        "sent": "sent {{at}}",
+        "span": "{{from}} – {{to}}"
+      },
+      "positionPlan": "{{plan}} · {{wp}} · {{n}} / {{total}}"
     },
     "wait": {
       "done": "Answered",
@@ -2441,6 +2447,33 @@
         "ready": "ready",
         "waiting": "waiting",
         "upstream_closed": "upstream closed"
+      }
+    },
+    "group": {
+      "kindRun": "Swarm Run",
+      "progress": "{{done}}/{{total}} done",
+      "from": "from “{{title}}”",
+      "fold": "Fold",
+      "unfold": "Unfold",
+      "doneFolded": "✓ {{count}} landed · {{wps}}",
+      "unsentFolded": "{{count}} waiting for upstream · {{wps}}",
+      "unsentFoldedMixed": "{{count}} not sent yet · {{wps}}",
+      "moreRunning": "{{count}} more running",
+      "attempt": "attempt {{n}}",
+      "used": "took {{min}}",
+      "ghostWaits": "waits for {{wps}}",
+      "ghostReady": "ready to send",
+      "ghostClosed": "upstream {{wps}} closed",
+      "sentNoRow": "sent",
+      "early": "sent before upstream {{wps}} was done",
+      "closedLater": "upstream {{wps}} closed after it was sent",
+      "runningCount": "{{count}} running",
+      "line": {
+        "closed": "{{wp}} closed · for the agent to handle",
+        "ready": "{{wps}} ready · for the agent to send",
+        "upstreamClosed": "{{wp}}'s upstream {{wps}} closed",
+        "waits": "{{wps}} waits for {{ups}}",
+        "waitsMany": "{{count}} wait for {{ups}}"
       }
     }
   },
@@ -6285,9 +6318,6 @@
   "sessionRuns": {
     "tab": "Hive Runs",
     "follows": "Swarm follows it",
-    "verdictYou": "{{count}} need your decision",
-    "verdictYouRest": "{{count}} need your decision · Swarm follows the other {{rest}}",
-    "verdictRunning": "{{count}} running, Swarm follows them · when they finish it reviews, lands and judges them, nothing needed from you",
     "verdictNone": "Nothing running from this session",
     "footer": "Click a row to open the run's card (the same one as in Swarm Out)",
     "allInSwarmOut": "every run and the history are in Swarm Out",
@@ -6298,7 +6328,15 @@
     "wakeChanged": "{{names}} changed · Swarm takes over",
     "wakeNone": "A run this session dispatched needs Swarm · Swarm takes over",
     "wakeSep": ", ",
-    "verdictOther": "{{count}} running"
+    "verdictYou_one": "{{count}} piece of work needs your decision",
+    "verdictYou_other": "{{count}} pieces of work need your decision",
+    "verdictYouRest_one": "{{count}} piece of work needs your decision · Swarm follows the other {{rest}}",
+    "verdictYouRest_other": "{{count}} pieces of work need your decision · Swarm follows the other {{rest}}",
+    "verdictRunning_one": "{{count}} piece of work running, Swarm follows it · when it finishes it reviews, lands and judges it, nothing needed from you",
+    "verdictRunning_other": "{{count}} pieces of work running, Swarm follows them · when they finish it reviews, lands and judges them, nothing needed from you",
+    "verdictOther_one": "{{count}} running",
+    "verdictOther_other": "{{count}} running",
+    "verdictNoneAll": "Nothing running"
   },
   "swarmOutReturnMapped": {
     "baseMapped": "These commits built on {{from}}, which this machine's {{branch}} rewrote; they were replayed onto {{to}}, the commit that makes the same change. Review and land the replayed commits.",

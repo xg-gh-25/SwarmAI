@@ -290,3 +290,12 @@ features:
       - backend/core/run_protocol/
       - backend/skills/
     spec: specs/chat-thinking-t5wq.spec.ts
+  - id: runs-grouped-plan-g7k2
+    title: The runs of one dispatch-many are one group in Canvas Runs, and J walks them
+    reach: Dispatch two tasks with one dispatch-many from a chat tab, open the tab's Canvas Runs
+    expect: One group named after the plan holds both run cards; a card opens its big card saying the plan, the package and 1 / 2; J goes to the second package
+    target: app
+    owns:
+      - desktop/src/components/swarm-out/runGroups.ts
+      - desktop/src/components/swarm-out/RunGroup.tsx
+    spec: specs/runs-grouped-plan-g7k2.spec.ts

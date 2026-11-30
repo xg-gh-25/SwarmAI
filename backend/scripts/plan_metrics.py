@@ -9,11 +9,16 @@ settle records (a run still going has no stage there: it counts as sent; a pass 
 newer turn replaced still reads as accepted there, where ``plan show`` in the daemon
 reads the snapshot's stage), and a package's state, its "sent before its upstream" and "upstream
 closed later" marks and the longest chain are ``core/dispatch_plan.derive``'s, never
-computed again here. Four measures:
+computed again here. Five measures:
 
-1. of the sessions with two or more ordinary dispatches (``dispatched_from`` set, no
-   ``parent_run``: a lead run's children are its own plan), the share that dispatched at
-   least one of them through a plan (a row with ``plan``);
+1. of the plans, the share with at least one ``after`` edge (since every multi-dispatch
+   writes a plan, design docs/design/2026-11-30-runs-grouped-by-plan.md §4.1, the share
+   of sessions that used one says nothing; this says how often the work had an order),
+   and of the re-sends of a package, the share made with ``plan dispatch --again`` (a
+   plan's row after the first of its package) against a discard then a new loose
+   dispatch (a row with no plan and no lead run whose title, whitespace collapsed, is
+   that of an earlier row of the same session closed before it was sent: a person's
+   measure, read with that in mind, never an identity the product decides on);
 2. of the plans' packages, how many are marked sent before their upstream (``early``) and
    how many upstream closed later (``closed_later``);
 3. from the moment the last upstream of a package was done to that package's dispatch:
@@ -49,7 +54,8 @@ def _state_root() -> Path:
 
 def _empty(days: Optional[int]) -> dict[str, Any]:
     return {"days": days,
-            "sessions": {"multi_dispatch": 0, "used_plan": 0, "share": None},
+            "plans_with_after": {"plans": 0, "with_after": 0, "share": None},
+            "resends": {"again": 0, "discard_then_new": 0, "share": None},
             "packages": {"sent": 0, "early": 0, "closed_later": 0},
             "upstream_to_dispatch": {"count": 0, "median_seconds": None, "max_seconds": None},
             "plans": []}
@@ -66,7 +72,7 @@ def _plan_docs() -> list[dict[str, Any]]:
 
 
 def compute(days: Optional[int] = None, now: Any = None) -> dict[str, Any]:
-    """The four measures over the dispatches sent in the last *days* (None: all of them)
+    """The measures over the dispatches sent in the last *days* (None: all of them)
     and the plans that dispatched in that window (one that dispatched nothing yet: written
     in it). *now*: an ISO time or epoch seconds (default: the clock)."""
     from core import dispatch_plan, swarm_out, swarm_out_plans as sp
@@ -81,15 +87,20 @@ def compute(days: Optional[int] = None, now: Any = None) -> dict[str, Any]:
         t = dispatch_plan._epoch(at)
         return since is None or (t is not None and t >= since)
 
-    # 1. sessions with two or more ordinary dispatches, and those that used a plan
-    by_session: dict[str, list[dict]] = {}
+    # 1b. re-sends: a plan package's rows after its first, against discard-then-new
+    first: set[tuple[str, str]] = set()
+    again = 0
     for r in log:
-        if r.get("dispatched_from") and not r.get("parent_run") and in_window(r.get("sent_at")):
-            by_session.setdefault(str(r["dispatched_from"]), []).append(r)
-    multi = [rows for rows in by_session.values() if len(rows) >= 2]
-    used = [rows for rows in multi if any(r.get("plan") for r in rows)]
-    out["sessions"] = {"multi_dispatch": len(multi), "used_plan": len(used),
-                       "share": round(len(used) / len(multi), 3) if multi else None}
+        if not r.get("plan") or not r.get("wp"):
+            continue
+        k = (str(r["plan"]), str(r["wp"]))
+        if k in first and in_window(r.get("sent_at")):
+            again += 1
+        first.add(k)
+    out["resends"] = {"again": again, "discard_then_new": _discard_then_new(log, in_window),
+                      "share": None}
+    n = again + out["resends"]["discard_then_new"]
+    out["resends"]["share"] = round(again / n, 3) if n else None
 
     intervals: list[int] = []
     for doc in _plan_docs():
@@ -99,6 +110,9 @@ def compute(days: Optional[int] = None, now: Any = None) -> dict[str, Any]:
             continue
         v = sp.view(doc, log, None, now=t_now)
         items = {i["wp"]: i for i in v["packages"]}
+        # 1a. the plan has an order
+        out["plans_with_after"]["plans"] += 1
+        out["plans_with_after"]["with_after"] += int(any(i.get("after") for i in v["packages"]))
         sent = [i for i in v["packages"] if i["sent"]]
         # 2. the marks, as derive set them
         out["packages"]["sent"] += len(sent)
@@ -137,18 +151,51 @@ def compute(days: Optional[int] = None, now: Any = None) -> dict[str, Any]:
                              "sent": len(sent), "done": v["done"], "wall_clock_seconds": wall,
                              "longest_chain": [c["wp"] for c in v["longest"]["chain"]],
                              "longest_chain_seconds": v["longest"]["seconds"]})
+    pa = out["plans_with_after"]
+    pa["share"] = round(pa["with_after"] / pa["plans"], 3) if pa["plans"] else None
     out["upstream_to_dispatch"] = {"count": len(intervals),
                                    "median_seconds": int(statistics.median(intervals)) if intervals else None,
                                    "max_seconds": max(intervals) if intervals else None}
     return out
 
 
+def _discard_then_new(log: list[dict], in_window) -> int:
+    """Loose dispatches (no plan, no lead run) that re-send an earlier dispatch of the same
+    session closed before they went out, matched by title (whitespace collapsed): how a
+    package was re-done without ``--again``."""
+    from core import dispatch_plan, swarm_out_plans as sp
+
+    def title(r: dict) -> str:
+        return " ".join(str(r.get("title") or "").split())
+    closed: dict[tuple[str, str], list[float]] = {}
+    for r in log:
+        if not r.get("dispatched_from") or not title(r):
+            continue
+        t = sp.facts_of([r], {}).get(str(r.get("dispatch_id") or ""), {})
+        at = dispatch_plan._epoch(t.get("closed_at")) if t.get("stage") == dispatch_plan.CLOSED else None
+        if at is not None:
+            closed.setdefault((str(r["dispatched_from"]), title(r)), []).append(at)
+    n = 0
+    for r in log:
+        if r.get("plan") or r.get("parent_run") or not r.get("dispatched_from") or not in_window(r.get("sent_at")):
+            continue
+        sent = dispatch_plan._epoch(r.get("sent_at"))
+        if sent is not None and any(at <= sent for at in closed.get((str(r["dispatched_from"]), title(r)), [])):
+            n += 1
+    return n
+
+
+def _pct(share: Optional[float]) -> str:
+    return f"{round(share * 100)}%" if share is not None else "—"
+
+
 def render(m: dict[str, Any]) -> str:
     from core.dispatch_plan import duration
-    s, p, u = m["sessions"], m["packages"], m["upstream_to_dispatch"]
-    share = f"{round(s['share'] * 100)}%" if s["share"] is not None else "—"
+    pa, rs, p, u = m["plans_with_after"], m["resends"], m["packages"], m["upstream_to_dispatch"]
     lines = [f"Session dispatch plans ({'last ' + str(m['days']) + ' days' if m['days'] is not None else 'all time'})",
-             f"sessions with 2+ dispatches  {s['multi_dispatch']}, used a plan {s['used_plan']} ({share})",
+             f"plans with an after edge  {pa['with_after']} of {pa['plans']} ({_pct(pa['share'])})",
+             f"package re-sends  {rs['again']} with --again, {rs['discard_then_new']} discarded then sent anew "
+             f"({_pct(rs['share'])} with --again)",
              f"plan packages sent  {p['sent']}, sent before upstream {p['early']}, "
              f"upstream closed later {p['closed_later']}",
              f"upstream done → downstream dispatched  {u['count']} package(s), median "
@@ -166,7 +213,7 @@ def render(m: dict[str, Any]) -> str:
 
 def main(argv: "list[str] | None" = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--days", type=int, default=None, help="sessions by their dispatches of the last N days; plans that dispatched (or were "
+    parser.add_argument("--days", type=int, default=None, help="re-sends of the last N days; plans that dispatched (or were "
                         "written) in them, each measured whole")
     parser.add_argument("--json", action="store_true", help="print the measures as JSON")
     args = parser.parse_args(argv)

@@ -100,7 +100,7 @@ B 的部分全都包含在 A 里，而且不依赖 A 的其它部分，所以**�
 |---|---|
 | `plan write --file F [--plan P]` | 校验并保存；回复里有计划 id 和按层排好的文字图 |
 | `plan show [--plan P]` | 同一张图，每个包带状态；不带 `--plan` 列出这个会话进行中的计划 |
-| `plan dispatch [--plan P] W1 W2 …` | 每个包先 `/spec` 拿 revision，再 `/dispatch`，最多 4 个同时（`dispatch_plan.send_one` / `send_many`，`child_cli._send_one` 也调它）；结果逐项返回；没满足依赖的照样派，结果里写明；不带 `--plan` 时用这个会话唯一一份进行中的计划 |
+| `plan dispatch [--plan P] W1 W2 …` | 每个包先 `/spec` 拿 revision，再**一次** `POST /dispatch/batch`，每一项带 `plan` 和 `wp`（`dispatch_plan.send_batch`，`dispatch-many` 和 `child_cli.dispatch` 也走它；`docs/design/2026-11-30-runs-grouped-by-plan.md` §4.1 取代了原来的逐单 `/dispatch`）；结果逐项返回；没满足依赖的照样派，结果里写明；不带 `--plan` 时用这个会话唯一一份进行中的计划 |
 | `plan dispatch --again W --note-file F` | 重派一个包（新的一单，计入 3 次） |
 
 文字图（`plan write` / `plan show` / `plan dispatch` 打印。agent 原样贴进回复：这是命令的输出，不是模型自己写的）：
@@ -116,7 +116,7 @@ ready  —
 
 （CLI 的输出和其它 Swarm Out 命令一样是英文。没派的包的上游交回 answer / document 或在另一个 Brain 时，图下面多一行 `note  …`，§4.2。）
 
-- 不写计划的 `dispatch` / `dispatch-many` 完全不变。skill 写：两单以上、其中有一单要等另一单时，用计划（一句话，不是 gate）。
+- 单独一单的 `dispatch` 不要求计划。~~不写计划的 `dispatch-many` 完全不变~~：已被 `docs/design/2026-11-30-runs-grouped-by-plan.md` §4.1 取代，`dispatch-many` 要标题，写一份计划，再把它的包一次批量派出；多单派发从此都有计划，skill 第 4 步照此写。
 - 操作登记表加两行：`plan.write`（`POST /plans`，owner_agent）、`plan.view`（`GET /plans`，person、owner_agent；read）。包的派发走已有的 `task.spec`、`task.dispatch`（body 里带 `plan`），没有自己的路由；登记表的每一行都必须是一条真的路由（`tests/test_swarm_out_ops.py`），所以 r2 写的第三行 `plan.dispatch` 去掉了。两行都在 `AGENT_LIMITED` 里：计划的 owner 是请求里写的会话，只有 CLI 写的是本会话（`SWARM_APP_SESSION_ID`），直接用 curl 调会被 `run_owner_gate` 拒（gate 按路径匹配，读也一起走 `plan show`）；App 里的人照常读。
 
 ### 4.4 人处理了一单，派它的会话被叫醒一次（通用，A、B 都做）
@@ -135,7 +135,7 @@ ready  —
 
 先读了 `s_frontend-design/data/design-judgment.md`。人在这里只判断两件事：**事情在往前走吗？有没有要我做的？** 所以这一节只回答"还剩什么、卡在哪"，不把每个包的字段铺成一墙格子。
 
-- 位置：Running 上面，每份进行中的计划一块；全部完成后收进最近完成。
+- ~~位置：Running 上面，每份进行中的计划一块~~（已被 `docs/design/2026-11-30-runs-grouped-by-plan.md` §4.3 取代：计划不再单独一节，它的单在 Running 里按组显示）；全部完成后收进最近完成。
 - 一块：一行标题（计划名 · N 个包 · 最长链已走多久），下面一层一行，每个包一个小标签（`W6 · 标题前几个字 · 状态点`）；等上游的写"等 W1"；"先于上游派出""上游后来关了"用一个小记号，悬停看说明。点已派的包打开今天的大卡片（`RunOverlay`），点没派的包看它的任务和验收。
 - 只突出一样东西：有包等人时用今天的琥珀色规则（只有人的等待才算），否则是"下一步：W8 等 W6"或"可派：W7"，其余都是灰色。
 - 已派的包在 Running / 最近完成里照旧有自己的卡片，计划一节不重复它们的详细状态。
@@ -267,12 +267,12 @@ r3 落地以后，用一份真实的会话计划走完整流程时，发现了�
 ### 14.3 量：这个功能有没有用（§11 落地）
 
 `"$SWARM_BACKEND_BIN" py -m scripts.plan_metrics [--days N]` 从派发记录、计划和 settle 记录算（只读，不存新东西；状态、"先于上游派出"、最长链都调 `dispatch_plan` 里已有的推导，不重算）：
-- 有多单派发的会话里，用了计划的占多少；
+- ~~有多单派发的会话里，用了计划的占多少~~：多单派发一律写计划以后这个比例接近 100%，没有意义，换成两个量（`docs/design/2026-11-30-runs-grouped-by-plan.md` §4.1）：有 `after` 边的计划占几成；包重派里用 `--again` 的占几成（对比丢弃后另派一单）；
 - 计划里的包有多少"先于上游派出"、多少"上游后来关了"；
 - 上游完成到下游派出的间隔（中位数和最大值）；
 - 每份计划从第一单派出到最后一单完成的墙钟时间，和最长链的用时。
 
-按代码定下的口径（`backend/scripts/plan_metrics.py`，r4.2）：多单派发的会话 = `dispatched_from` 不为空、`parent_run` 为空的派发记录按会话分组后 2 单以上（和 §1 的量法一样），用了计划 = 其中有一行带 `plan`；只读会话计划，lead run 的 `children.json` 是 pipeline 的，不算。间隔 = 一个包的上游全部完成（每个上游取它第一次被接受的时间，和 `derive` 判"先于上游派出"一样：上游后来重派，对之前派出的下游仍算完成；再取各上游里最晚的）到这个包在那之后派出的第一单；之后的纠正重派不算等待，"先于上游派出"的包、有上游的接受时间读不出的包都不计。墙钟：计划没完成时算到现在，一单没派的计划没有墙钟。`--days N` 只看最近 N 天派出的单，和这段时间里派过单（一单没派的：这段时间里写过）的计划。Swarm Out 快照只在 daemon 的内存里，命令拿不到，所以状态和时间都取 settle 记录：还在跑的单子在那里没有 `stage`，算作已派。
+按代码定下的口径（`backend/scripts/plan_metrics.py`，r4.2；第一个量的新口径见 `docs/design/2026-11-30-runs-grouped-by-plan.md` §4.1 和该脚本的说明）：只读会话计划，lead run 的 `children.json` 是 pipeline 的，不算。间隔 = 一个包的上游全部完成（每个上游取它第一次被接受的时间，和 `derive` 判"先于上游派出"一样：上游后来重派，对之前派出的下游仍算完成；再取各上游里最晚的）到这个包在那之后派出的第一单；之后的纠正重派不算等待，"先于上游派出"的包、有上游的接受时间读不出的包都不计。墙钟：计划没完成时算到现在，一单没派的计划没有墙钟。`--days N` 只看最近 N 天派出的单，和这段时间里派过单（一单没派的：这段时间里写过）的计划。Swarm Out 快照只在 daemon 的内存里，命令拿不到，所以状态和时间都取 settle 记录：还在跑的单子在那里没有 `stage`，算作已派。
 
 只是一个命令，不加界面、不设阈值（§11）。读者：REFLECT 时的 agent 和 XG。现在只有一份真实计划，数字先不说明什么，攒够了再看。
 

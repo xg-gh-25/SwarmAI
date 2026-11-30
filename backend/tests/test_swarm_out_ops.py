@@ -316,7 +316,9 @@ _CLI_ARGS = {
     "ask-person": ["so_0123456789ab", "--decide", "keep it?", "--judgment", "fine", "--why", "a preference"],
     "reverted": ["so_0123456789ab", "--commit", "abc123", "--why", "reverted it"],
     "landed-by-hand": ["so_0123456789ab", "--commit", "abc1234", "--why", "resolved the conflict"],
-    "dispatch-many": ["--file", "<specs>"],          # a file the test writes
+    # writes a plan and sends one batch (its calls go through _json): driven in
+    # test_plan_commands_call_only_owner_agent_ops
+    "dispatch-many": ["--title", "t", "--file", "<specs>"],
     # one call for show; write and dispatch are driven in test_plan_commands_call_only_owner_agent_ops
     "plan": ["show"],
 }
@@ -349,6 +351,8 @@ def test_cli_calls_only_owner_agent_ops(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "_call", lambda method, path, *a, api="swarm-out", **k:
                         calls.append((method, f"/api/{api}{path}")) or 0)
     for name, args in _CLI_ARGS.items():
+        if name == "dispatch-many":
+            continue
         fleet_status["now"] = "running" if name == "restart-hive" else "stopped"
         before = len(calls)
         assert cli.main([name, *args]) == 0
@@ -360,8 +364,9 @@ def test_cli_calls_only_owner_agent_ops(monkeypatch, tmp_path):
 
 
 def test_plan_commands_call_only_owner_agent_ops(monkeypatch, tmp_path):
-    """``plan write`` (one POST /plans) and ``plan dispatch`` (the plans, then each
-    package's /spec and /dispatch naming the plan) call only the owner agent's ops."""
+    """``plan write`` (one POST /plans), ``plan dispatch`` (the plans, then each
+    package's /spec and one /dispatch/batch naming the plan) and ``dispatch-many`` (each
+    /spec, POST /plans, one /dispatch/batch, the plans) call only the owner agent's ops."""
     from scripts import swarm_out as cli
     from core.knowledge_cli import RESTRICTED_ENV
     monkeypatch.delenv(RESTRICTED_ENV, raising=False)
@@ -379,12 +384,16 @@ def test_plan_commands_call_only_owner_agent_ops(monkeypatch, tmp_path):
 
     def fake(method, path, body=None, timeout=120):
         calls.append((method, f"/api/swarm-out{path}"))
-        if path.startswith("/plans"):
+        if path.startswith("/plans") and method == "GET":
             return {"plans": [view]}
         if path == "/spec":
             return {"spec": {"revision": "r"}, "refusals": []}
-        assert body["plan"] == "pl_0123abcd" and body["wp"] == "W1"
-        return {"dispatch_id": "so_0123456789ab", "hive": "h1"}
+        if path.startswith("/plans"):
+            return {"ok": True, "plan": view} if method == "POST" else {"plans": [view]}
+        assert path == "/dispatch/batch"
+        assert all(i["plan"] == "pl_0123abcd" and i["wp"] == "W1" for i in body["items"])
+        return {"results": [{"index": k, "ok": True, "dispatch_id": "so_0123456789ab", "hive": "h1"}
+                            for k, _i in enumerate(body["items"])]}
     monkeypatch.setattr(cli, "_json", fake)
     assert cli.main(["plan", "write", "--file", str(plan)]) == 0
     # --again on a package that never went out says so, before any spec or dispatch
@@ -393,7 +402,12 @@ def test_plan_commands_call_only_owner_agent_ops(monkeypatch, tmp_path):
     assert cli.main(["plan", "dispatch", "--again", "W1", "--note-file", str(note)]) == 1
     assert [m for m, _p in calls].count("POST") == 1
     assert cli.main(["plan", "dispatch", "W1"]) == 0
-    assert [m for m, _p in calls].count("POST") == 3          # /plans, /spec, /dispatch
+    assert [m for m, _p in calls].count("POST") == 3          # /plans, /spec, /dispatch/batch
+    many = tmp_path / "many.json"
+    many.write_text(json.dumps([{"title": "a", "brain": "B", "task": "x", "acceptance": "a",
+                                 "execution": "native", "returns": "answer"}]))
+    assert cli.main(["dispatch-many", "--title", "t", "--file", str(many)]) == 0
+    assert [m for m, _p in calls].count("POST") == 6          # + /spec, /plans, /dispatch/batch
     for method, path in calls:
         op = swarm_out_ops.match(method, path.split("?")[0])
         assert op is not None and OWNER in op.callers, (method, path)

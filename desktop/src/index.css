@@ -2041,6 +2041,13 @@ body {
 .so-switch[aria-checked="true"] { background: var(--color-status-success); }
 .so-switch[aria-checked="true"]::after { transform: translateX(16px); }
 .so-switch:disabled { opacity: .5; }
+/* a group's rail (design 2026-11-30-runs-grouped-by-plan §4.3): one thin line that holds the
+   pieces of one piece of work together, a tick to each; quiet (no colour, no box) */
+.so-rail { position: relative; padding-left: 16px; display: flex; flex-direction: column; gap: 10px; list-style: none; margin: 8px 0 0; }
+.so-rail::before { content: ""; position: absolute; left: 3px; top: 4px; bottom: 16px; width: 1px; background: var(--color-border); }
+.so-rail > li { position: relative; min-width: 0; }
+.so-rail > li::before { content: ""; position: absolute; left: -13px; top: 17px; width: 9px; height: 1px; background: var(--color-border); }
+.so-wp { font-size: 11px; font-weight: 700; line-height: 17px; padding: 0 5px; border-radius: 5px; color: var(--color-text-secondary); background: var(--color-bg-chrome); box-shadow: inset 0 0 0 1px var(--color-border); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .so-live, .so-card--you, .so-enter, .so-fresh, .so-pop, .so-bump,
   .so-view-in { animation: none; }

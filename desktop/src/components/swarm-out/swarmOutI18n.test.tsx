@@ -211,7 +211,7 @@ describe('a language switch reaches a panel already on screen', () => {
       expect(screen.getByRole('button', { name: '运行' })).toBeTruthy();
       expect(screen.getByTestId('so-fleet').getAttribute('aria-label')).toBe('在哪里跑');
       expect(screen.getByTestId('so-running').textContent).toContain('在跑');
-      expect(screen.getByTestId('so-you-count').textContent).toContain('等你');
+      expect(screen.getByTestId('so-session-verdict').textContent).toContain('要你决定');
     } finally {
       await act(async () => { await i18n.changeLanguage('en'); });
     }

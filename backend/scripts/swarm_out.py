@@ -12,7 +12,7 @@ backend builds from the dispatch log (core/swarm_out_card).
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out route --task-file <f> [--brain <B>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits [--mode <m>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title <t> --brief <one or two sentences> --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits --revision <r> [--hive <name>] [--mode <m>]
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --file <JSON list of dispatch specs, each with its spec revision>
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title <the piece of work> --file <JSON list of tasks, or {"title", "items"}>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <JSON {"title", "packages": [{"wp", "title", "brain", "task", "acceptance", "execution", "returns", "after", ...}]}> [--plan <pl_…>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan show [--plan <pl_…>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan dispatch [--plan <pl_…>] W1 W2 … | --again W --note-file <f>
@@ -185,42 +185,29 @@ def _http_error(e: urllib.error.HTTPError) -> dict:
     return out
 
 
-#: what a dispatch-many spec may carry besides its task (a /dispatch body's fields)
-_MANY_KEYS = ("title", "brief", "brain", "acceptance", "mode", "execution", "why", "returns",
-              "needs_private", "revision", "hive")
+#: what a dispatch-many item may carry besides its task: a session plan's package
+#: (core/dispatch_plan.SESSION_KEYS); a ``revision`` from an earlier ``spec`` is not
+#: needed (each package's spec is run here) and is left out
+_MANY_KEYS = ("wp", "title", "brief", "brain", "acceptance", "mode", "execution", "why", "returns",
+              "needs_private", "hive", "after")
 
 
-def _dispatch_many(args) -> int:
-    """Several independent dispatches in one request (POST /dispatch/batch): the daemon
-    runs them at once, at most core/swarm_out.BATCH_CONCURRENCY at a time, within one
-    dispatch deadline. ``--file``: a JSON list of specs, each what ``dispatch`` takes by
-    name (``task`` or ``task_file``; ``base`` a ref or a list), each with the revision its
-    own ``spec`` returned. Prints ``{"ok", "results": [{index, title, ok, ...}]}`` in the
-    file's order; a spec whose task cannot be read is not sent and says why. Exit 1 when
-    any item did not go out."""
-    session = _session()
-    if session is None:
-        print(json.dumps({"ok": False, "detail": (
-            "this command has no session id (SWARM_APP_SESSION_ID); run it as one plain "
-            "command in your Bash tool, not from a script or a sub-shell that drops it")}))
-        return 1
-    try:
-        with open(args.file, encoding="utf-8") as f:
-            specs = json.load(f)
-    except (OSError, ValueError) as e:
-        print(json.dumps({"ok": False, "detail": f"could not read --file: {e}"}))
-        return 1
-    if isinstance(specs, dict):
-        specs = specs.get("items")
-    if not isinstance(specs, list) or not specs:
-        print(json.dumps({"ok": False, "detail": "--file holds no list of dispatch specs"}))
-        return 1
-    results: dict[int, dict] = {}
-    sent: list[tuple[int, dict]] = []
+def _refused(detail: str, **more) -> int:
+    print(json.dumps({"ok": False, "detail": detail, **more}, ensure_ascii=False))
+    return 1
+
+
+def _many_packages(specs: list, brain: object) -> "tuple[list[dict], dict | None]":
+    """The file's items as a session plan's packages, in its order: each item's task read
+    (``task`` or ``task_file``), its ``wp`` the one it gives or the next free ``W<n>``
+    (``n`` its place in the file, from 1), ``base`` a list. Returns (packages, None) or
+    ([], the refusal naming the item by its ``index``)."""
+    given = {sp.get("wp") for sp in specs if isinstance(sp, dict) and isinstance(sp.get("wp"), str)}
+    taken: set[str] = set()
+    out = []
     for i, sp in enumerate(specs):
         if not isinstance(sp, dict):
-            results[i] = {"index": i, "ok": False, "detail": "this spec is not a JSON object; not sent"}
-            continue
+            return [], {"index": i, "detail": f"item {i} is not a JSON object"}
         try:
             if sp.get("task") is not None:
                 task = str(sp["task"])
@@ -228,39 +215,106 @@ def _dispatch_many(args) -> int:
                 with open(sp["task_file"], encoding="utf-8") as f:
                     task = f.read()
         except (OSError, KeyError, TypeError) as e:
-            results[i] = {"index": i, "title": sp.get("title"), "ok": False,
-                          "detail": f"could not read the task (task or task_file): {e}; not sent"}
-            continue
-        item = {k: sp[k] for k in _MANY_KEYS if sp.get(k) is not None}
-        item["task"] = task
+            return [], {"index": i, "title": sp.get("title"),
+                        "detail": f"item {i}: could not read the task (task or task_file): {e}"}
+        pkg = {k: sp[k] for k in _MANY_KEYS if sp.get(k) is not None}
+        if not pkg.get("brain") and isinstance(brain, str) and brain:
+            pkg["brain"] = brain
+        if not pkg.get("wp"):
+            n = i + 1
+            while f"W{n}" in given or f"W{n}" in taken:
+                n += 1
+            pkg["wp"] = f"W{n}"
+        taken.add(str(pkg["wp"]))
+        pkg["task"] = task
         if sp.get("base"):
-            item["base"] = [sp["base"]] if isinstance(sp["base"], str) else list(sp["base"])
-        sent.append((i, item))
-    local = [results[k] for k in sorted(results)]
+            # a ref, or the list of them (anything else is the plan check's to refuse)
+            pkg["base"] = [sp["base"]] if isinstance(sp["base"], str) else sp["base"]
+        out.append(pkg)
+    return out, None
 
-    def merged(got: dict) -> int:
-        if got.get("ok") is False:
-            # the whole request was refused: nothing of it was dispatched
-            print(json.dumps({**got, "results": local}, ensure_ascii=False))
-            return 1
-        for r in got.get("results") or []:
-            k = r.get("index") if isinstance(r, dict) else None
-            if isinstance(k, int) and 0 <= k < len(sent):
-                i, item = sent[k]
-                results[i] = {**r, "index": i, "title": item.get("title")}
-        for i, item in sent:
-            results.setdefault(i, {"index": i, "title": item.get("title"), "ok": False,
-                                   "detail": "the daemon gave no answer for this task"})
-        out = [results[k] for k in sorted(results)]
-        ok = all(r.get("ok") is True for r in out)
-        print(json.dumps({"ok": ok, "results": out}, ensure_ascii=False, indent=2))
-        return 0 if ok else 1
 
-    if not sent:
-        print(json.dumps({"ok": False, "results": local}, ensure_ascii=False, indent=2))
-        return 1
-    return _call("POST", "/dispatch/batch", {"session": session, "items": [it for _i, it in sent]},
-                 timeout=DISPATCH_TIMEOUT_S, reply=merged)
+def _plan_text(session: str, pid: str) -> str:
+    """The plan's text DAG as ``plan show`` prints it ("" when it cannot be read)."""
+    after = _json("GET", f"/plans?session={urllib.parse.quote(session)}")
+    return next((str(p.get("text") or "") for p in after.get("plans") or []
+                 if isinstance(p, dict) and p.get("plan") == pid), "")
+
+
+def _dispatch_many(args) -> int:
+    """Several tasks of one piece of work in one go (design
+    docs/design/2026-11-30-runs-grouped-by-plan.md §4.1): the file's items become the
+    packages of ONE session plan titled ``--title`` (or the file's ``{"title", "items"}``;
+    none: refused, nothing sent), checked whole before anything happens (a bad item, or
+    one whose ``spec`` is refused, refuses the whole file and names it by its ``index``),
+    then the plan is written and every package goes out in one ``POST /dispatch/batch``
+    (core/dispatch_plan.send_specced: one deadline, one Brain package and bundle per
+    repository), each naming the plan and its ``wp``. A package is retried with ``plan
+    dispatch --again``. Prints ``{"ok", "plan", "results": [{index, wp, title, ok,
+    dispatch_id | detail}]}`` in the file's order, then the plan's text DAG. Exit 1 when
+    any item did not go out."""
+    from core import dispatch_plan
+    session = _session()
+    if session is None:
+        return _no_session()
+    try:
+        with open(args.file, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError) as e:
+        return _refused(f"could not read --file: {e}")
+    title, brain = args.title, None
+    if isinstance(raw, dict):
+        title = title or raw.get("title")
+        brain = raw.get("brain")
+        raw = raw.get("items")
+    title = " ".join(str(title or "").split())
+    if not title:
+        return _refused('dispatch-many needs a title for the piece of work its tasks are (--title, or '
+                        '{"title": "...", "items": [...]} in --file): they go out as one plan; nothing was sent')
+    if not isinstance(raw, list) or not raw:
+        return _refused("--file holds no list of tasks; nothing was sent")
+    packages, bad = _many_packages(raw, brain)
+    if bad is not None:
+        return _refused(f"{bad['detail']}; the whole plan was refused and nothing was sent",
+                        index=bad["index"], results=[])
+    try:
+        packages = dispatch_plan.validate({"packages": packages}, session=True)
+    except dispatch_plan.PlanError as e:
+        where = {"index": e.index, "wp": packages[e.index].get("wp")} if e.index is not None else {}
+        return _refused(f"{e}; the whole plan was refused and nothing was sent", **where, results=[])
+    if len(title) > 120:
+        return _refused("the title is longer than 120 characters; nothing was sent")
+    specced = dispatch_plan.spec_all(_json, packages, brain_of=lambda c: str(c.get("brain") or ""))
+    failed = [(i, g["failure"]) for i, g in enumerate(specced) if "failure" in g]
+    if failed:
+        i, why = failed[0]
+        return _refused(f"item {i} ({packages[i]['wp']}): {why.get('detail')}; the whole plan was refused and "
+                        "nothing was sent", index=i, wp=packages[i]["wp"],
+                        results=[{"index": k, "wp": packages[k]["wp"], **{x: f[x] for x in ("detail", "refused") if x in f}}
+                                 for k, f in failed])
+    wrote = _json("POST", "/plans", {"title": title, "packages": packages, "session": session})
+    if wrote.get("ok") is False:
+        return _refused(f"the plan could not be written: {wrote.get('detail')}; nothing was sent")
+    pid = str((wrote.get("plan") or {}).get("plan") or "")
+    # said before the batch: a call cut off while it waits leaves the plan to continue
+    # (`plan show`, `plan dispatch --plan`), never a reason to write it again
+    print(f"plan {pid} written; sending its {len(packages)} package(s) in one batch "
+          f"(cut off before the result: `plan show --plan {pid}`, never dispatch-many again)",
+          file=sys.stderr, flush=True)
+    got = dispatch_plan.send_specced(_json, packages, specced, session=session, link={"plan": pid},
+                                     timeout=DISPATCH_TIMEOUT_S)
+    results = [{"index": i, "title": c["title"], **{k: v for k, v in r.items() if k != "frozen"}}
+               for i, (c, r) in enumerate(zip(packages, got))]
+    ok = all(r.get("ok") is True for r in results)
+    print(json.dumps({"ok": ok, "plan": pid, "results": results}, ensure_ascii=False, indent=2))
+    text = _plan_text(session, pid)
+    if text:
+        print("\n" + text)
+    return 0 if ok else 1
+
+
+#: the routes whose call may have sent a task when no answer came
+_SENDS = ("/dispatch", "/dispatch/batch")
 
 
 def _json(method: str, path: str, body: dict | None = None, timeout: float = 120) -> dict:
@@ -276,13 +330,13 @@ def _json(method: str, path: str, body: dict | None = None, timeout: float = 120
             return out if isinstance(out, dict) else {"ok": True, "value": out}
     except urllib.error.HTTPError as e:
         out = _http_error(e)
-        if e.code == 504 and path == "/dispatch":
+        if e.code == 504 and path in _SENDS:
             out["maybe_sent"] = True
         return out
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         return {"ok": False, "status": None,
                 "detail": f"the SwarmAI daemon did not answer ({type(getattr(e, 'reason', e)).__name__})",
-                **({"maybe_sent": True} if path == "/dispatch" else {})}
+                **({"maybe_sent": True} if path in _SENDS else {})}
 
 
 def _no_session() -> int:
@@ -309,10 +363,9 @@ def _print_plans(out: dict) -> int:
 def _plan(args) -> int:
     """``plan write|show|dispatch``: a session's dispatch plan (core/swarm_out_plans,
     design 2026-11-30-session-dispatch-plan §4.3). The daemon keeps the plan; this calls its
-    routes. ``dispatch`` sends each package as ``dispatch`` would (``/spec`` for the
-    revision, then ``/dispatch`` naming the plan and the package: core/dispatch_plan
-    .send_one, the function a lead run's children go out with), four at once; a package
-    whose upstream is not done goes out too, and its result says so."""
+    routes. ``dispatch`` sends the packages named (``/spec`` for each one's revision, then
+    one ``/dispatch/batch`` naming the plan and each package: ``_plan_dispatch``); a
+    package whose upstream is not done goes out too, and its result says so."""
     session = _session()
     if session is None:
         return _no_session()
@@ -346,6 +399,11 @@ def _plan(args) -> int:
 
 
 def _plan_dispatch(args, session: str) -> int:
+    """``plan dispatch``: the named packages of the plan as it is now, each one's ``spec``
+    run here, all of them in one ``POST /dispatch/batch`` naming the plan and the package
+    (core/dispatch_plan.send_batch, what ``dispatch-many`` and a lead run's children go
+    out with too); a package whose spec is refused says why and the others go out. A
+    package whose upstream is not done goes out too, and its result says so."""
     from core import dispatch_plan
     listed = _json("GET", f"/plans?session={urllib.parse.quote(session)}")
     if listed.get("ok") is False:
@@ -385,26 +443,22 @@ def _plan_dispatch(args, session: str) -> int:
         print(json.dumps({"ok": False, "detail": (
             f"name packages of {pid} ({', '.join(items)})" + (f"; not in it: {', '.join(unknown)}" if unknown else ""))}))
         return 1
-
-    def send(wp: str) -> dict:
-        item = items[wp]
-        got = dispatch_plan.send_one(_json, item, brain=str(item.get("brain") or ""), session=session,
-                                     link={"plan": pid}, note=note,
-                                     again_of=str(item.get("dispatch_id") or "") if args.again else "",
-                                     timeout=DISPATCH_TIMEOUT_S)
+    chosen = [items[w] for w in wps]
+    results = dispatch_plan.send_batch(
+        _json, chosen, brain_of=lambda c: str(c.get("brain") or ""), session=session, link={"plan": pid},
+        note=note, again_of=str(items[args.again].get("dispatch_id") or "") if args.again else "",
+        timeout=DISPATCH_TIMEOUT_S)
+    for k, (item, got) in enumerate(zip(chosen, results)):
         got.pop("frozen", None)
+        got["index"] = k
         st = item.get("state")
         if not args.again and st in ("waiting", "upstream_closed") and got.get("ok"):
             # a hint, not a gate: it went out, and the plan marks it
             ups = item.get("waits_for") or item.get("closed_upstream") or []
             got["before_upstream"] = ups
-            got["note"] = (f"{wp} went out before {', '.join(ups)} "
+            got["note"] = (f"{item['wp']} went out before {', '.join(ups)} "
                            + ("was done" if st == "waiting" else "closed") + ": the plan marks it")
-        return got
-    results = dispatch_plan.send_many(send, wps)
-    after = _json("GET", f"/plans?session={urllib.parse.quote(session)}")
-    text = next((str(p.get("text") or "") for p in after.get("plans") or []
-                 if isinstance(p, dict) and p.get("plan") == pid), "")
+    text = _plan_text(session, pid)
     ok = all(r.get("ok") for r in results)
     print(json.dumps({"ok": ok, "plan": pid, "dispatched": results, "notes": view.get("notes") or []},
                      ensure_ascii=False, indent=2))
@@ -488,16 +542,17 @@ def _parser() -> argparse.ArgumentParser:
     pw.add_argument("--plan", default=None, help="the plan to rewrite (its id, pl_…)")
     ps = pls.add_parser("show", help="the layered text DAG of this session's plans (paste it in your reply)")
     ps.add_argument("--plan", default=None)
-    pd = pls.add_parser("dispatch", help="dispatch packages of a plan, four at once")
+    pd = pls.add_parser("dispatch", help="dispatch packages of a plan, in one batch")
     pd.add_argument("wp", nargs="*")
     pd.add_argument("--plan", default=None, help="the plan (default: this session's one open plan)")
     pd.add_argument("--again", default="", help="dispatch this package again (a new dispatch, counted)")
     pd.add_argument("--note-file", default="", help="with --again: what the next attempt must do differently")
-    many = sub.add_parser("dispatch-many", help="several independent tasks at once")
+    many = sub.add_parser("dispatch-many", help="several tasks of one piece of work at once, as one plan")
+    many.add_argument("--title", default=None, help="what the piece of work is (the plan's title); "
+                                                    "required here or in the file")
     many.add_argument("--file", required=True, help=(
-        "a JSON list of dispatch specs, each with title, brief, brain, task or task_file, "
-        "acceptance, execution, why, returns and the revision its spec returned "
-        "[, hive, mode, needs_private, base]"))
+        "a JSON list of tasks, or {\"title\", \"items\": [...]}: each with title, brief, brain, task or "
+        "task_file, acceptance, execution, why, returns [, wp, after, hive, mode, needs_private, base]"))
     sub.add_parser("runs")
     sub.add_parser("hives")
     sub.add_parser("elastic-standby", help="run one round of Elastic Workers' standby now "

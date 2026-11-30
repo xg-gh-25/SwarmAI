@@ -110,7 +110,7 @@ describe('1. the Canvas Runs board lists exactly this session\'s runs and their 
     render(<RunBoard scope="session" sessionId="S1" source={source(data([orphan, followed]))} now={NOW} />);
     const v = screen.getByTestId('so-session-verdict');
     expect([v.dataset.you, v.dataset.follows, v.dataset.others]).toEqual(['0', '1', '1']);
-    expect(v.textContent).toBe('1 running, Swarm follows them · when they finish it reviews, lands and judges them, nothing needed from you · 1 running');
+    expect(v.textContent).toBe('1 piece of work running, Swarm follows it · when it finishes it reviews, lands and judges it, nothing needed from you · 1 running');
     // the card of the run nobody answers for has no "Swarm follows it" pill
     const cards = screen.getAllByTestId('so-run-card');
     const pill = (title: string) => !!within(cards.find((c) => c.textContent?.includes(title))!).queryByTestId('so-follow-pill');
@@ -129,7 +129,8 @@ describe('1. the Canvas Runs board lists exactly this session\'s runs and their 
     render(<RunBoard source={source(d)} now={NOW} />);
     expect(screen.getAllByTestId('so-run-title')).toHaveLength(4);
     expect(screen.getByTestId('so-loose')).toBeTruthy();
-    expect(screen.queryByTestId('so-session-verdict')).toBeNull();
+    // the panel has the verdict too, in pieces of work (runs-grouped-by-plan §4.3)
+    expect(screen.getByTestId('so-session-verdict')).toBeTruthy();
   });
 
   it('a session with no listed run has no mark (and so no Runs tab)', () => {

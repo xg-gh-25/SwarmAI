@@ -25,7 +25,7 @@ Commands (they call the local daemon; Hive addresses and credentials stay inside
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out route --task-file <file> [--brain <B>] [--file <path>] [--bound-project <P>]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits [--mode <m>] [--needs-private <why>] [--base <ref>]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title "<short title>" --brief "<one or two sentences>" --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits --revision <revision from spec> [--needs-private <why>] [--hive <name>] [--mode <m>] [--base <ref>]
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --file <JSON list of dispatch specs>
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title "<the piece of work>" --file <JSON list of tasks>
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <plan JSON> [--plan <pl_id>]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan show [--plan <pl_id>]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan dispatch [--plan <pl_id>] W1 W2 | --again W1 --note-file <correction>
@@ -196,39 +196,61 @@ numbered text options ("reply with a number"). Only this question.
    saying the Brain could not be synced because the Hive is busy: send it again when
    that Hive's runs under the Brain end.
 
-   **Several independent tasks go out in one `dispatch-many`**, never as one `dispatch`
-   after another (each waits for its Hive to come up). Independent: none needs another's
-   result. Run `spec` for each, then write a JSON file holding a list with one object
-   per task, with what `dispatch` takes by name and the revision of that task's own
-   `spec`:
+   **Two tasks or more of one piece of work go out as one plan**, never as one
+   `dispatch` after another (each waits for its Hive to come up). The plan keeps the
+   packages and what each waits for on the Host, so nothing is lost when this
+   conversation is compacted, and the person sees them as one group in the chat's Runs
+   tab and in Swarm Out. There are two ways in, and both send the packages the same way:
+   each one's `spec` runs for you, then all of them go out in one batch (one dispatch's
+   time for the whole batch, a few at a time), each dispatch naming the plan and its
+   package.
 
-   ```json
-   [{"title": "...", "brief": "...", "brain": "<B>", "task_file": "<file>", "acceptance": "...",
-     "execution": "native", "why": "...", "returns": "commits", "revision": "<from its spec>"},
-    {"title": "...", "brief": "...", "brain": "<B>", "task": "<text>", "acceptance": "...",
-     "execution": "pipeline:full", "why": "...", "returns": "commits", "revision": "<from its spec>",
-     "base": "<ref>"}]
-   ```
+   - **Nothing waits for anything: `dispatch-many`.** Write a JSON file with one object
+     per task, with what `dispatch` takes by name (no `revision`: the command runs each
+     `spec` itself), and give the piece of work a title:
 
-   (`hive`, `mode`, `needs_private` too, as `dispatch` takes them.) Run `dispatch-many
-   --file <file>` once, in the foreground with a Bash `timeout` of 590000 ms, alone in
-   its command. The daemon sends the tasks at the same time, a few at a time, all within
-   one dispatch's time, and prints one result per task in the file's order: each that
-   went out draws its own dispatch card; each that did not says why (`detail`; a spec
-   error also lists its `fields`), and the others go out all the same. Follow every one
-   that went out (step 5; `watch` takes several ids). Send again only the tasks whose
-   result says nothing was sent, never one that "may be running".
+     ```json
+     [{"title": "...", "brief": "...", "brain": "<B>", "task_file": "<file>", "acceptance": "...",
+       "execution": "native", "why": "...", "returns": "commits"},
+      {"title": "...", "brief": "...", "brain": "<B>", "task": "<text>", "acceptance": "...",
+       "execution": "pipeline:full", "why": "...", "returns": "commits", "base": "<ref>"}]
+     ```
 
-   **Two tasks or more where one waits for another: write a plan first.** The plan keeps
-   the packages and what each waits for on the Host, so nothing is lost when this
-   conversation is compacted, and the person sees the whole graph in the chat's Runs tab.
-   Write `{"title": "...", "packages": [{"wp": "W1", "title": "...", "brain": "<B>",
-   "task": "<the whole task>", "acceptance": "...", "execution": "native", "why": "...",
-   "returns": "commits", "after": []}, {"wp": "W2", ..., "after": ["W1"]}]}` to a file
-   (`brief`, `mode`, `base` too) and run `plan write --file <file>`: it is refused when a
-   package waits for itself or the packages make a cycle (the cycle is named). Then `plan
-   dispatch W1` sends the ready packages (it runs each one's `spec` for you, four at once)
-   and prints the graph. **Paste the graph `plan write`, `plan show` or `plan dispatch`
+     (`hive`, `mode`, `needs_private`, `wp`, `after` too.) Run `dispatch-many --title
+     "<the piece of work>" --file <file>` once (or put `{"title": "...", "items": [...]}`
+     in the file), in the foreground with a Bash `timeout` of 590000 ms, alone in its
+     command. Without a title it is refused and nothing is sent. It writes the plan (each
+     item a package, `W1`, `W2`… in the file's order unless it names its own `wp`), then
+     sends them all.
+   - **One waits for another: `plan write`, then `plan dispatch`.** Write `{"title":
+     "...", "packages": [{"wp": "W1", "title": "...", "brain": "<B>", "task": "<the whole
+     task>", "acceptance": "...", "execution": "native", "why": "...", "returns":
+     "commits", "after": []}, {"wp": "W2", ..., "after": ["W1"]}]}` to a file (`brief`,
+     `mode`, `base`, `hive`, `needs_private` too) and run `plan write --file <file>`: it
+     is refused when a package waits for itself or the packages make a cycle (the cycle
+     is named). Then `plan dispatch W1` sends the ready packages and prints the graph.
+
+   What changes with a plan, and what you tell the person when it matters:
+   - The whole file is checked before anything goes out: one bad item (a task over
+     20000 characters, no `acceptance`, `execution` or `returns`, a `base` that is not
+     right, a `spec` that refuses it) refuses the whole plan, sends nothing, and the
+     result names that item by its `index` in the file. Fix it and run the command again.
+   - At most 20 packages in one plan, and at most 40 dispatches of one plan in all
+     (corrections included); a package goes out at most three times. More than 20 tasks:
+     make two plans.
+   - The result lists every item in the file's order (`index`, `wp`, its `dispatch_id`
+     or why it did not go out), the plan's id and its graph. Each item that went out
+     draws its own dispatch card; follow every one (step 5; `watch` takes several ids).
+     Send again only what says nothing was sent, never one that "may be running".
+   - `needs_private` is part of a package's work: once it went out it stays as sent.
+     `hive` is not: a new attempt may go to another Hive.
+
+   **A package that has to be done again stays in its plan: `plan dispatch --again W
+   --note-file <f>`** (what the next attempt must do differently). Never discard it and
+   send a new loose `dispatch` instead: the new one would be a stranger to the plan, its
+   count and its group on the board.
+
+   **Paste the graph `plan write`, `plan show`, `plan dispatch` or `dispatch-many`
    printed into your reply as it is** (it is the command's output, not yours to redraw).
    Dispatch a package when what it waits for is done; a package dispatched earlier still
    goes out, and the graph marks it "sent before W1 was done". What it does not get from
@@ -237,10 +259,9 @@ numbered text options ("reply with a number"). Only this question.
    or works under another Brain, reaches it only through its task: before you dispatch it,
    write the upstream's conclusion into its task with `plan write --plan <id>` (a package
    not sent may change freely; one that went out keeps its work: correct it with `plan
-   dispatch --again W --note-file <f>`, at most three times per package). The plan's line
-   in the block before a message ("plan <title>: W6 ready; W8 waits for W6") says what is
-   left after a compaction; `plan show` says it any time. Tasks that wait for nothing
-   need no plan: `dispatch-many`.
+   dispatch --again`). The plan's line in the block before a message ("plan <title>: W6
+   ready; W8 waits for W6") says what is left after a compaction; `plan show` says it any
+   time.
 5. **Follow it and finish it.** Following: run `watch <dispatch_id>` in the foreground
    with a Bash `timeout` of 600000 ms. It returns as soon as the run changes (or after
    nine minutes with `"changed": false`: call it again with the `token` it printed, and

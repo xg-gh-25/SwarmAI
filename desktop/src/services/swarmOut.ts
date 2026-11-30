@@ -154,6 +154,21 @@ export interface DispatchPlanPackage {
   acceptance?: string;
   brain?: string;
   returns?: string;
+  /** when its latest dispatch was accepted */
+  done_at?: string | null;
+  /** every dispatch of the package, in the log's order (backend
+   *  core/swarm_out_plans.attempts: by id, never by title) */
+  attempts?: DispatchPlanAttempt[];
+}
+
+/** One dispatch of a work package: its id, when it went out, where, its Swarm Out stage
+ *  and when it was accepted or closed (null while open). */
+export interface DispatchPlanAttempt {
+  dispatch_id: string;
+  sent_at: string | null;
+  hive: string | null;
+  stage: string | null;
+  ended: string | null;
 }
 
 /** A dispatch plan (backend GET /swarm-out/plans): a session's (``kind`` plan) or a lead
@@ -172,6 +187,10 @@ export interface DispatchPlanView {
   text: string;
   /** a lead run's plan kept before the cycle check: shown flat, saying why */
   error?: string;
+  /** when the plan was last written (a session plan) */
+  updated_at?: string | null;
+  /** ``scope: 'all'``: the title of the session that answers for it (``owner``) */
+  owner_title?: string | null;
 }
 
 /** The head of a Swarm Run's card (backend core/swarm_run.view). */
@@ -705,8 +724,9 @@ export const swarmOutService = {
     const { data } = await api.get('/swarm-out/runs');
     return data as SwarmOutRuns;
   },
-  /** The dispatch plans of a session (``session``) or of a lead run (``run``). */
-  async plans(q: { session?: string; run?: string }): Promise<DispatchPlanView[]> {
+  /** The dispatch plans of a session (``session``), of a lead run (``run``), or every
+   *  plan of this person on this Host (``scope: 'all'``, the Swarm Out panel). */
+  async plans(q: { session?: string; run?: string; scope?: 'all' }): Promise<DispatchPlanView[]> {
     const { data } = await api.get('/swarm-out/plans', { params: q });
     return ((data as { plans?: DispatchPlanView[] })?.plans ?? []);
   },

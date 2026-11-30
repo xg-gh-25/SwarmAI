@@ -3,10 +3,10 @@
  * docs/design/2026-11-30-session-dispatch-plan.md §4.6; mock
  * docs/design/2026-11-30-session-dispatch-plan-mock.html).
  *
- * The one component for both places a plan shows: a chat tab's Canvas Runs tab (a session's
- * plans, above Running: RunBoard ``session`` scope) and a Swarm Run card (its lead run's
- * plan, SwarmRunCard). It answers two questions only: is the work moving, and is anything
- * mine to do? So:
+ * A Swarm Run card's plan (its lead run's, SwarmRunCard). The run boards draw a plan as a
+ * group of its runs instead (RunGroup, design docs/design/2026-11-30-runs-grouped-by-plan.md
+ * §4.3), with ``PlanLayers`` (this graph's rows) when a group is folded. It answers two
+ * questions only: is the work moving, and is anything mine to do? So:
  *  - a head line: the plan's name · N packages · how long its longest chain has taken;
  *  - one line that stands out (``planVerdict``): a package that waits on the person, in
  *    the amber of runReview.waitsOnPerson (only the person's waits count; a wait on the
@@ -43,15 +43,16 @@ export function planDuration(seconds: number | null | undefined): string {
   return `${Math.floor(h / 24)}d${h % 24}h`;
 }
 
-/** The plans of a session or of a lead run, read again every PLANS_POLL_MS while ``poll``
- *  holds; null until the first answer. */
-export function usePlans(q: { session?: string | null; run?: string | null }, poll = true): DispatchPlanView[] | null {
+/** The plans of a session, of a lead run, or every plan of this person (``scope: 'all'``,
+ *  the Swarm Out panel), read again every PLANS_POLL_MS while ``poll`` holds; null until
+ *  the first answer. */
+export function usePlans(q: { session?: string | null; run?: string | null; scope?: 'all' | null }, poll = true): DispatchPlanView[] | null {
   const [plans, setPlans] = useState<DispatchPlanView[] | null>(null);
-  const key = q.session ? `s:${q.session}` : q.run ? `r:${q.run}` : '';
+  const key = q.session ? `s:${q.session}` : q.run ? `r:${q.run}` : q.scope === 'all' ? 'all' : '';
   useEffect(() => {
     if (!key) { setPlans(null); return undefined; }
     let gone = false;
-    const query = q.session ? { session: q.session } : { run: q.run ?? '' };
+    const query = q.session ? { session: q.session } : q.run ? { run: q.run } : { scope: 'all' as const };
     // a failure of any kind (an older daemon without the route too) leaves the plan as last read
     const load = () => Promise.resolve().then(() => swarmOutService.plans(query))
       .then((p) => { if (!gone) setPlans(p); })
@@ -127,6 +128,30 @@ function PackageLabel({ p, you, open, onClick }: { p: DispatchPlanPackage; you: 
   );
 }
 
+/** The plan's graph, one row per layer, each package a small label (see the header). */
+export function PlanLayers({ plan, runs, shown = null, onClick }: {
+  plan: DispatchPlanView; runs: SwarmOutRun[]; shown?: string | null; onClick: (p: DispatchPlanPackage) => void;
+}) {
+  const rows = new Map(runs.map((r) => [r.dispatch_id, r]));
+  const by = new Map(plan.packages.map((p) => [p.wp, p]));
+  return (
+    <>
+      {plan.layers.map((wps, i) => (
+        <div key={i} className="flex flex-wrap items-center gap-1.5 my-1" data-testid="so-plan-layer" data-layer={i}>
+          <span className={`w-3.5 text-[11px] tabular-nums ${dim}`}>{i}</span>
+          {wps.map((wp) => by.get(wp)).filter(Boolean).map((p) => {
+            const pkg = p as DispatchPlanPackage;
+            return (
+              <PackageLabel key={pkg.wp} p={pkg} you={packageWaitsOnPerson(pkg, rows)} open={shown === pkg.wp}
+                onClick={() => onClick(pkg)} />
+            );
+          })}
+        </div>
+      ))}
+    </>
+  );
+}
+
 export function PlanView({ plan, runs, onOpenRun, title }: {
   plan: DispatchPlanView;
   /** the runs answer's rows (the shared poll): whose waits are the person's */
@@ -161,18 +186,8 @@ export function PlanView({ plan, runs, onOpenRun, title }: {
         {verdict}
       </div>
       {plan.error && <div className={`text-[12px] mb-1.5 ${muted}`}>{t('swarmOut.plan.unreadable', { why: plan.error })}</div>}
-      {plan.layers.map((wps, i) => (
-        <div key={i} className="flex flex-wrap items-center gap-1.5 my-1" data-testid="so-plan-layer" data-layer={i}>
-          <span className={`w-3.5 text-[11px] tabular-nums ${dim}`}>{i}</span>
-          {wps.map((wp) => by.get(wp)).filter(Boolean).map((p) => {
-            const pkg = p as DispatchPlanPackage;
-            return (
-              <PackageLabel key={pkg.wp} p={pkg} you={packageWaitsOnPerson(pkg, rows)} open={shown === pkg.wp}
-                onClick={() => (pkg.sent && pkg.dispatch_id ? onOpenRun(pkg.dispatch_id) : setShown((s) => (s === pkg.wp ? null : pkg.wp)))} />
-            );
-          })}
-        </div>
-      ))}
+      <PlanLayers plan={plan} runs={runs} shown={shown}
+        onClick={(pkg) => (pkg.sent && pkg.dispatch_id ? onOpenRun(pkg.dispatch_id) : setShown((s) => (s === pkg.wp ? null : pkg.wp)))} />
       {detail && !detail.sent && (
         <div className={`mt-2 ml-5 px-2.5 py-2 rounded-lg bg-[var(--color-bg-chrome)] text-[12px] whitespace-pre-wrap break-words ${muted}`}
           data-testid="so-plan-detail">

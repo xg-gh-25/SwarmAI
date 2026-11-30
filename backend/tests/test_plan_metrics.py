@@ -1,10 +1,11 @@
-"""scripts.plan_metrics: the four measures of the session dispatch plan (design
-docs/design/2026-11-30-session-dispatch-plan.md §14.3), on a fixture dispatch log, plans
-and settle records in a scratch data directory.
+"""scripts.plan_metrics: the measures of the session dispatch plan (design
+docs/design/2026-11-30-session-dispatch-plan.md §14.3; the first one replaced by
+docs/design/2026-11-30-runs-grouped-by-plan.md §4.1, tested in
+tests/test_runs_grouped_by_plan.py), on a fixture dispatch log, plans and settle records
+in a scratch data directory.
 
 Questions answered:
-- of the sessions with two or more ordinary dispatches, what share used a plan (a lead
-  run's children and a single dispatch do not count; ``--days`` narrows the window)?
+- does ``--days`` narrow the re-sends counted?
 - how many plan packages are marked sent before their upstream and upstream closed later
   (the marks ``dispatch_plan.derive`` sets)?
 - how long from the last upstream done to the package's dispatch (median, max; a
@@ -113,13 +114,10 @@ def _plan(m, pid):
     return next(p for p in m["plans"] if p["plan"] == pid)
 
 
-def test_share_of_multi_dispatch_sessions_that_used_a_plan(data):
-    m = plan_metrics.compute(now=NOW)
-    # s-one, s-two (plans) and s-three (none); s-four has one, s-five's are a lead run's
-    assert m["sessions"] == {"multi_dispatch": 3, "used_plan": 2, "share": 0.667}
-    # s-three dispatched ten days ago: outside the last day
-    assert plan_metrics.compute(days=1, now=NOW)["sessions"] == {"multi_dispatch": 2, "used_plan": 2,
-                                                                  "share": 1.0}
+def test_days_narrows_the_resends(data):
+    # A.W4 and D.W1 went out again on 11-29; the window of one day holds both, of none
+    assert plan_metrics.compute(now=NOW)["resends"]["again"] == 2
+    assert plan_metrics.compute(days=1, now="2026-12-05T20:00:00Z")["resends"]["again"] == 0
 
 
 def test_sent_before_upstream_and_upstream_closed_later(data):
@@ -166,7 +164,7 @@ def _tree(root: Path):
 def test_nothing_is_written(data, capsys):
     before = _tree(data)
     assert plan_metrics.main(["--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["sessions"]["multi_dispatch"] == 3
+    assert json.loads(capsys.readouterr().out)["plans_with_after"]["plans"] == 4
     assert _tree(data) == before
 
 

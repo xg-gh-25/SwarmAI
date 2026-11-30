@@ -46,6 +46,15 @@ class FakeDaemon:
             return {"runs": self.rows}
         if path == "/spec":
             return {"spec": {"revision": "rev1"}, "refusals": []}
+        if path == "/dispatch/batch":
+            # the batch route: each item as /dispatch answers it, in the items' order
+            # (each recorded as its own /dispatch call)
+            out = []
+            for k, item in enumerate(body["items"]):
+                got = self(method, "/dispatch", {"session": body.get("session"), **item}, timeout)
+                out.append({"index": k, **({"ok": False, "status": got.get("status"), "detail": got.get("detail")}
+                                           if got.get("ok") is False else {"ok": True, **got})})
+            return {"results": out}
         if path == "/dispatch":
             self.n += 1
             did = f"so_{self.n:012x}"
@@ -544,7 +553,7 @@ def test_a_package_is_marked_sent_before_it_goes_and_the_plan_keeps_it(run, monk
     real = fake.__call__
 
     def mid_dispatch(method, path, body=None, timeout=120):
-        if path == "/dispatch" and "plan" not in seen:
+        if path == "/dispatch/batch" and "plan" not in seen:
             # the dispatch is on its way: a plan written now must keep W1 as sent
             seen["plan"] = _exec(rig, "plan", "--file", "-", stdin=json.dumps({"children": [
                 {**w1, "task": "something else"}, w2]}))
@@ -558,7 +567,7 @@ def test_a_package_is_marked_sent_before_it_goes_and_the_plan_keeps_it(run, monk
         {**w2, "after": []}]}))["error"]
     # a plain refusal sent nothing: W2 may change again
     monkeypatch.setattr(child_cli, "_http", lambda m, p, b=None, timeout=120: (
-        {"ok": False, "status": 400, "detail": "refused"} if p == "/dispatch" else real(m, p, b, timeout)))
+        {"ok": False, "status": 400, "detail": "refused"} if p == "/dispatch/batch" else real(m, p, b, timeout)))
     assert not _exec(rig, "dispatch", "W2")["ok"]
     monkeypatch.setattr(child_cli, "_http", fake)
     assert _exec(rig, "plan", "--file", "-", stdin=json.dumps({"children": [w1, {**w2, "task": "a new task"}]}))["ok"]

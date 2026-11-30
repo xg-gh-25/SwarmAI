@@ -1,8 +1,9 @@
 /**
  * The dispatch plan's picture (design docs/design/2026-11-30-session-dispatch-plan.md §4.6,
  * invariant P9). Questions:
- *  - do a chat tab's Canvas Runs tab (RunBoard, session scope) and a Swarm Run card show a
- *    plan with the one component (PlanView), the Canvas one above Running?
+ *  - does a chat tab's Canvas Runs tab (RunBoard, session scope) draw a plan as a group of
+ *    its runs (design 2026-11-30-runs-grouped-by-plan §4.3), and a Swarm Run card show it
+ *    with PlanView?
  *  - does a child that went out keep its dependency (``← W1``) on the Swarm Run card?
  *  - is only a wait on the person amber: a package whose run waits on the agent, or that
  *    simply runs, never is, and then the next step is the line that stands out?
@@ -68,25 +69,24 @@ beforeEach(() => {
 });
 
 describe('PlanView', () => {
-  it('shows the plan above Running in the Canvas Runs tab, the next step standing out, nothing amber', async () => {
+  it('draws the plan in the Canvas Runs tab as a group of its runs, not a section of its own', async () => {
     svc.plans.mockResolvedValue([plan()]);
+    const rows = ROWS().map((r, i) => ({ ...r, plan: 'pl_3f9a1c2e', wp: ['W1', 'W2', 'W6'][i] }));
     render(<RunBoard scope="session" sessionId={SID} compact now={NOW}
-      source={{ data: { runs: ROWS(), asks: [], answered: [] } as never, failed: false, reload: () => undefined }} />);
-    const p = await screen.findByTestId('so-plan');
+      source={{ data: { runs: rows, asks: [], answered: [] } as never, failed: false, reload: () => undefined }} />);
+    await waitFor(() => expect(screen.getByTestId('so-group').textContent).toContain('Elastic Hive'));
     expect(svc.plans).toHaveBeenCalledWith({ session: SID });
-    const running = screen.getByTestId('so-running');
-    expect(p.compareDocumentPosition(running) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const verdict = within(p).getByTestId('so-plan-verdict');
-    expect(verdict.dataset.kind).toBe('next');
-    expect(verdict.textContent).toBe('Next: W8 waits for W6');
-    expect(verdict.getAttribute('style') ?? '').not.toContain('warning');
-    expect(within(p).queryAllByTestId('so-plan-pkg').filter((e) => e.dataset.you)).toHaveLength(0);
-    expect(within(p).getAllByTestId('so-plan-layer')).toHaveLength(3);
-    expect(p.textContent).toContain('4 packages · longest chain 1h47m');
-    // sent before its upstream: one small mark, said on hover
-    const w6 = within(p).getAllByTestId('so-plan-pkg').find((e) => e.dataset.wp === 'W6')!;
-    expect(within(w6).getByTestId('so-plan-mark')).toBeTruthy();
-    expect(w6.getAttribute('title')).toContain('sent before W1 was done');
+    expect(screen.queryByTestId('so-plans')).toBeNull();
+    const g = screen.getByTestId('so-group');
+    expect(within(screen.getByTestId('so-running')).getByTestId('so-group')).toBe(g);
+    expect(within(g).getAllByTestId('so-run-card').map((c) => c.dataset.id)).toEqual(['so_000000000002', 'so_000000000006']);
+    expect(within(g).getByTestId('so-group-line').dataset.wp).toBe('W1');
+    expect(within(g).getByTestId('so-group-ghost').dataset.wp).toBe('W8');
+    expect(within(g).getByTestId('so-group-line-says').textContent).toBe('W8 waits for W6');
+    expect(within(g).getByTestId('so-group-progress').textContent).toBe('1/4 done · 1h47m');
+    // sent before its upstream: one small mark on its card, said on hover
+    const w6 = within(g).getAllByTestId('so-run-card')[1];
+    expect(within(w6).getByTestId('so-mark').getAttribute('title')).toContain('sent before upstream W1 was done');
   });
 
   it('turns amber only for a wait on the person', () => {

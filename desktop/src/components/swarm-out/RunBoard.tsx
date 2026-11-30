@@ -2,14 +2,19 @@
  * RunBoard — the run view of the Swarm Out panel (design: Knowledge/Mockups/
  * 2026-11-23-swarm-out-dashboard-redesign-v6.html, the Run view).
  *
- * Two parts, nothing else:
- *  - Running: every run not settled yet, what waits on the person first (runReview.sections:
- *    you, then running). There is no separate "needs you" list: a run that needs the
- *    person says so on its own card (an amber border and pill, the station it waits at,
- *    and the question itself to answer there, or "Open card" for what is decided on the
- *    run's big card). A question whose session is none of the listed runs sits at the top.
+ * Two parts, nothing else, counted in pieces of work (design
+ * docs/design/2026-11-30-runs-grouped-by-plan.md §4.3: a group or a loose run is one):
+ *  - Running: every run not settled yet, as pieces (runGroups.boardPieces): the runs of
+ *    one plan or one Swarm Run are one group (RunGroup: a quiet frame around today's
+ *    cards, the plan document adding only dependencies and packages not sent), a run of
+ *    neither is a piece of its own; what waits on the person first. There is no separate
+ *    "needs you" list: a run that needs the person says so on its own card (an amber
+ *    border and pill, the station it waits at, and the question itself to answer there,
+ *    or "Open card" for what is decided on the run's big card). A question whose session
+ *    is none of the listed runs sits at the top.
  *  - Recently done: the runs that settled (or stopped) in the last 72 hours, the latest
- *    started first (the time each row shows); older ones are in the history.
+ *    started first (the time each row shows), a done plan as one line; older ones are in
+ *    the history.
  * Every card and row names its Brain · Project Agent, where it ran (EC2 or AgentCore and
  * the Hive's name: where.runWhere), its start time and its minutes, each saying what it
  * measures (where.stamp, where.runTime: running, worked and waited on whom). A card
@@ -23,12 +28,11 @@
  * tab's Canvas Runs tab; design "the runs this session dispatched, visible in the
  * dispatching tab" r2 §3): only the runs ``sessionId`` answers for now (runsPoll.answersFor)
  * and the asks of their Hive sessions (runsPoll.sessionScope), no questions of other
- * sessions, a verdict line on top (how many wait on the person, how many Swarm follows)
- * and a footer pointing to Swarm Out; the cards, rows and big card are the same. Above
- * Running, the session's open dispatch plans (PlanView: what is left and where it is
- * stuck, design 2026-11-30-session-dispatch-plan §4.6; GET /swarm-out/plans by the plan's
- * owner); a plan whose packages are all done is one line in Recently done. A card
- * waits on the person exactly when runReview.waitsOnPerson says so, in both scopes.
+ * sessions, and a footer pointing to Swarm Out; the cards, rows and big card are the
+ * same. Both scopes have the verdict line on top (how many pieces wait on the person, how
+ * many Swarm follows); the plans read are the session's own (GET /swarm-out/plans by the
+ * plan's owner) in a chat tab, every plan of this person (``scope=all``) in the panel. A
+ * card waits on the person exactly when runReview.waitsOnPerson says so, in both scopes.
  * The answer comes from Swarm Out's one shared runs poll (live.useRuns), or from the
  * caller (``source``) that already reads it.
  *
@@ -52,7 +56,9 @@ import { CHIP_COLOR, DISPATCH_STATIONS, dispatchTrack, type ChipKind } from './t
 import { waitingUnasked } from './useSwarmOutActivity';
 import { carrierLabelKey, minutesText, runTime, runWhere, stamp, waitText } from './where';
 import { outcomeOf, personSteps } from './historyStats';
-import { PlanDoneLine, PlanView, usePlans } from './PlanView';
+import { PlanDoneLine, usePlans } from './PlanView';
+import { boardPieces, stripWp, type BoardPieces } from './runGroups';
+import { AfterAndMark, RunGroupView, WpChip } from './RunGroup';
 
 const muted = 'text-[var(--color-text-muted)]';
 const dim = 'text-[var(--color-text-dim)]';
@@ -164,7 +170,7 @@ export function StartAndTime({ r, now, asks = [], stacked = false }: { r: SwarmO
 
 /** The five stations, the passed ones filled, the current one ringed with a flowing
  *  segment after it; a pipeline task names its live stage under "on Hive". */
-function Track({ r, kind, at }: { r: SwarmOutRun; kind: ChipKind; at: typeof DISPATCH_STATIONS[number] }) {
+function Track({ r, kind, at, attempt }: { r: SwarmOutRun; kind: ChipKind; at: typeof DISPATCH_STATIONS[number]; attempt?: number }) {
   const { t } = useTranslation();
   const idx = DISPATCH_STATIONS.indexOf(at);
   const c = CHIP_COLOR[kind];
@@ -189,6 +195,9 @@ function Track({ r, kind, at }: { r: SwarmOutRun; kind: ChipKind; at: typeof DIS
         const passed = i < idx;
         const here = i === idx;
         const sub = subOf(i);
+        // a package sent again: which attempt this is, after the live stage (never in the
+        // title, which a narrow column cuts)
+        const nth = here && attempt && attempt > 1 ? t('swarmOut.group.attempt', { n: attempt }) : null;
         return (
           <li key={s} className="relative pt-5 min-w-0" data-testid="so-station" data-state={here ? 'here' : passed ? 'passed' : 'ahead'}
             aria-current={here ? 'step' : undefined}>
@@ -203,7 +212,8 @@ function Track({ r, kind, at }: { r: SwarmOutRun; kind: ChipKind; at: typeof DIS
             <div className={`text-meta truncate ${here ? 'font-semibold' : passed ? muted : dim}`} style={here ? { color: c } : undefined}>
               {t(`swarmOut.track.${s}`)}<span className="sr-only"> · {t(here ? 'swarmOut.board.stationHere' : passed ? 'swarmOut.board.stationPassed' : 'swarmOut.board.stationAhead')}</span>
             </div>
-            {sub && <div className="text-meta truncate tabular-nums text-[var(--color-text-secondary)]" data-testid="so-station-sub">{sub}</div>}
+            {(sub || nth) && <div className="text-meta truncate tabular-nums text-[var(--color-text-secondary)]" data-testid="so-station-sub">
+              {sub}{nth && <span className={muted} data-testid="so-attempt">{sub ? ' · ' : ''}{nth}</span>}</div>}
           </li>
         );
       })}
@@ -240,14 +250,20 @@ function OpenSessionButton({ r }: { r: SwarmOutRun }) {
   );
 }
 
-/** One run that is not settled. */
-function RunningCard({ r, asks, fleet, now, fresh, needsYou, follows, onOpen, onReload }: {
+/** A package's card in its group: its id, what it waits for, the marks, which attempt. */
+export interface CardHead { wp: string; after?: string[]; early?: string[]; closedLater?: string[]; attempt?: number }
+
+/** One run that is not settled. In a group (``head``) the title starts with the package's
+ *  id and ends with what it waits for, and the live stage says which attempt it is; the
+ *  card is otherwise the same. */
+function RunningCard({ r, asks, fleet, now, fresh, needsYou, follows, onOpen, onReload, head }: {
   r: SwarmOutRun; asks: SwarmOutAsk[]; fleet: SwarmOutFleet | null; now: number; fresh: boolean;
   /** the run waits on the person (runReview.waitsOnPerson, as sections() put it) */
   needsYou: boolean;
   /** say "Swarm follows it" on a run its dispatching agent answers for (session scope) */
   follows?: boolean;
   onOpen: () => void; onReload: () => void;
+  head?: CardHead;
 }) {
   const { t } = useTranslation();
   const { at, kind } = dispatchTrack(r);
@@ -267,7 +283,8 @@ function RunningCard({ r, asks, fleet, now, fresh, needsYou, follows, onOpen, on
       <div className="flex items-center gap-2.5 min-w-0">
         <span aria-hidden className="so-live w-2 h-2 rounded-full flex-none" style={{ background: dot }} />
         <button type="button" className="flex-1 min-w-0 truncate text-left text-heading font-semibold hover:underline" title={r.title}
-          aria-haspopup="dialog" data-testid="so-run-title" onClick={(e) => { e.stopPropagation(); onOpen(); }}>{r.title}</button>
+          aria-haspopup="dialog" data-testid="so-run-title" onClick={(e) => { e.stopPropagation(); onOpen(); }}>
+          {head ? <><WpChip wp={head.wp} /> {stripWp(r.title, head.wp)}<AfterAndMark after={head.after} early={head.early} closedLater={head.closedLater} /></> : r.title}</button>
         {you && <span className="so-pop text-meta font-semibold px-2 py-0.5 rounded-full text-white whitespace-nowrap"
           style={{ background: TONE_VAR.attention }} data-testid="so-you-pill">{tag?.text ?? t('swarmOut.board.waitsYou')}</span>}
         {!you && kind === 'judge' && <span className="text-meta font-semibold px-2 py-0.5 rounded-full whitespace-nowrap"
@@ -286,7 +303,7 @@ function RunningCard({ r, asks, fleet, now, fresh, needsYou, follows, onOpen, on
           <OpenSessionButton r={r} />
         </div>
       </div>
-      <Track r={r} kind={kind} at={at} />
+      <Track r={r} kind={kind} at={at} attempt={head?.attempt} />
       <EndLine r={r} testId="so-card" className="mt-2.5" />
       {own.length > 0 ? (
         // the question itself, answered here (the chat's own card)
@@ -357,24 +374,24 @@ export interface RunsSource {
   reload: () => void;
 }
 
-/** The session board's one line on top: how many wait on the person
- *  (runReview.waitsOnPerson), how many Swarm follows (the rest its dispatching agent
- *  answers for: ``needs_person`` false, the "Swarm follows it" pill's rule), and how many
- *  others run with no live session answering for them (said plainly, never "followed"). */
-function Verdict({ live, you }: { live: SwarmOutRun[]; you: Set<string> }) {
+/** The board's one line on top, in pieces of work (a group or a loose run is one;
+ *  runGroups.boardPieces): how many wait on the person (runReview.waitsOnPerson on one of
+ *  their runs), how many Swarm follows (no wait on the person, every live run answered
+ *  for by its session: ``needs_person`` false, the "Swarm follows it" pill's rule), and how
+ *  many others run with no live session answering for them (said plainly, never
+ *  "followed"). */
+function Verdict({ counts, session }: { counts: BoardPieces['counts']; session: boolean }) {
   const { t } = useTranslation();
-  const mine = live.filter((r) => !you.has(r.dispatch_id));
-  const follows = mine.filter((r) => r.needs_person === false).length;
-  const others = mine.length - follows;
-  const main = you.size > 0
-    ? (follows > 0 ? t('sessionRuns.verdictYouRest', { count: you.size, rest: follows }) : t('sessionRuns.verdictYou', { count: you.size }))
+  const { you, follows, others } = counts;
+  const main = you > 0
+    ? (follows > 0 ? t('sessionRuns.verdictYouRest', { count: you, rest: follows }) : t('sessionRuns.verdictYou', { count: you }))
     : follows > 0 ? t('sessionRuns.verdictRunning', { count: follows }) : null;
   const rest = others > 0 ? t('sessionRuns.verdictOther', { count: others }) : null;
-  const text = [main, rest].filter(Boolean).join(' · ') || t('sessionRuns.verdictNone');
+  const text = [main, rest].filter(Boolean).join(' · ') || t(session ? 'sessionRuns.verdictNone' : 'sessionRuns.verdictNoneAll');
   return (
-    <div className="mb-4 text-body font-semibold" data-testid="so-session-verdict" data-you={you.size}
+    <div className="mb-4 text-body font-semibold" data-testid="so-session-verdict" data-you={you}
       data-follows={follows} data-others={others}
-      style={{ color: you.size > 0 ? TONE_VAR.attention : follows > 0 ? AGENT_COLOR : 'var(--color-text-muted)' }}>{text}</div>
+      style={{ color: you > 0 ? TONE_VAR.attention : follows > 0 ? AGENT_COLOR : 'var(--color-text-muted)' }}>{text}</div>
   );
 }
 
@@ -412,32 +429,22 @@ export function RunBoard({ hidden = false, fleet = null, now, compact = false, s
   const freshDone = useFresh(recent.map((r) => r.dispatch_id), loaded);
   // the big card: which run, and the order it walks (frozen when it opened)
   const [open, setOpen] = useState<{ id: string; order: string[] } | null>(null);
-  const youCount = youIds.size;
-  // the session's dispatch plans (session scope only): open ones above Running
-  const plans = usePlans({ session: session ? sessionId : null }, !hidden && session);
-  const openPlans = (plans ?? []).filter((p) => !p.done);
-  const donePlans = (plans ?? []).filter((p) => p.done);
+  // the plan documents of this scope (the session's own in a chat tab, every plan of this
+  // person in the Swarm Out panel): they only add what the rows do not have
+  const plans = usePlans(session ? { session: sessionId } : { scope: 'all' }, !hidden);
+  const every = all?.runs;
+  // the pieces of work (runGroups.boardPieces), from the same split each render
+  const pieces = boardPieces({ live, recent, you: youIds, all: every ?? [], plans, asks });
+  const openRun = (id: string, order: string[]) => setOpen({ id, order });
   return (
     <div data-testid="so-run-board" data-scope={scope}>
       {failed && <div className={`text-small mb-2 ${muted}`}>{t('swarmOut.runsUnreadable')}</div>}
       {(data?.errors ?? []).map((e) => <div key={e} className="text-small mb-1" style={{ color: TONE_VAR.attention }}>{errorLabel(e)}</div>)}
-      {/* the session board's one verdict (it says how many wait on you: the section head
-          does not repeat it) */}
-      {session && loaded && <Verdict live={live} you={youIds} />}
-
-      {openPlans.length > 0 && (
-        <section className="mb-8" data-testid="so-plans">
-          <SectionHead title={t('swarmOut.plan.section')} count={openPlans.length} />
-          {openPlans.map((p) => (
-            <PlanView key={p.plan} plan={p} runs={all?.runs ?? []}
-              onOpenRun={(id) => setOpen({ id, order: [id] })} />
-          ))}
-        </section>
-      )}
+      {/* the board's one verdict, in pieces of work (the section head does not repeat it) */}
+      {loaded && <Verdict counts={pieces.counts} session={session} />}
 
       <section data-testid="so-running">
-        <SectionHead title={t('swarmOut.board.running')} count={live.length + loose.length}
-          right={youCount && !session ? <span className="font-semibold" style={{ color: TONE_VAR.attention }} data-testid="so-you-count">{t('swarmOut.board.waiting', { count: youCount })}</span> : null} />
+        <SectionHead title={t('swarmOut.board.running')} count={pieces.counts.running + loose.length} />
         {loose.length > 0 && (
           <div className="flex flex-col gap-2 mb-2.5" data-testid="so-loose">
             {loose.map((a) => (
@@ -461,31 +468,55 @@ export function RunBoard({ hidden = false, fleet = null, now, compact = false, s
           </div>
         )}
         {!loaded ? (!failed && <div className={`text-small ${muted}`}>{t('swarmOut.loading')}</div>)
-          : live.length === 0 && loose.length === 0 ? (
+          : pieces.running.length === 0 && loose.length === 0 ? (
             <div className="flex items-center gap-3 px-4 py-4 rounded-xl border border-dashed border-[var(--color-border)] text-body text-[var(--color-text-muted)]"
               data-testid="so-running-empty">
               <span aria-hidden className="w-7 h-7 rounded-lg grid place-items-center bg-[var(--color-bg-chrome)] text-[var(--color-text-dim)]">◇</span>
               <span>{t('swarmOut.board.emptyRunning')}</span>
             </div>
           ) : (
-            <div className="flex flex-col gap-2.5">
-              {live.map((r) => (
-                <RunningCard key={r.dispatch_id} r={r} asks={asks} fleet={fleet} now={at} fresh={freshLive.has(r.dispatch_id)}
-                  needsYou={youIds.has(r.dispatch_id)} follows={session}
-                  onReload={reload} onOpen={() => setOpen({ id: r.dispatch_id, order: live.map((x) => x.dispatch_id) })} />
-              ))}
+            <div className="flex flex-col" data-testid="so-pieces">
+              {pieces.running.map((p, i) => {
+                const prev = pieces.running[i - 1];
+                // 32px around a group, 10px between two loose cards (design §4.3)
+                const gap = i === 0 ? '' : p.kind === 'group' || prev?.kind === 'group' ? 'mt-8' : 'mt-2.5';
+                if (p.kind === 'loose') {
+                  const r = p.run;
+                  return (
+                    <div key={p.key} className={gap}>
+                      <RunningCard r={r} asks={asks} fleet={fleet} now={at} fresh={freshLive.has(r.dispatch_id)}
+                        needsYou={p.you} follows={session}
+                        onReload={reload} onOpen={() => openRun(r.dispatch_id, pieces.walk)} />
+                    </div>
+                  );
+                }
+                return (
+                  <div key={p.key} className={gap}>
+                    <RunGroupView group={p.group} runs={every ?? []} now={at}
+                      from={session ? null : p.group.plan?.owner_title ?? null}
+                      onOpenRun={(r) => openRun(r.dispatch_id, pieces.walk.includes(r.dispatch_id) ? pieces.walk : [r.dispatch_id])}
+                      renderCard={(x) => (
+                        <RunningCard r={x.run} asks={asks} fleet={fleet} now={at} fresh={freshLive.has(x.run.dispatch_id)}
+                          needsYou={x.you} follows={session}
+                          head={{ wp: x.wp, after: x.pkg?.after, early: x.pkg?.early, closedLater: x.pkg?.closed_later, attempt: x.attempt }}
+                          onReload={reload} onOpen={() => openRun(x.run.dispatch_id, pieces.walk)} />
+                      )} />
+                  </div>
+                );
+              })}
             </div>
           )}
       </section>
 
       <section className="mt-8" data-testid="so-recent">
-        <SectionHead title={t('swarmOut.board.recent')} count={recent.length} right={<span className={dim}>{t('swarmOut.board.recentWindow')}</span>} />
-        {donePlans.map((p) => <PlanDoneLine key={p.plan} plan={p} />)}
-        {loaded && recent.length === 0 ? <div className={`text-body ${muted}`}>{t('swarmOut.board.emptyRecent')}</div> : (
+        <SectionHead title={t('swarmOut.board.recent')} count={pieces.counts.recent} right={<span className={dim}>{t('swarmOut.board.recentWindow')}</span>} />
+        {/* a done plan is one line: its runs are not listed one by one */}
+        {pieces.donePlans.map((p) => <PlanDoneLine key={p.plan} plan={p} />)}
+        {loaded && pieces.counts.recent === 0 ? <div className={`text-body ${muted}`}>{t('swarmOut.board.emptyRecent')}</div> : (
           <div className="flex flex-col divide-y divide-[var(--color-border)]">
-            {recent.map((r) => (
+            {pieces.recent.map((r) => (
               <DoneRow key={r.dispatch_id} r={r} fleet={fleet} now={at} compact={compact} fresh={freshDone.has(r.dispatch_id)}
-                onOpen={() => setOpen({ id: r.dispatch_id, order: recent.map((x) => x.dispatch_id) })} />
+                onOpen={() => openRun(r.dispatch_id, pieces.recent.map((x) => x.dispatch_id))} />
             ))}
           </div>
         )}
@@ -503,6 +534,7 @@ export function RunBoard({ hidden = false, fleet = null, now, compact = false, s
           children, every wait), and walks the rows this board listed */}
       {open && (
         <RunOverlay runs={all?.runs ?? []} asks={all?.asks ?? []} answered={all?.answered ?? []} order={open.order} walk="runs" id={open.id} now={at}
+          places={pieces.places} attempts={pieces.attempts}
           onSelect={(id) => setOpen((o) => (o ? { ...o, id } : o))}
           onSettled={(id) => setOpen((o) => (o ? { ...o, order: o.order.filter((x) => x !== id) } : o))}
           onClose={() => setOpen(null)} onReload={reload} />

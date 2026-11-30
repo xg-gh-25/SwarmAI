@@ -223,38 +223,57 @@ class _Resp(io.BytesIO):
 
 
 def test_dispatch_many_sends_one_batch_and_exits_1_on_a_failed_item(tmp_path, monkeypatch, capsys):
+    """Its items go out as one plan's packages (design 2026-11-30-runs-grouped-by-plan §4.1):
+    each task read (``task`` or ``task_file``, ``base`` a ref or a list), one /dispatch/batch,
+    every item's result in the file's order; an item the batch could not send fails the
+    command. A task that cannot be read refuses the whole file (tests/test_runs_grouped_by_plan
+    has the rest)."""
     from scripts import swarm_out as cli
     (tmp_path / "long.md").write_text("the long task text")
     specs = [{"title": "a", "brief": "b", "brain": "Lib", "task": "do a", "acceptance": "ok",
               "execution": "native", "why": "small", "returns": "answer", "revision": "r1"},
              {"title": "b", "brain": "Lib", "task_file": str(tmp_path / "long.md"), "acceptance": "ok",
-              "execution": "pipeline:full", "returns": "commits", "revision": "r2", "base": "main"},
-             {"title": "c", "brain": "Lib", "task_file": str(tmp_path / "missing.md"), "acceptance": "ok",
-              "execution": "native", "returns": "answer", "revision": "r3"}]
+              "execution": "pipeline:full", "returns": "commits", "base": "main"}]
     f = tmp_path / "specs.json"
     f.write_text(json.dumps(specs))
     calls = []
 
     def urlopen(req, timeout=None):
-        calls.append((req.full_url, json.loads(req.data), timeout))
+        path = req.full_url.split("/api/swarm-out", 1)[1]
+        body = json.loads(req.data) if req.data else None
+        calls.append((req.get_method(), path, body, timeout))
+        if path == "/spec":
+            return _Resp(json.dumps({"spec": {"revision": "rev-" + body["task"][-1]}, "refusals": []}).encode())
+        if path == "/plans":
+            return _Resp(json.dumps({"ok": True, "plan": {"plan": "pl_0123abcd", "text": "plan pl_0123abcd"}}).encode())
+        if path.startswith("/plans?"):
+            return _Resp(json.dumps({"plans": [{"plan": "pl_0123abcd", "text": "plan pl_0123abcd · t"}]}).encode())
         return _Resp(json.dumps({"results": [
             {"index": 0, "ok": True, "dispatch_id": "so_" + "1" * 12},
             {"index": 1, "ok": False, "status": 400, "detail": "Lib's Project Agent changed"}]}).encode())
     monkeypatch.setattr(cli.urllib.request, "urlopen", urlopen)
     monkeypatch.setenv("SWARM_APP_SESSION_ID", SID)
-    rc = cli.main(["dispatch-many", "--file", str(f)])
-    out = json.loads(capsys.readouterr().out)
+    rc = cli.main(["dispatch-many", "--title", "t", "--file", str(f)])
+    head, _sep, text = capsys.readouterr().out.partition("\n\n")
+    out = json.loads(head)
     assert rc == 1
-    [(url, body, timeout)] = calls
-    assert url.endswith("/api/swarm-out/dispatch/batch") and timeout == cli.DISPATCH_TIMEOUT_S
-    assert body["session"] == SID
-    assert [i["title"] for i in body["items"]] == ["a", "b"]           # c could not be read
+    [(_m, url, body, timeout)] = [c for c in calls if c[1] == "/dispatch/batch"]
+    assert timeout == cli.DISPATCH_TIMEOUT_S and body["session"] == SID
+    assert [i["title"] for i in body["items"]] == ["W1 · a", "W2 · b"]
     assert body["items"][1]["task"] == "the long task text" and body["items"][1]["base"] == ["main"]
-    assert body["items"][0]["revision"] == "r1"
+    assert [i["revision"] for i in body["items"]] == ["rev-a", "rev-t"]      # each from its own spec
+    assert all(i["plan"] == "pl_0123abcd" for i in body["items"])
     res = out["results"]
-    assert [r["index"] for r in res] == [0, 1, 2] and [r["ok"] for r in res] == [True, False, False]
-    assert res[2]["title"] == "c" and "missing.md" in res[2]["detail"]
-    assert out["ok"] is False
+    assert [r["index"] for r in res] == [0, 1] and [r["ok"] for r in res] == [True, False]
+    assert res[1]["title"] == "b" and "changed" in res[1]["detail"]
+    assert out["ok"] is False and out["plan"] == "pl_0123abcd" and "plan pl_0123abcd · t" in text
+    # a task that cannot be read: nothing is asked of the daemon
+    calls.clear()
+    f.write_text(json.dumps(specs + [{"title": "c", "brain": "Lib", "task_file": str(tmp_path / "missing.md"),
+                                      "acceptance": "ok", "execution": "native", "returns": "answer"}]))
+    assert cli.main(["dispatch-many", "--title", "t", "--file", str(f)]) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["index"] == 2 and "missing.md" in out["detail"] and calls == []
 
 
 def test_dispatch_many_is_not_taken_for_a_literal_dispatch_call():

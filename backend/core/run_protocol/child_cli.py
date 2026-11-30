@@ -80,11 +80,11 @@ def _http(method: str, path: str, body: Optional[dict] = None, timeout: float = 
         if isinstance(detail, dict):
             detail = detail.get("message") or str(detail)
         return {"ok": False, "status": e.code, "detail": detail,
-                **({"maybe_sent": True} if e.code == 504 and path == "/dispatch" else {})}
+                **({"maybe_sent": True} if e.code == 504 and path in ("/dispatch", "/dispatch/batch") else {})}
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         return {"ok": False, "status": None,
                 "detail": f"the SwarmAI daemon did not answer ({type(getattr(e, 'reason', e)).__name__})",
-                **({"maybe_sent": True} if path == "/dispatch" else {})}
+                **({"maybe_sent": True} if path in ("/dispatch", "/dispatch/batch") else {})}
 
 
 def _framed(data: Any) -> str:
@@ -262,17 +262,6 @@ def worktree_base(engine: RunEngine) -> list[str]:
     return out
 
 
-def _send_one(engine: RunEngine, item: dict, session: Optional[str], note: str = "",
-              again_of: str = "") -> dict[str, Any]:
-    """One package to the daemon (core/dispatch_plan.send_one, the function a session
-    plan's dispatch uses too): its spec under the run's project, then the dispatch naming
-    the run and the package."""
-    from core import dispatch_plan
-    return dispatch_plan.send_one(_http, item, brain=engine.project, session=session,
-                                  link={"parent_run": engine.run_id}, spec_link={"parent_run": engine.run_id},
-                                  note=note, again_of=again_of, timeout=DISPATCH_TIMEOUT_S)
-
-
 def dispatch(engine: RunEngine, wps: list[str], *, again: str = "", note: str = "") -> dict[str, Any]:
     plan = {c["wp"]: c for c in read_plan(engine)}
     if not plan:
@@ -310,7 +299,12 @@ def dispatch(engine: RunEngine, wps: list[str], *, again: str = "", note: str = 
     if base is not None:           # once, for every child of this call that asks for it
         plan = {w: ({**c, "base": base} if c.get("base") == [WORKTREE_BASE] else c) for w, c in plan.items()}
     from core import dispatch_plan
-    results = dispatch_plan.send_many(lambda w: _send_one(engine, plan[w], session, note, previous), wps)
+    # the run's packages under its project, in one batch naming the run and each package
+    # (core/dispatch_plan.send_batch, the path a session plan's packages go out on too)
+    results = dispatch_plan.send_batch(_http, [plan[w] for w in wps], brain_of=lambda _c: engine.project,
+                                       session=session, link={"parent_run": engine.run_id},
+                                       spec_link={"parent_run": engine.run_id}, note=note, again_of=previous,
+                                       timeout=DISPATCH_TIMEOUT_S)
     # a plain refusal sent nothing: that package may still change in the plan
     refused = {r["wp"] for r in results if not r.get("ok") and not r.get("maybe_sent")}
     if refused and not again:

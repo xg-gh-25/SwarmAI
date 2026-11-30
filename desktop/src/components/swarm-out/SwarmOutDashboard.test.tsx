@@ -106,7 +106,9 @@ describe('the run view', () => {
     // b's question is answered on b's own card; there is no separate "waiting for you" list
     expect(within(cards[0]).getByTestId('so-card-asks').querySelectorAll('[data-testid="swarm-out-ask"]')).toHaveLength(1);
     expect(screen.queryByTestId('swarm-out-waiting')).toBeNull();
-    expect(screen.getByTestId('so-you-count').textContent).toBe('1 个等你');
+    // the panel says it once, in pieces of work, on top (design 2026-11-30-runs-grouped-by-plan §4.3)
+    expect(screen.queryByTestId('so-you-count')).toBeNull();
+    expect(screen.getByTestId('so-session-verdict').textContent).toContain('1 件事要你决定');
     // the refused one is answered on its Hive's own page
     expect(within(screen.getByTestId('so-on-hive-page')).getAllByTestId('swarm-out-ask')).toHaveLength(1);
     const board = screen.getByTestId('so-run-board');

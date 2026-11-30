@@ -3,7 +3,9 @@ run's ``children.json`` (design docs/design/2026-11-30-session-dispatch-plan.md 
 
 A plan is a list of work packages, each ``{wp, title, brief, task, acceptance, execution,
 why, returns, mode, base, after}`` (a session's package adds ``brain``: the packages of one
-session plan may go under different Brains; a lead run's go under the run's project).
+session plan may go under different Brains; a lead run's go under the run's project; and
+``hive`` and ``needs_private``, what a dispatch takes of them: design
+docs/design/2026-11-30-runs-grouped-by-plan.md §4.1).
 ``after`` names the packages a package waits for. Dependencies are hints, not gates: an
 unready package may still be dispatched, and what the plan shows marks it (decision: the
 agent can change ``after`` or use no plan at all, so a block would stop nothing).
@@ -23,6 +25,11 @@ Everything here is deterministic and reads no file:
   MAX_WP_DISPATCHES per work package, a cap per plan, in-flight dispatches included),
   moved here from ``core/swarm_run.check_child_dispatch``, which calls them for a lead
   run's children as ``core/swarm_out_plans`` does for a session's packages.
+- ``spec_all(...)`` / ``send_specced(...)`` / ``send_batch(...)``: the one way the CLIs
+  send packages (``swarm_out dispatch-many`` and ``plan dispatch``, a lead run's ``child
+  dispatch``): ``/spec`` for each package's revision, then one ``POST /dispatch/batch``
+  whose items carry the plan's link and their ``wp`` (one deadline for the whole batch,
+  one Brain package and one bundle per repository: core/swarm_out.dispatch_batch).
 """
 from __future__ import annotations
 
@@ -34,12 +41,15 @@ from typing import Any, Callable, Iterable, Optional
 #: a lead run's package (``children.json``)
 PLAN_KEYS = ("wp", "title", "brief", "task", "acceptance", "execution", "why", "returns", "mode",
              "base", "after")
-#: a session plan's package: the Brain it goes under too
-SESSION_KEYS = PLAN_KEYS + ("brain",)
+#: a session plan's package: the Brain it goes under too, the Hive it asks for (none: the
+#: dispatch layer places it) and why it needs a private network (core/task_spec)
+SESSION_KEYS = PLAN_KEYS + ("brain", "hive", "needs_private")
 #: what a package that went out keeps when the plan is written again: the work it was
-#: given (a renamed or rewritten package would be a new one under an old count)
+#: given (a renamed or rewritten package would be a new one under an old count). A
+#: session package's ``needs_private`` is part of its work (it decides where the task may
+#: run); its ``hive`` is not: ``--again`` may send it to another one
 SENT_KEYS = ("task", "acceptance", "execution", "returns", "mode", "base")
-SESSION_SENT_KEYS = SENT_KEYS + ("brain",)
+SESSION_SENT_KEYS = SENT_KEYS + ("brain", "needs_private")
 MAX_PACKAGES = 20
 MAX_TASK_CHARS = 20000
 MAX_TITLE_CHARS = 120
@@ -49,7 +59,8 @@ WP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
 #: (core/task_spec MAX_ACCEPTANCE_CHARS, 2000; the route's 4000 is only its body limit), the
 #: rest the route's own limits (routers/swarm_out DispatchBody). Pinned equal by
 #: tests/test_dispatch_plan.py
-FIELD_CAPS = {"acceptance": 2000, "why": 600, "brief": 800, "mode": 80, "execution": 40, "returns": 20}
+FIELD_CAPS = {"acceptance": 2000, "why": 600, "brief": 800, "mode": 80, "execution": 40, "returns": 20,
+              "needs_private": 600, "hive": 128}
 MAX_BASE_REFS = 8
 #: dispatches of one work package, corrections and replacements included
 MAX_WP_DISPATCHES = 3
@@ -62,7 +73,13 @@ CLOSED = "closed"
 
 
 class PlanError(ValueError):
-    """A plan that cannot be kept as given; the message says why."""
+    """A plan that cannot be kept as given; the message says why. ``index``: the place
+    (from 0) in the plan as given of the package it is about, None for the plan as a
+    whole (so a caller names the item of its own file)."""
+
+    def __init__(self, message: str, index: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.index = index
 
 
 # ── the format ───────────────────────────────────────────────────────────────
@@ -71,8 +88,8 @@ def validate(raw: Any, *, session: bool = False) -> list[dict[str, Any]]:
     """The plan's packages, checked whole, each with only the format's fields. *raw*: the
     list, or ``{"children": [...]}`` / ``{"packages": [...]}``. *session*: a session plan's
     packages (each names its ``brain``; ``base`` is a ref, never the lead run's
-    ``@worktree``). Raises PlanError naming the first rule broken; a cycle names every
-    package on it."""
+    ``@worktree``). Raises PlanError naming the first rule broken (its ``index``: the
+    package it is about, as given); a cycle names every package on it."""
     items = raw
     if isinstance(raw, dict):
         items = raw.get("packages") if "packages" in raw else raw.get("children")
@@ -85,52 +102,56 @@ def validate(raw: Any, *, session: bool = False) -> list[dict[str, Any]]:
     out, seen = [], set()
     for i, c in enumerate(items):
         if not isinstance(c, dict):
-            raise PlanError(f"work package {i + 1} is not an object")
+            raise PlanError(f"work package {i + 1} is not an object", i)
         extra = set(c) - set(keys)
         if extra:
-            raise PlanError(f"work package {i + 1}: unknown field(s) {', '.join(sorted(extra))}")
+            raise PlanError(f"work package {i + 1}: unknown field(s) {', '.join(sorted(extra))}", i)
         wp = str(c.get("wp") or "")
         if not WP_RE.fullmatch(wp) or wp in seen:
-            raise PlanError(f"work package {i + 1}: wp must be a unique id (letters, digits, - or _)")
+            raise PlanError(f"work package {i + 1}: wp must be a unique id (letters, digits, - or _)", i)
         seen.add(wp)
         for key in ("title", "task", "acceptance", "execution", "returns") + (("brain",) if session else ()):
             if not isinstance(c.get(key), str) or not c[key].strip():
-                raise PlanError(f"{wp}: {key} is required (one complete text)")
+                raise PlanError(f"{wp}: {key} is required (one complete text)", i)
         if len(c["task"]) > MAX_TASK_CHARS:
-            raise PlanError(f"{wp}: the task is longer than {MAX_TASK_CHARS} characters")
+            raise PlanError(f"{wp}: the task is longer than {MAX_TASK_CHARS} characters", i)
         for key, most in FIELD_CAPS.items():
             if isinstance(c.get(key), str) and len(c[key]) > most:
-                raise PlanError(f"{wp}: {key} is longer than {most} characters (a dispatch takes at most that)")
+                raise PlanError(f"{wp}: {key} is longer than {most} characters (a dispatch takes at most that)", i)
         if session and len(c["title"]) > MAX_TITLE_CHARS:
-            raise PlanError(f"{wp}: the title is longer than {MAX_TITLE_CHARS} characters")
+            raise PlanError(f"{wp}: the title is longer than {MAX_TITLE_CHARS} characters", i)
         if session and len(c["brain"]) > 80:
-            raise PlanError(f"{wp}: brain is a Brain's name")
+            raise PlanError(f"{wp}: brain is a Brain's name", i)
+        for key in ("hive", "needs_private") if session else ():
+            if c.get(key) is not None and not isinstance(c[key], str):
+                raise PlanError(f"{wp}: {key} is a text", i)
         after = c.get("after") or []
         if not isinstance(after, list) or not all(isinstance(a, str) for a in after):
-            raise PlanError(f"{wp}: after is a list of work package ids")
+            raise PlanError(f"{wp}: after is a list of work package ids", i)
         base = c.get("base")
         if base is not None and not (isinstance(base, list) and all(isinstance(b, str) for b in base)):
-            raise PlanError(f"{wp}: base is a list like [\"<ref>\"] or [\"<repo>=<ref>\"]")
+            raise PlanError(f"{wp}: base is a list like [\"<ref>\"] or [\"<repo>=<ref>\"]", i)
         if base is not None and len(base) > MAX_BASE_REFS:
-            raise PlanError(f"{wp}: base names at most {MAX_BASE_REFS} starts")
+            raise PlanError(f"{wp}: base names at most {MAX_BASE_REFS} starts", i)
         if session and base and "@worktree" in base:
-            raise PlanError(f"{wp}: @worktree is a lead run's base; a session plan's base is a ref")
+            raise PlanError(f"{wp}: @worktree is a lead run's base; a session plan's base is a ref", i)
         for key in ("brief", "why", "mode") if session else ():
             if c.get(key) is not None and not isinstance(c[key], str):
-                raise PlanError(f"{wp}: {key} is a text")
+                raise PlanError(f"{wp}: {key} is a text", i)
         out.append({k: c[k] for k in keys if k in c})
     ids = {c["wp"] for c in out}
-    for c in out:
+    for i, c in enumerate(out):
         if c["wp"] in (c.get("after") or []):
-            raise PlanError(f"{c['wp']}: after names {c['wp']} itself; a package cannot wait for itself")
+            raise PlanError(f"{c['wp']}: after names {c['wp']} itself; a package cannot wait for itself", i)
         missing = [a for a in c.get("after") or [] if a not in ids]
         if missing:
-            raise PlanError(f"{c['wp']}: after names {', '.join(missing)}, not in the plan")
+            raise PlanError(f"{c['wp']}: after names {', '.join(missing)}, not in the plan", i)
     loop = cycle(out)
     if loop:
+        first = min(i for i, c in enumerate(out) if c["wp"] in loop)
         raise PlanError("after makes a cycle: " + ", ".join(
             f"{a} waits for {b}" for a, b in zip(loop, loop[1:] + loop[:1]))
-            + " (packages on the cycle: " + ", ".join(loop) + ")")
+            + " (packages on the cycle: " + ", ".join(loop) + ")", first)
     return out
 
 
@@ -505,9 +526,14 @@ def is_open(row: dict) -> bool:
     return not (rec.get("settled") or rec.get("handled_at") or rec.get("abandoned_at"))
 
 
-# ── sending one package (the CLIs' side) ─────────────────────────────────────
+# ── sending packages (the CLIs' side) ────────────────────────────────────────
 
 CORRECTION_HEAD = "\n\n## Correction after the previous attempt\n\n"
+#: how long the ``/spec`` calls of one send may take in all (they run four at once, before
+#: the batch): the agent runs the command under a 590 s Bash timeout and the batch's own
+#: wait is DISPATCH_TIMEOUT_S (540 s, scripts/swarm_out), so the specs get what is left.
+#: A package whose spec has not answered by then is refused as one that did not go out
+SPECS_BUDGET_S = 40
 
 
 def corrected(task: str, note: str) -> str:
@@ -518,41 +544,93 @@ def corrected(task: str, note: str) -> str:
             "acceptance. Do the task again with this in mind:\n\n" + note.strip())
 
 
-def send_one(http: Callable[..., dict], item: dict[str, Any], *, brain: str, session: Optional[str],
-             link: dict[str, Any], note: str = "", again_of: str = "", spec_link: Optional[dict] = None,
-             timeout: float = 540) -> dict[str, Any]:
-    """Dispatch one package through the daemon's routes: ``/spec`` for the revision, then
-    ``/dispatch`` with the plan's link (*link*: ``{"parent_run": …}`` for a lead run's
-    child, ``{"plan": …}`` for a session plan's package; ``wp`` is added). *http*: the
-    caller's ``(method, path, body, timeout=)`` that returns the daemon's JSON or
-    ``{"ok": False, …}`` (``maybe_sent`` when the dispatch may have gone out). Returns the
-    package's result: ``{wp, ok, dispatch_id, hive}`` or ``{wp, ok: False, detail}``."""
-    body = {"brain": brain, "task": corrected(item["task"], note), "acceptance": item["acceptance"],
+def _body(item: dict[str, Any], brain: str, note: str) -> dict[str, Any]:
+    """What ``/spec`` and ``/dispatch`` both take of a package."""
+    return {"brain": brain, "task": corrected(item["task"], note), "acceptance": item["acceptance"],
             "mode": item.get("mode"), "execution": item["execution"], "why": item.get("why") or "",
-            "returns": item["returns"], **({"base": item["base"]} if item.get("base") else {})}
-    spec = http("POST", "/spec", {**body, **(spec_link or {})})
-    if spec.get("ok") is False:
-        return {"wp": item["wp"], "ok": False, "detail": spec.get("detail")}
-    if spec.get("refusals"):
-        return {"wp": item["wp"], "ok": False, "refused": True, "detail": "; ".join(spec["refusals"])}
-    revision = (spec.get("spec") or {}).get("revision")
-    row = http("POST", "/dispatch", {**body, "title": f"{item['wp']} · {item['title']}"[:120],
-                                      "brief": item.get("brief") or "", "revision": revision,
-                                      "session": session, **link, "wp": item["wp"],
-                                      **({"again": True} if again_of else {})},
-               timeout=timeout)
-    if row.get("ok") is False:
-        return {"wp": item["wp"], "ok": False, "detail": row.get("detail"),
-                **({"maybe_sent": True} if row.get("maybe_sent") else {})}
-    return {"wp": item["wp"], "ok": True, "dispatch_id": row.get("dispatch_id"), "hive": row.get("hive"),
-            **({"again_of": again_of} if again_of else {}),
-            **({"frozen": row["frozen"]} if isinstance(row.get("frozen"), dict) else {})}
+            "returns": item["returns"], **({"base": item["base"]} if item.get("base") else {}),
+            **({"needs_private": item["needs_private"]} if item.get("needs_private") else {})}
 
 
-def send_many(send: Callable[[str], dict[str, Any]], wps: list[str]) -> list[dict[str, Any]]:
-    """``send(wp)`` for each package, at most four at once, in *wps*' order."""
+def spec_all(http: Callable[..., dict], items: list[dict[str, Any]], *, brain_of: Callable[[dict], str],
+             note: str = "", spec_link: Optional[dict] = None) -> list[dict[str, Any]]:
+    """``/spec`` for each package (four at once), in *items*' order: ``{"body", "revision"}``
+    for one the daemon took, ``{"failure": {wp, ok: False, detail[, refused]}}`` for one it
+    refused (admission's refusals included) or that did not answer within the specs' one
+    shared SPECS_BUDGET_S (each call waits only for what is left of it). *http*: the
+    caller's ``(method, path, body, timeout=)`` that returns the daemon's JSON or ``{"ok":
+    False, …}``."""
+    import time
     from concurrent.futures import ThreadPoolExecutor
-    if not wps:
+    deadline = time.monotonic() + SPECS_BUDGET_S
+
+    def one(item: dict[str, Any]) -> dict[str, Any]:
+        body = _body(item, brain_of(item), note)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return {"failure": {"wp": item["wp"], "ok": False, "detail": (
+                f"its spec did not get its turn within the {SPECS_BUDGET_S} s the specs of one send have; "
+                "nothing was sent: send it again")}}
+        spec = http("POST", "/spec", {**body, **(spec_link or {})}, timeout=left)
+        if spec.get("ok") is False:
+            return {"failure": {"wp": item["wp"], "ok": False, "detail": spec.get("detail")}}
+        if spec.get("refusals"):
+            return {"failure": {"wp": item["wp"], "ok": False, "refused": True, "detail": "; ".join(spec["refusals"])}}
+        return {"body": body, "revision": (spec.get("spec") or {}).get("revision")}
+    if not items:
         return []
-    with ThreadPoolExecutor(max_workers=min(4, len(wps))) as pool:
-        return list(pool.map(send, wps))
+    with ThreadPoolExecutor(max_workers=min(4, len(items))) as pool:
+        return list(pool.map(one, items))
+
+
+def send_specced(http: Callable[..., dict], items: list[dict[str, Any]], specced: list[dict[str, Any]], *,
+                 session: Optional[str], link: dict[str, Any], again_of: str = "",
+                 timeout: float = 540) -> list[dict[str, Any]]:
+    """Dispatch the packages ``spec_all`` took in ONE ``POST /dispatch/batch``, each item
+    with the plan's link (*link*: ``{"parent_run": …}`` for a lead run's child, ``{"plan":
+    …}`` for a session plan's package), its ``wp``, its Hive when it names one, and
+    ``again`` for a new attempt (*again_of*: the dispatch it follows). Returns each
+    package's result in *items*' order: ``{wp, ok, dispatch_id, hive[, again_of, frozen]}``,
+    or ``{wp, ok: False, detail[, refused, maybe_sent, fields]}``. A batch call with no
+    answer (``maybe_sent`` from *http*) may have sent any of them: each says so."""
+    results: list[Optional[dict[str, Any]]] = [None] * len(items)
+    send: list[tuple[int, dict[str, Any]]] = []
+    for i, (item, got) in enumerate(zip(items, specced)):
+        if "failure" in got:
+            results[i] = got["failure"]
+            continue
+        send.append((i, {**got["body"], "title": f"{item['wp']} · {item['title']}"[:120],
+                         "brief": item.get("brief") or "", "revision": got["revision"], **link,
+                         "wp": item["wp"], **({"hive": item["hive"]} if item.get("hive") else {}),
+                         **({"again": True} if again_of else {})}))
+    if not send:
+        return [r for r in results if r is not None]
+    # a plan has at most MAX_PACKAGES: one batch always holds them (the route takes 100)
+    out = http("POST", "/dispatch/batch", {"session": session, "items": [b for _i, b in send]}, timeout=timeout)
+    by = {r.get("index"): r for r in out.get("results") or [] if isinstance(r, dict)} \
+        if out.get("ok") is not False else {}
+    for n, (i, _b) in enumerate(send):
+        wp = items[i]["wp"]
+        r = by.get(n)
+        if out.get("ok") is False:
+            results[i] = {"wp": wp, "ok": False, "detail": out.get("detail"),
+                          **({"maybe_sent": True} if out.get("maybe_sent") else {})}
+        elif r is None:
+            results[i] = {"wp": wp, "ok": False, "detail": "the daemon gave no answer for this package"}
+        elif r.get("ok") is True:
+            results[i] = {"wp": wp, "ok": True, "dispatch_id": r.get("dispatch_id"), "hive": r.get("hive"),
+                          **({"again_of": again_of} if again_of else {}),
+                          **({"frozen": r["frozen"]} if isinstance(r.get("frozen"), dict) else {})}
+        else:
+            results[i] = {"wp": wp, "ok": False, "detail": r.get("detail"),
+                          **{k: r[k] for k in ("refused", "maybe_sent", "fields") if r.get(k)}}
+    return [r for r in results if r is not None]
+
+
+def send_batch(http: Callable[..., dict], items: list[dict[str, Any]], *, brain_of: Callable[[dict], str],
+               session: Optional[str], link: dict[str, Any], note: str = "", again_of: str = "",
+               spec_link: Optional[dict] = None, timeout: float = 540) -> list[dict[str, Any]]:
+    """``spec_all`` then ``send_specced``: a package whose spec was refused says why, the
+    others go out together."""
+    specced = spec_all(http, items, brain_of=brain_of, note=note, spec_link=spec_link)
+    return send_specced(http, items, specced, session=session, link=link, again_of=again_of, timeout=timeout)

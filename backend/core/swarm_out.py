@@ -1221,7 +1221,7 @@ async def _dispatch_planned(plan: str, hive_ref: Optional[str], title: str, brai
     from core import swarm_out_plans
     from core.project_registry import get_swarmws
     fields = {"brain": brain, "task": task, "acceptance": acceptance, "execution": execution,
-              "returns": returns, "mode": mode, "base": base}
+              "returns": returns, "mode": mode, "base": base, "needs_private": needs_private}
     try:
         await asyncio.to_thread(swarm_out_plans.check_dispatch, plan, wp, _session_or_none(dispatched_from),
                                 fields, again=again, log=_read_log)
