@@ -333,13 +333,9 @@ timeout: 300                            # Max seconds for skill execution
 - `dependencies` are declared, not auto-installed (safety). Agent warns if missing.
 - `resources` lists static files the agent may need to read during execution
 
-**On skill activation,** the manifest is loaded and a script index is injected:
-```
-Available scripts:
-- scripts/generate.py [ENTRY]: Main report generator (args: --scope --output)
-- scripts/fetch_data.py: Fetch data from API
-- scripts/helpers.py: Shared utility functions
-```
+The manifest's `scripts` list is not shown to the agent: SwarmAI reads the manifest for
+the tier and the dependencies. Name each script, what it does and its arguments in
+SKILL.md, which the agent reads when the skill is used.
 
 The agent runs scripts directly: `"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/generate.py --scope gcr`
 

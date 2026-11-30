@@ -1,8 +1,8 @@
 """Skill manifest loader — reads manifest.yaml for skill package metadata.
 
-Parses skill package descriptors, validates and provisions dependencies,
-and generates script index strings. Used by skill_registry.py for tier
-classification. Dependency provisioning runs on first use per skill.
+Parses skill package descriptors and validates and provisions their dependencies.
+Used by skill_registry.py for tier classification. Dependency provisioning runs on
+first use per skill.
 
 Key public symbols:
 
@@ -63,37 +63,6 @@ class SkillManifest(BaseModel):
     resources: list[ResourceEntry] = []
     dependencies: dict[str, list[str]] = {}
     timeout: int = 120
-
-    def get_entry_script(self) -> Optional[ScriptEntry]:
-        """Return the primary entry point script, if declared.
-
-        At most one script should be marked ``entry: true``. If multiple
-        are marked, the first one wins and a warning is logged.
-        Falls back to the first script if none is marked.
-        """
-        entry_scripts = [s for s in self.scripts if s.entry]
-        if len(entry_scripts) > 1:
-            logger.warning(
-                "Manifest '%s' has %d scripts marked entry:true — using first (%s)",
-                self.name, len(entry_scripts), entry_scripts[0].path,
-            )
-        if entry_scripts:
-            return entry_scripts[0]
-        return self.scripts[0] if self.scripts else None
-
-    def generate_script_index(self, skill_dir: Path) -> str:
-        """Generate human-readable script index for agent context injection."""
-        if not self.scripts:
-            return ""
-        lines = ["**Available scripts:**"]
-        for s in self.scripts:
-            full_path = skill_dir / s.path
-            marker = " [ENTRY]" if s.entry else ""
-            status = "exists" if full_path.exists() else "MISSING"
-            lines.append(f"- `{s.path}`{marker}: {s.description} ({status})")
-            if s.args:
-                lines.append(f"  Args: `{s.args}`")
-        return "\n".join(lines)
 
 
 # Module-level cache: str(skill_dir.resolve()) → Optional[SkillManifest]

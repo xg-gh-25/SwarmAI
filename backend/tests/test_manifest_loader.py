@@ -10,7 +10,7 @@ import pytest
 from pathlib import Path
 
 # These imports will FAIL until we create the module (RED phase)
-from core.manifest_loader import ManifestLoader, SkillManifest, ScriptEntry
+from core.manifest_loader import ManifestLoader, SkillManifest
 
 
 # ---------------------------------------------------------------------------
@@ -87,8 +87,7 @@ def test_load_manifest_scripts(skill_with_manifest: Path):
     ManifestLoader.invalidate()
     manifest = ManifestLoader.load(skill_with_manifest)
     assert len(manifest.scripts) == 2
-    entry = manifest.get_entry_script()
-    assert entry is not None
+    entry = manifest.scripts[0]
     assert entry.path == "scripts/generator.py"
     assert entry.entry is True
     assert entry.args == "--scope {scope}"
@@ -140,31 +139,6 @@ def test_manifest_cache_invalidate(skill_with_manifest: Path):
 
 
 # ---------------------------------------------------------------------------
-# Script index generation
-# ---------------------------------------------------------------------------
-
-def test_generate_script_index(skill_with_manifest: Path):
-    """Generates human-readable script index."""
-    ManifestLoader.invalidate()
-    manifest = ManifestLoader.load(skill_with_manifest)
-    index = manifest.generate_script_index(skill_with_manifest)
-    assert "scripts/generator.py" in index
-    assert "[ENTRY]" in index
-    assert "scripts/data.py" in index
-    assert "exists" in index  # Files actually exist in fixture
-
-
-def test_script_index_missing_file(skill_with_manifest: Path):
-    """Flags MISSING for scripts not on disk."""
-    ManifestLoader.invalidate()
-    manifest = ManifestLoader.load(skill_with_manifest)
-    # Remove a script file
-    (skill_with_manifest / "scripts" / "data.py").unlink()
-    index = manifest.generate_script_index(skill_with_manifest)
-    assert "MISSING" in index
-
-
-# ---------------------------------------------------------------------------
 # Defaults
 # ---------------------------------------------------------------------------
 
@@ -175,17 +149,3 @@ def test_manifest_defaults():
     assert m.tier == "lazy"
     assert m.scripts == []
     assert m.timeout == 120
-    assert m.get_entry_script() is None
-
-
-def test_entry_script_fallback():
-    """get_entry_script returns first script if none marked entry."""
-    m = SkillManifest(
-        name="test",
-        scripts=[
-            ScriptEntry(path="a.py", description="first"),
-            ScriptEntry(path="b.py", description="second"),
-        ],
-    )
-    entry = m.get_entry_script()
-    assert entry.path == "a.py"
