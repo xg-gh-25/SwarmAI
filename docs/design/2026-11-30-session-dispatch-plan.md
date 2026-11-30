@@ -3,7 +3,7 @@ title: 派单计划 — 对话会话做 conductor 时，也有一份系统认得
 created: 2026-11-30
 updated: 2026-11-30
 project: SwarmAI
-status: r3。方案 A 和 B2 已实现（`core/dispatch_plan.py`、`core/swarm_out_plans.py`，见 §13 r3：实现时对照代码改正的地方）；B1、C 由另外两个 run 做
+status: r4 design。r3（方案 A、B1、B2、C）已实现并落地；r4（§14）是剩下的全部，按原因分组，用会话计划 pl_b009c299 执行
 tags: [swarm-out, conductor, hive, dag, plan]
 related:
   - docs/design/2026-10-31-swarm-run.md（lead run 的子单；本设计和它共用计划格式）
@@ -240,6 +240,64 @@ B1、B2、C、A4 互不依赖，同时开始。A 作为一个 pipeline run（跨
 
 **待定（XG）：** 选 A 还是 B。
 
+
+## 14. r4：剩下的全部（2026-11-30）
+
+r3 落地以后，用一份真实的会话计划走完整流程时，发现了下面这些还没做的事。按原因分成四组；每组写清楚它的读者、谁等谁、在哪跑、怎么证明做完了。
+
+### 14.1 拆分入口：四处里还有两处没接到计划上
+
+| 入口 | 现在 | 改成 |
+|---|---|---|
+| ① EVALUATE 的 `split.decision = separate` | `next_step._note_split_at_evaluate` 只给出 `split_advice`（几组需求 id）和一段文字"放弃这个 run，每组开一个"；开哪些 run、怎么派，全靠模型 | `next` 在 `split_advice` 旁边再给一份 **计划草稿** `split_plan`：每组一个包，`wp` = `P1…`，任务 = 原始请求 + 这一组需求的 story 和验收（从 requirements.json 原样拿），验收 = 这组需求的验收合在一起，`execution` = 这个 run 的 profile（`pipeline:<profile>`），`returns` = 这个 profile 落代码就是 `commits`、research 就是 `document`，`brain` = run 的 project，`after` 为空。`evaluate.md` 写：有能用的 Hive 时，把草稿 `plan write` 再 `plan dispatch` 全部包，然后放弃本 run；没有 Hive 时照旧在本机每组开一个 run |
+| ② PLAN 的 `split_hint`（`split_groups()` 的分组） | 只在 `next` 里提示；到 BUILD 写子单计划时从头手写 `children.json` | `pipeline-v1 child plan --draft` 打印一份子单计划草稿：每组一个包，`wp` = `G1…`，任务 = 这组每个任务的 `file`、`symbol`、`change` 和它引用的需求（story + 验收），`base` = `["@worktree"]`，`execution` = `native`、`returns` = `commits`，`after` 为空。lead run 改完再 `child plan --file -`。`build.md` 第 1 步写这个命令 |
+
+两处都**不需要新字段、不需要 `after`**：`evaluate.md` 规定拆开的各组互不依赖；`split_groups()` 按共享文件和 `depends_on` 并组，分出来的组天然互不依赖。草稿只是从已有的结构化文档确定性地生成，不调模型；写不写、怎么改，是 agent 的事。
+
+第三处：**会话写了计划、还没派出一单时，Canvas 里没有 Runs tab**（`CanvasRunsTab` 只看 `sessionRuns` 的 mark，mark 只数已派的单）。①的草稿会让"先写计划再派"更常见，所以改成：这个会话有进行中的计划时，Runs tab 也出现（只在 Canvas 的按钮上读 `/plans?session=`，tab 栏的计数不变，不给每个 tab 加一次请求）。
+
+### 14.2 Hive 交回以后落不顺
+
+| 问题 | 证据 | 怎么做 |
+|---|---|---|
+| 生成文件过时：今天三单交回，`backend/generated/apps_index.json` 每次都和 main 冲突，都是手工绕开 | `so_3c5f1ed99b9f`、`so_4928c72cc7b4`、`so_9275646a3d06` 的 `return-land` 都 409 | W3 查根因（main 为什么老是提交过时的索引、Hive 交回时该怎么对待生成文件）；W8 按 W3 的结论修。**等 W3**。修法必须对所有仓库成立（SOUL P7）：由仓库自己声明哪些是生成文件、怎么重新生成，不写死 SwarmAI 的文件名 |
+| 功能回放在 Hive 上跑不了（`not_run: runtime unavailable`） | 派单计划那一单的 REPORT：Chromium 加载不了 libnspr4 / libnss3，回放的 IMDS 网络规则没生效 | 两个原因（本机调查，代码已核对）：**缺库**：`hive/replay-host.sh` 的 `BROWSER_LIBRARIES` 今天才加上 `nss nspr`（`a3b99a555`，在本机 main，未发布），已发布的 Hive 包和镜像都没有；EC2 Hive 下次更新会重跑这个脚本装上，**随发布解决**。**IMDS 规则**：Hive 上一律要以回放用户运行、要 `swarmai-replay-imds` 这个 systemd 规则在（`feature_map/replay_user.py` `needs_replay_user`、`network_rule_loaded`）；Elastic Worker 的容器没有 systemd 和 root，镜像模式跳过防火墙，所以在那里**永远不可能**满足，回放是有意跳过的。桌面版的判断是"元数据服务不应答就不需要规则"（`imds_answers()`）。W9 在 Elastic Worker 里实地量元数据服务（169.254.169.254 和 fd00:ec2::254）能不能访问、给出什么；W10 按结果修：访问不到就让 Elastic 用桌面同样的判断，访问得到就在入口用 nftables 加规则再降权（要先确认微 VM 给不给 `CAP_NET_ADMIN`）。W10 同时补 CI 的缺口：发布时的冒烟在 Ubuntu 上先 `playwright install-deps`，从来没测 Amazon Linux 2023 的库列表；`hive/agentcore/build_image.sh` 根本没有启动检查。在镜像里跑一次 `core.feature_map.runtime --launch`，这次缺库就会被它挡住 |
+| `tests/test_hive_return.py` 本机超过 115 秒 | 2026-11-30 本机跑这个文件被 115 秒的上限打断 | W1 量出慢在哪，W2 改快、不减覆盖。**已在计划里** |
+
+### 14.3 量：这个功能有没有用（§11 落地）
+
+`"$SWARM_BACKEND_BIN" py -m scripts.plan_metrics [--days N]` 从派发记录、计划和 settle 记录算（只读，不存新东西）：
+- 有多单派发的会话里，用了计划的占多少；
+- 计划里的包有多少"先于上游派出"、多少"上游后来关了"；
+- 上游完成到下游派出的间隔（中位数和最大值）；
+- 每份计划从第一单派出到最后一单完成的墙钟时间，和最长链的用时。
+
+只是一个命令，不加界面、不设阈值（§11）。读者：REFLECT 时的 agent 和 XG。
+
+### 14.4 上线
+
+前端只有重新构建、重装 App 以后才在界面上生效（2026-11-30 那次 build 只更新了 daemon，App 还是 10:29 的）。全部落地以后：本机 `cd desktop && npm run build:all`，再由 XG 重装、重开 App（重开 App 要他点头）。验收：Canvas 的 Runs tab 里看到 pl_b009c299 的图，和 `plan show` 打印的一致。
+
+### 14.5 执行计划（用会话计划 pl_b009c299 本身来跑）
+
+| 包 | 内容 | 等谁 | 在哪 | 审查 |
+|---|---|---|---|---|
+| W1 | `test_hive_return.py` 慢在哪（文档） | — | Hive | — |
+| W2 | 改快 | W1 | Hive | correctness |
+| W3 | 生成文件为什么过时（文档） | — | Hive | — |
+| W4 | ① EVALUATE 拆开 → `split_plan` 草稿；`evaluate.md` | — | Hive | correctness + api-contract |
+| W5 | ② `child plan --draft`；`build.md` | — | Hive | correctness |
+| W6 | 有进行中的计划时 Runs tab 也出现 | — | Hive | ux |
+| W7 | `scripts.plan_metrics` | — | Hive | correctness |
+| W8 | 生成文件：按 W3 的结论修 | W3 | Hive | correctness + security（落地规则） |
+| W9 | Elastic Worker 里元数据服务能不能访问（文档，派到 Elastic） | — | Elastic | — |
+| W10 | Elastic 的回放规则按 W9 修；镜像里加浏览器启动检查 | W9 | Hive | security + operational |
+| 上线 | build 前端、重装 App、对照 Runs tab | 全部 | 本机 + XG | — |
+
+W4 改 `next_step.py`，W5 改 `child_cli.py`，W6 只改前端，W7 是新脚本，W9 只量不改：互不碰同一个文件，同时派。EC2 Hive 的缺库随下一次发布解决（发布由 XG 决定），不单独占一个包。W4 和 W5 都改 `s_autonomous-pipeline` 的阶段卡，但不是同一张（`evaluate.md` / `build.md`）。
+
+**最后跑的不变量：** EVALUATE 选 separate 时 `next` 里有 `split_plan`，草稿原样 `plan write` 能通过校验；`child plan --draft` 的草稿原样 `child plan --file -` 能通过；有计划没单子的会话，Canvas 有 Runs tab；`plan_metrics` 在真实数据上算出 pl_b009c299 的数字；Hive 交回时生成文件不再冲突；EC2 Hive 发布后、Elastic Worker 按 W10 修完后，功能回放不再是 `runtime unavailable`；镜像构建时浏览器启动检查在跑；`test_hive_return.py` 本机 90 秒内跑完。
+
 ## 13. 修订记录
 
 - r1（2026-11-30）：初稿。
@@ -261,3 +319,4 @@ B1、B2、C、A4 互不依赖，同时开始。A 作为一个 pipeline run（跨
   ⑥ P1、P3、P4 的测试文件按实际位置改（§9）。
   ⑦ 计数挪进 `dispatch_plan.reserve` 后，原来测 `swarm_run._INFLIGHT` / `_DISPATCH_LOCK` 的测试改指 `dispatch_plan`（不然它们在测一个没人读的名字）。
   ⑧ 审查后：`plan.write` / `plan.view` 进 `AGENT_LIMITED`（只走 CLI）；"派到一半"在除 `SwarmOutMaybeSent` 以外的任何结束后都按"派发记录里有没有这一行"决定去留；"先于上游派出"按派出时上游的每一单判断；包的字段长度和一单派发能带的一样（写计划时就拒）。
+- r4（2026-11-30）：§14，剩下的全部：EVALUATE 拆开和 PLAN 分组生成计划草稿、有计划没单子时也有 Runs tab、Hive 交回的生成文件和功能回放、`test_hive_return.py` 提速、`plan_metrics`、前端上线；用 pl_b009c299 执行。
