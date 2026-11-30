@@ -51,10 +51,12 @@ class _Daemon:
         self.server.server_close()
 
 
-def _hives(*rows: tuple[str, str]) -> bytes:
+def _hives(*rows: tuple) -> bytes:
+    """Rows of (name, status) or (name, status, carrier); the carrier defaults to ec2."""
+    rows = tuple((r[0], r[1], r[2] if len(r) > 2 else "ec2") for r in rows)
     return json.dumps({"hives": [{"id": f"h-{n}", "name": n, "status": s, "region": "us-east-1",
-                                  "carrier": "ec2"} for n, s in rows],
-                       "running": sum(1 for _, s in rows if s == "running")}).encode()
+                                  "carrier": c} for n, s, c in rows],
+                       "running": sum(1 for _, s, _c in rows if s == "running")}).encode()
 
 
 def _free_port() -> int:
@@ -95,6 +97,24 @@ def test_a_running_hive_is_named_with_the_dispatch_step(tmp_path, monkeypatch, l
     assert "--execution pipeline:direct --returns commits" in text
     assert f"abandon --project {PROJECT} --run-id {out['pipeline_id']}" in text
     assert "keep this run local" in text
+    # R1: a run that leans to a Hive is dispatched, not proposed to the person first
+    assert "without waiting for an answer" in text and "accepts" not in text
+
+
+@pytest.mark.parametrize("rows,named", [
+    ((("elastic", "ready", "agentcore"),), ["elastic"]),    # Elastic Workers on standby
+    ((("box", "ready", "ec2"),), None),                     # only an agentcore "ready" counts
+])
+def test_elastic_workers_on_standby_can_take_the_run(tmp_path, monkeypatch, local, rows, named):
+    """Placement takes Elastic Workers first (status ready, carrier agentcore), so a
+    person whose only Hive is Elastic Workers gets the hint too."""
+    daemon = _Daemon(_hives(*rows))
+    try:
+        out = _create(tmp_path, monkeypatch, daemon.port)
+    finally:
+        daemon.close()
+    hint = out.get("hive_hint")
+    assert (hint["hives"] if hint else None) == named, out
 
 
 def test_a_research_run_returns_a_document(tmp_path, monkeypatch, local):

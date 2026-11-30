@@ -306,22 +306,26 @@ HIVE_LIST_TIMEOUT_S = 5
 
 
 def _running_hives() -> list[str] | None:
-    """Names of the person's running Hives, from the list ``swarm_out hives`` reads (the
-    local daemon's /api/swarm-out/hives); None when it cannot be read."""
+    """Names of the person's Hives that can take a run now, from the list ``swarm_out
+    hives`` reads (the local daemon's /api/swarm-out/hives): a running Hive, or Elastic
+    Workers on standby (carrier ``agentcore``, status ``ready``: placement takes it first);
+    None when the list cannot be read."""
     from core.run_protocol import child_cli
     out = child_cli._http("GET", "/hives", timeout=HIVE_LIST_TIMEOUT_S)
     rows = out.get("hives") if isinstance(out, dict) else None
     if not isinstance(rows, list):
         return None
     return [str(r["name"]) for r in rows
-            if isinstance(r, dict) and r.get("status") == "running" and r.get("name")]
+            if isinstance(r, dict) and r.get("name")
+            and (r.get("status") == "running"
+                 or (r.get("carrier") == "agentcore" and r.get("status") == "ready"))]
 
 
 def _hive_hint(engine: RunEngine) -> dict[str, Any] | None:
-    """A run created on this machine while the person has a running Hive: where AGENT R1
+    """A run created on this machine while the person has a Hive that can take it: where AGENT R1
     leans it, and the step that sends it there. Only a hint: the run is created all the
     same (a gate never pushes work anywhere). None inside a Hive (its runs are the ones
-    dispatched to it), with no running Hive, or when the list cannot be read."""
+    dispatched to it), with no such Hive, or when the list cannot be read."""
     from core.aws_account import is_hive_mode
     if is_hive_mode():
         return None
@@ -335,11 +339,11 @@ def _hive_hint(engine: RunEngine) -> dict[str, Any] | None:
     returns = "document" if profile == "research" else "commits"
     from core.run_protocol.next_step import _cmd
     return {"hives": hives, "instruction": (
-        f"The person has a running Hive ({', '.join(hives)}): unless they said to keep this "
+        f"The person has a Hive that can take this run ({', '.join(hives)}): unless they said to keep this "
         "run local or it needs this machine's own data, build or daemon, dispatch it there "
         f"with s_swarm-out (`swarm_out dispatch --execution pipeline:{profile} --returns "
-        f"{returns}`; once the person accepts or has asked for Hive runs, AGENT R1) and "
-        f"abandon this local run (`{_cmd(engine, 'abandon')} --reason \"dispatched to a "
+        f"{returns}`), say in one line where it went and why without waiting for an "
+        f"answer (AGENT R1), and abandon this local run (`{_cmd(engine, 'abandon')} --reason \"dispatched to a "
         "Hive\"`).")}
 
 

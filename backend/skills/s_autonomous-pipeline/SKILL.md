@@ -43,9 +43,8 @@ DO NOT USE: for a single stage (use the specific skill directly).
 
 First step, where the run runs (AGENT R1): `create`'s output carries `hive_hint` when the
 person has a running Hive. It is the measured signal and wins over the habit of starting
-locally: send the run there with s_swarm-out (once the person accepts or has asked for Hive
-runs) and abandon the local one, unless the person
-said to keep it local or it needs this machine's own data, build or daemon (INSTRUCTIONS.md
+locally: send the run there with s_swarm-out, say in one line where it went and why, and
+abandon the local one, unless the person said to keep it local or it needs this machine's own data, build or daemon (INSTRUCTIONS.md
 § Start or resume).
 
 `"$SWARM_BACKEND_BIN" pipeline-v1 create` → follow each response's `next` / `stage-complete` (REVIEW via
