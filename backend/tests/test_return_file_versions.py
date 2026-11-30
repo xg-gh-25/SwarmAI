@@ -16,7 +16,7 @@ import subprocess
 
 import pytest
 
-from tests.test_hive_return import DID, URL, _commit, _hive_bundle, _no_network, git, world  # noqa: F401
+from tests.test_hive_return import DID, URL, _commit, _git_world, _hive_bundle, _no_network, _rewrites, git, world  # noqa: F401
 
 
 def _client(monkeypatch):

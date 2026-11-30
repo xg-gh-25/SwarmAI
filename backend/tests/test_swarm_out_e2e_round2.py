@@ -180,7 +180,8 @@ def test_running_reason_is_never_waiting():
 
 # ── G5: the returned file's two versions (tests in test_return_file_versions) ─
 from tests.test_return_file_versions import (  # noqa: E402,F401 — collected here too: the design's exit criteria name this file
-    world, test_file_versions_for_listed_paths, test_file_versions_needs_prepare,
+    world, _git_world, _rewrites, test_file_versions_for_listed_paths,
+    test_file_versions_needs_prepare,
     test_file_versions_refuses_unlisted_paths)
 
 
