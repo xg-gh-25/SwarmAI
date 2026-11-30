@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cognition flow — redesign mock r1</title>
+<style>
+  :root{
+    --bg:#12161d; --panel:#181d26; --row:#1d2330; --row-h:#232a39; --line:#262d3b;
+    --text:#e6e9ef; --dim:#9aa3b2; --faint:#6b7486; --accent:#e8a33d; --accent-soft:rgba(232,163,61,.14);
+    --green:#4fb36a; --blue:#5b8def; --red:#e5645b; --bar:#3b4456;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#0d1016;color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  .overlay{max-width:1180px;margin:24px auto;background:var(--panel);border:1px solid #3a3222;border-radius:14px;padding:28px 36px 40px}
+  .top{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+  .pill{font-size:11px;letter-spacing:.12em;color:var(--accent);border:1px solid #5a4520;border-radius:6px;padding:3px 8px}
+  .title{font-size:17px;font-weight:600}
+  .tabs{display:flex;gap:4px;background:#141922;border-radius:10px;padding:4px;width:max-content}
+  .tabs span{padding:6px 14px;border-radius:7px;color:var(--dim);font-size:14px}
+  .tabs .on{background:var(--accent-soft);color:var(--accent);outline:1px solid #6a4f22}
+  .row-between{display:flex;justify-content:space-between;align-items:center}
+  .seg{display:flex;background:#141922;border-radius:8px;padding:3px}
+  .seg span{padding:4px 12px;font-size:13px;color:var(--dim);border-radius:6px}
+  .seg .on{background:var(--accent-soft);color:var(--accent)}
+  .zone{margin-top:44px}
+  .zone-h{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin:0 0 14px}
+  .note{font-size:12px;color:var(--faint);margin-top:6px}
+  /* headline */
+  .status{color:var(--dim);font-size:13px;margin-top:20px}
+  .status b{color:var(--green)}
+  .headline{display:flex;align-items:baseline;gap:14px;margin-top:22px}
+  .big{font-size:56px;font-weight:700;letter-spacing:-.02em;line-height:1}
+  .big-l{font-size:16px;color:var(--dim)}
+  .delta{font-size:15px;color:var(--accent);font-weight:600}
+  .delta small{color:var(--faint);font-weight:400}
+  .verdict{margin-top:10px;font-size:15px;color:var(--text)}
+  .verdict em{font-style:normal;color:var(--accent)}
+  .minor{display:flex;gap:28px;margin-top:14px;color:var(--dim);font-size:13px}
+  .minor b{color:var(--text);font-weight:600}
+  .chart{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;align-items:end;height:120px;margin-top:22px}
+  .day{display:flex;flex-direction:column;justify-content:flex-end;height:100%}
+  .day .seg-bar{width:100%}
+  .day label{font-size:11px;color:var(--faint);text-align:center;margin-top:6px}
+  .s4{background:#c98a32}.s6{background:#7d6a4d}.s7{background:#56637a}.s3{background:#45506a}
+  .legend{display:flex;gap:22px;margin-top:14px;font-size:13px;color:var(--dim)}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+  .legend b{color:var(--text)}
+  /* every-turn */
+  .eturn{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+  .eturn > div{padding:14px 4px}
+  .eturn .n{font-size:24px;font-weight:600}
+  .eturn .l{color:var(--dim);font-size:13px}
+  .eturn .s{color:var(--faint);font-size:12px}
+  /* brains */
+  .brain{display:grid;grid-template-columns:220px 70px 1fr 120px;align-items:center;gap:18px;padding:12px 14px;border-radius:10px}
+  .brain:hover{background:var(--row-h);cursor:pointer}
+  .brain .name{font-weight:600}
+  .brain .name small{display:block;font-weight:400;color:var(--faint);font-size:12px}
+  .brain .cnt{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+  .track{height:6px;background:#232a37;border-radius:3px;position:relative}
+  .fill{height:6px;background:var(--bar);border-radius:3px}
+  .brain.hot .fill{background:var(--accent)}
+  .files{font-size:12px;color:var(--faint);margin-top:6px}
+  .files b{color:var(--dim);font-weight:500}
+  .brain .go{font-size:12px;color:var(--faint);text-align:right}
+  .more{padding:10px 14px;color:var(--dim);font-size:13px}
+  /* entries */
+  .filters{display:flex;justify-content:space-between;align-items:center;gap:16px}
+  .chips{display:flex;gap:6px;flex-wrap:wrap}
+  .chip{padding:4px 12px;border-radius:14px;font-size:13px;color:var(--dim);background:#1b212c}
+  .chip.on{color:var(--accent);background:var(--accent-soft)}
+  .chip.scope{color:var(--text);background:#232a37}
+  .chip.scope b{color:var(--faint);font-weight:400;margin-left:6px}
+  .search{width:300px;background:#141922;border:1px solid var(--line);border-radius:8px;padding:7px 12px;color:var(--dim);font-size:13px}
+  .count{color:var(--faint);font-size:12px;margin:14px 0 6px}
+  .entry{display:grid;grid-template-columns:92px 1fr auto;gap:16px;padding:14px;border-radius:10px;border-bottom:1px solid var(--line)}
+  .entry:hover{background:var(--row-h)}
+  .type{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--faint);padding-top:3px}
+  .type.corr{color:#d48a7f}.type.pit{color:#c9a85b}.type.dec{color:#7fa8d4}.type.gap{color:#9aa3b2}
+  .etitle{font-weight:600;font-size:15px}
+  .id{font:600 12px ui-monospace,Menlo,monospace;color:var(--accent);background:var(--accent-soft);padding:1px 6px;border-radius:4px;margin-right:8px;vertical-align:1px}
+  .ebody{color:var(--dim);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:820px}
+  .emeta{font-size:12px;color:var(--faint);margin-top:6px}
+  .emeta .where{color:var(--dim)}
+  .right{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+  .mark{font-size:12px;padding:1px 9px;border-radius:10px}
+  .mark.new{color:var(--green);background:rgba(79,179,106,.12)}
+  .mark.adds{color:var(--blue);background:rgba(91,141,239,.12)}
+  .wd{font-size:12px;color:var(--faint);border:1px solid var(--line);border-radius:6px;padding:2px 10px;opacity:0}
+  .entry:hover .wd,.entry.open .wd{opacity:1}
+  .entry.open{background:var(--row)}
+  .trace{grid-column:2 / 4;display:grid;grid-template-columns:120px 1fr;gap:6px 16px;margin-top:12px;font-size:13px}
+  .trace span:nth-child(odd){color:var(--faint)}
+  .confirm{grid-column:2 / 4;margin-top:14px;padding:12px 14px;border:1px solid #5a2f2b;border-radius:8px;background:rgba(229,100,91,.06);display:flex;align-items:center;gap:12px}
+  .confirm input{flex:1;background:#141922;border:1px solid var(--line);border-radius:6px;padding:6px 10px;color:var(--text);font-size:13px}
+  .btn-red{background:var(--red);color:#fff;border-radius:6px;padding:6px 14px;font-size:13px;font-weight:600}
+  .btn-ghost{color:var(--dim);font-size:13px}
+  .annot{max-width:1180px;margin:0 auto 60px;color:var(--dim);font-size:13px;padding:0 8px}
+  .annot h3{color:var(--text);font-size:14px;margin:24px 0 8px}
+  .annot li{margin:4px 0}
+</style>
+</head>
+<body>
+<div class="overlay">
+  <div class="top"><span class="pill">ATTENTION</span><span class="title">Need You</span></div>
+  <div class="row-between">
+    <div class="tabs"><span>Needs you 1</span><span class="on">Cognition flow</span><span>Health</span><span>How it works</span></div>
+    <div class="seg"><span>24 hours</span><span class="on">7 days</span><span>30 days</span></div>
+  </div>
+
+  <!-- ZONE 1: the verdict -->
+  <div class="status"><b>●</b> Nothing is stuck · 10 of 10 checks pass</div>
+  <div class="headline">
+    <span class="big">2,990</span><span class="big-l">learned in 7 days</span>
+    <span class="delta">▲ 105% <small>vs 1,458 the 7 days before</small></span>
+  </div>
+  <div class="verdict">Half of it came <em>today</em> (1,549), and <em>code changes</em> wrote the most: 1,209 entries from 100 commits.</div>
+  <div class="minor"><span>reinforced <b>63</b></span><span>already known <b>90</b></span><span>not kept <b>96</b></span><span>moved out of every-turn files <b>113</b></span></div>
+
+  <div class="chart">
+    <div class="day"><div class="seg-bar s4" style="height:18%"></div><div class="seg-bar s6" style="height:12%"></div><div class="seg-bar s7" style="height:8%"></div><label>Tue 11/24</label></div>
+    <div class="day"><div class="seg-bar s4" style="height:5%"></div><div class="seg-bar s6" style="height:5%"></div><div class="seg-bar s7" style="height:5%"></div><label>Wed</label></div>
+    <div class="day"><div class="seg-bar s4" style="height:5%"></div><div class="seg-bar s6" style="height:5%"></div><div class="seg-bar s7" style="height:5%"></div><label>Thu</label></div>
+    <div class="day"><div class="seg-bar s4" style="height:3%"></div><div class="seg-bar s6" style="height:4%"></div><div class="seg-bar s7" style="height:4%"></div><label>Fri</label></div>
+    <div class="day"><label>Sat</label></div>
+    <div class="day"><div class="seg-bar s4" style="height:4%"></div><div class="seg-bar s6" style="height:5%"></div><div class="seg-bar s7" style="height:4%"></div><label>Sun</label></div>
+    <div class="day"><div class="seg-bar s4" style="height:56%"></div><div class="seg-bar s6" style="height:30%"></div><div class="seg-bar s7" style="height:10%"></div><div class="seg-bar s3" style="height:2%"></div><label>Today</label></div>
+  </div>
+  <div class="legend">
+    <span><i class="s4"></i>Code changes <b>1,209</b></span>
+    <span><i class="s6"></i>Hive runs <b>1,023</b></span>
+    <span><i class="s7"></i>Session reviews <b>837</b></span>
+    <span><i class="s3"></i>Pipeline runs <b>76</b></span>
+    <span>Your words <b>1</b></span>
+  </div>
+
+  <!-- ZONE 2: read every turn -->
+  <div class="zone">
+    <div class="zone-h">Read every turn · what I carry into every reply</div>
+    <div class="eturn">
+      <div><div class="n">134</div><div class="l">Evolution</div><div class="s">corrections of how I work</div></div>
+      <div><div class="n">97</div><div class="l">Timeline</div><div class="s">key events</div></div>
+      <div><div class="n">1</div><div class="l">Memory</div><div class="s">decisions and principles</div></div>
+    </div>
+    <div class="note">113 more were meant for these files but rest on no words of yours and no measurement, so they went to a Brain.</div>
+  </div>
+
+  <!-- ZONE 3: brains -->
+  <div class="zone">
+    <div class="zone-h">Brains · where the rest went</div>
+    <div class="brain hot">
+      <div class="name">SwarmAI<small>project brain</small></div>
+      <div class="cnt">2,643</div>
+      <div><div class="track"><div class="fill" style="width:100%"></div></div>
+        <div class="files"><b>TECH</b> 1,158 · <b>IMPROVEMENT</b> 1,072 · <b>PROJECT</b> 408 · <b>PRODUCT</b> 3</div></div>
+      <div class="go">show entries →</div>
+    </div>
+    <div class="brain">
+      <div class="name">General Brain<small>68 entries · 28 subjects</small></div>
+      <div class="cnt">104</div>
+      <div><div class="track"><div class="fill" style="width:4%"></div></div>
+        <div class="files"><b>Taskei</b> 11 · <b>CNTech IVT Standards</b> 10 · <b>s_motion-video</b> 6 · <b>Swarm Out</b> 6 · Knowledge Library 36 · +24 subjects</div></div>
+      <div class="go">show entries →</div>
+    </div>
+    <div class="brain">
+      <div class="name">GitHub_Community<small>project brain</small></div>
+      <div class="cnt">5</div>
+      <div><div class="track"><div class="fill" style="width:1%"></div></div><div class="files"><b>IMPROVEMENT</b> 4 · <b>PROJECT</b> 1</div></div>
+      <div class="go">show entries →</div>
+    </div>
+    <div class="brain">
+      <div class="name">AIDLC<small>project brain</small></div>
+      <div class="cnt">3</div>
+      <div><div class="track"><div class="fill" style="width:1%"></div></div><div class="files"><b>PROJECT</b> 2 · <b>TECH</b> 1</div></div>
+      <div class="go">show entries →</div>
+    </div>
+    <div class="brain">
+      <div class="name">PhysicalAI<small>project brain</small></div>
+      <div class="cnt">3</div>
+      <div><div class="track"><div class="fill" style="width:1%"></div></div><div class="files"><b>IMPROVEMENT</b> 2 · <b>PROJECT</b> 1</div></div>
+      <div class="go">show entries →</div>
+    </div>
+    <div class="more">5 Brains learned nothing this week: CMHK_SalesIntel · IVTHub · KiroCrew · SecDLC · gbrain</div>
+  </div>
+
+  <!-- ZONE 4: entries -->
+  <div class="zone">
+    <div class="zone-h">Entries · is anything here wrong?</div>
+    <div class="filters">
+      <div class="chips">
+        <span class="chip scope">Evolution <b>✕</b></span>
+        <span class="chip on">All</span><span class="chip">New</span><span class="chip">Added to an entry</span><span class="chip">Reinforced</span><span class="chip">Not kept</span>
+      </div>
+      <div class="search">Search ID, title or text — e.g. C225</div>
+    </div>
+    <div class="count">134 entries in Evolution · newest first</div>
+
+    <div class="entry open">
+      <div class="type corr">Correction</div>
+      <div>
+        <div class="etitle"><span class="id">C225</span>Write every reply in the user's language, even after tool-heavy analysis</div>
+        <div class="ebody">After a long investigation with English tool output I wrote the conclusion in English to a user writing in Chinese…</div>
+        <div class="emeta"><span class="where">Evolution › Corrections Captured</span> · Session review · 11/27 16:10</div>
+      </div>
+      <div class="right"><span class="mark new">new</span><span class="wd">Withdraw</span></div>
+      <div class="trace">
+        <span>Why here</span><span>a correction about how I work → Evolution</span>
+        <span>Rests on</span><span>your words 「说中文」, found in your message of 11/27</span>
+        <span>Compared</span><span>New — it names no existing entry</span>
+        <span>Came from</span><span>Session review · 11/27 16:10 · <a style="color:var(--accent)">open the session</a> · <a style="color:var(--accent)">open in file</a></span>
+      </div>
+      <div class="confirm">
+        <span style="color:var(--red);font-weight:600">Withdraw C225?</span>
+        <input value="语言由 hook 管，不算 correction">
+        <span class="btn-ghost">Cancel</span><span class="btn-red">Withdraw</span>
+      </div>
+    </div>
+
+    <div class="entry">
+      <div class="type corr">Correction</div>
+      <div>
+        <div class="etitle"><span class="id">C224</span>Keep replying in the user's language after an automatic continuation prompt</div>
+        <div class="ebody">After an automatic English continuation prompt such as 「Continue the task」, I wrote the delivery report in English…</div>
+        <div class="emeta"><span class="where">Evolution › Corrections Captured</span> · Session review · 11/26 17:15</div>
+      </div>
+      <div class="right"><span class="mark new">new</span><span class="wd">Withdraw</span></div>
+    </div>
+
+    <div class="entry">
+      <div class="type corr">Correction</div>
+      <div>
+        <div class="etitle"><span class="id">C081</span>Reply in the user's language</div>
+        <div class="ebody">Reply in the language of the user's last message: Chinese whenever it contains Chinese, and still Chinese after a long English tool loop…</div>
+        <div class="emeta"><span class="where">Evolution › Corrections Captured</span> · holds C079 · C081 · C115 · C120 · Session review · 10/31 · <span style="color:var(--blue)">added to 11/24</span></div>
+      </div>
+      <div class="right"><span class="mark adds">adds</span><span class="wd">Withdraw</span></div>
+    </div>
+
+    <div class="entry">
+      <div class="type pit">Pitfall</div>
+      <div>
+        <div class="etitle">Pollinate rendering: deck-stage pages and data-URL iframes</div>
+        <div class="ebody">Deck-stage decks hide pages that are not active (opacity or hidden) and fade content in, so screenshots time out…</div>
+        <div class="emeta"><span class="where">SwarmAI › TECH › Runtime Traps</span> · Session review · 11/26 08:44</div>
+      </div>
+      <div class="right"><span class="mark new">new</span><span class="wd">Withdraw</span></div>
+    </div>
+    <div class="more">Show 25 more</div>
+  </div>
+</div>
+
+<div class="annot">
+  <h3>What changed from today's tab, and why</h3>
+  <ul>
+    <li><b>One verdict on top.</b> The page first answers "is the flow healthy, and is it learning the right amount?": a status line, one big number with what it compares to, and one sentence saying where an unusual amount came from. Today's tab shows the number but not why it doubled.</li>
+    <li><b>Where it came from is new.</b> The daily bars are split by source (code changes, Hive runs, session reviews, pipeline runs, your words). That is what tells you that this week's jump is code changes, not more real lessons.</li>
+    <li><b>Stacked, full width, no side-by-side columns.</b> The three columns (every-turn / project brains / General Brain) become three stacked zones.</li>
+    <li><b>Read-every-turn files stand alone.</b> They are what I carry into every reply, so they get their own zone with numbers, above the Brains.</li>
+    <li><b>Brains are rows, ranked, on one shared scale.</b> Each row: name, count, bar, the files or subjects inline. Brains that learned nothing collapse into one line, so 9 or 30 Brains read the same. Clicking a row scopes the entry list below (the scope chip "Evolution ✕").</li>
+    <li><b>Entries show their ID</b> (C225, and the class's held IDs on C081), the type in a fixed column that fits "Correction", and <b>Withdraw</b> on every written entry: on hover, and in the opened row with an inline confirm and a reason. Search matches the ID.</li>
+  </ul>
+  <h3>Backend changes this needs</h3>
+  <ul>
+    <li>Withdraw is offered today only for your own directives written in the last 24 hours (<code>queries.py</code>, <code>can_redact</code>), a leftover from CDF v2 stage B. It becomes: every written entry.</li>
+    <li>The entry list returns the entry's visible ID (the C-number of an Evolution entry; the class's "Holds" list) and searches it.</li>
+    <li>The 30-day window limits the list today; a scope from the Brain rows lists that file's entries whatever their age.</li>
+  </ul>
+</div>
+</body>
+</html>
