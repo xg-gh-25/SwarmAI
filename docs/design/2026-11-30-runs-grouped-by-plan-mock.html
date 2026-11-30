@@ -1,23 +1,26 @@
 <!doctype html>
 <!--
-  Mock r2 for docs/design/2026-11-30-runs-grouped-by-plan.md §4.3. Static: open it in a browser.
+  Mock r3 for docs/design/2026-11-30-runs-grouped-by-plan.md §4.3. Open it in a browser.
 
-  r2 keeps today's running-run visualization exactly as it is (RunBoard.tsx RunningCard: the
-  breathing dot, title, time, Brain · agent and the carrier tag, the five-station track with
-  the ringed current station and its live stage "REVIEW 4/7", the mono "now" line, the amber
-  bar and decide strip of a run that waits on the person). What is new is only the frame
-  around a plan's runs: a group header (name, one progress figure, the package graph as a
-  strip) and a rail that holds the plan's cards together. Done packages fold to one line,
-  packages not sent yet are a dashed placeholder, a package's earlier attempts live in its
-  big card. A loose run is today's card on its own.
+  The running-run card is today's RunningCard (RunBoard.tsx ~244-315, index.css .so-*), unchanged:
+  breathing dot, title, time text ("在跑 N 分钟", or "干了 N 分钟 · 等你 M" when it waits on you),
+  Brain · agent and the carrier tag, the five-station track with a STILL 40% fill after the current
+  station (.so-flow, no animation), the live stage, the mono "now" line, the amber bar and decide
+  strip. The only addition on a card: "· 第 N 次" after the live stage of a re-sent package.
+
+  New is the group frame, kept quiet: an h3 title, one progress figure, one line that says only
+  what the rail does not (a blocker, a package ready but not sent, a closed package), never amber.
+  The rail is a list in dependency order (the card waiting on you first); done packages are one
+  line, packages not sent are a dashed placeholder, every item names what it waits for (← W1).
+  Counting is in pieces of work: a group or a loose run is one.
 -->
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<title>Runs grouped by plan — mock r2</title>
+<title>Runs grouped by plan — mock r3</title>
 <style>
   :root {
-    --bg: #111318; --card: #1a1f2b; --chrome: #161a21; --border: #272d38;
+    --bg: #111318; --card: #1a1f2b; --chrome: #161a21; --border: #272d38; --hover: #1f2531;
     --text: #e6edf3; --text2: #b0bac5; --muted: #7d8590; --dim: #545d68;
     --ok: #22c55e; --busy: #4c8dff; --attention: #f59e0b; --error: #ef4444; --judge: #a395f2; --work: #4a8fb0;
   }
@@ -25,18 +28,19 @@
   body { background: var(--bg); color: var(--text); font: 13px/1.5 -apple-system, "PingFang SC", "Segoe UI", sans-serif;
          margin: 0; padding: 32px 36px 60px; }
   h1 { font-size: 15px; margin: 0 0 4px; font-weight: 600; }
-  .lede { color: var(--muted); font-size: 12px; margin: 0 0 30px; max-width: 980px; }
+  .lede { color: var(--muted); font-size: 12px; margin: 0 0 30px; max-width: 1100px; }
   .panes { display: grid; grid-template-columns: 470px 720px; gap: 56px; align-items: start; }
   .pane-title { font-size: 11px; letter-spacing: .07em; color: var(--muted); font-weight: 600; margin: 0 0 3px; }
   .pane-note { color: var(--dim); font-size: 11.5px; margin: 0 0 18px; }
-  .verdict { font-size: 14px; font-weight: 600; margin: 0 0 22px; }
-  .verdict .you { color: var(--attention); }
-  .section { display: flex; align-items: baseline; gap: 8px; margin: 26px 0 12px; font-size: 11px; letter-spacing: .07em; font-weight: 600; color: var(--muted); }
+  .verdict { font-size: 14px; font-weight: 600; margin: 0 0 22px; color: var(--attention); }
+  .verdict.quiet { color: var(--text); }
+  .section { display: flex; align-items: baseline; gap: 8px; margin: 26px 0 14px; font-size: 11px; letter-spacing: .07em; font-weight: 600; color: var(--muted); }
   .section .count { font-size: 10.5px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text2); letter-spacing: 0; }
+  .state-h { font-size: 11px; letter-spacing: .07em; color: var(--dim); font-weight: 600; margin: 30px 0 10px; }
 
-  /* ── today's RunningCard, unchanged ─────────────────────────────── */
+  /* ── today's RunningCard (unchanged) ── */
   .card { position: relative; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--card);
-          padding: 12px 16px 14px; box-shadow: 0 1px 2px rgb(0 0 0 / .3); cursor: pointer; transition: transform .18s ease, box-shadow .18s ease; }
+          padding: 14px 16px; box-shadow: 0 1px 2px rgb(0 0 0 / .3); cursor: pointer; transition: transform .18s ease, box-shadow .18s ease, border-color .3s ease; }
   .card:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgb(0 0 0 / .45); }
   .card.you { border-color: color-mix(in srgb, var(--attention) 55%, var(--border)); }
   .card.you::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--attention); }
@@ -44,34 +48,32 @@
   .live { width: 8px; height: 8px; border-radius: 50%; flex: none; animation: breathe 2.8s ease-in-out infinite; }
   @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
   .title { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .wp { display: inline-block; font-size: 11px; font-weight: 700; color: var(--text2); background: var(--chrome);
-        box-shadow: inset 0 0 0 1px var(--border); border-radius: 5px; padding: 0 5px; margin-right: 7px; line-height: 17px; vertical-align: 1px; }
-  .attempt { font-size: 11px; color: var(--dim); font-weight: 400; margin-left: 6px; }
   .pill { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
   .pill.you { background: var(--attention); color: #fff; }
   .pill.agent { color: var(--judge); background: color-mix(in srgb, var(--judge) 13%, transparent); }
   .when { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .when b { color: var(--text2); font-weight: 600; }
+  .when .y { color: var(--attention); }
   .r2 { margin-top: 6px; display: flex; gap: 14px; align-items: center; font-size: 12px; color: var(--muted); min-width: 0; }
   .r2 b { color: var(--text); font-weight: 600; }
   .carrier { font-size: 10.5px; line-height: 15px; font-weight: 600; padding: 0 6px; border-radius: 4px; white-space: nowrap; }
   .carrier.ac { color: var(--work); background: color-mix(in srgb, var(--work) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--work) 30%, transparent); }
   .carrier.ec2 { color: var(--text2); background: var(--chrome); box-shadow: inset 0 0 0 1px var(--border); }
   .host { color: var(--text2); }
-
   .track { display: grid; grid-template-columns: repeat(5, 1fr); margin: 14px 0 0; padding: 0; list-style: none; }
   .track li { position: relative; padding-top: 20px; min-width: 0; }
   .track li .seg { position: absolute; top: 5px; left: 14px; right: 2px; height: 2px; border-radius: 2px; background: var(--border); overflow: hidden; }
   .track li.passed .seg { background: color-mix(in srgb, var(--c) 45%, transparent); }
-  .track li.here .seg::after { content: ""; position: absolute; inset: 0; width: 40%; background: var(--c); opacity: .7; animation: flow 1.6s linear infinite; }
-  @keyframes flow { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  .track li.here .seg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--c) 0 40%, transparent 40%); opacity: .7; }
   .track li .st { position: absolute; top: 0; left: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 2px var(--border); }
   .track li.passed .st { background: color-mix(in srgb, var(--c) 55%, transparent); box-shadow: none; }
   .track li.here .st { background: var(--c); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 20%, transparent); }
   .track .lbl { font-size: 11px; line-height: 16px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .track li.passed .lbl { color: var(--muted); }
   .track li.here .lbl { color: var(--c); font-weight: 600; }
-  .track .sub { font-size: 11px; line-height: 16px; color: var(--text2); font-variant-numeric: tabular-nums; }
+  .track .sub { font-size: 11px; line-height: 16px; color: var(--text2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .track .sub .n { color: var(--muted); }
+  .endline { margin-top: 10px; font-size: 12px; color: var(--attention); }
   .now { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--border); display: flex; gap: 8px; align-items: baseline;
          font: 11px/16px ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); min-width: 0; }
   .now b { color: var(--text2); min-width: 36px; }
@@ -81,57 +83,53 @@
   .decide > span:first-child { flex: 1; min-width: 0; }
   .btn-y { flex: none; white-space: nowrap; font-size: 12px; font-weight: 600; color: #fff; background: var(--attention); border-radius: 6px; padding: 3px 10px; }
 
-  /* ── NEW: the plan group frame ──────────────────────────────────── */
-  .group { margin: 0 0 22px; }
-  .g-head { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; }
-  .g-icon { width: 18px; height: 18px; flex: none; border-radius: 5px; display: grid; place-items: center;
-            background: var(--chrome); box-shadow: inset 0 0 0 1px var(--border); color: var(--muted); font-size: 11px; }
-  .group.you .g-icon { color: var(--attention); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--attention) 50%, var(--border)); }
-  .g-title { font-size: 14.5px; font-weight: 650; }
+  /* ── the group frame (new, quiet) ── */
+  .group { margin: 0 0 32px; }
+  .g-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 3px; }
+  .g-head h3 { margin: 0; font-size: 14.5px; font-weight: 650; }
+  .g-kind { font-size: 11px; color: var(--muted); font-weight: 500; margin-right: 2px; }
   .g-progress { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .g-progress b { color: var(--text2); font-weight: 600; }
   .g-from { margin-left: auto; font-size: 11.5px; color: var(--dim); white-space: nowrap; }
-  .g-line { margin: 0 0 10px 28px; font-size: 12.5px; color: var(--text2); }
-  .group.you .g-line { color: var(--attention); font-weight: 600; }
-
-  /* the package graph as a strip: one node per package, arrows for "after" */
-  .graph { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 2px; margin: 0 0 12px 28px; }
-  .node { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px 0 6px; border-radius: 999px;
-          font-size: 11px; font-weight: 600; color: var(--text2); background: var(--chrome); box-shadow: inset 0 0 0 1px var(--border); }
-  .node i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
-  .node.ok i { background: var(--ok); } .node.run i { background: var(--busy); } .node.you i { background: var(--attention); }
-  .node.wait i { box-shadow: inset 0 0 0 1.5px var(--dim); }
-  .node.you { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--attention) 60%, transparent); color: var(--text); }
-  .node.wait { color: var(--dim); }
-  .arrow { color: var(--dim); font-size: 11px; padding: 0 3px; }
-  .par { color: var(--dim); font-size: 11px; padding: 0 2px; }
-
-  /* the rail: the plan's cards hang off one line */
-  .rail { position: relative; padding-left: 28px; display: flex; flex-direction: column; gap: 10px; }
-  .rail::before { content: ""; position: absolute; left: 8.5px; top: 2px; bottom: 14px; width: 1px; background: var(--border); }
-  .group.you .rail::before { background: linear-gradient(var(--border), color-mix(in srgb, var(--attention) 40%, var(--border))); }
-  .rail > * { position: relative; }
-  .rail > *::before { content: ""; position: absolute; left: -19.5px; top: 18px; width: 14px; height: 1px; background: var(--border); }
-
-  /* a package that is done: one line */
-  .done-pkg { display: flex; align-items: center; gap: 8px; padding: 6px 2px; font-size: 12.5px; color: var(--muted); }
-  .done-pkg .ck { color: var(--ok); font-weight: 700; }
-  .done-pkg .t { color: var(--text2); }
-  .done-pkg .r { margin-left: auto; color: var(--dim); font-variant-numeric: tabular-nums; }
-  /* a package not sent yet */
+  .g-line { margin: 0 0 10px; font-size: 12.5px; color: var(--text2); }
+  .rail { position: relative; padding-left: 16px; display: flex; flex-direction: column; gap: 10px; list-style: none; margin: 8px 0 0; }
+  .rail::before { content: ""; position: absolute; left: 3px; top: 4px; bottom: 16px; width: 1px; background: var(--border); }
+  .rail > li { position: relative; }
+  .rail > li::before { content: ""; position: absolute; left: -13px; top: 17px; width: 9px; height: 1px; background: var(--border); }
+  .after { font-size: 11px; color: var(--dim); font-weight: 500; margin-left: 2px; }
+  .wp { font-size: 11px; font-weight: 700; color: var(--text2); background: var(--chrome); box-shadow: inset 0 0 0 1px var(--border);
+        border-radius: 5px; padding: 0 5px; line-height: 17px; }
+  .title .wp { margin-right: 7px; vertical-align: 1px; }
+  .mark { color: var(--attention); font-weight: 700; cursor: help; }
+  .line { display: flex; align-items: center; gap: 8px; padding: 6px 8px; margin: 0 -8px; border-radius: 8px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+  .line:hover { background: var(--hover); }
+  .line .ck { color: var(--ok); font-weight: 700; width: 10px; }
+  .line .x { color: var(--error); font-weight: 700; width: 10px; }
+  .line .t { color: var(--text2); }
+  .line .r { margin-left: auto; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .ghost { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; border: 1px dashed var(--border);
-           font-size: 12.5px; color: var(--dim); }
+           font-size: 12.5px; color: var(--dim); cursor: pointer; }
+  .ghost:hover { color: var(--muted); }
   .ghost .t { color: var(--muted); }
-  .ghost .r { margin-left: auto; }
+  .ghost .r { margin-left: auto; white-space: nowrap; }
+  .ghost .r.bad { color: var(--error); }
+  .more { font-size: 12px; color: var(--muted); padding: 2px 0; cursor: pointer; }
+  .more:hover { color: var(--text2); }
+  .layers { margin: 6px 0 0; display: flex; flex-direction: column; gap: 4px; }
+  .layers div { display: flex; gap: 6px; align-items: center; font-size: 11px; color: var(--muted); }
+  .layers .n { width: 12px; color: var(--dim); }
+  .node { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px 0 6px; border-radius: 999px;
+          font-weight: 600; color: var(--text2); background: var(--chrome); box-shadow: inset 0 0 0 1px var(--border); }
+  .node i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .node.ok i { background: var(--ok); } .node.run i { background: var(--busy); } .node.wait i { box-shadow: inset 0 0 0 1.5px var(--dim); }
+  .fold { font-size: 11.5px; color: var(--dim); margin-left: 6px; cursor: pointer; }
 
-  /* done section */
   .done-row { display: flex; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text2); }
   .done-row .ck { color: var(--ok); }
   .done-row .m { color: var(--muted); font-size: 12px; }
   .done-row .r { margin-left: auto; color: var(--dim); font-size: 12px; }
 
-  /* big card fragment */
-  .big { margin-top: 56px; width: 820px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px 22px; }
+  .big { margin-top: 48px; width: 820px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px 22px; }
   .big .top { display: flex; gap: 12px; align-items: baseline; }
   .big .top b { font-size: 17px; }
   .big .top .pl { color: var(--muted); font-size: 12px; }
@@ -141,239 +139,42 @@
   .tries-h { font-size: 11px; letter-spacing: .07em; color: var(--muted); font-weight: 600; margin: 0 0 6px; }
   .try { display: grid; grid-template-columns: 70px 1fr 140px; gap: 10px; color: var(--muted); font-size: 12.5px; padding: 6px 0; border-top: 1px solid var(--border); }
   .try.cur { color: var(--text); }
-  .notes { margin-top: 40px; max-width: 1240px; color: var(--muted); font-size: 12px; }
+  .notes { margin-top: 36px; max-width: 1240px; color: var(--muted); font-size: 12px; }
   .notes b { color: var(--text2); }
 </style>
 </head>
 <body>
 
-<h1>Runs 按任务分组 — mock r2</h1>
-<p class="lede">运行中单子的可视化完全保留（卡片、五站进度条和流动段、阶段 "REVIEW 4/7"、等宽字体的"现在在做"行、等你时的琥珀色竖条和决定条）。
-新加的只是外面那层：一件事一个组头（名字 · 一个进度数 · 包的依赖图），一条竖线把这件事的卡片串在一起。做完的包收成一行，没派的包是虚线占位，重试过的包只显示最新一次。零散单照旧单独一张卡。</p>
+<h1>Runs 按任务分组 — mock r3</h1>
+<p class="lede">卡片是今天的 RunningCard，原样（进度条当前站后面那段是静止的填充，不动）。新加的只有组框，而且保持安静：标题、一个进度数、
+一句只说卡片看不出来的事（不用琥珀色）。组身是按依赖顺序的列表，要你的那张卡在最前；做完的包一行，没派的包是虚线，每项写它等谁（← W1）。
+计数按"件"：一个组或一个零散单算一件。</p>
 
 <div class="panes">
-
-<!-- ═════════════ Canvas Runs (this session) ═════════════ -->
 <div>
   <div class="pane-title">CANVAS · RUNS（本会话）</div>
-  <div class="pane-note">窄栏：卡片和今天一样宽，组头和竖线占左边 28px。</div>
-
-  <div class="verdict"><span class="you">1 件事要你决定</span> · 2 件在跑，Swarm 跟着</div>
-
+  <div class="pane-note">窄栏，组身缩进 16px。</div>
+  <div class="verdict">1 件事要你决定 · 另外 2 件在跑，Swarm 跟着</div>
   <div class="section">RUNNING <span class="count">3</span></div>
-
-  <!-- group: needs you -->
-  <div class="group you">
-    <div class="g-head"><span class="g-icon">◆</span><span class="g-title">Pollinate 发版</span><span class="g-progress"><b>1/3</b> 完成 · 1h12m</span></div>
-    <div class="g-line">W2 等你选：字体托管走 A 还是 B</div>
-    <div class="graph">
-      <span class="node ok"><i></i>W1</span><span class="par">∥</span>
-      <span class="node you"><i></i>W2</span><span class="arrow">→</span>
-      <span class="node wait"><i></i>W3</span>
-    </div>
-    <div class="rail">
-      <div class="card you">
-        <div class="r1"><span class="live" style="background:var(--attention)"></span>
-          <span class="title"><span class="wp">W2</span>字体下载卡死</span>
-          <span class="pill you">等你选方案</span>
-          <span class="when">11/30 16:04 · <b>在跑 38 分钟</b></span></div>
-        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ac">Elastic</span> <span class="host">elastic</span></span></div>
-        <ol class="track" style="--c:var(--attention)">
-          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
-          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">等你选</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
-          <li><span class="st"></span><div class="lbl">判定</div></li>
-        </ol>
-        <div class="decide"><span>字体托管：A 随包附带 · B 首次使用时下载</span><span class="btn-y">打开卡片</span></div>
-      </div>
-      <div class="done-pkg"><span class="ck">✓</span><span class="wp">W1</span><span class="t">JS deck 导入修复</span><span class="r">已落地 · 42 分钟</span></div>
-      <div class="ghost"><span class="wp">W3</span><span class="t">发版说明</span><span class="r">等 W2</span></div>
-    </div>
-  </div>
-
-  <!-- group: moving -->
-  <div class="group">
-    <div class="g-head"><span class="g-icon">◆</span><span class="g-title">信任边界 r6</span><span class="g-progress"><b>1/3</b> 完成 · 3h05m</span></div>
-    <div class="g-line">W1 在 BUILD（EC2，第 3 次）· W3 在 REVIEW</div>
-    <div class="graph">
-      <span class="node ok"><i></i>W0</span><span class="par">∥</span>
-      <span class="node run"><i></i>W1</span><span class="par">∥</span>
-      <span class="node run"><i></i>W3</span>
-    </div>
-    <div class="rail">
-      <div class="card">
-        <div class="r1"><span class="live" style="background:var(--busy)"></span>
-          <span class="title"><span class="wp">W1</span>调用者凭证，只记日志<span class="attempt">第 3 次</span></span>
-          <span class="pill agent">Swarm 跟着</span>
-          <span class="when">17:20 · <b>在跑 12 分钟</b></span></div>
-        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ec2">EC2</span> <span class="host">xg-swarm-remote-demo</span></span></div>
-        <ol class="track" style="--c:var(--busy)">
-          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
-          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">BUILD 4/7</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
-          <li><span class="st"></span><div class="lbl">判定</div></li>
-        </ol>
-        <div class="now"><b>Edit</b><span>backend/middleware/caller_identity.py</span></div>
-      </div>
-      <div class="card">
-        <div class="r1"><span class="live" style="background:var(--busy)"></span>
-          <span class="title"><span class="wp">W3</span>关卡读系统记录</span>
-          <span class="pill agent">Swarm 跟着</span>
-          <span class="when">14:12 · <b>在跑 3h05m</b></span></div>
-        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ac">Elastic</span> <span class="host">elastic</span></span></div>
-        <ol class="track" style="--c:var(--busy)">
-          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
-          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">REVIEW 5/7</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
-          <li><span class="st"></span><div class="lbl">判定</div></li>
-        </ol>
-        <div class="now"><b>Bash</b><span>pytest tests/test_permission_restart.py -q</span></div>
-      </div>
-      <div class="done-pkg"><span class="ck">✓</span><span class="wp">W0</span><span class="t">拒绝跨站写请求</span><span class="r">已落地 · 42 分钟</span></div>
-    </div>
-  </div>
-
-  <!-- a loose run: today's card alone -->
-  <div class="card">
-    <div class="r1"><span class="live" style="background:var(--busy)"></span>
-      <span class="title">查 Elastic 丢结果、诊断看不到日志</span>
-      <span class="pill agent">Swarm 跟着</span>
-      <span class="when">17:20 · <b>在跑 12 分钟</b></span></div>
-    <div class="r2"><span><b>SwarmAI</b> · research</span><span><span class="carrier ac">Elastic</span> <span class="host">elastic</span></span></div>
-    <ol class="track" style="--c:var(--busy)">
-      <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
-      <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">native</div></li>
-      <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
-      <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
-      <li><span class="st"></span><div class="lbl">判定</div></li>
-    </ol>
-    <div class="now"><b>Read</b><span>backend/core/hive_diagnostics.py</span></div>
-  </div>
-
+  <div id="canvas"></div>
   <div class="section">最近完成 <span class="count">2</span></div>
   <div class="done-row"><span class="ck">✓</span>Bots 全功能落地<span class="m">· 4 个包</span><span class="r">2 小时前</span></div>
   <div class="done-row"><span class="ck">✓</span>Feature map 不再作为放置条件<span class="r">5 小时前</span></div>
 </div>
 
-<!-- ═════════════ Swarm Out panel (every session) ═════════════ -->
 <div>
-  <div class="pane-title">SWARM OUT 面板（所有会话）</div>
-  <div class="pane-note">宽栏：同样的组和卡片，组头右边浅色写派单会话；Swarm Run 也是一组。</div>
-
-  <div class="verdict"><span class="you">1 件事要你决定</span> · 4 件在跑</div>
-
-  <div class="section">RUNNING <span class="count">4</span></div>
-
-  <div class="group you">
-    <div class="g-head"><span class="g-icon">◆</span><span class="g-title">Pollinate 发版</span><span class="g-progress"><b>1/3</b> 完成 · 1h12m</span><span class="g-from">来自「Pollinate 发版阻断项」</span></div>
-    <div class="g-line">W2 等你选：字体托管走 A 还是 B</div>
-    <div class="graph">
-      <span class="node ok"><i></i>W1</span><span class="par">∥</span>
-      <span class="node you"><i></i>W2</span><span class="arrow">→</span>
-      <span class="node wait"><i></i>W3</span>
-    </div>
-    <div class="rail">
-      <div class="card you">
-        <div class="r1"><span class="live" style="background:var(--attention)"></span>
-          <span class="title"><span class="wp">W2</span>字体下载卡死</span>
-          <span class="pill you">等你选方案</span>
-          <span class="when">11/30 16:04 · <b>在跑 38 分钟</b></span></div>
-        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ac">Elastic</span> <span class="host">elastic</span></span></div>
-        <ol class="track" style="--c:var(--attention)">
-          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
-          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">等你选</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
-          <li><span class="st"></span><div class="lbl">判定</div></li>
-        </ol>
-        <div class="decide"><span>字体托管：A 随包附带 · B 首次使用时下载</span><span class="btn-y">打开卡片</span></div>
-      </div>
-      <div class="done-pkg"><span class="ck">✓</span><span class="wp">W1</span><span class="t">JS deck 导入修复</span><span class="r">已落地 · 42 分钟</span></div>
-      <div class="ghost"><span class="wp">W3</span><span class="t">发版说明</span><span class="r">等 W2</span></div>
-    </div>
-  </div>
-
-  <div class="group">
-    <div class="g-head"><span class="g-icon">◆</span><span class="g-title">信任边界 r6</span><span class="g-progress"><b>1/3</b> 完成 · 3h05m</span><span class="g-from">来自 本会话</span></div>
-    <div class="g-line">W1 在 BUILD（EC2，第 3 次）· W3 在 REVIEW</div>
-    <div class="graph">
-      <span class="node ok"><i></i>W0</span><span class="par">∥</span>
-      <span class="node run"><i></i>W1</span><span class="par">∥</span>
-      <span class="node run"><i></i>W3</span>
-    </div>
-    <div class="rail">
-      <div class="card">
-        <div class="r1"><span class="live" style="background:var(--busy)"></span>
-          <span class="title"><span class="wp">W1</span>调用者凭证，只记日志<span class="attempt">第 3 次</span></span>
-          <span class="when">17:20 · <b>在跑 12 分钟</b></span></div>
-        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ec2">EC2</span> <span class="host">xg-swarm-remote-demo</span></span></div>
-        <ol class="track" style="--c:var(--busy)">
-          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
-          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">BUILD 4/7</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
-          <li><span class="st"></span><div class="lbl">判定</div></li>
-        </ol>
-        <div class="now"><b>Edit</b><span>backend/middleware/caller_identity.py</span></div>
-      </div>
-      <div class="card">
-        <div class="r1"><span class="live" style="background:var(--busy)"></span>
-          <span class="title"><span class="wp">W3</span>关卡读系统记录</span>
-          <span class="when">14:12 · <b>在跑 3h05m</b></span></div>
-        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ac">Elastic</span> <span class="host">elastic</span></span></div>
-        <ol class="track" style="--c:var(--busy)">
-          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
-          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">REVIEW 5/7</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
-          <li><span class="st"></span><div class="lbl">判定</div></li>
-        </ol>
-        <div class="now"><b>Bash</b><span>pytest tests/test_permission_restart.py -q</span></div>
-      </div>
-      <div class="done-pkg"><span class="ck">✓</span><span class="wp">W0</span><span class="t">拒绝跨站写请求</span><span class="r">已落地 · 42 分钟</span></div>
-    </div>
-  </div>
-
-  <div class="group">
-    <div class="g-head"><span class="g-icon">◇</span><span class="g-title">Swarm Run · 系统性能根治</span><span class="g-progress"><b>2/4</b> 完成 · 3h20m</span><span class="g-from">来自「系统性能体检」</span></div>
-    <div class="g-line">W3 在 TEST · W4 等 W3</div>
-    <div class="graph">
-      <span class="node ok"><i></i>W1</span><span class="par">∥</span>
-      <span class="node ok"><i></i>W2</span><span class="arrow">→</span>
-      <span class="node run"><i></i>W3</span><span class="arrow">→</span>
-      <span class="node wait"><i></i>W4</span>
-    </div>
-    <div class="rail">
-      <div class="card">
-        <div class="r1"><span class="live" style="background:var(--busy)"></span>
-          <span class="title"><span class="wp">W3</span>技能清单瘦身</span>
-          <span class="when">16:40 · <b>在跑 52 分钟</b></span></div>
-        <div class="r2"><span><b>SwarmAI</b> · code-change</span><span><span class="carrier ac">Elastic</span> <span class="host">elastic</span></span></div>
-        <ol class="track" style="--c:var(--busy)">
-          <li class="passed"><span class="seg"></span><span class="st"></span><div class="lbl">已派出</div></li>
-          <li class="here"><span class="seg"></span><span class="st"></span><div class="lbl">在 Hive 上</div><div class="sub">TEST 6/7</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">回传</div></li>
-          <li><span class="seg"></span><span class="st"></span><div class="lbl">落地</div></li>
-          <li><span class="st"></span><div class="lbl">判定</div></li>
-        </ol>
-        <div class="now"><b>Bash</b><span>npx vitest run src/components/skills</span></div>
-      </div>
-      <div class="done-pkg"><span class="ck">✓</span><span class="wp">W1</span><span class="t">pre_send 热路径 312ms → 24ms</span><span class="r">已落地</span></div>
-      <div class="done-pkg"><span class="ck">✓</span><span class="wp">W2</span><span class="t">死代码清理</span><span class="r">已落地</span></div>
-      <div class="ghost"><span class="wp">W4</span><span class="t">回归测量</span><span class="r">等 W3</span></div>
-    </div>
-  </div>
+  <div class="pane-title">SWARM OUT 面板（所有会话）· 和组的其他状态</div>
+  <div class="pane-note">宽栏：组头右边浅色写派单会话；顶部那一句总面板也显示，区块标题不再写"N 个等你"。</div>
+  <div class="verdict">1 件事要你决定 · 另外 4 件在跑</div>
+  <div class="section">RUNNING <span class="count">5</span></div>
+  <div id="panel"></div>
 </div>
 </div>
 
-<!-- ═════════════ big card: earlier attempts ═════════════ -->
 <div class="big">
   <div class="top">
-    <b><span class="wp" style="font-size:12px">W1</span>调用者凭证，只记日志</b><span class="pl">信任边界 r6</span>
-    <span class="walk">第 2 / 3 单 <span class="kb" title="上一单 (K)">‹</span><span class="kb" title="下一单 (J)">›</span></span>
+    <b><span class="wp" style="font-size:12px;margin-right:8px">W1</span>调用者凭证，只记日志</b><span class="pl">信任边界 r6</span>
+    <span class="walk">信任边界 r6 · W1 · 2 / 5 <span class="kb" title="上一单 (K)">‹</span><span class="kb" title="下一单 (J)">›</span></span>
   </div>
   <div class="stub">（这里是今天的大卡：阶段条、验收、命令，不变）</div>
   <div class="tries-h">这个包的尝试</div>
@@ -383,9 +184,83 @@
 </div>
 
 <div class="notes">
-  <b>设计取舍：</b>每件事只有一处突出（组头那一行：要你就琥珀色，否则写卡在哪）；进度只用一个数（1/3）；依赖图只用一行小节点（∥ 互不等，→ 等前一个）；
-  组和组之间用留白分开，组内用一条竖线串起，不再套一层框。卡片本身一个像素都不改。
+  <b>取舍：</b>要你的事只由卡片自己说（琥珀竖条、决定条），组框不用琥珀色；进度只有组头一个数；依赖写在每一项上（← W1），组头不再画一行依赖图，
+  只有整组收起时才显示 PlanView 式的按层小图。J / K 按面板上看到的顺序走（要你的组先，再到零散单），做完的包不在走法里。
 </div>
 
+<script>
+const ST = ['已派出', '在 Hive 上', '回传', '落地', '判定'];
+function track(at, c, sub) {
+  return `<ol class="track" style="--c:${c}">` + ST.map((s, i) => {
+    const cls = i < at ? 'passed' : i === at ? 'here' : '';
+    return `<li class="${cls}">${i < 4 ? '<span class="seg"></span>' : ''}<span class="st"></span><div class="lbl">${s}</div>${i === at && sub ? `<div class="sub">${sub}</div>` : ''}</li>`;
+  }).join('') + '</ol>';
+}
+function card(o) {
+  const c = o.you ? 'var(--attention)' : o.agent ? 'var(--judge)' : 'var(--busy)';
+  const pill = o.you ? `<span class="pill you">${o.you}</span>` : o.follows ? '<span class="pill agent">Swarm 跟着</span>' : o.agentPill ? '<span class="pill agent">agent 在判</span>' : '';
+  const title = (o.wp ? `<span class="wp">${o.wp}</span>` : '') + o.title + (o.after ? ` <span class="after">← ${o.after}</span>` : '') + (o.mark ? ` <span class="mark" title="${o.mark}">!</span>` : '');
+  const when = o.waitYou ? `${o.at} · <b>干了 ${o.worked} 分钟</b> · <span class="y">等你 ${o.waitYou}</span>` : `${o.at} · <b>在跑 ${o.min}</b>`;
+  return `<div class="card ${o.you ? 'you' : ''}">
+    <div class="r1"><span class="live" style="background:${c}"></span><span class="title">${title}</span>${pill}<span class="when">${when}</span></div>
+    <div class="r2"><span><b>SwarmAI</b> · ${o.mode || 'code-change'}</span><span><span class="carrier ${o.ec2 ? 'ec2' : 'ac'}">${o.ec2 ? 'EC2' : 'Elastic'}</span> <span class="host">${o.ec2 ? 'xg-swarm-remote-demo' : 'elastic'}</span></span></div>
+    ${track(o.station ?? 1, c, o.sub)}
+    ${o.endline ? `<div class="endline">${o.endline}</div>` : ''}
+    ${o.decide ? `<div class="decide"><span>${o.decide}</span><span class="btn-y">打开卡片</span></div>` : o.now ? `<div class="now"><b>${o.now[0]}</b><span>${o.now[1]}</span></div>` : ''}
+  </div>`;
+}
+const done = (wp, t, r, after) => `<div class="line" role="button" tabindex="0"><span class="ck">✓</span><span class="wp">${wp}</span><span class="t">${t}</span>${after ? `<span class="after">← ${after}</span>` : ''}<span class="r">${r}</span></div>`;
+const closed = (wp, t, r) => `<div class="line" role="button" tabindex="0"><span class="x">–</span><span class="wp">${wp}</span><span class="t">${t}</span><span class="r">${r}</span></div>`;
+const ghost = (wp, t, r, bad) => `<div class="ghost" role="button" tabindex="0"><span class="wp">${wp}</span><span class="t">${t}</span><span class="r ${bad ? 'bad' : ''}">${r}</span></div>`;
+function group(g) {
+  return `<section class="group">
+    <div class="g-head"><h3>${g.kind ? `<span class="g-kind">${g.kind}</span>` : ''}${g.title}</h3><span class="g-progress"><b>${g.progress}</b> 完成 · ${g.chain}</span>${g.folded ? '<span class="fold">展开</span>' : ''}${g.from ? `<span class="g-from">来自${g.from}</span>` : ''}</div>
+    ${g.line ? `<div class="g-line">${g.line}</div>` : ''}
+    ${g.folded ? g.layers : `<ul class="rail" role="list">${g.items.map((x) => `<li>${x}</li>`).join('')}</ul>`}
+  </section>`;
+}
+
+const pollinate = (from) => group({ title: 'Pollinate 发版', progress: '1/3', chain: '1h12m', from, line: 'W3 等 W2', items: [
+  card({ wp: 'W2', title: '字体下载卡死', you: '等你选方案', at: '16:04', worked: 31, waitYou: '7 分钟', sub: '等你选', decide: '字体托管：A 随包附带 · B 首次使用时下载' }),
+  done('W1', 'JS deck 导入修复', '用了 42 分钟 · 40 分钟前'),
+  ghost('W3', '发版说明', '← W2 · 等 W2'),
+]});
+const trust = (from, follows) => group({ title: '信任边界 r6', progress: '1/3', chain: '3h05m', from, line: '', items: [
+  done('W0', '拒绝跨站写请求', '用了 42 分钟 · 3 小时前'),
+  card({ wp: 'W1', title: '调用者凭证，只记日志', follows, ec2: true, at: '17:20', min: '12 分钟', sub: 'BUILD 4/7 <span class="n">· 第 3 次</span>', now: ['Edit', 'backend/middleware/caller_identity.py'] }),
+  card({ wp: 'W3', title: '关卡读系统记录', follows, ec2: true, at: '17:43', min: '18 分钟', sub: 'PLAN 2/7 <span class="n">· 第 2 次</span>', now: ['Bash', 'pytest tests/test_permission_restart.py -q'] }),
+]});
+const loose = (follows) => card({ title: '查 Elastic 丢结果、诊断看不到日志', follows, mode: 'research', at: '17:22', min: '14 分钟', sub: 'native', now: ['Read', 'backend/core/hive_diagnostics.py'] });
+
+document.getElementById('canvas').innerHTML = pollinate() + trust('', true) + loose(true);
+
+document.getElementById('panel').innerHTML =
+  pollinate('「Pollinate 发版阻断项」') +
+  trust(' 本会话') +
+  `<div class="state-h">状态：有包可以派了却没派、有包关掉了、有包先于上游派出</div>` +
+  group({ kind: 'Swarm Run', title: '系统性能根治', progress: '2/5', chain: '3h20m', from: '「系统性能体检」',
+    line: 'W4 可以派了 · 等 agent 派出 · W5 的上游 W3 已关闭', items: [
+      done('W1', 'pre_send 热路径 312ms → 24ms', '用了 55 分钟 · 2 小时前'),
+      done('W2', '死代码清理', '用了 31 分钟 · 1 小时前'),
+      closed('W3', '技能清单瘦身 ← W1', '会话停了，没有交回结果 · 20 分钟前'),
+      card({ wp: 'W6', title: '回归测量', after: 'W2', mark: '先于上游 W4 派出', at: '17:30', min: '22 分钟', sub: 'TEST 6/7', now: ['Bash', 'python scripts/perf_probe.py --rounds 5'] }),
+      ghost('W4', '启动时预热', '← W2 · 可以派了'),
+      ghost('W5', '技能索引懒加载', '← W3 · 上游 W3 已关闭', true),
+  ]}) +
+  `<div class="state-h">状态：只在等 agent 的组（不排到前面，组框不变色）</div>` +
+  group({ title: 'Bots 权限阶梯', progress: '2/3', chain: '58m', from: '「Bots 全功能」', line: '', items: [
+      card({ wp: 'W3', title: '常发不改的回复升为自动发', agentPill: true, agent: true, at: '16:50', min: '58 分钟', station: 4, sub: 'agent 在判' }),
+      done('W1', '回复分级', '用了 24 分钟 · 1 小时前'),
+      done('W2', '自动发的撤回窗口', '用了 19 分钟 · 1 小时前'),
+  ]}) +
+  `<div class="state-h">状态：包多、整组收起（没有要你的事）</div>` +
+  group({ title: 'i18n 覆盖率补齐', progress: '5/12', chain: '2h40m', from: '「i18n 清理」', folded: true,
+    line: '3 单在跑 · 4 个等 W6',
+    layers: `<div class="layers">
+      <div><span class="n">1</span>${['W1','W2','W3','W4','W5'].map((w) => `<span class="node ok"><i></i>${w}</span>`).join('')}</div>
+      <div><span class="n">2</span>${['W6','W7','W8'].map((w) => `<span class="node run"><i></i>${w}</span>`).join('')}</div>
+      <div><span class="n">3</span>${['W9','W10','W11','W12'].map((w) => `<span class="node wait"><i></i>${w}</span>`).join('')}</div>
+    </div>` });
+</script>
 </body>
 </html>
