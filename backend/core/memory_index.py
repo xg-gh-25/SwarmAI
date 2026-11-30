@@ -742,13 +742,12 @@ def extract_body_without_index(content: str) -> str:
 # ── Temporal Validity (P2) ───────────────────────────────────────────
 # HTML comment metadata on MEMORY.md entries:
 #   <!-- valid_from: YYYY-MM-DD | superseded_by: KEY | confidence: high -->
-# Superseded entries score 0.1x weight in recall scoring.
+# A superseded entry's text is stripped before recall scoring
+# (_strip_superseded_entries).
 
 _TEMPORAL_RE = re.compile(
     r"<!--\s*valid_from:\s*(\S+)\s*\|\s*superseded_by:\s*(\S+)\s*\|\s*confidence:\s*(\S+)\s*-->"
 )
-
-SUPERSEDED_WEIGHT = 0.1  # Score weight for superseded entries
 
 
 def parse_temporal_metadata(text: str) -> Optional[dict]:
