@@ -20,8 +20,10 @@ outputs of design section 13.2:
 Fonts: the first time a remote stylesheet (a web-font CSS) is linked, the CSS
 and its font files are downloaded into the font cache
 (``~/.swarm-ai/cache/fonts/``, or ``$POLLINATE_FONT_CACHE``) and rewritten to
-local files. Later renders read the cache. Only https URLs on public addresses
-are fetched. During capture the browser may load nothing but the rendered file
+local files. Later renders read the cache. The font files are fetched
+concurrently, and each is kept as soon as it is complete, so a render that is
+killed part way (a time cap) leaves its finished files and the next render
+fetches only the rest. Only https URLs on public addresses are fetched. During capture the browser may load nothing but the rendered file
 and ``data:`` URLs; every other request is blocked and reported.
 
 The renderer also measures each slide with a probe (``PROBE_JS`` from
@@ -47,6 +49,7 @@ import argparse
 import base64
 import hashlib
 import html
+import http.client
 import html.parser
 import ipaddress
 import json
@@ -69,7 +72,17 @@ from io import BytesIO
 from pathlib import Path
 
 MAX_DOWNLOAD = 20 * 1024 * 1024
-DOWNLOAD_TIMEOUT = 20
+DOWNLOAD_TIMEOUT = 20          # seconds one connect or read may wait (the socket timeout)
+# Hang guards for the font cache, far above a normal fetch (a real deck linking 5 families,
+# CJK included, needs 331 files: 7.8 s with the pool below). The socket timeout alone does
+# not end a server that keeps sending a byte now and then, so one file also has a wall
+# clock, and all the files of one stylesheet have one together.
+FONT_FILE_DEADLINE_S = 120
+FONT_FETCH_TOTAL_S = 600
+FONT_FETCH_WORKERS = 8         # font files of one stylesheet downloaded at the same time
+FONT_PROGRESS_MIN = 8          # more files than this to download: one progress line on stderr
+STALE_TMP_S = 3600             # a temporary download this old belongs to a run that was killed
+_READ_CHUNK = 1 << 16
 NAV_TIMEOUT_MS = 60_000
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -178,19 +191,37 @@ class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def http_get(url: str) -> bytes:
-    """GET an https URL after the address check, with size and time limits."""
+    """GET an https URL after the address check, with size and time limits.
+
+    The body must be complete: a connection that closes before ``Content-Length`` bytes
+    arrived is an error (urllib's ``read`` returns the short body without one), so a cut
+    off download is never kept as a whole file.
+    """
     validate_url(url)
     opener = urllib.request.build_opener(_CheckedRedirect())
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
+    deadline = time.monotonic() + FONT_FILE_DEADLINE_S
+    chunks: list = []
+    size = 0
     try:
         # The URL is https and its host was checked above (and on every redirect).
         with opener.open(req, timeout=DOWNLOAD_TIMEOUT) as resp:  # nosec B310
-            data = resp.read(MAX_DOWNLOAD + 1)
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+            expected = (resp.headers.get("Content-Length") or "").strip()
+            while True:
+                chunk = resp.read(min(_READ_CHUNK, MAX_DOWNLOAD + 1 - size))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+                if size > MAX_DOWNLOAD:
+                    raise FetchError(f"{url} is larger than {MAX_DOWNLOAD // (1024 * 1024)} MB")
+                if time.monotonic() > deadline:
+                    raise FetchError(f"download of {url} did not finish in {FONT_FILE_DEADLINE_S}s")
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
         raise FetchError(f"download failed for {url}: {exc}") from None
-    if len(data) > MAX_DOWNLOAD:
-        raise FetchError(f"{url} is larger than {MAX_DOWNLOAD // (1024 * 1024)} MB")
-    return data
+    if expected.isdigit() and int(expected) != size:
+        raise FetchError(f"download of {url} was cut off: {size} of {expected} bytes arrived")
+    return b"".join(chunks)
 
 
 def _app_data_dir() -> Path:
@@ -208,12 +239,142 @@ def _cache_key(url: str) -> str:
     return hashlib.sha256(url.encode("utf-8")).hexdigest()[:32]
 
 
+def _file_ext(url: str) -> str:
+    ext = os.path.splitext(urllib.parse.urlsplit(url).path)[1].lower()
+    return ext if re.fullmatch(r"\.[a-z0-9]{1,6}", ext or "") else ".bin"
+
+
+def _store_path(url: str) -> Path:
+    """Where one remote file is kept: ``<cache>/files/<key><ext>``, the same for every
+    stylesheet and every local stylesheet that names it."""
+    return font_cache_dir() / "files" / f"{_cache_key(url)}{_file_ext(url)}"
+
+
+def cached_remote_file(url: str) -> Path:
+    """The cached copy of one remote file (a font file); downloaded the first time.
+
+    The file is written to a temporary name and renamed when complete, so a download that
+    is cut off or killed never leaves a file under its final name, and two renders that
+    fetch the same file at once both end with a complete one. Files in the cache are never
+    written in place (stylesheet entries hard-link them).
+    """
+    path = _store_path(url)
+    if path.is_file():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = http_get(url)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    except OSError:
+        Path(tmp).unlink(missing_ok=True)
+        if not path.is_file():      # another render did not write it either
+            raise
+    return path
+
+
+def _sweep_stale(root: Path) -> None:
+    """Remove temporary downloads and entry folders a killed render left (older than
+    STALE_TMP_S, so a render running now keeps its own)."""
+    cutoff = time.time() - STALE_TMP_S
+    for folder in (root, root / "files"):
+        try:
+            leftovers = [p for p in folder.glob(".tmp-*") if p.lstat().st_mtime < cutoff]
+        except OSError:
+            continue
+        for p in leftovers:
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                p.unlink(missing_ok=True)
+
+
+def _fetch_files(css_url: str, urls: list) -> dict:
+    """Every file of a stylesheet in the per-file store: {url: path}.
+
+    Files already in the store are not fetched again (a render that was killed keeps what
+    it finished). The others are downloaded FONT_FETCH_WORKERS at a time, each kept as soon
+    as it is complete. On the first failure, or when FONT_FETCH_TOTAL_S has passed, no
+    further file is started and FetchError names the file. The download threads are daemon
+    threads: one still running then ends on its own (and is kept when it completes) or with
+    the process, which never waits for it.
+    """
+    stored = {u: _store_path(u) for u in urls if _store_path(u).is_file()}
+    missing = [u for u in urls if u not in stored]
+    if not missing:
+        return stored
+    if len(missing) > FONT_PROGRESS_MIN:
+        print(f"work_render: fetching {len(missing)} font files of {css_url} "
+              f"({len(stored)} already in the cache)", file=sys.stderr, flush=True)
+    deadline = time.monotonic() + FONT_FETCH_TOTAL_S
+    todo: queue.Queue = queue.Queue()
+    for u in missing:
+        todo.put(u)
+    done: queue.Queue = queue.Queue()
+    started: list = []
+    stop = threading.Event()
+
+    def worker() -> None:
+        while not stop.is_set():
+            try:
+                u = todo.get_nowait()
+            except queue.Empty:
+                return
+            started.append(u)
+            try:
+                done.put((u, cached_remote_file(u), None))
+            except Exception as exc:  # noqa: BLE001 - reported to the caller as FetchError
+                done.put((u, None, exc))
+
+    for _ in range(min(FONT_FETCH_WORKERS, len(missing))):
+        threading.Thread(target=worker, name="pollinate-font", daemon=True).start()
+    unfinished = set(missing)
+    try:
+        while unfinished:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                waiting = min((u for u in started if u in unfinished), key=missing.index,
+                              default=min(unfinished, key=missing.index))
+                raise FetchError(
+                    f"the font files of {css_url} did not finish in {FONT_FETCH_TOTAL_S}s "
+                    f"(still downloading {waiting}); {len(stored)} of {len(urls)} are in the "
+                    "cache and the next render fetches only the rest")
+            try:
+                url, path, exc = done.get(timeout=left)
+            except queue.Empty:
+                continue
+            unfinished.discard(url)
+            if exc is None:
+                stored[url] = path
+                continue
+            reason = str(exc) if isinstance(exc, FetchError) else f"{type(exc).__name__}: {exc}"
+            raise FetchError(
+                f"font file {url} of {css_url} could not be fetched: {reason}; "
+                f"{len(stored)} of {len(urls)} files are in the cache and the next render "
+                "fetches only the rest")
+    finally:
+        stop.set()
+    return stored
+
+
+def _link_or_copy(src: Path, dest: Path) -> None:
+    try:
+        os.link(src, dest)
+    except OSError:                 # no hard links here (another file system, FAT, ...)
+        shutil.copyfile(src, dest)
+
+
 def cached_remote_css(url: str) -> Path:
     """Return the cached, local copy of a remote stylesheet; download it the first time.
 
     The cache entry is ``<cache>/<key>/style.css`` with every ``url()`` rewritten
-    to a file next to it, plus ``source.json``. An entry is written to a temporary
-    folder first and renamed when complete, so a failed download leaves nothing.
+    to a file next to it, plus ``source.json``. The files are downloaded concurrently
+    into the per-file store (``_fetch_files``), each kept as soon as it is complete, so a
+    render that is killed or fails part way leaves its finished files and the next one
+    fetches only the rest. The entry is built in a temporary folder from those files and
+    renamed when complete: it exists only with every file it names.
     """
     root = font_cache_dir()
     entry = root / _cache_key(url)
@@ -221,26 +382,25 @@ def cached_remote_css(url: str) -> Path:
     if css_path.is_file():
         return css_path
     root.mkdir(parents=True, exist_ok=True)
+    _sweep_stale(root)
     css = http_get(url).decode("utf-8", "replace")
+    files: dict = {}                # absolute url -> name in the entry, in stylesheet order
+
+    def repl(m: re.Match) -> str:
+        ref = m.group("u").strip()
+        if not ref or ref.startswith(("data:", "#")):
+            return m.group(0)
+        absolute = urllib.parse.urljoin(url, ref)
+        if absolute not in files:
+            files[absolute] = f"{len(files):03d}-{_cache_key(absolute)[:12]}{_file_ext(absolute)}"
+        return f'url("{files[absolute]}")'
+
+    local_css = _CSS_URL_RE.sub(repl, css)
+    stored = _fetch_files(url, list(files))
     tmp = Path(tempfile.mkdtemp(prefix=".tmp-", dir=root))
     try:
-        files = {}
-
-        def repl(m: re.Match) -> str:
-            ref = m.group("u").strip()
-            if not ref or ref.startswith(("data:", "#")):
-                return m.group(0)
-            absolute = urllib.parse.urljoin(url, ref)
-            if absolute not in files:
-                ext = os.path.splitext(urllib.parse.urlsplit(absolute).path)[1].lower()
-                if not re.fullmatch(r"\.[a-z0-9]{1,6}", ext or ""):
-                    ext = ".bin"
-                name = f"{len(files):03d}-{_cache_key(absolute)[:12]}{ext}"
-                (tmp / name).write_bytes(http_get(absolute))
-                files[absolute] = name
-            return f'url("{files[absolute]}")'
-
-        local_css = _CSS_URL_RE.sub(repl, css)
+        for absolute, name in files.items():
+            _link_or_copy(stored[absolute], tmp / name)
         (tmp / "style.css").write_text(local_css, encoding="utf-8")
         (tmp / "source.json").write_text(
             json.dumps({"url": url, "fetched": _now(), "files": files}, indent=1), encoding="utf-8")
@@ -461,23 +621,6 @@ def local_files_of(src_root: Path, source: Path) -> set:
 
 def _abs_url(ref: str) -> str:
     return "https:" + ref if ref.startswith("//") else ref
-
-
-def cached_remote_file(url: str) -> Path:
-    """Cache one remote file named directly in a local stylesheet (a font file)."""
-    root = font_cache_dir() / "files"
-    root.mkdir(parents=True, exist_ok=True)
-    ext = os.path.splitext(urllib.parse.urlsplit(url).path)[1].lower()
-    if not re.fullmatch(r"\.[a-z0-9]{1,6}", ext or ""):
-        ext = ".bin"
-    path = root / f"{_cache_key(url)}{ext}"
-    if not path.is_file():
-        data = http_get(url)
-        fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=root)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        os.replace(tmp, path)
-    return path
 
 
 def _build_tag(name: str, attrs, selfclose: bool = False) -> str:

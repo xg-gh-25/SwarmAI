@@ -1,0 +1,2 @@
+/* the test font, used by the slides built in the shadow root */
+@font-face { font-family: 'Pollinate Test Blocks'; src: url(fonts/blocks.ttf) format('truetype'); }

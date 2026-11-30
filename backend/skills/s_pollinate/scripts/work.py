@@ -13,6 +13,11 @@ Commands (design section 13.2):
   init    make a new work: folder, work.json, empty source, .gitignore, registry entry
   adopt   register a folder that already has a source; add missing slide ids
           (nothing else in the file changes) and store v001 (by the person).
+          A deck with no <section> in its source and a <script> (its slides are
+          built when the page loads, maybe in shadow DOM) is adopted as a static
+          copy: ``<name>.static.html`` next to it, made and checked slide by slide
+          by work_normalise.py, becomes the source, and the original file, never
+          changed, is recorded as ``origin`` in work.json.
           ``--kind video`` registers a video project with no versions as soon as
           it has a brief.md or storyboard.json (or a film in out/*.mp4): it is
           listed with the works, in progress until the film exists; open, cut
@@ -75,6 +80,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import work_normalise  # noqa: E402
 import work_render  # noqa: E402
 
 SCHEMA = 1
@@ -1093,12 +1099,51 @@ def cmd_adopt(args) -> int:
     root, rel, _std = src_layout(wdir, meta)
     source = root / rel
     original = source.read_bytes()
+    meta["title"] = args.title or _title_of(dec(original), wdir.name)
+    normalised = None
+    if args.kind == "deck" and _built_by_script(dec(original)):
+        # The slides exist only once a script runs: adopt a static copy (work_normalise),
+        # checked slide by slide against the page; the original stays as the origin.
+        try:
+            normalised = work_normalise.normalise(root, rel, meta["size"], meta["title"])
+        except work_normalise.NormaliseError as exc:
+            _print({"error": str(exc), "normalise": exc.report})
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        meta["origin"] = {"src": src_rel, "sha256": sha256(original), "at": now_iso(),
+                          "built_by_script": True}
+        src_rel = (Path(src_rel).parent / Path(normalised["source"]).name).as_posix()
+        meta["src"] = src_rel
+        root, rel, _std = src_layout(wdir, meta)
+        source = root / rel
+        original = source.read_bytes()
+    had_versions = (wdir / ".versions").exists()
+    try:
+        added, state, vid = _store_adopted(wdir, meta, source, rel, original)
+    except BaseException:
+        if normalised is not None and not (wdir / "work.json").exists():
+            # The adopt did not finish: what it made goes (the static copy, the snapshot it
+            # sealed), so the folder is as it was and adopt can run again.
+            source.unlink(missing_ok=True)
+            if not had_versions:
+                shutil.rmtree(wdir / ".versions", ignore_errors=True)
+        raise
+    ensure_gitignore(wdir)
+    register(wdir, meta)
+    result = {"work": str(wdir), "version": vid, "slides": state["slides"], "ids_added": added}
+    if normalised is not None:
+        result["normalised"] = normalised
+    _print(result)
+    return 0
+
+
+def _store_adopted(wdir: Path, meta: dict, source: Path, rel: str, original: bytes):
+    """Add missing slide ids, store v001 and write work.json (the adopt's own steps)."""
     added = []
-    if args.kind == "deck":
+    if meta["kind"] == "deck":
         new_text, added = add_missing_ids(dec(original), set())
         if added:
             source.write_bytes(enc(new_text))
-    meta["title"] = args.title or _title_of(dec(original), wdir.name)
     files = collect_files(wdir, meta)
     state = compute_state(meta, files, rel)
     vid = "v001"
@@ -1108,10 +1153,12 @@ def cmd_adopt(args) -> int:
     meta["current"] = vid
     meta["slides"] = state["slides"]
     save_meta(wdir, meta)
-    ensure_gitignore(wdir)
-    register(wdir, meta)
-    _print({"work": str(wdir), "version": vid, "slides": state["slides"], "ids_added": added})
-    return 0
+    return added, state, vid
+
+
+def _built_by_script(text: str) -> bool:
+    """A deck source whose slides a script builds: no top-level <section>, and a <script>."""
+    return not parse_slides(text) and work_normalise.has_script(text)
 
 
 def _entry(vid, by, scope, status, state, rel, outputs, **extra) -> dict:

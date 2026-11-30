@@ -340,6 +340,8 @@ def test_http_get_checks_redirects_and_size(monkeypatch):
         handler.redirect_request(req, None, 302, "Found", {}, "https://inside.example/secret")
 
     class Resp:
+        headers: dict = {}          # no Content-Length: the body is read until the size limit
+
         def __enter__(self):
             return self
 

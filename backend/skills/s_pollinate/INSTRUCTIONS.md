@@ -84,11 +84,22 @@ where `$SKILL_DIR` is this skill's base directory (shown when the skill loads).
 | Command | What it does |
 |---|---|
 | `work.py init --dir D --kind K --title T [--style S] [--size 1920x1080]` | Creates the folder, `work.json` and an empty source file, and registers the work |
-| `work.py adopt --dir D --kind K [--src <existing html>]` | Registers an existing work in place; adds missing slide ids; makes v001 (`by: user`) |
+| `work.py adopt --dir D --kind K [--src <existing html>]` | Registers an existing work in place; adds missing slide ids; makes v001 (`by: user`). A deck with no `<section>` in its source whose script builds the slides (exports of slide tools, shadow DOM) is adopted as a static copy, below |
 | `work.py open --dir D --scope id,id [--add N] [--remove id,id] [--note "…"] [--shared] [--mine]` | Absorbs hand edits first: if the files on disk differ from the current version, saves them as `vNNN-user` (`by: user`) and uses that as the base; records the open scope. Then copies the source into your draft (`.pollinate-draft/`; the file to edit is printed as `edit`). `--mine`: the edits on disk are yours (made before you opened); they stay in this revision, and open refuses if any falls outside the scope |
 | `work.py cut --dir D [--formats html,pdf,png,pptx] [--template T.pptx --keep-head N --base-index I --keep-tail M] [--pptx-pictures \| --pptx-editable] [--reference R] [--override id,id]` | Folds the person's edits to the source since open into your draft → render → measure → craft checks → guard (on your draft) → write a new version; updates `current`, writes the result into the source and removes the draft only if all pass; clears the open scope. A slide the person and you both changed is a conflict (exit 1, nothing written); `--override` only after the person chose your version |
 | `work.py render --dir D [--formats …]` | Renders to `out/` only; no new version. While a revision is open it renders your draft. Refused (exit 2) when the source differs from the current version and no revision is open: open first |
 | `work.py list` | Prints the registry |
+
+**A deck whose slides a script builds.** When the source has no `<section>` and has a
+`<script>`, adopt opens the page once in the renderer's Chromium, takes the slides the script
+built (from the page and its open shadow roots) and writes them as static sections, with
+their computed styles, into `<name>.static.html` next to the original: that file is the
+work's source from then on, the original stays untouched and is recorded as `origin` in
+work.json. Pictures the slides use (also ones a script named in a string) are linked by
+their path in the work, and render inlines them. Adopt renders the copy and compares it with
+the page slide by slide (`normalised.slides[].diff` in its output); when a slide differs by
+more than 0.2% of its pixels it refuses (exit 1, the slide named) and writes nothing. Tell the
+person what it names: usually a font a script adds or a file outside the work.
 
 `K` is `deck`, `poster`, `page` or `copy`. `adopt --kind video` registers a video project as soon as it has a `brief.md` or `storyboard.json` (title and size from its `storyboard.json`), so the overlay lists it in progress until its film (`out/*.mp4`) exists; open, cut and render refuse a video. Exit codes for every script: **0** passed,
 **1** a check or the guard failed (read the message, fix, cut again), **2** usage or
@@ -106,7 +117,10 @@ Node, Playwright and Chromium, installed into the app data folder on first use, 
 with the viewport set to the work's `size`; no Python Playwright is involved. The first
 time it meets a web font CSS link, it downloads the CSS and font files to
 `~/.swarm-ai/cache/fonts/` and rewrites them to local files; after that it blocks every
-network request while rendering. So keep a design system's font `<link>` in the source.
+network request while rendering. The font files download several at a time and each is
+kept as soon as it is complete, so a first render with many families (CJK needs hundreds of
+files; a line on stderr says how many) that is stopped part way resumes on the next render;
+an error names the file that failed. So keep a design system's font `<link>` in the source.
 Run `work.py` with `"$SWARM_BACKEND_BIN" py`. If the runtime cannot be installed or its
 Chromium does not start, `work.py` exits 2 and the error line says why (no network, missing
 system libraries); tell the person that reason, never install a browser with sudo.
