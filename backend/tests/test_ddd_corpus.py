@@ -516,3 +516,152 @@ def test_unreadable_doc_is_skipped_and_not_cached(ws):
     assert recall_multi._recall_ddd("pipeline worktree", P, 5) == \
         _reference_recall_ddd("pipeline worktree", P, 5)
     assert _inject()
+
+
+# ── the writer's incremental update equals a fresh build (run_48a9d664) ─────────
+
+def _reference_locator(doc: str, path: Optional[Path], text: str):
+    """Where to read a unit or a section of *doc* in full: ``<absolute path>:<line> (§
+    <section>)`` when the doc's file is known (the reader's cwd is often another repo,
+    where a bare doc name resolves to nothing), else ``<doc>#<section>``. The
+    ``path:line`` part is copyable as is into ``knowledge get``. *text* is the doc's text.
+
+    A unit is found by its first lines as a sequence (it is a contiguous run of the doc's
+    lines), searched only inside its own section (every span of that name, in file
+    order): one line alone -- ``---``, a fence, a table header, a repeated bullet --
+    also occurs elsewhere, and a whole-file search of the first line returned an earlier
+    copy, sometimes in another section. No match falls back to the heading's line."""
+    from core import memory_index
+    lines = text.splitlines()
+    spans: dict[str, list[tuple[int, int]]] = {}
+    for name, first, end in memory_index.section_spans(text):
+        spans.setdefault(name, []).append((first, end))
+
+    def locate(section: str, unit: str = "") -> str:
+        where = f"{doc}#{section}" if section else doc
+        if path is None:
+            return where
+        line = 0
+        # a unit is a contiguous run of the doc's lines: match its first lines as a
+        # sequence (one line alone repeats -- a fence, a table header)
+        want = [ln.strip() for ln in (unit or "").strip().splitlines()][:6]
+        # a unit before the first heading (section "") is searched from the top: an
+        # empty-name heading later in the doc also has section "", but the preamble
+        # comes first
+        ranges = [(0, len(lines))] if not section else spans.get(section, [])
+        if want and any(w and not recall_multi._COMMENT_LINE_RE.match(w) for w in want):
+            n = len(want)
+            line = next((i + 1 for a, b in ranges for i in range(a, max(a, b - n + 1))
+                         if all(lines[i + k].strip() == want[k] for k in range(n))), 0)
+        if not line and section in spans:
+            line = spans[section][0][0]       # the heading's own line (1-based)
+        if not line:
+            return str(path)
+        return f"{path}:{line} (§ {section})" if section else f"{path}:{line}"
+    return locate
+
+
+
+def _views_equal(a: ddd_corpus.DocCorpus, b: ddd_corpus.DocCorpus) -> None:
+    assert a.sections == b.sections
+    assert a.entries == b.entries
+    assert a.units == b.units
+    assert dict(a.unit_ranges) == dict(b.unit_ranges)
+    assert dict(a.spans) == dict(b.spans)
+    assert list(a.lines) == list(b.lines) == b.text.splitlines()
+    for name in ("section_index", "entry_index", "unit_index"):
+        x, y = getattr(a, name), getattr(b, name)
+        assert (x.lens, x.cum) == (y.lens, y.cum), name
+        assert dict(x.post) == dict(y.post), name
+    for q in QUERIES:
+        for name in ("section_index", "entry_index", "unit_index"):
+            x, y = getattr(a, name), getattr(b, name)
+            assert ddd_corpus.bm25(q, [(x, 0, len(x))]) == ddd_corpus.bm25(q, [(y, 0, len(y))])
+
+
+def _edits(text: str) -> list[tuple[str, str, str]]:
+    """(name, new text, the mode derive must take) for appends (units added only), an
+    edit inside an entry, an override and a withdrawal of the fixture TECH.md."""
+    lines = text.split("\n")
+    first_entry = next(i for i, l in enumerate(lines) if l.startswith("- "))
+    worked = text.index("\n## What Worked\n")
+    conv = text.index("\n## Conventions")
+    entry = "- [decision] **Quokka marsupial** pipeline cache quokka n9001\n"
+    return [
+        ("append at the end", text + "\n" + entry, "incremental"),
+        ("append to a middle section", text[:conv] + "\n" + entry + text[conv:], "incremental"),
+        ("append to the first section", "\n".join(lines[:first_entry] + [entry.rstrip()] +
+                                                 lines[first_entry:]), "incremental"),
+        ("two entries and a new section", text[:worked] + "\n" + entry + entry.replace("n9001", "n9002")
+         + "\n## Brand New\n\n" + entry.replace("n9001", "n9003") + text[worked:], "incremental"),
+        ("inside an entry", text.replace(" n101", " widened words n101", 1), "rebuild"),
+        ("withdraw an entry", "\n".join(lines[:first_entry] + lines[first_entry + 1:]), "rebuild"),
+        ("override an entry", text.replace(" n102", " overridden n102", 1).replace(" n103", "", 1),
+         "rebuild"),
+        ("rewrite", text.replace("pipeline", "conduit"), "rebuild"),
+    ]
+
+
+@pytest.mark.parametrize("built", ["every view", "entry index only", "nothing"])
+def test_incremental_update_equals_fresh_build(ws, built):
+    """DocCorpus.derive -- the writer side's update after CDF writes -- gives a corpus
+    equal in every view to a fresh build of the new text: indexes re-using the old units'
+    data after appends, a rebuild after an edit, an override or a withdrawal, whichever
+    views the old corpus had built."""
+    from core.ddd_paths import ddd_path
+    base = _make_brain(ws)
+    path = ddd_path(base, "TECH.md")
+    text = path.read_text(encoding="utf-8")
+    for name, new_text, mode in _edits(text):
+        old = ddd_corpus.DocCorpus("TECH.md", str(path), str(base), text, "old")
+        if built == "every view":
+            old.prepare()
+        elif built == "entry index only":
+            old.entry_index
+        got, how = ddd_corpus.DocCorpus.derive(old, "TECH.md", str(path), str(base), new_text, "new")
+        assert how == mode, name
+        assert set(ddd_corpus.VIEWS) <= set(got.__dict__), name      # every view built
+        _views_equal(got, ddd_corpus.DocCorpus("TECH.md", str(path), str(base), new_text, "new"))
+        if mode == "rebuild":
+            gone = set(old.entries) - set(got.entries)
+            assert gone and not any(e in got.entries for e in gone), name
+
+
+_REUSE_TOKENS = st.sampled_from(VOCAB[:8] + list(CJK[:3]) + ["n1", "x_y"])
+_UNIT = st.lists(_REUSE_TOKENS, max_size=10).map(" ".join)
+
+
+@settings(max_examples=250, deadline=None)
+@given(old=st.lists(_UNIT, max_size=20),
+       picks=st.lists(st.one_of(st.integers(0, 40), _UNIT), max_size=25))
+def test_splice_equals_postings_of(old, picks):
+    """Postings.reuse -- an old index's units moved, dropped or kept in place, new units
+    tokenized -- is Postings.of of the new unit list: same lengths, prefix sums and
+    postings, for any new list (kept, reordered, repeated, removed and new units)."""
+    new = [p if isinstance(p, str) else old[p % len(old)] if old else "x" for p in picks]
+    got = ddd_corpus.Postings.of(old).reuse(old, new)
+    want = ddd_corpus.Postings.of(new)
+    assert (got.lens, got.cum) == (want.lens, want.cum)
+    assert dict(got.post) == dict(want.post)
+
+
+def test_locator_equals_uncached_implementation(ws):
+    """recall_multi._locator reading the prepared corpus's lines and spans gives the
+    location the uncached implementation gives, for every unit of every doc, a section
+    alone, and a text that did not come from the cache."""
+    base = _make_brain(ws)
+    base, docs_text = recall_multi._load_ddd_docs_text(P)
+    from core.ddd_paths import ddd_path
+    for doc, text in docs_text.items():
+        corpus = ddd_corpus.lookup(text)
+        assert corpus is not None
+        new = recall_multi._locator(doc, ddd_path(base, doc), text)
+        old = _reference_locator(doc, ddd_path(base, doc), text)
+        for u in corpus.units:
+            assert new(u.section, u.text) == old(u.section, u.text), (doc, u.line)
+        for sec in corpus.spans:
+            assert new(sec) == old(sec)
+        assert new("no such section", "- nothing") == old("no such section", "- nothing")
+        copy = "".join(text)                    # equal text, not the cache's object
+        assert recall_multi._locator(doc, ddd_path(base, doc), copy)("", corpus.units[0].text) \
+            == old("", corpus.units[0].text)

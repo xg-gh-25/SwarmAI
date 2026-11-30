@@ -207,6 +207,11 @@ class _Materializer:
         except BaseException:
             temp_path.unlink(missing_ok=True)
             raise
+        # a project's DDD doc: the writer side brings its retrieval corpus up to date
+        # (core.ddd_corpus's refresher, once the burst is over), so the next chat
+        # turn's DDD step finds it built. Cheap and never raises; other files: no-op.
+        from core.ddd_corpus import written
+        written(target)
         return _sha256(data)
 
     def archive(self, path: Path, *, op_id: str) -> tuple[Path, str]:
@@ -234,6 +239,8 @@ class _Materializer:
         _fsync_directory(source.parent)
         if destination.parent != source.parent:
             _fsync_directory(destination.parent)
+        from core.ddd_corpus import written   # a DDD doc moved into place (see write_bytes)
+        written(destination)
 
     def copy(self, src: Path, dst: Path, *, op_id: str) -> None:
         source, destination = _resolved(src), _resolved(dst)

@@ -1150,11 +1150,17 @@ def _locator(doc: str, path: Optional[Path], text: str):
     order): one line alone -- ``---``, a fence, a table header, a repeated bullet --
     also occurs elsewhere, and a whole-file search of the first line returned an earlier
     copy, sometimes in another section. No match falls back to the heading's line."""
-    from core import memory_index
-    lines = text.splitlines()
-    spans: dict[str, list[tuple[int, int]]] = {}
-    for name, first, end in memory_index.section_spans(text):
-        spans.setdefault(name, []).append((first, end))
+    from core import ddd_corpus, memory_index
+    corpus = ddd_corpus.lookup(text)
+    if corpus is not None:
+        # the prepared corpus's lines and spans (built once per version of the file):
+        # splitting a 2 MB doc twice per hit was most of the warm DDD step
+        lines, spans = corpus.lines, corpus.spans
+    else:
+        lines = text.splitlines()
+        spans = {}
+        for name, first, end in memory_index.section_spans(text):
+            spans.setdefault(name, []).append((first, end))
 
     def locate(section: str, unit: str = "") -> str:
         where = f"{doc}#{section}" if section else doc
@@ -1170,8 +1176,11 @@ def _locator(doc: str, path: Optional[Path], text: str):
         ranges = [(0, len(lines))] if not section else spans.get(section, [])
         if want and any(w and not _COMMENT_LINE_RE.match(w) for w in want):
             n = len(want)
-            line = next((i + 1 for a, b in ranges for i in range(a, max(a, b - n + 1))
-                         if all(lines[i + k].strip() == want[k] for k in range(n))), 0)
+            if corpus is not None:
+                line = lines.find_run(want, ranges)       # the same answer, by str.find
+            else:
+                line = next((i + 1 for a, b in ranges for i in range(a, max(a, b - n + 1))
+                             if all(lines[i + k].strip() == want[k] for k in range(n))), 0)
         if not line and section in spans:
             line = spans[section][0][0]       # the heading's own line (1-based)
         if not line:
@@ -1342,6 +1351,119 @@ def _blob_scores(query: str, blobs) -> dict[str, float]:
             for pn, _i, score in ddd_corpus.bm25(query, [(b.index, 0, 1) for _r, b in blobs])}
 
 
+# The whole-file legs of _recall_ddd, BOUNDED (hot path -- _recall_ddd runs on every
+# recall_all fan-out): a file-count cap and a size skip, so a big tree cannot blow up
+# recall I/O. The startup prebuild (prebuild_ddd) loads exactly the same files.
+_K_MAX_FILES = 60          # knowledge/: AIDLC has ~45; cap keeps the hot path bounded
+_K_MAX_BYTES = 64 * 1024   # skip an oversized note (belongs in the Library, not here)
+_DC_MAX_FILES = 20         # a data-contract is fewer/smaller files than Knowledge/
+_DC_MAX_BYTES = 32 * 1024  # stricter skip -- contract tables are data, not narrative
+
+
+def prebuild_ddd(project: str) -> int:
+    """Prepare every view of *project*'s DDD corpus as the DDD step reads it (its
+    canonical docs, its knowledge/ and data-contract files), so that step builds nothing.
+    Returns the number of files prepared. Raises what reading raises."""
+    from core import ddd_corpus
+    from core.ddd_paths import data_contract_dir, ddd_path
+    base, docs_text = _load_ddd_docs_text(project)
+    if base is None:
+        return 0
+    n = 0
+    for doc, text in docs_text.items():
+        corpus = ddd_corpus.lookup(text)
+        if corpus is not None:
+            corpus.prepare()
+            n += 1
+    for top, group, max_files, max_bytes in (
+            (ddd_path(base, "knowledge"), "knowledge", _K_MAX_FILES, _K_MAX_BYTES),
+            (data_contract_dir(base), "data-contract", _DC_MAX_FILES, _DC_MAX_BYTES)):
+        if top.is_dir():
+            for _rel, blob in ddd_corpus.load_blobs(base, top, group, max_files, max_bytes):
+                blob.index
+                n += 1
+    return n
+
+
+def _ddd_chars(base: Path) -> int:
+    """Characters of text the corpus cache holds for the project at *base* once the DDD
+    step read it: its canonical docs and the whole-file legs, chosen as
+    ``ddd_corpus.load_blobs`` chooses them (the unit ``ddd_corpus.MAX_CHARS`` counts)."""
+    from core.ddd_paths import data_contract_dir, ddd_path
+    from core.project_registry import DDD_CANONICAL_DOCS
+    files = [ddd_path(base, doc) for doc in DDD_CANONICAL_DOCS]
+    for top, max_files, max_bytes in ((ddd_path(base, "knowledge"), _K_MAX_FILES, _K_MAX_BYTES),
+                                      (data_contract_dir(base), _DC_MAX_FILES, _DC_MAX_BYTES)):
+        if top.is_dir():
+            for p in sorted(top.rglob("*.md"))[:max_files]:
+                try:
+                    if p.stat().st_size <= max_bytes:
+                        files.append(p)
+                except OSError:
+                    continue
+    total = 0
+    for p in files:
+        try:
+            total += len(p.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue                     # absent or unreadable: the step skips it too
+    return total
+
+
+def prebuild_all_ddd() -> dict[str, int]:
+    """``prebuild_ddd`` for the projects with a DDD doc, the most recently changed first
+    (the one a first session most likely reads is ready soonest), as many as the corpus
+    LRU holds (``ddd_corpus.MAX_BRAINS`` / ``MAX_CHARS``): building more would only evict
+    what was just built. One project that fails is logged and
+    skipped. Never raises."""
+    from core import ddd_corpus
+    from core.ddd_paths import ddd_path
+    from core.project_registry import DDD_CANONICAL_DOCS, get_projects_dir
+    import time
+    t0 = time.perf_counter()
+    done: dict[str, int] = {}
+    try:
+        projects = []
+        for d in get_projects_dir().iterdir():
+            if not d.is_dir() or d.name.startswith("."):
+                continue
+            mtimes = [p.stat().st_mtime for doc in DDD_CANONICAL_DOCS
+                      if (p := ddd_path(d, doc)).is_file()]
+            if mtimes:
+                projects.append((max(mtimes), d.name, d))
+    except OSError:
+        logger.warning("DDD corpus prebuild: projects not listed", exc_info=True)
+        return done
+    dirs, chars = ddd_corpus.cache_size()
+    skipped = []
+    for _mtime, name, d in sorted(projects, key=lambda t: (t[0], t[1]), reverse=True):
+        try:
+            size = _ddd_chars(d)
+            if dirs + 1 > ddd_corpus.MAX_BRAINS or chars + size > ddd_corpus.MAX_CHARS:
+                skipped.append(name)
+                continue
+            dirs, chars = dirs + 1, chars + size
+            with ddd_corpus.prebuilding():
+                done[name] = prebuild_ddd(name)
+        except Exception:  # noqa: BLE001 -- one project that fails is skipped alone
+            logger.warning("DDD corpus prebuild: project %s skipped", name, exc_info=True)
+    logger.info("DDD corpus prebuilt for %d projects (%d files) in %.1fs%s", len(done),
+                sum(done.values()), time.perf_counter() - t0,
+                f"; not prebuilt (the cache holds no more): {skipped}" if skipped else "")
+    return done
+
+
+def start_ddd_prebuild() -> "threading.Thread":
+    """Run ``prebuild_all_ddd`` in its own daemon thread: off the event loop, the io
+    pool and asyncio's default executor the chat path waits on, so the first session
+    after a start finds every project's DDD corpus built (~0.9-1.3 s for SwarmAI's)."""
+    import threading
+    thread = threading.Thread(target=prebuild_all_ddd, name="ddd-corpus-prebuild",
+                              daemon=True)
+    thread.start()
+    return thread
+
+
 def _recall_ddd(query: str, project: Optional[str],
                 max_sections: int) -> tuple[list, str]:
     """Recall over a project's DDD docs via the generic ##-section scorer."""
@@ -1384,8 +1506,6 @@ def _recall_ddd(query: str, project: Optional[str],
     kdir = ddd_path(base, "knowledge")
     if kdir.is_dir():
         from core import memory_index
-        _K_MAX_FILES = 60          # AIDLC has ~45; cap keeps the hot path bounded
-        _K_MAX_BYTES = 64 * 1024   # skip an oversized note (belongs in the Library, not here)
         kdocs = ddd_corpus.load_blobs(base, kdir, "knowledge", _K_MAX_FILES, _K_MAX_BYTES)
         if kdocs:
             raw = _blob_scores(query, kdocs)
@@ -1412,8 +1532,6 @@ def _recall_ddd(query: str, project: Optional[str],
     dc_dir = data_contract_dir(base)
     if dc_dir.is_dir():
         from core import memory_index
-        _DC_MAX_FILES = 20          # a data-contract is fewer/smaller files than Knowledge/
-        _DC_MAX_BYTES = 32 * 1024   # stricter skip — contract tables are data, not narrative
         dcdocs = ddd_corpus.load_blobs(base, dc_dir, "data-contract", _DC_MAX_FILES,
                                        _DC_MAX_BYTES)
         if dcdocs:

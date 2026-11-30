@@ -1018,8 +1018,8 @@ def _prewarm_recall_body() -> None:
     still pays the cold cost.
 
     Warms ONLY session + library — the two legs with a measured cold penalty.
-    Deliberately NOT ddd (per-project ~800ms CPU-BM25, no active project at
-    startup, and not even on the recall_leg timer) nor context_files/codeintel
+    Not ddd: every project's DDD corpus is prebuilt by its own thread
+    (recall_multi.start_ddd_prebuild, started next to this), nor context_files/codeintel
     (no cold-start penalty). Read-only + embed-free; never writes, never raises
     (a warmup failure must be non-fatal — mirrors _prewarm_boto3).
     """
@@ -1277,6 +1277,16 @@ async def lifespan(app: FastAPI):
     async def _prewarm_recall():
         await asyncio.to_thread(_prewarm_recall_body)
     asyncio.create_task(_prewarm_recall())
+
+    # Prebuild every project's DDD retrieval corpus (core.ddd_corpus) so the first
+    # session's DDD step after a start does not build it on the chat path (~0.9-1.3 s
+    # for SwarmAI's). Its own daemon thread: off the loop, the io pool and the default
+    # executor chat-path to_thread calls share. CDF's writes keep it current after.
+    try:
+        from core.recall_multi import start_ddd_prebuild
+        start_ddd_prebuild()
+    except Exception:
+        logger.debug("DDD corpus prebuild not started (non-critical)", exc_info=True)
 
     # Pre-load the tree-sitter grammars code intel uses most, so the first parse
     # does not pay the dlopen. In every mode they come only from disk
