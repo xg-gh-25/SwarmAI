@@ -234,6 +234,10 @@ def test_configuration_policy():
             assert [f for f in flags if f.startswith("--enable-lib")] == ["--enable-libx264"]
             assert not [f for f in flags if re.search(r"(^|[=\s])/", f)], flags      # no host path in -buildconf
     base = B.ffmpeg_flags("linux-arm64", None, None, False)
+    # build-time helpers run during make: built by the host gcc, not musl-gcc, whose dynamic
+    # loader the --disable-shared musl never installs ("ffbuild/bin2c: not found" on CI)
+    for target in ("linux-x64", "linux-arm64"):
+        assert "--host-cc=gcc" in B.ffmpeg_flags(target, None, None, False)
     for extra in ("--enable-libmp3lame", "--enable-zlib", "--enable-nonfree", "--enable-version3",
                   "--enable-videotoolbox", "--enable-libx265", "--enable-autodetect"):
         with pytest.raises(B.BuildError, match="more than FFmpeg and x264"):

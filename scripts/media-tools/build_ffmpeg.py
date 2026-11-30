@@ -463,7 +463,12 @@ def ffmpeg_flags(target: str, deployment: str | None, cross_cc: str | None, cros
     flags = list(REQUIRED_FLAGS) + ["--enable-w32threads" if t["os"] == "win32" else "--enable-pthreads",
                                      "--pkg-config-flags=--static", "--extra-version=swarmai"]
     if t["os"] == "linux":
-        flags += ["--cc=musl-gcc", "--extra-ldexeflags=-static"]
+        # --host-cc: FFmpeg builds its build-time helpers (bin2c, aarch64's ops_static) with
+        # the host compiler, which defaults to --cc when not cross-compiling. musl-gcc links
+        # them dynamically against a musl loader this build never installs (musl is built
+        # --disable-shared), so they fail with "not found" when make runs them; the host's
+        # own gcc builds helpers that run here and never ship
+        flags += ["--cc=musl-gcc", "--host-cc=gcc", "--extra-ldexeflags=-static"]
     elif t["os"] == "win32":
         flags += ["--target-os=mingw32", "--arch=x86_64", f"--cross-prefix={MINGW}", "--enable-cross-compile",
                   f"--cc={cross_cc}", "--extra-ldexeflags=-static"]
