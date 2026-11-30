@@ -11,6 +11,10 @@
 #              new code under the same version gets its own tag. No moving tag such as latest:
 #              an elastic Hive pins the digest its tag serves (agentcore_provisioner.pinned_uri).
 #
+# The build fails when the pinned Chromium of Feature Map replay cannot start in the image
+# (the Dockerfile's launch check, `python -m core.feature_map.runtime --launch`), so an image
+# missing a system library or the fonts is never pushed.
+#
 # Uses docker or finch, whichever is installed (docker first). The build context is a
 # temporary directory holding only the package and the supervisor, never the checkout.
 # DIST_DIR overrides where the package is read from.

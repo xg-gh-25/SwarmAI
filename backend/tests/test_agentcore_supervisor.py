@@ -642,3 +642,76 @@ def test_the_image_runs_the_packages_replay_host_setup_as_root(tmp_path):
     assert not (tmp_path / "var-cache-dnf").exists()        # its rm -rf hit the temp copy
     script = libexec / "replay-host.sh"
     assert script.read_text().startswith('echo "replay-host') and (script.stat().st_mode & 0o777) == 0o700
+
+
+_LAUNCH = "-m core.feature_map.runtime --launch"
+
+
+@pytest.mark.parametrize("exit_code", [0, 2])
+def test_the_image_build_fails_when_the_pinned_chromium_cannot_launch(tmp_path, exit_code):
+    """The Dockerfile starts the pinned Chromium once in the built image (the package's own
+    backend, ``python -m core.feature_map.runtime --launch``): after the replay step installed
+    its libraries and fonts and the venv exists, as the Hive user. Its exit code is the step's,
+    so a browser that cannot start (exit 2) fails the build; the runtime goes to a throwaway
+    folder (no shared location) that a passing step removes, so the image carries none of it.
+    The step's own command is run here, from a temp WORKDIR whose venv python is a stand-in."""
+    import re
+    import shutil
+    steps = _dockerfile_steps()
+    at = next(i for i, s in enumerate(steps) if _LAUNCH in s)
+    assert at > next(i for i, s in enumerate(steps) if "replay-host.sh image" in s)
+    assert at > next(i for i, s in enumerate(steps) if "pip install -q -e ." in s)
+    assert at > steps.index("USER swarm") and at < next(i for i, s in enumerate(steps) if s.startswith("CMD "))
+    step = steps[at]
+    assert step.startswith("RUN ")
+    throwaway = tmp_path / "launch-check"
+    cmd = step[len("RUN "):].replace("/tmp/launch-check", str(throwaway))
+    paths = re.findall(r"(?<![\w.])/[\w./-]+", cmd)
+    assert paths and all(p.startswith(str(tmp_path)) for p in paths), paths   # its rm -rf stays here
+
+    work = tmp_path / "backend"
+    (work / ".venv" / "bin").mkdir(parents=True)
+    seen = tmp_path / "seen.log"
+    py = work / ".venv" / "bin" / "python"
+    py.write_text("#!/bin/sh\n"
+                  f'echo "args=$*" >> "{seen}"\n'
+                  f'echo "shared=${{SWARM_REPLAY_SHARED_DIR+set}}:${{SWARM_REPLAY_SHARED_DIR:-}}" >> "{seen}"\n'
+                  f'echo "data=$SWARM_DATA_DIR npm=$npm_config_cache home=$HOME" >> "{seen}"\n'
+                  'mkdir -p "$SWARM_DATA_DIR/feature_map/runtime" "$npm_config_cache"\n'
+                  f"exit {exit_code}\n")
+    py.chmod(0o755)
+    path = os.environ.get("PATH", "/usr/bin:/bin")
+    if shutil.which("timeout") is None:                     # a macOS dev machine
+        shim = tmp_path / "bin"
+        shim.mkdir()
+        (shim / "timeout").write_text('#!/bin/sh\nshift\nexec "$@"\n')
+        (shim / "timeout").chmod(0o755)
+        path = f"{shim}{os.pathsep}{path}"
+    r = subprocess.run(["sh", "-c", cmd], cwd=work, capture_output=True, text=True, timeout=60,
+                       env={"PATH": path, "HOME": str(tmp_path)})
+    log = seen.read_text().splitlines()
+    assert log[0] == f"args={_LAUNCH}"
+    assert log[1] == "shared=set:"                          # set and empty: no shared location
+    assert log[2] == f"data={throwaway} npm={throwaway}/npm home={throwaway}/home"
+    if exit_code == 0:
+        assert r.returncode == 0, r.stderr
+        assert not throwaway.exists()                       # nothing of it stays in the image
+    else:
+        assert r.returncode != 0                            # the build fails
+
+
+def test_the_release_rebuilds_the_elastic_image_from_the_package_it_just_built():
+    """The Elastic image of a release is built from that release's own Hive package: the
+    agentcore-image job waits for build-hive (whose package passed its smoke), downloads its
+    hive-package artifact into dist/ (where build_image.sh reads it), then builds (with the
+    launch check above) and pushes it."""
+    jobs = yaml.safe_load((REPO / ".github" / "workflows" / "release.yml").read_text())["jobs"]
+    job = jobs["agentcore-image"]
+    assert "build-hive" in job["needs"]
+    steps = job["steps"]
+    dl = next(i for i, s in enumerate(steps) if "download-artifact" in s.get("uses", ""))
+    assert steps[dl]["with"] == {"name": "hive-package", "path": "dist"}
+    upload = next(s for s in jobs["build-hive"]["steps"] if "upload-artifact" in s.get("uses", ""))
+    assert upload["with"]["name"] == "hive-package"
+    build = next(i for i, s in enumerate(steps) if "hive/agentcore/build_image.sh" in s.get("run", ""))
+    assert dl < build and "--push" in steps[build]["run"]

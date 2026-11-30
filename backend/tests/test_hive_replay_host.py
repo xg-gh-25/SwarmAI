@@ -527,3 +527,112 @@ def test_no_marker_while_something_is_left_open(tmp_path):
     r = subprocess.run(["bash", str(SCRIPT), "image"], capture_output=True, text=True, timeout=60, env=env)
     assert r.returncode != 0 and "still readable by others" in r.stdout, r.stdout
     assert not (tmp_path / "state" / "home-private.v1").exists()
+
+
+# ── the same smoke on Amazon Linux 2023, with replay-host.sh's own libraries ──
+
+AL2023 = REPO / "hive" / "smoke_al2023.sh"
+PACKAGE = "swarmai-hive-v9.9.9-linux-arm64.tar.gz"
+
+
+def test_the_amazon_linux_smoke_takes_its_libraries_from_replay_host_only():
+    """The smoke runs in a fresh Amazon Linux 2023 container (the system of every EC2 Hive and
+    of the Elastic image), and nothing in it installs the browser's libraries through
+    Playwright's install-deps: they come from the package's replay-host.sh (the --inside test
+    below). The release workflow's step that runs it is added on the host, with its own test."""
+    text = AL2023.read_text()
+    assert 'IMAGE="${SMOKE_AL2023_IMAGE:-public.ecr.aws/amazonlinux/amazonlinux:2023}"' in text
+    code = [ln for ln in _logical(text) if not ln.lstrip().startswith("#")]
+    assert not any("playwright" in ln or "install-deps" in ln for ln in code)
+    # the CI tool stays out of the Hive package, as smoke_package.sh does
+    release = (REPO / "hive" / "release.sh").read_text()
+    assert "smoke_al2023" in re.search(r"grep -v -E '\^hive/\(([^)]*)\)", release).group(1)
+    assert subprocess.run(["bash", "-n", str(AL2023)]).returncode == 0
+
+
+def test_the_amazon_linux_smoke_installs_no_browser_library_itself():
+    """Step 1 installs a Hive's first-boot packages and the container's gaps, none of
+    replay-host.sh's set: a library that list lacks is then missing in the smoke too."""
+    base = re.search(r'^BASE_PACKAGES="([^"]*)"', AL2023.read_text(), re.M).group(1).split()
+    assert {"python3.12", "nodejs20", "sudo", "acl", "tar", "shadow-utils", "util-linux"} <= set(base)
+    assert not set(base) & set(_sh("packages").stdout.split())
+
+
+def _al2023_package(tmp_path: Path, log: Path, replay_exit: int = 0) -> Path:
+    import tarfile
+    top = tmp_path / "src" / "swarmai-hive-v9.9.9-linux-arm64"
+    (top / "hive").mkdir(parents=True)
+    (top / "hive" / "replay-host.sh").write_text(
+        f'echo "replay-host $1 for $SWARM_USER dnf ${{REPLAY_HOST_DNF_DEADLINE_S}}s" >> "{log}"\nexit {replay_exit}\n')
+    (top / "hive" / "ensure-node.sh").write_text(f'echo "ensure-node" >> "{log}"\n')
+    (top / "VERSION").write_text("9.9.9\n")
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    with tarfile.open(dist / PACKAGE, "w:gz") as t:
+        t.add(top, arcname=top.name)
+    return dist / PACKAGE
+
+
+def _al2023_stubs(tmp_path: Path, log: Path) -> dict:
+    """root's id, dnf, useradd, install (a copy) and runuser (runs `mktemp -d` as is, only
+    logs anything else: the real smoke_package.sh is not run here)."""
+    bin_ = tmp_path / "stubs"
+    bin_.mkdir()
+    stubs = {
+        # root; the Hive user does not exist yet (a fresh container)
+        "id": 'if [ "$1" = -u ] && [ -z "$2" ]; then echo 0; exit 0; fi\nexit 1\n',
+        "dnf": "exit 0\n",
+        "useradd": "exit 0\n",
+        "install": 'for a; do src="$dst"; dst="$a"; done\ncp "$src" "$dst"\n',
+        "runuser": '[ "$1" = -u ] && [ "$3" = -- ] || exit 9\n'
+                   'if [ "$4" = mktemp ]; then shift 3; exec "$@"; fi\nexit 0\n',
+    }
+    for name, body in stubs.items():
+        (bin_ / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\n' + body)
+        (bin_ / name).chmod(0o755)
+    return {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp_path), "TMPDIR": str(tmp_path)}
+
+
+@pytest.mark.skipif(subprocess.run(["tar", "--version"], capture_output=True, text=True).stdout.find("GNU tar") < 0,
+                    reason="the container's tar is GNU tar (Amazon Linux)")
+def test_in_the_container_replay_host_installs_the_libraries_before_the_smoke(tmp_path):
+    """--inside (root, in the container): the base packages, the Hive user, the package's own
+    replay-host.sh in its image mode, its ensure-node.sh, then smoke_package.sh as the Hive user
+    with python3.12. A replay-host.sh that fails fails the smoke before it starts."""
+    log = tmp_path / "calls.log"
+    pkg = _al2023_package(tmp_path, log)
+    env = _al2023_stubs(tmp_path, log)
+    r = subprocess.run(["bash", str(AL2023), "--inside", str(pkg)], capture_output=True, text=True,
+                       timeout=60, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = log.read_text().splitlines()
+    order = [next(i for i, c in enumerate(calls) if c.startswith(p))
+             for p in ("dnf install -y", "useradd -m -s /bin/bash swarm", "replay-host image for swarm dnf 600s",
+                       "ensure-node", "runuser -u swarm -- env PYTHON=python3.12 bash ")]
+    assert order == sorted(order), calls
+    smoke = next(c for c in calls if c.startswith("runuser -u swarm -- env PYTHON=python3.12 bash "))
+    assert smoke.split()[-2].endswith("/smoke_package.sh") and smoke.split()[-1].endswith("/" + PACKAGE)
+    assert "all checks passed on Amazon Linux 2023" in r.stdout
+
+    log2 = tmp_path / "x" / "calls.log"
+    (tmp_path / "x").mkdir()
+    pkg = _al2023_package(tmp_path / "x", log2, replay_exit=1)
+    r = subprocess.run(["bash", str(AL2023), "--inside", str(pkg)], capture_output=True, text=True,
+                       timeout=60, env=_al2023_stubs(tmp_path / "x", log2))
+    assert r.returncode != 0 and "replay-host.sh image failed" in r.stderr
+    assert not any("smoke_package.sh" in c for c in log2.read_text().splitlines())
+
+
+def test_the_amazon_linux_smoke_runs_in_a_fresh_container_with_read_only_mounts(tmp_path):
+    log = tmp_path / "calls.log"
+    pkg = _al2023_package(tmp_path, tmp_path / "unused.log")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "docker").write_text(f'#!/bin/sh\necho "docker $*" >> "{log}"\n')
+    (bin_ / "docker").chmod(0o755)
+    r = subprocess.run(["bash", str(AL2023), str(pkg)], capture_output=True, text=True, timeout=30,
+                       env={"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp_path)})
+    assert r.returncode == 0, r.stderr
+    assert log.read_text().splitlines() == [
+        f"docker run --rm --init -v {pkg.parent}:/pkg:ro -v {REPO / 'hive'}:/smoke:ro "
+        f"public.ecr.aws/amazonlinux/amazonlinux:2023 bash /smoke/smoke_al2023.sh --inside /pkg/{PACKAGE}"]

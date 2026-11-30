@@ -59,6 +59,19 @@ RUN python3.12 -m venv .venv \
         || echo "WARN: tree-sitter grammars not bundled; code intel uses its regex path") \
     && rm -rf /home/swarm/.cache/pip
 
+# The pinned Chromium of Feature Map replay must start in this image and render text, with the
+# libraries and fonts the replay step above installed: the package's own backend installs the
+# pinned runtime (core/feature_map/runtime.py) and launches it, as hive/smoke_package.sh does.
+# A library missing from hive/replay-host.sh's list, or no fonts, fails the build here instead
+# of on an Elastic Worker. The runtime goes to a throwaway folder (no shared location, its own
+# data folder, npm cache and HOME, so nothing the browser or fontconfig writes reaches the Hive
+# user's home) removed in this same step, so the image carries none of it; replay itself still
+# never runs here (the replay step's comment above), this only checks the image.
+RUN mkdir -p /tmp/launch-check/home \
+    && HOME=/tmp/launch-check/home SWARM_REPLAY_SHARED_DIR= SWARM_DATA_DIR=/tmp/launch-check \
+        npm_config_cache=/tmp/launch-check/npm timeout 900 .venv/bin/python -m core.feature_map.runtime --launch \
+    && rm -rf /tmp/launch-check
+
 # 8080: the AgentCore contract (supervisor). 8081: the Hive backend, reached through the
 # session endpoint (the runtime's allowedPorts).
 EXPOSE 8080 8081
