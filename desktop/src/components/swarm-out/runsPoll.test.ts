@@ -121,4 +121,22 @@ describe('sessionScope', () => {
     expect(sessionScope(d, '')!.runs).toEqual([]);
     expect(sessionScope(null, 'S1')).toBeNull();
   });
+  it('follows the session that answers for each run now (owner_session), not who sent it', () => {
+    const owned = (id: string, from: string | null, owner: string | null) =>
+      ({ ...r(id, from), owner_session: owner } as SwarmOutRun);
+    const h: SwarmOutRuns = {
+      runs: [owned('ad', 'S1', 'S2'), owned('kept', 'S1', 'S1'), owned('none', 'S1', null), r('old', 'S1')],
+      asks: [a('hs-ad'), a('hs-kept')], answered: [a('hs-ad')], errors: [],
+    };
+    const s1 = sessionScope(h, 'S1')!;
+    const s2 = sessionScope(h, 'S2')!;
+    // adopted by S2: in S2's runs with its asks, gone from S1's
+    expect(s2.runs.map((x) => x.dispatch_id)).toEqual(['ad']);
+    expect(s2.asks.map((x) => x.session_id)).toEqual(['hs-ad']);
+    expect(s2.answered!.map((x) => x.session_id)).toEqual(['hs-ad']);
+    // never handed over: as before; no owner: nobody's; no field (an older backend): who sent it
+    expect(s1.runs.map((x) => x.dispatch_id)).toEqual(['kept', 'old']);
+    expect(s1.asks.map((x) => x.session_id)).toEqual(['hs-kept']);
+    expect(s1.answered).toEqual([]);
+  });
 });

@@ -24,11 +24,11 @@
  * tab label load this module without the panel's locale-bound modules.
  *
  * Exports: useSharedRuns, useRunsSelector, useSharedFleet, reloadRuns, reloadFleet,
- * sessionScope, POLL_MS,
+ * answersFor, sessionScope, POLL_MS,
  * FRESH_MS, _resetSharedPolls.
  */
 import { useSyncExternalStore } from 'react';
-import { swarmOutService, type SwarmOutFleet, type SwarmOutRuns } from '../../services/swarmOut';
+import { swarmOutService, type SwarmOutFleet, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
 
 export const POLL_MS = 30_000;
 /** A subscriber arriving later than this after the last load asks again. */
@@ -138,14 +138,22 @@ export function _resetSharedPolls(): void {
   fleetStore.reset();
 }
 
-/** The part of the runs answer one chat session dispatched: its runs (their
- *  ``dispatched_from`` is the session's app id, which self-healing never changes), the
- *  asks and answered asks of those runs' Hive sessions; no error lines and no asks of
- *  any other session. An empty session id has none. */
+/** Whether the chat session *sessionId* answers for *r* now: its ``owner_session`` (the
+ *  backend's owner_of, which follows an adoption or a hand-over), or on an older backend
+ *  that sends no such field, its ``dispatched_from``. Both are app session ids, which
+ *  self-healing never changes. An empty session id answers for nothing. */
+export function answersFor(r: SwarmOutRun, sessionId: string | null | undefined): boolean {
+  if (!sessionId) return false;
+  return (r.owner_session === undefined ? r.dispatched_from : r.owner_session) === sessionId;
+}
+
+/** The part of the runs answer one chat session answers for now: its runs
+ *  (``answersFor``), the asks and answered asks of those runs' Hive sessions; no error
+ *  lines and no asks of any other session. An empty session id has none. */
 export function sessionScope(d: SwarmOutRuns | null, sessionId: string | null | undefined): SwarmOutRuns | null {
   if (!d) return null;
   if (!sessionId) return { ...d, runs: [], asks: [], answered: [], errors: [] };
-  const runs = d.runs.filter((r) => r.dispatched_from === sessionId);
+  const runs = d.runs.filter((r) => answersFor(r, sessionId));
   const own = new Set(runs.filter((r) => r.session_id).map((r) => `${r.hive_id}/${r.session_id}`));
   const mine = (a: { hive_id: string; session_id: string | null }) => own.has(`${a.hive_id}/${a.session_id}`);
   return { ...d, runs, asks: d.asks.filter(mine), answered: (d.answered ?? []).filter(mine), errors: [] };

@@ -3,9 +3,11 @@
  * dispatched, visible in the dispatching tab" r2 §8, invariants 1-4).
  *
  * Questions:
- *  1. does the Canvas Runs board list exactly the runs whose dispatched_from is the
- *     session and the asks of those runs (no questions of other sessions, no loose
- *     ones), and follow another session id when the tab's session changes;
+ *  1. does the Canvas Runs board list exactly the runs the session answers for now
+ *     (owner_session; dispatched_from from an older backend) and the asks of those runs
+ *     (no questions of other sessions, no loose ones), and follow another session id
+ *     when the tab's session changes; does a run adopted by another session move to
+ *     that session's board and mark;
  *  2. do the tab's runs mark, the board's amber card, the track's chip and the pinned
  *     badge give one answer to "does it need you" for the same run, null needs_person
  *     included (runReview.waitsOnPerson);
@@ -136,6 +138,31 @@ describe('1. the Canvas Runs board lists exactly this session\'s runs and their 
   });
 });
 
+describe('1b. a run handed to another session shows in the session that answers for it now', () => {
+  // S1 dispatched both; S2 adopted 'ad' (owner_session), 'kept' was never handed over
+  const adopted = run('ad', 'needs_answer', { needs_person: null, title: 'Adopted', owner_session: 'S2' });
+  const kept = run('kp', 'running', { needs_person: false, title: 'Kept', owner_session: 'S1' });
+  const legacy = run('lg', 'running', { needs_person: false, title: 'Older backend' });   // no owner_session
+  const d = data([adopted, kept, legacy], [ask(adopted)]);
+  const titles = (sid: string) => {
+    const { unmount } = render(<RunBoard scope="session" sessionId={sid} source={source(d)} now={NOW} />);
+    const got = screen.queryAllByTestId('so-run-title').map((b) => b.textContent).sort();
+    const asked = !!screen.queryByText('Which way for Adopted?');
+    unmount();
+    return { got, asked };
+  };
+
+  it('the board: the adopted run and its ask in the new session, not in the old one', () => {
+    expect(titles('S2')).toEqual({ got: ['Adopted'], asked: true });
+    expect(titles('S1')).toEqual({ got: ['Kept', 'Older backend'], asked: false });
+  });
+
+  it('the mark: counted in the new session, not in the old one', () => {
+    expect(runsMarkOf(d, 'S2', NOW)).toEqual({ runs: 1, live: 1, waits: true });
+    expect(runsMarkOf(d, 'S1', NOW)).toEqual({ runs: 2, live: 2, waits: false });
+  });
+});
+
 describe('2. one waitsOnPerson answer everywhere', () => {
   // each case alone in the session: the mark, the card, the track and the badge agree
   const cases: [string, SwarmOutRun, SwarmOutAsk[]][] = [
@@ -202,6 +229,13 @@ describe('the dispatch card\'s way to the Canvas Runs', () => {
     rerender(<DispatchCard block={block('v1')} sessionId="S2" />);
     expect(screen.queryByTestId('dispatch-view-canvas')).toBeNull();
     rerender(<DispatchCard block={block('v1')} />);
+    expect(screen.queryByTestId('dispatch-view-canvas')).toBeNull();
+  });
+  it('after a hand-over, only in the chat of the session that answers for the run now', async () => {
+    runsFn.mockResolvedValue(data([run('v2', 'running', { title: 'Card', owner_session: 'S2' })]));
+    const { rerender } = render(<DispatchCard block={block('v2')} sessionId="S2" />);
+    expect(await screen.findByTestId('dispatch-view-canvas')).toBeTruthy();
+    rerender(<DispatchCard block={block('v2')} sessionId="S1" />);
     expect(screen.queryByTestId('dispatch-view-canvas')).toBeNull();
   });
 });

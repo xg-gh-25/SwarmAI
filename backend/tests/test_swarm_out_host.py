@@ -447,3 +447,26 @@ def test_list_runs_leaves_running_unknown_when_the_hive_does_not_answer(monkeypa
         return httpx.Response(502)
     _runs_env(monkeypatch, tmp_path, broken)
     assert all(r["state"] == "unknown" for r in asyncio.run(swarm_out.list_runs())["runs"])
+
+
+def test_list_runs_rows_name_the_session_that_answers_for_each_run(monkeypatch, tmp_path):
+    # Question: does each runs row carry ``owner_session``, the session that answers for
+    # the run now (core/swarm_run.owner_of): the adopting session for an adopted run, the
+    # dispatching one for a run never handed over, None for the person's own dispatch?
+    from core import swarm_run
+
+    def hive(request):
+        return httpx.Response(404)
+    _runs_env(monkeypatch, tmp_path, hive)
+    log = tmp_path / "dispatches.jsonl"
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    rows[0]["dispatched_from"] = "S1"
+    rows[1]["dispatched_from"] = "S1"
+    log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    swarm_run.set_owner("so_1", "S2", "S1", "agent", NOW)       # S2 adopted so_1
+    out = asyncio.run(swarm_out.list_runs())
+    by = {r["dispatch_id"]: r for r in out["runs"]}
+    assert by["so_0"]["owner_session"] == "S1"                  # never handed over
+    assert by["so_1"]["owner_session"] == "S2"                  # adopted
+    assert by["so_1"]["dispatched_from"] == "S1"                # who sent it is kept
+    assert "owner_session" in by["so_2"] and by["so_2"]["owner_session"] is None

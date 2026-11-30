@@ -21,8 +21,8 @@
  *
  * Two scopes. ``all`` (the Swarm Out panel): every run, as above. ``session`` (a chat
  * tab's Canvas Runs tab; design "the runs this session dispatched, visible in the
- * dispatching tab" r2 §3): only the runs whose ``dispatched_from`` is ``sessionId`` and
- * the asks of their Hive sessions (runsPoll.sessionScope), no questions of other
+ * dispatching tab" r2 §3): only the runs ``sessionId`` answers for now (runsPoll.answersFor)
+ * and the asks of their Hive sessions (runsPoll.sessionScope), no questions of other
  * sessions, a verdict line on top (how many wait on the person, how many Swarm follows)
  * and a footer pointing to Swarm Out; the cards, rows and big card are the same. A card
  * waits on the person exactly when runReview.waitsOnPerson says so, in both scopes.

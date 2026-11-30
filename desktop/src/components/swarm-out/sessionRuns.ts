@@ -1,7 +1,8 @@
 /**
- * What a chat tab shows about the runs its session dispatched (design "the runs this
- * session dispatched, visible in the dispatching tab" r2 §3, layers ① and ②): its runs
- * mark on the tab label and whether its Canvas has a Runs tab.
+ * What a chat tab shows about the runs its session answers for now (design "the runs this
+ * session dispatched, visible in the dispatching tab" r2 §3, layers ① and ②; a run handed
+ * over or adopted shows in the session that took it: runsPoll.answersFor): its runs mark
+ * on the tab label and whether its Canvas has a Runs tab.
  *
  * Read from Swarm Out's one shared runs poll (./runsPoll), never a poll of its own, and
  * counted with the run board's own split (runReview.boardParts over runsPoll.sessionScope):
@@ -17,7 +18,7 @@ import { boardParts } from './runReview';
 import { sessionScope, useRunsSelector } from './runsPoll';
 
 export interface RunsMark {
-  /** every run the session dispatched that is listed (the Runs tab shows while > 0) */
+  /** every listed run the session answers for (the Runs tab shows while > 0) */
   runs: number;
   /** the ones not settled: the board's Running cards (the tab label's number) */
   live: number;
@@ -25,7 +26,7 @@ export interface RunsMark {
   waits: boolean;
 }
 
-/** The session's mark, or null when it dispatched no listed run (or has no id yet). */
+/** The session's mark, or null when it answers for no listed run (or has no id yet). */
 export function runsMarkOf(d: SwarmOutRuns | null, sessionId: string | null | undefined, now: number): RunsMark | null {
   const mine = sessionScope(d, sessionId);
   if (!mine || mine.runs.length === 0) return null;
@@ -58,7 +59,7 @@ export function useSessionRunsMarks(sessionIds: (string | null | undefined)[]): 
   }, [joined]);
 }
 
-/** One session's mark (the Canvas: its Runs tab), null when it dispatched no listed
+/** One session's mark (the Canvas: its Runs tab), null when it answers for no listed
  *  run, undefined while the shared poll has no answer yet. */
 export function useSessionRunsMark(sessionId: string | null | undefined): RunsMark | null | undefined {
   const k = useRunsSelector((d) => (d ? key(runsMarkOf(d, sessionId, minute())) : NOT_YET), !!sessionId);

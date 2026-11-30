@@ -2609,7 +2609,7 @@ async def _compute_runs() -> dict[str, Any]:
     not answer, never a guess). The Hives are read concurrently, each status probe
     bounded by PROBE_TIMEOUT_S."""
     # each row with every round it has (a later round is kept in its settle record)
-    rows = list(reversed(await asyncio.to_thread(lambda: [_with_rounds(r) for r in _read_log()])))
+    rows = list(reversed(await asyncio.to_thread(lambda: _with_owners([_with_rounds(r) for r in _read_log()]))))
     errors: list[str] = []
     statuses = await _statuses_or_none(errors)
     if statuses is None:                            # store unreadable: ask the log's Hives
@@ -3099,6 +3099,23 @@ def _later_rounds(dispatch_id: str) -> list[dict[str, Any]]:
     except swarm_out_settle.SettleError:
         return []
     return [r for r in got if isinstance(r, dict)] if isinstance(got, list) else []
+
+
+def _with_owners(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*rows*, each with ``owner_session``: the session that answers for the run now
+    (core/swarm_run.owner_of: its lead run's owner for a Swarm Run's child, the session
+    that adopted it, else ``dispatched_from``; None when no session does). A chat tab lists
+    the runs whose value is its session. When the owners cannot be read the field is left
+    out, never guessed: a reader then falls back to ``dispatched_from``."""
+    from core import swarm_run
+    try:
+        owners = [swarm_run.owner_of(r) for r in rows]
+    except Exception as e:  # noqa: BLE001 -- the runs still list without it
+        logger.warning("swarm_out: reading the runs' owners failed (%s)", type(e).__name__)
+        return rows
+    for r, owner in zip(rows, owners):
+        r["owner_session"] = owner
+    return rows
 
 
 def _with_rounds(row: dict[str, Any]) -> dict[str, Any]:

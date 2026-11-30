@@ -23,7 +23,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { SwarmOutDispatchContent } from '../../../types';
 import type { SwarmOutRun, SwarmOutRuns } from '../../../services/swarmOut';
-import { POLL_MS, _resetSharedPolls, reloadRuns, useSharedRuns } from '../../../components/swarm-out/runsPoll';
+import { POLL_MS, _resetSharedPolls, answersFor, reloadRuns, useSharedRuns } from '../../../components/swarm-out/runsPoll';
 import { isRemoteId } from '../../../services/remoteSession';
 import { getOverlayCtxBridge } from '../../../components/layout/overlayRegistry';
 import { openOverlayAt } from '../../../utils/overlayTarget';
@@ -267,9 +267,10 @@ export function DispatchCard({ block, sessionId }: {
               : !block.ok && !unsure ? k('retryHint', 'Once it is fixed, say "send it again"') : null}
         </span>
         <span className="flex-1" />
-        {/* the run is listed and this chat's session dispatched it: this tab's Canvas
-            Runs tab shows it with the session's others (not in a read-only preview) */}
-        {block.ok && !readOnly && !!sessionId && run?.dispatched_from === sessionId && (
+        {/* the run is listed and this chat's session answers for it (a run handed to
+            another session shows there instead): this tab's Canvas Runs tab shows it
+            with the session's others (not in a read-only preview) */}
+        {block.ok && !readOnly && !!sessionId && !!run && answersFor(run, sessionId) && (
           <button type="button" data-testid="dispatch-view-canvas" className="btn-sm btn-secondary" onClick={() => openCanvasRuns({ sessionId })}>
             ⬡ {tf(t, 'sessionRuns.viewInCanvas', 'View in Canvas')}
           </button>

@@ -79,8 +79,14 @@ export interface SwarmOutRun {
   machine?: { seconds: number; usd: number } | null;
   /** The app session that dispatched it (its chat tab's session id, unchanged by
    *  self-healing); null or absent for a dispatch the person made from the Swarm Out
-   *  panel. Each chat tab lists the runs whose value is its session (Canvas Runs). */
+   *  panel. Kept when the run is handed over: who answers for it now is ``owner_session``. */
   dispatched_from?: string | null;
+  /** The app session that answers for the run now (backend core/swarm_run.owner_of): the
+   *  session that adopted it or was handed it (a new session in the Swarm Out tab), a
+   *  Swarm Run child's lead-run owner, else ``dispatched_from``; null when no session
+   *  does. Each chat tab lists the runs whose value is its session (Canvas Runs, the tab's
+   *  runs mark: runsPoll.answersFor). Absent from an older backend. */
+  owner_session?: string | null;
   /** The person has something to do on it now (an open ask, a wait that is theirs);
    *  null: no live session answers for the run, the older rules apply. */
   needs_person?: boolean | null;
