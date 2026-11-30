@@ -160,8 +160,13 @@ def test_background_has_no_text_pixels_in_text_boxes(rendered):
     assert bg.size == (1920, 1080)
     for block in layer["blocks"]:
         for area in _line_boxes(block):
+            # flat fills only: anti-aliased text leaves many colours. A line box may be taller than an
+            # inline-block's own background (the line height is the font's, which differs by platform), so
+            # the paper above and below the tag can be a second flat colour.
             colours = Counter(bg.crop(area).getdata())
-            assert len(colours) == 1, f"text pixels left in '{block['text']}' at {area}"
+            total = sum(colours.values())
+            assert len(colours) <= 2 and min(colours.values()) >= 0.05 * total, \
+                f"text pixels left in '{block['text']}' at {area}: {colours.most_common(4)}"
             assert len(set(full.crop(area).getdata())) > 2, "the full render has the text there"
     # what is not text stays: the pill's colour, the list bullets, the slide background
     assert bg.getpixel((130, 905)) == (0, 170, 119)
