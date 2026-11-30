@@ -136,7 +136,7 @@ synonyms — they cause confusion across the skill ecosystem.
 ## Infrastructure
 
 - **hook** — A post-session callback in `backend/hooks/`. Fires after the agent
-  finishes responding. Examples: `context_health_hook`, `evolution_maintenance_hook`.
+  finishes responding. Examples: `context_health_hook`, `skill_metrics_hook`.
   _Avoid:_ "listener", "handler" (handlers are in the job system).
 
 - **signal** — An external information item (RSS, GitHub trending, HN) a feed

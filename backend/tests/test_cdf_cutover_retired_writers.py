@@ -1,16 +1,15 @@
 """CDF cutover: the retired writers stay retired, and what they also did still runs.
 
 Tests:
-- distillation_hook and user_observer_hook are gone, and main.py registers neither.
-- EvolutionMaintenanceHook.execute leaves EVOLUTION.md byte-identical and has no
-  mutating method left (quality gate, fold, size valve, lifecycle).
+- distillation_hook, user_observer_hook, evolution_maintenance_hook and
+  data_point_folding are gone, and nothing registers them (EVOLUTION.md has one
+  writer, CDF).
 - memory_health reports MEMORY size against the injection budget, not a valve.
 - context_health's write-governance check keeps the orphan-section alarm, no caps.
 - s_ddd-persist's bundled writer refuses inside SwarmAI and appends elsewhere.
 """
 from __future__ import annotations
 
-import asyncio
 import importlib.util
 from pathlib import Path
 
@@ -19,34 +18,14 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 
 def test_retired_hook_modules_are_gone_and_unregistered():
-    for mod in ("hooks.distillation_hook", "hooks.user_observer_hook"):
+    for mod in ("hooks.distillation_hook", "hooks.user_observer_hook",
+                "hooks.evolution_maintenance_hook", "hooks.data_point_folding"):
         assert importlib.util.find_spec(mod) is None, mod
     main = (BACKEND / "main.py").read_text(encoding="utf-8")
     assert "DistillationTriggerHook" not in main
     assert "UserObserverHook" not in main
-
-
-def test_evolution_maintenance_never_writes(tmp_path: Path):
-    from core.session_hooks import HookContext
-    from hooks.evolution_maintenance_hook import EvolutionMaintenanceHook
-
-    for gone in ("_quality_gate", "_fold_corrections", "_size_evict", "_size_evict_locked",
-                 "_deprecate_entry", "_prune_entry"):
-        assert not hasattr(EvolutionMaintenanceHook, gone), gone
-    ctx = tmp_path / ".context"
-    ctx.mkdir()
-    evo = ctx / "EVOLUTION.md"
-    evo.write_text(
-        "# EVOLUTION\n\n## Capabilities Built\n\n"
-        "### E001 | 2020-01-01\n- **Status**: active\n- **Usage Count**: 0\n\n"
-        "## Competence Learned\n\n### K001 | 2020-01-02\n- **Status**: deprecated\n"
-        "- **Usage Count**: 0\n", encoding="utf-8")
-    before = evo.read_bytes()
-    hook = EvolutionMaintenanceHook(context_dir=ctx, deprecation_days=1)
-    context = HookContext(session_id="s", agent_id="a", message_count=1,
-                          session_start_time="2026-10-28T00:00:00", session_title="t")
-    asyncio.run(hook.execute(context))
-    assert evo.read_bytes() == before
+    hooks = (BACKEND / "core" / "session_hooks.py").read_text(encoding="utf-8")
+    assert "EvolutionMaintenanceHook" not in hooks
 
 
 def _day(daily: Path, stem: str, sessions: int, delivered: list[str]) -> None:

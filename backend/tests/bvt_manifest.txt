@@ -34,8 +34,6 @@ test_cdf_materializer_static.py  # every function that names a governed location
 test_code_intel_filter_scope.py  # only a repo-local git filter program stops the callers report
 test_context_brain_health.py
 test_context_templates.py
-test_data_point_folding.py
-test_data_point_folding_doc_parity.py
 test_ddd_canonical_docs_single_source.py
 test_deliver_template_drift.py
 test_diff_parser.py

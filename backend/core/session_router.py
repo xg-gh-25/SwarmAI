@@ -111,7 +111,7 @@ _RECALL_KEYWORD_MISS_CAP = 5
 # an empty-shell subprocess spawned ahead of a channel's first message; it carries
 # no conversation. lifecycle_manager.enqueue_hooks guards on this prefix so prewarm
 # sessions don't fire the ~11 post-session lifecycle hooks (workspace_auto_commit /
-# evolution_maintenance / context_health / …). On adoption the unit's session_id is
+# context_health / …). On adoption the unit's session_id is
 # re-keyed to a real id (adopt_prewarmed_unit), so the prefix no longer matches and
 # hooks resume normally. Minted at prewarm_channel_session.
 PREWARM_SESSION_PREFIX = "prewarm-"

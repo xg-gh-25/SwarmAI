@@ -1194,8 +1194,8 @@ class ContextDirectoryLoader:
         ``(priority, section_name, content, truncatable, truncate_from)``
         tuples. On budget overshoot it emits a WARNING and returns the sections
         UNTRUNCATED — the assembly line's only job is to assemble; size governance
-        is the write-side management line's job (fold + dedup + size-valve in
-        evolution_maintenance_hook). The ``truncatable``/``truncate_from`` fields are
+        is the write side's job (CDF's same / adds / overrides declarations,
+        AGENT R22). The ``truncatable``/``truncate_from`` fields are
         retained as budget metadata + conceptual-core classification, NOT as a live
         truncation trigger (the former ``_truncate_section`` was deleted 2026-08-14).
 
@@ -1259,8 +1259,8 @@ class ContextDirectoryLoader:
     # NOTE: the former `_truncate_section` (head/tail word-slicing) was DELETED
     # 2026-08-14 — it was dead code. Since the 2026-06-28 directive (see
     # `_enforce_token_budget` above) the read-line NEVER truncates; size governance
-    # is entirely the write-side management line's job (fold + dedup +
-    # size-valve in evolution_maintenance_hook). Do NOT re-add a read-line truncator:
+    # is entirely the write side's job (CDF's declarations, AGENT R22).
+    # Do NOT re-add a read-line truncator:
     # ContextFileSpec.truncatable/truncate_from are retained ONLY as budget-overflow
     # metadata + the conceptual-core classification (see the field docstring), not as
     # a live truncation trigger.

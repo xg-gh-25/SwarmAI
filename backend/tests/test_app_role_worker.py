@@ -48,7 +48,7 @@ def test_a_worker_registers_only_the_extraction_hook(as_role, tmp_path, monkeypa
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
     from core.session_hooks import SessionLifecycleHookManager, register_default_hooks
     full = ["daily_activity_extraction", "cdf_v2_session_extraction", "workspace_auto_commit",
-            "context_health", "evolution_maintenance", "todo_lifecycle", "skill-metrics"]
+            "context_health", "todo_lifecycle", "skill-metrics"]
     for mode, role, want in ((None, None, full), ("hive", "reference", full),
                              ("hive", None, ["cdf_v2_session_extraction"])):
         as_role(mode, role)

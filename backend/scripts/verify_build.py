@@ -98,7 +98,6 @@ CAPABILITY_MANIFEST = [
     ("skill_registry",      "core.skill_registry",           "critical"),
     ("voice_transcribe",    "core.voice_transcribe",         "critical"),
     ("voice_synthesize",    "core.voice_synthesize",         "critical"),
-    ("evolution_hook",      "hooks.evolution_maintenance_hook", "critical"),
     ("install_daemon",      "channels.install_backend_daemon", "important"),
     ("jobs_bedrock",        "jobs.bedrock",                  "important"),
     ("estimation_learner",  "jobs.estimation_learner",       "important"),

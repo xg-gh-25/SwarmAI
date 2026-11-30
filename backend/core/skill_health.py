@@ -36,8 +36,7 @@ from core.skill_metrics import SkillStats
 # The qualitative status enum. Kept as a tuple so the router + tests share ONE source.
 SKILL_HEALTH_STATUSES = ("healthy", "low_success", "never_used", "stale")
 
-# A skill idle longer than this many days is `stale`. 30d mirrors the EVOLUTION
-# idle-decay convention (evolution_maintenance_hook) — a standing project constant.
+# A skill idle longer than this many days is `stale`.
 STALENESS_DAYS = 30
 
 # Minimum invocations in the window before a low success_rate is trusted as `low_success`.

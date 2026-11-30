@@ -276,7 +276,7 @@ class BackgroundHookExecutor:
     # Consecutive failures above this threshold trigger a CRITICAL log.
     # This catches scenarios like PyInstaller archive corruption where
     # a hook fails deterministically on every invocation for hours
-    # without anyone noticing (e.g. evolution_maintenance_hook zlib
+    # without anyone noticing (e.g. a post-session hook's zlib
     # errors 2026-04-30 through 2026-05-01).
     CONSECUTIVE_FAILURE_ALERT_THRESHOLD: int = 3
 
@@ -620,7 +620,6 @@ def register_default_hooks(manager: "SessionLifecycleHookManager", *, git_lock: 
     from hooks.auto_commit_hook import WorkspaceAutoCommitHook
     from hooks.context_health_hook import ContextHealthHook
     from hooks.daily_activity_hook import DailyActivityExtractionHook
-    from hooks.evolution_maintenance_hook import EvolutionMaintenanceHook
     from hooks.todo_lifecycle_hook import TodoLifecycleHook
 
     hooks: list[Any] = [
@@ -630,7 +629,6 @@ def register_default_hooks(manager: "SessionLifecycleHookManager", *, git_lock: 
         # the shared git lock prevents .git/index.lock contention
         WorkspaceAutoCommitHook(git_lock=git_lock),
         ContextHealthHook(),
-        EvolutionMaintenanceHook(),
         TodoLifecycleHook(),
     ]
     # SkillMetricsHook: records skill invocation metrics post-session
