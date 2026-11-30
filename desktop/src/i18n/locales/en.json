@@ -1942,6 +1942,7 @@
       "positionRecords": "Record {{n}} / {{total}}",
       "previousRecord": "Previous record",
       "nextRecord": "Next record",
+      "withKey": "{{label}} ({{key}})",
       "hint": {
         "answer": "Answer it on the card on the left (pick, then submit); the run goes on."
       },

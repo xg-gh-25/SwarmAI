@@ -889,9 +889,9 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
               <span className="whitespace-nowrap" data-testid="swarm-out-review-position">{t(WALK_KEYS[walk].position, { n: pos + 1, total: order.length })}</span>
               {order.length > 1 && <>
                 <button type="button" className={btn} onClick={() => step(-1)} disabled={keeps} data-testid="swarm-out-review-previous"
-                  aria-label={t(WALK_KEYS[walk].previous)} title={`${t(WALK_KEYS[walk].previous)} (K)`}>‹</button>
+                  aria-label={t(WALK_KEYS[walk].previous)} title={t('swarmOut.review.withKey', { label: t(WALK_KEYS[walk].previous), key: 'K' })}>‹</button>
                 <button type="button" className={btn} onClick={() => step(1)} disabled={keeps} data-testid="swarm-out-review-next"
-                  aria-label={t(WALK_KEYS[walk].next)} title={`${t(WALK_KEYS[walk].next)} (J)`}>›</button>
+                  aria-label={t(WALK_KEYS[walk].next)} title={t('swarmOut.review.withKey', { label: t(WALK_KEYS[walk].next), key: 'J' })}>›</button>
               </>}
             </>}
             <button type="button" className={btn} onClick={() => { void refresh(); }} disabled={refreshing}

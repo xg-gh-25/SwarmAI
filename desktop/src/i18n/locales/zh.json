@@ -1942,6 +1942,7 @@
       "positionRecords": "记录 {{n}} / {{total}}",
       "previousRecord": "上一条记录",
       "nextRecord": "下一条记录",
+      "withKey": "{{label}}（{{key}}）",
       "hint": {
         "answer": "在左边的卡片上回答（先选再提交），这一单就会继续。"
       },
