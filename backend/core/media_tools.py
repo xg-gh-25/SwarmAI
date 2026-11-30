@@ -15,6 +15,17 @@ pin is a build configured with ``--enable-nonfree`` (FFmpeg marks those unredist
 every pin carries libx264, which ``_install`` checks before it writes ``ready.json``. The decision,
 the rejected options and their sources: ``docs/design/2026-11-30-media-tools.md``.
 
+**Builds.** A pin is one or more builds of the same version, tried in order: the pin's own build
+first, then its ``fallbacks``. Each build has its own archives and SHA-256 constants and is
+installed whole or not at all; the first that downloads, verifies and runs is installed into the
+pin's folder, and ``ready.json`` and the result name it (``Tools.build``) and why the earlier ones
+failed (``Tools.fallback_reason``). Only a failure that says the build cannot be had moves on (the
+archive is gone, replaced or does not run here); a temporary one (offline, a timeout, a server
+error) ends the install, so the next one tries the same build again. Apple silicon falls back to
+evermeet.cx's versioned x86_64 build (the macOS x86_64 pin's archives), run through Rosetta 2:
+SwarmAI checks that Rosetta is there (``arch -x86_64 /usr/bin/true``) before it announces or
+downloads such a build, and never installs Rosetta (the reason names the person's own command).
+
 **Resolution order** (deterministic; the result says which binary and which version):
 
 1. ``SWARM_MEDIA_TOOLS`` set: a folder holding ``ffmpeg`` and ``ffprobe`` (or a ``bin/`` inside it),
@@ -40,7 +51,7 @@ A request path that must not wait for a download (voice transcription) calls ``e
 and, when that fails, ``install_in_background()``: one install at a time on its own thread, never on a
 pool the chat path waits on.
 
-Exports: MEDIA_TOOLS_ENV, PINS, Archive, Pin, Tools, MediaToolsUnavailable, ensure, check,
+Exports: MEDIA_TOOLS_ENV, PINS, Archive, Build, Pin, Tools, MediaToolsUnavailable, ensure, check,
 install_in_background, media_tools_dir, pin_for_platform.
 """
 from __future__ import annotations
@@ -61,6 +72,7 @@ import tempfile
 import threading
 import time
 import uuid
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -90,6 +102,17 @@ class Archive:
 
 
 @dataclass(frozen=True)
+class Build:
+    """One publisher's build of a pin's version: installed whole (every archive) or not at all."""
+    name: str                                   # names the build in the result and ready.json
+    publisher: str
+    licence: str
+    source: str                                 # where the publisher points for the build's source
+    archives: tuple[Archive, ...]
+    rosetta: bool = False                       # a macOS x86_64 build that runs on Apple silicon through Rosetta 2
+
+
+@dataclass(frozen=True)
 class Pin:
     id: str                                     # the versioned folder's name
     version: str
@@ -97,15 +120,35 @@ class Pin:
     licence: str
     source: str                                 # where the publisher points for the build's source
     archives: tuple[Archive, ...]
+    fallbacks: tuple[Build, ...] = ()           # tried in order when the pin's own build cannot be installed
+
+    @property
+    def builds(self) -> tuple[Build, ...]:
+        """The pin's own build first, then its fallbacks: the order an install tries them in."""
+        return (Build(self.publisher, self.publisher, self.licence, self.source, self.archives),
+                *self.fallbacks)
 
 
 _GPL3 = "GPL-3.0-or-later (FFmpeg built with --enable-gpl --enable-version3, libx264 GPL-2.0-or-later)"
+_EVERMEET_SOURCE = "https://evermeet.cx/ffmpeg/ (FFmpeg 9.1: https://ffmpeg.org/releases/)"
+# evermeet.cx keeps its versioned release archives for years (its index lists zips from 6.1 to 9.1,
+# and dmgs back to 3.3.2), so these URLs outlive the next release; the macOS x86_64 pin and the
+# Apple-silicon fallback share them.
+_EVERMEET_91 = (
+    Archive("https://evermeet.cx/ffmpeg/ffmpeg-9.1.zip",
+            "9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a",  # pragma: allowlist secret  (public archive checksum)
+            26555632, {"ffmpeg": "ffmpeg"}),
+    Archive("https://evermeet.cx/ffmpeg/ffprobe-9.1.zip",
+            "fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918",  # pragma: allowlist secret  (public archive checksum)
+            26451133, {"ffprobe": "ffprobe"}),
+)
 _BTBN = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/"
 _BTBN_TOP = "ffmpeg-n9.0.2-39-g7adfbe40dc-{arch}-gpl-9.0"
 
 # Every URL and SHA-256 was read on 2026-11-30 from the download itself (and, for the GitHub
 # release assets, also equals the digest GitHub lists). docs/design/2026-11-30-media-tools.md
-# carries the same table; tests/test_media_tools.py checks the two agree.
+# carries the same table, one row per archive of every build; tests/test_media_tools.py checks
+# the two agree.
 PINS: dict[tuple[str, str], Pin] = {
     ("darwin", "arm64"): Pin(
         id="ffmpeg-9.1-osxexperts-darwin-arm64", version="9.1", publisher="osxexperts.net",
@@ -117,18 +160,16 @@ PINS: dict[tuple[str, str], Pin] = {
             Archive("https://www.osxexperts.net/ffprobe91arm.zip",
                     "32e8c86f5373dacdfddb30724342b11ef07dfdbfaa2f8062912e8d719f979c7e",  # pragma: allowlist secret  (public archive checksum)
                     28506341, {"ffprobe": "ffprobe"}),
+        ),
+        # osxexperts.net keeps only its newest build: when it moves on, the versioned Intel build
+        # (the macOS x86_64 pin's own archives) keeps Apple-silicon Macs working through Rosetta 2.
+        fallbacks=(
+            Build("evermeet.cx x86_64 (Rosetta 2)", "evermeet.cx", _GPL3, _EVERMEET_SOURCE,
+                  _EVERMEET_91, rosetta=True),
         )),
     ("darwin", "x64"): Pin(
         id="ffmpeg-9.1-evermeet-darwin-x64", version="9.1", publisher="evermeet.cx",
-        licence=_GPL3, source="https://evermeet.cx/ffmpeg/ (FFmpeg 9.1: https://ffmpeg.org/releases/)",
-        archives=(
-            Archive("https://evermeet.cx/ffmpeg/ffmpeg-9.1.zip",
-                    "9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a",  # pragma: allowlist secret  (public archive checksum)
-                    26555632, {"ffmpeg": "ffmpeg"}),
-            Archive("https://evermeet.cx/ffmpeg/ffprobe-9.1.zip",
-                    "fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918",  # pragma: allowlist secret  (public archive checksum)
-                    26451133, {"ffprobe": "ffprobe"}),
-        )),
+        licence=_GPL3, source=_EVERMEET_SOURCE, archives=_EVERMEET_91),
     ("win32", "x64"): Pin(
         id="ffmpeg-9.1-gyan-win32-x64", version="9.1", publisher="gyan.dev (GitHub GyanD/codexffmpeg)",
         licence=_GPL3, source="https://github.com/FFmpeg/FFmpeg/commit/74e4393595 (README.txt of the build)",
@@ -179,12 +220,15 @@ class Tools:
     folder: Path | None = None
     pinned_reason: str | None = None             # why the pinned tools were not used (source "path")
     pin: str | None = field(default=None)        # the pin id (source "pinned")
+    build: str | None = None                     # which of the pin's builds is installed (source "pinned")
+    fallback_reason: str | None = None           # why the pin's earlier builds were not installed
 
     def as_dict(self) -> dict:
         return {"ok": True, "ffmpeg": str(self.ffmpeg), "ffprobe": str(self.ffprobe),
                 "source": self.source, "version": self.version,
                 "folder": str(self.folder) if self.folder else None,
-                "pin": self.pin, "pinned_reason": self.pinned_reason}
+                "pin": self.pin, "build": self.build, "fallback_reason": self.fallback_reason,
+                "pinned_reason": self.pinned_reason}
 
 
 def _one_line(text: object, limit: int = 600) -> str:
@@ -277,7 +321,9 @@ def _read_ready(folder: Path, pin: Pin) -> dict | None:
 
 def _pinned_tools(folder: Path, pin: Pin, ready: dict) -> Tools:
     return Tools(folder / _exe("ffmpeg"), folder / _exe("ffprobe"), "pinned",
-                 ready.get("ffmpeg_version") or pin.version, folder=folder, pin=pin.id)
+                 ready.get("ffmpeg_version") or pin.version, folder=folder, pin=pin.id,
+                 build=ready.get("build") or pin.builds[0].name,     # a ready.json written before builds
+                 fallback_reason=ready.get("fallback_reason"))
 
 
 # ---------------------------------------------------------------- install
@@ -303,6 +349,23 @@ def _allowed_url(url: str) -> bool:
 _CTX = threading.local()          # this thread's running install: its lock, staged folder and deadline
 
 
+class _DeadlinePassed(MediaToolsUnavailable):
+    """The whole install ran out of time: no later build is tried."""
+
+
+class _Temporary(MediaToolsUnavailable):
+    """A download failure that may pass (offline, a timeout, a server error, a connection cut short):
+    the build may still be there, so the next install tries it again instead of a later build now."""
+
+
+def _gone(exc: BaseException) -> bool:
+    """Whether a download failure says the archive cannot be had from there: an HTTP client error
+    (404, 410, 403, ...; not 408 or 429). A host name that does not resolve is not one: an offline
+    Mac reports it the same way, and a publisher whose host is really gone shows up in the weekly
+    media-tools workflow instead of a silent, lasting fallback."""
+    return isinstance(exc, urllib.error.HTTPError) and 400 <= exc.code < 500 and exc.code not in (408, 429)
+
+
 def _beat() -> None:
     """Called as an install makes progress. Past the install's deadline it stops the install;
     every few seconds it refreshes the lock's and the staged folder's mtime, so a waiting process
@@ -312,7 +375,7 @@ def _beat() -> None:
         return
     now = time.monotonic()
     if now > ctx["deadline"]:
-        raise MediaToolsUnavailable(f"the media tools install did not finish in {INSTALL_TIMEOUT_S}s")
+        raise _DeadlinePassed(f"the media tools install did not finish in {INSTALL_TIMEOUT_S}s")
     if now - ctx["last"] >= BEAT_EVERY_S:
         ctx["last"] = now
         for path in ctx["paths"]:
@@ -410,35 +473,97 @@ def _verify(stage: Path) -> tuple[str, str]:
     return lines[0], lines[1]
 
 
-def _install(folder: Path, pin: Pin, download: Callable[[str, Path], None], lock: Path) -> dict:
+ROSETTA_PROBE = ("/usr/bin/arch", "-x86_64", "/usr/bin/true")   # starts an x86_64 program; fails without Rosetta 2
+ROSETTA_MISSING = ("it is an x86_64 build and Rosetta 2 is not installed on this Mac; install it with "
+                   "`softwareupdate --install-rosetta --agree-to-license`, then try again")
+
+
+def _rosetta_present() -> bool:
+    """Whether this Mac runs x86_64 programs (Rosetta 2). It only probes: it never installs anything."""
+    try:
+        return subprocess.run(list(ROSETTA_PROBE), capture_output=True, timeout=RUN_TIMEOUT_S).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _install_build(work: Path, n: int, build: Build, download: Callable[[str, Path], None]) -> tuple[Path, dict]:
+    """Download, check, extract and verify one build into its own staged folder ``work/stage-<n>``;
+    returns that folder and the build's part of ready.json. Raises ``MediaToolsUnavailable`` when
+    this build cannot be had, ``_Temporary`` when its download failed in a way that may pass (the
+    caller removes its staged folder)."""
+    stage = work / f"stage-{n}"
+    stage.mkdir()
+    sums = {}
+    for i, archive in enumerate(build.archives):
+        path = work / f"archive-{n}-{i}-{Path(urllib.parse.urlsplit(archive.url).path).name}"
+        try:
+            download(archive.url, path)
+        except (OSError, http.client.HTTPException) as exc:    # offline, HTTP error, cut short
+            why = f"the pinned ffmpeg download failed ({archive.url}): {exc}"
+            raise (MediaToolsUnavailable(why) if _gone(exc) else _Temporary(why)) from exc
+        got = _sha256(path)
+        if got != archive.sha256:
+            raise MediaToolsUnavailable(
+                f"the pinned ffmpeg archive checksum does not match ({archive.url}): expected "
+                f"{archive.sha256[:12]}…, got {got[:12]}…; nothing installed")
+        sums[archive.url] = got
+        _extract(path, archive, stage)
+        path.unlink()
+    ffmpeg_version, ffprobe_version = _verify(stage)
+    return stage, {"build": build.name, "publisher": build.publisher, "licence": build.licence,
+                   "source": build.source, "rosetta": build.rosetta, "archives": sums,
+                   "ffmpeg_version": ffmpeg_version, "ffprobe_version": ffprobe_version}
+
+
+def _install(folder: Path, pin: Pin, download: Callable[[str, Path], None], lock: Path,
+             notice: Callable[[str], None] | None = None) -> dict:
+    """Install the first of the pin's builds that can be had (``Pin.builds``, in order). A build that
+    cannot be had (its archive gone, a checksum mismatch, an unreadable archive, a binary that does
+    not run, no libx264, no Rosetta) leaves nothing behind and the next one is tried. A temporary
+    download failure, the install deadline and an OSError of the data folder end the whole install."""
     folder.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=".install-", dir=str(folder.parent)))
     _CTX.install = {"paths": (lock, work), "deadline": time.monotonic() + INSTALL_TIMEOUT_S, "last": 0.0}
     try:
-        stage = work / "stage"
-        stage.mkdir()
-        sums = {}
-        for i, archive in enumerate(pin.archives):
-            path = work / f"archive-{i}-{Path(urllib.parse.urlsplit(archive.url).path).name}"
+        builds = pin.builds
+        failed: list[tuple[str, str]] = []                  # (build name, reason) per build that could not be had
+        installed = None
+        for n, build in enumerate(builds):
             try:
-                download(archive.url, path)
-            except (OSError, http.client.HTTPException) as exc:    # offline, HTTP error, cut short
-                raise MediaToolsUnavailable(f"the pinned ffmpeg download failed ({archive.url}): {exc}") from exc
-            got = _sha256(path)
-            if got != archive.sha256:
-                raise MediaToolsUnavailable(
-                    f"the pinned ffmpeg archive checksum does not match ({archive.url}): expected "
-                    f"{archive.sha256[:12]}…, got {got[:12]}…; nothing installed")
-            sums[archive.url] = got
-            _extract(path, archive, stage)
-            path.unlink()
-        ffmpeg_version, ffprobe_version = _verify(stage)
+                if build.rosetta and not _rosetta_present():
+                    raise MediaToolsUnavailable(ROSETTA_MISSING)    # before any notice or download
+                if failed and notice is not None:
+                    mb = sum(a.size for a in build.archives) / 1e6
+                    notice(f"the {failed[-1][0]} build of ffmpeg {pin.version} could not be installed "
+                           f"({failed[-1][1]}); trying {build.name} ({mb:.0f} MB)...")
+                installed = _install_build(work, n, build, download)
+                break
+            except _DeadlinePassed:
+                raise
+            except MediaToolsUnavailable as exc:            # this build only: the next one may still be had
+                why = exc.reason
+                if isinstance(exc, _Temporary) and n + 1 < len(builds):
+                    why += "; it may be temporary, so no other build was tried"
+                failed.append((build.name, why))
+                shutil.rmtree(work / f"stage-{n}", ignore_errors=True)
+                if isinstance(exc, _Temporary):
+                    break
+        if installed is None:
+            if len(failed) == 1:
+                raise MediaToolsUnavailable(failed[0][1])
+            # each build's reason capped, so the one line keeps every build's (and Rosetta's) part
+            raise MediaToolsUnavailable(f"no build of the pinned ffmpeg {pin.version} could be installed: "
+                                        + "; ".join(f"{name}: {why if why == ROSETTA_MISSING else why[:200]}"
+                                                    for name, why in failed))
+        stage, got = installed
+        fallback_reason = "; ".join(f"{name}: {why}" for name, why in failed) or None
         system, arch = _platform()
-        ready = {"pin": pin.id, "version": pin.version, "publisher": pin.publisher,
-                 "licence": pin.licence, "source": pin.source, "platform": [system, arch],
-                 "archives": sums, "ffmpeg_version": ffmpeg_version,
-                 "ffprobe_version": ffprobe_version, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        ready = {"pin": pin.id, "version": pin.version, **got, "platform": [system, arch],
+                 "fallback_reason": fallback_reason, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         (stage / "ready.json").write_text(json.dumps(ready, indent=1), encoding="utf-8")
+        if fallback_reason:
+            logger.warning("media tools: installed the %s build of %s because %s", build.name, pin.id,
+                           fallback_reason)
         theirs = _read_ready(folder, pin)
         if theirs is not None:                              # another installer finished first: keep its folder
             return theirs
@@ -517,7 +642,7 @@ def _pinned(pin: Pin | None, install: bool, download: Callable[[str, Path], None
                 notice(f"SwarmAI is installing ffmpeg {pin.version} ({pin.publisher}, {mb:.0f} MB, "
                        "a one-time download on first use)...")
             try:
-                ready = _install(folder, pin, download, lock)
+                ready = _install(folder, pin, download, lock, notice)
             except OSError as exc:          # an unwritable data folder, a rename that fails
                 raise MediaToolsUnavailable(f"the pinned ffmpeg could not be installed in {folder.parent}: "
                                             f"{exc}") from exc

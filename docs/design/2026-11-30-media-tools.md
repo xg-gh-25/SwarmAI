@@ -43,9 +43,25 @@ The install follows the browser runtime's pattern (`core/feature_map/runtime.py`
 
 - **Folder.** One versioned folder per pin, `<app data>/media_tools/<pin id>/`, holding `ffmpeg[.exe]`,
   `ffprobe[.exe]`, the build's licence text when its archive carries one, and `ready.json`.
-- **Download.** Every archive of the pin is downloaded over https into a staged folder next to the final one. Each
-  is accepted only if its SHA-256 equals the constant in code. Only the named members are read, each is written
-  under a fixed name, and each is capped in size. Nothing else in an archive is unpacked.
+- **Builds.** A pin is one or more builds of the same version, tried in order: the pin's own build, then its
+  fallbacks (`Pin.builds`). Each build has its own archives and SHA-256 constants and is installed whole or not at
+  all, in its own staged folder.
+  - *Next build:* a build that cannot be had leaves nothing behind and the next one is tried. That is when its
+    archive is gone (an HTTP client error such as 404 or 410), its checksum does not match, its archive cannot be
+    read, its binary does not run here or has no libx264, or it needs Rosetta 2 and Rosetta is missing.
+  - *End of the install:* a temporary download failure (offline, a host name that does not resolve, a timeout, a
+    server error, HTTP 408 or 429, a connection cut short) ends the install instead. The build may still be there,
+    so the next install tries it again rather than leaving the machine on a slower fallback for good. An offline
+    Mac reports a name that does not resolve, so that is not taken as a dead publisher; a host that is really gone
+    shows up in the weekly workflow. The install deadline, or a data folder that cannot be written, also ends the
+    whole install.
+  - *Report:* `ready.json` and the result name the build installed (`build`, with its own publisher, licence and
+    source pointer) and why the earlier ones failed (`fallback_reason`). The person sees a second one-line notice
+    before a fallback download. When every build fails, the one-line reason names each one's failure.
+- **Download.** Every archive of the build is downloaded over https into the staged folder next to the final one.
+  Each is accepted only if its SHA-256 equals the constant in code, before anything is extracted. Only the named
+  members are read, each is written under a fixed name, and each is capped in size. Nothing else in an archive is
+  unpacked.
 - **Checks before ready.json.** Both binaries must run here (`-version`), and ffmpeg must list the libx264 encoder.
   The libx264 check refuses a pin that was swapped for a build unable to meet the output contract.
 - **Ready.** `ready.json` is written last, inside the staged folder, and the staged folder is then renamed into
@@ -165,35 +181,91 @@ have `--enable-libx264`. The linux-arm64 build was also run here (libx264 listed
 | Linux x86_64, arm64 | BtbN/FFmpeg-Builds (https://github.com/BtbN/FFmpeg-Builds), its month-end build `autobuild-2026-10-31-12-59`, kept two years by its retention policy; static except glibc (needs glibc 2.28+) | n9.0.2-39-g7adfbe40dc | GPL-3.0-or-later |
 | Windows x86_64 | gyan.dev (https://www.gyan.dev/ffmpeg/builds/), the "essentials" release build on its GitHub mirror GyanD/codexffmpeg, which keeps every release | 9.1 | GPL-3.0-or-later (its README.txt) |
 | macOS x86_64 | evermeet.cx (https://evermeet.cx/ffmpeg/), versioned URLs that stay up for older releases, GPG signatures beside them | 9.1 | GPL-3.0-or-later |
-| macOS arm64 | osxexperts.net (https://www.osxexperts.net/), the only native Apple-silicon static build found without `--enable-nonfree` | 9.1 | GPL-3.0-or-later |
+| macOS arm64 | 1. osxexperts.net (https://www.osxexperts.net/), the only native Apple-silicon static build found without `--enable-nonfree`; 2. evermeet.cx's versioned x86_64 build (the macOS x86_64 pin's archives), run through Rosetta 2 (see below) | 9.1 | GPL-3.0-or-later |
 
 Pin ids (folder names): `ffmpeg-9.0.2-btbn-linux-x64`, `ffmpeg-9.0.2-btbn-linux-arm64`, `ffmpeg-9.1-gyan-win32-x64`,
 `ffmpeg-9.1-evermeet-darwin-x64`, `ffmpeg-9.1-osxexperts-darwin-arm64`.
 
-Each URL and its SHA-256 was read on 2026-11-30 from the downloaded file. The GitHub release assets also match the
-digest GitHub lists. `backend/tests/test_media_tools.py` checks that this table and the code agree.
+Each URL and its SHA-256 was read on 2026-11-30 from the downloaded file (the four macOS archives were downloaded
+and hashed again that day, when the Apple-silicon fallback was added: all four still match). The GitHub release
+assets also match the digest GitHub lists. One row per archive of every build, in the order an install tries the
+builds; `backend/tests/test_media_tools.py` checks that this table and the code agree row for row.
 
-| Pin | URL | SHA-256 |
-|---|---|---|
-| linux x64 | https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-gpl-9.0.tar.xz | 73e29a56974ae5a651133a04584c7483b21afe941e17dc91d79814a758b608d3 |
-| linux arm64 | https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-linuxarm64-gpl-9.0.tar.xz | 6cad88ae5bcec356cfc5d7979a036cc4007128201928a0cf243df3db483276cc |
-| win32 x64 | https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip | b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd |
-| darwin x64 ffmpeg | https://evermeet.cx/ffmpeg/ffmpeg-9.1.zip | 9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a |
-| darwin x64 ffprobe | https://evermeet.cx/ffmpeg/ffprobe-9.1.zip | fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918 |
-| darwin arm64 ffmpeg | https://www.osxexperts.net/ffmpeg91arm.zip | 2d645bb619ba294ae7a4f7a01aa251d549610bfdcd82c7ec03fc963afcb59d5a |
-| darwin arm64 ffprobe | https://www.osxexperts.net/ffprobe91arm.zip | 32e8c86f5373dacdfddb30724342b11ef07dfdbfaa2f8062912e8d719f979c7e |
+| Pin | Build | URL | SHA-256 |
+|---|---|---|---|
+| linux x64 | 1. BtbN/FFmpeg-Builds | https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-gpl-9.0.tar.xz | 73e29a56974ae5a651133a04584c7483b21afe941e17dc91d79814a758b608d3 |
+| linux arm64 | 1. BtbN/FFmpeg-Builds | https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-linuxarm64-gpl-9.0.tar.xz | 6cad88ae5bcec356cfc5d7979a036cc4007128201928a0cf243df3db483276cc |
+| win32 x64 | 1. gyan.dev (GitHub GyanD/codexffmpeg) | https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip | b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd |
+| darwin x64 | 1. evermeet.cx | https://evermeet.cx/ffmpeg/ffmpeg-9.1.zip | 9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a |
+| darwin x64 | 1. evermeet.cx | https://evermeet.cx/ffmpeg/ffprobe-9.1.zip | fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918 |
+| darwin arm64 | 1. osxexperts.net | https://www.osxexperts.net/ffmpeg91arm.zip | 2d645bb619ba294ae7a4f7a01aa251d549610bfdcd82c7ec03fc963afcb59d5a |
+| darwin arm64 | 1. osxexperts.net | https://www.osxexperts.net/ffprobe91arm.zip | 32e8c86f5373dacdfddb30724342b11ef07dfdbfaa2f8062912e8d719f979c7e |
+| darwin arm64 | 2. evermeet.cx x86_64 (Rosetta 2) | https://evermeet.cx/ffmpeg/ffmpeg-9.1.zip | 9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a |
+| darwin arm64 | 2. evermeet.cx x86_64 (Rosetta 2) | https://evermeet.cx/ffmpeg/ffprobe-9.1.zip | fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918 |
 
 Download sizes: Linux 129 to 153 MB, Windows 119 MB, macOS about 53 to 57 MB for the two zips.
+
+### Apple silicon: a native build first, the versioned Intel build second
+
+osxexperts.net keeps only its newest build, so the native arm64 URLs stop working the day it publishes the next
+release, and every new Apple-silicon user's first video would then fail until SwarmAI ships a new pin. The arm64
+pin therefore has a second build: evermeet.cx's x86_64 9.1 build, the same archives and checksums as the macOS
+x86_64 pin, run through Rosetta 2.
+
+- **Why this order.** The native build runs at full speed and needs nothing else installed; the Intel build needs
+  Rosetta 2 and is slower. So the native build is tried first, and the Intel one only when the native one cannot be
+  had. The two are the same FFmpeg release with libx264, so the output contract and the encode arguments do not
+  change.
+- **Why evermeet's URLs stay.** Its release index (https://evermeet.cx/ffmpeg/, files served from its download
+  host, `/pub/ffmpeg/`) listed on 2026-11-30 versioned zips of fifteen releases from 6.1 (2023) to 9.1 (6.1, 6.1.1,
+  7.0.1, 7.0.2, 7.1, 7.1.1, 8.0, 8.0.1, 8.1, 8.1.1, 8.1.2, 9.0, 9.0.1, 9.0.2, 9.1), each with a GPG signature, and
+  dmgs back to 3.3.2 (2017). An older release stays downloadable for years after newer ones appear (the 6.0 and
+  7.0 zips are not there, so it is not forever; the weekly checksum job sees the day 9.1 goes). Its page also says it
+  does not plan native Apple-silicon builds, which is why it is the second build and not the first.
+- **Rosetta 2.** Before it downloads an x86_64 build, SwarmAI runs `arch -x86_64 /usr/bin/true`, which starts the
+  x86_64 slice of a system binary and fails without Rosetta. It never installs Rosetta: when it is missing, that
+  build fails with one line, "it is an x86_64 build and Rosetta 2 is not installed on this Mac; install it with
+  `softwareupdate --install-rosetta --agree-to-license`, then try again", and nothing is downloaded. Installing
+  system software is the person's own action.
+- **Speed under Rosetta (an estimate, not measured here).** Rosetta 2 translates the x86_64 code ahead of time, and
+  x264's hand-written x86 SIMD runs translated instead of its native NEON paths. An encode is expected to take
+  noticeably longer than with the native build, on the order of 1.5 to 3 times. The weekly CI job prints both
+  times on an Apple-silicon runner; replace this estimate with that measurement.
+- **Folder.** A fallback install goes into the pin's own folder, and `ready.json` records which build it is. It
+  stays there until the next release changes the pin: a new pin id is a new folder, so the native build is tried
+  again then. Only a failure that says the native build is gone leads there; a temporary one (a timeout, a server
+  error) fails that install, and the next one tries the native build again.
+- **Licence.** The same as the macOS x86_64 pin: FFmpeg built with `--enable-gpl --enable-version3` and libx264,
+  GPL-3.0-or-later, no `--enable-nonfree` (the configure line was read again from the downloaded binary on
+  2026-11-30; `file` reports a Mach-O 64-bit x86_64 executable). It is downloaded from evermeet.cx on the person's
+  machine and run as a separate program; SwarmAI never bundles, hosts or mirrors it.
+
+**Other platforms get no second build.** A second build is worth adding only where its publisher keeps it longer
+than the first one's, and only with a URL and checksum verified from the download.
+
+- *Windows:* GyanD/codexffmpeg keeps every release on GitHub. The one other candidate, BtbN's win64 build at the
+  same month-end tag, is kept for two years only, so it would vanish before the first build, and it is a different
+  version (9.0.2).
+- *Linux:* BtbN's month-end builds are kept for two years. No second durable publisher was found:
+  johnvansickle.com moves its release URL when a new release appears, and Martin Riedl's builds are
+  `--enable-nonfree`.
+- *macOS x86_64:* evermeet.cx is already the durable publisher. osxexperts.net's Intel build keeps only its newest
+  file.
 
 ## Risks and what watches them
 
 - **A publisher removes or replaces a pinned file.** osxexperts.net keeps only its newest build, and gyan's and
   evermeet's files could in principle change.
-  - *If it is removed:* the download fails with a one-line reason, and a machine with its own ffmpeg still works
-    through the PATH fallback.
-  - *If it is replaced:* the checksum refuses it.
-  - *What watches it:* the opt-in test `MEDIA_TOOLS_REAL_DOWNLOAD=1 pytest tests/test_media_tools.py -k real`
-    downloads every pin and checks it, and installs and encodes on the host platform.
+  - *If it is removed:* the pin's next build is installed (Apple silicon: the Intel build through Rosetta 2). With
+    no build left, the install fails with a one-line reason naming each build's failure, and a machine with its own
+    ffmpeg still works through the PATH fallback.
+  - *If it is replaced:* the checksum refuses it, and the next build is tried.
+  - *What watches it:* the weekly workflow `.github/workflows/media-tools.yml` installs every platform's pin from
+    an empty folder and fails when the result names a fallback (`fallback_reason`), so a dead first build is still
+    seen. On the Apple-silicon runner it also installs and encodes through the Rosetta fallback, with the first
+    build's downloads answered by a simulated 404. Its other job, like the opt-in test
+    `MEDIA_TOOLS_REAL_DOWNLOAD=1 pytest tests/test_media_tools.py -k real`, downloads every archive of every build
+    and checks its checksum.
   - *The fix:* a new pin in `core/media_tools.py` and in this table, changed together.
 - **macOS Gatekeeper.** A file written by Python's urllib carries no quarantine attribute, so the binaries start
   without a prompt. This was not observed on a Mac in this change.
@@ -206,8 +278,12 @@ Download sizes: Linux 129 to 153 MB, Windows 119 MB, macOS about 53 to 57 MB for
   - the install, the libx264 check and an H.264 + AAC encode;
   - the motion-video join and final render with no ffmpeg on PATH;
   - the Hive smoke step;
-  - every pin's download and checksum, for all five platforms.
+  - every pin's download and checksum, for all five platforms;
+  - the fallback between builds and the Rosetta check, with fixture archives from a local server and a simulated
+    probe (a Mac with and without Rosetta 2).
 - **Not run:**
+  - nothing in the Apple-silicon fallback was run on a Mac: neither the Rosetta probe on real hardware nor the
+    x86_64 build under Rosetta 2. The weekly workflow's Apple-silicon step is the first place it runs;
   - the macOS (arm64, x86_64), Windows x86_64 and Linux x86_64 binaries were not started. Their configure lines were
     read from the downloaded binaries;
   - the PSNR comparison against today's libx264 output was not needed, because the encoder did not change on any
