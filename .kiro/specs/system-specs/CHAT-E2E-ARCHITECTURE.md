@@ -1,3 +1,9 @@
+> **⚠ PARTLY HISTORICAL** — Parts of this document describe code that has since been
+> removed or replaced (for example the distillation / user-observer / evolution-maintenance
+> post-session hooks, `CmdPermissionManager`, `agent_manager.py`, `TSCCStateManager`).
+> For current behavior read `AGENTS.md`, `.kiro/steering/*` and the code. Read this for
+> design rationale, not for what runs today.
+
 # SwarmAI Chat Session — End-to-End Architecture
 
 ## Overview
@@ -371,7 +377,6 @@ Messages are saved to SQLite at specific points:
 | `ask_user_question` | Partial assistant response | `_save_message(session_id, "assistant", accumulated_blocks)` |
 | `cmd_permission_request` | Partial assistant response | `_save_message(session_id, "assistant", accumulated_blocks)` |
 
-The `ContentBlockAccumulator` deduplicates blocks by key (text content hash, tool_use id, tool_result tool_use_id) using O(1) hash-set lookup.
 
 ### 4.5 Tool Summarization
 
@@ -798,13 +803,10 @@ ChatThreads provide project-scoped conversation binding:
 
 ## TSCC (Thread-Scoped Cognitive Context)
 
-In-memory per-thread state with LRU eviction (max 200 entries):
-
-- `TSCCStateManager`: OrderedDict keyed by thread_id
-- Lifecycle states: new → active → paused/failed/cancelled/idle
-- Per-thread asyncio.Lock prevents concurrent mutation
-- System prompt metadata stored separately in `session_registry.system_prompt_metadata`
-- Frontend `useTSCCState` hook + `TSCCPanel` component display live context
+The TSCC popover reads a session's system prompt metadata, recall snapshot and
+security scan from `session_registry` (`routers/tscc.py`). The per-thread state store
+(`TSCCStateManager`, `useTSCCState`, `TSCCPanel`) was deleted on 2026-11-30: nothing
+ever wrote it.
 
 ---
 
@@ -856,7 +858,7 @@ There is no project-scoped context injection. When a chat is bound to a project 
    a. client.query(message) → sends to Claude subprocess → Bedrock API
    b. Fan-in loop: SDK responses + permission requests → combined_queue
    c. Dispatch by message type → yield SSE events
-   d. Accumulate assistant content blocks (deduplicated via ContentBlockAccumulator)
+   d. Accumulate assistant content blocks
    e. On ask_user_question: save partial, persist to sessionStorage, return
    f. On cmd_permission_request: save partial, suspend hook, return
    g. On ResultMessage: save to SQLite, auto-commit workspace, yield "result"

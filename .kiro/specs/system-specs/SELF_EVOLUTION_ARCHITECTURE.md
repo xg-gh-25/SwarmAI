@@ -1,7 +1,8 @@
 # SwarmAI Self-Evolution — End-to-End Architecture
 
 > **Partly historical.** For the current, code-verified guardrails read
-> `.kiro/steering/self-evolution-guardrails.md`. Notably: the EVOLUTION_EVENT SSE
+> `.kiro/steering/self-evolution-guardrails.md`. Notably: `EvolutionMaintenanceHook`
+> (the AUDIT row below) was deleted on 2026-11-30, the EVOLUTION_EVENT SSE
 > marker chain was removed (2026-10-17), confidence thresholds are code constants only
 > (`HIGH_CONFIDENCE = 0.15`, `MED_CONFIDENCE = 0.08`), and the evolution cycle runs
 > only from the weekly `evolution-cycle` job.

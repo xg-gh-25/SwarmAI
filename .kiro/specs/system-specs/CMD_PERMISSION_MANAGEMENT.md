@@ -1,3 +1,9 @@
+> **⚠ PARTLY HISTORICAL** — Parts of this document describe code that has since been
+> removed or replaced (for example the distillation / user-observer / evolution-maintenance
+> post-session hooks, `CmdPermissionManager`, `agent_manager.py`, `TSCCStateManager`).
+> For current behavior read `AGENTS.md`, `.kiro/steering/*` and the code. Read this for
+> design rationale, not for what runs today.
+
 # SwarmAI Command Permission Management — End-to-End Architecture
 
 ## Overview

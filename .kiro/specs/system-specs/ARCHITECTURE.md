@@ -1,3 +1,9 @@
+> **⚠ PARTLY HISTORICAL** — Parts of this document describe code that has since been
+> removed or replaced (for example the distillation / user-observer / evolution-maintenance
+> post-session hooks, `CmdPermissionManager`, `agent_manager.py`, `TSCCStateManager`).
+> For current behavior read `AGENTS.md`, `.kiro/steering/*` and the code. Read this for
+> design rationale, not for what runs today.
+
 # SwarmAI Architecture
 
 **Version:** 10.0
@@ -103,7 +109,6 @@ Three-column layout with embedded cognitive context:
 |------|---------|
 | `useUnifiedTabState` | Single source of truth for all tab state (mutable ref + render counter) |
 | `useChatStreamingLifecycle` | SSE streaming, messages, sessionId, pendingQuestion, isStreaming |
-| `useTSCCState` | Thread-scoped cognitive context state |
 | `useRightSidebarGroup` | Mutual exclusion for right sidebar panels |
 | `useUnifiedAttachments` | Unified file attachment lifecycle (classify → validate → encode → store → clear) |
 | `useRunningTaskCount` | Track active background task count |
@@ -139,13 +144,12 @@ desktop/src/
 │   ├── ChannelsPage.tsx          # Channel gateway Slack
 │   ├── SwarmCorePage.tsx         # Core system page
 │   └── chat/
-│       ├── components/           # ChatHeader, ChatInput, SessionTabBar, TSCCPanel
+│       ├── components/           # ChatHeader, ChatInput, SessionTabBar, TSCCPopoverButton
 │       ├── constants.ts          # Welcome message, sidebar configs
 │       └── utils.ts              # Session grouping helpers
 ├── hooks/
 │   ├── useUnifiedTabState.ts     # Tab state (mutable ref + render counter)
 │   ├── useChatStreamingLifecycle.ts  # SSE streaming lifecycle
-│   ├── useTSCCState.ts           # Cognitive context state
 │   ├── useUnifiedAttachments.ts  # Unified file attachment lifecycle
 │   ├── useRunningTaskCount.ts    # Background task tracking
 │   ├── useHealthMonitor.ts       # Backend health polling + reconnection
@@ -273,7 +277,6 @@ backend/
 │   ├── claude_environment.py      # SDK env config, credential validation
 │   ├── app_config_manager.py      # In-memory config cache (config.json)
 │   ├── chat_thread_manager.py     # ChatThread CRUD, project binding, summaries
-│   ├── content_accumulator.py     # O(1) content block deduplication
 │   ├── security_hooks.py          # 4-layer PreToolUse defense chain
 │   ├── skill_manager.py           # Filesystem skill discovery (3-tier)
 │   ├── skill_migration.py        # skill_ids (UUIDs) → allowed_skills (folder names) migration
@@ -281,7 +284,6 @@ backend/
 │   ├── plugin_manager.py          # Plugin marketplace, install/uninstall
 │   ├── proactive_intelligence.py  # Session briefing, open thread parsing, learning state
 │   ├── tool_summarizer.py         # Tool call summarization for UI
-│   ├── tscc_state_manager.py      # Thread-scoped cognitive context (LRU)
 │   ├── credential_validator.py    # Pre-flight STS validation
 │   ├── cmd_permission_manager.py  # Bash command permission persistence
 │   ├── permission_manager.py      # Per-session asyncio permission signaling
@@ -479,12 +481,7 @@ MEMORY.md is the curated long-term memory file:
 
 ### 5.7.1 Session Lifecycle Hooks (Code-Enforced Memory Pipeline)
 
-Four hooks fire via `BackgroundHookExecutor` on every session close (2h TTL expiry, explicit delete, backend shutdown):
-
-1. `DailyActivityExtractionHook` — extracts conversation summary → `Knowledge/DailyActivity/YYYY-MM-DD.md`
-2. `WorkspaceAutoCommitHook` — smart git commit with conventional prefixes (uses shared `git_lock` to prevent `.git/index.lock` contention)
-3. `DistillationTriggerHook` — checks undistilled count, runs direct regex distillation if threshold (>3) exceeded
-4. `EvolutionMaintenanceHook` — deprecates idle EVOLUTION.md entries (>30 days, 0 usage), prunes deprecated entries, logs to `EVOLUTION_CHANGELOG.jsonl`
+Hooks fire via `BackgroundHookExecutor` on every session close (TTL expiry, explicit delete, backend shutdown). The registered list and its order live in `core/session_hooks.py` (registered from `main.py` lifespan): `DailyActivityExtractionHook`, `SessionExtractionHook`, `WorkspaceAutoCommitHook` (uses the shared `git_lock` to prevent `.git/index.lock` contention), `ContextHealthHook`, `TodoLifecycleHook`, and `SkillMetricsHook` when it registers.
 
 `BackgroundHookExecutor` wraps `SessionLifecycleHookManager` to run hooks as fire-and-forget `asyncio.Task`s — hooks never block the chat path. Each hook is error-isolated with 30s timeout. A shared `asyncio.Lock` (`git_lock`) prevents concurrent git operations between `WorkspaceAutoCommitHook` and other git-touching code.
 
@@ -681,7 +678,7 @@ Default config includes: `use_bedrock`, `aws_region`, `default_model`, `availabl
 | GET/POST/PUT/DELETE | `/api/plugins/*` | Plugin marketplace |
 | GET/POST/PUT/DELETE | `/api/tasks/*` | Task management |
 | GET/POST/PUT/DELETE | `/api/todos/*` | ToDo management |
-| GET | `/api/tscc/*` | TSCC state snapshots |
+| GET | `/api/chat/{session_id}/system-prompt`, `/recall`, `/security-scan` | TSCC popover: prompt metadata, recall snapshot, security scan |
 | GET | `/api/search/*` | Global search |
 | GET | `/api/autonomous-jobs` | Autonomous jobs (placeholder, mock data) |
 | POST | `/api/skills/generate` | AI skill creation via Skill Creator Agent |

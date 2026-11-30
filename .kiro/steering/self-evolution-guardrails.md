@@ -1,6 +1,6 @@
 ---
 inclusion: fileMatch
-fileMatchPattern: ["backend/skills/s_self-evolution/*", "backend/context/EVOLUTION.md", "backend/context/EVOLUTION_CHANGELOG.jsonl", "backend/core/evolution_optimizer.py", "backend/core/evolution/*.py", "backend/hooks/evolution_maintenance_hook.py", "backend/jobs/run_evolution.py", "backend/jobs/system_jobs.py"]
+fileMatchPattern: ["backend/skills/s_self-evolution/*", "backend/context/EVOLUTION.md", "backend/context/EVOLUTION_CHANGELOG.jsonl", "backend/core/evolution_optimizer.py", "backend/core/evolution/*.py", "backend/jobs/run_evolution.py", "backend/jobs/system_jobs.py"]
 ---
 
 # Self-Evolution Guardrails
@@ -11,13 +11,17 @@ Priority ordering (ADL Protocol): Stability > Interpretability > Reusability > E
 The model proposes; code gates. Nothing in the evolution system may auto-write the
 governed judgment files (SOUL / AGENT / STEERING) — it writes proposals for a human.
 
-## The Three Evolution Paths (current)
+## The Two Evolution Paths (current)
 
 | Path | Trigger | Code | Writes |
 |------|---------|------|--------|
 | Skill-optimization cycle (MINE→ASSESS→ACT→AUDIT) | Weekly system job `evolution-cycle` (Thu 07:00, 1800s timeout) — the ONLY trigger | `evolution_optimizer.run_evolution_cycle` via `jobs/run_evolution.py` | skill_health.json, `.evolution_proposals.json`, EVOLUTION.md + changelog |
-| EVOLUTION.md maintenance | Session close (`EvolutionMaintenanceHook`, post-session hook) | `hooks/evolution_maintenance_hook.py` | EVOLUTION.md, monthly archive shard, changelog |
-| Governance lifecycle | Prompt-driven | `s_self-evolution` skill (CLASSIFY/CAPTURE/PROMOTE/REFINE/RETIRE/COMPRESS) | EVOLUTION.md via Read + Edit, changelog |
+| Governance lifecycle | Prompt-driven | `s_self-evolution` skill (CLASSIFY/CAPTURE/PROMOTE/REFINE/RETIRE/COMPRESS) | EVOLUTION.md through `ingest submit` (see Write Rules) |
+
+No hook runs on EVOLUTION.md at session close: `evolution_maintenance_hook` and
+`data_point_folding` were deleted on 2026-11-30 (`30b32447c`). Nothing retires an entry
+automatically for being idle; the skill's RETIRE operation proposes it to the person and
+submits the retirement through `ingest submit`.
 
 Never put the cycle back on the session-close hook: it takes ~5 min against a 180s hook
 budget and re-fired every session (run_6ac3fc0b).
@@ -35,21 +39,6 @@ budget and re-fired every session (run_6ac3fc0b).
   are the ONLY source (not configurable; a test guards against a second source).
   Recalibrate them there, with data.
 
-## Maintenance Hook (EvolutionMaintenanceHook.execute)
-
-Read-only since the CDF cutover: it counts active `Capabilities Built` / `Competence
-Learned` entries idle past 30 days with zero usage and logs the count. It never changes
-EVOLUTION.md. The quality gate, correction folding, size valve and E/K lifecycle were
-removed: CDF's ingestion writer is the only autonomous writer (design
-2026-10-26 §8), and the prompt is bounded by whole-entry selection
-(`core/memory_injection`, 8K tokens), not by evicting entries. Do not add a mutating step
-back to this hook.
-
-Every step is error-isolated and runs under the EVOLUTION.md flock; on lock timeout it
-skips rather than clobbering. All mutations log to `EVOLUTION_CHANGELOG.jsonl`
-(`rotate_jsonl_if_oversized`). Run order matters: fold before the valve, or the valve
-over-archives.
-
 ## Write Rules
 
 - Nothing edits EVOLUTION.md except CDF's ingestion writer. The skill submits a
@@ -66,9 +55,8 @@ over-archives.
 - SkillMetrics priority candidates (`get_evolution_candidates`) lower the eligibility bar
   from 5 to 3 examples. This path only started working on 2026-10-17.
 - `max_triggers_per_session`, `max_retries`, `max_active_entries`,
-  `same_type_cooldown_seconds` are NOT read by backend code. They are prompt-level limits
-  only, and `deprecation_days` is not wired into the hook (it uses its constructor default
-  of 30). Don't describe them as code-enforced.
+  `same_type_cooldown_seconds`, `deprecation_days` are NOT read by backend code. They are
+  prompt-level limits only. Don't describe them as code-enforced.
 
 ## Removed Code (don't reintroduce)
 
@@ -78,12 +66,15 @@ over-archives.
   deleted on 2026-10-17. The live repeated-failure hint is `create_error_pattern_detector`
   + `create_failure_tracker_reset` in `core/runtime_hooks.py` (per-session
   `session_context["_failure_tracker"]`) — a generic hint, not an evolution trigger.
+- `hooks/evolution_maintenance_hook.py` and `hooks/data_point_folding.py` were deleted
+  on 2026-11-30; `test_cdf_cutover_retired_writers.py` asserts they stay gone. Don't add a
+  session-close step that reads or changes EVOLUTION.md.
 
 ## Regression Checklist
 
 - [ ] The cycle is triggered only by the scheduled job, never by a session hook
 - [ ] Cycle lock, LLM cap, regression revert, and atomic deploy still in place
-- [ ] EvolutionMaintenanceHook stays read-only (no write to EVOLUTION.md)
+- [ ] No session-close hook touches EVOLUTION.md
 - [ ] EVOLUTION over budget is handled by injection selection, never by evicting entries
 - [ ] Escalation writes proposals only; never SOUL/AGENT/STEERING
 - [ ] `auto_approve_*` defaults remain `false`

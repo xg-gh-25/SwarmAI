@@ -67,7 +67,7 @@ key files are in context). Consult BEFORE modifying:
 | Multi-tab chat isolation | `multi-tab-isolation-principles.md` | ChatPage.tsx, useChatStreamingLifecycle.ts, useUnifiedTabState.ts |
 | Session identity & backend isolation | `session-identity-and-backend-isolation.md` | session_router.py, session_unit.py, lifecycle_manager.py, permission_manager.py, chat.py |
 | Context & memory safety | `context-and-memory-safety.md` | context_directory_loader.py, prompt_builder.py, context_injector.py, hooks/*.py, core/ingestion/writer.py |
-| Self-evolution guardrails | `self-evolution-guardrails.md` | evolution_optimizer.py, evolution_maintenance_hook.py, s_self-evolution/* |
+| Self-evolution guardrails | `self-evolution-guardrails.md` | evolution_optimizer.py, run_evolution.py, s_self-evolution/* |
 
 ## Global Anti-Patterns
 
