@@ -42,7 +42,9 @@ over (``QUIET_S``) -- derived from the cached one when only units were added
 (``DocCorpus.derive``: each index re-uses the unchanged units' data), rebuilt otherwise
 (overrides, withdrawals, edits) -- with every view built, then swapped in under
 ``_LOCK``. Only a change no writer marked (a hand edit by a person or an agent), or a
-read that comes before the refresher, is still built by the reader, as before;
+read that comes before the refresher, is still built by the reader -- derived from
+the cached corpus like the refresher's, so a read inside a burst tokenizes only the
+added units;
 ``stats()["reader_builds"]`` counts those and each "changed" one is logged. At daemon
 start ``recall_multi.start_ddd_prebuild`` prepares every project's corpus in its own
 thread.
@@ -556,12 +558,13 @@ def _drop(dirkey: str, key: tuple[str, str]) -> None:
 
 
 def _get(dirkey: str, group: str, path: Path, st: os.stat_result, before_stat: int,
-         make: Callable[[str, str], Corpus]) -> Corpus:
+         make: Callable[[str, str, Optional[Corpus]], Corpus]) -> Corpus:
     """The corpus of *path* (stat *st*, taken after ``time.time_ns()`` was
     *before_stat*): the cached one when its stamp is unchanged and trusted, else read the
     file -- raising what reading raises -- and keep the cached corpus when the content
     digest is unchanged or the refresher swapped in a corpus of these bytes meanwhile,
-    else ``make(text, digest)`` (the reader builds it, counted in ``reader_builds``)."""
+    else ``make(text, digest, cached corpus or None)`` (the reader builds it, counted in
+    ``reader_builds``; a doc is derived from the cached corpus, as the refresher does)."""
     key = (group, str(path))
     stamp = _stamp(st)
     with _LOCK:
@@ -581,8 +584,10 @@ def _get(dirkey: str, group: str, path: Path, st: os.stat_result, before_stat: i
         else:
             # not prepared by the writer side (a hand edit, a read that came before the
             # refresher, the first read): the reader builds it, on its own thread, as it
-            # always did
-            corpus = make(_decode(data), digest)
+            # always did, from the cached corpus when there is one: during a CDF burst
+            # only units were added, so only those are tokenized (measured on the live
+            # 2 MB TECH.md: 242 ms against 719 ms for a fresh build)
+            corpus = make(_decode(data), digest, slot.corpus if slot is not None else None)
             if group == "doc":
                 why = ("prebuild" if getattr(_PREBUILD, "on", False)
                        else "cold" if slot is None else _writer_state((dirkey, key)))
@@ -613,6 +618,15 @@ def _decode(data: bytes) -> str:
     return io.TextIOWrapper(io.BytesIO(data), encoding="utf-8").read()
 
 
+def _reader_doc(old: Optional[Corpus], doc: str, path: Path, base: Path, text: str,
+                digest: str) -> DocCorpus:
+    """The corpus a reader builds for *text*: derived from the cached *old* one when it
+    is a doc corpus (equal to a fresh build, ``DocCorpus.derive``), else a fresh one."""
+    if isinstance(old, DocCorpus):
+        return DocCorpus.derive(old, doc, str(path), str(base), text, digest)[0]
+    return DocCorpus(doc, str(path), str(base), text, digest)
+
+
 def load_doc(base: Path, doc: str, path: Path) -> Optional[DocCorpus]:
     """The prepared canonical doc *doc* at *path* of project directory *base*; None when
     the file does not exist. Raises ``OSError`` / ``UnicodeDecodeError`` when it cannot
@@ -626,7 +640,7 @@ def load_doc(base: Path, doc: str, path: Path) -> Optional[DocCorpus]:
         return None
     try:
         return _get(dirkey, "doc", path, st, before,
-                    lambda text, digest: DocCorpus(doc, str(path), str(base), text, digest))
+                    lambda text, digest, old: _reader_doc(old, doc, path, base, text, digest))
     except (OSError, UnicodeDecodeError):
         _drop(dirkey, key)
         raise
@@ -650,7 +664,7 @@ def load_blobs(base: Path, top: Path, group: str, max_files: int,
             if st.st_size > max_bytes:
                 continue
             blob = _get(dirkey, group, p, st, before,
-                        lambda text, digest, _p=p: Blob(str(_p), text, digest))
+                        lambda text, digest, _old, _p=p: Blob(str(_p), text, digest))
         except OSError:
             continue
         keep.add(str(p))

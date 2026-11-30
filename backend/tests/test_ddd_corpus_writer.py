@@ -270,6 +270,26 @@ def test_reader_before_the_refresh_builds_itself_and_is_counted(brain, monkeypat
     assert spy.here() == 0
 
 
+def test_reader_before_the_refresh_derives_from_the_cached_corpus(brain, monkeypatch):
+    """The reader that comes before the refresher tokenizes only the added units, as the
+    refresher would (a fresh build of a 2 MB doc took three times as long, live), and
+    recalls exactly what a reader with no cache recalls."""
+    monkeypatch.setattr(ddd_corpus, "QUIET_S", 3600.0)       # the burst is still going on
+    _warm()
+    _on_writer_thread(lambda: _cdf_add(brain, "u.quokka", QUOKKA, "Never feed a quokka."))
+    modes = []
+    derive = ddd_corpus.DocCorpus.derive.__func__
+
+    def spy(cls, old, *a):
+        out = derive(cls, old, *a)
+        modes.append((old is not None, out[1]))
+        return out
+    monkeypatch.setattr(ddd_corpus.DocCorpus, "derive", classmethod(spy))
+    hits, _ = recall_multi._recall_ddd("quokka marsupial trap", P, 5)
+    assert (True, "incremental") in modes
+    assert hits == _reference_recall_ddd("quokka marsupial trap", P, 5)[0]
+
+
 def test_a_burst_of_writes_is_refreshed_once(brain, monkeypatch):
     """CDF writes in bursts (median 0.44 s apart, live): the writes of one burst cost one
     writer-side update of the file, after the burst."""
