@@ -213,7 +213,7 @@
       "execution_release_digest": null,
       "instance_mode": "singleton",
       "lifecycle_controls": [],
-      "package_release_digest": "49f550578ca9ddf8e18f78fa4de5e979e85967f88e8eefc957c986a2751a2f55",
+      "package_release_digest": "0bcb84913e308c295b4cbb5fa91a579ae5bb8fda09f93798c26f4c192e487afd",
       "profile_accounting": [
         {
           "blocked_resources": [],
