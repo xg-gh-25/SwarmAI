@@ -204,7 +204,7 @@ into scenes by sentence. The rewriting rules above do not apply.
 
 **Growing the picture**
 - The picture grows with the narration: at first only what is being said; the rest appears
-  when spoken (about 0.1 s before the keyword, from `words.json`).
+  when spoken (about 0.1 s before its words: the scene's storyboard cue, `MV.cue(id)`).
 - At least one key reveal in the second half of the scene. Everything on screen in the first
   25% and then holding still is the typical "slide deck" look.
 - A complex diagram first appears as a ghost (about 20% opacity) so the viewer sees the

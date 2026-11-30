@@ -63,8 +63,19 @@ def test_licence_and_terms_are_recorded():
 
 
 def test_tts_imports_nothing_third_party_at_module_level():
-    """So `py tts.py` reaches its own one-line exit-2 messages instead of the interpreter's import error."""
-    tree = ast.parse(read("scripts", "tts.py"))
-    top = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
-    names = {(a.name if isinstance(n, ast.Import) else n.module).split(".")[0] for n in top for a in n.names}
-    assert not names - set(sys.stdlib_module_names), sorted(names - set(sys.stdlib_module_names))
+    """So `py tts.py` reaches its own one-line exit-2 messages instead of the interpreter's import error. A sibling
+    script it imports (cues.py, the shared cue resolver) is held to the same rule."""
+    siblings = {n[:-3] for n in os.listdir(os.path.join(SKILL, "scripts")) if n.endswith(".py")}
+    todo, seen = ["tts"], set()
+    while todo:
+        mod = todo.pop()
+        if mod in seen:
+            continue
+        seen.add(mod)
+        tree = ast.parse(read("scripts", mod + ".py"))
+        top = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
+        names = {(a.name if isinstance(n, ast.Import) else n.module).split(".")[0] for n in top for a in n.names}
+        todo += sorted(names & siblings)
+        bad = names - set(sys.stdlib_module_names) - siblings
+        assert not bad, (mod, sorted(bad))
+    assert "cues" in seen

@@ -68,6 +68,28 @@ def write_voice(project, sid, narration, seed=""):
     json.dump({"scene": sid, "hash": "h-" + narration, "text": narration}, open(os.path.join(v, f"{sid}.tts.json"), "w"))
 
 
+def write_cues(project, scene):
+    """what tts.py leaves for a scene that declares cues: audio/voice/<id>.cues.json resolved by the one resolver
+    (scripts/cues.py) from the scene's words.json, and the table's key in <id>.tts.json. The words' original-text
+    offsets are found in order, as tts.py's alignment gives them."""
+    import cues as C
+    v = os.path.join(project, "audio", "voice")
+    sid = scene["id"]
+    words = json.load(open(os.path.join(v, f"{sid}.words.json"), encoding="utf-8"))
+    text, cur, mapped = C.strip_markup(scene["narration"]), 0, []
+    for w in words:
+        b = text.find(w["text"], cur)
+        mapped.append({**w, "ob": b, "oe": b + len(w["text"])})
+        cur = b + len(w["text"])
+    table = C.resolve(scene, mapped)
+    json.dump(table, open(os.path.join(v, f"{sid}.cues.json"), "w"))
+    mp = os.path.join(v, f"{sid}.tts.json")
+    meta = json.load(open(mp)) if os.path.isfile(mp) else {"scene": sid}
+    meta["cues_key"] = C.cues_key(scene)
+    json.dump(meta, open(mp, "w"))
+    return table
+
+
 def write_page(project, sid, text, kw):
     os.makedirs(os.path.join(project, "scenes"), exist_ok=True)
     open(os.path.join(project, "scenes", f"{sid}.html"), "w", encoding="utf-8").write(PAGE.format(sid=sid, text=text, kw=kw))

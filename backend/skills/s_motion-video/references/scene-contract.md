@@ -6,7 +6,7 @@ pure function of time: seeking to 1.20 s gives the same frame whether you came f
 Anything driven by real time (timers, CSS animation, `Date`, randomness) breaks this and is rejected by
 `check.py`. Numbers below come from `project-contract.md`; that file wins if they ever differ.
 
-Start from `templates/scene.html` (a correct, minimal scene: three elements cued to keywords, one
+Start from `templates/scene.html` (a correct, minimal scene: elements on their storyboard cues, one
 progressive reveal, the film layer with its slow camera push).
 
 ## URL scheme (what a page may load)
@@ -46,7 +46,7 @@ no web fonts: system fonts or `@font-face` with `url(/project/assets/fonts/...)`
 <script>
   const tl = gsap.timeline({ paused: true, defaults: { ease: "power3.out", duration: 0.6 } });
   FL.setup(tl, { mask: "left" });          // right after the timeline: the film's shared parts
-  tl.fromTo("#title", { opacity: 0, y: 40 * MV.u }, { opacity: 1, y: 0 }, MV.cue("keyword"));
+  tl.fromTo("#title", { opacity: 0, y: 40 * MV.u }, { opacity: 1, y: 0 }, MV.cue("title"));   // a cue id
   // ... every tween ...
   MV.register(tl);                         // last line, after every tween is added
 </script>
@@ -63,7 +63,7 @@ Do not draw captions yourself.
 | `MV.width`, `MV.height`, `MV.fps`, `MV.duration`, `MV.frames` | from the storyboard (duration = rounded to whole frames) |
 | `MV.u` | number: frame short side / 1080 (use in JS: `40 * MV.u` px) |
 | `--u` (CSS) | the same as a length: write sizes `calc(N * var(--u))` (N px at a 1080 short side) |
-| `MV.cue(keyword, lead = 0.1)` | seconds: start of the first spoken word/phrase containing `keyword`, minus `lead`. Case and punctuation are ignored; phrases may span words (`MV.cue("账单下降")`). **Throws** if the voice never says it. Before `tts.py` has run it estimates from the narration text (`MV.estimated = true`) |
+| `MV.cue(id, lead = 0.1)` | seconds: the start of the scene's storyboard cue `id` (its `at`, resolved once by `tts.py`), minus `lead`. **Throws** for an id the scene's `cues` do not declare, listing the declared ones. Before `tts.py` has run it is estimated from the cue's place in the narration (`MV.estimated = true`). A scene without `cues` (an older film) keeps the keyword form: `MV.cue("keyword")` is the start of the first spoken word/phrase containing it |
 | `MV.end(settle = 0.3)` | `duration - settle`: the time by which the last move must have landed |
 | `MV.rand(seed)` | seeded PRNG (mulberry32): `const r = MV.rand("dots"); r()` -> [0, 1), same every run |
 | `MV.register(tl)` | registers the paused timeline (exactly once) |
@@ -106,10 +106,11 @@ constant perceived speed). Every part is optional.
   `progress`): use it for a chapter card that names the next section. Never read film totals or other
   scenes; a scene's picture depends only on its own entry. (`derive.py` treats a page that reads
   `FL.scene`, or loads a project script, as depending on its whole entry: a new cut re-renders it when a
-  neighbour's title changes.) `FL.at(keyword, move, text)` is a cue clamped so a
+  neighbour's title changes.) `FL.at(id, move, text)` is the cue `id` clamped so a
   move of `move` seconds still settles by `MV.end()` and, with `text`, so that text keeps its hold.
 - When the push is on, the layer owns `#camera`'s `scale`: move the camera with `x`/`y`, or animate an
-  inner wrapper for a scene's own zoom.
+  inner wrapper for a scene's own zoom. The push is at most 1.05 (a larger one is a page error, and `film.py`
+  refuses it in `film.json`): more can crop text at the frame edge.
 - **The look is the style's.** Each part gets a neutral `fl-*` class whose colours and font are the
   style's own tokens (`runtime/film-styles.json`: accent, ink, muted, rule, font) plus the style's own
   class where it has one (exec-dark `ed-kicker`, `ed-progress`, ...); the neutral rules have zero
@@ -120,7 +121,7 @@ constant perceived speed). Every part is optional.
 
 - **One** `gsap.timeline({ paused: true })`, built synchronously (or inside `document.fonts.ready.then`),
   registered last. Never `tl.play()`, never a second timeline, never `gsap.ticker`.
-- **`fromTo` or `set` only**, each at an **absolute time** (third argument): a number or `MV.cue(...)`.
+- **`fromTo` or `set` only**, each at an **absolute time** (third argument): a number or `MV.cue(id)`.
   `gsap.to`, `gsap.from`, `tl.to`, `tl.from` and relative positions (`"+=0.2"`, `"<"`, `">"`) are not allowed.
   Sub-sequences: build a function that adds fromTo tweens at `t0 + k`, not nested relative timelines.
 - When a second `fromTo` animates the same property of the same element (e.g. fade in, later fade out),
@@ -149,11 +150,11 @@ unmuted `<video>`, `.to(` / `.from(` calls, a missing `MV.register(`, missing ru
 
 ## Timing (from project-contract.md)
 
-- Elements appear about 0.1 s before their keyword: `MV.cue(keyword)` already subtracts it.
+- Elements appear about 0.1 s before their cue: `MV.cue(id)` already subtracts it.
 - The last motion settles 0.3 s before the scene end, and key text stays readable for its hold
-  (project-contract.md, key text hold): clamp late cues with `FL.at(kw, <move length>, "<the text it reveals>")`
-  (without the film layer: `Math.min(MV.cue(kw), MV.duration - <hold> - <move length>)`). When the clamp pulls
-  the text far ahead of its word, move the word earlier in the narration instead.
+  (project-contract.md, key text hold): clamp late cues with `FL.at(id, <move length>, "<the text it reveals>")`
+  (without the film layer: `Math.min(MV.cue(id), MV.duration - <hold> - <move length>)`). When the clamp pulls
+  the text far ahead of its words, move the words earlier in the narration instead.
 - Every move lasts at least 0.25 s (8 frames at 30 fps), per item in a stagger too.
 - The whole frame is never fully still for more than 2 s (except an end-card hold): keep one shot-long
   slow push on `#camera` (the film layer's push from `FL.setup`, about 3–5 % over the scene) or another
@@ -165,7 +166,9 @@ unmuted `<video>`, `.to(` / `.from(` calls, a missing `MV.register(`, missing ru
 ## Layout
 
 - Sizes: `calc(N * var(--u))`; style tokens (`--eb-margin`, `--eb-fs-statement`, ...) already use it.
-- Safe area: 5 % of each side (`--safe-x`, `--safe-y`); the style's margins are inside it.
+- Safe area: 5 % of each side (`--safe-x`, `--safe-y`); the style's margins are inside it. `check.py` measures
+  it (and the caption band) with the camera at rest: the film layer's push is a whole-frame camera move, so a
+  layout at the style's margins passes even though the push carries it slightly outward at the scene end.
 - **Caption band**: the bottom 16 % of the frame (higher if the style raises the caption box, e.g.
   portrait) belongs to captions. No author text in it (`check.py` fails). `--cap-band` is its height.
 - Captions are drawn by the runtime: one persistent box, only the text swaps; a line lasts until the next
@@ -183,10 +186,13 @@ These hold for every film, written by the director alone or by parallel sub-agen
 - **Source wording exact.** Terms, numbers and labels on screen are the ones in the storyboard `visual` and
   the person's material (`85`, `5×`, `≥3×`, `7×24` stay exactly so). Never invent a fact, number or label;
   an approximate number stays approximate. No author or presenter name unless the person asked for it.
-- **Cue only spoken words.** `MV.cue(word)` only with a word in `audio/voice/SNN.words.json`. It returns the
-  first match; for a later repeat take the start from `MV.words` (e.g.
-  `MV.words.find(w => w.start > 3 && w.text.includes("cost")).start - 0.1`).
-- **Shown when spoken.** Each on-screen element appears when its word is spoken (`MV.cue` leads by 0.1 s).
+- **Cue only declared cues.** `MV.cue(id)` / `FL.at(id, ...)` only with an id from the scene's `cues` in
+  `storyboard.json`; each cue's `at` was matched once against the narration by `tts.py` (a repeated phrase
+  needs `nth`), so the time is the occurrence the storyboard meant, never a first match. A cue you need that is
+  not declared is reported to the director (the storyboard is theirs), never replaced by a keyword or a search of
+  `MV.words` / `audio/voice/SNN.words.json`. (Only a scene without `cues`, from an older film, takes a keyword:
+  then `MV.cue("word")` is the first match.)
+- **Shown when spoken.** Each on-screen element appears when its cue is spoken (`MV.cue` leads by 0.1 s).
 - **Opening.** No key text in the first 0.4 s when the previous scene fades in (§ Timing); something
   moves by 0.3 s (the layer's push or plate drift, or a ghost structure).
 - **Text hold.** Every key text block stays readable at least (CJK characters / 4.5 + other characters / 15
@@ -215,8 +221,9 @@ These hold for every film, written by the director alone or by parallel sub-agen
 "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/render.py" --project "$P" --scene S03 --preview  # review/S03-{a,b,c}.jpg
 ```
 Read the three stills (start, middle, end). `check.py` writes `review/check-S03.json`; it fails on page
-errors (including an unknown `MV.cue` keyword), missing files, blocked requests, a blank middle/end
-frame (pixel std < 4) and text in the caption band; it warns on text outside the safe area.
+errors (including an `MV.cue` id the scene does not declare, which it also finds in the page source), missing
+files, blocked requests, a blank middle/end frame (pixel std < 4) and text in the caption band; it warns on text
+outside the safe area (both measured with the camera at rest).
 Then `render.py --project "$P" --scene S03` makes `build/S03.mp4` (skipped when nothing changed).
 
 ## Common mistakes
@@ -224,7 +231,8 @@ Then `render.py --project "$P" --scene S03` makes `build/S03.mp4` (skipped when 
 | Symptom | Cause | Fix |
 |---|---|---|
 | Blank frames / "did not call MV.register" | tweens added after registration, or an exception before it | register on the last line; read the page error that check.py prints |
-| "keyword ... is not in the narration" | cue word not spoken (or spelled differently) | cue a word from `audio/voice/SNN.words.json` |
+| `MV.cue: "x" is not a cue of SNN` / `undeclared-cue` | the name is not one of the scene's storyboard `cues` | use a declared id; a missing cue is added to the storyboard (then `tts.py`) |
+| `tts.py`: cue ... occurs 2 times / does not occur | `at` is not exactly in the narration, or repeats | copy the words exactly; a longer phrase or `"nth"` |
 | Element visible before its entrance, or missing later | two fromTo on one property without `immediateRender: false` | add it to the later tween |
 | One-frame pop (check: tween shorter than 0.25 s; defects: jumps) | duration < 0.25 s, `set` used as an entrance, CSS state change | fromTo with duration >= 0.25 s and easing |
 | Frozen stretch (defects: still) | everything landed, nothing drifts | the layer's push (`FL.setup`), plate drift, progress line |

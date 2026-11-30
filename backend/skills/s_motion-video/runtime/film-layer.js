@@ -14,6 +14,8 @@
  *   push      shot-long camera push of #camera in log space (constant perceived speed)
  * opts (per scene, all optional): { plate: false | {class, drift}, mask: false | "left" | ..., vignette: false |
  *   true | "classes", kicker: false, progress: false, push: false | 1.02, origin: "50% 40%" }.
+ * push is at most PUSH_MAX (1.05, the same cap scripts/film.py enforces for film.json): a larger push can crop text
+ * at the frame edge. check.py measures the safe area with the camera at rest, so the push never counts as layout.
  * kicker and progress can only be switched off per scene: they need data that film.py writes only when they
  * are on in film.json.
  *
@@ -29,6 +31,8 @@
 (function () {
   // key text hold (project-contract.md; the same numbers as check.py HOLD_*: tests/test_film_layer.py keeps them equal)
   var HOLD_CJK_PER_S = 4.5, HOLD_OTHER_PER_S = 15, HOLD_BASE_S = 1.5;
+  // camera push cap (project-contract.md; the same number as film.py PUSH_MAX: tests keep them equal)
+  var PUSH_MAX = 1.05, PUSH_MIN = 0.5;
   var CJK = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff66-\uff9f]/;
   function hold(text) {
     var cjk = 0, other = 0;
@@ -113,6 +117,9 @@
       } else r[k] = o[k];
     }
     if (r.mask && !MASKS[r.mask]) fail("mask '" + r.mask + "' (left | right | center | warm)");
+    if (r.push && r.push !== true && !(+r.push >= PUSH_MIN && +r.push <= PUSH_MAX))
+      fail("push " + JSON.stringify(r.push) + " must be false or the camera scale at the scene end, at most " + PUSH_MAX +
+        " (a larger push can crop text at the frame edge)");
     return r;
   }
 
@@ -170,9 +177,10 @@
     setup: setup,
     // this scene's entry in the film data (title, chapter, section, next, kicker, progress); read-only
     get scene() { return sceneEntry(film()); },
-    // a cue clamped so a move of `move` seconds still settles by MV.end(); with `text` (the key text the move
-    // reveals) also so that text stays readable for its hold before the scene ends (project-contract.md, key
-    // text hold: CJK / 4.5 + other / 15 + 1.5 s), the rule check.py fails a scene on
+    // a cue (a storyboard cue id, or a keyword in a scene without cues: whatever MV.cue takes) clamped so a move of
+    // `move` seconds still settles by MV.end(); with `text` (the key text the move reveals) also so that text stays
+    // readable for its hold before the scene ends (project-contract.md, key text hold: CJK / 4.5 + other / 15 +
+    // 1.5 s), the rule check.py fails a scene on
     at: function (keyword, move, text) {
       var m = move == null ? 0.6 : +move, latest = MV.end() - m;
       if (text != null) latest = Math.min(latest, MV.duration - hold(String(text)) - m);

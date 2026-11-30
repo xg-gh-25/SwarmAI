@@ -155,10 +155,11 @@ Write so the picture has something to align to.
   "First it looks things up, then it writes the answer, finally it adds the sources" gives
   three cue points. One long sentence with a long modifier gives the picture nothing to
   hold on to.
-- An element appears about 0.1 s before its keyword (contract). Take the keyword's start
-  time from `audio/voice/Sxx.words.json` (or the caption line that contains it).
-- In the storyboard `visual`, write cue points as `element <- spoken keyword`, for example
-  `bar 2 grows <- "doubled"`.
+- An element appears about 0.1 s before its cue (contract); `tts.py` resolves each cue's
+  words to a time once, from the voice (`audio/voice/Sxx.cues.json`).
+- Write each cue point in the scene's `cues`, not in the `visual` prose: `{"id": "bar2", "at": "翻了一倍",
+  "show": "2×"}`, the words copied exactly from the narration (`nth` when they repeat). The scene page shows
+  the element at `MV.cue("bar2")`.
 - **The last clause of a scene introduces no new on-screen text.** It only stresses or sums
   up; otherwise the last text appears too late to be read.
 - Pauses: end a sentence before a key number or conclusion so the voice breathes there. Do

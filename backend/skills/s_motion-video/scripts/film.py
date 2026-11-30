@@ -37,6 +37,7 @@ STYLES_FILE = os.path.join(SKILL_DIR, "runtime", "film-styles.json")
 DATA_REL = os.path.join("scenes", "film-data.js")
 DATA_PREFIX = "window.MV_FILM = "
 VERSION = 1
+PUSH_MAX = 1.05   # camera push cap (project-contract.md): a larger push can crop text; film-layer.js holds the same
 
 MASKS = ("left", "right", "center", "warm")
 DEFAULTS = {
@@ -45,7 +46,7 @@ DEFAULTS = {
     "vignette": False,     # false, true, or extra class names (e.g. "center")
     "kicker": False,       # chapter kicker: chapter number, chapter name, section title
     "progress": False,     # film-wide progress bar with chapter marks
-    "push": 1.03,          # camera scale at the scene end (shot-long, log space); false = no push
+    "push": 1.03,          # camera scale at the scene end (shot-long, log space), at most PUSH_MAX; false = no push
     "origin": "50% 45%",   # camera transform origin
     "chapters": ["chapter-card"],   # shot types that open a chapter
     "skip": {"kicker": ["title-card", "chapter-card", "logo-endcard"],
@@ -160,8 +161,9 @@ def load_options(project):
     if opts["mask"] is not False and opts["mask"] not in MASKS:
         raise UsageError(f'film.json: "mask" is false or one of {", ".join(MASKS)}')
     push = opts["push"]
-    if push is not False and (not isinstance(push, (int, float)) or isinstance(push, bool) or not 0.5 <= push <= 2):
-        raise UsageError('film.json: "push" is false or the camera scale at the scene end (e.g. 1.03)')
+    if push is not False and (not isinstance(push, (int, float)) or isinstance(push, bool) or not 0.5 <= push <= PUSH_MAX):
+        raise UsageError(f'film.json: "push" is false or the camera scale at the scene end (e.g. 1.03), at most {PUSH_MAX}: '
+                         f'a larger push can crop text at the frame edge (got {push!r}; an older film: lower it in film.json)')
     if not isinstance(opts["origin"], str) or not re.fullmatch(r"[\w%. -]+", opts["origin"]):
         raise UsageError('film.json: "origin" is a CSS transform origin such as "50% 45%"')
     if not isinstance(opts["chapters"], list) or not all(isinstance(x, str) for x in opts["chapters"]):

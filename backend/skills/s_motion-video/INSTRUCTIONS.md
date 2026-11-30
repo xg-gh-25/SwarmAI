@@ -76,8 +76,14 @@ Pollinate only lists the film; this skill keeps making and revising it.
 - Read the chosen method in `writing-methods.md` plus its playbook. The method wins over the playbook.
 - Write narration as cue points: one clause per visual element, so the picture can show each
   thing when the voice names it. Opening rules and hook types: `director.md`.
-- Write `storyboard.json` per `schemas/storyboard.schema.json`; set `target_seconds`.
-  Estimate length (zh 4.5 chars/s, en ~2.6 words/s); over target by +10 % → cut, +20 % → must cut.
+- Write `storyboard.json` per `schemas/storyboard.schema.json`; set `target_seconds`. `visual` is prose;
+  the moments an element appears are the scene's `cues`: `{"id": "steps", "at": "先配好音", "show": "配音 → 画面"}`,
+  `at` copied exactly from the narration (it must occur once there, or add `"nth": 2`), `show` the text the
+  element reveals. The scene page asks for `MV.cue("steps")`; nobody searches the narration for a word.
+- Check it before any voice: `"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/check.py" --project "$P" --storyboard`.
+  It estimates length and each cue's time from the narration (zh 4.5 chars/s, en ~2.6 words/s) and says so;
+  over target by +10 % → cut, +20 % → must cut; a cue whose `show` text would land too late → name it earlier
+  in the narration. Fix the narration now, while it costs nothing to change.
 - Confirm the storyboard with the person only if they asked for it or the film is longer
   than 2 minutes; otherwise show a 3-line summary (thesis, scene count, length) and continue.
 
@@ -86,12 +92,14 @@ Pollinate only lists the film; this skill keeps making and revising it.
 ```bash
 "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/tts.py"  --project "$P"           # writes audio/voice/* and scene durations
 "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/film.py" --project "$P"           # film data for the shared layer: run after EVERY tts.py
-"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/check.py" --project "$P" --storyboard   # late cue words, before any scene is written
+"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/check.py" --project "$P" --storyboard   # again, now with the voice's real cue times
 ```
 For Chinese, put polyphones, English terms and brand names in `$P/pronounce.json` before running.
-A `--storyboard` warning names a `'label' <- cue` whose cue word is spoken too late for the label to stay
-readable (the key text hold, project-contract.md): move the word earlier in the narration, re-run `tts.py`
-and `film.py`, and check again before writing scenes.
+`tts.py` resolves every cue once from the voice and writes `audio/voice/SNN.cues.json`; it stops before
+voicing when a cue's `at` is not in the narration or occurs twice without `nth` (it names the occurrences).
+A `--storyboard` warning names a cue whose `show` text is spoken too late to stay readable (the key text hold,
+project-contract.md): move the words earlier in the narration, re-run `tts.py` and `film.py`, and check again
+before writing scenes. Changing only a cue never re-voices: re-run `tts.py` and it resolves the cue again.
 Scenes without narration get a hand-set `duration`. `film.py` writes `scenes/film-data.js` (film length,
 scene starts, chapter marks, kickers) from the storyboard and `film.json`; a scene whose duration no longer
 matches it fails `check.py` with a message naming `film.py`.
@@ -99,7 +107,8 @@ matches it fails `check.py` with a message naming `film.py`.
 ## 5. Sample scene, then the design contract
 
 1. Write the most representative scene (usually S01 or the hero scene) per `scene-contract.md`
-   and the style file. Use `MV.cue("keyword")` for every element the narration names.
+   and the style file. Every element the narration names appears at `MV.cue("<cue id>")` (or
+   `FL.at("<cue id>", move, text)` near the end); a name the scene's `cues` do not declare fails `check.py`.
 2. `"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/check.py" --project "$P" --scene S01` and
    `"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/render.py" --project "$P" --scene S01 --preview`; read the 3
    stills. **Budget: at most 3 checks per scene**, then record the problem and move on.
@@ -115,10 +124,11 @@ matches it fails `check.py` with a message naming `film.py`.
   scenes, fill `templates/scene-writer-brief.md` once (project and skill paths, style, the shared
   files, 3–9 finished example scenes covering the film's layouts, this film's own rules), save it in
   the project, and hand groups of 2–3 scenes to background sub-agents in one message, each prompt
-  being the brief plus its scene ids. A writer edits only its own `scenes/SNN.html`, runs only
-  `check.py --scene` and `render.py --scene --preview` (at most 3 rounds), never renders the film,
-  and reports one line per scene plus anything the main agent must handle (a shared block it needs,
-  a storyboard line that cannot be shown, a missing asset).
+  being the brief plus its scene ids. A writer edits only its own `scenes/SNN.html`, cues only the ids its
+  scenes declare in `storyboard.json`, runs only `check.py --scene` and `render.py --scene --preview` (at most
+  3 rounds), never renders the film, and reports one line per scene plus anything the main agent must handle (a
+  shared block it needs, a storyboard line that cannot be shown, a cue it needs that is not declared, a missing
+  asset).
 - Then `check.py --project "$P"` for all scenes; fix every failure.
 
 ## 7. Render, music, mix
@@ -191,11 +201,12 @@ stays as it was; the new one is its own Pollinate work.
    "$SWARM_BACKEND_BIN" py "${SWARM_WORKSPACE:-$HOME/.swarm-ai/SwarmWS}/.claude/skills/s_pollinate/scripts/work.py" adopt --dir "$P" --kind video --derived-from "$OLD"
    ```
 5. **Voice, film data, carry:** `tts.py` (it re-voices changed and new lines and reuses the copied voices),
-   `film.py`, then `derive.py --carry --to "$P"`: a reused scene keeps its finished render when its picture
+   `film.py` (it refuses a camera push above 1.05: an older `film.json` with more is lowered to 1.05), then `derive.py --carry --to "$P"`: a reused scene keeps its finished render when its picture
    cannot have changed (same page and files, voice, duration, fade tail and film-layer entry). With the
    progress bar on, a scene whose place in the film moved has a different bar, so it re-renders.
-6. **Write the new scenes** (§6, the brief works the same) and fix reused scenes whose cue words changed
-   (`check.py` names them). Then `check.py` for all scenes and §7–§9 as for a new film: `render.py`
+6. **Write the new scenes** (§6, the brief works the same). Reused scenes keep their `cues`; a cue whose `at`
+   is no longer in a changed narration is listed by `derive.py` and refused by `tts.py`: fix the cue (or the
+   narration), never drop it. Then `check.py` for all scenes and §7–§9 as for a new film: `render.py`
    renders only new and changed scenes.
 
 ## Relation to Pollinate

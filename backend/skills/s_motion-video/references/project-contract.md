@@ -20,6 +20,7 @@ Every script takes `--project <dir>` and reads/writes only inside it.
   audio/voice/S01.mp3      narration per scene            (scripts/tts.py)
   audio/voice/S01.words.json   word timings  [{"text","start","end"}]  seconds from scene start
   audio/voice/S01.captions.json caption lines [{"text","start","end"}]  seconds from scene start
+  audio/voice/S01.cues.json    the scene's cues {"<cue id>": start seconds}  (tts.py; only for a scene with "cues")
   audio/bgm.wav            background music               (scripts/bgm.py)
   audio/sfx/<name>.wav     synthesized sound effects      (scripts/sfx.py)
   build/S01.mp4            silent picture per scene       (scripts/render.py)
@@ -48,7 +49,11 @@ Every script takes `--project <dir>` and reads/writes only inside it.
       "id": "S01",
       "title": "<= 10 chars / 5 words",
       "narration": "what the voice says",
-      "visual": "what is on screen and when (cue points: element <- spoken keyword)",
+      "visual": "what is on screen and when, in prose",
+      "cues": [                     // optional; when each element appears: MV.cue("<id>") in the scene page
+        {"id": "steps", "at": "先配好音", "show": "配音 → 画面"},   // at = words exactly as in the narration
+        {"id": "again", "at": "声音", "nth": 2}                     // nth: which occurrence, when it repeats
+      ],
       "shot_type": "one of references/shot-types.md",
       "duration": null,             // seconds; written by tts.py = max(voice + 0.4, 2.0); scenes without narration set it by hand
       "sfx": [{"name": "whoosh", "at": 1.2}],   // at most 2 per scene, 8 per film
@@ -63,16 +68,31 @@ Rules:
 - Scene ids are `S01`, `S02`, ... in play order; file names follow the id.
 - `duration` is decided by the measured voice, never by the writer. `tts.py` writes it back.
 - All times inside a scene are seconds from that scene's start.
+- Cue points are data, in the scene's `cues`, never parsed out of `visual`. Each cue's `at` is resolved ONCE, by
+  `tts.py`, from its own alignment of the voice to the narration (scripts/cues.py, the one resolver; `check.py`
+  uses it too), to `audio/voice/<id>.cues.json`. An `at` that does not occur in the narration, or occurs more
+  than once without `nth`, stops `tts.py` before anything is voiced (and fails `check.py`). A Latin `at` matches
+  whole words only. Editing a cue is resolved again from the cached voice; it never re-voices. The scene page asks
+  for a cue by its id (`MV.cue("steps")`, `FL.at("steps", ...)`); in a scene with `cues` any other name is an
+  error. A scene without `cues` (a film made before them) keeps `MV.cue("keyword")`, the first spoken match.
 - Fixed numbers (single source; docs must not restate different ones):
   - padding after the voice: 0.4 s; minimum scene: 2.0 s
   - narration estimate before TTS: zh 4.5 chars/s; en about 2.6 words/s (estimate only; TTS is the truth)
-  - elements appear about 0.1 s before their keyword is spoken; last motion settles 0.3 s before scene end
+  - elements appear about 0.1 s before their cue is spoken; last motion settles 0.3 s before scene end
   - every move lasts at least 0.25 s; the whole frame is never fully still for more than 2 s (except end-card hold)
   - key text hold: every text block the timeline reveals (not captions, not dimmed text) stays readable at least
     `CJK chars / 4.5 + other chars / 15 + 1.5` s before the scene ends (spaces and punctuation do not count), and
-    no new text block lands in the last 1.2 s of a scene (`check.py` fails the scene; after `tts.py`,
-    `check.py --storyboard` warns on a `'label' <- cue` whose label, landing about 0.5 s after its cue word starts,
-    would hold too briefly)
+    no new text block lands in the last 1.2 s of a scene (`check.py` fails the scene; `check.py --storyboard` warns
+    on a cue whose `show` text, landing about 0.5 s after the cue starts, would hold too briefly: with the times
+    `tts.py` resolved, or before any voice with the narration estimate above, reported as estimated, so the
+    narration is fixed before it is voiced; the target length is checked on the same estimate)
+  - camera push (film layer, `film.json` `push` or a scene's `FL.setup` option): at most 1.05 at the scene end
+    (`film.py` refuses more in `film.json`, the layer refuses more in a scene); a larger push can crop text
+  - safe area 5 % of each side, caption band the bottom 16 %: `check.py` measures text there with the camera at
+    rest (#camera's transform set aside for the measurement), so the push never counts as a layout error. The
+    accepted cost: by the scene end a push may carry text near an edge outward by up to the cap, e.g. text resting
+    just above the caption band (origin 50 % 45 %) moves down by at most 0.05 x 39 % = about 2 % of the frame
+    height; keep key text a little clear of the band rather than touching it
   - SFX: at most 2 per scene, 8 per film, at 0.22 of voice level (max 0.35)
   - loudness: -14 LUFS integrated, -1 dBTP; music pre-levelled to -20 LUFS, then x volume (default 0.32), ducked under voice
   - captions: break at punctuation or 16 chars (12 in portrait); a line lasts until the next starts

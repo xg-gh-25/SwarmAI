@@ -16,8 +16,11 @@ The plan lists the new film's scenes in play order. Each entry either reuses an 
 
 New ids are S01, S02, ... in plan order. A reused scene's page (scenes/<old>.html) is copied byte for byte
 to its new id, with the project files it references (assets, shared styles and scripts, at the same
-paths). When its narration is identical, its voice (audio/voice/<old>.*) is copied too and its duration
-kept; when the narration changed, the scene is marked for re-voicing (no voice, no duration). The old
+paths). When its narration is identical, its voice (audio/voice/<old>.*, with its resolved cues) is copied too and
+its duration kept; when the narration changed, the scene is marked for re-voicing (no voice, no duration).
+A reused scene keeps its storyboard "cues" (a plan entry may replace them with its own "cues"); a cue whose "at"
+is not in the changed narration (or now occurs twice) is listed on the scene's row, and tts.py refuses it until
+it is fixed: a cue is never dropped. The old
 project's shared.css, film.json, design.md and pronounce.json come along. Old scenes the plan does not
 use are listed as dropped: name them to the person before producing the cut.
 
@@ -46,15 +49,16 @@ import sys
 sys.dont_write_bytecode = True     # do not leave __pycache__ in the skill
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import cues as CUES  # noqa: E402
 import film as FILM  # noqa: E402
 import render as R  # noqa: E402
 
 RECORD = "derive.json"
 FILM_DATA_URL = "/project/scenes/film-data.js"
-SCENE_KEYS = ("title", "narration", "visual", "shot_type", "duration", "sfx", "transition", "hero")
+SCENE_KEYS = ("title", "narration", "visual", "shot_type", "duration", "sfx", "transition", "hero", "cues")
 NEW_REQUIRED = ("title", "narration", "visual", "shot_type")
 PROJECT_FILES = ("scenes/shared.css", "film.json", "design.md", "pronounce.json")
-VOICE_EXT = (".mp3", ".words.json", ".captions.json", ".tts.json")
+VOICE_EXT = (".mp3", ".words.json", ".captions.json", ".tts.json", ".cues.json")
 SCENE_FILE_RX = re.compile(r"/project/scenes/S\d{2,}\.html\Z")
 
 
@@ -145,7 +149,13 @@ def new_storyboard(old_sb, plan):
                 status = "revoice"
                 if "duration" not in e:
                     sc["duration"] = None
-            rows.append({"id": sid, "from": e["reuse"], "status": status})
+            row = {"id": sid, "from": e["reuse"], "status": status}
+            # the scene keeps its cues; against changed narration they are checked here and again by tts.py (which
+            # refuses a cue it cannot resolve), never dropped: the person fixes the cue or the narration
+            bad = CUES.check_scene(sc)[1]
+            if bad:
+                row["cues"] = bad
+            rows.append(row)
         else:
             sc = {"id": sid}
             for key in SCENE_KEYS:
@@ -154,7 +164,11 @@ def new_storyboard(old_sb, plan):
             sc.update({k2: copy.deepcopy(v) for k2, v in e.items() if k2.startswith("x-")})
             sc.setdefault("duration", None)
             sc.setdefault("transition", "cut")
-            rows.append({"id": sid, "from": None, "status": "new"})
+            row = {"id": sid, "from": None, "status": "new"}
+            bad = CUES.check_scene(sc)[1]
+            if bad:
+                row["cues"] = bad
+            rows.append(row)
         scenes.append({"id": sc.pop("id"), **sc})
     sb["scenes"] = scenes
     return sb, rows
@@ -510,6 +524,8 @@ def report(rec, new, film_note, first):
         src = f"from {r['from']}" if r.get("from") else "new"
         extra = "; ".join(x for x in (r.get("note"), r.get("render")) if x)
         print(f"{r['id']}: {r['status']:8} {src:9}" + (f"  {extra}" if extra else ""))
+        for c in r.get("cues") or []:
+            print(f"  {r['id']}: {c}: fix the cue in storyboard.json (tts.py refuses it until then)")
     revoice = [r["id"] for r in rows if r["status"] == "revoice"]
     new_ids = [r["id"] for r in rows if r["status"] == "new"]
     if revoice:

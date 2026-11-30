@@ -44,7 +44,11 @@
   </div>
 </div>
 <script>
-  // One paused timeline. Every tween is fromTo (or set) at an ABSOLUTE time taken from MV.cue(keyword).
+  // One paused timeline. Every tween is fromTo (or set) at an ABSOLUTE time taken from MV.cue(<cue id>).
+  // The cue ids are this scene's storyboard "cues" (tts.py resolves each one's words to a time), here:
+  //   "cues": [{"id": "title", "at": "Cloud bill", "show": "Cloud bill -40%"},
+  //            {"id": "rightsizing", "at": "rightsizing"}, {"id": "spot", "at": "spot capacity"},
+  //            {"id": "storage", "at": "storage tiers"}, {"id": "stat", "at": "one quarter", "show": "90 days"}]
   const tl = gsap.timeline({ paused: true, defaults: { ease: "power3.out", duration: 0.6 } });
   const u = MV.u;
 
@@ -52,18 +56,18 @@
   // shot-long camera push (the frame is never fully still). Per-scene choices go here, e.g. { mask: "left" }.
   FL.setup(tl, { origin: "50% 45%" });
 
-  // 1) title on its keyword
-  tl.fromTo("#title", { opacity: 0, y: 40 * u }, { opacity: 1, y: 0, duration: 0.7 }, MV.cue("cloud bill"));
+  // 1) title on its cue
+  tl.fromTo("#title", { opacity: 0, y: 40 * u }, { opacity: 1, y: 0, duration: 0.7 }, MV.cue("title"));
 
   // 2) progressive reveal: each item appears about 0.1 s before it is spoken
   const items = gsap.utils.toArray("#list .eb-item");
-  ["rightsizing", "spot", "storage"].forEach((kw, i) => {
-    tl.fromTo(items[i], { opacity: 0, x: -50 * u }, { opacity: 1, x: 0, duration: 0.5 }, MV.cue(kw));
+  ["rightsizing", "spot", "storage"].forEach((id, i) => {
+    tl.fromTo(items[i], { opacity: 0, x: -50 * u }, { opacity: 1, x: 0, duration: 0.5 }, MV.cue(id));
   });
 
-  // 3) stat + bars on "quarter"; clamped so the last move (0.6 s + 2 x 0.12 s stagger) settles by MV.end() and the
+  // 3) stat + bars on cue "stat"; clamped so the last move (0.6 s + 2 x 0.12 s stagger) settles by MV.end() and the
   //    stat's text ("90 days") stays readable for its hold before the scene ends
-  const tStat = FL.at("quarter", 0.84, "90 days");
+  const tStat = FL.at("stat", 0.84, "90 days");
   const counter = { v: 0 }, num = document.getElementById("num");
   tl.fromTo("#stat", { opacity: 0, y: 30 * u }, { opacity: 1, y: 0, duration: 0.5 }, tStat);
   tl.fromTo(counter, { v: 0 }, { v: 90, duration: 0.6, ease: "power1.out",

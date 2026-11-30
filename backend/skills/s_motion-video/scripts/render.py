@@ -53,6 +53,9 @@ from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cues as CUES  # noqa: E402  (the storyboard cue table a scene page gets)
+
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME_FILES = [os.path.join(SKILL_DIR, "runtime", f) for f in ("gsap.min.js", "scene-runtime.js")]
 SKILL_SERVED = ("runtime", "references", "templates", "assets")   # sub-dirs of the skill a page may load
@@ -69,6 +72,11 @@ class UsageError(Exception):
 
 class RenderError(Exception):
     """a scene failed to render or verify -> exit 1"""
+
+
+class CueTableError(UsageError):
+    """one scene's storyboard cues cannot be handed to its page (stale cue table, or a cue tts.py would refuse):
+    that scene fails, never the scenes around it"""
 
 
 def ffmpeg_hint(platform=None):
@@ -168,7 +176,7 @@ def scene_data(project, sb, idx, warn=print):
             caps = captions_from_words(words, 12 if portrait else 16)
             warn(f"  {sid}: no audio/voice/{sid}.captions.json; caption lines derived from words.json")
     style = sb.get("caption_style") if isinstance(sb.get("caption_style"), dict) else {}
-    return {
+    data = {
         "id": sid, "index": idx, "count": len(sb["scenes"]),
         "width": int(sb["width"]), "height": int(sb["height"]), "fps": sb["fps"],
         "duration": n / sb["fps"], "frames": n,
@@ -176,6 +184,16 @@ def scene_data(project, sb, idx, warn=print):
         "narration": sc.get("narration") or "", "lang": sb.get("lang") or "", "style": sb.get("style") or "",
         "captionStyle": {k: style.get(k) for k in ("bg", "fg", "font", "size", "radius", "bottom") if style.get(k) is not None},
     }
+    # storyboard cues (scripts/cues.py): MV.cue(id) looks the id up in this table. Only a scene that declares cues
+    # gets the keys, so a scene without them keeps its data, its fingerprint and MV.cue's keyword search.
+    table, estimated, problem = CUES.load_table(project, sc, sb.get("lang") or "")
+    if problem:
+        raise CueTableError(problem)
+    if table is not None:
+        data["cues"] = table
+        if estimated:
+            data["cuesEstimated"] = True
+    return data
 
 
 def caption_at(caps, t):
@@ -341,31 +359,40 @@ LAUNCH_ARGS = ["--force-color-profile=srgb", "--hide-scrollbars", "--mute-audio"
                "--proxy-server=http://127.0.0.1:9", "--no-first-run", "--disable-extensions"]
 
 # Text rectangles of visible author text that intrude into the caption band / leave the safe box (used by check.py).
+# Measured with the camera at rest: #camera's transform (the film layer's shot-long push, a scene's own camera move)
+# is a whole-frame move, not a layout, so it is set to none for the measurement and put back exactly as it was
+# before returning (the probe runs after the still is taken and never during a video render).
 PROBE_JS = r"""() => {
   const W = innerWidth, H = innerHeight, top = MV.captionTop, sx = MV.safe.x, sy = MV.safe.y;
   const band = [], outside = [];
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  let n;
-  while ((n = walker.nextNode())) {
-    const txt = n.textContent.trim();
-    if (!txt) continue;
-    const el = n.parentElement;
-    if (!el || el.closest('#mv-caption') || el.closest('script,style')) continue;
-    let op = 1, e = el, hidden = false;
-    while (e) { const cs = getComputedStyle(e);
-      if (cs.display === 'none' || cs.visibility === 'hidden') { hidden = true; break; }
-      op *= parseFloat(cs.opacity); e = e.parentElement; }
-    if (hidden || op < 0.05) continue;
-    const r = document.createRange(); r.selectNodeContents(n);
-    for (const b of r.getClientRects()) {
-      if (b.width < 1 || b.height < 1 || b.right <= 0 || b.left >= W || b.bottom <= 0 || b.top >= H) continue;
-      const item = {text: txt.slice(0, 40), left: Math.round(b.left), top: Math.round(b.top), right: Math.round(b.right), bottom: Math.round(b.bottom)};
-      if (MV.showCaptions && b.bottom > top + 1) band.push(item);
-      else if (b.left < sx - 1 || b.right > W - sx + 1 || b.top < sy - 1 || b.bottom > H - sy + 1) outside.push(item);
-      break;
+  const cam = document.getElementById('camera'), camWas = cam ? cam.style.transform : null;
+  if (cam) cam.style.transform = 'none';
+  try {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walker.nextNode())) {
+      const txt = n.textContent.trim();
+      if (!txt) continue;
+      const el = n.parentElement;
+      if (!el || el.closest('#mv-caption') || el.closest('script,style')) continue;
+      let op = 1, e = el, hidden = false;
+      while (e) { const cs = getComputedStyle(e);
+        if (cs.display === 'none' || cs.visibility === 'hidden') { hidden = true; break; }
+        op *= parseFloat(cs.opacity); e = e.parentElement; }
+      if (hidden || op < 0.05) continue;
+      const r = document.createRange(); r.selectNodeContents(n);
+      for (const b of r.getClientRects()) {
+        if (b.width < 1 || b.height < 1 || b.right <= 0 || b.left >= W || b.bottom <= 0 || b.top >= H) continue;
+        const item = {text: txt.slice(0, 40), left: Math.round(b.left), top: Math.round(b.top), right: Math.round(b.right), bottom: Math.round(b.bottom)};
+        if (MV.showCaptions && b.bottom > top + 1) band.push(item);
+        else if (b.left < sx - 1 || b.right > W - sx + 1 || b.top < sy - 1 || b.bottom > H - sy + 1) outside.push(item);
+        break;
+      }
     }
+  } finally {
+    if (cam) cam.style.transform = camWas;
   }
-  return {band, outside, captionTop: top};
+  return {band, outside, captionTop: top, cameraAtRest: !!cam};
 }"""
 
 
@@ -785,7 +812,14 @@ def preview_scenes(project, scene=None, jobs=3, probe=True, log=print):
     else:
         idxs = select_scenes(sb, scene)
     check_scene_files(project, sb, idxs)
-    datas = {i: scene_data(project, sb, i, warn=log) for i in idxs}
+    datas, failed = {}, {}
+    for i in idxs:
+        try:
+            datas[i] = scene_data(project, sb, i, warn=log)
+        except CueTableError as e:   # that scene's error; the other scenes still get their stills
+            sid = sb["scenes"][i]["id"]
+            failed[sid] = {"id": sid, "stills": [], "errors": [str(e)], "missing": [], "blocked": [], "console": [],
+                           "tweens": []}
 
     async def run(browser):
         sem = asyncio.Semaphore(max(1, jobs))
@@ -793,11 +827,15 @@ def preview_scenes(project, scene=None, jobs=3, probe=True, log=print):
         async def one(i):
             async with sem:
                 return await preview_scene(browser, server, project, datas[i], probe)
-        return await asyncio.gather(*(one(i) for i in idxs))
+        return await asyncio.gather(*(one(i) for i in datas))
 
-    with Server(project) as server:
-        results = asyncio.run(with_browser(run))
-    return {r["id"]: r for r in results}
+    results = []
+    if datas:
+        with Server(project) as server:
+            results = asyncio.run(with_browser(run))
+    out = {r["id"]: r for r in results}
+    out.update(failed)
+    return {sb["scenes"][i]["id"]: out[sb["scenes"][i]["id"]] for i in idxs}
 
 
 def render_scenes(project, scene=None, jobs=3, force=False, log=print):
@@ -819,7 +857,9 @@ def render_scenes(project, scene=None, jobs=3, force=False, log=print):
     with Server(project) as server:
         for i in idxs:
             d = data_of(i)
-            tail = tail_spec(sb, i, data_of(i + 1) if i + 1 < n_sc else None)
+            # the next scene's data only for a fade (its captions run in the tail): a cut never depends on it
+            fades = sb["scenes"][i].get("transition") == "fade" and i + 1 < n_sc
+            tail = tail_spec(sb, i, data_of(i + 1) if fades else None)
             if sb["scenes"][i].get("transition") == "fade" and i + 1 >= n_sc:
                 log(f"  {d['id']}: transition 'fade' on the last scene has nothing to fade into; treated as cut")
             fp = fingerprint(project, server.roots, d, tail)

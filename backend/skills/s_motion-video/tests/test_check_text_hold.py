@@ -1,5 +1,6 @@
 """Tests for check.py's key-text hold checks: the exact scene-time check (runtime reveals from the registered
-timeline) and the storyboard-time warning for late cue words.
+timeline) and the storyboard-time warning for a declared cue whose text would land too late (from tts.py's resolved times, or
+estimated before any voice).
 Run: python3 -m pytest tests/test_check_text_hold.py -q   (from the skill directory)
 The browser tests need SwarmAI's pinned browser runtime (render.py's driver) and skip without it (MV_REQUIRE_BROWSER=1: fail instead)."""
 import json
@@ -94,63 +95,133 @@ def words(pairs):
     return [{"text": t, "start": s, "end": round(s + 0.3, 3)} for t, s in pairs]
 
 
-def make_storyboard(tmp_path, visual, word_list, duration=6.0, scenes_html=False):
+NARRATION = "今天我们看达标情况"
+
+
+def make_storyboard(tmp_path, cues, word_list, duration=6.0, narration=NARRATION):
+    """a one-scene storyboard with `cues`; word_list None = not voiced yet, else words.json plus the cue table
+    tts.py would write for them"""
+    from mv_fixtures import write_cues
     proj = tmp_path / "p"
     (proj / "audio" / "voice").mkdir(parents=True)
-    sb = base_storyboard(duration, visual, captions=True)
+    sb = base_storyboard(duration, captions=True)
+    sb["scenes"][0]["narration"] = narration
+    if cues is not None:
+        sb["scenes"][0]["cues"] = cues
     (proj / "storyboard.json").write_text(json.dumps(sb, ensure_ascii=False), encoding="utf-8")
     if word_list is not None:
         (proj / "audio" / "voice" / "S01.words.json").write_text(json.dumps(word_list, ensure_ascii=False), encoding="utf-8")
+        if cues is not None:
+            write_cues(str(proj), sb["scenes"][0])
     return proj
 
 
-def test_parse_cues_handles_quotes_separators_and_apostrophes():
-    assert check.parse_cues("big '85' + '达标' <- 85") == [(["85", "达标"], "85")]
-    assert check.parse_cues("title 'Cloud bill' <- cloud bill; bar grows <- \"doubled\"") == \
-        [(["Cloud bill"], "cloud bill"), ([], "doubled")]
-    assert check.parse_cues("the bar's label 'Q3' <- quarter then fades") == [(["Q3"], "quarter")]
-    assert check.parse_cues("'A' <- alpha 'B' <- beta") == [(["A"], "alpha"), (["B"], "beta")]
-    assert check.parse_cues("标题「向量数据库」<- 向量；数字 “3 倍” <- 三倍") == [(["向量数据库"], "向量"), (["3 倍"], "三倍")]
-    assert check.parse_cues("'x' <- ") == [(["x"], "")]
-    assert check.parse_cues("no cue here") == []
+VOICED = words([("今天", 0.2), ("我们", 0.8), ("看", 1.4), ("达标", 3.6), ("情况", 5.0)])
 
 
-def test_storyboard_late_cue_warns(tmp_path, capsys):
-    w = words([("今天", 0.2), ("我们", 0.8), ("看", 1.4), ("达标", 3.6), ("情况", 5.0)])
-    proj = make_storyboard(tmp_path, "big '85' + '达标' <- 达标; heading '今天' <- 今天", w, duration=6.0)
+def test_check_has_no_text_cue_parser():
+    """the storyboard cue is data: no regex reads `'label' <- cue` arrows back out of the visual, and check.py does
+    not search the narration itself (scripts/cues.py is the one resolver)"""
+    for gone in ("parse_cues", "spoken_start", "CUE_ARROW", "QUOTED", "CUE_STOP", "CUE_NORM", "cue_norm"):
+        assert not hasattr(check, gone), gone
+    assert check.speech_estimate is check.CUES.speech_estimate
+
+
+def test_storyboard_late_cue_warns_with_resolved_times(tmp_path, capsys):
+    cues = [{"id": "rate", "at": "达标", "show": "85 达标"}, {"id": "head", "at": "今天", "show": "今天"}]
+    proj = make_storyboard(tmp_path, cues, VOICED, duration=6.0)
     assert check.main(["--project", str(proj), "--storyboard"]) == 0          # warnings only
     rep = json.load(open(proj / "review" / "check-storyboard.json", encoding="utf-8"))
-    warns = [x for x in rep["storyboard"] if x["level"] == "warn" and "cue '达标'" in x["msg"]]
+    warns = [x for x in rep["storyboard"] if x["level"] == "warn" and "cue 'rate'" in x["msg"]]
     need = check.required_hold("85 达标")[0]
-    assert len(warns) == 1 and warns[0]["where"] == "S01"
-    # spoken at 3.6 s: 2.4 s would be left from the word, but the label lands about 4.1 s and holds 1.9 s < 2.08 s
+    assert len(warns) == 1 and warns[0]["where"] == "S01" and warns[0]["estimated"] is False
+    # starts at 3.6 s: the text lands about 4.1 s and holds 1.9 s < 2.08 s
     msg = warns[0]["msg"]
-    assert "spoken at 3.60s" in msg and "lands about 4.10s" in msg and "holds 1.90s" in msg and f"needs {need:.2f}s" in msg
-    assert "last 1.2 s" not in msg
-    assert not any("cue '今天'" in x["msg"] for x in rep["storyboard"])        # early cue: no warning
-    assert rep["cues"]["checked"] == 2 and rep["cues"]["late"] == 1
+    assert "starts at 3.60s (resolved by tts.py)" in msg and "lands about 4.10s" in msg and "holds 1.90s" in msg
+    assert f"needs {need:.2f}s" in msg and "last 1.2 s" not in msg and "estimated" not in msg
+    assert not any("cue 'head'" in x["msg"] for x in rep["storyboard"])      # early cue: no warning
+    assert rep["cues"]["checked"] == 2 and rep["cues"]["late"] == 1 and rep["cues"]["estimated"] == 0
     assert "WARN" in capsys.readouterr().out
 
 
-def test_storyboard_unparsed_cues_are_counted(tmp_path, capsys):
-    w = words([("hello", 0.2), ("world", 0.8)])
-    proj = make_storyboard(tmp_path, "bar grows <- world; 'Title' <- ; 'X' <- never; 'Hello' <- hello", w)
+def test_storyboard_before_voice_estimates_and_says_so(tmp_path, capsys):
+    """no voice yet: the cue's start and the scene length are estimated from the narration at 4.5 chars/s, so the
+    narration can be fixed before anything is voiced; a missing duration is not a failure in this mode"""
+    narration = "今天我们先看一下整体的情况，最后才说达标率"            # 达标 at char 17: 17 / 4.5 = 3.78 s
+    cues = [{"id": "rate", "at": "达标率", "show": "达标率 85%"}, {"id": "head", "at": "今天"}]
+    proj = make_storyboard(tmp_path, cues, None, duration=None, narration=narration)
     assert check.main(["--project", str(proj), "--storyboard"]) == 0
     rep = json.load(open(proj / "review" / "check-storyboard.json", encoding="utf-8"))
-    assert rep["cues"] == {"checked": 1, "late": 0, "no_label": 1, "unparsed": 1, "not_spoken": 1, "no_timings": 0}
-    out = capsys.readouterr().out
-    assert "INFO" in out and "1 checked, 0 late; 3 skipped" in out
+    assert not [x for x in rep["storyboard"] if x["level"] == "fail"]
+    warns = [x for x in rep["storyboard"] if x["level"] == "warn" and "cue 'rate'" in x["msg"]]
+    assert len(warns) == 1 and warns[0]["estimated"] is True
+    d = round(max(check.speech_estimate(narration, "zh-CN") + check.VOICE_PAD, check.MIN_SCENE), 2)
+    msg = warns[0]["msg"]
+    assert "starts at 3.78s (estimated: no voice yet, 4.5 chars/s" in msg and f"({d:.2f}s, estimated)" in msg
+    assert rep["cues"] == {"checked": 1, "late": 1, "estimated": 1, "no_show": 1, "unresolved": 0}
+    assert any(x["level"] == "info" and "duration not set yet: estimated" in x["msg"] for x in rep["storyboard"])
+    # the same narration with the key fact said first passes before voicing
+    early = "达标率是第一句，今天我们再看一下整体的情况和细节"
+    proj2 = make_storyboard(tmp_path / "b", cues, None, duration=None, narration=early)
+    assert check.main(["--project", str(proj2), "--storyboard"]) == 0
+    rep2 = json.load(open(proj2 / "review" / "check-storyboard.json", encoding="utf-8"))
+    assert rep2["cues"]["late"] == 0 and rep2["cues"]["estimated"] == 1
 
 
-def test_storyboard_scene_without_word_timings_is_counted(tmp_path):
-    proj = make_storyboard(tmp_path, "'Hello' <- hello", None)
+def test_storyboard_target_length_runs_on_the_estimate(tmp_path):
+    proj = make_storyboard(tmp_path, None, None, duration=None, narration="一" * 45)    # 10 s + 0.4 s
+    sb = json.loads((proj / "storyboard.json").read_text(encoding="utf-8"))
+    sb["target_seconds"] = 8
+    (proj / "storyboard.json").write_text(json.dumps(sb, ensure_ascii=False), encoding="utf-8")
+    assert check.main(["--project", str(proj), "--storyboard"]) == 1
+    rep = json.load(open(proj / "review" / "check-storyboard.json", encoding="utf-8"))
+    fail = [x for x in rep["storyboard"] if x["level"] == "fail"]
+    assert len(fail) == 1 and "film length 10.4s (estimated: 1 scene(s) not voiced yet" in fail[0]["msg"]
+
+
+def test_storyboard_estimate_reads_the_narration_as_tts_speaks_it(tmp_path):
+    """markup (a pause tag) is not counted as words: the length estimate before voicing reads the narration as
+    tts.py speaks it, the same text the cue estimates use"""
+    plain, marked = "今天我们看一下整体情况然后再说达标率", "今天我们看一下整体情况<#0.5#>然后再说达标率"
+    msgs = []
+    for k, narration in enumerate((plain, marked)):
+        proj = make_storyboard(tmp_path / str(k), None, None, duration=None, narration=narration)
+        assert check.main(["--project", str(proj), "--storyboard"]) == 0
+        rep = json.load(open(proj / "review" / "check-storyboard.json", encoding="utf-8"))
+        msgs.append(next(x["msg"] for x in rep["storyboard"] if "duration not set yet" in x["msg"]))
+    assert msgs[0] == msgs[1] and "estimated 4.4s" in msgs[0]
+
+
+def test_storyboard_cue_errors_fail_and_unresolved_are_counted(tmp_path, capsys):
+    cues = [{"id": "twice", "at": "我们"}, {"id": "none", "at": "明天"}, {"id": "ok", "at": "情况", "show": "情况"}]
+    proj = make_storyboard(tmp_path, None, VOICED)
+    sb = json.loads((proj / "storyboard.json").read_text(encoding="utf-8"))
+    sb["scenes"][0]["narration"] = "今天我们看达标情况，我们再看"
+    sb["scenes"][0]["cues"] = cues
+    (proj / "storyboard.json").write_text(json.dumps(sb, ensure_ascii=False), encoding="utf-8")
+    assert check.main(["--project", str(proj), "--storyboard"]) == 1
+    rep = json.load(open(proj / "review" / "check-storyboard.json", encoding="utf-8"))
+    fails = [x["msg"] for x in rep["storyboard"] if x["level"] == "fail"]
+    assert any("cue 'twice'" in m and "occurs 2 times" in m and "nth" in m for m in fails)
+    assert any("cue 'none'" in m and "does not occur" in m for m in fails)
+    assert rep["cues"]["unresolved"] == 3 and rep["cues"]["checked"] == 0
+
+
+def test_storyboard_stale_cue_table_is_reported(tmp_path):
+    """a voice exists but its cue table was written for other cues: re-run tts.py (it resolves without re-voicing)"""
+    cues = [{"id": "rate", "at": "达标", "show": "85 达标"}]
+    proj = make_storyboard(tmp_path, cues, VOICED)
+    sb = json.loads((proj / "storyboard.json").read_text(encoding="utf-8"))
+    sb["scenes"][0]["cues"][0]["at"] = "情况"
+    (proj / "storyboard.json").write_text(json.dumps(sb, ensure_ascii=False), encoding="utf-8")
     assert check.main(["--project", str(proj), "--storyboard"]) == 0
     rep = json.load(open(proj / "review" / "check-storyboard.json", encoding="utf-8"))
-    assert rep["cues"]["no_timings"] == 1 and rep["cues"]["checked"] == 0
+    assert any(x["level"] == "warn" and "run tts.py" in x["msg"] for x in rep["storyboard"])
+    assert rep["cues"]["unresolved"] == 1
 
 
 def test_storyboard_mode_skips_missing_scene_files(tmp_path):
-    proj = make_storyboard(tmp_path, "'Hello' <- hello", words([("hello", 0.2)]))
+    proj = make_storyboard(tmp_path, [{"id": "head", "at": "今天"}], VOICED)
     assert check.main(["--project", str(proj), "--storyboard"]) == 0
     rep = json.load(open(proj / "review" / "check-storyboard.json", encoding="utf-8"))
     assert not any("does not exist" in x["msg"] for x in rep["storyboard"])
@@ -163,7 +234,7 @@ def test_storyboard_mode_skips_missing_scene_files(tmp_path):
 DUR = 4.0
 
 
-def base_storyboard(duration, visual="key text <- 达标", captions=True):
+def base_storyboard(duration, visual="the key text, then the rate", captions=True):
     return {"title": "Hold test", "lang": "zh-CN", "width": 1920, "height": 1080, "fps": 30, "style": "exec-brief",
             "method": "principle", "mode": "explainer", "voice": {"name": "zh-CN-YunxiNeural"}, "bgm": None,
             "captions": captions,

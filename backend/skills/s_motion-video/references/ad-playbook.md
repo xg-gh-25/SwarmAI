@@ -162,7 +162,7 @@ little under the counts below.
   only selling-point words, numbers, prices and the slogan.
 - At most 8 Chinese chars per line (about 4 English words), at most two lines. Arabic digits;
   units one size smaller.
-- Appears when spoken (keyword time from `words.json`) and stays visible at least Chinese
+- Appears when spoken (its storyboard cue, `MV.cue(id)`) and stays visible at least Chinese
   chars / 4.5 + other chars / 15 + 1.5 s.
 - Price: the final price is the biggest text; the original price struck through beside it;
   the currency sign (¥, $) and decimals one size smaller.

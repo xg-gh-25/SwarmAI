@@ -10,7 +10,7 @@ import shutil
 
 import pytest
 
-from mv_fixtures import SKILL, load_sb, need_browser, save_sb, scene, storyboard, write_voice
+from mv_fixtures import SKILL, load_sb, need_browser, save_sb, scene, storyboard, write_cues, write_voice
 
 import check  # noqa: E402
 import film  # noqa: E402
@@ -234,6 +234,10 @@ def test_layer_and_template_pass_the_static_scene_rules(tmp_path):
 # ---------------------------------------------------------------- in the browser
 
 TEMPLATE_NARRATION = "Cloud bill down forty percent: rightsizing, spot capacity, storage tiers, in one quarter."
+# the cues templates/scene.html asks for (its comment lists them)
+TEMPLATE_CUES = [{"id": "title", "at": "Cloud bill", "show": "Cloud bill -40%"}, {"id": "rightsizing", "at": "rightsizing"},
+                 {"id": "spot", "at": "spot capacity"}, {"id": "storage", "at": "storage tiers"},
+                 {"id": "stat", "at": "one quarter", "show": "90 days"}]
 
 
 def template_project(tmp_path):
@@ -242,8 +246,10 @@ def template_project(tmp_path):
     shutil.copyfile(os.path.join(SKILL, "templates", "scene.html"), os.path.join(p, "scenes", "S02.html"))
     sb = storyboard([scene("S01", "01 Costs", "", 2.0, shot="chapter-card"),
                      scene("S02", "Cloud bill", TEMPLATE_NARRATION, 7.0)], fps=30, width=1920, height=1080)
+    sb["scenes"][1]["cues"] = TEMPLATE_CUES
     save_sb(p, sb)
     write_voice(p, "S02", TEMPLATE_NARRATION.replace(",", "").replace(":", "").replace(".", ""))
+    write_cues(p, sb["scenes"][1])
     json.dump({"kicker": True, "progress": True, "vignette": True}, open(os.path.join(p, "film.json"), "w"))
     return p
 
@@ -291,22 +297,23 @@ def test_film_layer_hold_numbers_match_check_py():
 
 
 def test_template_keeps_late_stat_text_readable(tmp_path):
-    """the word that reveals the stat is spoken 0.8 s before the end: FL.at with the stat's text pulls it early
+    """the cue that reveals the stat is spoken 1 s before the end: FL.at with the stat's text pulls it early
     enough for check.py's key text hold; the same page without the text argument fails"""
     need_browser()
     p = template_project(tmp_path)
     wpath = os.path.join(p, "audio", "voice", "S02.words.json")
     words = json.load(open(wpath, encoding="utf-8"))
-    for w in words:                       # only the stat's word moves late; the scene keeps its 7 s
-        if w["text"].lower().startswith("quarter"):
-            w["start"], w["end"] = 6.2, 6.6
+    for w in words:                       # only the stat's words move late; the scene keeps its 7 s
+        if w["text"].lower() in ("one", "quarter"):
+            w["start"], w["end"] = (6.0, 6.2) if w["text"] == "one" else (6.2, 6.6)
     json.dump(words, open(wpath, "w"))
+    assert write_cues(p, load_sb(p)["scenes"][1])["stat"] == 6.0       # tts.py resolves the cue again
     assert film.main(["--project", p]) == 0
     assert check.main(["--project", p, "--scene", "S02"]) == 0
     page = os.path.join(p, "scenes", "S02.html")
     html = open(page, encoding="utf-8").read()
-    assert 'FL.at("quarter", 0.84, "90 days")' in html
-    open(page, "w", encoding="utf-8").write(html.replace('FL.at("quarter", 0.84, "90 days")', 'FL.at("quarter", 0.84)'))
+    assert 'FL.at("stat", 0.84, "90 days")' in html
+    open(page, "w", encoding="utf-8").write(html.replace('FL.at("stat", 0.84, "90 days")', 'FL.at("stat", 0.84)'))
     assert check.main(["--project", p, "--scene", "S02"]) == 1
     assert "key text" in open(os.path.join(p, "review", "check-S02.json"), encoding="utf-8").read()
 

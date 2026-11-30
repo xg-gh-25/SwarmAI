@@ -22,9 +22,11 @@ Python: `"$SWARM_BACKEND_BIN" py` (SwarmAI's own; render.py brings its pinned br
    `$P/film.json` (which shared parts are on) and any shared script the scenes load: `<scenes/xyz.js, or none>`.
 4. Finished example scenes, one per layout this film uses (read the code, then the stills in `$P/review/`):
    `<S04.html (triptych)>`, `<S05.html (big number, split)>`, `<S07.html (stacked rows with a strike)>`, ...
-5. `$P/storyboard.json`: your scenes' `narration`, `visual`, `shot_type`, `duration`, and the scenes just before
-   and after yours (for § Neighbours differ).
-6. Your scenes' word timings: `$P/audio/voice/SNN.words.json` (the only words you may cue).
+5. `$P/storyboard.json`: your scenes' `narration`, `visual`, `shot_type`, `duration`, `cues`, and the scenes just
+   before and after yours (for § Neighbours differ).
+6. Your scenes' `cues`: their ids are the only names you pass to `MV.cue(id)` / `FL.at(id, ...)` (`tts.py`
+   resolved them in `$P/audio/voice/SNN.cues.json`). The word timings in `$P/audio/voice/SNN.words.json` are
+   for reading, never for finding a cue time yourself.
 
 ## Rules
 
@@ -56,4 +58,4 @@ Never: render the film or a scene video, run `tts.py`, `bgm.py`, `sfx.py`, `mix.
 
 One line per scene: `SNN pass|fail: <what it shows, in a few words>`. Then, only if any: what the director
 must handle (a shared style or block you need, a storyboard line that cannot be shown as written, a missing
-asset, a cue word the voice does not say, a check you could not make pass in 3 rounds).
+asset, a cue your scene needs that its `cues` do not declare, a check you could not make pass in 3 rounds).

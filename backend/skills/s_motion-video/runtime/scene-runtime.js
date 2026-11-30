@@ -3,6 +3,8 @@
  * The renderer (scripts/render.py) injects window.__MV_DATA before any page script runs:
  *   {id, width, height, fps, duration, frames, words:[{text,start,end}], captions:[{text,start,end}],
  *    showCaptions, narration, lang, captionStyle:{bg,fg,font,size,radius,bottom}}
+ * plus, only for a scene whose storyboard entry declares "cues", cues:{<cue id>: start seconds} (resolved once by
+ * scripts/tts.py, scripts/cues.py) and cuesEstimated:true while no voice exists yet.
  * and then, for every frame i, awaits window.__mvSeek(i / fps) and takes a screenshot.
  * The picture must therefore be a pure function of t. See references/scene-contract.md.
  */
@@ -70,6 +72,9 @@
   }
 
   // ---- cue points
+  // A scene that declares storyboard cues gets their table: MV.cue(id) looks the id up and never searches the text.
+  // A scene without cues keeps the keyword search below (the first match in the words, then the captions).
+  var cueTable = D.cues && typeof D.cues === "object" ? D.cues : null;
   function norm(s) { return String(s).toLowerCase().replace(/[\s　.,!?;:'"()\[\]{}<>\-_/\\|`~@#$%^&*+=，。！？；：、“”‘’（）《》【】…—·]/g, ""); }
   function findIn(list, kw) {
     // concatenate normalised texts; map each char back to its item so phrases spanning items match
@@ -84,6 +89,16 @@
   }
   function cue(keyword, lead) {
     lead = lead == null ? 0.1 : +lead;
+    if (cueTable) {
+      if (!Object.prototype.hasOwnProperty.call(cueTable, keyword)) {
+        var ids = Object.keys(cueTable);
+        throw new Error('MV.cue: "' + keyword + '" is not a cue of ' + (D.id || "this scene") + " (declared in storyboard " +
+          "cues: " + (ids.length ? ids.join(", ") : "none") + "); call MV.cue with a declared id, or declare it in the " +
+          "scene's cues and re-run tts.py");
+      }
+      if (D.cuesEstimated) MV.estimated = true;
+      return Math.max(0, +cueTable[keyword] - lead);
+    }
     var kw = norm(keyword);
     if (!kw) throw new Error("MV.cue: empty keyword");
     var hit = findIn(words, kw) || findIn(captions, kw);

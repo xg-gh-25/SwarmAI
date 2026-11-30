@@ -2,7 +2,8 @@
 
 Every scene in `storyboard.json` names one `shot_type` from the ids below (the schema
 enforces the list). The type decides the picture and its timing parameters; the style
-decides how it looks. Write the cue points in `visual` (`element <- spoken keyword`).
+decides how it looks. Write the cue points in the scene's `cues` (`{"id", "at": "<words of the narration>", "show"}`);
+`visual` stays prose.
 
 All types obey the motion floor (`director.md` section 9) and the contract: moves at least
 0.25 s, never fully still beyond the contract limit except an end-card hold, last motion

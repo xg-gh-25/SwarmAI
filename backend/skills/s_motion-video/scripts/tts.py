@@ -7,6 +7,11 @@ For each scene with narration:
   audio/voice/<id>.captions.json  [{"text","start","end"}] lines break at punctuation or 16 full-width chars
                                   (12 when height > width); a line lasts until the next one starts
   audio/voice/<id>.tts.json       cache: hash of (engine, text, spoken text, voice, rate), raw boundaries, measured length
+  audio/voice/<id>.cues.json      {cue id: start seconds} for a scene that declares "cues" (scripts/cues.py): each cue's
+                                  "at" resolved once from this voice's word alignment; its key ("cues_key" in
+                                  <id>.tts.json) covers the narration and every cue's id, at and nth. A cue edit is
+                                  resolved again from the cached voice, never re-voiced. An "at" that is not in the
+                                  narration, or occurs more than once without "nth", stops tts.py before any synthesis.
 and writes scene.duration = max(voice + 0.4, 2.0), rounded UP to a whole frame, back into storyboard.json.
 
 Engines (same outputs, same rules):
@@ -33,7 +38,8 @@ If a voice returns no word boundaries, the script re-synthesizes with sentence b
 sentence span over its characters proportionally (it says so in the output).
 
 Exit codes: 0 ok, 1 check failed (narration longer than target_seconds by > 20 %), 2 usage / environment
-error (missing storyboard, ffmpeg/ffprobe, edge-tts or boto3, credentials, network, synthesis failure); every
+error (missing storyboard, a storyboard cue that cannot be resolved, ffmpeg/ffprobe, edge-tts or boto3, credentials,
+network, synthesis failure); every
 environment error is one line that names what is missing and how to get it.
 """
 import argparse
@@ -49,6 +55,11 @@ import subprocess
 import sys
 import unicodedata
 
+sys.dont_write_bytecode = True     # do not leave __pycache__ in the skill
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cues as CUES  # noqa: E402  (stdlib only: the one cue resolver, shared with check.py)
+from cues import CJK, MARKUP, strip_markup  # noqa: E402,F401  (the narration text tts.py speaks and cues match)
+
 PAD_AFTER_VOICE = 0.4
 MIN_SCENE = 2.0
 CAPTION_MAX = 16
@@ -56,7 +67,6 @@ CAPTION_MAX_PORTRAIT = 12
 LANES = 4
 CACHE_VERSION = 2         # bump when synthesis post-processing changes (re-voices everything once)
 TAIL_KEEP = 0.12          # silence kept after the last spoken sound
-CJK = "⺀-鿿豈-﫿぀-ヿ가-힯"
 PUNCT = set("，。！？；：、,.!?;:…—")
 EDGE_PUNCT = "，。！？；：、,.!?;:…—\"'“”‘’「」『』（）()《》<>[]【】 \t\n"
 DEFAULT_VOICE = {"zh": "zh-CN-YunxiNeural", "en": "en-US-AndrewNeural"}          # edge-tts
@@ -93,32 +103,12 @@ POLLY_VOICES = [
     ("en", "Amy", "female", "British (en-GB), crisp; default for en-GB"),
 ]
 
-# Markup that must never be spoken or shown: TTS control tags, inline pinyin, html/xml tags, markdown emphasis.
-MARKUP = [
-    re.compile(r"<#[0-9.]+#>"),
-    re.compile(r"\((?:laughs|chuckle|coughs|clear-throat|groans|breath|pant|inhale|exhale|gasps|sniffs|sighs|"
-               r"snorts|burps|lip-smacking|humming|hissing|emm|sneezes)\)"),
-    re.compile(r"/\([a-z]+[1-5]\)(?:\([a-z]+[1-5]\))*"),
-    re.compile(r"</?[A-Za-z][^<>]*>"),
-    re.compile(r"\*\*|__|`"),
-]
-
-
 def die(msg, code=2):
     print(f"error: {msg}", file=sys.stderr)
     sys.exit(code)
 
 
 # ---------- pure functions (unit-tested) ----------
-
-def strip_markup(text):
-    t = text or ""
-    for rx in MARKUP:
-        t = rx.sub("", t)
-    t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)   # markdown link -> its text
-    t = re.sub(r"\s+", " ", t).strip()
-    return re.sub(f"(?<=[{CJK}，。！？；：、]) (?=[{CJK}，。！？；：、])", "", t)   # no spaces between CJK characters
-
 
 def char_width(c):
     return 1.0 if unicodedata.east_asian_width(c) in ("W", "F") else 0.5
@@ -629,10 +619,23 @@ async def voice_scene_polly(job, sem, client):
 
 
 def build_timings(text, spoken, s2o, cache, duration, max_width):
+    """-> (words, captions, mapped): mapped keeps each word's offsets [ob, oe) in the original text, which is what
+    the storyboard cues resolve against (cues.resolve)"""
     raw = cache["boundaries"] if cache["mode"] == "word" else split_sentences(cache["boundaries"])
     words = map_words(text, spoken, s2o, raw)
     caps = captions_from_words(text, words, duration, max_width)
-    return [{"text": w["text"], "start": round(w["start"], 3), "end": round(w["end"], 3)} for w in words], caps
+    return [{"text": w["text"], "start": round(w["start"], 3), "end": round(w["end"], 3)} for w in words], caps, words
+
+
+def cue_errors(scenes, only=None):
+    """every problem with the storyboard cues of the scenes tts.py voices, as 'S03: cue ...' lines"""
+    out = []
+    for s in scenes:
+        sid = str(s.get("id"))
+        if only and only != sid:
+            continue
+        out += [f"{sid}: {e}" for e in CUES.check_scene(s)[1]]
+    return out
 
 
 def list_voices(lang, engine=None):
@@ -691,6 +694,9 @@ async def run(a):
         die(f"scene ids must be letters, digits, - or _ (like S01): {', '.join(bad_ids)}")
     if a.scene and not any(str(s.get("id")) == a.scene for s in scenes):
         die(f"no scene {a.scene} in storyboard (ids: {', '.join(str(s.get('id')) for s in scenes)})")
+    bad_cues = cue_errors(scenes, a.scene)
+    if bad_cues:   # before any synthesis: a cue that cannot be resolved is fixed in the storyboard, not voiced
+        raise UsageError("storyboard cues: " + " | ".join(bad_cues))
     vdir = os.path.join(proj, "audio", "voice")
     os.makedirs(vdir, exist_ok=True)
 
@@ -770,13 +776,24 @@ async def run(a):
             continue
         dur = probe_seconds(p["mp3"])
         narration_total += dur
-        words, caps = build_timings(p["text"], p["spoken"], p["s2o"], p["cache"], dur, max_w)
+        words, caps, mapped = build_timings(p["text"], p["spoken"], p["s2o"], p["cache"], dur, max_w)
         dump_json(os.path.join(vdir, p["id"] + ".words.json"), words)
         dump_json(os.path.join(vdir, p["id"] + ".captions.json"), caps)
+        # storyboard cues: resolved here, once, from this voice's own alignment (from the cached boundaries too, so
+        # editing a cue never re-voices); readers check cues_key against the storyboard (cues.load_table)
+        cues_p, cue_note = os.path.join(vdir, p["id"] + ".cues.json"), ""
+        table = CUES.resolve(p["scene"], mapped) if CUES.declared(p["scene"]) is not None else None
+        if table is not None:
+            dump_json(cues_p, table)
+            cue_note = ", cues " + ", ".join(f"{k} {v:.2f} s" for k, v in table.items()) if table else ", no cues"
+        elif os.path.isfile(cues_p):
+            os.remove(cues_p)
         meta = {"scene": p["id"], "hash": p["hash"], "engine": engine, "voice": voice, "rate": rate, "text": p["text"], "spoken": p["spoken"],
                 "narration": str(p["scene"].get("narration") or ""), "voice_seconds": round(dur, 3),
                 "trimmed_tail_seconds": p["cache"].get("trimmed", 0.0),
                 "mode": p["cache"]["mode"], "boundaries": p["cache"]["boundaries"]}
+        if table is not None:
+            meta["cues_key"] = CUES.cues_key(p["scene"])
         dump_json(p["meta"], meta)
         new_d = scene_duration(dur, fps)
         if p["scene"].get("duration") != new_d:
@@ -786,7 +803,7 @@ async def run(a):
                f"NO word boundaries from {voice}: {len(p['cache']['boundaries'])} sentence spans split by character count into {len(words)} pseudo-words")
         tag = "reused" if p["reused"] else "voiced"
         print(f"{p['id']}: {tag}, voice {dur:.3f} s -> duration {new_d:.3f} s, {len(caps)} caption lines, {how}"
-              + (f", spoken as: {p['spoken']}" if p["spoken"] != p["text"] else ""))
+              + cue_note + (f", spoken as: {p['spoken']}" if p["spoken"] != p["text"] else ""))
     for s in scenes:
         if not strip_markup(str(s.get("narration") or "")) and not s.get("duration"):
             print(f"{s.get('id')}: no narration and no duration: set its duration by hand", file=sys.stderr)

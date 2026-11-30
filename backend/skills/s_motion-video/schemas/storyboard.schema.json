@@ -149,7 +149,37 @@
         "visual": {
           "type": "string",
           "minLength": 1,
-          "description": "What is on screen and when; cue points as 'element <- spoken keyword'."
+          "description": "What is on screen and when, in prose. The times come from 'cues', not from this text."
+        },
+        "cues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "at"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,47}$",
+                "description": "The name the scene page asks for: MV.cue(\"<id>\") or FL.at(\"<id>\", ...). Unique in the scene."
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Words exactly as in the narration where the cue starts. Must occur once (or name 'nth'); a Latin word matches only whole."
+              },
+              "show": {
+                "type": "string",
+                "description": "The text the cue reveals on screen; check.py checks that it stays readable (key text hold), before voicing too."
+              },
+              "nth": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Which occurrence of 'at' (1-based) when it occurs more than once; prefer a longer phrase."
+              }
+            }
+          },
+          "description": "Cue points of the scene, resolved once by tts.py to audio/voice/<id>.cues.json. A scene with cues may call MV.cue only with these ids; a scene without them keeps MV.cue's keyword search."
         },
         "shot_type": {
           "type": "string",

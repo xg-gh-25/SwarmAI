@@ -57,6 +57,27 @@ def test_docs_describe_layer_rules_brief_and_revision():
     assert order == sorted(order), "the order of work"
 
 
+def test_docs_teach_storyboard_cues_not_arrows():
+    """new films learn cues as storyboard data and MV.cue(id); no doc or template teaches the old
+    `'label' <- cue` arrows in `visual`; the contract states the push cap and the at-rest safe-area measurement"""
+    taught = {rel: text(*rel) for rel in (("INSTRUCTIONS.md",), ("references", "scene-contract.md"),
+                                          ("references", "project-contract.md"), ("references", "director.md"),
+                                          ("references", "shot-types.md"), ("templates", "scene.html"),
+                                          ("templates", "scene-writer-brief.md"), ("schemas", "storyboard.schema.json"))}
+    for rel, body in taught.items():
+        assert not re.search(r"<-\s*(?:spoken keyword|cue\b|\")|'label' <-", body), rel
+    ins = text("INSTRUCTIONS.md")
+    assert '"cues"' in section(ins, "3. Script and storyboard") or "`cues`" in section(ins, "3. Script and storyboard")
+    assert "--storyboard" in section(ins, "3. Script and storyboard")       # checked before any voice
+    assert "cues.json" in section(ins, "4. Voice first") and "MV.cue(" in section(ins, "5. Sample scene")
+    sc = text("references", "scene-contract.md")
+    assert "`MV.cue(id, lead = 0.1)`" in sc and "camera at rest" in sc and "1.05" in sc
+    assert 'MV.cue("title")' in text("templates", "scene.html") and '"cues": [' in text("templates", "scene.html")
+    assert "`cues`" in text("templates", "scene-writer-brief.md")
+    pc = text("references", "project-contract.md")
+    assert '"cues": [' in pc and "at most 1.05" in pc and "camera at" in pc and "nth" in pc
+
+
 def test_lint_skills_passes():
     pytest.importorskip("yaml", reason="the skill linter runs in the backend environment (it parses SKILL.md with yaml)")
     script = os.path.join(REPO, "scripts", "lint_skills.py")

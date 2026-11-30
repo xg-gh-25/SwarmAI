@@ -4,18 +4,22 @@
   check.py --project P                 all scenes + film-level storyboard checks -> review/check.json
   check.py --project P --scene S03     one scene (scene-level checks only)       -> review/check-S03.json
   --no-render                          skip the 3 preview stills (static + storyboard only)
-  check.py --project P --storyboard    storyboard only, before any scene is written (no scene files needed):
-                                       field checks + late cue words              -> review/check-storyboard.json
+  check.py --project P --storyboard    storyboard only, before any scene is written (no scene files needed, and
+                                       before tts.py too): field checks + cues + late cue text -> review/check-storyboard.json
 
 (a) static scan of scenes/<id>.html and scenes/shared.css: network/URLs, Math.random, wall clock, timers,
     CSS animation/transition, gsap.to/from (fromTo/set only), infinite repeat, missing runtime or MV.register;
+    in a scene that declares storyboard cues, every MV.cue / FL.at name must be one of them;
 (b) 3 preview stills per scene (via render.py): page errors, missing files, blocked network, blank frames
-    (pixel std < 4), visible author text inside the caption band or outside the safe area; from the registered
-    timeline itself: move length, settle time, and how long each key text block stays readable before the scene ends;
+    (pixel std < 4), visible author text inside the caption band or outside the safe area (measured with the
+    camera at rest: the film layer's push is a whole-frame move, not layout); from the registered timeline itself:
+    move length, settle time, and how long each key text block stays readable before the scene ends;
 (c) storyboard: schema (schemas/storyboard.schema.json when jsonschema is installed), ids in order, durations,
-    sfx limits, title length, narration estimate vs duration and vs target_seconds (warn +10 %, fail +20 %);
-    with --storyboard also every `'label' <- cue` in a scene's visual whose cue word is spoken too late (from
-    audio/voice/<id>.words.json) for the label to stay readable (warning).
+    sfx limits, title length, narration estimate vs duration and vs target_seconds (warn +10 %, fail +20 %), every
+    scene's cues (scripts/cues.py: an `at` missing from the narration or repeated without `nth` fails);
+    with --storyboard also every cue with `show` whose text would land too late to stay readable (warning): from
+    the times tts.py resolved, or before any voice from the cue's position in the narration at the reading rate,
+    reported as estimated, so the narration can be fixed before it is voiced.
 Exit codes: 0 no failure (warnings allowed), 1 at least one failure, 2 usage/env error.
 """
 import argparse
@@ -28,18 +32,19 @@ import unicodedata
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True     # do not leave __pycache__ in the skill
 sys.path.insert(0, HERE)
+import cues as CUES  # noqa: E402  (the one cue resolver, shared with tts.py)
 import render as R  # noqa: E402
 
 SKILL_DIR = os.path.dirname(HERE)
 BLANK_STD = 4.0
-ZH_CHARS_PER_S, EN_WORDS_PER_S = 4.5, 2.6
+ZH_CHARS_PER_S, EN_WORDS_PER_S = CUES.ZH_CHARS_PER_S, CUES.EN_WORDS_PER_S
 VOICE_PAD, MIN_SCENE = 0.4, 2.0
 SFX_PER_SCENE, SFX_PER_FILM = 2, 8
 TITLE_CJK, TITLE_WORDS = 10, 5
 # Key text hold (project-contract.md, "key text hold"): the one place these numbers live in the scripts.
 # A key text block stays readable at least CJK chars / 4.5 + other chars / 15 + 1.5 s before the scene ends,
-# and no key text block lands in the last 1.2 s of a scene. Before scenes exist (--storyboard), a label is taken to
-# land 0.5 s after its cue word starts (0.1 s lead, an entrance of about 0.6 s).
+# and no key text block lands in the last 1.2 s of a scene. Before scenes exist (--storyboard), a cue's `show` text is
+# taken to land 0.5 s after its cue starts (0.1 s lead, an entrance of about 0.6 s).
 HOLD_CJK_PER_S = ZH_CHARS_PER_S        # the narration speed
 HOLD_OTHER_PER_S = 15.0
 HOLD_BASE_S = 1.5
@@ -123,13 +128,14 @@ def is_cjk_lang(lang):
     return str(lang or "").lower().startswith(("zh", "ja", "ko"))
 
 
-def speech_estimate(text, lang):
-    t = text or ""
-    if is_cjk_lang(lang) or re.search(r"[一-鿿]", t):
-        n = len(re.findall(r"[^\s\W_]", t)) - len(re.findall(r"[A-Za-z0-9]", t))   # CJK chars
-        words = len(re.findall(r"[A-Za-z0-9]+", t))                                 # Latin words inside CJK text
-        return n / ZH_CHARS_PER_S + words / EN_WORDS_PER_S
-    return len(re.findall(r"[\w'’-]+", t)) / EN_WORDS_PER_S
+speech_estimate = CUES.speech_estimate
+
+
+def rate_label(text, lang):
+    """the reading rate an estimate used, for the message"""
+    if is_cjk_lang(lang) or re.search(r"[一-鿿]", text or ""):
+        return f"{ZH_CHARS_PER_S:g} chars/s"
+    return f"{EN_WORDS_PER_S:g} words/s"
 
 
 def title_ok(title):
@@ -167,7 +173,7 @@ def storyboard_checks(project, sb, only, need_scenes=True):
 
     scenes = sb.get("scenes") if isinstance(sb.get("scenes"), list) else []
     lang = sb.get("lang")
-    total_est, total_speech, total_sfx = 0.0, 0.0, 0
+    total_est, total_speech, total_sfx, n_estimated = 0.0, 0.0, 0, 0
     for i, s in enumerate(scenes):
         if not isinstance(s, dict):
             continue
@@ -176,10 +182,14 @@ def storyboard_checks(project, sb, only, need_scenes=True):
         here = only is None or i == only
         sfx = s.get("sfx") or []
         total_sfx += len(sfx) if isinstance(sfx, list) else 0
-        speech = speech_estimate(s.get("narration"), lang)
+        speech = speech_estimate(CUES.strip_markup(str(s.get("narration") or "")), lang)   # as tts.py speaks it
         total_speech += speech
         d = s.get("duration")
-        total_est += float(d) if isinstance(d, (int, float)) else max(speech + VOICE_PAD, MIN_SCENE)
+        if isinstance(d, (int, float)):
+            total_est += float(d)
+        else:
+            total_est += max(speech + VOICE_PAD, MIN_SCENE)
+            n_estimated += 1
         if not here:
             continue
         if sid != want_id:
@@ -188,7 +198,11 @@ def storyboard_checks(project, sb, only, need_scenes=True):
             if k not in s:
                 add("fail", sid, f"missing field '{k}'")
         if not isinstance(d, (int, float)):
-            add("fail", sid, "duration is not set: run tts.py (or set it by hand for a scene without narration)")
+            if need_scenes or not s.get("narration"):
+                add("fail", sid, "duration is not set: run tts.py (or set it by hand for a scene without narration)")
+            else:   # --storyboard before voicing: the narration estimate stands in until tts.py measures the voice
+                add("info", sid, f"duration not set yet: estimated {max(speech + VOICE_PAD, MIN_SCENE):.1f}s from the "
+                                 f"narration ({rate_label(s.get('narration'), lang)}) until tts.py measures the voice")
         else:
             if d < MIN_SCENE:
                 add("fail", sid, f"duration {d}s is below the {MIN_SCENE}s minimum")
@@ -210,6 +224,8 @@ def storyboard_checks(project, sb, only, need_scenes=True):
             add("warn", sid, "fade on the last scene has nothing to fade into (treated as cut)")
         if need_scenes and not os.path.isfile(os.path.join(project, "scenes", f"{sid}.html")):
             add("fail", sid, f"scenes/{sid}.html does not exist")
+        for e in CUES.check_scene(s)[1]:
+            add("fail", sid, e)
         nar = s.get("narration") or ""
         if nar and isinstance(d, (int, float)):
             vdir = os.path.join(project, "audio", "voice")
@@ -220,12 +236,15 @@ def storyboard_checks(project, sb, only, need_scenes=True):
             add("fail", "storyboard", f"{total_sfx} sfx in the film; at most {SFX_PER_FILM}")
         tgt = sb.get("target_seconds")
         if isinstance(tgt, (int, float)) and tgt > 0:
+            est = (f" (estimated: {n_estimated} scene(s) not voiced yet, from the narration at the reading rate)"
+                   if n_estimated else "")
             for name, val in (("film length", total_est), ("narration estimate", total_speech)):
                 over = val / tgt - 1
+                note = est if name == "film length" else ""
                 if over > 0.2 and name == "film length":
-                    add("fail", "storyboard", f"{name} {val:.1f}s is {over:.0%} over target_seconds {tgt}s (limit +20 %): cut words, don't speed up")
+                    add("fail", "storyboard", f"{name} {val:.1f}s{note} is {over:.0%} over target_seconds {tgt}s (limit +20 %): cut words, don't speed up")
                 elif over > 0.1:
-                    add("warn", "storyboard", f"{name} {val:.1f}s is {over:.0%} over target_seconds {tgt}s (warn at +10 %)")
+                    add("warn", "storyboard", f"{name} {val:.1f}s{note} is {over:.0%} over target_seconds {tgt}s (warn at +10 %)")
     return items
 
 
@@ -290,122 +309,87 @@ def text_hold_checks(sid, tweens, duration, add):
                                    "or say less after it")
 
 
-# '<label>' <- cue  in a storyboard visual. A label is any quoted text left of the arrow; the cue is the (quoted or
-# bare) word right of it, up to a separator. A quote preceded/followed by a Latin letter or digit is an apostrophe.
-CUE_ARROW = re.compile(r"<-|←")
-CLAUSE_SEP = re.compile(r"[;；\n|。]")
-_Q = [("'", "'"), ('"', '"'), ("“", "”"), ("‘", "’"), ("「", "」"), ("『", "』")]
-QUOTED = re.compile("|".join(f"(?<![A-Za-z0-9]){re.escape(a)}([^{re.escape(b)}\n]+){re.escape(b)}(?![A-Za-z0-9])" for a, b in _Q))
-CUE_STOP = re.compile(r"[,，、+()（）\[\]{}'\"“”‘’「」『』]|\s+(?:then|and|with)\s")
-# MV.cue's normalisation (runtime/scene-runtime.js norm): lower case, no spaces or punctuation
-CUE_NORM = re.compile(r"[\s\u3000.,!?;:'\"()\[\]{}<>\-_/\\|`~@#$%^&*+=，。！？；：、“”‘’（）《》【】…—·]")
+CUE_CALL = re.compile(r"""\b(MV\s*\.\s*cue|FL\s*\.\s*at)\s*\(\s*(["'])((?:(?!\2)[^\\\n])*)\2""")
 
 
-def cue_norm(s):
-    return CUE_NORM.sub("", str(s).lower())
-
-
-def parse_cues(visual):
-    """[(labels, cue)] for every arrow in a visual; cue is '' when nothing follows the arrow, labels [] when no
-    quoted text precedes it."""
+def cue_name_checks(sid, scene, text, rel):
+    """In a scene that declares storyboard cues, MV.cue / FL.at take a declared cue id; any other literal name
+    (a keyword such as MV.cue("先")) fails here, before the page throws the same error in the stills."""
+    cues = CUES.declared(scene)
+    if not isinstance(cues, list):
+        return []
+    ids = [c.get("id") for c in cues if isinstance(c, dict)]
     out = []
-    for clause in CLAUSE_SEP.split(str(visual or "")):
-        pos = 0
-        for m in CUE_ARROW.finditer(clause):
-            if m.start() < pos:
-                continue
-            labels = [next(g for g in q.groups() if g is not None).strip() for q in QUOTED.finditer(clause, pos, m.start())]
-            rest = clause[m.end():]
-            lead = len(rest) - len(rest.lstrip())
-            q = QUOTED.match(rest, lead) if rest[lead:lead + 1] in "'\"“‘「『" and rest[lead:lead + 1] else None
-            if q:
-                cue, pos = next(g for g in q.groups() if g is not None), m.end() + q.end()
-            else:
-                stop = CUE_STOP.search(rest, lead)
-                arrow = CUE_ARROW.search(rest, lead)
-                end = min(x.start() for x in (stop, arrow) if x) if (stop or arrow) else len(rest)
-                cue, pos = rest[lead:end], m.end() + end
-            out.append(([x for x in labels if x], cue.strip()))
+    for i, line in enumerate(strip_comments(text).splitlines(), 1):
+        for m in CUE_CALL.finditer(line):
+            if m.group(3) not in ids:
+                call = re.sub(r"\s+", "", m.group(1))
+                out.append({"level": "fail", "file": rel, "line": i, "rule": "undeclared-cue",
+                            "msg": f"{sid} declares storyboard cues, so {call} takes a cue id: '{m.group(3)}' is not one "
+                                   f"(declared: {', '.join(map(str, ids)) or 'none'}); use the id, or declare the cue "
+                                   "in the storyboard and re-run tts.py", "text": line.strip()[:140]})
     return out
 
 
-def spoken_start(items, cue):
-    """start of the first word/caption whose normalised text contains the cue (phrases may span items), as MV.cue"""
-    kw = cue_norm(cue)
-    if not kw:
-        return None
-    joined, owner = "", []
-    for i, w in enumerate(items):
-        t = cue_norm(w.get("text", "") if isinstance(w, dict) else "")
-        joined += t
-        owner += [i] * len(t)
-    at = joined.find(kw)
-    if at < 0:
-        return None
-    st = items[owner[at]].get("start")
-    return float(st) if isinstance(st, (int, float)) else None
-
-
-def read_list(path):
-    try:
-        v = json.load(open(path, encoding="utf-8"))
-        return v if isinstance(v, list) else None
-    except (OSError, ValueError):
-        return None
-
-
 def cue_hold_checks(project, sb, only):
-    """Storyboard time (before scenes exist): warn for each `'label' <- cue` whose cue word is spoken too late for
-    the label, landing CUE_LAND_S after the word starts, to hold required_hold(label) before the scene ends.
-    Returns (items, counts)."""
-    items, n = [], {"checked": 0, "late": 0, "no_label": 0, "unparsed": 0, "not_spoken": 0, "no_timings": 0}
-    vdir = os.path.join(project, "audio", "voice")
+    """Storyboard time (before scenes exist): warn for each declared cue with `show` whose text, landing CUE_LAND_S
+    after the cue starts, would not hold required_hold(show) before the scene ends. The cue's start is the one tts.py
+    resolved (audio/voice/<id>.cues.json); before any voice it is estimated from the cue's position in the narration
+    at the reading rate (scripts/cues.py), and so is the scene length when tts.py has not set it: those warnings say
+    they are estimated, so the narration can be fixed before it is voiced. Returns (items, counts)."""
+    items = []
+    n = {"checked": 0, "late": 0, "estimated": 0, "no_show": 0, "unresolved": 0}
+    lang = sb.get("lang")
     for i, s in enumerate(sb.get("scenes") if isinstance(sb.get("scenes"), list) else []):
         if not isinstance(s, dict) or (only is not None and i != only):
             continue
+        cues = CUES.declared(s)
+        if not isinstance(cues, list) or not cues:
+            continue
         sid, d = s.get("id", f"#{i + 1}"), s.get("duration")
-        cues = parse_cues(s.get("visual"))
-        if not cues:
+        if CUES.check_scene(s)[1]:          # reported by storyboard_checks as a failure
+            n["unresolved"] += len(cues)
             continue
-        words = read_list(os.path.join(vdir, f"{sid}.words.json")) or []
-        caps = read_list(os.path.join(vdir, f"{sid}.captions.json")) or []
-        if not words and not caps or not isinstance(d, (int, float)):
-            n["no_timings"] += len(cues)
+        table, estimated, problem = CUES.load_table(project, s, lang)
+        if problem:
+            items.append({"level": "warn", "where": sid, "msg": problem})
+            n["unresolved"] += len(cues)
             continue
-        for labels, cue in cues:
-            if not cue_norm(cue):
-                n["unparsed"] += 1
+        narration = CUES.strip_markup(str(s.get("narration") or ""))
+        d_est = not isinstance(d, (int, float))
+        if d_est:
+            if not estimated:
+                n["unresolved"] += len(cues)
                 continue
-            if not labels:
-                n["no_label"] += 1
+            d = round(max(speech_estimate(narration, lang) + VOICE_PAD, MIN_SCENE), 2)
+        for c in cues:
+            show = c.get("show")
+            if not show or not sum(text_counts(show)):
+                n["no_show"] += 1
                 continue
-            st = spoken_start(words, cue)
-            if st is None:
-                st = spoken_start(caps, cue)
-            if st is None:
-                n["not_spoken"] += 1
-                continue
+            st = table[c["id"]]
             n["checked"] += 1
-            label = " ".join(labels)
-            need, cjk, other = required_hold(label)
+            n["estimated"] += estimated
+            need, cjk, other = required_hold(show)
             land = st + CUE_LAND_S
             hold = d - land
             late = land > d - LAST_LAND_S + 1e-6
             if hold + 1e-6 >= need and not late:
                 continue
             n["late"] += 1
-            msg = (f"cue '{short(cue, 16)}' for '{short(label)}' is spoken at {st:.2f}s, so the label lands about "
-                   f"{land:.2f}s and holds {hold:.2f}s to the scene end ({d:.2f}s); it needs {need:.2f}s "
-                   f"({hold_formula(cjk, other)})")
+            how = (f" (estimated: no voice yet, {rate_label(narration, lang)} from the start of the narration)"
+                   if estimated else " (resolved by tts.py)")
+            msg = (f"cue '{c['id']}' for '{short(show)}' starts at {st:.2f}s{how}, so its text lands about "
+                   f"{land:.2f}s and holds {hold:.2f}s to the scene end ({d:.2f}s{', estimated' if d_est else ''}); "
+                   f"it needs {need:.2f}s ({hold_formula(cjk, other)})")
             if late:
                 msg += f" and would land in the last {LAST_LAND_S:g} s"
-            items.append({"level": "warn", "where": sid, "msg": msg + ": name it earlier in the narration (then re-run tts.py)"})
-    skipped = n["no_label"] + n["unparsed"] + n["not_spoken"] + n["no_timings"]
-    if n["checked"] or skipped:
+            msg += ": name it earlier in the narration" + ("" if estimated else " (then re-run tts.py)")
+            items.append({"level": "warn", "where": sid, "msg": msg, "estimated": bool(estimated)})
+    if n["checked"] or n["no_show"] or n["unresolved"]:
         items.append({"level": "info", "where": "storyboard",
-                      "msg": f"cue words: {n['checked']} checked, {n['late']} late; {skipped} skipped "
-                             f"({n['no_label']} without a quoted label, {n['unparsed']} with no cue word, "
-                             f"{n['not_spoken']} not spoken, {n['no_timings']} in scenes without word timings or duration)"})
+                      "msg": f"cues: {n['checked']} checked ({n['estimated']} estimated before voicing), {n['late']} late; "
+                             f"{n['no_show']} without show text, {n['unresolved']} not resolved"})
     return items, n
 
 
@@ -476,7 +460,7 @@ def still_checks(project, previews, faded_in=frozenset(), durations=None, fps=30
             if st["tag"] != "a":
                 for x in st.get("outside", []):
                     add("warn", sid, f"{rel} (t={st['t']}s): text '{x['text']}' is outside the 5 % safe area "
-                                     f"({x['left']},{x['top']})-({x['right']},{x['bottom']})")
+                                     f"({x['left']},{x['top']})-({x['right']},{x['bottom']}), measured with the camera at rest")
     return items
 
 
@@ -486,7 +470,8 @@ def main(argv=None):
     ap.add_argument("--scene", help="check one scene, e.g. S03")
     ap.add_argument("--no-render", action="store_true", help="skip the preview stills")
     ap.add_argument("--storyboard", action="store_true",
-                    help="storyboard only (before scenes are written): field checks and late cue words, no scene files")
+                    help="storyboard only (before scenes are written, before tts.py too): field checks, cues and late cue "
+                         "text, no scene files")
     ap.add_argument("--jobs", type=int, default=3)
     a = ap.parse_args(argv)
     proj = os.path.abspath(a.project)
@@ -521,6 +506,9 @@ def main(argv=None):
             p = os.path.join(proj, "scenes", f"{sid}.html")
             if os.path.isfile(p):
                 report["static"] += scan_file(p, f"scenes/{sid}.html", True)
+                scene = next((x for x in sb.get("scenes", []) if isinstance(x, dict) and x.get("id") == sid), {})
+                report["static"] += cue_name_checks(sid, scene, open(p, encoding="utf-8", errors="replace").read(),
+                                                    f"scenes/{sid}.html")
         shared = os.path.join(proj, "scenes", "shared.css")
         if os.path.isfile(shared) and not a.storyboard:
             report["static"] += scan_file(shared, "scenes/shared.css", False)
