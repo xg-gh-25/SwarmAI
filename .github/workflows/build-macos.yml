@@ -145,7 +145,7 @@ jobs:
   # Optional Intel build job
   build-macos-intel:
     if: ${{ github.event.inputs.build_intel == 'true' }}
-    runs-on: macos-13
+    runs-on: macos-15-intel
     name: Build macOS (Intel)
 
     steps:
