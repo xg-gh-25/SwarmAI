@@ -1,7 +1,9 @@
 """Which commits a SwarmAI session or a Hive run on this machine already covers (S4).
 
 A commit made inside a SwarmAI session is reviewed with its whole context by that
-session's after-session review (S7: every session is reviewed); a Hive run dispatched
+session's after-session review (S7: every session is reviewed), or, made in a turn that
+drove a pipeline run the session created, by that run's REFLECT report (S3), which S7
+leaves that turn to (``run_coverage``); a Hive run dispatched
 under a Project Agent sends its sessions' and runs' lessons back to the Brain (S6,
 ``core/hive_lessons``); a commit a pipeline run landed is excluded by its run audit
 (``s4_code.landed_commit_shas``). Extracting such a commit again from its diff only adds

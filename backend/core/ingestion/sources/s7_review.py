@@ -2,7 +2,12 @@
 (design docs/design/2026-10-30-cdf-agent-decides.md; 2026-10-29-cdf-session-review.md).
 
 - Every session a person wrote in is reviewed after each quiet hour (no threshold, no
-  unit cap: D3, D10), by the session's own model (D16). A stretch with no user message (a
+  unit cap: D3, D10), by the session's own model (D16).
+- A pipeline run the session created reports its own lessons (S3, ``s3_run``): the
+  review leaves the agent's rows of the turns in which its own pipeline commands logged
+  an event of the run (``run_coverage.AGENT_KINDS``) to its report and
+  stops before a run still open (``run_coverage``, decided from the run's protected
+  records); the person's messages and every other turn are reviewed. A stretch with no user message (a
   long task, a review that came mid-task) is reviewed too, with the person's last message
   before it listed as the request it follows.
 - The review reads what carries knowledge, never the whole session (design
@@ -48,7 +53,7 @@ from . import extract_llm, s2_session
 
 logger = logging.getLogger(__name__)
 
-REVIEW_VERSION = "cdf-review-r17-v1"
+REVIEW_VERSION = "cdf-review-r18-v1"
 ALLOWED_KINDS = ("cognition", "gap", "reference", "event")
 CORRECTIONS_SHOWN = 8   # the captured corrections closest to a new correction, for `repeats`
 GAPS_SHOWN = 5          # the project's open gaps closest to an event, shown so it may close them
@@ -378,13 +383,20 @@ _WHERE = """Where a unit goes follows from what you declare and what it rests on
 
 def build_prompt(allowed: tuple[str, ...], sig: dict[str, Any], index: str, record: str,
                  part: tuple[int, int] = (1, 1), projects: list[str] | None = None,
-                 general: list[str] | None = None) -> str:
-    """Turn one: the after-action review of the session since the last review."""
+                 general: list[str] | None = None, left_out: list[str] | tuple[str, ...] = ()) -> str:
+    """Turn one: the after-action review of the session since the last review.
+    *left_out*: the pipeline runs whose rows the record leaves to their own report
+    (``run_coverage``)."""
     types = "\n".join(f"- {name}: {_TYPE_QUESTIONS[name]}" for name in contracts_v2.TYPES)
     rules = "\n".join(f"- {kind}: " + "; ".join(contracts_v2.UNIT_RULES[kind])
                       for kind in allowed if contracts_v2.UNIT_RULES.get(kind))
     window = (f" This is part {part[0]} of {part[1]} of the record since your last review."
               if part[1] > 1 else "")
+    runs = (f"\nWhat you did in pipeline run{'s' if len(left_out) > 1 else ''} "
+            f"{', '.join(left_out)} is left out of the record below: each run's own report "
+            "(REFLECT) records what it learned. The person's messages written during it are "
+            "shown; from them record only what the person said (a correction, a rule, a "
+            "preference), never the run's work." if left_out else "")
     # the knowledge standard every door extracts to (core/knowledge_standard); item 7 sets
     # this record's own rules between its sentences
     keep = ks.item(2, ks.KEEP_ONLY_IF)
@@ -410,7 +422,7 @@ else.{window} What you record is your own knowledge from now on: you decide
 what is worth keeping and how it is put. Below are the person's messages in full and the
 measured results (the index), then the record of the conversation since your last review:
 what you said, the files you changed and, per message, the tools you used. What you
-concluded is in what you said; that is what to record from.
+concluded is in what you said; that is what to record from.{runs}
 
 1. After-action review. Ask: what was intended? what actually happened? why did the two
    differ (a pitfall or a correction)? what to do next time (a guideline or a process)?
@@ -958,8 +970,32 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
     rows = after_watermark(transcript, watermark)
     if not rows:
         return {"status": "nothing_new", "reviewed_to": watermark, "units": 0}
+    # a pipeline run this session created reports its own lessons (S3): its rows are left
+    # to that report, and a run still open holds the review before it (run_coverage)
+    from . import run_coverage
+    first = next(i for i, row in enumerate(transcript) if row is rows[0])
+    lead = next((i for i in range(first - 1, -1, -1) if transcript[i].get("role") == "user"), None)
+    turn_start = run_coverage.row_time(transcript[lead]) if lead is not None else None
+    covered = run_coverage.split(rows, run_coverage.spans(session_id, since=turn_start), _key,
+                                 turn_start)
+    if covered.held_by:
+        logger.info("CDF review %s: waits for open pipeline run %s", session_id, covered.held_by)
+    if covered.reviewed_to is None:
+        return {"status": "nothing_new", "reviewed_to": watermark, "units": 0,
+                "held_by": covered.held_by}
+    reviewed_to = covered.reviewed_to
+    rows = covered.rows
+    if not rows:
+        return {"status": "reviewed", "reviewed_to": reviewed_to, "units": 0,
+                "reason": "left to the pipeline runs' reports", "left_out": covered.left_out}
+    gone = {id(row) for row in covered.omitted}
+    if covered.lead_covered and lead is not None:
+        # the agent's rows of that run's turn before the watermark
+        gone |= {id(row) for row in transcript[lead + 1:first] if row.get("role") != "user"}
+    if gone:
+        # the context shown before a window (_exchange_before) leaves them out too
+        transcript = [row for row in transcript if id(row) not in gone]
     sig = signals(rows)
-    reviewed_to = _key(rows[-1])
     # a session no person ever wrote in is not reviewed; work after the person's last
     # message (a long task, a review that came mid-task) is, against that message
     if not sig["user_messages"] and not any(r.get("role") == "user" for r in transcript):
@@ -999,13 +1035,16 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
                                         lead, lead_reply)
         record, shown_anchors, aliases = _record(window, roots, user_events)
         anchors = tuple(dict.fromkeys(anchors + shown_anchors))
-        prompt = build_prompt(ALLOWED_KINDS, sig, index, record, (number, len(chunks)), projects, general)
+        prompt = build_prompt(ALLOWED_KINDS, sig, index, record, (number, len(chunks)), projects, general,
+                              covered.left_out)
         attempt = api_v2.ExtractionAttempt(
             source="S7", attempt_id=f"attempt:{uuid.uuid4().hex}", extractor_version=REVIEW_VERSION,
             evidence_range={"session_id": session_id, "pass": "review", "from": watermark,
                             "to": reviewed_to, "window": number, "windows": len(chunks),
                             "model": model, "session_type": session_type(sig),
-                            "signals": {k: (len(v) if isinstance(v, list) else v) for k, v in sig.items()}})
+                            "signals": {k: (len(v) if isinstance(v, list) else v) for k, v in sig.items()},
+                            **({"left_to_runs": covered.left_out} if covered.left_out else {}),
+                            **({"held_by": covered.held_by} if covered.held_by else {})})
         read_by_attempt[attempt.attempt_id] = read
         fork_id = None
         try:
@@ -1043,5 +1082,10 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
                                          units_emitted=len(units), invalid_units=result.invalid_units)
         written += len(units)
         invalid += len(result.invalid_units)
-    return {"status": "reviewed", "reviewed_to": reviewed_to, "units": written,
-            "invalid": invalid, "session_type": session_type(sig), "windows": len(chunks)}
+    out = {"status": "reviewed", "reviewed_to": reviewed_to, "units": written,
+           "invalid": invalid, "session_type": session_type(sig), "windows": len(chunks)}
+    if covered.left_out:
+        out["left_out"] = covered.left_out
+    if covered.held_by:
+        out["held_by"] = covered.held_by
+    return out

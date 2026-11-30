@@ -9,7 +9,8 @@ host takes them; a run's record (core/hive_records) seals them.
 
 **Hive side — ``collect(session_id)``** (served at ``GET /api/hive/lessons/{session}``,
 routers/hive_brains): the cognition and gap units of that session's main passes, and the
-units of every S3 run whose contract names the session as its creator, oldest first, all
+units of every S3 run whose contract names the session as its creator (S7 leaves such a
+run's work to its report, ``sources/run_coverage``, so each lesson comes once), oldest first, all
 of them, whatever their size (a cap of 50 units and a skip of any unit over 8 KB lost
 lessons; the record seals them in as many entries as they need). A read-only connection
 to the inbox; nothing on the Hive changes. ``exclude`` leaves out units already sealed.
