@@ -449,5 +449,6 @@ def test_an_event_is_shown_the_open_gaps_it_may_close(cdf_env):
     assert [e.head for e in gaps] == [
         "- [guideline] **Swarm Run design doc not yet written** the doc. gap kind: follow_up"]
     text = s7_review.relation_prompt([unit], [shown])
-    line = next(l for l in text.splitlines() if l.startswith(f"- {gaps[0].shown()}"))
-    assert line.endswith("(open gap)"), line
+    lines = text.splitlines()
+    i = lines.index(f"- {gaps[0].shown()}")      # the copied line carries no mark
+    assert lines[i + 1].strip().endswith("(open gap)"), lines[i + 1]

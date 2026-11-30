@@ -251,6 +251,13 @@ def test_a_withdrawn_evolution_number_is_not_given_again():
     assert _next_evolution_id(content, "Corrections Captured", "C") == 71
     assert _next_evolution_id(content, "Corrections Captured", "C",
                               ["### C072 | 2026-10-30\n- withdrawn"]) == 73
+    # a number kept only in an archive shard or a class entry's Holds / fold line is not
+    # given again either (design 2026-11-30-every-turn-weight I4)
+    assert _next_evolution_id(content, "Corrections Captured", "C",
+                              shards=["# Archive\n\n### C080 | 2026-11-01\n- folded\n"]) == 81
+    held = content + "- **Correction**: **R** x. **Holds:** C070, C090.\n- C095 (2026-11-30): t <!-- cand:u -->\n"
+    assert _next_evolution_id(held, "Corrections Captured", "C") == 96
+    assert _next_evolution_id(held, "Corrections Captured", "K") == 1
 
 
 def test_a_file_that_did_not_change_is_parsed_once(ws, monkeypatch):

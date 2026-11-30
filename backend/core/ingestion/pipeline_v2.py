@@ -422,6 +422,51 @@ def _check_overrides(unit, row, root, destination, corpus_project, resolved, hom
         conn.close()
 
 
+def _class_basis(anchor: str) -> str:
+    """What the class entry *anchor* names rests on (unit_basis); unknown (no record, a
+    person's entry, an unreadable store) counts as the strongest, ``user``, as for an
+    override target (overrides._target_basis)."""
+    identity = anchor.rsplit("#", 1)[-1]
+    if not identity.startswith("cand:"):
+        return "user"
+    from .api import connect_ro
+    try:
+        conn = connect_ro()
+    except Exception:  # noqa: BLE001 -- not folded on a guess
+        return "user"
+    try:
+        row = conn.execute("SELECT basis FROM unit_basis WHERE unit_id=?",
+                           (identity[len("cand:"):],)).fetchone()
+    except sqlite3.Error:
+        row = None
+    finally:
+        conn.close()
+    return str(row[0]) if row and row[0] in contracts_v2.ROOT_TRUST_ORDER else "user"
+
+
+def _fold_target(entry, destination, basis: str, checked) -> str | None:
+    """The anchor of the EVOLUTION class entry a unit declared to add to is folded into
+    (writer: one line and its number in the class, the unit verbatim in the month's archive
+    shard; design 2026-11-30-every-turn-weight ②), or None to write it as its own block:
+    the target is a foldable class entry under the unit's own section of the file it goes
+    to; the unit retires nothing (an override's anchor would be a fold line); and it rests
+    on no less than the class entry does (a class resting on the person's words is not
+    extended by an inference, as an override of it is refused, overrides.py)."""
+    from .writer import foldable
+    if entry is None or destination.store != "EVOLUTION":
+        return None
+    if entry.path != destination.relative_path or entry.section != (destination.section or ""):
+        return None
+    if checked is not None and checked.targets:
+        return None
+    if not foldable(entry.text):
+        return None
+    order = contracts_v2.ROOT_TRUST_ORDER
+    if order.get(basis, -1) < order[_class_basis(entry.anchor)]:
+        return None
+    return entry.anchor
+
+
 def _ask_user_about_targets(checked, unit, row) -> None:
     """Keep a target that rests on the user's words only when the isolated user check finds
     that what the user said replaces it (decision D, extended to overrides): the unit's own
@@ -897,7 +942,13 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         # the same as a closed gap or a done item is a recurrence: written again as new
         declared_rel.pop(name)
     if "same" not in declared_rel and isinstance(unit, (CognitionUnit, GapUnit)):
-        again = relations_v2.restated(unit.title, unit.what, entries, destination.relative_path)
+        known = entries
+        if destination.store == "EVOLUTION":
+            # a unit folded into a class keeps only its title in the file: its text is in
+            # the archive shard, and saying it again is the same unit, not a second fold
+            from .writer import folded_entries
+            known = entries + folded_entries(root, destination.relative_path)
+        again = relations_v2.restated(unit.title, unit.what, known, destination.relative_path)
         if again is not None:
             declared_rel["same"] = again              # the same text written again
     from .gaps import is_closed_gap
@@ -957,6 +1008,9 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     # what the entry rests on: the trust the baseline registers it with, so a unit citing
     # it later is no stronger than it; only "external" is marked in the file
     result.version_vector["basis"] = facts.basis
+    fold = _fold_target(declared_rel.get("adds"), destination, facts.basis, checked)
+    if fold:
+        result.version_vector["fold"] = fold
     if admitted_by:
         result.version_vector["admitted_by"] = admitted_by
     if event_key:

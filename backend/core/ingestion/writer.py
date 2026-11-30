@@ -493,7 +493,11 @@ def _render_block(decision: UnitDecision | Mapping[str, Any], unit_id: str,
     if store == "EVOLUTION":
         prefix = _evolution_prefix(group, answer)
         label = "Correction" if prefix == "C" else "Competence"
-        return f"### {prefix}{sequence:03d} | {today}\n- **{label}**: **{_one_line(title)}** {body}\n{marker}"
+        # a Holds mark is written only by the writer, on a class entry: one in a unit's own
+        # words would number every later correction past it (_next_evolution_id) and make
+        # a plain entry a class that units fold into (foldable)
+        title, body = _unmark_holds(_one_line(title)), _unmark_holds(body)
+        return f"### {prefix}{sequence:03d} | {today}\n- **{label}**: **{title}** {body}\n{marker}"
     if store == "MEMORY":
         lead, meta = format_memory_entry(entry_type, title, body, today, source=source)
         return f"{lead} {marker}\n{meta}"
@@ -519,18 +523,252 @@ def render_unit(decision: UnitDecision | Mapping[str, Any], unit_id: str,
 
 
 def _next_evolution_id(content: str, section: str, prefix: str,
-                       withdrawn: list[str] | None = None) -> int:
-    """One past the highest number of *prefix* in the section, counting the entries
-    withdrawn from it too: a withdrawal deletes the entry, and its number must not be
-    given to the next one (other files cite a correction by its number, e.g. "(C052)")."""
+                       withdrawn: list[str] | None = None, shards: list[str] | None = None) -> int:
+    """One past the highest number of *prefix* recorded anywhere: the section's headings,
+    the numbers on a class entry's Holds lines and fold lines (a unit folded into a class
+    keeps its number only there and in an archive shard), the headings of every archive
+    shard (*shards*: their texts), and the entries withdrawn from the file: a withdrawal
+    deletes the entry, and its number must not be given to the next one (other files cite
+    a correction by its number, e.g. "(C052)")."""
     _, end = _section_bounds(content, section)
     start, _ = _section_bounds(content, section)
     values = [int(item) for item in re.findall(rf"^###\s+{prefix}(\d+)\b", content[start:end], re.MULTILINE)]
+    # only the ids listed after a Holds mark (never a number the prose cites), and never
+    # from a fold line, whose title came from a model: its own number is its group
+    listed = _FOLD_LINE.sub("", content)
+    for held in _HOLDS_LISTS.finditer(listed):
+        values += [int(item) for item in re.findall(rf"\b{prefix}(\d+)\b", held.group(1))]
+    values += [int(m.group(2)) for m in _FOLD_LINE.finditer(content) if m.group(1) == prefix]
+    for text in shards or ():
+        values += [int(item) for item in re.findall(rf"^###\s+{prefix}(\d+)\b", text, re.MULTILINE)]
     for text in withdrawn or ():
         m = re.match(rf"\s*###\s+{prefix}(\d+)\b", text)
         if m:
             values.append(int(m.group(1)))
     return max(values, default=0) + 1
+
+
+def _evolution_shards(target: Path) -> list[str]:
+    """The texts of the EVOLUTION archive shards beside *target* (unreadable ones skipped)."""
+    out = []
+    for path in sorted(target.parent.glob("EVOLUTION-archive*.md")):
+        try:
+            out.append(path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    return out
+
+
+# ── folding a unit into an EVOLUTION class entry (design 2026-11-30-every-turn-weight ②) ──
+#
+# A class entry is a ``### C<n>`` block with a ``**Holds:**`` list of the corrections it
+# holds, ending with its own ``<!-- cand: -->`` marker line. A unit declared to add to one
+# is folded in: one line ``- C<n> (<date>): <title> <!-- cand:<id> -->`` before the
+# class's marker line and its number appended to Holds (the target step), the unit's block
+# verbatim in the month's archive shard (the archive step of the same plan, done first).
+
+SHARD_SECTION = "Folded into class entries"
+_HOLDS_WORD = re.compile(r"((?:[Aa]lso )?[Hh]olds):")
+
+
+def _unmark_holds(text: str) -> str:
+    """*text* with no "Holds:" a Holds list could be read from: the colon after every
+    Holds / Also holds becomes " -". Removing only the bold is not enough: the line wraps
+    the title in bold itself, nested asterisks rebuild a mark after one pass, and a title
+    can close the wrapper early; every Holds pattern needs the colon, so none can match."""
+    return _HOLDS_WORD.sub(r"\1 -", text)
+
+
+_HOLDS_LISTS = re.compile(r"\*\*(?:Also )?[Hh]olds:\*\*\s*([CK]\d+(?:\s*,\s*[CK]\d+)*)")
+_HOLDS_LIST = re.compile(r"(\*\*Holds:\*\*\s*)([CK]\d+(?:\s*,\s*[CK]\d+)*)")
+_FOLD_LINE = re.compile(r"^- ([CK])(\d+) \([^)\n]*\): [^\n]*?<!--\s*cand:(\S+?)\s*-->[ \t]*$",
+                        re.MULTILINE)
+_OWN_MARKER = re.compile(r"^<!--\s*cand:[^>\n]*-->$")
+_SHARD_MARKER = re.compile(r"<!--\s*cand:(\S+?)\s*-->")
+
+
+def foldable(text: str) -> bool:
+    """Whether the EVOLUTION block *text* is a class entry a unit can be folded into: it
+    has a Holds list and its last line is its own marker. A block whose marker is not its
+    last line (or that has none) is not: the fold line's marker would become the block's
+    identity (``units.cand_marker`` takes the last one)."""
+    lines = [line for line in (text or "").rstrip().splitlines() if line.strip()]
+    return (len(lines) >= 2 and lines[0].startswith("### ") and _HOLDS_LIST.search(text) is not None
+            and _OWN_MARKER.match(lines[-1].strip()) is not None)
+
+
+def _class_span(content: str, rel: str, anchor: str, section: str) -> tuple[int, int] | None:
+    """(start, end) in *content* of the foldable class entry *anchor* names under *section*."""
+    from .units import _parse_evolution
+    identity = str(anchor or "").rsplit("#", 1)[-1]
+    if not identity.startswith("cand:"):
+        return None
+    for unit in _parse_evolution(content, rel, {}):
+        if unit.identity == identity and unit.section == section and foldable(unit.text):
+            start = content.find(unit.text)
+            return (start, start + len(unit.text)) if start >= 0 else None
+    return None
+
+
+def _fold_into(block: str, line: str, number: str) -> str:
+    """The class *block* with *line* before its marker line and *number* appended to Holds."""
+    held = _HOLDS_LIST.search(block)
+    block = block[:held.end()] + f", {number}" + block[held.end():]
+    head, _, marker = block.rstrip().rpartition("\n")
+    return f"{head}\n{line}\n{marker}"
+
+
+def unfold(content: str, unit_id: str) -> tuple[str, str] | None:
+    """(*content* without the fold line of *unit_id* and without its number in the Holds
+    list of the class entry holding it, the removed line), or None when no class entry of
+    *content* holds that unit."""
+    from .units import _parse_evolution
+    for unit in _parse_evolution(content, "", {}):
+        for m in _FOLD_LINE.finditer(unit.text):
+            if m.group(3) != unit_id:
+                continue
+            start = content.find(unit.text)
+            number = f"{m.group(1)}{m.group(2)}"
+            block = unit.text[:m.start()] + unit.text[m.end() + 1:]
+            held = _HOLDS_LIST.search(block)
+            if held:
+                ids = [i for i in re.findall(r"[CK]\d+", held.group(2)) if i != number]
+                block = block[:held.start(2)] + ", ".join(ids) + block[held.end(2):]
+            return content[:start] + block + content[start + len(unit.text):], m.group(0)
+    return None
+
+
+def shard_path(target: Path, moment: datetime | None = None) -> Path:
+    """The archive shard of the month *moment* (now) beside EVOLUTION.md *target*."""
+    return target.parent / f"EVOLUTION-archive-{(moment or _now()).strftime('%Y-%m')}.md"
+
+
+def _with_shard_block(text: str, month: str, block: str) -> str:
+    """The shard *text* with *block* at the end of its "Folded into class entries" section
+    (the file and the section are started when missing)."""
+    value = text if text.strip() else (
+        f"# EVOLUTION Archive — {month}\n\nUnits folded into a class entry of EVOLUTION.md, "
+        "verbatim; the class entry lists each one by its number.\n")
+    heading = re.compile(rf"^##\s+{re.escape(SHARD_SECTION)}\s*$", re.MULTILINE)
+    if heading.search(value) is None:
+        return value.rstrip("\n") + f"\n\n## {SHARD_SECTION}\n\n{block.strip()}\n"
+    _, end = _section_bounds(value, SHARD_SECTION)
+    before, after = value[:end].rstrip("\n"), value[end:].lstrip("\n")
+    return f"{before}\n\n{block.strip()}\n" + (f"\n{after}" if after else "")
+
+
+def shard_block(directory: Path, unit_id: str) -> tuple[Path, str] | None:
+    """(shard, the block of *unit_id* in it) in the EVOLUTION archive shards of *directory*,
+    split at ``###`` headings (parse_units does not split a shard, IMPROVEMENT 6996670e)."""
+    marker = re.compile(rf"<!--\s*cand:{re.escape(unit_id)}\s*-->")
+    for path in sorted(directory.glob("EVOLUTION-archive*.md")):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        found = marker.search(text)
+        if found is None:
+            continue
+        start = text.rfind("\n### ", 0, found.start()) + 1
+        nxt = re.search(r"^#{2,3}\s", text[found.end():], re.MULTILINE)
+        end = found.end() + nxt.start() if nxt else len(text)
+        return path, text[start:end].rstrip()
+    return None
+
+
+def folded_entries(workspace: Path, rel: str) -> list:
+    """The units folded into the class entries of the EVOLUTION file *rel*, as
+    ``relations_v2.Entry`` with their whole archived block as text (anchor: the one their
+    plan wrote, under the class's section). The main file holds only their titles, so
+    ``relations_v2.restated`` is shown these to find the same unit written again."""
+    from core.ddd_entry_lifecycle import unit_id as content_id
+    from .relations_v2 import Entry
+    from .units import _parse_evolution
+    path = Path(workspace) / rel
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    folded = {m.group(3): unit.section for unit in _parse_evolution(content, rel, {})
+              for m in _FOLD_LINE.finditer(unit.text)}
+    if not folded:
+        return []
+    out = []
+    for shard in sorted(path.parent.glob("EVOLUTION-archive*.md")):
+        try:
+            text = shard.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for block in re.split(r"(?m)^(?=#{2,3}\s)", text):
+            m = _SHARD_MARKER.search(block)
+            if m and m.group(1) in folded:
+                body = block.rstrip()
+                out.append(Entry(content_id(body), f"{rel}#{folded[m.group(1)]}#cand:{m.group(1)}",
+                                 rel, folded[m.group(1)], body))
+    return out
+
+
+def withdrawn_stub(block: str, status: str) -> str:
+    """What a withdrawn unit's shard block is replaced with: its heading's number, the
+    status and the date, none of its text (the text is in the vault only, as for an entry
+    withdrawn from a main file; recall and Brain sync read the shards)."""
+    number = re.match(r"###\s+([CK]\d+)", block)
+    return f"### {number.group(1) if number else 'unit'} | {status} {_now().date().isoformat()}"
+
+
+def remove_from_shard(shard: Path, unit_id: str, status: str, *, op_id: str) -> bool:
+    """Replace the block of *unit_id* in *shard* with ``withdrawn_stub`` (once). False when
+    the block is not there (already replaced, or never written), logged."""
+    found = shard_block(shard.parent, unit_id)
+    if found is None or found[0].resolve() != shard.resolve():
+        logger.warning("CDF: the archive block of %s is not in %s; nothing to remove", unit_id, shard)
+        return False
+    text = shard.read_text(encoding="utf-8")
+    start = text.find(found[1])
+    get_materializer().write_bytes(
+        shard, (text[:start] + withdrawn_stub(found[1], status)
+                + text[start + len(found[1]):]).encode("utf-8"), op_id=op_id)
+    return True
+
+
+def _take_back_fold(plan: Mapping[str, Any]) -> None:
+    """A fold plan given up before its fold line is in EVOLUTION.md leaves no block in the
+    shard: an orphan would be recalled, and a retry folding the unit under another number
+    (or writing it as its own block) would keep it beside. Best effort, logged."""
+    fold = _fold_of(plan)
+    unit_id = str(plan.get("unit_id") or "")
+    if fold is None or not unit_id or not plan.get("archive_path"):
+        return
+    try:
+        target = _absolute(str(plan["target_path"]))
+        if target.is_file() and any(m.group(3) == unit_id for m in _FOLD_LINE.finditer(
+                target.read_text(encoding="utf-8", errors="replace"))):
+            return
+        found = shard_block(target.parent, unit_id)
+        if found is None:
+            return
+        text = found[0].read_text(encoding="utf-8")
+        start = text.find(found[1])
+        before, after = text[:start].rstrip("\n"), text[start + len(found[1]):].lstrip("\n")
+        kept = f"{before}\n" + (f"\n{after}" if after else "")
+        get_materializer().write_bytes(found[0], kept.encode("utf-8"), op_id=str(plan["op_id"]))
+    except (OSError, ValueError) as exc:          # PermissionError is an OSError
+        logger.warning("CDF: could not take back the archive block of %s: %s", unit_id, exc)
+
+
+def _fold_of(plan: Mapping[str, Any]) -> dict[str, Any] | None:
+    manifest = plan.get("tree_manifest")
+    fold = manifest.get("fold") if isinstance(manifest, Mapping) else None
+    return fold if isinstance(fold, Mapping) else None
+
+
+def _append_to_shard(plan: Mapping[str, Any], fold: Mapping[str, Any]) -> None:
+    shard = _absolute(str(plan["archive_path"]))
+    text = shard.read_text(encoding="utf-8") if shard.is_file() else ""
+    month = shard.stem.rsplit("-archive-", 1)[-1]
+    get_materializer().write_bytes(
+        shard, _with_shard_block(text, month, str(fold["block"])).encode("utf-8"),
+        op_id=str(plan["op_id"]))
 
 
 def _withdrawn_evolution_texts() -> list[str]:
@@ -588,13 +826,34 @@ def _build_plan(decision: UnitDecision | Mapping[str, Any], unit_row: Any) -> di
         group["timeline_injectable"] = not non_injected_timeline
     section = str(_model_value(destination, "section", "") or "")
     content = original.decode("utf-8") if original else ""
-    archive_path: Path | None = None       # an add archives nothing (v1's replace is retired)
+    # an add archives nothing (v1's replace is retired), except a fold: its archive step
+    # writes the unit's block to the month's shard (set below)
+    archive_path: Path | None = None
     sequence = 1
+    prefix = ""
     if store == "EVOLUTION":
         prefix = _evolution_prefix(group, _decision_value(decision, "card1"))
-        sequence = _next_evolution_id(content, section, prefix, _withdrawn_evolution_texts())
+        sequence = _next_evolution_id(content, section, prefix, _withdrawn_evolution_texts(),
+                                      _evolution_shards(target))
     block = _render_block(decision, unit_id, group, sequence=sequence)
-    intended = _compose_intended(content, target, store, section, group, block)
+    # an adds to a class entry pipeline_v2 found foldable is folded in, when the entry is
+    # still one in the file as it is now; otherwise the block is written as always
+    span = (_class_span(content, _relative(target), str(vector.get("fold") or ""), section)
+            if store == "EVOLUTION" and vector.get("fold") else None)
+    manifest = None
+    if span is not None:
+        title, _ = _title_and_body({k: _defang(v) if isinstance(v, str) else v for k, v in group.items()},
+                                   _decision_value(decision, "card1"))
+        number = f"{prefix}{sequence:03d}"
+        title = _one_line(title).replace("**", "")      # no bold: no "**Holds:**" in a title
+        line = f"- {number} ({_now().date().isoformat()}): {title} <!-- cand:{unit_id} -->"
+        start, end = span
+        intended = (content[:start] + _fold_into(content[start:end], line, number)
+                    + content[end:]).encode("utf-8")
+        archive_path = shard_path(target)
+        manifest = {"fold": {"class": str(vector["fold"]), "block": block, "number": number}}
+    else:
+        intended = _compose_intended(content, target, store, section, group, block)
     # the section the entry is written under: an event's is chosen when it is placed (its
     # month), not declared — an anchor without it names no entry and its relations were
     # skipped as "anchor not found"
@@ -612,10 +871,12 @@ def _build_plan(decision: UnitDecision | Mapping[str, Any], unit_row: Any) -> di
         "target_path": _relative(target), "before_hash": _hash(original) if original else "",
         "intended_bytes": intended, "after_hash": _hash(intended),
         "archive_path": _relative(archive_path) if archive_path else None,
-        "archive_hash": _hash(original) if archive_path else None,
+        # a fold's archive step is checked by the unit's marker in the shard (_fold_of)
+        "archive_hash": None if manifest or not archive_path else _hash(original),
         "anchors_present": [f"cand:{unit_id}"],
         "anchors_absent": [],
         "relations": relations,
+        "tree_manifest": manifest,
     }
 
 
@@ -635,13 +896,14 @@ def _insert_plan(conn: sqlite3.Connection, plan: dict[str, Any], epoch: int) -> 
     conn.execute(
         """INSERT OR IGNORE INTO ingestion_writes
         (op_id,op_kind,unit_id,target_path,before_hash,intended_bytes,after_hash,
-         archive_path,archive_hash,anchors_present,anchors_absent,relations,
+         archive_path,archive_hash,anchors_present,anchors_absent,relations,tree_manifest,
          step,step_owner,owner_epoch,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,? ,?,?,?,?)""",
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (plan["op_id"], "ingestion_unit", plan["unit_id"], plan["target_path"],
          plan["before_hash"], plan["intended_bytes"], plan["after_hash"],
          plan["archive_path"], plan["archive_hash"], json.dumps(plan["anchors_present"]),
          json.dumps(plan["anchors_absent"]), json.dumps(plan["relations"]),
+         json.dumps(plan["tree_manifest"], ensure_ascii=False) if plan.get("tree_manifest") else None,
          "planned", None, epoch, now, now),
     )
     if plan.get("basis") in ROOT_TRUST_ORDER:
@@ -700,6 +962,7 @@ def _defer(conn: sqlite3.Connection, plan: Mapping[str, Any], reason: str, *,
     keeps editing was re-judged and re-planned in a tight loop."""
     conn.execute("UPDATE ingestion_writes SET step='abandoned',updated_at=?,intended_bytes=NULL WHERE op_id=?",
                  (_iso(), plan["op_id"]))
+    _take_back_fold(plan)
     if plan.get("unit_id"):
         row = conn.execute("SELECT attempts FROM ingestion_units WHERE unit_id=?",
                            (plan["unit_id"],)).fetchone()
@@ -751,6 +1014,10 @@ def _archive_postcondition(plan: Mapping[str, Any]) -> bool:
     if not plan.get("archive_path"):
         return True
     path = _absolute(str(plan["archive_path"]))
+    if _fold_of(plan) is not None:
+        # a fold: the unit's block is in an archive shard (others append to it too; a plan
+        # made again in a later month finds it in the earlier month's and adds no second)
+        return shard_block(path.parent, str(plan.get("unit_id") or "")) is not None
     return path.is_file() and _path_hash(path) == plan.get("archive_hash")
 
 
@@ -790,6 +1057,12 @@ def _anchor_exists(anchor: str) -> bool:
         path = _absolute(path_value)
         if path.is_file() and any(unit.anchor == anchor for unit in parse_units(path, root=_workspace())):
             return True
+        if path.name == "EVOLUTION.md" and _identity.startswith("cand:") and path.is_file():
+            # a unit folded into a class entry is its fold line (it has no block of its own)
+            wanted = _identity[len("cand:"):]
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if any(m.group(3) == wanted for m in _FOLD_LINE.finditer(text)):
+                return True
         archive = path.parent / ".archive"
         if archive.is_dir():
             return any(unit.identity == _identity
@@ -867,7 +1140,11 @@ def _execute_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
                     if _path_hash(target) != plan.get("before_hash"):
                         _defer(conn, plan, "user_race")
                         return "deferred"
-                    materializer.archive(target, op_id=str(plan["op_id"]))
+                    fold = _fold_of(plan)
+                    if fold is not None:
+                        _append_to_shard(plan, fold)
+                    else:
+                        materializer.archive(target, op_id=str(plan["op_id"]))
                     if not _archive_postcondition(plan):
                         raise OSError("archive postcondition failed")
             elif current == "archive_applied":

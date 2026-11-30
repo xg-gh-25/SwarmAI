@@ -145,8 +145,10 @@ def test_a_unit_an_earlier_window_recorded_is_not_enqueued_again(cdf_env, tmp_pa
 
     def runner(resume, cwd, prompt, schema, *, fork, model):
         if prompt.startswith(s7_review.RELATIONS_OPENING):
-            ref = next((line[2:].split("  (")[0] for line in prompt.splitlines()
-                        if "(recorded earlier in this review)" in line), None)
+            # the entry's file is on the line after the one a declaration copies
+            lines = prompt.splitlines()
+            ref = next((lines[i - 1][2:] for i, line in enumerate(lines)
+                        if i and line.strip() == "((recorded earlier in this review))"), None)
             shown.append(ref)
             return {"relations": [{"unit": 1, "relation": "same", "target": ref}] if ref else []}, resume
         anchor = next(f"event:{u}" for u in users if f"event:{u} " in prompt)

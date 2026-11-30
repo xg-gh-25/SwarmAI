@@ -515,15 +515,18 @@ def relation_prompt(units: list[Any], shown: list[list[Any]],
             f"## Unit {i}: [{unit.kind}{'/' + unit.type if getattr(unit, 'type', None) else ''}] "
             f"{unit.title}", f"{what}",
             "Entries it may relate to: " + (", ".join(dict.fromkeys(ids)) if ids else "(none)")]))
-    # each entry once, whole: its first line on the line a declaration copies, the rest of
-    # its text after it (an entry cut short cannot be judged the same, added to or replaced)
+    # each entry once, whole: its first line alone on the line a declaration copies, its
+    # file and marks on the next line, the rest of its text after them (an entry cut short
+    # cannot be judged the same, added to or replaced; a path or mark on the copied line
+    # was copied into the declaration, which then named nothing: 48 of 54 refused in 11-2026)
     entry_lines = []
     for anchor in order:
         entry = listed[anchor]
         mark = " (this session)" if anchor in own else ""
         if is_open_gap(entry):
             mark += " (open gap)"
-        entry_lines.append(f"- {entry.shown()}  ({entry.path}){mark}")
+        entry_lines.append(f"- {entry.shown()}")
+        entry_lines.append(f"  ({entry.path}){mark}")
         text = " ".join(re.sub(r"<!--.*?-->", " ", entry.text or "", flags=re.S).split())
         head = " ".join(entry.head.split())
         rest = text[len(head):].strip() if text.startswith(head) else text
@@ -545,11 +548,15 @@ left empty. For each unit:
 - When the unit completes or corrects an entry about the same particular thing (other
   than an event another conversation recorded, below), write the unit as the whole
   current statement and declare it overrides that entry, rather than "adds" beside it:
-  one current entry per thing.
+  one current entry per thing. A correction or lesson whose kind an entry already states
+  is different, next.
 - For a correction or a lesson about how you work, the same particular thing is the kind
-  of judgment that went wrong, not the incident: when an entry already states that kind,
-  the unit is "same" (it says nothing more) or the whole current statement of that kind
-  that overrides the entry (it says more); a mistake made again also declares repeats.
+  of judgment that went wrong, not the incident. When an entry already states that kind
+  (a class entry lists the corrections it holds on its **Holds:** line), the unit is
+  "adds" to it when it says something more (a new tell or instance: it is filed under
+  that entry), "same" when it says nothing more, and a mistake made again also declares
+  repeats. Write the whole statement of the kind and declare overrides only when the
+  entry's rule itself is wrong.
 - repeats (corrections only): the earlier correction of the same mistake, when you made
   it again.
 - An event an earlier review of this session recorded (marked "(this session)") that this
@@ -562,7 +569,7 @@ left empty. For each unit:
 - An open gap (marked "(open gap)"), whichever conversation recorded it, that the work
   this event records finished: the event declares it in overrides and the gap is closed.
   Only when the work done here finished it, never one that is merely related.
-Copy "<id> | <first line>" exactly as shown. Leave a field empty when unsure.
+Copy "<id> | <first line>" exactly as shown on its line. Leave a field empty when unsure.
 
 {listing}
 """

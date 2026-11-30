@@ -53,9 +53,11 @@ logger = logging.getLogger(__name__)
 
 APPLIED_EVENT = "override_applied"
 _DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")
+# normalized characters of a declared first line that must match: resolve's (one rule)
+from .relations_v2 import MIN_HEAD  # noqa: E402
+
 # an entry's CDF id comes from its own marker comment (units.cand_id), never from a
 # cand id its text happens to cite
-MIN_HEAD = 12     # normalized characters of a declared first line that must match
 
 
 def _cand(text: str) -> str | None:
@@ -211,6 +213,7 @@ def check(conn: sqlite3.Connection, *, workspace: Path, project: str | None, sou
     resolved there."""
     from core import addressing
     from .contracts_v2 import OVERRIDE_RE, OVERRIDE_SOURCES
+    from .relations_v2 import head_matches
     from .withdrawn import normalize
     out = Checked()
     declared = list(declared or ())
@@ -237,7 +240,7 @@ def check(conn: sqlite3.Connection, *, workspace: Path, project: str | None, sou
             continue
         if glob is None:
             glob = _global_entries(Path(workspace))
-        hits = [(e, kind) for e, kind in glob if e.id == uid and normalize(e.head).startswith(head)]
+        hits = [(e, kind) for e, kind in glob if e.id == uid and head_matches(normalize(e.head), head)]
         if not hits:
             local.append((ref, uid, head))
             continue
@@ -281,7 +284,7 @@ def check(conn: sqlite3.Connection, *, workspace: Path, project: str | None, sou
         return out
     for ref, uid, head in local:
         units = [u for u in addressing.matches(project, uid) if u.store == "doc"
-                 and _first_line(u.text).startswith(head)]
+                 and head_matches(_first_line(u.text), head)]
         if len(units) != 1:
             out.refused.append({"ref": ref, "reason": floor_refused.get(ref)
                                 or ("not_found" if not units else "ambiguous")})

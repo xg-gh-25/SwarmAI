@@ -10,13 +10,16 @@ correction) repeats an earlier correction. Code never judges that; it does two t
   with its text, for the agent to declare against.
 - ``resolve(ref, pool)`` — the fact check: a declaration ``"<8-character id> | <first
   line>"`` stands only when the id and the first line name exactly one entry of the pool
-  (the same rule as an override, ``overrides.check``). A declaration that does not is
-  ignored and recorded; the unit is then treated as new (nothing is lost).
+  (``head_matches``, the same rule as an override, ``overrides.check``); an EVOLUTION
+  class entry a unit can be folded into (``writer.foldable``) is also named by its whole
+  first line alone, since folding a unit into it changes its id. A declaration that does not is ignored and recorded; the unit is
+  then treated as new (nothing is lost).
 
 Ids are ``ddd_entry_lifecycle.unit_id`` of the entry's text (what ``knowledge find``
 prints for a DDD entry). ``restated`` finds the same text already written in the target
 file (identity, not meaning). Public: ``Entry``, ``pool``, ``withdrawn_entries``,
-``candidates``, ``corrections``, ``restated``, ``resolve``, ``MIN_HEAD``; for events,
+``candidates``, ``corrections``, ``restated``, ``resolve``, ``head_matches``,
+``MIN_HEAD``; for events,
 ``event_entries`` / ``closest_event_entries`` / ``closest_events`` (one ranking for both
 doors that write events) and ``unit_text`` (what a unit is ranked by).
 """
@@ -155,6 +158,7 @@ def pool(workspace: Path, project: str | None) -> list[Entry]:
 
 
 TIMELINE_FILE = ".context/TIMELINE.md"
+EVOLUTION_FILE = ".context/EVOLUTION.md"
 
 
 def timeline_entries(workspace: Path) -> list[Entry]:
@@ -271,7 +275,28 @@ def resolve(ref: str | None, entries: list[Entry]) -> tuple[Entry | None, str]:
     uid, head = m.group(1), _norm(m.group(2))
     if len(head) < MIN_HEAD:
         return None, "head_too_short"
-    found = [e for e in entries if e.id == uid and _norm(e.head).startswith(head)]
+    found = [e for e in entries if e.id == uid and head_matches(_norm(e.head), head)]
+    if not found:
+        from .writer import foldable
+        # an EVOLUTION class entry's id changes with every unit folded into it (the id is
+        # a content hash), so a declaration made from an earlier listing names it by its
+        # heading: "### C<n> | …" is unique in the file. Only such an entry: everywhere
+        # else the id is checked
+        found = [e for e in entries if e.path == EVOLUTION_FILE and foldable(e.text)
+                 and _norm(e.head) == head]
     if len({e.anchor for e in found}) != 1:
         return None, "not_found" if not found else "ambiguous"
     return found[0], ""
+
+
+def head_matches(entry_head: str, declared: str) -> bool:
+    """Whether a declared first line names an entry's first line, both normalized
+    (``withdrawn.normalize``): the declared line is a prefix of the entry's (it may be cut
+    short), or the entry's is a prefix of the declared one (it was copied with what the
+    listing prints after it: the path, "(this session)", "(open gap)"). The second needs
+    the entry's line to be at least MIN_HEAD long: an empty first line (a withdrawal
+    record's may be) is a prefix of every line. The one rule for ``resolve`` and
+    ``overrides.check``."""
+    if entry_head.startswith(declared):
+        return True
+    return len(entry_head) >= MIN_HEAD and declared.startswith(entry_head)

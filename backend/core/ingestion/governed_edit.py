@@ -494,6 +494,24 @@ def _redaction_span(target: Path, anchor: str) -> tuple[int, int, str]:
     return unit.byte_start, end, unit.identity
 
 
+def _folded_span(target: Path, data: bytes, identity: str) -> tuple[bytes, bytes, Path | None] | None:
+    """(the file without the unit's fold line and Holds number, the unit's original text,
+    its archive shard) when *identity* names a unit folded into a class entry of the
+    EVOLUTION.md *target* (writer.unfold), else None. The original is the unit's block in
+    the shard when it is there, else the fold line."""
+    if target.name != "EVOLUTION.md" or not identity.startswith("cand:"):
+        return None
+    from .writer import shard_block, unfold
+    unit_id = identity[len("cand:"):]
+    found = unfold(data.decode("utf-8"), unit_id)
+    if found is None:
+        return None
+    intended, line = found
+    archived = shard_block(target.parent, unit_id)
+    original = archived[1] if archived else line
+    return intended.encode("utf-8"), original.encode("utf-8"), archived[0] if archived else None
+
+
 def _archive_fields(conn: sqlite3.Connection, identity: str) -> dict[str, Any]:
     """What CDF knew about a withdrawn entry, copied into its withdrawal record (design
     2026-10-30-brain-change-feed §3.5b): the write record and the candidate are purged
@@ -526,7 +544,8 @@ def _archive_fields(conn: sqlite3.Connection, identity: str) -> dict[str, Any]:
 def _insert_redact_plan(conn: sqlite3.Connection, *, anchor: str, reason: str,
                         target: Path, vault: Path, original: bytes,
                         intended: bytes, identity: str, actor: str = "user",
-                        status: str = "withdrawn", before_hash: str | None = None) -> dict[str, Any]:
+                        status: str = "withdrawn", before_hash: str | None = None,
+                        fold_shard: Path | None = None) -> dict[str, Any]:
     op_id = f"user-redact:{uuid.uuid4().hex}"
     now = _iso()
     owner = conn.execute("SELECT epoch FROM ingestion_owner WHERE id=1").fetchone()
@@ -536,6 +555,8 @@ def _insert_redact_plan(conn: sqlite3.Connection, *, anchor: str, reason: str,
     relation_payload = {"redact_anchor": anchor, "reason": reason,
                         "vault_path": str(vault), "status": status, "actor": actor,
                         **_archive_fields(conn, identity)}
+    if fold_shard is not None:
+        relation_payload["fold_shard"] = _relative(fold_shard)
     conn.execute(
         """INSERT INTO ingestion_writes
         (op_id,op_kind,unit_id,target_path,before_hash,intended_bytes,after_hash,
@@ -576,6 +597,13 @@ def recover_redact_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
             _advance(conn, plan["op_id"], "archive_applied", "target_applied", epoch)
             plan["step"] = "target_applied"
         if plan["step"] == "target_applied":
+            if payload.get("fold_shard") and anchor.rsplit("#", 1)[-1].startswith("cand:"):
+                # the unit's text leaves the shard too (the vault keeps it): recall and
+                # Brain sync read the shards
+                from .writer import remove_from_shard
+                remove_from_shard(Path(get_swarmws()) / str(payload["fold_shard"]),
+                                  anchor.rsplit("#", 1)[-1][len("cand:"):],
+                                  str(payload.get("status") or "withdrawn"), op_id=plan["op_id"])
             if _table_exists_for_redaction(conn, "claim_support"):
                 conn.execute("UPDATE claim_support SET inactive=1 WHERE claim_anchor=?", (anchor,))
             conn.execute("UPDATE ingestion_relations SET inactive=1 WHERE subject_anchor=? OR object_anchor=?",
@@ -657,9 +685,16 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str) -> str:
     data = target.read_bytes()
     before = hashlib.sha256(data).hexdigest()
     # the plan checks the revision of THIS read: a save after it makes the plan stale
-    start, end, parsed_identity = _redaction_span(target, anchor)
-    original = data[start:end]
-    intended = _without(data, start, end)
+    folded = _folded_span(target, data, identity)
+    shard = None
+    if folded is not None:
+        # a unit folded into a class entry: only its line and its number leave; what it
+        # said is recorded from its archive block (a restatement of it is then refused)
+        intended, original, shard = folded
+    else:
+        start, end, parsed_identity = _redaction_span(target, anchor)
+        original = data[start:end]
+        intended = _without(data, start, end)
     if not intended.strip() or original.strip() == data.strip():
         # a file with no parseable entry is one unit: withdrawing it would leave an
         # empty document (design 2026-10-30-brain-change-feed §3.5)
@@ -669,7 +704,7 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str) -> str:
         plan = _insert_redact_plan(conn, anchor=anchor, reason=reason, target=target,
                                    vault=_redacted_path(anchor), original=original,
                                    intended=intended, identity=identity, actor=actor, status=status,
-                                   before_hash=before)
+                                   before_hash=before, fold_shard=shard)
         try:
             result = recover_redact_plan(conn, plan)
         except StaleRevision:
