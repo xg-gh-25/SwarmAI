@@ -112,7 +112,7 @@ export function SwarmRunCard({ block }: { block: SwarmRunContent }) {
       )}
       <RunList runs={runs} asks={asks} answered={answered} now={now} onReload={onReload} compact />
       {openRun && (
-        <RunOverlay runs={all?.runs ?? []} asks={all?.asks ?? []} answered={all?.answered ?? []} order={[openRun]}
+        <RunOverlay runs={all?.runs ?? []} asks={all?.asks ?? []} answered={all?.answered ?? []} order={[openRun]} walk="runs"
           id={openRun} now={now} onSelect={(id) => setOpenRun(id)} onSettled={() => undefined}
           onClose={() => setOpenRun(null)} onReload={onReload} />
       )}

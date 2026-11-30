@@ -9,7 +9,8 @@
  *   Runs is shown and the session's last listed run goes, it brings Artifacts back.
  * - ``CanvasRuns``: the body, Swarm Out's own RunBoard in its ``session`` scope: the same
  *   cards, rows and big card (RunOverlay) as the Swarm Out panel, fed by the one shared
- *   runs and fleet polls (components/swarm-out/runsPoll), never a poll of its own.
+ *   runs and fleet polls (components/swarm-out/runsPoll), never a poll of its own. Its
+ *   Open session buttons open the run's Hive session through the bridge's opener.
  *
  * Each subscribes on its own, so a poll re-renders these two and never the Canvas
  * (FileViewerPanel is memoised: a keystroke or a poll must not repaint the file viewer).
@@ -22,6 +23,7 @@ import { RunBoard } from '../swarm-out/RunBoard';
 import { reloadRuns, useSharedFleet, useSharedRuns } from '../swarm-out/runsPoll';
 import { useSessionRunsMark } from '../swarm-out/sessionRuns';
 import { getOverlayCtxBridge } from '../layout/overlayRegistry';
+import { OpenSessionContext } from '../swarm-out/openSession';
 
 const TAB = 'inline-flex items-center gap-1.5 px-2.5 py-[2px] rounded-md text-[12px] transition-colors';
 const ON = 'bg-[var(--color-card)] text-[var(--color-text)] shadow-[0_0_0_1px_var(--color-border)]';
@@ -58,10 +60,14 @@ export function CanvasRuns({ sessionId }: { sessionId: string | null | undefined
   const fleet = useSharedFleet(true);
   const bridge = getOverlayCtxBridge();
   return (
-    <div className="h-full overflow-y-auto px-4 py-4" data-testid="canvas-runs">
-      <RunBoard scope="session" sessionId={sessionId ?? null} compact fleet={fleet.data}
-        source={{ data: runs.data, failed: runs.failed, reload: reloadRuns }}
-        onShowAll={bridge.showSwarmOut ? () => bridge.showSwarmOut?.() : undefined} />
-    </div>
+    // the cards' Open session opens the run's Hive session in the Hive tab (ChatPage
+    // publishes it on the bridge); without the provider every Open stayed disabled
+    <OpenSessionContext.Provider value={bridge.openHiveSession ?? null}>
+      <div className="h-full overflow-y-auto px-4 py-4" data-testid="canvas-runs">
+        <RunBoard scope="session" sessionId={sessionId ?? null} compact fleet={fleet.data}
+          source={{ data: runs.data, failed: runs.failed, reload: reloadRuns }}
+          onShowAll={bridge.showSwarmOut ? () => bridge.showSwarmOut?.() : undefined} />
+      </div>
+    </OpenSessionContext.Provider>
   );
 }

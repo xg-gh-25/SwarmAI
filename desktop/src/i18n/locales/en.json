@@ -1944,6 +1944,9 @@
         "error": "not brought back: sealing it failed on the Hive",
         "other": "not brought back"
       },
+      "positionRuns": "Run {{n}} / {{total}}",
+      "previousRun": "Previous run",
+      "nextRun": "Next run",
       "positionRecords": "Record {{n}} / {{total}}",
       "previousRecord": "Previous record",
       "nextRecord": "Next record",

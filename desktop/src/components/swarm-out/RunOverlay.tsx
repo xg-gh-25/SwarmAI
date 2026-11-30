@@ -672,14 +672,22 @@ function ParentRun({ runId }: { runId: string }) {
   return <span data-testid="swarm-out-child-of-run">{t('swarmOut.review.swarmRun.childOf', { run: title ?? runId })}</span>;
 }
 
+/** The position label and the previous / next labels of each walk: "waiting for you"
+ *  only where the order is the runs that wait for the person. */
+const WALK_KEYS = {
+  waiting: { position: 'swarmOut.review.position', previous: 'swarmOut.review.previous', next: 'swarmOut.review.next' },
+  runs: { position: 'swarmOut.review.positionRuns', previous: 'swarmOut.review.previousRun', next: 'swarmOut.review.nextRun' },
+  records: { position: 'swarmOut.review.positionRecords', previous: 'swarmOut.review.previousRecord', next: 'swarmOut.review.nextRecord' },
+} as const;
+
 export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting', id, onSelect, onSettled, onClose, onFileOpened, onReload, now }: {
   runs: SwarmOutRun[]; asks: SwarmOutAsk[];
   /** the waits answered from here: each stays on the card as its one line */
   answered?: SwarmOutAsk[];
-  /** the runs J / K walk, frozen when the card opened: the runs waiting for you, or the
-   *  history's records as listed (``walk``) */
+  /** the runs J / K walk, frozen when the card opened: the runs waiting for you, a
+   *  board's runs as listed (``runs``), or the history's records as listed (``walk``) */
   order: string[];
-  walk?: 'waiting' | 'records';
+  walk?: 'waiting' | 'runs' | 'records';
   id: string;
   onSelect: (id: string) => void;
   /** a run was settled from the card: drop it from the order */
@@ -877,10 +885,14 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
             </div>
           </div>
           <div className={`ml-auto flex flex-wrap items-center gap-1.5 text-[12px] ${muted}`}>
-            {pos >= 0 && <>
-              <span className="whitespace-nowrap" data-testid="swarm-out-review-position">{t(walk === 'records' ? 'swarmOut.review.positionRecords' : 'swarmOut.review.position', { n: pos + 1, total: order.length })}</span>
-              <button type="button" className={btn} onClick={() => step(-1)} disabled={keeps} aria-label={t(walk === 'records' ? 'swarmOut.review.previousRecord' : 'swarmOut.review.previous')}>K</button>
-              <button type="button" className={btn} onClick={() => step(1)} disabled={keeps} aria-label={t(walk === 'records' ? 'swarmOut.review.nextRecord' : 'swarmOut.review.next')}>J</button>
+            {pos >= 0 && (walk === 'waiting' || order.length > 1) && <>
+              <span className="whitespace-nowrap" data-testid="swarm-out-review-position">{t(WALK_KEYS[walk].position, { n: pos + 1, total: order.length })}</span>
+              {order.length > 1 && <>
+                <button type="button" className={btn} onClick={() => step(-1)} disabled={keeps} data-testid="swarm-out-review-previous"
+                  aria-label={t(WALK_KEYS[walk].previous)} title={`${t(WALK_KEYS[walk].previous)} (K)`}>‹</button>
+                <button type="button" className={btn} onClick={() => step(1)} disabled={keeps} data-testid="swarm-out-review-next"
+                  aria-label={t(WALK_KEYS[walk].next)} title={`${t(WALK_KEYS[walk].next)} (J)`}>›</button>
+              </>}
             </>}
             <button type="button" className={btn} onClick={() => { void refresh(); }} disabled={refreshing}
               title={t('swarmOut.detail.refresh')} data-testid="swarm-out-review-refresh">↻ {t('swarmOut.review.refresh')}</button>

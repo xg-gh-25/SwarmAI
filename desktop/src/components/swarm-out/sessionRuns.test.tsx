@@ -24,6 +24,7 @@ import { swarmOutService } from '../../services/swarmOut';
 import i18n from '../../i18n';
 import { RunBoard } from './RunBoard';
 import { CanvasRuns, CanvasRunsTab } from '../file-viewer/CanvasRuns';
+import { setOverlayCtxBridge } from '../layout/overlayRegistry';
 import { DispatchCard } from '../../pages/chat/components/DispatchCard';
 import { activityOf, useSwarmOutActivity } from './useSwarmOutActivity';
 import { runsMarkOf } from './sessionRuns';
@@ -272,5 +273,40 @@ describe('4. one shared runs poll', () => {
     // every reader shows the one answer
     expect(screen.getByTestId('so-run-title').textContent).toBe('Polled once');
     expect(screen.getByTestId('dispatch-live')).toBeTruthy();
+  });
+});
+
+describe('the big card opened from Canvas Runs', () => {
+  afterEach(() => { setOverlayCtxBridge({}); });
+
+  it('Open session opens the run\'s Hive session (the Canvas provides the opener)', async () => {
+    const openHiveSession = vi.fn();
+    setOverlayCtxBridge({ openHiveSession });
+    runsFn.mockResolvedValue(data([run('c1', 'running', { title: 'Canvas run' })]));
+    render(<CanvasRuns sessionId="S1" />);
+    fireEvent.click(await screen.findByTestId('so-run-title'));
+    const open = within(await screen.findByRole('dialog')).getByTestId('swarm-out-cmd-open_session') as HTMLButtonElement;
+    expect(open.disabled).toBe(false);
+    fireEvent.click(open);
+    expect(openHiveSession).toHaveBeenCalledWith('hs-c1', 'Canvas run · explorer', false);
+  });
+
+  it('the board\'s card counts runs, not runs "waiting for you", and its arrows say which key walks', async () => {
+    runsFn.mockResolvedValue(data([run('c1', 'running'), run('c2', 'running')]));
+    render(<CanvasRuns sessionId="S1" />);
+    fireEvent.click((await screen.findAllByTestId('so-run-title'))[0]);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByTestId('swarm-out-review-position').textContent).toBe('Run 1 / 2');
+    expect(within(dialog).getByTestId('swarm-out-review-next').getAttribute('title')).toBe('Next run (J)');
+    expect(within(dialog).getByTestId('swarm-out-review-previous').getAttribute('title')).toBe('Previous run (K)');
+  });
+
+  it('a card with only one run in its walk shows no position and no arrows', async () => {
+    runsFn.mockResolvedValue(data([run('c1', 'running')]));
+    render(<CanvasRuns sessionId="S1" />);
+    fireEvent.click(await screen.findByTestId('so-run-title'));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByTestId('swarm-out-review-position')).toBeNull();
+    expect(within(dialog).queryByTestId('swarm-out-review-next')).toBeNull();
   });
 });

@@ -502,7 +502,7 @@ export function RunBoard({ hidden = false, fleet = null, now, compact = false, s
       {/* the same big card from either scope: it reads the whole answer (a lead run's
           children, every wait), and walks the rows this board listed */}
       {open && (
-        <RunOverlay runs={all?.runs ?? []} asks={all?.asks ?? []} answered={all?.answered ?? []} order={open.order} id={open.id} now={at}
+        <RunOverlay runs={all?.runs ?? []} asks={all?.asks ?? []} answered={all?.answered ?? []} order={open.order} walk="runs" id={open.id} now={at}
           onSelect={(id) => setOpen((o) => (o ? { ...o, id } : o))}
           onSettled={(id) => setOpen((o) => (o ? { ...o, order: o.order.filter((x) => x !== id) } : o))}
           onClose={() => setOpen(null)} onReload={reload} />
