@@ -134,6 +134,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # start from the committed manifest, so targets this release does not rebuild keep their entry
+          cp backend/core/media_tools_data/manifest.json "$RUNNER_TEMP/manifest.json"
           python scripts/media-tools/release_ffmpeg.py --builds dist --out "$RUNNER_TEMP/release" \
             --target "$GITHUB_SHA" --manifest "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@v4
