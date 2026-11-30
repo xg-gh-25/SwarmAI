@@ -13,8 +13,6 @@ Channels (see self.channels in __init__ for the live set) — one today:
       findings only; it writes no DDD content. Subscribed to GIT_COMMIT and
       TIMER_30MIN events.
 
-After the channels, run() also checks gate promotions (``core.gate_promotion``).
-
 Note: the auto_refresh channels (mechanical/memory/llm content-rewrite) were
 removed: they produced no output in production.
 
@@ -32,7 +30,6 @@ from typing import Callable
 
 from core.cultivation_dispatcher import ChannelTask, EventType
 from core.ddd_paths import ddd_path
-from core.project_registry import DEFAULT_PROJECT_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -136,17 +133,6 @@ class DddCultivationOrchestrator:
         # mechanical_refresh/memory_refresh/llm_refresh budgets REMOVED (run_781ffbd9)
     }
 
-    def _get_gate_manager(self, root: Path) -> "GateManager | None":
-        """Get or create GateManager, initializing gate_promotion_data.json if missing."""
-        try:
-            from core.gate_promotion import GateManager
-            artifacts_dir = self._find_artifacts_dir(root)
-            if artifacts_dir:
-                return GateManager(artifacts_dir)
-        except Exception as exc:
-            logger.debug("ddd_orchestrator: gate manager init failed: %s", exc)
-        return None
-
     def __init__(self) -> None:
         # Each channel: (name, callable, set of subscribed EventTypes)
         self.channels: list[tuple[str, ChannelFn, set[EventType]]] = [
@@ -187,18 +173,6 @@ class DddCultivationOrchestrator:
                     f"CHANNEL_ERROR: {name} — {type(exc).__name__}: {exc}"
                 )
 
-        # Check gate promotions (v2) — evaluate eligibility after channels run
-        try:
-            gate_mgr = self._get_gate_manager(root)
-            if gate_mgr:
-                promoted = gate_mgr.check_promotions()
-                for gate_name in promoted:
-                    all_findings.append(
-                        f"GATE_PROMOTED: {gate_name} → hard enforcement"
-                    )
-        except Exception as exc:
-            logger.debug("ddd_orchestrator: gate promotion check skipped: %s", exc)
-
         return all_findings
 
     def get_tasks_for_event(
@@ -231,28 +205,6 @@ class DddCultivationOrchestrator:
 
     # ── Helper ─────────────────────────────────────────────────────────────
 
-    def _find_artifacts_dir(self, root: Path, project: str = DEFAULT_PROJECT_NAME) -> Path | None:
-        """Locate the .artifacts directory for the specified project.
-
-        Args:
-            root: Workspace root path
-            project: Project name (default SwarmAI — the primary project)
-        """
-        # Prefer explicit project
-        explicit = root / "Projects" / project / ".artifacts"
-        if explicit.is_dir():
-            return explicit
-        # Fallback: first project with .artifacts/
-        projects_dir = root / "Projects"
-        if not projects_dir.is_dir():
-            return None
-        for project_dir in sorted(projects_dir.iterdir()):
-            if not project_dir.is_dir() or project_dir.name.startswith("."):
-                continue
-            artifacts = project_dir / ".artifacts"
-            if artifacts.is_dir():
-                return artifacts
-        return None
 
     # ── Channel 1: DDD Staleness ───────────────────────────────────────────
 
@@ -275,7 +227,6 @@ class DddCultivationOrchestrator:
             return findings
 
         cutoff = datetime.now() - timedelta(days=14)
-        gate_mgr = self._get_gate_manager(root)  # Create once, reuse per-finding
 
         for project_dir in sorted(projects_dir.iterdir()):
             if not project_dir.is_dir():
@@ -355,9 +306,5 @@ class DddCultivationOrchestrator:
                         f"DDD-STALE: {project_dir.name}/{ddd_name} "
                         f"({days_stale}d old, {commit_count} recent commits)"
                     )
-                    # Gate trigger: staleness detected = file_tracker gate fires
-                    # (recorded per stale doc, preserving prior behavior).
-                    if gate_mgr:
-                        gate_mgr.record_trigger("file_tracker")
 
         return findings

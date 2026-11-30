@@ -40,7 +40,6 @@ from core.compliance import ComplianceTracker
 from core.ddd_paths import ddd_path
 from database import db
 from jobs.paths import STATE_DIR, SWARMWS
-from core.project_registry import DEFAULT_PROJECT_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -689,17 +688,6 @@ class DailyActivityExtractionHook:
             "DailyActivity skipped for session %s — noise (no insight content)",
             context.session_id,
         )
-        # PE-2: record gate trigger for noise_filter
-        try:
-            from core.gate_promotion import GateManager
-            from core.initialization_manager import initialization_manager
-            ws = initialization_manager.get_cached_workspace_path()
-            if ws:
-                artifacts = Path(ws) / "Projects" / DEFAULT_PROJECT_NAME / ".artifacts"
-                if artifacts.is_dir():
-                    GateManager(artifacts).record_trigger("noise_filter")
-        except Exception:
-            pass
 
     @staticmethod
     def _is_noise_summary(summary) -> bool:
