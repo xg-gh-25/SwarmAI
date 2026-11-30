@@ -739,7 +739,10 @@ def _repeat_opens(unit: Any, declared_rel: dict[str, Any], declared: Any, destin
     there anyway: it declares it repeats a recorded correction (one of
     ``relations_v2.corrections``) that another conversation recorded, so the mistake has
     now been made in two, and it cites nothing external. A first occurrence stays in the
-    General Brain; a repeat of this conversation's own entry is no second occurrence."""
+    General Brain; a repeat of this conversation's own entry is no second occurrence.
+    Who recorded the earlier entry is read from CDF's own records only: its inbox row
+    (a CDF entry) or the writer's baseline origin (a person's edit). An in-file marker
+    with no record, or an entry of unknown origin, is not a second occurrence."""
     from . import relations_v2
     earlier = declared_rel.get("repeats")
     if not (isinstance(unit, CognitionUnit) and unit.type == "correction" and earlier is not None
@@ -749,7 +752,15 @@ def _repeat_opens(unit: Any, declared_rel: dict[str, Any], declared: Any, destin
     from .units import cand_id
     cand = cand_id(earlier.text)
     if cand is None:
-        return True                       # a correction written before CDF or by a person
+        # no CDF unit id: it counts only when the writer's record says a person's own
+        # edit introduced it; an entry of unknown origin (a marker-less line anyone can
+        # write) is recorded as unknown and opens nothing
+        from .writer import ORIGIN_PERSON, baseline_origin
+        origin = baseline_origin(str(getattr(earlier, "anchor", "") or ""))
+        if origin != ORIGIN_PERSON:
+            logger.info("cdf: repeat of %s not counted: origin %s",
+                        getattr(earlier, "anchor", "?"), origin)
+        return origin == ORIGIN_PERSON
     session = _get(row, "source_ref")
     try:
         from .store import connect_ro
@@ -763,7 +774,12 @@ def _repeat_opens(unit: Any, declared_rel: dict[str, Any], declared: Any, destin
         return False
     finally:
         conn.close()
-    return not (found and session and found[0] == session)
+    if not found:
+        # a cand marker CDF has no record of is text in a file, not provenance
+        logger.info("cdf: repeat of %s not counted: origin unknown (no record of %s)",
+                    getattr(earlier, "anchor", "?"), cand)
+        return False
+    return not (session and found[0] == session)
 
 
 def _event_known(root: Path, event_key: str) -> bool:

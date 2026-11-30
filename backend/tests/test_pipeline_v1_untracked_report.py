@@ -1,9 +1,9 @@
-"""Untracked files in a pipeline delivery are listed in REPORT and the Run Audit.
+"""Untracked files a pipeline delivery leaves out are listed in REPORT and the Run Audit.
 
-A run's code tree takes in the worktree's untracked, non-ignored files (``tree.py``
-``build_code_trees``), so a repo whose ignore rules miss its build or test output gets
-that output committed. The delivery rule stays; the landing records those files and the
-REPORT / run_audit.json show them so a person sees them before pushing.
+A run's change is what git was told (``git_tree.write_tree``: the worktree's index plus
+its tracked files as on disk), so an untracked, non-ignored file nobody added (build or
+test output, a scratch file) is not delivered. The landing records those files and the
+REPORT / run_audit.json name them so a person sees what was left out.
 
 What is tested:
 - ``git_tree.untracked_files`` lists exactly the untracked, non-ignored files outside the
@@ -16,8 +16,8 @@ What is tested:
   records its own), and ignores a record the landing did not write.
 - The listing changes no verdict, including Token Cost when nothing was metered (X4).
 - A real ``land`` (CLI, rig) with 200 untracked files and a person's ``run-land`` both
-  record the files, still deliver them, and the COMPLETED audit rebuilt after the
-  worktree is gone still lists them (X5, X6).
+  record the files, leave them out of the commit, and the COMPLETED audit rebuilt after
+  the worktree is gone still lists them (X5, X6).
 """
 from __future__ import annotations
 
@@ -71,10 +71,11 @@ def test_untracked_files_lists_only_untracked_not_ignored(tmp_path):
     _write(repo, "dir with space/b c.txt")               # untracked, odd name
     _write(repo, "run.log")                              # ignored
     _write(repo, ".aidlc/deliverables/run_x/REPORT.md")  # the reserved REPORT dir
-    _git(repo, "rm", "-q", "--cached", ".gitignore")     # out of the index, still in HEAD
+    _git(repo, "rm", "-q", "--cached", ".gitignore")     # out of the index: removed from git
     (repo / ".git" / "info").mkdir(exist_ok=True)
     (repo / ".git" / "info" / "exclude").write_text("*.log\n")
-    assert git_tree.untracked_files(str(repo), RESERVED) == ["dir with space/b c.txt", "new.py"]
+    assert git_tree.untracked_files(str(repo), RESERVED) == [
+        ".gitignore", "dir with space/b c.txt", "new.py"]
 
 
 def test_untracked_files_uses_only_git_ignore_rules(tmp_path):
@@ -121,7 +122,7 @@ def _build(events):
                        untracked=audit.select_untracked(events, BLOBS.__getitem__))
 
 
-HEADING = "## Files delivered without being added to git"
+HEADING = "## Files left out of the delivery (never added to git)"
 
 
 def test_report_section_lists_files_and_caps_per_repo():
@@ -136,11 +137,11 @@ def test_report_section_lists_files_and_caps_per_repo():
     assert "- repo: 5 more in run_audit.json" in report
     for metrics in ((), (_metric({}),)):                   # nothing recorded / nothing found
         quiet = audit.render(_build(_events(*metrics)), fmt="report")
-        assert HEADING not in quiet and "Untracked files in this delivery" not in quiet
+        assert HEADING not in quiet and "Untracked files left out" not in quiet
     failed = audit.render(_build(_events(_metric(
         {}, reason="untracked files could not be listed: x"))), fmt="report")
     assert HEADING not in failed
-    assert "Untracked files in this delivery: not listed (untracked files could not be listed: x)" \
+    assert "Untracked files left out of this delivery: not listed (untracked files could not be listed: x)" \
         in failed
 
 
@@ -188,9 +189,13 @@ def test_normal_land_reports_untracked_files_after_completion(tmp_path, monkeypa
         r.create()
         assert r.state()["stage"] == "build"
         many = {f"build/output/generated_artifact_number_{i:03d}.txt": "x\n" for i in range(200)}
-        r.edit({**r.CHANGE, "backend/core/helper.py": "def helper():\n    return 2\n",
-                "backend/core/staged.py": "S = 1\n",
-                "backend/core/__pycache__/mod.cpython-312.pyc": "bytecode\n", **many})
+        r.edit(dict(r.CHANGE))
+        # written by a command, not a file tool: never told to git
+        for name, text in {"backend/core/helper.py": "def helper():\n    return 2\n",
+                           "backend/core/staged.py": "S = 1\n",
+                           "backend/core/__pycache__/mod.cpython-312.pyc": "bytecode\n",
+                           **many}.items():
+            _write(r.worktree, name, text)
         _git(r.worktree, "add", "backend/core/staged.py")
         r._edited = True
         r.drive(until="deliver")
@@ -205,9 +210,10 @@ def test_normal_land_reports_untracked_files_after_completion(tmp_path, monkeypa
         assert (state["status"], state["landing"]) == ("completed", "landed"), state
         assert not worktree.exists()
         landed = _git(r.repo, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
-        # delivered as before: the untracked file is in the commit, the ignored one is not
-        assert "backend/core/helper.py" in landed and "backend/core/staged.py" in landed
-        assert set(many) <= set(landed)
+        # what git was told: the added file is in the commit, the untracked and the
+        # ignored ones are not
+        assert "backend/core/staged.py" in landed and "backend/core/helper.py" not in landed
+        assert not set(many) & set(landed)
         assert not any("__pycache__" in name for name in landed)
         committed = (r.repo / ".aidlc" / "deliverables" / r.run_id / "REPORT.md").read_text()
         final = (r.engine().run_dir / "REPORT.md").read_text()
@@ -256,7 +262,7 @@ def test_run_land_reports_untracked_files(tmp_path, monkeypatch):
     with request_ctx.active(request_ctx.Request(session_id="s")):
         engine.execute_land_request(
             request_id, message="feat: value\n\nCo-Authored-By: Swarm <swarm@swarmai.dev>")
-    assert (repo / "notes.txt").read_text() == "left behind\n"      # delivered as before
+    assert not (repo / "notes.txt").exists()                         # left out of the commit
     committed = (repo / ".aidlc/deliverables/run_one/REPORT.md").read_text()
     assert HEADING in committed and "- repo: notes.txt" in committed
     _measured(engine)

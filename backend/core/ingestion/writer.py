@@ -16,7 +16,7 @@ import sqlite3
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from config import get_app_data_dir, get_swarmws
 from core.ddd_entry_lifecycle import format_memory_entry
@@ -1396,36 +1396,126 @@ def _recorded_bases(units, conn: sqlite3.Connection | None) -> dict[str, str] | 
             conn.close()
 
 
-def _unit_trust(unit: Any, bases: dict[str, str] | None) -> str:
+# Where a baseline unit came from (its ``origin``): ``cdf`` (it carries a CDF unit id; its
+# trust is the basis CDF recorded for it), ``person`` (a person's own reviewed edit
+# introduced it: ``person_actor``) or ``unknown`` (anything
+# else: written before CDF, by hand, by a shell command, by a tool). A marker in the file
+# is agent-writable text, so it never makes an entry the person's.
+ORIGIN_CDF, ORIGIN_PERSON, ORIGIN_UNKNOWN = "cdf", "person", "unknown"
+
+
+_PERSON_ACTOR = re.compile(r"user:[^:\s]+:staged-change")
+
+
+def person_actor(actor: Any) -> bool:
+    """Whether a governed edit's *actor* is a person's own reviewed change: the adoption
+    of a staged change (``user:<who>:staged-change``, core/context_staging.adopt), where
+    the person saw the diff. Any other actor names no person: the bare default ``user``
+    (a formatter, a workspace move, the HTTP door) and a program acting after a person's
+    click (``user:governance`` rewriting EVOLUTION.md) write more than the person saw."""
+    return bool(_PERSON_ACTOR.fullmatch(str(actor or "")))
+
+
+def _unit_trust(unit: Any, bases: dict[str, str] | None, origin: str = ORIGIN_UNKNOWN) -> str:
     """The trust a baseline unit is registered with (cdf-fixing-spec C1). A declared
     ``taint: external`` is external. An entry CDF wrote has the trust of what it rests on
     (its recorded basis); one with no recorded basis (written before bases were recorded,
     or the store unreadable) is inferred: an entry is the user's only when its basis says
-    so (design 2026-10-30-cdf-agent-decides §2 K3, I4). Everything a person wrote is the
-    user's."""
+    so (design 2026-10-30-cdf-agent-decides §2 K3, I4). An entry without a CDF unit id is
+    the user's only when a person's edit introduced it (*origin* ``person``); of unknown
+    origin it is inferred, so it never raises the strength of what cites it."""
     if _unit_external(unit):
         return "external"
     identity = str(unit.identity)
     if not identity.startswith("cand:"):
-        return "user"
+        return "user" if origin == ORIGIN_PERSON else "inferred"
     if bases is None:
         return "inferred"
     return bases.get(identity[5:], "inferred")
 
 
 def _manifest_entry(path: Path, *, trust: str | None = None,
-                    conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+                    conn: sqlite3.Connection | None = None,
+                    previous: Mapping[str, Any] | None = None,
+                    person: bool = False,
+                    before: Iterable[str] = ()) -> dict[str, Any]:
+    """One file's baseline entry. *previous*: the file's entry before this revision (a
+    unit already there keeps its recorded origin); *person*: the revision is a person's
+    own edit, so a unit it introduces without a CDF unit id is the person's: one that
+    is neither in *previous* nor in *before* (the identities the file held on disk just
+    before the edit: a unit some other writer put there since the last baseline is not
+    the person's, though the baseline never saw it)."""
     data = path.read_bytes()
     installed_trust = "external" if _installed_project(path) else None
     units = parse_units(path, root=_workspace())
     bases = {} if trust or installed_trust else _recorded_bases(units, conn)
-    return {
-        "file_hash": _hash(data),
-        "units": [{"section": unit.section, "identity": unit.identity,
-                   "byte_hash": unit.byte_hash,
-                   "trust": trust or installed_trust or _unit_trust(unit, bases)}
-                  for unit in units],
-    }
+    known = {str(u.get("identity")): str(u.get("origin") or ORIGIN_UNKNOWN)
+             for u in (previous or {}).get("units", []) if isinstance(u, Mapping)}
+    for identity in before:
+        known.setdefault(str(identity), ORIGIN_UNKNOWN)
+    rows = []
+    for unit in units:
+        identity = str(unit.identity)
+        if identity.startswith("cand:"):
+            origin = ORIGIN_CDF
+        elif identity in known:
+            origin = known[identity]
+        else:
+            origin = ORIGIN_PERSON if person else ORIGIN_UNKNOWN
+        rows.append({"section": unit.section, "identity": unit.identity,
+                     "byte_hash": unit.byte_hash, "origin": origin,
+                     "trust": trust or installed_trust or _unit_trust(unit, bases, origin)})
+    return {"file_hash": _hash(data), "units": rows}
+
+
+def registered_trust(unit: Mapping[str, Any]) -> str:
+    """The trust a baseline *unit* row is registered or read with: its recorded trust,
+    except that ``user`` holds only for a CDF entry or one a person's edit introduced
+    (a manifest written before origins were recorded said ``user`` for every entry
+    without a CDF unit id)."""
+    trust = str(unit.get("trust") or "inferred")
+    if trust == "user" and not str(unit.get("identity", "")).startswith("cand:") \
+            and unit.get("origin") != ORIGIN_PERSON:
+        return "inferred"
+    return trust
+
+
+def baseline_origin(anchor: str) -> str:
+    """The recorded origin of the baseline unit *anchor* (``<path>#<section>#<identity>``,
+    with or without a ``unit:`` prefix): ``cdf`` / ``person`` / ``unknown``. Read from the
+    baseline manifest (the writer's own state, never the file); unknown when the
+    manifest or the unit cannot be read."""
+    value = anchor[len("unit:"):] if anchor.startswith("unit:") else anchor
+    path_value, _, rest = value.partition("#")
+    section, _, identity = rest.rpartition("#")
+    if identity.startswith("cand:"):
+        return ORIGIN_CDF
+    return _origins().get((path_value, section, identity), ORIGIN_UNKNOWN)
+
+
+_ORIGIN_CACHE: dict[str, Any] = {"key": None, "origins": {}}
+
+
+def _origins() -> dict[tuple[str, str, str], str]:
+    """``{(path, section, identity): origin}`` of the baseline manifest, read once per
+    manifest revision (its inode, size and mtime: it is replaced atomically on each
+    write); empty when it cannot be read."""
+    path = baseline_path()
+    try:
+        st = path.stat()
+        key = (str(path), st.st_ino, st.st_mtime_ns, st.st_size)
+        if _ORIGIN_CACHE["key"] == key:
+            return _ORIGIN_CACHE["origins"]
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    origins = {(str(file_path), str(unit.get("section", "")), str(unit.get("identity"))):
+               str(unit.get("origin") or ORIGIN_UNKNOWN)
+               for file_path, entry in (manifest.get("files") or {}).items()
+               if isinstance(entry, Mapping)
+               for unit in entry.get("units", []) if isinstance(unit, Mapping)}
+    _ORIGIN_CACHE.update(key=key, origins=origins)
+    return origins
 
 
 def _new_manifest() -> dict[str, Any]:
@@ -1480,8 +1570,8 @@ def _register_baseline_roots(manifest: Mapping[str, Any],
                     f"{unit.get('identity', unit.get('byte_hash', ''))}"
                 )
                 register_corpus_root(
-                    locator, str(unit["byte_hash"]),
-                    str(unit.get("trust") or "user"), conn=connection,
+                    locator, str(unit["byte_hash"]), registered_trust(unit),
+                    conn=connection,
                 )
     finally:
         if owned:
@@ -1507,7 +1597,13 @@ def _apply_baseline_patch_unlocked(patch: Mapping[str, Any], *, conn: sqlite3.Co
     if patch.get("delete") or not target.exists():
         files.pop(path_value, None)
     else:
-        entry = _manifest_entry(target, trust=patch.get("trust"), conn=conn)
+        entry = _manifest_entry(target, trust=patch.get("trust"), conn=conn,
+                                previous=files.get(path_value),
+                                # units the edit's file held could not be read ("*"):
+                                # no unit is taken for the person's
+                                person=person_actor(patch.get("actor"))
+                                and "*" not in (patch.get("units_before") or ()),
+                                before=patch.get("units_before") or ())
         surviving_anchors = {
             f"{path_value}#{unit.get('section', '')}#{unit.get('identity', unit.get('byte_hash', ''))}"
             for unit in entry.get("units", [])

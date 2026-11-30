@@ -64,10 +64,10 @@ class PermissionManager:
     - Per-session permission request queues for parallel session isolation
     """
 
-    # Bound on retained RESOLVED records. Resolved requests are kept (not deleted) so
-    # is_resolved() can recognize an already-decided (session,tool_call) across a daemon
-    # restart — the idempotency guard. But they must not grow without limit: on load we
-    # keep at most this many most-recent resolved records (pending are always kept).
+    # Bound on retained DECIDED records. Decided requests are kept (not deleted) so
+    # decided_status() reads an already-decided (session,tool_call) across a daemon
+    # restart. But they must not grow without limit: on load and on save we keep at
+    # most this many most-recent decided records (pending are always kept).
     MAX_RESOLVED_RETAINED = 200
 
     def __init__(self, persist_path: "str | Path | None" = None) -> None:
@@ -150,8 +150,8 @@ class PermissionManager:
         self, store: dict[str, dict[str, Any]]
     ) -> dict[str, dict[str, Any]]:
         """Keep ALL pending requests + at most MAX_RESOLVED_RETAINED most-recent
-        resolved ones. Resolved records are retained for restart-idempotency
-        (is_resolved) but bounded so the store can't grow forever. 'Most recent' =
+        resolved ones. Decided records are retained so their decision holds across a
+        restart (decided_status) but bounded so the store can't grow forever. 'Most recent' =
         by resolved_at (falls back to created_at) descending."""
         pending = {k: v for k, v in store.items() if v.get("status", "pending") == "pending"}
         resolved = [
@@ -168,8 +168,10 @@ class PermissionManager:
         return kept
 
     def _save_pending_locked(self) -> None:
-        """Persist the store atomically (mkstemp + os.replace, matching escalation.py).
-        MUST be called with self._lock held."""
+        """Persist the store atomically (mkstemp + os.replace, matching escalation.py),
+        decided records bounded first (``_prune_resolved``). MUST be called with
+        self._lock held."""
+        self._pending_requests = self._prune_resolved(self._pending_requests)
         try:
             self._persist_path.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(
@@ -195,55 +197,59 @@ class PermissionManager:
             self._save_pending_locked()
 
     def get_pending_request(self, request_id: str) -> Optional[dict[str, Any]]:
-        """Retrieve a pending permission request by ID."""
-        return self._pending_requests.get(request_id)
+        """The request with this ID while it is still undecided; None once it was
+        decided (approve / deny / expired) or is unknown."""
+        req = self._pending_requests.get(request_id)
+        return req if req is not None and req.get("status", "pending") == "pending" else None
 
     def update_pending_request(self, request_id: str, updates: dict[str, Any]) -> None:
-        """Update fields on a pending permission request (durable)."""
-        with self._lock:
-            if request_id in self._pending_requests:
-                self._pending_requests[request_id].update(updates)
-                self._save_pending_locked()
-
-    def remove_pending_request(self, request_id: str) -> None:
-        """Retire a resolved permission request. It is NOT deleted — it is MARKED
-        ``status='resolved'`` (if still 'pending') and KEPT, so is_resolved() can
-        recognize an already-decided (session, tool_call) across a daemon restart (the
-        idempotency guard). Deleting it here — the original bug (Gate-2 CRITICAL) — made
-        is_resolved dead code: the real gate does store(pending)→wait→remove, so no
-        resolved record ever survived a turn and every restart-replayed call re-prompted.
-        Retained resolved records are bounded by _prune_resolved on load.
-
-        get_pending_for_session already filters to status=='pending', so a retired
-        record never re-surfaces as a live prompt; chat.py's get_pending_request runs
-        while the request is still pending (before this call), so it is unaffected."""
+        """Update fields on a request (durable). A decision is final: the status of a
+        request that is no longer pending is never changed, so a late or repeated
+        decision cannot turn a denial or an expiry into an approval."""
         with self._lock:
             req = self._pending_requests.get(request_id)
             if req is None:
                 return
-            # Preserve an explicit decision if one was already written
-            # (session_unit sets status=approve/deny before signalling); otherwise
-            # mark a generic 'resolved' so is_resolved recognizes it.
+            if "status" in updates and req.get("status", "pending") != "pending":
+                logger.warning("PermissionManager: request %s already %s; status %r ignored",
+                               request_id, req.get("status"), updates.get("status"))
+                updates = {k: v for k, v in updates.items() if k != "status"}
+            req.update(updates)
+            self._save_pending_locked()
+
+    def remove_pending_request(self, request_id: str) -> None:
+        """Retire a request its gate is done with. It is NOT deleted: a decided record
+        keeps its decision (approve / deny / expired) and one still pending is marked
+        ``status='resolved'``, both with ``resolved_at``, so ``decided_status`` reads a
+        (session, tool_call)'s decision across a daemon restart. Retained records are
+        bounded by _prune_resolved on load and on save.
+
+        get_pending_for_session and get_pending_request return only pending records, so
+        a retired one never re-surfaces as a live prompt."""
+        with self._lock:
+            req = self._pending_requests.get(request_id)
+            if req is None:
+                return
             if req.get("status", "pending") == "pending":
                 req["status"] = "resolved"
             req.setdefault("resolved_at", datetime.now().isoformat())
             self._save_pending_locked()
 
-    def is_resolved(self, session_id: str, tool_call_id: str) -> bool:
-        """True iff a retained request for this (session_id, tool_call_id) has been
-        resolved (status != 'pending'). The restart-idempotency guard: after a daemon
-        restart, a replayed decision for an already-resolved (session, tool_call) is a
-        no-op, never a double-fire. Returns False for unknown keys (nothing to skip)."""
+    def decided_status(self, session_id: str, tool_call_id: str) -> Optional[str]:
+        """The decision recorded for this (session_id, tool_call_id): ``approve``,
+        ``deny`` or ``expired`` (``resolved`` for one retired without a decision), or
+        None when no decided record exists. The newest record wins. Read from the
+        durable store, so it holds across a daemon restart: the external gate approves
+        a replayed call only on ``approve`` and denies it on ``deny`` / ``expired``."""
         if not tool_call_id:
-            return False
+            return None
+        found: Optional[dict[str, Any]] = None
         for req in self._pending_requests.values():
-            if (
-                req.get("session_id") == session_id
-                and req.get("tool_call_id") == tool_call_id
-                and req.get("status", "pending") != "pending"
-            ):
-                return True
-        return False
+            if (req.get("session_id") == session_id and req.get("tool_call_id") == tool_call_id
+                    and req.get("status", "pending") != "pending"):
+                if found is None or str(req.get("created_at") or "") >= str(found.get("created_at") or ""):
+                    found = req
+        return str(found.get("status")) if found is not None else None
 
     def get_pending_for_session(self, session_id: str) -> list[dict[str, Any]]:
         """Return all still-pending permission requests for a session.
@@ -333,12 +339,16 @@ class PermissionManager:
         finally:
             self._permission_events.pop(request_id, None)
             self._permission_results.pop(request_id, None)
-            # Guarantee _pending_requests cleanup — prevents memory leak if
-            # the caller (security_hooks) fails to call remove_pending_request
-            # due to an exception between store and remove. The CancelledError
-            # branch above INTENTIONALLY relies on this pop (it is the desync
-            # source, not a leak) — recovery is via the has_live_waiter reap.
-            self._pending_requests.pop(request_id, None)
+            # A request left undecided (the CancelledError branch above, or a caller
+            # that decides without writing a status) leaves memory here; the
+            # CancelledError branch INTENTIONALLY relies on this pop (it is the desync
+            # source, not a leak) — recovery is via the has_live_waiter reap. A decided
+            # one (approve / deny / expired written to its status) stays in the durable
+            # store, bounded by _prune_resolved, so its decision survives a restart.
+            with self._lock:
+                req = self._pending_requests.get(request_id)
+                if req is not None and req.get("status", "pending") == "pending":
+                    self._pending_requests.pop(request_id, None)
             self._drop_prompt(request_id)
 
     def pop_decided_by(self, request_id: str) -> str:

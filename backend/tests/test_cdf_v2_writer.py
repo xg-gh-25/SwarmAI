@@ -224,7 +224,8 @@ def test_knowledge_recall_shape_returns_whole_section_parent_and_summary(
 
 def test_baseline_trust_reads_the_entry_metadata_taint(tmp_path: Path, monkeypatch) -> None:
     """C4 (new-brain §5.11): a lifecycle entry's baseline trust comes from the one
-    metadata parser, EntryMetadata.taint; an untainted entry is user-trust."""
+    metadata parser, EntryMetadata.taint; an untainted entry is user-trust only when a
+    person's edit introduced it (its origin), else inferred."""
     from core.ddd_entry_lifecycle import render_ddd_unit
     from core.ingestion import writer
 
@@ -239,7 +240,10 @@ def test_baseline_trust_reads_the_entry_metadata_taint(tmp_path: Path, monkeypat
     trust = {row["identity"]: row["trust"] for row in writer._manifest_entry(doc)["units"]}
     units = {u.title: u.identity for u in parse_units(doc, root=tmp_path)}
     assert trust[units["Repo claim"]] == "external"
-    assert trust[units["User claim"]] == "user"
+    assert trust[units["User claim"]] == "inferred"            # origin unknown
+    person = {row["identity"]: row["trust"]
+              for row in writer._manifest_entry(doc, person=True)["units"]}
+    assert person[units["Repo claim"]] == "external" and person[units["User claim"]] == "user"
 
 
 def test_a_general_brain_library_file_is_indexed_and_recalled_one_entry_at_a_time(

@@ -167,7 +167,7 @@ async def test_the_live_stream_records_a_tool_result_with_the_call_it_answers(mo
     call, and the calls go with the turn (nothing kept by the router across turns)."""
     recorded: list[tuple[str, Any]] = []
 
-    def record(session_id, kind, trust, content, *, ref=None, tool=None):
+    def record(session_id, kind, trust, content, *, ref=None, tool=None, is_error=None):
         recorded.append((ref, tool))
 
     async def run_in(_pool, fn):

@@ -53,18 +53,16 @@ class TestPersistenceSurvivesRestart:
         assert recovered["session_id"] == "sess1"
 
     def test_removed_request_retained_as_resolved_not_pending(self, persist_path):
-        # NOTE: remove_pending_request MARKS resolved (not delete) — the Gate-2 fix.
-        # The record is retained across restart for idempotency, but must no longer
-        # count as a live PENDING prompt. (The old test asserting get_pending_request
-        # returns None encoded the delete-on-remove bug that made is_resolved dead code.)
+        # remove_pending_request MARKS resolved (not delete): the record is retained
+        # across restart, but no longer counts as a live PENDING prompt.
         pm1 = PermissionManager(persist_path=persist_path)
         pm1.store_pending_request(
             {"id": "perm_x", "session_id": "s", "tool_call_id": "tx", "status": "pending"}
         )
         pm1.remove_pending_request("perm_x")
         pm2 = PermissionManager(persist_path=persist_path)
-        rec = pm2.get_pending_request("perm_x")
-        assert rec is not None and rec["status"] != "pending"  # retained, resolved
+        assert pm2.get_pending_request("perm_x") is None        # not a live request
+        assert pm2.decided_status("s", "tx") == "resolved"      # retained, resolved
         assert pm2.get_pending_for_session("s") == []  # NOT a live pending prompt
 
     def test_update_persisted(self, persist_path):
@@ -72,13 +70,13 @@ class TestPersistenceSurvivesRestart:
         pm1.store_pending_request(
             {"id": "perm_u", "session_id": "s", "status": "pending"}
         )
-        pm1.update_pending_request("perm_u", {"status": "approve"})
+        pm1.update_pending_request("perm_u", {"status": "approve", "tool_call_id": "tu"})
         pm2 = PermissionManager(persist_path=persist_path)
-        assert pm2.get_pending_request("perm_u")["status"] == "approve"
+        assert pm2.decided_status("s", "tu") == "approve"
 
 
 class TestIdempotency:
-    def test_is_resolved_by_session_and_tool_call_id(self, persist_path):
+    def test_decided_status_by_session_and_tool_call_id(self, persist_path):
         pm = PermissionManager(persist_path=persist_path)
         pm.store_pending_request(
             {
@@ -88,15 +86,14 @@ class TestIdempotency:
                 "status": "pending",
             }
         )
-        # Not resolved yet.
-        assert pm.is_resolved("sess1", "toolu_9") is False
+        # Not decided yet.
+        assert pm.decided_status("sess1", "toolu_9") is None
         pm.update_pending_request("perm_1", {"status": "approve"})
-        # Now resolved — a restart-replayed decision for the same key is a no-op.
-        assert pm.is_resolved("sess1", "toolu_9") is True
+        assert pm.decided_status("sess1", "toolu_9") == "approve"
 
-    def test_is_resolved_false_for_unknown_key(self, persist_path):
+    def test_decided_status_none_for_unknown_key(self, persist_path):
         pm = PermissionManager(persist_path=persist_path)
-        assert pm.is_resolved("nope", "nope") is False
+        assert pm.decided_status("nope", "nope") is None
 
 
 class TestRealGateSequenceIdempotency:
@@ -119,13 +116,10 @@ class TestRealGateSequenceIdempotency:
         # The REAL gate calls remove_pending_request after the decision — it must NOT
         # erase the idempotency record.
         pm1.remove_pending_request("perm_g")
-        # After a daemon restart, the resolved decision must still be recognizable so
-        # a replayed tool call is NOT re-prompted.
+        # After a daemon restart the record is still there, as retired without a
+        # decision: never an approve (only a recorded approve approves).
         pm2 = PermissionManager(persist_path=persist_path)
-        assert pm2.is_resolved("sess1", "toolu_g") is True, (
-            "is_resolved must survive the gate's remove() + a restart — "
-            "otherwise the idempotency guard is dead code"
-        )
+        assert pm2.decided_status("sess1", "toolu_g") == "resolved"
 
     def test_get_pending_for_session_excludes_resolved(self, persist_path):
         # A resolved (kept-for-idempotency) record must NOT re-surface as a live prompt.

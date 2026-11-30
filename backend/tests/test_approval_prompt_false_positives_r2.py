@@ -694,8 +694,8 @@ class _PM:
     def __init__(self, answer):
         self.answer = answer
 
-    def is_resolved(self, *a):
-        return False
+    def decided_status(self, *a):
+        return None
 
     def store_pending_request(self, req):
         pass

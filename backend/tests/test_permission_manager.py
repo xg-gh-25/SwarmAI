@@ -149,10 +149,12 @@ class TestPermissionTimeout:
     @pytest.mark.asyncio
     async def test_timeout_marks_pending_expired(self):
         pm = PermissionManager()
-        pm.store_pending_request({"id": "req_x", "session_id": "s1", "status": "pending"})
+        pm.store_pending_request({"id": "req_x", "session_id": "s1", "tool_call_id": "t_x",
+                                  "status": "pending"})
         await pm.wait_for_permission_decision("req_x", timeout=0.05)
-        # _pending_requests is cleaned up in finally; the durable record is gone.
+        # no longer a live request, but the expiry stays recorded (a decision is final)
         assert pm.get_pending_request("req_x") is None
+        assert pm.decided_status("s1", "t_x") == "expired"
 
 
 class TestLiveWaiterAndSessionLookup:

@@ -54,8 +54,8 @@ def _require(results: Mapping[str, tuple[bool, str]]) -> None:
 def record_untracked(store: AuditStore, repos: Mapping[str, str], run_id: str, *,
                      at: str, landing: str) -> dict[str, list[str]]:
     """Log, as one metric(delivery_untracked) event, every repo's files that its code
-    tree takes in only because they are untracked (not ignored, never added to git) in
-    the run's worktree. Both landings call it after building the code trees and before
+    tree leaves out because they are untracked (not ignored, never added to git) in the
+    run's worktree. Both landings call it after building the code trees and before
     land_intent, so the REPORT rendered from the events before land_intent lists them,
     and every later audit rebuild still has them once the worktree is gone. *landing* is
     the request_id (run-land) or stage_attempt_event_id (land) the land event will name,
@@ -568,6 +568,31 @@ def adoptable(integration_roots: Mapping[str, str], plan: Mapping[str, Any],
     return False
 
 
+def refuse_staged_secrets(run_id: str, roots: Mapping[str, str], bases: Mapping[str, str],
+                          bindings: Mapping[str, Mapping[str, str]], *,
+                          skip: set[str] | frozenset[str] = frozenset()) -> None:
+    """Refuse the landing, before any commit is made, when a line the run adds to a repo
+    holds a credential (``git_tree.added_secrets`` over base -> delivery tree, the run's
+    REPORT left out). The error names each file and line. Both landings (``land`` and a
+    person's ``run-land``) pass here: commit_repos calls it first. *skip*: repos a
+    partial landing already put on their branch."""
+    reserved = (tree.report_path(run_id).rsplit("/", 1)[0] + "/",)
+    found: list[str] = []
+    for name in sorted(set(roots) - set(skip)):
+        try:
+            hits = git_tree.added_secrets(roots[name], bases[name],
+                                          bindings[name]["delivery_tree"], reserved)
+        except git_tree.GitTreeError as exc:
+            raise LandingError(f"{name}: the staged diff could not be scanned for secrets: {exc}") from exc
+        found += [f"{name}:{path}:{line} ({kind})" for path, line, kind in hits]
+    if found:
+        raise LandingError(
+            "landing refused: the change adds what looks like a credential in "
+            + ", ".join(found[:10]) + (f" and {len(found) - 10} more" if len(found) > 10 else "")
+            + ". Remove it (or, for a fixture that is not a secret, add the comment "
+              "'pragma: allowlist secret' on that line), then test and land again.")
+
+
 def commit_repos(
     *, run_id: str, integration_roots: Mapping[str, str], bases: Mapping[str, str],
     bindings: Mapping[str, Mapping[str, str]], message: str, progress_path: str | Path,
@@ -590,6 +615,8 @@ def commit_repos(
     expected = set(integration_roots)
     if not expected or set(bases) != expected or set(bindings) != expected:
         raise LandingError("landing plan must contain the exact non-empty repo set")
+    refuse_staged_secrets(run_id, integration_roots, bases, bindings,
+                          skip=set(adopted or {}))
     path = Path(progress_path)
     old_plan = None
     if path.exists():

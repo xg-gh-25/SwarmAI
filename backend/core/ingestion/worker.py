@@ -642,6 +642,11 @@ class IngestionWorker:
             except Exception:  # start anyway; maintenance is retried in a day
                 logger.exception("CDF startup maintenance failed")
             finally:
+                # once per install: the in-file external marks CDF wrote before the
+                # untrusted fence existed become unit_basis rows (store only; never
+                # raises; retried at the next start until it has run to the end)
+                from .untrusted_fence import migrate_in_file_markers_once
+                migrate_in_file_markers_once(conn)
                 if self.on_ready is not None:
                     self.on_ready()       # the run lane starts once recovery is done
             self._maintenance_due = _utcnow() + timedelta(days=1)

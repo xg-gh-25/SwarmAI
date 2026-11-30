@@ -64,6 +64,7 @@ GATE_CLASS = {
     # what an agent call wrote into a Pollinate work folder (work.py tells it from the
     # person's edits); records only
     "work_write_record_pre": OBSERVE, "work_write_record": OBSERVE,
+    "run_intent": OBSERVE,          # git add -N of a file Write puts in a run worktree; never denies
     "work_write_record_failure": OBSERVE,
 }
 

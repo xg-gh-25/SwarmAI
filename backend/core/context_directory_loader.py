@@ -588,7 +588,9 @@ class ContextDirectoryLoader:
     # ── Class-level compiled regexes ─────────────────────────────────
 
     # HTML comments (<!-- ... -->) — stripped during assembly to save tokens.
-    # Uses re.DOTALL so multi-line comments are matched.
+    # Uses re.DOTALL so multi-line comments are matched. The CDF metadata comments go
+    # with them, ``taint:external`` included: which units came from outside is read
+    # from CDF's store and shown as an UNTRUSTED fence (_clean_content step 0).
     _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
     # Regex matching CJK Unified Ideographs, CJK Extension A, Hangul,
@@ -941,8 +943,14 @@ class ContextDirectoryLoader:
     # ── Private Methods ────────────────────────────────────────────────
 
     @classmethod
-    def _clean_content(cls, raw: str, section_name: str) -> str:
+    def _clean_content(cls, raw: str, section_name: str, filename: str = "") -> str:
         """Strip boilerplate from file content before assembly.
+
+        0. **Fences** each unit CDF's provenance store records as external (its
+           ``unit_basis`` row, by the unit's ``<!-- cand:... -->`` id) in an
+           ``<untrusted-entry>`` element (``core.ingestion.untrusted_fence``), BEFORE
+           the comments go: the store decides, never a comment in the file. *filename*
+           picks the unit parser (TIMELINE / EVOLUTION blocks, entries).
 
         Removes:
 
@@ -963,6 +971,9 @@ class ContextDirectoryLoader:
         Returns:
             Cleaned, stripped content.  May be empty string.
         """
+        # 0. Fence the units the store records as external (no-op without a marker)
+        from core.ingestion.untrusted_fence import fence
+        raw = fence(raw, filename)
         # 1. Strip HTML comments
         content = cls._HTML_COMMENT_RE.sub("", raw).strip()
         if not content:
@@ -1089,9 +1100,10 @@ class ContextDirectoryLoader:
             )
             content = selection.text
 
-        content = self._clean_content(content, spec.section_name)
+        content = self._clean_content(content, spec.section_name, spec.filename)
         if appendix_content and not exclude_filenames:
-            appendix_rendered = self._clean_content(appendix_content, spec.section_name)
+            appendix_rendered = self._clean_content(appendix_content, spec.section_name,
+                                                    spec.filename)
             if appendix_rendered:
                 content = "\n\n".join(part for part in (
                     content,

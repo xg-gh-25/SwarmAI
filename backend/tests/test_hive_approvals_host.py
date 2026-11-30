@@ -622,8 +622,8 @@ def test_a_host_approval_is_not_a_required_approval(monkeypatch):
         def approve_command(self, *a):
             pass
 
-        def is_resolved(self, *a):
-            return False
+        def decided_status(self, *a):
+            return None
 
         async def request_decision(self, sid, item, timeout=None):
             assert item["approval_class"] == ac.OFF_MACHINE

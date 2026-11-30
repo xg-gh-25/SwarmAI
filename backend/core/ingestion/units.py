@@ -1,6 +1,7 @@
 """Unified CDF corpus unit parsing and relation traversal.
 
-- ``parse_units`` parses bullet, EVOLUTION, TIMELINE, link, gap, and document units.
+- ``parse_units`` parses bullet, EVOLUTION, TIMELINE, link, gap, and document units
+  (``parse_text``: the same parser over a text, not a path).
 - ``layer_for`` is the closed layer table.
 - ``active_head`` follows only active ``supersedes`` edges.
 """
@@ -59,6 +60,9 @@ class Unit:
     # A lifecycle entry's taint as ``EntryMetadata.taint`` parsed it from the entry's
     # own metadata comment ("external" or ""); None for a unit that is no lifecycle
     # entry (EVOLUTION / TIMELINE blocks, link and gap bullets, whole documents).
+    # It is what the FILE says, which an agent can write: the prompt's UNTRUSTED fence
+    # reads the store's ``unit_basis`` instead (core.ingestion.untrusted_fence); the
+    # in-file mark only seeds that store once (its migration) and the baseline trust.
     taint: str | None = None
 
     @property
@@ -234,9 +238,23 @@ def parse_units(path: Path | str, *, root: Path | None = None,
     return parsed
 
 
+def parse_text(content: str, name: str, *, rel: str = "",
+               baseline: Mapping[str, str] | None = None) -> list[Unit]:
+    """Parse *content* as the file named *name* (``EVOLUTION.md``, ``TIMELINE.md`` or
+    any other markdown file) with the same parser as ``parse_units``, for a text that
+    is not (or no longer) the whole file on disk: a recall hit's unit, a context file
+    read once. Not cached; ``Unit.path`` is *rel* (default *name*), byte offsets are
+    into *content*."""
+    return _parse_content(content, Path(name or "unit.md"), rel or name, baseline or {})
+
+
 def _parse_units(file_path: Path, root: Path | None, known: Mapping[str, str]) -> list[Unit]:
     content = file_path.read_text(encoding="utf-8")
-    rel = _relative(file_path, root)
+    return _parse_content(content, file_path, _relative(file_path, root), known)
+
+
+def _parse_content(content: str, file_path: Path, rel: str,
+                   known: Mapping[str, str]) -> list[Unit]:
     if file_path.name == "EVOLUTION.md":
         return _parse_evolution(content, rel, known)
     if file_path.name == "TIMELINE.md":

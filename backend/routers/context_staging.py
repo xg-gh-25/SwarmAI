@@ -11,9 +11,9 @@ refuses, and so cannot adopt a staged change behind the person's back (403 other
 
 The person's actions for a Needs You item (the chat card path is
 ``security_hooks.create_ask_question_gate`` → ``context_staging.record_card_answer``).
-An agent's Bash call to adopt or discard is refused by the governance gate. The daemon
-has no person-versus-agent authentication, so that refusal is a guard on the obvious
-call, not a boundary (module docstring of core.context_staging).
+An agent's Bash call to this route is not refused: no gate parses command text, and the
+daemon has no person-versus-agent authentication (an accepted known limit, module
+docstring of core.context_staging).
 """
 from __future__ import annotations
 

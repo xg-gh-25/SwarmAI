@@ -354,6 +354,21 @@ def lineage_third_party(root_ids, *, conn: sqlite3.Connection | None = None) -> 
     return None if unknown or any(origins.get(e) is None for e in events) else False
 
 
+def _effective_trust(row: Any) -> str:
+    """The trust a root is read with. A baseline entry (``corpus_unit``) registered as the
+    user's counts as the user's only when it is a CDF entry or a person's edit introduced
+    it (writer.baseline_origin, the writer's own record): an entry of unknown origin
+    (written before CDF, by hand, by a command) is inferred, so it never raises the
+    strength of what cites it. Roots registered before origins were recorded are read
+    the same way, so nothing stored is rewritten."""
+    trust, kind, locator = str(row[0]), str(row[1]), str(row[2])
+    if trust == "user" and kind == "corpus_unit":
+        from .writer import ORIGIN_CDF, ORIGIN_PERSON, baseline_origin
+        if baseline_origin(locator) not in (ORIGIN_CDF, ORIGIN_PERSON):
+            return "inferred"
+    return trust
+
+
 def resolve_evidence(anchors: list[str], *, session_id: str | None, run_id: str | None,
                      read_root_ids: tuple[str, ...] = ()) -> ResolvedEvidence:
     """Resolve owned anchors, close their lineage, and derive strength and taint."""
@@ -380,9 +395,10 @@ def resolve_evidence(anchors: list[str], *, session_id: str | None, run_id: str 
         read_lineage, read_parents_complete = _closure(conn, tuple(read_rows))
         read_complete = read_parents_complete and len(read_rows) == len(set(read_root_ids))
         trust_of = {
-            root_id: str(row[0]) for root_id in lineage | read_lineage
-            if (row := conn.execute("SELECT trust FROM evidence_roots WHERE root_id=?",
-                                    (root_id,)).fetchone()) is not None
+            root_id: _effective_trust(row)
+            for root_id in lineage | read_lineage
+            if (row := conn.execute("SELECT trust,root_kind,locator FROM evidence_roots "
+                                    "WHERE root_id=?", (root_id,)).fetchone()) is not None
         }
         all_trusts = {trust_of[root_id] for root_id in lineage if root_id in trust_of}
         if lineage and all_trusts == {"user"}:

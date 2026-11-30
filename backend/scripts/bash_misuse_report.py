@@ -38,7 +38,6 @@ from pathlib import Path
 GATE_PATTERNS: list[tuple[str, re.Pattern]] = [(n, re.compile(p)) for n, p in [
     ("run_owner_gate", r"DENY \(run owner gate\)"),
     ("worktree_write_gate", r"DENY \(worktree gate\)"),
-    ("audit_marker_write_gate", r"this writes, moves or deletes files in"),
     ("session_link_gate", r"this command removes or overrides"),
     ("run_amend_gate", r"DENY \(git commit --amend\)"),
     ("active_run_commit_gate", r"git commit → DENY: this commit touches file\(s\) owned"),

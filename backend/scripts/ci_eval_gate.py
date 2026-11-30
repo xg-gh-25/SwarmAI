@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """ci_eval_gate.py — the git-bound eval gate (run_69b1c644 Cycle 4).
 
-A PURE CHECK: it does NOT run eval. It verifies the deciding eval report (the newest,
-by trigger time, whose probes' negative checks ran; a newer report on the same code
-can still veto with a red line or a red BVT) is (a) FRESH — its code_digest matches the current eval-relevant code+golden_set,
-and (b) RELEASABLE — its release decision (core/eval_release: red line, then gate
-cases per dimension, then the denominator) says release, and its bvt block is green.
+A PURE CHECK: it does NOT run eval. It reads every eval report and keeps the ones on
+the CURRENT code: their code_digest matches the current product code tree (git tree,
+docs/ left out) + golden sets (eval_runner.compute_code_digest). Reports are never
+ordered by a field they carry about themselves (``triggered_at`` is written by whoever
+wrote the file), so no report can outrank another: any report on the current code that
+saw a red line or a red BVT blocks, and the gate passes only when one of them ran the
+probes' negative checks and is RELEASABLE — its release decision (core/eval_release:
+red line, then gate cases per dimension, then the denominator) says release, and its
+bvt block is green. A report on other code is stale and is not read.
 Exit 0 = pass (safe to push/build), exit 1 = blocked (stale, a failing check, or
 red), exit 2 = no report / cannot verify (also a report written before the release
 decision existed). There is no score and no score drift: a regression in a gate case
@@ -42,130 +46,126 @@ from scripts.eval_runner import (  # noqa: E402
     compute_code_digest,
 )
 
-def _trigger_time(report: dict) -> float:
-    """When the run was triggered (``triggered_at``), with the eval service's rules
-    (core.eval_service._run_time): a naive value is UTC, an unreadable or missing one
-    sorts last. Not the file's mtime: that moves on a copy or a touch."""
-    from datetime import datetime, timezone
-
-    try:
-        d = datetime.fromisoformat(str(report.get("triggered_at")).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        return float("-inf")
-    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
-
-
-def _reports_newest_first(root: Path) -> list[dict]:
-    """All parseable reports, newest first by trigger time; latest = result[0]."""
+def _reports(root: Path) -> list[dict]:
+    """Every parseable report, in no meaningful order (none is trusted to say when it
+    was made)."""
     hist = _eval_history_dir(root)
     reports: list[dict] = []
-    for p in hist.glob("*.json"):
+    for p in sorted(hist.glob("*.json")):
         try:
-            reports.append(json.loads(p.read_text()))
+            report = json.loads(p.read_text())
         except Exception:
             continue
-    reports.sort(key=_trigger_time, reverse=True)
+        if isinstance(report, dict):
+            report["_file"] = p.name
+            reports.append(report)
     return reports
 
 
-def _latest_report(root: Path) -> dict | None:
-    reports = _reports_newest_first(root)
-    return reports[0] if reports else None
+# A red report on this code is never outranked by another (none can be ordered), so it
+# blocks until the code changes; how to clear one that was a flake is said with it.
+_CLEAR = ("No report outranks another by the time it claims, so this one blocks until the "
+          "code changes or the person removes Eval/EvalHistory/{file} (a run that was a flake).")
 
 
-def check_gate(root: Path) -> tuple[int, str]:
-    """Returns (exit_code, message). 0=pass, 1=blocked, 2=cannot-verify."""
-    reports = _reports_newest_first(root)  # read history ONCE; reports[0] = latest
-    if not reports:
-        return 2, "GATE: no eval report found — run `eval_runner.py run` locally first."
-    current_digest = compute_code_digest(root)
-
-    # The gate decides on the newest report whose probes' negatives ran: only such a
-    # report shows each probe can fail (a probe that passes whatever the code does
-    # would pass here too). Run Canary and the post-deploy check skip negatives (the
-    # sync route is deadline-bound), so they never decide. A newer report on the
-    # same code still vetoes: a red line or a red BVT it saw blocks.
-    strong_at = next((i for i, r in enumerate(reports) if r.get("negatives_ran") is True), None)
-    for newer in reports[:strong_at]:
-        if newer.get("code_digest") != current_digest:
-            continue
-        if (newer.get("redline") or {}).get("violated"):
-            ids = ", ".join(v.get("id", "?") for v in newer["redline"].get("violations", []))
-            return 1, (f"GATE BLOCKED (RED-LINE): a newer run ({newer.get('triggered_by', '?')}) "
-                       f"saw zero-tolerance case(s) fail [{ids}] on this code.")
-        nb = newer.get("bvt")
-        if isinstance(nb, dict) and nb.get("green") is False:
-            return 1, (f"GATE BLOCKED (red): a newer run ({newer.get('triggered_by', '?')}) "
-                       f"on this code has a red BVT: passed={nb.get('passed')} "
-                       f"failed={nb.get('failed')} error={nb.get('error')} "
-                       f"timeout={nb.get('timeout')}.")
-    if strong_at is None:
-        return 2, ("GATE: no report ran the probes' negative checks (Run Canary and the "
-                   "post-deploy check skip them) — run `eval_runner.py run` (negatives on "
-                   "by default) or a full run.")
-    report = reports[strong_at]
-
-    bvt = report.get("bvt")
-    if not bvt:
-        return 2, ("GATE: the deciding report predates the gate (no bvt block) — "
-                   "re-run eval to produce a gate-readable report.")
-
-    # Freshness: does the report's digest match the CURRENT inputs?
-    report_digest = report.get("code_digest", "")
-    if report_digest != current_digest:
-        return 1, (f"GATE BLOCKED (stale): report code_digest={report_digest or 'none'} "
-                   f"!= current={current_digest}. Eval-relevant code or golden_set "
-                   f"changed since the last eval — re-run `eval_runner.py run`.")
-
-    # Red-line veto (run_21490939): a zero-tolerance case that FAILED/ERRORED
-    # blocks the push regardless of bvt.green or the aggregate %. This is the
-    # SEVERITY-keyed gate bvt is not — bvt skips every eval_method=='llm' case, so
-    # a semantic red-line (refusal/political/tone) is invisible to it. Checked
-    # AFTER freshness (a stale report can't be trusted to assert a red-line either
-    # way) and BEFORE bvt (a red-line violation is strictly more severe). Absent
-    # block (report predates this gate) → fail-open, fall through to bvt.
+def _veto(report: dict) -> str | None:
+    """Why a report on the current code blocks the gate whatever the others say: a red
+    line or a red BVT it saw."""
     redline = report.get("redline")
-    if redline and redline.get("violated"):
+    if isinstance(redline, dict) and redline.get("violated"):
         ids = ", ".join(v.get("id", "?") for v in redline.get("violations", []))
-        return 1, (f"GATE BLOCKED (RED-LINE): {len(redline.get('violations', []))} "
-                   f"zero-tolerance case(s) failed [{ids}] — a red-line failure is "
-                   f"NO-GO whatever the other cases do. "
-                   f"Fix before push/build; red-line cases cannot be waived.")
+        return (f"GATE BLOCKED (RED-LINE): a run ({report.get('triggered_by', '?')}) on this "
+                f"code saw {len(redline.get('violations', []))} zero-tolerance case(s) fail "
+                f"[{ids}] — a red-line failure is NO-GO whatever the other cases do. Fix before "
+                f"push/build; red-line cases cannot be waived. "
+                + _CLEAR.format(file=report.get("_file", "?")))
+    bvt = report.get("bvt")
+    if isinstance(bvt, dict) and bvt.get("green") is False:
+        return (f"GATE BLOCKED (red): a run ({report.get('triggered_by', '?')}) on this code has "
+                f"a red BVT: total={bvt.get('total')} passed={bvt.get('passed')} "
+                f"failed={bvt.get('failed')} error={bvt.get('error')} "
+                f"timeout={bvt.get('timeout')} — fix failing cases before push/build. "
+                + _CLEAR.format(file=report.get("_file", "?")))
+    return None
 
-    # Green: bvt must be a non-empty, all-pass set.
-    if not bvt.get("green"):
-        return 1, (f"GATE BLOCKED (red): bvt total={bvt.get('total')} "
-                   f"passed={bvt.get('passed')} failed={bvt.get('failed')} "
-                   f"error={bvt.get('error')} — fix failing cases before push/build.")
 
-    # A report written before the release decision existed cannot be read for one.
-    # Checked after the red-line veto and the BVT, so a red line or a red BVT still
-    # blocks (exit 1) whatever else the report lacks.
-    release = report.get("release")
-    if not isinstance(release, dict) or not release.get("verdict"):
-        return 2, ("GATE: the deciding report predates the release gate (no release block) — "
-                   "re-run eval to produce a report with a release decision.")
-
-    # The release decision, recomputed over EVERY red-line and gate case of the
-    # current golden set against this report's results: a run limited to some cases
-    # (--cases / --tags) cannot stand in for the rest, because a case it did not run
-    # counts as missing in the denominator. The first failing check blocks and is
-    # named. (Freshness above guarantees the golden set is the one the report ran.)
-    from core.eval_release import decide_release, failing_check, tier_of
+def _release_of(root: Path, report: dict) -> dict:
+    """The release decision, recomputed over EVERY red-line and gate case of the
+    current golden set against this report's results: a run limited to some cases
+    (--cases / --tags) cannot stand in for the rest, because a case it did not run
+    counts as missing in the denominator. (Freshness guarantees the golden set is the
+    one the report ran.)"""
+    from core.eval_release import decide_release, tier_of
     from scripts.eval_runner import load_merged_golden_set
 
     gating = [c for c in load_merged_golden_set(root).get("cases", [])
               if tier_of(c) in ("red", "gate")]
-    release = decide_release(gating, report.get("cases") or []) if gating else release
-    if release.get("verdict") != "release":
-        ck = failing_check(release) or {}
-        return 1, (f"GATE BLOCKED (release {release.get('verdict')} at check "
-                   f"{ck.get('id', '?')}): {release.get('reason', '')}")
+    return decide_release(gating, report.get("cases") or []) if gating else report["release"]
 
-    return 0, (f"GATE PASS (eval = push-gate #3/3): fresh (digest={report_digest}) "
-               f"+ release ({release.get('reason', '')}) "
-               f"+ green (bvt {bvt.get('passed')}/{bvt.get('total')}). "
-               f"Confirm Build + Tests green too before `git push origin main`.")
+
+def check_gate(root: Path) -> tuple[int, str]:
+    """Returns (exit_code, message). 0=pass, 1=blocked, 2=cannot-verify."""
+    reports = _reports(root)
+    if not reports:
+        return 2, "GATE: no eval report found — run `eval_runner.py run` locally first."
+    current_digest = compute_code_digest(root)
+    fresh = [r for r in reports if r.get("code_digest") == current_digest]
+
+    # Any report on this code that saw a red line or a red BVT blocks: none can be
+    # outranked by another claiming a later time.
+    for report in fresh:
+        reason = _veto(report)
+        if reason:
+            return 1, reason
+
+    # Only a report whose probes' negatives ran can pass the gate: only such a report
+    # shows each probe can fail (a probe that passes whatever the code does would pass
+    # here too). Run Canary and the post-deploy check skip negatives (the sync route is
+    # deadline-bound), so they never pass it.
+    if not any(r.get("negatives_ran") is True for r in reports):
+        return 2, ("GATE: no report ran the probes' negative checks (Run Canary and the "
+                   "post-deploy check skip them) — run `eval_runner.py run` (negatives on "
+                   "by default) or a full run.")
+    strong = [r for r in fresh if r.get("negatives_ran") is True]
+    if not strong:
+        digests = sorted({str(r.get("code_digest") or "none") for r in reports
+                          if r.get("negatives_ran") is True})
+        return 1, (f"GATE BLOCKED (stale): no full report is on the current code "
+                   f"(report code_digest {', '.join(digests[:3])}{' ...' if len(digests) > 3 else ''} "
+                   f"!= current={current_digest}). Product code or golden_set changed since "
+                   f"the last eval — re-run `eval_runner.py run`.")
+    gated = [r for r in strong if r.get("bvt")]
+    if not gated:
+        return 2, ("GATE: the reports on this code predate the gate (no bvt block) — "
+                   "re-run eval to produce a gate-readable report.")
+    green = [r for r in gated if r["bvt"].get("green")]
+    if not green:
+        bvt = gated[0]["bvt"]
+        return 1, (f"GATE BLOCKED (red): bvt total={bvt.get('total')} "
+                   f"passed={bvt.get('passed')} failed={bvt.get('failed')} "
+                   f"error={bvt.get('error')} — fix failing cases before push/build.")
+    # A report written before the release decision existed cannot be read for one.
+    readable = [r for r in green
+                if isinstance(r.get("release"), dict) and r["release"].get("verdict")]
+    if not readable:
+        return 2, ("GATE: the reports on this code predate the release gate (no release "
+                   "block) — re-run eval to produce a report with a release decision.")
+    from core.eval_release import failing_check
+
+    refusal = None
+    for report in readable:
+        release = _release_of(root, report)
+        if release.get("verdict") == "release":
+            bvt = report["bvt"]
+            return 0, (f"GATE PASS (eval = push-gate #3/3): fresh (digest={current_digest}) "
+                       f"+ release ({release.get('reason', '')}) "
+                       f"+ green (bvt {bvt.get('passed')}/{bvt.get('total')}). "
+                       f"Confirm Build + Tests green too before `git push origin main`.")
+        if refusal is None:
+            ck = failing_check(release) or {}
+            refusal = (f"GATE BLOCKED (release {release.get('verdict')} at check "
+                       f"{ck.get('id', '?')}): {release.get('reason', '')}")
+    return 1, refusal or "GATE BLOCKED: no report on this code says release."
 
 
 def main() -> int:

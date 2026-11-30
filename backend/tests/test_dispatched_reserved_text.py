@@ -32,8 +32,8 @@ class _PM:
     def is_command_approved(self, session_key, command, *, cwd):
         return True
 
-    def is_resolved(self, session_id, tool_call_id):
-        return False
+    def decided_status(self, session_id, tool_call_id):
+        return None
 
     def store_pending_request(self, req):
         pass

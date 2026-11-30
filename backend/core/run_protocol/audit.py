@@ -462,7 +462,8 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
           children: Sequence[Mapping[str, Any]] = (),
           requirements: Mapping[str, Any] | None = None,
           answered: Sequence[Mapping[str, Any]] = (),
-          feature_checks: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
+          feature_checks: Sequence[Mapping[str, Any]] = (),
+          observed_checks: Mapping[str, str] | None = None) -> dict[str, Any]:
     """*test_reports*: repo -> the latest TEST validation report (its commands are
     listed, never re-judged); *lessons*: the processed REFLECT lessons (those kept in
     the run because their project has no DDD are listed in the REPORT); *open_checks*:
@@ -695,11 +696,16 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
                "feature_checks": _feature_check_lines(feature_checks),
                # whether a review expert answered after reading the agent's reports
                "reports_reviewed": _reports_reviewed(event_rows),
+               # how many review answers the run holds (labelled agent-reported)
+               "review_answers": sum(1 for e in event_rows if e.get("kind") == "answer"),
+               # the declared checks whose Bash calls the run made, by their exit status
+               # (core/declared_checks; labelled system-observed)
+               "observed_checks": dict(observed_checks or {}),
                "trace_matrix": trace_protocol.matrix(design),
                # S6-4d: what the agent says it ran, per repo (the latest TEST report)
                "test_reports": _commands(test_reports),
-               # files the landing's code tree took in only because they were untracked
-               # in the worktree (shown in REPORT; no verdict reads it)
+               # untracked files the landing's code tree left out (never added to git
+               # in the worktree; shown in REPORT; no verdict reads it)
                "untracked_in_delivery": dict(untracked) if untracked else None,
                # doc-class paths a TEST change touched that no review was sent (the
                # engine completed that REVIEW itself, review-closure §5.2 point 1)
@@ -877,19 +883,45 @@ def _text(value: Any, limit: int | None = 300) -> str:
     return flat.translate(_MD_SPECIAL)
 
 
+SYSTEM_OBSERVED = "system-observed"
+AGENT_REPORTED = "agent-reported"
+
+
+def _claim_labels(details: Mapping[str, Any]) -> str:
+    """The conclusion's claims about tests and review, each labelled with who produced
+    it: ``system-observed`` (a record the system made itself: the run's git trees and
+    event log, the exit status of a declared check's Bash call) or ``agent-reported``
+    (what the agent or a review expert says: ``report-tests`` / BUILD and TEST reports,
+    review answers). A label only: nothing here decides or blocks."""
+    parts: list[str] = []
+    observed = details.get("observed_checks") or {}
+    if observed:
+        shown = ", ".join(f"{_text(cid, 60)} {status}" for cid, status in sorted(observed.items()))
+        parts.append(f"Declared checks ({SYSTEM_OBSERVED}: the exit status of the run's own "
+                     f"Bash calls): {shown}.")
+    if details.get("validation"):
+        parts.append(f"Test results ({AGENT_REPORTED}): "
+                     + ("not checked by a review expert." if not details.get("reports_reviewed")
+                        else "read by a review expert, not rerun."))
+    if details.get("review_answers"):
+        parts.append(f"Review answers ({AGENT_REPORTED}): the experts' own words.")
+    return (" " + " ".join(parts)) if parts else ""
+
+
 def _conclusion(audit: Mapping[str, Any]) -> str:
-    """§B8 item 1: what was delivered and whether landing passed; else the reason."""
+    """§B8 item 1: what was delivered and whether landing passed; else the reason. Each
+    claim says whether the system observed it or the agent reported it."""
     outcome, details = audit["outcome"], audit.get("details") or {}
     # the sentence adds its own full stop: a requirement ending in one would read ".."
     what = _text(details.get("requirement") or f"run {audit['run_id']}", 200).rstrip(" .\u3002")
     landing = outcome.get("landing")
-    agent_only = (" Test results are reported by the agent only; no review expert checked them."
-                  if details.get("validation") and not details.get("reports_reviewed") else "")
+    labels = _claim_labels(details)
+    checks = f"landing checks passed ({SYSTEM_OBSERVED}: the run's git trees and event log)"
     if audit.get("audit_through") == "DELIVER" and landing is None:
-        return f"Delivered: {what}. Landing checks passed.{agent_only}"
+        return f"Delivered: {what}. {checks[0].upper()}{checks[1:]}.{labels}"
     if landing in ("landed", "human_override"):
-        return (f"Delivered: {what}. Landed ({'by a person' if landing == 'human_override' else 'landing checks passed'})."
-                + agent_only)
+        return (f"Delivered: {what}. Landed ({'by a person' if landing == 'human_override' else checks})."
+                + labels)
     return f"Not landed: {what}. Reason: {outcome.get('reason') or landing or 'unknown'}."
 
 
@@ -1077,11 +1109,11 @@ def render(audit: Mapping[str, Any], *, fmt: str) -> str:
                   for repo, paths in doc_only.items()]
     untracked = details.get("untracked_in_delivery") or {}
     if untracked.get("files"):
-        lines += ["", "## Files delivered without being added to git", "",
+        lines += ["", "## Files left out of the delivery (never added to git)", "",
                   "These files were untracked in the run's worktree (not ignored, never "
-                  "added to git), so they are in this delivery. Check that they belong "
-                  "before pushing: build or test output here usually means the repo's "
-                  "ignore rules do not cover it.", ""]
+                  "added to git), so they are NOT in this delivery: a run's change is what "
+                  "git was told. If one belongs to the change, `git add` it in the run's "
+                  "worktree, test again and land again.", ""]
         for repo, paths in untracked["files"].items():
             lines += [f"- {_text(repo, 80)}: {_text(path, 300)}"
                       for path in paths[:UNTRACKED_SHOWN]]
@@ -1089,7 +1121,7 @@ def render(audit: Mapping[str, Any], *, fmt: str) -> str:
                 lines.append(f"- {_text(repo, 80)}: {len(paths) - UNTRACKED_SHOWN} more "
                              "in run_audit.json")
     elif untracked.get("reason"):
-        lines += ["", f"Untracked files in this delivery: not listed "
+        lines += ["", f"Untracked files left out of this delivery: not listed "
                   f"({_text(untracked['reason'], 300)})"]
     library = details.get("library_lessons") or []
     if library:

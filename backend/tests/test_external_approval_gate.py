@@ -38,8 +38,8 @@ class _FakePM:
     def pop_decided_by(self, request_id):
         return "person"
 
-    def is_resolved(self, session_id, tool_call_id):
-        return False
+    def decided_status(self, session_id, tool_call_id):
+        return None
 
     def store_pending_request(self, req):
         self.stored.append(req)

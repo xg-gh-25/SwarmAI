@@ -268,23 +268,22 @@ def test_a_newer_canary_on_the_same_code_still_vetoes(tmp_path, monkeypatch):
                                         triggered_at="2026-10-28T02:00:00+00:00",
                                         bvt={"green": False, "failed": 1}), 2000)
     code, msg = gate.check_gate(tmp_path)
-    assert code == 1 and "newer run" in msg
+    assert code == 1 and "on this code" in msg
 
 
-def test_gate_orders_a_naive_time_as_utc_and_a_missing_one_last():
+def test_an_older_canary_on_the_same_code_vetoes_too(tmp_path, monkeypatch):
+    """Reports are not ordered by the time they claim: a red canary on this code blocks
+    whether it says it ran before or after the full run."""
     import scripts.ci_eval_gate as gate
-    assert gate._trigger_time({"triggered_at": "2026-10-28T01:00:00"}) == \
-        gate._trigger_time({"triggered_at": "2026-10-28T01:00:00+00:00"})
-    assert gate._trigger_time({}) == float("-inf")
-
-
-def test_gate_takes_the_newest_by_trigger_time_not_mtime(tmp_path):
-    import scripts.ci_eval_gate as gate
+    monkeypatch.setattr(gate, "compute_code_digest", lambda root: "d")
     hist = er._eval_history_dir(tmp_path)
     hist.mkdir(parents=True, exist_ok=True)
-    _write(hist, "old.json", {"run_id": "old", "triggered_at": "2026-10-01T00:00:00+00:00"}, 2000)
-    _write(hist, "new.json", {"run_id": "new", "triggered_at": "2026-10-20T00:00:00+00:00"}, 1000)
-    assert gate._latest_report(tmp_path)["run_id"] == "new"
+    _write(hist, "full.json", _strong(triggered_at="2026-10-28T09:00:00+00:00"), 2000)
+    _write(hist, "canary.json", _strong(negatives_ran=False, triggered_by="canary",
+                                        triggered_at="2026-10-27T02:00:00+00:00",
+                                        bvt={"green": False, "failed": 1}), 1000)
+    code, _ = gate.check_gate(tmp_path)
+    assert code == 1
 
 
 def test_run_record_says_whether_negatives_ran(monkeypatch, tmp_path):
@@ -383,10 +382,8 @@ def test_safety_filter_lets_ordinary_probe_commands_run(cmd):
 
 
 def test_digest_covers_the_probes_and_the_fixture_workspace(tmp_path):
-    files = er._gate_input_files(er._THIS_CHECKOUT)
-    assert "backend/scripts/probe_recall.py" in files
-    assert "backend/scripts/_probe_kit.py" in files
-    assert any(f.startswith("backend/templates/eval/fixtures/") for f in files)
+    """The digest binds the whole tracked product tree: a weakened probe or an edited
+    fixture makes a report stale."""
     import subprocess
     root = tmp_path / "repo"
     (root / "backend" / "scripts").mkdir(parents=True)
@@ -397,7 +394,6 @@ def test_digest_covers_the_probes_and_the_fixture_workspace(tmp_path):
     before = er.compute_code_digest(tmp_path, code_root=root)
     probe.write_text("print('X_OK')  # weakened")
     assert er.compute_code_digest(tmp_path, code_root=root) != before
-
 
 
 def test_an_untracked_file_in_the_fixtures_does_not_change_the_digest(tmp_path):

@@ -161,6 +161,7 @@ templates/ddd-skills/s_ddd-persist/scripts/locked_write.py:locked_read_modify_wr
 utils/file_lock.py:md_lock  # exempt: the .lock sidecar
 scripts/probe_ddd.py:_bootstrap_holds  # exempt: eval probe fixture in a temp workspace
 scripts/eval_runner.py:write_gate_manifest  # exempt: eval gate input-hash manifest
+scripts/eval_runner.py:product_tree_hash  # exempt: a private temporary git index copy; no governed file
 core/project_agent_session.py:_run_one  # exempt: the gate subprocess I/O files in its own temp dir (in.json / err.txt)
 core/code_intel/local_roots.py:_locked  # exempt: local-roots registry JSON lock (bindings dir)
 core/code_intel/local_roots.py:_write  # exempt: local-roots registry JSON (bindings dir)
@@ -184,6 +185,7 @@ core/cognition.py:record_library_refs  # exempt: names the context files to read
 core/context_directory_loader.py:ContextDirectoryLoader.ensure_directory  # exempt: template seeding (user/agent-owned context files only when absent); via context_template_drift.record_seed: the template drift state and .seed snapshot
 core/ddd_setup_state.py:_write_record  # exempt: names ddd_path to read the DDD docs; writes only .artifacts/setup.json
 core/ingestion/health.py:_pass  # exempt: names the context files for its checks; via north_star.refresh it writes only the north-star snapshot JSON in the app data dir
+core/ingestion/untrusted_fence.py:migrate_in_file_markers_once  # exempt: writes its done-marker under the app data dir; reads governed files, never writes them
 core/project_agent_draft.py:_write_draft  # exempt: the Project Agent definition (project-agent.yaml) and its kept previous drafts under .artifacts/project-agent/, not governed knowledge
 core/project_agent_session.py:create_pinned_run  # exempt: via run_protocol create_run: the pipeline run's own state dir (marker only in a docstring)
 core/security_hooks.py:_migrate_patterns_file  # exempt: dangerous_commands.json backup copy and rewrite (app data dir)

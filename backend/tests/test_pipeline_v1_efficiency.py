@@ -59,12 +59,14 @@ def test_one_diff_against_the_code_tree_sees_every_kind_of_change(rig):
     r.create()
     r.drive(until="review")
     root = r.worktree
-    (root / "backend" / "new_module.py").write_text("x = 1\n")          # untracked
+    r.edit({"backend/new_module.py": "x = 1\n"})                       # new, by a file tool
+    (root / "backend" / "stray.txt").write_text("never added\n")      # untracked: not a change
     victim = root / "backend" / "core" / "other.py"
     victim.unlink()                                                    # deleted
     engine = r.engine()
     changed = engine.check_context().run["changed_paths"]
     assert "backend/new_module.py" in changed
+    assert "backend/stray.txt" not in changed
     assert str(victim.relative_to(root)) in changed
     assert "backend/core/mod.py" in changed                            # the run's own change
 

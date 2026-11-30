@@ -927,6 +927,9 @@ def _recall_context_files(query: str, allow_embed: bool, max_sections: int,
                          policy_excluded_files=policy_excluded_files,
                          max_sections=max_sections, allow_embed=allow_embed)
     if res.allowed and res.sections:
+        # the MEMORY units CDF's store records as external, fenced (the store decides,
+        # never the file's comments; core.ingestion.untrusted_fence)
+        from core.ingestion.untrusted_fence import fence
         # Carry the actual recalled CONTENT (res.content), not just the section
         # NAMES (res.sections). C-full M1 (run_ccd1b6c5): the bucket previously
         # kept only names — so a consumer that renders the bucket got "COE
@@ -936,7 +939,7 @@ def _recall_context_files(query: str, allow_embed: bool, max_sections: int,
         # content is one string across the matched sections (recall_context's
         # own contract); attach it once + keep the section names for provenance.
         hits = [{"section": s} for s in res.sections]
-        hits[0]["content"] = res.content  # full matched text, for rendering
+        hits[0]["content"] = fence(res.content, "MEMORY.md")  # full matched text, for rendering
         layer = res.hit_layer
     return hits, layer
 
@@ -1057,8 +1060,25 @@ _LEAD_IN_RE = re.compile(r"[:：]\s*$")
 
 def _readable(text: str) -> str:
     """*text* without its metadata comments (maturity / ref markers): what a reader
-    needs, so the budget is spent on content. ``content`` keeps the original."""
+    needs, so the budget is spent on content. ``content`` keeps the original. The
+    comments carry ``taint:external`` too; which units came from outside is read from
+    CDF's store instead and fenced in ``shown`` (``_fence_shown``)."""
     return _META_RE.sub("", text).strip()
+
+
+def _fence_shown(rows: list[dict]) -> list[dict]:
+    """*rows* whose ``shown`` is their ``content`` made readable: in it, each unit
+    CDF's provenance store records as external is in an UNTRUSTED fence
+    (``core.ingestion.untrusted_fence``; one store query for all *rows*). Pointers and
+    "not shown" notes are not units and are left alone; ``content`` is never changed
+    (the ids are taken from it)."""
+    from core.ingestion.untrusted_fence import fence_many
+    units = [h for h in rows if h.get("kind") not in ("pointer", "omitted") and h.get("shown")]
+    fenced = fence_many([(h["content"], h.get("doc") or "") for h in units])
+    for h, text in zip(units, fenced):
+        if text != h["content"]:
+            h["shown"] = _readable(text)
+    return rows
 
 
 def _entry_type(text: str) -> str:
@@ -1226,7 +1246,7 @@ def _take_whole(doc: str, group: list[dict], cap: int, locate=None) -> list[dict
               len(_readable(h["content"]))) for h in omitted], where=doc)
         out.append({"doc": doc, "section": "", "kind": "omitted", "score": 0.0,
                     "content": note, "shown": note})
-    return out
+    return _fence_shown(out)
 
 
 def _pooled(query: str, docs_text: dict, cfg: dict, project: Optional[str]) -> list[dict]:
@@ -1252,7 +1272,7 @@ def _pooled(query: str, docs_text: dict, cfg: dict, project: Optional[str]) -> l
     out = []
     for h in hits:
         out.append({**h, "kind": "entry", "shown": _readable(h["content"])})
-    return out[:top]
+    return _fence_shown(out[:top])
 
 
 def recall_ddd(query: str, project: Optional[str], purpose: str,
@@ -1263,7 +1283,8 @@ def recall_ddd(query: str, project: Optional[str], purpose: str,
     one ``omitted`` row), each ``{"doc", "section", "kind", "score", "content",
     "shown"}``. ``content`` is the unit's original text (ids are taken from it);
     ``shown`` is what a reader gets: the same unit, whole, without its metadata
-    comments -- never a part of it (``_take_whole``). ``kind`` is entry / block /
+    comments -- never a part of it (``_take_whole``) -- and, when CDF's store records it
+    as external, inside an UNTRUSTED fence (``_fence_shown``). ``kind`` is entry / block /
     pinned / pointer / omitted. A ``pooled`` purpose returns entries only, ranked
     across its docs. A doc that is missing or unreadable is simply absent; one that
     fails to parse is skipped alone (§3.6.5 H1-H3). READ-only, keyword-only.

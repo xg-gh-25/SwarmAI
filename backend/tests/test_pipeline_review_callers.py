@@ -231,6 +231,7 @@ def _report():
 def test_review_completion_runs_the_join(run, monkeypatch):
     engine, wt, data = run
     (wt / "notes.py").write_text("N = 1\n")
+    _git(wt, "add", "-N", "notes.py")          # as the Write tool's run_intent hook does
     assert engine.stage_complete(_report())["state"]["stage"] == "review"
     joined = []
     monkeypatch.setattr(type(engine), "_log_callers_join", lambda self: joined.append(1))

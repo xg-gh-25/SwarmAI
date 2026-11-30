@@ -95,7 +95,7 @@ def gate_freshness(negative: bool) -> int:
     """The gate's code_digest MUST change when an eval input changes — the
     meta-test that the freshness binding actually binds (if this breaks, every
     other gate is fake-green)."""
-    from scripts.eval_runner import compute_code_digest, _THIS_CHECKOUT, _GATE_CODE_PATHS
+    from scripts.eval_runner import compute_code_digest, product_tree_hash, _THIS_CHECKOUT
     from config import get_swarmws
     name = "GATE_FRESH"
     root = get_swarmws()
@@ -104,19 +104,19 @@ def gate_freshness(negative: bool) -> int:
         return _fail(name, f"not a source checkout: {repo}")
     base = compute_code_digest(root, code_root=repo)
     if negative:
-        # Broken invariant: a digest computed over an empty path list must NOT
-        # equal the real digest (proves the digest actually depends on inputs).
+        # Broken invariant: a digest over a tree without the product code must NOT
+        # equal the real digest (proves the digest actually depends on the code).
         import scripts.eval_runner as er
-        saved = er._GATE_CODE_PATHS
+        saved = er._GATE_TREE_EXCLUDES
         try:
-            er._GATE_CODE_PATHS = []
+            er._GATE_TREE_EXCLUDES = (*saved, "backend")
             empty = compute_code_digest(root, code_root=repo)
         finally:
-            er._GATE_CODE_PATHS = saved
+            er._GATE_TREE_EXCLUDES = saved
         return _teeth(name) if empty != base else _fail(name, "digest ignored its inputs")
-    # Positive: digest is a stable non-empty 16-hex over real inputs.
+    # Positive: digest is a stable non-empty 16-hex over a real code tree.
     again = compute_code_digest(root, code_root=repo)
-    stable = base == again and len(base) == 16 and bool(_GATE_CODE_PATHS)
+    stable = base == again and len(base) == 16 and product_tree_hash(repo) is not None
     return _ok(name) if stable else _fail(name, f"unstable/empty digest base={base} again={again}")
 
 

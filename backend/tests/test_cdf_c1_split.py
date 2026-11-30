@@ -87,8 +87,9 @@ def test_f1b_the_baseline_registers_each_entry_with_what_it_rests_on(cdf_env):
     assert units["cand:cand-aaaa.unit"]["trust"] == "inferred"
     assert units["cand:cand-bbbb.unit"]["trust"] == "inferred"    # no recorded basis: never the user's (I4)
     assert units["cand:cand-cccc.unit"]["trust"] == "external"
-    person = next(u for k, u in units.items() if not k.startswith("cand:"))
-    assert person["trust"] == "user"
+    # written by hand, outside a person's governed edit: unknown origin, never the user's
+    by_hand = next(u for k, u in units.items() if not k.startswith("cand:"))
+    assert (by_hand["origin"], by_hand["trust"]) == ("unknown", "inferred")
     # a unit citing the inferred entry is at most inferred and not external
     from core.ingestion.api_v2 import resolve_evidence
     unit = next(u for u in parse_units(path, root=cdf_env["workspace"]) if u.identity == "cand:cand-aaaa.unit")
@@ -102,7 +103,8 @@ def test_f1b_an_unreadable_store_never_registers_a_cdf_entry_as_the_users():
     cdf = SimpleNamespace(identity="cand:cand-x.unit", taint=None, text="- [guideline] **x** y")
     person = SimpleNamespace(identity="x-hash", taint=None, text="- [guideline] **x** y")
     assert _unit_trust(cdf, None) == "inferred"
-    assert _unit_trust(person, None) == "user"
+    assert _unit_trust(person, None) == "inferred"                  # origin unknown
+    assert _unit_trust(person, None, "person") == "user"            # a person's edit
     assert _unit_trust(cdf, {"cand-x.unit": "measured"}) == "measured"
 
 

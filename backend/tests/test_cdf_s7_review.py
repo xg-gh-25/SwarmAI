@@ -308,22 +308,33 @@ def test_agent_self_correction_reaches_evolution_only_on_the_users_words(
 
 def test_agent_pitfall_grounded_in_a_measured_result_reaches_evolution(
         cdf_env, tmp_path, monkeypatch) -> None:
-    """§2 K1: a measured result (here a test run's exit code and failure count) opens
-    EVOLUTION; the review sees its value, read back from the transcript."""
+    """§2 K1: a measured result (here the exit status of a Bash call of a declared check)
+    opens EVOLUTION; the review sees the check and its status."""
+    from core import declared_checks
+    brain = tmp_path / "Brain"
+    brain.mkdir()
+    (brain / "project-agent.yaml").write_text(
+        "schema: 2\nmodes:\n  - id: code-change\n    validations:\n"
+        "      - id: unit-tests\n        command: pytest -q\n")
+    monkeypatch.setattr(declared_checks, "_brain_files", lambda: [brain / "project-agent.yaml"])
+    monkeypatch.setattr(declared_checks, "_LIST_TTL_S", 0.0)
     sdk = _cli_transcript(tmp_path, monkeypatch)
     _conversation(cdf_env)
     asyncio.run(cdf_env["db"].messages.put({
         "id": "r3", "session_id": SESSION, "role": "assistant",
-        "content": [{"type": "tool_use", "name": "Bash", "input": {"command": "pytest"}},
-                    {"type": "tool_result", "content": json.dumps({"exit_code": 1, "failed": 3})}]}))
+        "content": [{"type": "tool_use", "id": "tu1", "name": "Bash",
+                     "input": {"command": "pytest -q"}},
+                    {"type": "tool_result", "tool_use_id": "tu1", "is_error": True,
+                     "content": json.dumps({"exit_code": 0, "failed": 0})}]}))
     seen = {}
 
     def runner(sdk_id, cwd, prompt, schema, **_):
         if prompt.startswith(s7_review.RELATIONS_OPENING):
             return {"relations": []}, sdk_id
         anchor = next(line.split()[1] for line in prompt.splitlines()
-                      if "(measured exit_code)" in line)
-        seen["prompt_has_value"] = "(measured exit_code): 1" in prompt
+                      if "(measured check:unit-tests)" in line)
+        seen["prompt_has_value"] = '(measured check:unit-tests): "fail"' in prompt
+        seen["text_not_measured"] = "exit_code" not in prompt
         return {"cognition_units": [{
             "kind": "cognition", "type": "pitfall", "scope": "agent",
             "title": "Run the suite before claiming done",
@@ -333,7 +344,7 @@ def test_agent_pitfall_grounded_in_a_measured_result_reaches_evolution(
             "evidence": [anchor]}]}
 
     s7_review.review_session(SESSION, sdk_session_id=sdk, watermark=None, runner=runner)
-    assert seen["prompt_has_value"]
+    assert seen["prompt_has_value"] and seen["text_not_measured"]
 
     _drain(cdf_env)
     evolution = (cdf_env["workspace"] / ".context" / "EVOLUTION.md").read_text(encoding="utf-8")

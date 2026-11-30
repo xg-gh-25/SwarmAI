@@ -14,7 +14,7 @@
   it left what to read to the model. The record is cut into windows of ``WINDOW_CHARS``
   (``s2_session.windows``).
 - Turn one: the agent writes the units (cognition, gap, reference, event), each citing
-  what it rests on (the index's user messages and measured fields, or the record's
+  what it rests on (the index's user messages and declared checks' Bash exit status, or the record's
   items) and, for the user's words, a ``user_quote`` copied verbatim.
 - Turn two, in the same conversation: for each unit, code retrieves the entries it may
   relate to (``relations_v2.candidates``: the closest of the every-turn files and the
@@ -23,7 +23,7 @@
   ``relations_v2.event_entries``) and the agent declares new / same / adds /
   overrides / repeats. A later step of an event already recorded is ``adds`` to it.
   Code only checks those declarations later (pipeline_v2); it never judges them.
-- ``evidence``: the index (user messages in full, labelled by kind; measured fields) and
+- ``evidence``: the index (user messages in full, labelled by kind; declared checks' Bash exit status) and
   the read set; ``_record``: the record, every item with its anchors (the agent's words
   and tool output are citable too; what is cited sets the unit's trust downstream);
   ``build_prompt``; ``review_session``; ``sdk_runner``.
@@ -122,19 +122,13 @@ def session_type(sig: dict[str, Any]) -> str:
 # ── evidence: read set and index ─────────────────────────────────────────────
 
 def measured_from_ref(ref: str, message: dict[str, Any]) -> tuple[str, Any] | None:
-    """(field path, value) of the measured root registered under *ref*, read back from
-    the transcript *message* it came from. The store keeps only the hash, so this is the
-    one way to get the value (ref: ``s2:<message id>#<block>:<type>#field:<path>``)."""
+    """(``check:<id>``, ``pass`` | ``fail``) of the measured root registered under *ref*:
+    a declared check's Bash exit status, which the ref itself carries
+    (``session_inputs.check_ref``); the transcript *message* it came from must exist.
+    None for any other ref."""
     from core import session_inputs
-    try:
-        head, path = str(ref).split("#field:", 1)
-        _message_id, block = head[len(s2_session._S2_REF):].rsplit("#", 1)
-        content = s2_session._blocks(message)[int(block.split(":", 1)[0])][1]
-        value = json.loads(content) if isinstance(content, str) else content
-        fields = dict(session_inputs._measured_fields(value))
-    except (KeyError, ValueError, IndexError, TypeError):
-        return None
-    return (path, fields[path]) if path in fields else None
+    found = session_inputs.parse_check_ref(ref) if message else None
+    return (f"check:{found[0]}", found[1]) if found else None
 
 
 def message_id_of(ref: str) -> str:
@@ -167,7 +161,7 @@ def _measured(session_id: str, rows: list[dict[str, Any]],
 # What the review reads of the agent's side: what it said, the files it changed, and per
 # message which tools it used. Not its thoughts, not a tool call's command or input, not
 # a call's outcome line: what the work concluded is in what the agent said, and the
-# record holds no tool output body; a result's measured fields are read (design
+# record holds no tool output body; a declared check's Bash exit status is read (design
 # 2026-11-02-cdf-extraction-input).
 _UNREAD_BLOCKS = frozenset({"thinking", "redacted_thinking"})
 _TOOL_BLOCKS = frozenset({"tool_use", "tool_result"})
@@ -188,40 +182,37 @@ def _tool_line(blocks: list[dict[str, Any]]) -> dict[str, Any]:
     return line
 
 
-def _measured_result(block: dict[str, Any]) -> dict[str, Any] | None:
-    """A tool result's measured fields (an exit code, a pass or fail count), as the one
-    thing of it the review reads; None when it has none. Shown as a tool result, so it is
-    registered as measured (``session_inputs.record_tool_result``)."""
+def _measured_result(block: dict[str, Any],
+                     calls: dict[str, tuple[str, Any]]) -> dict[str, Any] | None:
+    """The one thing of a tool result the review reads: the exit status of a Bash call
+    of a declared check (``session_inputs.bash_check``, from the result's ``is_error``),
+    registered as measured (``session_inputs.record_tool_result``); None for any other
+    result. Nothing in a result's text is read as a measurement."""
     from core import session_inputs
-    content = block.get("content")
-    if isinstance(content, str):
-        try:
-            content = json.loads(content)
-        except ValueError:
-            return None
-    fields = session_inputs._measured_fields(content)
-    if not fields:
+    found = session_inputs.bash_check(calls.get(str(block.get("tool_use_id") or "")),
+                                      block.get("is_error"))
+    if found is None:
         return None
-    measured: dict[str, Any] = {}
-    for path, value in fields:
-        *parents, leaf = path.split(".")
-        node = measured
-        for name in parents:
-            node = node.setdefault(name, {})
-        node[leaf] = value
-    return {"type": "tool_result", "tool_use_id": block.get("tool_use_id"), "content": measured}
+    check_id, _command, failed = found
+    # the result's own flag rides along: the window's roots are registered from this
+    # view (s2_session.window_roots), and the flag is what makes it a measurement
+    return {"type": "tool_result", "tool_use_id": block.get("tool_use_id"),
+            "is_error": failed,
+            "content": {"check": check_id, "exit": "non-zero" if failed else "0"}}
 
 
 def knowledge_view(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """*rows* as the review reads them, each as ``{id, role, content}`` and nothing of the
     store's own bookkeeping (session, timestamps, model, client ids: measured 2026-11-03
     at three times the size of what the rows said). Shown: the person's messages and what
-    the agent said, whole; the files a turn changed (paths and status); a tool result's
-    measured fields; how a turn ended when it did not complete; per message one line of
+    the agent said, whole; the files a turn changed (paths and status); a declared
+    check's Bash exit status; how a turn ended when it did not complete; per message one line of
     the tools used, consecutive messages that only used tools as one line. Not shown: the
     agent's thoughts, a tool call's command or input, a call's outcome line, the cards the
     app draws (a pipeline stage, deliverables, a dispatch, a permission prompt). A row left
     with nothing to show is not shown."""
+    from core import session_inputs
+    calls = session_inputs.tool_calls(rows)
     out: list[dict[str, Any]] = []
     tools_of: dict[int, list[dict[str, Any]]] = {}    # out index -> the tool blocks it stands for
     for row in rows:
@@ -242,7 +233,7 @@ def knowledge_view(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     for f in block.get("files") or [] if isinstance(f, dict)]})
             elif kind == "turn_outcome" and block.get("ended") not in (None, "completed"):
                 shown.append({k: block[k] for k in ("type", "ended", "subtype") if k in block})
-            elif kind == "tool_result" and (found := _measured_result(block)):
+            elif kind == "tool_result" and (found := _measured_result(block, calls)):
                 measured.append(found)
         last = len(out) - 1
         if not shown and tools and last in tools_of and out[last]["role"] == row.get("role"):
@@ -290,7 +281,7 @@ def evidence(session_id: str, rows: list[dict[str, Any]], input_rows: list[dict[
     agent and tool content (the same ids the record shows as anchors), so the read set is
     everything the review sees after the watermark plus every user root of the session.
     The index lists the user messages (in full, the words a ``user_quote`` is copied from,
-    each labelled by its kind) and the measured fields; the record's own items are cited
+    each labelled by its kind) and the declared checks' Bash exit status; the record's own items are cited
     by their anchors. *lead* and *lead_reply*: the person's last message before *rows* and
     what the agent said after it before *rows*, shown as context only (a window that opens
     with "no" reads what it says no to; a window with no user message reads the request

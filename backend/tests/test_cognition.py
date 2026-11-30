@@ -141,6 +141,12 @@ def test_timeline_not_injected_events_are_separate_units(ws):
 
 
 def test_find_in_timeline_marks_external_and_prints_location(ws, capsys):
+    # external is what CDF's store records for the unit, not its in-file comment
+    from core.ingestion.store import connect_rw
+    conn = connect_rw()
+    conn.execute("INSERT INTO unit_basis(unit_id,basis,recorded_at) "
+                 "VALUES('cand-2.unit','external','2026-10-31T00:00:00+00:00')")
+    conn.close()
     assert knowledge_cli.main(["find", "--in", "timeline", "--query", "wombat fence"], prog="cognition") == 0
     out = capsys.readouterr().out
     assert "[TIMELINE] 1 matching" in out and "TIMELINE.md:" in out and "(external)" in out

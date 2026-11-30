@@ -23,10 +23,7 @@ REPO = Path(__file__).resolve().parents[2]
 def _repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     (root / "backend" / "scripts").mkdir(parents=True)
-    for rel in er._GATE_CODE_PATHS:
-        f = root / rel
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(f"# {rel}\n")
+    (root / "backend" / "scripts" / "eval_runner.py").write_text("# eval_runner\n")
     (root / "backend" / "scripts" / "probe_x.py").write_text("print('X_OK')\n")
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     subprocess.run(["git", "-C", str(root), "add", "."], check=True)

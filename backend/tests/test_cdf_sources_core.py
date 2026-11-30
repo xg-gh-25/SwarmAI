@@ -65,7 +65,8 @@ def test_session_input_registers_roots(monkeypatch, tmp_path):
     assert user in {row["event_id"] for row in rows}
     assert tool in {row["event_id"] for row in rows}
     assert all(row["root_id"] for row in rows)
-    assert {row["trust"] for row in rows} == {"user", "external", "measured"}
+    # a field named exit_code in a tool result's text is not a measurement
+    assert {row["trust"] for row in rows} == {"user", "external"}
     assert not hasattr(session_inputs, "derive_envelope")     # the v1 envelope is gone
 
 

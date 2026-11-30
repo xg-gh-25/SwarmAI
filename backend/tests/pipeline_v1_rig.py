@@ -348,8 +348,14 @@ class Rig:
         return out["state"]
 
     def edit(self, files: dict[str, str]) -> None:
+        """Write *files* into the run's worktree as the agent's Write tool does: a new
+        file is told to git (``git add -N``, core/run_intent) so it is part of the run's
+        change; a path git ignores stays out."""
         assert self.worktree is not None, "no worktree yet: the run is not in a code stage"
         write(self.worktree, files)
+        from core import run_intent
+        for name in files:
+            run_intent.mark_intent(str(self.worktree / name))
 
     def artifact(self, name: str, value: dict) -> str:
         path = self.root / "artifacts" / f"{name}.json"

@@ -7,7 +7,8 @@ What is tested (real CLI and hooks, ``tests/pipeline_v1_rig.py``):
   records ``metric(usage_not_available)`` at DELIVER and Token Cost is WARN with the
   reason, never BLOCK "not measured" (the old REPORT, rendered before REFLECT measured);
 - a run whose test reports no review expert saw (its correctness handout never
-  answered) says so in the conclusion and the test section: "reported by the agent only";
+  answered) says so in the conclusion ("agent-reported", not checked by a review expert)
+  and the test section: "reported by the agent only";
 - a run whose review experts answered says the reports were reviewed instead.
 """
 from __future__ import annotations
@@ -110,7 +111,7 @@ def test_reports_no_expert_saw_are_called_agent_only(rig):
     report = _land(r)
     assert not [e for e in r.events() if e["kind"] == "answer"]
     conclusion = report.splitlines()[2]
-    assert "Test results are reported by the agent only; no review expert checked them" in conclusion, conclusion
+    assert "Test results (agent-reported): not checked by a review expert." in conclusion, conclusion
     assert "## Tests (reported by the agent only: not rerun by the pipeline, not checked by a review expert)" in report, report
 
 

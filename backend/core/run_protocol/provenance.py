@@ -88,9 +88,10 @@ def sync_run_evidence(store: Any, run_dir: str | Path | None = None) -> dict[str
             if verdict is None and answer is not None:
                 verdict = str(answer.get("payload", {}).get("verdict") or "OPEN")
             verdict = verdict or "OPEN"
+            # a review expert's verdict is a model's statement, not a measurement
             verdict_root = register_root(
-                "measured_field", f"{run_id}:{finding_id}:verdict", verdict, "measured",
-                observed_at=event.get("at"))
+                "measured_field", f"{run_id}:{finding_id}:verdict-reported", verdict,
+                "inferred", observed_at=event.get("at"))
             roots[f"run_event:{run_id}:{finding_id}:verdict"] = verdict_root
         elif kind in ("human_answer", "host_answer"):
             # the host's answer (on a Hive, the agent that dispatched the run) has its own
@@ -115,9 +116,12 @@ def sync_run_evidence(store: Any, run_dir: str | Path | None = None) -> dict[str
                 key: payload.get(key) for key in
                 ("stage", "repo", "code_tree", "n_pass", "n_fail", "n_not_run")
             }
+            # the agent's own report of its tests, never a measurement: only a Bash
+            # call's exit status is one (core/declared_checks). The locator names the
+            # trust, so a root registered before (as measured) never conflicts.
             root = register_root(
-                "run_validation", f"{run_id}:{event_id}", _canonical(measured), "measured",
-                observed_at=event.get("at"))
+                "run_validation", f"{run_id}:{event_id}:reported", _canonical(measured),
+                "inferred", observed_at=event.get("at"))
             roots[f"run_event:{run_id}:{event_id}"] = root
         elif kind in {"land", "partial_land"}:
             commits = payload.get("commits") if kind == "land" else payload.get("landed")

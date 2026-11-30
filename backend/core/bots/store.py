@@ -1,8 +1,8 @@
 """The Bots' protected store: what only the person changes (design §3, §6).
 
 Everything here sits under ``<app data>/state/pipeline_agent_audit/bots/``, inside the
-directory the audit write gate already denies to every agent session's writes, moves
-and deletes (``security_hooks.create_audit_marker_write_gate``), next to the Project
+directory the audit write gate already denies to every agent session's file-tool
+writes (``security_hooks.create_audit_marker_write_gate``; Bash is not parsed), next to the Project
 Agent rule records (``project_agent_rules.rules_dir``). An unattended session cannot
 write it either: it has no file-writing tool, and its Bash runs only the allowlist of
 ``core.unattended_gate``. A scheduled job's sandbox writes only the workspace and the

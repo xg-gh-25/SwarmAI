@@ -2915,6 +2915,8 @@ class SessionRouter:
                             record_session_input, session_id, "tool_result",
                             "external", _json.dumps(_block, ensure_ascii=False, default=str),
                             ref=_ref, tool=calls.pop(str(_ref), None) if _ref else None,
+                            is_error=(_block.get("is_error")
+                                      if isinstance(_block, dict) else None),
                         ),
                     )
             except Exception:

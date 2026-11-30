@@ -412,11 +412,12 @@ def test_run_evidence_registers_all_provenance_classes(tmp_path, monkeypatch):
         "SELECT trust FROM evidence_roots WHERE root_kind='run_validation'").fetchone()
     verdict = conn.execute(
         "SELECT trust FROM evidence_roots WHERE locator=?",
-        (f"run_one:{finding['ckey']}:verdict",)).fetchone()
+        (f"run_one:{finding['ckey']}:verdict-reported",)).fetchone()
     conn.close()
     assert human_row["trust"] == "user"
     assert selected["trust"] == "external" and selected["parent_root_ids"] != "[]"
-    assert validation["trust"] == verdict["trust"] == "measured"
+    # the agent's report of its tests and an expert's verdict are not measurements
+    assert validation["trust"] == verdict["trust"] == "inferred"
 
 
 def test_bound_repo_injection_stays_external_and_out_of_per_turn_store(tmp_path, monkeypatch):

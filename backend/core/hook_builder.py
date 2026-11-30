@@ -414,20 +414,14 @@ async def build_hooks(
         "background_command_guard", matcher="Bash",
     )
 
-    # ── PreToolUse: audit-marker write gate (Bash + file tools) ──
-    # ALWAYS: DENY a write, move or delete in state/pipeline_agent_audit (redirects,
-    # write/copy verbs, interpreter code naming it, rm of an ancestor, cd into it;
-    # Write/Edit/MultiEdit/NotebookEdit by resolved path). It holds the review markers
-    # and every pipeline run's event log: a hand edit damages a run (S6-3: the log is
-    # checksummed, not signed, so this is a guard against mistakes). Reads pass.
+    # ── PreToolUse: audit-marker write gate (file tools) ──
+    # ALWAYS: DENY a Write/Edit/MultiEdit/NotebookEdit whose resolved path is in
+    # state/pipeline_agent_audit. It holds the review markers and every pipeline run's
+    # event log: a hand edit damages a run (S6-3: the log is checksummed, not signed, so
+    # this is a guard against mistakes). Bash is not parsed (command text cannot show
+    # what a command writes; a Bash write there is an accepted known limit).
     # Fail-open; SWARM_GATE_FORCE=audit_marker_write_gate lets it through.
-    # In the Bash chain it runs right after background_command_guard and before
-    # session_link_gate and every HITL gate, so a user is never asked to approve a
-    # command this gate would then deny.
     audit_marker_gate = create_audit_marker_write_gate(hook_session_context)
-    registry.register(
-        "PreToolUse", audit_marker_gate, "audit_marker_write_gate", matcher="Bash",
-    )
     registry.register(
         "PreToolUse", audit_marker_gate, "audit_marker_write_gate",
         matcher="Write|Edit|MultiEdit|NotebookEdit",
@@ -626,18 +620,22 @@ async def build_hooks(
     registry.register("PreToolUse", external_gate, "external_approval_gate", no_timeout=True)
     logger.info(f"External-approval gate attached for session_key: {session_key}")
 
-    # ── PreToolUse: governance file gate (every file-writing tool) ──
-    # Denies an agent write to a context file injected into every prompt and stages the
-    # change for the person (core.context_staging); approves with a reminder for the
-    # statutory files. Its own matcher (not None) keeps it OUT of the no-matcher group,
+    # ── PreToolUse: governance file gate (the file tools) ──
+    # Denies an agent file-tool write to a context file injected into every prompt and
+    # stages the change for the person (core.context_staging); approves with a reminder
+    # for the statutory files. Bash is not parsed (command text cannot show what a
+    # command writes; a Bash write is an accepted known limit, git and review diffs are
+    # the fallback). Its own matcher (not None) keeps it OUT of the no-matcher group,
     # where external_approval_gate's no_timeout would give it a 4h wait (Gate-1 B1).
-    # Groups are keyed by the exact matcher string, so it is also NOT in the "Bash"
-    # group with dangerous_command_gate (no_timeout), nor in the
-    # "Bash|Write|Edit|MultiEdit|NotebookEdit" group: it runs solo and guards its own
-    # errors and time (fails closed only for a call naming a protected file). Bash,
-    # MultiEdit and NotebookEdit are included because they reach the same files.
+    # Groups are keyed by the exact matcher string, so the tools are spelled in an order
+    # no other registration uses: "Write|Edit|MultiEdit|NotebookEdit" is already the
+    # group of audit_marker_write_gate, repo_guidance_pre and shared_checkout_pre, and a
+    # chained member is cut at the 5 s chain timeout, below the gate's own 10 s staging
+    # bound. It runs solo and guards its own errors and time (fails closed only for a
+    # call naming a protected file).
     governance_gate = create_governance_file_gate()
-    registry.register("PreToolUse", governance_gate, "governance_file_gate", matcher="Write|Edit|MultiEdit|NotebookEdit|Bash")
+    registry.register("PreToolUse", governance_gate, "governance_file_gate",
+                      matcher="Edit|Write|MultiEdit|NotebookEdit")
     logger.debug("Governance file gate attached (stages protected context-file writes)")
 
     # ── PreToolUse: worktree write gate (pipeline-run-worktree §6.1) ──
@@ -783,6 +781,16 @@ async def build_hooks(
         registry.register("PostToolUse", wwr_post, "work_write_record", matcher=_WWR_MATCHER)
         registry.register("PostToolUseFailure", wwr_post.for_event("PostToolUseFailure"),
                           "work_write_record_failure", matcher=_WWR_MATCHER)
+
+    # ── PostToolUse: run intent (Write) ──
+    # A new file a Write puts in a pipeline run's worktree is marked intent-to-add, so
+    # the run's change (what git was told, run_protocol/git_tree.write_tree) holds it;
+    # a file a shell command creates is left out unless the agent adds it. Never denies,
+    # adds nothing to the context, bounds itself and fails open (core/run_intent.py).
+    if session_context is not None:
+        from core.run_intent import MATCHER as _RI_MATCHER, create_run_intent_hook
+        registry.register("PostToolUse", create_run_intent_hook(), "run_intent",
+                          matcher=_RI_MATCHER)
 
     # ── PostToolUse: batch-independent-calls nudge (all tools) ──
     # Inject-only, never a deny: after a round of tool results, one sentence asks the

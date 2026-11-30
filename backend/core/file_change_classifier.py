@@ -11,8 +11,6 @@ WROTE. So this module owns BOTH parsers again:
   - parse_bash_write_targets: `>`/`>>`, `tee`, `cp/mv DEST`, `sed -i` → the write emit.
   - parse_bash_heredoc_write_candidates: path literals in an interpreter heredoc
     (`python3 - <<'PY' … open(p,'w')`) — CANDIDATES the caller must confirm.
-  - parse_bash_inline_script_write_candidates: the same for an inline `-c`/`-e` script.
-  - parse_bash_link_targets: the paths an `ln` creates or replaces (governance gate only).
   - parse_bash_delete_targets: `rm`, `mv SRC` → the operation=deleted rail-drop emit.
 Both conservative (under-match HARD): a MISSED write/delete just skips one surface;
 a FALSE one pops/removes a phantom row — strictly worse.
@@ -27,8 +25,6 @@ import shlex
 __all__ = [
     "parse_bash_write_targets",
     "parse_bash_heredoc_write_candidates",
-    "parse_bash_inline_script_write_candidates",
-    "parse_bash_link_targets",
     "parse_bash_delete_targets",
 ]
 
@@ -178,9 +174,7 @@ def parse_bash_write_targets(command: str) -> list[str]:
 # appears as a string literal inside the body, so the redirect/token parsers above
 # see nothing. These are CANDIDATES, not proof: a script that reads a.py and writes
 # b.py names both. Callers must confirm (the live emit checks the file's mtime
-# moved). The governance gate denies a candidate that is a protected context file
-# without staging it, so a script that only reads one is refused too: read it with
-# Read or cat instead.
+# moved).
 _INTERP_HEREDOC_RE = re.compile(
     r"(?:^|[\s;&|(/])(?:python[\d.]*|node|ruby|perl)\b[^\n|;&]*?(?<!<)<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1"
 )
@@ -237,91 +231,6 @@ def parse_bash_heredoc_write_candidates(command: str) -> list[str]:
             if len(out) >= _MAX_HEREDOC_CANDIDATES:
                 return out
         i += 1
-    return out
-
-
-# An inline script (`python3 -c "…"`, `node -e "…"`, `perl -e`, `ruby -e`, SwarmAI's
-# `py -c`) hides its write target in a string argument exactly like a heredoc body.
-_INLINE_INTERP_RE = re.compile(r"^(?:.*/)?(?:python[\d.]*|py|node|ruby|perl)$")
-
-
-def parse_bash_inline_script_write_candidates(command: str) -> list[str]:
-    """Path literals of an inline interpreter script (``-c`` / ``-e`` argument) that
-    contains a write call: CANDIDATES like the heredoc ones (a literal the script only
-    reads counts too). Relative literals are returned as written. Pure; never raises
-    (an unparsable command gives [])."""
-    if not command or not any(flag in command for flag in ("-c", "-e")):
-        return []
-    try:
-        lex = shlex.shlex(command, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        tokens = list(lex)
-    except ValueError:
-        return []
-    out: list[str] = []
-    for i, tok in enumerate(tokens):
-        if not _INLINE_INTERP_RE.match(tok):
-            continue
-        for j in range(i + 1, len(tokens) - 1):
-            flag = tokens[j]
-            if flag in _SEGMENT_SEPS:
-                break
-            if not (flag.startswith("-") and not flag.startswith("--")
-                    and flag[-1:] in ("c", "e")):
-                continue
-            body = tokens[j + 1]
-            if not _BODY_WRITE_OP_RE.search(body):
-                break
-            for lit in _PATH_LITERAL_RE.findall(body):
-                if lit not in out:
-                    out.append(lit)
-                if len(out) >= _MAX_HEREDOC_CANDIDATES:
-                    return out
-            break
-    return out
-
-
-def parse_bash_link_targets(command: str) -> list[str]:
-    """Paths an ``ln`` command creates or replaces (``ln [-sf] SRC LINK``, ``ln SRC...
-    DIR``, ``ln -t DIR SRC...``): the last argument, and ``DIR/<basename of SRC>`` for
-    each source in case it is a directory (no I/O here, so both are CANDIDATES). Not
-    used for Canvas surfacing; the governance gate reads them because ``ln -sf`` over a
-    file replaces it. Pure; never raises."""
-    if not command or "ln" not in command:
-        return []
-    try:
-        lex = shlex.shlex(command, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        tokens = _drop_redirections(list(lex))
-    except ValueError:
-        return []
-    out: list[str] = []
-    seg: list[str] = []
-    for tok in tokens + [";"]:
-        if tok not in _SEGMENT_SEPS:
-            seg.append(tok)
-            continue
-        if seg and seg[0] == "ln":
-            args, target_dir, skip = [], "", False
-            for i, a in enumerate(seg[1:], start=1):
-                if skip:
-                    skip = False
-                    continue
-                if a in ("-t", "--target-directory"):
-                    target_dir = seg[i + 1] if i + 1 < len(seg) else ""
-                    skip = True
-                elif a.startswith("--target-directory="):
-                    target_dir = a.split("=", 1)[1]
-                elif not a.startswith("-"):
-                    args.append(a)
-            srcs, dest = (args, target_dir) if target_dir else (args[:-1], args[-1] if len(args) >= 2 else "")
-            found = ([dest] if dest and not target_dir else []) + [
-                dest.rstrip("/") + "/" + s.rstrip("/").rsplit("/", 1)[-1] for s in srcs if dest]
-            for t in found:
-                c = _clean_target(t)
-                if c and c not in out:
-                    out.append(c)
-        seg = []
     return out
 
 

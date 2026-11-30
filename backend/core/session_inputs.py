@@ -1,15 +1,21 @@
 """Append-only provenance ledger for content entering a session.
 
 - ``record_session_input`` stores one immutable input event and its evidence root.
-- ``record_tool_result`` splits allowlisted measurements from untrusted tool text, and
-  records in the row's kind whether the result is explicitly third-party content.
+- ``record_tool_result`` records untrusted tool text, the row's kind saying whether the
+  result is explicitly third-party content, and a measurement only for the exit status
+  of a Bash call of a declared check (``core.declared_checks``).
 - ``third_party_tool`` says from a tool's name and input alone whether its result is
   explicitly third-party; ``tool_result_third_party`` reads it back for ledger rows.
 - ``session_input_ids`` returns the persisted ledger carried into lifecycle hooks.
 - ``user_authored_text`` verifies and returns only a person's authored message text.
 
 Every tool result is registered the same way whatever its tool (root kind ``tool_text``,
-trust ``external``). What the ledger adds is a fact for one question, where a TIMELINE
+trust ``external``). Nothing in a result's text is ever a measurement: a field named
+``exit_code`` or ``passed`` in a WebFetch, an MCP result or an ``echo`` is text. The one
+measured root a result adds is the exit status of a Bash call itself (its ``is_error``
+flag, set by the CLI, with the call's command), when the command is a check a Brain
+declares (``declared_checks.check_of``): ``measured_field`` under the ref
+``<ref>#check:<check id>:<pass|fail>``. What the ledger adds is a fact for one question, where a TIMELINE
 event goes (pipeline_v2, writer): whether the result is explicitly third-party content.
 It is decided from the tool's name and, for a Read / Grep / Glob, the resolved path only:
 WebFetch, WebSearch, any MCP tool (``mcp__*``), and a Read (or a search) of a path under
@@ -39,12 +45,6 @@ Trust = Literal["user", "external", "agent", "measured"]
 
 def _db_path():
     return get_app_data_dir() / "data.db"
-
-
-_MEASURED_KEYS = frozenset({
-    "exit_code", "returncode", "passed", "failed", "pass_count", "fail_count",
-    "n_pass", "n_fail", "n_not_run", "duration", "duration_ms", "duration_seconds",
-})
 
 
 def _canonical(value: Any) -> str:
@@ -90,17 +90,35 @@ def _record_one(session_id: str, kind: str, trust: Trust, content: Any, *,
     return event_id
 
 
-def _measured_fields(value: Any, path: tuple[str, ...] = ()) -> list[tuple[str, Any]]:
-    rows: list[tuple[str, Any]] = []
-    if isinstance(value, Mapping):
-        for key, item in value.items():
-            child = (*path, str(key))
-            if isinstance(item, Mapping):
-                rows.extend(_measured_fields(item, child))
-            elif str(key).lower() in _MEASURED_KEYS or (path and path[0].lower() == "health"):
-                if item is None or isinstance(item, (bool, int, float, str)):
-                    rows.append((".".join(child), item))
-    return rows
+CHECK_REF = "#check:"
+
+
+def check_ref(ref: str | None, check_id: str, failed: bool) -> str:
+    """The ref of a declared check's measured root: the check and its exit status are in
+    the ref, which the system writes (the ledger keeps only a hash of the content)."""
+    return f"{ref or 'tool_result'}{CHECK_REF}{check_id}:{'fail' if failed else 'pass'}"
+
+
+def parse_check_ref(ref: str) -> tuple[str, str] | None:
+    """``(check id, "pass" | "fail")`` of a ``check_ref``, or None."""
+    _head, sep, tail = str(ref).rpartition(CHECK_REF)
+    check_id, colon, status = tail.rpartition(":")
+    if not sep or not colon or not check_id or status not in ("pass", "fail"):
+        return None
+    return check_id, status
+
+
+def bash_check(tool: tuple[str | None, Any] | None, is_error: Any) -> tuple[str, str, bool] | None:
+    """``(check id, command, failed)`` when *tool* is a Bash call of a declared check and
+    its exit status (*is_error*, the tool_result's flag) is known; else None."""
+    if tool is None or str(tool[0] or "") != "Bash" or not isinstance(is_error, bool):
+        return None
+    command = tool[1].get("command") if isinstance(tool[1], Mapping) else tool[1]
+    if not isinstance(command, str):
+        return None
+    from core.declared_checks import check_of
+    check_id = check_of(command)
+    return (check_id, command, is_error) if check_id else None
 
 
 # The ledger kind of a tool result says whether it is explicitly third-party content:
@@ -185,29 +203,30 @@ def third_party_tool(name: str | None,
 
 
 def record_tool_result(session_id: str, content: Any, *, ref: str | None = None,
-                       tool: tuple[str | None, Any] | None = None) -> tuple[str, ...]:
-    """Record external tool text plus one measured root per allowlisted structured field.
+                       tool: tuple[str | None, Any] | None = None,
+                       is_error: bool | None = None) -> tuple[str, ...]:
+    """Record a tool result as external text, plus one measured root when it is the
+    result of a Bash call of a declared check (``bash_check``).
 
-    *tool*: ``(name, input or file path)`` of the call this result answers, when known;
-    the row's kind then says whether the result is explicitly third-party
+    *tool*: ``(name, input or display object)`` of the call this result answers, when
+    known; the row's kind then says whether the result is explicitly third-party
     (``third_party_tool``; one it cannot tell keeps the kind ``tool_result``). The root is
-    registered the same either way."""
+    registered the same either way. *is_error*: the tool_result's own flag (the CLI's
+    exit status of the call), never read from the result's text."""
     text = content if isinstance(content, str) else _canonical(content)
     kind = TOOL_RESULT_UNKNOWN
     answer = third_party_tool(tool[0], tool[1]) if tool is not None else None
     if answer is not None:
         kind = TOOL_RESULT_THIRD_PARTY if answer else TOOL_RESULT_NOT_THIRD_PARTY
     event_ids = [_record_one(session_id, kind, "external", text, ref=ref)]
-    structured = content
-    if isinstance(content, str):
-        try:
-            structured = json.loads(content)
-        except (TypeError, ValueError):
-            structured = None
-    for path, value in _measured_fields(structured):
+    found = bash_check(tool, is_error)
+    if found is not None:
+        check_id, command, failed = found
         event_ids.append(_record_one(
-            session_id, "measured_field", "measured", _canonical(value),
-            ref=f"{ref or 'tool_result'}#field:{path}",
+            session_id, "measured_field", "measured",
+            _canonical({"tool": "Bash", "check": check_id, "command": command,
+                        "exit": "non-zero" if failed else "0"}),
+            ref=check_ref(ref, check_id, failed),
         ))
     return tuple(event_ids)
 
@@ -220,11 +239,14 @@ def record_session_input(
     *,
     ref: str | None = None,
     tool: tuple[str | None, Any] | None = None,
+    is_error: bool | None = None,
 ) -> str:
     """Append one immutable input, register its root, and return the primary event id.
-    *tool*: for a ``tool_result``, the call it answers (``record_tool_result``)."""
+    *tool*, *is_error*: for a ``tool_result``, the call it answers and the result's own
+    error flag (``record_tool_result``)."""
     if kind == "tool_result":
-        return record_tool_result(session_id, content, ref=ref, tool=tool)[0]
+        return record_tool_result(session_id, content, ref=ref, tool=tool,
+                                  is_error=is_error)[0]
     return _record_one(session_id, kind, trust, content, ref=ref)
 
 

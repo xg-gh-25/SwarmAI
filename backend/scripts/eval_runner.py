@@ -103,63 +103,68 @@ def _eval_history_dir(root: Path) -> Path:
 
 # ─── Git-Bound Gate: code_digest + bvt (run_69b1c644 Cycle 4) ──────────────────
 
-# Eval-relevant paths the gate's freshness binds to. Scoped (NOT all of backend/)
-# so unrelated churn doesn't make the gate perpetually stale (Gate-1 #2). The
-# golden set files (the product set + the workspace's private set) are hashed
-# separately. git-ls-tree respects .gitignore by construction
-# and is O(1) subprocess vs hashing GBs of artifacts (Gate-1 #1).
-_GATE_CODE_PATHS = [
-    "backend/scripts/eval_runner.py",
-    "backend/scripts/ci_eval_gate.py",
-    "backend/scripts/scenario_runner.py",
-    "backend/core/eval_service.py",
-    "backend/core/golden_set_store.py",
-    # the release decision and the tier rules it reads (run_85e81059 security review)
-    "backend/core/eval_release.py",
-    "backend/scripts/golden_case_validator.py",
-]
-# Eval's own inputs beyond the machinery above: the probes the cases run (a weakened
-# probe must make the report stale) and the shipped fixture workspace the offline
-# cases run in. Globs, so a new probe or fixture file is covered without editing this.
-_GATE_INPUT_GLOBS = ("backend/scripts/*probe*.py", "backend/templates/eval/fixtures/**/*")
-# the same set as git pathspecs (git's default pathspec: a directory takes all under it)
-_GATE_INPUT_PATHSPECS = ("backend/scripts/*probe*.py", "backend/templates/eval/fixtures/")
+# The gate's freshness binds to the PRODUCT code tree: the git tree of every tracked
+# file of the checkout, as it is on disk (tracked files' working-tree content), without
+# the documentation tree. Any product change (backend, desktop, hive, scripts, skills,
+# context files, tests) makes a report stale; an edit under docs/ does not. Untracked
+# files are not part of it (a scratch file or an editor swap file would otherwise make
+# every report stale); a new file counts once it is added to git. The golden set files
+# (the product set + the workspace's private set) are hashed separately.
+_GATE_TREE_EXCLUDES: tuple[str, ...] = ("docs",)
 
 
-def _gate_input_files(code_root: Path) -> list[str]:
-    """Every path compute_code_digest hashes, repo-relative, sorted and unique.
+def product_tree_hash(code_root: Path, excludes: tuple[str, ...] | None = None) -> str | None:
+    """The git tree id of *code_root*'s tracked files (those in its index) as they are
+    on disk, without the *excludes* prefixes (default ``_GATE_TREE_EXCLUDES``). Computed
+    in a private copy of the index (``GIT_INDEX_FILE``): the checkout's own index, files
+    and refs are never touched. None when *code_root* is not a git checkout or git
+    fails."""
+    import os
+    import shutil
+    import tempfile
 
-    The globs take git-tracked files only: an untracked file there (a Finder
-    ``.DS_Store``, an editor swap file, a scratch probe) would change the digest
-    between the eval run and the gate and leave every report stale. Outside a git
-    checkout, the glob without dot-files and ``__pycache__``."""
-    rels = set(_GATE_CODE_PATHS)
+    excludes = _GATE_TREE_EXCLUDES if excludes is None else excludes
+    fd, index = tempfile.mkstemp(prefix="eval-gate-index-")
+    os.close(fd)
+    env = {**os.environ, "GIT_INDEX_FILE": index}
+
+    def git(*args: str, private: bool = True) -> str:
+        return subprocess.run(["git", "-C", str(code_root), *args],
+                              env=env if private else None, check=True,
+                              capture_output=True, timeout=60).stdout.decode().strip()
     try:
-        out = subprocess.run(["git", "-C", str(code_root), "ls-files", "-z", "--",
-                              *_GATE_INPUT_PATHSPECS], capture_output=True, timeout=10, check=True)
-        rels.update(r for r in out.stdout.decode("utf-8", "replace").split("\0") if r)
+        real = Path(code_root) / git("rev-parse", "--git-path", "index", private=False)
+        if real.is_file():
+            # copy2: the copy keeps the index's own mtime, the one git compares with
+            # each entry's to treat a "racily clean" file as changed
+            shutil.copy2(real, index)
+        else:
+            os.unlink(index)
+            git("read-tree", "--empty")
+        git("add", "-u")       # no pathspec: "." errors when nothing is tracked
+        for prefix in excludes:
+            git("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", prefix)
+        tree = git("write-tree")
+        return tree if len(tree) == 40 else None
     except (OSError, subprocess.SubprocessError):
-        for pattern in _GATE_INPUT_GLOBS:
-            for p in code_root.glob(pattern):
-                parts = p.relative_to(code_root).parts
-                if p.is_file() and "__pycache__" not in parts and not any(
-                        x.startswith(".") for x in parts):
-                    rels.add(str(p.relative_to(code_root)))
-    return sorted(rels)
+        return None
+    finally:
+        try:
+            os.unlink(index)
+        except FileNotFoundError:
+            pass
 
 
 def gate_input_hashes(code_root: Path) -> list[str]:
-    """``<rel>:<sha256>`` for every file compute_code_digest binds to (``<rel>:MISSING``
-    for one that is not there), in a fixed order."""
-    import hashlib
-
-    parts: list[str] = []
-    for rel in _gate_input_files(code_root):
-        try:
-            parts.append(f"{rel}:{hashlib.sha256((code_root / rel).read_bytes()).hexdigest()}")
-        except Exception:
-            parts.append(f"{rel}:MISSING")
-    return parts
+    """What compute_code_digest binds to besides the golden sets: ``tree:<git tree id>``
+    of the product code (``product_tree_hash``). Outside a git checkout the tree cannot
+    be computed and the part is a fresh random marker, so no report can match it: the
+    gate then reports stale rather than passing on code it cannot see."""
+    tree = product_tree_hash(code_root)
+    if tree is None:
+        import uuid
+        return [f"tree:UNAVAILABLE:{uuid.uuid4().hex}"]
+    return [f"tree:{tree}"]
 
 
 def _gate_manifest_path() -> Path:
@@ -242,16 +247,14 @@ _GATE_ELIGIBLE_EVALUATORS = frozenset(
 
 
 def compute_code_digest(root: Path, code_root: Path | None = None) -> str:
-    """SHA-256 of eval-relevant code + the golden set files, hashing WORKING-TREE
-    content (the bytes on disk that eval actually ran against — Gate-1: git HEAD
-    sees only committed, the index only staged; neither reflects unstaged edits).
-
-    Binds the gate to its INPUTS, not to HEAD — so committing the eval report (an
-    unrelated tracked file) does NOT change the digest, while editing eval code or
-    a golden set file DOES. code_root defaults to the checkout this module is in (where
-    backend/ lives), or in a packaged daemon to the build-time manifest (_code_part);
-    pass it explicitly in tests. Missing files hash as a marker rather than crashing
-    (gate degrades to 'cannot verify' not exception)."""
+    """SHA-256 of the product code tree + the golden set files. The tree is the git tree
+    of the checkout's tracked files with their WORKING-TREE content (the bytes eval
+    actually ran against: git HEAD sees only committed, the index only staged), the
+    docs/ tree left out (``product_tree_hash``): any product change makes a report
+    stale, a documentation edit does not. code_root defaults to the checkout this module
+    is in (where backend/ lives), or in a packaged daemon to the build-time manifest
+    (_code_part); pass it explicitly in tests. A missing golden set hashes as a marker
+    rather than crashing."""
     import hashlib
 
     parts: list[str] = _code_part(code_root)
@@ -2254,8 +2257,8 @@ def write_run(run_result: dict, root: Path) -> Path:
     hist_dir = _eval_history_dir(root)
     trigger = run_result["triggered_by"]
     # Include time to avoid same-day overwrite collisions (Gate-2 H2). Matches
-    # eval_service's {date}_{time}_{trigger} format so _latest_report sorting is
-    # consistent across both writers.
+    # eval_service's {date}_{time}_{trigger} format, so both writers' files read in
+    # time order for a person; the release gate orders by nothing a report says.
     date = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     filename = f"{date}_{trigger}.json"
     path = hist_dir / filename

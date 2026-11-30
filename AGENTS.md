@@ -239,12 +239,14 @@ implementations in `security_hooks.py`). By category:
    Pipeline v1 decision card is recorded there as the run's `human_answer` — the agent's CLI
    has no answer command (`docs/design/pipeline-v1-human-loop.md`).
 4. **Scope + commit discipline** — `skill_access_checker` (Skill), `governance_file_gate`
-   (Write|Edit|MultiEdit|NotebookEdit|Bash: an agent write to a context file injected into
-   every prompt, any `CONTEXT_FILES` name in a `.context/` directory, is denied and staged
-   for the person to adopt from Needs You (`core/context_staging.py`); so is one to the
-   system-file templates the running daemon copies from (`live_templates_dir`), never
+   (Write|Edit|MultiEdit|NotebookEdit: an agent file-tool write to a context file injected
+   into every prompt, any `CONTEXT_FILES` name in a `.context/` directory, is denied and
+   staged for the person to adopt from Needs You (`core/context_staging.py`); so is one to
+   the system-file templates the running daemon copies from (`live_templates_dir`), never
    adoptable there; the `backend/context` templates of any other checkout are source and,
-   with the pipeline cards, get a reminder), the `commit_gate` group (Bash, registered before
+   with the pipeline cards, get a reminder; Bash is not parsed, a Bash write is a known
+   limit: git and review diffs are the fallback for the repo files, none for the
+   untracked workspace `.context` files), the `commit_gate` group (Bash, registered before
    `dangerous_command_gate`, members in order): `run_amend_gate` (in this session's active run,
    denies `git commit --amend` and points at the run's own landing (`pipeline-v1 land --message`) instead of letting
    `dangerous_command_gate` park the run on an approval prompt), `active_run_commit_gate` (the run's own logged
@@ -261,14 +263,13 @@ implementations in `security_hooks.py`). By category:
    logged one (its contract's session, then each `owner_transfer`), never run.json; a
    prewarmed subprocess that has no `SWARM_APP_SESSION_ID` gets this session's id from
    `run_owner_gate`, which puts it before the one `pipeline_v1` call it binds.
-   `audit_marker_write_gate` (Bash and Write|Edit|MultiEdit|NotebookEdit, always on, right after
-   `background_command_guard`, ahead of every HITL gate): denies writes, moves or deletes in
-   `state/pipeline_agent_audit`, which holds the review markers and every run's event log. Since
-   S6-3 that log is append-only with a checksum per record, not signed (design
+   `audit_marker_write_gate` (Write|Edit|MultiEdit|NotebookEdit, always on): denies a file-tool
+   write in `state/pipeline_agent_audit`, which holds the review markers and every run's event
+   log. Since S6-3 that log is append-only with a checksum per record, not signed (design
    `docs/design/2026-10-24-swarmai-usable-by-anyone.md` §3.3.5): a torn last line is dropped, a
    damaged record stops the run for a person. The gate guards against mistakes and can be forced.
-   It denies only what writes: a `cd` into the directory, and interpreter code that only reads
-   it, pass.
+   Bash is not parsed: the checksum is keyless, so command parsing protected nothing real, and
+   a Bash write there is a known limit.
    Per-run worktrees (`docs/design/pipeline-run-worktree.md`; every run gets them and nothing
    turns them off: S6-5 removed the shared mode, where a run edited the main checkout, and
    `$SWARM_WORKTREE_MODE`): `run_owner_gate`

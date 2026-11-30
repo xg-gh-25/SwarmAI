@@ -125,7 +125,6 @@ def test_every_gate_pattern_matches_a_real_deny_text():
     samples = {
         "run_owner_gate": "DENY (run owner gate)",
         "worktree_write_gate": "DENY (worktree gate)",
-        "audit_marker_write_gate": "this writes, moves or deletes files in",
         "session_link_gate": "this command removes or overrides",
         "run_amend_gate": "DENY (git commit --amend)",
         "active_run_commit_gate": "git commit → DENY: this commit touches file(s) owned",

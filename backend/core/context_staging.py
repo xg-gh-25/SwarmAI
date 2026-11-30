@@ -3,10 +3,10 @@ is staged for the person, never written by the agent's own tool call.
 
 Why: the governed context files are injected whole into every system prompt. Text an
 agent reads (a web page, MCP output, a mail, a Hive result) can carry an instruction
-such as "add this rule to your steering file"; if the agent's Edit, Write or Bash could
+such as "add this rule to your steering file"; if the agent's Edit or Write could
 write the file, that rule would ride in every later prompt. Learning goes through CDF
 (``ingest submit``: evidence checked, secrets and injections scanned, one writer). A
-direct agent write is refused by ``security_hooks.create_governance_file_gate``
+direct agent file-tool write is refused by ``security_hooks.create_governance_file_gate``
 (PreToolUse), which calls ``stage`` here; the change takes effect only if the person
 adopts it. The person's own editor saves never pass through a PreToolUse hook, and the
 backend's writers (CDF, ``governed_edit``) write in the daemon, so neither is affected.
@@ -30,8 +30,9 @@ A staged record (``<data dir>/state/context-staged/<id>.json``) holds the propos
   ``replace_all``);
 - ``write``: the whole new content, adopted only while the file still has the
   revision it had when staged;
-- ``bash``: the command, shown for the person and never run (its result is unknown
-  without running it): discard only.
+- ``bash``: a shell command, written only by an earlier version that staged Bash
+  writes (nothing stages one now). One still on disk is shown for the person and never
+  run (its result is unknown without running it): discard only.
 
 ``adopt`` writes a governed file (``ingestion.materializer.is_governed``) through
 ``governed_edit.apply_user_edit`` (journaled, archived, guarded) and any other protected
@@ -49,17 +50,17 @@ itself, so it is what adopt applies). A record is read back only when ``stage`` 
 have written it (``_checked``: its id is the digest of its kind, path and payload, the
 path is a protected file; the name, location and adoptable shown or used are derived
 again), because the folder is writable by the agent. ``routers/context_staging`` exposes the same adopt/discard for a
-Needs You button. The agent has no adopt command: the CLI below only reads, and the
-gate refuses a Bash command that calls adopt or discard here or on the route.
+Needs You button. The agent has no adopt command: the CLI below only reads.
 
-Known limits: the Bash parsers see literal targets only, so a path assembled at runtime
-(a variable, a command substitution, a script file) is not caught; neither are shell
-writers they do not parse (``ln``, ``dd of=``, ``install``, ``rsync``, ``perl -i``,
-``git checkout -- <file>``), nor a ``cp``, ``mv``, ``rsync`` or ``tar -C`` whose
-destination is the protected folder rather than the file. Edit, MultiEdit and Write are
-fully covered. Arbitrary code the agent runs can write any file. The
-daemon has no person-versus-agent authentication, so a call to the route assembled
-from parts is not refused either.
+Known limits: Edit, MultiEdit and Write are covered; Bash writes are not staged. The
+gate decides only from the file tool's path, never from command text an agent can
+write (which cannot show ``cp DIR``, rsync, dd, ``$VAR`` or a script), so a shell
+command, and any code the agent runs, can write a protected file or call adopt here
+or on the route. That is an accepted known limit: for the repo's protected files
+(templates, stage cards, gate prompts) git and review diffs are the fallback; a
+workspace ``.context`` file is not git-tracked, so a Bash write there has none. The
+daemon has no person-versus-agent authentication (an adopt the agent calls is not told
+from the person's; caller credentials are a separate change).
 
 CLI (read-only): ``python -m core.context_staging {list,show ID,card ID...}``.
 """
@@ -86,6 +87,7 @@ logger = logging.getLogger(__name__)
 
 KIND_EDIT = "edit"
 KIND_WRITE = "write"
+#: a record only an earlier version wrote (it staged Bash writes); read, shown, never adopted
 KIND_BASH = "bash"
 PENDING = "pending"
 ADOPTED = "adopted"
@@ -388,7 +390,8 @@ def stage(path: str, name: str, location: str, tool_name: str, tool_input: dict[
           *, session_id: str = "") -> dict[str, Any]:
     """Record one proposed change of the protected file *path* (its real path) and return
     the record; the same proposal while it is pending returns the existing record.
-    StagedEditInvalid when an Edit does not apply to the file as it is."""
+    StagedEditInvalid when an Edit does not apply to the file as it is, or for any tool
+    but Edit, MultiEdit or Write (a Bash command is not staged)."""
     current = _read(path)
     if tool_name in ("Edit", "MultiEdit"):
         kind = KIND_EDIT
@@ -404,9 +407,6 @@ def stage(path: str, name: str, location: str, tool_name: str, tool_input: dict[
         if not isinstance(content, str):
             raise StagedEditInvalid("content must be text")
         payload = {"content": content}
-    elif tool_name == "Bash":
-        kind = KIND_BASH
-        payload = {"command": str(tool_input.get("command") or "")}
     else:
         raise StagedEditInvalid(f"{tool_name} cannot be staged")
     record_id = _record_id(kind, path, payload)

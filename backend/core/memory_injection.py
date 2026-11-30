@@ -8,7 +8,8 @@
 - ``select_timeline`` admits complete month summaries (current and previous month),
   counted on the text the prompt shows; events are read from the file (design
   docs/design/2026-10-31-continue-lookback-todo.md D3).
-- Nothing slices, shortens, or rewrites semantic content.
+- Nothing slices, shortens, or rewrites semantic content. A unit CDF's store records as
+  external is shown inside an UNTRUSTED fence (``core.ingestion.untrusted_fence``).
 """
 from __future__ import annotations
 
@@ -148,7 +149,8 @@ _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 def _shown(text: str) -> str:
     """*text* as the prompt shows it: metadata comments and the blank lines they
-    leave removed."""
+    leave removed. A unit from an external source is fenced before this by the caller
+    (``untrusted_fence``, read from the store, not from these comments)."""
     cleaned = _HTML_COMMENT_RE.sub("", text)
     return "\n".join(line for line in cleaned.splitlines() if line.strip()).strip()
 
@@ -162,7 +164,8 @@ def _utc_datetime(value: datetime | date | None) -> datetime:
 
 
 def _prompt_form(text: str) -> str:
-    """Return the bytes the loader would expose after removing private metadata."""
+    """Return the bytes the loader would expose after removing private metadata. The
+    caller fences the external units first (``untrusted_fence.fence``)."""
     cleaned = _HTML_COMMENT_RE.sub("", text).strip()
     lines = cleaned.split("\n", 1)
     if lines and lines[0].strip().startswith("# ") and not lines[0].strip().startswith("## "):
@@ -181,13 +184,16 @@ def select_context_file(
     (design 2026-10-30-cdf-agent-decides D11: value first; what is in a main file is the
     valid set, kept lean by the agent's same / adds / overrides declarations, so nothing
     is chosen by a score or cut to a budget). Only the private metadata comments are
-    removed. Which units were carried is recorded once per file version (recall's
-    "outside the prompt" leg reads it)."""
+    removed, after each unit CDF's store records as external is put in an UNTRUSTED
+    fence (``core.ingestion.untrusted_fence``: the store decides, never the comment).
+    Which units were carried is recorded once per file version (recall's "outside the
+    prompt" leg reads it)."""
     path = Path(path)
     if path.name not in {"MEMORY.md", "EVOLUTION.md"} or not path.is_file():
         return Selection("", 0, 0)
     raw = path.read_bytes()
-    text = _prompt_form(raw.decode("utf-8"))
+    from core.ingestion.untrusted_fence import fence
+    text = _prompt_form(fence(raw.decode("utf-8"), path.name))
     file_hash = hashlib.sha256(raw).hexdigest()
     file_path = str(path.resolve(strict=False))
     from core.ingestion import standing
@@ -269,8 +275,11 @@ def select_timeline(
         if unit.section == month and _is_month_summary(unit.text)
     ]
     events = sum(1 for unit in units if not _is_month_summary(unit.text))
-    # counted on what the prompt shows: the loader strips the metadata comments
-    ordered = [_shown(unit.text) for unit in summaries]
+    # counted on what the prompt shows: the loader strips the metadata comments, after
+    # the units the store records as external are fenced (one store query for all)
+    from core.ingestion.untrusted_fence import fence_many
+    ordered = [_shown(text) for text in fence_many([(unit.text, timeline.name)
+                                                    for unit in summaries])]
     selected = _admit([text for text in ordered if text], budget, estimate)
     notes = []
     if selected.omitted:

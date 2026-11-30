@@ -54,7 +54,7 @@ REVIEW and Gate-0 return handouts. Dispatch exactly the returned handouts in one
 
 ## Tests and landing
 
-The pipeline does not run or watch tests: test with the repo's own commands in the run's worktree. BUILD and TEST each end with a validation report (shape: the BUILD card); the engine records it on the tree it computes for that worktree, never a tree you give. Eval and production build/deploy stay outside the run. Landing, human `run-land` and recovery: the DELIVER card. REFLECT completion: the REFLECT card.
+The pipeline does not run or watch tests: test with the repo's own commands in the run's worktree. The run's change is what git is told: a new file the Write tool creates is added for you; one a command creates needs `git add`, or it is left out of the landing (the REPORT names it). BUILD and TEST each end with a validation report (shape: the BUILD card); the engine records it on the tree it computes for that worktree, never a tree you give. Eval and production build/deploy stay outside the run. Landing, human `run-land` and recovery: the DELIVER card. REFLECT completion: the REFLECT card.
 
 ## Human boundary
 

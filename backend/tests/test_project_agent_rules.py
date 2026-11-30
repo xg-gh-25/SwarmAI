@@ -169,10 +169,9 @@ def test_the_record_directory_is_protected(tmp_path, monkeypatch):
         out = asyncio.run(gate({"tool_name": tool, "tool_input": tool_input, "cwd": str(tmp_path)}, "t", None))
         return (out or {}).get("hookSpecificOutput", {}).get("permissionDecision")
 
-    assert decision("Bash", {"command": f"echo '{{\"key\": \"x\"}}' >> {target}"}) == "deny"
-    assert decision("Bash", {"command": f"rm {target}"}) == "deny"
     assert decision("Write", {"file_path": str(target), "content": "{}"}) == "deny"
-    assert decision("Bash", {"command": f"cat {target}"}) != "deny"
+    assert decision("Edit", {"file_path": str(target), "old_string": "a", "new_string": "b"}) == "deny"
+    assert decision("Read", {"file_path": str(target)}) != "deny"
 
 
 def test_a_redraft_keeps_rules_even_one_added_while_it_was_built(tmp_path, monkeypatch):

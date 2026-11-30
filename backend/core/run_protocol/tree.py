@@ -63,9 +63,10 @@ def build_code_trees(
     """Build every repo's code tree, excluding this run's delivery path.
 
     ``write_tree(root, excludes, overlays)`` must behave like a temporary git index:
-    add the complete worktree, exclude every listed repo-relative path, overlay the
-    supplied bytes, then return ``git write-tree``. No caller may substitute a diff or
-    the tracked-file set because untracked, non-ignored files belong to code_tree.
+    the worktree's index with its tracked files as on disk (what git was told; an
+    untracked file nobody added is not part of the change), exclude every listed
+    repo-relative path, overlay the supplied bytes, then return ``git write-tree``. No
+    caller may substitute a diff for it.
     """
     reserved = report_path(run_id).rsplit("/", 1)[0] + "/"
     items = {name: list_reserved(root, reserved) for name, root in _repos(repos)}

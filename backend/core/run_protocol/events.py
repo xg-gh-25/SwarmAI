@@ -308,8 +308,8 @@ EVENT_SPECS: dict[str, EventSpec] = {
                     # metric(cap_exceeded.<cap>): a count cap of the run was hit (F18);
                     # metric(usage_not_available): why the run's usage was not measured
                     # metric(delivery_untracked): files_blob = blob of {repo: paths} of
-                    # the untracked, non-ignored worktree files a landing's code tree took
-                    # in (a blob: a path list can pass the event line limit); landing =
+                    # the untracked, non-ignored worktree files a landing's code tree left
+                    # out (a blob: a path list can pass the event line limit); landing =
                     # that landing's request_id or stage_attempt_event_id
                     {"cap": str, "reason": str, "files_blob": str, "landing": str}),
     "turn": _spec("cli", ("payload.message_id",), None, {"message_id": str}),

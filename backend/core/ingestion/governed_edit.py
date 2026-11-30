@@ -265,6 +265,9 @@ def apply_user_edit(path: Path, new_bytes: bytes | None, *, expected_revision: s
                 "delete": new_bytes is None,
                 "invalidate_anchors": _baseline_anchors(target) + _related_anchors(conn, target),
                 "actor": actor,
+                # what the file held on disk just before this edit: a person's edit
+                # introduces only the units that are not already there (writer origin)
+                "units_before": _unit_identities(target),
             }
             plan = _insert_user_plan(
                 conn, op_id=op_id, path=target, before_hash=before,
@@ -286,6 +289,19 @@ def apply_user_edit(path: Path, new_bytes: bytes | None, *, expected_revision: s
         return revision_of(target)
     finally:
         conn.close()
+
+
+def _unit_identities(path: Path) -> list[str]:
+    """The identities of the units *path* holds now ([] when it does not exist or cannot
+    be parsed)."""
+    if not path.is_file():
+        return []
+    try:
+        from .units import parse_units
+        return [str(unit.identity) for unit in parse_units(path, root=get_swarmws())]
+    except Exception:  # noqa: BLE001 -- unknown: every unit then counts as already there
+        logger.warning("governed edit: units of %s not read", path, exc_info=True)
+        return ["*"]
 
 
 def _tree_files(root: Path) -> list[dict[str, str]]:

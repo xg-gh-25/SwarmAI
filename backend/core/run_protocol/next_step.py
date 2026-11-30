@@ -178,11 +178,49 @@ def _review_action(engine, events: list[dict[str, Any]], state: dict[str, Any],
          "review-start for R2")
 
 
+_CODE_STAGES = frozenset({"build", "review", "test", "deliver"})
+_LEFT_OUT_SHOWN = 20
+
+
 def next_step(engine, *, previous_stage: str | None = None,
               dispatched: int | None = None) -> dict[str, Any]:
     """*dispatched*: how many handouts the engine just created in this call (review-start
     / review-address), the only fact a review step cannot read back from the events
-    (an empty roster records nothing)."""
+    (an empty roster records nothing). In a code stage of an active run, the untracked
+    files the landing would leave out are named (``left_out``): a run's change is what
+    git was told (git_tree.write_tree), so a file a command created (a shell ``mv``'s
+    target, a generated file) lands only once it is added. A warning, never a block."""
+    out = _next_step(engine, previous_stage=previous_stage, dispatched=dispatched)
+    if out.get("status") == "active" and out.get("stage") in _CODE_STAGES:
+        _note_left_out(engine, out)
+    return out
+
+
+def _note_left_out(engine, out: dict[str, Any]) -> None:
+    from core.run_protocol import git_tree
+    reserved = (f".aidlc/deliverables/{engine.run_id}/",)
+    left: dict[str, list[str]] = {}
+    try:
+        for name, root in sorted(engine.effective_repos().items()):
+            paths = git_tree.untracked_files(root, reserved)
+            if paths:
+                left[name] = paths
+    except Exception as exc:  # noqa: BLE001 -- a hint only; the REPORT lists them at landing
+        logger.debug("left-out files not listed: %s", exc)
+        return
+    if not left:
+        return
+    out["left_out"] = {name: paths[:_LEFT_OUT_SHOWN] for name, paths in left.items()}
+    shown = "; ".join(f"{name}: " + ", ".join(paths[:5]) + (" ..." if len(paths) > 5 else "")
+                      for name, paths in left.items())
+    out["why"] = (out.get("why") or "") + (
+        f" Note: these untracked files are not part of the change and will not land ({shown}); "
+        "`git add` the ones that belong to it (a shell `mv` needs `git mv` or `git add` of "
+        "the new name).")
+
+
+def _next_step(engine, *, previous_stage: str | None = None,
+               dispatched: int | None = None) -> dict[str, Any]:
     state = engine.projection()
     status, stage = state["status"], state["stage"]
     out: dict[str, Any] = {"stage": stage, "status": status, "action": "none",

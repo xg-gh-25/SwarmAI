@@ -166,10 +166,10 @@ def test_a_red_line_blocks_even_without_a_release_block(ws):
 
 
 def test_the_release_logic_is_in_the_freshness_digest():
-    from scripts.eval_runner import _GATE_CODE_PATHS
+    """The digest binds the whole product tree; only docs/ is left out."""
+    from scripts.eval_runner import _GATE_TREE_EXCLUDES
 
-    assert "backend/core/eval_release.py" in _GATE_CODE_PATHS
-    assert "backend/scripts/golden_case_validator.py" in _GATE_CODE_PATHS
+    assert _GATE_TREE_EXCLUDES == ("docs",)
 
 
 def test_no_score_comparison_between_reports(ws):

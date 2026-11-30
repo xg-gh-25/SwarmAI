@@ -13,7 +13,7 @@ Public symbols
 - ``create_file_access_permission_handler``  — workspace file-path sandbox
 - ``create_skill_access_checker``            — skill allow-list enforcement
 - ``create_session_link_gate``               — deny removing/overriding SWARM_APP_SESSION_ID (run↔session link) and SWARM_TURN_ID (a landing's turn)
-- ``create_audit_marker_write_gate``         — deny writes/deletes in state/pipeline_agent_audit (run events, keys, markers)
+- ``create_audit_marker_write_gate``         — deny file-tool writes in state/pipeline_agent_audit (run events, keys, markers)
 - ``create_run_amend_gate``                  — in an active run, deny git commit --amend (no HITL prompt)
 - ``create_governance_file_gate``            — deny + stage agent writes to the injected context files (core.context_staging); statutory reminders
 - ``GOVERNANCE_TIER2_PATTERNS``              — statutory files (approve with a reminder)
@@ -3169,7 +3169,7 @@ def create_dangerous_command_gate(
             # request survives a daemon restart in the on-disk store) and is
             # diagnosable by tool-call. NOTE: the Bash gate's re-prompt idempotency
             # is provided by is_command_approved() ((command, cwd)-hash, session-scoped), NOT
-            # by is_resolved((session,tool_call_id)) — that key guards the external
+            # by decided_status((session,tool_call_id)) — that key guards the external
             # gate. This field is for durability + audit, not a second idempotency path.
             "tool_call_id": tool_use_id,
             "reason": reason_text,
@@ -3328,15 +3328,33 @@ def create_external_approval_gate(
                 }
             }
 
-        # Restart-idempotency: if this (session, tool_call) was already resolved
-        # (e.g. a decision replayed across a daemon restart), do not re-prompt.
+        # A (session, tool_call) already decided (e.g. the call replayed after a daemon
+        # restart) gets its recorded decision, never a fresh prompt: only an approve
+        # approves; a denial or an expiry stays a denial. Anything else (no record, a
+        # request retired without a decision) is asked again.
         actual_session_id = session_context.get("sdk_session_id") or session_key
-        if permission_mgr.is_resolved(actual_session_id, tool_use_id):
+        decided = permission_mgr.decided_status(actual_session_id, tool_use_id)
+        if decided == "approve":
             logger.info(
-                "external_approval_gate: %s already resolved for (%s,%s) — approving",
+                "external_approval_gate: %s already approved for (%s,%s) — approving",
                 tool_name, actual_session_id, tool_use_id,
             )
             return {"decision": "approve"}
+        if decided in ("deny", "expired"):
+            logger.info(
+                "external_approval_gate: %s already %s for (%s,%s) — denying",
+                tool_name, decided, actual_session_id, tool_use_id,
+            )
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": (
+                        f"External tool call {tool_name} was already "
+                        f"{'denied' if decided == 'deny' else 'auto-denied (approval timed out)'}; "
+                        "a decision is final."),
+                }
+            }
 
         request_id = f"perm_{uuid4().hex[:12]}"
         tool_input_data = input_data.get("tool_input", {})
@@ -6181,125 +6199,24 @@ def create_session_link_gate(session_context: dict[str, Any]):
 
 
 # ---------------------------------------------------------------------------
-# audit_marker_write_gate (PreToolUse: Bash and Write|Edit|MultiEdit|NotebookEdit)
+# audit_marker_write_gate (PreToolUse: Write|Edit|MultiEdit|NotebookEdit)
 # ---------------------------------------------------------------------------
 # The backend's SubagentStop hook (runtime_hooks.create_agent_tool_audit_hook) is the
 # only legitimate writer of _AGENT_AUDIT_DIR. Its markers are the evidence behind the
 # D7 expert check, the Red Team marker check, the Gate-0/1 spawn binding and
-# pipeline_validator Check 9b. A marker the agent writes
-# by hand forges all of them, and deleting the directory sends the readers down their
-# "unreadable" fail-open path. This gate DENIES:
-#   • Write/Edit/MultiEdit/NotebookEdit whose path (~ expanded, realpath) is the
-#     directory or anything under it;
-#   • Bash that writes into it: a redirect whose target names it; a verb in
-#     _AUDIT_WRITE_VERBS with an argument that names it (copy verbs: the
-#     destination; `sort` only with -o); `sed -i`, `find -delete/-exec`, `tar -x` on
-#     it; interpreter code (python -c, a heredoc fed to node, eval, …) that names it
-#     AND writes (_AUDIT_CODE_WRITE_RE: open for writing, write, delete, move, copy,
-#     chmod, shell out); shell code (bash -c, sh fed by xargs) walked as a command;
-#     a removal of the directory or of an ancestor (`rm -rf ~/.swarm-ai/state`);
-#     via `xargs` (its placeholders and $1…$@ read as paths in the dir) or a `read`
-#     loop, a write verb in a command that names it anywhere; any of these inside
-#     $(…), backticks or <(…). Relative words resolve against the cwd the hook input
-#     reports, then against each `cd` in the command, so a `cd` into it is no write
-#     by itself (2026-10-25: all 9 of its logged denies that were not about the
-#     retired key were read-only commands: cd + ls, python reading JSON, xargs cat).
-# "Names it" (for a PATH word): a whole path component equals the dir name, the word
-# expands a variable assigned from such a word (`D=…/pipeline_agent_audit; echo x >
-# $D/m`) or a `for` list over it, or an absolute/cwd-resolved path matches it
-# component-wise, globs included (`~/.swarm-ai/state/*`). So ~, $HOME and absolute
-# spellings all match, but `pipeline_agent_audit_reader.py` and a same-named dir under
-# a DIFFERENT root (`/tmp/x/pipeline_agent_audit`) do NOT. Inline interpreter code
-# that only reads passes: the write signals are read from the code text, which guards
-# against a mistake, not against code built to hide its write (S6-3, P5).
-# Reads by absolute path pass (cat, ls, jq, grep, cp OUT of it, git commit -m text).
-# No operator bypass (gate_force.UNFORCEABLE).
-# Fail-open on any internal error. A command the tokenizer cannot parse fails CLOSED
-# when its text names the dir (a valid command can carry an apostrophe shlex rejects;
-# a genuinely malformed one is separately denied by bash_syntax_guard). RESIDUAL, read
-# as command text: a path assembled at run time ("pipeline_agent" + "_audit"), a
-# standalone script FILE that writes there, brace expansion (`pipeline_agent_{audit,x}`),
-# a sed `w`-command, a relative path whose cwd neither the command nor the hook input
-# shows, or interpreter code whose write uses none of the listed signals. It closes
-# the natural forgery forms; it is not a sandbox.
-_AUDIT_WRITE_VERBS = frozenset({
-    "rm", "rmdir", "unlink", "mv", "ln", "link", "touch", "tee", "truncate", "shred",
-    "srm", "chmod", "chown", "chgrp", "chflags", "mkdir", "mkfifo", "patch", "dd",
-    "sort", "mktemp", "sponge",
-})
-_AUDIT_COPY_VERBS = frozenset({"cp", "rsync", "install", "scp", "gcp", "ditto"})
-_AUDIT_EXTRACT_VERBS = frozenset({"tar", "bsdtar", "gtar", "unzip", "unar"})
-# Verbs whose argument may remove the directory by naming an ANCESTOR of it.
-_AUDIT_REMOVE_VERBS = frozenset({"rm", "rmdir", "unlink", "mv", "shred", "srm"})
-_AUDIT_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
-_AUDIT_INTERPRETERS = frozenset({
-    "python", "node", "nodejs", "ruby", "perl", "php", "deno", "bun", "osascript",
-    "awk", "gawk", "mawk", "nawk", "lua", "Rscript", "swift", "tclsh", "jshell",
-})
-# Options that carry an interpreter's inline program as their next word.
-_AUDIT_CODE_FLAGS_DEFAULT = frozenset({"-c", "-e", "--eval", "--command"})
-_AUDIT_CODE_FLAGS: dict[str, frozenset[str]] = {
-    "python": frozenset({"-c"}),
-    "perl": frozenset({"-e", "-E"}),
-    "node": frozenset({"-e", "-p", "--eval", "--print"}),
-    "nodejs": frozenset({"-e", "-p", "--eval", "--print"}),
-    "bun": frozenset({"-e", "-p", "--eval", "--print"}),
-    "php": frozenset({"-r"}),
-}
-# Interpreter -> options that take a VALUE word (so the value is not misread as the
-# script file). Attached forms (perl -Mstrict, python -Xutf8) are handled too.
-_AUDIT_INTERP_VALUE_FLAGS: dict[str, frozenset[str]] = {
-    "python": frozenset({"-X", "-W"}),
-    "perl": frozenset({"-I", "-M", "-m", "-C", "-F"}),
-    "ruby": frozenset({"-I", "-r", "-C", "-E", "-F"}),
-    "node": frozenset({"-r", "--require", "--import", "--loader", "--experimental-loader"}),
-    "nodejs": frozenset({"-r", "--require", "--import", "--loader", "--experimental-loader"}),
-    "bun": frozenset({"-r", "--require", "--preload"}),
-}
-# Wrapper -> its options whose next word is their value, not the wrapped command.
-_AUDIT_WRAPPERS: dict[str, frozenset[str]] = {
-    "sudo": frozenset({"-u", "-g", "-C", "-h", "-p", "-U", "-r", "-t", "-D"}),
-    "doas": frozenset({"-u", "-C"}),
-    "env": frozenset({"-u", "--unset", "-C", "--chdir", "-P"}),
-    "command": frozenset(), "builtin": frozenset(), "exec": frozenset({"-a"}),
-    "nohup": frozenset(), "time": frozenset({"-f", "-o"}), "chronic": frozenset(),
-    "nice": frozenset({"-n"}), "ionice": frozenset({"-c", "-n", "-p"}),
-    "caffeinate": frozenset({"-t", "-w"}), "arch": frozenset(),
-    "timeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
-    "gtimeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
-    "stdbuf": frozenset({"-i", "-o", "-e"}),
-    "xargs": frozenset({"-I", "-n", "-P", "-L", "-d", "-s", "-E", "-a", "-J", "-R"}),
-    # package/venv runners: `uv run python -c …`, `poetry run …`, `npx node -e …`
-    "uv": frozenset(), "poetry": frozenset(), "pipenv": frozenset(),
-    "pdm": frozenset(), "rye": frozenset(), "hatch": frozenset(),
-    "npx": frozenset({"-p", "--package", "-c", "--call"}), "bunx": frozenset(),
-}
-# Wrappers whose first positional word is a value, not the command: a duration
-# (timeout), or a `run`/`exec` subcommand (the venv runners).
-_AUDIT_WRAPPER_POSITIONAL = frozenset({
-    "timeout", "gtimeout", "uv", "poetry", "pipenv", "pdm", "rye", "hatch",
-})
-_AUDIT_KEYWORDS = frozenset({
-    "do", "done", "then", "else", "elif", "fi", "if", "while", "until", "!", "{", "}",
-    "esac", "in", "local", "declare", "typeset", "readonly", "export",
-})
-_AUDIT_FIND_ACTIONS = frozenset({
-    "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf",
-    "-fls",
-})
-_AUDIT_REDIRECT_OPS = frozenset({">", ">>", ">|", "&>", "&>>", "<>", ">&", "&>|"})
-_AUDIT_DISCARD = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr", "-"})
-_AUDIT_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\+?=")
-_AUDIT_GREP_VERBS = frozenset({"grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack"})
-# Above this many characters a command is judged by name only (bounded work). The
-# event loop must never block on classification; a real command is far shorter.
-_AUDIT_MAX_COMMAND_CHARS = 100_000
-_AUDIT_OP_RE = re.compile(
-    r"&>>?\|?|<<<|<<|<>|>>|>\||>&|<&|>|<|\|&|\|\||&&|;;|[;|&\n]"
-)
-_AUDIT_MAX_DEPTH = 3
-# Bash call sites ignore case on macOS/Windows file systems, so names are compared
-# lower-cased everywhere (a differently-cased twin directory on Linux over-matches).
+# pipeline_validator Check 9b, and it holds every pipeline run's event log. This gate
+# DENIES a Write/Edit/MultiEdit/NotebookEdit whose path (~ expanded, relative to the
+# hook's cwd, realpath) is the directory or anything under it, so an agent's file tool
+# does not hand-edit a marker or a run log by mistake. Names are compared lower-cased
+# (macOS/Windows file systems ignore case; a differently-cased twin directory on Linux
+# over-matches).
+# Bash is not parsed: a gate decides only from records the system produced, never from
+# command text an agent can write, and command text cannot show `cp DIR`, rsync, dd,
+# $VAR or a script. The run event log's checksum is keyless and computed CLI-side
+# (run_protocol.events.EventAuthority: a sha256 any writer can recompute), so command
+# parsing protected nothing real. A Bash write into the directory is an accepted known
+# limit. SWARM_GATE_FORCE=audit_marker_write_gate lets a call through (it is not in
+# gate_force.UNFORCEABLE). Fail-open on any internal error.
 
 
 def _audit_dir_parts() -> list[tuple[str, ...]]:
@@ -6310,645 +6227,6 @@ def _audit_dir_parts() -> list[tuple[str, ...]]:
         if parts not in out:
             out.append(parts)
     return out
-
-
-def _audit_expand_home(word: str) -> str:
-    """*word* with a leading ~, $HOME or ${HOME} replaced by the home directory."""
-    home = os.path.expanduser("~")
-    for pre in ("${HOME}", "$HOME"):
-        if word == pre or word.startswith(pre + "/"):
-            return home + word[len(pre):]
-    return os.path.expanduser(word) if word.startswith("~") else word
-
-
-_AUDIT_VARREF_RE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
-
-
-def _audit_refs_tainted(word: str, tainted: set[str]) -> bool:
-    """True when *word* expands one of the *tainted* shell variables. One pass over
-    the word (no per-name regex compile — that was quadratic in names × words and
-    could stall the event loop, correctness-review finding 3)."""
-    if not tainted or "$" not in word:
-        return False
-    return any(m.group(1) in tainted for m in _AUDIT_VARREF_RE.finditer(word))
-
-
-def _audit_path_hit(word: str, tainted: set[str], cwd: "str | None" = None) -> "str | None":
-    """'in' when *word* names the audit directory or something under it, 'ancestor'
-    when it is a path (or glob) of a directory containing it, else None. A relative
-    word is resolved against *cwd* when that is known. Path words match by whole
-    component, not substring: `pipeline_agent_audit_reader.py` and
-    `/tmp/x/pipeline_agent_audit` (a different dir) do NOT hit (review finding 9)."""
-    if not word:
-        return None
-    if _audit_refs_tainted(word, tainted):
-        return "in"
-    name = _AGENT_AUDIT_DIR.name.lower()
-    path = _audit_expand_home(word)
-    if os.path.isabs(path):
-        # Absolute: precise component-prefix match only (so a same-named dir under a
-        # different root does NOT hit).
-        return _audit_prefix_hit(path)
-    if cwd and not path.startswith("$"):
-        hit = _audit_prefix_hit(os.path.join(cwd, path))
-        if hit:
-            return hit
-    # Fallback for a relative or embedded word (dd `of=~/…`, a quoted `rm -rf ~/…`
-    # string, an unknown cwd): a whole component is literally the dir name.
-    comps = [c.lower() for c in re.split(r"[/\\]", path) if c not in ("", ".", "..")]
-    return "in" if name in comps else None
-
-
-def _audit_prefix_hit(path: str) -> "str | None":
-    """'in'/'ancestor'/None by matching the audit dir against *path* component-wise
-    (globs honoured). *path* is treated as absolute (normalized)."""
-    pat = tuple(c.lower() for c in Path(os.path.normpath(path)).parts)
-    for d in _audit_dir_parts():
-        n = min(len(pat), len(d))
-        if all(fnmatch.fnmatchcase(d[i], pat[i]) for i in range(n)):
-            return "in" if len(pat) >= len(d) else "ancestor"
-    return None
-
-
-def _audit_text_names_dir(text: str, tainted: set[str]) -> bool:
-    """True when *text* mentions the audit directory at all: its name as a substring,
-    a tainted variable, or a path-like word resolving into it. Used for the
-    fail-CLOSED unparseable backstop, where any mention should block."""
-    if not text:
-        return False
-    if _AGENT_AUDIT_DIR.name.lower() in text.lower() or _audit_refs_tainted(text, tainted):
-        return True
-    return any(
-        _audit_path_hit(w, tainted) == "in"
-        for w in re.findall(r"[~/$][^\s'\"`;,()\[\]{}]+", text)
-    )
-
-
-def _audit_code_names_dir(text: str, tainted: set[str]) -> bool:
-    """True when interpreter code *text* writes using a PATH that resolves into the
-    audit directory (or a tainted variable). Unlike _audit_text_names_dir this does
-    NOT match the bare name as a substring: `s/pipeline_agent_audit/x/` in a perl/sed
-    refactor, or a string that merely mentions the name, is not a write (review
-    finding 6). A path assembled from pieces is the documented residual."""
-    if not text:
-        return False
-    if _audit_refs_tainted(text, tainted):
-        return True
-    return any(
-        _audit_path_hit(w, tainted) == "in"
-        for w in re.findall(r"[~/$][^\s'\"`;,()\[\]{}]+", text)
-    )
-
-
-def _audit_strip_comments(command: str) -> str:
-    """Remove ``#`` comments quote-aware, length-preserving per line. Without this an
-    apostrophe in a comment (`# don't …`) looks like an unbalanced quote to the
-    tokenizer and the whole command would fail open (correctness-review HIGH). A
-    ``#`` only starts a comment at the start of a word (preceded by whitespace or at
-    line start) and outside quotes."""
-    out = []
-    for line in command.split("\n"):
-        quote = None
-        esc = False
-        res = []
-        for ch in line:
-            if esc:
-                res.append(ch)
-                esc = False
-            elif quote:
-                res.append(ch)
-                if quote == '"' and ch == "\\":
-                    esc = True
-                elif ch == quote:
-                    quote = None
-            elif ch in ("'", '"'):
-                quote = ch
-                res.append(ch)
-            elif ch == "\\":
-                res.append(ch)
-                esc = True
-            elif ch == "#" and (not res or res[-1] in " \t"):
-                break  # comment runs to end of line
-            else:
-                res.append(ch)
-        out.append("".join(res))
-    return "\n".join(out)
-
-
-def _audit_segments(command: str) -> "list[list[str]] | None":
-    """Simple commands of *command* as word lists (redirect operators kept as their
-    own words). Splits on ; & | && || and newlines; parentheses are dropped, so a
-    `$(…)` stays inside the command that uses it. None on unbalanced quotes."""
-    lex = shlex.shlex(command.replace("\\\n", " "), posix=True,
-                      punctuation_chars="();<>|&\n")
-    lex.whitespace = " \t\r"
-    lex.whitespace_split = True
-    lex.commenters = ""
-    try:
-        tokens = list(lex)
-    except ValueError:
-        return None
-    segments: list[list[str]] = []
-    seg: list[str] = []
-    for tok in tokens:
-        if tok and all(ch in "();<>|&\n" for ch in tok):
-            for op in _AUDIT_OP_RE.findall(tok.replace("(", "").replace(")", "")):
-                if "<" in op or ">" in op:
-                    seg.append(op)
-                elif seg:
-                    segments.append(seg)
-                    seg = []
-            continue
-        seg.append(tok)
-    if seg:
-        segments.append(seg)
-    return segments
-
-
-def _audit_cmd_names_path(segments: list[list[str]], tainted: set[str],
-                          cwd: "str | None") -> bool:
-    """True when some word in *segments* is a real PATH into the audit dir (or an
-    ancestor). A grep/rg PATTERN operand is skipped, so `grep -rl pipeline_agent_audit
-    backend | xargs sed -i …` (a refactor) is not read as touching the dir — only an
-    actual path like `ls …/pipeline_agent_audit` is (red-team finding 6)."""
-    for seg in segments:
-        words = [w for w in seg if w not in _AUDIT_REDIRECT_OPS
-                 and w not in ("<", "<&", "<<", "<<<")]
-        verb_idx = next((i for i, w in enumerate(words)
-                         if not _AUDIT_ASSIGN_RE.match(w) and not w.startswith("-")), None)
-        skip = -1
-        if verb_idx is not None and os.path.basename(words[verb_idx]) in _AUDIT_GREP_VERBS:
-            skip = next((j for j in range(verb_idx + 1, len(words))
-                         if not words[j].startswith("-")), -1)
-        for j, w in enumerate(words):
-            if j == skip:
-                continue
-            if _audit_path_hit(w, tainted, cwd) in ("in", "ancestor"):
-                return True
-    return False
-
-
-def _audit_strip_wrappers(rest: list[str]) -> "tuple[int, bool]":
-    """(index of the real verb in *rest*, whether xargs feeds it from stdin)."""
-    k, from_stdin = 0, False
-    while k < len(rest):
-        name = os.path.basename(rest[k])
-        if name not in _AUDIT_WRAPPERS:
-            break
-        from_stdin = from_stdin or name == "xargs"
-        argflags = _AUDIT_WRAPPERS[name]
-        positional_done = name not in _AUDIT_WRAPPER_POSITIONAL
-        k += 1
-        while k < len(rest):
-            w = rest[k]
-            if w == "--":
-                k += 1
-                break
-            if w.startswith("-") and len(w) > 1:
-                k += 2 if w in argflags else 1
-            elif name in ("env", "sudo") and _AUDIT_ASSIGN_RE.match(w):
-                k += 1
-            elif not positional_done:
-                positional_done = True
-                k += 1
-            else:
-                break
-    return k, from_stdin
-
-
-def _audit_bash_hit(command: str, depth: int = 0, tainted: "set[str] | None" = None,
-                    cwd: "str | None" = None) -> "str | None":
-    """Why *command* may write into the audit directory, or None (block comment above).
-
-    *tainted* holds shell variables known to name it; *cwd* is the working directory
-    the command starts in, when known (the hook input's cwd, or an enclosing `cd`).
-    Nested shell code (bash -c, eval, a heredoc fed to a shell) is walked recursively
-    up to _AUDIT_MAX_DEPTH, then judged by name."""
-    from core.file_change_classifier import _blank_heredocs
-
-    if not command:
-        return None
-    names_dir = _AGENT_AUDIT_DIR.name.lower() in command.lower()
-    if depth > _AUDIT_MAX_DEPTH or len(command) > _AUDIT_MAX_COMMAND_CHARS:
-        return "nested shell code that names the audit directory" if names_dir else None
-    blanked = _audit_strip_comments(_blank_heredocs(command))
-    bodies = "\n".join(o for o, b in zip(command.split("\n"), blanked.split("\n")) if o != b)
-    segments = _audit_segments(blanked)
-    if segments is None:
-        # Unbalanced quotes the stripper could not resolve (ANSI-C `$'…'`, nested).
-        # bash_syntax_guard denies a GENUINELY malformed command, but a valid one can
-        # land here, so fail CLOSED when the text names the dir or carries a path into
-        # it — never silently approve a forgery (correctness-review HIGH).
-        probe = set(tainted or ())
-        if names_dir or _audit_text_names_dir(command, probe) or any(
-            _audit_path_hit(w, probe, cwd) in ("in", "ancestor")
-            for w in re.findall(r"[~/$][^\s'\"`;,()\[\]{}]+", command)
-        ):
-            return "unparseable command that names the audit directory"
-        return None
-    state: dict[str, Any] = {
-        "tainted": set(tainted or ()), "names_dir": names_dir, "bodies": bodies,
-        "depth": depth,
-    }
-    _audit_set_cwd(state, cwd)
-    state["path_names_dir"] = _audit_cmd_names_path(segments, state["tainted"], state["cwd"])
-    for seg in segments:
-        hit = _audit_segment_hit(seg, state)
-        if hit:
-            return hit
-    # $(…), `…`, <(…) and >(…) run as commands of their own; walked last so every
-    # variable the outer command taints is known.
-    for inner in _audit_substitutions(blanked):
-        hit = _audit_bash_hit(inner, depth + 1, state["tainted"], state["cwd"] or cwd)
-        if hit:
-            return "command substitution: " + hit
-    return None
-
-
-def _audit_set_cwd(state: dict, cwd: "str | None") -> None:
-    """Record the walk's working directory (None = unknown) and whether it is in the
-    audit directory."""
-    state["cwd"] = os.path.normpath(cwd) if cwd else None
-    state["cwd_in"] = bool(cwd) and _audit_path_hit(cwd, set()) == "in"
-
-
-def _audit_substitutions(text: str) -> list[str]:
-    """Bodies of $(…), <(…), >(…) and `…` in *text* (outermost only; quotes are not
-    tracked, so a quoted one is also returned, which can only over-match)."""
-    out: list[str] = []
-    i, n = 0, len(text)
-    while i < n:
-        if text[i] == "`":
-            end = text.find("`", i + 1)
-            if end < 0:
-                break
-            out.append(text[i + 1:end])
-            i = end + 1
-            continue
-        if text[i] in "$<>" and text.startswith("(", i + 1) and not text.startswith("((", i + 1):
-            depth, j = 1, i + 2
-            while j < n and depth:
-                depth += {"(": 1, ")": -1}.get(text[j], 0)
-                j += 1
-            out.append(text[i + 2:j - 1] if depth == 0 else text[i + 2:])
-            i = j
-            continue
-        i += 1
-    return out
-
-
-def _audit_split_redirects(seg: list[str], state: dict) -> "tuple[str | None, list[str], list[str], bool]":
-    """(hit, words, herestrings, has_heredoc) of one simple command. *hit* is set when
-    an output redirect targets the audit directory (or a relative path after a cd
-    into it); the other redirect operators and their targets are removed from words."""
-    words: list[str] = []
-    herestrings: list[str] = []
-    has_heredoc = False
-    i = 0
-    while i < len(seg):
-        tok = seg[i]
-        target = seg[i + 1] if i + 1 < len(seg) else ""
-        if tok in _AUDIT_REDIRECT_OPS:
-            i += 2
-            if not target or target in _AUDIT_DISCARD or (tok == ">&" and target.isdigit()):
-                continue
-            if _audit_path_hit(target, state["tainted"], state["cwd"]) == "in":
-                return "redirect into the audit directory", words, herestrings, has_heredoc
-            continue
-        if tok in ("<", "<&"):
-            i += 2
-        elif tok == "<<":
-            has_heredoc = True
-            i += 2
-        elif tok == "<<<":
-            herestrings.append(target)
-            i += 2
-        else:
-            words.append(tok)
-            i += 1
-    return None, words, herestrings, has_heredoc
-
-
-def _audit_leading(words: list[str], state: dict) -> list[str]:
-    """*words* past leading keywords and assignments; taints assigned names (and a
-    `for` variable) when the command words name the audit directory."""
-    tainted = state["tainted"]
-    j, assigned, declaring = 0, [], False
-    while j < len(words):
-        w = words[j]
-        m = _AUDIT_ASSIGN_RE.match(w)
-        if w in _AUDIT_KEYWORDS:
-            declaring = declaring or w in ("export", "local", "declare", "typeset", "readonly")
-        elif m:
-            assigned.append(m.group(1))
-        elif not (declaring and w.startswith("-")):
-            break
-        j += 1
-    if assigned:
-        # Resolve the RHS of each `VAR=…`, not the whole `VAR=…` token, so
-        # `D=~/…/pipeline_agent_audit` taints D (its ~ must expand).
-        probe = []
-        for w in words:
-            am = _AUDIT_ASSIGN_RE.match(w)
-            probe.append(w[am.end():] if am else w)
-        if any(_audit_path_hit(w, tainted, state["cwd"]) == "in" for w in probe):
-            tainted.update(assigned)
-    rest = words[j:]
-    if rest and rest[0] == "for" and len(rest) >= 2:
-        if any(_audit_path_hit(w, tainted, state["cwd"]) == "in" for w in rest[2:]):
-            tainted.add(rest[1])
-        return []
-    return rest
-
-
-def _audit_inline_code(verb: str, args: list[str]) -> "tuple[list[str], bool, bool, list[str]]":
-    """(inline programs, reads its program from stdin, in-place flag, file operands) of
-    a shell or interpreter call. A script FILE argument ends option parsing: it and the
-    words after it are operands (data files); the file's contents are not visible here.
-    The `-e`/`-c` program text is NOT an operand, so a `s/name/x/` script is never
-    mistaken for a path (review finding 6)."""
-    codes: list[str] = []
-    inplace = False
-    shell, awk = verb in _AUDIT_SHELLS, verb.endswith("awk")
-    code_flags = _AUDIT_CODE_FLAGS.get(verb, _AUDIT_CODE_FLAGS_DEFAULT)
-    value_flags = _AUDIT_INTERP_VALUE_FLAGS.get(verb, frozenset())
-    idx, n = 0, len(args)
-    while idx < n:
-        a = args[idx]
-        nxt = args[idx + 1] if idx + 1 < n else ""
-        short = a.startswith("-") and not a.startswith("--") and len(a) > 1
-        if a == "-":
-            return codes, not codes, inplace, list(args[idx + 1:])
-        if shell and a in ("-o", "+o", "-O", "+O"):
-            idx += 2
-            continue
-        if a in code_flags:                       # explicit code flag: next word is code
-            codes.append(nxt)
-            idx += 2
-            continue
-        if a in value_flags:                      # separate value flag: python -X utf8
-            idx += 2
-            continue
-        if short and any(a.startswith(vf) and len(a) > len(vf) for vf in value_flags):
-            idx += 1                              # attached value flag: perl -Mstrict
-            continue
-        if short:
-            cluster = a[1:]
-            if (shell and "c" in cluster) or (verb == "python" and "c" in cluster) \
-                    or (verb in ("perl", "ruby") and "e" in cluster):
-                if verb in ("perl", "ruby") and "i" in cluster:
-                    inplace = True
-                codes.append(nxt)
-                idx += 2
-                continue
-            if verb in ("perl", "ruby") and "i" in cluster:
-                inplace = True
-            idx += 1
-            continue
-        if awk and a in ("-f", "-v", "-F"):
-            if a == "-f":
-                return codes, False, inplace, list(args[idx + 2:])
-            idx += 2
-            continue
-        if verb == "python" and a == "-m":
-            return codes, False, inplace, list(args[idx + 2:])
-        if a.startswith("-") or a.startswith("+"):
-            idx += 1
-            continue
-        if awk and not codes:
-            codes.append(a)
-            idx += 1
-            continue
-        return codes, False, inplace, list(args[idx:])  # a script file + its operands
-    return codes, not codes, inplace, []
-
-
-def _audit_fill_placeholders(word: str, wrapper: list[str], path: str) -> str:
-    """*word* with the xargs replace string (-I / -J / --replace, default `{}` for -i)
-    and the positional parameters a shell receives from xargs replaced by *path*."""
-    marks = {"{}"}
-    for i, w in enumerate(wrapper):
-        if w in ("-I", "-J") and i + 1 < len(wrapper):
-            marks.add(wrapper[i + 1])
-        elif w.startswith(("-I", "-J")) and len(w) > 2:
-            marks.add(w[2:])
-        elif w.startswith("--replace="):
-            marks.add(w.split("=", 1)[1] or "{}")
-    for m in sorted(marks, key=len, reverse=True):
-        word = word.replace(m, path)
-    return re.sub(r'\$\{?(?:[1-9@*])\}?', path, word)
-
-
-# What interpreter code does when it WRITES: opens a file for writing, writes,
-# deletes, moves, copies or chmods one, or shells out. Code that names the audit
-# directory without any of these only reads it. This reads what the code says; it
-# does not prove the code harmless (S6-3, design 2026-10-24-swarmai-usable-by-anyone
-# §3.4: the gate guards against mistakes, P5 does not defend against a hostile agent).
-_AUDIT_CODE_WRITE_RE = re.compile(
-    r"""open\s*\([^)]*?['"][rbtU]*[wax+]"""          # open(p, 'w') / .open('a')
-    r"""|mode\s*=\s*['"][rbtU]*[wax+]"""
-    r"""|\.write(?:_text|_bytes|lines)?\s*\("""        # f.write( / Path.write_text(
-    r"""|\b(?:remove|unlink|rmdir|removedirs|rename|renames|replace|rmtree|move|"""
-    r"""copy|copy2|copyfile|copytree|chmod|chown|truncate|touch|mkdir|makedirs|"""
-    r"""symlink|link|utime|mkstemp|dump)\s*\("""
-    r"""|\b(?:system|popen|Popen|run|call|check_call|check_output|spawn\w*|"""
-    r"""exec[lv]p?e?|execSync|spawnSync|execFile\w*)\s*\("""   # shelling out
-    r"""|\b(?:writeFile|appendFile|createWriteStream|rm|rmSync|cp|cpSync|"""
-    r"""renameSync|unlinkSync|mkdirSync|copyFile\w*|rename)\w*\s*\("""
-    r"""|File\.(?:write|delete|open|rename|unlink)|FileUtils\.|\bIO\.write"""
-    r"""|\bopen\s*\(?\s*\w+\s*,\s*['"]?\+?[>|]"""      # perl open F, ">f"
-    r"""|[^<>=!]>{1,2}\s*['"$/~]"""                       # shell-style > inside code
-    r"""|\bprint\s*\(?[^)]*\bfile\s*="""
-    r"""|\bunlink\b|\brename\b|\bsystem\b|`""",       # perl/ruby builtins, backticks
-)
-
-
-def _audit_code_writes(code: str) -> bool:
-    return bool(_AUDIT_CODE_WRITE_RE.search(code))
-
-
-def _audit_code_hit(verb: str, args: list[str], any_in: bool, herestrings: list[str],
-                    has_heredoc: bool, state: dict, fed_in: bool = False) -> "str | None":
-    """Hit for a shell / eval / interpreter call (see the block comment). *fed_in*:
-    xargs feeds it paths that may be in the audit directory."""
-    tainted, cwd_in = state["tainted"], state["cwd_in"]
-    if verb == "eval":
-        codes, from_stdin, inplace, operands = [" ".join(args)], False, False, []
-    else:
-        codes, from_stdin, inplace, operands = _audit_inline_code(verb, args)
-    op_in = fed_in or any(_audit_path_hit(o, tainted, state["cwd"]) == "in" for o in operands)
-    if has_heredoc:
-        codes.append(state["bodies"])
-    codes.extend(herestrings)
-    if from_stdin and not has_heredoc and not herestrings and state["names_dir"]:
-        # `echo '…dir…' | bash` / `… | python` — the piped text IS the program, so a
-        # mention of the dir name in the command is treated as naming it (substring).
-        return f"{verb} reading code from a pipe in a command that names the audit directory"
-    if inplace and (op_in or (cwd_in and not operands)):
-        return f"{verb} -i on the audit directory"
-    if verb in _AUDIT_SHELLS or verb == "eval":
-        for code in codes:
-            hit = _audit_bash_hit(code, state["depth"] + 1, tainted, state["cwd"])
-            if hit:
-                return f"{verb} code: {hit}"
-        return None
-    code = "\n".join(c for c in codes if c)
-    if code.strip() and (_audit_code_names_dir(code, tainted) or cwd_in or op_in) \
-            and _audit_code_writes(code):
-        return f"{verb} code that writes into the audit directory"
-    return None
-
-
-def _audit_segment_hit(seg: list[str], state: dict) -> "str | None":
-    """Hit for one simple command; updates *state* (tainted variables, cwd)."""
-    hit, words, herestrings, has_heredoc = _audit_split_redirects(seg, state)
-    if hit:
-        return hit
-    tainted, cwd_in = state["tainted"], state["cwd_in"]
-    rest = _audit_leading(words, state)
-    k, from_stdin = _audit_strip_wrappers(rest)
-    if k >= len(rest):
-        return None
-    verb = re.sub(r"^(python|ruby|perl|node|php|lua)[\d.]*$", r"\1", os.path.basename(rest[k]))
-    args = rest[k + 1:]
-    if verb == "read":
-        if state["names_dir"]:
-            skip = {"-p", "-d", "-t", "-n", "-N", "-u"}
-            tainted.update(a for i, a in enumerate(args)
-                           if not a.startswith("-") and (i == 0 or args[i - 1] not in skip))
-        return None
-    if verb in ("cd", "pushd", "popd"):
-        # A cd INTO the directory is no write. A relative write after it is still
-        # caught: later in this command through the cwd tracked here, in a later call
-        # through the cwd the hook input reports (the Bash tool keeps its cwd).
-        target = next((a for a in args if not a.startswith("-")), "")
-        if verb == "popd" or target.startswith("$") or (verb == "cd" and args[:1] == ["-"]):
-            _audit_set_cwd(state, None)
-        elif not target:
-            _audit_set_cwd(state, os.path.expanduser("~"))
-        else:
-            path = _audit_expand_home(target)
-            if not path.startswith("/"):
-                path = os.path.join(state["cwd"], path) if state["cwd"] else ""
-            _audit_set_cwd(state, path or None)
-        return None
-    hits = [_audit_path_hit(a, tainted, state["cwd"]) for a in args]
-    any_in = "in" in hits
-    via_stdin = from_stdin and state["path_names_dir"]
-    if verb in _AUDIT_SHELLS or verb in _AUDIT_INTERPRETERS or verb == "eval":
-        if via_stdin:
-            # xargs feeds it paths that may be in the dir: judge the code as if every
-            # placeholder (`{}` / the -I string, $1…$9, $@, $*) were such a path.
-            fed = str(_AGENT_AUDIT_DIR / "fed")
-            args = [_audit_fill_placeholders(a, rest[:k], fed) for a in args]
-            hit = _audit_code_hit(verb, args, True, herestrings, has_heredoc, state,
-                                  fed_in=True)
-            return f"xargs {verb}: {hit}" if hit else None
-        return _audit_code_hit(verb, args, any_in, herestrings, has_heredoc, state)
-    return _audit_tool_hit(verb, args, hits, cwd_in or via_stdin, tainted, state["cwd"])
-
-
-def _audit_tool_hit(verb: str, args: list[str], hits: list, implicit: bool,
-                    tainted: set[str], cwd: "str | None") -> "str | None":
-    """Hit for a file-tool verb. *implicit*: its paths may be in the audit directory
-    without naming it (after a cd into it, or fed by xargs in a command naming it)."""
-    any_in = "in" in hits
-    touched = any_in or implicit
-    short_flag = lambda a, ch: a.startswith("-") and not a.startswith("--") and ch in a[1:]  # noqa: E731
-    positional = [a for a in args if not a.startswith("-")]
-
-    if verb == "sed":
-        # Only `sed -i` that EDITS a file operand in the dir is a write. Matching or
-        # printing the dir NAME in a script is a read; the dir name in the s/// is a
-        # refactor of this repo's own source (review finding 6). The `w`-command
-        # writing into the dir is a documented residual.
-        inplace = any(a == "--in-place" or a.startswith("--in-place=") or short_flag(a, "i")
-                      for a in args)
-        val_opts = {"-e", "--expression", "-f", "--file", "-l", "--line-length", "-I"}
-        has_script_opt = any(a in ("-e", "--expression", "-f", "--file") for a in args)
-        operands, skip, script_consumed, prev = [], False, has_script_opt, ""
-        for a in args:
-            if skip:
-                skip = False
-            elif a == "" and short_flag(prev, "i"):
-                pass  # macOS `sed -i ''` backup-suffix argument, not the script
-            elif a in val_opts:
-                skip = True
-            elif a.startswith("-"):
-                pass
-            elif not script_consumed:
-                script_consumed = True
-            else:
-                operands.append(a)
-            prev = a
-        op_hits = [_audit_path_hit(o, tainted, cwd) for o in operands]
-        if inplace and ("in" in op_hits or (implicit and not operands)):
-            return "sed -i on the audit directory"
-        return None
-    if verb == "find":
-        writers = (_AUDIT_WRITE_VERBS | _AUDIT_COPY_VERBS | _AUDIT_SHELLS
-                   | _AUDIT_EXTRACT_VERBS | {"sed", "dd", "tee", "truncate", "patch"})
-        acting = False
-        for i, a in enumerate(args):
-            if a in ("-delete", "-fprint", "-fprint0", "-fprintf", "-fls"):
-                acting = True
-            elif a in ("-exec", "-execdir", "-ok", "-okdir") and i + 1 < len(args):
-                # A read action (-exec cat/jq/python -m json.tool) is not a write.
-                acting = acting or os.path.basename(args[i + 1]) in writers
-        if acting and (touched or "ancestor" in hits):
-            return "find with a write action on the audit directory"
-        return None
-    if verb in _AUDIT_EXTRACT_VERBS:
-        if verb in ("tar", "bsdtar", "gtar"):
-            first = args[0] if args else ""
-            extracting = any(a in ("-x", "--extract", "--get") or short_flag(a, "x") for a in args) \
-                or (bool(first) and not first.startswith("-") and "x" in first)
-        else:
-            extracting = True  # unzip / unar always extract
-        dest = None
-        for i, a in enumerate(args):
-            if a in ("-C", "--directory", "-d") and i + 1 < len(args):
-                dest = args[i + 1]
-            elif a.startswith("--directory="):
-                dest = a.split("=", 1)[1]
-        # Only the extract DESTINATION matters; reading an archive FROM the dir is a read.
-        dh = _audit_path_hit(dest, tainted, cwd) if dest is not None else ("in" if implicit else None)
-        return f"{verb} extract into the audit directory" if extracting and dh in ("in", "ancestor") else None
-    if verb == "sort":
-        # sort writes a file only through -o / --output; its operands are inputs.
-        outs = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "-o"]
-        outs += [a[2:] for a in args if a.startswith("-o") and len(a) > 2]
-        outs += [a.split("=", 1)[1] for a in args if a.startswith("--output=")]
-        outs += [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--output"]
-        if any(_audit_path_hit(o, tainted, cwd) == "in" or (implicit and not
-               os.path.isabs(_audit_expand_home(o))) for o in outs):
-            return "sort -o into the audit directory"
-        return None
-    if verb in _AUDIT_WRITE_VERBS:
-        if touched:
-            return f"{verb} on the audit directory"
-        recursive_mode = verb in ("chmod", "chown", "chgrp", "chflags") and any(
-            short_flag(a, "R") or a == "--recursive" for a in args)
-        if "ancestor" in hits and (verb in _AUDIT_REMOVE_VERBS or recursive_mode):
-            return f"{verb} on a directory that contains the audit directory"
-        return None
-    if verb in _AUDIT_COPY_VERBS:
-        dests = positional[-1:] + [args[i + 1] for i, a in enumerate(args[:-1])
-                                   if a in ("-t", "--target-directory")]
-        dests += [a.split("=", 1)[1] for a in args if a.startswith("--target-directory=")]
-        dest_hits = [_audit_path_hit(d, tainted, cwd) for d in dests]
-        if implicit or "in" in dest_hits:
-            return f"{verb} into the audit directory"
-        # A recursive copy / rsync / ditto whose destination CONTAINS the dir can merge
-        # a forged marker into it (the two-step Write-then-copy forgery, both reviews).
-        recursive = verb in ("rsync", "ditto") or any(
-            short_flag(a, "r") or short_flag(a, "R") or short_flag(a, "a")
-            or a in ("--recursive", "--archive") for a in args)
-        if "ancestor" in dest_hits and recursive:
-            return f"{verb} into a directory that contains the audit directory"
-        if any_in and "--remove-source-files" in args:
-            return f"{verb} --remove-source-files out of the audit directory"
-    return None
 
 
 _AUDIT_FILE_TOOLS = {
@@ -6975,11 +6253,11 @@ def _audit_file_tool_hit(path: str, cwd: "str | None" = None) -> bool:
 
 
 def create_audit_marker_write_gate(session_context: dict[str, Any]):
-    """Factory: PreToolUse gate (Bash and Write|Edit|MultiEdit|NotebookEdit) that
-    DENIES a write, move or delete in _AGENT_AUDIT_DIR (forms in the section comment
-    above). Reads pass. SWARM_GATE_FORCE=audit_marker_write_gate lets a call through
-    (S6-3: the run logs it protects are checksummed, not logged). Fail-open on any
-    internal error.
+    """Factory: PreToolUse gate (Write|Edit|MultiEdit|NotebookEdit) that DENIES a file
+    tool call whose resolved path is in _AGENT_AUDIT_DIR. Every other tool passes; Bash
+    is not parsed (section comment above). SWARM_GATE_FORCE=audit_marker_write_gate lets
+    a call through (S6-3: the run logs it protects are checksummed, not logged).
+    Fail-open on any internal error.
     session_context is the mutable dict SessionUnit updates (read at call time)."""
 
     async def audit_marker_write_gate(
@@ -6992,10 +6270,7 @@ def create_audit_marker_write_gate(session_context: dict[str, Any]):
         cwd = input_data.get("cwd")
         cwd = cwd if isinstance(cwd, str) and cwd.startswith("/") else None
         try:
-            if tool == "Bash":
-                subject = str(tool_input.get("command") or "")
-                hit = _audit_bash_hit(subject, cwd=cwd)
-            elif tool in _AUDIT_FILE_TOOLS:
+            if tool in _AUDIT_FILE_TOOLS:
                 subject = str(tool_input.get(_AUDIT_FILE_TOOLS[tool]) or "")
                 hit = (f"{tool} into the audit directory"
                        if _audit_file_tool_hit(subject, cwd) else None)
@@ -7015,9 +6290,9 @@ def create_audit_marker_write_gate(session_context: dict[str, Any]):
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
                 "permissionDecisionReason": (
-                    "DENY (" + hit + "): this writes, moves or deletes files in "
-                    + str(_AGENT_AUDIT_DIR) + ", or may (the checker could not rule "
-                    "it out). Only the backend's hooks and pipeline commands write "
+                    "DENY (" + hit + "): this writes a file in "
+                    + str(_AGENT_AUDIT_DIR) + ". Only the backend's hooks and pipeline "
+                    "commands write "
                     "there. It holds every pipeline run's event log (runs/<run_id>/); "
                     "a hand-edited or deleted file damages that run, which then stops "
                     "for a person. To produce a review marker, spawn the reviewer with "
@@ -7408,8 +6683,13 @@ GOVERNANCE_TIER2_PATTERNS: list[str] = [
     "*/s_autonomous-pipeline/data/gate-prompts/*.md",
 ]
 
-#: the tools whose call can write a file; the gate's matcher in hook_builder names them
-GOVERNANCE_GATE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit", "Bash")
+#: the file tools the gate decides on; its matcher in hook_builder names them. Bash is
+#: not parsed: a gate decides only from records the system produced, never from command
+#: text (which cannot show `cp DIR`, rsync, dd, $VAR or a script). A Bash write to a
+#: protected file is an accepted known limit: for the repo files (templates, stage cards,
+#: gate prompts) git and review diffs are the fallback; a workspace `.context` file is
+#: not git-tracked, so a Bash write there has none.
+GOVERNANCE_GATE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
 
 def _match_governance_tier(file_path: str) -> int:
@@ -7431,61 +6711,16 @@ def _match_governance_tier(file_path: str) -> int:
     return 0
 
 
-def _bash_governance_target(command: str) -> tuple[str, int]:
-    """(path, 2) of a statutory file a Bash command may write, or ("", 0).
-
-    Uses the same parsers as the live file-change emit, plus the heredoc
-    candidates (an interpreter script's path literals). A candidate the script
-    only reads can over-trigger; this tier only advises, so that costs a reminder.
-    """
-    from core.file_change_classifier import (
-        parse_bash_heredoc_write_candidates,
-        parse_bash_write_targets,
-    )
-
-    if not command:
-        return "", 0
-    for path in parse_bash_write_targets(command) + parse_bash_heredoc_write_candidates(command):
-        if _match_governance_tier(path):
-            return path, 2
-    return "", 0
-
-
-# An agent command that would decide a staged change itself: the adopt/discard functions
-# of core.context_staging, or its route. Checked with quotes and backslashes removed and
-# as routed (run_owner_gate._as_routed). A usability guard against the obvious call, not
-# a boundary: a call assembled from parts at runtime is not seen.
 #: staging writes one small JSON file; past this the call is denied, never let through
 _STAGE_TIMEOUT_S = 10.0
-_STAGING_WORD_RE = re.compile(r"context[-_]staging", re.IGNORECASE)
-_STAGING_DECIDE_RE = re.compile(
-    r"context[-_]staging/+[^\s/]+/+(?:adopt|discard)\b"
-    r"|\b(?:adopt|discard)\s*\(|import\s+[^;\n]*\b(?:adopt|discard)\b",
-    re.IGNORECASE)
-
-
-def _staging_decision_denial(command: str) -> "str | None":
-    flat = re.sub(r"[\"'\\]", "", command or "")
-    if not _STAGING_WORD_RE.search(flat):
-        return None
-    from core.run_owner_gate import _as_routed
-    if _STAGING_DECIDE_RE.search(flat) or _STAGING_DECIDE_RE.search(_as_routed(flat)):
-        return ("Not run: adopting or discarding a staged context-file change is the "
-                "person's decision, not an agent's. They decide it in Needs You or on the "
-                "card `\"$SWARM_BACKEND_BIN\" py -m core.context_staging card <id>` prints "
-                "(pass that card to AskUserQuestion exactly).")
-    return None
 
 
 def _screen_names_protected(tool_name: str, tool_input: Any) -> bool:
-    """Whether the tool input mentions a protected context file name (or the staging
-    module) at all: a string search with no parsing, so it cannot fail on any input.
-    Only a call that passes this screen reaches the code that can fail (see the gate)."""
+    """Whether the file tool's path mentions a protected context file name at all: a
+    string search with no parsing, so it cannot fail on any input. Only a call that
+    passes this screen reaches the code that can fail (see the gate)."""
     try:
-        if tool_name == "Bash":
-            blob = str((tool_input or {}).get("command") or "")
-        else:
-            blob = str((tool_input or {}).get("file_path") or (tool_input or {}).get("notebook_path") or "")
+        blob = str((tool_input or {}).get("file_path") or (tool_input or {}).get("notebook_path") or "")
         low = blob.lower()
         from core.context_staging import screen_names
         names = screen_names()
@@ -7494,41 +6729,17 @@ def _screen_names_protected(tool_name: str, tool_input: Any) -> bool:
         # the only total answer that keeps unrelated work running is "no protected name".
         logger.error("governance_file_gate: screen failed", exc_info=True)
         return False
-    return any(n in low for n in names) or ("staging" in low and tool_name == "Bash")
+    return any(n in low for n in names)
 
 
 def _resolves_to_protected(tool_name: str, tool_input: dict[str, Any], cwd: str) -> bool:
-    """Whether a call whose text names no protected file still writes one: a path whose
-    real target is one (a symlink under another name, ``ln -s <protected> /tmp/x`` then a
-    write to /tmp/x). Resolves the file tool's path, or the parsed Bash targets. May
-    raise; the gate approves then (the text names no protected file)."""
+    """Whether a file tool call whose path names no protected file still writes one: a
+    path whose real target is one (a symlink under another name). May raise; the gate
+    approves then (the path names no protected file)."""
     from core import context_staging
 
-    if tool_name != "Bash":
-        path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
-        return context_staging.protected_target(path, cwd) is not None
-    command = str(tool_input.get("command") or "")
-    from core.file_change_classifier import (parse_bash_inline_script_write_candidates,
-                                             parse_bash_link_targets)
-    from core.worktree_write_gate import _bash_targets
-    for real, _sure, _raw, _from_heredoc in _bash_targets(command, cwd, with_raw=True):
-        if context_staging.protected_target(real) is not None:
-            return True
-    base = _cd_base(command, cwd)
-    return any(context_staging.protected_target(raw, base) is not None
-               for raw in parse_bash_inline_script_write_candidates(command)
-               + parse_bash_link_targets(command))
-
-
-def _cd_base(command: str, cwd: str) -> str:
-    """The directory a relative path in *command* is read against: the hook's cwd, moved
-    by each ``cd`` segment (the walk ``worktree_write_gate._bash_targets`` makes)."""
-    base = cwd
-    for seg in _gate_shell_segments(command) or []:
-        target = _cd_segment_target(seg, base)
-        if target:
-            base = target
-    return base
+    path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+    return context_staging.protected_target(path, cwd) is not None
 
 
 def _staged_reason(name: str, tool_name: str, record_id: str) -> str:
@@ -7538,16 +6749,10 @@ def _staged_reason(name: str, tool_name: str, record_id: str) -> str:
         "file; what the person tells you about themselves or how you should work goes the "
         "same way, with their own words quoted. A change to SOUL or AGENT goes through "
         "s_self-evolution.")
-    if tool_name == "Bash":
-        head = (f"Not run: {name} is read into every future system prompt, so a shell "
-                f"command that writes it is never run. It was recorded as staged change "
-                f"{record_id} for the person to see. To propose a change, Edit or Write "
-                f"{name} (the change is staged for the person to adopt).")
-    else:
-        head = (f"Not applied: {name} is read into every future system prompt, so an "
-                f"agent's {tool_name} of it is never written directly. SwarmAI staged it as "
-                f"change {record_id} for the person, who adopts or discards it in Needs You; "
-                f"tell them you proposed it and why.")
+    head = (f"Not applied: {name} is read into every future system prompt, so an "
+            f"agent's {tool_name} of it is never written directly. SwarmAI staged it as "
+            f"change {record_id} for the person, who adopts or discards it in Needs You; "
+            f"tell them you proposed it and why.")
     return head + " Do not retry it or write the file another way." + route
 
 
@@ -7570,49 +6775,6 @@ async def _protected_write_verdict(tool_name: str, tool_input: dict[str, Any], c
     it can be staged), or None when it writes none. May raise: the gate decides."""
     from core import context_staging
 
-    if tool_name == "Bash":
-        command = str(tool_input.get("command") or "")
-        why = _staging_decision_denial(command)
-        if why:
-            return _deny(why)
-        from core.file_change_classifier import (parse_bash_inline_script_write_candidates,
-                                                 parse_bash_link_targets)
-        from core.worktree_write_gate import _bash_targets
-        exact: dict[str, dict[str, str]] = {}
-        candidate = ""
-        for real, _sure, raw, from_heredoc in _bash_targets(command, cwd, with_raw=True):
-            hit = context_staging.protected_target(real) or context_staging.protected_target(raw, cwd)
-            if hit is None:
-                continue
-            if from_heredoc or not hit["path"]:
-                candidate = candidate or hit["name"]
-            else:
-                exact.setdefault(hit["path"], hit)
-        base = _cd_base(command, cwd)
-        for raw in parse_bash_inline_script_write_candidates(command):
-            hit = context_staging.protected_target(raw, base)
-            if hit is not None:
-                candidate = candidate or hit["name"]
-        for raw in parse_bash_link_targets(command):
-            # `ln -sf X <protected>` replaces the file: an exact target like a redirect
-            hit = context_staging.protected_target(raw, base)
-            if hit is not None and hit["path"]:
-                exact.setdefault(hit["path"], hit)
-        if exact:
-            ids = []
-            for hit in exact.values():
-                record = await asyncio.wait_for(asyncio.to_thread(
-                    context_staging.stage, hit["path"], hit["name"], hit["location"],
-                    "Bash", {"command": command}, session_id=session_id), _STAGE_TIMEOUT_S)
-                ids.append(record["id"])
-            names = ", ".join(sorted({h["name"] for h in exact.values()}))
-            return _deny(_staged_reason(names, "Bash", ", ".join(ids)))
-        if candidate:
-            return _deny(_unstaged_reason(
-                candidate, "an interpreter script with a write call names it, and a script's "
-                "target cannot be staged."))
-        return None
-
     path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
     hit = context_staging.protected_target(path, cwd)
     if hit is None:
@@ -7632,26 +6794,33 @@ async def _protected_write_verdict(tool_name: str, tool_input: dict[str, Any], c
 
 
 def create_governance_file_gate() -> Callable[..., Any]:
-    """Factory: async PreToolUse hook (Write|Edit|MultiEdit|NotebookEdit|Bash).
+    """Factory: async PreToolUse hook (Write|Edit|MultiEdit|NotebookEdit).
 
-    A call that writes a protected context file (``core.context_staging``: every file
-    the prompt builder injects, in a ``.context`` directory) is DENIED, and the change is staged for the person to adopt (Edit, MultiEdit,
-    Write, and the exact targets of a Bash command; a Bash record is shown, never run).
-    The deny reason names the staged change and routes the agent to CDF (s_persist /
-    ``ingest submit``) or s_self-evolution. A Bash command that would adopt or discard a
-    staged change itself is denied too. The person's own editor saves and the backend's
-    writers never reach a PreToolUse hook, so they are unaffected.
+    A file tool call that writes a protected context file (``core.context_staging``:
+    every file the prompt builder injects, in a ``.context`` directory) is DENIED, and
+    an Edit, MultiEdit or Write is staged for the person to adopt. The deny reason names
+    the staged change and routes the agent to CDF (s_persist / ``ingest submit``) or
+    s_self-evolution. The person's own editor saves and the backend's writers never
+    reach a PreToolUse hook, so they are unaffected.
+
+    Bash is not parsed (``GOVERNANCE_GATE_TOOLS``): command text cannot show what a
+    command writes (``cp DIR``, rsync, dd, ``$VAR``, a script), so a gate reading it
+    protects nothing real. A Bash write to a protected file is an accepted known limit:
+    the repo's governance files (templates, stage cards, gate prompts) are git-tracked,
+    so git and review diffs are their fallback; a workspace ``.context`` file (MEMORY,
+    USER, STEERING, EVOLUTION) is not tracked, so a Bash write there has no fallback.
 
     Statutory files (``GOVERNANCE_TIER2_PATTERNS``) keep their approve-with-reminder.
 
     Errors: the gate runs solo under its matcher (no chain timeout or try/except), so it
-    guards itself. A string screen that cannot fail runs first; a call whose text names
-    no protected file then has its real targets resolved (a symlink under another name),
-    and an error there approves, so a parser bug can never block unrelated work. Past the screen, an exception in parsing, path resolution or
-    staging, or staging taking longer than ``_STAGE_TIMEOUT_S`` (a hook the CLI times
-    out lets the tool run), DENIES: the input names a protected file, and approving on error would let
-    exactly the injected write through that the gate exists to stop (fail closed where
-    the harm is a permanent rule in every prompt, fail open nowhere else).
+    guards itself. A string screen that cannot fail runs first; a call whose path names
+    no protected file then has its real target resolved (a symlink under another name),
+    and an error there approves, so a bug can never block unrelated work. Past the
+    screen, an exception in path resolution or staging, or staging taking longer than
+    ``_STAGE_TIMEOUT_S`` (a hook the CLI times out lets the tool run), DENIES: the input
+    names a protected file, and approving on error would let exactly the injected write
+    through that the gate exists to stop (fail closed where the harm is a permanent rule
+    in every prompt, fail open nowhere else).
     """
 
     async def governance_file_gate(
@@ -7667,7 +6836,7 @@ def create_governance_file_gate() -> Callable[..., Any]:
         cwd = str(input_data.get("cwd") or "")
         protected = _screen_names_protected(tool_name, tool_input)
         if not protected:
-            # the text names no protected file; its real target still may (a symlink
+            # the path names no protected file; its real target still may (a symlink
             # under another name). An error here approves: nothing names one.
             try:
                 protected = _resolves_to_protected(tool_name, tool_input, cwd)
@@ -7691,20 +6860,8 @@ def create_governance_file_gate() -> Callable[..., Any]:
                                tool_name)
                 return verdict
 
-        if tool_name == "Bash":
-            # Shell writes (redirects, tee, cp/mv, sed -i, interpreter heredoc
-            # patches) reach the same files Edit/Write do. Advisory only, so a parse
-            # error approves.
-            try:
-                file_path, tier = _bash_governance_target(
-                    str(tool_input.get("command") or "")
-                )
-            except Exception:  # noqa: BLE001
-                logger.warning("governance_file_gate: statutory check failed — approved", exc_info=True)
-                return {"decision": "approve"}
-        else:
-            file_path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
-            tier = _match_governance_tier(file_path)
+        file_path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+        tier = _match_governance_tier(file_path)
 
         if tier == 0:
             return {"decision": "approve"}

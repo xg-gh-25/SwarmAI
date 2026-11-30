@@ -84,6 +84,20 @@ def _patch_paths_changed(root: str, then_base: str, then_tree: str, now_base: st
                   or patch(then_base, then_tree, path) != patch(now_base, now_tree, path))
 
 
+def _not_before(at: Any, start: Any) -> bool:
+    """Whether the time *at* is not before *start* (ISO texts; an unreadable one counts)."""
+    from datetime import datetime, timezone
+
+    def parse(value: Any):
+        try:
+            d = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return None
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    a, b = parse(at), parse(start)
+    return a is None or b is None or a >= b
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -921,11 +935,11 @@ class RunEngine:
                     continue
                 roots[name] = root
                 code_trees[name] = git_tree.write_tree(root, reserved, {})
-                # the files of that tree (untracked ones included), not `ls-files`
+                # the files of that tree (what git was told, new added files included)
                 existing |= _tree_paths(root, code_trees[name])
                 bases[name] = self._fork_base(name, root)
-                # the tree already holds committed, staged, unstaged and untracked
-                # changes (git_tree adds -A on a private index): one diff against it
+                # the tree already holds committed, staged, unstaged and added changes
+                # (git_tree: the worktree's index copied, add -u): one diff against it
                 changed[name] = sorted(p for p in _git(
                     root, "-c", "core.quotepath=off", "diff", "--name-only", "--no-renames",
                     bases[name], code_trees[name]).splitlines() if p)
@@ -3183,7 +3197,7 @@ class RunEngine:
         per_repo: dict[str, dict[str, Any]] = {}
         for name, root in repos.items():
             # the run's whole change: fork point -> the code tree that would land (B6),
-            # so a commit in the worktree or a new untracked file is reviewed too
+            # so a commit in the worktree or a new file added to git is reviewed too
             base, tree_sha = self._fork_base(name, root), git_tree.write_tree(
                 root, (f".aidlc/deliverables/{self.run_id}/",), {})
             mine = []
@@ -3684,6 +3698,8 @@ class RunEngine:
         untracked = audit_protocol.select_untracked(rows, self.store.read_blob)
         return {"repos_isolated": isolated, "manual": manual, "title": self._run_title(),
                 "untracked": untracked,
+                # declared checks the run's own Bash calls ran, by their exit status
+                "observed_checks": self._observed_checks(rows),
                 "design": design if isinstance(design, Mapping) else None,
                 "requirements": requirements if isinstance(requirements, Mapping) else None,
                 # who answered each decision request, from the log (never the documents)
@@ -3692,6 +3708,33 @@ class RunEngine:
                 "retained": [{"repo_name": row.get("repo_name"), "ledger": row.get("ledger")}
                              for row in self._retention_entries()
                              if isinstance(row, Mapping) and row.get("ledger")]}
+
+    def _observed_checks(self, rows: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+        """``{check id: "pass" | "fail"}`` for the Brain's declared checks (the contract's
+        ``project_agent.checks``) that a Bash call of the run's sessions ran since the run
+        was created, by that call's exit status (the tool_result's ``is_error``, which
+        the daemon records from the CLI; core/declared_checks.observed_checks). A system
+        record, so the REPORT labels it system-observed; {} when the run declares no
+        checks or its transcript cannot be read."""
+        checks = self.brain_checks()
+        if not checks:
+            return {}
+        sessions = [self.contract.get("session_id")]
+        sessions += [(e.get("payload") or {}).get("to_session") for e in rows
+                     if e.get("kind") == "owner_transfer"]
+        created = next((e.get("at") for e in rows if e.get("kind") == "run_create"), None)
+        from core import declared_checks
+        from core.ingestion.sources import s2_session
+        transcript: list[dict[str, Any]] = []
+        for session in dict.fromkeys(s for s in sessions if s):
+            try:
+                transcript += [row for row in s2_session._transcript_sync(str(session))
+                               if _not_before(row.get("created_at"), created)]
+            except Exception:  # noqa: BLE001 -- a label only: an unreadable store shows none
+                logging.getLogger(__name__).warning(
+                    "run %s: transcript of %s unreadable for observed checks",
+                    self.run_id, session, exc_info=True)
+        return declared_checks.observed_checks(transcript, checks)
 
     def _run_title(self) -> str:
         """The run's title (§B8, L6): the first line of what was asked — the user's own
@@ -4354,7 +4397,7 @@ class RunEngine:
                 close("an earlier landing guard failed")
                 return self._land_failed(results)
             self._record_usage("deliver")       # the REPORT's tokens: up to this landing
-            # the files these code trees took in only because they are untracked: the
+            # the untracked files these code trees left out (never added to git): the
             # REPORT below is built from the events read after this record
             landing.record_untracked(self.store, repos, self.run_id, at=_now(),
                                      landing=opened["event_id"])

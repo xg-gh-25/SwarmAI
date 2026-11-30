@@ -95,7 +95,7 @@ def _existing_input(conn: sqlite3.Connection, session_id: str, ref: str,
                     content_hash: str) -> list[str]:
     rows = conn.execute(
         "SELECT event_id, ref, content_hash FROM session_inputs WHERE session_id=? "
-        "AND (ref=? OR ref LIKE ?)", (session_id, ref, ref + "#field:%")).fetchall()
+        "AND (ref=? OR ref LIKE ?)", (session_id, ref, ref + "#check:%")).fetchall()
     if any(row[1] == ref and row[2] == content_hash for row in rows):
         return [row[0] for row in rows]
     return []
@@ -117,7 +117,8 @@ def window_roots(session_id: str, chunk: list[dict[str, Any]],
     Returns, per chunk item, the event ids registered for it (empty for user rows,
     which the send path registered): the main pass shows them as that item's anchors.
 
-    Tool results are external (``record_tool_result``, measured fields split out); the
+    Tool results are external (``record_tool_result``; a Bash call of a declared check
+    adds its exit status as measured, from the block's ``is_error``); the
     agent's own text, thinking and tool calls are ``agent``. User text was registered
     when it was sent. The same (ref, content) is reused, not registered twice. Design
     §12 r16.13: without this the main pass read only user roots and came out untainted.
@@ -129,14 +130,14 @@ def window_roots(session_id: str, chunk: list[dict[str, Any]],
     import hashlib
     from core import session_inputs
     calls = tool_calls if tool_calls is not None else session_inputs.tool_calls(chunk)
-    # (item index, kind, ref, content, the call a tool result answers)
-    plan: list[tuple[int, str, str, Any, Any]] = []
+    # (item index, kind, ref, content, the call a tool result answers, its is_error)
+    plan: list[tuple[int, str, str, Any, Any, Any]] = []
     for position, item in enumerate(chunk):
         if "json_fragment" in item:
             if item.get("role") != "user":
                 plan.append((position, "tool_result",
                              f"{_S2_REF}{item.get('part_of')}#part{item['part']}",
-                             item["json_fragment"], None))
+                             item["json_fragment"], None, None))
             continue
         role = item.get("role")
         if role not in ("assistant", "tool"):
@@ -151,21 +152,23 @@ def window_roots(session_id: str, chunk: list[dict[str, Any]],
             block = raw_blocks[index] if index < len(raw_blocks) else None
             call = (calls.get(str(block.get("tool_use_id") or ""))
                     if kind == "tool_result" and isinstance(block, dict) else None)
+            error = block.get("is_error") if kind == "tool_result" and isinstance(block, dict) else None
             plan.append((position, kind, f"{_S2_REF}{item.get('id')}#{index}:{block_type}", content,
-                         call))
+                         call, error))
     per_item: list[list[str]] = [[] for _ in chunk]
     if not plan:
         return [()] * len(chunk)
     with sqlite3.connect(str(session_inputs._db_path()), timeout=5.0) as conn:
-        for position, kind, ref, content, call in plan:
+        for position, kind, ref, content, call, error in plan:
             raw = content if isinstance(content, str) else session_inputs._canonical(content)
             digest = hashlib.sha256(raw.encode("utf-8", errors="surrogatepass")).hexdigest()
             found = _existing_input(conn, session_id, ref, digest)
             if found:
                 per_item[position] += found
             elif kind == "tool_result":
-                per_item[position] += session_inputs.record_tool_result(session_id, content, ref=ref,
-                                                                       tool=call)
+                per_item[position] += session_inputs.record_tool_result(
+                    session_id, content, ref=ref, tool=call,
+                    is_error=error)
             else:
                 per_item[position].append(session_inputs.record_session_input(
                     session_id, kind, "agent", raw, ref=ref))

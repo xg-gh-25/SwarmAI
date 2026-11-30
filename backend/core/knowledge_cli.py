@@ -210,7 +210,11 @@ def _get(args: argparse.Namespace) -> int:
 # ── the other stores, and searches of several (core.cognition) ────────────────
 
 def _external(u) -> bool:
-    return "taint:external" in (u.text or "")
+    """Whether CDF's provenance store records the unit as external (its ``unit_basis``
+    row, by the unit's cand marker): never a ``taint:external`` comment in the file,
+    which an agent can write (core.ingestion.untrusted_fence)."""
+    from core.ingestion.untrusted_fence import is_external
+    return is_external(u.text or "")
 
 
 def _render(u) -> str:

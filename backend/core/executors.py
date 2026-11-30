@@ -97,6 +97,9 @@ _POOL_SPECS: dict[str, int] = {
     "work_writes": 2, # core/work_write_record: the before/after read of a file an agent
                       # Write / Edit / Bash names inside a Pollinate work folder (a few
                       # stats when it is in none). Its own pool so it never queues a gate.
+    "run_intent": 1,  # core/run_intent: `git add -N` of a new file a Write put in a run
+                      # worktree (two git calls, ~10-20 ms; nothing outside run worktrees).
+                      # Its own pool so it never queues a gate or the chat's readers.
     "maintenance": 1, # post-session context_health refresh/deep check (~16s, and
                       # uncancellable once its timeout fires): alone, so it can
                       # neither hold a 'subprocess' worker nor queue another hook.

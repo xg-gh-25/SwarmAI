@@ -73,6 +73,7 @@ jobs:
             tests/test_bvt_admission.py \
             scripts/golden_case_validator_test.py \
             scripts/ci_eval_gate_test.py \
+            tests/test_eval_gate_tree_binding.py \
             -q --timeout=60
 
       # ci_eval_gate against whatever report exists. On CI there is no workspace

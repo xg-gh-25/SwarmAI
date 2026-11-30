@@ -19,9 +19,9 @@ seen, the product-wide limit of checks made in the agent's own process (S6-3).
 
 Each verification appends one JSON line to
 ``<app data>/state/pipeline_agent_audit/project_agent_rules/<brain>.jsonl``: inside the
-directory the audit write gate already protects from the agent's writes, moves and
-deletes (``security_hooks.create_audit_marker_write_gate``), the guard level of the
-pipeline's own audit log.
+directory the audit write gate already protects from the agent's file-tool writes
+(``security_hooks.create_audit_marker_write_gate``; Bash is not parsed), the guard level
+of the pipeline's own audit log.
 
 It is verified once, never on read: the message expires after 90 days and its event id
 means nothing on another machine. ``verified_rules`` gives the rules whose words have a

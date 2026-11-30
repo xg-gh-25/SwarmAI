@@ -1326,7 +1326,7 @@ class EvalService:
 
         A subdir of EvalHistory/, deliberately NOT matched by the non-recursive
         ``glob("*.json")`` that every EvalHistory reader uses (eval_service
-        ._load_history, eval_runner._load_history, ci_eval_gate._reports_newest_first,
+        ._load_history, eval_runner._load_history, ci_eval_gate._reports,
         routers/eval.py). This namespace
         isolation is the whole point: a running marker here is INVISIBLE to those
         readers, so none of them can misread it as a scoreless completed run — no

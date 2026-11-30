@@ -24,14 +24,17 @@ def _repo(tmp_path):
     return repo
 
 
-def test_code_tree_includes_tracked_edits_and_untracked_files(tmp_path):
+def test_code_tree_includes_tracked_edits_and_added_files_only(tmp_path):
     repo = _repo(tmp_path)
     (repo / "tracked.txt").write_text("new\n")
-    (repo / "untracked.txt").write_text("included\n")
+    (repo / "untracked.txt").write_text("left out\n")
+    (repo / "added.txt").write_text("included\n")
+    _git(repo, "add", "-N", "added.txt")
     trees = build_code_trees({"repo": str(repo)}, "run_one", write_tree, list_reserved)
     names = _git(repo, "ls-tree", "-r", "--name-only", trees["repo"]).splitlines()
-    assert names == ["tracked.txt", "untracked.txt"]
-    assert _git(repo, "status", "--short") == "M tracked.txt\n?? untracked.txt"
+    assert names == ["added.txt", "tracked.txt"]
+    assert _git(repo, "show", f"{trees['repo']}:added.txt") == "included"
+    assert _git(repo, "status", "--short") == "A added.txt\n M tracked.txt\n?? untracked.txt"
 
 
 def test_delivery_tree_adds_only_renderer_report(tmp_path):

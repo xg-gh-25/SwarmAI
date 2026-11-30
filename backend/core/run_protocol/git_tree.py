@@ -1,8 +1,10 @@
 """Real git adapters for Pipeline v1 code_tree and delivery_tree.
 
 Public symbols:
-- ``write_tree`` — full tracked/untracked worktree via private temporary index.
-- ``untracked_files`` — the untracked, non-ignored files ``write_tree`` takes in.
+- ``write_tree`` — the run's change as git was told it (the worktree's index, its tracked
+  files as on disk), via a private copy of the index.
+- ``untracked_files`` — the untracked, non-ignored files ``write_tree`` leaves out.
+- ``added_secrets`` — credentials on lines a tree diff adds (the landing refuses them).
 - ``list_reserved`` — list every existing item below a delivery-reserved prefix.
 - ``diff_trees`` — exact status/path/content digest for LG-3.
 """
@@ -10,6 +12,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -69,26 +73,35 @@ def list_reserved(root: str, reserved: str) -> list[str]:
 
 
 def untracked_files(root: str, excludes: tuple[str, ...]) -> list[str]:
-    """The worktree files ``write_tree`` takes in although they are neither in HEAD nor
-    in the worktree's index: untracked and not ignored, by git's own ignore rules
-    (``.gitignore``, ``.git/info/exclude``, ``core.excludesFile``) and nothing else.
-    Paths under an excluded prefix are left out. Read NUL-separated, so any file name
-    comes back as written."""
+    """The worktree files ``write_tree`` leaves out: untracked and not ignored, by git's
+    own ignore rules (``.gitignore``, ``.git/info/exclude``, ``core.excludesFile``) and
+    nothing else; never added to git (not in the worktree's index). Paths under an
+    excluded prefix are left out. Read NUL-separated, so any file name comes back as
+    written."""
     prefixes = tuple(_safe(path, prefix=True) for path in excludes)
     raw = _run(root, "ls-files", "-z", "--others", "--exclude-standard", "--", ".")
     names = [name for name in raw.decode("utf-8", "replace").split("\0") if name]
-    if names:
-        # out of the index but still in HEAD (`git rm --cached`): write_tree starts its
-        # index from HEAD, so the file is delivered as tracked, not as a new untracked one
-        head = _run(root, "ls-tree", "-r", "-z", "--name-only", "HEAD")
-        in_head = set(head.decode("utf-8", "replace").split("\0"))
-        names = [name for name in names if name not in in_head]
     return sorted(name for name in names
                   if not any(name == p.rstrip("/") or name.startswith(p) for p in prefixes))
 
 
+def _index_path(root: Path) -> Path:
+    """The worktree's own index file (a linked worktree keeps it under the common dir)."""
+    rel = _run(root, "rev-parse", "--git-path", "index").decode("utf-8", "replace").strip()
+    path = Path(rel)
+    return path if path.is_absolute() else root / path
+
+
 def write_tree(root: str, excludes: tuple[str, ...], overlays: Mapping[str, bytes]) -> str:
-    """Write a full worktree tree without mutating its real index or files."""
+    """The run's change as one tree, without mutating the worktree's real index or files.
+
+    The change is what git was told (design decision: a run's change is what git was
+    told about, nothing else on disk): the worktree's index, copied, with every tracked
+    path updated to its content on disk (``add -u``: an edit or a deletion of a tracked
+    file). A new file is in it only once it is in the index: added by the agent
+    (``git add``, ``git add -N``) or by the run_intent hook for a file a file tool wrote
+    (core/run_intent). An untracked file nobody added (build output, a scratch file, a
+    download) is left out; the REPORT names it (``untracked_files``)."""
     root_path = Path(root).resolve()
     if not (root_path / ".git").exists():
         # linked worktrees use a .git file, so existence (not is_dir) is intentional.
@@ -99,11 +112,19 @@ def write_tree(root: str, excludes: tuple[str, ...], overlays: Mapping[str, byte
         raise GitTreeError("tree overlays must be bytes")
     fd, index = tempfile.mkstemp(prefix="pipeline-v1-index-")
     os.close(fd)
-    os.unlink(index)  # git read-tree creates a valid index; an empty file is invalid.
     env = {**os.environ, "GIT_INDEX_FILE": index}
     try:
-        _run(root_path, "read-tree", "HEAD", env=env)
-        _run(root_path, "add", "-A", "--", ".", env=env)
+        real = _index_path(root_path)
+        if real.is_file():
+            # copy2: the copy keeps the index's own mtime, the one git compares with
+            # each entry's to treat a "racily clean" file (edited in the instant the
+            # index was written) as changed
+            shutil.copy2(real, index)
+        else:
+            os.unlink(index)  # git read-tree creates a valid index; an empty file is invalid.
+            _run(root_path, "read-tree", "HEAD", env=env)
+        # no pathspec: "." errors on an index with no tracked file (an empty base)
+        _run(root_path, "add", "-u", env=env)
         for prefix in prefixes:
             _run(root_path, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--",
                  prefix.rstrip("/"), env=env)
@@ -171,3 +192,76 @@ def diff_trees(root: str, before: str, after: str) -> list[dict[str, str]]:
             row["blob_sha256"] = hashlib.sha256(data).hexdigest()
         out.append(row)
     return out
+
+
+# Credentials a landing refuses on an added line: shapes that are a secret by themselves
+# (no entropy guess). The AWS documentation's example keys end in EXAMPLE and are not
+# refused; a line carrying ``pragma: allowlist secret`` (the detect-secrets convention)
+# is not either.
+_SECRET_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("private key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP |ENCRYPTED )?PRIVATE KEY-----")),
+    ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)(?![0-9A-Z]{9}EXAMPLE\b)[0-9A-Z]{16}\b")),
+    ("AWS secret key", re.compile(
+        r"(?i)\baws_secret_access_key\b\s*[=:]\s*['\"]?(?![A-Za-z0-9/+]{0,33}EXAMPLEKEY)[A-Za-z0-9/+]{40}\b")),
+    ("GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,})\b")),
+    ("Slack token", re.compile(r"\bxox[bpar]-[0-9A-Za-z-]{20,}\b")),
+)
+_ALLOW = "pragma: allowlist secret"
+_HUNK = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def _diff_path(name: str) -> str | None:
+    """The path of a diff's ``+++`` header (``b/<path>``, or git's C-quoted form for a
+    name with special characters, after which git may put a tab); None for
+    ``/dev/null`` (a deleted file)."""
+    name = name[:-1] if name.endswith("\t") else name
+    if name.startswith('"') and name.endswith('"'):
+        inner = name[1:-1]
+        try:
+            name = inner.encode("latin-1", "backslashreplace").decode("unicode_escape") \
+                .encode("latin-1").decode("utf-8", "replace")
+        except (UnicodeError, ValueError):
+            name = inner
+    return name[2:] if name.startswith("b/") else None
+
+
+def added_secrets(root: str | Path, before: str, after: str,
+                  skip: tuple[str, ...] = ()) -> list[tuple[str, int, str]]:
+    """``[(path, line, kind)]`` for every line the diff *before* -> *after* adds that
+    holds a credential (``_SECRET_SHAPES``). Only added lines count: a line already in
+    the file at *before* is not this change's. Paths under a *skip* prefix (the run's
+    renderer-owned REPORT) and binary files are not read."""
+    prefixes = tuple(_safe(path, prefix=True) for path in skip)
+    raw = _run(root, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff",
+               "--no-renames", "-U0", before, after)
+    hits: list[tuple[str, int, str]] = []
+    path: str | None = None
+    line = 0
+    header = False             # between a "diff --git" line and the file's first hunk
+    for row in raw.split(b"\n"):
+        if row.startswith(b"diff --git "):
+            header, path = True, None
+            continue
+        if header:
+            if row.startswith(b"+++ "):
+                path = _diff_path(row[4:].decode("utf-8", "replace"))
+                if path and any(path == p.rstrip("/") or path.startswith(p) for p in prefixes):
+                    path = None
+            elif row.startswith(b"@@"):
+                header = False
+            else:
+                continue
+        match = _HUNK.match(row)
+        if match:
+            header = False
+            line = int(match.group(1))
+            continue
+        if row.startswith(b"+") and path is not None and not header:
+            text = row[1:].decode("utf-8", "replace")
+            if _ALLOW not in text:
+                for kind, pattern in _SECRET_SHAPES:
+                    if pattern.search(text):
+                        hits.append((path, line, kind))
+                        break
+            line += 1
+    return hits

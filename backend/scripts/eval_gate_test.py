@@ -1,8 +1,8 @@
 """Tests for the git-bound eval gate: code_digest + bvt block + ci_eval_gate.
 
 Gate keystone (run_69b1c644 Cycle 4):
-- compute_code_digest(root): git-ls-tree hash of eval-relevant paths + public
-  golden_set content. Stable across report-commit (binds to INPUTS not HEAD).
+- compute_code_digest(root): the git tree of the product code (tracked files as on
+  disk, docs/ left out) + the golden set contents. Stable across a docs-only commit.
 - bvt block in run_result: gate_eligible (fast-deterministic, non-runtime_health)
   ∩ passed/failed; green = total>0 AND passed>0 AND failed==0 AND error==0.
   Empty set is RED (never vacuous-green); all-skipped is RED (passed>0 required).
@@ -29,7 +29,7 @@ def git_repo(tmp_path):
     _git(["config", "user.email", "t@t"], tmp_path)
     _git(["config", "user.name", "t"], tmp_path)
     (tmp_path / "backend" / "scripts").mkdir(parents=True)
-    # eval_runner.py is in _GATE_CODE_PATHS — create it so the digest has content
+    # a tracked product file, so the tree has content
     (tmp_path / "backend" / "scripts" / "eval_runner.py").write_text("v1\n")
     proj = tmp_path / "Eval"
     proj.mkdir(parents=True)
@@ -40,15 +40,16 @@ def git_repo(tmp_path):
 
 
 def test_digest_stable_across_unrelated_commit(git_repo):
-    """Committing a NON-code file (e.g. the eval report) must NOT change the digest."""
+    """Committing documentation (docs/) must NOT change the digest, nor an untracked
+    file; committing the same code again must not either."""
     d1 = compute_code_digest(git_repo, code_root=git_repo)
-    # add an unrelated tracked file (mimics committing an EvalHistory report)
-    (git_repo / "Eval" / "EvalHistory").mkdir()
-    (git_repo / "Eval" / "EvalHistory" / "r.json").write_text("{}")
+    (git_repo / "docs").mkdir()
+    (git_repo / "docs" / "notes.md").write_text("a design note\n")
     _git(["add", "-A"], git_repo)
-    _git(["commit", "-m", "report"], git_repo)
+    _git(["commit", "-m", "docs"], git_repo)
+    (git_repo / "scratch.txt").write_text("untracked")
     d2 = compute_code_digest(git_repo, code_root=git_repo)
-    assert d1 == d2, "digest must bind to code inputs, not HEAD / unrelated files"
+    assert d1 == d2, "digest must bind to the product code, not docs or untracked files"
 
 
 def test_digest_changes_when_code_changes(git_repo):

@@ -1634,9 +1634,9 @@ def create_doc_rewrite_check(session_context: dict):
 
 # (memory_edit_guard — a PostToolUse warning after an agent Edit/Write of the
 # agent-owned memory files — and the persist-skill tracker that fed it were removed: an
-# agent tool call can no longer write an injected context file at all, it is denied and
-# staged for the person by security_hooks.create_governance_file_gate, see
-# core/context_staging.)
+# agent's Edit/Write of an injected context file is denied and staged for the person by
+# security_hooks.create_governance_file_gate, see core/context_staging; a Bash write is
+# an accepted known limit.)
 
 
 def register_runtime_hooks(

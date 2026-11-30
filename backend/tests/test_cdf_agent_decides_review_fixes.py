@@ -238,7 +238,8 @@ def test_an_entry_with_no_recorded_basis_is_inferred():
     from core.ingestion.writer import _unit_trust
     entry = SimpleNamespace(identity="cand:cand-x.unit", taint=None, text="- [guideline] **x** y")
     assert _unit_trust(entry, {}) == "inferred"
-    assert _unit_trust(SimpleNamespace(identity="human-1", taint=None, text="x"), {}) == "user"
+    assert _unit_trust(SimpleNamespace(identity="human-1", taint=None, text="x"), {}) == "inferred"
+    assert _unit_trust(SimpleNamespace(identity="human-1", taint=None, text="x"), {}, "person") == "user"
 
 
 # 8 ── a TIMELINE event cannot forge an entry with a line break
