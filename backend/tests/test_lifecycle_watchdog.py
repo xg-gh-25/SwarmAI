@@ -1,12 +1,11 @@
 """Tests for the Lightweight Process Lifecycle Watchdog additions to LifecycleManager.
 
 Covers:
-- Child PID tracking (track_pid, untrack_pid, _kill_tracked_pids)
-- Pytest orphan reaper section in _reap_orphans()
-- Shutdown integration (stop() calls _kill_tracked_pids)
+- periodic orphan reaping and expired-message cleanup
+- the pytest orphan reaper section in _reap_orphans()
+- WAITING_INPUT timeouts, RSS kills and the dumb-spawn / resume watchdogs
 
 Testing methodology: unit tests with mocked subprocess calls and os.kill.
-Property-based tests with Hypothesis for PID set invariants.
 """
 
 from __future__ import annotations
@@ -17,8 +16,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from hypothesis import given, settings, HealthCheck
-from hypothesis import strategies as st
 
 from core.lifecycle_manager import LifecycleManager
 
@@ -31,117 +28,6 @@ def _make_manager() -> LifecycleManager:
     router = MagicMock()
     router.list_units.return_value = []
     return LifecycleManager(router=router)
-
-
-# ── Unit tests: track_pid / untrack_pid ────────────────────────────────
-
-
-class TestPidTracking:
-    """Verify the _tracked_child_pids set API."""
-
-    def test_track_pid_adds_to_set(self):
-        mgr = _make_manager()
-        mgr.track_pid(1234)
-        assert 1234 in mgr._tracked_child_pids
-
-    def test_untrack_pid_removes_from_set(self):
-        mgr = _make_manager()
-        mgr.track_pid(1234)
-        mgr.untrack_pid(1234)
-        assert 1234 not in mgr._tracked_child_pids
-
-    def test_untrack_pid_noop_if_missing(self):
-        mgr = _make_manager()
-        mgr.untrack_pid(9999)  # Should not raise
-        assert len(mgr._tracked_child_pids) == 0
-
-    def test_track_pid_idempotent(self):
-        mgr = _make_manager()
-        mgr.track_pid(42)
-        mgr.track_pid(42)
-        assert mgr._tracked_child_pids == {42}
-
-
-# ── Unit tests: _kill_tracked_pids ─────────────────────────────────────
-
-
-class TestKillTrackedPids:
-    """Verify shutdown kill behavior."""
-
-    @pytest.mark.asyncio
-    async def test_kills_all_tracked_pids(self):
-        mgr = _make_manager()
-        mgr.track_pid(100)
-        mgr.track_pid(200)
-
-        with patch("os.kill") as mock_kill:
-            await mgr._kill_tracked_pids()
-
-        # Both PIDs killed with SIGKILL
-        killed_pids = {c.args[0] for c in mock_kill.call_args_list}
-        assert killed_pids == {100, 200}
-        for c in mock_kill.call_args_list:
-            assert c.args[1] == signal.SIGKILL
-
-    @pytest.mark.asyncio
-    async def test_clears_set_after_kill(self):
-        mgr = _make_manager()
-        mgr.track_pid(100)
-
-        with patch("os.kill"):
-            await mgr._kill_tracked_pids()
-
-        assert len(mgr._tracked_child_pids) == 0
-
-    @pytest.mark.asyncio
-    async def test_handles_already_dead_pids(self):
-        mgr = _make_manager()
-        mgr.track_pid(100)
-        mgr.track_pid(200)
-
-        with patch("os.kill", side_effect=[ProcessLookupError, None]) as mock_kill:
-            await mgr._kill_tracked_pids()
-
-        # Both attempted, no exception raised
-        assert mock_kill.call_count == 2
-        assert len(mgr._tracked_child_pids) == 0
-
-    @pytest.mark.asyncio
-    async def test_handles_permission_error(self):
-        mgr = _make_manager()
-        mgr.track_pid(100)
-
-        with patch("os.kill", side_effect=PermissionError):
-            await mgr._kill_tracked_pids()  # Should not raise
-
-        assert len(mgr._tracked_child_pids) == 0
-
-    @pytest.mark.asyncio
-    async def test_noop_when_empty(self):
-        mgr = _make_manager()
-
-        with patch("os.kill") as mock_kill:
-            await mgr._kill_tracked_pids()
-
-        mock_kill.assert_not_called()
-
-
-# ── Unit tests: stop() integration ─────────────────────────────────────
-
-
-class TestStopIntegration:
-    """Verify stop() calls _kill_tracked_pids."""
-
-    @pytest.mark.asyncio
-    async def test_stop_kills_tracked_pids(self):
-        mgr = _make_manager()
-        mgr.track_pid(555)
-        mgr._started = True
-
-        with patch("os.kill") as mock_kill:
-            await mgr.stop()
-
-        mock_kill.assert_called_once_with(555, signal.SIGKILL)
 
 
 # ── Unit tests: periodic orphan reaping (Fix 1) ─────────────────────────
@@ -352,85 +238,6 @@ class TestPytestOrphanReaper:
              patch("core.lifecycle_manager.os.kill"), \
              patch("core.lifecycle_manager.os.getpid", return_value=99999):
             await mgr._reap_orphans()  # Should not raise
-
-
-# ── Property-based tests (Hypothesis) ──────────────────────────────────
-
-
-class TestPidTrackingProperties:
-    """Hypothesis property-based tests for PID tracking invariants."""
-
-    @given(pids=st.lists(st.integers(min_value=1, max_value=2**31), max_size=50))
-    @settings(suppress_health_check=[HealthCheck.too_slow])
-    def test_tracked_set_equals_unique_tracked(self, pids):
-        """After tracking N pids, the set contains exactly the unique ones."""
-        mgr = _make_manager()
-        for pid in pids:
-            mgr.track_pid(pid)
-        assert mgr._tracked_child_pids == set(pids)
-
-    @given(
-        pids=st.lists(st.integers(min_value=1, max_value=2**31), min_size=1, max_size=50),
-        to_remove=st.lists(st.integers(min_value=1, max_value=2**31), max_size=20),
-    )
-    @settings(suppress_health_check=[HealthCheck.too_slow])
-    def test_untrack_removes_only_specified(self, pids, to_remove):
-        """Untracking removes only the specified PIDs."""
-        mgr = _make_manager()
-        for pid in pids:
-            mgr.track_pid(pid)
-        for pid in to_remove:
-            mgr.untrack_pid(pid)
-        expected = set(pids) - set(to_remove)
-        assert mgr._tracked_child_pids == expected
-
-    @given(pids=st.lists(st.integers(min_value=1, max_value=2**31), min_size=1, max_size=30))
-    @settings(suppress_health_check=[HealthCheck.too_slow])
-    def test_kill_clears_all(self, pids):
-        """_kill_tracked_pids always empties the set regardless of kill outcomes."""
-        mgr = _make_manager()
-        for pid in pids:
-            mgr.track_pid(pid)
-
-        with patch("os.kill"):
-            asyncio.run(mgr._kill_tracked_pids())
-
-        assert len(mgr._tracked_child_pids) == 0
-
-    @given(pids=st.lists(st.integers(min_value=1, max_value=2**31), min_size=1, max_size=30))
-    @settings(suppress_health_check=[HealthCheck.too_slow])
-    def test_kill_attempts_every_pid(self, pids):
-        """_kill_tracked_pids attempts os.kill for every unique tracked PID."""
-        mgr = _make_manager()
-        for pid in pids:
-            mgr.track_pid(pid)
-
-        with patch("os.kill") as mock_kill:
-            asyncio.run(mgr._kill_tracked_pids())
-
-        killed = {c.args[0] for c in mock_kill.call_args_list}
-        assert killed == set(pids)
-
-    @given(pids=st.lists(st.integers(min_value=1, max_value=2**31), min_size=1, max_size=20))
-    @settings(suppress_health_check=[HealthCheck.too_slow])
-    def test_kill_survives_mixed_errors(self, pids):
-        """_kill_tracked_pids doesn't crash even if every kill raises."""
-        mgr = _make_manager()
-        for pid in pids:
-            mgr.track_pid(pid)
-
-        errors = [ProcessLookupError, PermissionError]
-        call_count = 0
-
-        def alternating_error(p, s):
-            nonlocal call_count
-            call_count += 1
-            raise errors[call_count % 2]
-
-        with patch("os.kill", side_effect=alternating_error):
-            asyncio.run(mgr._kill_tracked_pids())
-
-        assert len(mgr._tracked_child_pids) == 0
 
 
 # ── WAITING_INPUT Timeout Tests ──────────────────────────────────────────

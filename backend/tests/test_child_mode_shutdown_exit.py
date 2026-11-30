@@ -185,17 +185,11 @@ async def test_teardown_without_lifespan_is_a_no_op(monkeypatch):
     assert main._teardown_holder["task"] is None
 
 
-async def test_tracked_pids_killed_before_descendant_sweep(monkeypatch):
-    order = []
-
-    class FakeLifecycle:
-        async def _kill_tracked_pids(self):
-            order.append("tracked")
-
-    monkeypatch.setattr(main.session_registry, "lifecycle_manager", FakeLifecycle())
-    monkeypatch.setattr(main, "_kill_descendants", lambda pid: order.append(("tree", pid)) or 0)
+async def test_own_children_are_killed_by_the_descendant_sweep(monkeypatch):
+    calls = []
+    monkeypatch.setattr(main, "_kill_descendants", lambda pid: calls.append(pid) or 0)
     await main._kill_own_children()
-    assert order == ["tracked", ("tree", main.os.getpid())]
+    assert calls == [main.os.getpid()]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="uses a POSIX shell to build the tree")

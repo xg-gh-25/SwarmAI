@@ -109,7 +109,6 @@ class LifecycleManager:
         self._hook_executor = hook_executor
         self._loop_task: Optional[asyncio.Task] = None
         self._started = False
-        self._tracked_child_pids: set[int] = set()
         # Set by Trigger 1 of _streaming_rss_check, read by the system-pressure
         # streaming kill in _check_memory_pressure: one STREAMING kill per cycle.
         self._streaming_killed_this_cycle = False
@@ -159,53 +158,16 @@ class LifecycleManager:
             logger.warning("Startup session scan failed (non-fatal): %s", exc)
 
     async def stop(self) -> None:
-        """Stop the background loop. Kill tracked children. Drain hooks."""
+        """Stop the background loop. Drain hooks."""
         if self._loop_task and not self._loop_task.done():
             self._loop_task.cancel()
             try:
                 await self._loop_task
             except asyncio.CancelledError:
                 pass
-        await self._kill_tracked_pids()
         if self._hook_executor:
             await self._hook_executor.drain(timeout=10.0)
         logger.info("LifecycleManager stopped")
-
-    # ── Child PID tracking ───────────────────────────────────────
-
-    def track_pid(self, pid: int) -> None:
-        """Register a child PID for cleanup at shutdown.
-
-        Called by subsystems that spawn long-running child processes
-        (e.g., background jobs, signal fetchers). Tracked PIDs are
-        SIGKILL'd during ``stop()`` as a last-resort safety net.
-        """
-        self._tracked_child_pids.add(pid)
-
-    def untrack_pid(self, pid: int) -> None:
-        """Remove a PID from the tracked set (e.g., after normal exit)."""
-        self._tracked_child_pids.discard(pid)
-
-    async def _kill_tracked_pids(self) -> None:
-        """Kill all tracked child PIDs at shutdown (SIGKILL; TerminateProcess on
-        Windows). Best-effort."""
-        if not self._tracked_child_pids:
-            return
-        killed = 0
-        from core import kill_audit
-        kill_audit.record(list(self._tracked_child_pids), "shutdown tracked child")
-        for pid in list(self._tracked_child_pids):
-            try:
-                kill_pid(pid)
-                killed += 1
-                logger.info("lifecycle_manager.kill_tracked pid=%d", pid)
-            except (ProcessLookupError, PermissionError):
-                pass  # Already dead or not ours
-        self._tracked_child_pids.clear()
-        if killed:
-            logger.warning(
-                "Shutdown: killed %d tracked child process(es)", killed,
-            )
 
     # ── Hook enqueue ──────────────────────────────────────────────
 
@@ -2037,7 +1999,7 @@ class LifecycleManager:
         return killed
 
     def _snapshot_known_pids(self) -> set[int]:
-        """Snapshot PIDs from active SessionUnits + tracked children + self.
+        """Snapshot PIDs from active SessionUnits + self.
 
         Re-snapshot before each reap call to close the TOCTOU window
         where a new subprocess spawns between snapshot and kill.
@@ -2047,7 +2009,6 @@ class LifecycleManager:
             u.pid for u in self._router.list_units()
             if u.pid is not None
         }
-        pids.update(self._tracked_child_pids)
         # Always protect ourselves and our parent (caffeinate wrapper)
         pids.add(os.getpid())
         try:

@@ -31,7 +31,7 @@ from typing import Iterable
 logger = logging.getLogger(__name__)
 
 _MAX_BYTES = 1024 * 1024
-_SKIP_FUNCS = frozenset({"record", "_kill_pids", "_force_kill", "kill", "_kill_tracked_pids"})
+_SKIP_FUNCS = frozenset({"record", "_kill_pids", "_force_kill", "kill"})
 _lock = threading.Lock()
 _recent: "deque[float]" = deque(maxlen=256)
 _recent_reasons: "deque[tuple[float, str]]" = deque(maxlen=256)

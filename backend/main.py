@@ -2415,15 +2415,8 @@ def _kill_descendants(pid: int) -> int:
 
 
 async def _kill_own_children() -> None:
-    """Kill the LifecycleManager's tracked PIDs, then every remaining descendant of
-    this process (Claude CLI trees, MCP servers, managed services): an exit that
-    leaves them would orphan them on Linux."""
-    lm = session_registry.lifecycle_manager
-    if lm is not None:
-        try:
-            await lm._kill_tracked_pids()
-        except Exception:  # noqa: BLE001 — the descendant sweep below still runs
-            logger.warning("kill of tracked child PIDs failed", exc_info=True)
+    """Kill every remaining descendant of this process (Claude CLI trees, MCP
+    servers, managed services): an exit that leaves them would orphan them on Linux."""
     killed = _kill_descendants(os.getpid())
     if killed:
         logger.info("Killed %d remaining child process(es) before exit", killed)
