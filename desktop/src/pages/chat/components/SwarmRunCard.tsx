@@ -6,7 +6,9 @@
  * Swarm Out run list itself (RunList, the same rows, sections and big card a child has
  * in Swarm Out), filtered to this run's children, under one head line: the run's title,
  * "Brain · lead run <profile> · N children", what the children cost on Hives, the run's
- * state, and "Stop all". The packages not dispatched yet are a section of their own.
+ * state, and "Stop all". Above the list, the run's plan (PlanView, the component a chat
+ * tab's Canvas Runs tab shows a session's plan with: every package in its layer, sent or
+ * not, so a child keeps its dependencies once it is dispatched; GET /swarm-out/plans?run=).
  * Taking or correcting a child is its lead run's, so a child row never offers accept or
  * rerun (the backend's actions); a child waiting for the lead run is not "waiting for
  * you". The block is the backend's (core/swarm_run_card); the rows come from the shared
@@ -19,6 +21,8 @@ import { useTranslation } from 'react-i18next';
 import type { SwarmRunContent } from '../../../types';
 import { swarmOutService, type SwarmRunView } from '../../../services/swarmOut';
 import { RunList } from '../../../components/swarm-out/RunList';
+import { RunOverlay } from '../../../components/swarm-out/RunOverlay';
+import { PlanView, usePlans } from '../../../components/swarm-out/PlanView';
 import { TONE_VAR } from '../../../components/swarm-out/tone';
 import { DISPATCH_POLL_MS, reloadRunsPoll, useRunsPoll } from './DispatchCard';
 
@@ -57,6 +61,9 @@ export function SwarmRunCard({ block }: { block: SwarmRunContent }) {
     return () => window.clearInterval(timer);
   }, []);
   const runs = (all?.runs ?? []).filter((r) => r.parent_run === block.runId);
+  // the run's plan, read again while the run goes (once it ended it no longer changes)
+  const plan = (usePlans({ run: block.runId }, view == null || LIVE.has(view.status)) ?? [])[0];
+  const [openRun, setOpenRun] = useState<string | null>(null);
   const sessions = new Set(runs.map((r) => r.session_id).filter(Boolean));
   const asks = (all?.asks ?? []).filter((a) => sessions.has(a.session_id));
   const answered = (all?.answered ?? []).filter((a) => sessions.has(a.session_id));
@@ -97,8 +104,18 @@ export function SwarmRunCard({ block }: { block: SwarmRunContent }) {
             }}>■ {t('swarmOut.review.swarmRun.stopAll')}</button>
         )}
       </div>
-      <RunList runs={runs} asks={asks} answered={answered} now={now} onReload={onReload} compact
-        pending={view?.not_dispatched ?? []} />
+      {plan && plan.packages.length > 0 && (
+        <div className="mt-3" data-testid="swarm-run-plan">
+          <PlanView plan={plan} runs={all?.runs ?? []} title={t('swarmOut.plan.section')}
+            onOpenRun={(id) => setOpenRun(id)} />
+        </div>
+      )}
+      <RunList runs={runs} asks={asks} answered={answered} now={now} onReload={onReload} compact />
+      {openRun && (
+        <RunOverlay runs={all?.runs ?? []} asks={all?.asks ?? []} answered={all?.answered ?? []} order={[openRun]}
+          id={openRun} now={now} onSelect={(id) => setOpenRun(id)} onSettled={() => undefined}
+          onClose={() => setOpenRun(null)} onReload={onReload} />
+      )}
     </div>
   );
 }

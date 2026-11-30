@@ -1,0 +1,151 @@
+<!doctype html>
+<!--
+  Mock of the plan section (design docs/design/2026-11-30-session-dispatch-plan.md §4.6).
+  Static: open it in a browser. Three states of one plan, as the Canvas Runs tab would show
+  them above Running, and the same block on a Swarm Run card. The live component is
+  desktop/src/components/swarm-out/PlanView.tsx.
+
+  What it answers (design-judgment.md: a card answers a decision): is the work moving, and
+  is anything mine to do? So one line stands out per plan (amber only when a package waits
+  on the person, else the next step in plain weight), every package is a small label in its
+  layer, and everything else is grey. Details (a package's task and acceptance) are one
+  click away, never on the face.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plan section — mock</title>
+<style>
+  :root {
+    --bg: #0f1115; --card: #161a21; --border: #262c36; --text: #e6e8ec; --muted: #8b93a1; --dim: #5d6472;
+    --ok: #3fb950; --busy: #58a6ff; --attention: #d29922; --error: #f85149; --chrome: #1d222b;
+  }
+  body { background: var(--bg); color: var(--text); font: 13px/1.45 -apple-system, "Segoe UI", sans-serif;
+         margin: 0; padding: 32px; display: grid; grid-template-columns: repeat(2, 420px); gap: 40px 56px; }
+  h2 { grid-column: 1 / -1; margin: 0 0 -24px; font-size: 12px; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  .frame { width: 420px; }
+  .caption { color: var(--dim); font-size: 11.5px; margin-bottom: 10px; }
+  .section-head { font-size: 11.5px; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin: 0 0 10px; }
+  .plan { padding: 0 0 14px; margin-bottom: 18px; border-bottom: 1px solid var(--border); }
+  .plan-title { display: flex; gap: 8px; align-items: baseline; }
+  .plan-title b { font-weight: 600; font-size: 13.5px; }
+  .plan-title span { color: var(--muted); font-size: 12px; }
+  .verdict { margin: 6px 0 10px; font-weight: 600; }
+  .verdict.you { color: var(--attention); }
+  .verdict.next { color: var(--text); }
+  .verdict.done { color: var(--muted); font-weight: 400; }
+  .layer { display: flex; flex-wrap: wrap; gap: 6px; margin: 5px 0; align-items: center; }
+  .layer .n { width: 14px; color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .pkg { display: inline-flex; gap: 6px; align-items: center; padding: 2px 8px 2px 6px; border-radius: 999px;
+         background: var(--chrome); color: var(--muted); font-size: 12px; cursor: pointer; max-width: 190px; }
+  .pkg:hover { color: var(--text); }
+  .pkg .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .pkg .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pkg .wp { color: var(--text); font-weight: 600; }
+  .pkg .after { color: var(--dim); }
+  .pkg.you { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--attention) 60%, transparent); color: var(--text); }
+  .pkg .mark { color: var(--attention); font-weight: 700; }
+  .dot.ok { background: var(--ok); } .dot.busy { background: var(--busy); } .dot.you { background: var(--attention); }
+  .dot.off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--dim); } .dot.closed { background: var(--error); }
+  .detail { margin: 8px 0 0 20px; padding: 8px 10px; background: var(--chrome); border-radius: 8px; color: var(--muted);
+            font-size: 12px; white-space: pre-wrap; }
+  .detail b { color: var(--text); font-weight: 600; }
+  .running-stub { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; color: var(--muted); background: var(--card); }
+  .done-line { color: var(--muted); font-size: 12.5px; }
+  .done-line .ok { color: var(--ok); }
+</style>
+</head>
+<body>
+
+<h2>CANVAS RUNS TAB — A PLAN ABOVE RUNNING</h2>
+
+<div class="frame">
+  <div class="caption">1 · moving, nothing for the person: the next step is the one line that stands out</div>
+  <div class="section-head">PLAN</div>
+  <div class="plan">
+    <div class="plan-title"><b>Elastic Hive dispatch chain</b><span>8 packages · longest chain 1h47m</span></div>
+    <div class="verdict next">Next: W8 waits for W6</div>
+    <div class="layer"><span class="n">0</span>
+      <span class="pkg"><span class="dot ok"></span><span class="t"><span class="wp">W1</span> carrier API</span></span>
+      <span class="pkg"><span class="dot ok"></span><span class="t"><span class="wp">W2</span> placement</span></span>
+      <span class="pkg"><span class="dot ok"></span><span class="t"><span class="wp">W3</span> bridge</span></span>
+      <span class="pkg"><span class="dot ok"></span><span class="t"><span class="wp">W4</span> settle</span></span>
+      <span class="pkg"><span class="dot ok"></span><span class="t"><span class="wp">W5</span> docs</span></span>
+    </div>
+    <div class="layer"><span class="n">1</span>
+      <span class="pkg" title="sent before W1 was done"><span class="dot busy"></span><span class="t"><span class="wp">W6</span> round <span class="after">← W1</span></span><span class="mark">!</span></span>
+      <span class="pkg"><span class="dot ok"></span><span class="t"><span class="wp">W7</span> UI <span class="after">← W2</span></span></span>
+    </div>
+    <div class="layer"><span class="n">2</span>
+      <span class="pkg"><span class="dot off"></span><span class="t"><span class="wp">W8</span> e2e · waits for W6</span></span>
+    </div>
+  </div>
+  <div class="section-head">RUNNING 1</div>
+  <div class="running-stub">W6 · round — its own card, as today</div>
+</div>
+
+<div class="frame">
+  <div class="caption">2 · a package waits on the person: amber, on that package and its line only</div>
+  <div class="section-head">PLAN</div>
+  <div class="plan">
+    <div class="plan-title"><b>Elastic Hive dispatch chain</b><span>8 packages · longest chain 2h05m</span></div>
+    <div class="verdict you">W6 waits for you</div>
+    <div class="layer"><span class="n">0</span>
+      <span class="pkg"><span class="dot ok"></span><span class="t"><span class="wp">W1</span> carrier API</span></span>
+      <span class="pkg"><span class="dot ok"></span><span class="t"><span class="wp">W2</span> placement</span></span>
+      <span class="pkg"><span class="dot ok"></span><span class="t"><span class="wp">W3</span> bridge</span></span>
+      <span class="pkg"><span class="dot ok"></span><span class="t"><span class="wp">W4</span> settle</span></span>
+      <span class="pkg"><span class="dot ok"></span><span class="t"><span class="wp">W5</span> docs</span></span>
+    </div>
+    <div class="layer"><span class="n">1</span>
+      <span class="pkg you"><span class="dot you"></span><span class="t"><span class="wp">W6</span> round <span class="after">← W1</span></span></span>
+      <span class="pkg"><span class="dot ok"></span><span class="t"><span class="wp">W7</span> UI <span class="after">← W2</span></span></span>
+    </div>
+    <div class="layer"><span class="n">2</span>
+      <span class="pkg"><span class="dot off"></span><span class="t"><span class="wp">W8</span> e2e · waits for W6</span></span>
+    </div>
+  </div>
+</div>
+
+<div class="frame">
+  <div class="caption">3 · a package not sent, clicked: its task and acceptance, nothing else</div>
+  <div class="section-head">PLAN</div>
+  <div class="plan">
+    <div class="plan-title"><b>Docs refresh</b><span>3 packages · longest chain 40m</span></div>
+    <div class="verdict next">Ready to dispatch: W3</div>
+    <div class="layer"><span class="n">0</span>
+      <span class="pkg"><span class="dot ok"></span><span class="t"><span class="wp">W1</span> outline</span></span>
+      <span class="pkg"><span class="dot closed"></span><span class="t"><span class="wp">W2</span> screenshots</span></span>
+    </div>
+    <div class="layer"><span class="n">1</span>
+      <span class="pkg" style="color:var(--text)"><span class="dot off"></span><span class="t"><span class="wp">W3</span> write it <span class="after">← W1</span></span></span>
+      <span class="pkg"><span class="dot off"></span><span class="t"><span class="wp">W4</span> gallery · upstream closed: W2</span></span>
+    </div>
+    <div class="detail"><b>Task</b>  Write the guide from W1's outline …
+<b>Acceptance</b>  every section of the outline has a page</div>
+  </div>
+</div>
+
+<div class="frame">
+  <div class="caption">4 · a Swarm Run card: the same block; a child that went out keeps its "← W1"</div>
+  <div class="running-stub" style="color:var(--text)">
+    <div style="font-weight:600">Swarm Run · Add the export command</div>
+    <div style="color:var(--muted);font-size:12px;margin-bottom:10px">SwarmAI · lead run full · 2 children · $1.25 on Hives · running</div>
+    <div class="plan" style="border:none;margin:0;padding:0">
+      <div class="plan-title"><b>Plan</b><span>3 packages · longest chain 52m</span></div>
+      <div class="verdict next">Next: W3 waits for W1, W2</div>
+      <div class="layer"><span class="n">0</span>
+        <span class="pkg"><span class="dot busy"></span><span class="t"><span class="wp">W1</span> part 1</span></span>
+        <span class="pkg"><span class="dot busy"></span><span class="t"><span class="wp">W2</span> part 2</span></span>
+      </div>
+      <div class="layer"><span class="n">1</span>
+        <span class="pkg"><span class="dot off"></span><span class="t"><span class="wp">W3</span> docs · waits for W1, W2</span></span>
+      </div>
+    </div>
+  </div>
+  <div class="caption" style="margin-top:14px">When every package is done the block folds into Recently done:</div>
+  <div class="done-line"><span class="ok">✓</span> Docs refresh · 3 packages · 52m</div>
+</div>
+
+</body>
+</html>

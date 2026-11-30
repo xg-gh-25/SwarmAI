@@ -95,6 +95,13 @@ _STATIC: "tuple[Op, ...]" = (
     _op("task.dispatch", "POST", f"{_SO}/dispatch", _POC, "off_machine"),
     # several dispatches at once (``dispatch-many``), each item what /dispatch takes
     _op("task.dispatch_batch", "POST", f"{_SO}/dispatch/batch", _POC, "off_machine"),
+    # a session's dispatch plan (core/swarm_out_plans): written by the daemon on the owner
+    # agent's request (``swarm_out plan write``), read by the person's Canvas Runs tab and
+    # Swarm Run card and by the agent (``plan show``). A plan's packages go out through
+    # task.spec and task.dispatch with ``plan`` in the body (``plan dispatch``): no route of
+    # their own
+    _op("plan.write", "POST", f"{_SO}/plans", (OWNER,), "change"),
+    _op("plan.view", "GET", f"{_SO}/plans", _PO, "read"),
     # ── the commands on a run (run-review §1.1): the person's, and the dispatching agent's
     # (design 2026-10-31-swarm-out-agent-owns-its-runs §2.1): every run was dispatched by
     # an agent, which answers for it. What an agent may not do with them (land protected
@@ -342,7 +349,12 @@ AGENT_LIMITED = frozenset({"run.accept", "run.return_prepare", "run.return_land"
                            # through restart-hive, which waits for the restart to end
                            "hive.restart",
                            # through idle-stop
-                           "hive.idle_stop"})
+                           "hive.idle_stop",
+                           # a plan's owner is the session the request names: only the CLI
+                           # names this one (its SWARM_APP_SESSION_ID), so another session's
+                           # plan is never rewritten by a direct call. plan.view shares its
+                           # path (the gate matches paths): an agent reads with `plan show`
+                           "plan.write", "plan.view"})
 
 
 @lru_cache(maxsize=1)

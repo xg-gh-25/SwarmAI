@@ -1,0 +1,555 @@
+"""One plan format for every conductor: a conversation session's dispatch plan and a lead
+run's ``children.json`` (design docs/design/2026-11-30-session-dispatch-plan.md §4.1).
+
+A plan is a list of work packages, each ``{wp, title, brief, task, acceptance, execution,
+why, returns, mode, base, after}`` (a session's package adds ``brain``: the packages of one
+session plan may go under different Brains; a lead run's go under the run's project).
+``after`` names the packages a package waits for. Dependencies are hints, not gates: an
+unready package may still be dispatched, and what the plan shows marks it (decision: the
+agent can change ``after`` or use no plan at all, so a block would stop nothing).
+
+Everything here is deterministic and reads no file:
+
+- ``validate(items, session=…)``: the plan checked whole (today's ``child plan`` rules,
+  plus no self-dependency and no cycle: the packages on a cycle are named). Raises
+  PlanError.
+- ``frozen_changes(old, new, keys)``: what a rewrite changes of a package that went out.
+- ``derive(packages, rows, facts, now)``: what the plan looks like now, computed and never
+  stored: each package's layer, its state (ready / waits for X / upstream closed, or sent
+  with its Swarm Out stage, done, closed), the marks "sent before its upstream" and
+  "upstream closed later", the ready packages and the longest chain with durations.
+- ``render_text(view)``: the layered text DAG ``plan show`` prints and the agent pastes.
+- ``reserve(...)`` / ``release(...)``: the dispatch counters every plan shares (at most
+  MAX_WP_DISPATCHES per work package, a cap per plan, in-flight dispatches included),
+  moved here from ``core/swarm_run.check_child_dispatch``, which calls them for a lead
+  run's children as ``core/swarm_out_plans`` does for a session's packages.
+"""
+from __future__ import annotations
+
+import re
+import threading
+from datetime import datetime, timezone
+from typing import Any, Callable, Iterable, Optional
+
+#: a lead run's package (``children.json``)
+PLAN_KEYS = ("wp", "title", "brief", "task", "acceptance", "execution", "why", "returns", "mode",
+             "base", "after")
+#: a session plan's package: the Brain it goes under too
+SESSION_KEYS = PLAN_KEYS + ("brain",)
+#: what a package that went out keeps when the plan is written again: the work it was
+#: given (a renamed or rewritten package would be a new one under an old count)
+SENT_KEYS = ("task", "acceptance", "execution", "returns", "mode", "base")
+SESSION_SENT_KEYS = SENT_KEYS + ("brain",)
+MAX_PACKAGES = 20
+MAX_TASK_CHARS = 20000
+MAX_TITLE_CHARS = 120
+WP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
+#: what a dispatch takes of each field (routers/swarm_out DispatchBody): a package longer
+#: than that would be kept, shown ready, and refused at every dispatch
+FIELD_CAPS = {"acceptance": 4000, "why": 600, "brief": 800, "mode": 80, "execution": 40, "returns": 20}
+MAX_BASE_REFS = 8
+#: dispatches of one work package, corrections and replacements included
+MAX_WP_DISPATCHES = 3
+#: dispatches of one plan in all: its packages and their corrections (a package renamed in
+#: the plan does not reset its count)
+MAX_PLAN_DISPATCHES = 40
+#: the Swarm Out stages a package's latest dispatch can be in (core/swarm_out_settle.STAGES)
+DONE = "accepted"
+CLOSED = "closed"
+
+
+class PlanError(ValueError):
+    """A plan that cannot be kept as given; the message says why."""
+
+
+# ── the format ───────────────────────────────────────────────────────────────
+
+def validate(raw: Any, *, session: bool = False) -> list[dict[str, Any]]:
+    """The plan's packages, checked whole, each with only the format's fields. *raw*: the
+    list, or ``{"children": [...]}`` / ``{"packages": [...]}``. *session*: a session plan's
+    packages (each names its ``brain``; ``base`` is a ref, never the lead run's
+    ``@worktree``). Raises PlanError naming the first rule broken; a cycle names every
+    package on it."""
+    items = raw
+    if isinstance(raw, dict):
+        items = raw.get("packages") if "packages" in raw else raw.get("children")
+    if not isinstance(items, list) or not items:
+        raise PlanError('the plan is {"%s": [{"wp", "title", "task", "acceptance", "execution", '
+                        '"returns", ...}, ...]}' % ("packages" if session else "children"))
+    if len(items) > MAX_PACKAGES:
+        raise PlanError(f"at most {MAX_PACKAGES} work packages in one plan")
+    keys = SESSION_KEYS if session else PLAN_KEYS
+    out, seen = [], set()
+    for i, c in enumerate(items):
+        if not isinstance(c, dict):
+            raise PlanError(f"work package {i + 1} is not an object")
+        extra = set(c) - set(keys)
+        if extra:
+            raise PlanError(f"work package {i + 1}: unknown field(s) {', '.join(sorted(extra))}")
+        wp = str(c.get("wp") or "")
+        if not WP_RE.fullmatch(wp) or wp in seen:
+            raise PlanError(f"work package {i + 1}: wp must be a unique id (letters, digits, - or _)")
+        seen.add(wp)
+        for key in ("title", "task", "acceptance", "execution", "returns") + (("brain",) if session else ()):
+            if not isinstance(c.get(key), str) or not c[key].strip():
+                raise PlanError(f"{wp}: {key} is required (one complete text)")
+        if len(c["task"]) > MAX_TASK_CHARS:
+            raise PlanError(f"{wp}: the task is longer than {MAX_TASK_CHARS} characters")
+        for key, most in FIELD_CAPS.items():
+            if isinstance(c.get(key), str) and len(c[key]) > most:
+                raise PlanError(f"{wp}: {key} is longer than {most} characters (a dispatch takes at most that)")
+        if session and len(c["title"]) > MAX_TITLE_CHARS:
+            raise PlanError(f"{wp}: the title is longer than {MAX_TITLE_CHARS} characters")
+        if session and len(c["brain"]) > 80:
+            raise PlanError(f"{wp}: brain is a Brain's name")
+        after = c.get("after") or []
+        if not isinstance(after, list) or not all(isinstance(a, str) for a in after):
+            raise PlanError(f"{wp}: after is a list of work package ids")
+        base = c.get("base")
+        if base is not None and not (isinstance(base, list) and all(isinstance(b, str) for b in base)):
+            raise PlanError(f"{wp}: base is a list like [\"<ref>\"] or [\"<repo>=<ref>\"]")
+        if base is not None and len(base) > MAX_BASE_REFS:
+            raise PlanError(f"{wp}: base names at most {MAX_BASE_REFS} starts")
+        if session and base and "@worktree" in base:
+            raise PlanError(f"{wp}: @worktree is a lead run's base; a session plan's base is a ref")
+        for key in ("brief", "why", "mode") if session else ():
+            if c.get(key) is not None and not isinstance(c[key], str):
+                raise PlanError(f"{wp}: {key} is a text")
+        out.append({k: c[k] for k in keys if k in c})
+    ids = {c["wp"] for c in out}
+    for c in out:
+        if c["wp"] in (c.get("after") or []):
+            raise PlanError(f"{c['wp']}: after names {c['wp']} itself; a package cannot wait for itself")
+        missing = [a for a in c.get("after") or [] if a not in ids]
+        if missing:
+            raise PlanError(f"{c['wp']}: after names {', '.join(missing)}, not in the plan")
+    loop = cycle(out)
+    if loop:
+        raise PlanError("after makes a cycle: " + ", ".join(
+            f"{a} waits for {b}" for a, b in zip(loop, loop[1:] + loop[:1]))
+            + " (packages on the cycle: " + ", ".join(loop) + ")")
+    return out
+
+
+def cycle(packages: list[dict[str, Any]]) -> Optional[list[str]]:
+    """The packages of one cycle along ``after`` (each waits for the next, the last for the
+    first), or None when the graph has none. Depth-first, in the plan's order, so the same
+    plan always names the same cycle."""
+    after = {c["wp"]: [a for a in c.get("after") or [] if isinstance(a, str)] for c in packages}
+    state: dict[str, int] = {}               # 1: on the path, 2: done
+    path: list[str] = []
+
+    def visit(wp: str) -> Optional[list[str]]:
+        state[wp] = 1
+        path.append(wp)
+        for a in after.get(wp, []):
+            if a not in after:
+                continue
+            if state.get(a) == 1:
+                return path[path.index(a):]
+            if a not in state:
+                found = visit(a)
+                if found:
+                    return found
+        path.pop()
+        state[wp] = 2
+        return None
+
+    for c in packages:
+        if c["wp"] not in state:
+            found = visit(c["wp"])
+            if found:
+                return list(found)
+    return None
+
+
+def layers(packages: list[dict[str, Any]]) -> dict[str, int]:
+    """wp -> its layer: 0 without ``after``, else one more than the highest layer it waits
+    for. *packages* must have no cycle (``validate``)."""
+    by = {c["wp"]: c for c in packages}
+    out: dict[str, int] = {}
+
+    def layer(wp: str, depth: int = 0) -> int:
+        if wp in out:
+            return out[wp]
+        if depth > len(by):                  # a cycle: validate refuses it; never loop here
+            raise PlanError("after makes a cycle")
+        ups = [a for a in by[wp].get("after") or [] if a in by]
+        out[wp] = 1 + max((layer(a, depth + 1) for a in ups), default=-1)
+        return out[wp]
+
+    for c in packages:
+        layer(c["wp"])
+    return out
+
+
+def frozen_changes(old: dict[str, Any], new: Optional[dict[str, Any]], keys: Iterable[str]) -> list[str]:
+    """The frozen fields (*keys*) a rewrite changes of a package that went out; ``["*"]``
+    when the rewrite drops it."""
+    if new is None:
+        return ["*"]
+    return [k for k in keys if (old.get(k) or None) != (new.get(k) or None)]
+
+
+# ── what the plan looks like now (derived, never stored) ─────────────────────
+
+def _epoch(value: Any) -> Optional[float]:
+    if isinstance(value, (int, float)):
+        return float(value)
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        d = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def derive(packages: list[dict[str, Any]], rows: Iterable[dict[str, Any]],
+           facts: Optional[dict[str, dict[str, Any]]] = None, now: Any = None) -> dict[str, Any]:
+    """What the plan looks like now, from three inputs only: its *packages* (validated),
+    the dispatch *rows* that carry its packages (``wp``, ``dispatch_id``, ``sent_at``; in
+    the dispatch log's order, oldest first) and *facts* about those dispatches
+    (dispatch id -> ``{stage, done_at, closed_at}``: the Swarm Out stage and when it was
+    accepted or closed). *now*: an ISO time or epoch seconds (default: the clock).
+
+    A package is done when its latest dispatch is ``accepted``. A package not sent is
+    ``ready`` (every package it waits for is done), ``upstream_closed`` (one of them has a
+    latest dispatch that is ``closed``: discarded, its Hive gone, expired, reverted), else
+    ``waiting`` (``waits_for``: the ones not done). A sent one is ``done``, ``closed`` or
+    ``sent`` with its stage, and two marks: ``early`` (the upstream packages none of whose
+    dispatches had been accepted when it was sent) and ``closed_later`` (those that closed after it was sent). The
+    longest chain is the one with the most packages along ``after`` (a tie: the longer
+    time, then the plan's order); a sent package's time runs from its latest send to its
+    acceptance or close, or to now."""
+    facts = facts or {}
+    t_now = _epoch(now) if now is not None else datetime.now(timezone.utc).timestamp()
+    by = {c["wp"]: c for c in packages}
+    latest: dict[str, dict[str, Any]] = {}
+    count: dict[str, int] = {}
+    every: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        wp = r.get("wp") if isinstance(r, dict) else None
+        if wp in by:
+            latest[wp] = r                    # the log's order: the last row is the latest
+            count[wp] = count.get(wp, 0) + 1
+            every.setdefault(wp, []).append(r)
+
+    def done_by(wp: str, at: Optional[float]) -> bool:
+        """One of *wp*'s dispatches was accepted at or before *at* (one accepted with no
+        time known counts as before: nothing says otherwise)."""
+        for r in every.get(wp, []):
+            f = facts.get(str(r.get("dispatch_id"))) or {}
+            if f.get("stage") != DONE:
+                continue
+            t = _epoch(f.get("done_at"))
+            if t is None or at is None or t <= at:
+                return True
+        return False
+    layer = layers(packages)
+
+    def fact(wp: str) -> dict[str, Any]:
+        r = latest.get(wp)
+        if r is None:
+            return {}
+        return facts.get(str(r.get("dispatch_id"))) or {}
+
+    def stage(wp: str) -> Optional[str]:
+        return fact(wp).get("stage") if wp in latest else None
+
+    done = {wp for wp in by if stage(wp) == DONE}
+    closed = {wp for wp in by if stage(wp) == CLOSED}
+    out = []
+    for c in packages:
+        wp = c["wp"]
+        ups = list(c.get("after") or [])
+        item: dict[str, Any] = {"wp": wp, "title": c.get("title"), "after": ups, "layer": layer[wp],
+                                "dispatches": count.get(wp, 0)}
+        if wp not in latest:
+            shut = [u for u in ups if u in closed]
+            waits = [u for u in ups if u not in done]
+            item.update(sent=False, state="upstream_closed" if shut else "waiting" if waits else "ready",
+                        waits_for=waits, closed_upstream=shut, seconds=None)
+        else:
+            r, f = latest[wp], fact(wp)
+            sent_at = _epoch(r.get("sent_at"))
+            st = f.get("stage")
+            end = _epoch(f.get("done_at") if st == DONE else f.get("closed_at") if st == CLOSED else None)
+            early, later = [], []
+            for u in ups:
+                uf = fact(u)
+                # judged as of its send: an upstream accepted before and dispatched again
+                # since is not "not done" for it
+                if not done_by(u, sent_at):
+                    early.append(u)
+                u_closed = _epoch(uf.get("closed_at"))
+                if u in closed and (u_closed is None or sent_at is None or u_closed > sent_at):
+                    later.append(u)
+            stop = end if end is not None else (t_now if st not in (DONE, CLOSED) else None)
+            item.update(sent=True, state="done" if st == DONE else "closed" if st == CLOSED else "sent",
+                        stage=st, dispatch_id=r.get("dispatch_id"), sent_at=r.get("sent_at"),
+                        early=early, closed_later=later,
+                        seconds=max(0, int(stop - sent_at)) if stop is not None and sent_at is not None else None)
+        out.append(item)
+    items = {i["wp"]: i for i in out}
+    # the longest chain: most packages, then the longest time, then the plan's order
+    best: dict[str, tuple[int, int, list[str]]] = {}
+    for c in sorted(packages, key=lambda c: layer[c["wp"]]):
+        wp = c["wp"]
+        own = items[wp].get("seconds") or 0
+        prev = [best[a] for a in c.get("after") or [] if a in best]
+        top = max(prev, key=lambda b: (b[0], b[1]), default=(0, 0, []))
+        best[wp] = (top[0] + 1, top[1] + own, top[2] + [wp])
+    order = {c["wp"]: i for i, c in enumerate(packages)}
+    tip = max(best.values(), key=lambda b: (b[0], b[1], -order[b[2][-1]])) if best else (0, 0, [])
+    chain = [{"wp": wp, "seconds": items[wp].get("seconds"), "state": items[wp]["state"]} for wp in tip[2]]
+    by_layer: dict[int, list[str]] = {}
+    for c in packages:
+        by_layer.setdefault(layer[c["wp"]], []).append(c["wp"])
+    return {"packages": out,
+            "layers": [by_layer[k] for k in sorted(by_layer)],
+            "ready": [i["wp"] for i in out if i["state"] == "ready"],
+            "done": all(i["state"] == "done" for i in out),
+            "longest": {"chain": chain, "seconds": tip[1]}}
+
+
+# ── the text DAG ─────────────────────────────────────────────────────────────
+
+def duration(seconds: Optional[int]) -> str:
+    """``35m``, ``1h12m``, ``2d3h``; ``—`` for none."""
+    if seconds is None:
+        return "—"
+    m = int(seconds) // 60
+    if m < 60:
+        return f"{m}m"
+    h, m = divmod(m, 60)
+    if h < 48:
+        return f"{h}h{m:02d}m" if m else f"{h}h"
+    d, h = divmod(h, 24)
+    return f"{d}d{h}h"
+
+
+_STAGE_WORD = {"running": "running", "needs_answer": "waiting for an answer", "awaiting": "result back",
+               "stopped": "stopped"}
+
+
+def label(item: dict[str, Any]) -> str:
+    """One package as the text DAG shows it."""
+    wp, st = item["wp"], item["state"]
+    if st == "done":
+        word = "✓"
+    elif st == "closed":
+        word = "✗ closed"
+    elif st == "sent":
+        word = _STAGE_WORD.get(str(item.get("stage") or ""), "sent")
+    elif st == "ready":
+        word = "ready"
+    elif st == "upstream_closed":
+        word = "upstream closed (" + ", ".join(item.get("closed_upstream") or []) + ")"
+    else:
+        word = "waits for " + ", ".join(item.get("waits_for") or [])
+    marks = []
+    if item.get("early"):
+        marks.append("sent before " + ", ".join(item["early"]) + " was done")
+    if item.get("closed_later"):
+        marks.append(", ".join(item["closed_later"]) + " closed after it was sent")
+    return f"{wp} {word}" + (f" [{'; '.join(marks)}]" if marks else "")
+
+
+def render_text(view: dict[str, Any]) -> str:
+    """The layered text DAG (design §4.3): a head line, one line per layer, the longest
+    chain with each package's time (… while it still runs) and the time it has taken, the
+    packages ready to dispatch, and the notes (``view["notes"]``)."""
+    items = {i["wp"]: i for i in view.get("packages") or []}
+    n = len(items)
+    head = f"{view.get('kind') or 'plan'} {view.get('plan')} · {view.get('title') or ''} · {n} package" \
+           + ("" if n == 1 else "s")
+    lines = [head]
+    for k, wps in enumerate(view.get("layers") or []):
+        lines.append(f"layer {k}  " + "   ".join(label(items[w]) for w in wps if w in items))
+    chain = (view.get("longest") or {}).get("chain") or []
+    if chain:
+        bits = []
+        for c in chain:
+            t = c.get("seconds")
+            more = "…" if c.get("state") == "sent" else ""
+            bits.append(c["wp"] + (f" {duration(t)}{more}" if t is not None else ""))
+        lines.append("longest chain  " + " → ".join(bits)
+                     + f"    elapsed {duration((view.get('longest') or {}).get('seconds') or 0)}")
+    lines.append("ready  " + (", ".join(view.get("ready") or []) or "—"))
+    for note in view.get("notes") or []:
+        lines.append("note  " + note)
+    return "\n".join(lines)
+
+
+def summary_line(view: dict[str, Any]) -> str:
+    """The plan in one line, for the change block before a message: what is ready and
+    what waits (``plan <title>: W6 ready; W8 waits for W6``)."""
+    bits = []
+    for i in view.get("packages") or []:
+        if i["state"] == "ready":
+            bits.append(f"{i['wp']} ready")
+        elif i["state"] == "waiting":
+            bits.append(f"{i['wp']} waits for {', '.join(i.get('waits_for') or [])}")
+        elif i["state"] == "upstream_closed":
+            bits.append(f"{i['wp']} upstream closed ({', '.join(i.get('closed_upstream') or [])})")
+        elif i.get("closed_later"):
+            bits.append(f"{i['wp']}: {', '.join(i['closed_later'])} closed after it was sent")
+    title = " ".join(str(view.get("title") or view.get("plan") or "").split())[:80]
+    n = len(view.get("packages") or [])
+    if not bits:
+        if view.get("done"):
+            return f"plan {title}: all {n} packages done"
+        return f"plan {title}: every package sent, none waiting to go"
+    return f"plan {title}: " + "; ".join(bits)
+
+
+# ── the dispatch counters ────────────────────────────────────────────────────
+
+#: held for a whole count, the dispatch log's read included (so two dispatches of one
+#: package cannot both count the log before either row is written)
+_DISPATCH_LOCK = threading.Lock()
+#: guards _INFLIGHT only, never held over a read: ``release`` (called on the event loop)
+#: takes nothing else
+_FLIGHT_LOCK = threading.Lock()
+#: (plan or lead run id, wp) -> dispatches of it in flight (counted with the log's rows)
+_INFLIGHT: dict[tuple[str, str], int] = {}
+
+
+class CountRefused(ValueError):
+    """A dispatch the counters do not let through; the message says why."""
+
+
+#: what each refusal says, for a lead run's child and for a session plan's package
+_WORDS = {
+    "child": {
+        "again_cmd": "(`child rerun`, or `child dispatch --again`)",
+        "open": "still has an open child: discard or take it first",
+        "self": "do it in the run yourself, or leave it out and say so in the delivery",
+        "total": "children", "rest": "do the rest in the run yourself, or leave it out and say so in the delivery",
+    },
+    "plan": {
+        "again_cmd": "(`swarm_out rerun`, or `swarm_out plan dispatch --again <wp> --note-file F`)",
+        "open": "still has an open dispatch: accept or discard it first",
+        "self": "do it yourself, or leave it out and tell the person",
+        "total": "packages", "rest": "do the rest yourself, or leave it out and tell the person",
+    },
+}
+
+
+def reserve(key: str, wp: str, rows: "Iterable[dict] | Callable[[], Iterable[dict]]", *,
+            belongs: Callable[[dict], bool], again: bool, is_open: Callable[[dict], bool],
+            max_wp: int = MAX_WP_DISPATCHES, max_plan: int = MAX_PLAN_DISPATCHES,
+            kind: str = "plan") -> None:
+    """Count one dispatch of work package *wp* of the plan *key* (a session plan's id or a
+    lead run's id) and hold its place, or raise CountRefused naming the rule. *rows*: the
+    dispatch log (every row so far), or the function that reads it (then read under the
+    count's lock); *belongs*: whether a row is one of this plan's. Without *again* a
+    package that went out, or is going out now, is refused (a new attempt says it is
+    one); with it, one that never went out, is going out now or still has an open dispatch
+    (*is_open*). At most *max_wp* dispatches of one package and *max_plan* of the plan, in
+    flight included. Each one let through is ``release``d when its dispatch ends."""
+    w = _WORDS[kind]
+    with _DISPATCH_LOCK:
+        # in flight first, then the log: a dispatch that ends between the two reads is
+        # counted twice (refused at worst), never not at all
+        with _FLIGHT_LOCK:
+            inflight = dict(_INFLIGHT)
+        log = [r for r in (rows() if callable(rows) else rows) if isinstance(r, dict) and belongs(r)]
+        mine = [r for r in log if r.get("wp") == wp]
+        logged = len(mine)
+        flying = inflight.get((key, wp), 0)
+        sent = logged + flying
+        if not again and sent:
+            raise CountRefused(f"{wp} went out already: a new attempt at it is a correction {w['again_cmd']}")
+        if again and flying:
+            raise CountRefused(f"{wp} is being dispatched now: wait for that dispatch to end")
+        if again and not logged:
+            raise CountRefused(f"{wp} never went out: dispatch it, not again")
+        if again and any(is_open(r) for r in mine):
+            raise CountRefused(f"{wp} {w['open']}")
+        if sent >= max_wp:
+            raise CountRefused(f"{wp} was dispatched {sent} times already (at most {max_wp}): {w['self']}")
+        total = len(log) + sum(n for (k, _), n in inflight.items() if k == key)
+        if total >= max_plan:
+            raise CountRefused(f"{key} has dispatched {total} {w['total']} (at most {max_plan}): {w['rest']}")
+        with _FLIGHT_LOCK:
+            _INFLIGHT[(key, wp)] = _INFLIGHT.get((key, wp), 0) + 1
+
+
+def release(key: str, wp: str) -> None:
+    """The dispatch ``reserve`` let through has ended (its row, if one was written, is in
+    the log now)."""
+    with _FLIGHT_LOCK:
+        n = _INFLIGHT.get((key, wp), 0) - 1
+        if n > 0:
+            _INFLIGHT[(key, wp)] = n
+        else:
+            _INFLIGHT.pop((key, wp), None)
+
+
+def is_open(row: dict) -> bool:
+    """Nothing has closed this dispatch yet (settled, handled by its run, discarded): read
+    from its settle record; one that cannot be read is not known closed."""
+    import logging
+    from core import swarm_out_settle
+    try:
+        rec = swarm_out_settle.load(str(row.get("dispatch_id") or ""))
+    except Exception as exc:  # noqa: BLE001 — a record that cannot be read is not known closed
+        logging.getLogger(__name__).warning("dispatch_plan: settle record of %s unreadable (%s)",
+                                            row.get("dispatch_id"), type(exc).__name__)
+        return True
+    return not (rec.get("settled") or rec.get("handled_at") or rec.get("abandoned_at"))
+
+
+# ── sending one package (the CLIs' side) ─────────────────────────────────────
+
+CORRECTION_HEAD = "\n\n## Correction after the previous attempt\n\n"
+
+
+def corrected(task: str, note: str) -> str:
+    """The task of a new attempt: the package's task with the correction after it."""
+    if not note.strip():
+        return task
+    return (task + CORRECTION_HEAD + "The previous attempt at this work package did not meet the "
+            "acceptance. Do the task again with this in mind:\n\n" + note.strip())
+
+
+def send_one(http: Callable[..., dict], item: dict[str, Any], *, brain: str, session: Optional[str],
+             link: dict[str, Any], note: str = "", again_of: str = "", spec_link: Optional[dict] = None,
+             timeout: float = 540) -> dict[str, Any]:
+    """Dispatch one package through the daemon's routes: ``/spec`` for the revision, then
+    ``/dispatch`` with the plan's link (*link*: ``{"parent_run": …}`` for a lead run's
+    child, ``{"plan": …}`` for a session plan's package; ``wp`` is added). *http*: the
+    caller's ``(method, path, body, timeout=)`` that returns the daemon's JSON or
+    ``{"ok": False, …}`` (``maybe_sent`` when the dispatch may have gone out). Returns the
+    package's result: ``{wp, ok, dispatch_id, hive}`` or ``{wp, ok: False, detail}``."""
+    body = {"brain": brain, "task": corrected(item["task"], note), "acceptance": item["acceptance"],
+            "mode": item.get("mode"), "execution": item["execution"], "why": item.get("why") or "",
+            "returns": item["returns"], **({"base": item["base"]} if item.get("base") else {})}
+    spec = http("POST", "/spec", {**body, **(spec_link or {})})
+    if spec.get("ok") is False:
+        return {"wp": item["wp"], "ok": False, "detail": spec.get("detail")}
+    if spec.get("refusals"):
+        return {"wp": item["wp"], "ok": False, "refused": True, "detail": "; ".join(spec["refusals"])}
+    revision = (spec.get("spec") or {}).get("revision")
+    row = http("POST", "/dispatch", {**body, "title": f"{item['wp']} · {item['title']}"[:120],
+                                      "brief": item.get("brief") or "", "revision": revision,
+                                      "session": session, **link, "wp": item["wp"],
+                                      **({"again": True} if again_of else {})},
+               timeout=timeout)
+    if row.get("ok") is False:
+        return {"wp": item["wp"], "ok": False, "detail": row.get("detail"),
+                **({"maybe_sent": True} if row.get("maybe_sent") else {})}
+    return {"wp": item["wp"], "ok": True, "dispatch_id": row.get("dispatch_id"), "hive": row.get("hive"),
+            **({"again_of": again_of} if again_of else {}),
+            **({"frozen": row["frozen"]} if isinstance(row.get("frozen"), dict) else {})}
+
+
+def send_many(send: Callable[[str], dict[str, Any]], wps: list[str]) -> list[dict[str, Any]]:
+    """``send(wp)`` for each package, at most four at once, in *wps*' order."""
+    from concurrent.futures import ThreadPoolExecutor
+    if not wps:
+        return []
+    with ThreadPoolExecutor(max_workers=min(4, len(wps))) as pool:
+        return list(pool.map(send, wps))

@@ -1983,9 +1983,6 @@
         "stopAll": "停止全部",
         "stopAllDoes": "停掉所有还在跑的子单和 lead run 当前这一轮",
         "stopAllFailed": "有的没停下，再试一次",
-        "notDispatched": "还没派",
-        "waitsFor": "等 {{wps}}",
-        "toDispatch": "待派",
         "unreadable": "现在读不到 lead run。",
         "childOf": "属于 Swarm Run「{{run}}」",
         "takenByLead": "由 lead run 验收或修正；你停止或丢弃它，lead run 会被叫醒处理。"
@@ -2419,6 +2416,35 @@
       "done": "完成",
       "unreadable": "读不到哪里可以跑任务，稍后自动重试",
       "keepRunning": "保持运行"
+    },
+    "plan": {
+      "section": "计划",
+      "meta_one": "{{count}} 个包",
+      "meta_other": "{{count}} 个包",
+      "longest": "最长链 {{dur}}",
+      "waitsYou": "{{wp}} 等你处理",
+      "ready": "可派：{{wps}}",
+      "next": "下一步：{{wp}} 等 {{wps}}",
+      "closedNext": "{{wp}}：上游关了（{{wps}}）",
+      "allSent": "所有包都已派出",
+      "allDone": "{{count}} 个包全部完成",
+      "waitsFor": "等 {{wps}}",
+      "upstreamClosed": "上游关了：{{wps}}",
+      "early": "先于 {{wps}} 完成派出",
+      "closedLater": "派出后 {{wps}} 关了",
+      "task": "任务",
+      "acceptance": "验收",
+      "notSent": "还没派",
+      "unreadable": "画不出这份计划的图：{{why}}",
+      "doneLine": "{{title}} · {{count}} 个包 · {{dur}}",
+      "state": {
+        "done": "完成",
+        "closed": "关了",
+        "sent": "已派",
+        "ready": "可派",
+        "waiting": "等待",
+        "upstream_closed": "上游关了"
+      }
     }
   },
   "usage": {

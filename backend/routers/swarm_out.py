@@ -58,7 +58,10 @@ class DispatchBody(BaseModel):
     # session that drives the run may send them)
     parent_run: Optional[str] = Field(default=None, max_length=40)
     wp: Optional[str] = Field(default=None, max_length=32)
-    # a new attempt at a work package that went out (core/swarm_run.check_child_dispatch)
+    # a session plan's package: the plan (core/swarm_out_plans; only the session that
+    # answers for the plan sends them). ``wp`` goes with ``plan`` or ``parent_run``, never alone
+    plan: Optional[str] = Field(default=None, max_length=40)
+    # a new attempt at a work package that went out (core/dispatch_plan.reserve)
     again: Optional[bool] = None
 
 
@@ -167,7 +170,7 @@ def _dispatch_args(body: DispatchBody) -> dict[str, Any]:
             "origin": body.origin, "seen_revision": body.revision, "brief": body.brief or "",
             "why": body.why or "", "returns": body.returns, "needs_private": body.needs_private or "",
             "dispatched_from": body.session, "base": body.base, "parent_run": body.parent_run,
-            "wp": body.wp, "again": bool(body.again)}
+            "wp": body.wp, "again": bool(body.again), "plan": body.plan}
 
 
 @router.post("/dispatch/batch")
@@ -598,8 +601,16 @@ async def run_adopt(dispatch_id: str, body: ActorBody) -> dict[str, Any]:
                                 actor.why)
     except swarm_run.OwnerChanged as e:
         raise HTTPException(status_code=409, detail=str(e))
+    # the run's plan comes with it only when the plan's owner session is gone too
+    # (core/swarm_out_plans.adopt_plan)
+    from core import swarm_out_plans
+    try:
+        plan = await asyncio.to_thread(swarm_out_plans.adopt_plan, row, str(actor.session))
+    except Exception:  # noqa: BLE001 — the run was adopted; its plan stays where it was (logged)
+        logger.warning("swarm_out: the adopted run's plan did not move", exc_info=True)
+        plan = None
     swarm_out._refresh_soon()
-    return {"adopted": True, "from_session": previous}
+    return {"adopted": True, "from_session": previous, **({"plan": plan} if plan else {})}
 
 
 class HandOverBody(BaseModel):
@@ -615,16 +626,19 @@ async def sessions_hand_over(body: HandOverBody) -> dict[str, Any]:
     import asyncio
     from core import swarm_out_actor
 
+    plans: list[str] = []
+
     def move() -> list[str]:
         rows = [swarm_out._with_rounds(r) for r in swarm_out._read_log()]
-        return swarm_out_actor.hand_over(body.from_session, body.to_session, rows)
+        return swarm_out_actor.hand_over(body.from_session, body.to_session, rows, plans=plans)
     try:
         moved = await asyncio.to_thread(move)
     except swarm_out_actor.ActorError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if moved:
         swarm_out._refresh_soon()
-    return {"moved": moved}
+    # ``moved``: the dispatches; ``plans``: the session plans that answer to the new one now
+    return {"moved": moved, "plans": plans}
 
 
 class CardBody(BaseModel):
@@ -662,6 +676,61 @@ async def watch(body: WatchBody) -> dict[str, Any]:
     wait = min(body.wait_s if body.wait_s is not None else swarm_out_follow.WATCH_MAX_S,
                swarm_out_follow.WATCH_MAX_S)
     return await _call(swarm_out_follow.watch(body.ids, body.since, body.session, wait))
+
+
+class PlanBody(BaseModel):
+    """A session plan written or rewritten (core/swarm_out_plans.write): its title and
+    packages, each a work package in the plan format (core/dispatch_plan) with its Brain."""
+    session: Optional[str] = Field(default=None, max_length=80)
+    # an existing plan to rewrite (its owner only); none: a new plan
+    plan: Optional[str] = Field(default=None, max_length=40)
+    title: str = Field(min_length=1, max_length=200)
+    # a Brain for the packages that name none
+    brain: Optional[str] = Field(default=None, max_length=80)
+    packages: list[dict[str, Any]] = Field(min_length=1, max_length=20)
+
+
+@router.post("/plans")
+async def plan_write(body: PlanBody) -> dict[str, Any]:
+    """Check and keep a session plan; the answer is the plan as ``GET /plans`` shows it,
+    with its text DAG. Refused (400) with the rule it breaks: a self-dependency or a cycle
+    names its packages; a package that went out keeps its work."""
+    _require_desktop()
+    import asyncio
+    from core import swarm_out_plans
+    raw = {"title": body.title, "packages": body.packages, **({"brain": body.brain} if body.brain else {})}
+
+    def write() -> dict[str, Any]:
+        person = swarm_out._person_of(body.session) if body.plan is None else None
+        doc = swarm_out_plans.write(body.session, raw, body.plan, person=person)
+        return swarm_out_plans.view(doc, swarm_out._read_log(), swarm_out.snapshot())
+    try:
+        return {"ok": True, "plan": await asyncio.to_thread(write)}
+    except swarm_out_plans.PlanRefused as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/plans")
+async def plans(session: Optional[str] = None, run: Optional[str] = None) -> dict[str, Any]:
+    """The plans a session answers for (``?session=``: open ones, and those done in the
+    last days), or a lead run's plan (``?run=``), each with every package's layer and
+    state, the marks, the longest chain and the text DAG, all computed now from the plan,
+    the dispatch log and the runs snapshot (core/swarm_out_plans)."""
+    _require_desktop()
+    import asyncio
+    from core import swarm_out_plans
+    from core.app_session_id import valid_app_session_id
+    if (session is None) == (run is None):
+        raise HTTPException(status_code=400, detail="name one session (?session=) or one lead run (?run=)")
+    if run is not None:
+        from core import swarm_run
+        if not swarm_run.RUN_ID_RE.fullmatch(run):
+            raise HTTPException(status_code=400, detail="not a run id")
+        got = await asyncio.to_thread(swarm_out_plans.run_view, run)
+        return {"plans": [got] if got and got.get("packages") else []}
+    if not valid_app_session_id(session):
+        raise HTTPException(status_code=400, detail="not a session id")
+    return {"plans": await asyncio.to_thread(swarm_out_plans.session_views, str(session))}
 
 
 @router.get("/swarm-runs/{run_id}")

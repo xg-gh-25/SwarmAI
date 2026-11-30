@@ -13,6 +13,9 @@ backend builds from the dispatch log (core/swarm_out_card).
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits [--mode <m>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title <t> --brief <one or two sentences> --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits --revision <r> [--hive <name>] [--mode <m>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --file <JSON list of dispatch specs, each with its spec revision>
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <JSON {"title", "packages": [{"wp", "title", "brain", "task", "acceptance", "execution", "returns", "after", ...}]}> [--plan <pl_…>]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan show [--plan <pl_…>]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan dispatch [--plan <pl_…>] W1 W2 … | --again W --note-file <f>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out runs
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out watch <dispatch_id> [...] [--since <token>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out card <dispatch_id> <request_id>
@@ -73,6 +76,7 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -252,6 +256,156 @@ def _dispatch_many(args) -> int:
                  timeout=DISPATCH_TIMEOUT_S, reply=merged)
 
 
+def _json(method: str, path: str, body: dict | None = None, timeout: float = 120) -> dict:
+    """One call to the daemon that returns its JSON (never prints): a refusal is
+    ``{"ok": False, "status", "detail"}``, a dispatch that may have gone out says
+    ``maybe_sent`` (as ``_call`` does)."""
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(_base() + path, data=data, method=method,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            out = json.load(r)
+            return out if isinstance(out, dict) else {"ok": True, "value": out}
+    except urllib.error.HTTPError as e:
+        out = _http_error(e)
+        if e.code == 504 and path == "/dispatch":
+            out["maybe_sent"] = True
+        return out
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        return {"ok": False, "status": None,
+                "detail": f"the SwarmAI daemon did not answer ({type(getattr(e, 'reason', e)).__name__})",
+                **({"maybe_sent": True} if path == "/dispatch" else {})}
+
+
+def _no_session() -> int:
+    print(json.dumps({"ok": False, "detail": (
+        "this command has no session id (SWARM_APP_SESSION_ID); run it as one plain "
+        "command in your Bash tool, not from a script or a sub-shell that drops it")}))
+    return 1
+
+
+def _print_plans(out: dict) -> int:
+    """``plan show``'s answer: each plan's text DAG (core/dispatch_plan.render_text), as
+    the agent pastes it."""
+    if out.get("ok") is False:
+        print(json.dumps(out, ensure_ascii=False))
+        return 1
+    plans = [p for p in out.get("plans") or [] if isinstance(p, dict)]
+    if not plans:
+        print("no plan of this session (write one with `swarm_out plan write --file F`)")
+        return 0
+    print("\n\n".join(str(p.get("text") or "") for p in plans))
+    return 0
+
+
+def _plan(args) -> int:
+    """``plan write|show|dispatch``: a session's dispatch plan (core/swarm_out_plans,
+    design 2026-11-30-session-dispatch-plan §4.3). The daemon keeps the plan; this calls its
+    routes. ``dispatch`` sends each package as ``dispatch`` would (``/spec`` for the
+    revision, then ``/dispatch`` naming the plan and the package: core/dispatch_plan
+    .send_one, the function a lead run's children go out with), four at once; a package
+    whose upstream is not done goes out too, and its result says so."""
+    session = _session()
+    if session is None:
+        return _no_session()
+    if args.plan_cmd == "write":
+        try:
+            with open(args.file, encoding="utf-8") as f:
+                raw = json.load(f)
+        except (OSError, ValueError) as e:
+            print(json.dumps({"ok": False, "detail": f"could not read --file: {e}"}))
+            return 1
+        if not isinstance(raw, dict):
+            print(json.dumps({"ok": False, "detail": '--file holds {"title", "packages": [...]}'}))
+            return 1
+        body = {**{k: raw[k] for k in ("title", "packages", "brain") if k in raw}, "session": session,
+                **({"plan": args.plan} if args.plan else {})}
+
+        def wrote(out: dict) -> int:
+            if out.get("ok") is False:
+                print(json.dumps(out, ensure_ascii=False))
+                return 1
+            print(str((out.get("plan") or {}).get("text") or ""))
+            return 0
+        return _call("POST", "/plans", body, reply=wrote)
+    if args.plan_cmd == "show":
+        def shown(out: dict) -> int:
+            if args.plan and out.get("ok") is not False:
+                out = {**out, "plans": [p for p in out.get("plans") or [] if p.get("plan") == args.plan]}
+            return _print_plans(out)
+        return _call("GET", f"/plans?session={urllib.parse.quote(session)}", reply=shown)
+    return _plan_dispatch(args, session)
+
+
+def _plan_dispatch(args, session: str) -> int:
+    from core import dispatch_plan
+    listed = _json("GET", f"/plans?session={urllib.parse.quote(session)}")
+    if listed.get("ok") is False:
+        print(json.dumps(listed, ensure_ascii=False))
+        return 1
+    plans = [p for p in listed.get("plans") or [] if isinstance(p, dict)]
+    if args.plan:
+        plans = [p for p in plans if p.get("plan") == args.plan]
+    else:
+        plans = [p for p in plans if not p.get("done")]
+    if len(plans) != 1:
+        print(json.dumps({"ok": False, "detail": (
+            f"no plan {args.plan} of this session" if args.plan else
+            "name the plan (--plan): this session answers for "
+            + (", ".join(str(p.get("plan")) for p in plans) or "no open plan"))}))
+        return 1
+    view = plans[0]
+    pid = str(view["plan"])
+    items = {i["wp"]: i for i in view.get("packages") or [] if isinstance(i, dict) and i.get("wp")}
+    note = ""
+    wps = list(dict.fromkeys(args.wp or []))
+    if args.again:
+        wps = [args.again]
+        try:
+            note = open(args.note_file, encoding="utf-8").read() if args.note_file else ""
+        except OSError as e:
+            print(json.dumps({"ok": False, "detail": f"could not read --note-file: {type(e).__name__}"}))
+            return 1
+        if not note.strip():
+            print(json.dumps({"ok": False, "detail": "--again needs --note-file: what the next attempt must do differently"}))
+            return 1
+    unknown = [w for w in wps if w not in items]
+    if args.again and not unknown and not items[args.again].get("sent"):
+        print(json.dumps({"ok": False, "detail": f"{args.again} never went out: dispatch it, not again"}))
+        return 1
+    if not wps or unknown:
+        print(json.dumps({"ok": False, "detail": (
+            f"name packages of {pid} ({', '.join(items)})" + (f"; not in it: {', '.join(unknown)}" if unknown else ""))}))
+        return 1
+
+    def send(wp: str) -> dict:
+        item = items[wp]
+        got = dispatch_plan.send_one(_json, item, brain=str(item.get("brain") or ""), session=session,
+                                     link={"plan": pid}, note=note,
+                                     again_of=str(item.get("dispatch_id") or "") if args.again else "",
+                                     timeout=DISPATCH_TIMEOUT_S)
+        got.pop("frozen", None)
+        st = item.get("state")
+        if not args.again and st in ("waiting", "upstream_closed") and got.get("ok"):
+            # a hint, not a gate: it went out, and the plan marks it
+            ups = item.get("waits_for") or item.get("closed_upstream") or []
+            got["before_upstream"] = ups
+            got["note"] = (f"{wp} went out before {', '.join(ups)} "
+                           + ("was done" if st == "waiting" else "closed") + ": the plan marks it")
+        return got
+    results = dispatch_plan.send_many(send, wps)
+    after = _json("GET", f"/plans?session={urllib.parse.quote(session)}")
+    text = next((str(p.get("text") or "") for p in after.get("plans") or []
+                 if isinstance(p, dict) and p.get("plan") == pid), "")
+    ok = all(r.get("ok") for r in results)
+    print(json.dumps({"ok": ok, "plan": pid, "dispatched": results, "notes": view.get("notes") or []},
+                     ensure_ascii=False, indent=2))
+    if text:
+        print("\n" + text)
+    return 0 if ok else 1
+
+
 def _timed_out(path: str) -> int:
     if path == "/dispatch":
         print(json.dumps({"ok": False, "maybe_sent": True, "detail": (
@@ -319,6 +473,19 @@ def _parser() -> argparse.ArgumentParser:
                        help="start from this commit instead of HEAD: <ref>, or <repo>=<ref> (repeat per repository)")
         if name == "dispatch":
             d.add_argument("--revision", required=True, help="the revision `spec` showed")
+    pl = sub.add_parser("plan", help="a dispatch plan: the packages, what each waits for, their state")
+    pls = pl.add_subparsers(dest="plan_cmd", required=True)
+    pw = pls.add_parser("write", help="check and keep a plan (a new one, or --plan's rewritten)")
+    pw.add_argument("--file", required=True, help='JSON {"title", "packages": [{"wp", "title", "brain", "task", '
+                                                  '"acceptance", "execution", "returns", "after", ...}]}')
+    pw.add_argument("--plan", default=None, help="the plan to rewrite (its id, pl_…)")
+    ps = pls.add_parser("show", help="the layered text DAG of this session's plans (paste it in your reply)")
+    ps.add_argument("--plan", default=None)
+    pd = pls.add_parser("dispatch", help="dispatch packages of a plan, four at once")
+    pd.add_argument("wp", nargs="*")
+    pd.add_argument("--plan", default=None, help="the plan (default: this session's one open plan)")
+    pd.add_argument("--again", default="", help="dispatch this package again (a new dispatch, counted)")
+    pd.add_argument("--note-file", default="", help="with --again: what the next attempt must do differently")
     many = sub.add_parser("dispatch-many", help="several independent tasks at once")
     many.add_argument("--file", required=True, help=(
         "a JSON list of dispatch specs, each with title, brief, brain, task or task_file, "
@@ -696,6 +863,8 @@ def main(argv: list[str] | None = None) -> int:
                      {"session": _session(), "commits": args.commit, "why": args.why})
     if args.cmd == "dispatch-many":
         return _dispatch_many(args)
+    if args.cmd == "plan":
+        return _plan(args)
     if args.cmd in ("spec", "dispatch"):
         body = {"brain": args.brain, "task": _task(args), "acceptance": args.acceptance,
                 "mode": args.mode, "execution": args.execution, "why": args.why,

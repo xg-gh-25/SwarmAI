@@ -20,7 +20,8 @@ child may be dispatched:
   (``state/swarm-out/owners.json``), read through a cache keyed by its stat.
 - ``check_child_dispatch(parent_run, wp, session, rows)``: refuses a child dispatch that
   is not the lead run's owner's, for a run that has ended, or that would send the same
-  work package a fourth time (design §6 point 4: at most ``MAX_WP_DISPATCHES``). A
+  work package a fourth time (design §6 point 4: at most ``MAX_WP_DISPATCHES``; the
+  counting is core/dispatch_plan.reserve, which a session plan's dispatches share). A
   dispatch that passes holds a place until ``release(parent_run, wp)``: its row is
   written only when the dispatch ends (minutes later), so two at once cannot both count
   the same free place.
@@ -44,9 +45,10 @@ from typing import Any, Callable, Iterable, Optional
 
 logger = logging.getLogger(__name__)
 
-#: dispatches of one work package, corrections and replacements included (design §6.4)
+#: dispatches of one work package, corrections and replacements included (design §6.4;
+#: counted by core/dispatch_plan.reserve, the counters every plan shares)
 MAX_WP_DISPATCHES = 3
-#: dispatches of one Swarm Run in all: its plan's packages (child_cli.MAX_CHILDREN) and
+#: dispatches of one Swarm Run in all: its plan's packages (dispatch_plan.MAX_PACKAGES) and
 #: their corrections; a work package renamed in the plan does not reset its count here
 MAX_RUN_DISPATCHES = 40
 RUN_ID_RE = re.compile(r"run_[0-9a-f]{8,32}")
@@ -75,14 +77,6 @@ _CACHE: dict[str, tuple[tuple, Lead]] = {}
 #: guards _CACHE and _FREEZE_LOCKS only: held for dictionary reads and writes, never
 #: while a file is read or a Brain packaged
 _LOCK = threading.Lock()
-#: held for a whole count, the dispatch log's read included (so two dispatches of one
-#: package cannot both count the log before either row is written)
-_DISPATCH_LOCK = threading.Lock()
-#: guards _INFLIGHT only, never held over a read: ``release`` (called on the event loop)
-#: takes nothing else
-_FLIGHT_LOCK = threading.Lock()
-#: (parent_run, wp) -> dispatches of it in flight (counted with the log's rows)
-_INFLIGHT: dict[tuple[str, str], int] = {}
 #: run_id -> the lock its freeze is made under (one Brain package per run)
 _FREEZE_LOCKS: dict[str, threading.Lock] = {}
 
@@ -240,59 +234,27 @@ def check_child_dispatch(parent_run: str, wp: str, session: Optional[str],
         raise ChildRefused(f"only the session that drives {found.run_id} dispatches its children")
     if found.ended:
         raise ChildRefused(f"{found.run_id} has ended ({found.status}); it dispatches nothing more")
-    with _DISPATCH_LOCK:
-        # in flight first, then the log: a dispatch that ends between the two reads is
-        # counted twice (refused at worst), never not at all
-        with _FLIGHT_LOCK:
-            inflight = dict(_INFLIGHT)
-        log = [r for r in (rows() if callable(rows) else rows)
-               if isinstance(r, dict) and r.get("parent_run") == parent_run]
-        mine = [r for r in log if r.get("wp") == wp]
-        logged = len(mine)
-        flying = inflight.get((parent_run, wp), 0)
-        sent = logged + flying
-        if not again and sent:
-            raise ChildRefused(f"{wp} went out already: a new attempt at it is a correction "
-                               "(`child rerun`, or `child dispatch --again`)")
-        if again and flying:
-            raise ChildRefused(f"{wp} is being dispatched now: wait for that dispatch to end")
-        if again and not logged:
-            raise ChildRefused(f"{wp} never went out: dispatch it, not again")
-        if again and any(_open(r) for r in mine):
-            raise ChildRefused(f"{wp} still has an open child: discard or take it first")
-        if sent >= MAX_WP_DISPATCHES:
-            raise ChildRefused(f"{wp} was dispatched {sent} times already (at most {MAX_WP_DISPATCHES}): "
-                               "do it in the run yourself, or leave it out and say so in the delivery")
-        total = len(log) + sum(n for (run, _), n in inflight.items() if run == parent_run)
-        if total >= MAX_RUN_DISPATCHES:
-            raise ChildRefused(f"{parent_run} has dispatched {total} children (at most {MAX_RUN_DISPATCHES}): "
-                               "do the rest in the run yourself, or leave it out and say so in the delivery")
-        with _FLIGHT_LOCK:
-            _INFLIGHT[(parent_run, wp)] = _INFLIGHT.get((parent_run, wp), 0) + 1
+    from core import dispatch_plan
+    try:
+        dispatch_plan.reserve(parent_run, wp, rows, belongs=lambda r: r.get("parent_run") == parent_run,
+                              again=again, is_open=_open, max_wp=MAX_WP_DISPATCHES,
+                              max_plan=MAX_RUN_DISPATCHES, kind="child")
+    except dispatch_plan.CountRefused as exc:
+        raise ChildRefused(str(exc)) from None
     return found
 
 
 def _open(row: dict) -> bool:
     """Nothing has closed this dispatch yet (settled, handled by its run, discarded)."""
-    from core import swarm_out_settle
-    try:
-        rec = swarm_out_settle.load(str(row.get("dispatch_id") or ""))
-    except Exception as exc:  # noqa: BLE001 — a record that cannot be read is not known closed
-        logger.warning("swarm_run: settle record of %s unreadable (%s)", row.get("dispatch_id"),
-                       type(exc).__name__)
-        return True
-    return not (rec.get("settled") or rec.get("handled_at") or rec.get("abandoned_at"))
+    from core import dispatch_plan
+    return dispatch_plan.is_open(row)
 
 
 def release(parent_run: str, wp: str) -> None:
     """The dispatch that ``check_child_dispatch`` let through has ended (its row, if one
     was written, is in the log now)."""
-    with _FLIGHT_LOCK:
-        n = _INFLIGHT.get((parent_run, wp), 0) - 1
-        if n > 0:
-            _INFLIGHT[(parent_run, wp)] = n
-        else:
-            _INFLIGHT.pop((parent_run, wp), None)
+    from core import dispatch_plan
+    dispatch_plan.release(parent_run, wp)
 
 
 def _freeze_dir(run_id: str):
@@ -443,8 +405,9 @@ def open_children(run_id: str) -> list[dict]:
 
 def view(run_id: str) -> Optional[dict]:
     """What the Swarm Run card shows above its children (design §5.9): the lead run's
-    title, project, profile and status, its plan's packages not dispatched yet, and the
-    children's spend (each child's own, by dispatch id: never added twice, I10). The
+    title, project, profile and status, how many packages its plan has (the plan itself,
+    every package with its dependencies sent or not, is core/swarm_out_plans.run_view), and
+    the children's spend (each child's own, by dispatch id: never added twice, I10). The
     children's rows themselves are Swarm Out's ``/runs`` (filtered by ``parent_run``).
     None when *run_id* is not a readable v1 run."""
     import json
@@ -466,14 +429,11 @@ def view(run_id: str) -> Optional[dict]:
     except (OSError, ValueError, AttributeError):
         plan = []
     kids = children(swarm_out._read_log(), run_id)
-    sent = {r.get("wp") for r in kids}
     spend = swarm_out_results.spend_of([str(r.get("dispatch_id")) for r in kids])
     cost = sum(float(v.get("cost_usd") or 0) for v in spend.values())
     return {"run_id": run_id, "project": found.project, "title": title or run_id,
             "profile": engine.contract.get("profile"), "status": found.status, "stage": found.stage,
             "children": len(kids), "planned": len(plan),
-            "not_dispatched": [{"wp": c.get("wp"), "title": c.get("title"), "after": c.get("after") or []}
-                               for c in plan if isinstance(c, dict) and c.get("wp") not in sent],
             "children_cost_usd": round(cost, 4) if spend else None}
 
 

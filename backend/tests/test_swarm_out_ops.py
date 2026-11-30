@@ -317,6 +317,8 @@ _CLI_ARGS = {
     "reverted": ["so_0123456789ab", "--commit", "abc123", "--why", "reverted it"],
     "landed-by-hand": ["so_0123456789ab", "--commit", "abc1234", "--why", "resolved the conflict"],
     "dispatch-many": ["--file", "<specs>"],          # a file the test writes
+    # one call for show; write and dispatch are driven in test_plan_commands_call_only_owner_agent_ops
+    "plan": ["show"],
 }
 
 
@@ -352,9 +354,49 @@ def test_cli_calls_only_owner_agent_ops(monkeypatch, tmp_path):
         assert cli.main([name, *args]) == 0
         assert len(calls) == before + 1, name
         for method, path in calls[before:]:
-            op = swarm_out_ops.match(method, path)
+            op = swarm_out_ops.match(method, path.split("?")[0])
             assert op is not None, (name, method, path)
             assert OWNER in op.callers, (name, op.name)
+
+
+def test_plan_commands_call_only_owner_agent_ops(monkeypatch, tmp_path):
+    """``plan write`` (one POST /plans) and ``plan dispatch`` (the plans, then each
+    package's /spec and /dispatch naming the plan) call only the owner agent's ops."""
+    from scripts import swarm_out as cli
+    from core.knowledge_cli import RESTRICTED_ENV
+    monkeypatch.delenv(RESTRICTED_ENV, raising=False)
+    monkeypatch.setenv("SWARM_APP_SESSION_ID", "s-abc123")
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"title": "t", "packages": [
+        {"wp": "W1", "title": "a", "brain": "B", "task": "x", "acceptance": "a", "execution": "native",
+         "returns": "answer"}]}))
+    calls: list = []
+    monkeypatch.setattr(cli, "_call", lambda method, path, *a, api="swarm-out", **k:
+                        calls.append((method, f"/api/{api}{path}")) or 0)
+    view = {"plan": "pl_0123abcd", "done": False, "text": "plan pl_0123abcd",
+            "packages": [{"wp": "W1", "title": "a", "brain": "B", "task": "x", "acceptance": "a",
+                          "execution": "native", "returns": "answer", "state": "ready"}]}
+
+    def fake(method, path, body=None, timeout=120):
+        calls.append((method, f"/api/swarm-out{path}"))
+        if path.startswith("/plans"):
+            return {"plans": [view]}
+        if path == "/spec":
+            return {"spec": {"revision": "r"}, "refusals": []}
+        assert body["plan"] == "pl_0123abcd" and body["wp"] == "W1"
+        return {"dispatch_id": "so_0123456789ab", "hive": "h1"}
+    monkeypatch.setattr(cli, "_json", fake)
+    assert cli.main(["plan", "write", "--file", str(plan)]) == 0
+    # --again on a package that never went out says so, before any spec or dispatch
+    note = tmp_path / "note.txt"
+    note.write_text("do it better")
+    assert cli.main(["plan", "dispatch", "--again", "W1", "--note-file", str(note)]) == 1
+    assert [m for m, _p in calls].count("POST") == 1
+    assert cli.main(["plan", "dispatch", "W1"]) == 0
+    assert [m for m, _p in calls].count("POST") == 3          # /plans, /spec, /dispatch
+    for method, path in calls:
+        op = swarm_out_ops.match(method, path.split("?")[0])
+        assert op is not None and OWNER in op.callers, (method, path)
 
 
 # ── invariant 4 for the second caller: a Swarm Run's ``pipeline-v1 child`` commands ──
@@ -566,3 +608,16 @@ def test_idle_stop_sends_the_policy_the_person_asked_for(monkeypatch):
     import pytest
     with pytest.raises(SystemExit):
         cli.main(["idle-stop", "--hive", "h1", "--minutes", "forever"])
+
+
+def test_a_plan_is_written_only_through_the_cli():
+    """A plan's owner is the session its request names: a direct call could name another
+    session's plan, so the gate refuses it and points at `plan write` (only the CLI names
+    this session); a read goes through `plan show`."""
+    for cmd in ("curl -X POST http://127.0.0.1:18321/api/swarm-out/plans -d @p.json",
+                "curl 'http://127.0.0.1:18321/api/swarm-out/plans?session=s-other'"):
+        op = swarm_out_ops.agent_limited_match(cmd)
+        assert op is not None and op.name in ("plan.write", "plan.view")
+        out = _decide("s-abc123", cmd, {"command": cmd})
+        assert out is not None and "plan write" in json.dumps(out)
+    assert swarm_out_ops.agent_limited_match('"$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file p.json') is None

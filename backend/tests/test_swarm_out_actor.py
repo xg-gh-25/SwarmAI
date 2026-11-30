@@ -444,3 +444,46 @@ def test_land_blocker_by_check_status(monkeypatch, statuses, refused):
         assert why is None
     else:
         assert why is not None and "errored" in why and f"({', '.join(refused)})" in why
+
+
+# ── a session's plans follow its runs (design 2026-11-30-session-dispatch-plan §4.3, P6) ──
+
+def _a_plan(session, *packages, person=""):
+    from core import swarm_out_plans as sp
+    pk = [{"wp": wp, "title": wp, "brain": "Lib", "task": f"do {wp}", "acceptance": "done",
+           "execution": "native", "returns": "commits"} for wp in packages]
+    return sp.write(session, {"title": "a plan", "packages": pk}, log=lambda: [], person=person)["plan"]
+
+
+def test_p6_plans_follow_hand_over_and_adopt(state, monkeypatch):
+    from core import attention_authority as aa, swarm_out_plans as sp
+    old, new, live, gone = "s-old001", "s-new002", "s-live03", "s-gone04"
+    monkeypatch.setattr(aa, "session_person", lambda sid: (True, "someone" if sid == "s-other5" else ""))
+    monkeypatch.setattr(aa, "session_confirmed", lambda sid: sid != gone)
+    log: list = []
+    monkeypatch.setattr(swarm_out, "_read_log", lambda: list(log))
+    monkeypatch.setattr(swarm_out, "snapshot", lambda: {"runs": []})
+    # W1 went out and was accepted, W2 was never sent: nothing of the plan is open in Swarm
+    # Out, and still it has work left, so it moves
+    open_plan = _a_plan(old, "W1", "W2")
+    done_plan = _a_plan(old, "W1")
+    theirs = _a_plan(old, "W1", person="someone")
+    for pid, did in ((open_plan, "so_111111111111"), (done_plan, "so_222222222222")):
+        log.append({"dispatch_id": did, "plan": pid, "wp": "W1", "sent_at": "2026-11-30T08:00:00Z"})
+        swarm_out_settle._update(did, lambda rec: rec.update(settled={"outcome": "passed",
+                                                                      "at": "2026-11-30T09:00:00Z"}))
+    plans: list = []
+    assert act.hand_over(old, new, [], plans=plans) == []          # no open run moved
+    assert plans == [open_plan]
+    assert sp.owner(sp.load(open_plan)) == new
+    assert sp.owner(sp.load(done_plan)) == old and sp.owner(sp.load(theirs)) == old
+    # adopt: the plan comes along only when its owner session is gone
+    alive = _a_plan(live, "W1")
+    orphan = _a_plan(gone, "W1")
+    assert sp.adopt_plan({"dispatch_id": "so_333333333333", "plan": alive}, new) is None
+    assert sp.owner(sp.load(alive)) == live
+    assert sp.adopt_plan({"dispatch_id": "so_444444444444", "plan": orphan}, new) == orphan
+    assert sp.owner(sp.load(orphan)) == new
+    # another person's run never brings a plan
+    other = _a_plan(gone, "W1", person="someone")
+    assert sp.adopt_plan({"dispatch_id": "so_555555555555", "plan": other, "dispatched_person": ""}, new) is None

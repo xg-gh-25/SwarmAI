@@ -95,6 +95,9 @@ export interface SwarmOutRun {
    *  person's ``actions`` never hold accept or rerun. */
   parent_run?: string | null;
   wp?: string | null;
+  /** A session dispatch plan's package (backend core/swarm_out_plans): the plan it belongs
+   *  to; ``wp`` is the package. */
+  plan?: string | null;
   /** a child: its lead run's commands on it (accept is variant ``child``); the backend
    *  checks a lead run's command against these */
   lead_actions?: SwarmOutAction[];
@@ -126,6 +129,51 @@ export interface SwarmOutLiveStage {
   checked_at?: string;
 }
 
+/** One work package of a dispatch plan as the backend computed it now
+ *  (core/dispatch_plan.derive): its layer, its state, the marks, its latest dispatch. */
+export interface DispatchPlanPackage {
+  wp: string;
+  title: string;
+  after: string[];
+  layer: number;
+  dispatches: number;
+  sent: boolean;
+  /** not sent: ready / waiting / upstream_closed; sent: sent (with its stage), done, closed */
+  state: 'ready' | 'waiting' | 'upstream_closed' | 'sent' | 'done' | 'closed';
+  stage?: string | null;
+  dispatch_id?: string | null;
+  waits_for?: string[];
+  closed_upstream?: string[];
+  /** the packages it waits for that were not done when it was sent */
+  early?: string[];
+  /** the packages it waits for that closed after it was sent */
+  closed_later?: string[];
+  /** from its latest send to its acceptance or close, or to now; null: not sent */
+  seconds: number | null;
+  task?: string;
+  acceptance?: string;
+  brain?: string;
+  returns?: string;
+}
+
+/** A dispatch plan (backend GET /swarm-out/plans): a session's (``kind`` plan) or a lead
+ *  run's (``kind`` run, its id the run's). Everything is computed by the backend. */
+export interface DispatchPlanView {
+  kind: 'plan' | 'run';
+  plan: string;
+  title: string;
+  owner: string | null;
+  packages: DispatchPlanPackage[];
+  layers: string[][];
+  ready: string[];
+  done: boolean;
+  longest: { chain: { wp: string; seconds: number | null; state: string }[]; seconds: number };
+  notes: string[];
+  text: string;
+  /** a lead run's plan kept before the cycle check: shown flat, saying why */
+  error?: string;
+}
+
 /** The head of a Swarm Run's card (backend core/swarm_run.view). */
 export interface SwarmRunView {
   run_id: string;
@@ -136,7 +184,6 @@ export interface SwarmRunView {
   stage: string;
   children: number;
   planned: number;
-  not_dispatched: { wp: string; title: string; after: string[] }[];
   /** the children's spend on Hives; null when the ledger has none (unknown, not 0) */
   children_cost_usd: number | null;
 }
@@ -658,7 +705,12 @@ export const swarmOutService = {
     const { data } = await api.get('/swarm-out/runs');
     return data as SwarmOutRuns;
   },
-  /** A Swarm Run's head: its lead run and the packages not dispatched yet. */
+  /** The dispatch plans of a session (``session``) or of a lead run (``run``). */
+  async plans(q: { session?: string; run?: string }): Promise<DispatchPlanView[]> {
+    const { data } = await api.get('/swarm-out/plans', { params: q });
+    return ((data as { plans?: DispatchPlanView[] })?.plans ?? []);
+  },
+  /** A Swarm Run's head: its lead run, its children's count and spend. */
   async swarmRun(runId: string): Promise<SwarmRunView> {
     const { data } = await api.get(`/swarm-out/swarm-runs/${encodeURIComponent(runId)}`);
     return data as SwarmRunView;

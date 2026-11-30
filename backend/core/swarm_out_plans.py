@@ -1,0 +1,546 @@
+"""A conversation session's dispatch plans, kept by the daemon (design
+docs/design/2026-11-30-session-dispatch-plan.md §4.3; the format is core/dispatch_plan).
+
+A session that splits a large piece of work into several Swarm Out dispatches may write
+them down first as a plan: its packages, what each waits for (``after``), the Brain each
+goes under. The plan lives on the Host, so a compaction, a restart or self-healing loses
+nothing; its picture (``view``) is computed from the plan, the dispatch log and the runs
+snapshot every time it is read.
+
+- Files: ``state/swarm-out/plans/<plan>.json`` (the plan: id, title, the session that wrote
+  it, the person it is, its packages, when each package's task last changed) and
+  ``<plan>.sent.json`` (the packages a dispatch set out to send: written by the plan check
+  before anything is sent, removed only when that dispatch was plainly refused and left
+  no row). Only this module writes them, under ``_LOCK``; the CLI calls the routes.
+- Owner: ``state/swarm-out/owners.json`` keyed by the plan id, the same entries and lock as
+  a run's adoption (core/swarm_run ``set_owner``, ``_OWNERS_LOCK``); no entry: the session
+  that wrote it. ``hand_over`` moves every open plan of the old session to the new one,
+  ``adopt_plan`` takes a plan with an adopted run only when the plan's owner session is
+  gone (core/swarm_out_actor).
+- ``check_dispatch``: what ``core/swarm_out.dispatch_spec`` asks before a dispatch that
+  names a plan goes out: the caller owns the plan, the package is in it, the dispatch
+  carries the package's work as the plan has it (its frozen fields), and the counters
+  (core/dispatch_plan.reserve) let it through. Dependencies are not checked: an unready
+  package is sent, and the view marks it.
+- ``view`` / ``session_views`` / ``run_view``: what ``GET /api/swarm-out/plans`` answers;
+  ``digest_line``: the plan's line in the change block before the next message
+  (core/swarm_out_follow.digest).
+
+Everything shown is a Host field: ids and titles this machine's agent wrote, stages,
+times. No text a Hive wrote reaches a plan.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import secrets
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
+
+from core import dispatch_plan
+
+logger = logging.getLogger(__name__)
+
+PLAN_ID_RE = re.compile(r"pl_[0-9a-f]{8}")
+MAX_TITLE_CHARS = 120
+#: plans of one session a view lists: the open ones, and the done ones this recent
+DONE_SHOWN_DAYS = 3
+#: guards every plan file and sent mark (held for one small read or write, and for a
+#: dispatch's check: the count's lock is taken inside it, never the other way round)
+_LOCK = threading.Lock()
+
+
+class PlanRefused(ValueError):
+    """A plan write or a plan dispatch that is refused; the message is safe to show."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _dir() -> Path:
+    from core import swarm_out
+    return swarm_out._state_dir() / "plans"
+
+
+def valid_id(plan_id: Any) -> bool:
+    return isinstance(plan_id, str) and bool(PLAN_ID_RE.fullmatch(plan_id))
+
+
+def _path(plan_id: str) -> Path:
+    if not valid_id(plan_id):
+        raise PlanRefused("not a plan id (pl_ and 8 hex digits)")
+    return _dir() / f"{plan_id}.json"
+
+
+def _sent_path(plan_id: str) -> Path:
+    return _path(plan_id).with_name(f"{plan_id}.sent.json")
+
+
+def _write(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{secrets.token_hex(6)}.tmp"
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load(plan_id: str) -> Optional[dict[str, Any]]:
+    """The plan *plan_id* as kept, or None (no such plan, or a file that does not read)."""
+    try:
+        d = json.loads(_path(plan_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError, PlanRefused):
+        return None
+    return d if isinstance(d, dict) and d.get("plan") == plan_id else None
+
+
+def _read_sent(plan_id: str) -> set[str]:
+    try:
+        d = json.loads(_sent_path(plan_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return {w for w in d if isinstance(w, str)} if isinstance(d, list) else set()
+
+
+def owner(doc: dict[str, Any]) -> Optional[str]:
+    """The session that answers for the plan: the one it was handed over or adopted to
+    (``owners.json``), else the one that wrote it."""
+    from core import swarm_run
+    took = swarm_run.adopted(doc.get("plan"))
+    s = took or doc.get("session")
+    return s if isinstance(s, str) and s else None
+
+
+def _rows_of(plan_id: str, log: Iterable[dict]) -> list[dict]:
+    return [r for r in log if isinstance(r, dict) and r.get("plan") == plan_id]
+
+
+def _sent(plan_id: str, log: Iterable[dict]) -> set[str]:
+    """Packages that went out or are going out: the sent mark and the log's rows."""
+    return _read_sent(plan_id) | {str(r.get("wp")) for r in _rows_of(plan_id, log) if r.get("wp")}
+
+
+def _log() -> list[dict]:
+    from core import swarm_out
+    return swarm_out._read_log()
+
+
+# ── writing a plan ───────────────────────────────────────────────────────────
+
+def write(session: Optional[str], raw: Any, plan_id: Optional[str] = None, *,
+          log: Callable[[], list[dict]] = _log, person: Optional[str] = None) -> dict[str, Any]:
+    """Check *raw* (``{"title", "packages": [...]}``, an optional top-level ``brain`` for
+    packages that name none) whole and keep it: a new plan of *session*, or with
+    *plan_id* that plan rewritten, by its owner only. A package that went out (or is going
+    out) stays, its work as sent (``dispatch_plan.SESSION_SENT_KEYS``); its title, brief,
+    ``why`` and ``after`` may change, and packages not sent may be added, changed or
+    removed. *person*: the person *session* is (core/swarm_out._person_of), kept with a
+    new plan. Raises PlanRefused."""
+    from core.app_session_id import valid_app_session_id
+    if not valid_app_session_id(session):
+        raise PlanRefused("this command has no session id: run it as one plain command in your Bash tool")
+    if not isinstance(raw, dict):
+        raise PlanRefused('the plan is {"title": "...", "packages": [{"wp", "title", "brain", "task", ...}]}')
+    title = " ".join(str(raw.get("title") or "").split())
+    if not title or len(title) > MAX_TITLE_CHARS:
+        raise PlanRefused(f"the plan needs a title (at most {MAX_TITLE_CHARS} characters)")
+    unknown = set(raw) - {"title", "packages", "brain"}
+    if unknown:
+        raise PlanRefused(f"unknown plan field(s) {', '.join(sorted(unknown))}")
+    items = raw.get("packages")
+    if isinstance(raw.get("brain"), str) and isinstance(items, list):
+        items = [{**({"brain": raw["brain"]} if isinstance(p, dict) and not p.get("brain") else {}),
+                  **(p if isinstance(p, dict) else {})} if isinstance(p, dict) else p for p in items]
+    try:
+        packages = dispatch_plan.validate({"packages": items}, session=True)
+    except dispatch_plan.PlanError as exc:
+        raise PlanRefused(str(exc)) from None
+    now = _now()
+    with _LOCK:                    # a dispatch's check marks what it sends under the same lock
+        if plan_id is not None:
+            doc = load(plan_id)
+            if doc is None:
+                raise PlanRefused(f"there is no plan {str(plan_id)[:40]!r} (`swarm_out plan show` lists yours)")
+            if owner(doc) != session:
+                raise PlanRefused(f"{plan_id} is another session's plan: only the session that answers for it "
+                                  "rewrites it")
+            old = {c["wp"]: c for c in doc.get("packages") or [] if isinstance(c, dict) and c.get("wp")}
+            new = {c["wp"]: c for c in packages}
+            for wp in sorted(_sent(plan_id, log()) & set(old)):
+                changed = dispatch_plan.frozen_changes(old[wp], new.get(wp), dispatch_plan.SESSION_SENT_KEYS)
+                if changed == ["*"]:
+                    raise PlanRefused(f"{wp} went out already: it stays in the plan")
+                if changed:
+                    raise PlanRefused(f"{wp} went out already: its {', '.join(changed)} stay as sent (a "
+                                      "correction goes with `swarm_out plan dispatch --again <wp> --note-file F`)")
+            was = doc.get("task_at") if isinstance(doc.get("task_at"), dict) else {}
+            task_at = {wp: (was.get(wp) or now) if wp in old and old[wp].get("task") == c.get("task") else now
+                       for wp, c in new.items()}
+        else:
+            plan_id = "pl_" + secrets.token_hex(4)
+            while _path(plan_id).exists():
+                plan_id = "pl_" + secrets.token_hex(4)
+            doc = {"plan": plan_id, "session": session, "person": person or "", "created_at": now}
+            task_at = {c["wp"]: now for c in packages}
+        doc = {**doc, "title": title, "packages": packages, "task_at": task_at, "updated_at": now}
+        try:
+            _write(_path(plan_id), doc)
+        except OSError as exc:
+            raise PlanRefused(f"the plan could not be kept ({type(exc).__name__})") from None
+    return doc
+
+
+# ── dispatching one of its packages ──────────────────────────────────────────
+
+def _same(key: str, pkg: dict[str, Any], fields: dict[str, Any], again: bool) -> bool:
+    want, got = pkg.get(key) or None, fields.get(key) or None
+    if key == "task" and again and isinstance(got, str) and isinstance(want, str):
+        return got == want or got.startswith(want + dispatch_plan.CORRECTION_HEAD)
+    return want == got
+
+
+def check_dispatch(plan_id: str, wp: str, session: Optional[str], fields: dict[str, Any], *,
+                   again: bool = False, log: "Callable[[], list[dict]]" = _log) -> None:
+    """Let one dispatch of package *wp* of plan *plan_id* through, or raise PlanRefused.
+    The caller must own the plan now, the package must be in it, and *fields* (the
+    dispatch's ``brain task acceptance execution returns mode base``) must be the
+    package's (with *again*, the task may carry the correction after it). Counted by
+    ``dispatch_plan.reserve`` (each one let through is ``dispatch_ended`` later), and
+    marked as going out before anything is sent, so a rewrite meanwhile cannot change it."""
+    if not valid_id(plan_id):
+        raise PlanRefused("not a plan id (pl_ and 8 hex digits)")
+    if not isinstance(wp, str) or not dispatch_plan.WP_RE.fullmatch(wp):
+        raise PlanRefused("a plan's package needs its work package id: letters, digits, - or _, at most 32")
+    if not session:
+        raise PlanRefused("a plan's package is dispatched by the session that answers for the plan: "
+                          "run it as one plain command in your Bash tool")
+    with _LOCK:
+        doc = load(plan_id)
+        if doc is None:
+            raise PlanRefused(f"there is no plan {plan_id}")
+        if owner(doc) != session:
+            raise PlanRefused(f"only the session that answers for {plan_id} dispatches its packages")
+        pkg = next((c for c in doc.get("packages") or [] if isinstance(c, dict) and c.get("wp") == wp), None)
+        if pkg is None:
+            raise PlanRefused(f"{wp} is not a package of {plan_id} (`swarm_out plan show --plan {plan_id}`)")
+        differ = [k for k in dispatch_plan.SESSION_SENT_KEYS if not _same(k, pkg, fields, again)]
+        if differ:
+            raise PlanRefused(f"{wp}: the dispatch's {', '.join(differ)} are not the plan's: dispatch it with "
+                              "`swarm_out plan dispatch`, or change the plan first")
+        try:
+            dispatch_plan.reserve(plan_id, wp, log, belongs=lambda r: r.get("plan") == plan_id, again=again,
+                                  is_open=dispatch_plan.is_open, kind="plan")
+        except dispatch_plan.CountRefused as exc:
+            raise PlanRefused(str(exc)) from None
+        try:
+            _write(_sent_path(plan_id), sorted(_read_sent(plan_id) | {wp}))
+        except OSError as exc:
+            dispatch_plan.release(plan_id, wp)
+            raise PlanRefused(f"the plan's record could not be written ({type(exc).__name__}); "
+                              "nothing was sent") from None
+
+
+def dispatch_ended(plan_id: str, wp: str, *, sent_nothing: bool, again: bool = False,
+                   log: "Callable[[], list[dict]]" = _log) -> None:
+    """The dispatch ``check_dispatch`` let through has ended. *sent_nothing*: it ended in
+    anything but SwarmOutMaybeSent: a first dispatch's mark goes unless the log has a row
+    of it (every dispatch that may have reached a Hive writes one, so a mark without a row
+    would only leave a package nobody can change, correct or dispatch again)."""
+    dispatch_plan.release(plan_id, wp)
+    if not sent_nothing or again:
+        return
+    try:
+        with _LOCK:
+            if any(r.get("wp") == wp for r in _rows_of(plan_id, log())):
+                return
+            _write(_sent_path(plan_id), sorted(_read_sent(plan_id) - {wp}))
+    except OSError:
+        logger.warning("swarm_out_plans: %s %s stays marked sent (the mark could not be written)", plan_id, wp)
+
+
+# ── what a plan looks like now ───────────────────────────────────────────────
+
+def _times(dispatch_id: str) -> dict[str, Any]:
+    """From the run's settle record: the stage it says (accepted / closed / none), when it
+    was accepted and when it was closed."""
+    from core import swarm_out_settle
+    try:
+        rec = swarm_out_settle.load(dispatch_id)
+    except Exception as exc:  # noqa: BLE001 — a record that cannot be read says nothing
+        logger.debug("swarm_out_plans: settle record of %s unreadable (%s)", dispatch_id, type(exc).__name__)
+        return {}
+    settled = rec.get("settled") if isinstance(rec.get("settled"), dict) else {}
+    verdict = rec.get("verdict") if isinstance(rec.get("verdict"), dict) else {}
+    state = swarm_out_settle.closed_state(rec)
+    done = sorted(t for t in (verdict.get("at") if verdict.get("value") == "pass" else None,
+                              rec.get("handled_at"), rec.get("code_landed_at"), rec.get("manual_landed_at"),
+                              settled.get("at") if state == "accepted" else None)
+                  if isinstance(t, str) and t)
+    closed = rec.get("abandoned_at") or (settled.get("at") if state == "closed" else None)
+    return {"stage": state, "done_at": done[0] if done else None, "closed_at": closed}
+
+
+def facts_of(rows: Iterable[dict], snapshot_rows: dict[str, dict], *, records: bool = True) -> dict[str, dict]:
+    """dispatch id -> ``{stage, done_at, closed_at}`` for *rows*: the stage the runs
+    snapshot shows, else the settle record's; the times from the settle record (none with
+    ``records`` False: the stage alone)."""
+    out = {}
+    for r in rows:
+        did = str(r.get("dispatch_id") or "")
+        if not did:
+            continue
+        snap = snapshot_rows.get(did) or {}
+        t = _times(did) if records else {}
+        out[did] = {"stage": snap.get("stage") or t.get("stage"), "done_at": t.get("done_at"),
+                    "closed_at": t.get("closed_at")}
+    return out
+
+
+def _notes(packages: list[dict], view: dict, task_at: dict) -> list[str]:
+    """What a package not sent yet does not get from the packages it waits for (design
+    §4.2): only commits of the same Brain reach it (they land on this machine's checkout,
+    where its dispatch starts); anything else the agent writes into its task before it
+    sends it."""
+    by = {c["wp"]: c for c in packages}
+    items = {i["wp"]: i for i in view["packages"]}
+    out = []
+    for c in packages:
+        if items[c["wp"]]["sent"]:
+            continue
+        for u in c.get("after") or []:
+            up = by.get(u)
+            if up is None:
+                continue
+            if up.get("returns") != "commits":
+                out.append(f"{u} returns {'an' if str(up.get('returns'))[:1] in 'aeiou' else 'a'} "
+                           f"{up.get('returns')}: before you dispatch {c['wp']}, write {u}'s conclusion into "
+                           f"{c['wp']}'s task")
+            elif up.get("brain") != c.get("brain"):
+                out.append(f"{u} is under {up.get('brain')} and {c['wp']} under {c.get('brain')}: {u}'s commits "
+                           f"do not reach {c['wp']}; write what it needs from {u} into its task")
+            else:
+                continue
+            done_at = dispatch_plan._epoch(items[u].get("done_at"))
+            changed = dispatch_plan._epoch(task_at.get(c["wp"]))
+            if items[u]["state"] == "done" and done_at is not None and (changed is None or changed < done_at):
+                out.append(f"{u} is done and {c['wp']}'s task has not changed since: write {u}'s conclusion "
+                           f"into it before you dispatch it")
+    return out
+
+
+def view(doc: dict[str, Any], log: Iterable[dict], snapshot: Optional[dict], *, now: Any = None,
+         records: bool = True) -> dict[str, Any]:
+    """A session plan as ``GET /plans`` shows it: the derived picture
+    (``dispatch_plan.derive``) with each package's own fields, the notes on what a
+    package does not get from its upstream, and the text DAG (``text``)."""
+    pid = str(doc.get("plan"))
+    packages = [c for c in doc.get("packages") or [] if isinstance(c, dict)]
+    rows = _rows_of(pid, log)
+    snap = {str(r.get("dispatch_id")): r for r in (snapshot or {}).get("runs") or [] if isinstance(r, dict)}
+    facts = facts_of(rows, snap, records=records)
+    out = _derived(packages, rows, facts, now)
+    out.update(kind="plan", plan=pid, title=doc.get("title"), owner=owner(doc), updated_at=doc.get("updated_at"))
+    out["notes"] = _notes(packages, out, doc.get("task_at") if isinstance(doc.get("task_at"), dict) else {})
+    out["text"] = dispatch_plan.render_text(out)
+    return out
+
+
+def _derived(packages: list[dict], rows: list[dict], facts: dict, now: Any) -> dict[str, Any]:
+    out = dispatch_plan.derive(packages, rows, facts, now)
+    by = {c["wp"]: c for c in packages}
+    for i in out["packages"]:
+        c = by[i["wp"]]
+        i.update({k: c.get(k) for k in ("brief", "task", "acceptance", "returns", "execution", "brain", "mode",
+                                        "base", "why") if c.get(k) is not None})
+        f = facts.get(str(i.get("dispatch_id") or "")) or {}
+        if f.get("done_at"):
+            i["done_at"] = f["done_at"]
+    return out
+
+
+def owned_by(session: str) -> list[dict[str, Any]]:
+    """The plans *session* answers for, the latest written first."""
+    try:
+        names = sorted(p.name for p in _dir().glob("pl_*.json") if not p.name.endswith(".sent.json"))
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        doc = load(n[:-5])
+        if doc is not None and owner(doc) == session:
+            out.append(doc)
+    return sorted(out, key=lambda d: str(d.get("updated_at") or ""), reverse=True)
+
+
+def session_views(session: str, *, now: Any = None) -> list[dict[str, Any]]:
+    """What ``GET /plans?session=`` answers: every open plan the session answers for, and
+    those done within DONE_SHOWN_DAYS (the latest written first). Reads files; call it off
+    the event loop."""
+    from core import swarm_out
+    docs = owned_by(session)
+    if not docs:
+        return []
+    log = swarm_out._read_log()
+    snap = swarm_out.snapshot()
+    t_now = dispatch_plan._epoch(now) if now is not None else datetime.now(timezone.utc).timestamp()
+    out = []
+    for d in docs:
+        v = view(d, log, snap, now=now)
+        # done when its last package was accepted; a record without that time: when the
+        # plan was last written (never 0: the plan would vanish the moment it is done)
+        last = max([dispatch_plan._epoch(i.get("done_at")) or 0 for i in v["packages"]]
+                   + [dispatch_plan._epoch(d.get("updated_at")) or t_now])
+        if v["done"] and t_now - last > DONE_SHOWN_DAYS * 86400:
+            continue
+        out.append(v)
+    return out
+
+
+def _children_path(run_id: str) -> Optional[Path]:
+    """A lead run's ``children.json`` in its run directory (``Projects/<project>/.artifacts/
+    runs/<run>`` of the workspace, the engine's ``run_dir``: core/pipeline_human.load_engine),
+    its project from core/swarm_run.lead (cached by the audit log's stat, so the change
+    block before a message reads no audit log for it); None when the run cannot be read."""
+    from core import swarm_run
+    from core.pipeline_human import _workspace
+    found = swarm_run.lead(run_id)
+    if found is None:
+        return None
+    return Path(_workspace()) / "Projects" / found.project / ".artifacts" / "runs" / run_id / "children.json"
+
+
+def _read_children(run_id: str) -> list[dict]:
+    p = _children_path(run_id)
+    if p is None:
+        return []
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    items = data.get("children") if isinstance(data, dict) else None
+    return [c for c in items or [] if isinstance(c, dict)]
+
+
+def run_view(run_id: str, *, now: Any = None, log: Optional[list[dict]] = None,
+             snapshot: Optional[dict] = None, records: bool = True) -> Optional[dict[str, Any]]:
+    """A lead run's plan (``children.json``) as ``GET /plans?run=`` shows it, its children
+    the dispatches that carry its packages (``parent_run``), every ``after`` edge kept
+    whether a package went out or not. None when *run_id* is not a readable lead run.
+    Reads files; call it off the event loop."""
+    from core import swarm_out, swarm_run
+    found = swarm_run.lead(run_id)
+    if found is None:
+        return None
+    raw = _read_children(run_id)
+    log = swarm_out._read_log() if log is None else log
+    rows = [r for r in log if isinstance(r, dict) and r.get("parent_run") == run_id]
+    snap = {str(r.get("dispatch_id")): r for r in ((swarm_out.snapshot() if snapshot is None else snapshot)
+                                                   or {}).get("runs") or [] if isinstance(r, dict)}
+    title = run_id
+    try:
+        from core.pipeline_human import load_engine
+        engine = load_engine(run_id)
+        title = (engine._run_title() if engine is not None else None) or run_id
+    except Exception as exc:  # noqa: BLE001 — the plan is named by the run's id then
+        logger.debug("swarm_out_plans: %s has no readable title (%s)", run_id, type(exc).__name__)
+    base = {"kind": "run", "plan": run_id, "title": title, "owner": found.owner}
+    if not raw:
+        return {**base, "packages": [], "layers": [], "ready": [], "done": False,
+                "longest": {"chain": [], "seconds": 0}, "notes": [], "text": ""}
+    try:
+        packages = dispatch_plan.validate(raw)
+    except dispatch_plan.PlanError as exc:
+        # a plan kept before the cycle check: shown flat, saying why
+        packages = [{**c, "after": []} for c in raw if isinstance(c, dict) and c.get("wp")]
+        base["error"] = str(exc)
+    out = {**base, **_derived(packages, rows, facts_of(rows, snap, records=records), now), "notes": []}
+    out["text"] = dispatch_plan.render_text(out)
+    return out
+
+
+# ── the change block's line ──────────────────────────────────────────────────
+
+def digest_line(row: dict[str, Any], data: dict[str, Any], now: Any = None) -> Optional[tuple[str, str]]:
+    """(the plan's key, its one line) for a run of the change block that belongs to a plan
+    (``plan``) or a lead run's plan (``parent_run``), from the runs snapshot *data* and the
+    plan's own file only; None when it belongs to none or the plan cannot be read."""
+    rows = list(reversed([r for r in data.get("runs") or [] if isinstance(r, dict)]))    # oldest first
+    snap = {str(r.get("dispatch_id")): r for r in rows}
+    pid, run = row.get("plan"), row.get("parent_run")
+    if valid_id(pid):
+        doc = load(pid)
+        if doc is None:
+            return None
+        packages = [c for c in doc.get("packages") or [] if isinstance(c, dict)]
+        mine = _rows_of(pid, rows)
+        title = doc.get("title")
+        key = pid
+    elif isinstance(run, str) and run:
+        try:
+            packages = dispatch_plan.validate(_read_children(run))
+        except dispatch_plan.PlanError:
+            return None
+        mine = [r for r in rows if r.get("parent_run") == run]
+        title, key = run, run
+    else:
+        return None
+    try:
+        v = dispatch_plan.derive(packages, mine, facts_of(mine, snap, records=False), now)
+    except dispatch_plan.PlanError:
+        return None
+    return key, dispatch_plan.summary_line({**v, "title": title, "plan": key})
+
+
+# ── who answers for a plan ───────────────────────────────────────────────────
+
+def is_open(doc: dict[str, Any], log: Optional[list[dict]] = None) -> bool:
+    """Not every package's latest dispatch is accepted (from the settle records; the runs
+    snapshot when it has them)."""
+    from core import swarm_out
+    v = view(doc, swarm_out._read_log() if log is None else log, swarm_out.snapshot())
+    return not v["done"]
+
+
+def hand_over(from_session: str, to_session: str, person: str, log: Optional[list[dict]] = None) -> list[str]:
+    """Every open plan *from_session* answers for, of *person*, answers to *to_session*
+    from now on (its dispatches are handed over on their own: core/swarm_out_actor).
+    Returns the plan ids moved."""
+    from core import swarm_out, swarm_run
+    moved = []
+    docs = owned_by(from_session)
+    log = swarm_out._read_log() if log is None and docs else log
+    for doc in docs:
+        if str(doc.get("person") or "") != person or not is_open(doc, log):
+            continue
+        try:
+            swarm_run.set_owner(str(doc["plan"]), to_session, from_session, "person", _now())
+        except swarm_run.OwnerChanged:
+            continue                          # another session took it meanwhile
+        moved.append(str(doc["plan"]))
+    return moved
+
+
+def adopt_plan(row: dict[str, Any], session: str) -> Optional[str]:
+    """A session adopted *row*'s run: when the run belongs to a plan whose owner session no
+    longer exists (and is the same person's), the plan answers to *session* too; when its
+    owner still exists only the run moved. Returns the plan id moved, or None."""
+    from core import attention_authority, swarm_out_actor, swarm_run
+    pid = row.get("plan") if isinstance(row, dict) else None
+    if not valid_id(pid):
+        return None
+    doc = load(pid)
+    if doc is None:
+        return None
+    cur = owner(doc)
+    if cur == session or (cur and attention_authority.session_confirmed(cur)):
+        return None
+    if str(doc.get("person") or "") != swarm_out_actor.run_person(row):
+        return None
+    try:
+        swarm_run.set_owner(pid, session, cur, "agent", _now())
+    except swarm_run.OwnerChanged:
+        return None
+    return pid

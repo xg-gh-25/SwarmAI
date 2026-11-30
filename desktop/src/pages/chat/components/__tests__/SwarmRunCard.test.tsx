@@ -5,7 +5,8 @@
  *    children and ordinary runs are not on it), under the run's head line;
  *  - is a child waiting for its lead run not "waiting for you", and does its row offer no
  *    accept or rerun (the backend's actions are rendered as they are);
- *  - are the packages not dispatched yet listed, with what each waits for;
+ *  - is the run's plan on it (PlanView: every package in its layer, the ones not
+ *    dispatched yet with what each waits for), above the children's list;
  *  - does "Stop all" call the run's stop, and show only while a child runs;
  *  - does a chat swarm_run block render this card (a dispatch block still renders the
  *    dispatch card).
@@ -21,7 +22,7 @@ beforeAll(async () => { await i18n.changeLanguage('en'); });
 
 vi.mock('../../../../services/swarmOut', () => ({
   swarmOutService: {
-    runs: vi.fn(), swarmRun: vi.fn(), stopSwarmRun: vi.fn(async () => ({ stopped: ['so_000000000001'], not_stopped: [], lead_turn_stopped: true })),
+    runs: vi.fn(), swarmRun: vi.fn(), plans: vi.fn(), stopSwarmRun: vi.fn(async () => ({ stopped: ['so_000000000001'], not_stopped: [], lead_turn_stopped: true })),
     stop: vi.fn(), result: vi.fn(() => new Promise(() => {})),
   },
 }));
@@ -42,13 +43,24 @@ function child(id: string, over: Partial<SwarmOutRun> = {}): SwarmOutRun {
 
 const VIEW: SwarmRunView = {
   run_id: RUN, project: 'SwarmAI', title: 'Add the export command', profile: 'full', status: 'active', stage: 'build',
-  children: 2, planned: 3, not_dispatched: [{ wp: 'W3', title: 'docs', after: ['W1', 'W2'] }], children_cost_usd: 1.25,
+  children: 2, planned: 3, children_cost_usd: 1.25,
+};
+
+const PLAN = {
+  kind: 'run', plan: RUN, title: 'Add the export command', owner: 's', done: false, ready: [], notes: [], text: '',
+  layers: [['W1', 'W2'], ['W3']], longest: { chain: [], seconds: 0 },
+  packages: [
+    { wp: 'W1', title: 'part 1', after: [], layer: 0, dispatches: 1, sent: true, state: 'sent', stage: 'running', dispatch_id: 'so_000000000001', seconds: 60 },
+    { wp: 'W2', title: 'part 2', after: [], layer: 0, dispatches: 1, sent: true, state: 'sent', stage: 'awaiting', dispatch_id: 'so_000000000002', seconds: 60 },
+    { wp: 'W3', title: 'docs', after: ['W1', 'W2'], layer: 1, dispatches: 0, sent: false, state: 'waiting', waits_for: ['W1', 'W2'], seconds: null },
+  ],
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   _resetDispatchPoll();
   svc.swarmRun.mockResolvedValue(VIEW);
+  svc.plans.mockResolvedValue([PLAN] as never);
   svc.runs.mockResolvedValue({
     runs: [
       child('so_000000000001'),
@@ -75,9 +87,9 @@ describe('SwarmRunCard', () => {
     const you = screen.getByTestId('swarm-out-section-you');
     expect(within(you).getByText('0')).toBeTruthy();
     expect(screen.queryByTestId('swarm-out-cmd-accept')).toBeNull();
-    const pending = screen.getByTestId('swarm-run-pending');
-    expect(within(pending).getByText('W3 · docs')).toBeTruthy();
-    expect(within(pending).getByText('waits for W1, W2')).toBeTruthy();
+    const plan = await screen.findByTestId('swarm-run-plan');
+    const w3 = within(plan).getAllByTestId('so-plan-pkg').find((e) => e.dataset.wp === 'W3')!;
+    expect(w3.textContent).toContain('W3 docs · waits for W1, W2');
   });
 
   it('stops the whole run from its head while a child runs', async () => {
@@ -86,14 +98,14 @@ describe('SwarmRunCard', () => {
     await waitFor(() => expect(svc.stopSwarmRun).toHaveBeenCalledWith(RUN));
   });
 
-  it('says in a line when Stop all left a child running, and lists the pending after the done', async () => {
+  it('says in a line when Stop all left a child running, and shows the plan above the children', async () => {
     svc.stopSwarmRun.mockResolvedValueOnce({ stopped: [], not_stopped: ['so_000000000001'], lead_turn_stopped: true } as never);
     render(<SwarmRunCard block={{ type: 'swarm_run', runId: RUN, project: 'SwarmAI' }} />);
     fireEvent.click(await screen.findByTestId('swarm-run-stop-all'));
     expect((await screen.findByTestId('swarm-run-stop-failed')).textContent).toContain('Not everything stopped');
-    const done = screen.getByTestId('swarm-out-section-done');
-    const pending = screen.getByTestId('swarm-out-section-pending');
-    expect(done.compareDocumentPosition(pending) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const plan = await screen.findByTestId('swarm-run-plan');
+    const list = screen.getByTestId('swarm-out-run-list');
+    expect(plan.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('offers no Stop all while the lead run cannot be read', async () => {

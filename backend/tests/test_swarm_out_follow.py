@@ -5,6 +5,7 @@ Design docs/design/2026-10-31-swarm-out-agent-owns-its-runs.md §2.3 (V4, V5).
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
@@ -323,3 +324,32 @@ def test_the_digest_names_who_a_run_waits_on(state, monkeypatch):
     _snapshot(monkeypatch, _data(_wait_row(A, "awaiting", result=res, needs_person=False)))
     block, _ = fol.digest("sess-a")
     assert "waiting on agent since 2026-11-01T01:02:00Z" in block
+
+
+# ── a plan's line (design 2026-11-30-session-dispatch-plan §4.5, P7) ─────────
+
+def test_p7_a_plan_line_follows_a_run_of_a_plan(state, monkeypatch):
+    from core import swarm_out_plans as sp
+    pk = [{"wp": wp, "title": wp, "brain": "Lib", "task": f"do {wp}", "acceptance": "done",
+           "execution": "native", "returns": "commits", **({"after": after} if after else {})}
+          for wp, after in (("W1", None), ("W6", ["W1"]), ("W8", ["W6"]))]
+    pid = sp.write("sess-a", {"title": "Elastic Hive", "packages": pk}, log=lambda: [])["plan"]
+    done = _row(A, "stopped", "idle", stage="accepted", plan=pid, wp="W1")
+    other = _row(B, "stopped", "idle")
+    _snapshot(monkeypatch, _data(other, done))
+    block, shown = fol.digest("sess-a")
+    lines = block.splitlines()
+    at = next(i for i, ln in enumerate(lines) if ln.startswith(f"- {A}"))
+    assert lines[at + 1] == "  plan Elastic Hive: W6 ready; W8 waits for W6"
+    assert sum("plan Elastic Hive" in ln for ln in lines) == 1
+    # the seen record gains the runs' ids only: the line comes with its run's change
+    assert set(shown) == {A, B}
+    fol.mark_seen("sess-a", shown)
+    seen = json.loads(next(state.glob("seen/*.json")).read_text())
+    assert set(seen) == {A, B}
+    assert fol.digest("sess-a") == (None, {})
+    # the plan's file cannot be read: the run's own line stands alone
+    (state / "plans" / f"{pid}.json").unlink()
+    _snapshot(monkeypatch, _data(_row(A, "stopped", "idle", stage="closed", plan=pid, wp="W1")))
+    block, _ = fol.digest("sess-a")
+    assert A in block and "\n  plan " not in block

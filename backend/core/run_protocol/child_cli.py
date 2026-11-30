@@ -30,7 +30,6 @@ import os
 import re
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Optional
 
@@ -42,14 +41,9 @@ PLAN_FILE = "children.json"
 #: the work packages this run's CLI set out to send (written before the HTTP call, under
 #: the run's lock): "went out" is known before the dispatch log says so
 SENT_FILE = "children.sent.json"
-MAX_CHILDREN = 20
-MAX_TASK_CHARS = 20000
 DISPATCH_TIMEOUT_S = 540
 WATCH_TIMEOUT_S = 570
-_WP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
 _DID_RE = re.compile(r"so_[0-9a-f]{12}")
-_PLAN_KEYS = {"wp", "title", "brief", "task", "acceptance", "execution", "why", "returns", "mode",
-              "base", "after"}
 
 
 class ChildError(ValueError):
@@ -113,46 +107,15 @@ def read_plan(engine: RunEngine) -> list[dict[str, Any]]:
 
 
 def _clean_plan(raw: Any) -> list[dict[str, Any]]:
-    items = raw.get("children") if isinstance(raw, dict) else raw
-    if not isinstance(items, list) or not items:
-        raise ChildError('the plan is {"children": [{"wp", "title", "task", "acceptance", "execution", '
-                         '"returns", ...}, ...]}')
-    if len(items) > MAX_CHILDREN:
-        raise ChildError(f"at most {MAX_CHILDREN} work packages in one Swarm Run")
-    out, seen = [], set()
-    for i, c in enumerate(items):
-        if not isinstance(c, dict):
-            raise ChildError(f"work package {i + 1} is not an object")
-        extra = set(c) - _PLAN_KEYS
-        if extra:
-            raise ChildError(f"work package {i + 1}: unknown field(s) {', '.join(sorted(extra))}")
-        wp = str(c.get("wp") or "")
-        if not _WP_RE.fullmatch(wp) or wp in seen:
-            raise ChildError(f"work package {i + 1}: wp must be a unique id (letters, digits, - or _)")
-        seen.add(wp)
-        for key in ("title", "task", "acceptance", "execution", "returns"):
-            if not isinstance(c.get(key), str) or not c[key].strip():
-                raise ChildError(f"{wp}: {key} is required (one complete text)")
-        if len(c["task"]) > MAX_TASK_CHARS:
-            raise ChildError(f"{wp}: the task is longer than {MAX_TASK_CHARS} characters")
-        after = c.get("after") or []
-        if not isinstance(after, list) or not all(isinstance(a, str) for a in after):
-            raise ChildError(f"{wp}: after is a list of work package ids")
-        base = c.get("base")
-        if base is not None and not (isinstance(base, list) and all(isinstance(b, str) for b in base)):
-            raise ChildError(f"{wp}: base is a list like [\"<ref>\"] or [\"<repo>=<ref>\"]")
-        out.append({k: c[k] for k in _PLAN_KEYS if k in c})
-    ids = {c["wp"] for c in out}
-    for c in out:
-        missing = [a for a in c.get("after") or [] if a not in ids]
-        if missing:
-            raise ChildError(f"{c['wp']}: after names {', '.join(missing)}, not in the plan")
-    return out
-
-
-#: what a work package that went out keeps when the plan is written again: the work it
-#: was given (a renamed or rewritten package would be a new one under an old count)
-_SENT_KEYS = ("task", "acceptance", "execution", "returns", "mode", "base")
+    """The plan checked whole in the one plan format (core/dispatch_plan.validate): every
+    package complete, ``after`` naming packages of the plan, and no package waiting for
+    itself or on a cycle (the cycle's packages are named). A cycle was accepted here before
+    the format was shared; it is refused now."""
+    from core import dispatch_plan
+    try:
+        return dispatch_plan.validate(raw)
+    except dispatch_plan.PlanError as exc:
+        raise ChildError(str(exc)) from None
 
 
 def _read_sent(engine: RunEngine) -> set[str]:
@@ -189,8 +152,9 @@ def _sent_wps(engine: RunEngine) -> set[str]:
 
 def write_plan(engine: RunEngine, raw: Any) -> list[dict[str, Any]]:
     """Check *raw* whole and keep it as the run's plan. A package that went out stays in
-    it as it was sent (see _SENT_KEYS); titles, briefs, ``why`` and ``after`` may change,
-    and packages not sent may be added, changed or removed."""
+    it as it was sent (core/dispatch_plan.SENT_KEYS); titles, briefs, ``why`` and ``after``
+    may change, and packages not sent may be added, changed or removed."""
+    from core import dispatch_plan
     plan = _clean_plan(raw)
     with _run_lock(engine):        # a dispatch marks what it sends under the same lock
         old = {c["wp"]: c for c in read_plan(engine)}
@@ -198,7 +162,7 @@ def write_plan(engine: RunEngine, raw: Any) -> list[dict[str, Any]]:
         for wp in sorted(_sent_wps(engine) & set(old)):
             if wp not in new:
                 raise ChildError(f"{wp} went out already: it stays in the plan")
-            changed = [k for k in _SENT_KEYS if old[wp].get(k) != new[wp].get(k)]
+            changed = dispatch_plan.frozen_changes(old[wp], new[wp], dispatch_plan.SENT_KEYS)
             if changed:
                 raise ChildError(f"{wp} went out already: its {', '.join(changed)} stay as sent "
                                  "(a correction goes with `child dispatch --again <wp> --note-file F`)")
@@ -299,31 +263,13 @@ def worktree_base(engine: RunEngine) -> list[str]:
 
 def _send_one(engine: RunEngine, item: dict, session: Optional[str], note: str = "",
               again_of: str = "") -> dict[str, Any]:
-    task = item["task"]
-    if note:
-        task += ("\n\n## Correction after the previous attempt\n\n"
-                 "The previous attempt at this work package did not meet the acceptance. "
-                 "Do the task again with this in mind:\n\n" + note.strip())
-    body = {"brain": engine.project, "task": task, "acceptance": item["acceptance"],
-            "mode": item.get("mode"), "execution": item["execution"], "why": item.get("why") or "",
-            "returns": item["returns"], **({"base": item["base"]} if item.get("base") else {})}
-    spec = _http("POST", "/spec", {**body, "parent_run": engine.run_id})
-    if spec.get("ok") is False:
-        return {"wp": item["wp"], "ok": False, "detail": spec.get("detail")}
-    if spec.get("refusals"):
-        return {"wp": item["wp"], "ok": False, "refused": True, "detail": "; ".join(spec["refusals"])}
-    revision = (spec.get("spec") or {}).get("revision")
-    row = _http("POST", "/dispatch", {**body, "title": f"{item['wp']} · {item['title']}"[:120],
-                                       "brief": item.get("brief") or "", "revision": revision,
-                                       "session": session, "parent_run": engine.run_id, "wp": item["wp"],
-                                       **({"again": True} if again_of else {})},
-                timeout=DISPATCH_TIMEOUT_S)
-    if row.get("ok") is False:
-        return {"wp": item["wp"], "ok": False, "detail": row.get("detail"),
-                **({"maybe_sent": True} if row.get("maybe_sent") else {})}
-    return {"wp": item["wp"], "ok": True, "dispatch_id": row.get("dispatch_id"), "hive": row.get("hive"),
-            **({"again_of": again_of} if again_of else {}),
-            **({"frozen": row["frozen"]} if isinstance(row.get("frozen"), dict) else {})}
+    """One package to the daemon (core/dispatch_plan.send_one, the function a session
+    plan's dispatch uses too): its spec under the run's project, then the dispatch naming
+    the run and the package."""
+    from core import dispatch_plan
+    return dispatch_plan.send_one(_http, item, brain=engine.project, session=session,
+                                  link={"parent_run": engine.run_id}, spec_link={"parent_run": engine.run_id},
+                                  note=note, again_of=again_of, timeout=DISPATCH_TIMEOUT_S)
 
 
 def dispatch(engine: RunEngine, wps: list[str], *, again: str = "", note: str = "") -> dict[str, Any]:
@@ -362,8 +308,8 @@ def dispatch(engine: RunEngine, wps: list[str], *, again: str = "", note: str = 
         _write_sent(engine, _read_sent(engine) | set(wps))
     if base is not None:           # once, for every child of this call that asks for it
         plan = {w: ({**c, "base": base} if c.get("base") == [WORKTREE_BASE] else c) for w, c in plan.items()}
-    with ThreadPoolExecutor(max_workers=min(4, len(wps))) as pool:
-        results = list(pool.map(lambda w: _send_one(engine, plan[w], session, note, previous), wps))
+    from core import dispatch_plan
+    results = dispatch_plan.send_many(lambda w: _send_one(engine, plan[w], session, note, previous), wps)
     # a plain refusal sent nothing: that package may still change in the plan
     refused = {r["wp"] for r in results if not r.get("ok") and not r.get("maybe_sent")}
     if refused and not again:

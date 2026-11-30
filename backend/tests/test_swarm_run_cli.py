@@ -302,7 +302,7 @@ def test_the_run_card_comes_once_from_the_call_that_sent_the_first_children(run)
     assert "swarm_run" in _TOOL_ONLY_TYPES                                    # never in the model's context
 
 
-def test_the_run_card_head_is_the_lead_run_and_its_packages_not_sent(run):
+def test_the_run_card_head_is_the_lead_run_and_its_plan_keeps_every_dependency(run):
     from core import swarm_out, swarm_run
     rig, _ = run
     _exec(rig, "plan", "--file", "-", stdin=json.dumps(PLAN))
@@ -310,9 +310,20 @@ def test_the_run_card_head_is_the_lead_run_and_its_packages_not_sent(run):
                                   "project": PROJECT}) + "\n")
     v = swarm_run.view(rig.run_id)
     assert (v["project"], v["profile"], v["status"], v["children"], v["planned"]) == (PROJECT, "direct", "active", 1, 2)
-    assert v["not_dispatched"] == [{"wp": "W2", "title": "docs", "after": ["W1"]}]
     assert v["children_cost_usd"] is None                                     # no ledger rows: unknown, not 0
     assert swarm_run.view("run_ffffffffffff") is None
+    # the card's plan (core/swarm_out_plans.run_view): every package with its dependencies,
+    # kept on a child once it is dispatched (design 2026-11-30-session-dispatch-plan B2)
+    from core import swarm_out_plans
+    p = swarm_out_plans.run_view(rig.run_id, snapshot={"runs": []})
+    by = {i["wp"]: i for i in p["packages"]}
+    assert (by["W1"]["state"], by["W2"]["state"], by["W2"]["after"]) == ("sent", "waiting", ["W1"])
+    swarm_out._append(json.dumps({"dispatch_id": "so_000000000002", "parent_run": rig.run_id, "wp": "W2",
+                                  "project": PROJECT}) + "\n")
+    by = {i["wp"]: i for i in swarm_out_plans.run_view(rig.run_id, snapshot={"runs": []})["packages"]}
+    assert by["W2"]["sent"] and by["W2"]["after"] == ["W1"] and by["W2"]["early"] == ["W1"]
+    assert "W2 sent [sent before W1 was done]" in swarm_out_plans.run_view(rig.run_id, snapshot={"runs": []})["text"]
+    assert swarm_out_plans.run_view("run_ffffffffffff") is None
 
 
 def test_only_the_person_stops_a_whole_swarm_run(monkeypatch, tmp_path):
@@ -617,3 +628,17 @@ def test_watched_reads_the_child_dispatch_call_only():
     assert not watched(f"{base} --project P --run-id run_12345678 status")
     assert not watched("echo 'pipeline-v1 child --project P dispatch W1'")
     assert not watched(f"cat > /tmp/n.md <<'EOF'\n{base} dispatch W1\nEOF")
+
+
+def test_p1_child_plan_refuses_a_self_dependency_and_a_cycle(run):
+    """design 2026-11-30-session-dispatch-plan P1: the lead run's plan is checked by the one
+    plan format (core/dispatch_plan); a cycle accepted here before is refused now, naming
+    its packages, and nothing is kept."""
+    rig, _ = run
+    w1, w2 = PLAN["children"]
+    out = _exec(rig, "plan", "--file", "-", stdin=json.dumps({"children": [{**w1, "after": ["W1"]}]}))
+    assert out["ok"] is False and "W1 itself" in out["error"]
+    out = _exec(rig, "plan", "--file", "-", stdin=json.dumps({"children": [{**w1, "after": ["W2"]}, w2]}))
+    assert out["ok"] is False and "packages on the cycle: W1, W2" in out["error"]
+    assert not (rig.engine().run_dir / "children.json").exists()
+    assert _exec(rig, "plan", "--file", "-", stdin=json.dumps(PLAN))["ok"]

@@ -66,7 +66,8 @@ the agent and the daemon share an OS user.
 Public: ``Actor``, ``actor``, ``MAX_AGENT_RERUNS``, ``check``, ``row_blocker``,
 ``record``, ``record_wait_answer``, ``reserve_rerun``, ``release_rerun``, ``agent_reruns``,
 ``discard_blocker``, ``land_blocker``, ``files_blocker``, ``adopt_blocker``, ``adopt``,
-``hand_over``.
+``hand_over`` (a session's open plans move with its runs; an adopted run's plan moves
+only when its owner session is gone: core/swarm_out_plans ``adopt_plan``).
 """
 from __future__ import annotations
 
@@ -274,10 +275,13 @@ HAND_OVER_WHY = "the person started a new session in the Swarm Out tab"
 
 
 def hand_over(from_session: Optional[str], to_session: Optional[str],
-              rows: list[dict[str, Any]]) -> list[str]:
+              rows: list[dict[str, Any]], plans: Optional[list[str]] = None) -> list[str]:
     """The person started a new session in the Swarm Out tab: every open run the old
     session answers for (not settled, not a Swarm Run's child) answers to the new one, of
-    the same person. Returns the dispatch ids moved. Raises ActorError on a bad pair."""
+    the same person, and so does every open session plan it answers for, whether or not
+    any of its dispatches is still open (a plan whose sent packages are all settled may
+    still have packages to send: core/swarm_out_plans.hand_over). Returns the dispatch
+    ids moved; the plan ids moved are added to *plans*. Raises ActorError on a bad pair."""
     from core import attention_authority, swarm_out_settle, swarm_run
     from core.app_session_id import valid_app_session_id
     if not (valid_app_session_id(from_session) and valid_app_session_id(to_session)) \
@@ -306,6 +310,15 @@ def hand_over(from_session: Optional[str], to_session: Optional[str],
         except swarm_run.OwnerChanged:
             continue                         # another session took it over meanwhile
         moved.append(did)
+    from core import swarm_out_plans
+    try:
+        got = swarm_out_plans.hand_over(str(from_session), str(to_session), person)
+    except Exception:  # noqa: BLE001 — the runs moved; the plans stay with the old session (logged)
+        logging.getLogger(__name__).warning("swarm_out_actor: the old session's plans were not handed over",
+                                            exc_info=True)
+        got = []
+    if plans is not None:
+        plans.extend(got)
     return moved
 
 

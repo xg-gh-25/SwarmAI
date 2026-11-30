@@ -1983,9 +1983,6 @@
         "stopAll": "Stop all",
         "stopAllDoes": "Stop every child still running and the lead run's turn",
         "stopAllFailed": "Not everything stopped; try again",
-        "notDispatched": "Not dispatched yet",
-        "waitsFor": "waits for {{wps}}",
-        "toDispatch": "to dispatch",
         "unreadable": "The lead run cannot be read now.",
         "childOf": "part of Swarm Run “{{run}}”",
         "takenByLead": "Taken or corrected by the lead run; it is woken when you stop or discard this one."
@@ -2419,6 +2416,35 @@
       "done": "Done",
       "unreadable": "Could not read where work can run; trying again shortly",
       "keepRunning": "Keep running"
+    },
+    "plan": {
+      "section": "Plan",
+      "meta_one": "{{count}} package",
+      "meta_other": "{{count}} packages",
+      "longest": "longest chain {{dur}}",
+      "waitsYou": "{{wp}} waits for you",
+      "ready": "Ready to dispatch: {{wps}}",
+      "next": "Next: {{wp}} waits for {{wps}}",
+      "closedNext": "{{wp}}: upstream closed ({{wps}})",
+      "allSent": "Every package is out",
+      "allDone": "All {{count}} packages done",
+      "waitsFor": "waits for {{wps}}",
+      "upstreamClosed": "upstream closed: {{wps}}",
+      "early": "sent before {{wps}} was done",
+      "closedLater": "{{wps}} closed after it was sent",
+      "task": "Task",
+      "acceptance": "Acceptance",
+      "notSent": "Not dispatched yet",
+      "unreadable": "This plan's graph cannot be drawn: {{why}}",
+      "doneLine": "{{title}} · {{count}} packages · {{dur}}",
+      "state": {
+        "done": "done",
+        "closed": "closed",
+        "sent": "sent",
+        "ready": "ready",
+        "waiting": "waiting",
+        "upstream_closed": "upstream closed"
+      }
     }
   },
   "usage": {

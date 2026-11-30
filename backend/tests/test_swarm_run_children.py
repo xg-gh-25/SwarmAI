@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from core import swarm_out, swarm_out_actor as act, swarm_run
+from core import dispatch_plan, swarm_out, swarm_out_actor as act, swarm_run
 from tests.test_task_spec import ws  # noqa: F401 — the fixture
 
 RUN = "run_0123456789ab"
@@ -25,7 +25,7 @@ def leads(monkeypatch):
     """run_id -> Lead; tests change the owner or status in place."""
     table = {RUN: swarm_run.Lead(RUN, "Lib", LEAD, "active", "build")}
     monkeypatch.setattr(swarm_run, "lead", lambda run_id: table.get(run_id))
-    monkeypatch.setattr(swarm_run, "_INFLIGHT", {})
+    monkeypatch.setattr(dispatch_plan, "_INFLIGHT", {})
     from core import swarm_run_conductor
     monkeypatch.setattr(swarm_run_conductor, "_UNREADABLE_SINCE", {})
     return table
@@ -136,7 +136,7 @@ def test_the_dispatch_log_is_counted_under_the_dispatch_lock(leads):
     held = []
 
     def rows():
-        held.append(swarm_run._DISPATCH_LOCK.locked())
+        held.append(dispatch_plan._DISPATCH_LOCK.locked())
         return []
     swarm_run.check_child_dispatch(RUN, "W1", LEAD, rows)
     assert held == [True]
@@ -181,7 +181,7 @@ def test_a_child_dispatch_is_recorded_with_its_lead_run_and_package(leads, ws, m
                                         parent_run=RUN, wp="W1"))
     extra = calls["dispatch"][-1]["extra"]
     assert (extra["parent_run"], extra["wp"], extra["project"], extra["dispatched_from"]) == (RUN, "W1", "Lib", LEAD)
-    assert swarm_run._INFLIGHT == {}                                  # released when it ended
+    assert dispatch_plan._INFLIGHT == {}                                  # released when it ended
     with pytest.raises(swarm_out.SwarmOutError, match="only the session that drives"):
         asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
                                             returns="commits", seen_revision=rev, dispatched_from="s-other",
@@ -191,7 +191,7 @@ def test_a_child_dispatch_is_recorded_with_its_lead_run_and_package(leads, ws, m
         asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
                                             returns="commits", seen_revision=rev, dispatched_from=LEAD,
                                             parent_run=RUN, wp="W1"))
-    assert swarm_run._INFLIGHT == {}
+    assert dispatch_plan._INFLIGHT == {}
 
 
 # ── following and waking a child ────────────────────────────────────────────
@@ -585,7 +585,7 @@ def test_release_never_waits_for_a_count_reading_the_log(leads):
     finally:
         go.set()
         t.join(5)
-    assert done.is_set() and swarm_run._INFLIGHT == {(RUN, "W2"): 1}
+    assert done.is_set() and dispatch_plan._INFLIGHT == {(RUN, "W2"): 1}
 
 
 def test_again_is_refused_while_the_package_has_an_open_child(leads, env):

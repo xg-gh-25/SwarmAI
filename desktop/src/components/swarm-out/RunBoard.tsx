@@ -24,7 +24,10 @@
  * dispatching tab" r2 §3): only the runs ``sessionId`` answers for now (runsPoll.answersFor)
  * and the asks of their Hive sessions (runsPoll.sessionScope), no questions of other
  * sessions, a verdict line on top (how many wait on the person, how many Swarm follows)
- * and a footer pointing to Swarm Out; the cards, rows and big card are the same. A card
+ * and a footer pointing to Swarm Out; the cards, rows and big card are the same. Above
+ * Running, the session's open dispatch plans (PlanView: what is left and where it is
+ * stuck, design 2026-11-30-session-dispatch-plan §4.6; GET /swarm-out/plans by the plan's
+ * owner); a plan whose packages are all done is one line in Recently done. A card
  * waits on the person exactly when runReview.waitsOnPerson says so, in both scopes.
  * The answer comes from Swarm Out's one shared runs poll (live.useRuns), or from the
  * caller (``source``) that already reads it.
@@ -49,6 +52,7 @@ import { CHIP_COLOR, DISPATCH_STATIONS, dispatchTrack, type ChipKind } from './t
 import { waitingUnasked } from './useSwarmOutActivity';
 import { carrierLabelKey, minutesText, runTime, runWhere, stamp, waitText } from './where';
 import { outcomeOf, personSteps } from './historyStats';
+import { PlanDoneLine, PlanView, usePlans } from './PlanView';
 
 const muted = 'text-[var(--color-text-muted)]';
 const dim = 'text-[var(--color-text-dim)]';
@@ -409,6 +413,10 @@ export function RunBoard({ hidden = false, fleet = null, now, compact = false, s
   // the big card: which run, and the order it walks (frozen when it opened)
   const [open, setOpen] = useState<{ id: string; order: string[] } | null>(null);
   const youCount = youIds.size;
+  // the session's dispatch plans (session scope only): open ones above Running
+  const plans = usePlans({ session: session ? sessionId : null }, !hidden && session);
+  const openPlans = (plans ?? []).filter((p) => !p.done);
+  const donePlans = (plans ?? []).filter((p) => p.done);
   return (
     <div data-testid="so-run-board" data-scope={scope}>
       {failed && <div className={`text-small mb-2 ${muted}`}>{t('swarmOut.runsUnreadable')}</div>}
@@ -416,6 +424,16 @@ export function RunBoard({ hidden = false, fleet = null, now, compact = false, s
       {/* the session board's one verdict (it says how many wait on you: the section head
           does not repeat it) */}
       {session && loaded && <Verdict live={live} you={youIds} />}
+
+      {openPlans.length > 0 && (
+        <section className="mb-8" data-testid="so-plans">
+          <SectionHead title={t('swarmOut.plan.section')} count={openPlans.length} />
+          {openPlans.map((p) => (
+            <PlanView key={p.plan} plan={p} runs={all?.runs ?? []}
+              onOpenRun={(id) => setOpen({ id, order: [id] })} />
+          ))}
+        </section>
+      )}
 
       <section data-testid="so-running">
         <SectionHead title={t('swarmOut.board.running')} count={live.length + loose.length}
@@ -462,6 +480,7 @@ export function RunBoard({ hidden = false, fleet = null, now, compact = false, s
 
       <section className="mt-8" data-testid="so-recent">
         <SectionHead title={t('swarmOut.board.recent')} count={recent.length} right={<span className={dim}>{t('swarmOut.board.recentWindow')}</span>} />
+        {donePlans.map((p) => <PlanDoneLine key={p.plan} plan={p} />)}
         {loaded && recent.length === 0 ? <div className={`text-body ${muted}`}>{t('swarmOut.board.emptyRecent')}</div> : (
           <div className="flex flex-col divide-y divide-[var(--color-border)]">
             {recent.map((r) => (

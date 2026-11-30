@@ -12,7 +12,9 @@ settled):
   probe is not news.
 - ``digest(session)``: the block put before the next message of the session that
   dispatched the runs, listing those that changed since that session last saw them.
-  It reads the background snapshot only (no probe), and only Host fields.
+  It reads the background snapshot only (no probe), and only Host fields. A listed run
+  that belongs to a plan is followed by the plan's one line (``plan <title>: W6 ready;
+  W8 waits for W6``), which adds nothing to what the session has seen.
 
 Both record what the session has now seen (``state/swarm-out/seen/<session>.json``), so
 a change the agent reported while following is not reported again at the next message.
@@ -309,6 +311,26 @@ def listed_ids() -> set:
     return {r.get("dispatch_id") for r in (data or {}).get("runs") or [] if isinstance(r, dict)}
 
 
+def _plan_line(row: dict[str, Any], data: dict[str, Any], planned: set) -> Optional[str]:
+    """The plan line that follows a listed run of a plan (a session plan's package, or a
+    lead run's child), once per plan per block: what is ready and what waits
+    (core/swarm_out_plans.digest_line, from the snapshot and the plan's file only). It
+    needs no seen record of its own: it comes with a change of one of its runs."""
+    key = row.get("plan") or row.get("parent_run")
+    if not key or key in planned:                  # its line is in the block already
+        return None
+    from core import swarm_out_plans
+    try:
+        got = swarm_out_plans.digest_line(row, data)
+    except Exception:  # noqa: BLE001 — the run's own line stands without it
+        logger.warning("swarm_out_follow: a plan line was not built", exc_info=True)
+        return None
+    if got is None or got[0] in planned:
+        return None
+    planned.add(got[0])
+    return got[1]
+
+
 #: what the funnel asks of the dispatching agent next (core/swarm_out_settle ``why``;
 #: design 2026-11-02-hive-run-decision-record §1)
 _NEXT = {"judge": "landed: judge it (`swarm_out accept`, or `swarm_out ask-person` when you cannot)",
@@ -329,6 +351,7 @@ def digest(session: Optional[str]) -> tuple[Optional[str], dict[str, str]]:
         return None, {}
     seen = _load_seen(session)
     lines, shown, more = [], {}, 0
+    planned: set = set()                             # each plan's line once, after its first run
     for r in data.get("runs") or []:                 # newest dispatch first
         if not isinstance(r, dict) or swarm_run.owner_of(r) != session:
             continue
@@ -358,6 +381,9 @@ def digest(session: Optional[str]) -> tuple[Optional[str], dict[str, str]]:
             bits.append("waits: " + ", ".join(waits))
         title = " ".join(str(s.get("title") or "").split())[:80]
         lines.append(f"- {s['dispatch_id']} \"{title}\": " + " · ".join(b for b in bits if b))
+        line = _plan_line(r, data, planned)
+        if line:
+            lines.append(f"  {line}")
     if not lines:
         return None, {}
     body = "\n".join(lines) + (f"\n- and {more} more that changed: `swarm_out runs`" if more else "")
