@@ -11,9 +11,10 @@ says this happened; this module makes it visible (design
 docs/design/2026-10-25-skill-listing-recall-and-cleanup.md §3.1, §3.5).
 
 What is counted: every skill the session can see — the skills projected into the
-workspace (``<cwd>/.claude/skills/*/SKILL.md``) and the skills of the user's
-enabled Claude Code plugins (``enabledPlugins`` in the CLI's ``settings.json``,
-install paths from ``plugins/installed_plugins.json``). NOT counted: the CLI's own
+workspace (``<cwd>/.claude/skills/*/SKILL.md``), less those marked
+``disable-model-invocation: true`` (the CLI does not list them). The person's
+Claude Code plugins are off in a SwarmAI session (``prompt_builder._user_plugins_off``),
+so none of their skills is listed. NOT counted: the CLI's own
 bundled skills (they are not on disk). They DO use budget — the CLI sums every
 entry before it decides — so the real listing is larger than this estimate, and the
 log warns from ``NEAR_FRACTION`` of the budget, not only past it. The line format
@@ -26,12 +27,11 @@ Public: ``SKILL_DESC_CAP``, ``NEAR_FRACTION``, ``listing_settings``, ``budget_ch
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Mapping, Optional
+from typing import Mapping, Optional
 
 import yaml
 
@@ -71,69 +71,39 @@ def budget_chars(context_window: Optional[int], fraction: float = _DEFAULT_FRACT
     return max(1, int((context_window or _DEFAULT_WINDOW) * _BYTES_PER_TOKEN * fraction))
 
 
-def _description(skill_md: Path) -> Optional[str]:
+def _meta(skill_md: Path) -> Optional[dict]:
+    """The SKILL.md frontmatter; None when the file cannot be read, {} without one."""
     try:
         text = skill_md.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
     if not text.startswith("---"):
-        return ""
+        return {}
     end = text.find("\n---", 3)
     if end < 0:
-        return ""
+        return {}
     try:
         meta = yaml.safe_load(text[3:end]) or {}
     except yaml.YAMLError:
-        return ""
-    if not isinstance(meta, dict):
-        return ""
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def _description(meta: dict) -> str:
     desc = " ".join(str(meta.get("description") or "").split())
     when = " ".join(str(meta.get("when_to_use") or "").split())
     return f"{desc} - {when}" if when else desc
 
 
-def _config_dir(env: Mapping[str, str]) -> Path:
-    raw = env.get("CLAUDE_CONFIG_DIR")
-    return Path(raw).expanduser() if raw else Path.home() / ".claude"
-
-
-def _plugin_skill_dirs(config_dir: Path) -> Iterable[tuple[str, Path]]:
-    try:
-        enabled = json.loads((config_dir / "settings.json").read_text(encoding="utf-8"))
-        installed = json.loads(
-            (config_dir / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return
-    enabled = enabled.get("enabledPlugins") if isinstance(enabled, dict) else None
-    installed = installed.get("plugins") if isinstance(installed, dict) else None
-    if not isinstance(enabled, dict) or not isinstance(installed, dict):
-        return
-    for key, on in enabled.items():
-        if not on:
-            continue
-        installs = installed.get(key)
-        if isinstance(installs, dict):            # older file shape: one install per key
-            installs = [installs]
-        for install in installs if isinstance(installs, list) else ():
-            path = install.get("installPath") if isinstance(install, dict) else None
-            if path:
-                yield key.split("@", 1)[0], Path(path)
-                break
-
-
 def collect_entries(cwd: Path, env: Optional[Mapping[str, str]] = None) -> list[ListingEntry]:
-    """Every skill the CLI will list for a session started in *cwd*."""
-    env = os.environ if env is None else env
+    """Every skill the CLI will list for a session started in *cwd*. *env* is kept for
+    callers that pass one; nothing outside the workspace is read."""
     entries: list[ListingEntry] = []
     for skill_md in sorted((cwd / ".claude" / "skills").glob("*/SKILL.md")):
-        desc = _description(skill_md)
-        if desc is not None:
-            entries.append(ListingEntry(skill_md.parent.name, desc))
-    for plugin, root in _plugin_skill_dirs(_config_dir(env)):
-        for skill_md in sorted(root.glob("skills/*/SKILL.md")):
-            desc = _description(skill_md)
-            if desc is not None:
-                entries.append(ListingEntry(f"{plugin}:{skill_md.parent.name}", desc))
+        meta = _meta(skill_md)
+        if meta is None or meta.get("disable-model-invocation") is True:
+            continue
+        entries.append(ListingEntry(skill_md.parent.name, _description(meta)))
     return entries
 
 

@@ -31,13 +31,13 @@ logger = logging.getLogger(__name__)
 
 # Category mapping for known skill prefixes/names
 SKILL_CATEGORIES: dict[str, list[str]] = {
-    "Memory": ["persist", "save-activity", "save-context", "memory-distill"],
-    "Development": ["code-review", "qa", "skill-builder", "estimate-tokens"],
-    "Research": ["deep-research", "github-research", "tavily-search", "summarize"],
+    "Memory": ["persist", "save-context", "memory-distill"],
+    "Development": ["qa", "skill-builder", "estimate-tokens"],
+    "Research": ["deep-research", "github-research", "tavily-search"],
     "Writing": ["narrative-writing", "humanize", "pptx", "docx", "xlsx", "pdf"],
     "Automation": ["autonomous-pipeline", "browser-agent", "peekaboo", "job-manager"],
-    "Workspace": ["workspace-git", "project-manager"],
-    "Ops": ["radar-todo", "system-health", "health-check", "chat-brain-check", "deliver", "evaluate"],
+    "Workspace": ["project-manager"],
+    "Ops": ["radar-todo", "system-health", "health-check", "chat-brain-check", "evaluate"],
     "Content": ["weather"],
     "UI": ["frontend-design"],
     "System": ["self-evolution"],

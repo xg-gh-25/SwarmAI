@@ -97,7 +97,46 @@ def _pipeline_expert_agents():
 # - claude-api: one invocation injects ~734K chars (~290K tokens) of SDK docs as a
 #   meta message (session f2eb58c2 jumped 158K → 448K context on its first call).
 #   Model facts come from WebFetch of the official docs instead.
-CLI_SKILL_OVERRIDES: dict[str, str] = {"claude-api": "off"}
+# - init, update-config, fewer-permission-prompts, keybindings-help, plugin-authoring:
+#   each configures the plain Claude Code terminal (a project CLAUDE.md, the user's
+#   settings.json, terminal key bindings, terminal panes). In a SwarmAI session that
+#   is either reset on the next spawn (CLAUDE.md is a sentinel), ignored (user
+#   settings are not a setting source here) or not rendered at all, and an edit to
+#   ~/.claude changes the person's other tools. A listing line for each costs every
+#   session's budget and buys nothing.
+CLI_SKILL_OVERRIDES: dict[str, str] = {
+    "claude-api": "off",
+    "init": "off",
+    "update-config": "off",
+    "fewer-permission-prompts": "off",
+    "keybindings-help": "off",
+    "plugin-authoring": "off",
+}
+
+
+def _user_plugins_off(env: Optional[dict] = None) -> dict[str, bool]:
+    """``enabledPlugins`` for a SwarmAI session: every plugin the person enabled for
+    plain Claude Code, turned off.
+
+    The CLI reads ``enabledPlugins`` from the user's ``settings.json`` even under
+    ``--setting-sources project`` (measured on CLI 2.1.301: every enabled plugin's
+    skills and agents were in the session), so a plugin installed for Claude Code
+    (by a package manager, say) put its skills into the listing budget and its
+    sub-agents into the Agent tool of every SwarmAI session. They are the same class
+    as a project CLAUDE.md or a global mcpServers entry: configuration SwarmAI does
+    not govern (``strict_mcp_config`` below). ``--settings`` ranks above the user
+    file, so ``false`` here turns a plugin off for this session only; the person's
+    own Claude Code keeps it."""
+    env = os.environ if env is None else env
+    raw = env.get("CLAUDE_CONFIG_DIR")
+    path = (Path(raw).expanduser() if raw else Path.home() / ".claude") / "settings.json"
+    try:
+        enabled = json.loads(path.read_text(encoding="utf-8")).get("enabledPlugins")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(enabled, dict):
+        return {}
+    return {str(key): False for key, on in enabled.items() if on}
 
 # The CLI's `attribution` setting: what it tells the agent to end a git commit / a
 # pull request description with. Code SwarmAI writes is signed by SwarmAI.
@@ -2347,6 +2386,8 @@ class PromptBuilder:
             # co-author line — a repo-local rewrite hook only ever fixed one checkout).
             "attribution": SWARM_ATTRIBUTION,
             "skillOverrides": CLI_SKILL_OVERRIDES,
+            # the person's Claude Code plugins stay out of SwarmAI sessions (_user_plugins_off)
+            **({"enabledPlugins": off} if (off := _user_plugins_off()) else {}),
             "autoCompactWindow": _compute_autocompact_window_setting(_ac_trigger, _ctx_window),
             # Caps each skill description in the CLI's skill listing (core/skill_listing).
             **listing_settings(),
@@ -2815,10 +2856,11 @@ class PromptBuilder:
             # (same injection class as auto-loading a project CLAUDE.md). strict
             # forces "only use --mcp-config, ignore all other MCP configurations",
             # so a SwarmAI session loads ONLY mcp-dev.json/catalog MCP — one more,
-            # one less is a bug. The OTHER half is `setting_sources=["project"]`
-            # (set above), which blocks the plugin agents/MCP from
-            # ~/.claude/settings.json enabledPlugins. Both are required: strict
-            # alone leaves plugin agents; project-only alone leaves global mcpServers
+            # one less is a bug. `setting_sources=["project"]` (set above) keeps out
+            # the user's settings, but NOT ~/.claude/settings.json enabledPlugins:
+            # the CLI still loads those plugins' skills and agents, so
+            # `_chat_cli_settings` turns each one off in --settings
+            # (`_user_plugins_off`). Plugin MCP servers stay out by this flag
             # (esp. on the --resume path daemon sessions always take). This is the
             # only production ctor for LIVE sessions (fault_inject_recovery.py builds
             # a bare one for testing); retry inherits via _build_retry_options' vars()

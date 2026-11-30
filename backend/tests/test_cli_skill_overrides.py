@@ -38,6 +38,13 @@ def test_claude_api_bundled_skill_is_off():
     assert CLI_SKILL_OVERRIDES.get("claude-api") == "off"
 
 
+@pytest.mark.parametrize("name", ["init", "update-config", "fewer-permission-prompts",
+                                  "keybindings-help", "plugin-authoring"])
+def test_terminal_only_bundled_skills_are_off(name):
+    # each configures the plain Claude Code terminal; nothing of it works in a SwarmAI session
+    assert CLI_SKILL_OVERRIDES.get(name) == "off"
+
+
 @pytest.mark.parametrize("sandbox", [None, {"enabled": True}])
 def test_overrides_reach_the_cli_settings_flag(sandbox):
     settings = _settings_flag(

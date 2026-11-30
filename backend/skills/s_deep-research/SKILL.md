@@ -1,6 +1,6 @@
 ---
 name: deep-research
-description: "Thorough multi-source research with citations, analysis, and synthesis.\n  TRIGGER: \"research\", \"deep dive\", \"investigate\", \"find out about\".\n  NOT FOR: github-research, consulting-report\
+description: "Thorough multi-source research with citations, analysis, and synthesis.\n  TRIGGER: \"research\", \"deep dive\", \"investigate\", \"find out about\".\n  NOT FOR: github-research\
   \ use cases."
 version: 2.0.0
 produces_artifact: research

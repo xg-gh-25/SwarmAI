@@ -4,8 +4,11 @@ What is tested
 --------------
 - The budget follows the CLI's formula (context window x 4 x 0.01) and honors
   SLASH_COMMAND_TOOL_CHAR_BUDGET.
-- collect_entries sees projected workspace skills and the skills of ENABLED
-  plugins only (disabled plugins are not listed by the CLI either).
+- collect_entries sees the projected workspace skills, never the person's Claude
+  Code plugins (they are off in a SwarmAI session), and skips skills the CLI does
+  not list (disable-model-invocation).
+- _user_plugins_off turns off exactly the plugins the person enabled, and the
+  result reaches the CLI's --settings.
 - measure applies the per-skill cap, counts name-only skills by name, skips off
   skills, and reports over/under budget.
 - The cap SwarmAI passes to the CLI equals the linter's description limit, and
@@ -36,25 +39,54 @@ def test_budget_follows_the_cli_formula():
     assert budget_chars(1_000_000, env={"SLASH_COMMAND_TOOL_CHAR_BUDGET": "1234"}) == 1234
 
 
-def test_collects_workspace_and_enabled_plugin_skills(tmp_path):
-    _skill(tmp_path / "ws" / ".claude" / "skills", "s_a", "Does a. TRIGGER: a.")
+def _enabled_plugins_config(tmp_path: Path) -> Path:
     cfg = tmp_path / "cfg"
-    on, off = tmp_path / "p_on", tmp_path / "p_off"
-    _skill(on / "skills", "x", "Plugin x. TRIGGER: x.")
-    _skill(off / "skills", "y", "Plugin y. TRIGGER: y.")
+    plug = tmp_path / "plug"
+    _skill(plug / "skills", "x", "Plugin x. TRIGGER: x.")
     (cfg / "plugins").mkdir(parents=True)
     (cfg / "settings.json").write_text(json.dumps(
         {"enabledPlugins": {"on@m": True, "off@m": False}}))
-    (cfg / "plugins" / "installed_plugins.json").write_text(json.dumps({"plugins": {
-        "on@m": [{"installPath": str(on)}], "off@m": [{"installPath": str(off)}]}}))
+    (cfg / "plugins" / "installed_plugins.json").write_text(
+        json.dumps({"plugins": {"on@m": [{"installPath": str(plug)}]}}))
+    return cfg
+
+
+def test_collects_workspace_skills_and_no_plugin_skills(tmp_path):
+    _skill(tmp_path / "ws" / ".claude" / "skills", "s_a", "Does a. TRIGGER: a.")
+    cfg = _enabled_plugins_config(tmp_path)
     names = [e.name for e in collect_entries(tmp_path / "ws", env={"CLAUDE_CONFIG_DIR": str(cfg)})]
-    assert names == ["s_a", "on:x"]
-
-
-def test_missing_plugin_config_means_workspace_only(tmp_path):
-    _skill(tmp_path / ".claude" / "skills", "s_a", "Does a. TRIGGER: a.")
-    names = [e.name for e in collect_entries(tmp_path, env={"CLAUDE_CONFIG_DIR": str(tmp_path / "none")})]
     assert names == ["s_a"]
+
+
+def test_skills_the_cli_does_not_list_are_not_counted(tmp_path):
+    root = tmp_path / ".claude" / "skills"
+    _skill(root, "s_a", "Does a. TRIGGER: a.")
+    d = root / "s_hidden"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text("---\nname: hidden\ndescription: x\ndisable-model-invocation: true\n---\n")
+    assert [e.name for e in collect_entries(tmp_path)] == ["s_a"]
+
+
+def test_enabled_user_plugins_are_turned_off(tmp_path):
+    from core.prompt_builder import _user_plugins_off
+    cfg = _enabled_plugins_config(tmp_path)
+    assert _user_plugins_off({"CLAUDE_CONFIG_DIR": str(cfg)}) == {"on@m": False}
+    assert _user_plugins_off({"CLAUDE_CONFIG_DIR": str(tmp_path / "none")}) == {}
+
+
+def test_session_settings_turn_the_user_plugins_off(tmp_path, monkeypatch):
+    """The real chat settings builder carries the off switch (without it every plugin
+    the person enabled for Claude Code is listed in a SwarmAI session)."""
+    from unittest.mock import MagicMock
+    from core.prompt_builder import PromptBuilder
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(_enabled_plugins_config(tmp_path)))
+    cfg = MagicMock()
+    cfg.get = MagicMock(side_effect=lambda key, default=None: default)
+    settings = PromptBuilder(config=cfg)._chat_cli_settings("claude-sonnet-4-6", None)
+    assert settings["enabledPlugins"] == {"on@m": False}
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "none"))
+    assert "enabledPlugins" not in PromptBuilder(config=cfg)._chat_cli_settings("claude-sonnet-4-6", None)
 
 
 def test_measure_caps_descriptions_and_applies_overrides():
@@ -99,18 +131,6 @@ def test_listing_settings_carry_the_cap():
 
 def test_unknown_window_uses_the_cli_default():
     assert budget_chars(None, env={}) == 8_000
-
-
-def test_older_single_install_plugin_shape_is_read(tmp_path):
-    cfg = tmp_path / "cfg"
-    plug = tmp_path / "plug"
-    _skill(plug / "skills", "x", "Plugin x. TRIGGER: x.")
-    (cfg / "plugins").mkdir(parents=True)
-    (cfg / "settings.json").write_text(json.dumps({"enabledPlugins": {"p@m": True}}))
-    (cfg / "plugins" / "installed_plugins.json").write_text(
-        json.dumps({"plugins": {"p@m": {"installPath": str(plug)}}}))
-    names = [e.name for e in collect_entries(tmp_path / "ws", env={"CLAUDE_CONFIG_DIR": str(cfg)})]
-    assert names == ["p:x"]
 
 
 def test_near_budget_warns(tmp_path, caplog, monkeypatch):
