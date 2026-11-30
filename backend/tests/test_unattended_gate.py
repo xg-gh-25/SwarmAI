@@ -218,17 +218,18 @@ async def test_an_unattended_session_is_built_without_the_ui_tool_or_mcp(tmp_pat
 
 
 def test_a_turn_tells_the_adopt_whether_it_is_unattended(monkeypatch):
-    """The call site: a turn passes its agent config's ``unattended`` flag to the
-    adopt, so an automatic run never takes a pooled process (the adopt's own refusal
-    is tested above)."""
+    """The call site: a turn passes its agent config's ``unattended`` flag (and the Hive
+    work order it was started for) to the adopt, so an automatic run or a task session
+    never takes a pooled process (the adopt's own refusals are tested above, and in
+    test_task_session_env)."""
     import pytest as _pytest
     from core.session_router import SessionRouter
     monkeypatch.setenv("SWARM_DESKTOP_PREWARM", "1")
     router = SessionRouter(prompt_builder=object())
     seen: list = []
 
-    async def spy(session_id, agent_id, model, *, unattended=False):
-        seen.append(unattended)
+    async def spy(session_id, agent_id, model, *, unattended=False, work_id=None):
+        seen.append((unattended, work_id))
         return False
 
     class Stop(Exception):
@@ -240,12 +241,14 @@ def test_a_turn_tells_the_adopt_whether_it_is_unattended(monkeypatch):
     router._try_adopt_desktop_pool = spy
     router.get_or_create_unit = stop
 
-    async def first_event(agent_config):
+    async def first_event(agent_config, work_id=None):
         gen = router._run_conversation_impl(
-            "agent-default", user_message="hi", agent_config=agent_config, writer=None)
+            "agent-default", user_message="hi", agent_config=agent_config, writer=None,
+            work_id=work_id)
         with _pytest.raises(Stop):
             await gen.__anext__()
 
     asyncio.run(first_event({"model": "m", "unattended": True}))
     asyncio.run(first_event({"model": "m"}))
-    assert seen == [True, False]
+    asyncio.run(first_event({"model": "m"}, work_id="so_" + "a" * 12))
+    assert seen == [(True, None), (False, None), (False, "so_" + "a" * 12)]

@@ -52,6 +52,9 @@ is about one; a half-made workspace is removed (only ``Hive/work/<work_id>/``,
 - ``checks_record(workspace, work_id)``  — the lines scripts/task_checks recorded.
 - ``claim(work_id)``                     — the one session start an order takes.
 - ``bind(workspace, work_id, session_id)`` — record the session that runs the order.
+- ``task_session_env(workspace, session_id, work_id)`` — the CLI environment of the
+                                         order's session: its Bash commands run with
+                                         what scripts/task_checks setup collected.
 - ``load(workspace, work_id)``           — the order, or None.
 - ``latest_worktree(workspace, url)``    — the newest order's clone of a repository.
 - ``release(workspace, work_id, busy, end_runs)`` — end the session's pipeline runs, then
@@ -541,6 +544,67 @@ MAX_RECORD_LINES = 500
 
 def checks_dir(workspace: Path, work_id: str) -> Path:
     return work_dir(workspace, work_id) / CHECKS_DIR
+
+
+#: in the checks directory: the PATH entries and variables setup collected, as the shell
+#: lines the order's session sources before each Bash command (scripts/task_checks writes
+#: it with the checks' own ``env.json``)
+AGENT_ENV_FILE = "agent-env.sh"
+#: in the checks directory: what the order's session names in CLAUDE_ENV_FILE
+#: (``task_session_env``)
+SESSION_ENV_FILE = "session-env.sh"
+#: the variable the Claude Code CLI reads a script from, which it runs in the shell of each
+#: Bash command before the command (Claude Code 2.1.301, the CLI claude-agent-sdk 0.2.168
+#: bundles: its session environment loader reads ``CLAUDE_ENV_FILE`` from the process
+#: environment, a missing file is no script; the bash provider puts the script before
+#: ``eval <command>``. Documented in Claude Code's settings, environment variables).
+CLAUDE_ENV_FILE = "CLAUDE_ENV_FILE"
+
+
+def _shell_quote(text: str) -> str:
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def task_session_env(workspace: Path, session_id: Optional[str],
+                     work_id: Optional[str] = None) -> dict[str, str]:
+    """The environment the CLI of a work order's session is started with:
+    ``{CLAUDE_ENV_FILE: <checks>/session-env.sh}``, or ``{}`` for any other session.
+
+    *work_id*: the order the request that starts the session claimed (routers/chat);
+    without it, the order ``bind`` recorded for *session_id* (a later start of the same
+    session: a respawn, a daemon restart, a correction round). An order bound to another
+    session gives ``{}``.
+
+    The CLI reads the script once per session and keeps it, from its first Bash command
+    on, which comes before the agent runs setup. So the file it names never changes:
+    written here, it only sources ``agent-env.sh`` when that exists, and so each command
+    reads what the latest setup wrote. Blocking (file reads and one write)."""
+    ws = Path(workspace)
+    if work_id is None:
+        if not session_id:
+            return {}
+        work_id = next((w for w in _orders() if (load(ws, w) or {}).get("session_id") == session_id), None)
+        if work_id is None:
+            return {}
+    order = load(ws, work_id)
+    if order is None or order.get("session_id") not in (None, session_id):
+        return {}
+    rel = "/".join((*WORK_ROOT, work_id, CHECKS_DIR))
+    if not _plain(ws, rel):
+        return {}
+    d = ws / rel
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        agent = _shell_quote(str(d / AGENT_ENV_FILE))
+        stub = d / SESSION_ENV_FILE
+        tmp = d / f".{SESSION_ENV_FILE}.{os.getpid()}.{time.monotonic_ns()}.tmp"
+        tmp.write_text(f"if [ -f {agent} ]; then . {agent}; fi\n", encoding="utf-8")
+        os.replace(tmp, stub)
+    except OSError as exc:
+        logger.warning("hive_workspace: %s's session environment could not be written (%s)",
+                       work_id, type(exc).__name__)
+        return {}
+    return {CLAUDE_ENV_FILE: str(stub)}
 
 
 #: why a base clone could not be made (``base_clone``), as scripts/task_checks records it

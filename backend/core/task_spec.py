@@ -467,7 +467,8 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
         run = '"$SWARM_BACKEND_BIN" py -m scripts.task_checks'
         if spec["setup"]:
             lines.append(f"Setup (from the repository's own CI): run `{run} setup {work_id}` once "
-                         "before building or testing; it runs these lines in their directories:")
+                         "before building or testing; it runs these lines in their directories "
+                         "(a second call keeps its result; `setup --again` runs them again):")
             lines += [f"- `{s['command']}`" + (f" (in {s['repo']}/{s['cwd']})" if s.get("repo") else "")
                       for s in spec["setup"]]
         if spec["validations"]:

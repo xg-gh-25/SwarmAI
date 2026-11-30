@@ -8,7 +8,7 @@ that record (``GET /api/hive/work/<id>/checks``) and shows the statuses from it
 (core/swarm_out_results ``_checks``). How the agent writes its shell commands, and what
 its reply says, no longer decide what the card shows.
 
-    "$SWARM_BACKEND_BIN" py -m scripts.task_checks setup <work_id>
+    "$SWARM_BACKEND_BIN" py -m scripts.task_checks setup <work_id> [--again]
     "$SWARM_BACKEND_BIN" py -m scripts.task_checks run <work_id> [<id> ...]
     "$SWARM_BACKEND_BIN" py -m scripts.task_checks list <work_id>
 
@@ -19,6 +19,37 @@ Like a GitHub Actions runner it gives each line two files, ``$GITHUB_PATH`` and
 later line and check, a ``NAME=value`` (or ``NAME<<DELIM`` ... ``DELIM``) line appended to
 the second sets that variable. So setup copied from a CI workflow runs unchanged, on
 every repository that uses that workflow format; any other line is plain bash.
+
+What setup collected is written twice, from the same state: ``env.json`` (``ENV_FILE``),
+which ``run`` reads, and ``agent-env.sh`` (core/hive_workspace ``AGENT_ENV_FILE``), the
+same PATH entries and variables as shell lines: the CLI of the order's own session
+sources it before each of its Bash commands (core/hive_workspace ``task_session_env``),
+so a test the agent runs by hand finds what setup installed. The values are the
+repository's data: each is single-quoted, and a name that is not a shell identifier is
+left out (and named in the output), as are the names that steer the shell or the loader
+and the ones SwarmAI, the CLI and the AWS account of its settings put in the session's
+environment (``SHELL_NEVER``, ``SHELL_NEVER_PREFIXES``): setup's variables still reach the
+checks, never the session's own identity. Both files are replaced whole (a reader never
+sees half of one).
+
+``setup`` can be run again. ``setup-state.json`` (``STATE_FILE``) records whether a call
+ever succeeded, how the last one ended (``running`` while it runs, so a call that was cut
+off reads as not ended) and what each call made: the untracked or ignored paths of the
+order's repositories that were not there before it (``git status``), such as the
+``.venv`` a line created. A call after a successful one runs nothing and keeps the
+environment (it says so); ``setup --again``, and a call after one that failed or was cut
+off, first removes those paths (only those that are still untracked or ignored, never
+following a link) and then runs every line. A call cut off before it could record them
+(SIGKILL, a reboot) left the paths that were there when it started: the next call adds the
+ignored ones made since then, whoever made them (an ignored file the agent wrote after the
+cut and before that call is removed with them; the call names them in its output). An order whose setup succeeded before this state existed
+(its last ``setup.jsonl`` row is the last line, passed) counts as succeeded. ``env.json`` and ``agent-env.sh`` are written
+when a call succeeds, and, while no call ever has, after each line that passes (so the
+checks after a failed first setup get what its passing lines collected, as before); a
+call that fails after a successful one leaves both as that one wrote them. One call at a
+time per order (a lock in the checks directory; a second one exits ``EXIT_BUSY``).
+What setup made outside the repositories (task-tools' tools and venv, which it reuses)
+is not removed.
 
 The Hive package's own ``hive/bin`` (``PACKAGE_BIN``) is on ``PATH`` for setup and the
 checks. It holds ``task-tools``, which the Host puts first in setup when the mode lists
@@ -81,8 +112,10 @@ leaves the check running unrecorded until it ends.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -94,6 +127,25 @@ from typing import Any, Optional
 
 ENV_FILE = "env.json"
 SETUP_FILE = "setup.jsonl"
+#: whether setup succeeded, how its last call ended and what each call made (module doc)
+STATE_FILE = "setup-state.json"
+#: held while a setup call runs: one at a time per order
+LOCK_FILE = "setup.lock"
+#: the exit of a setup call refused because another one of the order is running
+EXIT_BUSY = 75
+#: a name the agent shell's environment may set (module doc)
+SHELL_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+#: names it never sets, whatever setup collected: the ones that steer the shell itself
+#: (BASH_ENV and ENV make every later shell source a file; IFS, the option sets and the
+#: prompt hooks change how each command is read or what runs around it), the session's
+#: own identity (HOME, SHELL, USER, PATH is only ever prefixed)
+SHELL_NEVER = frozenset({"BASH_ENV", "ENV", "IFS", "SHELLOPTS", "BASHOPTS", "PS4", "PROMPT_COMMAND",
+                         "CDPATH", "GLOBIGNORE", "BASH_XTRACEFD", "POSIXLY_CORRECT", "HISTFILE",
+                         "HOME", "SHELL", "USER", "LOGNAME", "PATH"})
+#: ... and no name with these prefixes: what SwarmAI and the CLI put in the session's
+#: env at spawn (its session id, the backend command, CLAUDE_ENV_FILE), the AWS account
+#: SwarmAI's settings give every service, and the dynamic loader's controls
+SHELL_NEVER_PREFIXES = ("SWARM_", "SWARMAI_", "CLAUDE_", "ANTHROPIC_", "AWS_", "LD_", "DYLD_")
 #: the Hive package's own commands (hive/bin: task-tools and the mise it runs)
 PACKAGE_BIN = Path(__file__).resolve().parents[2] / "hive" / "bin"
 #: lines of a check's log printed when it fails (the whole log stays in the file)
@@ -413,13 +465,14 @@ def _tail(log: Path) -> str:
 
 
 def _setup_lines(ws: Path, order: dict[str, Any], files: Path, prefix: str,
-                 base: Optional[str] = None, recorded: bool = True) -> tuple[int, int, dict[str, Any]]:
+                 base: Optional[str] = None, recorded: bool = True,
+                 on_line=None) -> tuple[int, int, dict[str, Any]]:
     """Run the order's setup lines in order, each in its directory (of the base clones
     when *base* is given, ``_dir``), and stop at the first that fails: (its exit or 0,
     its line number or 0, the PATH and environment collected). Each line's
     ``$GITHUB_PATH`` / ``$GITHUB_ENV`` files and log are ``<prefix><n>.*`` in *files*.
-    *recorded*: write each line to ``SETUP_FILE`` and the state to ``ENV_FILE`` (the
-    task's own setup, which the checks run with; never the base's)."""
+    *recorded*: write each line to ``SETUP_FILE`` (the task's own setup, never the
+    base's). *on_line*: called with the state after each line that passes."""
     state = {"path": [str(PACKAGE_BIN)] if PACKAGE_BIN.is_dir() else [], "env": {}}
     for n, item in enumerate(order["checks"].get("setup") or [], 1):
         cwd = _dir(ws, order, item["repo"], item.get("cwd") or "", base)
@@ -437,24 +490,271 @@ def _setup_lines(ws: Path, order: dict[str, Any], files: Path, prefix: str,
             return code, n, state
         state["path"] = [*reversed(_read_github_path(gh_path, cwd)), *state["path"]]
         state["env"].update(_read_github_env(gh_env))
-        if recorded:
-            (files / ENV_FILE).write_text(json.dumps(state), encoding="utf-8")
+        if on_line is not None:
+            on_line(state)
         print(f"{'base ' if base else ''}setup line {n}: ok")
     return 0, 0, state
 
 
-def setup(work_id: str) -> int:
+def _write_whole(f: Path, text: str) -> None:
+    """Replace *f* with *text* in one step: a reader sees the old file or the new one."""
+    tmp = f.parent / f".{f.name}.{os.getpid()}.{time.monotonic_ns()}.tmp"
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, f)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _quote(text: str) -> str:
+    """*text* as one single-quoted shell word: the shell reads it as literal text."""
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def agent_env(state: dict[str, Any]) -> tuple[str, list[str]]:
+    """``agent-env.sh`` for *state* (module doc) and the names it leaves out. Each
+    variable's export is on its own line and cannot stop the ones after it (a name the
+    shell holds read-only fails quietly)."""
+    lines = ["# scripts/task_checks setup: what it collected, for this task's Bash commands"]
+    left_out = []
+    for name, value in state["env"].items():
+        if (not SHELL_NAME_RE.fullmatch(name) or name in SHELL_NEVER
+                or name.startswith(SHELL_NEVER_PREFIXES) or "\x00" in value):
+            left_out.append(name)
+            continue
+        lines.append(f"export {name}={_quote(value)} 2>/dev/null || :")
+    path = [p for p in state["path"] if "\x00" not in p]
+    if path:
+        lines.append(f'export PATH={_quote(os.pathsep.join(path))}"${{PATH:+{os.pathsep}$PATH}}"')
+    return "\n".join(lines) + "\n", left_out
+
+
+def _write_env(cdir: Path, state: dict[str, Any]) -> list[str]:
+    """Write ``agent-env.sh`` and ``env.json`` from *state*; the names left out of the
+    first."""
+    from core import hive_workspace
+    text, left_out = agent_env(state)
+    _write_whole(cdir / hive_workspace.AGENT_ENV_FILE, text)
+    _write_whole(cdir / ENV_FILE, json.dumps({"path": state["path"], "env": state["env"]}))
+    return left_out
+
+
+def _load_state(cdir: Path) -> dict[str, Any]:
+    try:
+        got = json.loads((cdir / STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+@contextlib.contextmanager
+def _setup_lock(cdir: Path):
+    """True while this call holds the order's setup lock, False when another one does."""
+    try:
+        import fcntl
+    except ImportError:                     # no flock (not a Hive): no lock
+        yield True
+        return
+    fd = os.open(str(cdir / LOCK_FILE), os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(fd)                        # closing the file ends the lock
+
+
+def _setup_roots(ws: Path, order: dict[str, Any]) -> dict[str, Path]:
+    """The clone of each repository a setup line runs in."""
+    from core import hive_workspace
+    names = {item.get("repo") for item in order["checks"].get("setup") or []}
+    out = {}
+    for r in order.get("repos") or []:
+        if (isinstance(r, dict) and r.get("name") in names and isinstance(r.get("dir"), str)
+                and hive_workspace._plain(ws, r["dir"]) and (ws / r["dir"]).is_dir()):
+            out[r["name"]] = ws / r["dir"]
+    return out
+
+
+def _untracked(root: Path, ignored_only: bool = False) -> Optional[set[str]]:
+    """The untracked and ignored paths of the clone *root* as ``git status`` lists them
+    (a directory holding nothing tracked is one entry), relative to it; only the ignored
+    ones with *ignored_only*; None when git cannot say."""
+    from core import hive_workspace
+    p = hive_workspace._git(root, "status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal")
+    if not hive_workspace._ok(p):
+        return None
+    fields = p.stdout.split(b"\0")
+    out: set[str] = set()
+    i = 0
+    while i < len(fields):
+        f = fields[i]
+        i += 1
+        if len(f) < 4:
+            continue
+        xy = f[:2]
+        if xy[:1] in (b"R", b"C"):
+            i += 1                          # a rename's source path follows as a field of its own
+        if xy == b"!!" or (xy == b"??" and not ignored_only):
+            out.add(f[3:].decode("utf-8", "surrogateescape").rstrip("/"))
+    return out
+
+
+def _remove_made(root: Path, rel: str) -> bool:
+    """Remove *rel* inside the clone *root*: never a path with a link on its way (a link
+    itself is removed, not followed), never outside the clone. True when it is gone."""
+    from core import hive_workspace
+    if not rel or not hive_workspace._plain_rel(rel):
+        return False
+    parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
+    if parent and not hive_workspace._plain(root, parent):
+        return False
+    p = root / rel
+    try:
+        if p.is_symlink() or p.is_file():
+            p.unlink()
+        elif p.is_dir():
+            shutil.rmtree(p)
+    except OSError:
+        return False
+    return not (p.exists() or p.is_symlink())
+
+
+def _clean(roots: dict[str, Path], made: dict[str, Any]) -> tuple[list[str], dict[str, list[str]]]:
+    """Remove what earlier setup calls made (``made``: repository -> paths) and is still
+    untracked or ignored: (what was removed, what is left of ``made``)."""
+    removed: list[str] = []
+    left: dict[str, list[str]] = {}
+    for name, rels in made.items():
+        root = roots.get(name)
+        rels = [r for r in rels if isinstance(r, str)] if isinstance(rels, list) else []
+        if root is None:
+            continue
+        now = _untracked(root)
+        for rel in rels:
+            if now is not None and rel in now and _remove_made(root, rel):
+                removed.append(f"{name}/{rel}")
+            elif (root / rel).exists() or (root / rel).is_symlink():
+                left.setdefault(name, []).append(rel)
+    return removed, left
+
+
+def setup(work_id: str, again: bool = False) -> int:
     ws = _workspace()
     order = _order(ws, work_id)
     cdir = _checks_dir(ws, work_id)
-    code, n, state = _setup_lines(ws, order, cdir, "setup-")
-    if code != 0:
+    with _setup_lock(cdir) as mine:
+        if not mine:
+            print(f"task_checks: another setup of work order {work_id} is running; nothing was run")
+            return EXIT_BUSY
+        return _setup(ws, order, cdir, work_id, again)
+
+
+def _earlier_state(cdir: Path, order: dict[str, Any]) -> dict[str, Any]:
+    """The state of an order whose setup ran before ``STATE_FILE`` existed: succeeded
+    when its last ``SETUP_FILE`` row is the last line, passed (a call stops at the first
+    line that fails) and ``env.json`` is there; else none."""
+    n = len(order["checks"].get("setup") or [])
+    try:
+        rows = (cdir / SETUP_FILE).read_text(encoding="utf-8").splitlines()
+        last = json.loads(rows[-1]) if rows else {}
+    except (OSError, ValueError):
+        return {}
+    if n and isinstance(last, dict) and last.get("line") == n and last.get("exit") == 0 \
+            and (cdir / ENV_FILE).is_file():
+        return {"succeeded": True, "last": "ok", "made": {}}
+    return {}
+
+
+def _cut_off(roots: dict[str, Path], st: dict[str, Any], made: dict[str, list[str]]) -> None:
+    """A call that was cut off before it could record what it made (SIGKILL, a reboot:
+    ``last`` still ``running``): add to *made* the ignored paths that are new since its
+    start (its saved ``before``), such as the ``.venv`` a line was making. Only ignored
+    ones: an untracked file made since then may be the agent's own work."""
+    before = st.get("before") if isinstance(st.get("before"), dict) else {}
+    for name, root in roots.items():
+        was = before.get(name)
+        if not isinstance(was, list):
+            continue
+        now = _untracked(root, ignored_only=True)
+        if now is None:
+            continue
+        new = now - set(x for x in was if isinstance(x, str))
+        if new:
+            made[name] = sorted(set(made.get(name, [])) | new)
+
+
+def _setup(ws: Path, order: dict[str, Any], cdir: Path, work_id: str, again: bool) -> int:
+    st = _load_state(cdir) or _earlier_state(cdir, order)
+    if not again and st.get("succeeded") is True and st.get("last") == "ok":
+        print(f"setup already ran and succeeded ({st.get('ended_at') or 'earlier'}); nothing was run "
+              "again. The checks and this task's Bash commands keep its environment. To run its "
+              f"lines again from a clean state of what setup made: setup {work_id} --again")
+        return 0
+    roots = _setup_roots(ws, order)
+    earlier = dict(st.get("made")) if isinstance(st.get("made"), dict) else {}
+    recovered: dict[str, list[str]] = {}
+    if st.get("last") == "running":
+        _cut_off(roots, st, recovered)
+        for name, rels in recovered.items():
+            earlier[name] = sorted(set(earlier.get(name, [])) | set(rels))
+    removed, made = _clean(roots, earlier)
+    if removed:
+        print("removed what an earlier setup made: " + ", ".join(removed))
+    if recovered:
+        print("the earlier setup was cut off before it recorded what it made: the ignored paths "
+              "new since it started were counted as its own ("
+              + ", ".join(f"{n}/{r}" for n, rels in recovered.items() for r in rels) + ")")
+    before = {name: _untracked(root) for name, root in roots.items()}
+    succeeded = st.get("succeeded") is True
+    # what was there before it, kept while it runs: a call cut off can still be cleaned
+    _write_whole(cdir / STATE_FILE, json.dumps({
+        **st, "succeeded": succeeded, "last": "running", "started_at": _now(), "made": made,
+        "before": {name: sorted(got) for name, got in before.items() if got is not None}}))
+    left_out: list[str] = []
+
+    def save(state: dict[str, Any]) -> None:
+        left_out[:] = _write_env(cdir, state)
+
+    ok = False
+    code, n = 1, 0
+    try:
+        # a successful setup's environment is never replaced by a call that fails
+        code, n, state = _setup_lines(ws, order, cdir, "setup-", on_line=None if succeeded else save)
+        if code == 0:
+            if not order["checks"].get("setup"):
+                print("no setup lines")
+            save(state)
+            ok = True
+    finally:
+        for name, root in roots.items():
+            after = _untracked(root)
+            if after is None or before.get(name) is None:
+                print(f"task_checks: what setup made in {name} is not known (git status failed); "
+                      "setup --again will not remove it")
+                continue
+            new = sorted((after - before[name]) | set(made.get(name, [])))
+            if new:
+                made[name] = new
+        _write_whole(cdir / STATE_FILE, json.dumps({
+            **{k: v for k, v in st.items() if k != "before"}, "succeeded": succeeded or ok,
+            "last": "ok" if ok else "failed", "ended_at": _now(), "made": made}))
+    if left_out:
+        print("set for the checks but not in this task's Bash commands (not a shell variable "
+              "name, one that steers the shell or the loader, one this session sets itself, or a "
+              "value holding a NUL byte): "
+              + ", ".join(json.dumps(x) for x in left_out))
+    if not ok:
         log = cdir / f"setup-{n}.log"
         print(f"setup line {n} exited {code} (log {log.relative_to(ws)}):\n{_tail(log)}")
+        if succeeded:
+            print("the environment of the earlier successful setup is kept, for the checks and "
+                  "this task's Bash commands; what it names may be gone, as this call removed "
+                  f"what setup made first. Fix the cause and run setup {work_id} --again")
         return code
-    if not order["checks"].get("setup"):
-        print("no setup lines")
-    (cdir / ENV_FILE).write_text(json.dumps(state), encoding="utf-8")
     return 0
 
 
@@ -599,8 +899,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="task_checks", allow_abbrev=False,
                                 description="Run a dispatched task's setup and checks by id.")
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("setup", help="run the order's setup lines")
+    s = sub.add_parser("setup", help="run the order's setup lines (once; --again: once more)")
     s.add_argument("work_id")
+    s.add_argument("--again", action="store_true",
+                   help="remove what earlier setup calls made and run the lines again")
     r = sub.add_parser("run", help="run the order's checks (all, or the ids given)")
     r.add_argument("work_id")
     r.add_argument("ids", nargs="*")
@@ -618,7 +920,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     for sig in (signal.SIGTERM, signal.SIGALRM, signal.SIGHUP, signal.SIGQUIT):
         signal.signal(sig, _stop_child)
     if args.cmd == "setup":
-        return setup(args.work_id)
+        return setup(args.work_id, again=args.again)
     if args.cmd == "run":
         return run(args.work_id, args.ids)
     return list_checks(args.work_id)

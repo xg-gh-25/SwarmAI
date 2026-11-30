@@ -141,6 +141,34 @@ def _read_run_map(session_id: str) -> "tuple[str, float] | None":
     return read_session_run_map(session_id)
 
 
+#: the hook session context key of a work order session's CLI environment
+#: (``_resolve_task_env``; prompt_builder.with_task_env puts it in the subprocess env)
+TASK_ENV_KEY = "_task_env"
+
+
+async def _resolve_task_env(ctx: dict, session_id: str, work_id: Optional[str]) -> None:
+    """Put the CLI environment of a Hive work order's session in *ctx* (``TASK_ENV_KEY``):
+    ``{CLAUDE_ENV_FILE: ...}`` when the session is the order's (the one *work_id* names,
+    which this request claimed, else the one bound to *session_id*), ``{}`` for every
+    other session (core/hive_workspace ``task_session_env``). Once per unit, and again
+    when a request names its order. The file reads (a directory listing where there are
+    no orders, one small JSON file per order on a Hive) and, for the order's session, one
+    small write run on the 'io' pool, off the loop and off the default pool; a failure is
+    logged and leaves ``{}``, so the session starts as before."""
+    if TASK_ENV_KEY in ctx and work_id is None:
+        return
+    from . import executors, hive_workspace
+    from .project_registry import get_swarmws
+    try:
+        env = await executors.run_in("io", hive_workspace.task_session_env,
+                                     get_swarmws(), session_id, work_id)
+    except Exception as exc:  # noqa: BLE001 — the session starts without it, as before
+        logger.warning("session_router: the task environment of %s was not resolved (%s)",
+                       session_id, type(exc).__name__)
+        env = {}
+    ctx[TASK_ENV_KEY] = env
+
+
 async def _rehydrate_pipeline_run_id(ctx: dict, session_id: str) -> None:
     """Keystone (R1.5a-fix): restore ``_active_pipeline_run_id`` into the session
     hook-ctx on a RESUMED turn, so adversarial markers stay run-attributable.
@@ -3223,6 +3251,7 @@ class SessionRouter:
 
     async def _try_adopt_desktop_pool(
         self, session_id: str, agent_id: str, model: str, *, unattended: bool = False,
+        work_id: Optional[str] = None,
     ) -> bool:
         """Adopt a pooled unit for a real desktop session if a fresh, non-stale,
         bucket-matching IDLE unit exists. Returns True on adopt (unit now in
@@ -3239,6 +3268,11 @@ class SessionRouter:
         # process (Bash allowlist hook, denied tools, no UI tool); a pooled baseline one
         # was built from the normal config and has none of them.
         if unattended:
+            return False
+        # A Hive work order's session (*work_id*) runs its Bash commands with its setup's
+        # environment, set in its CLI's env at spawn (_resolve_task_env); a pooled
+        # process was spawned without it, and its env cannot change after.
+        if work_id is not None:
             return False
         # ── AC1 (CRITICAL) history guard: a session that ALREADY HAS history must
         # NEVER adopt a baseline prewarm subprocess. An adopted unit is IDLE with
@@ -4727,8 +4761,13 @@ class SessionRouter:
         project_agent: Optional[dict] = None,
         input_origin: str = "system",
         row_metadata: Optional[dict] = None,
+        work_id: Optional[str] = None,
     ) -> AsyncIterator[dict]:
         """Entry point for chat requests: one turn, published to the session hub.
+
+        ``work_id``: the Hive work order a NEW session was started for (routers/chat
+        claimed it): its CLI runs every Bash command with what the order's setup
+        collected (``_resolve_task_env``), and it never adopts a prewarmed process.
 
         ``project_agent``: the pin of a NEW session that works under a Brain's Project
         Agent (core.project_agent_session.make_pin); its hooks enforce it from the
@@ -4766,7 +4805,7 @@ class SessionRouter:
             client_id=client_id, _drained_pending=_drained_pending,
             input_origin=input_origin, writer=writer,
             opener=opener, project_agent=project_agent,
-            row_metadata=row_metadata,
+            row_metadata=row_metadata, work_id=work_id,
         )
         async with aclosing(self._published_turn(
             agen, session_id=session_id,
@@ -5057,6 +5096,7 @@ class SessionRouter:
         opener: Optional[TurnOpener] = None,
         project_agent: Optional[dict] = None,
         row_metadata: Optional[dict] = None,
+        work_id: Optional[str] = None,
     ) -> AsyncIterator[dict]:
         """One chat turn (called through ``run_conversation``).
 
@@ -5138,7 +5178,7 @@ class SessionRouter:
                 _model = (agent_config or {}).get("model") or resolve_default_model() or ""
                 await self._try_adopt_desktop_pool(
                     session_id, agent_id, _model,
-                    unattended=bool((agent_config or {}).get("unattended")))
+                    unattended=bool((agent_config or {}).get("unattended")), work_id=work_id)
             except Exception as exc:  # noqa: BLE001 — adopt is best-effort, never fatal
                 logger.warning("session_router.desktop_adopt_intercept_failed: %s", exc)
 
@@ -5528,6 +5568,7 @@ class SessionRouter:
         # adversarial markers get run_id=None and D7 can't attribute them. The .map
         # disk read is off-loop (asyncio.to_thread); the ctx mutate stays on the loop.
         await _rehydrate_pipeline_run_id(unit._hook_session_context, session_id)
+        await _resolve_task_env(unit._hook_session_context, session_id, work_id)
 
         # PER-SESSION SYSTEM-PROMPT CACHE (run_1dc710db): a chat-tab session's
         # system prompt is constant for its life (framing + context files);

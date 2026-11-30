@@ -565,6 +565,18 @@ def with_app_session_id(session_env: "dict | None", session_context: "dict | Non
 
 
 
+def with_task_env(session_env: "dict | None", session_context: "dict | None") -> "dict | None":
+    """*session_env* plus the CLI environment of a Hive work order's session
+    (``CLAUDE_ENV_FILE``: its Bash commands run with what the order's setup collected),
+    which the router resolved into the session context (session_router
+    ``_resolve_task_env``); unchanged for every other session."""
+    from .session_router import TASK_ENV_KEY
+    extra = (session_context or {}).get(TASK_ENV_KEY)
+    if not isinstance(extra, dict) or not extra:
+        return session_env
+    return {**(session_env or {}), **{k: v for k, v in extra.items() if isinstance(v, str)}}
+
+
 #: Claude Code's permission-rule path syntax; one home for every settings builder
 from core.protected_paths import rule_path as _rule_path  # noqa: E402
 
@@ -2754,6 +2766,7 @@ class PromptBuilder:
         # (hooked to the unit's context, which adoption rewrites to the real id) puts
         # the real id before each pipeline call.
         session_env = with_app_session_id(session_env, session_context)
+        session_env = with_task_env(session_env, session_context)
         if _channel_sender_dir:
             # The knowledge command is the owner's (knowledge addressing §2.4): it
             # refuses in a non-owner channel session; the Bash handler denies it too.

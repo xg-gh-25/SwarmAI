@@ -530,6 +530,7 @@ async def chat_stream(request: Request):
                 project_agent=project_agent_pin,
                 # a Host agent's correction is not the person's words (swarm-run §5.10)
                 input_origin="host" if chat_request.origin == "host" else "person",
+                work_id=work_id,
             )
             async for msg in _turn_stream:
                 if captured_session_id is None:
