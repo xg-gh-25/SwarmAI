@@ -197,11 +197,6 @@ def read_recovery_marker(app_data_dir: Path | str) -> dict | None:
         return None
 
 
-def clear_recovery_marker(app_data_dir: Path | str) -> None:
-    """Remove the pending-recovery marker once the user has decided. Idempotent."""
-    Path(Path(app_data_dir) / RECOVERY_MARKER_NAME).unlink(missing_ok=True)
-
-
 class StoreClass(str, Enum):
     """Durability class of a data store — decides whether destruction is gated."""
 

@@ -143,16 +143,6 @@ def test_a_stopped_hive_held_by_another_swarm_run_is_not_started(hive, stopped):
 
 # ── (4) no Hive named ──
 
-def test_pick_stopped_starts_one_only_when_none_runs():
-    hives = [{"name": "b", "status": "stopped"}, {"name": "a", "status": "stopped"},
-             {"name": "c", "status": "error"}]
-    assert so.pick_stopped(hives) == "a"
-    assert so.pick_stopped(hives, {"a": 2, "b": 0}) == "b"
-    assert so.pick_stopped(hives + [{"name": "d", "status": "running"}]) is None
-    assert so.pick_stopped([{"name": "c", "status": "error"}]) is None
-    assert so.pick_stopped(hives, exclude=frozenset({"a"})) == "b"
-    assert so.pick_stopped(hives, exclude=frozenset({"a", "b"})) is None
-
 
 def _offered(monkeypatch, rows, probes=None, capable=()):
     """The Hives placement is offered (core/carriers/ec2 ``offers``): *rows* as the store
@@ -258,19 +248,6 @@ def test_a_running_hive_another_swarm_run_holds_is_skipped_by_name():
     assert so.pick_hive(rows, exclude=frozenset({"h0", "worker-0"}))[0] == "worker-1"
     with pytest.raises(so.SwarmOutError, match="every Hive that could take it holds"):
         so.pick_hive(rows, exclude=frozenset({"worker-0", "worker-1"}))
-
-
-def test_held_names_are_read_from_the_store_and_tolerate_a_failure(monkeypatch):
-    async def known():
-        return {"hives": [{"id": "h0", "name": "worker-0"}, {"id": "h1", "name": "worker-1"}]}
-    monkeypatch.setattr(so, "hives", known)
-    assert asyncio.run(so._held_names(frozenset({"h0"}))) == frozenset({"worker-0"})
-    assert asyncio.run(so._held_names(frozenset())) == frozenset()
-
-    async def broken():
-        raise RuntimeError("database is locked")
-    monkeypatch.setattr(so, "hives", broken)
-    assert asyncio.run(so._held_names(frozenset({"h0"}))) == frozenset()
 
 
 def test_no_hive_named_skips_a_running_hive_another_swarm_run_holds(hive, stopped, monkeypatch, ws):

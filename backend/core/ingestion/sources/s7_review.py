@@ -332,7 +332,6 @@ def evidence(session_id: str, rows: list[dict[str, Any]], input_rows: list[dict[
     return "\n".join(lines), tuple(dict.fromkeys(anchors)), read
 
 
-
 # ── prompts ──────────────────────────────────────────────────────────────────
 
 _TYPE_QUESTIONS = {
@@ -865,17 +864,6 @@ def _relations(run: Runner, fork_id: str | None, cwd: str, prompt: str, model: s
     logger.warning("CDF review: relations turn failed for %s; units stand as new", session_id)
     attempt.evidence_range["relations_failed"] = failures
     return None
-
-
-def current_sdk_session_id(session_id: str) -> str | None:
-    """The live unit's SDK session id, else the one persisted for a later resume."""
-    from core import session_registry
-    router = getattr(session_registry, "session_router", None)
-    if router is None:
-        return None
-    unit = router.get_unit(session_id)
-    return (getattr(unit, "_sdk_session_id", None) if unit is not None
-            else router.persisted_sdk_session_id(session_id))
 
 
 # ── one review ───────────────────────────────────────────────────────────────

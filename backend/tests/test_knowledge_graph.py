@@ -6,7 +6,6 @@ and stale/expired filtering.
 
 import pytest
 from datetime import date
-from pathlib import Path
 
 from core.knowledge_graph import (
     Relation,
@@ -213,65 +212,6 @@ class TestQuery:
 # ── AC2+AC3: Concurrent writes + locking ────────────────────────────────────
 
 # ── AC4: Backfill from entries ────────────────────────────────────────────────
-
-class TestBackfill:
-    def test_backfill_extracts_file_mentions(self):
-        """AC4: scan raw_text for .py/.ts file patterns → generate relations."""
-        from core.knowledge_graph import backfill_from_entries, load_graph
-        from core.ddd_entry_lifecycle import EntryMetadata
-
-        entries = [
-            EntryMetadata(
-                title="Subprocess in async blocks event loop",
-                entry_type="guideline", ref_count=2, decay_state="active",
-                section="What Worked",
-                raw_text="- **Subprocess in async...** — session_unit.py blocked. Use to_thread. (2026-05-02)",
-            ),
-            EntryMetadata(
-                title="CSS lesson",
-                entry_type="guideline", ref_count=1, decay_state="active",
-                section="What Worked",
-                raw_text="- **CSS lesson** — flexbox is great (2026-04-01)",
-            ),
-            EntryMetadata(
-                title="Prompt builder caching",
-                entry_type="guideline", ref_count=3, decay_state="active",
-                section="What Worked",
-                raw_text="- **Prompt builder caching** — prompt_builder.py had L1 cache miss (2026-05-03)",
-            ),
-        ]
-
-        from tempfile import TemporaryDirectory
-        with TemporaryDirectory() as tmp:
-            graph_path = Path(tmp) / ".knowledge-graph.yaml"
-            count = backfill_from_entries(entries, graph_path)
-            assert count >= 2  # session_unit.py + prompt_builder.py
-
-            rels = load_graph(graph_path)
-            objects = {r.object for r in rels}
-            assert "session_unit.py" in objects
-            assert "prompt_builder.py" in objects
-            # CSS lesson has no file mention → no relation
-            subjects = {r.subject for r in rels}
-            assert "CSS lesson" not in subjects
-
-    def test_backfill_skips_short_filenames(self):
-        """Backfill ignores very short matches like 'a.py' or 'io.py'."""
-        from core.knowledge_graph import backfill_from_entries
-        from core.ddd_entry_lifecycle import EntryMetadata
-        from tempfile import TemporaryDirectory
-
-        entries = [
-            EntryMetadata(
-                title="Test entry", entry_type="guideline", ref_count=1,
-                decay_state="active", section="What Worked",
-                raw_text="- **Test** — mentioned io.py and a.py but these are too short",
-            ),
-        ]
-        with TemporaryDirectory() as tmp:
-            graph_path = Path(tmp) / ".knowledge-graph.yaml"
-            count = backfill_from_entries(entries, graph_path)
-            assert count == 0
 
 
 class TestConcurrency:

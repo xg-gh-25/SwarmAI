@@ -119,21 +119,6 @@ def _run_integrity_checks(memory_content: str) -> list[dict]:
     return findings
 
 
-def _sanitize_memory_content(text: str) -> str:
-    """Sanitize content through MemoryGuard before writing to MEMORY.md.
-
-    Gracefully degrades to returning text unchanged if MemoryGuard is
-    not available (cold start, import failure).
-    """
-    try:
-        from core.memory_guard import MemoryGuard
-        return MemoryGuard().sanitize(text)
-    except ImportError:
-        return text
-    except Exception:
-        return text
-
-
 def run_memory_health(dry_run: bool = False) -> dict:
     """Execute weekly memory health maintenance.
 

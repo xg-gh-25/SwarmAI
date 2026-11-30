@@ -14,7 +14,6 @@ core/brain_sync.py:install  # exempt: Hive side; installs a host Brain's package
 core/brain_sync.py:pack  # exempt: builds the tar.gz in memory (BytesIO); writes no file
 core/brain_size_series.py:append_snapshot  # exempt: brain size series JSONL
 core/context_directory_loader.py:_atomic_write_bytes  # exempt: template seeding; governed context files are written only when absent (first run)
-core/data_safety.py:clear_recovery_marker  # exempt: recovery marker in the app data dir
 core/data_safety.py:isolate_store  # exempt: moves a damaged database aside
 core/data_safety.py:isolate_store._relocate  # exempt: moves a damaged database aside
 core/data_safety.py:write_recovery_marker  # exempt: recovery marker in the app data dir

@@ -19,7 +19,6 @@ Public API:
     VALID_PREDICATES  — set of allowed predicate names
 """
 
-import re
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -325,100 +324,6 @@ def query_related_entries(
 # ── Backfill & Auto-Extraction ────────────────────────────────────────────────
 
 # Pattern to detect file/module mentions in entry text
-# Matches: word.py, word.ts, word.md, word.sh, word.rs, word.yaml, word.json
-# Minimum 5 chars total (e.g., "main.py") to avoid false positives
-_FILE_PATTERN = re.compile(
-    r'\b([\w\-/]+\.(?:py|ts|tsx|rs|sh|md|yaml|yml|json|toml))\b'
-)
-
-# Minimum file name length to avoid noise like "a.py" or "io.py"
-_MIN_FILE_NAME_LEN = 6
-
-
-def batch_add_relations(
-    path: Path, triples: list[tuple[str, str, str]]
-) -> int:
-    """Add multiple relations in a single locked IO cycle.
-
-    Each triple is (subject, predicate, object). Validates predicates,
-    deduplicates against existing relations. Much more efficient than
-    calling add_relation() N times (1 lock + 1 save vs N locks + N saves).
-
-    Returns number of newly created relations (excludes dedup touches).
-    """
-    # Validate all predicates upfront (fail-fast before acquiring lock)
-    for s, p, o in triples:
-        if p not in VALID_PREDICATES:
-            raise ValueError(
-                f"Invalid predicate '{p}' in triple ({s}, {p}, {o}). "
-                f"Must be one of: {sorted(VALID_PREDICATES)}"
-            )
-
-    created = 0
-    today = date.today()
-
-    def _mutate(relations: list[Relation]) -> tuple[list[Relation], None]:
-        nonlocal created
-        # Build index for O(1) dedup lookup
-        existing: set[tuple[str, str, str]] = set()
-        for r in relations:
-            existing.add((r.subject, r.predicate, r.object))
-
-        for s, p, o in triples:
-            key = (s, p, o)
-            if key in existing:
-                # Touch existing (update last_used)
-                for r in relations:
-                    if r.subject == s and r.predicate == p and r.object == o:
-                        r.last_used = today
-                        if r.expired:
-                            r.expired = None
-                        break
-            else:
-                relations.append(Relation(
-                    subject=s, predicate=p, object=o,
-                    created=today, last_used=today,
-                ))
-                existing.add(key)
-                created += 1
-
-        return relations, None
-
-    _locked_read_modify_write(path, _mutate)
-    return created
-
-
-def backfill_from_entries(entries: list, graph_path: Path) -> int:
-    """Scan entry raw_text for file/module mentions and generate relations.
-
-    For each entry, extracts file patterns (*.py, *.ts, etc.) from raw_text
-    and creates `applies_to` relations. Skips very short filenames.
-    Uses batch_add_relations for single-IO-cycle efficiency.
-
-    Args:
-        entries: List of EntryMetadata objects (from ddd_entry_lifecycle.parse_entries)
-        graph_path: Path to .knowledge-graph.yaml
-
-    Returns:
-        Number of new relations created.
-    """
-    triples: list[tuple[str, str, str]] = []
-
-    for entry in entries:
-        raw = entry.raw_text or entry.title
-        files_found = _FILE_PATTERN.findall(raw)
-        for fname in files_found:
-            if len(fname) < _MIN_FILE_NAME_LEN:
-                continue
-            basename = fname.split("/")[-1] if "/" in fname else fname
-            if len(basename) < _MIN_FILE_NAME_LEN:
-                continue
-            subject = entry.title[:60]
-            triples.append((subject, "applies_to", basename))
-
-    if not triples:
-        return 0
-    return batch_add_relations(graph_path, triples)
 
 
 # ── Locking ──────────────────────────────────────────────────────────────────

@@ -514,18 +514,6 @@ class AuditStore:
             flock_unlock(lock.fileno())
             lock.close()
 
-    def write_seals(self, seals: Mapping[str, Any]) -> None:
-        """Atomically replace derived seal metadata under the run lock."""
-        lock = self._locked()
-        try:
-            value = dict(seals)
-            value.setdefault("run_id", self.paths.run_id)
-            if value.get("run_id") != self.paths.run_id:
-                raise StoreError("seals belong to another run")
-            self._atomic_json(self.paths.seals, value)
-        finally:
-            flock_unlock(lock.fileno())
-            lock.close()
 
     def copy_to_session(self, session_id: str, event: Mapping[str, Any]) -> None:
         """Copy a validated answer event into the owning session audit stream."""

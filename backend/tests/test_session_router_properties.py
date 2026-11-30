@@ -19,10 +19,6 @@ from core.session_router import SessionRouter
 from tests.helpers import PROPERTY_SETTINGS
 
 
-
-
-
-
 def _make_router() -> SessionRouter:
     """Create a SessionRouter with mock dependencies."""
     mock_builder = MagicMock()
@@ -231,21 +227,6 @@ class TestRoutingBySessionID:
         """get_unit returns None for unknown session_id."""
         router = _make_router()
         assert router.get_unit("nonexistent") is None
-
-    def test_has_active_session_false_for_cold(self):
-        """has_active_session returns False for COLD units."""
-        router = _make_router()
-        router.get_or_create_unit("cold-session", "default")
-        assert not router.has_active_session("cold-session")
-
-    def test_has_active_session_true_for_idle(self):
-        """has_active_session returns True for IDLE units."""
-        router = _make_router()
-        unit = router.get_or_create_unit("idle-session", "default")
-        unit._transition(SessionState.IDLE)
-        unit._wrapper = MagicMock()
-        unit._client = MagicMock()
-        assert router.has_active_session("idle-session")
 
 
 # ---------------------------------------------------------------------------

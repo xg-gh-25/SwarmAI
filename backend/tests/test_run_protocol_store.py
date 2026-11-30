@@ -131,10 +131,3 @@ def test_session_copy_is_deduplicated_and_records_run(tmp_path):
         store.copy_to_session("../bad", event)
 
 
-def test_seals_replace_atomically_and_remain_run_bound(tmp_path):
-    store, _ = _store(tmp_path)
-    store.write_seals({"files": {"a": "1"}})
-    store.write_seals({"files": {"a": "2"}})
-    assert json.loads(store.paths.seals.read_text())["files"]["a"] == "2"
-    with pytest.raises(StoreError, match="another run"):
-        store.write_seals({"run_id": "run_other"})

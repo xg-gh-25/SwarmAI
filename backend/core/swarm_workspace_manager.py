@@ -1881,54 +1881,6 @@ class SwarmWorkspaceManager:
 
     # ── Context reading (backward compat) ────────────────────────────────
 
-    async def read_context_files(self, workspace_path: str) -> str:
-        """Read and combine context files from a workspace.
-
-        Reads the following files from the ContextFiles subdirectory for
-        backward compatibility:
-        - context.md: Main workspace context template
-        - compressed-context.md: Compressed context for long-term memory
-
-        The contents are combined with a separator between them.
-        Missing files are handled gracefully.
-
-        Args:
-            workspace_path: Path to the workspace root directory.
-
-        Returns:
-            Combined content of both context files as a single string.
-            Returns empty string if both files are missing or unreadable.
-        """
-        expanded_path = self.expand_path(workspace_path)
-        context_dir = Path(expanded_path) / "ContextFiles"
-
-        contents = []
-
-        context_path = context_dir / "context.md"
-        try:
-            context_content = await anyio.to_thread.run_sync(
-                lambda: context_path.read_text(encoding="utf-8")
-                if context_path.exists()
-                else ""
-            )
-            if context_content:
-                contents.append(context_content)
-        except Exception as e:
-            logger.warning("Failed to read context.md: %s", e)
-
-        compressed_context_path = context_dir / "compressed-context.md"
-        try:
-            compressed_content = await anyio.to_thread.run_sync(
-                lambda: compressed_context_path.read_text(encoding="utf-8")
-                if compressed_context_path.exists()
-                else ""
-            )
-            if compressed_content:
-                contents.append(compressed_content)
-        except Exception as e:
-            logger.warning("Failed to read compressed-context.md: %s", e)
-
-        return "\n\n---\n\n".join(contents) if contents else ""
 
     # ── Workspace lifecycle ──────────────────────────────────────────────
 

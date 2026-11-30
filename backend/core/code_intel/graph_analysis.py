@@ -42,15 +42,6 @@ _LOW_CONFIDENCE = 0.6
 _DEFAULT_TOP_N = 10
 
 
-def _module_of(node_id: str) -> str:
-    """2-level dir prefix of a ``file::symbol`` id (mirrors graph_store._mod_of)."""
-    fpath = node_id.split("::", 1)[0]
-    parts = fpath.split("/")
-    if len(parts) > 2:
-        return "/".join(parts[:2])
-    return parts[0] if parts else ""
-
-
 def _god_nodes(degree_rows: list[tuple], top_n: int = _DEFAULT_TOP_N) -> list[dict]:
     """Rank symbols by degree, excluding file-level hub nodes.
 

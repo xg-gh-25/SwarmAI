@@ -90,29 +90,8 @@ class TestW2TemporalWeightInScoring:
         stripped = _section_body_scores("zephyr quartz", sections, superseded_keys={"GUI01"})
         assert stripped.get("Guidelines", 0) == 0
 
-    def test_superseded_entry_scores_lower(self):
-        """An entry with superseded_by metadata should score lower."""
-        from core.memory_index import _entry_temporal_weight
-
-        # Active entry
-        active_weight = _entry_temporal_weight(
-            "- [KD01] 2026-04-01 Decision text\n"
-            "  <!-- valid_from: 2026-04-01 | superseded_by: null | confidence: high -->"
-        )
-        # Superseded entry
-        superseded_weight = _entry_temporal_weight(
-            "- [KD02] 2026-03-15 Old decision\n"
-            "  <!-- valid_from: 2026-03-15 | superseded_by: KD01 | confidence: high -->"
-        )
-
-        assert active_weight == pytest.approx(1.0)
-        assert superseded_weight == pytest.approx(0.1)
-        assert superseded_weight < active_weight
-
 
 # ── W3: distillation_hook adds valid_from ────────────────────────────
-
-
 
 
 # ── W4: memory_health uses mark_entry_superseded ─────────────────────

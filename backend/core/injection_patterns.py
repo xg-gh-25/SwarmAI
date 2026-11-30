@@ -117,27 +117,3 @@ def scan_text(text: object, *, sentence_split: bool = False) -> Optional[str]:
     return None
 
 
-def scan_fields(
-    fields: dict[str, object], *, sentence_split_fields: tuple[str, ...] = ()
-) -> dict[str, str]:
-    """Scan a dict of {field_name: value}; return {field_name: matched_pattern_name}
-    for every field whose value matches an injection pattern.
-
-    ``sentence_split_fields`` names the fields (if any) to scan with sentence
-    splitting on (the live-LLM-fed ones). Empty result == clean. Values may be str
-    or list[str] (list items are scanned individually).
-    """
-    hits: dict[str, str] = {}
-    for name, value in fields.items():
-        ss = name in sentence_split_fields
-        if isinstance(value, list):
-            for item in value:
-                m = scan_text(item, sentence_split=ss)
-                if m:
-                    hits[name] = m
-                    break
-        else:
-            m = scan_text(value, sentence_split=ss)
-            if m:
-                hits[name] = m
-    return hits

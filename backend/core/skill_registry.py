@@ -142,20 +142,6 @@ def derive_category(
     return _SKILL_TO_CATEGORY.get(name, DEFAULT_CATEGORY)
 
 
-# Module-level singleton cache: skills_dir (str) → SkillRegistry instance.
-# Avoids re-creating the registry (and re-scanning the directory) on every
-# prompt build.  Same pattern as _session_recall_cache in memory_index.py.
-_registry_cache: dict[str, "SkillRegistry"] = {}
-
-
-def _get_skill_registry(skills_dir: Path) -> "SkillRegistry":
-    """Return a cached SkillRegistry for the given skills directory."""
-    key = str(skills_dir)
-    if key not in _registry_cache:
-        _registry_cache[key] = SkillRegistry(skills_dir)
-    return _registry_cache[key]
-
-
 class SkillRegistry:
     """Scans skills directory and generates a compact markdown registry."""
 

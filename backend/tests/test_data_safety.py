@@ -31,7 +31,6 @@ from core.data_safety import (
     is_corruption_error,
     write_recovery_marker,
     read_recovery_marker,
-    clear_recovery_marker,
 )
 import sqlite3
 
@@ -386,13 +385,6 @@ def test_recovery_marker_prunes_resolved_on_write(tmp_path):
 
 
 def test_recovery_marker_absent_returns_none(tmp_path):
-    assert read_recovery_marker(tmp_path) is None
-
-
-def test_recovery_marker_clear(tmp_path):
-    write_recovery_marker(tmp_path, isolated_path=tmp_path / "x", reason="r")
-    assert read_recovery_marker(tmp_path) is not None
-    clear_recovery_marker(tmp_path)
     assert read_recovery_marker(tmp_path) is None
 
 

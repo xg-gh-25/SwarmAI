@@ -127,11 +127,9 @@ def test_no_run_session_may_write_code_in_a_main_checkout(tmp_path, monkeypatch)
     repo = tmp_path / "proj"
     repo.mkdir()
     _git(repo, "init", "-q")
-    from core import security_hooks
     monkeypatch.setattr(run_worktree, "run_for_path", lambda p: None)
     # make the repo look like a workspace project's code repo: old rule 4 denied exactly this
     monkeypatch.setattr(run_worktree, "repo_for_write", lambda p, root: repo, raising=False)
-    monkeypatch.setattr(security_hooks, "_project_for_repo", lambda root: "Proj", raising=False)
     v = wg.judge({"tool_name": "Write", "tool_input": {"file_path": str(repo / "a.py")},
                   "cwd": str(repo)}, None, no_run=wg._NoRun(None))
     assert v is None

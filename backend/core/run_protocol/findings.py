@@ -126,22 +126,6 @@ _OLD_LABELS = frozenset({"assert_fail", "pass", "error", "timeout", "skip"})
 _OLD_INVALID = {"error": "old_error", "timeout": "old_timeout", "skip": "old_skip"}
 
 
-def proof_verdict(old: list[str], new: str | None) -> tuple[str, str]:
-    old = list(old or [])
-    if any(value not in _OLD_LABELS for value in old):
-        raise FindingError("unknown snapshot outcome")
-    for value in old:
-        if value in _OLD_INVALID:
-            return "invalid", _OLD_INVALID[value]
-    if "pass" in old:
-        return ("invalid", "old_flaky") if "assert_fail" in old else ("invalid", "old_pass")
-    if len(old) < 2:
-        return "pending", "pending_old"
-    if new is None:
-        return "pending", "pending_new"
-    return ("valid", "proven") if new == "pass" else ("invalid", "new_not_pass")
-
-
 def _occurrence(event: Mapping[str, Any]) -> dict[str, Any]:
     payload = event["payload"]
     if payload["finding_kind"] not in KINDS:

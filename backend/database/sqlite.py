@@ -1130,27 +1130,6 @@ class SQLiteMessagesTable(SQLiteTable[T], Generic[T]):
             await conn.commit()
             return cursor.rowcount
 
-    async def delete_last_user_message(self, session_id: str) -> bool:
-        """Delete the most recent user message for a session.
-
-        Used to clean up orphaned messages when SessionBusyError is raised
-        after the user message was already persisted but before it was sent
-        to the agent.
-
-        Returns True if a message was deleted, False if no user message found.
-        """
-        async with self._get_connection() as conn:
-            # Find the rowid of the most recent user message
-            cursor = await conn.execute(
-                f"DELETE FROM {self.table_name} WHERE rowid = ("
-                f"  SELECT rowid FROM {self.table_name}"
-                f"  WHERE session_id = ? AND role = 'user'"
-                f"  ORDER BY created_at DESC LIMIT 1"
-                f")",
-                (session_id,),
-            )
-            await conn.commit()
-            return cursor.rowcount > 0
 
     async def count_by_session(self, session_id: str) -> int:
         """Count messages for a session without loading them into memory."""
@@ -1535,17 +1514,6 @@ class WorkspaceScopedTable(SQLiteTable[T], Generic[T]):
                 rows = await cursor.fetchall()
                 return [self._row_to_dict(row) for row in rows]
 
-    async def count_by_workspace_and_filter(self, workspace_id: str, filter_value: str) -> int:
-        """Count items by workspace and filter_field value."""
-        if not self.filter_field:
-            raise ValueError(f"filter_field not set for {self.__class__.__name__}")
-        async with self._get_connection() as conn:
-            async with conn.execute(
-                f"SELECT COUNT(*) FROM {self.table_name} WHERE workspace_id = ? AND {self.filter_field} = ?",
-                (workspace_id, filter_value)
-            ) as cursor:
-                row = await cursor.fetchone()
-                return row[0] if row else 0
 
     async def delete_by_workspace(self, workspace_id: str) -> int:
         """Delete all items for a workspace. Returns count of deleted items."""
@@ -1765,17 +1733,6 @@ class SQLiteWorkspaceAuditLogTable(SQLiteTable[T], Generic[T]):
                 row = await cursor.fetchone()
                 return row[0] if row else 0
 
-    async def list_by_entity(self, entity_type: str, entity_id: str) -> list[T]:
-        """List audit log entries for a specific entity."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE entity_type = ? AND entity_id = ? ORDER BY changed_at DESC",
-                (entity_type, entity_id)
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
 
 class SQLiteChatThreadsTable(SQLiteTable[T], Generic[T]):
     """Specialized SQLite table for Chat Threads with workspace and project filtering.
@@ -1906,28 +1863,6 @@ class SQLiteChatThreadsTable(SQLiteTable[T], Generic[T]):
                 row = await cur.fetchone()
                 return row[0] if row else -1
 
-    async def list_by_task(self, task_id: str) -> list[T]:
-        """List all chat threads for a task."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE task_id = ? ORDER BY updated_at DESC",
-                (task_id,)
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
-    async def list_by_todo(self, todo_id: str) -> list[T]:
-        """List all chat threads for a todo."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE todo_id = ? ORDER BY updated_at DESC",
-                (todo_id,)
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
 
 class SQLiteThreadSummariesTable(SQLiteTable[T], Generic[T]):
     """Specialized SQLite table for Thread Summaries.
@@ -1971,16 +1906,6 @@ class SQLiteThreadSummariesTable(SQLiteTable[T], Generic[T]):
             await conn.commit()
         return item
 
-    async def get_by_thread(self, thread_id: str) -> Optional[T]:
-        """Get the summary for a thread."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 1",
-                (thread_id,)
-            ) as cursor:
-                row = await cursor.fetchone()
-                return self._row_to_dict(row) if row else None
 
     async def delete_by_thread(self, thread_id: str) -> int:
         """Delete all summaries for a thread."""
@@ -2018,16 +1943,6 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
             await conn.commit()
         return item
 
-    async def list_by_thread(self, thread_id: str) -> list[T]:
-        """List all messages for a thread, ordered by creation time."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE thread_id = ? ORDER BY created_at ASC",
-                (thread_id,)
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
 
     async def delete_by_thread(self, thread_id: str) -> int:
         """Delete all messages for a thread."""

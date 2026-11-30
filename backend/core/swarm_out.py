@@ -330,38 +330,6 @@ def _held_refusal(name: str) -> SwarmOutError:
                          "version; send it to another Hive, or when that run ends")
 
 
-async def _held_names(held: frozenset) -> frozenset:
-    """The names of the Hives whose ids are in *held*; empty when there are none or the
-    store cannot be read. Not on the dispatch path: placement reads a Hive's id and name
-    from its offer (core/carriers/placement), and opening a held Hive is refused
-    (core/carriers/ec2 ``instance_up``, ``Ec2Location.open_run``)."""
-    if not held:
-        return frozenset()
-    try:
-        return frozenset(str(h["name"]) for h in (await hives())["hives"] if str(h["id"]) in held)
-    except Exception as e:  # noqa: BLE001 — see the docstring
-        logger.warning("swarm_out: reading the Hives' names failed (%s)", type(e).__name__)
-        return frozenset()
-
-
-def pick_stopped(hives: list[dict[str, Any]], open_runs: Optional[dict[str, int]] = None,
-                 exclude: frozenset = frozenset()) -> Optional[str]:
-    """Not on the dispatch path: since the dispatch layer, placement chooses
-    (core/carriers/placement ``place``, a stopped Hive only when its last probe found it
-    able, D5); kept with its tests until they move. The stopped Hive a task with no Hive
-    named started, when no Hive is running at all (``pick_hive`` found none): the fewest of this Host's runs still open there, then the
-    name. None when a Hive is running (one that cannot take the task is not a reason to
-    start another) or none is stopped. ``exclude``: names (or ids) not to choose (another
-    Swarm Run holds the task's Brain there)."""
-    if any(h.get("status") == "running" for h in hives):
-        return None
-    held = open_runs or {}
-    stopped = sorted((h for h in hives if h.get("status") == "stopped"
-                      and str(h.get("name")) not in exclude and str(h.get("id")) not in exclude),
-                     key=lambda h: (held.get(str(h.get("name")), 0), str(h.get("name"))))
-    return str(stopped[0]["name"]) if stopped else None
-
-
 def _state_dir() -> Path:
     from config import get_app_data_dir
     d = Path(get_app_data_dir()) / "state" / "swarm-out"

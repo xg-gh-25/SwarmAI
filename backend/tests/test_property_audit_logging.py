@@ -17,15 +17,11 @@ from database import db
 from core.audit_manager import audit_manager
 from schemas.workspace_config import (
     AuditLogEntry,
-    AuditLogCreate,
     ChangeType,
     EntityType,
 )
 from tests.helpers import ensure_default_workspace
 from tests.helpers import PROPERTY_SETTINGS
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -210,41 +206,3 @@ class TestAuditLogEntryCreation:
             assert isinstance(e, AuditLogEntry)
             assert e.workspace_id == ws_id
 
-    @given(
-        change_type=change_type_strategy,
-        entity_type=entity_type_strategy,
-        entity_id=entity_id_strategy,
-        changed_by=changed_by_strategy,
-    )
-    @PROPERTY_SETTINGS
-    @pytest.mark.asyncio
-    async def test_log_change_from_model_creates_entry(
-        self,
-        change_type: ChangeType,
-        entity_type: EntityType,
-        entity_id: str,
-        changed_by: str,
-    ):
-        """log_change_from_model produces the same result as log_change.
-
-        **Validates: Requirements 25.1, 25.2**
-        """
-        ws_id = await ensure_default_workspace()
-
-        data = AuditLogCreate(
-            workspace_id=ws_id,
-            change_type=change_type,
-            entity_type=entity_type,
-            entity_id=entity_id,
-            changed_by=changed_by,
-        )
-
-        entry = await audit_manager.log_change_from_model(data)
-
-        assert isinstance(entry, AuditLogEntry)
-        assert entry.workspace_id == ws_id
-        assert entry.change_type == change_type
-        assert entry.entity_type == entity_type
-        assert entry.entity_id == entity_id
-        assert entry.changed_by == changed_by
-        assert isinstance(entry.changed_at, datetime)

@@ -81,8 +81,9 @@ def test_boot_corruption_surfaces_in_attention_end_to_end(tmp_path, _seed, monke
     # --- MUTATION PROOF (non-vacuity): remove the marker (simulate reverting the
     # main.py write side) → the attention item MUST vanish. If it stayed, the test
     # would be asserting on something other than the real seam. ---
-    from core.data_safety import clear_recovery_marker
-    clear_recovery_marker(app_data)
+    from pathlib import Path
+    from core.data_safety import RECOVERY_MARKER_NAME
+    (Path(app_data) / RECOVERY_MARKER_NAME).unlink()
     result_after = aa.collect(tmp_path)
     assert [it for it in result_after.items if it.source == "db_recovery"] == [], (
         "without the marker (reverted write side) the item must disappear — proves "

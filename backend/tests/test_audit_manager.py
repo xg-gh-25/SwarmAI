@@ -17,7 +17,6 @@ import pytest
 from core.audit_manager import AuditManager, audit_manager
 from database import db
 from schemas.workspace_config import (
-    AuditLogCreate,
     AuditLogEntry,
     ChangeType,
     EntityType,
@@ -175,28 +174,6 @@ class TestLogChange:
 # Tests: log_change_from_model
 # ---------------------------------------------------------------------------
 
-class TestLogChangeFromModel:
-    """Tests for AuditManager.log_change_from_model method."""
-
-    @pytest.mark.asyncio
-    async def test_create_from_pydantic_model(self, manager, workspace):
-        """Create an audit entry from an AuditLogCreate model."""
-        data = AuditLogCreate(
-            workspace_id=workspace["id"],
-            change_type=ChangeType.ENABLED,
-            entity_type=EntityType.SKILL,
-            entity_id="skill-model",
-            old_value=None,
-            new_value=json.dumps({"enabled": True}),
-            changed_by="model-user",
-        )
-
-        entry = await manager.log_change_from_model(data)
-
-        assert isinstance(entry, AuditLogEntry)
-        assert entry.entity_id == "skill-model"
-        assert entry.changed_by == "model-user"
-
 
 # ---------------------------------------------------------------------------
 # Tests: get_audit_log (pagination)
@@ -290,46 +267,6 @@ class TestGetAuditLog:
 # ---------------------------------------------------------------------------
 # Tests: get_audit_log_by_entity
 # ---------------------------------------------------------------------------
-
-class TestGetAuditLogByEntity:
-    """Tests for AuditManager.get_audit_log_by_entity method."""
-
-    @pytest.mark.asyncio
-    async def test_filter_by_entity(self, manager, workspace):
-        """Returns only entries matching the entity type and ID."""
-        await manager.log_change(
-            workspace_id=workspace["id"],
-            change_type=ChangeType.ENABLED,
-            entity_type=EntityType.SKILL,
-            entity_id="target-skill",
-        )
-        await manager.log_change(
-            workspace_id=workspace["id"],
-            change_type=ChangeType.DISABLED,
-            entity_type=EntityType.SKILL,
-            entity_id="target-skill",
-        )
-        await manager.log_change(
-            workspace_id=workspace["id"],
-            change_type=ChangeType.ENABLED,
-            entity_type=EntityType.MCP,
-            entity_id="other-mcp",
-        )
-
-        entries = await manager.get_audit_log_by_entity(
-            EntityType.SKILL, "target-skill"
-        )
-        assert len(entries) == 2
-        assert all(e.entity_id == "target-skill" for e in entries)
-        assert all(e.entity_type == EntityType.SKILL for e in entries)
-
-    @pytest.mark.asyncio
-    async def test_empty_result_for_unknown_entity(self, manager, workspace):
-        """Returns empty list for non-existent entity."""
-        entries = await manager.get_audit_log_by_entity(
-            EntityType.SKILL, "nonexistent"
-        )
-        assert entries == []
 
 
 # ---------------------------------------------------------------------------

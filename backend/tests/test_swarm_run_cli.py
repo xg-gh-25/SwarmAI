@@ -532,7 +532,6 @@ def test_report_lists_a_child_whose_event_was_never_written(run):
         [("so_000000000077", "W2", "h2", "open")]
 
 
-
 # ── the second review's fixes (impl §5: Q, U) ───────────────────────────────
 
 def test_a_package_is_marked_sent_before_it_goes_and_the_plan_keeps_it(run, monkeypatch):
@@ -600,22 +599,6 @@ def test_the_runs_snapshot_commits_need_no_git_identity(tmp_path):
     tree = _g(repo, "rev-parse", "HEAD^{tree}")
     sha = child_merge._commit(repo, tree, head, "snapshot")
     assert _g(repo, "log", "-1", "--format=%an <%ae>", sha) == "swarm-run <run@swarm.local>"
-
-
-def test_a_runs_review_snapshot_needs_no_git_identity_either(tmp_path):
-    """The run's review snapshot (run_worktree.snapshot_commit) is one of its own commits
-    too: on a Hive without a git identity a child pipeline run reaches REVIEW."""
-    from core import run_worktree as rw
-    repo = tmp_path / "r"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
-    (repo / "a.txt").write_text("a\n")
-    _g(repo, "add", "-A")
-    _g(repo, "commit", "-qm", "init")
-    _g(repo, "config", "user.useConfigOnly", "true")
-    (repo / "a.txt").write_text("b\n")
-    snap = rw.snapshot_commit(repo, "run_0123456789ab", "r1")
-    assert _g(repo, "log", "-1", "--format=%an <%ae>", snap["sha"]) == "swarm-run <run@swarm.local>"
 
 
 def test_watched_reads_the_child_dispatch_call_only():

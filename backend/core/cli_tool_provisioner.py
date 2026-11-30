@@ -1,28 +1,22 @@
-"""CLI Tool Provisioner — ensures required CLI tools are available.
+"""CLI Tool Provisioner — reports which required CLI tools are available.
 
-Reads required-cli-tools.json from the resources directory and checks/installs
-missing tools using the appropriate package manager (Homebrew on macOS,
-apt on Linux).
+Reads required-cli-tools.json from the resources directory and checks each tool
+with ``shutil.which``. It installs nothing.
 
 Called during initialization as a non-fatal step. Missing tools are logged
-but do not block startup. Installation requires user consent or auto_approve
-configuration.
+but do not block startup.
 
-Architecture:
-  required-cli-tools.json (product-level registry)
-      ↓
-  cli_tool_provisioner.py (this module — check/install logic)
-      ↓
-  initialization_manager.py (calls provision_cli_tools() during refresh)
+Key public symbols:
+- ``load_registry``   — the tools listed in required-cli-tools.json
+- ``check_tool``      — whether one tool is on PATH
+- ``check_all_tools`` — the check result for every listed tool
+  (called by initialization_manager.py)
 """
 import json
 import logging
-import platform
 import shutil
-import subprocess
 import sys
 from pathlib import Path
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -32,24 +26,6 @@ if getattr(sys, "frozen", False):
 else:
     _RESOURCES_DIR = Path(__file__).resolve().parent.parent.parent / "desktop" / "resources"
 REGISTRY_FILE = _RESOURCES_DIR / "required-cli-tools.json"
-
-
-def _detect_package_manager() -> Optional[str]:
-    """Detect the system package manager.
-
-    Returns:
-        'brew' on macOS with Homebrew, 'apt' on Debian/Ubuntu, or None.
-    """
-    system = platform.system()
-    if system == "Darwin":
-        if shutil.which("brew"):
-            return "brew"
-        return None
-    elif system == "Linux":
-        if shutil.which("apt-get"):
-            return "apt"
-        return None
-    return None
 
 
 def load_registry() -> list[dict]:
@@ -106,60 +82,5 @@ def check_all_tools() -> dict:
         "missing": missing,
         "total": len(registry),
     }
-
-
-def install_tool(tool: dict, pkg_manager: str) -> bool:
-    """Install a single CLI tool using the detected package manager.
-
-    Args:
-        tool: Tool definition from registry.
-        pkg_manager: 'brew' or 'apt'.
-
-    Returns:
-        True if installation succeeded, False otherwise.
-    """
-    install_config = tool.get("install", {})
-    package_name = install_config.get(pkg_manager)
-
-    if not package_name:
-        logger.warning(
-            "No %s package defined for tool '%s', skipping",
-            pkg_manager, tool["id"]
-        )
-        return False
-
-    try:
-        if pkg_manager == "brew":
-            cmd = ["brew", "install", package_name]
-        elif pkg_manager == "apt":
-            cmd = ["sudo", "apt-get", "install", "-y", package_name]
-        else:
-            logger.error("Unsupported package manager: %s", pkg_manager)
-            return False
-
-        logger.info("Installing %s via %s: %s", tool["id"], pkg_manager, " ".join(cmd))
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=300,  # 5 minute timeout per tool
-        )
-
-        if result.returncode == 0:
-            logger.info("Successfully installed %s", tool["id"])
-            return True
-        else:
-            logger.error(
-                "Failed to install %s (exit %d): %s",
-                tool["id"], result.returncode, result.stderr[:500]
-            )
-            return False
-
-    except subprocess.TimeoutExpired:
-        logger.error("Installation of %s timed out after 300s", tool["id"])
-        return False
-    except Exception as e:
-        logger.error("Error installing %s: %s", tool["id"], e)
-        return False
 
 

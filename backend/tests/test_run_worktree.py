@@ -449,14 +449,6 @@ def test_sync_recovers_from_aborted_rebase(env):
     assert ei.value.code == "conflict"
 
 
-def test_landed_already_detects_merge_without_record(env):
-    e = rw.create(RUN, "swarmai", env["main"])
-    wt = rw.wt_path(RUN, "swarmai")
-    (wt / "a.py").write_text("a = 2\n")
-    _g(wt, "commit", "-qam", "n")
-    n = _g(wt, "rev-parse", "HEAD")
-    _g(env["main"], "merge", "-q", "--ff-only", n)
-    assert rw.landed_already(RUN, e, env["main"]) == n
 
 
 def test_sweep_leaves_run_of_active_owner(env):

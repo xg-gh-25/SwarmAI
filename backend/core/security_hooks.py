@@ -7030,20 +7030,6 @@ def create_audit_marker_write_gate(session_context: dict[str, Any]):
     return audit_marker_write_gate
 
 
-def _project_for_repo(root: str) -> str:
-    """Name of the workspace project for repo *root*: the Projects/<P> directory whose
-    name equals the repo directory name case-insensitively (swarmai → SwarmAI), else
-    the placeholder "<project>"."""
-    want = os.path.basename(root.rstrip(os.sep)).lower()
-    try:
-        for name in sorted(os.listdir(os.path.join(_pipeline_runs_root(), "Projects"))):
-            if name.lower() == want:
-                return name
-    except OSError:
-        pass
-    return "<project>"
-
-
 # ---------------------------------------------------------------------------
 # bash-syntax guard — hang prevention via parse-check (PreToolUse, Bash)
 # ---------------------------------------------------------------------------

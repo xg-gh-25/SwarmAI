@@ -62,20 +62,6 @@ from core.credential_patterns import (  # noqa: F401  (re-exported: tscc + tests
 )
 
 
-def redact_exfiltration_urls(text: str) -> str:
-    """Redact the credentials URLs carry (a ``user:pass@`` password, any scheme, and the
-    value of a credential parameter such as ``?token=…`` or ``X-Amz-Signature=…``).
-
-    Only the credential values are replaced; the rest of the URL stays, so a reader
-    sees which link it was while the link no longer works. A plain URL (docs link,
-    repo link) is left intact, matching the C041 concern (exfiltration of a secret
-    via a link), not link-stripping in general.
-    """
-    if not text:
-        return text
-    return _URL_CREDENTIAL.sub(_REDACTED, text)
-
-
 def redact_text(text: str) -> str:
     """One-shot egress redaction: credentials + exfiltration URLs.
 

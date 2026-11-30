@@ -410,17 +410,6 @@ class SessionRecall:
             })
         return result
 
-    def recall_about(self, topic: str, max_sessions: int = 3, budget_chars: int = 3000,
-                     exclude_session_id: str | None = None) -> str:
-        """Search + format as readable text for system prompt injection.
-
-        Returns empty string if no matches found. The text of
-        ``recall_about_hits`` joined, one block per session.
-        """
-        hits = self.recall_about_hits(topic, max_sessions=max_sessions,
-                                      budget_chars=budget_chars,
-                                      exclude_session_id=exclude_session_id)
-        return "\n\n".join(h["text"] for h in hits)
 
     def recall_about_hits(self, topic: str, max_sessions: int = 3, budget_chars: int = 3000,
                           exclude_session_id: str | None = None,

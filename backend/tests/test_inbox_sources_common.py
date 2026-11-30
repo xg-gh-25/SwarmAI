@@ -23,14 +23,14 @@ from tests import test_inbox_source_slack as slack_t
 from tests.inbox_source_fakes import FakeImap
 
 
+
 def test_builtin_registers_all_kinds():
-    import core.inbox.sources.builtin as builtin
+    import core.inbox.sources.builtin  # noqa: F401 - importing it registers every kind
     from core.inbox.feeds import ADAPTER_MAP
 
-    kinds = set(builtin.ensure_registered())
+    kinds = set(registered_kinds())
     assert {"slack", "mail", "github"} <= kinds
     assert {f"feed:{t.value}" for t in ADAPTER_MAP} <= kinds
-    assert set(registered_kinds()) >= kinds
 
 
 def _spy(source):
@@ -178,7 +178,6 @@ def test_keychain_secret_goes_on_stdin_never_argv(monkeypatch):
     assert "xoxp-secret-value" in stdin and not any("xoxp" in a for a in argv)  # pragma: allowlist secret
 
 
-
 def test_auth_detection_reads_401_only_as_a_status():
     from core.inbox.sources.common import looks_like_auth_failure
 
@@ -199,7 +198,6 @@ def test_a_closing_tag_inside_the_wrapped_data_does_not_cut_it():
     }
 
 
-
 def test_a_tool_without_an_argument_list_takes_no_arguments():
     gate = ToolGate("t", frozenset({"listed", "unlisted"}), allowed_args={"listed": frozenset({"x"})})
     gate.check("listed", {"x": 1})
@@ -207,7 +205,6 @@ def test_a_tool_without_an_argument_list_takes_no_arguments():
     with pytest.raises(ReadToolRefused):
         gate.check("unlisted", {"markAs": "read"})
     ToolGate("plain", frozenset({"op"})).check("op", {"any": 1})  # a gate without lists checks names only
-
 
 
 def test_a_source_family_must_list_the_arguments_of_every_tool():

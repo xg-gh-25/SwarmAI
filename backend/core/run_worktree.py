@@ -688,21 +688,6 @@ def snapshot_ref(run_id: str, label: str) -> str:
     return f"{SNAPSHOT_REF_PREFIX}{run_id}/{label}"
 
 
-def snapshot_commit(wt: "str | Path", run_id: str, label: str) -> dict:
-    """Freeze the run's change set ``T`` into a commit whose parent is the worktree's
-    HEAD, and point ``refs/swarm/snapshots/<run_id>/<label>`` at it. Read-only for the
-    worktree: ``change_tree`` works on a private index copy, so the worktree's index,
-    files and branch are untouched. Untracked files are not part of ``T`` (§6.2).
-    Returns ``{"sha", "tree", "base", "ref"}``."""
-    ref = snapshot_ref(run_id, label)
-    head = _rev(wt, "HEAD")
-    tree = change_tree(wt, run_id)
-    sha = _out(wt, "commit-tree", tree, "-p", head, "-m",
-               f"swarm snapshot {run_id} {label}", env=RUN_SNAPSHOT_ID).strip()
-    _out(wt, "update-ref", ref, sha)
-    return {"sha": sha, "tree": tree, "base": head, "ref": ref}
-
-
 def change_patch_id(wt: "str | Path", base: str, tree: str) -> str:
     """The stable patch-id of the change *base* -> *tree* ("" for no change). Two change
     sets with the same patch-id carry the same edits, also on different bases: a rebase
@@ -836,23 +821,6 @@ def restore_invariant(run_id: str, entry: dict, wt: Path) -> bool:
     _out(wt, "reset", "-q", "--soft", base)
     logger.warning("run %s: recovered an interrupted sync (HEAD back to base)", run_id)
     return True
-
-
-def landed_already(run_id: str, entry: dict, main: "str | Path") -> "str | None":
-    """The final commit N when a landing merged into main but run.json was never
-    updated (crash between merge and record): HEAD == N, N^ == base, N reachable from
-    the integration branch. None otherwise."""
-    try:
-        wt = wt_path(run_id, entry["repo_name"])
-        head = _rev(wt, "HEAD")
-        if head == entry.get("base") or _rev(wt, "HEAD^") != entry.get("base"):
-            return None
-        if git(main, "merge-base", "--is-ancestor", head,
-               entry["integration_branch"]).returncode == 0:
-            return head
-    except (WorktreeError, KeyError):
-        return None
-    return None
 
 
 def _overwritten_list(err: str) -> "list[str]":

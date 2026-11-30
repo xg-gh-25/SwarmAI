@@ -295,37 +295,6 @@ class TestSSMLWrapping:
         result = _wrap_english_terms("这是一段纯中文")
         assert "<lang" not in result
 
-    def test_to_ssml_chinese_with_english(self):
-        """Chinese text with English → SSML output."""
-        from core.voice_synthesize import _to_ssml
-        ssml, text_type = _to_ssml("调用API接口", "zh-CN")
-        assert text_type == "ssml"
-        assert ssml.startswith("<speak>")
-        assert ssml.endswith("</speak>")
-        assert '<lang xml:lang="en-US">API</lang>' in ssml
-
-    def test_to_ssml_english_stays_plain(self):
-        """English text stays as plain text — no SSML needed."""
-        from core.voice_synthesize import _to_ssml
-        text, text_type = _to_ssml("Hello world API", "en-US")
-        assert text_type == "text"
-        assert text == "Hello world API"
-
-    def test_to_ssml_pure_chinese_stays_plain(self):
-        """Pure Chinese text without English terms stays as plain text."""
-        from core.voice_synthesize import _to_ssml
-        text, text_type = _to_ssml("这是纯中文内容", "zh-CN")
-        assert text_type == "text"
-
-    def test_to_ssml_escapes_xml_special_chars(self):
-        """XML special chars (&, <, >) are escaped before SSML tags are inserted."""
-        from core.voice_synthesize import _to_ssml
-        ssml, text_type = _to_ssml("用API处理a<b>c的数据", "zh-CN")
-        assert text_type == "ssml"
-        assert "&lt;" in ssml  # < was escaped
-        assert "&gt;" in ssml  # > was escaped
-        # The SSML <lang> tags are NOT escaped (they're our tags)
-        assert '<lang xml:lang="en-US">API</lang>' in ssml
 
     @pytest.mark.asyncio
     async def test_synthesize_chinese_uses_ssml(self):

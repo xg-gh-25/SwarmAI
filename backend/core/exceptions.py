@@ -156,16 +156,6 @@ class ResourceExhaustedException(ServiceUnavailableException):
     suggested_action = "Close idle chat tabs to free memory, or wait a moment and try again."
 
 
-# Agent Execution Errors (500)
-class AgentExecutionException(AppException):
-    """Raised when agent execution fails."""
-
-    code = "AGENT_EXECUTION_ERROR"
-    message = "Agent execution failed"
-    status_code = 500
-    suggested_action = "Please try again or contact support"
-
-
 class SessionBusyError(ConflictException):
     """Raised when a new send() arrives while the session is actively streaming.
 

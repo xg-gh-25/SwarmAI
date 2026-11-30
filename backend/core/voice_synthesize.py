@@ -138,41 +138,6 @@ def _wrap_english_terms(text: str) -> str:
     return _EN_TERM_RE.sub(_wrap, text)
 
 
-def _to_ssml(text: str, language: str) -> tuple[str, str]:
-    """Convert text to SSML if the language benefits from it.
-
-    Returns (text_or_ssml, text_type) where text_type is "ssml" or "text".
-    Only CJK languages get SSML wrapping — English/European languages already
-    pronounce English terms correctly.
-    """
-    if language not in _CJK_LANGUAGES:
-        return text, "text"
-
-    # Wrap English terms FIRST on clean text (before any escaping).
-    wrapped = _wrap_english_terms(text)
-
-    # Only emit SSML if we actually inserted <lang> tags
-    if wrapped == text:
-        return text, "text"
-
-    # Escape XML specials in the non-tag portions only.
-    # Split on our <lang ...>...</lang> tags, escape non-tag parts, rejoin.
-    _LANG_TAG = re.compile(r'(<lang xml:lang="en-US">.*?</lang>)')
-    parts = _LANG_TAG.split(wrapped)
-    escaped_parts = []
-    for part in parts:
-        if part.startswith("<lang"):
-            # Our SSML tag — don't escape
-            escaped_parts.append(part)
-        else:
-            # User text — escape XML specials
-            escaped_parts.append(
-                part.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            )
-
-    return f"<speak>{''.join(escaped_parts)}</speak>", "ssml"
-
-
 # ---------------------------------------------------------------------------
 # Engine-aware SSML strategy
 # ---------------------------------------------------------------------------

@@ -8,9 +8,5 @@ import: ``import core.inbox.sources.builtin``. Kinds: ``slack``, ``mail``, ``git
 from __future__ import annotations
 
 from core.inbox.sources import feeds, github, mail, slack  # noqa: F401 - imported to register
-from core.inbox.sources.base import registered_kinds
 
 
-def ensure_registered() -> list[str]:
-    """Every registered kind (the imports above did the registering)."""
-    return registered_kinds()

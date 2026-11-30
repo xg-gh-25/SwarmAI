@@ -2534,7 +2534,6 @@ _SEAL_TASKS: set = set()
 _SEAL_LOCKS: dict = {}
 
 
-
 #: the keys a system turn's sender may record on its user row (the Swarm Out wake's)
 SYSTEM_ROW_KEYS = ("origin", "wake")
 
@@ -3376,10 +3375,6 @@ class SessionRouter:
                 n += 1
         return n
 
-    def has_active_session(self, session_id: str) -> bool:
-        """Check if a session has an alive subprocess."""
-        unit = self._units.get(session_id)
-        return unit is not None and unit.is_alive
 
     # ── Slot management ───────────────────────────────────────────
 
@@ -6805,7 +6800,6 @@ class SessionRouter:
         if alive:
             logger.info("session_router.disconnect_all: closed %d units in %.0f ms",
                         len(alive), (time.perf_counter() - t0) * 1000)
-
 
 
 # G3 Shadow Recall REMOVED — recall is live, shadow validation no longer needed.

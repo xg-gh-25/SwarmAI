@@ -209,23 +209,6 @@ def test_max_sessions_limit(db_path: Path, recall: SessionRecall):
 # recall_about formatting
 # ---------------------------------------------------------------------------
 
-def test_recall_about_format(db_path: Path, recall: SessionRecall):
-    """Returns readable markdown with session headers."""
-    _insert_message(db_path, "sess-fmt", "user", "How to debug pytest failures?",
-                   created_at="2026-04-08T10:00:00")
-    _insert_message(db_path, "sess-fmt", "assistant", "Use pytest -v for verbose output",
-                   created_at="2026-04-08T10:01:00")
-
-    text = recall.recall_about("pytest")
-    assert "**2026-04-08 · session sess-fmt**" in text
-    assert "pytest" in text.lower()
-
-
-def test_recall_about_empty(recall: SessionRecall):
-    """No matches should return empty string."""
-    text = recall.recall_about("nonexistent_xyz_99999")
-    assert text == ""
-
 
 # ---------------------------------------------------------------------------
 # Root-1 SSOT Phase 2 — pending (sent=0) messages must NEVER surface in recall
@@ -348,15 +331,3 @@ def test_search_excludes_the_asking_session(db_path: Path, recall: SessionRecall
     assert ids == {"sess-old"}
 
 
-def test_recall_about_renders_text_not_stored_json(db_path: Path, recall: SessionRecall):
-    """Stored content is a JSON block list; recall shows its words, and skips
-    rows with no text (tool results, thinking)."""
-    import json as _json
-    _insert_message(db_path, "sess-j", "user",
-                    _json.dumps([{"type": "text", "text": "why is pytest slow"}]))
-    _insert_message(db_path, "sess-j", "assistant",
-                    _json.dumps([{"type": "tool_result", "tool_use_id": "toolu_x",
-                                  "outcome": "pytest output"}]))
-    text = recall.recall_about("pytest")
-    assert "- User: why is pytest slow" in text
-    assert '"type"' not in text and "toolu_x" not in text

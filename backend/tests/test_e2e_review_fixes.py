@@ -27,7 +27,6 @@ class TestF1MemoryGuardBypass:
     """All MEMORY.md write paths must go through MemoryGuard sanitization."""
 
 
-
     def test_context_health_reports_resolved_threads_without_writing(self, tmp_path):
         """Resolved Open Threads are reported, never moved (CDF single writer):
         MEMORY.md is byte-identical after the retention pass."""
@@ -53,16 +52,6 @@ class TestF1MemoryGuardBypass:
         assert memory_path.read_text(encoding="utf-8") == content
         assert not hasattr(hook, "_archive_resolved_open_threads")
         assert all("Open Threads" not in f or "STALE" in f for f in findings)
-
-    def test_memory_health_remove_entry_sanitizes(self, tmp_path):
-        """memory_health write paths should have MemoryGuard integration."""
-        # Verify the _sanitize_memory_content helper exists and works
-        try:
-            from jobs.handlers.memory_health import _sanitize_memory_content
-            result = _sanitize_memory_content("Key: AKIAIOSFODNN7EXAMPLE")
-            assert "AKIAIOSFODNN7EXAMPLE" not in result
-        except ImportError:
-            pytest.skip("memory_health not yet updated")
 
 
 # ── F2: UserObserver output wired ────────────────────────────────────
@@ -115,35 +104,7 @@ class TestF3SkillCreatorToolRemoved:
 # ── F4: SkillRegistry singleton cache ────────────────────────────────
 
 
-class TestF4SkillRegistrySingleton:
-    """SkillRegistry should use module-level singleton cache."""
-
-    def test_get_skill_registry_returns_cached_instance(self, tmp_path):
-        """Multiple calls with same path return the same SkillRegistry."""
-        from core.skill_registry import _get_skill_registry
-
-        skills_dir = tmp_path / "skills"
-        skills_dir.mkdir()
-        r1 = _get_skill_registry(skills_dir)
-        r2 = _get_skill_registry(skills_dir)
-        assert r1 is r2
-
-    def test_different_paths_get_different_instances(self, tmp_path):
-        """Different skill dirs get different registry instances."""
-        from core.skill_registry import _get_skill_registry
-
-        dir1 = tmp_path / "skills1"
-        dir2 = tmp_path / "skills2"
-        dir1.mkdir()
-        dir2.mkdir()
-        r1 = _get_skill_registry(dir1)
-        r2 = _get_skill_registry(dir2)
-        assert r1 is not r2
-
-
 # ── F5: Transcript dir resolution ────────────────────────────────────
-
-
 
 
 # ── F6: SkillGuard at discovery time ─────────────────────────────────

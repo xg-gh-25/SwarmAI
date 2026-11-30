@@ -13,7 +13,6 @@ from __future__ import annotations
 from channels.egress_redactor import (
     StreamRedactor,
     redact_credentials,
-    redact_exfiltration_urls,
     redact_text,
 )
 from channels.base import OutboundMessage
@@ -63,17 +62,6 @@ def test_secret_assignment_keeps_key_redacts_value():
 
 
 # --- redact_exfiltration_urls: only credential-bearing URLs ------------------
-
-def test_url_with_embedded_credential_redacted():
-    src = "clone https://user:p4ssw0rd@github.com/x/y.git now"
-    out = redact_exfiltration_urls(src)
-    assert "p4ssw0rd" not in out
-
-
-def test_url_with_token_query_redacted():
-    src = "fetch https://api.example.com/data?token=SECRETVALUE123456 please"
-    out = redact_exfiltration_urls(src)
-    assert "SECRETVALUE123456" not in out
 
 
 # --- false-positive guard: legit content survives (pre-mortem: over-match) ---

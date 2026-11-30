@@ -385,41 +385,6 @@ class TestDailyGate:
 # DDD staleness
 # --------------------------------------------------------------------------
 
-class TestDDDStaleness:
-    def test_detects_stale_tech_md(self, hook, workspace):
-        """Flags TECH.md older than 14 days with recent commits."""
-        tech = workspace / "Projects" / "TestProject" / "TECH.md"
-        # Make TECH.md 20 days old
-        old_time = datetime.now().timestamp() - (20 * 86400)
-        os.utime(tech, (old_time, old_time))
-
-        # Add a recent commit mentioning the project name
-        result = subprocess.run(
-            ["git", "commit", "--allow-empty", "-m", "fix: TestProject update"],
-            cwd=workspace, capture_output=True, text=True,
-        )
-        assert result.returncode == 0, f"git commit failed: {result.stderr}"
-
-        # Verify the commit is findable
-        verify = subprocess.run(
-            ["git", "log", "--oneline", "--since=14 days ago",
-             "--grep", "TestProject", "--", "."],
-            cwd=workspace, capture_output=True, text=True,
-        )
-
-        findings = hook._check_ddd_staleness(workspace, str(workspace))
-        # If git log can find the commit, we should detect staleness
-        if verify.stdout.strip():
-            assert any("DDD-STALE" in f and "TestProject" in f for f in findings)
-        else:
-            # Git may not find it due to date precision — skip gracefully
-            pass
-
-    def test_no_staleness_when_recently_updated(self, hook, workspace):
-        """No staleness flag when DDD docs are recent."""
-        findings = hook._check_ddd_staleness(workspace, str(workspace))
-        assert not any("DDD-STALE" in f for f in findings)
-
 
 # --------------------------------------------------------------------------
 # Auto-cultivation
@@ -591,8 +556,6 @@ class TestRecallDegradationReader:
                 f"dynamic ddd outcome {p!r}<Type> is emitted but no prefix tuple "
                 f"matches it — classify it or add it to deliberately_open here"
             )
-
-
 
 
 # --------------------------------------------------------------------------

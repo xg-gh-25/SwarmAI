@@ -14,7 +14,6 @@ from uuid import uuid4
 from database import db
 from schemas.workspace_config import (
     AuditLogEntry,
-    AuditLogCreate,
     ChangeType,
     EntityType,
 )
@@ -81,26 +80,6 @@ class AuditManager:
 
         return self._dict_to_entry(entry_dict)
 
-    async def log_change_from_model(self, data: AuditLogCreate) -> AuditLogEntry:
-        """Log a workspace configuration change from a Pydantic model.
-
-        Args:
-            data: AuditLogCreate schema with audit log details.
-
-        Returns:
-            AuditLogEntry: The created audit log entry.
-
-        Validates: Requirements 25.1, 25.2
-        """
-        return await self.log_change(
-            workspace_id=data.workspace_id,
-            change_type=data.change_type,
-            entity_type=data.entity_type,
-            entity_id=data.entity_id,
-            old_value=data.old_value,
-            new_value=data.new_value,
-            changed_by=data.changed_by,
-        )
 
     async def get_audit_log(
         self,
@@ -140,27 +119,6 @@ class AuditManager:
             "has_more": (offset + limit) < total,
         }
 
-    async def get_audit_log_by_entity(
-        self,
-        entity_type: EntityType,
-        entity_id: str,
-    ) -> list[AuditLogEntry]:
-        """Get audit log entries for a specific entity.
-
-        Args:
-            entity_type: Type of entity (skill, mcp, knowledgebase, workspace_setting).
-            entity_id: ID of the entity.
-
-        Returns:
-            List of AuditLogEntry objects ordered by most recent first.
-
-        Validates: Requirements 25.1
-        """
-        entity_type_value = entity_type.value if isinstance(entity_type, EntityType) else entity_type
-        results = await db.workspace_audit_log.list_by_entity(
-            entity_type_value, entity_id
-        )
-        return [self._dict_to_entry(entry) for entry in results]
 
     @staticmethod
     def _ensure_str(value) -> str | None:
