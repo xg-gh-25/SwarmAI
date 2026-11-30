@@ -1,120 +1,122 @@
 ---
-title: The macOS backend gets one identity — SwarmAI.app bundle and one release certificate
+title: The macOS backend keeps its privacy grants — one signing identity, one fixed runtime path
 date: 2026-11-30
 created: 2026-11-30
 updated: 2026-11-30
-status: draft r1
+status: draft r2 (r1, the SwarmAI.app bundle, dropped after review)
 project: SwarmAI
 ---
 
-# The macOS backend gets one identity: an app bundle named SwarmAI, signed by one certificate
+# The macOS backend keeps its privacy grants: one signing identity, one fixed runtime path
 
 ## 1. The problem, from the user's side
 
 Measured on the owner's Mac, 2026-11-30 (`log show`, subsystem `com.apple.TCC`):
 
 - Every new backend build is a **new program** to macOS. The TCC subject was
-  `identifier=python-backend-5555494476…, binary_path=~/.swarm-ai/runtime/2.6.0/python-backend`; the
-  identifier carries a hash and changed six times that afternoon, once per build. The designated
-  requirement was `cdhash H"…"`, which changes with every build. Each one asked for the
-  Desktop folder again (`Failed to match existing code requirement`).
-- Until the person answers, every git call into a checkout under `~/Desktop` waits and times out.
-  That is the "git could not tell — kept" the worktree sweep logged after each daemon start (fixed to
-  a keep in `c35a3aceb`); the cause is still there.
-- System Settings → Privacy lists the grants under **"python-backend"**, one entry per build, a name
-  no user recognises. Everything an agent runs (Claude CLI, bash, git) is a child of the backend, so
-  every permission an agent touches is asked for in that name: the same afternoon it asked for
-  Photos, Media Library, Network Volumes and App Data.
-
-Who meets it:
+  `identifier=python-backend-5555494476…, binary_path=~/.swarm-ai/runtime/2.6.0/python-backend`.
+  The designated requirement was the build's `cdhash`, and the identifier carried a hash too, so
+  six builds that afternoon were six programs. Each was asked for the Desktop folder again
+  (`Failed to match existing code requirement` at the same path).
+- Until the person answers, every git call into a checkout under `~/Desktop` waits and times out
+  (the worktree sweep's "git could not tell — kept" after each daemon start; `c35a3aceb` made it a
+  keep, the cause is this).
+- Everything an agent runs (Claude CLI, bash, git) is a child of the backend, so each permission an
+  agent touches is asked for, and listed in System Settings, as "python-backend", once per build.
 
 | User | Today | After this change |
 |---|---|---|
-| Installs the release, keeps a project under Desktop/Documents | asked again after every update, under "python-backend" | asked once, under "SwarmAI"; updates keep the grant |
-| Builds from source on a Mac | asked after every build | asked once per machine (local identity, `scripts/create-macos-signing-identity.sh`) |
+| Installs the release, keeps a project under Desktop/Documents | asked again after every update | asked once; updates keep the grant |
+| Builds from source on a Mac | asked again after every build | asked once per machine (local identity) |
 | Windows, Linux, Hive | no TCC | unchanged |
 
-## 2. Why signing alone is not enough
+## 2. How macOS keys a grant
 
-`e824294d5` (not landed) signs the backend with a fixed identifier and the local certificate, so the
-requirement becomes `identifier "com.swarmai.backend" and certificate leaf = H"…"`. That holds across
-builds **at the same path**. But macOS keeps a grant for a bare executable under its path
-(to verify: §6 V1), and the runtime path changes with every release (`runtime/<version>/`). So a
-release user would still be asked after every update. A program inside an app bundle is kept under
-its bundle identifier instead, and its bundle name is what Settings shows.
+A bare executable's grant is kept under its **path** and checked against its **designated
+requirement** (§1: the same path failed only the requirement). So two things must hold across
+builds and updates: the requirement, and the path.
+
+- **Requirement**: signed with one certificate and the fixed identifier `com.swarmai.backend`, it
+  becomes `identifier "com.swarmai.backend" and certificate leaf = H"…"` (measured on a re-signed
+  copy). `e824294d5` does this for local builds.
+- **Path**: today it is `runtime/<version>/python-backend`, new with every release. It becomes one
+  fixed path.
 
 ## 3. Decisions
 
-**D1. On macOS the backend is an app bundle: `SwarmAI.app`, bundle identifier
-`com.swarmai.backend`.** Built by PyInstaller's own `BUNDLE()` step (6.18 here), which lays out a
-onedir build as a signable bundle (code in `Contents/MacOS` and `Contents/Frameworks`, data in
-`Contents/Resources`). The executable inside keeps its name `python-backend`, so every check that
-matches the name (`security_hooks`, `run_owner_gate`, `pipeline_command`) and every caller that uses
-`sys.executable` / `$SWARM_BACKEND_BIN` keeps working. No space in the path, so unquoted shell uses
-do not break. Windows and Linux keep today's onedir layout.
+**D1. One fixed runtime path.** `runtime_deploy` still stages and checks each version in
+`runtime/<version>/`; `switch_current` then moves it into `runtime/active/` (the running copy to
+`runtime/previous/`), the same rename-swap `scripts/daemon-lib.sh` already uses. The daemon always
+runs `runtime/active/python-backend`. A symlink does not work: TCC sees the real path. `current`
+keeps naming the version that is in `active/`; rollback swaps `previous/` back.
 
-- Display name: `SwarmAI` (the main app rarely needs a privacy grant itself; the backend is what
-  asks). Alternative: `SwarmAI Agent`, if two "SwarmAI" rows ever appear side by side.
+**D2. One release certificate, in CI.** A self-signed code-signing certificate made once
+("SwarmAI Release", ten-year validity: a new leaf asks every user again). The macOS release job
+imports it into a temporary keychain right before the signing step (not at job start: `npm ci`,
+`uv sync` and build scripts run third-party code), non-extractable, with the partition list set for
+headless codesign, sets `SWARMAI_SIGNING_IDENTITY` (which `desktop/scripts/macos-signing.sh` already reads for the backend and, through `tauri-build.sh`, the app), and deletes the keychain in an `always()` step. The secrets sit in a GitHub
+Environment limited to release tags. Without the secret (forks, PRs) the build is ad-hoc, as today.
 
-**D2. One release certificate, kept in CI.** A self-signed code-signing certificate made once
-("SwarmAI Release"), its PKCS#12 and password in two GitHub secrets. The macOS release job imports
-it into a temporary keychain and sets `SWARMAI_SIGNING_IDENTITY`; `desktop/scripts/macos-signing.sh`
-(from `e824294d5`) already reads that variable and signs the backend bundle and the app with it. A
-fork or a PR build without the secret signs ad-hoc, as today. A source build on a Mac uses the
-machine's local identity.
+**D3. Source builds sign with the machine's local identity** (`e824294d5`; made once by `scripts/create-macos-signing-identity.sh`), including the onedir
+`binaries/python-backend-<target>` tree that `daemon-lib.sh`, `dev.sh` and `install_backend_daemon.py`
+deploy, not only the staged installer copy.
 
-- No Apple Developer account: Gatekeeper still says the developer is unidentified, as it does for
-  today's ad-hoc build (to verify: §6 V2). A Developer ID later replaces the certificate; users are
-  asked once more at that switch.
+**Not done: the SwarmAI.app bundle (r1).** It would show a proper name in Settings, but the
+review found it moves the executable away from the files the backend finds next to itself
+(`utils/bundle_paths.py:52-63`, `utils/runtime_paths.py:51`: seed DB, default agent, MCP resources),
+adds symlinks the manifest does not check, collides one bundle id across release and source builds,
+meets macOS App Management protection on prune, can be double-clicked into a second backend, and
+makes a grant portable: any copy of any old release bundle anywhere would inherit it.
 
-**D3. Old layout stays readable.** A runtime version dir from before this change has
-`python-backend` at its top; rollback (`previous`) can point at one. The launcher
-(`swarmai_backend.sh`) and `runtime_deploy::current_exe` look for
-`<version>/SwarmAI.app/Contents/MacOS/python-backend` first, then `<version>/python-backend`.
+## 4. The name in Settings
 
-## 4. What changes
+With D1 the name stays "python-backend", but one row instead of one per build. Renaming the
+executable (e.g. `swarmai-agent`) would show that name; it touches every place that keys on the
+basename (`pipeline_command.py`, `run_owner_gate.py`, `security_hooks.py`, `turnView.ts`, the
+launcher, `runtime_deploy`, the build and verify scripts) and must not be `swarmai`
+(`caller_claim.py` treats that name as the app). Separate change, if wanted.
+
+## 5. What changes
 
 | Where | Change |
 |---|---|
-| `desktop/scripts/build-backend.sh` | macOS: spec adds `BUNDLE(name='SwarmAI.app', bundle_identifier='com.swarmai.backend', info_plist={CFBundleName, CFBundleDisplayName, CFBundleShortVersionString, LSUIElement})`; sign the bundle (`codesign --force --deep --sign "$ID"`); stage `bundle-backend/python-backend/SwarmAI.app`. Replaces the single-file sign of `e824294d5` |
-| `desktop/scripts/write_install_manifest.py`, `runtime_deploy.rs` | manifest and deploy carry the bundle tree; `exe_path(version_dir)` resolves the macOS bundle executable, then the old top-level one (D3); `current_exe`, `deploy` and `lib.rs`'s bundled-backend check go through it |
-| `desktop/resources/daemon/swarmai_backend.sh` | `DAEMON_BINARY` from the same two-step lookup |
-| `.github/workflows/release.yml` | macOS jobs: import the release certificate into a temporary keychain when the secret is set, export `SWARMAI_SIGNING_IDENTITY`, delete the keychain after |
-| `prod.sh`, `scripts/daemon-lib.sh`, `scripts/verify_installer.sh` | the bundled-backend checks find the executable through the bundle; C6 also checks the designated requirement is not a bare cdhash when an identity was set |
-| tests | `test_installer_bundles_backend.py`, the `runtime_deploy` unit tests (both layouts), `test_macos_signing_identity.py` |
+| `desktop/src-tauri/src/runtime_deploy.rs` | `switch_current` / `rollback` rename-swap into `active/` and `previous/`; `current_exe` returns `active/<exe>`; the prune keeps both; unit tests for deploy → switch → rollback, and for an install that still has only `runtime/<version>/` (first start after the update moves it into `active/`) |
+| `desktop/src-tauri/src/lib.rs` | the deploy at start (`:1959-1990`): copy the new wrapper before switching, so a restart in between never runs an old wrapper against the new layout |
+| `desktop/resources/daemon/swarmai_backend.sh` | runs `runtime/active/python-backend`; falls back to `runtime/<current>/` and then the legacy `~/.swarm-ai/daemon/` |
+| `backend/utils/runtime_paths.py` | `current_backend_dir()` reads `active/` first |
+| `desktop/scripts/build-backend.sh` | sign both copies (D3) |
+| `.github/workflows/release.yml` | D2 |
+| `scripts/verify_installer.sh` | C6: the requirement is not a bare cdhash when an identity was set; C8/C14/C15 read `runtime/active/` |
+| `screen_capture.rs:9-15` comment | the attribution text names the fixed path |
+| tests | `test_macos_signing_identity.py`, `test_installer_bundles_backend.py`, `test_runtime_paths.py`, `test_daemon_deploy_resources.py`, the `runtime_deploy` Rust tests |
 
-Nothing changes for Python code inside the backend, the Hive image, Windows or Linux.
+## 6. What we give up
 
-## 5. What we give up
+- Existing macOS users are asked once more per grant after this update (new requirement, new path).
+- The release key sits in GitHub secrets and a self-signed leaf cannot be revoked: a leaked key
+  lets someone sign a program that macOS accepts at `runtime/active/python-backend`. Writing there
+  already needs the user's own account (threat tier 3 in the trust-boundary design).
+- Settings keeps the name "python-backend" (§4).
 
-- Every existing macOS user is asked once more for each grant, under the new name; the old
-  "python-backend" rows stay in Settings until removed by hand.
-- The release certificate's private key lives in GitHub secrets. Whoever has it can sign a program
-  that macOS treats as SwarmAI's backend for the grants users gave it. Same exposure as any signing
-  key; a Developer ID would be held the same way.
-- The installer grows by nothing; the bundle is the same files rearranged.
-
-## 6. Verification (decided now)
+## 7. Verification
 
 | # | Question | How | Must hold |
 |---|---|---|---|
-| V1 | Does macOS keep a bare executable's grant by path, and a bundled one's by bundle id, and show the bundle name? | a two-line C program that lists `~/Desktop`, signed with the local identity: run it bare from two paths, then inside `SwarmAI.app` from two paths | bare: asked again at the second path; bundled: asked once, the dialog and Settings say "SwarmAI" |
-| V2 | Is a self-signed release worse than ad-hoc for Gatekeeper? | quarantine (`xattr -w com.apple.quarantine`) a copy of each, `spctl -a -t exec -vv`, open from Finder | same verdict and same "Open Anyway" path for both |
-| V3 | Does the bundled backend run and pass the installer checks? | `build-backend.sh`, `tauri-build.sh`, `scripts/verify_installer.sh` on the built app | C3 manifest, C6, C13 pass; `codesign --verify --deep --strict` on both bundles |
-| V4 | Upgrade and rollback across layouts | `runtime_deploy` tests: deploy a bundle build over an old-layout version, roll back to it | the daemon starts in both directions |
-| V5 | The grant survives a rebuild | the owner builds and restarts twice | the second start asks for nothing |
+| V1 | Does a signed backend at one fixed path keep its grant across builds, run the real way? | install build 1 into `runtime/active/`, start through launchd (bash wrapper → caffeinate → backend), have a child `git` read a checkout under `~/Desktop`; repeat with build 2 | asked at build 1 only |
+| V2 | Is a self-signed release worse than ad-hoc for Gatekeeper? | quarantine a copy of each (`xattr -w com.apple.quarantine`), `spctl -a -t exec -vv`, open from Finder | same verdict, same "Open Anyway" path |
+| V3 | Upgrade and rollback | `runtime_deploy` tests above; one real update from today's layout on this Mac | the daemon starts in every direction |
+| V4 | Installer checks | `scripts/verify_installer.sh` on a built app | C3, C6, C8, C13–C15 pass |
 
-V1 and V2 come first: if V1 shows that a signed bare executable keeps its grant across paths, D1 is
-not needed and only the name problem is left to weigh.
+V1 is the owner's build and restart twice; it needs one Desktop dialog click.
 
-## 7. Execution plan
+## 8. Execution plan
 
 | Part | Runs where | Waits for |
 |---|---|---|
-| V1 + V2 prototypes | this Mac (needs one Desktop dialog click) | nothing |
-| D1 + D3 code, tests V3 V4 | this Mac (codesign, TCC; a Linux Hive cannot run them) | V1 |
-| D2: release certificate made, two secrets set | the owner's OK (secrets leave the machine) | V2 |
-| release.yml change | this Mac | D2 |
-| V5 | the owner's build + restart | D1, D3 landed |
+| D1 + D3 code and V3/V4 tests | this Mac (codesign, launchd; a Linux Hive cannot run them) | nothing |
+| V2 | this Mac | nothing |
+| D2: certificate made, secrets set | the owner's OK (secrets leave the machine) | V2 |
+| release.yml | this Mac | D2 |
+| V1 | owner's build + restart ×2 | D1, D3 landed |
 
-Separate, not in this change: find what touched Photos and Media Library at 15:44 and 16:19.
+Separate: what touched Photos and Media Library at 15:44 and 16:19.
