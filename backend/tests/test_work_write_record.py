@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -90,7 +91,10 @@ def test_edit_of_a_relative_path_and_a_new_file(work):
 
 @pytest.mark.parametrize("command", [
     "echo '<section>x</section>' > src/deck.html",
-    "sed -i 's/one/two/' src/deck.html",
+    # GNU sed takes ``-i`` alone, BSD sed (macOS) needs the empty backup suffix: each
+    # platform runs the form its users write
+    "sed -i '' 's/one/two/' src/deck.html" if sys.platform == "darwin"
+    else "sed -i 's/one/two/' src/deck.html",
     "perl -pi -e 's/one/two/' src/deck.html",
     "perl -pi -e 's/one/two/' src/*.html",
     "python3 -c \"open('src/deck.html','a').write('more')\"",
