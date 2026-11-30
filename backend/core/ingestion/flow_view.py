@@ -5,9 +5,14 @@ item decided, and is anything wrong (design docs/design/2026-10-30-cdf-flow-view
 
 - ``landed_overview(window)``: the outcome totals, where written and reinforced units
   landed (store / project / file), the counts each decision step let through, dropped or
-  moved, and the few anomalies worth a person's look.
+  moved, the few anomalies worth a person's look, what was learned per bucket and source
+  (``learned_by_source``; the sources of SOURCE_GROUPS, the rest as ``other``) and the
+  workspace's project Brains (``brains``, so a Brain that learned nothing is named too).
 - ``list_units(filters, page)``: one row per unit with its whole title and text, where it
-  landed, the relation the producing agent declared and the reason code with its group.
+  landed, the relation the producing agent declared and the reason code with its group,
+  its visible ID (an Evolution entry's number and the numbers a class holds, entry_ids),
+  and whether the person can withdraw it (``can_redact`` / ``redaction_anchor``). Window
+  ``all`` lists a scope (a file, a Brain, a place) whatever its age.
 - ``reason_group(state, reason)``: the one mapping from a stored outcome to the step that
   produced it; the frontend phrases a group, it never re-derives one.
 
@@ -18,13 +23,15 @@ from __future__ import annotations
 
 from contextlib import closing
 from pathlib import Path
+
+from config import get_swarmws
 from datetime import timedelta
 import json
 import re
 import sqlite3
 from typing import Any
 
-from . import queries
+from . import entry_ids, queries
 from core.memory_guard import MemoryGuard
 
 from .contracts_v2 import PARKED_DEFER_REASONS
@@ -56,6 +63,10 @@ _RETIRED = frozenset({"retired_v1", "speculative", "not_atomic", "volatile", "no
 _WAITING_STATES = ("queued", "judged", "writing", "deferred")
 _NOT_KEPT_STATES = ("rejected", "merged", "expired_unprocessed")
 OUTCOMES = ("all", "new", "adds", "reinforced", "not_kept", "waiting")
+# the sources the view names on its own; every other one (S0, S2, S5, a legacy name) is "other"
+SOURCE_GROUPS = ("S1", "S3", "S4", "S6", "S7")
+# the filters that make a window-free ("all") list a scope rather than the whole store
+SCOPE_FILTERS = ("place", "store", "project", "path", "path_prefix")
 
 _OUTCOME_SQL = {
     "all": "1=1",
@@ -198,6 +209,21 @@ def _unit_fields(claim: Any) -> dict[str, Any]:
     }
 
 
+def source_group(source: Any) -> str:
+    """The source a bar segment is drawn as: one of SOURCE_GROUPS, else ``other``."""
+    return str(source) if str(source) in SOURCE_GROUPS else "other"
+
+
+def _brains() -> list[str]:
+    """The workspace's project Brains by name (core.project_registry); none when the
+    workspace cannot be read."""
+    try:
+        from core.project_registry import list_project_names
+        return list_project_names()
+    except OSError:
+        return []
+
+
 def landed_overview(window: str = "24h") -> dict[str, Any]:
     """Outcome totals, where kept units landed, step counts and anomalies for *window*."""
     since = _since(window)
@@ -205,16 +231,22 @@ def landed_overview(window: str = "24h") -> dict[str, Any]:
     parked = sorted(PARKED_DEFER_REASONS)
     with closing(queries.connect_ro()) as conn:
         conn.row_factory = sqlite3.Row
-        outcome_rows = conn.execute(
-            f"SELECT u.state AS state, u.reason AS reason, COUNT(*) AS n {base} GROUP BY 1,2",
-            (since,)).fetchall()
+        outcome_source_rows = conn.execute(
+            f"""SELECT u.state AS state, u.reason AS reason,
+                       COALESCE(i.source_v2, i.source) AS source, COUNT(*) AS n
+                {base} GROUP BY 1,2,3""", (since,)).fetchall()
         # the trend: per bucket of the window; and the window before, to compare with
         width, keys = _bucket_keys(window)
         bucket_rows = conn.execute(
             f"""SELECT substr(i.created_at, 1, {width}) AS b, u.state AS state, u.reason AS reason,
-                       COUNT(*) AS n
+                       COALESCE(i.source_v2, i.source) AS source, COUNT(*) AS n
                 FROM ingestion_units u JOIN ingestion_inbox i ON i.id=u.candidate_id
-                WHERE i.created_at >= ? GROUP BY 1,2,3""", (keys[0],)).fetchall()
+                WHERE i.created_at >= ? GROUP BY 1,2,3,4""", (keys[0],)).fetchall()
+        # the distinct origins (commits, runs, sessions) what was learned came from (a written
+        # unit is always learned: reason_group gives it new or adds)
+        ref_rows = conn.execute(
+            f"""SELECT DISTINCT COALESCE(i.source_v2, i.source) AS source, i.source_ref AS ref
+                {base} AND u.state='written'""", (since,)).fetchall()
         previous_since = _iso(_utc_now() - 2 * _WINDOWS[window])
         previous_rows = conn.execute(
             """SELECT u.state AS state, u.reason AS reason, COUNT(*) AS n
@@ -257,7 +289,12 @@ def landed_overview(window: str = "24h") -> dict[str, Any]:
 
     groups: dict[str, int] = {}
     reasons: dict[str, dict[str, int]] = {}
-    for row in outcome_rows:
+    outcome_rows: dict[tuple[Any, Any], dict[str, Any]] = {}
+    for row in outcome_source_rows:
+        entry = outcome_rows.setdefault((row["state"], row["reason"]),
+                                        {"state": row["state"], "reason": row["reason"], "n": 0})
+        entry["n"] += int(row["n"])
+    for row in outcome_rows.values():
         group = reason_group(row["state"], row["reason"])
         groups[group] = groups.get(group, 0) + int(row["n"])
         code = str(row["reason"] or row["state"] or "-")
@@ -311,11 +348,25 @@ def landed_overview(window: str = "24h") -> dict[str, Any]:
         attention.append({"code": "spelling", "count": len(spellings), "example": ", ".join(spellings)})
 
     per_bucket: dict[str, dict[str, int]] = {key: {} for key in keys}
+    by_source: dict[str, dict[str, int]] = {key: {g: 0 for g in (*SOURCE_GROUPS, "other")} for key in keys}
     for row in bucket_rows:
         if row["b"] in per_bucket:
             group = reason_group(row["state"], row["reason"])
             per_bucket[row["b"]][group] = per_bucket[row["b"]].get(group, 0) + int(row["n"])
-    series = [{"bucket": key, **_fold(per_bucket[key])} for key in keys]
+            if group in _KEPT_GROUPS:
+                by_source[row["b"]][source_group(row["source"])] += int(row["n"])
+    series = [{"bucket": key, **_fold(per_bucket[key]), "learned_by_source": by_source[key]}
+              for key in keys]
+    # the window's own learned totals per source, read from the window's rows as "totals"
+    # are: the series holds whole buckets from the first one that starts inside the
+    # window, so it may hold less than the window, never more
+    learned_sources = {g: 0 for g in (*SOURCE_GROUPS, "other")}
+    for row in outcome_source_rows:
+        if reason_group(row["state"], row["reason"]) in _KEPT_GROUPS:
+            learned_sources[source_group(row["source"])] += int(row["n"])
+    # one origin counts once per group: "other" holds several sources that may share one
+    refs = {(source_group(row["source"]), row["ref"]) for row in ref_rows if row["ref"]}
+    learned_refs = {g: sum(1 for group, _ in refs if group == g) for g in (*SOURCE_GROUPS, "other")}
     previous_counts: dict[str, int] = {}
     for row in previous_rows:
         group = reason_group(row["state"], row["reason"])
@@ -345,22 +396,33 @@ def landed_overview(window: str = "24h") -> dict[str, Any]:
         "moved": [{"from": src, "to": dst, "count": n} for (src, dst), n in sorted(moved.items())],
         "attention": attention,
         "store_bytes": db_bytes, "oldest_at": oldest,
+        "learned_sources": learned_sources, "learned_refs": learned_refs,
+        "brains": _brains(),
     })
 
 
 def list_units(filters: dict[str, Any] | None = None, page: int = 1) -> dict[str, Any]:
     """One readable row per unit, newest first, filtered by outcome, source, place,
     store / project / path / path prefix (a landed row: where the unit really landed),
-    keyword and window; pages of at most 50. A keyword matches the redacted text only, so
-    a search cannot confirm a secret the view does not show."""
+    keyword and window (``all``: no age limit, only with a scope); pages of at most 50. A
+    keyword matches the redacted text only, so a search cannot confirm a secret the view
+    does not show; an entry number (``C225``) also matches the entry that has it and the
+    class entries that hold it."""
     filters = dict(filters or {})
     page = max(1, int(page or 1))
     page_size = min(50, max(1, int(filters.get("page_size") or 25)))
     outcome = filters.get("outcome") or "all"
     if outcome not in _OUTCOME_SQL:
         raise ValueError(f"outcome must be one of {', '.join(OUTCOMES)}")
-    clauses = ["i.created_at >= ?", _OUTCOME_SQL[outcome]]
-    params: list[Any] = [_since(filters.get("window") or "24h")]
+    window = filters.get("window") or "24h"
+    if window == "all":
+        # a scope's entries whatever their age; never the whole store
+        if not any(filters.get(name) for name in SCOPE_FILTERS):
+            raise ValueError("window all needs a scope: place, store, project, path or path_prefix")
+        clauses, params = [_OUTCOME_SQL[outcome]], []
+    else:
+        clauses = ["i.created_at >= ?", _OUTCOME_SQL[outcome]]
+        params = [_since(window)]
     place = filters.get("place")
     if place:
         if place not in PLACES:
@@ -381,15 +443,26 @@ def list_units(filters: dict[str, Any] | None = None, page: int = 1) -> dict[str
         clauses.append(f"substr({_LANDED_PATH}, 1, length(?)) = ?")
         params.extend((str(prefix), str(prefix)))
     keyword = str(filters.get("keyword") or "").strip()
+    workspace = Path(get_swarmws())
+    ids = entry_ids.read_evolution_ids(workspace)
+    # an entry number matches the entry that has it and the class entries that hold it
+    by_id = sorted(uid for uid, found in ids.items()
+                   if entry_ids.is_entry_id(keyword)
+                   and keyword.upper() in {found["entry_id"], *found["holds"]})
     if keyword:
         escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        clauses.append("u.claim_group LIKE ? ESCAPE '\\'")
-        params.append(f"%{escaped}%")
+        id_clause = f" OR u.unit_id IN ({','.join('?' * len(by_id))})" if by_id else ""
+        clauses.append(f"(u.claim_group LIKE ? ESCAPE '\\'{id_clause})")
+        params.extend((f"%{escaped}%", *by_id))
     where = " AND ".join(clauses)
     sql_base = f"FROM ingestion_units u JOIN ingestion_inbox i ON i.id=u.candidate_id WHERE {where}"
+    # the file the writer really wrote (a reference may get a document of its own); the
+    # write's op_id is the primary key ``ingestion:<unit id>`` (writer._build_plan)
     select = f"""SELECT u.unit_id, u.candidate_id, u.claim_group, u.destination, u.decision,
                         u.state, u.reason, i.created_at, COALESCE(i.source_v2, i.source) AS source,
-                        i.source_ref, {_LANDED_PATH} AS landed_path
+                        i.source_ref, {_LANDED_PATH} AS landed_path,
+                        (SELECT w.target_path FROM ingestion_writes w
+                          WHERE w.op_id = 'ingestion:' || u.unit_id AND w.step = 'done') AS write_path
                  {sql_base} ORDER BY i.created_at DESC, u.unit_id"""
     search_capped = False
     with closing(queries.connect_ro()) as conn:
@@ -399,14 +472,17 @@ def list_units(filters: dict[str, Any] | None = None, page: int = 1) -> dict[str
             found = conn.execute(f"{select} LIMIT ?", (*params, _KEYWORD_CANDIDATES + 1)).fetchall()
             search_capped = len(found) > _KEYWORD_CANDIDATES
             needle = keyword.casefold()
+            wanted = set(by_id)
             found = [row for row in found[:_KEYWORD_CANDIDATES]
-                     if needle in _clean(str(row["claim_group"] or "")).casefold()]
+                     if row["unit_id"] in wanted
+                     or needle in _clean(str(row["claim_group"] or "")).casefold()]
             total = len(found)
             rows = found[(page - 1) * page_size: page * page_size]
         else:
             total = int(conn.execute(f"SELECT COUNT(*) {sql_base}", params).fetchone()[0])
             rows = conn.execute(f"{select} LIMIT ? OFFSET ?",
                                 (*params, page_size, (page - 1) * page_size)).fetchall()
+        removed = entry_ids.removed_entries(conn, {str(row["unit_id"]) for row in rows})
     items = []
     for row in rows:
         fields = _unit_fields(_json(row["claim_group"], {}))
@@ -418,6 +494,15 @@ def list_units(filters: dict[str, Any] | None = None, page: int = 1) -> dict[str
         if row["landed_path"] != path:              # reinforced an entry in another file
             store, project = _landing(row["landed_path"], store, project)
             path, section = row["landed_path"], None
+        unit_id = str(row["unit_id"])
+        gone = removed.get(unit_id)
+        visible = ids.get(unit_id) if path == entry_ids.EVOLUTION_PATH else None
+        target = row["write_path"] or path
+        anchor = entry_ids.redaction_anchor(
+            state=row["state"], unit_id=unit_id, target_path=target,
+            section=destination.get("section"), store=destination.get("store"),
+            destination_path=destination.get("relative_path"), removed=gone is not None,
+            present=row["state"] == "written" and unit_id in entry_ids.markers_in(workspace, target))
         items.append({
             "unit_id": row["unit_id"], "candidate_id": row["candidate_id"],
             "created_at": row["created_at"], "source": row["source"],
@@ -430,6 +515,10 @@ def list_units(filters: dict[str, Any] | None = None, page: int = 1) -> dict[str
             "relation": "same" if fields["same"] else ("adds" if fields["adds"] else None),
             "target": fields["same"] or fields["adds"],
             "basis": vector.get("basis") if isinstance(vector, dict) else None,
+            "entry_id": (visible or {}).get("entry_id") or (gone or {}).get("entry_id"),
+            "holds": list((visible or {}).get("holds") or []),
+            "can_redact": anchor is not None, "redaction_anchor": anchor,
+            "withdrawn_as": (gone or {}).get("status"),
         })
     return _scrub({"items": items, "page": page, "page_size": page_size, "total": total,
                    "has_next": page * page_size < total, "search_capped": search_capped})

@@ -2801,16 +2801,7 @@
       "spellingPrompt": "One project is written with two spellings",
       "cleanup_overdue": "{{n}} items are older than 30 days and were not cleaned up (the store is {{size}})"
     },
-    "landedTitle": "Where it landed",
     "landedEmpty": "Nothing was kept in this window.",
-    "tier": {
-      "every_turn": "Read every turn",
-      "every_turnHint": "in every prompt — these change how SwarmAI judges, right away",
-      "project": "Project brains",
-      "projectHint": "recalled when a session works on that project",
-      "general": "General Brain & Library",
-      "generalHint": "no project of its own — shared across everything"
-    },
     "store": {
       "MEMORY": "Memory",
       "EVOLUTION": "Evolution",
@@ -2842,11 +2833,9 @@
       "not_kept": "Not kept",
       "waiting": "Waiting"
     },
-    "search": "Search titles and text",
+    "search": "Search ID, title or text — e.g. C225",
     "showMore": "Show more",
     "feedEmpty": "No items match.",
-    "showing": "Showing {{label}}",
-    "clearFilter": "Show all",
     "verbAdded": "added to",
     "verbReinforced": "reinforced",
     "verbMoved": "moved here from {{store}}",
@@ -2957,24 +2946,22 @@
     "searchCapped": "Searched the first {{n}} matches; narrow the search to see the rest.",
     "dash": {
       "noPrevious": "no earlier window to compare",
-      "learnedWhat": "learned",
       "was24h": "24 h before {{n}}",
       "was7d": "7 days before {{n}}",
       "was30d": "30 days before {{n}}",
       "barsLabel": "What it learned over time",
-      "barTip": "{{when}} · learned {{learned}} · reinforced {{reinforced}} · already known {{known}}"
+      "learnedIn24h": "learned in 24 hours",
+      "learnedIn7d": "learned in 7 days",
+      "learnedIn30d": "learned in 30 days",
+      "barTipLearned": "{{when}} · learned {{learned}}"
     },
-    "feedCount": "{{n}} items",
     "openHealth": "See Health",
     "fact": {
-      "captured": "captured",
       "reinforced": "reinforced",
       "known": "already known",
-      "moved": "moved out of every-turn files"
+      "moved": "moved out of every-turn files",
+      "notKept": "not kept"
     },
-    "restProjects_one": "{{count}} more",
-    "restProjects_other": "{{count}} more",
-    "countsTip": "{{written}} written · {{reinforced}} reinforced",
     "mark": {
       "new": "new",
       "adds": "adds",
@@ -2983,7 +2970,90 @@
       "waiting": "waiting",
       "notKept": "not kept",
       "place": "no place",
-      "failed": "failed"
+      "failed": "failed",
+      "withdrawn": "withdrawn",
+      "removed": "taken out",
+      "overridden": "replaced"
+    },
+    "zone": {
+      "everyTurn": "Read every turn · what I carry into every reply",
+      "brains": "Brains · where the rest went",
+      "entries": "Entries · is anything here wrong?"
+    },
+    "verdict": {
+      "dayAndSource": "{{share}} of it came {{when}} ({{n}}), and {{source}} wrote the most: {{m}} entries from {{refs}}.",
+      "source": "{{source}} wrote the most: {{m}} entries from {{refs}}."
+    },
+    "when": {
+      "today": "today",
+      "yesterday": "yesterday",
+      "on": "on {{day}}",
+      "at": "at {{hour}}"
+    },
+    "src": {
+      "S1": "Your words",
+      "S3": "Pipeline runs",
+      "S4": "Code changes",
+      "S6": "Hive runs",
+      "S7": "Session reviews",
+      "other": "Other"
+    },
+    "srcInSentence": {
+      "S1": "your words",
+      "S3": "pipeline runs",
+      "S4": "code changes",
+      "S6": "Hive runs",
+      "S7": "session reviews",
+      "other": "other sources"
+    },
+    "refs": {
+      "S1_one": "{{count}} message",
+      "S1_other": "{{count}} messages",
+      "S3_one": "{{count}} run",
+      "S3_other": "{{count}} runs",
+      "S4_one": "{{count}} commit",
+      "S4_other": "{{count}} commits",
+      "S6_one": "{{count}} run",
+      "S6_other": "{{count}} runs",
+      "S7_one": "{{count}} session",
+      "S7_other": "{{count}} sessions",
+      "other_one": "{{count}} source",
+      "other_other": "{{count}} sources"
+    },
+    "everyTurn": {
+      "EVOLUTION": "corrections of how I work",
+      "TIMELINE": "key events",
+      "MEMORY": "decisions and principles",
+      "STEERING": "your standing rules",
+      "USER": "about you",
+      "TOOLS": "your tools"
+    },
+    "brains": {
+      "project": "project brain",
+      "subjects_one": "{{count}} subject",
+      "subjects_other": "{{count}} subjects",
+      "moreSubjects_one": "+{{count}} subject",
+      "moreSubjects_other": "+{{count}} subjects",
+      "show": "show entries →",
+      "hide": "showing ✓",
+      "idle_one": "{{count}} Brain learned nothing in this window: {{names}}",
+      "idle_other": "{{count}} Brains learned nothing in this window: {{names}}"
+    },
+    "scope": {
+      "clear": "Remove the filter {{label}}"
+    },
+    "feedNewest": "{{n}} entries · newest first",
+    "feedIn": "{{n}} entries in {{label}} · newest first",
+    "holds": "holds {{ids}}",
+    "withdraw": {
+      "button": "Withdraw",
+      "confirmId": "Withdraw {{id}}?",
+      "confirm": "Withdraw this entry?",
+      "reason": "Why (optional)",
+      "cancel": "Cancel",
+      "defaultReason": "Withdrawn from the Cognition flow",
+      "stale": "This entry changed; refresh and try again.",
+      "failed": "Could not withdraw: {{error}}"
     }
   },
   "brainLearned": {

@@ -267,6 +267,8 @@ def item_detail(item_id: str, workspace_root: Path | None = None,
         units = conn.execute("SELECT * FROM ingestion_units WHERE candidate_id = ? ORDER BY unit_id", (item_id,)).fetchall()
         writes = conn.execute("SELECT * FROM ingestion_writes WHERE unit_id IN (SELECT unit_id FROM ingestion_units WHERE candidate_id = ?) ORDER BY created_at", (item_id,)).fetchall()
         relations = conn.execute("""SELECT * FROM ingestion_relations WHERE subject_anchor LIKE ? OR object_anchor LIKE ? ORDER BY created""", (f"%cand:{item_id}%", f"%cand:{item_id}%")).fetchall()
+        from .entry_ids import removed_entries
+        removed = removed_entries(conn, {str(row["unit_id"]) for row in units})
     pages: list[dict[str, Any]] = []
     cand = dict(candidate)
     for key in ("payload", "envelope", "project_snapshot", "project_candidates", "versions"):
@@ -283,17 +285,23 @@ def item_detail(item_id: str, workspace_root: Path | None = None,
         value["reason"] = _sanitize_text(value.get("reason") or "", offset=offset,
                                           pages=pages, path=f"units[{index}].reason")
         destination = _json(row["destination"], {})
-        write = next((item for item in writes if item["unit_id"] == row["unit_id"]), None)
+        destination = destination if isinstance(destination, dict) else {}
+        write = next((item for item in writes if item["unit_id"] == row["unit_id"]
+                      and item["op_kind"] == "ingestion_unit" and item["step"] == "done"), None)
         target_path = write["target_path"] if write is not None else destination.get("relative_path")
-        section = destination.get("section") or ""
-        source_v2 = cand.get("source_v2") or cand.get("source")
-        created = str(cand.get("created_at") or "")
-        recent_s1 = source_v2 == "S1" and created >= _iso(_utc_now() - timedelta(hours=24))
-        if target_path and row["state"] == "written" and recent_s1:
-            value["redaction_anchor"] = f"{target_path}#{section}#cand:{row['unit_id']}"
-            value["can_redact"] = True
-        else:
-            value["can_redact"] = False
+        # every written entry can be withdrawn by the person, whatever its source or age
+        # (entry_ids.redaction_anchor; the route keeps its own guard)
+        from .entry_ids import markers_in, redaction_anchor
+        anchor = redaction_anchor(
+            state=row["state"], unit_id=str(row["unit_id"]), target_path=target_path,
+            section=destination.get("section"), store=destination.get("store"),
+            destination_path=destination.get("relative_path"),
+            removed=str(row["unit_id"]) in removed,
+            present=row["state"] == "written" and str(row["unit_id"]) in markers_in(workspace_root, target_path))
+        if anchor:
+            value["redaction_anchor"] = anchor
+        value["can_redact"] = anchor is not None
+        value["withdrawn_as"] = (removed.get(str(row["unit_id"])) or {}).get("status")
         out_units.append(value)
     out_writes = []
     for index, row in enumerate(writes):

@@ -2801,16 +2801,7 @@
       "spellingPrompt": "同一个项目有两种写法",
       "cleanup_overdue": "{{n}} 条超过 30 天还没被清理（存储 {{size}}）"
     },
-    "landedTitle": "落到了哪里",
     "landedEmpty": "这段时间没有保留任何内容。",
-    "tier": {
-      "every_turn": "每轮都读",
-      "every_turnHint": "进每轮 prompt，立刻影响 SwarmAI 的判断",
-      "project": "项目大脑",
-      "projectHint": "做这个项目时按需召回",
-      "general": "公共大脑和 Library",
-      "generalHint": "不属于某个项目，所有地方共用"
-    },
     "store": {
       "MEMORY": "Memory",
       "EVOLUTION": "Evolution",
@@ -2842,11 +2833,9 @@
       "not_kept": "未保留",
       "waiting": "等待中"
     },
-    "search": "搜索标题和内容",
+    "search": "搜索 ID、标题或内容 — 比如 C225",
     "showMore": "加载更多",
     "feedEmpty": "没有符合条件的条目。",
-    "showing": "只看 {{label}}",
-    "clearFilter": "看全部",
     "verbAdded": "补充了",
     "verbReinforced": "强化了",
     "verbMoved": "从 {{store}} 改投到这里",
@@ -2957,24 +2946,22 @@
     "searchCapped": "只搜了前 {{n}} 条匹配；缩小搜索范围才能看到其余的。",
     "dash": {
       "noPrevious": "没有更早的记录可比",
-      "learnedWhat": "条学到",
       "was24h": "前 24 小时 {{n}}",
       "was7d": "前 7 天 {{n}}",
       "was30d": "前 30 天 {{n}}",
       "barsLabel": "学到的条数，按时间",
-      "barTip": "{{when}} · 学到 {{learned}} · 强化 {{reinforced}} · 已有 {{known}}"
+      "learnedIn24h": "条，24 小时内学到",
+      "learnedIn7d": "条，7 天内学到",
+      "learnedIn30d": "条，30 天内学到",
+      "barTipLearned": "{{when}} · 学到 {{learned}}"
     },
-    "feedCount": "共 {{n}} 条",
     "openHealth": "看健康度",
     "fact": {
-      "captured": "记下",
       "reinforced": "强化",
       "known": "已经有了",
-      "moved": "从每轮文件改投到大脑"
+      "moved": "从每轮文件改投到大脑",
+      "notKept": "没留下"
     },
-    "restProjects_one": "其余 {{count}} 个",
-    "restProjects_other": "其余 {{count}} 个",
-    "countsTip": "写入 {{written}} · 强化 {{reinforced}}",
     "mark": {
       "new": "新",
       "adds": "补充",
@@ -2983,7 +2970,90 @@
       "waiting": "等待中",
       "notKept": "没留",
       "place": "没地方放",
-      "failed": "失败"
+      "failed": "失败",
+      "withdrawn": "已撤回",
+      "removed": "已移出",
+      "overridden": "已替换"
+    },
+    "zone": {
+      "everyTurn": "每轮都读 · 我每次回复都带着的",
+      "brains": "大脑 · 其余的去了哪",
+      "entries": "条目 · 有没有哪条不对？"
+    },
+    "verdict": {
+      "dayAndSource": "其中 {{share}} 来自{{when}}（{{n}} 条），{{source}}写得最多：{{m}} 条，来自 {{refs}}。",
+      "source": "{{source}}写得最多：{{m}} 条，来自 {{refs}}。"
+    },
+    "when": {
+      "today": "今天",
+      "yesterday": "昨天",
+      "on": "{{day}}",
+      "at": "{{hour}}"
+    },
+    "src": {
+      "S1": "你说的",
+      "S3": "Pipeline run",
+      "S4": "代码变更",
+      "S6": "Hive run",
+      "S7": "会后复盘",
+      "other": "其他"
+    },
+    "srcInSentence": {
+      "S1": "你说的话",
+      "S3": "Pipeline run",
+      "S4": "代码变更",
+      "S6": "Hive run",
+      "S7": "会后复盘",
+      "other": "其他来源"
+    },
+    "refs": {
+      "S1_one": "{{count}} 条消息",
+      "S1_other": "{{count}} 条消息",
+      "S3_one": "{{count}} 个 run",
+      "S3_other": "{{count}} 个 run",
+      "S4_one": "{{count}} 次提交",
+      "S4_other": "{{count}} 次提交",
+      "S6_one": "{{count}} 个 run",
+      "S6_other": "{{count}} 个 run",
+      "S7_one": "{{count}} 个会话",
+      "S7_other": "{{count}} 个会话",
+      "other_one": "{{count}} 个来源",
+      "other_other": "{{count}} 个来源"
+    },
+    "everyTurn": {
+      "EVOLUTION": "对我做事方式的纠正",
+      "TIMELINE": "关键事件",
+      "MEMORY": "决定和原则",
+      "STEERING": "你的长期规则",
+      "USER": "关于你",
+      "TOOLS": "你的工具"
+    },
+    "brains": {
+      "project": "项目大脑",
+      "subjects_one": "{{count}} 个主题",
+      "subjects_other": "{{count}} 个主题",
+      "moreSubjects_one": "+{{count}} 个主题",
+      "moreSubjects_other": "+{{count}} 个主题",
+      "show": "看条目 →",
+      "hide": "正在看 ✓",
+      "idle_one": "{{count}} 个大脑这段时间什么也没学到：{{names}}",
+      "idle_other": "{{count}} 个大脑这段时间什么也没学到：{{names}}"
+    },
+    "scope": {
+      "clear": "去掉筛选 {{label}}"
+    },
+    "feedNewest": "{{n}} 条 · 最新在前",
+    "feedIn": "{{label}} 里 {{n}} 条 · 最新在前",
+    "holds": "包含 {{ids}}",
+    "withdraw": {
+      "button": "撤回",
+      "confirmId": "撤回 {{id}}？",
+      "confirm": "撤回这一条？",
+      "reason": "原因（可选）",
+      "cancel": "取消",
+      "defaultReason": "在认知流里撤回",
+      "stale": "这条刚被改过，刷新后再试。",
+      "failed": "撤回失败：{{error}}"
     }
   },
   "brainLearned": {

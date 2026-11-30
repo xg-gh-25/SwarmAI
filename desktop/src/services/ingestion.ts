@@ -9,6 +9,10 @@
 import api from './api';
 
 export type IngestionWindow = '24h' | '7d' | '30d';
+/** The unit list also takes `all`: one scope's entries whatever their age (a scope is required). */
+export type UnitWindow = IngestionWindow | 'all';
+/** The sources the bars name on their own (backend flow_view.SOURCE_GROUPS); the rest are `other`. */
+export type SourceGroup = 'S1' | 'S3' | 'S4' | 'S6' | 'S7' | 'other';
 
 export interface FlowOverview {
   window: IngestionWindow;
@@ -35,7 +39,11 @@ export interface MovedRow { from: string; to: string; count: number }
 export interface FlowAttention { code: string; count?: number | null; example?: string | null; bytes?: number | null; since?: string | null }
 
 /** One bucket of the window's trend (an hour for 24h, a day for 7d / 30d; UTC prefix). */
-export interface TrendPoint { bucket: string; captured: number; learned: number; reinforced: number; notKept: number }
+export interface TrendPoint {
+  bucket: string; captured: number; learned: number; reinforced: number; notKept: number;
+  /** What was learned in the bucket, per source; sums to `learned`. */
+  learnedBySource: Record<SourceGroup, number>;
+}
 
 /** GET /ingestion/landed — what the Cognition flow view shows first (backend flow_view.py). */
 export interface LandedOverview {
@@ -44,7 +52,7 @@ export interface LandedOverview {
   total: number;
   series: TrendPoint[];
   /** The window before, for the change; null when the store does not reach that far. */
-  previous: Omit<TrendPoint, 'bucket'> | null;
+  previous: Omit<TrendPoint, 'bucket' | 'learnedBySource'> | null;
   totals: { new: number; adds: number; reinforced: number; notKept: number; waiting: number };
   groups: Record<string, number>;
   reasons: Record<string, Record<string, number>>;
@@ -56,13 +64,19 @@ export interface LandedOverview {
   storeBytes: number;
   /** The oldest item still in the store (the 30-day cleanup keeps it younger than that). */
   oldestAt: string | null;
+  /** What was learned in the window, per source. */
+  learnedSources: Record<SourceGroup, number>;
+  /** How many distinct origins (commits, runs, sessions) it came from, per source. */
+  learnedRefs: Record<SourceGroup, number>;
+  /** The workspace's project Brains by name, so one that learned nothing can be named. */
+  brains: string[];
 }
 
 export type UnitOutcome = 'all' | 'new' | 'adds' | 'reinforced' | 'not_kept' | 'waiting';
 export type UnitPlace = 'every_turn' | 'project' | 'general';
 
 export interface UnitFilters {
-  window: IngestionWindow;
+  window: UnitWindow;
   outcome: UnitOutcome;
   place?: UnitPlace;
   source?: string;
@@ -98,6 +112,15 @@ export interface FlowUnit {
   relation: 'same' | 'adds' | null;
   target: string | null;
   basis: string | null;
+  /** The entry's visible number (an Evolution C/K number), when it has one. */
+  entryId: string | null;
+  /** The numbers a class entry holds (its Holds line). */
+  holds: string[];
+  /** Whether the person can withdraw it; the anchor POST /ingestion/redact takes. */
+  canRedact: boolean;
+  redactionAnchor: string | null;
+  /** Already taken out of its file: withdrawn / overridden / closed / done. */
+  withdrawnAs: string | null;
 }
 
 export interface UnitsPage { items: FlowUnit[]; page: number; pageSize: number; total: number; hasNext: boolean; searchCapped: boolean }

@@ -52,6 +52,8 @@ class TrendPoint(StrictResponse):
     learned: int
     reinforced: int
     not_kept: int
+    # what was learned in the bucket, per source (flow_view.SOURCE_GROUPS + "other")
+    learned_by_source: dict[str, int]
 
 
 class LandedResponse(StrictResponse):
@@ -71,6 +73,9 @@ class LandedResponse(StrictResponse):
     attention: list[AttentionRow]
     store_bytes: int
     oldest_at: str | None
+    learned_sources: dict[str, int]
+    learned_refs: dict[str, int]
+    brains: list[str]
 
 
 class UnitRow(StrictResponse):
@@ -95,6 +100,14 @@ class UnitRow(StrictResponse):
     relation: str | None
     target: str | None
     basis: str | None
+    # the entry's visible number (an Evolution C/K number) and the numbers a class holds
+    entry_id: str | None
+    holds: list[str]
+    # the person can withdraw it (POST /api/ingestion/redact with this anchor)
+    can_redact: bool
+    redaction_anchor: str | None
+    # already taken out of its file: withdrawn / overridden / closed / done
+    withdrawn_as: str | None
 
 
 class UnitsResponse(StrictResponse):
@@ -200,7 +213,7 @@ async def get_landed(window: str = Query("24h", pattern="^(24h|7d|30d)$")) -> La
 
 @router.get("/units", response_model=UnitsResponse)
 async def get_units(
-    window: str = Query("24h", pattern="^(24h|7d|30d)$"),
+    window: str = Query("24h", pattern="^(24h|7d|30d|all)$"),
     outcome: str = Query("all", pattern="^(all|new|adds|reinforced|not_kept|waiting)$"),
     place: str | None = Query(None, pattern="^(every_turn|project|general)$"),
     source: str | None = Query(None, max_length=40),
@@ -216,6 +229,9 @@ async def get_units(
                "store": store, "project": project, "path": path,
                "path_prefix": path_prefix, "keyword": keyword,
                "page_size": page_size}
+    if window == "all" and not any(filters.get(name) for name in flow_view.SCOPE_FILTERS):
+        # a window-free list is one scope's entries, never the whole store
+        raise HTTPException(status_code=422, detail="window=all needs a scope")
     return UnitsResponse.model_validate(await executors.run_nav(flow_view.list_units, filters, page))
 
 

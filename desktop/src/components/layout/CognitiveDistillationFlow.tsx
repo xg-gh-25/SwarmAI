@@ -1,25 +1,29 @@
 /**
  * Cognition flow — the Cognitive Distillation Flow inside the Need You overlay (design
- * docs/design/2026-10-30-cdf-flow-view.md; layout Knowledge/Mockups/
- * 2026-11-24-needs-you-redesign.html). Read top to bottom:
+ * docs/design/2026-11-30-cognition-flow-redesign-mock.html). Four zones, stacked full
+ * width, read top to bottom; space inside a zone is tighter than between zones:
  *
- * - one status line, the same conclusion the Needs you tab and the north star draw: the
- *   CDF items of the attention queue (stuck, failing) and the flow's own anomalies, each
- *   with "Hand to Swarm"; amber when any, else one calm line;
- * - one number: how many entries it learned (new or added to an entry) against the window
- *   before; under it what was captured, reinforced, already known and moved out of the
- *   every-turn files; one bar per hour (24 h) or day;
- * - where it landed, three columns on one scale (every-turn files, project brains, the
- *   General Brain and Library); a row filters the list below;
- * - what it learned (CdfUnitFeed); the raw audit behind one line (CdfFlowDetails).
- * How each item is decided, with these numbers, is drawn in How it works.
+ * 1. the verdict: one status line, the same conclusion the Needs you tab and the north
+ *    star draw (the CDF items of the attention queue and the flow's own anomalies, each
+ *    with its action; amber when any, else one calm line); the learned number against
+ *    the window before; one sentence computed from the data (the source that wrote the
+ *    most, and the day or hour holding most of it when one does); the minor counts; one
+ *    bar per bucket split by source, and a legend with each source's total;
+ * 2. read every turn: what landed in the files carried into every reply, and how many
+ *    were moved out of them into a Brain;
+ * 3. Brains: one row per Brain ranked on one shared scale, its files (or the General
+ *    Brain's subjects) inline; Brains that learned nothing collapse into one line;
+ * 4. entries (CdfUnitFeed). Clicking an every-turn file or a Brain row scopes the
+ *    entries to it, whatever their age, behind a removable chip.
+ * The raw audit (CdfFlowDetails) follows. How each item is decided is drawn in How it works.
  *
- * Data: GET /ingestion/landed (summary + trend), /ingestion/units (the list) and the
- * attention queue, all read-only. No approvals: a wrong outcome is something to ask Swarm.
+ * Data: GET /ingestion/landed (summary, trend, per-source series, Brain names),
+ * /ingestion/units (the list) and the attention queue, all read-only. The one write is
+ * the person's Withdraw on an entry (POST /ingestion/redact, CdfUnitFeed).
  *
- * Key exports: `CognitiveDistillationFlow`, `attentionText`.
+ * Key exports: `CognitiveDistillationFlow`, `attentionText`, `verdictSentence`, `SOURCE_ORDER`.
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -28,7 +32,7 @@ import {
   type FlowAttention,
   type IngestionWindow,
   type LandedOverview,
-  type LandedRow,
+  type SourceGroup,
   type UnitFilters,
 } from '../../services/ingestion';
 import { Segmented } from '../overlay';
@@ -37,18 +41,29 @@ import { CdfUnitFeed } from './CdfUnitFeed';
 import { CdfFlowDetails } from './CdfFlowDetails';
 import { overlayQuery } from './overlayQueries';
 import { itemOpener, needsYouPrompt } from './NeedsYouRow';
-import { bytes, fileName, fmt } from './cdfText';
-import { Big, CARD, Compare, DIM, MUTED, ZoneLabel, useGrown } from './needYouParts';
+import { bytes, fileName, fmt, rich } from './cdfText';
+import { Big, Compare, DIM, MUTED, ZoneLabel, useGrown } from './needYouParts';
 import type { DispatchPrompt } from './overlayRegistry';
 
-const EVERY_TURN = ['MEMORY', 'EVOLUTION', 'STEERING', 'USER', 'TOOLS', 'TIMELINE'];
-const GENERAL = ['COMMON_DDD', 'KNOWLEDGE'];
-const LEARNED = 'color-mix(in srgb, var(--color-status-success) 72%, transparent)';
-const REINFORCED = 'var(--color-zone-cognitive)';
-const KNOWN = 'color-mix(in srgb, var(--color-text-dim) 50%, transparent)';
-const SHOWN_PROJECTS = 4;
+/** The order sources stack in a bar and stand in the legend (backend flow_view.SOURCE_GROUPS). */
+export const SOURCE_ORDER: SourceGroup[] = ['S4', 'S6', 'S7', 'S3', 'S1', 'other'];
+const SOURCE_COLOR: Record<SourceGroup, string> = {
+  S4: 'var(--color-brand)',
+  S6: 'color-mix(in srgb, var(--color-brand) 50%, var(--color-text-dim))',
+  S7: 'color-mix(in srgb, var(--color-zone-cognitive) 75%, transparent)',
+  S3: 'color-mix(in srgb, var(--color-status-running) 65%, transparent)',
+  S1: 'var(--color-status-success)',
+  other: 'color-mix(in srgb, var(--color-text-dim) 45%, transparent)',
+};
+// the every-turn files always shown, then the others only when something landed there
+const EVERY_TURN_SHOWN = ['EVOLUTION', 'TIMELINE', 'MEMORY'];
+const EVERY_TURN_MORE = ['STEERING', 'USER', 'TOOLS'];
+const SHOWN_SUBJECTS = 4;
+// a bucket holding at least this share of what was learned is named in the sentence
+const PEAK_SHARE = 0.4;
+const ZONE_GAP = 'mt-11';
 
-type Focus = Partial<UnitFilters> & { label?: string };
+export type Focus = Partial<Omit<UnitFilters, 'window'>> & { label?: string };
 
 export function CognitiveDistillationFlow({ onDispatch, close, onOpenHealth }: {
   onDispatch?: DispatchPrompt; close?: () => void; onOpenHealth?: () => void;
@@ -58,27 +73,35 @@ export function CognitiveDistillationFlow({ onDispatch, close, onOpenHealth }: {
   const [focus, setFocus] = useState<Focus>({});
   const landed = useQuery({ queryKey: ['ingestion', 'landed', window], queryFn: () => ingestionService.landed(window) });
   const hand = (text: string) => { if (onDispatch?.(text, { autoSend: true })) close?.(); };
+  const pick = (next: Focus) => setFocus((current) => (current.label === next.label ? {} : next));
 
   return (
-    <div className="space-y-8 py-2" data-testid="cdf-flow">
-      {/* the window on the right; the status beside it, or under it on a narrow window */}
-      <div className="flex flex-col-reverse gap-3 md:flex-row md:items-start md:gap-4">
-        <Status overview={landed.data} ready={!!landed.data} onHand={onDispatch ? hand : undefined} onOpenHealth={onOpenHealth} />
-        <div className="self-end md:self-auto">
-          <Segmented
-            options={(['24h', '7d', '30d'] as const).map((key) => ({ key, label: t(`cdf.w${key}`) }))}
-            value={window}
-            onChange={(next) => { setWindow(next); setFocus({}); }}
-          />
+    <div className="py-2" data-testid="cdf-flow">
+      <section data-testid="cdf-zone-verdict">
+        {/* the window on the right; the status beside it, or under it on a narrow window */}
+        <div className="flex flex-col-reverse gap-3 md:flex-row md:items-start md:gap-4">
+          <Status overview={landed.data} ready={!!landed.data} onHand={onDispatch ? hand : undefined} onOpenHealth={onOpenHealth} />
+          <div className="self-end md:self-auto">
+            <Segmented
+              options={(['24h', '7d', '30d'] as const).map((key) => ({ key, label: t(`cdf.w${key}`) }))}
+              value={window}
+              onChange={(next) => { setWindow(next); setFocus({}); }}
+            />
+          </div>
         </div>
+        {landed.isPending && <OverlayLoading testid="cdf-landed-loading" />}
+        {landed.isError && <OverlayError compact message={t('ingestion.loadFailed')}
+          onRetry={() => { void landed.refetch(); }} testid="cdf-landed-error" />}
+        {landed.data && <Verdict data={landed.data} window={window} />}
+      </section>
+      {landed.data && <EveryTurn data={landed.data} focus={focus} onPick={pick} />}
+      {landed.data && <Brains data={landed.data} focus={focus} onPick={pick} />}
+      <div className={ZONE_GAP} data-testid="cdf-zone-entries">
+        <CdfUnitFeed window={window} focus={focus} onClearFocus={() => setFocus({})} />
       </div>
-      {landed.isPending && <OverlayLoading testid="cdf-landed-loading" />}
-      {landed.isError && <OverlayError compact message={t('ingestion.loadFailed')}
-        onRetry={() => { void landed.refetch(); }} testid="cdf-landed-error" />}
-      {landed.data && <Verdict data={landed.data} window={window} />}
-      {landed.data && <Landed data={landed.data} focus={focus} onPick={(next) => setFocus(next)} />}
-      <CdfUnitFeed window={window} focus={focus} onClearFocus={() => setFocus({})} />
-      <CdfFlowDetails overview={landed.data} window={window} />
+      <div className={ZONE_GAP}>
+        <CdfFlowDetails overview={landed.data} window={window} />
+      </div>
     </div>
   );
 }
@@ -151,49 +174,108 @@ function bucketLabel(bucket: string, window: IngestionWindow): string {
   return bucket.slice(5).replace('-', '/');
 }
 
+/** How the sentence names a bucket: today / yesterday / on 11/24, or at 14:00 in 24 h.
+ *  Day buckets are UTC days (backend _bucket_keys), so they are compared with UTC days. */
+function whenText(t: TFunction, bucket: string, window: IngestionWindow, now = new Date()): string {
+  if (window === '24h') return t('cdf.when.at', { hour: bucketLabel(bucket, window) });
+  const day = (offset: number) => new Date(now.getTime() - offset * 86_400_000).toISOString().slice(0, 10);
+  if (bucket === day(0)) return t('cdf.when.today');
+  if (bucket === day(1)) return t('cdf.when.yesterday');
+  return t('cdf.when.on', { day: bucketLabel(bucket, window) });
+}
+
+const sources = (data: LandedOverview): Record<SourceGroup, number> =>
+  Object.fromEntries(SOURCE_ORDER.map((s) => [s, data.learnedSources?.[s] ?? 0])) as Record<SourceGroup, number>;
+
+/** The verdict's one sentence, computed from the data: the source that wrote the most and
+ *  how many origins it came from, led by the bucket holding at least PEAK_SHARE of what
+ *  was learned when one does; null when nothing was learned. */
+export function verdictSentence(t: TFunction, data: LandedOverview, window: IngestionWindow, now = new Date()): ReactNode | null {
+  const learned = data.totals.new + data.totals.adds;
+  const bySource = sources(data);
+  const [top, m] = SOURCE_ORDER.map((s) => [s, bySource[s]] as const).reduce((a, b) => (b[1] > a[1] ? b : a));
+  if (!learned || !m) return null;
+  const accent = (text: string) => <em className="not-italic" style={{ color: 'var(--color-brand)' }}>{text}</em>;
+  const values: Record<string, ReactNode> = {
+    source: accent(t(`cdf.srcInSentence.${top}`)), m: fmt(m),
+    refs: t(`cdf.refs.${top}`, { count: data.learnedRefs?.[top] ?? 0 }),
+  };
+  const peak = data.series.reduce<{ bucket: string; learned: number } | null>(
+    (best, p) => (!best || p.learned > best.learned ? { bucket: p.bucket, learned: p.learned } : best), null);
+  if (peak && data.series.length > 1 && peak.learned / learned >= PEAK_SHARE) {
+    return rich(t, 'cdf.verdict.dayAndSource', {
+      ...values, share: `${Math.round((Math.min(peak.learned, learned) / learned) * 100)}%`,
+      when: accent(whenText(t, peak.bucket, window, now)), n: fmt(peak.learned),
+    });
+  }
+  return rich(t, 'cdf.verdict.source', values);
+}
+
 function Verdict({ data, window }: { data: LandedOverview; window: IngestionWindow }) {
   const { t } = useTranslation();
   const learned = data.totals.new + data.totals.adds;
   const prev = data.previous?.learned ?? null;
   const series = data.series;
-  const grown = useGrown(`${window}:${series.map((p) => `${p.learned}/${p.reinforced}/${p.notKept}`).join(',')}`);
-  const max = Math.max(1, ...series.map((p) => p.learned + p.reinforced + p.notKept));
+  const bySource = sources(data);
+  const grown = useGrown(`${window}:${series.map((p) => p.learned).join(',')}`);
+  const max = Math.max(1, ...series.map((p) => p.learned));
   const was = t(`cdf.dash.was${window}`, { n: fmt(prev ?? 0) });
   let change: string | undefined;
   if (prev != null && prev > 0 && learned !== prev) {
     const p = Math.round(((learned - prev) / prev) * 100);
     change = p !== 0 ? `${p > 0 ? '▲' : '▼'} ${Math.abs(p)}%` : undefined;
   }
+  const sentence = verdictSentence(t, data, window);
+  const known = data.steps.known;
+  const minor = [
+    ['reinforced', data.totals.reinforced], ['known', known],
+    ['notKept', Math.max(0, data.totals.notKept - known)], ['moved', data.steps.moved],
+  ] as const;
+  const legend = SOURCE_ORDER.filter((s) => bySource[s] > 0);
+  const labelled = (i: number) => window === '7d' || i === 0 || i === series.length - 1 || i === Math.floor(series.length / 2);
   return (
-    <section className={`${CARD} px-[18px] py-4`} data-testid="cdf-dashboard">
-      <Big testid="cdf-learned" value={fmt(learned)} what={t('cdf.dash.learnedWhat')}
+    <div className="mt-5" data-testid="cdf-dashboard">
+      <Big testid="cdf-learned" value={fmt(learned)} what={t(`cdf.dash.learnedIn${window}`)}
         compare={prev == null ? <Compare was={t('cdf.dash.noPrevious')} /> : <Compare change={change} was={was} testid="cdf-learned-was" />} />
-      <div className={`mt-2 flex flex-wrap gap-x-[18px] gap-y-1 text-small ${MUTED}`} data-testid="cdf-facts">
-        {([['captured', data.total], ['reinforced', data.totals.reinforced], ['known', data.totals.notKept], ['moved', data.steps.moved]] as const).map(([k, n]) => (
-          <span key={k}>{t(`cdf.fact.${k}`)} <b className="font-semibold tabular-nums text-[var(--color-text-secondary)]">{fmt(n)}</b></span>
+      {sentence && <p className="mt-2.5 text-heading text-[var(--color-text)]" data-testid="cdf-verdict">{sentence}</p>}
+      <div className={`mt-3.5 flex flex-wrap gap-x-7 gap-y-1 text-small ${MUTED}`} data-testid="cdf-facts">
+        {minor.map(([k, n]) => (
+          <span key={k}>{t(`cdf.fact.${k}`)} <b className="font-semibold tabular-nums text-[var(--color-text)]">{fmt(n)}</b></span>
         ))}
       </div>
-      <div className="mt-4 flex h-[84px] items-end gap-[3px] border-b border-[var(--color-border)]" role="group" aria-label={t('cdf.dash.barsLabel')}>
+      <div className="mt-5 flex h-[120px] items-end gap-[3px]" role="group" aria-label={t('cdf.dash.barsLabel')}>
         {series.map((p, i) => {
-          const tip = t('cdf.dash.barTip', { when: bucketLabel(p.bucket, window), learned: fmt(p.learned), reinforced: fmt(p.reinforced), known: fmt(p.notKept) });
+          const split = p.learnedBySource ?? ({} as Record<SourceGroup, number>);
+          const tip = [t('cdf.dash.barTipLearned', { when: bucketLabel(p.bucket, window), learned: fmt(p.learned) }),
+            ...SOURCE_ORDER.filter((s) => (split[s] ?? 0) > 0).map((s) => `${t(`cdf.src.${s}`)} ${fmt(split[s])}`)].join(' · ');
           return (
             <div key={p.bucket} className="flex h-full min-w-0 flex-1 flex-col-reverse" title={tip} role="img" aria-label={tip} data-testid="cdf-bar">
-              {([['learned', LEARNED], ['reinforced', REINFORCED], ['notKept', KNOWN]] as const).map(([k, color]) => p[k] > 0 && (
-                <span key={k} className="so-grow block" style={{ height: `${Math.max(2, (p[k] / max) * 100)}%`, background: color,
-                  transform: grown ? 'scaleY(1)' : 'scaleY(0)', transitionDelay: `${i * 10}ms` }} />
+              {SOURCE_ORDER.map((s) => (split[s] ?? 0) > 0 && (
+                <span key={s} data-source={s} className="so-grow block" style={{ height: `${Math.max(2, (split[s] / max) * 100)}%`,
+                  background: SOURCE_COLOR[s], transform: grown ? 'scaleY(1)' : 'scaleY(0)', transitionDelay: `${i * 10}ms` }} />
               ))}
             </div>
           );
         })}
       </div>
       {series.length > 0 && (
-        <div className={`mt-1 flex justify-between text-meta ${DIM}`} aria-hidden>
-          <span>{bucketLabel(series[0].bucket, window)}</span>
-          <span>{bucketLabel(series[Math.floor(series.length / 2)].bucket, window)}</span>
-          <span>{bucketLabel(series[series.length - 1].bucket, window)}</span>
+        <div className={`mt-1.5 flex gap-[3px] text-meta ${DIM}`} aria-hidden>
+          {series.map((p, i) => (
+            <span key={p.bucket} className="min-w-0 flex-1 truncate text-center">{labelled(i) ? bucketLabel(p.bucket, window) : ''}</span>
+          ))}
         </div>
       )}
-    </section>
+      {legend.length > 0 && (
+        <div className={`mt-3.5 flex flex-wrap gap-x-[22px] gap-y-1 text-small ${MUTED}`} data-testid="cdf-legend">
+          {legend.map((s) => (
+            <span key={s} data-testid={`cdf-legend-${s}`}>
+              <i aria-hidden className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm align-[-1px]" style={{ background: SOURCE_COLOR[s] }} />
+              {t(`cdf.src.${s}`)} <b className="font-semibold tabular-nums text-[var(--color-text)]">{fmt(bySource[s])}</b>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -217,93 +299,123 @@ export function attentionText(t: TFunction, item: FlowAttention): { main: string
   }
 }
 
-interface DestRow { key: string; label: string; written: number; reinforced: number; sub?: boolean; filter: Focus }
-interface Tier { key: 'every_turn' | 'project' | 'general'; total: number; rows: DestRow[] }
-
-function buildTiers(t: TFunction, rows: LandedRow[]): Tier[] {
-  const sum = (list: LandedRow[]) => list.reduce((acc, row) => ({
-    written: acc.written + row.written, reinforced: acc.reinforced + row.reinforced }), { written: 0, reinforced: 0 });
-  const byStore = (stores: string[]): DestRow[] => stores.map((store) => {
-    const list = rows.filter((row) => row.store === store);
-    return { store, list, ...sum(list) };
-  }).filter((entry) => entry.list.length > 0)
-    .sort((a, b) => b.written - a.written)
-    .map((entry) => ({
-      key: entry.store, label: t(`cdf.store.${entry.store}`, { defaultValue: entry.store }),
-      written: entry.written, reinforced: entry.reinforced,
-      // one file (every every-turn store): filter by where units really landed
-      filter: entry.list.length === 1 && entry.list[0].path ? { path: entry.list[0].path } : { store: entry.store },
-    }));
-  const projects = new Map<string, LandedRow[]>();
-  for (const row of rows.filter((item) => item.store === 'DDD')) {
-    const name = row.project ?? '—';
-    projects.set(name, [...(projects.get(name) ?? []), row]);
-  }
-  const ranked = [...projects.entries()].map(([name, list]) => ({ name, list, ...sum(list) }))
-    .sort((a, b) => b.written - a.written);
-  const projectRows: DestRow[] = ranked.slice(0, SHOWN_PROJECTS).flatMap((entry, index) => [
-    { key: `p-${entry.name}`, label: entry.name, written: entry.written, reinforced: entry.reinforced,
-      filter: { pathPrefix: `Projects/${entry.name}/` } },
-    // the largest project's files, one row each
-    ...(index === 0 && entry.list.length > 1 ? [...entry.list].filter((row) => row.written > 0).sort((a, b) => b.written - a.written)
-      .map((row) => ({ key: `f-${row.path}`, label: fileName(row.path).replace(/\.md$/, ''), written: row.written,
-        reinforced: row.reinforced, sub: true, filter: { path: row.path ?? undefined } })) : []),
-  ]);
-  const rest = ranked.slice(SHOWN_PROJECTS);
-  if (rest.length) {
-    const r = rest.reduce((acc, e) => ({ written: acc.written + e.written, reinforced: acc.reinforced + e.reinforced }), { written: 0, reinforced: 0 });
-    projectRows.push({ key: 'p-rest', label: t('cdf.restProjects', { count: rest.length }), ...r, sub: true, filter: { store: 'DDD' } });
-  }
-  const tiers: Tier[] = [
-    { key: 'every_turn', rows: byStore(EVERY_TURN), total: 0 },
-    { key: 'project', rows: projectRows, total: ranked.reduce((n, e) => n + e.written, 0) },
-    { key: 'general', rows: byStore(GENERAL), total: 0 },
-  ];
-  for (const tier of tiers) if (tier.key !== 'project') tier.total = tier.rows.reduce((n, r) => n + r.written, 0);
-  return tiers;
+/** Written into one every-turn file (its rows of `landed`). */
+function writtenInto(data: LandedOverview, store: string): { n: number; path: string } {
+  const rows = data.landed.filter((row) => row.store === store);
+  return { n: rows.reduce((sum, row) => sum + row.written, 0), path: rows.find((row) => row.path)?.path ?? `.context/${store}.md` };
 }
 
-function Landed({ data, focus, onPick }: { data: LandedOverview; focus: Focus; onPick: (focus: Focus) => void }) {
+function EveryTurn({ data, focus, onPick }: { data: LandedOverview; focus: Focus; onPick: (focus: Focus) => void }) {
   const { t } = useTranslation();
-  const tiers = useMemo(() => buildTiers(t, data.landed), [t, data.landed]);
-  const max = Math.max(1, ...tiers.flatMap((tier) => tier.rows.map((row) => row.written)));
-  const grown = useGrown(tiers.flatMap((tier) => tier.rows.map((row) => `${row.key}:${row.written}`)).join('|'));
-  const picked = focus.label;
-  if (tiers.every((tier) => tier.rows.length === 0)) {
-    return <section data-testid="cdf-landed"><ZoneLabel>{t('cdf.landedTitle')}</ZoneLabel>
-      <p className={`text-body ${MUTED}`}>{t('cdf.landedEmpty')}</p></section>;
-  }
+  const stores = [...EVERY_TURN_SHOWN, ...EVERY_TURN_MORE.filter((s) => writtenInto(data, s).n > 0)];
   return (
-    <section data-testid="cdf-landed">
-      <ZoneLabel>{t('cdf.landedTitle')}</ZoneLabel>
-      <div className="grid grid-cols-1 gap-x-7 gap-y-5 md:grid-cols-3">
-        {tiers.map((tier) => (
-          <div key={tier.key} className="min-w-0" data-testid={`cdf-tier-${tier.key}`}>
-            <div className="mb-1.5 flex items-baseline gap-2 border-b border-[var(--color-border)] pb-1.5 text-body font-semibold">
-              {t(`cdf.tier.${tier.key}`)}
-              <span className="ml-auto tabular-nums text-[var(--color-text-secondary)]">{fmt(tier.total)}</span>
-            </div>
-            {tier.rows.length === 0 && <p className={`px-1.5 py-1 text-small ${DIM}`}>—</p>}
-            {tier.rows.map((row) => (
-              <button key={row.key} type="button" data-testid={`cdf-dest-${row.key}`} aria-pressed={picked === row.label}
-                title={row.reinforced ? t('cdf.countsTip', { written: fmt(row.written), reinforced: fmt(row.reinforced) }) : undefined}
-                onClick={() => onPick(picked === row.label ? {} : { ...row.filter, label: row.label })}
-                className={`grid w-full grid-cols-[minmax(0,1fr)_64px_44px] items-center gap-x-2.5 rounded-md px-1.5 py-1 text-left hover:bg-[var(--color-hover)] ${row.sub ? 'text-small text-[var(--color-text-secondary)]' : 'text-body'}`}
-                style={picked === row.label ? { background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)' } : undefined}>
-                <span className={`truncate ${row.sub ? 'pl-3.5' : ''} ${row.written ? '' : DIM}`}>{row.label}</span>
-                <span className="h-1.5 overflow-hidden rounded-[3px] bg-[var(--color-bg-chrome)]">
-                  <span className="so-width block h-full rounded-[3px]"
-                    style={{ width: grown && row.written ? `${Math.max(2, (row.written / max) * 100)}%` : '0%', background: 'var(--color-status-success)' }} />
-                </span>
-                <span className={`text-right tabular-nums ${row.written ? 'text-[var(--color-text-secondary)]' : DIM}`}>{row.written ? fmt(row.written) : '—'}</span>
-              </button>
-            ))}
-          </div>
-        ))}
+    <section className={ZONE_GAP} data-testid="cdf-zone-everyturn">
+      <ZoneLabel>{t('cdf.zone.everyTurn')}</ZoneLabel>
+      <div className="grid grid-cols-3 border-y border-[var(--color-border)]">
+        {stores.map((store) => {
+          const { n, path } = writtenInto(data, store);
+          const label = t(`cdf.store.${store}`, { defaultValue: store });
+          const picked = focus.label === label;
+          return (
+            <button key={store} type="button" data-testid={`cdf-every-${store}`} aria-pressed={picked}
+              onClick={() => onPick({ path, label })}
+              className="min-w-0 rounded-md px-1.5 py-3.5 text-left hover:bg-[var(--color-hover)]"
+              style={picked ? { background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)' } : undefined}>
+              <div className="text-display font-semibold tabular-nums">{fmt(n)}</div>
+              <div className={`text-body ${MUTED}`}>{label}</div>
+              <div className={`text-small ${DIM}`}>{t(`cdf.everyTurn.${store}`)}</div>
+            </button>
+          );
+        })}
       </div>
       {data.steps.moved > 0 && (
-        <p className={`mt-2.5 text-small ${MUTED}`} data-testid="cdf-moved-note">
-          {t('cdf.movedNote', { n: fmt(data.steps.moved) })}
+        <p className={`mt-1.5 text-small ${DIM}`} data-testid="cdf-moved-note">{t('cdf.movedNote', { n: fmt(data.steps.moved) })}</p>
+      )}
+    </section>
+  );
+}
+
+interface BrainItem { label: string; n: number; strong: boolean }
+interface BrainRow { key: string; name: string; sub: string; count: number; items: BrainItem[]; more: number; focus: Focus }
+
+/** One row per Brain that wrote something, ranked; the names of the Brains that wrote nothing. */
+export function buildBrains(t: TFunction, data: LandedOverview): { rows: BrainRow[]; idle: string[] } {
+  const projects = new Map<string, Map<string, number>>();
+  for (const row of data.landed.filter((r) => r.store === 'DDD' && r.project)) {
+    const files = projects.get(row.project!) ?? new Map<string, number>();
+    const file = fileName(row.path).replace(/\.md$/, '') || '—';
+    files.set(file, (files.get(file) ?? 0) + row.written);
+    projects.set(row.project!, files);
+  }
+  const rows: BrainRow[] = [...projects.entries()].map(([name, files]) => {
+    const items = [...files.entries()].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1])
+      .map(([label, n]) => ({ label, n, strong: true }));
+    return { key: `p-${name}`, name, sub: t('cdf.brains.project'), count: items.reduce((s, i) => s + i.n, 0),
+      items, more: 0, focus: { pathPrefix: `Projects/${name}/`, label: name } };
+  });
+  const subjects = new Map<string, number>();
+  for (const row of data.landed.filter((r) => r.store === 'COMMON_DDD')) {
+    const subject = row.project || fileName(row.path).replace(/\.md$/, '') || '—';
+    subjects.set(subject, (subjects.get(subject) ?? 0) + row.written);
+  }
+  const library = data.landed.filter((r) => r.store === 'KNOWLEDGE').reduce((s, r) => s + r.written, 0);
+  const ranked = [...subjects.entries()].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  const general = t('cdf.store.COMMON_DDD');
+  rows.push({
+    key: 'general', name: general, sub: t('cdf.brains.subjects', { count: ranked.length }),
+    count: ranked.reduce((s, [, n]) => s + n, 0) + library,
+    items: [...ranked.slice(0, SHOWN_SUBJECTS).map(([label, n]) => ({ label, n, strong: true })),
+      ...(library > 0 ? [{ label: t('cdf.store.KNOWLEDGE'), n: library, strong: false }] : [])],
+    more: Math.max(0, ranked.length - SHOWN_SUBJECTS), focus: { place: 'general', label: general },
+  });
+  const active = rows.filter((row) => row.count > 0).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const named = new Set(active.map((row) => row.name));
+  const idle = [...new Set([...(data.brains ?? []), ...projects.keys()])].filter((name) => !named.has(name)).sort((a, b) => a.localeCompare(b));
+  if (!named.has(general)) idle.push(general);
+  return { rows: active, idle };
+}
+
+function Brains({ data, focus, onPick }: { data: LandedOverview; focus: Focus; onPick: (focus: Focus) => void }) {
+  const { t } = useTranslation();
+  const { rows, idle } = useMemo(() => buildBrains(t, data), [t, data]);
+  const max = Math.max(1, ...rows.map((row) => row.count));
+  const grown = useGrown(rows.map((row) => `${row.key}:${row.count}`).join('|'));
+  return (
+    <section className={ZONE_GAP} data-testid="cdf-zone-brains">
+      <ZoneLabel>{t('cdf.zone.brains')}</ZoneLabel>
+      {rows.length === 0 && <p className={`text-body ${MUTED}`}>{t('cdf.landedEmpty')}</p>}
+      {rows.map((row, index) => {
+        const picked = focus.label === row.focus.label;
+        return (
+          <button key={row.key} type="button" data-testid={`cdf-brain-${row.key}`} aria-pressed={picked}
+            onClick={() => onPick(row.focus)}
+            className="grid w-full grid-cols-[minmax(0,200px)_64px_minmax(0,1fr)_110px] items-center gap-x-[18px] rounded-[10px] px-3.5 py-3 text-left hover:bg-[var(--color-hover)]"
+            style={picked ? { background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)' } : undefined}>
+            <span className="min-w-0">
+              <span className="block truncate text-body font-semibold">{row.name}</span>
+              <span className={`block truncate text-small ${DIM}`}>{row.sub}</span>
+            </span>
+            <span className="text-right text-body font-semibold tabular-nums" data-testid="cdf-brain-count">{fmt(row.count)}</span>
+            <span className="min-w-0">
+              <span className="block h-1.5 overflow-hidden rounded-[3px] bg-[var(--color-bg-chrome)]">
+                <span className="so-width block h-full rounded-[3px]" style={{ width: grown ? `${Math.max(1, (row.count / max) * 100)}%` : '0%',
+                  background: index === 0 ? 'var(--color-brand)' : 'color-mix(in srgb, var(--color-text-dim) 55%, transparent)' }} />
+              </span>
+              <span className={`mt-1.5 block truncate text-small ${DIM}`} data-testid="cdf-brain-files">
+                {row.items.map((item, i) => (
+                  <span key={item.label}>{i > 0 && ' · '}
+                    <span className={item.strong ? 'font-semibold text-[var(--color-text-secondary)]' : ''}>{item.label}</span> {fmt(item.n)}</span>
+                ))}
+                {row.more > 0 && <span> · {t('cdf.brains.moreSubjects', { count: row.more })}</span>}
+              </span>
+            </span>
+            <span className={`text-right text-small ${DIM}`}>{picked ? t('cdf.brains.hide') : t('cdf.brains.show')}</span>
+          </button>
+        );
+      })}
+      {idle.length > 0 && (
+        <p className={`px-3.5 py-2.5 text-small ${MUTED}`} data-testid="cdf-brains-idle">
+          {t('cdf.brains.idle', { count: idle.length, names: idle.join(' · ') })}
         </p>
       )}
     </section>

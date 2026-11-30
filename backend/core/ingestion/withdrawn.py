@@ -48,6 +48,9 @@ class Record:
     text: str
     status: str
     reason: str
+    # the withdrawn unit's identity, the last part of its redaction anchor (``cand:<id>``);
+    # empty when the record names none
+    identity: str = ""
 
     @property
     def anchor(self) -> str:
@@ -78,8 +81,9 @@ def records(conn: sqlite3.Connection) -> list[Record]:
         item = items[0] if items else {}
         if item.get("status") == UNDONE:
             continue
+        identity = str(item.get("redact_anchor") or "").rsplit("#", 1)[-1] if item.get("redact_anchor") else ""
         out.append(Record(str(op_id), str(path or ""), texts[0], str(item.get("status") or "withdrawn"),
-                          str(item.get("reason") or "")))
+                          str(item.get("reason") or ""), identity))
     return out
 
 
