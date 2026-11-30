@@ -1,9 +1,15 @@
-"""S4 code-change source for commits not landed by a pipeline run.
+"""S4 code-change source for the commits no SwarmAI session or run covers.
 
-The adapter accepts complete commit records, excludes run-owned SHAs before the LLM
-call, and emits taint-preserving Cognition units through api_v2 only. It writes no
-events: the commit history already records what landed, and the events of that work come
-from the session review (S7) and the run report (S3) that hold its context.
+The adapter accepts complete commit records and, before any LLM call, leaves out the
+commits whose knowledge another door already extracts with the work's whole context: the
+ones a pipeline run landed (its run audit, S3), and the ones a SwarmAI session made here
+or a Project Agent Hive run landed (``commit_coverage``: S7 reviews every session, a
+Hive run's lessons return through S6). What is left (a person's own commits, commits
+pulled from others) is extracted to the shared knowledge standard, with the note that
+the repository's own files are not restated (``extract_llm.SOURCE_NOTES``), and emitted
+as taint-preserving Cognition units through api_v2 only. It writes no events: the commit
+history already records what landed, and the events of that work come from the session
+review (S7) and the run report (S3) that hold its context.
 """
 from __future__ import annotations
 
@@ -13,7 +19,7 @@ from typing import Any, Iterable
 
 from core.ingestion import api_v2
 
-from . import common
+from . import commit_coverage, common
 from .extract_llm import EXTRACTOR_VERSION
 
 _ALLOWED = ("cognition",)
@@ -44,9 +50,30 @@ def _commit_sha(row: dict[str, Any]) -> str:
     return str(row.get("sha") or row.get("commit") or "")
 
 
-def _record_empty(commits: list[str], project_hint: str | None) -> None:
+def _repository(row: dict[str, Any]) -> str:
+    return str(row.get("repository") or row.get("repo") or "").strip()
+
+
+def _covered(rows: list[dict[str, Any]], project: str | None) -> dict[str, str]:
+    """{sha: reason} of the commits a session or Hive run covers for *project*, read per
+    repository (``commit_coverage.covered``; a repository it cannot read covers nothing)."""
+    by_repo: dict[str, list[str]] = {}
+    for row in rows:
+        by_repo.setdefault(_repository(row), []).append(_commit_sha(row))
+    out: dict[str, str] = {}
+    for repository, shas in by_repo.items():
+        if repository:
+            out.update(commit_coverage.covered(repository, shas, project))
+    return out
+
+
+def _record_empty(commits: list[str], project_hint: str | None,
+                  skipped: dict[str, str] | None = None) -> None:
+    evidence: dict[str, Any] = {"commits": commits, "project": project_hint}
+    if skipped:
+        evidence["skipped"] = skipped
     attempt = api_v2.ExtractionAttempt(
-        source="S4", evidence_range={"commits": commits, "project": project_hint},
+        source="S4", evidence_range=evidence,
         extractor_version=EXTRACTOR_VERSION,
         attempt_id=f"attempt:{uuid.uuid4().hex}")
     api_v2.record_extraction_attempt(attempt, status="no_unit")
@@ -58,15 +85,27 @@ def extract_commits(commits: Iterable[dict[str, Any]], *,
                     project_hint: str | None = None,
                     project_snapshot: dict[str, Any] | None = None,
                     llm: Any | None = None,
-                    root_ids: tuple[str, ...] | None = None) -> list[Any]:
-    """Extract one scheduled batch after deterministically removing run commits."""
+                    root_ids: tuple[str, ...] | None = None,
+                    covered_commits: dict[str, str] | None = None) -> list[Any]:
+    """Extract one scheduled batch after deterministically removing the commits a run
+    landed and those a session or Hive run covers (*covered_commits*, {sha: reason};
+    read from each row's repository when not given)."""
     rows = [dict(row) for row in commits]
     owned = run_landed_commits if run_landed_commits is not None else landed_commit_shas(workspace)
-    selected = [row for row in rows
-                if _commit_sha(row) and _commit_sha(row) not in owned]
+    candidates = [row for row in rows
+                  if _commit_sha(row) and _commit_sha(row) not in owned]
+    covered = (covered_commits if covered_commits is not None
+               else _covered(candidates, project_hint))
+    selected = [row for row in candidates if _commit_sha(row) not in covered]
     if not selected:
-        _record_empty([_commit_sha(row) for row in rows], project_hint)
+        skipped = {sha: ("run" if sha in owned else covered.get(sha, "no_sha"))
+                   for sha in (_commit_sha(row) for row in rows)}
+        _record_empty([_commit_sha(row) for row in rows], project_hint, skipped)
         return []
+    left_out = {_commit_sha(row): covered[_commit_sha(row)] for row in candidates
+                if _commit_sha(row) in covered}
+    if left_out:     # the audit says which commits another door covers, and why
+        _record_empty(list(left_out), project_hint, left_out)
     snapshot = dict(project_snapshot or {})
     if project_hint:
         snapshot.setdefault("project", project_hint)
@@ -75,7 +114,7 @@ def extract_commits(commits: Iterable[dict[str, Any]], *,
         batch_shas = [_commit_sha(row) for row in batch]
         commit_root_ids: list[str] = []
         for row, sha in zip(batch, batch_shas):
-            repository = str(row.get("repository") or row.get("repo") or "").strip()
+            repository = _repository(row)
             if not repository:
                 raise ValueError(f"S4 commit {sha} is missing repository identity")
             record = str(row.get("record") or row.get("content") or "")

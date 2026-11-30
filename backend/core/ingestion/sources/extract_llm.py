@@ -6,7 +6,10 @@
   ``contracts_v2`` stays the one definition.
 - ``BedrockExtractor`` asks through ``structured()``, so the reply is an object, not
   text to parse; truncated / missing / invalid replies are ``UntypedOutput``.
-- ``build_prompt`` carries the extraction rules; the schema travels in the tool spec.
+- ``build_prompt`` carries the extraction rules and the shared knowledge standard
+  (``core/knowledge_standard.block``, the one the session review and a new Brain's
+  entries extract to) plus the source's own note (``SOURCE_NOTES``); the schema travels
+  in the tool spec.
 - ``extract_units`` makes one injectable call, validates every raw unit strictly
   against ``SOURCE_UNIT``, and performs one split retry only for oversized content.
 """
@@ -18,12 +21,13 @@ from typing import Any, Iterable
 
 from pydantic import ValidationError
 
+from core import knowledge_standard
 from core.ingestion import contracts_v2, llm_usage
 from core.ingestion.llm import BedrockJudge, JudgeResult
 from core.ingestion.prompts import UntypedOutput
 from jobs.bedrock import StructuredOutputError, structured
 
-EXTRACTOR_VERSION = "cdf-source-r16.14-v6"
+EXTRACTOR_VERSION = "cdf-source-r16.14-v7"
 TOOL_NAME = "record_units"
 # A straight double quote inside a text field makes the model send a whole list as
 # unescaped JSON text (2026-10-29: every failing extraction had one; 5/5 passed with
@@ -41,6 +45,20 @@ UNIT_SIZE_RULE = (f"A cognition unit's text fields together (title, what, how, w
                   f"rejected_alternatives) stay within {contracts_v2.MAX_COGNITION_CHARS} characters; "
                   "a longer lesson is several units,\neach complete on its own.\n")
 EVENT_RULE = contracts_v2.EVENT_RULE
+# What one source's input is, where the shared standard alone does not say what to leave
+# out. S4: a commit's own files are read in the repository by every agent that works in
+# it, so restating them (a design document item by item, what a change added, where a
+# component was placed) only copies the repository into the DDD (one 59-file commit gave
+# 37 TECH units restating its design document).
+SOURCE_NOTES = {
+    "S4": ("The source is commits of a repository that the project's agents read directly: "
+           "its code, tests, comments, documents and design notes stay there and are read "
+           "there. A unit is only what a reader of that repository would still get wrong: a "
+           "decision and its reason, a pitfall and the sign that it is coming, a rule the "
+           "change establishes. Never restate what the commit's files say (a design document "
+           "item by item, what the change added, where a component was placed, how a module "
+           "is wired). Most commits carry no such unit; recording nothing is a valid answer.\n"),
+}
 MAX_SEMANTIC_BYTES = 64 * 1024
 
 
@@ -233,6 +251,7 @@ def build_prompt(source: str, source_text: str, evidence_anchors: tuple[str, ...
         "Never present causal text as a measured fact.\n"
         if causal_text_is_inferred else ""
     )
+    note = SOURCE_NOTES.get(source, "")
     return f"""You extract durable cognition for source {source}.
 FIRST PRINCIPLE: every semantic unit must remain complete and understandable to a human
 and an AI outside this source. Never truncate, abbreviate, emit sentence fragments, omit
@@ -250,6 +269,7 @@ Do NOT extract:
 - a restatement of injected memory (counter-example: repeating a rule merely read in context);
 - task-local state (counter-example: "the current test run is pending").
 
+{knowledge_standard.block()}{note}
 Evidence rules: every unit must cite one or more anchors from this exact allow-list, and
 must cite every anchor whose content the extraction used. Never invent or transform an
 anchor. A source item that carries an "anchors" list is cited by those anchors: cite the

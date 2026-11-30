@@ -5,6 +5,11 @@ when knowledge is extracted, checks stay light).
 One copy, read by every extractor:
 
 - CDF's session review puts it in its prompt (``core/ingestion/sources/s7_review``);
+- every other extraction prompt carries it as ``block()`` (``core/ingestion/sources/
+  extract_llm.build_prompt``: S3's person-written answers, S4 commits, S5 metrics, S6
+  external content), and a pipeline run's report reads it from ``pipeline-v1 events``
+  (``knowledge_standard``, the DELIVER card), so the units a Hive returns (S6) were made
+  to it on the Hive;
 - a new Brain's first-entry contract carries it (``core/brain_bootstrap/apply.entry_contract``),
   which is what the agent reads while it writes the entries.
 
@@ -16,6 +21,7 @@ Nothing checks an entry against it: it is what the extractor reads, not a gate.
   nothing is written there (the fields it needs are required by the unit contract,
   ``contracts_v2``: applicability, a gap's proposed_next)
 - ``sentences()`` — all of them, in order
+- ``block()`` — all of them as one prompt section, the text extract_llm's prompt carries
 - ``item(n, text)`` — one numbered prompt item, wrapped the way S7 lays its list out
 """
 from __future__ import annotations
@@ -75,6 +81,13 @@ WIDTH = 89
 def sentences() -> list[str]:
     """Every sentence of the standard, in order."""
     return [KEEP_ONLY_IF, STANDS_ALONE, ABSOLUTES, *NOT_KNOWLEDGE, *WRITE_WHEN]
+
+
+def block() -> str:
+    """Every sentence of the standard as one prompt section, one sentence per line: the
+    text every ``extract_llm`` prompt carries (one rendering, so a test can find it)."""
+    return ("The knowledge standard every door into the brain extracts to:\n"
+            + "".join(f"- {sentence}\n" for sentence in sentences()))
 
 
 def item(n: int, text: str) -> str:

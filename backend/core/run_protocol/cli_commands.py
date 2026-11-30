@@ -545,8 +545,11 @@ def _execute_loaded(args, engine: RunEngine) -> dict[str, Any]:
         # what a REFLECT report may cite and close (RF-2, D1): the run's evidence anchors,
         # registered and read exactly as reflect-prepare does (one list, so every anchor
         # shown is accepted and nothing else is), the open gaps an event may close, the
-        # event standard, and the recorded events it may be the same as. Registering the
+        # knowledge standard every row is written to (core/knowledge_standard, the one
+        # every CDF door extracts to), the event standard, and the recorded events it may
+        # be the same as. Registering the
         # run's evidence is idempotent; it changes nothing the run itself records.
+        from core import knowledge_standard
         from core.ingestion import contracts_v2, gaps, relations_v2
         from core.ingestion.sources.s3_run import _roots
         from core.run_protocol.provenance import sync_run_evidence
@@ -555,6 +558,7 @@ def _execute_loaded(args, engine: RunEngine) -> dict[str, Any]:
         query = gaps.run_query(engine.run_dir)
         return {"ok": True, "anchors": sorted(anchors),
             "open_gaps": gaps.open_gaps(engine.project, query),
+            "knowledge_standard": knowledge_standard.sentences(),
             "event_rule": contracts_v2.EVENT_RULE.strip(),
             "timeline_events": relations_v2.closest_events(
                 query or str(engine.contract.get("requirement") or ""))}
