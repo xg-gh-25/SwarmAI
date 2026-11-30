@@ -285,6 +285,25 @@ def _extract_basic_credential(scope: Scope) -> tuple[str, str] | None:
     return user, password
 
 
+def login_caller_kind(user: str, from_access_list: bool) -> str:
+    """The caller kind of a verified Basic login (``core/caller_identity.py``): ``hive`` for
+    the Host's dispatch key, ``person`` for a person's web login.
+
+    On the access list the Host's key has its own users (``hive.access.HOST_USERS``) and
+    every other user is a person. With only the ``HIVE_USER`` pair, an SSH machine's or an
+    AgentCore Hive's pair is the Host's key (never shown to a person), while an EC2 Hive the
+    access list has not reached yet still shares its one legacy login between the Host and
+    the people it was given to: counted as person until that Hive is updated."""
+    from hive.access import HOST_USERS
+    if user in HOST_USERS:
+        return "hive"
+    if from_access_list:
+        return "person"
+    if os.environ.get("SWARMAI_CARRIER") in ("ssh", "agentcore"):
+        return "hive"
+    return "person"
+
+
 class _ChecksBusy(Exception):
     """``_MAX_PENDING_CHECKS`` credential checks are pending: refuse with 503, not 401."""
 
@@ -353,8 +372,10 @@ class HiveAuthMiddleware:
                 return False
             listed = {settings.hive_user: settings.hive_pass_hash}
             fingerprint = settings.hive_pass_hash
+            from_access_list = False
         else:
             fingerprint = self._access.fingerprint
+            from_access_list = True
         cred = _extract_basic_credential(scope)
         if cred is None:
             return False
@@ -369,7 +390,13 @@ class HiveAuthMiddleware:
             expected_hash = listed.get(user)
             if not expected_hash:
                 return False
-            return await self._verify(expected_hash, user, password, fingerprint)
+            ok = await self._verify(expected_hash, user, password, fingerprint)
+            if ok is True:
+                # who logged in, for CallerIdentityMiddleware (request.state.caller): the
+                # Host's dispatch key and a person's web login are told apart here
+                scope.setdefault("state", {})["hive_caller"] = login_caller_kind(
+                    user, from_access_list)
+            return ok
         except _ChecksBusy:
             raise  # a denial too, answered with 503 by __call__
         except Exception:  # noqa: BLE001 — fail-closed on ANY verification error

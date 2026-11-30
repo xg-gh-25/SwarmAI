@@ -115,6 +115,9 @@ class SessionManager:
         deleted = await db.sessions.delete(session_id)
         if session_id in self._cache:
             del self._cache[session_id]
+        # the session is gone for good: its caller key stops naming it (core/caller_identity)
+        from core import caller_identity
+        caller_identity.revoke_agent(session_id)
         return deleted
 
     async def list_sessions(

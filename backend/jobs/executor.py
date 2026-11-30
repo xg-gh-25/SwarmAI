@@ -929,14 +929,15 @@ def _run_agent_task(job: Job, state: SchedulerState, notes: list[str]) -> JobRes
                 duration_seconds=(datetime.now(timezone.utc) - start).total_seconds(),
                 error=f"cli_settings_rejected: {problem[:300]}",
             )
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=safety.timeout_seconds,
-            env=env,
-            cwd=str(SWARMWS),
-        )
+        with _job_caller_key(env, job.id):
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=safety.timeout_seconds,
+                env=env,
+                cwd=str(SWARMWS),
+            )
 
         duration = (datetime.now(timezone.utc) - start).total_seconds()
 
@@ -1103,15 +1104,16 @@ def _handle_script(job: Job, state: SchedulerState) -> JobResult:
     # stack dump (code_intel_reindex uses faulthandler.dump_traceback_later).
     script_env["SWARM_JOB_TIMEOUT_S"] = str(timeout)
     try:
-        result = subprocess.run(
-            command,
-            shell=True,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            cwd=script_cwd,
-            env=script_env,
-        )
+        with _job_caller_key(script_env, job.id):
+            result = subprocess.run(
+                command,
+                shell=True,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                cwd=script_cwd,
+                env=script_env,
+            )
 
         duration = (datetime.now(timezone.utc) - start).total_seconds()
         output = result.stdout[-2000:] if result.stdout else ""
@@ -1606,6 +1608,20 @@ def _bedrock_api_key() -> str | None:
     "bedrock_key"``), else None: the same reader jobs/bedrock.py's clients use."""
     from .bedrock import chat_api_key
     return chat_api_key()
+
+
+@contextlib.contextmanager
+def _job_caller_key(env: dict, job_id: str):
+    """``SWARM_CALLER_KEY`` = a fresh ``job:<id>`` key in *env* for one run of the job
+    (``core/caller_identity.py``: SwarmAI's CLIs the job runs send it to the daemon), revoked
+    when the run's process has ended. Environment only, never the command line."""
+    from core import caller_identity
+    key = caller_identity.issue_job(job_id)
+    env[caller_identity.ENV] = key
+    try:
+        yield key
+    finally:
+        caller_identity.revoke(key)
 
 
 def _build_cli_env(aws_creds: dict[str, str] | None = None) -> dict:

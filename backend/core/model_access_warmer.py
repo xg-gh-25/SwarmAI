@@ -139,6 +139,11 @@ class WarmTemplate:
     @classmethod
     def from_options(cls, options: Any) -> "WarmTemplate":
         env = getattr(options, "env", None)
+        if isinstance(env, dict):
+            # a chat session's caller key is that session's, never the warm-up CLI's (and
+            # no part of the cache key)
+            from core.caller_identity import ENV as _CALLER_ENV
+            env = {k: v for k, v in env.items() if k != _CALLER_ENV}
         sources = getattr(options, "setting_sources", None)
         cwd = getattr(options, "cwd", None)
         cli = getattr(options, "cli_path", None)

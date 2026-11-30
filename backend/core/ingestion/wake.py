@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 from config import get_app_data_dir
+from core.caller_identity import client_headers
 
 from .api import Lane
 
@@ -91,7 +92,7 @@ def wake(lane: Lane | None = None) -> None:
             f"http://127.0.0.1:{port}/api/ingestion/wake",
             data=b"",
             method="POST",
-            headers={"X-Swarm-Wake": credential},
+            headers={"X-Swarm-Wake": credential, **client_headers()},
         )
         with urllib.request.urlopen(request, timeout=0.25):  # noqa: S310 -- fixed loopback URL
             pass

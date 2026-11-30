@@ -295,75 +295,136 @@ impl Default for BackendState {
 
 /// Maximum time (seconds) to wait for the backend to complete shutdown.
 /// Covers: HookContext build (~1s) + DailyActivity batch (~5s) + drain (~8s).
-/// The curl/PowerShell timeout is set to this value.
+/// The /shutdown request's timeout is set to this value.
 const SHUTDOWN_GRACE_SECONDS: u64 = 10;
 
 // NOTE: MAX_AUTO_RESTARTS, RESTART_WINDOW_SECS, STOP_BACKEND_SLEEP_SECONDS removed.
 // Daemon auto-restart is handled by launchd KeepAlive — no Tauri-side restart logic.
 
-// Send graceful shutdown request to backend via HTTP
-// This allows the backend to properly terminate Claude CLI child processes before being killed.
-// Both variants send X-Swarm-User-Action: the backend refuses /shutdown without it, so a
-// web page (which cannot send that header cross-site) cannot stop the backend.
-#[cfg(target_os = "windows")]
-fn send_shutdown_request(port: u16) -> bool {
-    // Use PowerShell to send HTTP POST request (Windows built-in, no dependencies needed)
-    let result = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!(
-                "try {{ Invoke-WebRequest -Uri 'http://127.0.0.1:{}/shutdown' -Method POST -Headers @{{'X-Swarm-User-Action'='shutdown'}} -TimeoutSec {} }} catch {{}}",
-                port, SHUTDOWN_GRACE_SECONDS
-            ),
-        ])
-        .creation_flags(0x08000000) // CREATE_NO_WINDOW
-        .output();
+/// The caller-key header the daemon reads (backend/core/caller_identity.py `HEADER`).
+const CALLER_KEY_HEADER: &str = "X-Swarm-Caller-Key";
 
-    match result {
-        Ok(output) => {
-            if output.status.success() {
-                println!("Sent shutdown request to backend on port {}", port);
-                true
-            } else {
-                eprintln!("Shutdown request returned non-zero exit code on port {}", port);
-                false
-            }
+/// The person key this shell claimed from the daemon (`POST /api/caller/claim`). In memory
+/// only: never written to disk, a log, the keychain, a URL or a command line. The daemon makes
+/// a new one each time it starts, so it is claimed again after a restart.
+static PERSON_KEY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn person_key() -> Option<String> {
+    PERSON_KEY.lock().ok().and_then(|k| k.clone())
+}
+
+/// Claim the person key from the daemon on `port`. The daemon hands it only to this app's
+/// binary, outside its own process tree (backend/core/caller_claim.py); a refusal leaves no
+/// key (requests are then identified as no caller, never refused, in this step).
+async fn claim_person_key(port: u16) -> Option<String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .no_proxy()
+        .build()
+        .ok()?;
+    let resp = client
+        .post(format!("http://127.0.0.1:{}/api/caller/claim", port))
+        .header("Content-Type", "application/json")
+        .body("{}")
+        .send()
+        .await
+        .ok()?;
+    let status = resp.status();
+    if !status.is_success() {
+        eprintln!("[Tauri] person key claim refused by the daemon ({})", status);
+        if let Ok(mut slot) = PERSON_KEY.lock() {
+            *slot = None;
         }
-        Err(e) => {
+        return None;
+    }
+    let body = resp.text().await.ok()?;
+    let key = serde_json::from_str::<serde_json::Value>(&body)
+        .ok()?
+        .get("key")?
+        .as_str()?
+        .to_string();
+    if let Ok(mut slot) = PERSON_KEY.lock() {
+        *slot = Some(key.clone());
+    }
+    Some(key)
+}
+
+/// Claim the key in the background and tell the main window to fetch it again
+/// (`get_caller_key`): at app start and whenever the daemon came back after a restart.
+fn refresh_person_key(app: &tauri::AppHandle, port: u16) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if claim_person_key(port).await.is_some() {
+            let _ = app.emit_to("main", "caller-key-changed", ());
+        }
+    });
+}
+
+/// The daemon is (again) up: the existing event, plus a fresh person-key claim.
+fn backend_came_back(app: &tauri::AppHandle, event: &str) {
+    let _ = app.emit(event, DAEMON_PORT);
+    refresh_person_key(app, DAEMON_PORT);
+}
+
+/// The person key for the webview, which keeps it in memory and sends it on its writes
+/// (desktop/src/services/callerKey.ts). Only the main window gets it; `refresh` claims it
+/// again from the daemon first.
+#[tauri::command]
+async fn get_caller_key(
+    window: tauri::Window,
+    state: tauri::State<'_, SharedBackendState>,
+    refresh: Option<bool>,
+) -> Result<Option<String>, String> {
+    if window.label() != "main" {
+        return Err("the caller key is for the main window only".into());
+    }
+    if refresh.unwrap_or(false) || person_key().is_none() {
+        let port = state.lock().await.port;
+        let _ = claim_person_key(port).await;
+    }
+    Ok(person_key())
+}
+
+// Send graceful shutdown request to backend via HTTP.
+// This allows the backend to properly terminate Claude CLI child processes before being killed.
+// Sent natively with reqwest (no curl / PowerShell process, so no header and no key ever
+// sits on a command line). It carries X-Swarm-User-Action, which the backend requires on
+// /shutdown (a web page cannot send it cross-site), and the person key when one is held.
+// The request runs on a thread of its own: a fresh thread has no async runtime context, so
+// blocking on it is safe from the sync callers and from async ones alike.
+fn send_shutdown_request(port: u16) -> bool {
+    let key = person_key();
+    let worker = std::thread::spawn(move || {
+        tauri::async_runtime::block_on(async move {
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(SHUTDOWN_GRACE_SECONDS))
+                .no_proxy()
+                .build()
+                .map_err(|e| e.to_string())?;
+            let mut req = client
+                .post(format!("http://127.0.0.1:{}/shutdown", port))
+                .header("X-Swarm-User-Action", "shutdown");
+            if let Some(k) = key {
+                req = req.header(CALLER_KEY_HEADER, k);
+            }
+            req.send().await.map(|r| r.status()).map_err(|e| e.to_string())
+        })
+    });
+    match worker.join() {
+        Ok(Ok(status)) if status.is_success() => {
+            println!("Sent shutdown request to backend on port {}", port);
+            true
+        }
+        Ok(Ok(status)) => {
+            eprintln!("Shutdown request on port {} answered {}", port, status);
+            false
+        }
+        Ok(Err(e)) => {
             eprintln!("Failed to send shutdown request to backend on port {}: {}", port, e);
             false
         }
-    }
-}
-
-// Send graceful shutdown request to backend via HTTP (macOS/Linux)
-// Uses curl which is available on most Unix systems
-#[cfg(not(target_os = "windows"))]
-fn send_shutdown_request(port: u16) -> bool {
-    let timeout = SHUTDOWN_GRACE_SECONDS.to_string();
-    let result = std::process::Command::new("curl")
-        .args([
-            "-s",                                          // Silent mode
-            "-X", "POST",                                  // POST request
-            "-m", &timeout,                                // Timeout = SHUTDOWN_GRACE_SECONDS
-            "-H", "X-Swarm-User-Action: shutdown",         // the backend refuses /shutdown without it
-            &format!("http://127.0.0.1:{}/shutdown", port),
-        ])
-        .output();
-
-    match result {
-        Ok(output) => {
-            if output.status.success() {
-                println!("Sent shutdown request to backend on port {}", port);
-                true
-            } else {
-                eprintln!("Shutdown request failed on port {}", port);
-                false
-            }
-        }
-        Err(e) => {
-            eprintln!("Failed to send shutdown request to backend on port {}: {}", port, e);
+        Err(_) => {
+            eprintln!("Shutdown request thread failed on port {}", port);
             false
         }
     }
@@ -2348,7 +2409,7 @@ fn spawn_daemon_health_watchdog(
                                 old_bid, bid
                             ));
                             known_boot_id = Some(bid.clone());
-                            let _ = app_handle.emit("backend-restarted", DAEMON_PORT);
+                            backend_came_back(&app_handle, "backend-restarted");
                             continue; // Skip normal health transition logic
                         }
                         None => {
@@ -2434,7 +2495,7 @@ fn spawn_daemon_health_watchdog(
                     match spawn_subprocess(&app_handle, &state).await {
                         Ok(pid) => {
                             watchdog_log(&format!("Watchdog: subprocess re-spawned (PID {})", pid));
-                            let _ = app_handle.emit("backend-restarted", DAEMON_PORT);
+                            backend_came_back(&app_handle, "backend-restarted");
                             recovery_attempts = 0;
                             was_healthy = true;
                             continue;
@@ -2456,7 +2517,7 @@ fn spawn_daemon_health_watchdog(
                     match spawn_subprocess(&app_handle, &state).await {
                         Ok(pid) => {
                             watchdog_log(&format!("Watchdog: subprocess re-spawned (PID {})", pid));
-                            let _ = app_handle.emit("backend-restarted", DAEMON_PORT);
+                            backend_came_back(&app_handle, "backend-restarted");
                             recovery_attempts = 0;
                             was_healthy = true;
                             continue;
@@ -2570,7 +2631,7 @@ fn spawn_daemon_health_watchdog(
                         "Watchdog: backend RESTARTED (boot_id changed) after {} misses ({}s)",
                         recovery_attempts, recovery_attempts * RECOVERY_POLL_SECS as u32
                     ));
-                    let _ = app_handle.emit("backend-restarted", DAEMON_PORT);
+                    backend_came_back(&app_handle, "backend-restarted");
                 } else {
                     watchdog_log(&format!(
                         "Watchdog: backend RESUMED (same process) after {} misses ({}s)",
@@ -2635,6 +2696,7 @@ async fn start_backend(
             }
             spawn_daemon_health_watchdog(app_clone.clone(), state_inner, 10);
             let _ = app_clone.emit("backend-mode", "daemon");
+            refresh_person_key(&app_clone, DAEMON_PORT);
             DAEMON_PORT
         }
     };
@@ -2715,6 +2777,7 @@ async fn start_backend(
                 // Start health watchdog for crash detection + auto-restart
                 spawn_daemon_health_watchdog(app.clone(), state_inner, 10);
                 let _ = app.emit("backend-mode", "subprocess");
+                refresh_person_key(&app, DAEMON_PORT);
                 Ok(DAEMON_PORT)
             }
             Err(e) => Err(e),
@@ -2769,7 +2832,7 @@ async fn stop_backend(state: tauri::State<'_, SharedBackendState>) -> Result<(),
 
     if !is_daemon {
         // Subprocess mode: graceful shutdown, then kill only if still running.
-        // Blocking work (curl, the exit poll), so off the async runtime's workers.
+        // Blocking work (the /shutdown request, the exit poll), so off the async runtime's workers.
         tauri::async_runtime::spawn_blocking(move || stop_owned_backend(port, pid, child, "stop_backend"))
             .await
             .map_err(|e| format!("stop_backend: {}", e))?;
@@ -3066,6 +3129,7 @@ pub fn run() {
         .manage(TerminalState::default())
         .invoke_handler(tauri::generate_handler![
             start_backend,
+            get_caller_key,
             stop_backend,
             get_backend_status,
             get_backend_port,

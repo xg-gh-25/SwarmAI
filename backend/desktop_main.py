@@ -170,8 +170,9 @@ def run_aws_credentials(argv: "list[str]") -> int:
     except (OSError, ValueError, KeyError, TypeError):
         print("SwarmAI: the daemon is not running (no aws/daemon.json)", file=sys.stderr)
         return 1
+    from core.caller_identity import client_headers
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/aws-account/credentials",
-                                 headers={"X-Swarm-Credentials-Token": token})
+                                 headers={"X-Swarm-Credentials-Token": token, **client_headers()})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         # hang guard: the daemon may run ada (seconds) and STS; it never takes minutes

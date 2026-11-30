@@ -334,11 +334,17 @@ One operator switch replaces the ten per-gate `SWARM_*_FORCE=1` variables (2026-
 (groups `commit_gate`, `expert_gate`). Each use is logged as `force_bypass`. `session_link_gate`
 cannot be forced: every run gate keys on the link it protects.
 
-Before any route, three HTTP middlewares in `backend/main.py` (outermost first):
+Before any route, four HTTP middlewares in `backend/main.py` (outermost first):
 `LoopbackHostMiddleware` (421 for a DNS-rebinding Host, off on a Hive),
 `OriginGuardMiddleware` (403 for an unsafe-method request whose `Origin` is foreign or
-`null`, in every mode; its allowlist is CORS's, `core/app_origins.py`) and, on a Hive,
-`HiveAuthMiddleware`.
+`null`, in every mode; its allowlist is CORS's, `core/app_origins.py`), on a Hive
+`HiveAuthMiddleware`, and innermost `CallerIdentityMiddleware`, which puts the caller
+(`person` / `agent:<session>` / `job:<id>` / `hive` / `none`, from the `X-Swarm-Caller-Key`
+credential or the Hive login) in `request.state.caller` and counts it per route; it never
+refuses (trust boundary step 1, `core/caller_identity.py`,
+`docs/design/2026-11-30-caller-inventory.md`). The person key lives only in memory and is
+handed only to the installed app (`POST /api/caller/claim`); agent sessions and jobs get
+their own key in `SWARM_CALLER_KEY`, which SwarmAI's CLIs send.
 
 Plus `can_use_tool` file-access control, workspace isolation, and error sanitization. These
 gates are the product-level ones SOUL P7 allows (every user benefits, normal work keeps a way

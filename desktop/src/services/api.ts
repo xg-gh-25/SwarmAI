@@ -4,6 +4,7 @@ import type { AxiosError, AxiosResponse } from 'axios';
 import type { ErrorResponse, RateLimitErrorResponse } from '../types';
 import { ErrorCodes } from '../types';
 import { getApiBaseUrl } from './tauri';
+import { callerKeyHeader } from './callerKey';
 
 // ---------------------------------------------------------------------------
 // Global rate-limit registration callback
@@ -32,6 +33,11 @@ const api = axios.create();
 //   Dev (Vite):       http://localhost:8000/api
 api.interceptors.request.use((config) => {
   config.baseURL = `${getApiBaseUrl()}/api`;
+  // the person's caller key on writes to the daemon (services/callerKey.ts)
+  const url = /^https?:/i.test(config.url ?? '') ? (config.url as string) : `${config.baseURL}${config.url ?? ''}`;
+  for (const [name, value] of Object.entries(callerKeyHeader(config.method, url))) {
+    config.headers[name] = value;
+  }
   return config;
 });
 

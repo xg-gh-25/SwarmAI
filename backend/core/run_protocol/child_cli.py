@@ -63,8 +63,9 @@ def _http(method: str, path: str, body: Optional[dict] = None, timeout: float = 
     port = os.environ.get("SWARMAI_PORT", "18321")
     port = port if port.isdigit() else "18321"
     data = json.dumps(body).encode() if body is not None else None
+    from core.caller_identity import client_headers
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/swarm-out{path}", data=data, method=method,
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", **client_headers()})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             out = json.load(r)

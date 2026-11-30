@@ -32,6 +32,7 @@ from routers.pollinate import router as pollinate_router
 from routers.jobs import router as jobs_router
 from channels.gateway import channel_gateway
 from middleware.error_handler import setup_error_handlers
+from middleware.caller_identity import CallerIdentityMiddleware
 from middleware.hive_auth import HiveAuthMiddleware
 from middleware.loopback_host import LoopbackHostMiddleware
 from middleware.origin_guard import OriginGuardMiddleware
@@ -1051,6 +1052,17 @@ async def lifespan(app: FastAPI):
     # packaged daemon (18321), not a hardcoded port.
     os.environ["SWARM_BACKEND_PORT"] = str(_detect_backend_port())
 
+    # Caller credentials (core/caller_identity.py): the person key exists only in this
+    # process's memory, made here off a Hive (there the person is the Hive web login) and
+    # handed only to the installed app (POST /api/caller/claim). The app's executable is
+    # recorded when it is this daemon's parent (Windows / Linux subprocess mode).
+    from core import caller_claim as _caller_claim, caller_identity as _caller_identity
+    from core.caller_log import run_flush_loop as _caller_flush_loop
+    if _detect_run_mode() != "hive":
+        _caller_identity.start_person()
+        _caller_claim.record_launch_parent()
+    _caller_flush_task = asyncio.create_task(_caller_flush_loop())
+
     # One-time migration: ~/.swarm-ai/.context/ → ~/.swarm-ai/state/
     from jobs.paths import _migrate_legacy_state_dir
     _migrate_legacy_state_dir()
@@ -1828,6 +1840,10 @@ async def lifespan(app: FastAPI):
         global _startup_complete
         _startup_complete = False
         logger.info("Shutting down...")
+        if not _caller_flush_task.done():
+            _caller_flush_task.cancel()
+        from core.caller_log import caller_log as _caller_log
+        await _caller_log.flush()
         if _ingestion_owner_task is not None and not _ingestion_owner_task.done():
             _ingestion_owner_task.cancel()
         if _ingestion["handle"] is not None:
@@ -1980,6 +1996,10 @@ cors_origins = list(app_origins(
 # with CORS headers. HiveAuth also independently allow-lists OPTIONS + /health.
 # MUST be pure-ASGI (not BaseHTTPMiddleware) to avoid buffering the SSE StreamingResponse
 # routes (/api/chat/stream) — see middleware/hive_auth.py header.
+# Innermost: who is calling (core/caller_identity.py) into request.state.caller, counted per
+# route; it never refuses (trust boundary step 1). Inside HiveAuth, so on a Hive it sees the
+# verified login's class. Pure ASGI (SSE).
+app.add_middleware(CallerIdentityMiddleware)
 app.add_middleware(HiveAuthMiddleware)
 
 app.add_middleware(
@@ -1995,6 +2015,8 @@ app.add_middleware(
         "X-Requested-With",
         "X-Request-ID",
         "X-Swarm-User-Action",
+        # the caller credential (core/caller_identity.HEADER): the webview's writes carry it
+        "X-Swarm-Caller-Key",
         # Conditional GETs (chat history, workspace tree) send If-None-Match: not a
         # CORS-safelisted header, so its preflight was rejected (400) and every
         # cached re-fetch from the webview failed (2026-10-22: 134 rejected).
@@ -2049,6 +2071,8 @@ app.include_router(ingestion_wake_router)
 app.include_router(channels_router, prefix="/api/channels", tags=["channels"])
 app.include_router(system_router, prefix="/api/system", tags=["system"])
 app.include_router(aws_account_router, prefix="/api/aws-account", tags=["aws-account"])
+from routers.caller import router as caller_router  # noqa: E402
+app.include_router(caller_router, prefix="/api/caller", tags=["caller"])
 app.include_router(todos_router, prefix="/api/todos", tags=["todos"])
 app.include_router(search_router, prefix="/api/search", tags=["search"])
 app.include_router(workspace_config_router, prefix="/api/workspaces", tags=["workspace-config"])

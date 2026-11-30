@@ -96,6 +96,13 @@ def _base(api: str = "swarm-out") -> str:
     return f"http://127.0.0.1:{port}/api/{api}"
 
 
+def _caller() -> dict[str, str]:
+    """This session's caller key header (``core/caller_identity.py``), sent on every call
+    to the local daemon (``_base`` is always 127.0.0.1), never elsewhere."""
+    from core.caller_identity import client_headers
+    return client_headers()
+
+
 def _session() -> str | None:
     """This agent session's app id (run_owner_gate exports it before every line that
     names this module), or None."""
@@ -127,7 +134,7 @@ def _call(method: str, path: str, body: dict | None = None, timeout: int = 120,
     answer or the refusal itself instead and returns the exit status."""
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(_base(api) + path, data=data, method=method,
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", **_caller()})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             out = json.load(r)
@@ -262,7 +269,7 @@ def _json(method: str, path: str, body: dict | None = None, timeout: float = 120
     ``maybe_sent`` (as ``_call`` does)."""
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(_base() + path, data=data, method=method,
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", **_caller()})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             out = json.load(r)
@@ -615,7 +622,7 @@ _RUN_COMMANDS = ("accept", "stop", "return-prepare", "return-land", "rerun", "di
 def _fetch(path: str) -> "dict | None":
     """GET one Swarm Out route and return its JSON, or None."""
     try:
-        with urllib.request.urlopen(urllib.request.Request(_base() + path, method="GET"), timeout=60) as r:
+        with urllib.request.urlopen(urllib.request.Request(_base() + path, method="GET", headers=_caller()), timeout=60) as r:
             out = json.load(r)
     except (urllib.error.URLError, TimeoutError, ValueError):
         return None
@@ -663,7 +670,7 @@ def _host_version() -> "str | None":
     port = os.environ.get("SWARMAI_PORT", "18321")
     url = f"http://127.0.0.1:{port if port.isdigit() else '18321'}/health"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=30) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, method="GET", headers=_caller()), timeout=30) as r:
             v = json.load(r).get("version")
     except (OSError, http.client.HTTPException, ValueError, AttributeError):   # URLError is an OSError
         return None

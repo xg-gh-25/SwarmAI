@@ -165,6 +165,9 @@ _POOL_SPECS: dict[str, int] = {
     "elastic_s3": 4,  # core/carriers/agentcore: the round-end check (S3 reads) before every
                       # request to a run round; apart from elastic_start so a request to an
                       # open round never queues behind another round's start.
+    "caller_claim": 1,  # routers/caller: the person-key claim's peer lookup (psutil walks
+                      # every socket of the machine; on macOS every process), at app start
+                      # and after a daemon restart; apart so it never queues chat work.
     "hive_auth": 2,   # middleware/hive_auth: the bcrypt check (cost 14, about 1 s) of a
                       # credential not yet in its success cache. A wrong password is never
                       # cached, so a flood of them lands here (the middleware caps how many

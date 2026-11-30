@@ -3146,6 +3146,10 @@ class SessionRouter:
 
             unit.session_id = real_session_id
             self._units[real_session_id] = unit
+            # the subprocess keeps the caller key it was spawned with: it now stands for
+            # the real session (prompt_builder.with_caller_key)
+            from core import caller_identity
+            caller_identity.rebind_agent(prewarm_session_id, real_session_id)
             # Gate-1 #5 bridge: re-keying just DESTROYED the `prewarm-` prefix
             # that both warm-reuse exemption sites key on. Set the one-shot flag
             # so this unit's FIRST message still warm-reuses the pre-spawned
@@ -3853,6 +3857,11 @@ class SessionRouter:
         # never invoked from a worker thread (only run_in_executor for RSS/kill
         # subprocess work, never for a transition).
         if new_state == SessionState.DEAD and session_id.startswith(PREWARM_SESSION_PREFIX):
+            # a prewarmed unit that died unadopted is never respawned: its caller key goes
+            # (an adopted one was re-bound to the real session already). A real session's
+            # key outlives DEAD: a retry reuses the options that carry it.
+            from core import caller_identity
+            caller_identity.revoke_agent(session_id)
             for k in [k for k, v in list(self._desktop_prewarm_pool.items()) if v == session_id]:
                 self._desktop_prewarm_pool.pop(k, None)
             self._desktop_prewarm_meta.pop(session_id, None)

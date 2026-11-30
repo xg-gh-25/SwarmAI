@@ -323,10 +323,18 @@ class TodoApi:
     def __init__(self, base: str):
         self.base = base.rstrip("/")
 
+    def _caller(self) -> dict:
+        """This session's caller key (SWARM_CALLER_KEY, core/caller_identity.py), sent only
+        to a daemon on this machine: ``--api`` can name any URL."""
+        import urllib.parse
+        key = os.environ.get("SWARM_CALLER_KEY", "").strip()
+        host = urllib.parse.urlparse(self.base).hostname
+        return {"X-Swarm-Caller-Key": key} if key and host in ("127.0.0.1", "localhost", "::1") else {}
+
     def _call(self, method: str, path: str, body=None):
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.base + path, data=data, method=method,
-                                     headers={"Content-Type": "application/json"})
+                                     headers={"Content-Type": "application/json", **self._caller()})
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.load(r)
 

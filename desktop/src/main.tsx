@@ -26,11 +26,16 @@ import './i18n';  // Initialize i18n before App
 import App from './App';
 import './index.css';
 import { initLogForwarder } from './services/logForwarder';
+import { initCallerKey } from './services/callerKey';
 
 // Persist frontend console errors/warnings to ~/.swarm-ai/logs/frontend.log
 // so UI issues can be diagnosed from logs without opening DevTools. Must run
 // before render so early errors are captured. Idempotent + best-effort.
 initLogForwarder();
+
+// The person's caller key (services/callerKey.ts): wrap fetch before anything sends, then
+// fetch the key from the shell. Never blocks the render.
+void initCallerKey();
 
 const rootElement = document.getElementById('root');
 if (rootElement) {

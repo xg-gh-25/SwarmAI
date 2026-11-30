@@ -1,0 +1,252 @@
+"""Who is calling the daemon: caller credentials, issued and held in memory only.
+
+Design: ``docs/design/2026-11-30-caller-inventory.md`` (the inventory the enforcement step
+works from). This is step 1 of the trust boundary: credentials are ISSUED and every request
+is IDENTIFIED (``middleware/caller_identity.py`` puts a :class:`Caller` in
+``request.state.caller``); nothing is refused because of them yet.
+
+Caller kinds:
+
+- ``person`` — one key per daemon start, made here at start (never on a Hive, where the
+  person is the Hive web login). It is handed only to the installed app binary through
+  ``POST /api/caller/claim`` (``core/caller_claim.py``) and lives in daemon memory, the Rust
+  shell's memory and the webview's module memory: never in a file, log, URL, cookie,
+  command line or the keychain.
+- ``agent:<session>`` — one key per app session, passed to that session's CLI subprocess as
+  the environment variable ``SWARM_CALLER_KEY`` (``prompt_builder.with_caller_key``),
+  the same for every spawn of the session, revoked when the session is deleted
+  (``session_manager.delete_session``).
+- ``job:<id>`` — one key per job run, in the job's environment (``jobs/executor.py``),
+  revoked when the run ends.
+- ``hive`` — the Host's dispatch credential on a Hive (the Basic user HiveAuth verified,
+  ``middleware/hive_auth.py``); a person's Hive web login is ``person``.
+- ``system`` — not an HTTP credential: the value daemon-internal callers (cleanup,
+  maintenance) pass in code.
+- ``none`` — no credential, or one this daemon did not issue.
+
+Lookup is constant-time in the key: the registry is indexed by an HMAC of the key under a
+per-process random secret, and the stored key is then compared with
+``hmac.compare_digest``. Keys are 256-bit random (``secrets.token_urlsafe(32)``).
+
+Known limit (threat model tier 3, not defended locally): an agent or job key sits in its
+process's environment, which other processes of the same OS user can read, so a key tells
+agents and jobs from the person, not one agent from another.
+
+Import-light on purpose (stdlib only): SwarmAI's CLIs import :func:`client_headers`.
+
+Public: ``Caller``, ``HEADER``, ``ENV``, ``NONE``, ``SYSTEM``, ``HIVE``, ``registry``,
+``start_person``, ``person_key``, ``agent_key``, ``rebind_agent``, ``revoke_agent``, ``issue_job``,
+``revoke``, ``resolve``, ``client_headers``.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import secrets
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass
+from typing import Mapping, Optional
+
+#: The HTTP header a caller sends its key in (not CORS-safelisted: a web page cannot set it
+#: on a cross-site request without a preflight the CORS allow-list answers).
+HEADER = "X-Swarm-Caller-Key"
+#: ``HEADER`` as it appears in an ASGI scope (lower-case bytes).
+HEADER_BYTES = HEADER.lower().encode("latin-1")
+#: The environment variable an agent session's or job's processes carry their key in.
+ENV = "SWARM_CALLER_KEY"
+
+#: The caller kinds, in the order the report lists them.
+KINDS = ("person", "agent", "job", "hive", "system", "none")
+
+# Agent sessions whose key is kept: past this, the session whose key was spawned with or
+# presented least recently loses it (bounds the registry over a long daemon life; a session
+# whose CLI calls the daemon keeps moving to the newest end).
+_MAX_SESSIONS = 4096
+
+# Longest key accepted for a lookup: a real key is 43 characters; anything far longer is
+# not one of ours and is not hashed (bounded work per request).
+_MAX_KEY_LEN = 256
+
+
+@dataclass(frozen=True)
+class Caller:
+    """One caller: ``kind`` (one of :data:`KINDS`) and, for an agent or a job, its id."""
+
+    kind: str
+    id: Optional[str] = None
+
+    @property
+    def label(self) -> str:
+        """``agent:<session>`` / ``job:<id>``, else the kind."""
+        return f"{self.kind}:{self.id}" if self.id else self.kind
+
+    def __str__(self) -> str:  # never a key: a Caller holds none
+        return self.label
+
+
+NONE = Caller("none")
+SYSTEM = Caller("system")
+HIVE = Caller("hive")
+PERSON = Caller("person")
+
+
+class KeyRegistry:
+    """The keys this daemon issued: key -> Caller, in memory only. Thread-safe (the job
+    scheduler issues keys from its own thread)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._secret = secrets.token_bytes(32)
+        # HMAC(secret, key) -> (key bytes, Caller)
+        self._by_digest: dict[bytes, tuple[bytes, Caller]] = {}
+        self._person: Optional[str] = None
+        self._sessions: "OrderedDict[str, str]" = OrderedDict()  # session id -> its key, LRU
+
+    # -- issuing --------------------------------------------------------------------------
+
+    def _digest(self, key: bytes) -> bytes:
+        return hmac.new(self._secret, key, hashlib.sha256).digest()
+
+    def _add(self, caller: Caller) -> str:
+        key = secrets.token_urlsafe(32)
+        raw = key.encode("ascii")
+        self._by_digest[self._digest(raw)] = (raw, caller)
+        return key
+
+    def _drop(self, key: str) -> None:
+        self._by_digest.pop(self._digest(key.encode("ascii")), None)
+
+    def start_person(self) -> str:
+        """Make the person key (once per process; later calls return the same key)."""
+        with self._lock:
+            if self._person is None:
+                self._person = self._add(PERSON)
+            return self._person
+
+    def person_key(self) -> Optional[str]:
+        """The person key, or None when this daemon has none (a Hive, or before start)."""
+        with self._lock:
+            return self._person
+
+    def agent_key(self, session_id: str) -> str:
+        """The key of the agent session *session_id*, made on first use. Every spawn of the
+        session (resume, a retry with the same options, a respawn after its unit died) gets
+        the same key, until the session is deleted (:meth:`revoke_agent`) or it is the least
+        recently spawned of ``_MAX_SESSIONS`` sessions."""
+        session_id = str(session_id)
+        with self._lock:
+            key = self._sessions.get(session_id)
+            if key is None:
+                key = self._add(Caller("agent", session_id))
+                self._sessions[session_id] = key
+                while len(self._sessions) > _MAX_SESSIONS:
+                    _, old = self._sessions.popitem(last=False)
+                    self._drop(old)
+            else:
+                self._sessions.move_to_end(session_id)
+            return key
+
+    def rebind_agent(self, old_session: str, new_session: str) -> None:
+        """A prewarmed unit adopted by a real session: its subprocess keeps the key it was
+        spawned with, which from now on stands for *new_session*."""
+        with self._lock:
+            key = self._sessions.pop(str(old_session), None)
+            if key is None:
+                return
+            # the real session may already hold a key (its earlier unit died): that key
+            # stops naming it, so deleting the session revokes every key it had
+            previous = self._sessions.pop(str(new_session), None)
+            if previous is not None and previous != key:
+                self._drop(previous)
+            raw = key.encode("ascii")
+            self._by_digest[self._digest(raw)] = (raw, Caller("agent", str(new_session)))
+            self._sessions[str(new_session)] = key
+
+    def revoke_agent(self, session_id: str) -> None:
+        """The session was deleted: its key stops naming it."""
+        with self._lock:
+            key = self._sessions.pop(str(session_id), None)
+            if key is not None:
+                self._drop(key)
+
+    def issue_job(self, job_id: str) -> str:
+        """A fresh key for one run of the job *job_id*; :meth:`revoke` it when the run ends."""
+        with self._lock:
+            return self._add(Caller("job", str(job_id)))
+
+    def revoke(self, key: Optional[str]) -> None:
+        if not key:
+            return
+        with self._lock:
+            self._drop(key)
+            for sid, k in list(self._sessions.items()):
+                if hmac.compare_digest(k, key):
+                    del self._sessions[sid]
+
+    # -- resolving ------------------------------------------------------------------------
+
+    def resolve(self, key: "str | bytes | None") -> Optional[Caller]:
+        """The Caller *key* was issued for, else None (missing, malformed or unknown)."""
+        if not key:
+            return None
+        raw = key.encode("latin-1", "replace") if isinstance(key, str) else bytes(key)
+        raw = raw.strip()
+        if not raw or len(raw) > _MAX_KEY_LEN:
+            return None
+        entry = self._by_digest.get(self._digest(raw))
+        if entry is None:
+            return None
+        stored, caller = entry
+        if not hmac.compare_digest(stored, raw):
+            return None
+        if caller.kind == "agent":
+            with self._lock:  # in use: the newest end of the bound
+                if caller.id in self._sessions:
+                    self._sessions.move_to_end(caller.id)
+        return caller
+
+
+#: The daemon's one registry.
+registry = KeyRegistry()
+
+
+def start_person() -> str:
+    return registry.start_person()
+
+
+def person_key() -> Optional[str]:
+    return registry.person_key()
+
+
+def agent_key(session_id: str) -> str:
+    return registry.agent_key(session_id)
+
+
+def rebind_agent(old_session: str, new_session: str) -> None:
+    registry.rebind_agent(old_session, new_session)
+
+
+def revoke_agent(session_id: str) -> None:
+    registry.revoke_agent(session_id)
+
+
+def issue_job(job_id: str) -> str:
+    return registry.issue_job(job_id)
+
+
+def revoke(key: Optional[str]) -> None:
+    registry.revoke(key)
+
+
+def resolve(key: "str | bytes | None") -> Optional[Caller]:
+    return registry.resolve(key)
+
+
+def client_headers(env: Optional[Mapping[str, str]] = None) -> dict[str, str]:
+    """The header a SwarmAI CLI or script adds to its calls to the daemon: its own
+    ``SWARM_CALLER_KEY``, when it has one; ``{}`` otherwise."""
+    value = (os.environ if env is None else env).get(ENV, "")
+    value = value.strip() if isinstance(value, str) else ""
+    return {HEADER: value} if value else {}
