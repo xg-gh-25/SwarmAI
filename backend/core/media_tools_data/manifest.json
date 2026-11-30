@@ -1,5 +1,46 @@
 {
  "about": "SwarmAI's published ffmpeg builds, one entry per target, written by scripts/media-tools/release_ffmpeg.py after it published them (never by hand). A target named here installs SwarmAI's build first and its publisher build only when SwarmAI's release is a dead source; a target not named here installs its publisher build (core/media_tools.py).",
  "schema": 1,
- "targets": {}
+ "targets": {
+  "darwin-arm64": {
+   "release": "9.1",
+   "file": "ffmpeg-9.1-darwin-arm64.zip",
+   "sha256": "f2205c71019403ab11d792d5624813ad362192eff969509faf6a10caaaa51ed3",
+   "size": 22344983,
+   "ffmpeg_version": "9.1",
+   "x264_commit": "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"
+  },
+  "darwin-x64": {
+   "release": "9.1",
+   "file": "ffmpeg-9.1-darwin-x64.zip",
+   "sha256": "8a290ea4b45946b249858d4dc0ea5f7cec0f7dd89fe5e44933f6cbb056683b7a",
+   "size": 24460563,
+   "ffmpeg_version": "9.1",
+   "x264_commit": "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"
+  },
+  "linux-arm64": {
+   "release": "9.1",
+   "file": "ffmpeg-9.1-linux-arm64.tar.xz",
+   "sha256": "33b5e2b221c4c1ef3c3a03a21517ccb44cc292c6128b0d592976ef3137ad64c8",
+   "size": 10193476,
+   "ffmpeg_version": "9.1",
+   "x264_commit": "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"
+  },
+  "linux-x64": {
+   "release": "9.1",
+   "file": "ffmpeg-9.1-linux-x64.tar.xz",
+   "sha256": "969162d9de91688724b6a059166d8a356a44569e99760b0c628c44c6fbf31236",
+   "size": 11470780,
+   "ffmpeg_version": "9.1",
+   "x264_commit": "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"
+  },
+  "win32-x64": {
+   "release": "9.1",
+   "file": "ffmpeg-9.1-win32-x64.zip",
+   "sha256": "b9a533e9f184e6be648973838cd52e6e4e42bd7428b74eda6dbdaa1dd8cd54ec",
+   "size": 27394922,
+   "ffmpeg_version": "9.1",
+   "x264_commit": "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"
+  }
+ }
 }
