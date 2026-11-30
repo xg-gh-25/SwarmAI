@@ -1,16 +1,16 @@
 """Shared gate for the skill's browser tests: they need SwarmAI's pinned browser runtime (core.feature_map.runtime:
 Node, @playwright/test, Chromium headless shell; the tests never install it, render.py does on first use) and
-ffmpeg/ffprobe on PATH. Without them the tests skip, unless MV_REQUIRE_BROWSER=1, which turns a missing browser into a
-failure."""
+SwarmAI's media tools (ffmpeg/ffprobe from core.media_tools, through scripts/media.py; the tests never install them
+either). Without them the tests skip, unless MV_REQUIRE_BROWSER=1, which turns a missing browser into a failure."""
 import asyncio
 import os
-import shutil
 import sys
 
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
 
+import media  # noqa: E402
 import render  # noqa: E402
 
 _STATE = {}
@@ -41,10 +41,14 @@ def browser_unavailable():
 
 
 def require_browser(ffmpeg=False):
-    """skip (or with MV_REQUIRE_BROWSER=1 fail) when the pinned browser, and with ffmpeg=True ffmpeg, is missing"""
+    """skip (or with MV_REQUIRE_BROWSER=1 fail) when the pinned browser, and with ffmpeg=True SwarmAI's media tools,
+    are missing"""
     why = browser_unavailable()
-    if why is None and ffmpeg and not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
-        why = "ffmpeg/ffprobe not on PATH"
+    if why is None and ffmpeg:
+        if "media" not in _STATE:
+            why_media = media.available(install=False)
+            _STATE["media"] = why_media and why_media + "; install once with: cd backend && python -m core.media_tools"
+        why = _STATE["media"]
     if why:
         if os.environ.get("MV_REQUIRE_BROWSER") == "1":
             pytest.fail(f"MV_REQUIRE_BROWSER=1 but the browser is unavailable: {why}")

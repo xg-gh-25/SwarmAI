@@ -6,14 +6,13 @@ import argparse
 import asyncio
 import json
 import os
-import shutil
 import subprocess
 import sys
 import types
 
 import pytest
 
-from mv_fixtures import load_sb, make_project, save_sb, write_cues
+from mv_fixtures import MEDIA_WHY, ff, load_sb, make_project, save_sb, write_cues
 
 import check  # noqa: E402
 import cues as C  # noqa: E402
@@ -159,10 +158,10 @@ def test_tts_main_exits_2_on_a_bad_cue(tmp_path, monkeypatch, capsys):
     assert "\n" not in err and err.startswith("error: storyboard cues: S01: cue 'steps'")
 
 
-@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg/ffprobe not installed")
+@pytest.mark.skipif(MEDIA_WHY is not None, reason=f"SwarmAI's media tools: {MEDIA_WHY}")
 def test_tts_writes_the_cue_table_and_resolves_edits_without_revoicing(tmp_path, monkeypatch):
     audio = tmp_path / "v.mp3"
-    subprocess.run([shutil.which("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+    subprocess.run([ff("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
                     "sine=frequency=330:duration=4.8", "-c:a", "libmp3lame", "-b:a", "48k", str(audio)], check=True, timeout=60)
     fake = FakeEdge(audio.read_bytes(), REPRO_TIMED)
     monkeypatch.setitem(sys.modules, "edge_tts", fake.module)
@@ -391,7 +390,7 @@ def test_browser_a_stale_cue_table_fails_only_its_own_scene(pinned_browser_ffmpe
 
 
 def framemd5(path):
-    r = subprocess.run([shutil.which("ffmpeg"), "-v", "error", "-i", path, "-f", "framemd5", "-"],
+    r = subprocess.run([ff("ffmpeg"), "-v", "error", "-i", path, "-f", "framemd5", "-"],
                        capture_output=True, text=True, check=True, timeout=120)
     return [ln.split(",")[-1].strip() for ln in r.stdout.splitlines() if ln and not ln.startswith("#")]
 

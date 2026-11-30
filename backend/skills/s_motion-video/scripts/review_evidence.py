@@ -15,10 +15,12 @@ Scene boundaries come from the storyboard durations. Exit codes: 0 ok, 1 extract
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import media as MEDIA  # noqa: E402  (ffmpeg/ffprobe: SwarmAI's media tools, core.media_tools)
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -38,10 +40,13 @@ FONTS = ["/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Hiragino S
 
 
 def ffmpeg():
-    p = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
-    if not os.path.exists(p):
-        raise SystemExit("error: ffmpeg not found")
-    return p
+    """ffmpeg from SwarmAI's media tools (media.py: pinned, installed on first use); exit 2 with one line when it
+    cannot be had"""
+    try:
+        return MEDIA.tool("ffmpeg")
+    except MEDIA.MediaToolsError as e:
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(2)
 
 
 def font(size):

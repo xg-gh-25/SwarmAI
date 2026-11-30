@@ -28,9 +28,11 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import media as MEDIA  # noqa: E402  (ffmpeg/ffprobe: SwarmAI's media tools, core.media_tools)
 
 SR = 48000
 TARGET_LUFS = -14.0
@@ -197,10 +199,11 @@ def loudness_gain(measured):
 # ---------- ffmpeg ----------
 
 def tool(name):
-    p = shutil.which(name) or (os.path.join("/opt/homebrew/bin", name) if os.path.isfile(os.path.join("/opt/homebrew/bin", name)) else None)
-    if not p:
-        raise MixError(f"{name} not found on PATH (brew install ffmpeg)")
-    return p
+    """ffmpeg or ffprobe from SwarmAI's media tools (media.py: pinned, installed on first use)"""
+    try:
+        return MEDIA.tool(name)
+    except MEDIA.MediaToolsError as e:
+        raise MixError(str(e)) from None
 
 
 def run_ff(args):

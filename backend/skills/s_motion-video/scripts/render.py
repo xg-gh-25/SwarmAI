@@ -55,6 +55,7 @@ from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cues as CUES  # noqa: E402  (the storyboard cue table a scene page gets)
+import media as MEDIA  # noqa: E402  (ffmpeg/ffprobe: SwarmAI's media tools, core.media_tools)
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME_FILES = [os.path.join(SKILL_DIR, "runtime", f) for f in ("gsap.min.js", "scene-runtime.js")]
@@ -79,21 +80,13 @@ class CueTableError(UsageError):
     that scene fails, never the scenes around it"""
 
 
-def ffmpeg_hint(platform=None):
-    """how to get ffmpeg (which carries ffprobe) on this OS"""
-    p = platform or sys.platform
-    if p == "darwin":
-        return "brew install ffmpeg"
-    if p.startswith(("win", "cygwin", "msys")):
-        return "winget install Gyan.FFmpeg, then open a new terminal"
-    return "install the distribution's ffmpeg package, e.g. sudo apt install ffmpeg or sudo dnf install ffmpeg"
-
-
 def tool(name):
-    p = shutil.which(name) or (f"/opt/homebrew/bin/{name}" if os.path.exists(f"/opt/homebrew/bin/{name}") else None)
-    if not p:
-        raise UsageError(f"{name} not found on PATH ({ffmpeg_hint()})")
-    return p
+    """ffmpeg or ffprobe from SwarmAI's media tools (media.py: pinned, installed on first use); UsageError with one line
+    when they cannot be had"""
+    try:
+        return MEDIA.tool(name)
+    except MEDIA.MediaToolsError as e:
+        raise UsageError(str(e)) from None
 
 
 # ---------------------------------------------------------------- storyboard and scene data

@@ -11,7 +11,6 @@ import hashlib
 import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 import types
@@ -23,7 +22,9 @@ sys.path.insert(0, os.path.join(SKILL, "scripts"))
 
 import tts  # noqa: E402
 
-HAS_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
+from mv_fixtures import MEDIA_WHY, ff  # noqa: E402  (ffmpeg/ffprobe: SwarmAI's media tools)
+
+HAS_FFMPEG = MEDIA_WHY is None
 
 
 @pytest.fixture(autouse=True)
@@ -31,7 +32,7 @@ def _no_swarmai_profile(monkeypatch, request):
     """These tests stub AWS themselves: never pick up the real SwarmAI profile of the machine running them."""
     if not request.node.name.startswith("test_polly_uses_the_swarmai_account"):
         monkeypatch.setattr(tts, "swarmai_profile_file", lambda: None)
-needs_ffmpeg = pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg/ffprobe not installed")
+needs_ffmpeg = pytest.mark.skipif(not HAS_FFMPEG, reason=f"SwarmAI's media tools: {MEDIA_WHY}")
 
 
 # ---------- pure ----------
@@ -151,15 +152,20 @@ def test_bad_storyboard_values_exit_2(tmp_path, monkeypatch, capsys):
     assert code == 2 and "voice.rate" in err
 
 
-@pytest.mark.skipif(os.path.isfile("/opt/homebrew/bin/ffprobe"), reason="tts.py also looks in /opt/homebrew/bin")
-def test_missing_ffprobe_exits_2_with_one_line(tmp_path):
+def test_missing_media_tools_exits_2_with_one_line(tmp_path):
+    """no ffmpeg anywhere (an empty override folder, nothing on PATH): tts.py exits 2 with one line saying SwarmAI
+    installs ffmpeg on first use, never a package-manager command"""
     _write_storyboard(str(tmp_path), {"name": "zh-CN-YunxiNeural"})
     empty = tmp_path / "bin"
     empty.mkdir()
     r = subprocess.run([sys.executable, os.path.join(SKILL, "scripts", "tts.py"), "--project", str(tmp_path)],
-                       capture_output=True, text=True, timeout=60, env={**os.environ, "PATH": str(empty)})
+                       capture_output=True, text=True, timeout=60,
+                       env={**{k: v for k, v in os.environ.items() if k != "SWARM_BACKEND_BIN"},
+                            "PATH": str(empty) + os.pathsep + os.path.dirname(sys.executable),
+                            "SWARM_MEDIA_TOOLS": str(empty)})
     assert r.returncode == 2, r.stderr
-    assert r.stderr.count("\n") == 1 and "ffprobe" in r.stderr and "winget" in r.stderr and "apt" in r.stderr
+    assert r.stderr.count("\n") == 1 and "ffmpeg" in r.stderr and "SwarmAI installs them on first use" in r.stderr
+    assert not any(w in r.stderr for w in ("brew", "winget", "apt ", "dnf"))
 
 
 def test_auto_falls_back_to_edge_when_polly_denied(monkeypatch):
@@ -200,7 +206,7 @@ TIMED = {
 
 
 def _mp3(path, speech=1.6, silence=0.9):
-    subprocess.run([shutil.which("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+    subprocess.run([ff("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
                     "-i", f"sine=frequency=330:duration={speech}", "-af", f"apad=pad_dur={silence}",
                     "-c:a", "libmp3lame", "-b:a", "48k", str(path)], check=True, timeout=60)
     return open(path, "rb").read()

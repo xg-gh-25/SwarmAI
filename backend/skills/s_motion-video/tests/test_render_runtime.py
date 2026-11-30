@@ -20,6 +20,7 @@ BACKEND = os.path.dirname(os.path.dirname(SKILL))
 sys.path.insert(0, SCRIPTS)
 
 import render as R  # noqa: E402
+from mv_fixtures import ff  # noqa: E402  (ffmpeg/ffprobe: SwarmAI's media tools)
 
 FPS = 30
 W, H = 480, 270
@@ -86,7 +87,7 @@ def no_playwright_env(tmp_path):
 
 
 def ffprobe_json(path, entries):
-    r = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries", entries,
+    r = subprocess.run([ff("ffprobe"), "-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries", entries,
                         "-of", "json", path], capture_output=True, text=True, check=True)
     return json.loads(r.stdout)
 
@@ -145,7 +146,7 @@ def test_bundled_python_preview_join_check_on_three_scene_fade_project(pinned_br
     report = json.load(open(os.path.join(root, "review", "check-S01.json"), encoding="utf-8"))
     assert report["ok"] and [st["tag"] for st in report["previews"]["S01"]] == ["a", "b", "c"]
 
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{total / FPS:.6f}",
+    subprocess.run([ff("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{total / FPS:.6f}",
                     os.path.join(root, "build", "mix.wav")], check=True)
     r = bundled_py("render.py", "--project", root, "--final", env=env)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -225,17 +226,18 @@ def test_chromium_start_failure_exits_2(tmp_path):
     assert r.stderr.strip() == "error: cannot launch the pinned Chromium: fake launch failure"
 
 
-def test_missing_ffmpeg_hint_per_os(monkeypatch):
-    assert "brew install ffmpeg" in R.ffmpeg_hint("darwin")
-    assert "winget install Gyan.FFmpeg" in R.ffmpeg_hint("win32")
-    assert "apt install ffmpeg" in R.ffmpeg_hint("linux") and "brew" not in R.ffmpeg_hint("linux")
-    monkeypatch.setattr(R.shutil, "which", lambda name: None)
-    monkeypatch.setattr(R.os.path, "exists", lambda p: False)
-    for plat, hint in (("darwin", "brew install ffmpeg"), ("win32", "winget"), ("linux", "apt install ffmpeg")):
-        monkeypatch.setattr(R.sys, "platform", plat)
-        with pytest.raises(R.UsageError) as e:
-            R.tool("ffprobe")
-        assert str(e.value).startswith("ffprobe not found on PATH (") and hint in str(e.value)
+def test_missing_media_tools_is_one_usage_error_line(monkeypatch):
+    """render.tool takes ffmpeg/ffprobe from SwarmAI's media tools; when they cannot be had it is a UsageError (exit 2)
+    whose one line says SwarmAI installs them on first use, never a package-manager command"""
+    def unavailable(install=True):
+        raise R.MEDIA.MediaToolsError("ffmpeg/ffprobe are not available: SwarmAI installs them on first use, and "
+                                      "could not: offline")
+    monkeypatch.setattr(R.MEDIA, "tools", unavailable)
+    with pytest.raises(R.UsageError) as e:
+        R.tool("ffprobe")
+    msg = str(e.value)
+    assert "\n" not in msg and "SwarmAI installs them on first use" in msg
+    assert not any(w in msg for w in ("brew", "winget", "apt ", "dnf"))
 
 
 # ---------------------------------------------------------------- the driver failing: a RenderError, never a hang

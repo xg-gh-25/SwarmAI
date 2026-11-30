@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Platform spec validation for rendered video files.
 
-Uses ffprobe to check resolution, codec, bitrate, duration against platform requirements.
+Uses ffprobe to check resolution, codec, bitrate, duration against platform requirements. ffprobe comes from
+SwarmAI's media tools (core.media_tools: pinned builds installed on first use), reached through its CLI so this script
+stays standard-library only.
 
 Usage:
     python check_specs.py final_video.mp4 --platforms bilibili,youtube
@@ -12,6 +14,9 @@ import json
 import os
 import subprocess
 import sys
+
+MEDIA_TOOLS_TIMEOUT_S = 2700   # the resolver may wait for another install (up to 1320 s) and then run its own (1200 s)
+_FFPROBE = {}
 
 
 # Platform specifications
@@ -74,13 +79,78 @@ PLATFORM_SPECS = {
 }
 
 
+def _is_backend(d):
+    return bool(d) and all(os.path.isfile(os.path.join(d, *p)) for p in (("desktop_main.py",), ("core", "media_tools.py")))
+
+
+def _imported_backend():
+    """the SwarmAI backend on this interpreter's import path (the `py` runner puts it right after the script's own
+    folder), or None. The first entry is never taken: it is the script's folder, or the working directory under
+    `python -m`, and neither vouches for a backend."""
+    for d in sys.path[1:]:
+        if _is_backend(d):
+            return os.path.realpath(d)
+    return None
+
+
+def _shipped_backend():
+    """the backend this skill ships in (<backend>/skills/<skill>/scripts), or None; never a folder named .claude
+    or inside one (where the workspace keeps its deployed copies of the skills)"""
+    skills = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    backend = os.path.dirname(skills)
+    if os.path.basename(skills) != "skills" or ".claude" in backend.split(os.sep) or not _is_backend(backend):
+        return None
+    return backend
+
+
+def _resolver_command():
+    """(argv, cwd) of the resolver CLI, or None. In order: SwarmAI's packaged backend program; the backend on this
+    interpreter's import path; $SWARM_BACKEND_BIN (set but naming no file: None, never a fallback); only when
+    $SWARM_BACKEND_BIN is not set, the backend this skill ships in. No other folder is searched, so a
+    core/media_tools.py planted in the workspace is never run."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "py", "-m", "core.media_tools"], None
+    backend = _imported_backend()
+    if backend:
+        return [sys.executable, "-m", "core.media_tools"], backend
+    bin_ = os.environ.get("SWARM_BACKEND_BIN")
+    if bin_:
+        return ([bin_, "py", "-m", "core.media_tools"], None) if os.path.isfile(bin_) else None
+    backend = _shipped_backend()
+    return ([sys.executable, "-m", "core.media_tools"], backend) if backend else None
+
+
+def ffprobe_path():
+    """(path, None) of SwarmAI's ffprobe, or (None, one-line reason); a found path is kept for the process"""
+    if "path" in _FFPROBE:
+        return _FFPROBE["path"], None
+    cmd = _resolver_command()
+    if cmd is None:
+        return None, ('ffprobe comes from SwarmAI\'s media tools, which cannot be reached from here; run the script '
+                      'with "$SWARM_BACKEND_BIN" py')
+    argv, cwd = cmd
+    try:
+        r = subprocess.run(argv + ["--json"], cwd=cwd, stdout=subprocess.PIPE, text=True, timeout=MEDIA_TOOLS_TIMEOUT_S)
+        res = json.loads(r.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.TimeoutExpired, IndexError, ValueError) as e:
+        return None, f"SwarmAI's media tools resolver gave no answer: {e}"
+    if not res.get("ok"):
+        return None, ("ffprobe is not available: SwarmAI installs it on first use, and could not: "
+                      + " ".join(str(res.get("reason", "unknown reason")).split()))
+    _FFPROBE["path"] = res["ffprobe"]
+    return res["ffprobe"], None
+
+
 def probe_video(filepath: str) -> dict:
     """Run ffprobe and return stream info."""
     if not os.path.isfile(filepath):
         return {"error": f"File not found: {filepath}"}
 
+    ffprobe, why = ffprobe_path()
+    if ffprobe is None:
+        return {"error": why}
     cmd = [
-        "ffprobe", "-v", "quiet",
+        ffprobe, "-v", "quiet",
         "-print_format", "json",
         "-show_streams", "-show_format",
         filepath
@@ -89,7 +159,7 @@ def probe_video(filepath: str) -> dict:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
         return json.loads(result.stdout) if result.stdout else {"error": "ffprobe returned empty"}
     except FileNotFoundError:
-        return {"error": "ffprobe not found — install ffmpeg"}
+        return {"error": f"ffprobe not found at {ffprobe}"}
     except subprocess.TimeoutExpired:
         return {"error": "ffprobe timed out"}
     except json.JSONDecodeError:

@@ -20,9 +20,11 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import media as MEDIA  # noqa: E402  (ffmpeg/ffprobe: SwarmAI's media tools, core.media_tools)
 
 try:
     import numpy as np
@@ -40,10 +42,13 @@ CAPTION_BAND = 0.16
 
 
 def ffmpeg():
-    p = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
-    if not os.path.exists(p):
-        raise SystemExit("error: ffmpeg not found")
-    return p
+    """ffmpeg from SwarmAI's media tools (media.py: pinned, installed on first use); exit 2 with one line when it
+    cannot be had"""
+    try:
+        return MEDIA.tool("ffmpeg")
+    except MEDIA.MediaToolsError as e:
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(2)
 
 
 def frames(path):

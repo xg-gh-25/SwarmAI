@@ -1,6 +1,7 @@
 """Voice transcription via Amazon Transcribe Streaming.
 
-Converts audio to PCM via ffmpeg, streams to Amazon Transcribe, returns text.
+Converts audio to PCM via ffmpeg (SwarmAI's media tools: core.media_tools, installed on first use),
+streams to Amazon Transcribe, returns text.
 Uses existing AWS SSO credentials — no OpenAI dependency.
 
 Public API:
@@ -19,6 +20,8 @@ from amazon_transcribe.client import TranscribeStreamingClient
 from amazon_transcribe.handlers import TranscriptResultStreamHandler
 from amazon_transcribe.model import TranscriptEvent
 
+from core import media_tools
+
 logger = logging.getLogger(__name__)
 
 # PCM format expected by Amazon Transcribe Streaming
@@ -32,6 +35,12 @@ MIN_AUDIO_BYTES = SAMPLE_RATE * (BITS_PER_SAMPLE // 8) * CHANNELS
 
 # Maximum upload size before ffmpeg conversion (25MB ≈ ~10 min WebM/Opus)
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
+
+# How long a request waits for SwarmAI's first-use ffmpeg install (core.media_tools) before it
+# answers "being installed"; the install goes on in its own thread. Stays well under the 60 s below.
+FIRST_USE_WAIT_S = 20
+NOT_AVAILABLE = ("ffmpeg is not available: SwarmAI installs it on first use and could not "
+                 "(the backend log says why)")
 
 # Transcribe streaming timeout — matches frontend's 60s Axios timeout
 TRANSCRIBE_TIMEOUT = 60
@@ -54,6 +63,30 @@ class _TranscriptHandler(TranscriptResultStreamHandler):
                 self.segments.append(result.alternatives[0].transcript)
 
 
+async def _resolve_ffmpeg() -> Path:
+    """The ffmpeg to run, without a download on the request path: ready pinned tools or an ffmpeg
+    on PATH at once; otherwise the pinned install starts (or is already running) on its own thread
+    and this request waits for it up to FIRST_USE_WAIT_S. The client gets a fixed message; the
+    reason (paths, URLs) goes to the log."""
+    try:
+        return (await asyncio.to_thread(media_tools.ensure, install=False)).ffmpeg
+    except media_tools.MediaToolsUnavailable as exc:
+        first_reason = exc.reason
+    install = media_tools.install_in_background()
+    if install is None:
+        logger.warning("voice: ffmpeg is not available: %s", first_reason)
+        raise RuntimeError(NOT_AVAILABLE)
+    try:
+        tools = await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(install)), timeout=FIRST_USE_WAIT_S)
+    except asyncio.TimeoutError:
+        raise RuntimeError("ffmpeg is being installed by SwarmAI (a one-time download on first use); "
+                           "try again in a minute") from None
+    except media_tools.MediaToolsUnavailable as exc:
+        logger.warning("voice: ffmpeg could not be installed: %s", exc.reason)
+        raise RuntimeError(NOT_AVAILABLE) from None
+    return tools.ffmpeg
+
+
 async def convert_audio_to_pcm(audio_data: bytes) -> bytes:
     """Convert any audio format to 16kHz mono 16-bit PCM using ffmpeg.
 
@@ -65,10 +98,12 @@ async def convert_audio_to_pcm(audio_data: bytes) -> bytes:
 
     Raises:
         ValueError: If audio_data is empty
-        RuntimeError: If ffmpeg is missing, conversion fails, or times out
+        RuntimeError: If ffmpeg cannot be had, conversion fails, or times out
     """
     if not audio_data:
         raise ValueError("Empty audio data")
+
+    ffmpeg = await _resolve_ffmpeg()
 
     with tempfile.NamedTemporaryFile(suffix=".audio", delete=False) as tmp_in:
         tmp_in.write(audio_data)
@@ -80,7 +115,7 @@ async def convert_audio_to_pcm(audio_data: bytes) -> bytes:
     try:
         try:
             proc = await asyncio.create_subprocess_exec(
-                "ffmpeg", "-y",
+                str(ffmpeg), "-y",
                 "-i", str(tmp_in_path),
                 "-f", "s16le",
                 "-acodec", "pcm_s16le",
@@ -91,10 +126,8 @@ async def convert_audio_to_pcm(audio_data: bytes) -> bytes:
                 stderr=asyncio.subprocess.PIPE,
             )
         except FileNotFoundError:
-            raise RuntimeError(
-                "ffmpeg not found — install via: brew install ffmpeg (macOS) "
-                "or apt-get install ffmpeg (Linux)"
-            )
+            logger.warning("voice: ffmpeg not found at %s", ffmpeg)
+            raise RuntimeError("ffmpeg not found (the backend log says where)")
 
         try:
             _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)

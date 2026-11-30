@@ -24,7 +24,7 @@ This skill adapts to available transcription tools:
 | 3 | OpenAI Whisper API | `OPENAI_API_KEY` env var | Good, fast | ~$0.006/min |
 | 4 | None available | Nothing found | -- | -- |
 
-**Amazon Transcribe is the default backend.** It uses existing AWS SSO credentials — no extra API keys needed. The backend module `core/voice_transcribe.py` handles audio format conversion (ffmpeg) and streaming to Transcribe.
+**Amazon Transcribe is the default backend.** It uses existing AWS SSO credentials — no extra API keys needed. The backend module `core/voice_transcribe.py` handles audio format conversion (ffmpeg, from SwarmAI's media tools) and streaming to Transcribe.
 
 **For interactive voice input:** The chat UI has a built-in mic button that records audio and calls the backend `/api/chat/transcribe` endpoint. This is separate from this skill (which handles file-based transcription).
 
@@ -62,12 +62,21 @@ Verify the file exists:
 ls -lh "/path/to/file"
 ```
 
+ffmpeg and ffprobe are SwarmAI's media tools: installed by SwarmAI on first use (a one-time download), never by the
+person. Get their paths once:
+```bash
+FFMPEG="$("$SWARM_BACKEND_BIN" py -m core.media_tools --which ffmpeg)"
+FFPROBE="$("$SWARM_BACKEND_BIN" py -m core.media_tools --which ffprobe)"
+```
+Each prints the path, or exits 2 with one line saying why it cannot be had (for example offline); then skip the steps
+below that need them.
+
 Check duration (helps estimate time/cost):
 ```bash
-ffprobe -v quiet -show_entries format=duration -of csv=p=0 "/path/to/file" 2>/dev/null
+"$FFPROBE" -v quiet -show_entries format=duration -of csv=p=0 "/path/to/file" 2>/dev/null
 ```
 
-If ffprobe is not available, skip duration check and proceed.
+If ffprobe cannot be had, skip duration check and proceed.
 
 ### Step 2: Check File Size
 
@@ -78,10 +87,10 @@ stat -f%z "/path/to/file" 2>/dev/null || stat -c%s "/path/to/file" 2>/dev/null
 ```
 
 If file > 25MB and using API:
-1. Split with ffmpeg (if available):
+1. Split with ffmpeg (`$FFMPEG` above):
    ```bash
    # Split into 10-minute chunks
-   ffmpeg -i input.mp3 -f segment -segment_time 600 -c copy chunk_%03d.mp3
+   "$FFMPEG" -i input.mp3 -f segment -segment_time 600 -c copy chunk_%03d.mp3
    ```
 2. Transcribe each chunk sequentially
 3. Concatenate results
@@ -195,15 +204,15 @@ Common language codes:
 
 ## Video File Handling
 
-For video files, extract audio first (if ffmpeg available):
+For video files, extract audio first (with `$FFMPEG` above):
 
 ```bash
-ffmpeg -i input.mp4 -vn -acodec libmp3lame -q:a 4 /tmp/audio_extract.mp3
+"$FFMPEG" -i input.mp4 -vn -acodec libmp3lame -q:a 4 /tmp/audio_extract.mp3
 ```
 
 Then transcribe the extracted audio. This is faster and uses less bandwidth for API calls.
 
-If ffmpeg is not available, the OpenAI API and local Whisper can both accept video files directly (they extract audio internally), but file size limits still apply.
+If ffmpeg cannot be had, the OpenAI API and local Whisper can both accept video files directly (they extract audio internally), but file size limits still apply.
 
 ---
 
@@ -217,7 +226,7 @@ If ffmpeg is not available, the OpenAI API and local Whisper can both accept vid
 | Names/jargon mangled | Add `-F prompt="..."` with expected names and terms |
 | Local whisper very slow | Use smaller model (`tiny`/`base`) or switch to API |
 | "whisper: command not found" | `brew install openai-whisper` or `pip install openai-whisper` |
-| ffmpeg not available | `brew install ffmpeg` -- needed for splitting and video extraction |
+| ffmpeg not available | SwarmAI installs it on first use; `"$SWARM_BACKEND_BIN" py -m core.media_tools --which ffmpeg` says why it could not (e.g. offline) |
 | API returns 429 (rate limit) | Wait 60s and retry, or use local Whisper |
 
 ---

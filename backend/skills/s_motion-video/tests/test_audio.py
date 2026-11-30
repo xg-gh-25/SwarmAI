@@ -1,7 +1,6 @@
 """Unit tests for the audio scripts (tts.py, mix.py, bgm.py, sfx.py): pure functions, plus one small ffmpeg mix.
 Run: python3 -m pytest tests/test_audio.py -q   (from the skill directory)"""
 import os
-import shutil
 import subprocess
 import sys
 import wave
@@ -15,6 +14,7 @@ import bgm  # noqa: E402
 import mix  # noqa: E402
 import sfx  # noqa: E402
 import tts  # noqa: E402
+from mv_fixtures import MEDIA_WHY, ff as media_tool  # noqa: E402  (ffmpeg: SwarmAI's media tools)
 
 
 def words_for(text, chunks, step=0.5):
@@ -261,9 +261,9 @@ def test_sfx_recipes_and_budget():
 
 # ---------- one real mix (ffmpeg) ----------
 
-@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+@pytest.mark.skipif(MEDIA_WHY is not None, reason=f"SwarmAI's media tools: {MEDIA_WHY}")
 def test_mix_audio_hits_target_and_exact_length(tmp_path):
-    ff = shutil.which("ffmpeg")
+    ff = media_tool("ffmpeg")
 
     def lavfi(name, src, *extra):
         p = str(tmp_path / name)

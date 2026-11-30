@@ -2201,7 +2201,8 @@ def _get_access_hint(ext: str, filename: str) -> str:
     elif ext_lower in (".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac"):
         return "use /s_whisper-transcribe skill to transcribe audio to text"
     elif ext_lower in (".mp4", ".mov", ".avi", ".mkv", ".webm"):
-        return "video file — extract audio first with ffmpeg, then transcribe"
+        return ("video file — use /s_whisper-transcribe skill: it extracts the audio with SwarmAI's ffmpeg "
+                "(installed on first use), then transcribes it")
     elif ext_lower in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
         return "use Read tool to view this image"
     elif ext_lower in (".svg", ".bmp", ".tiff", ".tif", ".heic", ".heif"):

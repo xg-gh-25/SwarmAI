@@ -5,7 +5,6 @@ Needs ffmpeg + ffprobe on PATH (the ffmpeg tests skip without them); the rendere
 pinned browser runtime (conftest.py; skips without it, MV_REQUIRE_BROWSER=1 fails instead). MV_JOIN_BENCH_SIZE=1920x1080 runs the 60 s timing test at full HD."""
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -18,15 +17,17 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 import render as R  # noqa: E402
 
-HAVE_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
-needs_ffmpeg = pytest.mark.skipif(not HAVE_FFMPEG, reason="ffmpeg/ffprobe not on PATH")
+from mv_fixtures import MEDIA_WHY, ff  # noqa: E402
+
+HAVE_FFMPEG = MEDIA_WHY is None
+needs_ffmpeg = pytest.mark.skipif(not HAVE_FFMPEG, reason=f"SwarmAI's media tools: {MEDIA_WHY}")
 
 
 # ---------------------------------------------------------------- helpers
 
 def decode(path, w, h):
     """every frame of `path` as raw yuv420p bytes"""
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"],
+    raw = subprocess.run([ff("ffmpeg"), "-v", "error", "-i", path, "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"],
                          capture_output=True, check=True).stdout
     size = w * h * 3 // 2
     assert len(raw) % size == 0
@@ -41,7 +42,7 @@ def psnr(a, b):
 
 
 def probe(path, entries):
-    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", entries, "-of", "json", path],
+    r = subprocess.run([ff("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", entries, "-of", "json", path],
                        capture_output=True, text=True, check=True)
     return json.loads(r.stdout)
 
@@ -51,7 +52,7 @@ def encode_synthetic(path, n, fps, size, hue, key_at, extra=(), freeze=False):
     src = f"testsrc2=size={size}:rate={fps},hue=h={hue}"
     if freeze:
         src += ",trim=end_frame=1,loop=loop=-1:size=1:start=0,setpts=N/FRAME_RATE/TB"
-    gen = subprocess.Popen(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", src, "-frames:v", str(n), "-c:v", "mjpeg", "-q:v", "2",
+    gen = subprocess.Popen([ff("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", src, "-frames:v", str(n), "-c:v", "mjpeg", "-q:v", "2",
                             "-f", "image2pipe", "-"], stdout=subprocess.PIPE)
     cmd = R.encode_args(fps, path, key_at)
     if extra:

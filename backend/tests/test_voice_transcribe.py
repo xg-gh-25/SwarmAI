@@ -19,6 +19,42 @@ import pytest
 from fastapi.testclient import TestClient
 
 
+@pytest.fixture(autouse=True)
+def _never_download_media_tools(monkeypatch):
+    """No test downloads SwarmAI's pinned ffmpeg (a first-use download is far past a test's timeout):
+    the resolver runs with install=False and no background install starts, so a machine with ffmpeg
+    on PATH (CI) converts as before."""
+    from core import media_tools
+    real = media_tools.ensure
+    monkeypatch.setattr(media_tools, "ensure", lambda **kw: real(**{**kw, "install": False}))
+    monkeypatch.setattr(media_tools, "install_in_background", lambda: None)
+
+
+@pytest.fixture
+def real_ffmpeg():
+    """skip a test that converts real audio where no ffmpeg can be had without a download"""
+    from core import media_tools
+    try:
+        media_tools.ensure(install=False)
+    except media_tools.MediaToolsUnavailable as exc:
+        pytest.skip(f"no ffmpeg here without a download: {exc.reason}")
+
+
+@pytest.fixture
+def fake_media_tools(monkeypatch):
+    """core.media_tools.ensure answering with a fixed ffmpeg path; records the thread it ran on"""
+    import threading
+    from core import media_tools
+    seen = {}
+
+    def ensure(**kw):
+        seen["thread"] = threading.current_thread()
+        seen["install"] = kw.get("install", True)
+        return media_tools.Tools(Path("/opt/media/ffmpeg"), Path("/opt/media/ffprobe"), "override", "ffmpeg version test")
+    monkeypatch.setattr(media_tools, "ensure", ensure)
+    return seen
+
+
 # ---------------------------------------------------------------------------
 # AC3: Backend transcription uses Amazon Transcribe, not OpenAI
 # ---------------------------------------------------------------------------
@@ -78,6 +114,7 @@ class TestAudioConversion:
         with pytest.raises(Exception):
             await convert_audio_to_pcm(b"not-valid-audio-data-at-all")
 
+    @pytest.mark.usefixtures("real_ffmpeg")
     @pytest.mark.asyncio
     async def test_valid_wav_converts(self):
         """A valid WAV file should convert to PCM bytes."""
@@ -93,6 +130,7 @@ class TestTranscribeAudio:
     """Core transcription function with mocked Transcribe service."""
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("real_ffmpeg")
     async def test_transcribe_returns_dict(self):
         """transcribe_audio must return dict with transcript, language, duration_ms."""
         from core.voice_transcribe import transcribe_audio
@@ -115,6 +153,7 @@ class TestTranscribeAudio:
             await transcribe_audio(b"", language="en-US")
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("real_ffmpeg")
     async def test_transcribe_service_failure(self):
         """If Transcribe service fails, raise a descriptive error."""
         from core.voice_transcribe import transcribe_audio
@@ -125,6 +164,7 @@ class TestTranscribeAudio:
                 await transcribe_audio(wav_data, language="en-US")
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("real_ffmpeg")
     async def test_transcribe_default_language(self):
         """When no language specified, should default to en-US or auto-detect."""
         from core.voice_transcribe import transcribe_audio
@@ -156,6 +196,7 @@ class TestTranscribeEndpoint:
         response = client.post("/api/chat/transcribe")
         assert response.status_code in (400, 422)
 
+    @pytest.mark.usefixtures("real_ffmpeg")
     def test_endpoint_accepts_audio(self):
         """POST with valid audio file returns transcript JSON."""
         from main import app
@@ -181,6 +222,7 @@ class TestSubprocessSafety:
     """Verify subprocess cleanup on timeout and error paths."""
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("fake_media_tools")
     async def test_ffmpeg_not_installed(self):
         """Missing ffmpeg should raise RuntimeError, not FileNotFoundError."""
         from core.voice_transcribe import convert_audio_to_pcm
@@ -192,6 +234,7 @@ class TestSubprocessSafety:
                 await convert_audio_to_pcm(wav_data)
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("fake_media_tools")
     async def test_ffmpeg_timeout_kills_process(self):
         """Timed-out ffmpeg process must be killed, not orphaned."""
         from core.voice_transcribe import convert_audio_to_pcm
@@ -216,6 +259,7 @@ class TestSubprocessSafety:
         mock_proc.kill.assert_called_once()
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("fake_media_tools")
     async def test_subprocess_cleanup_on_exception(self):
         """Subprocess with returncode=None must be killed in finally block."""
         from core.voice_transcribe import convert_audio_to_pcm
@@ -234,6 +278,7 @@ class TestSubprocessSafety:
 
         mock_proc.kill.assert_called()
 
+    @pytest.mark.usefixtures("real_ffmpeg")
     @pytest.mark.asyncio
     async def test_error_message_says_1_second(self):
         """Error for short audio must say '1 second', not '0.5 seconds'."""
@@ -244,6 +289,7 @@ class TestSubprocessSafety:
         with pytest.raises(ValueError, match="1 second"):
             await transcribe_audio(wav_data, language="en-US")
 
+    @pytest.mark.usefixtures("real_ffmpeg")
     @pytest.mark.asyncio
     async def test_region_configurable(self):
         """Region parameter must be passed through to streaming client."""
@@ -322,3 +368,63 @@ def _mock_transcribe_streaming_error(error_msg: str):
         new_callable=AsyncMock,
         side_effect=RuntimeError(f"Transcription failed: {error_msg}"),
     )
+
+
+# ---------------------------------------------------------------------------
+# ffmpeg comes from SwarmAI's media tools (core.media_tools), resolved off the event loop
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_convert_uses_resolved_ffmpeg(fake_media_tools):
+    import threading
+    from core.voice_transcribe import convert_audio_to_pcm
+    seen = {}
+
+    async def fake_exec(*argv, **kw):
+        seen["argv"] = argv
+        raise FileNotFoundError(argv[0])
+    with patch('core.voice_transcribe.asyncio.create_subprocess_exec', side_effect=fake_exec):
+        with pytest.raises(RuntimeError, match="ffmpeg not found"):
+            await convert_audio_to_pcm(_create_minimal_wav(sample_rate=16000, duration_s=1.0))
+    assert seen["argv"][0] == str(Path("/opt/media/ffmpeg"))
+    assert fake_media_tools["thread"] is not threading.main_thread()      # never on the event loop
+    assert fake_media_tools["install"] is False                            # never a download on the request
+
+
+@pytest.mark.asyncio
+async def test_unavailable_media_tools_raise_runtime_error(monkeypatch):
+    from core import media_tools
+    from core.voice_transcribe import convert_audio_to_pcm
+
+    def ensure(**kw):
+        raise media_tools.MediaToolsUnavailable("the pinned ffmpeg download failed (https://x/y.zip): offline")
+    monkeypatch.setattr(media_tools, "ensure", ensure)
+    with patch('core.voice_transcribe.asyncio.create_subprocess_exec') as exec_:
+        with pytest.raises(RuntimeError, match="SwarmAI installs it on first use") as e:
+            await convert_audio_to_pcm(_create_minimal_wav(sample_rate=16000, duration_s=1.0))
+    exec_.assert_not_called()
+    assert "https://" not in str(e.value) and "offline" not in str(e.value)   # the client gets no internals
+
+
+@pytest.mark.asyncio
+async def test_first_use_waits_for_the_background_install(monkeypatch):
+    """not installed and nothing on PATH: the request starts the background install and waits for it
+    (up to FIRST_USE_WAIT_S); past that it answers "being installed" while the install goes on"""
+    import concurrent.futures
+    from core import media_tools, voice_transcribe as vt
+
+    def ensure(**kw):
+        assert kw.get("install") is False
+        raise media_tools.MediaToolsUnavailable("the pinned ffmpeg is not installed yet")
+    monkeypatch.setattr(media_tools, "ensure", ensure)
+    done = concurrent.futures.Future()
+    done.set_result(media_tools.Tools(Path("/opt/bg/ffmpeg"), Path("/opt/bg/ffprobe"), "pinned", "ffmpeg version bg"))
+    monkeypatch.setattr(media_tools, "install_in_background", lambda: done)
+    assert await vt._resolve_ffmpeg() == Path("/opt/bg/ffmpeg")
+
+    pending = concurrent.futures.Future()
+    monkeypatch.setattr(media_tools, "install_in_background", lambda: pending)
+    monkeypatch.setattr(vt, "FIRST_USE_WAIT_S", 0.05)
+    with pytest.raises(RuntimeError, match="being installed"):
+        await vt._resolve_ffmpeg()
+    assert not pending.cancelled()                 # the install itself is never cancelled by a give-up

@@ -27,13 +27,15 @@ import json
 import math
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
 import wave
 
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import media as MEDIA  # noqa: E402  (ffmpeg/ffprobe: SwarmAI's media tools, core.media_tools)
 
 SR = 48000
 TARGET_LUFS = -20.0
@@ -832,10 +834,12 @@ def compose(seconds, mood, *, bpm=None, key=None, lift_at=None, seed=0):
 # ---------- output ----------
 
 def ffmpeg():
-    p = shutil.which("ffmpeg") or ("/opt/homebrew/bin/ffmpeg" if os.path.isfile("/opt/homebrew/bin/ffmpeg") else None)
-    if not p:
-        die("ffmpeg not found on PATH (brew install ffmpeg)")
-    return p
+    """ffmpeg from SwarmAI's media tools (media.py: pinned, installed on first use); exit 2 with one line when it
+    cannot be had"""
+    try:
+        return MEDIA.tool("ffmpeg")
+    except MEDIA.MediaToolsError as e:
+        die(str(e))
 
 
 def write_wav(p, st):

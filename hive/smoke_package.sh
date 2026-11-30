@@ -13,7 +13,10 @@
 #   - the pinned Chromium of Feature Map replay starts and renders text: the package's own
 #     backend installs the pinned runtime into the temp data folder (core/feature_map/runtime.py)
 #     and launches it, so a build or a machine that cannot start the browser (missing system
-#     libraries or fonts: hive/replay-host.sh installs them on a Hive) fails here.
+#     libraries or fonts: hive/replay-host.sh installs them on a Hive) fails here;
+#   - the pinned media tools (ffmpeg/ffprobe, core/media_tools.py) install into the temp data
+#     folder on first use, are the pinned build (not one found on PATH) and encode a short
+#     H.264 yuv420p + AAC clip that ffprobe reads back: videos and transcription work on a Hive.
 # It never touches this machine's own SwarmAI data: the backend starts with an empty
 # environment except PATH, HOME and SWARM_DATA_DIR (both in the temp dir) and the port, with
 # AWS credential files and the instance metadata service switched off.
@@ -119,5 +122,14 @@ BROWSER="$(cd "${APP}/backend" && env -i PATH="${PATH}" TMPDIR="${TMPDIR:-/tmp}"
     || fail "the pinned Chromium did not start: ${BROWSER:-no output}"
 CHROMIUM="$(printf '%s' "${BROWSER}" | python3 -c "import sys, json; print(json.load(sys.stdin).get('version', ''))")"
 echo "[smoke] ok: Chromium ${CHROMIUM} starts and renders text"
+
+echo "[smoke] installing the pinned media tools (ffmpeg/ffprobe) and encoding a short H.264 clip..."
+MEDIA="$(cd "${APP}/backend" && env -i PATH="${PATH}" TMPDIR="${TMPDIR:-/tmp}" LANG=C.UTF-8 \
+    HOME="${HOME_DIR}" SWARM_DATA_DIR="${HOME_DIR}/.swarm-ai" \
+    timeout 900 .venv/bin/python -m core.media_tools --check 2>>"${LOG}")" \
+    || fail "the media tools are not available: ${MEDIA:-no output}"
+FFMPEG="$(printf '%s' "${MEDIA}" | python3 -c "import sys, json; d = json.load(sys.stdin); sys.exit('not the pinned build: ' + d['source']) if d['source'] != 'pinned' else print(d['version'])")" \
+    || fail "the media tools resolved to a non-pinned ffmpeg: ${MEDIA}"
+echo "[smoke] ok: ${FFMPEG} (pinned) encodes H.264 + AAC"
 
 echo "[smoke] all checks passed"

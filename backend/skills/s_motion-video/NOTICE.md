@@ -30,6 +30,19 @@ separate commercial licence is offered. So port or rebuild styles only from the 
 (or earlier), never from a later one, and check the licence of each font, sound or picture a demo
 bundles on its own.
 
+## Media tools (ffmpeg, ffprobe)
+
+Every audio and video step runs ffmpeg/ffprobe, which SwarmAI installs on first use (`core.media_tools`); this skill
+ships no ffmpeg binary. Each platform's build is a GPL static build (FFmpeg configured with `--enable-gpl
+--enable-version3`; it carries libx264, which the H.264 output contract needs), downloaded from its own publisher's
+URL and checked against a SHA-256 held in SwarmAI's code: BtbN/FFmpeg-Builds (Linux x86_64 and arm64), gyan.dev
+(Windows x86_64), evermeet.cx (macOS Intel) and osxexperts.net (macOS Apple silicon). SwarmAI never bundles, hosts or
+mirrors these builds, and runs them only as separate programs (arguments and pipes), so its own code is not a work
+based on them. No pinned build is configured with `--enable-nonfree`. Their licences: FFmpeg GPL-3.0-or-later
+(https://ffmpeg.org/legal.html), x264 GPL-2.0-or-later (https://www.videolan.org/developers/x264.html); the
+publishers' licence texts sit beside the binaries when their archives carry one. The decision, the rejected options,
+the sources and the pinned URLs and checksums: `docs/design/2026-11-30-media-tools.md` in SwarmAI's repository.
+
 ## Fonts
 
 The style stacks name macOS system families first; none of those fonts is shipped. Where they are absent

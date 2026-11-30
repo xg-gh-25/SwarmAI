@@ -50,7 +50,6 @@ import json
 import math
 import os
 import re
-import shutil
 import subprocess
 import sys
 import unicodedata
@@ -59,6 +58,7 @@ sys.dont_write_bytecode = True     # do not leave __pycache__ in the skill
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cues as CUES  # noqa: E402  (stdlib only: the one cue resolver, shared with check.py)
 from cues import CJK, MARKUP, strip_markup  # noqa: E402,F401  (the narration text tts.py speaks and cues match)
+import media as MEDIA  # noqa: E402  (ffmpeg/ffprobe: SwarmAI's media tools, core.media_tools)
 
 PAD_AFTER_VOICE = 0.4
 MIN_SCENE = 2.0
@@ -75,8 +75,6 @@ SCENE_ID = re.compile(r"[A-Za-z0-9_-]+")
 POLLY_DEFAULT_VOICE = {"zh": "Zhiyu", "en-GB": "Amy", "en": "Matthew"}           # most specific language first
 POLLY_MAX_CHARS = 3000    # Polly neural: billed characters per request
 POLLY_RATE = (20, 200)    # Polly prosody rate range, percent of normal
-FFMPEG_HINT = ("install ffmpeg, which includes ffprobe (macOS: brew install ffmpeg; Windows: winget install Gyan.FFmpeg; "
-               "Linux: the distribution's ffmpeg package, e.g. apt install ffmpeg)")
 
 VOICES = [
     ("zh", "zh-CN-YunxiNeural", "male", "young, lively, clear; default for zh explainers"),
@@ -382,10 +380,12 @@ def length_check(narration_total, target):
 # ---------- environment ----------
 
 def tool(name):
-    p = shutil.which(name) or (os.path.join("/opt/homebrew/bin", name) if os.path.isfile(os.path.join("/opt/homebrew/bin", name)) else None)
-    if not p:
-        die(f"{name} not found on PATH: {FFMPEG_HINT}")
-    return p
+    """ffmpeg or ffprobe from SwarmAI's media tools (media.py: pinned, installed on first use); exit 2 with one line
+    when they cannot be had"""
+    try:
+        return MEDIA.tool(name)
+    except MEDIA.MediaToolsError as e:
+        die(str(e))
 
 
 def probe_seconds(path):

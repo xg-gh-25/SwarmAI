@@ -31,11 +31,13 @@ What that Python carries, and what each script needs beyond it:
 | `jsonschema` | `check.py` (schema check; skipped with a warning without it) | as numpy |
 | SwarmAI's pinned browser runtime (Node, Playwright, Chromium) | `render.py`, `check.py` | installed by SwarmAI on first use (`core.feature_map.runtime`); no Python Playwright |
 | `edge_tts` | `tts.py` (the default Chinese voice, Yunxi) | bundled (LGPL-3.0, see NOTICE.md) |
-| `ffmpeg` / `ffprobe` on PATH | every audio and video step | system tool (macOS `brew install ffmpeg`, Windows `winget install Gyan.FFmpeg`, Linux the distribution's package) |
+| `ffmpeg` / `ffprobe` (SwarmAI's media tools) | every audio and video step | installed by SwarmAI on first use (`core.media_tools`: a pinned, checksummed build, one download); the person installs nothing (NOTICE.md) |
 
 A missing dependency is an environment error: the script exits 2 with one line that names it and how to get
-it (`tts.py` does this for ffmpeg/ffprobe, edge-tts and boto3). Tell the person that line; do not work
-around it.
+it (`tts.py` does this for edge-tts and boto3; for ffmpeg/ffprobe the line says SwarmAI installs them on first use
+and why it could not, e.g. offline). Tell the person that line; do not work around it. The scripts find
+ffmpeg/ffprobe only through `scripts/media.py` (SwarmAI's resolver), never on PATH; a shell command of your own
+takes the path from `"$SWARM_BACKEND_BIN" py -m core.media_tools --which ffmpeg`.
 
 **Voice engine.** `tts.py` speaks with edge-tts or Amazon Polly (neural voices, word timings from speech
 marks); both give the same files, timings and duration rule. Without `--engine`, the engine is the one the

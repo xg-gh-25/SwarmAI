@@ -9,6 +9,17 @@ SKILL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(SKILL, "scripts"))
 sys.dont_write_bytecode = True
 
+import media  # noqa: E402  (ffmpeg/ffprobe: SwarmAI's media tools, the same resolver the scripts use)
+
+# None when SwarmAI's media tools are there without a download, else why not. Tests never install them (a first-use
+# download is far past a test's timeout): install once with  cd backend && python -m core.media_tools
+MEDIA_WHY = media.available(install=False)
+
+
+def ff(name):
+    """the ffmpeg/ffprobe path the scripts use (scripts/media.py); only in a test the media gate let run"""
+    return media.tool(name, install=False)
+
 DOT_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">'
            '<circle cx="50" cy="50" r="40" fill="#c43c22"/></svg>\n')
 
