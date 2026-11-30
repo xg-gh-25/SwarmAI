@@ -18,6 +18,7 @@ Property-based tests (Hypothesis):
 
 **Validates: Requirements 2.1, 2.4, 2.5, 3.2, 8.1, 25.7, 29.1, 30.1, 31.2, 32.1, 32.2, 32.3**
 """
+import logging
 import os
 import pytest
 import subprocess
@@ -931,12 +932,19 @@ class TestEnsureGitRepo:
         assert "Initial SwarmWS state" in result.stdout
 
     def test_skips_if_git_already_exists(self, temp_dir):
-        """Verify no-op when .git/ already exists."""
+        """Verify no-op when .git/ already exists with a commit at HEAD."""
         ws = os.path.join(temp_dir, "SwarmWS")
-        os.makedirs(os.path.join(ws, ".git"))
+        os.makedirs(ws)
+        subprocess.run(["git", "init", "-q"], cwd=ws, check=True, timeout=30)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t.co", "commit",
+                        "-q", "--allow-empty", "-m", "existing"], cwd=ws, check=True, timeout=30)
+        (Path(ws) / "later.md").write_text("later", encoding="utf-8")
         manager = SwarmWorkspaceManager()
         result = manager._ensure_git_repo(ws)
         assert result is True
+        log = subprocess.run(["git", "log", "--format=%s"], cwd=ws,
+                             capture_output=True, text=True, timeout=30)
+        assert log.stdout.split() == ["existing"]
 
     def test_returns_false_when_git_not_installed(self, temp_dir):
         """Verify graceful handling when git binary is missing."""
@@ -970,6 +978,175 @@ class TestEnsureGitRepo:
             cwd=ws, capture_output=True, text=True,
         )
         assert "Knowledge/notes.md" in result.stdout
+
+
+class TestEnsureGitRepoNoIdentity:
+    """_ensure_git_repo on a machine with no git identity (a Hive): the first
+    commit is made with the product's fallback author passed per command, a
+    failed commit is reported, and an unborn HEAD heals on the next call."""
+
+    FALLBACK = "Swarm <swarm@swarmai.dev>"
+    NO_IDENTITY = "[user]\n\tuseConfigOnly = true\n"
+
+    @pytest.fixture
+    def ws(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        home.mkdir()
+        self.global_config = home / "gitconfig"
+        # useConfigOnly: git must not guess an identity from the host either
+        self.global_config.write_text(self.NO_IDENTITY)
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(self.global_config))
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+        for var in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",
+                    "GIT_COMMITTER_EMAIL", "EMAIL", "GIT_DIR", "GIT_WORK_TREE"):
+            monkeypatch.delenv(var, raising=False)
+        path = tmp_path / "SwarmWS"
+        path.mkdir()
+        return str(path)
+
+    @staticmethod
+    def _git(ws, *args):
+        return subprocess.run(["git", *args], cwd=ws, capture_output=True, text=True,
+                              timeout=30)
+
+    def _log(self, ws):
+        return self._git(ws, "log", "--format=%an <%ae>|%cn <%ce>|%s").stdout.splitlines()
+
+    def test_new_workspace_first_commit_uses_fallback_author(self, ws):
+        (Path(ws) / "notes.md").write_text("hello", encoding="utf-8")
+        assert SwarmWorkspaceManager()._ensure_git_repo(ws) is True
+        assert self._log(ws) == [f"{self.FALLBACK}|{self.FALLBACK}|Initial SwarmWS state"]
+        assert "notes.md" in self._git(ws, "ls-files").stdout
+        # passed per command, never written into a config file
+        assert self.global_config.read_text() == self.NO_IDENTITY
+        assert self._git(ws, "config", "--local", "--get-regexp", r"^user\.(name|email)$").stdout == ""
+
+    def test_configured_identity_is_used(self, ws):
+        self.global_config.write_text(
+            self.NO_IDENTITY + "\tname = Owner\n\temail = owner@example.invalid\n")
+        assert SwarmWorkspaceManager()._ensure_git_repo(ws) is True
+        owner = "Owner <owner@example.invalid>"
+        assert self._log(ws) == [f"{owner}|{owner}|Initial SwarmWS state"]
+
+    def test_unborn_head_is_completed_on_next_call(self, ws):
+        # what every Hive has today: git init ran, the first commit failed
+        self._git(ws, "init", "-q")
+        (Path(ws) / "notes.md").write_text("hello", encoding="utf-8")
+        assert self._git(ws, "rev-parse", "--verify", "-q", "HEAD").returncode != 0
+        manager = SwarmWorkspaceManager()
+        assert manager._ensure_git_repo(ws) is True
+        assert self._log(ws) == [f"{self.FALLBACK}|{self.FALLBACK}|Initial SwarmWS state"]
+        assert (Path(ws) / ".gitignore").read_text(encoding="utf-8") == GITIGNORE_CONTENT
+        # a HEAD with a commit is left alone
+        assert manager._ensure_git_repo(ws) is True
+        assert len(self._log(ws)) == 1
+
+    def test_failing_commit_is_reported(self, ws, caplog):
+        self._git(ws, "init", "-q")
+        hook = Path(ws) / ".git" / "hooks" / "pre-commit"
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        hook.write_text("#!/bin/sh\necho 'pre-commit refused this commit' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        manager = SwarmWorkspaceManager()
+        with caplog.at_level(logging.INFO, logger="core.swarm_workspace_manager"):
+            assert manager._ensure_git_repo(ws) is False
+        messages = [r.getMessage() for r in caplog.records]
+        assert any(r.levelno == logging.WARNING and "pre-commit refused this commit"
+                   in r.getMessage() for r in caplog.records), messages
+        assert not any("Git repo initialized" in m for m in messages)
+        assert self._git(ws, "rev-parse", "--verify", "-q", "HEAD").returncode != 0
+        # the next startup, with the hook gone, makes the first commit
+        hook.unlink()
+        assert manager._ensure_git_repo(ws) is True
+        assert len(self._log(ws)) == 1
+
+    def test_unborn_head_commit_leaves_out_what_is_now_ignored(self, ws):
+        # an earlier failed attempt staged a file the current .gitignore ignores
+        self._git(ws, "init", "-q")
+        private = Path(ws) / "Hive" / "pre-worker" / "t" / ".context" / "USER.md"
+        private.parent.mkdir(parents=True)
+        private.write_text("owner", encoding="utf-8")
+        (Path(ws) / "notes.md").write_text("hello", encoding="utf-8")
+        assert self._git(ws, "add", "-A").returncode == 0
+        (Path(ws) / ".gitignore").write_text(GITIGNORE_CONTENT, encoding="utf-8")
+        assert SwarmWorkspaceManager()._ensure_git_repo(ws) is True
+        tracked = self._git(ws, "ls-files").stdout.split()
+        assert "notes.md" in tracked
+        assert not [p for p in tracked if p.startswith("Hive/")], tracked
+        assert private.read_text(encoding="utf-8") == "owner"  # working tree untouched
+
+    def test_template_ignores_hive_runtime(self, ws):
+        (Path(ws) / ".gitignore").write_text(GITIGNORE_CONTENT, encoding="utf-8")
+        self._git(ws, "init", "-q")
+        for rel in ("Hive/pre-worker/t/.context/USER.md", "Hive/incoming/a.bundle",
+                    "Hive/work/so_x/repos/r/file.py"):
+            assert self._git(ws, "check-ignore", "-q", rel).returncode == 0, rel
+
+    @pytest.mark.asyncio
+    async def test_migration_appends_hive_rule(self, ws):
+        (Path(ws) / ".gitignore").write_text("*.log\n", encoding="utf-8")
+        for d in FOLDER_STRUCTURE:
+            os.makedirs(os.path.join(ws, d), exist_ok=True)
+        await SwarmWorkspaceManager().verify_integrity(ws)
+        lines = (Path(ws) / ".gitignore").read_text(encoding="utf-8").splitlines()
+        assert "Hive/" in lines and "*.log" in lines
+
+    @staticmethod
+    def _db_with(config):
+        class _Table:
+            async def get_config(self):
+                return config
+
+            async def put(self, item):
+                return item
+
+        class _DB:
+            workspace_config = _Table()
+        return _DB()
+
+    @staticmethod
+    def _config(ws):
+        return {"id": "swarmws", "name": "SwarmWS", "file_path": ws, "icon": "x",
+                "created_at": "2024-01-01T00:00:00Z", "updated_at": "2024-01-01T00:00:00Z"}
+
+    @pytest.mark.asyncio
+    async def test_startup_with_existing_config_completes_unborn_head(self, ws):
+        """The path every existing Hive takes at startup: a config row exists and
+        SwarmWS has a .git whose first commit failed."""
+        for d in FOLDER_STRUCTURE:
+            os.makedirs(os.path.join(ws, d), exist_ok=True)
+        self._git(ws, "init", "-q")
+        (Path(ws) / "notes.md").write_text("hello", encoding="utf-8")
+        await SwarmWorkspaceManager().ensure_default_workspace(self._db_with(self._config(ws)))
+        assert self._log(ws) == [f"{self.FALLBACK}|{self.FALLBACK}|Initial SwarmWS state"]
+
+    @pytest.mark.asyncio
+    async def test_startup_with_existing_config_leaves_a_non_git_workspace(self, ws):
+        for d in FOLDER_STRUCTURE:
+            os.makedirs(os.path.join(ws, d), exist_ok=True)
+        await SwarmWorkspaceManager().ensure_default_workspace(self._db_with(self._config(ws)))
+        assert not (Path(ws) / ".git").exists()
+
+    @pytest.mark.asyncio
+    async def test_seed_db_first_start_makes_the_first_commit(self, ws):
+        """A config row that came with a seed DB, for a workspace not on disk yet."""
+        shutil.rmtree(ws)
+        await SwarmWorkspaceManager().ensure_default_workspace(self._db_with(self._config(ws)))
+        assert self._log(ws) == [f"{self.FALLBACK}|{self.FALLBACK}|Initial SwarmWS state"]
+
+    def test_timeout_returns_false(self, ws):
+        with patch("core.swarm_workspace_manager.subprocess.run",
+                   side_effect=subprocess.TimeoutExpired("git", 30)):
+            assert SwarmWorkspaceManager()._ensure_git_repo(ws) is False
+
+    def test_invalid_git_dir_is_left_untouched(self, ws):
+        os.makedirs(os.path.join(ws, ".git"))
+        (Path(ws) / "notes.md").write_text("hello", encoding="utf-8")
+        assert SwarmWorkspaceManager()._ensure_git_repo(ws) is False
+        assert os.listdir(os.path.join(ws, ".git")) == []
+        assert not (Path(ws) / ".gitignore").exists()
 
 
 class TestPrivacyGitignoreAndUntrack:

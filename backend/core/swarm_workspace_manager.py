@@ -768,6 +768,9 @@ hook_stats.json
 # Daily OS-Eval canary progress (context_health_hook) — rewritten every
 # session, per-machine runtime state; its .lock/.tmp siblings match above.
 .context/.eval-canary-daily.json
+# Hive runtime (task clones, incoming bundles, the owner's files moved aside by a
+# worker reset, records): machine state written by the product, never content.
+Hive/
 
 # ── Secrets + isolated corrupt stores — never commit ──
 # secrets.json holds API keys (0o600, see AppConfigManager). A store that could
@@ -1718,35 +1721,72 @@ class SwarmWorkspaceManager:
     # ── Git initialization ─────────────────────────────────────────────
 
     def _ensure_git_repo(self, workspace_path: str) -> bool:
-        """Initialize git repo in SwarmWS if not already initialized.
+        """Make SwarmWS a git repository with at least one commit.
 
-        Writes .gitignore BEFORE git add to prevent committing sensitive files.
-        Returns True if git is available, False otherwise.
+        A workspace without ``.git`` is initialised; one whose ``.git`` exists
+        but whose HEAD is unborn (an earlier first commit failed, e.g. on a
+        machine with no git identity) gets its first commit now, so it heals on
+        the next startup (its stale index is dropped first, so the current
+        .gitignore decides what is committed). A ``.git`` that is not a valid
+        repository is left untouched. Where git has no usable identity, the
+        commit passes the product identity per command (``core.git_identity``),
+        never written into a config file. Writes .gitignore BEFORE git add to
+        prevent committing sensitive files.
+
+        Returns True when SwarmWS ends this call with a commit at HEAD, False
+        when git is missing or a step failed (logged with git's message).
         """
         git_dir = Path(workspace_path) / ".git"
-        if git_dir.exists():
-            return True
         try:
+            if git_dir.exists():
+                # --git-dir: an invalid .git must not let discovery climb to a
+                # parent repository. 0 = HEAD has a commit, 1 = unborn HEAD.
+                probe = subprocess.run(
+                    ["git", f"--git-dir={git_dir}", "rev-parse", "--verify", "-q", "HEAD"],
+                    cwd=workspace_path, capture_output=True, text=True, timeout=30,
+                )
+                if probe.returncode == 0:
+                    return True
+                if probe.returncode != 1:
+                    logger.warning(
+                        "SwarmWS .git at %s is not a valid repository; left as is: %s",
+                        git_dir, probe.stderr.strip(),
+                    )
+                    return False
             # .gitignore should already exist from create_folder_structure,
             # but ensure it's there before git add
             gitignore = Path(workspace_path) / ".gitignore"
             if not gitignore.exists():
                 gitignore.write_text(GITIGNORE_CONTENT, encoding="utf-8")
-            subprocess.run(
-                ["git", "init"], cwd=workspace_path,
-                capture_output=True, check=True, timeout=30,
-            )
-            subprocess.run(
-                ["git", "add", "-A"], cwd=workspace_path,
-                capture_output=True, timeout=30,
-            )
-            subprocess.run(
-                ["git", "commit", "-m", "Initial SwarmWS state", "--allow-empty"],
-                cwd=workspace_path, capture_output=True, timeout=30,
-            )
+            from core.git_identity import drop_index_if_unborn, fallback_identity_args
+            if not git_dir.exists():
+                subprocess.run(
+                    ["git", "init"], cwd=workspace_path,
+                    capture_output=True, check=True, timeout=30,
+                )
+            else:
+                # earlier failed attempts staged paths under an older .gitignore
+                drop_index_if_unborn(workspace_path)
+            for name, args in (
+                ("add", ["add", "-A"]),
+                ("commit", [*fallback_identity_args(workspace_path),
+                            "commit", "-m", "Initial SwarmWS state", "--allow-empty"]),
+            ):
+                step = subprocess.run(
+                    ["git", *args], cwd=workspace_path,
+                    capture_output=True, text=True, timeout=30,
+                )
+                if step.returncode != 0:
+                    logger.warning(
+                        "SwarmWS first commit failed at `git %s` (exit %d), retried "
+                        "next startup: %s", name, step.returncode,
+                        (step.stderr or step.stdout).strip(),
+                    )
+                    return False
             logger.info("Git repo initialized at %s", workspace_path)
             return True
-        except (FileNotFoundError, subprocess.CalledProcessError) as exc:
+        except (FileNotFoundError, subprocess.CalledProcessError,
+                subprocess.TimeoutExpired) as exc:
             logger.warning("Git init failed (non-blocking): %s", exc)
             return False
 
@@ -1942,6 +1982,12 @@ class SwarmWorkspaceManager:
                 # Seed-DB first start: the row came with the seed, the
                 # directory was just created by verify_integrity().
                 await self._write_legacy_marker(Path(expanded))
+            # A workspace this start created becomes a git repo as on a first
+            # start; an existing one whose first commit failed (HEAD unborn) gets
+            # it now, after verify_integrity brought .gitignore up to date. An
+            # existing workspace without .git is left as the user has it.
+            if not root_existed or (Path(expanded) / ".git").exists():
+                await anyio.to_thread.run_sync(self._ensure_git_repo, expanded)
             return existing
 
         logger.info("Creating default workspace for the first time")
@@ -1983,7 +2029,7 @@ class SwarmWorkspaceManager:
             await self._write_legacy_marker(Path(expanded))
 
         # Initialize git repo (non-blocking if git not available)
-        self._ensure_git_repo(expanded)
+        await anyio.to_thread.run_sync(self._ensure_git_repo, expanded)
 
         return config
 
@@ -2179,7 +2225,8 @@ class SwarmWorkspaceManager:
                     ["proactive_state.json", "hook_stats.json", "*.tmp",
                      ".swarm_ai_instr_untracked", "CLAUDE.md", "AGENTS.md",
                      "secrets.json", "*.corrupt-*", ".context/.eval-canary-daily.json",
-                     ".claude/skills/", ".claude/experts/", _PROJECTION_UNTRACK_MARKER]
+                     ".claude/skills/", ".claude/experts/", _PROJECTION_UNTRACK_MARKER,
+                     "Hive/"]
                     + _PRIVACY_GITIGNORE_RULES
                 ):
                     if entry not in existing_rules:

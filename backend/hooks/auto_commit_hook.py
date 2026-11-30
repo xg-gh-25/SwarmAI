@@ -286,7 +286,11 @@ class WorkspaceAutoCommitHook:
             if not status.stdout.strip():
                 return  # No changes
 
-            # 2. Stage all changes
+            # 2. Stage all changes. With no commit yet (a first commit that failed,
+            # e.g. no git identity), first drop what earlier attempts staged under
+            # an older .gitignore, so ignored paths are not swept into it.
+            from core.git_identity import drop_index_if_unborn
+            drop_index_if_unborn(ws_path)
             add_result = _git(["add", "-A"], ws_path, self.GIT_TIMEOUT)
             if add_result.returncode != 0:
                 logger.warning("git add failed: %s", add_result.stderr)
@@ -303,6 +307,8 @@ class WorkspaceAutoCommitHook:
 
             # 3. Analyze staged changes
             diff_stat = _git(["diff", "--cached", "--stat"], ws_path, self.GIT_TIMEOUT, text=True)
+            if diff_stat.returncode == 0 and not diff_stat.stdout.strip():
+                return  # nothing staged (every change excluded): no commit to make
             changed_files = self._parse_diff_stat(diff_stat.stdout)
 
             # 4. Generate commit message
@@ -313,9 +319,19 @@ class WorkspaceAutoCommitHook:
             else:
                 message = self._generate_commit_message(changed_files)
 
-            # 5. Commit
-            commit_result = _git(["commit", "-m", message], ws_path, self.GIT_TIMEOUT)
-            logger.info("Auto-committed workspace: %s", message)
+            # 5. Commit. Where git has no usable identity (a Hive), the product
+            # identity is passed per command (core.git_identity), never written to config.
+            from core.git_identity import fallback_identity_args
+            commit_result = _git([*fallback_identity_args(ws_path), "commit", "-m", message],
+                                 ws_path, self.GIT_TIMEOUT)
+            if commit_result.returncode == 0:
+                logger.info("Auto-committed workspace: %s", message)
+            else:
+                err = commit_result.stderr or commit_result.stdout or b""
+                logger.warning(
+                    "Auto-commit failed (exit %d), changes stay for the next commit: %s",
+                    commit_result.returncode, err.decode("utf-8", "replace").strip(),
+                )
 
             # 5b. Emit GIT_COMMIT event for DDD cultivation v2
             if commit_result.returncode == 0:

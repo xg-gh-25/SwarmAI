@@ -360,8 +360,12 @@ class GitSyncEngine:
     # -- Git Operations (all sync, called via executors.run_in('subprocess') from backup()) --
 
     def git_add_all(self) -> bool:
-        """Stage all changes. Returns True on success."""
+        """Stage all changes. Returns True on success. With no commit yet, what
+        earlier attempts staged is dropped first (``core.git_identity``), so the
+        current .gitignore decides what is staged."""
+        from core.git_identity import drop_index_if_unborn
         try:
+            drop_index_if_unborn(self.workspace_dir)
             result = _run_git(["add", "-A"], self.workspace_dir)
             return result.returncode == 0
         except subprocess.TimeoutExpired:
@@ -369,14 +373,29 @@ class GitSyncEngine:
             return False
 
     def git_commit(self, message: str) -> str | None:
-        """Commit staged changes. Returns commit SHA or None."""
+        """Commit staged changes. Returns commit SHA, or None when nothing is staged
+        or the commit failed (a failure is logged with git's message).
+
+        Where git has no usable identity, the product identity is passed per
+        command (``core.git_identity``), never written to a config file."""
+        from core.git_identity import fallback_identity_args
         try:
-            result = _run_git(["commit", "-m", message], self.workspace_dir)
+            staged = _run_git(["diff", "--cached", "--quiet"], self.workspace_dir)
+            if staged.returncode == 0:
+                return None  # nothing staged: nothing to commit
+            result = _run_git(
+                [*fallback_identity_args(self.workspace_dir), "commit", "-m", message],
+                self.workspace_dir,
+            )
             if result.returncode == 0:
                 sha_result = _run_git(
                     ["rev-parse", "--short", "HEAD"], self.workspace_dir
                 )
                 return sha_result.stdout.strip()
+            logger.warning(
+                "git commit failed (exit %d): %s", result.returncode,
+                (result.stderr or result.stdout).strip(),
+            )
             return None
         except subprocess.TimeoutExpired:
             logger.warning("git commit timed out")
