@@ -1,0 +1,77 @@
+name: Media tools
+
+# SwarmAI installs pinned ffmpeg/ffprobe builds on first use, downloaded from their publishers
+# (backend/core/media_tools.py, docs/design/2026-11-30-media-tools.md). A publisher can move or
+# drop an archive (osxexperts.net keeps only its newest Apple-silicon build), and then every new
+# user on that platform fails at their first video. This workflow finds that first: weekly, on
+# demand, and whenever the pins change, each shipped platform installs its pin from an empty
+# folder and encodes an H.264 + AAC clip, and one job checks every pinned archive's SHA-256.
+
+on:
+  schedule:
+    - cron: '0 1 * * 1'   # Mondays 01:00 UTC
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - backend/core/media_tools.py
+      - .github/workflows/media-tools.yml
+
+concurrency:
+  group: media-tools-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install-and-encode:
+    name: install + encode (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-14, macos-13, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: ./backend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          pip install uv
+          uv venv .venv
+          uv sync --locked --active
+          cp .env.example .env
+      - name: Install the pinned build from an empty folder and encode a clip
+        run: |
+          DATA="$RUNNER_TEMP/swarm-data"
+          mkdir -p "$DATA"
+          if [ -x .venv/Scripts/python.exe ]; then PY=.venv/Scripts/python.exe; else PY=.venv/bin/python; fi
+          SWARM_DATA_DIR="$DATA" "$PY" -m core.media_tools --check | tee "$RUNNER_TEMP/check.json"
+          "$PY" -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get('ok') and d.get('source') == 'pinned' else 'not the pinned build: ' + json.dumps(d))" "$RUNNER_TEMP/check.json"
+
+  every-pin:
+    name: every pinned archive matches its checksum
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ./backend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          pip install uv
+          uv venv .venv
+          uv sync --locked --extra dev --active
+          cp .env.example .env
+      - name: Download every pin
+        env:
+          MEDIA_TOOLS_REAL_DOWNLOAD: '1'
+        run: .venv/bin/python -m pytest tests/test_media_tools.py -k real_download_every_pin -p no:cacheprovider -q --timeout=1800
