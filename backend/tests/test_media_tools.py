@@ -5,13 +5,15 @@ the real downloader, checksum check, extraction, verification and ready.json flo
 (an empty folder), SWARM_DATA_DIR is the per-test folder conftest sets. The fake tools are POSIX shell
 scripts, so those tests do not run on Windows.
 
-One opt-in test downloads every real pin (MEDIA_TOOLS_REAL_DOWNLOAD=1; minutes and ~600 MB) and installs and
-encodes with the one for this machine.
+One opt-in test downloads every real pin from each of its sources, SwarmAI's release and the publisher
+(MEDIA_TOOLS_REAL_DOWNLOAD=1; minutes and ~1.2 GB), and one installs and encodes with the one for this machine.
 """
 from __future__ import annotations
 
+import dataclasses
 import functools
 import hashlib
+import http.client
 import http.server
 import io
 import json
@@ -21,6 +23,8 @@ import subprocess
 import sys
 import tarfile
 import threading
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -72,7 +76,9 @@ def _zip(files: dict[str, bytes]) -> bytes:
 
 @pytest.fixture
 def server(tmp_path):
-    """a local HTTP server over tmp_path/www; yields (folder, base_url, request log)"""
+    """a local HTTP server over tmp_path/www; yields (folder, base_url, request log). A file
+    ``<name>.redirect`` answers ``<name>`` with a 302 to the URL it holds; ``<name>.short`` sends its
+    bytes under a Content-Length 1000 bytes longer, then closes the connection."""
     www = tmp_path / "www"
     www.mkdir()
     hits: list[str] = []
@@ -80,6 +86,24 @@ def server(tmp_path):
     class Handler(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a):
             hits.append(self.path)
+
+        def do_GET(self):
+            rel = self.path.split("?")[0].lstrip("/")
+            if rel and (www / (rel + ".redirect")).is_file():
+                self.send_response(302)
+                self.send_header("Location", (www / (rel + ".redirect")).read_text().strip())
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if rel and (www / (rel + ".short")).is_file():
+                data = (www / (rel + ".short")).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data) + 1000))
+                self.end_headers()
+                self.wfile.write(data)
+                self.close_connection = True
+                return
+            super().do_GET()
 
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(www)))
     t = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -121,6 +145,21 @@ def _zip_pair_pin(www: Path, base: str) -> M.Pin:
         archives.append(M.Archive(base + f"{tool}.zip", _sha(data), len(data), {tool: tool}))
     return M.Pin(id="ffmpeg-9.9-zip-fixture", version="9.9", publisher="fixture", licence="GPL-3.0-or-later",
                  source="fixture", archives=tuple(archives))
+
+
+def _two_source_pin(www: Path, base: str, *, mirror: bytes | None = None) -> M.Pin:
+    """the fixture tar.xz pin with SwarmAI's release (``mirror/`` on the server, holding *mirror* when
+    given) first and the publisher second, as every shipped pin has"""
+    pin = _tar_pin(www, base, pin_id="ffmpeg-9.9-two-sources")
+    (www / "mirror").mkdir(exist_ok=True)
+    if mirror is not None:
+        (www / "mirror" / "fixture.tar.xz").write_bytes(mirror)
+    return dataclasses.replace(pin, sources=(M.Source("swarmai-release", base + "mirror/"), M.PUBLISHER))
+
+
+def _requests(hits: list[str]) -> list[str]:
+    """the request log with a 404's second line (log_error, then log_request) folded"""
+    return [h for i, h in enumerate(hits) if i == 0 or hits[i - 1] != h]
 
 
 def _pins(pin: M.Pin) -> dict:
@@ -311,7 +350,139 @@ def test_design_note_lists_every_pin():
         assert pin.id in note
         for a in pin.archives:
             assert a.url in note and a.sha256 in note, a.url
+            for source in pin.sources:                       # SwarmAI's release URL as well as the publisher's
+                assert source.url(a) in note, source.url(a)
     assert "--enable-nonfree" in note and "libx264" in note
+
+
+def test_every_pin_tries_swarmai_release_first_then_publisher():
+    for pin in M.PINS.values():
+        assert [s.name for s in pin.sources] == ["swarmai-release", "publisher"], pin.id
+        for a in pin.archives:
+            assert [s.url(a) for s in pin.sources] == [
+                f"https://github.com/xg-gh-25/SwarmAI/releases/download/media-tools-ffmpeg-{pin.version}/{a.name}",
+                a.url], pin.id
+    names: dict[tuple[str, str], str] = {}                   # one release never holds two files under one name
+    for pin in M.PINS.values():
+        for a in pin.archives:
+            assert names.setdefault((pin.version, a.name), a.sha256) == a.sha256, a.name
+
+
+# ---------------------------------------------------------------- several sources for the same bytes
+
+@posix_only
+def test_the_swarmai_release_is_tried_first(server, clean_env):
+    www, base, hits = server
+    pin = _two_source_pin(www, base)
+    (www / "mirror" / "fixture.tar.xz").write_bytes((www / "fixture.tar.xz").read_bytes())
+    tools = M.ensure(pins=_pins(pin))
+    assert (tools.downloaded_from, tools.fallback_reason) == ("swarmai-release", None)
+    assert _requests(hits) == ["/mirror/fixture.tar.xz"]                   # the publisher is never asked
+    ready = json.loads((_folder(pin) / "ready.json").read_text())
+    assert ready["downloaded_from"] == "swarmai-release" and ready["fallback_reason"] is None
+    assert ready["archives"] == {base + "mirror/fixture.tar.xz": pin.archives[0].sha256}
+
+
+@posix_only
+def test_mirror_404_falls_back_to_publisher_with_same_checksum(server, clean_env):
+    www, base, hits = server
+    pin = _two_source_pin(www, base)                                       # the release has no such asset
+    tools = M.ensure(pins=_pins(pin))
+    assert tools.source == "pinned" and tools.downloaded_from == "publisher"
+    assert "swarmai-release:" in tools.fallback_reason and "404" in tools.fallback_reason
+    assert _requests(hits) == ["/mirror/fixture.tar.xz", "/fixture.tar.xz"]
+    ready = json.loads((_folder(pin) / "ready.json").read_text())
+    assert ready["downloaded_from"] == "publisher" and ready["fallback_reason"] == tools.fallback_reason
+    assert ready["archives"] == {pin.archives[0].url: pin.archives[0].sha256}
+    out = tools.as_dict()
+    assert out["downloaded_from"] == "publisher" and out["fallback_reason"] == tools.fallback_reason
+    again = M.ensure(pins=_pins(pin), install=False)                       # read back from ready.json
+    assert (again.downloaded_from, again.fallback_reason) == ("publisher", tools.fallback_reason)
+
+
+@posix_only
+def test_mirror_asset_with_wrong_checksum_is_refused(server, clean_env):
+    www, base, _ = server
+    evil = _tar_xz({"ffmpeg-9.9-fixture/bin/ffmpeg": _fake("ffmpeg-evil"),
+                    "ffmpeg-9.9-fixture/bin/ffprobe": _fake("ffprobe"),
+                    "ffmpeg-9.9-fixture/LICENSE.txt": b"GPL fixture"})
+    pin = _two_source_pin(www, base, mirror=evil)
+    tools = M.ensure(pins=_pins(pin))
+    assert tools.downloaded_from == "publisher" and "checksum does not match" in tools.fallback_reason
+    assert "ffmpeg-evil" not in _run(tools.ffmpeg) and "ffmpeg version 9.9-fixture" in _run(tools.ffmpeg)
+    # every source wrong: nothing installed, each source named
+    (www / "fixture.tar.xz").write_bytes(evil)
+    pin2 = dataclasses.replace(pin, id="ffmpeg-9.9-both-wrong")
+    with pytest.raises(M.MediaToolsUnavailable) as e:
+        M.ensure(pins=_pins(pin2))
+    assert "swarmai-release:" in e.value.reason and "publisher:" in e.value.reason
+    assert e.value.reason.count("checksum does not match") == 2 and "nothing installed" in e.value.reason
+    assert not _folder(pin2).exists() and not list(_folder(pin2).parent.glob(".install-*"))
+
+
+@posix_only
+@pytest.mark.parametrize("failure", ["503", "429", "408", "dns", "timeout", "cut short"])
+def test_a_temporary_failure_ends_the_install_without_the_next_source(server, clean_env, failure):
+    www, base, _ = server
+    pin = _two_source_pin(www, base)
+    (www / "mirror" / "fixture.tar.xz").write_bytes((www / "fixture.tar.xz").read_bytes())
+    calls: list[str] = []
+
+    def flaky(url, dest):
+        calls.append(url)
+        if failure.isdigit():
+            raise urllib.error.HTTPError(url, int(failure), "temporary", {}, None)
+        if failure == "dns":
+            raise urllib.error.URLError(OSError(-2, "Name or service not known"))
+        if failure == "timeout":
+            raise TimeoutError("timed out")
+        raise http.client.IncompleteRead(b"x", 10)
+    with pytest.raises(M.MediaToolsUnavailable, match="download failed") as e:
+        M.ensure(pins=_pins(pin), download=flaky)
+    assert calls == [base + "mirror/fixture.tar.xz"]                       # the publisher was not tried
+    assert "\n" not in e.value.reason and not _folder(pin).exists()
+    calls.clear()
+    tools = M.ensure(pins=_pins(pin), download=lambda url, dest: (calls.append(url), M._download(url, dest)))
+    assert calls == [base + "mirror/fixture.tar.xz"] and tools.downloaded_from == "swarmai-release"
+
+
+@posix_only
+def test_a_redirect_to_a_refused_url_is_refused(server, clean_env, tmp_path):
+    www, base, _ = server
+    (www / "hop.redirect").write_text(base + "fixture.tar.xz")             # http on this machine: followed
+    _tar_pin(www, base)
+    M._download(base + "hop", tmp_path / "hop")
+    assert (tmp_path / "hop").read_bytes() == (www / "fixture.tar.xz").read_bytes()
+    assert M._allowed_url("https://release-assets.githubusercontent.com/github-production-release-asset/1/x")
+    # urllib's own handler would follow this; ours refuses it before connecting
+    (www / "away.redirect").write_text("ftp://127.0.0.1:1/ffmpeg.tar.xz")
+    with pytest.raises(OSError, match="refusing a redirect") as e:
+        M._download(base + "away", tmp_path / "away")
+    assert M._dead(e.value)
+    # an https download never follows a redirect to plain http, not even to this machine
+    with pytest.raises(OSError, match="refusing a redirect"):
+        M._CheckedRedirects().redirect_request(urllib.request.Request("https://example.com/a.zip"), io.BytesIO(),
+                                               302, "Found", {}, "http://127.0.0.1:18321/api")
+    assert M._CheckedRedirects().redirect_request(urllib.request.Request("https://example.com/a.zip"), io.BytesIO(),
+                                                  302, "Found", {}, "https://objects.example.com/a.zip") is not None
+    # a source that redirects away is dead: the publisher serves the same bytes
+    pin = _two_source_pin(www, base)
+    (www / "mirror" / "fixture.tar.xz.redirect").write_text("ftp://127.0.0.1:1/ffmpeg.tar.xz")
+    tools = M.ensure(pins=_pins(pin))
+    assert tools.downloaded_from == "publisher" and "refusing a redirect" in tools.fallback_reason
+
+
+@posix_only
+def test_a_body_shorter_than_its_content_length_is_temporary(server, clean_env, tmp_path):
+    www, base, hits = server
+    (www / "cut.short").write_bytes(b"0123456789")
+    with pytest.raises(http.client.IncompleteRead):
+        M._download(base + "cut", tmp_path / "cut")
+    pin = _two_source_pin(www, base)
+    (www / "mirror" / "fixture.tar.xz.short").write_bytes((www / "fixture.tar.xz").read_bytes()[:100])
+    with pytest.raises(M.MediaToolsUnavailable, match="download failed"):
+        M.ensure(pins=_pins(pin))
+    assert "/fixture.tar.xz" not in _requests(hits) and not _folder(pin).exists()
 
 
 def test_smoke_package_checks_media_tools():
@@ -429,13 +600,24 @@ real_only = pytest.mark.skipif(not REAL, reason="downloads every pinned archive:
 @real_only
 @pytest.mark.integration
 @pytest.mark.timeout(1800)
-@pytest.mark.parametrize("platform_key", sorted(SHIPPED), ids=lambda k: "-".join(k))
-def test_real_download_every_pin(platform_key, tmp_path):
-    """each pinned archive is still where the pin says, byte for byte"""
-    for a in M.PINS[platform_key].archives:
-        dest = tmp_path / Path(a.url).name
-        M._download(a.url, dest)
-        assert M._sha256(dest) == a.sha256, a.url
+@pytest.mark.parametrize("platform_key, source", [(k, s.name) for k in sorted(SHIPPED) for s in M.PINS[k].sources],
+                         ids=lambda v: "-".join(v) if isinstance(v, tuple) else v)
+def test_real_download_every_pin(platform_key, source, tmp_path):
+    """each pinned archive is still where each of the pin's sources says, byte for byte"""
+    pin = M.PINS[platform_key]
+    src = next(s for s in pin.sources if s.name == source)
+    for a in pin.archives:
+        dest = tmp_path / a.name
+        try:
+            M._download(src.url(a), dest)
+        except urllib.error.HTTPError as exc:
+            # SwarmAI's release may not hold a build yet (the mirror script has not run for it, or it is
+            # left out because its x264 source cannot be named): the install then takes the publisher's
+            # file, so that is reported as a skip, not a failure. Bytes that differ still fail.
+            if src.name == "swarmai-release" and exc.code == 404:
+                pytest.skip(f"not in SwarmAI's release: {src.url(a)} (run scripts/mirror_media_tools.py)")
+            raise
+        assert M._sha256(dest) == a.sha256, src.url(a)
         dest.unlink()
 
 

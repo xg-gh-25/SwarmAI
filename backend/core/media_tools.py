@@ -8,12 +8,27 @@ checksums held in code, one versioned folder per pin, ``ready.json`` written las
 staged folder that is renamed into place), so a half-written folder is never used.
 
 **Licence.** libx264 (the H.264 encoder the motion-video output contract needs) makes an ffmpeg
-build GPL, and SwarmAI's own code is not GPL. Every pin below is a GPL static build downloaded on
-first use from its own publisher's URL; SwarmAI never bundles, hosts or mirrors one, and runs it
-only as a separate program (arguments and pipes), so SwarmAI's code is not a work based on it. No
-pin is a build configured with ``--enable-nonfree`` (FFmpeg marks those unredistributable), and
-every pin carries libx264, which ``_install`` checks before it writes ``ready.json``. The decision,
-the rejected options and their sources: ``docs/design/2026-11-30-media-tools.md``.
+build GPL, and SwarmAI's own code is not GPL. Every pin below is an unmodified GPL static build
+made by its publisher. SwarmAI redistributes the same files, byte for byte, on its own GitHub
+Release ``media-tools-ffmpeg-<version>``, together with their corresponding source in that release
+(the FFmpeg and x264 source of each build, its build configuration and the GPL texts;
+``scripts/mirror_media_tools.py`` builds it, never the product; a build whose x264 source cannot be
+named, today the Apple-silicon one, is left out and comes from its publisher only). SwarmAI never
+bundles one in the app or the Hive package, and runs it only as a separate program (arguments and
+pipes), so SwarmAI's code is not a work based on it. No pin is a build configured with
+``--enable-nonfree`` (FFmpeg marks those unredistributable), and every pin carries libx264, which
+``_install`` checks before it writes ``ready.json``. The decision, the rejected options and their sources:
+``docs/design/2026-11-30-media-tools.md``.
+
+**Sources.** A pin's archives are downloaded from its ``sources``, in order: SwarmAI's GitHub
+Release first (https on port 443, versioned, never removed), the publisher's URL second. Every
+source serves the same bytes and is checked against the same SHA-256 held in code. Only a source
+that cannot serve the archive moves the install to the next one: an HTTP 4xx other than 408/429, a
+refused URL or redirect, a checksum mismatch, an unreadable archive. Being offline, a name that does
+not resolve, a timeout, a 5xx, 408/429 or a download cut short end the install, so the next install
+starts again at the first source. ``ready.json`` and the result name the source used
+(``downloaded_from``) and why the earlier ones failed (``fallback_reason``). Every redirect is
+checked like the first URL (``_allowed_url``: https, or plain http to this machine only).
 
 **Resolution order** (deterministic; the result says which binary and which version):
 
@@ -40,8 +55,9 @@ A request path that must not wait for a download (voice transcription) calls ``e
 and, when that fails, ``install_in_background()``: one install at a time on its own thread, never on a
 pool the chat path waits on.
 
-Exports: MEDIA_TOOLS_ENV, PINS, Archive, Pin, Tools, MediaToolsUnavailable, ensure, check,
-install_in_background, media_tools_dir, pin_for_platform.
+Exports: MEDIA_TOOLS_ENV, MIRROR_REPO, PINS, PUBLISHER, Archive, Pin, Source, Tools,
+MediaToolsUnavailable, ensure, check, install_in_background, media_tools_dir, mirror_tag,
+pin_for_platform, swarmai_release.
 """
 from __future__ import annotations
 
@@ -61,6 +77,7 @@ import tempfile
 import threading
 import time
 import uuid
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -82,11 +99,43 @@ MEMBER_MAX_BYTES = 1 << 30      # no binary in any pinned archive comes near thi
 
 @dataclass(frozen=True)
 class Archive:
-    """One file to download: where, its SHA-256, and which members become which file."""
+    """One file to download: the publisher's URL, its SHA-256, and which members become which file."""
     url: str
     sha256: str
     size: int                                   # bytes, for the first-use notice
     members: Mapping[str, str]                  # output file name -> member name in the archive
+
+    @property
+    def name(self) -> str:
+        """The file name, the same on every source (a release asset is named after it)."""
+        return Path(urllib.parse.urlsplit(self.url).path).name
+
+
+MIRROR_REPO = "xg-gh-25/SwarmAI"                 # whose GitHub Releases host the unmodified builds
+
+
+def mirror_tag(version: str) -> str:
+    """The release that holds the builds of one ffmpeg version and their corresponding source."""
+    return f"media-tools-ffmpeg-{version}"
+
+
+@dataclass(frozen=True)
+class Source:
+    """Where a pin's archives can be downloaded: ``base`` + each archive's file name, or, with no
+    ``base``, each archive's own (publisher's) URL. Every source of a pin serves the same bytes."""
+    name: str                                   # names the source in ready.json and the result
+    base: str | None = None
+
+    def url(self, archive: Archive) -> str:
+        return archive.url if self.base is None else self.base + archive.name
+
+
+PUBLISHER = Source("publisher")
+
+
+def swarmai_release(version: str) -> Source:
+    """SwarmAI's own GitHub Release of *version*'s builds (``scripts/mirror_media_tools.py``)."""
+    return Source("swarmai-release", f"https://github.com/{MIRROR_REPO}/releases/download/{mirror_tag(version)}/")
 
 
 @dataclass(frozen=True)
@@ -97,15 +146,27 @@ class Pin:
     licence: str
     source: str                                 # where the publisher points for the build's source
     archives: tuple[Archive, ...]
+    sources: tuple[Source, ...] = (PUBLISHER,)  # tried in order, each checked against the archives' SHA-256
+    ffmpeg_commit: str | None = None            # the FFmpeg commit built, when it is not the release `version`
+    build_scripts: str | None = None            # the publisher's build-script repository at the build's revision
+    x264_commit: str | None = None              # the x264 commit built, as its publisher names it
 
 
 _GPL3 = "GPL-3.0-or-later (FFmpeg built with --enable-gpl --enable-version3, libx264 GPL-2.0-or-later)"
 _BTBN = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/"
 _BTBN_TOP = "ffmpeg-n9.0.2-39-g7adfbe40dc-{arch}-gpl-9.0"
+_BTBN_COMMIT = "7adfbe40dcde598f93a6963d2f7b22cd75202ccc"  # pragma: allowlist secret  (public git commit; n9.0.2-39-g7adfbe40dc, release/9.0)
+_BTBN_SCRIPTS = "https://github.com/BtbN/FFmpeg-Builds/tree/autobuild-2026-10-31-12-59"
+_BTBN_X264 = "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"  # pragma: allowlist secret  (public git commit; SCRIPT_COMMIT of scripts.d/50-x264.sh at that tag)
+# SwarmAI's release first (https on 443: reachable where evermeet.cx's redirect to port 4242 is
+# blocked, and kept when osxexperts.net replaces its build), the publisher second.
+_SOURCES_91 = (swarmai_release("9.1"), PUBLISHER)
+_SOURCES_902 = (swarmai_release("9.0.2"), PUBLISHER)
 
 # Every URL and SHA-256 was read on 2026-11-30 from the download itself (and, for the GitHub
-# release assets, also equals the digest GitHub lists). docs/design/2026-11-30-media-tools.md
-# carries the same table; tests/test_media_tools.py checks the two agree.
+# release assets, also equals the digest GitHub lists). SwarmAI's release holds the same files under
+# the same names. docs/design/2026-11-30-media-tools.md carries the same table; tests/test_media_tools.py
+# checks the two agree.
 PINS: dict[tuple[str, str], Pin] = {
     ("darwin", "arm64"): Pin(
         id="ffmpeg-9.1-osxexperts-darwin-arm64", version="9.1", publisher="osxexperts.net",
@@ -117,7 +178,8 @@ PINS: dict[tuple[str, str], Pin] = {
             Archive("https://www.osxexperts.net/ffprobe91arm.zip",
                     "32e8c86f5373dacdfddb30724342b11ef07dfdbfaa2f8062912e8d719f979c7e",  # pragma: allowlist secret  (public archive checksum)
                     28506341, {"ffprobe": "ffprobe"}),
-        )),
+        ),
+        sources=_SOURCES_91),
     ("darwin", "x64"): Pin(
         id="ffmpeg-9.1-evermeet-darwin-x64", version="9.1", publisher="evermeet.cx",
         licence=_GPL3, source="https://evermeet.cx/ffmpeg/ (FFmpeg 9.1: https://ffmpeg.org/releases/)",
@@ -128,7 +190,8 @@ PINS: dict[tuple[str, str], Pin] = {
             Archive("https://evermeet.cx/ffmpeg/ffprobe-9.1.zip",
                     "fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918",  # pragma: allowlist secret  (public archive checksum)
                     26451133, {"ffprobe": "ffprobe"}),
-        )),
+        ),
+        sources=_SOURCES_91),
     ("win32", "x64"): Pin(
         id="ffmpeg-9.1-gyan-win32-x64", version="9.1", publisher="gyan.dev (GitHub GyanD/codexffmpeg)",
         licence=_GPL3, source="https://github.com/FFmpeg/FFmpeg/commit/74e4393595 (README.txt of the build)",
@@ -138,7 +201,8 @@ PINS: dict[tuple[str, str], Pin] = {
                     119467219, {"ffmpeg.exe": "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe",
                                 "ffprobe.exe": "ffmpeg-9.1-essentials_build/bin/ffprobe.exe",
                                 "LICENSE.txt": "ffmpeg-9.1-essentials_build/LICENSE"}),
-        )),
+        ),
+        sources=_SOURCES_91),
     ("linux", "x64"): Pin(
         id="ffmpeg-9.0.2-btbn-linux-x64", version="9.0.2", publisher="BtbN/FFmpeg-Builds",
         licence=_GPL3, source="https://github.com/FFmpeg/FFmpeg/tree/n9.0.2 (build n9.0.2-39-g7adfbe40dc)",
@@ -148,7 +212,9 @@ PINS: dict[tuple[str, str], Pin] = {
                     153175100, {"ffmpeg": _BTBN_TOP.format(arch="linux64") + "/bin/ffmpeg",
                                 "ffprobe": _BTBN_TOP.format(arch="linux64") + "/bin/ffprobe",
                                 "LICENSE.txt": _BTBN_TOP.format(arch="linux64") + "/LICENSE.txt"}),
-        )),
+        ),
+        sources=_SOURCES_902, ffmpeg_commit=_BTBN_COMMIT, build_scripts=_BTBN_SCRIPTS,
+        x264_commit=_BTBN_X264),
     ("linux", "arm64"): Pin(
         id="ffmpeg-9.0.2-btbn-linux-arm64", version="9.0.2", publisher="BtbN/FFmpeg-Builds",
         licence=_GPL3, source="https://github.com/FFmpeg/FFmpeg/tree/n9.0.2 (build n9.0.2-39-g7adfbe40dc)",
@@ -158,7 +224,9 @@ PINS: dict[tuple[str, str], Pin] = {
                     128664064, {"ffmpeg": _BTBN_TOP.format(arch="linuxarm64") + "/bin/ffmpeg",
                                 "ffprobe": _BTBN_TOP.format(arch="linuxarm64") + "/bin/ffprobe",
                                 "LICENSE.txt": _BTBN_TOP.format(arch="linuxarm64") + "/LICENSE.txt"}),
-        )),
+        ),
+        sources=_SOURCES_902, ffmpeg_commit=_BTBN_COMMIT, build_scripts=_BTBN_SCRIPTS,
+        x264_commit=_BTBN_X264),
 }
 
 
@@ -179,12 +247,15 @@ class Tools:
     folder: Path | None = None
     pinned_reason: str | None = None             # why the pinned tools were not used (source "path")
     pin: str | None = field(default=None)        # the pin id (source "pinned")
+    downloaded_from: str | None = None           # which of the pin's sources it was installed from
+    fallback_reason: str | None = None           # why the pin's earlier sources were not used
 
     def as_dict(self) -> dict:
         return {"ok": True, "ffmpeg": str(self.ffmpeg), "ffprobe": str(self.ffprobe),
                 "source": self.source, "version": self.version,
                 "folder": str(self.folder) if self.folder else None,
-                "pin": self.pin, "pinned_reason": self.pinned_reason}
+                "pin": self.pin, "downloaded_from": self.downloaded_from,
+                "fallback_reason": self.fallback_reason, "pinned_reason": self.pinned_reason}
 
 
 def _one_line(text: object, limit: int = 600) -> str:
@@ -277,7 +348,8 @@ def _read_ready(folder: Path, pin: Pin) -> dict | None:
 
 def _pinned_tools(folder: Path, pin: Pin, ready: dict) -> Tools:
     return Tools(folder / _exe("ffmpeg"), folder / _exe("ffprobe"), "pinned",
-                 ready.get("ffmpeg_version") or pin.version, folder=folder, pin=pin.id)
+                 ready.get("ffmpeg_version") or pin.version, folder=folder, pin=pin.id,
+                 downloaded_from=ready.get("downloaded_from"), fallback_reason=ready.get("fallback_reason"))
 
 
 # ---------------------------------------------------------------- install
@@ -298,6 +370,40 @@ def _allowed_url(url: str) -> bool:
         return ipaddress.ip_address(parts.hostname).is_loopback
     except ValueError:
         return False
+
+
+class _Refused(OSError):
+    """A URL, or a redirect, that ``_allowed_url`` refuses: this source cannot be used, whatever the network does."""
+
+
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to https, or to plain http on this machine from a request that was itself
+    plain http (a test's local server). urllib's own handler follows any http, https or ftp target, so an
+    https download could otherwise end on plain http, ftp or a service on this machine."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(newurl).scheme
+        if not _allowed_url(newurl) or (target != "https" and urllib.parse.urlsplit(req.full_url).scheme != "http"):
+            fp.close()
+            raise _Refused(f"refusing a redirect to {newurl} (an https download follows only https)")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_CheckedRedirects)
+
+
+class _SourceFailed(MediaToolsUnavailable):
+    """This source cannot serve the pinned archive (gone, refused, replaced or unreadable): the next
+    source is tried. Any other ``MediaToolsUnavailable`` during an install ends it."""
+
+
+def _dead(exc: BaseException) -> bool:
+    """Whether a download failure says the archive cannot be had from this source: an HTTP client
+    error (404, 410, 403, ...; not 408 or 429) or a refused URL. A host name that does not resolve
+    is not one: an offline Mac reports it the same way."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return 400 <= exc.code < 500 and exc.code not in (408, 429)
+    return isinstance(exc, _Refused)
 
 
 _CTX = threading.local()          # this thread's running install: its lock, staged folder and deadline
@@ -323,12 +429,20 @@ def _beat() -> None:
 
 
 def _download(url: str, dest: Path) -> None:
+    """*url* into *dest*, following only redirects ``_allowed_url`` accepts. A body shorter than its
+    Content-Length raises ``IncompleteRead`` (http.client returns a short body without an error when
+    the connection closes early, and a checksum mismatch would then read as a replaced file)."""
     if not _allowed_url(url):
-        raise OSError(f"refusing a non-https download: {url}")
-    with urllib.request.urlopen(url, timeout=60) as resp, open(dest, "wb") as out:  # noqa: S310 — pinned URL, checked above
+        raise _Refused(f"refusing a non-https download: {url}")
+    with _OPENER.open(url, timeout=60) as resp, open(dest, "wb") as out:  # noqa: S310 — pinned URL, checked above
+        length = (resp.headers.get("Content-Length") or "").strip()
+        got = 0
         for chunk in iter(lambda: resp.read(1 << 20), b""):
+            got += len(chunk)
             out.write(chunk)
             _beat()
+        if length.isdigit() and got < int(length):
+            raise http.client.IncompleteRead(b"", int(length) - got)
 
 
 def _sha256(path: Path) -> str:
@@ -346,7 +460,7 @@ def _copy_member(src, dest: Path) -> None:
         for chunk in iter(lambda: src.read(1 << 20), b""):
             written += len(chunk)
             if written > MEMBER_MAX_BYTES:
-                raise MediaToolsUnavailable(f"archive member {dest.name} is larger than {MEMBER_MAX_BYTES} bytes")
+                raise _SourceFailed(f"archive member {dest.name} is larger than {MEMBER_MAX_BYTES} bytes")
             out.write(chunk)
             _beat()
 
@@ -360,7 +474,7 @@ def _extract(archive_path: Path, archive: Archive, stage: Path) -> None:
                 for out_name, member in archive.members.items():
                     info = zf.getinfo(member)
                     if info.is_dir():
-                        raise MediaToolsUnavailable(f"archive member {member} is not a file")
+                        raise _SourceFailed(f"archive member {member} is not a file")
                     with zf.open(info) as src:
                         _copy_member(src, stage / out_name)
         elif name.endswith((".tar.xz", ".tar.gz", ".tgz", ".tar")):
@@ -368,18 +482,18 @@ def _extract(archive_path: Path, archive: Archive, stage: Path) -> None:
                 for out_name, member in archive.members.items():
                     info = tf.getmember(member)
                     if not info.isfile():
-                        raise MediaToolsUnavailable(f"archive member {member} is not a regular file")
+                        raise _SourceFailed(f"archive member {member} is not a regular file")
                     src = tf.extractfile(info)
                     if src is None:
-                        raise MediaToolsUnavailable(f"archive member {member} cannot be read")
+                        raise _SourceFailed(f"archive member {member} cannot be read")
                     with src:
                         _copy_member(src, stage / out_name)
         else:
-            raise MediaToolsUnavailable(f"unknown archive type: {name}")
+            raise _SourceFailed(f"unknown archive type: {name}")
     except KeyError as exc:
-        raise MediaToolsUnavailable(f"the pinned archive has no member {exc}") from exc
+        raise _SourceFailed(f"the pinned archive has no member {exc}") from exc
     except (zipfile.BadZipFile, tarfile.TarError, EOFError, ImportError) as exc:
-        raise MediaToolsUnavailable(f"the pinned archive cannot be read: {exc}") from exc
+        raise _SourceFailed(f"the pinned archive cannot be read: {exc}") from exc
     for out_name in archive.members:
         if out_name.split(".")[0] in TOOLS:
             os.chmod(stage / out_name, 0o755)
@@ -410,32 +524,64 @@ def _verify(stage: Path) -> tuple[str, str]:
     return lines[0], lines[1]
 
 
+def _from_source(work: Path, n: int, source: Source, pin: Pin, download: Callable[[str, Path], None],
+                 stage: Path) -> dict:
+    """Every archive of *pin* from *source*, each checked against its SHA-256 before its named members
+    are copied into *stage*; returns {url: sha256}. Raises ``_SourceFailed`` when this source cannot
+    serve an archive, ``MediaToolsUnavailable`` when the download failed in a way that may pass."""
+    sums = {}
+    for i, archive in enumerate(pin.archives):
+        url = source.url(archive)
+        path = work / f"archive-{n}-{i}-{archive.name}"
+        try:
+            download(url, path)
+        except (OSError, http.client.HTTPException) as exc:    # offline, HTTP error, cut short, refused
+            why = f"the pinned ffmpeg download failed ({url}): {exc}"
+            raise (_SourceFailed(why) if _dead(exc) else MediaToolsUnavailable(why)) from exc
+        got = _sha256(path)
+        if got != archive.sha256:
+            raise _SourceFailed(f"the pinned ffmpeg archive checksum does not match ({url}): expected "
+                                f"{archive.sha256[:12]}…, got {got[:12]}…")
+        sums[url] = got
+        _extract(path, archive, stage)
+        path.unlink()
+    return sums
+
+
 def _install(folder: Path, pin: Pin, download: Callable[[str, Path], None], lock: Path) -> dict:
     folder.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=".install-", dir=str(folder.parent)))
     _CTX.install = {"paths": (lock, work), "deadline": time.monotonic() + INSTALL_TIMEOUT_S, "last": 0.0}
     try:
-        stage = work / "stage"
-        stage.mkdir()
-        sums = {}
-        for i, archive in enumerate(pin.archives):
-            path = work / f"archive-{i}-{Path(urllib.parse.urlsplit(archive.url).path).name}"
+        failed: list[tuple[str, str]] = []                  # (source name, reason) per source that could not serve
+        for n, source in enumerate(pin.sources):
+            stage = work / f"stage-{n}"
+            stage.mkdir()
             try:
-                download(archive.url, path)
-            except (OSError, http.client.HTTPException) as exc:    # offline, HTTP error, cut short
-                raise MediaToolsUnavailable(f"the pinned ffmpeg download failed ({archive.url}): {exc}") from exc
-            got = _sha256(path)
-            if got != archive.sha256:
-                raise MediaToolsUnavailable(
-                    f"the pinned ffmpeg archive checksum does not match ({archive.url}): expected "
-                    f"{archive.sha256[:12]}…, got {got[:12]}…; nothing installed")
-            sums[archive.url] = got
-            _extract(path, archive, stage)
-            path.unlink()
+                sums = _from_source(work, n, source, pin, download, stage)
+                break
+            except _SourceFailed as exc:                    # this source only: the next one may serve the same bytes
+                failed.append((source.name, exc.reason))
+                shutil.rmtree(stage, ignore_errors=True)
+                logger.warning("media tools: %s could not serve %s: %s", source.name, pin.id, exc.reason)
+            except MediaToolsUnavailable as exc:            # may pass: end here, the next install starts at the first source
+                if failed:
+                    raise MediaToolsUnavailable(f"{exc.reason} (after {_reasons(failed, 200)})") from exc
+                raise
+        else:
+            if not failed:
+                raise MediaToolsUnavailable(f"the pinned ffmpeg {pin.id} has no download source")
+            raise MediaToolsUnavailable((failed[0][1] if len(failed) == 1 else
+                                         f"no source of the pinned ffmpeg {pin.version} could serve it: "
+                                         + _reasons(failed, 250)) + "; nothing installed")
         ffmpeg_version, ffprobe_version = _verify(stage)
         system, arch = _platform()
+        fallback_reason = _reasons(failed) or None
+        if fallback_reason:
+            logger.warning("media tools: installed %s from %s because %s", pin.id, source.name, fallback_reason)
         ready = {"pin": pin.id, "version": pin.version, "publisher": pin.publisher,
                  "licence": pin.licence, "source": pin.source, "platform": [system, arch],
+                 "downloaded_from": source.name, "fallback_reason": fallback_reason,
                  "archives": sums, "ffmpeg_version": ffmpeg_version,
                  "ffprobe_version": ffprobe_version, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         (stage / "ready.json").write_text(json.dumps(ready, indent=1), encoding="utf-8")
@@ -449,6 +595,11 @@ def _install(folder: Path, pin: Pin, download: Callable[[str, Path], None], lock
     finally:
         _CTX.install = None
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _reasons(failed: list[tuple[str, str]], cap: int | None = None) -> str:
+    """One line naming each failed source and why (each reason capped at *cap* characters)."""
+    return "; ".join(f"{name}: {why if cap is None else why[:cap]}" for name, why in failed)
 
 
 def _sweep_stale(parent: Path) -> None:

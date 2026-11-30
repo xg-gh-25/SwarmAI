@@ -34,11 +34,16 @@ bundles on its own.
 
 Every audio and video step runs ffmpeg/ffprobe, which SwarmAI installs on first use (`core.media_tools`); this skill
 ships no ffmpeg binary. Each platform's build is a GPL static build (FFmpeg configured with `--enable-gpl
---enable-version3`; it carries libx264, which the H.264 output contract needs), downloaded from its own publisher's
-URL and checked against a SHA-256 held in SwarmAI's code: BtbN/FFmpeg-Builds (Linux x86_64 and arm64), gyan.dev
-(Windows x86_64), evermeet.cx (macOS Intel) and osxexperts.net (macOS Apple silicon). SwarmAI never bundles, hosts or
-mirrors these builds, and runs them only as separate programs (arguments and pipes), so its own code is not a work
-based on them. No pinned build is configured with `--enable-nonfree`. Their licences: FFmpeg GPL-3.0-or-later
+--enable-version3`; it carries libx264, which the H.264 output contract needs) made by its publisher:
+BtbN/FFmpeg-Builds (Linux x86_64 and arm64), gyan.dev (Windows x86_64), evermeet.cx (macOS Intel) and osxexperts.net
+(macOS Apple silicon). SwarmAI redistributes these builds unmodified, byte for byte, on its own GitHub Release
+`media-tools-ffmpeg-<version>` (https://github.com/xg-gh-25/SwarmAI/releases), together with their corresponding
+source in that same release: the FFmpeg and x264 source of each build, its build configuration, the GPL texts and
+`MEDIA-TOOLS-SOURCES.md`, which says where each build's source is. The install downloads from that release first and
+from the publisher's own URL second, and accepts a file only if its SHA-256 equals the one held in SwarmAI's code. The
+Apple-silicon build is not in the release while its x264 source cannot be named; it is downloaded from osxexperts.net
+only. SwarmAI runs these builds only as separate programs (arguments and pipes), so its own code is not a work based
+on them. No pinned build is configured with `--enable-nonfree`. Their licences: FFmpeg GPL-3.0-or-later
 (https://ffmpeg.org/legal.html), x264 GPL-2.0-or-later (https://www.videolan.org/developers/x264.html); the
 publishers' licence texts sit beside the binaries when their archives carry one. The decision, the rejected options,
 the sources and the pinned URLs and checksums: `docs/design/2026-11-30-media-tools.md` in SwarmAI's repository.
