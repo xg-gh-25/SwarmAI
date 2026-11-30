@@ -114,7 +114,7 @@ function PackageLabel({ p, you, open, onClick }: { p: DispatchPlanPackage; you: 
   return (
     <button type="button" onClick={onClick} aria-expanded={!p.sent ? open : undefined}
       title={[`${p.wp} · ${p.title}`, t(`swarmOut.plan.state.${p.state}`), ...marks].join('\n')}
-      className={`inline-flex items-center gap-1.5 max-w-[200px] pl-1.5 pr-2 py-[2px] rounded-full text-[12px] bg-[var(--color-bg-chrome)] hover:text-[var(--color-text)] ${you || open ? 'text-[var(--color-text)]' : muted}`}
+      className={`btn-sm inline-flex items-center gap-1.5 max-w-[200px] rounded-full bg-[var(--color-bg-chrome)] hover:text-[var(--color-text)] ${you || open ? 'text-[var(--color-text)]' : muted}`}
       style={you ? { boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${TONE_VAR.attention} 60%, transparent)` } : undefined}
       data-testid="so-plan-pkg" data-wp={p.wp} data-state={p.state} data-you={you || undefined}>
       <span aria-hidden className="w-[7px] h-[7px] rounded-full flex-none" style={dotOf(p, you)} data-testid="so-plan-dot" />
