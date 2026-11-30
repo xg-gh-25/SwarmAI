@@ -18,6 +18,10 @@ prepare:
   - [npm, ci, --no-audit, --no-fund]
   - [npx, vite, build]
   - [uv, sync, --directory, "{checkout}/backend", --frozen, --no-dev]
+  # the App index is generated, not committed: without it /api/apps fails and the
+  # Capabilities view lists no App (every source start renders it the same way)
+  - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+     scripts/generate_app_registry.py, --index-only]
 services:
   - id: model
     argv: [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
