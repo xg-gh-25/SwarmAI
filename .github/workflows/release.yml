@@ -250,6 +250,14 @@ jobs:
       - name: Install and start the package (smoke)
         run: bash hive/smoke_package.sh "dist/swarmai-hive-v${VERSION}-linux-arm64.tar.gz"
 
+      # The same smoke on Amazon Linux 2023 (every EC2 Hive and the Elastic image run it), in a
+      # fresh container: the browser's libraries and fonts come only from the package's own
+      # hive/replay-host.sh, as a Hive gets them, never from Playwright's install-deps above. A
+      # library missing from that list fails the release here, before any Hive gets the package.
+      - name: Install and start the package on Amazon Linux 2023 (smoke)
+        timeout-minutes: 45
+        run: bash hive/smoke_al2023.sh "dist/swarmai-hive-v${VERSION}-linux-arm64.tar.gz"
+
       - name: Name the checksum after the package
         run: mv dist/checksums.txt "dist/swarmai-hive-v${VERSION}-linux-arm64.tar.gz.sha256"
 

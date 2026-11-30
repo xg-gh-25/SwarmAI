@@ -636,3 +636,19 @@ def test_the_amazon_linux_smoke_runs_in_a_fresh_container_with_read_only_mounts(
     assert log.read_text().splitlines() == [
         f"docker run --rm --init -v {pkg.parent}:/pkg:ro -v {REPO / 'hive'}:/smoke:ro "
         f"public.ecr.aws/amazonlinux/amazonlinux:2023 bash /smoke/smoke_al2023.sh --inside /pkg/{PACKAGE}"]
+
+
+def test_the_release_smokes_the_package_on_amazon_linux_2023_before_it_is_uploaded():
+    # Question: does the release run the package smoke in Amazon Linux 2023 (libraries from
+    # replay-host.sh, never install-deps) after the Ubuntu smoke and the public-package check,
+    # and before the package is uploaded, so publish and the Elastic image wait for it?
+    import yaml
+    steps = yaml.safe_load((REPO / ".github" / "workflows" / "release.yml").read_text())["jobs"]["build-hive"]["steps"]
+    runs = [s.get("run", "") or "" for s in steps]
+    at = next(i for i, r in enumerate(runs) if "hive/smoke_al2023.sh" in r)
+    assert runs[at].strip() == 'bash hive/smoke_al2023.sh "dist/swarmai-hive-v${VERSION}-linux-arm64.tar.gz"'
+    assert "install-deps" not in runs[at]
+    assert next(i for i, r in enumerate(runs) if "hive/smoke_package.sh" in r) < at
+    assert next(i for i, r in enumerate(runs) if "verify_package.sh --public" in r) < at
+    assert at < next(i for i, s in enumerate(steps) if "upload-artifact" in (s.get("uses") or ""))
+
