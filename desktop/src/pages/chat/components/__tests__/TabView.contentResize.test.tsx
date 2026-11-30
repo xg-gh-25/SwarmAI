@@ -33,9 +33,6 @@ vi.mock('../MessageBubble', () => ({
 vi.mock('../WelcomeScreen', () => ({ WelcomeScreen: () => <div data-testid="welcome" /> }));
 vi.mock('../../../../components/chat', () => ({ ChatErrorMessage: () => <div /> }));
 vi.mock('../../../../components/common', () => ({ Spinner: () => <div /> }));
-vi.mock('../../../hooks/useStreamingActivity', () => ({
-  useStreamingActivity: () => ({ displayedActivity: null, elapsedSeconds: 0 }),
-}));
 
 import { TabView } from '../TabView';
 

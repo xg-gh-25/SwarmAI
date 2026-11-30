@@ -4,13 +4,13 @@
  * Problem (run_02e658d0): during a long tool-execution loop the pending tool
  * CARD (then MergedToolBlock; now a TurnZones light strip) showed only a static `animate-spin` icon — visually
  * identical at 5s and 5min, so a long-running tool reads as "frozen" even though
- * the turn is alive. The streaming summary LINE already has a live elapsed timer
- * (useStreamingActivity), but the eye rests on the card, and the card is dead.
+ * the turn is alive. The streaming summary LINE had a live elapsed timer, but the
+ * eye rests on the card, and the card was dead.
  *
- * This hook adds a live per-second elapsed count scoped to ONE tool card. It is
- * deliberately a near-copy of useStreamingActivity's proven-safe timer discipline
- * (run_81a580ba): the three traps that make a streaming-render timer dangerous
- * are all handled the same way the existing hook handles them:
+ * This hook adds a live per-second elapsed count scoped to ONE tool card, with the
+ * timer discipline of the former useStreamingActivity hook (run_81a580ba; that hook
+ * was deleted unused on 2026-11-30): the three traps that make a streaming-render
+ * timer dangerous are all handled the same way:
  *
  *   1. **Re-anchor on the per-invocation id, never mount-time.** React reuses a
  *      keyed-list component instance across blocks (AssistantMessageView keys by

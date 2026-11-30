@@ -16,9 +16,6 @@ import { useEscape } from '../../hooks/useLayer';
 vi.mock('../../services/api', () => ({
   default: { get: vi.fn().mockResolvedValue({ data: {} }), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
-vi.mock('../../services/workspace', () => ({
-  workspaceService: { browseFilesystem: vi.fn().mockResolvedValue({ files: [], currentPath: '/' }) },
-}));
 
 afterEach(cleanup);
 
