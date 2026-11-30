@@ -482,8 +482,15 @@ async def test_background_task_protects_an_owned_unit_but_not_an_orphan():
                                         force=True) is True
     orphan.kill.assert_awaited()
 
-    # the task finishes → the same unit is reclaimable again
+    # the task finishes: the CLI is about to answer it with a turn of its own, so the unit
+    # is still held (killing it now would lose that turn) until the CLI reports idle
     unit._client.feed([_frame("task_notification")])
+    await _until(lambda: not unit.background_task_ids)
+    assert unit.has_background_work
+    await mgr._check_ttl()
+    unit.kill.assert_not_awaited()
+    unit._client.feed([{"type": "system", "subtype": "session_state_changed",
+                        "state": "idle", "session_id": "S"}])
     await _until(lambda: not unit.has_background_work)
     await mgr._check_ttl()
     unit.kill.assert_awaited()

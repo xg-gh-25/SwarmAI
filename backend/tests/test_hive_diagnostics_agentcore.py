@@ -271,7 +271,8 @@ async def test_health_ping_access_lines_never_crowd_out_the_sessions_lines(diag)
     out = await hd.read(DID)
     sec = out["sections"]["session"]
     assert not any("/ping" in x for x in sec["lines"])
-    assert any("ERROR stream_error" in x for x in sec["lines"])
+    # the backend's own line is in its own section (the supervisor's copy of backend.log)
+    assert any("ERROR stream_error" in x for x in out["sections"]["backend"]["lines"])
     assert any(" 503 " in x for x in sec["lines"])
     assert sec["access_lines_dropped"] == 1200
     assert out["findings"][0]["kind"] == "session_error"

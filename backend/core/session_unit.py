@@ -1332,16 +1332,24 @@ class SessionUnit:
 
     @property
     def has_background_work(self) -> bool:
-        """True while the CLI has a live background task (command or subagent) or
-        a CLI-initiated turn is waiting for the sink. Routine reclaim of a unit
+        """True while the CLI has a live background task (command or subagent), a
+        CLI-initiated turn is waiting for the sink, or one is about to start (a task
+        ended since the CLI last reported idle: ``CliStreamReader.turn_pending``; the
+        task has left the task set but its turn's ``init`` has not come yet). Routine
+        reclaim of a unit
         someone can still see (the TTL, the RSS proactive restart, channel-pool
         eviction) skips such an IDLE unit: killing it loses the task and the turn it
         will start. An orphan (no window owns it) is not exempt, nor is
         memory-pressure survival. A dead reader reports no background work, nor
-        does a task past its silence cap (``CliStreamReader.background_tasks``):
+        does a task past its silence cap (``CliStreamReader.background_tasks``) or
+        a pending turn past ``PENDING_TURN_CAP_S`` (``CliStreamReader.turn_pending``):
         every reader of this flag (reclaim, the Swarm Out ``background_work``
-        snapshot, the Project Agent 409) then treats it as no longer running."""
-        return self._queued_injected() or bool(self.background_task_ids)
+        snapshot, the Project Agent 409, the idle hooks) then treats it as no longer
+        running."""
+        if self._queued_injected() or bool(self.background_task_ids):
+            return True
+        r = getattr(self, "_stream_reader", None)
+        return r is not None and r.turn_pending
 
     @property
     def background_task_ids(self) -> frozenset:

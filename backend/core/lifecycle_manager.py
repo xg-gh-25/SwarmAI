@@ -953,6 +953,14 @@ class LifecycleManager:
         session is not busy (a Stop still recycling it, a turn claimed on it, a
         retry waiting between attempts).
 
+        A unit whose CLI still works after the turn (``has_background_work``: a
+        background sub-agent or command, or a CLI-initiated turn about to run) has not
+        gone quiet: it is passed over, unmarked, and looked at again on each sweep. On a
+        Hive these hooks ask for the session review, whose end seals ``closed`` and ends
+        the round (core/hive_review), so firing them under live background work lost
+        everything the run did after it. Once the work ends the unit fires at the next
+        sweep (``last_used`` is from its last turn, or from the turn the CLI ran).
+
         Uses ``unit._hooks_enqueued`` flag to fire only once per quiet
         period. The flag is reset when the unit transitions back to
         STREAMING.
@@ -974,6 +982,8 @@ class LifecycleManager:
             idle_seconds = now - unit.last_used
             if idle_seconds < self.IDLE_HOOK_GRACE:
                 continue
+            if unit.has_background_work:
+                continue  # not quiet: the CLI still works (looked at again next sweep)
 
             logger.info(
                 "lifecycle_manager.idle_hooks session_id=%s idle=%.0fs",

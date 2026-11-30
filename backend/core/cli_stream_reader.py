@@ -106,6 +106,13 @@ _END = object()
 #   channel, so this is a lifetime bound: one TTL (24h) past its start.
 BG_AGENT_SILENCE_CAP_S = 6 * 3600.0
 BG_SILENT_TASK_CAP_S = 24 * 3600.0
+# How long a background task's end (task_notification / terminal task_updated) with no
+# idle report since counts as a CLI-initiated turn about to start (``turn_pending``). The
+# CLI opens that turn right after the end frame (tests/fixtures/cli_stream/
+# idle_notification.jsonl: the next frames), and once it opens the turn is held by its own
+# signals (queued for the sink, then STREAMING). Past this, a CLI that never answered
+# (alive, silent) no longer holds its session: logged once, as a stale task is.
+PENDING_TURN_CAP_S = 600.0
 
 
 def _patch_status(data: dict) -> Optional[str]:
@@ -260,6 +267,8 @@ class CliStreamReader:
         self._steers: "OrderedDict[str, TurnStream]" = OrderedDict()
         self._notif_count = 0
         self._notif_at_idle = 0
+        self._notif_at: float = 0.0  # awake_time() of the last finished-task signal
+        self._pending_stale_logged = False
         self._state: Optional[str] = None  # last session_state_changed value
         self._state_seen = False
         self._idle = True  # nothing has run yet
@@ -307,6 +316,27 @@ class CliStreamReader:
             and self._open is None
             and not self._claims
         )
+
+    @property
+    def turn_pending(self) -> bool:
+        """A background task ended (a ``task_notification`` or a terminal
+        ``task_updated``) since the CLI last reported idle: the CLI is about to start a
+        turn of its own to answer it (its ``init`` may not have come yet), so the
+        session is not quiet. False on a dead reader or one with an error (nothing will
+        start there), as ``background_tasks`` is empty then, and False once
+        PENDING_TURN_CAP_S passed since that end with no idle report (logged once)."""
+        if self.dead or self.error is not None or self._notif_count == self._notif_at_idle:
+            return False
+        waited = awake_time() - self._notif_at
+        if waited < PENDING_TURN_CAP_S:
+            return True
+        if not self._pending_stale_logged:
+            self._pending_stale_logged = True
+            logger.warning(
+                "cli_stream_reader.pending_turn_stale session_id=%s waited=%.0fs cap=%.0fs — a "
+                "background task ended and the CLI neither started its turn nor reported idle; "
+                "it no longer holds the session", self._session_id, waited, PENDING_TURN_CAP_S)
+        return False
 
     @property
     def background_tasks(self) -> frozenset:
@@ -610,6 +640,8 @@ class CliStreamReader:
                         "status=%r — counted as ended", self._session_id,
                         data.get("task_id"), data.get("status"))
                 self._notif_count += 1
+                self._notif_at = awake_time()
+                self._pending_stale_logged = False
                 self._bg_untool(data.get("task_id"))
                 self._bg.pop(data.get("task_id"), None)
             elif sub in ("task_updated", "task_progress"):

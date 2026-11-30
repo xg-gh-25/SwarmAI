@@ -881,7 +881,8 @@ def end_of(row: dict, rec: dict, kept: Optional[dict]) -> Optional[dict]:
     """``{"reason", "at"}``: how the run's session ended, or None while nothing proves it
     did. From the session's own final result (``at`` its ``ended_at``); else from proof
     that no result will come: the round's store read whole after its machine could write
-    no more (``result_lost``: ``carrier_expired`` when its lifetime ended it), its Hive
+    no more (``result_lost``: ``carrier_expired`` when its lifetime ended it, ``crashed``
+    when its backend died for good), its Hive
     gone, or no result for good (``lost``). A Hive that is only stopped, a carrier past
     its lifetime whose store was not read yet, or a turn whose ending has not been
     recorded for a while (``interrupted``, a timer), is not an end: the result may still
@@ -894,7 +895,8 @@ def end_of(row: dict, rec: dict, kept: Optional[dict]) -> Optional[dict]:
             return {"reason": reason, "at": _stamp(res.get("ended_at"))}
     lost = result_lost(row, kept)
     if lost:
-        return {"reason": "carrier_expired" if row.get("state_reason") == "carrier_expired" else "lost",
+        why = row.get("state_reason")
+        return {"reason": why if why in ("carrier_expired", "crashed") else "lost",
                 "at": _stamp(lost.get("checked_at"))}
     if row.get("state_reason") == "hive_gone" or _no_result_ever(row, res):
         return {"reason": "lost", "at": _now()}
@@ -957,7 +959,7 @@ def result_lost(row: dict, kept: Optional[dict]) -> Optional[dict]:
 NOTE_FILES = 8
 _END_WORDS = {"carrier_expired": "reached the Elastic Workers session limit",
               "carrier_replaced": "was replaced", "closed": "closed", "released": "was released",
-              "idle": "ended"}
+              "idle": "ended", "crashed": "crashed"}
 
 
 #: a returned path is the worker's text: shown on one line, quoted, cut to this length

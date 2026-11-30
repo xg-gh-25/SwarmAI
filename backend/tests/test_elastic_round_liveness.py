@@ -164,7 +164,7 @@ async def test_a_backend_not_restarted_marks_a_missing_result_lost_at_once(run, 
     _to_s3(world, ws, h.run_ref)
     world.s3.put(f"bridge/{h.run_ref}/state.json", {"state": "crashed", "exit": -9, "restarting": False})
     got = await _refresh(world, row, h)
-    assert got["state"] == ("stopped", "idle")
+    assert got["state"] == ("stopped", "crashed")                 # a crash, never a normal end
     assert got["kept"]["result"] is None
     assert got["kept"]["round_end"]["run_ref"] == h.run_ref      # not 8 h + 420 s later
 
@@ -234,7 +234,7 @@ async def test_the_supervisors_words(run, world):  # noqa: F811
     h2 = await _open(world, "so_ba9876543210")
     h2 = dataclasses.replace(h2, opened_at=time.time() - 600)
     world.s3.put(f"bridge/{h2.run_ref}/state.json", {"state": "crashed", "exit": 1, "restarting": False})
-    assert await world.carrier.state(h2) == ("stopped", "idle")
+    assert await world.carrier.state(h2) == ("stopped", "crashed")
     assert car.writes_end_at(h2) <= time.time()
 
     h3 = await _open(world, "so_aaaaaaaaaaaa")

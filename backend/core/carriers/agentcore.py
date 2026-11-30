@@ -187,9 +187,11 @@ _STATES = {"running": ("running", "streaming"), "waiting": ("waiting", "waiting_
            # its backend died, was rescued and is starting again (supervisor)
            "crashed": ("unknown", "starting")}
 #: an end reason -> the run state's reason
+#: (``crashed``: the supervisor's final word, the backend died and was not started again;
+#: its own reason, so a crash never reads as a normal end)
 _END_REASONS = {"closed": "closed", "ended": "idle", "carrier_expired": "carrier_expired",
                 "carrier_replaced": "carrier_replaced", "released": "released",
-                "expired_sealed": "carrier_expired", "crashed": "idle", "heartbeat_lost": "idle"}
+                "expired_sealed": "carrier_expired", "crashed": "crashed", "heartbeat_lost": "idle"}
 #: ends after which the round writes nothing more: the supervisor stopped its backend,
 #: sealed, and wrote its last word. Their time here bounds ``writes_end_at``. A stale
 #: heartbeat is not one of them: it travels the same S3 path as the results, so S3 writes
@@ -1236,8 +1238,9 @@ class AgentCoreCarrier:
         """The round's CloudWatch log events between *since* and *until* (epoch seconds):
         every event of the runtime's log groups that names one of *terms* (the round's
         session ids), and every event of a stream whose name carries one. ``{"groups",
-        "events": [{"at", "stream", "message"}] oldest first, "total", "truncated"}``; no
-        groups when the runtime has none. Read through the location's account session
+        "events": [{"at", "stream", "message"}] oldest first, "total", "truncated",
+        "access_dropped"}`` (access lines answered 1xx-3xx are dropped and counted); no groups
+        when the runtime has none. Read through the location's account session
         (``read``); AgentCoreError when CloudWatch refuses or fails. Sends nothing to the
         session."""
         arn = parse_runtime_arn((handle.extra or {}).get("runtime_arn"))
@@ -1249,6 +1252,25 @@ class AgentCoreCarrier:
         session = await self._session(handle, "read")
         return await asyncio.to_thread(_read_logs, session, _region_of(handle), arn["runtime_id"], clean,
                                        int(since * 1000), int(until * 1000))
+
+    async def round_state(self, handle: RunHandle) -> Optional[dict]:
+        """The round's ``bridge/<sid>/state.json`` as it is (worker text: the caller shows
+        it as data), or None when there is none or it is not an object; AgentCoreError
+        (its message safe to show: the error code only, never the AWS message with its
+        role ARN) when S3 does not answer or the object does not read. Read for diagnose
+        (core/hive_diagnostics); sends nothing."""
+        sid, _did, _rnd = _parse_handle(handle)
+        try:
+            s3 = await self._s3(handle)
+            st = await asyncio.to_thread(_get_json, s3, _bucket_of(handle), f"bridge/{sid}/state.json",
+                                         SMALL_OBJECT_MAX)
+        except AgentCoreError:
+            raise
+        except ValueError as exc:                # too large, or not JSON (_get_json's words)
+            raise AgentCoreError(f"state_unreadable: {str(exc)[:60]}") from None
+        except Exception as exc:  # noqa: BLE001 — classified, the AWS message never shown
+            raise AgentCoreError(f"state_unreadable: {_error_code(exc) or type(exc).__name__}") from None
+        return st if isinstance(st, dict) else None
 
     async def _session(self, handle: RunHandle, purpose: str) -> Any:
         """The boto3 session of the handle's location for ``purpose`` (cached)."""
@@ -1405,8 +1427,8 @@ class AgentCoreCarrier:
 
     async def state(self, handle: RunHandle) -> tuple[str, str]:
         """(state, reason) of the round, from S3, then its age (``ended``): stopped
-        ``closed`` / ``idle`` / ``carrier_expired`` / ``carrier_replaced``; else the
-        round's state.json."""
+        ``closed`` / ``idle`` / ``crashed`` / ``carrier_expired`` / ``carrier_replaced``;
+        else the round's state.json."""
         sid, _did, _rnd = _parse_handle(handle)
         try:
             why = await self.ended(handle)
@@ -1598,11 +1620,18 @@ def _read_logs(session: Any, region: str, runtime_id: str, terms: list[str],
     end moved back to its start, the next range twice as wide as that piece; the round's
     last lines are therefore read first in every group. The read stops at LOG_CALLS_MAX calls
     or LOG_READ_BUDGET_S (``truncated``, as when a read did not reach the window's start,
-    or held LOG_EVENTS_MAX events first). The newest LOG_EVENTS_MAX events are kept."""
+    or held LOG_EVENTS_MAX events first). The newest LOG_EVENTS_MAX events are kept.
+
+    An HTTP access line answered 1xx-3xx (``hive_diagnostics.ACCESS_RE``: the
+    supervisor's health ping, every 2 s on the session's own stream) is dropped as its
+    page is read and only counted (``access_dropped``, each event once): kept, the pings
+    of a long round filled LOG_EVENTS_MAX on their own and every real line was lost."""
+    from core.hive_diagnostics import ACCESS_RE
     deadline = time.monotonic() + LOG_READ_BUDGET_S
     calls = 0
     truncated = False
     seen: dict[tuple, dict] = {}
+    dropped: set[tuple] = set()
 
     def spend() -> bool:
         """One more call may be made (counted here)."""
@@ -1625,8 +1654,11 @@ def _read_logs(session: Any, region: str, runtime_id: str, terms: list[str],
                 if not isinstance(msg, str) or not isinstance(at, int):
                     continue
                 stream = str(e.get("logStreamName") or "")
-                seen.setdefault((stream, at, e.get("eventId") or msg),
-                                {"at": at, "stream": stream, "message": msg.rstrip("\n"), "read": id(base)})
+                key = (stream, at, e.get("eventId") or msg)
+                if ACCESS_RE.search(msg):
+                    dropped.add(key)
+                    continue
+                seen.setdefault(key, {"at": at, "stream": stream, "message": msg.rstrip("\n"), "read": id(base)})
             got = page.get("nextToken")
             return got if isinstance(got, str) and got else None
 
@@ -1718,7 +1750,7 @@ def _read_logs(session: Any, region: str, runtime_id: str, terms: list[str],
                     key=lambda e: (e["at"], e["stream"]))
     total = len(events)
     return {"groups": groups, "events": events[-LOG_EVENTS_MAX:], "total": total,
-            "truncated": truncated or total > LOG_EVENTS_MAX}
+            "truncated": truncated or total > LOG_EVENTS_MAX, "access_dropped": len(dropped)}
 
 
 def _returned_starts(dispatch_id: str, row: dict) -> list[dict]:

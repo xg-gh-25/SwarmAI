@@ -45,7 +45,8 @@ def sup(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "BACKEND_LOG", str(tmp_path / "logs" / "backend.log"))
     # the module's own clock, so a test can move it without touching the process's
     monkeypatch.setattr(mod, "time", types.SimpleNamespace(time=time.time, sleep=lambda s: None))
-    return mod
+    yield mod
+    mod._FOLLOW_STOP.set()          # a backend log follower a start began ends with its test
 
 
 class FakeS3:
@@ -715,3 +716,191 @@ def test_the_release_rebuilds_the_elastic_image_from_the_package_it_just_built()
     assert upload["with"]["name"] == "hive-package"
     build = next(i for i, s in enumerate(steps) if "hive/agentcore/build_image.sh" in s.get("run", ""))
     assert dl < build and "--push" in steps[build]["run"]
+
+
+# ── what reaches CloudWatch: no ping lines, one line per status change, the backend's log ──
+
+def test_a_ping_below_500_is_not_logged_and_a_status_change_is_logged_once(sup, monkeypatch, capsys):
+    """The runtime pings every 2 s: one line each filled the session's CloudWatch stream and
+    hid every real line from diagnose."""
+    busy = {"v": False}
+    monkeypatch.setattr(sup, "busy", lambda: busy["v"])
+    server = sup.serve("127.0.0.1", 0)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        for flip in (False, False, True, True, False):
+            busy["v"] = flip
+            with urllib.request.urlopen(f"{base}/ping", timeout=5) as r:
+                r.read()
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(f"{base}/other", timeout=5)
+    finally:
+        server.shutdown()
+        server.server_close()
+    out = capsys.readouterr().out.splitlines()
+    assert not [x for x in out if "/ping" in x]
+    assert [x for x in out if "status" in x] == ["supervisor: status Healthy -> HealthyBusy",
+                                                 "supervisor: status HealthyBusy -> Healthy"]
+    assert any('"GET /other HTTP/1.1" 404' in x for x in out)         # other requests still are
+
+
+def test_a_ping_answered_5xx_is_still_logged(sup, capsys):
+    h = sup.Handler.__new__(sup.Handler)
+    h.path, h.requestline, h.client_address = "/ping", "GET /ping HTTP/1.1", ("127.0.0.1", 1)
+    h.log_request(200)
+    h.log_request(503)
+    out = capsys.readouterr().out
+    assert '"GET /ping HTTP/1.1" 503' in out and " 200 " not in out
+
+
+def test_the_backend_log_reaches_stdout_without_the_backend_waiting(sup, monkeypatch, capsys):
+    """The backend writes backend.log as before (its stdout is that file, never a pipe the
+    supervisor must drain); a follower copies each new line to the supervisor's output,
+    which is what reaches CloudWatch."""
+    seen, follows = {}, []
+
+    def popen(argv, **kw):
+        seen.update(kw)
+        return types.SimpleNamespace(pid=4242)
+    monkeypatch.setattr(sup.subprocess, "Popen", popen)
+    monkeypatch.setattr(sup, "_follow", lambda path, pos: follows.append((path, pos)))
+    os.makedirs(sup.LOG_DIR, mode=0o700)
+    with open(sup.BACKEND_LOG, "w") as fh:
+        fh.write("an earlier session's line\n")
+    sup._launch({})
+    sup._launch({})                                   # a restart: the one follower goes on
+    time.sleep(0.2)                                   # the follower thread ran (_follow faked)
+    assert follows == [(sup.BACKEND_LOG, len("an earlier session's line\n"))]
+    assert seen["stdout"] is not subprocess.PIPE and callable(getattr(seen["stdout"], "write", None))
+    log = sup.BACKEND_LOG
+
+    with open(sup.BACKEND_LOG, "a") as fh:
+        fh.write("INFO started\nERROR stream_error in the turn\nhalf a li")
+    pos, rest = sup._forward(log, follows[0][1], b"")
+    with open(sup.BACKEND_LOG, "a") as fh:
+        fh.write("ne\n" + "y" * (sup.FOLLOW_LINE_MAX + 50) + "\n")
+    pos, rest = sup._forward(log, pos, rest)
+    assert sup._forward(log, pos, rest) == (pos, rest)    # nothing new: nothing printed
+    out = capsys.readouterr().out.splitlines()
+    assert out[:3] == ["backend: INFO started", "backend: ERROR stream_error in the turn", "backend: half a line"]
+    assert out[3] == "backend: " + "y" * sup.FOLLOW_LINE_MAX
+    assert not any("earlier session" in x for x in out)
+
+    # a log that shrank is read from its start; an output that refuses a line stops nothing
+    with open(sup.BACKEND_LOG, "w") as fh:
+        fh.write("after a rotation\n")
+
+    def refuse(*a, **k):
+        raise OSError("stdout closed")
+    monkeypatch.setattr(sup, "print", refuse, raising=False)
+    assert sup._forward(log, pos, rest) == (len("after a rotation\n"), b"")
+
+
+def test_a_request_refused_before_its_path_is_parsed_is_answered_and_logged(sup, monkeypatch, capsys):
+    """http.server refuses a bad request line before it sets ``path``: the refusal is still
+    sent and logged (log_request must not need the path)."""
+    import socket
+    monkeypatch.setattr(sup, "busy", lambda: False)
+    server = sup.serve("127.0.0.1", 0)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        with socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5) as s:
+            s.sendall(b"GET /ping HTTP/x.y\r\n\r\n")
+            answer = s.recv(200)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert b"Error code: 400" in answer        # answered (a version it cannot parse: no status line)
+    captured = capsys.readouterr()
+    assert "AttributeError" not in captured.err + captured.out
+    assert "400" in captured.out
+
+
+def test_credential_shaped_values_never_leave_in_a_copied_line(sup, capsys):
+    """Every value below is made up at run time (random, never a real credential, and never
+    a literal the repository's secret scan would hold): what reaches CloudWatch is kept."""
+    import base64
+    rnd = lambda n: secrets.token_hex(n)[:n].upper()          # noqa: E731
+    basic = base64.b64encode(f"admin:{secrets.token_hex(6)}".encode()).decode()
+    key_id, sts_id = "AK" + "IA" + rnd(16), "AS" + "IA" + rnd(16)
+    secret_key, other_key = secrets.token_urlsafe(30), secrets.token_urlsafe(30)
+    session_token, sts_token = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+    password, url_token = secrets.token_hex(5), secrets.token_hex(6)
+    pass_hash = "$2b$14$" + secrets.token_urlsafe(20)
+    nested, tuple_token, spaced = secrets.token_hex(7), secrets.token_urlsafe(18), secrets.token_hex(8)
+    flag_pw, flag_tok, env_pw, dunder = (secrets.token_hex(6) for _ in range(4))
+    escaped_tail, sig = secrets.token_hex(6), secrets.token_hex(32)
+    deep_tail, many_seps = secrets.token_hex(6), secrets.token_hex(6)
+    os.makedirs(sup.LOG_DIR, mode=0o700)
+    with open(sup.BACKEND_LOG, "w") as fh:
+        fh.write(f"INFO Authorization: Basic {basic}\n"
+                 f"INFO key {key_id} in use\n"
+                 f"DEBUG X-Amz-Security-Token={sts_token} end\n"
+                 f'DEBUG body {{"hive_' + f'password": "{password}", "n": 1}}\n'
+                 f"DEBUG creds {{'AccessKeyId': '{sts_id}', '{'Secret' + 'AccessKey'}': '{secret_key}', "
+                 f"'SessionToken': '{session_token}'}}\n"
+                 f"DEBUG env aws_secret_access_key={other_key}\n"
+                 f"DEBUG GET /x?token={url_token}&a=1\n"
+                 f"DEBUG env HIVE_PASS_HASH={pass_hash}\n"
+                 f'DEBUG nested {{\\"pass' + f'word\\": \\"{nested}\\"}}\n'
+                 f'DEBUG headers [("X-Amz-Security-Token", "{tuple_token}")]\n'
+                 f'DEBUG body {{"pass' + f'word": "{spaced} tail", "n": 2}}\n'
+                 f"DEBUG run tool --pass" f"word={flag_pw} --token={flag_tok} -v\n"
+                 f"DEBUG env _HIVE_PASS" f"WORD={env_pw} __secret__={dunder}\n"
+                 f'DEBUG body {{"pass' + f'word": "ab\\"{escaped_tail}"}}\n'
+                 f"DEBUG AWS4-HMAC-SHA256 SignedHeaders=host, Signature={sig}\n"
+                 f'DEBUG twice {{\\"pass' + f'word\\": \\"ab\\\\\\"{deep_tail}\\"}}\n'
+                 f"DEBUG env _____PASS" f"WORD={many_seps}\n"
+                 'DEBUG body {"pass' + 'word": "abc\\\\", "status": "500 Internal"}\n'
+                 "ERROR SignatureDoesNotMatch: The request signature we calculated does not match\n"
+                 "ERROR ExpiredTokenException: The security token included in the request is expired\n"
+                 "INFO Basic auth enabled\n"
+                 "INFO usage input_tokens=1234 output_tokens: 56 max_tokens=4096\n"
+                 "ERROR not authorized to perform: secretsmanager:GetSecretValue on resource\n")
+    sup._forward(sup.BACKEND_LOG, 0, b"")
+    out = capsys.readouterr().out
+    for value in (basic, key_id, sts_id, secret_key, other_key, session_token, sts_token, password, url_token,
+                  pass_hash, nested, tuple_token, spaced, "tail", flag_pw, flag_tok, env_pw, dunder, escaped_tail,
+                  sig, deep_tail, many_seps):
+        assert value not in out
+    assert "backend: INFO Basic auth enabled" in out and "&a=1" in out and " -v" in out
+    # what diagnose needs stays: token counts, the IAM action of a refusal
+    assert "backend: INFO usage input_tokens=1234 output_tokens: 56 max_tokens=4096" in out
+    assert "perform: secretsmanager:GetSecretValue on resource" in out
+    # a value ending in an escaped backslash ends at its quote: the next pair is kept
+    assert '"status": "500 Internal"' in out
+    assert "SignatureDoesNotMatch: The request signature we calculated" in out
+    assert "ExpiredTokenException: The security token included" in out
+
+
+_TIMING = """
+import importlib.util, json, sys, time
+spec = importlib.util.spec_from_file_location("sup_timing", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+lines = ["a" * 16000, "token" * 3200, "aZ0_-" * 3200, "password" * 2000, "a=" * 8000, "x " * 8000,
+         "secret:" * 2000, "a" * 300, "_" * 16000, '"\\\\' * 5000, ('password="' + "\\\\" * 100) * 100]
+worst = 0.0
+for line in lines:
+    t0 = time.perf_counter()
+    mod._redact(line)
+    worst = max(worst, time.perf_counter() - t0)
+print(json.dumps({"worst": worst}))
+"""
+
+
+def test_redaction_is_linear_in_the_line():
+    """A line is up to FOLLOW_LINE_MAX: a pattern that backtracks over a long run of word
+    characters stalled the one follower thread for minutes on a single line. Timed in a
+    child process with a hard limit, so a pattern that backtracks fails here, never hangs
+    the test run (a regex match holds the thread: no in-process timeout can stop it)."""
+    try:
+        got = subprocess.run([os.sys.executable, "-I", "-c", _TIMING, str(AC / "supervisor.py")],
+                             capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        pytest.fail("redacting one long line took more than 20 s: the patterns backtrack")
+    assert got.returncode == 0, got.stderr[-2000:]
+    assert json.loads(got.stdout)["worst"] < 0.25

@@ -32,13 +32,19 @@ model: ``oom_kill``, ``service_stopped`` (one per stop), ``session_error``, or
 An Elastic Workers (AgentCore) round has no machine to send a command to: its runtime
 writes to CloudWatch Logs, so ``read`` asks the round's carrier for that session's log events
 (core/carriers/agentcore ``log_events``, through the location's account session) in the
-round's window (its start to the end of its lifetime, or now), and gives them as one
-``session`` section in the same shape (without HTTP access lines below 500: the supervisor's
-health pings share the session's stream), its ``findings`` from the same rules
-(``session_error`` with the last lines, or ``none_seen``). A runtime with no log group, or
-CloudWatch refusing the read, answers ``not_reachable`` with the reason.
+round's window (its start to the end of its lifetime, or now), and gives them as a
+``session`` section in the same shape (without HTTP access lines answered 1xx-3xx: the supervisor's
+health pings share the session's stream; the carrier drops and counts them as it reads, so
+they never fill its event cap), plus a ``backend`` section of the backend's own lines (the
+supervisor copies backend.log to its output with ``BACKEND_PREFIX``), its ``findings`` from
+the same rules (``session_error`` with the last lines, or ``none_seen``). The round's
+``bridge/<sid>/state.json`` comes too (``round_state``: state, exit, restarting, at, rescue
+and the backend log's tail, ``round_state_view``; one summary line in ``state``), also when
+no log line can be read. A runtime with no log group, or CloudWatch refusing the read,
+answers ``not_reachable`` with the reason.
 
-Public: ``read``, ``script``, ``findings``, ``parse``, ``SESSION_ID_RE``.
+Public: ``read``, ``script``, ``findings``, ``parse``, ``round_state_view``, ``SESSION_ID_RE``,
+``ACCESS_RE``.
 """
 from __future__ import annotations
 
@@ -141,11 +147,14 @@ _MEMCG_RE = re.compile(r"oom_memcg=([^,\s]+)")
 _FAILED_RE = re.compile(r"Failed with result '([^']+)'")
 _STOPPED_RE = re.compile(r"\bStopped\b")
 _ERROR_RE = re.compile(r"\b(?:ERROR|CRITICAL)\b|stream_error|exit code \d+")
-#: an HTTP access-log line ('"GET /ping HTTP/1.1" 200 -'): the AgentCore supervisor answers the
-#: runtime's health ping every few seconds, and its stream is the session's, so these lines
+#: an HTTP access-log line answered 1xx-3xx ('"GET /ping HTTP/1.1" 200 -'): the AgentCore
+#: supervisor answered the runtime's health ping every few seconds on the session's own
+#: stream (and the backend's uvicorn logs the supervisor's busy check), so these lines
 #: would fill the budget (EC2's script leaves uvicorn's access lines out the same way). A
-#: 5xx answer is kept: it is a finding.
-_ACCESS_RE = re.compile(r'"(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \S+ HTTP/[\d.]+" ([1-4]\d\d)\b')
+#: 4xx or 5xx answer is kept: a refused or failed request is a finding. The AgentCore
+#: carrier drops them as it reads each CloudWatch page (core/carriers/agentcore
+#: ``_read_logs``), before its event cap.
+ACCESS_RE = re.compile(r'"(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \S+ HTTP/[\d.]+" ([1-3]\d\d)\b')
 
 
 def _time(line: str) -> Optional[str]:
@@ -273,11 +282,85 @@ async def _carrier_reader(dispatch_id: str) -> Optional[tuple[dict, Any, Any]]:
 
 #: the session section's byte budget for a carrier's log lines (as the SSM script's)
 CARRIER_BUDGET = dict(BUDGETS)["session"]
+#: the backend's own log lines, as the AgentCore supervisor copies them to its output
+#: (hive/agentcore/supervisor.py ``BACKEND_PREFIX``): their own section, with the EC2
+#: daemon section's budget, so neither kind of line crowds the other out
+BACKEND_PREFIX = "backend: "
+BACKEND_BUDGET = dict(BUDGETS)["service"]
+#: the round's state.json as diagnose shows it: its log tail's newest lines, within bytes
+STATE_TAIL_LINES = 40
+STATE_TAIL_BYTES = 4000
+STATE_RESCUE_MAX = 600
+#: control, format and bidi characters dropped from worker text before it is shown
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e"
+                         r"\u2060-\u2064\u2066-\u2069\ufeff]")
+#: one tail line of state.json at most, in bytes (a long traceback line is cut, never lost)
+STATE_TAIL_LINE_BYTES = STATE_TAIL_BYTES // 4
+#: one log line at most, in bytes (the session budget: a line longer is cut to it)
+LOG_LINE_BYTES = CARRIER_BUDGET // 2
+
+
+def _newest(lines: list[str], budget: int) -> list[str]:
+    """The newest whole lines within *budget* bytes, oldest first."""
+    kept: list[str] = []
+    used = 0
+    for line in reversed(lines):
+        used += len(line.encode("utf-8")) + 1
+        if used > budget:
+            break
+        kept.append(line)
+    kept.reverse()
+    return kept
+
+
+def _one_line(v: Any, cap: int) -> str:
+    """Worker text on one line: control and bidi characters dropped, whitespace collapsed,
+    at most *cap* bytes (cut on a character boundary)."""
+    text = " ".join(_CONTROL_RE.sub(" ", str(v)).split())
+    raw = text.encode("utf-8")
+    return text if len(raw) <= cap else raw[:cap].decode("utf-8", errors="ignore")
+
+
+def round_state_view(st: Any) -> Optional[dict]:
+    """What diagnose shows of a round's state.json (worker text, shown as data): its
+    ``state``, ``exit``, ``restarting``, ``at`` and ``rescue`` (compact, cut), and its
+    ``log_tail`` as at most its newest STATE_TAIL_LINES lines within STATE_TAIL_BYTES,
+    each on one line. None for anything that is not an object."""
+    if not isinstance(st, dict):
+        return None
+    out: dict[str, Any] = {}
+    for k in ("state", "exit", "restarting", "at"):
+        v = st.get(k)
+        if isinstance(v, bool) or v is None or isinstance(v, (int, float)):
+            out[k] = v
+        else:
+            out[k] = _one_line(v, 80)
+    if "rescue" in st:
+        try:
+            import json
+            out["rescue"] = _one_line(json.dumps(st["rescue"], ensure_ascii=False, sort_keys=True),
+                                      STATE_RESCUE_MAX)
+        except (TypeError, ValueError):
+            out["rescue"] = None
+    tail = st.get("log_tail")
+    lines = [_one_line(x, STATE_TAIL_LINE_BYTES) for x in tail.splitlines()] if isinstance(tail, str) else []
+    out["log_tail"] = _newest([x for x in lines if x][-STATE_TAIL_LINES:], STATE_TAIL_BYTES)
+    return out
+
+
+def _state_lines(view: Optional[dict], error: Optional[str]) -> list[str]:
+    if error:
+        return [f"state.json not read: {error}"]
+    if view is None:
+        return ["state.json: none"]
+    words = " ".join(f"{k}={view.get(k)}" for k in ("state", "exit", "restarting", "at") if k in view)
+    return [f"state.json: {words}"] + ([f"rescue: {view['rescue']}"] if view.get("rescue") else [])
 
 
 async def _read_carrier(dispatch_id: str, row: dict, handle: Any, car: Any) -> dict[str, Any]:
-    """Why an Elastic Workers round stopped, from its CloudWatch log lines: those naming
-    the round's runtime session or its chat session, in the round's window."""
+    """Why an Elastic Workers round stopped, from its state.json and its CloudWatch log
+    lines: those naming the round's runtime session or its chat session, in the round's
+    window (the supervisor's and, in their own section, the backend's)."""
     sid = handle.run_ref
     if not isinstance(sid, str) or not SESSION_ID_RE.fullmatch(sid):
         raise ValueError("not a session id this read can use")
@@ -292,35 +375,51 @@ async def _read_carrier(dispatch_id: str, row: dict, handle: Any, car: Any) -> d
     until = min(now, last) if last is not None else now
     if until <= since:
         until = now
+    # the round's state.json first: what its supervisor said last (a crash, its exit, the
+    # rescue, the backend log's tail), shown even when no log line can be read
+    view, state_error = None, None
+    reader = getattr(car, "round_state", None)
+    if reader is not None:
+        try:
+            view = round_state_view(await reader(handle))
+        except Exception as e:  # noqa: BLE001 — the log lines are still read
+            state_error = str(e)[:200] or type(e).__name__
+    said = {"state": _state_lines(view, state_error), "round_state": view} if reader is not None else {}
     try:
         got = await car.log_events(handle, since, until, terms)
     except ValueError:
         raise                                    # a session id the read cannot use: nothing sent
     except Exception as e:  # noqa: BLE001 — the carrier's message says why (safe to show)
-        return {"dispatch_id": dispatch_id, "reachable": False,
+        return {"dispatch_id": dispatch_id, "reachable": False, **said,
                 "reason": f"logs_failed: {str(e)[:200] or type(e).__name__} (the SwarmAI account's identity "
                           "reads them with logs:DescribeLogGroups, logs:DescribeLogStreams and "
                           "logs:FilterLogEvents)"}
     if not got.get("groups"):
-        return {"dispatch_id": dispatch_id, "reachable": False,
+        return {"dispatch_id": dispatch_id, "reachable": False, **said,
                 "reason": "no_log_group: the Elastic Workers runtime has no CloudWatch log group "
                           "(/aws/bedrock-agentcore/runtimes/...) to read"}
-    lines = [f"{datetime.fromtimestamp(e['at'] / 1000, timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')} "
-             f"{' '.join(str(e.get('message') or '').split())}" for e in got.get("events") or []]
-    read = len(lines)
-    lines = [x for x in lines if not _ACCESS_RE.search(x)]
-    access = read - len(lines)
-    kept: list[str] = []
-    used = 0
-    for line in reversed(lines):                 # the newest whole lines within the budget
-        used += len(line.encode("utf-8")) + 1
-        if used > CARRIER_BUDGET:
-            break
-        kept.append(line)
-    kept.reverse()
-    total = max(int(got.get("total") or 0) - access, len(lines))
-    sections = {"session": {"lines": kept, "total": total, "omitted": max(0, total - len(kept)),
-                            "access_lines_dropped": access}}
+    events = got.get("events") or []
+    read = len(events)
+    lines: list[str] = []                        # oldest first, both kinds
+    session: list[str] = []
+    backend: list[str] = []
+    for e in events:
+        msg = _one_line(e.get("message") or "", LOG_LINE_BYTES)
+        if ACCESS_RE.search(msg):
+            continue                             # a carrier that did not drop them as it read
+        line = f"{datetime.fromtimestamp(e['at'] / 1000, timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')} {msg}"
+        lines.append(line)
+        (backend if msg.startswith(BACKEND_PREFIX) else session).append(line)
+    access = read - len(lines) + int(got.get("access_dropped") or 0)
+    # events read but not kept (past LOG_EVENTS_MAX) are older than every kept one, of
+    # either kind: counted on their own, in neither section
+    older = max(0, int(got.get("total") or 0) - read)
+    kept = _newest(session, CARRIER_BUDGET)
+    kept_backend = _newest(backend, BACKEND_BUDGET)
+    sections = {"session": {"lines": kept, "total": len(session),
+                            "omitted": len(session) - len(kept), "access_lines_dropped": access},
+                "backend": {"lines": kept_backend, "total": len(backend),
+                            "omitted": len(backend) - len(kept_backend)}}
     win = {"since": datetime.fromtimestamp(since, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "until": datetime.fromtimestamp(until, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     # every line read is the round's own: errors are counted over all of them, not only
@@ -328,8 +427,8 @@ async def _read_carrier(dispatch_id: str, row: dict, handle: Any, car: Any) -> d
     errors = [x for x in lines if _ERROR_RE.search(x)]
     found = [{"kind": "session_error", "count": len(errors), "last": errors[-5:]}] if errors else [{"kind": "none_seen"}]
     return {"dispatch_id": dispatch_id, "reachable": True, "hive": row.get("hive"), "carrier": handle.carrier,
-            "session_id": sid, "window": win, "state": [], "sections": sections, "findings": found,
-            "log_groups": list(got.get("groups") or []),
+            "session_id": sid, "window": win, "state": [], **said, "sections": sections, "findings": found,
+            "log_groups": list(got.get("groups") or []), "older_lines_not_kept": older,
             # the read stopped at its budget before the window's start: older lines were not read
             "truncated": bool(got.get("truncated")), "hive_written": True, "cached": False}
 

@@ -1922,6 +1922,7 @@
         "failed": "无法显示这个改动：{{error}}"
       },
       "refresh": "刷新",
+      "withKey": "{{label}}（{{key}}）",
       "notPlaced": "带回了，但没能放进本机的 Brain 目录",
       "notSealed": {
         "gone": "已不在 Hive 上：本轮结束前被移走或删除",

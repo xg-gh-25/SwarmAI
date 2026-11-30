@@ -1922,6 +1922,7 @@
         "failed": "Can't show this change: {{error}}"
       },
       "refresh": "Refresh",
+      "withKey": "{{label}} ({{key}})",
       "notPlaced": "came back, but could not be put in the Brain here",
       "notSealed": {
         "gone": "gone on the Hive: moved or deleted before its turn ended",

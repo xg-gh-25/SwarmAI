@@ -25,6 +25,11 @@ Why it is shaped this way:
   other body is busy; a 4xx (the backend cannot say) is idle and logged, never 8 billed
   hours of HealthyBusy. ``time_of_last_update`` is the time the status last changed, never
   refreshed per ping (the platform contract).
+* **What reaches CloudWatch** is this process's output: a /ping answered below 500 is not
+  logged (one line says each Healthy/HealthyBusy change instead), and the backend's own
+  lines, written to backend.log, are copied to it by a follower thread (``_forward``, each
+  with ``BACKEND_PREFIX``, credential-shaped values replaced: ``_redact``), so the backend
+  never waits on that copy and diagnose sees them.
 * **The password never leaves memory as text**: it reaches the hashing subprocess on stdin
   (not argv, which ``ps`` shows), the backend gets only the bcrypt hash, and nothing here
   logs a request body.
@@ -84,6 +89,71 @@ WATCH_S = 5.0
 MAX_RESTARTS = 1
 #: the backend log's tail kept in state.json (the Host reads at most 64 KiB of it)
 LOG_TAIL_MAX = 8000
+#: the backend's lines are copied from backend.log to this process's output (CloudWatch),
+#: each with this prefix (backend/core/hive_diagnostics ``BACKEND_PREFIX``), read every
+#: FOLLOW_S, at most FOLLOW_READ_MAX bytes a read, a line cut at FOLLOW_LINE_MAX bytes
+BACKEND_PREFIX = "backend: "
+FOLLOW_S = 1.0
+FOLLOW_READ_MAX = 1 << 20
+FOLLOW_LINE_MAX = 16000
+#: credential-shaped text a backend line might hold, replaced before the line leaves the
+#: microVM (``_redact``): an HTTP Basic/Bearer value and an AWS access key id, by their
+#: shape; and the value of a ``name=value`` / ``"name": "value"`` / ``("name", "value")``
+#: pair whose name is a credential's (``_secret_name``). Every pattern is linear in the
+#: line's length (a line is up to FOLLOW_LINE_MAX): a name is at most 64 characters (after
+#: its leading ``-`` / ``_``: ``--password=``, ``_HIVE_PASS_HASH=``) and starts a word (the
+#: lookbehind: one start per word), and a value is found with plain string scans, never a
+#: regex that can backtrack over a long run of word characters.
+_REDACT = (
+    (re.compile(r"(?i)\b(basic|bearer)\s{1,8}[A-Za-z0-9._~+/=-]{8,}"), r"\1 [redacted]"),
+    (re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), "[redacted-key]"),
+)
+_PAIR_RE = re.compile(r"""(?<![\w-])([-_]*[A-Za-z][\w-]{0,63})"""
+                      r"""(\\?["']?\s{0,8}[=:]\s{0,8}|\\?["']\s{0,8},\s{0,8})(\\?["'])?""")
+_NAME_PART_RE = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
+_VALUE_END_RE = re.compile(r"""[\s,;}&)"'\\]""")
+#: name parts that make a pair a credential's wherever they stand (``HIVE_PASS_HASH``,
+#: ``SecretAccessKey``, ``aws_secret_access_key``; ``secretsmanager`` is one part, an AWS
+#: service name, and is not one)
+_SECRET_PARTS = frozenset({"password", "passwd", "pwd", "pass", "passphrase", "secret", "credential",
+                           "credentials"})
+#: the last part (or two) of a credential's name: ``SessionToken``, ``X-Amz-Signature``,
+#: ``x-api-key``; never a count or an error code (``input_tokens``, ``ExpiredTokenException``,
+#: ``SignatureDoesNotMatch``)
+_SECRET_LAST = frozenset({"token", "signature", "apikey"})
+_SECRET_LAST_PAIRS = frozenset({("api", "key"), ("private", "key")})
+
+
+def _secret_name(name: str) -> bool:
+    """*name* is a credential's (its parts in snake, kebab or camel case): a part is in
+    ``_SECRET_PARTS``, or its last part is in ``_SECRET_LAST``, or its last two are in
+    ``_SECRET_LAST_PAIRS``."""
+    parts = [p.lower() for p in _NAME_PART_RE.findall(name)]
+    if not parts:
+        return False
+    return any(p in _SECRET_PARTS for p in parts) or parts[-1] in _SECRET_LAST \
+        or tuple(parts[-2:]) in _SECRET_LAST_PAIRS
+
+
+def _closing_quote(text: str, quote: str, start: int) -> int:
+    """Where *quote* (``"``, ``'``, or the escaped ``\\"`` of JSON inside a JSON string)
+    closes the value that starts at *start*, or -1. A quote character is the closing one
+    when the run of backslashes before it is what *quote* itself carries at its escape
+    depth (0 for ``"``, 1 for ``\\"``) plus an even number: ``\\\\\\"`` inside an escaped
+    value is an escaped quote, ``\\\\"`` in a plain one is an escaped backslash and then
+    the end. Each character is looked at a bounded number of times: linear."""
+    char, depth = quote[-1], len(quote) - 1
+    i = start
+    while True:
+        j = text.find(char, i)
+        if j < 0:
+            return -1
+        n, k = 0, j - 1
+        while k >= start and text[k] == "\\":
+            n, k = n + 1, k - 1
+        if n % (2 << depth) == (1 << depth) - 1:
+            return j - depth
+        i = j + 1
 
 # S3 bucket names; a session id becomes one S3 key segment, so it may not hold a "/".
 _BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
@@ -145,6 +215,7 @@ STATE: dict = {
     "rescuing": False,   # a rescue (or the pre-limit seal) is running
     "stopping": False,   # the supervisor itself stops the backend: its exit is no crash
     "expired": False,    # the pre-limit seal ran
+    "following": False,  # the backend log follower runs
 }
 LOCK = threading.Lock()
 
@@ -213,10 +284,15 @@ def http_get_json(url: str, headers: dict | None = None, timeout: float = 3.0):
 
 def _set_status(new: str) -> dict:
     with LOCK:
-        if STATE["status"] != new:
+        old = STATE["status"]
+        if old != new:
             STATE["status"] = new
             STATE["changed"] = int(time.time())
-        return {"status": STATE["status"], "time_of_last_update": STATE["changed"]}
+        answer = {"status": STATE["status"], "time_of_last_update": STATE["changed"]}
+    if old != new:
+        # one line per change (the pings themselves are not logged: Handler.log_request)
+        print(f"supervisor: status {old} -> {new}", flush=True)
+    return answer
 
 
 def _running() -> bool:
@@ -372,9 +448,95 @@ def _launch(env: dict):
     os.chmod(LOG_DIR, 0o700)                        # also one an earlier start made
     fd = os.open(BACKEND_LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     os.fchmod(fd, 0o600)
+    _start_follow(os.fstat(fd).st_size)             # this session's lines, from here on
     with os.fdopen(fd, "ab") as log:
         return subprocess.Popen(backend_command(), cwd=BACKEND_DIR, env=env, umask=0o077,
                                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def _forward(path: str, pos: int, rest: bytes) -> tuple[int, bytes]:
+    """Copy the lines of *path* (backend.log) written after *pos* to this process's output, each with
+    BACKEND_PREFIX (this output is what reaches CloudWatch). *rest*: an unfinished last
+    line from the read before. Returns the new (pos, rest). The backend writes its file
+    exactly as before and never waits on this copy; a log that shrank is read from its
+    start; a line longer than FOLLOW_LINE_MAX is cut there. Never raises."""
+    try:
+        with open(path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            if size < pos:
+                pos, rest = 0, b""
+            f.seek(pos)
+            chunk = f.read(FOLLOW_READ_MAX)
+    except OSError:
+        return pos, rest
+    if not chunk:
+        return pos, rest
+    pos += len(chunk)
+    *lines, rest = (rest + chunk).split(b"\n")
+    if len(rest) > FOLLOW_LINE_MAX:
+        lines, rest = lines + [rest], b""
+    for line in lines:
+        text = _redact(line[:FOLLOW_LINE_MAX].decode("utf-8", errors="replace").rstrip("\r"))
+        if text:
+            try:
+                print(BACKEND_PREFIX + text, flush=True)
+            except (OSError, ValueError):       # an output that cannot take it: the file keeps it
+                pass
+    return pos, rest
+
+
+#: set only by the tests: the supervisor's follower lives as long as the process
+_FOLLOW_STOP = threading.Event()
+
+
+def _redact(text: str) -> str:
+    """*text* with every credential-shaped value replaced (``_REDACT``, ``_PAIR_RE``):
+    what reaches CloudWatch is kept there, so nothing secret-looking leaves the microVM in
+    a copied line (backend.log itself, inside the microVM, is unchanged). A quoted value is
+    replaced up to its closing quote, a bare one up to the next space or delimiter."""
+    for rx, to in _REDACT:
+        text = rx.sub(to, text)
+    out: list[str] = []
+    pos = 0
+    while True:
+        m = _PAIR_RE.search(text, pos)
+        if m is None:
+            break
+        name, sep, quote = m.group(1), m.group(2), m.group(3)
+        if ("," in sep and not quote) or not _secret_name(name):
+            out.append(text[pos:m.end()])          # not a pair, or not a credential's
+            pos = m.end()
+            continue
+        start = m.end()
+        if quote:
+            end = _closing_quote(text, quote, start)
+            end = len(text) if end < 0 else end
+        else:
+            stop = _VALUE_END_RE.search(text, start)
+            end = len(text) if stop is None else stop.start()
+        out.append(text[pos:start] + ("[redacted]" if end > start else ""))
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _follow(path: str, pos: int) -> None:
+    rest = b""
+    while not _FOLLOW_STOP.is_set():
+        new_pos, rest = _forward(path, pos, rest)
+        if new_pos == pos:
+            _FOLLOW_STOP.wait(FOLLOW_S)
+        pos = new_pos
+
+
+def _start_follow(pos: int) -> None:
+    """Start the one follower of backend.log, at *pos* (its size at the first launch); a
+    restarted backend appends to the same file, so the follower goes on reading it."""
+    with LOCK:
+        if STATE["following"]:
+            return
+        STATE["following"] = True
+    threading.Thread(target=_follow, args=(BACKEND_LOG, pos), name="backend-log", daemon=True).start()
 
 
 def _signal_group(proc, sig) -> None:
@@ -585,6 +747,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": "action must be start"})
             return
         self._send(200, start(body, self.headers.get(SESSION_HEADER)))
+
+    def log_request(self, code="-", size="-"):
+        # the platform pings every 2 s: an answer below 500 is no news (a status change
+        # is logged once, _set_status); it filled the session's CloudWatch stream
+        if getattr(self, "path", None) == "/ping":     # unset on a request refused unparsed
+            try:
+                if int(code) < 500:
+                    return
+            except (TypeError, ValueError):
+                pass
+        super().log_request(code, size)
 
     def log_message(self, fmt, *args):  # the request line only, never a body
         print("supervisor:", fmt % args, flush=True)

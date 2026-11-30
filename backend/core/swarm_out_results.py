@@ -1208,10 +1208,10 @@ def check_due(row: dict, hive_status: Optional[str], kept: Optional[dict]) -> bo
     a new entry. Without records, while it is recent (``RECENT_S`` from sending)."""
     if hive_status != "running" or not row.get("session_id"):
         return False
-    # a round that is a machine of its own ends closed, at its carrier's lifetime or
-    # replaced (core/carriers/agentcore ``state``): its record in S3 is read then too
+    # a round that is a machine of its own ends closed, crashed, at its carrier's lifetime
+    # or replaced (core/carriers/agentcore ``state``): its record in S3 is read then too
     if row.get("state") != "stopped" or row.get("state_reason") not in (
-            "idle", "not_held", "closed", "carrier_expired", "carrier_replaced"):
+            "idle", "not_held", "closed", "crashed", "carrier_expired", "carrier_replaced"):
         return False
     if kept is None:
         return True
