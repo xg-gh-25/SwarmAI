@@ -438,7 +438,10 @@ concluded is in what you said; that is what to record from.
    corrected you, verbatim, into user_quote (a correction without them is not read in
    every session); when it was about how a skill behaved, name that skill in skill. A
    correction about one document, tool or subject only (not how you work) is declared for
-   that subject, like any narrow fact. A correction about how you work is written as the
+   that subject, like any narrow fact. A correction of a rule the product already checks
+   on every turn (a hook or a gate enforces it; replying in the user's language is one)
+   is not a correction unit: no judgment went wrong, and recording it only adds noise to
+   the files read every turn. A correction about how you work is written as the
    kind of judgment that went wrong: the rule that would have prevented it and the sign
    that you are about to make it again, true in any project. Not the story of this
    incident: the incident's particulars (the screen, API, file or project it happened in)

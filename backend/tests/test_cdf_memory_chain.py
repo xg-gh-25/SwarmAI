@@ -53,3 +53,13 @@ def test_the_review_asks_for_the_users_words_on_a_correction():
     prompt = " ".join(s7_review.build_prompt(("cognition",), {"user_messages": 1, "tool_calls": 0,
                                                               "files_written": []}, "(i)", "(r)").split())
     assert "copy the user's words that corrected you, verbatim, into user_quote" in prompt
+
+
+def test_the_review_skips_a_correction_of_a_rule_a_hook_already_enforces():
+    # a reply-language slip is checked by a per-turn hook; recording it as a correction
+    # made the files read every turn grow with noise and no judgment to learn
+    from core.ingestion.sources import s7_review
+    prompt = " ".join(s7_review.build_prompt(("cognition",), {"user_messages": 1, "tool_calls": 0,
+                                                              "files_written": []}, "(i)", "(r)").split())
+    assert ("A correction of a rule the product already checks on every turn (a hook or a gate "
+            "enforces it; replying in the user's language is one) is not a correction unit") in prompt
