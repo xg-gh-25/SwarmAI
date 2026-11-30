@@ -10,11 +10,9 @@
  *   pages/chat/scrollFocus.ts)
  * - **Factories**: ``createStreamHandler``, ``createCompleteHandler``,
  *   ``createErrorHandler`` (with SSE reconnection logic)
- * - **Pure function**: ``deriveStreamingActivity`` (exported standalone for
- *   testability)
  * - **Pure function**: ``updateMessages`` (exported for testability)
  * - **Pure function**: ``computeReconnectDelay`` (exported for testability)
- * - **Derived**: ``isStreaming`` derivation, ``streamingActivity`` memo
+ * - **Derived**: ``isStreaming`` derivation
  *
  * Tab state management (per-tab map, activeTabIdRef, tab statuses, lifecycle
  * methods) has been migrated to ``useUnifiedTabState``. This hook now receives
@@ -36,7 +34,7 @@
 import i18next from 'i18next';
 import { collapseAdjacentDuplicateBlocks } from '../utils/duplicateBlocks';
 import { planTranscriptChange, type TranscriptChange } from './transcriptFeed';
-import React, { useState, useReducer, useRef, useCallback, useMemo, useEffect } from 'react';
+import React, { useState, useReducer, useRef, useCallback, useEffect } from 'react';
 import { streamingReducer, INITIAL_STATE, type StreamingEvent } from './streaming-machine';
 // Re-export state machine utilities for consumers
 export { isActivelyStreaming, isInputBlocked, type StreamingMode, type StreamingState, type StreamingEvent } from './streaming-machine';
@@ -200,51 +198,6 @@ export type { TabStatus } from './useUnifiedTabState';
 /** Maximum number of concurrent open tabs — re-exported from useUnifiedTabState for backward compat. */
 export { MAX_OPEN_TABS } from './useUnifiedTabState';
 
-/**
- * Threshold in milliseconds before the elapsed time counter is shown.
- * Below this, the spinner just shows "Thinking…" with no elapsed time.
- */
-export const ELAPSED_DISPLAY_THRESHOLD_MS = 10000;
-
-/**
- * Format an elapsed duration in seconds into a human-readable string.
- *
- * - Under 60 s → ``"15s"``
- * - 60 s and above → ``"1m 5s"``, ``"2m 0s"``
- *
- * Exported for testability.
- */
-export function formatElapsed(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${mins}m ${secs}s`;
-}
-
-/**
- * Minimum display duration (ms) for each activity label before transitioning.
- * Prevents flickering during rapid tool calls (< 2 s intervals).
- */
-export const MIN_ACTIVITY_DISPLAY_MS = 1500;
-
-/** Shape returned by ``deriveStreamingActivity``. */
-export interface StreamingActivity {
-  hasContent: boolean;
-  toolName: string | null;
-  /** Brief operational context extracted from the last tool_use input. */
-  toolContext: string | null;
-  /** Count of all tool_use blocks in the last assistant message. */
-  toolCount: number;
-  /**
-   * Stable id of the current (last) tool_use block. Distinct invocations of the
-   * SAME tool (two `Read`s, or `Read` → think → `Read`) get distinct ids, so the
-   * elapsed-timer anchor can re-anchor per invocation rather than per tool-name —
-   * a name-keyed anchor wrongly treats a recurring name as one continuous run.
-   * ``null`` when there is no tool_use block (Thinking…).
-   */
-  toolId: string | null;
-}
-
 // ---------------------------------------------------------------------------
 // Pure helpers — exported for unit / property-based test access
 // ---------------------------------------------------------------------------
@@ -260,60 +213,6 @@ function findLast<T>(arr: readonly T[], predicate: (item: T) => boolean): T | un
   return undefined;
 }
 
-/**
- * Derive the current streaming activity state from messages.
- *
- * Returns ``null`` when not streaming or no content blocks exist yet
- * (preserving the original "Thinking…" behavior). Otherwise returns the
- * activity state with an optional tool name, operational context, and
- * cumulative tool count for the most recent assistant message.
- */
-export function deriveStreamingActivity(
-  isStreaming: boolean,
-  messages: Message[],
-): StreamingActivity | null {
-  if (!isStreaming) return null;
-
-  const lastAssistant = findLast(messages, (m: Message) => m.role === 'assistant');
-  if (!lastAssistant || lastAssistant.content.length === 0) return null;
-
-  const hasContent = lastAssistant.content.some(
-    (b: ContentBlock) =>
-      b.type === 'text' || b.type === 'tool_use' || b.type === 'tool_result',
-  );
-  if (!hasContent) return null;
-
-  // Count all tool_use blocks in the last assistant message
-  const toolUseBlocks = lastAssistant.content.filter(
-    (b) => b.type === 'tool_use',
-  );
-  const toolCount = toolUseBlocks.length;
-
-  // Find the last tool_use block for name and context
-  const lastToolUse = findLast(lastAssistant.content, (b) => b.type === 'tool_use');
-  const toolName =
-    lastToolUse && 'name' in lastToolUse
-      ? (lastToolUse as { name?: string }).name?.trim() || null
-      : null;
-
-  // Extract operational context from the last tool_use's summary field
-  const toolContext =
-    lastToolUse && 'summary' in lastToolUse
-      ? (lastToolUse as { summary?: string }).summary ?? null
-      : null;
-
-  // Stable per-invocation id — lets the elapsed timer re-anchor on each distinct
-  // tool_use block even when the tool NAME repeats (Read → think → Read).
-  // Coerce empty string → null so a degenerate id behaves like the Thinking
-  // path (keep anchor) rather than a stable non-null sentinel.
-  const rawToolId =
-    lastToolUse && 'id' in lastToolUse
-      ? (lastToolUse as { id?: string }).id
-      : null;
-  const toolId = rawToolId ? rawToolId : null;
-
-  return { hasContent, toolName, toolContext, toolCount, toolId };
-}
 
 // ---------------------------------------------------------------------------
 // Pure function — updateMessages (exported for testability)
@@ -964,12 +863,6 @@ export interface ChatStreamingLifecycle {
   syncQueuedBadges: (tabId: string) => void;
   /** reset the queue fields when the tab's session changed */
   rebindQueue: (tabId: string) => void;
-  streamingActivity: StreamingActivity | null;
-  /** Debounced activity — stable for at least MIN_ACTIVITY_DISPLAY_MS. */
-  displayedActivity: StreamingActivity | null;
-  /** Elapsed seconds since streaming started with no content yet (Fix 9). */
-  elapsedSeconds: number;
-
   // Per-tab pending state for ChatPage guard
   pendingStreamTabs: Set<string>;
   /** Remove a specific tab from pendingStreamTabs (e.g. on tab close). */
@@ -1138,7 +1031,6 @@ export function useChatStreamingLifecycle(
   const streamGenRef = useRef<number>(0);
   const sessionIdRef = useRef<string | undefined>(sessionId);
   const messagesRef = useRef<Message[]>(messages);
-  const streamStartTimeRef = useRef<number | null>(null); // Fix 9: elapsed time counter
 
 
   // ── Streaming State Machine (shadow mode — coexists with boolean flags) ──
@@ -1609,7 +1501,6 @@ export function useChatStreamingLifecycle(
     useState<string | null>(null);
 
   // --- Fix 9: Elapsed time counter during initial wait ---
-  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
 
   // --- Context window monitoring ---
   const [contextWarning, setContextWarning] = useState<ContextWarning | null>(null);
@@ -1754,7 +1645,6 @@ export function useChatStreamingLifecycle(
     if ((tabState.activity ?? 'idle') !== 'idle' || tabState.isStreaming) {
       tabState.activity = 'idle';
       (tabState as { isStreaming: boolean }).isStreaming = false;   // AUTHORIZED WRITER
-      tabState.streamStartTime = undefined;
       setPendingStreamTabs((prev) => {
         if (!prev.has(tabId)) return prev;
         const next = new Set(prev);
@@ -1947,8 +1837,6 @@ export function useChatStreamingLifecycle(
       if (busy !== wasBusy) {
         // AUTHORIZED WRITER: readonly bypass — the only place isStreaming changes.
         (tabState as { isStreaming: boolean }).isStreaming = busy;
-        // elapsed timer of the bee (kept across tab switches)
-        tabState.streamStartTime = busy ? (tabState.streamStartTime ?? Date.now()) : undefined;
       }
       setPendingStreamTabs((prev) => {
         const next = new Set(prev);   // a new Set: the phase text may have moved
@@ -2249,125 +2137,6 @@ export function useChatStreamingLifecycle(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refs + stable setters
     [setMessages, setSessionId, setLocalSending, incrementStreamGen, updateTabStatus, scheduleTurnEndReconcile],
   );
-
-  // Derive streaming activity for spinner label
-  const streamingActivity = useMemo(
-    () => deriveStreamingActivity(isStreaming, messages),
-    [isStreaming, messages],
-  );
-
-  // --- Fix 4: Debounced activity label — minimum display duration ---
-  const [displayedActivity, setDisplayedActivity] = useState<StreamingActivity | null>(null);
-  const lastActivityChangeTimeRef = useRef<number>(0);
-  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    // If streaming stopped, show final activity immediately
-    if (!isStreaming) {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
-      setDisplayedActivity(streamingActivity);
-      lastActivityChangeTimeRef.current = 0;
-      return;
-    }
-
-    // If activity is null (no content yet / "Thinking..."), show immediately
-    if (streamingActivity === null) {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
-      setDisplayedActivity(null);
-      return;
-    }
-
-    const now = Date.now();
-    const elapsed = now - lastActivityChangeTimeRef.current;
-
-    if (elapsed >= MIN_ACTIVITY_DISPLAY_MS || lastActivityChangeTimeRef.current === 0) {
-      // Enough time has passed (or first activity) — update immediately
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
-      setDisplayedActivity(streamingActivity);
-      lastActivityChangeTimeRef.current = now;
-    } else {
-      // Too soon — schedule update after remaining time
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-      }
-      const remaining = MIN_ACTIVITY_DISPLAY_MS - elapsed;
-      debounceTimerRef.current = setTimeout(() => {
-        debounceTimerRef.current = null;
-        setDisplayedActivity(streamingActivity);
-        lastActivityChangeTimeRef.current = Date.now();
-      }, remaining);
-    }
-
-    // Cleanup on unmount
-    return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
-    };
-  }, [streamingActivity, isStreaming]);
-
-  // --- Fix 9: Elapsed time — record start time when streaming begins ---
-  // On tab switch, isStreaming flips false→true but the stream was already
-  // running in the background. Check the per-tab state to see if the tab
-  // was already streaming — if so, restore the existing start time instead
-  // of resetting. This prevents "Thinking..." from restarting on switch back.
-  useEffect(() => {
-    if (isStreaming) {
-      const tabId = activeTabIdRef.current;
-      const tabState = tabId ? tabMapRef.current.get(tabId) : undefined;
-      // If the tab already has a stream start time (was streaming in bg),
-      // restore it instead of resetting to now.
-      if (tabState?.streamStartTime) {
-        streamStartTimeRef.current = tabState.streamStartTime;
-        // Re-derive elapsed from the stored start time
-        setElapsedSeconds(Math.floor((Date.now() - tabState.streamStartTime) / 1000));
-      } else {
-        // New stream — record start time and store in tab state
-        const now = Date.now();
-        streamStartTimeRef.current = now;
-        setElapsedSeconds(0);
-        if (tabState) tabState.streamStartTime = now;
-      }
-    } else {
-      // Clear per-tab start time when streaming stops
-      const tabId = activeTabIdRef.current;
-      const tabState = tabId ? tabMapRef.current.get(tabId) : undefined;
-      if (tabState) tabState.streamStartTime = undefined;
-      streamStartTimeRef.current = null;
-      setElapsedSeconds(0);
-    }
-  }, [isStreaming]); // eslint-disable-line react-hooks/exhaustive-deps -- refs are stable
-
-  // --- Fix 9: Tick elapsed counter every second while streaming ---
-  // Ticks for the entire streaming duration (both "Thinking..." and tool execution).
-  // This gives users a time reference when tools (especially sub-agents) run long.
-  useEffect(() => {
-    if (!isStreaming) {
-      // Not streaming — clear elapsed (unconditional; React bails out if already 0)
-      setElapsedSeconds(0);
-      return;
-    }
-
-    const intervalId = setInterval(() => {
-      if (streamStartTimeRef.current === null) return;
-      const elapsed = Math.floor(
-        (Date.now() - streamStartTimeRef.current) / 1000,
-      );
-      setElapsedSeconds(elapsed);
-    }, 1000);
-
-    return () => clearInterval(intervalId);
-  }, [isStreaming]);  
 
   // Long-stream timeout warning removed — the elapsed timer (Fix 9) already
   // shows "Thinking… Xs" when the agent hasn't produced content yet. A blanket
@@ -3784,10 +3553,6 @@ export function useChatStreamingLifecycle(
           if (capturedTabId) {
             updateTabStatus(capturedTabId, 'streaming');
           }
-          // Reset stream start time for the elapsed counter
-          if (streamStartTimeRef.current === null) {
-            streamStartTimeRef.current = Date.now();
-          }
         }
         // Backend cold-start resume: subprocess was killed (idle >2h, app restart),
         // PATH A is spawning a fresh subprocess with context injection.
@@ -4941,13 +4706,6 @@ export function useChatStreamingLifecycle(
    * Force re-derivation of ``isStreaming`` by triggering a re-render via
    * ``setPendingStreamTabs``. Used by ChatPage on tab switch so the
    * derivation picks up the new active tab's state from ``tabMapRef``.
-   *
-   * Also **immediately** derives ``displayedActivity``, ``elapsedSeconds``,
-   * and ``streamStartTimeRef`` from the new active tab's authoritative state
-   * in ``tabMapRef``. Without this, those React states carry the *previous*
-   * tab's values for one render frame (useEffect runs AFTER render), causing
-   * the "Thinking…" indicator and elapsed timer to flash stale values on
-   * every tab switch.
    */
   const bumpStreamingDerivation = useCallback(() => {
     // a tab whose session changed (reset, resumed history) starts its activity over
@@ -4957,30 +4715,6 @@ export function useChatStreamingLifecycle(
     // --- Immediate tab-switch state sync (eliminates useEffect lag) ---
     const tabId = activeTabIdRef.current;
     const tabState = tabId ? tabMapRef.current.get(tabId) : undefined;
-    const tabIsStreaming = tabState?.isStreaming ?? false;
-    const tabMessages = tabState?.messages ?? [];
-
-    // Derive streamingActivity for the new tab directly from tabMapRef
-    const activity = deriveStreamingActivity(tabIsStreaming, tabMessages);
-
-    // Clear any pending debounce timer to prevent it from overwriting
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
-    setDisplayedActivity(activity);
-    lastActivityChangeTimeRef.current = Date.now();
-
-    // Derive elapsedSeconds and streamStartTimeRef for the new tab
-    if (tabIsStreaming && tabState?.streamStartTime) {
-      // Streaming (any phase) — restore elapsed from stored start time
-      streamStartTimeRef.current = tabState.streamStartTime;
-      setElapsedSeconds(Math.floor((Date.now() - tabState.streamStartTime) / 1000));
-    } else {
-      // Not streaming — clear everything
-      streamStartTimeRef.current = null;
-      setElapsedSeconds(0);
-    }
 
     // Sync isWaitingForBusy for the new active tab
     setIsWaitingForBusy(tabState?.isWaitingForBusy ?? false);
@@ -5033,9 +4767,6 @@ export function useChatStreamingLifecycle(
     applyServerQueue,
     syncQueuedBadges,
     rebindQueue,
-    streamingActivity,
-    displayedActivity,
-    elapsedSeconds,
     pendingStreamTabs,
     clearPendingStreamTab,
     bumpStreamingDerivation,

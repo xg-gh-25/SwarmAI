@@ -42,7 +42,7 @@ import {
   REPLY_TOP_MARGIN, sentMessageId, tailErrorId,
 } from '../scrollFocus';
 import type { ScrollAnchor, SeenState } from '../scrollFocus';
-import type { StreamingActivity, ContextWarning } from '../../../hooks/useChatStreamingLifecycle';
+import type { ContextWarning } from '../../../hooks/useChatStreamingLifecycle';
 import { Spinner } from '../../../components/common';
 import type { PendingQuestion } from '../types';
 import { resolvePendingToolUseId } from '../utils';
@@ -210,14 +210,6 @@ export interface TabViewProps {
   /** Manually clear this tab's SESSION_BUSY recovery wait ("stop waiting").
    *  Safe local clear — the 15s reconcile tick still surfaces the result. */
   onCancelBusyWait?: (tabId: string) => void;
-  /**
-   * @deprecated Migration Step "4.1": activity is now computed per-tab inside
-   * TabView via `useStreamingActivity(isStreaming, messages)`. These props are
-   * accepted (so ChatPage's call site still typechecks) but IGNORED. They are
-   * removed when ChatPage moves to the N-TabView render (task 5.1).
-   */
-  displayedActivity?: StreamingActivity | null;
-  elapsedSeconds?: number;
   /** Whether this tab is the active/visible one. Inactive tabs stay mounted
    *  (keep-mounted) but are hidden via display:none — zero remount on switch. */
   isActive: boolean;

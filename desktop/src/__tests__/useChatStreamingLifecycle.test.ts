@@ -3,22 +3,17 @@
  *
  * What is being tested:
  *   - ``useChatStreamingLifecycle`` hook from ``hooks/useChatStreamingLifecycle.ts``
- *   - ``deriveStreamingActivity`` pure function (standalone export)
  *
  * Testing methodology: Unit tests with ``renderHook`` from @testing-library/react
  *
  * Key invariants verified:
  *   - Hook returns all expected state (messages, sessionId, pendingQuestion,
- *     isStreaming, streamingActivity)
+ *     isStreaming)
  *   - Hook returns all expected setters (setMessages, setSessionId,
  *     setPendingQuestion, setLocalSending)
  *   - Hook returns all expected factories (createStreamHandler,
  *     createCompleteHandler, createErrorHandler)
- *   - ``deriveStreamingActivity`` standalone export works identically to
- *     when it was inline in ChatPage.tsx
  *   - isStreaming derivation: false by default, true when _isStreaming set
- *   - streamingActivity: null when not streaming, returns activity when
- *     streaming with content
  *   - Fix 1: Stream generation counter increments on new stream, stale
  *     complete handlers are no-ops when generation mismatches, event-driven
  *     pauses (ask_user_question, error) increment generation
@@ -29,14 +24,6 @@
  *   - Fix 3: Error handling — error event stops streaming, sets isError flag,
  *     error content visible,
  *     increments streamGen so stale completeHandler is no-op
- *   - Fix 9: Elapsed time counter — starts after streaming begins with no
- *     content, clears on first content arrival, resets when streaming stops,
- *     formatElapsed helper formats seconds correctly
- *
- *   - Fix 4: Enhanced deriveStreamingActivity with operational context —
- *     toolContext extraction from command/path/query inputs, toolCount for
- *     multiple tool_use blocks, sanitizeCommand strips secrets, extractToolContext
- *     priority order, debounce label stability with MIN_ACTIVITY_DISPLAY_MS
  *   - Fix 5: sessionStorage persistence — persistPendingState writes correct
  *     key format, restorePendingState reads/validates/discards corrupted entries,
  *     removePendingState cleanup, prepareMessagesForStorage truncation for large
@@ -62,11 +49,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, render } from '@testing-library/react';
 import {
   useChatStreamingLifecycle,
-  deriveStreamingActivity,
-  formatElapsed,
-  ELAPSED_DISPLAY_THRESHOLD_MS,
   HEAL_GRACE_PERIOD_MS,
-  MIN_ACTIVITY_DISPLAY_MS,
   persistPendingState,
   restorePendingState,
   removePendingState,
@@ -160,7 +143,6 @@ describe('useChatStreamingLifecycle', () => {
       expect(result.current.sessionId).toBeUndefined();
       expect(result.current.pendingQuestion).toBeNull();
       expect(result.current.isSending).toBe(false);
-      expect(result.current.streamingActivity).toBeNull();
     });
 
     it('returns all expected setters', () => {
@@ -234,52 +216,6 @@ describe('useChatStreamingLifecycle', () => {
         result.current.setLocalSending(false);
       });
       expect(result.current.isSending).toBe(false);
-    });
-  });
-
-  // ── streamingActivity derivation ──────────────────────────────────────────
-
-  describe('streamingActivity derivation', () => {
-    it('is null when not streaming', () => {
-      const { result } = renderHook(() =>
-        useChatStreamingLifecycle(createMockDeps()),
-      );
-      expect(result.current.streamingActivity).toBeNull();
-    });
-
-    it('is null when streaming but no messages', () => {
-      initTestTab('tab-sa-1');
-      const { result } = renderHook(() =>
-        useChatStreamingLifecycle(createMockDeps()),
-      );
-
-      act(() => {
-        startTurn(result);
-      });
-
-      // No messages → null (shows "Thinking…")
-      expect(result.current.streamingActivity).toBeNull();
-    });
-
-    it('returns activity with toolName when streaming with tool_use', () => {
-      initTestTab('tab-sa-2');
-      const { result } = renderHook(() =>
-        useChatStreamingLifecycle(createMockDeps()),
-      );
-
-      act(() => {
-        startTurn(result);
-        result.current.setMessages([
-          makeMessage({
-            role: 'assistant',
-            content: [makeToolUse('Bash')],
-          }),
-        ]);
-      });
-
-      expect(result.current.streamingActivity).not.toBeNull();
-      expect(result.current.streamingActivity!.hasContent).toBe(true);
-      expect(result.current.streamingActivity!.toolName).toBe('Bash');
     });
   });
 
@@ -999,85 +935,6 @@ describe('useChatStreamingLifecycle', () => {
       }
     });
 
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Standalone deriveStreamingActivity tests
-// ---------------------------------------------------------------------------
-
-describe('deriveStreamingActivity (standalone export)', () => {
-  it('returns null when not streaming', () => {
-    const messages: Message[] = [
-      makeMessage({
-        role: 'assistant',
-        content: [{ type: 'text', text: 'Hello' }],
-      }),
-    ];
-    expect(deriveStreamingActivity(false, messages)).toBeNull();
-  });
-
-  it('returns null when streaming but no messages', () => {
-    expect(deriveStreamingActivity(true, [])).toBeNull();
-  });
-
-  it('returns null when streaming but no assistant messages', () => {
-    const messages: Message[] = [
-      makeMessage({ role: 'user', content: [{ type: 'text', text: 'Hi' }] }),
-    ];
-    expect(deriveStreamingActivity(true, messages)).toBeNull();
-  });
-
-  it('returns null when assistant message has empty content', () => {
-    const messages: Message[] = [
-      makeMessage({ role: 'assistant', content: [] }),
-    ];
-    expect(deriveStreamingActivity(true, messages)).toBeNull();
-  });
-
-  it('returns hasContent=true, toolName=null for text-only content', () => {
-    const messages: Message[] = [
-      makeMessage({
-        role: 'assistant',
-        content: [{ type: 'text', text: 'Working on it...' }],
-      }),
-    ];
-    const result = deriveStreamingActivity(true, messages);
-    expect(result).not.toBeNull();
-    expect(result!.hasContent).toBe(true);
-    expect(result!.toolName).toBeNull();
-  });
-
-  it('returns toolName from the last tool_use block', () => {
-    const messages: Message[] = [
-      makeMessage({
-        role: 'assistant',
-        content: [
-          makeToolUse('Read'),
-          makeToolUse('Bash'),
-        ],
-      }),
-    ];
-    const result = deriveStreamingActivity(true, messages);
-    expect(result).not.toBeNull();
-    expect(result!.toolName).toBe('Bash');
-  });
-
-  it('uses the last assistant message when multiple exist', () => {
-    const messages: Message[] = [
-      makeMessage({
-        role: 'assistant',
-        content: [makeToolUse('Read')],
-      }),
-      makeMessage({ role: 'user', content: [{ type: 'text', text: 'ok' }] }),
-      makeMessage({
-        role: 'assistant',
-        content: [makeToolUse('Search')],
-      }),
-    ];
-    const result = deriveStreamingActivity(true, messages);
-    expect(result).not.toBeNull();
-    expect(result!.toolName).toBe('Search');
   });
 });
 
@@ -2396,391 +2253,6 @@ describe('Fix 3: Error handling and visibility', () => {
 
       expect(result.current.streamGenRef.current).toBeGreaterThan(genBefore);
     });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Fix 9: Elapsed time counter tests
-// ---------------------------------------------------------------------------
-
-describe('formatElapsed helper', () => {
-  it('formats 0 seconds as "0s"', () => {
-    expect(formatElapsed(0)).toBe('0s');
-  });
-
-  it('formats 15 seconds as "15s"', () => {
-    expect(formatElapsed(15)).toBe('15s');
-  });
-
-  it('formats 59 seconds as "59s"', () => {
-    expect(formatElapsed(59)).toBe('59s');
-  });
-
-  it('formats 60 seconds as "1m 0s"', () => {
-    expect(formatElapsed(60)).toBe('1m 0s');
-  });
-
-  it('formats 65 seconds as "1m 5s"', () => {
-    expect(formatElapsed(65)).toBe('1m 5s');
-  });
-
-  it('formats 125 seconds as "2m 5s"', () => {
-    expect(formatElapsed(125)).toBe('2m 5s');
-  });
-});
-
-describe('ELAPSED_DISPLAY_THRESHOLD_MS constant', () => {
-  it('is 10000 (10 seconds)', () => {
-    expect(ELAPSED_DISPLAY_THRESHOLD_MS).toBe(10000);
-  });
-});
-
-describe('Fix 9: Elapsed time counter during initial wait', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('elapsedSeconds is 0 by default', () => {
-    const { result } = renderHook(() =>
-      useChatStreamingLifecycle(createMockDeps()),
-    );
-    expect(result.current.elapsedSeconds).toBe(0);
-  });
-
-  it('starts counting after streaming begins with no content', () => {
-    const { result } = renderHook(() =>
-      useChatStreamingLifecycle(createMockDeps()),
-    );
-
-    act(() => {
-      startTurn(result);
-    });
-
-    // Advance 12 seconds — should tick elapsed
-    act(() => {
-      vi.advanceTimersByTime(12000);
-    });
-
-    expect(result.current.elapsedSeconds).toBeGreaterThanOrEqual(11);
-  });
-
-  it('keeps ticking elapsed when first content arrives (streamingActivity becomes non-null)', () => {
-    const { result } = renderHook(() =>
-      useChatStreamingLifecycle(createMockDeps()),
-    );
-
-    act(() => {
-      startTurn(result);
-    });
-
-    // Advance 5 seconds
-    act(() => {
-      vi.advanceTimersByTime(5000);
-    });
-
-    expect(result.current.elapsedSeconds).toBeGreaterThanOrEqual(4);
-
-    // Now add content — streamingActivity becomes non-null
-    act(() => {
-      result.current.setMessages([
-        makeMessage({
-          role: 'assistant',
-          content: [{ type: 'text', text: 'Hello' }],
-        }),
-      ]);
-    });
-
-    // After content arrives, elapsed keeps ticking (shows during tool execution)
-    act(() => {
-      vi.advanceTimersByTime(2000);
-    });
-
-    expect(result.current.elapsedSeconds).toBeGreaterThanOrEqual(6);
-  });
-
-  it('resets elapsed to 0 when streaming stops', () => {
-    const { result } = renderHook(() =>
-      useChatStreamingLifecycle(createMockDeps()),
-    );
-
-    act(() => {
-      startTurn(result);
-    });
-
-    act(() => {
-      vi.advanceTimersByTime(8000);
-    });
-
-    expect(result.current.elapsedSeconds).toBeGreaterThanOrEqual(7);
-
-    act(() => {
-      endTurn(result);
-    });
-
-    // Allow useEffect to fire
-    act(() => {
-      vi.advanceTimersByTime(100);
-    });
-
-    expect(result.current.elapsedSeconds).toBe(0);
-  });
-
-  it('counts elapsed when streaming with content already present (tool execution)', () => {
-    const { result } = renderHook(() =>
-      useChatStreamingLifecycle(createMockDeps()),
-    );
-
-    // Set messages first, then start streaming
-    act(() => {
-      result.current.setMessages([
-        makeMessage({
-          role: 'assistant',
-          content: [makeToolUse('Bash')],
-        }),
-      ]);
-      startTurn(result);
-    });
-
-    act(() => {
-      vi.advanceTimersByTime(15000);
-    });
-
-    // streamingActivity is non-null (tool_use present), elapsed still ticks
-    expect(result.current.elapsedSeconds).toBeGreaterThanOrEqual(14);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Fix 4: Enhanced deriveStreamingActivity with operational context
-// ---------------------------------------------------------------------------
-
-describe('Fix 4: deriveStreamingActivity with operational context', () => {
-  describe('deriveStreamingActivity extended return type', () => {
-    it('returns null when not streaming', () => {
-      const result = deriveStreamingActivity(false, [
-        makeMessage({ role: 'assistant', content: [makeToolUse('Bash')] }),
-      ]);
-      expect(result).toBeNull();
-    });
-
-    it('returns null when streaming with no messages', () => {
-      expect(deriveStreamingActivity(true, [])).toBeNull();
-    });
-
-    it('returns hasContent=true, toolName=null, toolContext=null, toolCount=0 for text-only', () => {
-      const result = deriveStreamingActivity(true, [
-        makeMessage({
-          role: 'assistant',
-          content: [{ type: 'text', text: 'Working...' }],
-        }),
-      ]);
-      expect(result).not.toBeNull();
-      expect(result!.hasContent).toBe(true);
-      expect(result!.toolName).toBeNull();
-      expect(result!.toolContext).toBeNull();
-      expect(result!.toolCount).toBe(0);
-    });
-
-    it('returns toolContext from command input', () => {
-      const result = deriveStreamingActivity(true, [
-        makeMessage({
-          role: 'assistant',
-          content: [{
-            type: 'tool_use' as const,
-            id: 'tu-1',
-            name: 'Bash',
-            summary: 'Running: npm test -- --run',
-          }],
-        }),
-      ]);
-      expect(result).not.toBeNull();
-      expect(result!.toolName).toBe('Bash');
-      expect(result!.toolContext).toBe('Running: npm test -- --run');
-      expect(result!.toolCount).toBe(1);
-    });
-
-    it('returns toolContext from path input', () => {
-      const result = deriveStreamingActivity(true, [
-        makeMessage({
-          role: 'assistant',
-          content: [{
-            type: 'tool_use' as const,
-            id: 'tu-2',
-            name: 'Read',
-            summary: 'Reading src/components/Chat.tsx',
-          }],
-        }),
-      ]);
-      expect(result!.toolContext).toBe('Reading src/components/Chat.tsx');
-    });
-
-    it('returns toolContext from query input', () => {
-      const result = deriveStreamingActivity(true, [
-        makeMessage({
-          role: 'assistant',
-          content: [{
-            type: 'tool_use' as const,
-            id: 'tu-3',
-            name: 'Search',
-            summary: 'Searching for error handling pattern',
-          }],
-        }),
-      ]);
-      expect(result!.toolContext).toBe('Searching for error handling pattern');
-    });
-
-    it('counts multiple tool_use blocks correctly', () => {
-      const result = deriveStreamingActivity(true, [
-        makeMessage({
-          role: 'assistant',
-          content: [
-            { type: 'tool_use' as const, id: 'tu-a', name: 'Read', summary: 'Reading a.ts' },
-            { type: 'tool_result' as const, toolUseId: 'tu-a', content: 'ok', isError: false, truncated: false },
-            { type: 'tool_use' as const, id: 'tu-b', name: 'Bash', summary: 'Running: ls' },
-            { type: 'tool_result' as const, toolUseId: 'tu-b', content: 'ok', isError: false, truncated: false },
-            { type: 'tool_use' as const, id: 'tu-c', name: 'Search', summary: 'Searching for foo' },
-          ],
-        }),
-      ]);
-      expect(result!.toolCount).toBe(3);
-      // Last tool_use is Search
-      expect(result!.toolName).toBe('Search');
-      expect(result!.toolContext).toBe('Searching for foo');
-    });
-
-    it('returns toolContext from summary when tool_use has summary', () => {
-      const result = deriveStreamingActivity(true, [
-        makeMessage({
-          role: 'assistant',
-          content: [makeToolUse('Bash')],
-        }),
-      ]);
-      expect(result!.toolName).toBe('Bash');
-      expect(result!.toolContext).toBe('Using tool');
-      expect(result!.toolCount).toBe(1);
-    });
-
-    it('returns toolContext from summary when tool_use summary is generic', () => {
-      const result = deriveStreamingActivity(true, [
-        makeMessage({
-          role: 'assistant',
-          content: [{
-            type: 'tool_use' as const,
-            id: 'tu-empty',
-            name: 'Custom',
-            summary: 'Using tool',
-          }],
-        }),
-      ]);
-      expect(result!.toolContext).toBe('Using tool');
-    });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Fix 4: Debounce — activity label stability tests
-// ---------------------------------------------------------------------------
-
-describe('Fix 4: Activity label debounce', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('MIN_ACTIVITY_DISPLAY_MS is 1500', () => {
-    expect(MIN_ACTIVITY_DISPLAY_MS).toBe(1500);
-  });
-
-  it('displayedActivity persists for MIN_ACTIVITY_DISPLAY_MS before updating', () => {
-    const { result } = renderHook(() =>
-      useChatStreamingLifecycle(createMockDeps()),
-    );
-
-    // Start streaming with a tool
-    act(() => {
-      startTurn(result);
-      result.current.setMessages([
-        makeMessage({
-          role: 'assistant',
-          content: [{
-            type: 'tool_use' as const,
-            id: 'tu-d1',
-            name: 'Bash',
-            summary: 'Running: npm test',
-          }],
-        }),
-      ]);
-    });
-
-    // Allow effects to settle
-    act(() => { vi.advanceTimersByTime(100); });
-
-    const firstActivity = result.current.displayedActivity;
-    expect(firstActivity).not.toBeNull();
-    expect(firstActivity!.toolName).toBe('Bash');
-
-    // Rapidly change to a new tool before MIN_ACTIVITY_DISPLAY_MS
-    act(() => {
-      result.current.setMessages([
-        makeMessage({
-          role: 'assistant',
-          content: [
-            { type: 'tool_use' as const, id: 'tu-d1', name: 'Bash', summary: 'Running: npm test' },
-            { type: 'tool_use' as const, id: 'tu-d2', name: 'Read', summary: 'Reading src/app.ts' },
-          ],
-        }),
-      ]);
-    });
-
-    // Before debounce expires, displayed should still show old label
-    act(() => { vi.advanceTimersByTime(500); });
-
-    // The displayed activity may still be the old one or may have updated
-    // depending on implementation — the key invariant is that after
-    // MIN_ACTIVITY_DISPLAY_MS the new activity is shown
-    act(() => { vi.advanceTimersByTime(MIN_ACTIVITY_DISPLAY_MS); });
-
-    expect(result.current.displayedActivity).not.toBeNull();
-    expect(result.current.displayedActivity!.toolName).toBe('Read');
-  });
-
-  it('final activity updates immediately when streaming stops', () => {
-    const { result } = renderHook(() =>
-      useChatStreamingLifecycle(createMockDeps()),
-    );
-
-    act(() => {
-      startTurn(result);
-      result.current.setMessages([
-        makeMessage({
-          role: 'assistant',
-          content: [{
-            type: 'tool_use' as const,
-            id: 'tu-final',
-            name: 'Bash',
-            summary: 'Running: echo done',
-          }],
-        }),
-      ]);
-    });
-
-    act(() => { vi.advanceTimersByTime(100); });
-    expect(result.current.displayedActivity).not.toBeNull();
-
-    // Stop streaming — displayedActivity should become null
-    act(() => {
-      endTurn(result);
-    });
-
-    act(() => { vi.advanceTimersByTime(100); });
-    expect(result.current.displayedActivity).toBeNull();
   });
 });
 

@@ -13,11 +13,7 @@
  * - User interaction handlers (send, stop, answer, permission)
  * - Query hooks (agents, sessions, skills, plugins)
  * - Tab management
- * - TSCC panel integration
  * - Plugin command routing
- *
- * ``deriveStreamingActivity`` is re-exported for backward compatibility with
- * existing test imports.
  *
  * @module ChatPage
  */
@@ -98,11 +94,9 @@ import { EXPLORER_ATTACH_FILE, EXPLORER_ASK_ABOUT_FILE } from '../constants/expl
 import { CLAUDE_NATIVE_IMAGE_MIMES } from '../utils/fileClassification';
 
 /**
- * Re-export ``deriveStreamingActivity`` and tab constants from the
- * extracted hooks so existing test imports (``from '../pages/ChatPage'``)
- * continue to resolve.
+ * Re-export the tab constants from the extracted hook so existing test imports
+ * (``from '../pages/ChatPage'``) continue to resolve.
  */
-export { deriveStreamingActivity, formatElapsed, ELAPSED_DISPLAY_THRESHOLD_MS, MIN_ACTIVITY_DISPLAY_MS } from '../hooks/useChatStreamingLifecycle';
 export { MAX_OPEN_TABS, MAX_TABS_HARD_CEILING, MAX_OPEN_TABS_FALLBACK } from '../hooks/useUnifiedTabState';
 
 /**
