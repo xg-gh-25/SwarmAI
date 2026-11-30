@@ -69,6 +69,9 @@ jobs:
 
   build:
     needs: prepare
+    # The macOS signing certificate's secrets live in this environment, which only release
+    # tags and main may use.
+    environment: macos-release
     strategy:
       fail-fast: false
       matrix:
@@ -150,6 +153,18 @@ jobs:
       - name: Update version
         run: bash scripts/sync-version.sh "${{ needs.prepare.outputs.version }}"
 
+      # macOS: the release signing identity, imported only now (the steps above install and
+      # run third-party code) into a keychain of this job, non-extractable, deleted in the last
+      # step. One certificate for every release keeps users' privacy grants across updates
+      # (docs/design/2026-11-30-macos-backend-identity.md); without the secrets: ad-hoc.
+      - name: Signing identity (macOS)
+        if: runner.os == 'macOS'
+        working-directory: ./desktop
+        run: bash scripts/macos-ci-keychain.sh import
+        env:
+          SWARMAI_MACOS_CERT_P12: ${{ secrets.SWARMAI_MACOS_CERT_P12 }}
+          SWARMAI_MACOS_CERT_PASSWORD: ${{ secrets.SWARMAI_MACOS_CERT_PASSWORD }}
+
       - name: Build Python backend
         working-directory: ./desktop
         run: bash scripts/build-backend.sh
@@ -183,6 +198,11 @@ jobs:
           name: installer-${{ matrix.name }}
           path: out/*
           if-no-files-found: error
+
+      - name: Remove the signing keychain (macOS)
+        if: always() && runner.os == 'macOS'
+        working-directory: ./desktop
+        run: bash scripts/macos-ci-keychain.sh cleanup
 
   build-hive:
     needs: prepare
