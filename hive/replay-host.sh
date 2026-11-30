@@ -64,8 +64,11 @@ PRIVATE_MARK="$STATE_DIR/home-private.v1"
 
 # The shell's libraries, by the soname ldd reported missing: libatk-1.0 (atk), libatspi
 # (at-spi2-core), libasound (alsa-lib), libX11, libxcb, libXcomposite, libXdamage, libXext,
-# libXfixes, libXrandr, libxkbcommon, libgbm (mesa-libgbm). dnf resolves their own dependencies.
-BROWSER_LIBRARIES="atk at-spi2-core alsa-lib libX11 libxcb libXcomposite libXdamage libXext libXfixes libXrandr libxkbcommon mesa-libgbm"
+# libXfixes, libXrandr, libxkbcommon, libgbm (mesa-libgbm), libnss3 and libnssutil3 (nss),
+# libnspr4 (nspr). An image that already has nss installed never shows the last two
+# missing; one without it does, and then the shell does not start. dnf resolves their own
+# dependencies.
+BROWSER_LIBRARIES="atk at-spi2-core alsa-lib libX11 libxcb libXcomposite libXdamage libXext libXfixes libXrandr libxkbcommon mesa-libgbm nss nspr"
 # Text in screenshots: fontconfig (the shell reads /etc/fonts) and fonts for Latin, CJK and emoji.
 BROWSER_FONTS="fontconfig liberation-sans-fonts liberation-serif-fonts liberation-mono-fonts google-noto-sans-cjk-ttc-fonts google-noto-emoji-color-fonts"
 BOUNDARY_PACKAGES="nftables"

@@ -210,6 +210,9 @@ def test_the_package_set_is_the_measured_one():
         # libraries the shell's ldd reported missing on AL2023 arm64, by package
         "atk", "at-spi2-core", "alsa-lib", "libX11", "libxcb", "libXcomposite", "libXdamage",
         "libXext", "libXfixes", "libXrandr", "libxkbcommon", "mesa-libgbm",
+        # libnss3, libnssutil3, libnspr4: missing on an image without nss (an image that
+        # has it never shows them in ldd)
+        "nss", "nspr",
         # text in screenshots (without them every glyph renders blank)
         "fontconfig", "liberation-sans-fonts", "liberation-serif-fonts", "liberation-mono-fonts",
         "google-noto-sans-cjk-ttc-fonts", "google-noto-emoji-color-fonts",
