@@ -636,6 +636,7 @@ def _unsafe_paths(repo: Path, paths: list[str], base: Optional[str] = None) -> l
     bidi characters (a name that would not read as what it is). A path *base* already
     tracks is not ignored (git never ignores a tracked file, whatever a pattern says: a
     lock file under ``*.lock``)."""
+    from utils.stdin_file import run_with_stdin_file   # never input= (its module doc)
     out = [p for p in paths if _BAD_CHARS.search(p)]
     ok = [p for p in paths if p not in out]
     tracked: set[str] = set()
@@ -643,9 +644,9 @@ def _unsafe_paths(repo: Path, paths: list[str], base: Optional[str] = None) -> l
         # on stdin, one ``<base>:<path>`` a line (no control character in a path here), so
         # any number of paths fits; a failure leaves every path to the ignore check
         try:
-            r = subprocess.run(["git", "cat-file", "--batch-check=%(objecttype)"], cwd=str(repo),
-                               input="".join(f"{base}:{p}\n" for p in ok).encode(), capture_output=True,
-                               timeout=GIT_TIMEOUT_S, check=False)
+            r = run_with_stdin_file(["git", "cat-file", "--batch-check=%(objecttype)"],
+                                    "".join(f"{base}:{p}\n" for p in ok), cwd=str(repo),
+                                    capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
         except (OSError, subprocess.SubprocessError):
             r = None
         lines = r.stdout.decode("utf-8", "replace").splitlines() if r is not None and r.returncode == 0 else []
@@ -653,8 +654,8 @@ def _unsafe_paths(repo: Path, paths: list[str], base: Optional[str] = None) -> l
             tracked = {p for p, kind in zip(ok, lines) if kind == "blob"}
     unknown = [p for p in ok if p not in tracked]
     if unknown:
-        r = subprocess.run(["git", "check-ignore", "--no-index", "--stdin", "-z"], cwd=str(repo),
-                           input="\0".join(unknown).encode(), capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
+        r = run_with_stdin_file(["git", "check-ignore", "--no-index", "--stdin", "-z"], "\0".join(unknown),
+                                cwd=str(repo), capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
         out += [p for p in r.stdout.decode("utf-8", "replace").split("\0") if p]
     for p in ok:
         cur = repo
