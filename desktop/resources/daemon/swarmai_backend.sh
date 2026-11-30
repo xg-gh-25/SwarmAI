@@ -1,10 +1,13 @@
 #!/bin/bash
 # SwarmAI Backend Daemon — wrapper script for launchd
 #
-# Runs the backend version ~/.swarm-ai/runtime/current names
-# (~/.swarm-ai/runtime/<version>/python-backend; design 2026-10-24-swarmai-usable-by-anyone
-# §3.1). The Tauri app deploys it there from the installer; ~/.swarm-ai/daemon/ is the
-# legacy location, used only when no runtime is current.
+# Runs the backend at the one fixed path ~/.swarm-ai/runtime/active/python-backend
+# (design 2026-11-30-macos-backend-identity D1: macOS keeps a privacy grant under the
+# executable's path, so the path must not change with each release). The Tauri app
+# deploys it there from the installer (src-tauri/src/runtime_deploy.rs). Fallbacks, in
+# order: ~/.swarm-ai/runtime/<version>/python-backend for the version
+# ~/.swarm-ai/runtime/current names (an install not yet moved into active/), then the
+# legacy ~/.swarm-ai/daemon/.
 #
 # Port conflict: if 18321 is already bound, exits 0 (launchd won't retry).
 
@@ -17,10 +20,12 @@ set -euo pipefail
 DAEMON_PORT=18321
 RUNTIME_ROOT="${HOME}/.swarm-ai/runtime"
 DAEMON_HOME="${HOME}/.swarm-ai/daemon"
-if [ -f "${RUNTIME_ROOT}/current" ]; then
+if [ -x "${RUNTIME_ROOT}/active/python-backend" ]; then
+    DAEMON_HOME="${RUNTIME_ROOT}/active"
+elif [ -f "${RUNTIME_ROOT}/current" ]; then
     _current="$(head -n 1 "${RUNTIME_ROOT}/current" | tr -d '[:space:]')"
     case "${_current}" in
-        ""|.*|*/*) ;;
+        ""|.*|*/*|active|previous|current|failed) ;;   # not versions (runtime_deploy.rs)
         *) [ -x "${RUNTIME_ROOT}/${_current}/python-backend" ] && DAEMON_HOME="${RUNTIME_ROOT}/${_current}" ;;
     esac
 fi

@@ -212,10 +212,11 @@ class TestShellDeployFailures:
         (bundle / "_internal").mkdir(parents=True)
         (bundle / "python-backend").write_text("NEW")
         (bundle / "_internal" / "lib.so").write_text("NEW")
-        # S2b: dev tooling deploys into the versioned runtime (no tauri.conf.json in this
-        # fake project -> version 0.0.0) and points runtime/current at it
+        # S2b: dev tooling deploys into the runtime's fixed dir runtime/active/ (design
+        # 2026-11-30-macos-backend-identity D1) and points runtime/current at its version
+        # (no tauri.conf.json in this fake project -> version 0.0.0)
         runtime = tmp_path / ".swarm-ai" / "runtime"
-        live = runtime / "0.0.0"
+        live = runtime / "active"
         (live / "_internal").mkdir(parents=True)
         (live / "resources").mkdir()
         (live / "python-backend").write_text("OLD")
@@ -231,9 +232,9 @@ class TestShellDeployFailures:
         assert not (live / "_internal" / "stale.so").exists()
         assert (live / "resources" / "default-agent.json").exists()
         assert (live / ".version").exists()
-        prev = runtime / "0.0.0.prev"
+        prev = runtime / "active.prev"
         assert (prev / "python-backend").read_text() == "OLD"  # rollback copy
-        assert not (runtime / "0.0.0.next").exists()
+        assert not (runtime / "active.next").exists()
         assert (runtime / "current").read_text() == "0.0.0"
 
     def test_invalid_rendered_plist_never_replaces_the_live_one(self, tmp_path):

@@ -482,6 +482,16 @@ STAGE_DIR="$PROJECT_ROOT/src-tauri/bundle-backend"
 rm -rf "$STAGE_DIR"
 mkdir -p "$STAGE_DIR"
 cp -R "$SOURCE_DIR" "$STAGE_DIR/python-backend"
+# macOS: both copies are the executable signed above; check that each still carries that
+# signature (design 2026-11-30-macos-backend-identity D3: the onedir copy is what
+# scripts/daemon-lib.sh, dev.sh and install_backend_daemon.py deploy, the staged one what the
+# installer carries).
+if [[ "$OSTYPE" == "darwin"* ]]; then
+    for _copy in "$OUTPUT_BINARY_DIR/python-backend" "$STAGE_DIR/python-backend/python-backend"; do
+        swarmai_verify_backend_signature "$_copy" "$SIGN_ID" || exit 1
+    done
+    echo "Both backend copies are signed as $SWARMAI_BACKEND_IDENTIFIER with: $SIGN_ID"
+fi
 # The seed DB is a bundle resource the manifest hashes, so it is generated here, once, just
 # before the manifest: a later regeneration (it was a prebuild hook of `npm run build`, which
 # Tauri's pre-build.sh runs) would ship bytes the manifest does not list. `python` is the

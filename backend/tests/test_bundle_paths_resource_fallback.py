@@ -164,3 +164,33 @@ def test_ac5_get_resources_dir_prefers_real_dev_path(tmp_path, monkeypatch):
     monkeypatch.setattr(bundle_paths.Path, "home", classmethod(lambda cls: fake_home))
     resolved = bundle_paths.get_resources_dir(real_dev)
     assert resolved == real_dev, "a real dev_path must take priority over the fallback"
+
+
+def test_resources_resolve_from_the_active_runtime(tmp_path, monkeypatch):
+    """The daemon runs from the fixed runtime/active/ (design 2026-11-30-macos-backend-identity
+    D1): its resources/ sibling is found next to the executable there, and a binary launched
+    from anywhere else (a build-output dir) falls back to that same dir."""
+    data = tmp_path / "home" / ".swarm-ai"
+    active = data / "runtime" / "active"
+    (active / "resources").mkdir(parents=True)
+    (active / "resources" / "default-agent.json").write_text('{"behavior":"active"}')
+    (active / "python-backend").write_text("bin")
+    (data / "runtime" / "current").write_text("2.7.0")
+    stale_dev = tmp_path / "src" / "desktop" / "resources"
+    monkeypatch.setenv("SWARM_DATA_DIR", str(data))
+    monkeypatch.setattr(bundle_paths.sys, "frozen", True, raising=False)
+
+    # the daemon itself: resources/ next to runtime/active/python-backend
+    monkeypatch.setattr(bundle_paths.sys, "executable", str(active / "python-backend"), raising=False)
+    found = bundle_paths.get_resource_file("default-agent.json", stale_dev)
+    assert found == (active / "resources" / "default-agent.json").resolve()
+    assert bundle_paths.get_resources_dir(stale_dev) == (active / "resources").resolve()
+
+    # a build-output binary: the deployed-daemon fallback is runtime/active/ too
+    build_out = tmp_path / "binaries" / "python-backend-x"
+    build_out.mkdir(parents=True)
+    (build_out / "python-backend").write_text("bin")
+    monkeypatch.setattr(bundle_paths.sys, "executable", str(build_out / "python-backend"), raising=False)
+    assert bundle_paths._get_deployed_daemon_resources() == active / "resources"
+    found = bundle_paths.get_resource_file("default-agent.json", stale_dev)
+    assert found is not None and found.read_text() == '{"behavior":"active"}'

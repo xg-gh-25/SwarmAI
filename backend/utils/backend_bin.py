@@ -4,7 +4,8 @@ docs/design/2026-10-24-swarmai-usable-by-anyone.md §3.2).
 One rule for every place that used to spawn a system ``python``:
 
 - ``backend_bin()`` — the backend program. Packaged: the frozen binary itself
-  (``sys.executable``, the copy in ``runtime/<version>/``, never the moving ``current``).
+  (``sys.executable``: on macOS the fixed ``runtime/active/python-backend``, elsewhere the
+  copy in ``runtime/<version>/``; never resolved through the ``current`` pointer).
   Dev: the shim ``backend/bin/python-backend``, which runs the same entry point
   (``desktop_main.py``) with the checkout's venv.
 - ``python_argv()`` — the argv prefix that runs a Python script / ``-m`` / ``-c``:

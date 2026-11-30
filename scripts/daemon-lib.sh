@@ -19,11 +19,13 @@ GUI_TARGET="gui/$(id -u)/${DAEMON_LABEL}"
 # Build output: onedir bundle (directory containing executable + libs)
 BACKEND_BUNDLE_DIR="${DESKTOP_DIR}/src-tauri/binaries/python-backend-aarch64-apple-darwin"
 BACKEND_BINARY="${BACKEND_BUNDLE_DIR}/python-backend"
-# The versioned runtime the launchd wrapper runs (design 2026-10-24-swarmai-usable-by-anyone
-# §3.1): the same place the app's own deploy writes, so dev and release share one path.
+# The runtime the launchd wrapper runs (design 2026-10-24-swarmai-usable-by-anyone §3.1):
+# the fixed dir runtime/active/ the app's own deploy renames each version into (design
+# 2026-11-30-macos-backend-identity D1: macOS keeps a privacy grant under the executable's
+# path), so dev and release builds run from one path and share the grant.
 RUNTIME_ROOT="${HOME}/.swarm-ai/runtime"
 _APP_VERSION="$(grep -m1 '"version"' "${PROJECT_ROOT:-.}/desktop/src-tauri/tauri.conf.json" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo 0.0.0)"
-DAEMON_DIR="${RUNTIME_ROOT}/${_APP_VERSION}"
+DAEMON_DIR="${RUNTIME_ROOT}/active"
 DAEMON_BINARY="${DAEMON_DIR}/python-backend"
 DAEMON_VERSION_FILE="${DAEMON_DIR}/.version"
 
@@ -120,7 +122,18 @@ _deploy_daemon_binary() {
         return 1
     fi
 
-    mkdir -p "$DAEMON_DIR"
+    # The wrapper first, before the bundle moves: an older wrapper starts
+    # runtime/<current>/ and would find nothing once the bundle is in runtime/active/;
+    # this one starts active/ and falls back to runtime/<current>/, so it fits both.
+    local wrapper_src="$DESKTOP_DIR/resources/daemon/swarmai_backend.sh"
+    local wrapper_dst="$HOME/.swarm-ai/swarmai_backend.sh"
+    if [ -f "$wrapper_src" ]; then
+        mkdir -p "$(dirname "$wrapper_dst")" && cp -f "$wrapper_src" "$wrapper_dst" && chmod +x "$wrapper_dst" || \
+            { _err "Deploying the wrapper to $wrapper_dst failed"; return 1; }
+        _ok "Wrapper script deployed"
+    fi
+
+    mkdir -p "$RUNTIME_ROOT"
 
     # Deploy onedir bundle via rsync (fast incremental sync).
     # Exclude resources/ and .version from --delete: they live in $DAEMON_DIR
@@ -146,13 +159,24 @@ _deploy_daemon_binary() {
     #   2. the exact deploy sync below, into $stage.
     #   3. two renames: live → .prev, stage → live. .prev is kept as a rollback
     #      copy (and so a process whose cwd/open files are in it keeps working)
-    #      and removed at the start of the next deploy.
+    #      and removed at the start of the next deploy (or by the app's next switch,
+    #      which keeps only runtime/active/ and runtime/previous/).
     [ -n "${DAEMON_DIR:-}" ] || { _err "DAEMON_DIR is not set"; return 1; }
     local _stage="${DAEMON_DIR}.next" _prev="${DAEMON_DIR}.prev"
     rm -rf "$_stage" "$_prev"
-    if [ -d "$DAEMON_DIR" ]; then
-        rsync -a --link-dest="$DAEMON_DIR/" "$DAEMON_DIR/" "$_stage/" || {
-            rm -rf "$_stage"; _err "Staging a copy of $DAEMON_DIR failed — live daemon untouched"; return 1
+    # An install from before runtime/active/ runs runtime/<current>/: clone that one, so
+    # the first active/ already has its resources/ and .version.
+    local _seed="$DAEMON_DIR" _cur=""
+    if [ ! -d "$_seed" ] && [ -f "$RUNTIME_ROOT/current" ]; then
+        _cur="$(head -n 1 "$RUNTIME_ROOT/current" | tr -d '[:space:]')"
+        case "$_cur" in
+            ""|.*|*/*|active|previous|current|failed) ;;
+            *) [ -d "$RUNTIME_ROOT/$_cur" ] && _seed="$RUNTIME_ROOT/$_cur" ;;
+        esac
+    fi
+    if [ -d "$_seed" ]; then
+        rsync -a --link-dest="$_seed/" "$_seed/" "$_stage/" || {
+            rm -rf "$_stage"; _err "Staging a copy of $_seed failed — live daemon untouched"; return 1
         }
     else
         mkdir -p "$_stage" || { _err "Creating $_stage failed"; return 1; }
@@ -175,13 +199,9 @@ _deploy_daemon_binary() {
         return 1
     fi
     _ok "Daemon bundle deployed: $(du -sh "$DAEMON_DIR" | cut -f1)"
-    # point the runtime's `current` at this version (tmp + rename), keeping the old one
-    # as `previous` — the same pointer files the app's deploy writes
-    local _old_current=""
-    [ -f "$RUNTIME_ROOT/current" ] && _old_current="$(head -n 1 "$RUNTIME_ROOT/current" | tr -d '[:space:]')"
-    if [ -n "$_old_current" ] && [ "$_old_current" != "$_APP_VERSION" ]; then
-        printf '%s' "$_old_current" > "$RUNTIME_ROOT/previous.tmp" && mv "$RUNTIME_ROOT/previous.tmp" "$RUNTIME_ROOT/previous"
-    fi
+    # `current` names the version in active/ (tmp + rename), as the app's deploy writes it.
+    # The app's rollback copy runtime/previous/ is left alone: this deploy's own rollback
+    # copy is active.prev.
     printf '%s' "$_APP_VERSION" > "$RUNTIME_ROOT/current.tmp" && mv "$RUNTIME_ROOT/current.tmp" "$RUNTIME_ROOT/current" || \
         { _err "Writing $RUNTIME_ROOT/current failed"; return 1; }
 
@@ -204,15 +224,8 @@ _deploy_daemon_binary() {
         _ok "Resources deployed"
     fi
 
-    # Deploy wrapper script + plist (keeps daemon infrastructure in sync with source)
-    local wrapper_src="$DESKTOP_DIR/resources/daemon/swarmai_backend.sh"
-    local wrapper_dst="$HOME/.swarm-ai/swarmai_backend.sh"
-    if [ -f "$wrapper_src" ]; then
-        cp -f "$wrapper_src" "$wrapper_dst" && chmod +x "$wrapper_dst" || \
-            { _err "Deploying the wrapper to $wrapper_dst failed"; return 1; }
-        _ok "Wrapper script deployed"
-    fi
-
+    # Deploy the plist (keeps daemon infrastructure in sync with source; the wrapper went
+    # first, above)
     local plist_template="$DESKTOP_DIR/resources/daemon/com.swarmai.backend.plist.template"
     local plist_dst="$HOME/Library/LaunchAgents/${DAEMON_LABEL}.plist"
     _DAEMON_PLIST_CHANGED=0

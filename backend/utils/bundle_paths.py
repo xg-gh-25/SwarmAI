@@ -24,10 +24,12 @@ logger = logging.getLogger(__name__)
 
 
 def _get_deployed_daemon_resources() -> Path:
-    """Canonical deployed-daemon resources dir: ``<app_data>/daemon/resources``.
+    """Canonical deployed-daemon resources dir: ``resources/`` of the dir the daemon runs
+    (``utils.runtime_paths.current_backend_dir``: ``runtime/active/``, else
+    ``runtime/<current>/``, else the legacy ``<app_data>/daemon/``).
 
-    This is the single authoritative location the daemon is deployed to (see
-    ``scripts/daemon-lib.sh`` DAEMON_DIR). Used as a last-resort candidate so a
+    This is the location the app and ``scripts/daemon-lib.sh`` (DAEMON_DIR) deploy
+    the daemon to. Used as a last-resort candidate so a
     frozen binary still finds resources even when ``sys.executable`` /
     ``__file__`` resolve to a stale build-output path (PyInstaller bakes the
     build-time source path into ``__file__``, and the build-output binary under
@@ -51,7 +53,7 @@ def _get_tauri_bundle_resource_candidates(exe_dir: Path) -> list[Path]:
         List of candidate paths to check, in priority order
     """
     return [
-        # Daemon mode: resources/ next to the binary (~/.swarm-ai/daemon/resources/)
+        # Daemon mode: resources/ next to the binary (~/.swarm-ai/runtime/active/resources/)
         exe_dir / "resources",
         # macOS .app bundle: Contents/MacOS/../Resources/_up_/resources/
         exe_dir.parent / "Resources" / "_up_" / "resources",

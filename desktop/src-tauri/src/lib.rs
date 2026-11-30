@@ -1550,15 +1550,19 @@ async fn sync_daemon_version(app: &tauri::AppHandle, app_version: &str) -> Resul
     if let Some(pid) = daemon_pid {
         println!("[Tauri] Captured daemon PID {} before bootout", pid);
     }
-    // A new build of the same version is deployed into the very dir the old process
-    // loaded from, and the backend re-opens its files by path (see Step 3): it may only
-    // be replaced once that process is known to be gone. With no PID to watch, leave it.
-    // Judged by the target dir, not the reported version: a hung daemon reports no
-    // version at all and is the one most likely to survive SIGKILL.
+    // The deploy below replaces the files at the path the old process loaded from, and
+    // the backend re-opens its files by path (see Step 3): they may only be replaced
+    // once that process is known to be gone. With no PID to watch, leave them. With the
+    // fixed path (runtime_deploy::FIXED_PATH) that is every upgrade: the switch renames
+    // the running copy out of runtime/active/ and the new build in. In the version
+    // layout only a new build of the same version lands in the dir the old one runs
+    // from, judged by the target dir, not the reported version: a hung daemon reports
+    // no version at all and is the one most likely to survive SIGKILL.
     let same_version = runtime_deploy::runtime_root().ok()
         .and_then(|r| runtime_deploy::current_version(&r))
         .as_deref() == Some(app_version);
-    if same_version && daemon_pid.is_none() {
+    let replaces_running = runtime_deploy::FIXED_PATH || same_version;
+    if replaces_running && daemon_pid.is_none() {
         return Err("A backend outside launchd is using the port, so the new build was \
                     not installed. Stop that backend, then restart SwarmAI.".to_string());
     }
@@ -1621,9 +1625,9 @@ async fn sync_daemon_version(app: &tauri::AppHandle, app_version: &str) -> Resul
                         break;
                     }
                 }
-                if !reaped && same_version {
-                    // the old process still runs from the dir a same-version deploy
-                    // would replace: put it back under launchd and stop here
+                if !reaped && replaces_running {
+                    // the old process still runs from the files the deploy would
+                    // replace: put it back under launchd and stop here
                     let _ = std::process::Command::new("launchctl")
                         .args(["bootstrap", &gui_target, &plist_path])
                         .output();
@@ -1642,17 +1646,20 @@ async fn sync_daemon_version(app: &tauri::AppHandle, app_version: &str) -> Resul
         tokio::time::sleep(tokio::time::Duration::from_secs(3)).await;
     }
 
-    // Step 4: Deploy the new version into the versioned runtime and switch `current`
-    // (the old version stays as `previous` for rollback; a new build of the same
-    // version keeps the running copy as `<version>.app-prev`, see runtime_deploy::deploy).
-    // The daemon is booted out from here on: a failure to deploy must still bootstrap
-    // it again. A failed copy or swap leaves `current` on the old copy; only a failure
-    // after the swap (writing a pointer file) leaves the new build there unverified.
+    // Step 4: Copy the new launchd wrapper, then deploy the new version and switch it
+    // into runtime/active/ (the running copy becomes runtime/previous/ for rollback; a
+    // new build of the same version keeps it as `<version>.app-prev`, see
+    // runtime_deploy::switch_current). The wrapper goes first: the old one starts
+    // runtime/<current>/, which the switch moves away. The daemon is booted out from
+    // here on: a failure to deploy must still bootstrap it again. A failed copy or swap
+    // leaves the old copy in active/; only a failure after the swap (writing `current`)
+    // leaves the new build there unverified.
     let deployed = (|| -> Result<_, String> {
         let bundle_base = app.path().resource_dir()
             .map_err(|e| format!("Failed to get resource dir: {}", e))?;
         let runtime_root = runtime_deploy::runtime_root().map_err(|e| e.to_string())?;
         let previous_current = runtime_deploy::current_version(&runtime_root);
+        install_daemon_wrapper(&bundle_base, std::path::Path::new(&home))?;
         let target_binary = deploy_bundled_runtime(app)?;
         Ok((bundle_base, runtime_root, previous_current, target_binary))
     })();
@@ -1703,13 +1710,13 @@ async fn sync_daemon_version(app: &tauri::AppHandle, app_version: &str) -> Resul
         );
     }
 
-    // Rollback: point `current` back at the previous runtime (or, when the old daemon
-    // ran from the legacy ~/.swarm-ai/daemon deploy, drop `current` so the wrapper uses
-    // it again), then bootstrap so a daemon is at least running.
+    // Rollback: put the previous runtime back into active/ (or, when the old daemon ran
+    // from the legacy ~/.swarm-ai/daemon deploy, drop the runtime so the wrapper uses it
+    // again), then bootstrap so a daemon is at least running.
     let rolled = match previous_current {
         Some(_) => runtime_deploy::rollback(&runtime_root).map(|v| v.to_string())
             .map_err(|e| e.to_string()),
-        None => std::fs::remove_file(runtime_root.join("current"))
+        None => runtime_deploy::drop_current(&runtime_root)
             .map(|_| "legacy".to_string()).map_err(|e| e.to_string()),
     };
     println!("[Tauri] Rolling back the backend runtime: {:?}", rolled);
@@ -1729,17 +1736,21 @@ async fn sync_daemon_version(app: &tauri::AppHandle, app_version: &str) -> Resul
 }
 
 
-/// Deploy the installer's bundled backend into the versioned runtime and make it
-/// `current` (design 2026-10-24-swarmai-usable-by-anyone §3.1; src/runtime_deploy.rs).
-/// Returns the executable the daemon / subprocess starts. Err when the app carries no
-/// backend (a dev build: the caller then looks for one deployed by dev tooling).
+/// Deploy the installer's bundled backend into the runtime and make it the one the
+/// daemon starts: on macOS renamed into the fixed runtime/active/, elsewhere
+/// runtime/<version>/ named by `current` (runtime_deploy::FIXED_PATH; design
+/// 2026-11-30-macos-backend-identity D1, src/runtime_deploy.rs). Returns the executable
+/// the daemon / subprocess starts. Err when the app carries no backend (a dev build: the
+/// caller then looks for one deployed by dev tooling). Only when no backend runs from
+/// the runtime: the backend re-opens its files by path.
 fn deploy_bundled_runtime(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     let version = app.config().version.clone().unwrap_or_default();
     let resource_dir = app.path().resource_dir()
         .map_err(|e| format!("Failed to get resource dir: {}", e))?;
     let root = runtime_deploy::runtime_root().map_err(|e| e.to_string())?;
-    let dir = runtime_deploy::deploy(&resource_dir, &root, &version).map_err(|e| e.to_string())?;
-    runtime_deploy::switch_current(&root, &version).map_err(|e| e.to_string())?;
+    let exe = runtime_deploy::install(&resource_dir, &root, &version, runtime_deploy::FIXED_PATH)
+        .map_err(|e| e.to_string())?;
+    let dir = exe.parent().map(std::path::Path::to_path_buf).unwrap_or_else(|| root.clone());
     #[cfg(target_os = "macos")]
     {
         // a copy keeps the installer's quarantine attribute; launchd-started binaries
@@ -1748,11 +1759,43 @@ fn deploy_bundled_runtime(app: &tauri::AppHandle) -> Result<std::path::PathBuf, 
             .args(["-dr", "com.apple.quarantine"]).arg(&dir).output();
     }
     println!("[Tauri] Backend runtime {} deployed at {:?}", version, dir);
-    Ok(dir.join(runtime_deploy::exe_name()))
+    Ok(exe)
 }
 
-/// The executable the backend runs from: the runtime's `current`, else the legacy
-/// `~/.swarm-ai/daemon` deploy (dev tooling before it moved to the runtime).
+/// Copy the bundled launchd wrapper to `~/.swarm-ai/swarmai_backend.sh` (tmp + rename,
+/// so a bash already reading the old file keeps it). Called BEFORE the runtime is
+/// switched or migrated: the old wrapper starts runtime/<current>/, which the switch
+/// into runtime/active/ moves away, so a launchd restart in between would find no
+/// backend; the new one starts runtime/active/ and falls back to runtime/<current>/, so
+/// it fits both layouts. Err only when the bundle has no wrapper and none is installed.
+#[cfg(target_os = "macos")]
+fn install_daemon_wrapper(bundle_base: &std::path::Path, home_path: &std::path::Path) -> Result<(), String> {
+    let wrapper_dest = home_path.join(".swarm-ai").join("swarmai_backend.sh");
+    let wrapper_src = bundle_base.join("daemon").join("swarmai_backend.sh");
+    if wrapper_src.exists() {
+        if let Some(parent) = wrapper_dest.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create {:?}: {}", parent, e))?;
+        }
+        atomic_install(&wrapper_src, &wrapper_dest, 0o755)
+            .map_err(|e| format!("Failed to copy wrapper: {}", e))?;
+    } else if !wrapper_dest.exists() {
+        return Err(format!(
+            "Wrapper script not found in bundle ({:?}) or at dest ({:?})",
+            wrapper_src, wrapper_dest
+        ));
+    }
+    // Clear quarantine (macOS Gatekeeper blocks quarantined scripts via launchd)
+    let _ = std::process::Command::new("xattr")
+        .args(["-d", "com.apple.quarantine"])
+        .arg(&wrapper_dest)
+        .output();
+    Ok(())
+}
+
+/// The executable the backend runs from: the runtime's (runtime_deploy::current_exe:
+/// active/, else <current>/), else the legacy `~/.swarm-ai/daemon` deploy (dev tooling
+/// before it moved to the runtime).
 fn deployed_backend_exe() -> Option<std::path::PathBuf> {
     if let Ok(root) = runtime_deploy::runtime_root() {
         if let Some(exe) = runtime_deploy::current_exe(&root) {
@@ -1920,8 +1963,10 @@ fn write_daemon_plist_from_bundle(bundle_base: &std::path::Path, home: &str) -> 
 /// only when the runtime needs it, and ensures launchd has the daemon loaded.
 ///
 /// Steps:
-/// 1. Deploy the bundled backend into `~/.swarm-ai/runtime/<version>/` when needed
-/// 2. Copy `swarmai_backend.sh` wrapper from app resources to `~/.swarm-ai/`
+/// 1. Copy `swarmai_backend.sh` wrapper from app resources to `~/.swarm-ai/` (first:
+///    `install_daemon_wrapper` says why)
+/// 2. Deploy the bundled backend into `~/.swarm-ai/runtime/active/` when needed; else
+///    move an install from before the fixed path into it (`migrate_to_active`)
 /// 3. Generate plist from template (substitute HOME, LOG_DIR, WRAPPER_PATH)
 /// 4. Write plist to `~/Library/LaunchAgents/com.swarmai.backend.plist`
 /// 5. `launchctl bootstrap gui/<uid> <plist_path>`
@@ -1951,11 +1996,15 @@ fn auto_install_daemon(app: &tauri::AppHandle) -> Result<(), String> {
     std::fs::create_dir_all(&launch_agents)
         .map_err(|e| format!("Failed to create LaunchAgents dir: {}", e))?;
 
-    // Step 1: Deploy the bundled backend into the versioned runtime
-    // (~/.swarm-ai/runtime/<version>/, `current` → it). A dev app without a bundled
-    // backend uses what dev tooling deployed.
     let bundle_base = app.path().resource_dir()
         .map_err(|e| format!("Failed to get resource dir: {}", e))?;
+
+    // Step 1: the wrapper launchd runs, before the runtime changes layout
+    install_daemon_wrapper(&bundle_base, home_path)?;
+
+    // Step 2: Deploy the bundled backend into the runtime (~/.swarm-ai/runtime/active/,
+    // `current` names it). A dev app without a bundled backend uses what dev tooling
+    // deployed.
     if bundle_base.join("python-backend").join(runtime_deploy::exe_name()).exists() {
         let root = runtime_deploy::runtime_root().map_err(|e| e.to_string())?;
         let version = app.config().version.clone().unwrap_or_default();
@@ -1967,6 +2016,16 @@ fn auto_install_daemon(app: &tauri::AppHandle) -> Result<(), String> {
             deploy_bundled_runtime(app)?;
         } else {
             println!("[Tauri] The runtime already has this build (or rejected it) — keeping it");
+            // the first start after an update from before the fixed path: no daemon runs
+            // from the runtime now, so its copy moves into runtime/active/. On failure the
+            // wrapper still starts runtime/<current>/.
+            if runtime_deploy::FIXED_PATH {
+                match runtime_deploy::migrate_to_active(&root) {
+                    Ok(true) => println!("[Tauri] Moved the backend runtime into {:?}", root.join("active")),
+                    Ok(false) => {}
+                    Err(e) => println!("[Tauri] Backend runtime not moved into active/ (still starts from runtime/<current>/): {}", e),
+                }
+            }
         }
     } else if let Some(exe) = deployed_backend_exe() {
         println!("[Tauri] No bundled backend — using the deployed one at {:?}", exe);
@@ -1978,33 +2037,7 @@ fn auto_install_daemon(app: &tauri::AppHandle) -> Result<(), String> {
         ));
     }
 
-    // Step 2: Deploy wrapper script from bundled resources → ~/.swarm-ai/swarmai_backend.sh
-    let wrapper_dest = home_path.join(".swarm-ai").join("swarmai_backend.sh");
-    let wrapper_src = bundle_base.join("daemon").join("swarmai_backend.sh");
-
-    if wrapper_src.exists() {
-        std::fs::copy(&wrapper_src, &wrapper_dest)
-            .map_err(|e| format!("Failed to copy wrapper: {}", e))?;
-    } else if !wrapper_dest.exists() {
-        return Err(format!(
-            "Wrapper script not found in bundle ({:?}) or at dest ({:?})",
-            wrapper_src, wrapper_dest
-        ));
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&wrapper_dest, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("Failed to chmod wrapper: {}", e))?;
-    }
-
-    // Clear quarantine (macOS Gatekeeper blocks quarantined scripts via launchd)
-    // -r: recursive, clears quarantine on all files in the onedir bundle
-    let _ = std::process::Command::new("xattr")
-        .args(["-dr", "com.apple.quarantine"])
-        .arg(&wrapper_dest)
-        .output();
+    // Clear quarantine on the runtime (-r: every file of the onedir bundle)
     if let Ok(root) = runtime_deploy::runtime_root() {
         let _ = std::process::Command::new("xattr")
             .args(["-dr", "com.apple.quarantine"])

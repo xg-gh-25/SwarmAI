@@ -7,8 +7,10 @@
 //! macOS TCC grants Screen-Recording to the *responsible* process, and a child
 //! process inherits its parent's responsible process. The daemon is launched by
 //! launchd, not by this app, so the agent's chain (python-backend → bundled
-//! `claude` → shell → screencapture) is attributed to `python-backend` and is
-//! denied. Anything this app spawns — this command, or a child started with
+//! `claude` → shell → screencapture) is attributed to `python-backend`, the daemon
+//! executable at the fixed path `~/.swarm-ai/runtime/active/python-backend`
+//! (runtime_deploy.rs; macOS keys its grants on that path and the signature's
+//! designated requirement), and is denied. Anything this app spawns — this command, or a child started with
 //! `std::process::Command` / the integrated-terminal PTY — is attributed to
 //! SwarmAI.app, which holds the grant. Measured with
 //! `responsibility_get_pid_responsible_for_pid`: a terminal shell spawned here

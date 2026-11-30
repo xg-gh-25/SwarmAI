@@ -14,9 +14,12 @@
 #   C3  G2 manifest: install-manifest.json lists every required file + sha256, all match
 #   C4  backend bundle present (python-backend/python-backend[.exe])
 #   C5  backend binary architecture matches this host
-#   C6  macOS: backend binary carries at least an ad-hoc code signature
-#   C7  deploy the backend the way the app does (src-tauri/src/runtime_deploy.rs): runtime/<version>/
-#       + resources/, pointer file `current`, macOS quarantine cleared on the runtime
+#   C6  macOS: backend binary carries at least an ad-hoc code signature; when
+#       $SWARMAI_SIGNING_IDENTITY names a real identity, its designated requirement is not a
+#       bare cdhash and its identifier is com.swarmai.backend (the grant survives an update)
+#   C7  deploy the backend the way the app does (src-tauri/src/runtime_deploy.rs): staged in
+#       runtime/<version>/ + resources/, on macOS renamed into the fixed runtime/active/ (the
+#       path C8, C9, C14, C15 start), pointer file `current`, macOS quarantine cleared
 #   C8  the backend starts the way the app starts it (macOS launchd, Linux/Windows a subprocess);
 #       /health answers "healthy" within the app's own cold-start wait (300s)
 #   C9  the bundled Claude CLI runs (`--version`), started the same way
@@ -431,13 +434,30 @@ elif command -v file >/dev/null 2>&1; then
 else
     result SKIP C5 "no 'file' tool to read the binary's architecture"
 fi
+# C6: the backend binary's code signature (macOS; the identity check is in the header)
 if [ -z "$BIN" ]; then
     result SKIP C6 "no backend binary"
 elif [ "$OS" = macos ]; then
-    if codesign -v "$BIN" >/dev/null 2>&1; then
-        result PASS C6 "backend binary has a valid (at least ad-hoc) signature"
-    else
+    # With a real signing identity (desktop/scripts/macos-signing.sh, read from the same
+    # variable) the backend must be signed with it and the fixed identifier: a bare cdhash
+    # requirement changes with every build and macOS asks for every privacy grant again.
+    # The identifier is spelled out here: this script runs without the repository.
+    SIGN_IDENTITY="${SWARMAI_SIGNING_IDENTITY:-}"
+    if ! codesign -v "$BIN" >/dev/null 2>&1; then
         result FAIL C6 "backend binary has no valid code signature (arm64 needs at least ad-hoc)"
+    elif [ -n "$SIGN_IDENTITY" ] && [ "$SIGN_IDENTITY" != "-" ]; then
+        req="$(codesign -d -r- "$BIN" 2>&1 | sed -n 's/^#* *designated => //p' | head -n 1)"
+        ident="$(codesign -dv "$BIN" 2>&1 | sed -n 's/^Identifier=//p' | head -n 1)"
+        case "$req" in
+            ""|cdhash*) result FAIL C6 "SWARMAI_SIGNING_IDENTITY is set but the backend's designated requirement is '${req:-none}' (ad-hoc: every update asks for the privacy grants again)" ;;
+            *) if [ "$ident" = "com.swarmai.backend" ]; then
+                   result PASS C6 "backend binary is signed as com.swarmai.backend: $(printf '%s' "$req" | cut -c1-120)"
+               else
+                   result FAIL C6 "backend binary is signed as '$ident', not com.swarmai.backend"
+               fi ;;
+        esac
+    else
+        result PASS C6 "backend binary has a valid (at least ad-hoc) signature"
     fi
 else
     result SKIP C6 "no code signature requirement on $OS (first release is unsigned)"
@@ -445,32 +465,39 @@ fi
 
 # ---------------------------------------------------------------------------
 # C7: deploy the way the app does (src-tauri/src/runtime_deploy.rs): runtime/<version>/ with the
-# backend and resources/, the pointer file `current` (a file, not a link), and on macOS the
-# quarantine attribute cleared on the runtime (the app runs `xattr -dr com.apple.quarantine`)
+# backend and resources/, on macOS then renamed into the fixed runtime/active/ (the one path the
+# daemon runs there; Windows and Linux run runtime/<version>/), the pointer file `current` (a
+# file, not a link), and on macOS the quarantine attribute cleared on the runtime (the app runs
+# `xattr -dr com.apple.quarantine`). $RT is the dir the later checks start the backend from.
 # ---------------------------------------------------------------------------
 if [ "$OS" = windows ]; then RT_ROOT="$TEST_LOCALAPPDATA/SwarmAI/runtime"
 else RT_ROOT="$TEST_HOME/.swarm-ai/runtime"; fi
-RT="$RT_ROOT/$VERSION"
+STAGED="$RT_ROOT/$VERSION"
+RT="$STAGED"; [ "$OS" = macos ] && RT="$RT_ROOT/active"
 DEPLOYED=0
 copy_tree() { if [ "$OS" = macos ]; then ditto "$1" "$2"; else mkdir -p "$2" && cp -R "$1/." "$2/"; fi; }
 if [ -n "$BIN" ]; then
-    mkdir -p "$RT"
-    if copy_tree "$BACKEND_SRC" "$RT"; then
-        mkdir -p "$RT/resources"
+    mkdir -p "$STAGED"
+    if copy_tree "$BACKEND_SRC" "$STAGED"; then
+        mkdir -p "$STAGED/resources"
         if [ -n "$RES" ]; then
             for f in "$RES"/*; do  # the same files runtime_deploy.rs copies
                 [ -f "$f" ] || continue
                 case "$(basename "$f" | tr 'A-Z' 'a-z')" in
                     .*|*.icns|*.exe|*.dll|install-manifest.json) continue ;;
                 esac
-                cp "$f" "$RT/resources/"
+                cp "$f" "$STAGED/resources/"
             done
         fi
-        printf '%s' "$VERSION" > "$RT/.version"
-        printf '%s' "$VERSION" > "$RT_ROOT/current"
-        [ "$OS" = macos ] && xattr -dr com.apple.quarantine "$RT" 2>/dev/null
-        DEPLOYED=1
-        result PASS C7 "deployed to runtime/$VERSION (+ resources/, current = $VERSION)"
+        printf '%s' "$VERSION" > "$STAGED/.version"
+        if [ "$RT" = "$STAGED" ] || mv "$STAGED" "$RT"; then
+            printf '%s' "$VERSION" > "$RT_ROOT/current"
+            [ "$OS" = macos ] && xattr -dr com.apple.quarantine "$RT" 2>/dev/null
+            DEPLOYED=1
+            result PASS C7 "deployed to runtime/${RT##*/} (+ resources/, current = $VERSION)"
+        else
+            result FAIL C7 "renaming runtime/$VERSION into runtime/active failed"
+        fi
     else
         result FAIL C7 "copying the backend into runtime/$VERSION failed"
     fi

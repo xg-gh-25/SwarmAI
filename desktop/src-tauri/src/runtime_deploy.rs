@@ -1,45 +1,81 @@
-//! Versioned backend runtime: deploy the installer's bundled backend to
-//! `<runtime root>/<version>/` and point `current` at it (design
-//! docs/design/2026-10-24-swarmai-usable-by-anyone.md §3.1).
+//! Versioned backend runtime: deploy the installer's bundled backend under
+//! `<runtime root>/` and make it the one the daemon starts (design
+//! docs/design/2026-10-24-swarmai-usable-by-anyone.md §3.1; the fixed path on macOS:
+//! docs/design/2026-11-30-macos-backend-identity.md D1).
 //!
 //! The daemon never runs the copy inside the app bundle (an update replaces those
-//! files while the process runs). Every platform uses the same layout:
+//! files while the process runs). Every version is staged and checked in its own
+//! `<version>/` dir; where it then runs from depends on the layout the caller picks:
 //!
 //! ```text
 //! <root>/                     macOS/Linux ~/.swarm-ai/runtime, Windows %LOCALAPPDATA%\SwarmAI\runtime
 //!   <version>/                python-backend[.exe], _internal/, resources/, .version, .deployed
 //!   current                   text file: the version the daemon starts
-//!   previous                  text file: the one rollback version
 //!   failed                    text file: the marker of the last build rolled back from
+//! macOS (`FIXED_PATH`, `switch_current`): the daemon always runs one path
+//!   active/                   the running version, renamed in from <version>/
+//!   previous/                 the one rollback copy; previous/.slot names its version
+//! Windows, Linux (`switch_pointer`): the daemon runs <version>/ itself
+//!   previous                  text file: the one rollback version
 //! ```
 //!
+//! Why one path on macOS: macOS keeps a bare executable's privacy grant (Desktop,
+//! Documents, ...) under its path plus its designated requirement. A path with the
+//! version in it is new on every release, so every update asked the user again. The
+//! slots are renamed, never symlinked: TCC sees the real path. Windows and Linux have
+//! no TCC, and Windows cannot rename a directory that holds a running executable or a
+//! loaded DLL, so they keep the version dir; the slot functions themselves do not
+//! depend on the platform and are tested on every one.
+//!
+//! - `install` is what the app calls: `migrate_to_active` (slots only), `deploy`, then
+//!   `switch_current` or `switch_pointer`; it returns the executable the daemon starts.
 //! - `deploy` copies `<resource_dir>/python-backend` (and the resource files the backend
 //!   reads, into `resources/`) into a staging dir, checks every backend file against the
-//!   installer's `install-manifest.json` (sha256), then renames it into place. A version
-//!   dir whose `.deployed` marker names the same manifest is reused as is.
-//! - `switch_current` writes `current` atomically (tmp + rename), moves the old value to
-//!   `previous`, and prunes every other version dir.
-//! - `rollback` points `current` back at `previous` and records the build it left in
-//!   `failed`, which is then not deployed again by itself (`bundle_failed_before`).
+//!   installer's `install-manifest.json` (sha256), then renames it into `<version>/`. A
+//!   copy whose `.deployed` marker names the same manifest (in `<version>/`, `active/` or
+//!   `previous/`) is reused as is.
+//! - `switch_current` renames the running copy from `active/` to `previous/` (the old
+//!   `previous/` is dropped) and the new version into `active/`, writes `current`, and
+//!   removes every other dir that does not start with a dot (other versions, and dev
+//!   tooling's `active.prev` rollback copy). A copy that is broken, or the same version rebuilt
+//!   without a manifest, is replaced instead, so it never displaces the real `previous/`.
+//!   A same-version rebuild keeps the running copy under the name `<version>.app-prev`.
+//! - `switch_pointer` writes `current` atomically (tmp + rename), moves the old value to
+//!   the `previous` file, and prunes every other version dir.
+//! - `migrate_to_active` moves an install from before the slots (only `<version>/` dirs
+//!   and the `current` / `previous` files) into `active/` and `previous/`. Only where no
+//!   daemon runs from those dirs: the backend re-opens its own files by path.
+//! - `rollback` swaps `previous/` back into `active/` (the version layout: points
+//!   `current` at `previous`) and records the build it left in `failed`, which is then
+//!   not deployed again by itself (`bundle_failed_before`). `drop_current` hands the
+//!   daemon back to the legacy `~/.swarm-ai/daemon/`.
 //! - `bundle_needs_deploy` is the cold-start decision; `bundled_build_differs` the
 //!   same-version half of the upgrade decision.
 //!
 //! Pointer files, not symlinks: the same on Windows (no symlink privilege needed) and
 //! readable from the launchd wrapper with one `cat`.
 //!
-//! - `bundled_build_differs` tells a same-version rebuild of the app (a new manifest)
-//!   from the build the runtime already runs. Deploying such a build over the running
-//!   version moves the running copy to `<version>.app-prev` and makes that `previous`,
-//!   so a failed upgrade still has a copy to roll back to.
-//!
-//! Public: `runtime_root`, `exe_name`, `deploy`, `switch_current`, `rollback`,
-//! `current_version`, `current_exe`, `bundled_build_differs`, `bundle_needs_deploy`,
-//! `bundle_failed_before`, `clear_failed`, `RuntimeError`.
+//! Public: `FIXED_PATH`, `runtime_root`, `exe_name`, `install`, `deploy`, `switch_current`,
+//! `switch_pointer`, `migrate_to_active`, `rollback`, `drop_current`, `current_version`,
+//! `current_exe`, `bundled_build_differs`, `bundle_needs_deploy`, `bundle_failed_before`,
+//! `clear_failed`, `RuntimeError`.
 
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+
+/// Whether this platform runs the backend from the fixed `active/` slot (see the module
+/// docs). The one place the layout is chosen; `install` takes it as an argument so both
+/// layouts are tested everywhere.
+pub const FIXED_PATH: bool = cfg!(target_os = "macos");
+
+const ACTIVE: &str = "active";
+const PREVIOUS: &str = "previous";
+/// The file inside a slot dir that names the version it holds.
+const SLOT: &str = ".slot";
+/// Names in the runtime root that are not versions.
+const RESERVED: [&str; 4] = [ACTIVE, PREVIOUS, "current", "failed"];
 
 #[derive(Debug)]
 pub struct RuntimeError(pub String);
@@ -79,7 +115,7 @@ pub fn runtime_root() -> Result<PathBuf> {
 }
 
 fn valid_version(v: &str) -> bool {
-    !v.is_empty() && v.len() <= 64 && !v.starts_with('.')
+    !v.is_empty() && v.len() <= 64 && !v.starts_with('.') && !RESERVED.contains(&v)
         && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'))
 }
 
@@ -133,6 +169,16 @@ fn read_pointer(path: &Path) -> Option<String> {
     valid_version(&v).then_some(v)
 }
 
+/// Remove a file, a symlink or a dir tree; a missing path is not an error.
+fn remove_path(p: &Path) -> Result<()> {
+    match fs::symlink_metadata(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+        Ok(m) if m.is_dir() => Ok(fs::remove_dir_all(p)?),
+        Ok(_) => Ok(fs::remove_file(p)?),
+    }
+}
+
 /// `(manifest sha256, [(path under python-backend/, sha256)])`, or None for a build
 /// without a manifest (a local dev build): then only the executable is required.
 fn manifest(resource_dir: &Path) -> Result<Option<(String, Vec<(String, String)>)>> {
@@ -157,7 +203,46 @@ fn manifest(resource_dir: &Path) -> Result<Option<(String, Vec<(String, String)>
     Ok(Some((digest, files)))
 }
 
-/// Deploy the bundled backend for `version` under `root`; returns the version dir.
+/// The version in `previous/` (its `.slot`), or the `previous` pointer file of the
+/// version layout.
+fn previous_version(root: &Path) -> Option<String> {
+    let p = root.join(PREVIOUS);
+    if p.is_dir() { read_pointer(&p.join(SLOT)) } else { read_pointer(&p) }
+}
+
+/// The dir that holds `version`: `active/` or `previous/` when a slot holds it, else
+/// `<version>/`.
+fn version_dir(root: &Path, version: &str) -> PathBuf {
+    let active = root.join(ACTIVE);
+    if active.join(exe_name()).is_file() && current_version(root).as_deref() == Some(version) {
+        return active;
+    }
+    let prev = root.join(PREVIOUS);
+    if prev.join(exe_name()).is_file() && previous_version(root).as_deref() == Some(version) {
+        return prev;
+    }
+    root.join(version)
+}
+
+/// Deploy `version`, then make it the one the daemon starts; returns its executable.
+/// `fixed` (the caller passes `FIXED_PATH`): an install from before the slots is
+/// moved into them first, and the version is renamed into `active/`. Call it only when
+/// no daemon runs from the runtime: the backend re-opens its own files by path.
+pub fn install(resource_dir: &Path, root: &Path, version: &str, fixed: bool) -> Result<PathBuf> {
+    if fixed {
+        migrate_to_active(root)?;
+    }
+    deploy(resource_dir, root, version)?;
+    if fixed {
+        switch_current(root, version)?;
+    } else {
+        switch_pointer(root, version)?;
+    }
+    current_exe(root)
+        .ok_or_else(|| RuntimeError(format!("{} has no executable after the switch", version)))
+}
+
+/// Deploy the bundled backend for `version` under `root`; returns the dir it is in.
 pub fn deploy(resource_dir: &Path, root: &Path, version: &str) -> Result<PathBuf> {
     if !valid_version(version) {
         return Err(RuntimeError(format!("invalid version {:?}", version)));
@@ -172,12 +257,13 @@ pub fn deploy(resource_dir: &Path, root: &Path, version: &str) -> Result<PathBuf
         Some((digest, _)) => format!("manifest {}", digest),
         None => "no-manifest".to_string(),
     };
-    let dest = root.join(version);
-    if man.is_some() && dest.join(exe_name()).is_file()
-        && fs::read_to_string(dest.join(".deployed")).map(|m| m.trim() == marker).unwrap_or(false)
+    let existing = version_dir(root, version);
+    if man.is_some() && existing.join(exe_name()).is_file()
+        && fs::read_to_string(existing.join(".deployed")).map(|m| m.trim() == marker).unwrap_or(false)
     {
-        return Ok(dest);      // this exact build is already deployed
+        return Ok(existing);      // this exact build is already deployed
     }
+    let dest = root.join(version);
     fs::create_dir_all(root)?;
     let staging = root.join(format!(".staging-{}", version));
     if staging.exists() {
@@ -217,11 +303,13 @@ pub fn deploy(resource_dir: &Path, root: &Path, version: &str) -> Result<PathBuf
     }
     fs::write(staging.join(".version"), format!("{} release", version))?;
     fs::write(staging.join(".deployed"), &marker)?;
-    // a new build of the version that runs now keeps the running copy as the rollback
-    // version `<version>.app-prev` (its own name: dev tooling owns `<version>.prev`).
-    // Only for a manifest build over a working copy: a broken dir or a dev build is
-    // replaced as before, so it never displaces the real `previous`.
-    let keep = (man.is_some() && dest.join(exe_name()).is_file()
+    // The version layout runs <version>/ itself: a new build of the version that runs
+    // now keeps the running copy as the rollback version `<version>.app-prev` (its own
+    // name: dev tooling owns `<version>.prev`). Only for a manifest build over a working
+    // copy: a broken dir or a dev build is replaced as before, so it never displaces the
+    // real `previous`. With the slots the running copy is in active/ and
+    // `switch_current` keeps it.
+    let keep = (!root.join(ACTIVE).is_dir() && man.is_some() && dest.join(exe_name()).is_file()
                 && current_version(root).as_deref() == Some(version))
         .then(|| format!("{}.app-prev", version));
     if let Some(k) = &keep {
@@ -237,13 +325,14 @@ pub fn deploy(resource_dir: &Path, root: &Path, version: &str) -> Result<PathBuf
         return Err(e.into());
     }
     if let Some(k) = &keep {
-        write_atomic(&root.join("previous"), k)?;
+        write_atomic(&root.join(PREVIOUS), k)?;
     }
     Ok(dest)
 }
 
 fn marker_of(root: &Path, version: &str) -> Option<String> {
-    fs::read_to_string(root.join(version).join(".deployed")).ok().map(|m| m.trim().to_string())
+    fs::read_to_string(version_dir(root, version).join(".deployed")).ok()
+        .map(|m| m.trim().to_string())
 }
 
 fn bundle_marker(resource_dir: &Path) -> Option<String> {
@@ -324,56 +413,231 @@ pub fn current_version(root: &Path) -> Option<String> {
     read_pointer(&root.join("current"))
 }
 
+/// The executable the daemon starts: `active/<exe>` when the slot holds one, else
+/// `<current>/<exe>` (the version layout, or an install not yet moved into the slots).
+/// The launchd wrapper and `utils/runtime_paths.py` follow the same order.
 pub fn current_exe(root: &Path) -> Option<PathBuf> {
+    let active = root.join(ACTIVE).join(exe_name());
+    if active.is_file() {
+        return Some(active);
+    }
     let exe = root.join(current_version(root)?).join(exe_name());
     exe.is_file().then_some(exe)
 }
 
-/// Point `current` at `version` (already deployed), keep the old one as `previous`,
-/// and remove every other version dir.
-pub fn switch_current(root: &Path, version: &str) -> Result<()> {
-    if !root.join(version).join(exe_name()).is_file() {
-        return Err(RuntimeError(format!("{} is not deployed", version)));
-    }
-    let old = current_version(root);
-    if let Some(o) = old.as_deref().filter(|o| *o != version) {
-        write_atomic(&root.join("previous"), o)?;
-    }
-    write_atomic(&root.join("current"), version)?;
-    let keep = [Some(version.to_string()), read_pointer(&root.join("previous"))];
+/// Remove every dir but `keep`: other versions and dev tooling's `active.prev` (dirs
+/// starting with a dot are staging and left alone).
+fn prune(root: &Path, keep: &[String]) -> Result<()> {
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_string();
-        if entry.file_type()?.is_dir() && !name.starts_with('.')
-            && !keep.iter().flatten().any(|k| *k == name)
-        {
+        if entry.file_type()?.is_dir() && !name.starts_with('.') && !keep.iter().any(|k| *k == name) {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
     Ok(())
 }
 
-/// Point `current` back at `previous`; returns the version now current. The build
-/// rolled back from is recorded in `failed` (`bundle_failed_before`).
+/// The name a copy leaving `active/` is kept under: its `current` value, else the
+/// first word of its `.version` (a dev deploy may not have written `current`).
+fn active_name(root: &Path) -> String {
+    current_version(root)
+        .or_else(|| fs::read_to_string(root.join(ACTIVE).join(".version")).ok()
+            .and_then(|t| t.split_whitespace().next().map(str::to_string))
+            .filter(|v| valid_version(v)))
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// Rename `src` into `active/`. `rotate`: the running copy goes to `previous/` under
+/// that name (the old `previous/` is dropped); None: the running copy is dropped and
+/// `previous/` stays. A failed rename puts the slots back as they were.
+fn install_slot(root: &Path, src: &Path, rotate: Option<&str>) -> Result<()> {
+    let (active, prev, retired) = (root.join(ACTIVE), root.join(PREVIOUS), root.join(".retired"));
+    remove_path(&retired)?;
+    let had_active = active.exists();
+    let rotating = rotate.is_some() && had_active;
+    let mut moved_prev = false;
+    if let (Some(name), true) = (rotate, had_active) {
+        write_atomic(&active.join(SLOT), name)?;
+        if fs::symlink_metadata(&prev).is_ok() {
+            fs::rename(&prev, &retired)?;
+            moved_prev = true;
+        }
+        if let Err(e) = fs::rename(&active, &prev) {
+            if moved_prev {
+                let _ = fs::rename(&retired, &prev);
+            }
+            return Err(e.into());
+        }
+    } else if had_active {
+        fs::rename(&active, &retired)?;
+    }
+    if let Err(e) = fs::rename(src, &active) {
+        if rotating {
+            let _ = fs::rename(&prev, &active);
+            if moved_prev {
+                let _ = fs::rename(&retired, &prev);
+            }
+        } else if had_active {
+            let _ = fs::rename(&retired, &active);
+        }
+        return Err(RuntimeError(format!("moving {} into {}: {}", src.display(), active.display(), e)));
+    }
+    let _ = remove_path(&retired);
+    Ok(())
+}
+
+/// Swap `active/` and `previous/`; the copy leaving `active/` is kept as `name`. A
+/// failed rename puts them back.
+fn swap_slots(root: &Path, name: &str) -> Result<()> {
+    let (active, prev, tmp) = (root.join(ACTIVE), root.join(PREVIOUS), root.join(".swap"));
+    if !active.exists() {
+        return Ok(fs::rename(&prev, &active)?);
+    }
+    remove_path(&tmp)?;
+    write_atomic(&active.join(SLOT), name)?;
+    fs::rename(&active, &tmp)?;
+    if let Err(e) = fs::rename(&prev, &active) {
+        let _ = fs::rename(&tmp, &active);
+        return Err(e.into());
+    }
+    if let Err(e) = fs::rename(&tmp, &prev) {
+        let _ = fs::rename(&active, &prev);
+        let _ = fs::rename(&tmp, &active);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+/// Move an install from before the slots into them: the version `current` names
+/// becomes `active/`, the one the `previous` file names becomes `previous/` (its name in
+/// `previous/.slot`); a `previous` file naming nothing deployed is removed. Returns
+/// whether anything moved. Idempotent. Only where no daemon runs from those dirs.
+pub fn migrate_to_active(root: &Path) -> Result<bool> {
+    let mut moved = false;
+    let prev = root.join(PREVIOUS);
+    if prev.is_file() {
+        let name = read_pointer(&prev)
+            .filter(|p| current_version(root).as_deref() != Some(p.as_str()))
+            .filter(|p| root.join(p).join(exe_name()).is_file());
+        fs::remove_file(&prev)?;
+        if let Some(p) = name {
+            let src = root.join(&p);
+            let r = write_atomic(&src.join(SLOT), &p)
+                .and_then(|_| fs::rename(&src, &prev).map_err(RuntimeError::from));
+            if let Err(e) = r {
+                let _ = write_atomic(&prev, &p);   // as it was
+                return Err(e);
+            }
+            moved = true;
+        }
+    }
+    if !root.join(ACTIVE).is_dir() {
+        if let Some(cur) = current_version(root) {
+            let src = root.join(&cur);
+            if src.join(exe_name()).is_file() {
+                fs::rename(&src, root.join(ACTIVE))?;
+                moved = true;
+            }
+        }
+    }
+    Ok(moved)
+}
+
+/// Make `version` the one in `active/` (the slot layout, see the module docs): the
+/// copy deployed in `<version>/`, or the one in `previous/` (then the two swap). Writes
+/// `current` and prunes every other version dir. Only where no daemon runs from the
+/// runtime: the swap renames the dir the daemon runs from.
+pub fn switch_current(root: &Path, version: &str) -> Result<()> {
+    if !valid_version(version) {
+        return Err(RuntimeError(format!("invalid version {:?}", version)));
+    }
+    migrate_to_active(root)?;
+    let staged = root.join(version);
+    let old = current_version(root);
+    if staged.join(exe_name()).is_file() {
+        let running_ok = root.join(ACTIVE).join(exe_name()).is_file();
+        let same = old.as_deref() == Some(version);
+        let manifest_build = fs::read_to_string(staged.join(".deployed"))
+            .map(|m| m.trim().starts_with("manifest ")).unwrap_or(false);
+        // a broken copy, or the same version rebuilt without a manifest (a dev build),
+        // is replaced: it never displaces the real `previous/`
+        let name = if same { format!("{}.app-prev", version) } else { active_name(root) };
+        install_slot(root, &staged, (running_ok && (!same || manifest_build)).then_some(name.as_str()))?;
+    } else if old.as_deref() == Some(version) && root.join(ACTIVE).join(exe_name()).is_file() {
+        // already running this copy
+    } else if previous_version(root).as_deref() == Some(version)
+        && root.join(PREVIOUS).join(exe_name()).is_file()
+    {
+        swap_slots(root, &active_name(root))?;
+    } else {
+        return Err(RuntimeError(format!("{} is not deployed", version)));
+    }
+    write_atomic(&root.join("current"), version)?;
+    prune(root, &[ACTIVE.to_string(), PREVIOUS.to_string()])
+}
+
+/// The version layout (Windows, Linux): point `current` at `version` (already
+/// deployed), keep the old one as `previous`, and remove every other version dir.
+pub fn switch_pointer(root: &Path, version: &str) -> Result<()> {
+    if !valid_version(version) || !root.join(version).join(exe_name()).is_file() {
+        return Err(RuntimeError(format!("{} is not deployed", version)));
+    }
+    let old = current_version(root);
+    if let Some(o) = old.as_deref().filter(|o| *o != version) {
+        write_atomic(&root.join(PREVIOUS), o)?;
+    }
+    write_atomic(&root.join("current"), version)?;
+    let keep: Vec<String> = [Some(version.to_string()), read_pointer(&root.join(PREVIOUS))]
+        .into_iter().flatten().collect();
+    prune(root, &keep)
+}
+
+/// Put the previous copy back; returns the version now current. The build rolled back
+/// from is recorded in `failed` (`bundle_failed_before`). With the slots, `active/` and
+/// `previous/` swap; in the version layout `current` points at `previous`.
 pub fn rollback(root: &Path) -> Result<String> {
-    let prev = read_pointer(&root.join("previous"))
+    let prev = previous_version(root)
         .ok_or_else(|| RuntimeError("no previous runtime to roll back to".into()))?;
-    if !root.join(&prev).join(exe_name()).is_file() {
+    let slots = root.join(PREVIOUS).is_dir() || root.join(ACTIVE).is_dir();
+    let prev_dir = if slots { root.join(PREVIOUS) } else { root.join(&prev) };
+    if !prev_dir.join(exe_name()).is_file() {
         return Err(RuntimeError(format!("previous runtime {} is gone", prev)));
     }
-    if let Some(cur) = current_version(root) {
-        if let Some(m) = marker_of(root, &cur).filter(|m| m.starts_with("manifest ")) {
-            write_atomic(&root.join("failed"), &m)?;
-        }
-        write_atomic(&root.join("previous"), &cur)?;
+    let cur = current_version(root);
+    if let Some(m) = cur.as_deref().and_then(|c| marker_of(root, c))
+        .filter(|m| m.starts_with("manifest "))
+    {
+        write_atomic(&root.join("failed"), &m)?;
+    }
+    if slots {
+        swap_slots(root, &active_name(root))?;
+    } else if let Some(c) = &cur {
+        write_atomic(&root.join(PREVIOUS), c)?;
     }
     write_atomic(&root.join("current"), &prev)?;
     Ok(prev)
 }
 
+/// No runtime version is current any more, so the launchd wrapper starts the legacy
+/// `~/.swarm-ai/daemon/` again (a failed upgrade from it): the copy in `active/` goes
+/// back to `<version>/` and `current` is removed.
+pub fn drop_current(root: &Path) -> Result<()> {
+    let active = root.join(ACTIVE);
+    if active.is_dir() {
+        match current_version(root).map(|c| root.join(c)).filter(|d| !d.exists()) {
+            Some(d) => fs::rename(&active, d)?,
+            None => fs::remove_dir_all(&active)?,
+        }
+    }
+    remove_path(&root.join("current"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── the version layout (Windows, Linux): the daemon runs <version>/ ────────────
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("swarm-rt-{}-{}", name, std::process::id()));
@@ -406,7 +670,7 @@ mod tests {
         bundle(&res, b"v1", true);
         let d1 = deploy(&res, &root, "1.0.0").unwrap();
         assert!(d1.join(exe_name()).is_file() && d1.join("resources/seed.db").is_file());
-        switch_current(&root, "1.0.0").unwrap();
+        switch_pointer(&root, "1.0.0").unwrap();
         assert_eq!(current_exe(&root).unwrap(), d1.join(exe_name()));
         // same build again: reused, not recopied
         fs::write(d1.join("touched"), b"x").unwrap();
@@ -415,13 +679,13 @@ mod tests {
         // upgrade, then rollback
         bundle(&res, b"v2", true);
         deploy(&res, &root, "2.0.0").unwrap();
-        switch_current(&root, "2.0.0").unwrap();
+        switch_pointer(&root, "2.0.0").unwrap();
         assert_eq!(current_version(&root).as_deref(), Some("2.0.0"));
         assert_eq!(rollback(&root).unwrap(), "1.0.0");
         assert_eq!(current_version(&root).as_deref(), Some("1.0.0"));
         // a third version prunes everything but current + previous
         deploy(&res, &root, "3.0.0").unwrap();
-        switch_current(&root, "3.0.0").unwrap();
+        switch_pointer(&root, "3.0.0").unwrap();
         assert!(root.join("1.0.0").is_dir() && root.join("3.0.0").is_dir());
         assert!(!root.join("2.0.0").exists());
         let _ = fs::remove_dir_all(&base);
@@ -433,7 +697,7 @@ mod tests {
         let (res, root) = (base.join("res"), base.join("runtime"));
         bundle(&res, b"v1", true);
         deploy(&res, &root, "1.0.0").unwrap();
-        switch_current(&root, "1.0.0").unwrap();
+        switch_pointer(&root, "1.0.0").unwrap();
         // the build that is running: nothing to do
         assert!(!bundled_build_differs(&res, &root));
         // the app is rebuilt with the same version: its bundle is a new build
@@ -441,14 +705,14 @@ mod tests {
         assert!(bundled_build_differs(&res, &root));
         // deploying it makes them match again; the running copy stays as the rollback
         deploy(&res, &root, "1.0.0").unwrap();
-        switch_current(&root, "1.0.0").unwrap();
+        switch_pointer(&root, "1.0.0").unwrap();
         assert_eq!(fs::read(root.join("1.0.0").join(exe_name())).unwrap(), b"v1-rebuilt");
         assert!(!bundled_build_differs(&res, &root));
         assert_eq!(rollback(&root).unwrap(), "1.0.0.app-prev");
         assert_eq!(fs::read(root.join("1.0.0.app-prev").join(exe_name())).unwrap(), b"v1");
         // the rolled-back build is not retried on the next launch
         assert!(!bundled_build_differs(&res, &root));
-        switch_current(&root, "1.0.0").unwrap();
+        switch_pointer(&root, "1.0.0").unwrap();
         // a dev deploy (prod.sh) leaves no marker: an app never overwrites it
         fs::remove_file(root.join("1.0.0/.deployed")).unwrap();
         bundle(&res, b"v1-older-app", true);
@@ -470,7 +734,7 @@ mod tests {
         // nothing deployed yet
         assert!(bundle_needs_deploy(&res, &root, "1.0.0"));
         deploy(&res, &root, "1.0.0").unwrap();
-        switch_current(&root, "1.0.0").unwrap();
+        switch_pointer(&root, "1.0.0").unwrap();
         // this exact build runs
         assert!(!bundle_needs_deploy(&res, &root, "1.0.0"));
         // another version is current: the app's version wins
@@ -479,7 +743,7 @@ mod tests {
         bundle(&res, b"v1-rebuilt", true);
         assert!(bundle_needs_deploy(&res, &root, "1.0.0"));
         deploy(&res, &root, "1.0.0").unwrap();
-        switch_current(&root, "1.0.0").unwrap();
+        switch_pointer(&root, "1.0.0").unwrap();
         // it fails verification and is rolled back: not deployed again, not even cold
         assert_eq!(rollback(&root).unwrap(), "1.0.0.app-prev");
         assert!(bundle_failed_before(&res, &root));
@@ -497,7 +761,7 @@ mod tests {
         // a downgrade (another version, not the failed build) is deployed
         assert!(bundle_needs_deploy(&res, &root, "0.9.0"));
         // a dev deploy of the same version (no marker) is left alone
-        switch_current(&root, "1.0.0").unwrap();
+        switch_pointer(&root, "1.0.0").unwrap();
         fs::remove_file(root.join("1.0.0/.deployed")).unwrap();
         assert!(!bundle_needs_deploy(&res, &root, "1.0.0"));
         // a dev build of the app (no manifest) redeploys, as it always did
@@ -516,20 +780,20 @@ mod tests {
         let (res, root) = (base.join("res"), base.join("runtime"));
         bundle(&res, b"old", true);
         deploy(&res, &root, "0.9.0").unwrap();
-        switch_current(&root, "0.9.0").unwrap();
+        switch_pointer(&root, "0.9.0").unwrap();
         bundle(&res, b"v1", true);
         deploy(&res, &root, "1.0.0").unwrap();
-        switch_current(&root, "1.0.0").unwrap();
+        switch_pointer(&root, "1.0.0").unwrap();
         // the running copy lost its executable: a repair deploy replaces it in place
         fs::remove_file(root.join("1.0.0").join(exe_name())).unwrap();
         deploy(&res, &root, "1.0.0").unwrap();
-        switch_current(&root, "1.0.0").unwrap();
+        switch_pointer(&root, "1.0.0").unwrap();
         assert!(!root.join("1.0.0.app-prev").exists());
         assert_eq!(read_pointer(&root.join("previous")).as_deref(), Some("0.9.0"));
         // a build without a manifest redeploys each time; it never rotates `previous`
         fs::remove_file(res.join("install-manifest.json")).unwrap();
         deploy(&res, &root, "1.0.0").unwrap();
-        switch_current(&root, "1.0.0").unwrap();
+        switch_pointer(&root, "1.0.0").unwrap();
         assert!(!root.join("1.0.0.app-prev").exists());
         assert_eq!(read_pointer(&root.join("previous")).as_deref(), Some("0.9.0"));
         assert!(root.join("0.9.0").join(exe_name()).is_file());
@@ -557,8 +821,252 @@ mod tests {
         bundle(&res, b"v1", false);
         assert!(deploy(&res, &root, "../x").is_err());
         assert!(deploy(&res, &root, "1.0.0").is_ok());       // dev build: no manifest
-        assert!(switch_current(&root, "9.9.9").is_err());
+        assert!(switch_pointer(&root, "9.9.9").is_err());
         assert!(rollback(&root).is_err());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // ── the slot layout (macOS, FIXED_PATH): the daemon always runs active/ ──────────
+
+    fn body(p: &Path) -> Vec<u8> {
+        fs::read(p.join(exe_name())).unwrap()
+    }
+
+    #[test]
+    fn fixed_path_deploy_update_and_rollback() {
+        let base = tmp("slots");
+        let (res, root) = (base.join("res"), base.join("runtime"));
+        let (active, prev) = (root.join("active"), root.join("previous"));
+        bundle(&res, b"v1", true);
+        let exe = install(&res, &root, "1.0.0", true).unwrap();
+        assert_eq!(exe, active.join(exe_name()));
+        assert_eq!(current_exe(&root).unwrap(), active.join(exe_name()));
+        assert_eq!(current_version(&root).as_deref(), Some("1.0.0"));
+        assert!(active.join("resources/seed.db").is_file() && !root.join("1.0.0").exists());
+        // the same build again: reused in place, not recopied
+        fs::write(active.join("touched"), b"x").unwrap();
+        assert_eq!(install(&res, &root, "1.0.0", true).unwrap(), active.join(exe_name()));
+        assert!(active.join("touched").is_file());
+        // a second update: the running copy becomes the rollback copy
+        bundle(&res, b"v2", true);
+        let v2_marker = bundle_marker(&res).unwrap();
+        assert!(bundle_needs_deploy(&res, &root, "2.0.0"));
+        assert_eq!(install(&res, &root, "2.0.0", true).unwrap(), active.join(exe_name()));
+        assert_eq!(body(&active), b"v2");
+        assert_eq!(body(&prev), b"v1");
+        assert_eq!(previous_version(&root).as_deref(), Some("1.0.0"));
+        assert_eq!(current_version(&root).as_deref(), Some("2.0.0"));
+        assert!(!bundle_needs_deploy(&res, &root, "2.0.0"));
+        // rollback: the slots swap, the path the daemon runs stays the same
+        assert_eq!(rollback(&root).unwrap(), "1.0.0");
+        assert_eq!(current_exe(&root).unwrap(), active.join(exe_name()));
+        assert_eq!(body(&active), b"v1");
+        assert_eq!(body(&prev), b"v2");
+        assert_eq!(current_version(&root).as_deref(), Some("1.0.0"));
+        assert_eq!(fs::read_to_string(root.join("failed")).unwrap().trim(), v2_marker);
+        assert!(bundle_failed_before(&res, &root) && !bundle_needs_deploy(&res, &root, "2.0.0"));
+        // the next update: the version dirs left over are pruned, the slots never
+        fs::create_dir_all(root.join("0.5.0")).unwrap();
+        fs::write(root.join("0.5.0").join(exe_name()), b"old").unwrap();
+        bundle(&res, b"v3", true);
+        install(&res, &root, "3.0.0", true).unwrap();
+        assert_eq!(body(&active), b"v3");
+        assert_eq!(body(&prev), b"v1");
+        let mut dirs: Vec<String> = fs::read_dir(&root).unwrap().flatten()
+            .filter(|e| e.file_type().unwrap().is_dir())
+            .map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        dirs.sort();
+        assert_eq!(dirs, ["active", "previous"]);
+        // switching back to the copy in previous/ swaps the slots
+        switch_current(&root, "1.0.0").unwrap();
+        assert_eq!(body(&active), b"v1");
+        assert_eq!(body(&prev), b"v3");
+        assert_eq!(previous_version(&root).as_deref(), Some("3.0.0"));
+        // a rebuild of the running version, with a copy a switch left staged in 1.0.0/:
+        // the slots keep the running copy, the version layout's `.app-prev` never applies
+        fs::create_dir_all(root.join("1.0.0")).unwrap();
+        fs::write(root.join("1.0.0").join(exe_name()), b"stale").unwrap();
+        bundle(&res, b"v1-again", true);
+        install(&res, &root, "1.0.0", true).unwrap();
+        assert_eq!(body(&active), b"v1-again");
+        assert_eq!(body(&prev), b"v1");
+        assert_eq!(previous_version(&root).as_deref(), Some("1.0.0.app-prev"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn an_old_layout_install_moves_into_active() {
+        let base = tmp("migrate");
+        let (res, root) = (base.join("res"), base.join("runtime"));
+        let (active, prev) = (root.join("active"), root.join("previous"));
+        // today's install: runtime/<version>/ + the `current` and `previous` files
+        bundle(&res, b"v1", true);
+        deploy(&res, &root, "1.0.0").unwrap();
+        switch_pointer(&root, "1.0.0").unwrap();
+        bundle(&res, b"v2", true);
+        deploy(&res, &root, "2.0.0").unwrap();
+        switch_pointer(&root, "2.0.0").unwrap();
+        assert!(root.join("previous").is_file() && !active.exists());
+        assert_eq!(current_exe(&root).unwrap(), root.join("2.0.0").join(exe_name()));
+        // the first start after the update
+        assert!(migrate_to_active(&root).unwrap());
+        assert_eq!(current_exe(&root).unwrap(), active.join(exe_name()));
+        assert_eq!(body(&active), b"v2");
+        assert!(prev.is_dir());
+        assert_eq!(body(&prev), b"v1");
+        assert_eq!(previous_version(&root).as_deref(), Some("1.0.0"));
+        assert_eq!(current_version(&root).as_deref(), Some("2.0.0"));
+        assert!(!root.join("1.0.0").exists() && !root.join("2.0.0").exists());
+        assert!(!migrate_to_active(&root).unwrap());     // once
+        // it still starts as the build it is: nothing to deploy, nothing differs
+        assert!(!bundle_needs_deploy(&res, &root, "2.0.0"));
+        assert!(!bundled_build_differs(&res, &root));
+        // and it rolls back
+        assert_eq!(rollback(&root).unwrap(), "1.0.0");
+        assert_eq!(body(&active), b"v1");
+        let _ = fs::remove_dir_all(&base);
+
+        // an update straight from today's layout: install migrates, then switches
+        let base = tmp("migrate-install");
+        let (res, root) = (base.join("res"), base.join("runtime"));
+        bundle(&res, b"v1", true);
+        deploy(&res, &root, "1.0.0").unwrap();
+        switch_pointer(&root, "1.0.0").unwrap();
+        bundle(&res, b"v2", true);
+        install(&res, &root, "2.0.0", true).unwrap();
+        assert_eq!(body(&root.join("active")), b"v2");
+        assert_eq!(body(&root.join("previous")), b"v1");
+        assert_eq!(previous_version(&root).as_deref(), Some("1.0.0"));
+        // a `previous` file naming nothing deployed is dropped, not moved
+        let base2 = tmp("migrate-dangling");
+        let root2 = base2.join("runtime");
+        bundle(&base2.join("res"), b"v1", true);
+        deploy(&base2.join("res"), &root2, "1.0.0").unwrap();
+        switch_pointer(&root2, "1.0.0").unwrap();
+        fs::write(root2.join("previous"), "0.1.0").unwrap();
+        assert!(migrate_to_active(&root2).unwrap());
+        assert!(!root2.join("previous").exists() && root2.join("active").is_dir());
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&base2);
+    }
+
+    #[test]
+    fn a_same_version_rebuild_over_active_keeps_the_running_copy() {
+        let base = tmp("slot-rebuild");
+        let (res, root) = (base.join("res"), base.join("runtime"));
+        let (active, prev) = (root.join("active"), root.join("previous"));
+        bundle(&res, b"v1", true);
+        install(&res, &root, "1.0.0", true).unwrap();
+        assert!(!bundled_build_differs(&res, &root) && !bundle_needs_deploy(&res, &root, "1.0.0"));
+        // the app is rebuilt with the same version; a copy staged by a switch that did
+        // not finish is still there and is replaced, not taken for the running copy
+        bundle(&res, b"v1-rebuilt", true);
+        assert!(bundled_build_differs(&res, &root) && bundle_needs_deploy(&res, &root, "1.0.0"));
+        fs::create_dir_all(root.join("1.0.0")).unwrap();
+        fs::write(root.join("1.0.0").join(exe_name()), b"stale").unwrap();
+        install(&res, &root, "1.0.0", true).unwrap();
+        assert_eq!(body(&active), b"v1-rebuilt");
+        assert_eq!(body(&prev), b"v1");
+        assert_eq!(previous_version(&root).as_deref(), Some("1.0.0.app-prev"));
+        assert!(!bundled_build_differs(&res, &root));
+        // it fails and is rolled back: not deployed again, not even cold
+        assert_eq!(rollback(&root).unwrap(), "1.0.0.app-prev");
+        assert_eq!(body(&active), b"v1");
+        assert!(bundle_failed_before(&res, &root));
+        assert!(!bundle_needs_deploy(&res, &root, "1.0.0") && !bundled_build_differs(&res, &root));
+        // a fixed build of the same version is deployed; the working copy is kept
+        bundle(&res, b"v1-fixed", true);
+        assert!(bundle_needs_deploy(&res, &root, "1.0.0"));
+        install(&res, &root, "1.0.0", true).unwrap();
+        assert_eq!(body(&active), b"v1-fixed");
+        assert_eq!(body(&prev), b"v1");
+        assert_eq!(previous_version(&root).as_deref(), Some("1.0.0.app-prev"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_broken_or_dev_copy_in_active_is_replaced_without_displacing_previous() {
+        let base = tmp("slot-repair");
+        let (res, root) = (base.join("res"), base.join("runtime"));
+        let (active, prev) = (root.join("active"), root.join("previous"));
+        bundle(&res, b"old", true);
+        install(&res, &root, "0.9.0", true).unwrap();
+        bundle(&res, b"v1", true);
+        install(&res, &root, "1.0.0", true).unwrap();
+        // the running copy lost its executable: repaired in place
+        fs::remove_file(active.join(exe_name())).unwrap();
+        assert!(bundle_needs_deploy(&res, &root, "1.0.0"));
+        install(&res, &root, "1.0.0", true).unwrap();
+        assert_eq!(body(&active), b"v1");
+        assert_eq!(previous_version(&root).as_deref(), Some("0.9.0"));
+        assert_eq!(body(&prev), b"old");
+        // a build without a manifest redeploys each time; it never rotates previous/
+        fs::remove_file(res.join("install-manifest.json")).unwrap();
+        bundle(&res, b"v1-dev", false);
+        install(&res, &root, "1.0.0", true).unwrap();
+        assert_eq!(body(&active), b"v1-dev");
+        assert_eq!(previous_version(&root).as_deref(), Some("0.9.0"));
+        assert_eq!(body(&prev), b"old");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_failed_swap_restores_the_slots() {
+        let base = tmp("slot-fail");
+        let (res, root) = (base.join("res"), base.join("runtime"));
+        let (active, prev) = (root.join("active"), root.join("previous"));
+        bundle(&res, b"v1", true);
+        install(&res, &root, "1.0.0", true).unwrap();
+        bundle(&res, b"v2", true);
+        install(&res, &root, "2.0.0", true).unwrap();
+        // the rename into active/ fails (its source is gone): both slots are put back
+        assert!(install_slot(&root, &root.join("3.0.0"), Some("2.0.0")).is_err());
+        assert_eq!(body(&active), b"v2");
+        assert_eq!(body(&prev), b"v1");
+        assert_eq!(previous_version(&root).as_deref(), Some("1.0.0"));
+        assert!(install_slot(&root, &root.join("3.0.0"), None).is_err());
+        assert_eq!(body(&active), b"v2");
+        assert!(!root.join(".retired").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn drop_current_hands_back_to_the_legacy_daemon() {
+        let base = tmp("slot-drop");
+        let (res, root) = (base.join("res"), base.join("runtime"));
+        bundle(&res, b"v1", true);
+        install(&res, &root, "1.0.0", true).unwrap();
+        drop_current(&root).unwrap();
+        assert!(current_exe(&root).is_none() && current_version(&root).is_none());
+        assert!(!root.join("active").exists());
+        assert_eq!(body(&root.join("1.0.0")), b"v1");     // kept for a later deploy
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_pointer_layout_never_creates_active() {
+        let base = tmp("pointer");
+        let (res, root) = (base.join("res"), base.join("runtime"));
+        bundle(&res, b"v1", true);
+        assert_eq!(install(&res, &root, "1.0.0", false).unwrap(), root.join("1.0.0").join(exe_name()));
+        bundle(&res, b"v2", true);
+        assert_eq!(install(&res, &root, "2.0.0", false).unwrap(), root.join("2.0.0").join(exe_name()));
+        assert_eq!(read_pointer(&root.join("previous")).as_deref(), Some("1.0.0"));
+        assert_eq!(rollback(&root).unwrap(), "1.0.0");
+        assert_eq!(current_exe(&root).unwrap(), root.join("1.0.0").join(exe_name()));
+        assert!(!root.join("active").exists() && root.join("previous").is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn slot_names_are_never_versions() {
+        let base = tmp("reserved");
+        let (res, root) = (base.join("res"), base.join("runtime"));
+        bundle(&res, b"v1", true);
+        for name in ["active", "previous", "current", "failed"] {
+            assert!(deploy(&res, &root, name).is_err(), "{}", name);
+            assert!(switch_current(&root, name).is_err(), "{}", name);
+        }
         let _ = fs::remove_dir_all(&base);
     }
 }

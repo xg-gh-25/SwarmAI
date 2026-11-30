@@ -562,7 +562,7 @@ def main():
     if len(sys.argv) > 1:
         binary = sys.argv[1]
     else:
-        # Default: the deployed backend the daemon runs (runtime/current, else legacy daemon/)
+        # Default: the deployed backend the daemon runs (runtime/active/, runtime/<current>/, else legacy daemon/)
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from utils.runtime_paths import current_backend_dir
         binary = str(current_backend_dir() / "python-backend")

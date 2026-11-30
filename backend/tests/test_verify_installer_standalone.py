@@ -76,3 +76,86 @@ def test_verify_job_sparse_checkout_lists_only_the_script():
     paths = set(str(checkouts[0]["with"]["sparse-checkout"]).split())
     assert paths == {"scripts/verify_installer.sh"}
     assert checkouts[0]["with"].get("sparse-checkout-cone-mode") is False
+
+
+# ── C6 / C7 run the way the app runs the backend on macOS (design 2026-11-30-macos-backend-identity) ──
+
+import os
+import subprocess
+import sys
+
+import pytest
+
+_PRELUDE = 'result() { echo "$1 $2 $3"; }\n'
+
+
+def _run_section(check_id: str, env_extra: dict, setup: str = "") -> str:
+    env = {"PATH": env_extra.pop("PATH", "/usr/bin:/bin"), "HOME": env_extra.get("TEST_HOME", "/tmp")}
+    env.update(env_extra)
+    r = subprocess.run(["bash", "-c", _PRELUDE + setup + _section(check_id)], env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+def _codesign(tmp_path, req: str, ident: str = "com.swarmai.backend") -> str:
+    d = tmp_path / "bin"
+    d.mkdir(exist_ok=True)
+    fake = d / "codesign"
+    fake.write_text(f"""#!/bin/sh
+case "$1" in
+  -v) exit 0 ;;
+  -dv) echo "Identifier={ident}" >&2 ;;
+  -d) cat <<'REQ'
+# designated => {req}
+REQ
+  ;;
+esac
+""")
+    fake.chmod(0o755)
+    return f"{d}:/usr/bin:/bin"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bash")
+def test_c6_fails_on_a_bare_cdhash_when_an_identity_was_set(tmp_path):
+    base = {"OS": "macos", "BIN": "/x/python-backend"}
+    adhoc = _codesign(tmp_path, 'cdhash H"0123"')
+    out = _run_section("C6", {**base, "PATH": adhoc, "SWARMAI_SIGNING_IDENTITY": "SwarmAI Release"})
+    assert out.startswith("FAIL C6") and "cdhash" in out, out
+    # no identity (a fork, a PR build): ad-hoc is what the build does, C6 passes
+    assert _run_section("C6", {**base, "PATH": adhoc}).startswith("PASS C6")
+    assert _run_section("C6", {**base, "PATH": adhoc, "SWARMAI_SIGNING_IDENTITY": "-"}).startswith("PASS C6")
+    signed = _codesign(tmp_path, 'identifier "com.swarmai.backend" and certificate leaf = H"ab"')
+    out = _run_section("C6", {**base, "PATH": signed, "SWARMAI_SIGNING_IDENTITY": "SwarmAI Release"})
+    assert out.startswith("PASS C6"), out
+    wrong = _codesign(tmp_path, 'identifier "python-backend" and certificate leaf = H"ab"', ident="python-backend")
+    out = _run_section("C6", {**base, "PATH": wrong, "SWARMAI_SIGNING_IDENTITY": "SwarmAI Release"})
+    assert out.startswith("FAIL C6") and "not com.swarmai.backend" in out, out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bash")
+def test_c7_deploys_into_active_on_macos(tmp_path):
+    src = tmp_path / "installer" / "python-backend"
+    src.mkdir(parents=True)
+    (src / "python-backend").write_text("#!/bin/sh\n")
+    (tmp_path / "installer" / "seed.db").write_text("seed")
+    home = tmp_path / "home"
+    fakes = tmp_path / "fakes"
+    fakes.mkdir()
+    for tool, body in (("ditto", 'mkdir -p "$2" && cp -R "$1/." "$2/"'), ("xattr", ":")):
+        (fakes / tool).write_text(f"#!/bin/sh\n{body}\n")
+        (fakes / tool).chmod(0o755)
+    env = {"OS": "macos", "TEST_HOME": str(home), "VERSION": "2.7.0", "BIN": f"{src}/python-backend",
+           "BACKEND_SRC": str(src), "RES": str(tmp_path / "installer"), "EXE_SUFFIX": "",
+           "PATH": f"{fakes}:/usr/bin:/bin"}
+    out = _run_section("C7", env, setup="")
+    assert out.startswith("PASS C7") and "runtime/active" in out, out
+    rt = home / ".swarm-ai" / "runtime"
+    assert (rt / "active" / "python-backend").is_file()
+    assert (rt / "active" / "resources" / "seed.db").is_file()
+    assert (rt / "current").read_text() == "2.7.0" and not (rt / "2.7.0").exists()
+    # every later check starts the backend from $RT, which C7 set to runtime/active
+    for later in ("C8", "C9", "C14", "C15"):
+        assert "$RT_ROOT/$VERSION" not in _section(later)
+    text = SCRIPT.read_text()
+    assert 'RT="$STAGED"; [ "$OS" = macos ] && RT="$RT_ROOT/active"' in text

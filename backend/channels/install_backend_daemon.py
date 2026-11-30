@@ -94,7 +94,7 @@ def _rsync(args: list[str]) -> None:
         )
 
 
-def _sync_bundle_staged(source: Path, daemon_dir: Path) -> None:
+def _sync_bundle_staged(source: Path, daemon_dir: Path, seed: "Path | None" = None) -> None:
     """Stage-then-swap a onedir bundle into ``daemon_dir`` (as daemon-lib.sh does).
 
     Never syncs into the live dir in place, where a failure halfway would leave
@@ -104,8 +104,11 @@ def _sync_bundle_staged(source: Path, daemon_dir: Path) -> None:
        is written);
     2. the bundle sync (``--delete``, anchored excludes) into the clone;
     3. two renames: live → ``<dir>.prev`` (kept as a rollback copy, removed by
-       the next deploy), clone → live. A failure before step 3 leaves the live
+       the next deploy or, under the runtime, by the app's next switch), clone → live. A failure before step 3 leaves the live
        dir untouched; a failed swap restores it.
+
+    ``seed``: cloned in step 1 when ``daemon_dir`` does not exist yet (the dir the
+    daemon ran from before, so the new dir starts with its resources/ and .version).
     """
     import shutil
 
@@ -120,8 +123,9 @@ def _sync_bundle_staged(source: Path, daemon_dir: Path) -> None:
         except OSError as exc:
             raise DaemonDeployError(f"cannot clear leftover {leftover}: {exc}") from exc
     try:
-        if daemon_dir.is_dir():
-            _rsync(["-a", f"--link-dest={daemon_dir}/", f"{daemon_dir}/", f"{stage}/"])
+        clone = daemon_dir if daemon_dir.is_dir() else seed
+        if clone is not None and clone.is_dir():
+            _rsync(["-a", f"--link-dest={clone}/", f"{clone}/", f"{stage}/"])
         else:
             stage.mkdir(parents=True)
         # Anchored excludes: only the top-level resources/ + .version (not in
@@ -154,7 +158,7 @@ def _deploy_daemon_binary(
     sources: "list[Path] | None" = None,
     daemon_dir: "Path | None" = None,
 ) -> bool:
-    """Deploy the backend to ~/.swarm-ai/daemon/.
+    """Deploy the backend to the fixed runtime dir ``<app data>/runtime/active/``.
 
     Candidate sources (the one whose executable is NEWEST wins):
     1. Installed app: ``SwarmAI.app/Contents/Resources/python-backend/`` — the
@@ -169,6 +173,11 @@ def _deploy_daemon_binary(
     copied. (The old code ``copy2``'d the bundle directory as if it were a file
     → IsADirectoryError on every install.)
 
+    ``runtime/active/`` is the one path the launchd wrapper starts first and the one the
+    app renames each version into (design 2026-11-30-macos-backend-identity D1: macOS
+    keeps a privacy grant under the executable's path). A first deploy there starts
+    from a clone of the dir the daemon ran before (``utils.runtime_paths``).
+
     Returns True if the backend was deployed or already current, False if no
     source was found (the wrapper then falls back to venv Python). Raises
     DaemonDeployError if a found source could not be deployed — the caller must
@@ -177,9 +186,11 @@ def _deploy_daemon_binary(
     import platform as _platform
     import shutil
 
+    seed = None
     if daemon_dir is None:
-        from utils.runtime_paths import current_backend_dir
-        daemon_dir = current_backend_dir()   # the dir the launchd wrapper runs
+        from utils.runtime_paths import current_backend_dir, runtime_root
+        daemon_dir = runtime_root() / "active"   # the dir the launchd wrapper runs first
+        seed = current_backend_dir()             # the dir it ran until now
     daemon_binary = daemon_dir / "python-backend"
 
     if sources is not None:
@@ -218,7 +229,7 @@ def _deploy_daemon_binary(
         return True
 
     if source.is_dir():
-        _sync_bundle_staged(source, daemon_dir)
+        _sync_bundle_staged(source, daemon_dir, seed)
     else:
         daemon_dir.mkdir(parents=True, exist_ok=True)
         # Legacy one-file binary — atomic copy: write to .tmp then rename
