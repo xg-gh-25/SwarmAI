@@ -406,3 +406,23 @@ async def test_a_round_waiting_on_a_pipeline_decision_keeps_its_heartbeat(ac, pm
     clock["t"] += ac.mod.HEARTBEAT_S
     await ac.mod.sync_pass(router=idle_unit, pm=pm, workspace=ac.ws)
     assert json.loads(ac.s3.objects[key])["at"] == clock["t"] - ac.mod.HEARTBEAT_S   # idle: no beat
+
+
+async def test_a_turn_longer_than_its_record_read_back_still_gives_the_result(run, world, monkeypatch):  # noqa: F811
+    """A long turn (a two-hour pipeline run) has more rows than the backend reads back to
+    seal it (hive_records.TURN_ROWS), so its record does not start at the session's first
+    turn. On Elastic Workers the record is the only way to read the round: its result
+    (the outcome at the turn's end, with its commits) is still read, marked as not
+    holding the older rows, never left empty while the round's commits sit sealed."""
+    row, h, ws = await run(40 * 60)
+    rows = [{"id": f"r{i}", "role": "assistant", "created_at": "2026-11-30T16:11:11",
+             "content": [{"type": "text", "text": "working"}]} for i in range(hive_records.TURN_ROWS - 1)]
+    rows.append({"id": "rend", "role": "assistant", "created_at": "2026-11-30T17:51:44",
+                 "content": [{"type": "turn_outcome", "ended": "completed", "repos": []}]})
+    hive_records.append(ws, h.run_ref, "turn", data=json.dumps({"rows": rows, "first_turn": False}).encode())
+    _to_s3(world, ws, h.run_ref)
+    _beat(world, h, STALE_S + 30)
+    got = await _refresh(world, row, h)
+    res = (got["kept"] or {}).get("result")
+    assert res is not None and res.get("ended") == "completed", got["kept"]
+    assert res.get("older_turns_not_read") is True

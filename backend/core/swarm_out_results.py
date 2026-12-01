@@ -937,9 +937,10 @@ async def _from_round(row: dict, rec: dict, prev: dict, car: Any, handle: Any) -
     if not pulled.get("supported"):
         rec["records"] = None                # nothing written yet (no turn ended)
         return rec
-    # False: the record does not hold the whole turn yet; the previous result stays and
-    # the next check reads it again
-    await _from_records(row, rec, prev, pulled)
+    # the record is the only way to read the round: a turn longer than the rows its
+    # record read back is summarised as it is (``only_way``); a record with no turn
+    # yet leaves the previous result, and the next check reads it again
+    await _from_records(row, rec, prev, pulled, only_way=True)
     _note_round_end(rec, car, handle, started, pulled)
     return rec
 
@@ -1124,10 +1125,16 @@ def attach_local(result: dict, placed: list[dict], not_sealed: Optional[dict] = 
             f["not_placed"] = True
 
 
-async def _from_records(row: dict, rec: dict, prev: dict, pulled: dict) -> bool:
+async def _from_records(row: dict, rec: dict, prev: dict, pulled: dict, *,
+                        only_way: bool = False) -> bool:
     """Fill ``rec`` from the run's record kept here (core/hive_records): the record's
     state, the lessons, and the result when the record starts at the session's first turn.
-    Returns whether the result came from the record (False: read it the old way). A
+    Returns whether the result came from the record (False: read it the old way).
+    *only_way*: the record is the only way to read the run (a round that is a machine of
+    its own, ``_from_round``): a record that does not start at the session's first turn
+    (a turn longer than the rows it read back, ``hive_records.TURN_ROWS``) is summarised
+    as it is, with its older rows marked not read, since its ending (the outcome, its
+    commits and bundle) is in it and nothing else will ever give it. A
     record whose last turn ended before the last re-send does not hold the re-sent turn
     yet, and never will when the Hive was cut off before sealing it: the session's rows
     show that turn (with no ending), so its result is read the old way too."""
@@ -1142,7 +1149,9 @@ async def _from_records(row: dict, rec: dict, prev: dict, pulled: dict) -> bool:
                                                  prev.get("lessons"))
     rows, complete, partial = await asyncio.to_thread(hive_records.turn_rows, did)
     if rows and not complete:
-        return False
+        if not only_way:
+            return False
+        partial = True
     agent = row.get("project_agent") if isinstance(row.get("project_agent"), dict) else None
     if rows:
         result = await asyncio.to_thread(summarize, rows, partial, agent, did, _records_of(row, rec))
