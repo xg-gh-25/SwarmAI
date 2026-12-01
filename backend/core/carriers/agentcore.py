@@ -12,9 +12,11 @@ and its ``runtime_arn`` (one per account, §6.8). A run round is one runtime ses
   every start is a new attempt, recorded here before the call, so a session id is asked
   for once only (its supervisor would refuse a second start, ``{"started": false, "why":
   "replaced"}``, and a released one is marked ended here). Throttling, the account's session
-  quota, or too little of the dispatch's time left once a start thread is free (the
-  ``elastic_start`` pool: core/executors) raise ``LocationUnavailable`` (nothing was
-  written yet: D6); any other failure is an ordinary error.
+  quota, credentials the platform refused or a call they may not make (``AUTH_CODES``,
+  ``DENIED_CODES``: the session kept for them is dropped, so the next call resolves it again), or too little of the dispatch's time left
+  once a start thread is free and its client is built (the ``elastic_start`` pool:
+  core/executors) raise ``LocationUnavailable`` (nothing was written to the location: D6);
+  any other failure is an ordinary error.
 - **Talk** (``AgentCoreCarrier.client``): an ``httpx.AsyncClient`` on the session
   endpoint's backend port (``https://8081--<host>/...``). Each request is signed SigV4
   (service ``bedrock-agentcore``, the runtime's region, the empty-payload hash: no
@@ -97,6 +99,7 @@ import secrets
 import stat
 import threading
 import time
+import weakref
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlsplit, urlunsplit
@@ -127,6 +130,17 @@ ENDPOINT_HEADER = "x-amzn-bedrock-agentcore-runtime-session-endpoint-url"
 RUN_USER = "swarm-run"
 #: InvokeAgentRuntime errors that mean the runtime cannot take a session now (D6)
 UNAVAILABLE_CODES = frozenset({"ThrottlingException", "ThrottledException", "ServiceQuotaExceededException"})
+#: errors that mean the request's credentials were refused (expired, revoked, unknown): the
+#: platform turned the call away before the runtime saw it. A session kept for them
+#: (LocationSessions) is dropped, so session_for decides on the credentials again.
+AUTH_CODES = frozenset({"ExpiredToken", "ExpiredTokenException", "UnrecognizedClientException",
+                        "InvalidClientTokenId", "InvalidSignatureException", "SignatureDoesNotMatch",
+                        "InvalidAccessKeyId", "MissingAuthenticationToken",
+                        "MissingAuthenticationTokenException"})
+#: the credentials work but may not make this call: a start so refused falls back and drops
+#: its session too (fresh credentials may be allowed: a revoked role session), a readiness
+#: read does not (an IAM gap would resolve the session again on every placement)
+DENIED_CODES = frozenset({"AccessDenied", "AccessDeniedException"})
 NOT_FOUND_CODES = frozenset({"ResourceNotFoundException", "NotFoundException"})
 #: used when Service Quotas does not name the account's active-session quota; the
 #: platform's own refusal (ServiceQuotaExceededException at the start) still decides
@@ -145,6 +159,9 @@ HEARTBEAT_S = 180
 HEARTBEAT_MAX_S = 900
 START_TIMEOUT_S = 120.0
 MIN_START_S = 5.0
+#: how much of a start's client build may still end past start_ends: a client whose timeout
+#: is more than this above what is left once it is built is built again (``open_run``)
+BUILD_SLACK_S = 1.0
 SHIP_TIMEOUT_S = 600.0
 #: an S3 call's connect/read timeout (per socket read, never a total): a slow S3 frees the
 #: worker thread it holds within this
@@ -324,7 +341,9 @@ class LocationSessions:
     Sessions resolve on the elastic_session pool, one resolution per key at a time (a
     batch's dispatches place at once). A boto3 session is not thread-safe, its clients are:
     every client made from a session handed out here is made under that session's own lock
-    (``building``), so builds for another location or purpose never queue behind it."""
+    (``building``), so builds for another location or purpose never queue behind it. A
+    session whose credentials were refused is dropped (``forget``): kept, it would be handed
+    out for the rest of SESSION_CACHE_S without session_for's check."""
 
     def __init__(self, resolve: Any = _resolve_session) -> None:
         self._resolve = resolve
@@ -333,8 +352,10 @@ class LocationSessions:
         self._clients: dict[tuple, tuple[Any, Any]] = {}
         #: key -> (loop, future) of a resolution under way
         self._pending: dict[tuple, tuple[Any, Any]] = {}
-        #: id of a kept session -> (that session, the lock its clients are made under)
-        self._locks: dict[int, tuple[Any, threading.RLock]] = {}
+        #: session -> the lock its clients are made under, for as long as the session exists:
+        #: a session no longer kept (forgotten, superseded) may still be in use by a start
+        #: or a read that got it before, so its lock outlives its place in ``_kept``
+        self._locks: "weakref.WeakKeyDictionary[Any, threading.RLock]" = weakref.WeakKeyDictionary()
         self._lock = threading.Lock()            # the tables above, never held for a build
 
     async def session(self, location_id: str, acct: dict, region: str, purpose: str) -> Any:
@@ -371,27 +392,39 @@ class LocationSessions:
             for k in [k for k in self._kept if k[0] == key[0] and k[-1] == key[-1] and k != key]:
                 del self._kept[k]
             self._kept[key] = (time.monotonic(), session)
-            live = {id(s) for _t, s in self._kept.values()}
-            for k in [k for k, (s, _c) in self._clients.items() if id(s) not in live]:
-                del self._clients[k]
-            for k in [k for k in self._locks if k not in live]:
-                del self._locks[k]
+            self._prune()
         return session
+
+    def forget(self, session: Any) -> None:
+        """Keep *session* no longer (its credentials were refused): the next call for its key
+        resolves again, so ``session_for`` decides on them. Only that session goes: one
+        resolved meanwhile for the same key stays. Any thread."""
+        with self._lock:
+            for k in [k for k, (_t, s) in self._kept.items() if s is session]:
+                del self._kept[k]
+            self._prune()
+
+    def _prune(self) -> None:
+        """Drop the clients of sessions no longer kept (their locks go with the sessions:
+        ``_locks``); under ``_lock``."""
+        live = {id(s) for _t, s in self._kept.values()}
+        for k in [k for k, (s, _c) in self._clients.items() if id(s) not in live]:
+            del self._clients[k]
 
     def _kept_session(self, session: Any) -> bool:
         return any(s is session for _t, s in self._kept.values())
 
     def building(self, session: Any) -> threading.RLock:
         """The lock every client of *session* is made under (re-entrant: a caller holding it
-        may make clients). A session that is not kept gets a lock of its own: nobody else
-        holds it."""
+        may make clients): one per session object, kept or not, so threads that still hold
+        a session that was forgotten or superseded never build on it at once."""
         with self._lock:
-            got = self._locks.get(id(session))
-            if got is not None and got[0] is session:
-                return got[1]
-            lock = threading.RLock()
-            if self._kept_session(session):
-                self._locks[id(session)] = (session, lock)
+            try:
+                lock = self._locks.get(session)
+                if lock is None:
+                    lock = self._locks[session] = threading.RLock()
+            except TypeError:                # not weakly referenceable: a lock of its own
+                lock = threading.RLock()
             return lock
 
     def client(self, session: Any, service: str, region: str, timeout: float) -> Any:
@@ -422,6 +455,17 @@ def _error_code(exc: BaseException) -> Optional[str]:
         code = (resp.get("Error") or {}).get("Code")
         return str(code) if code else None
     return None
+
+
+def _credentials_refused(exc: BaseException, denied: bool = False) -> bool:
+    """The call failed on its credentials: refused by the platform (``AUTH_CODES``; with
+    *denied*, ``DENIED_CODES`` too), or none could be had (botocore's credential errors: a
+    credential process such as ada that no longer yields one). Nothing reached the runtime."""
+    code = _error_code(exc)
+    if code in AUTH_CODES or (denied and code in DENIED_CODES):
+        return True
+    from core import aws_account
+    return aws_account.credentials_unavailable(exc)
 
 
 def _owner(bucket: str) -> dict:
@@ -1171,13 +1215,16 @@ class AgentCoreLocation:
     def _readiness(self, session: Any, inst: dict, arn: dict) -> dict[str, Any]:
         """Runtime status, image tag, active sessions and quota; ``blocked`` when the
         runtime cannot take a run now. Blocking: run on the elastic_probe pool, with the
-        control-plane client kept for *session* (``LocationSessions.client``)."""
+        control-plane client kept for *session* (``LocationSessions.client``). A session whose
+        credentials were refused is dropped: the next read resolves it again."""
         out: dict[str, Any] = {"status": None, "image": None, "active": None, "quota": None, "blocked": None}
         try:
             ctl = self._sessions.client(session, CONTROL_SERVICE, arn["region"], 15)
             rt = ctl.get_agent_runtime(agentRuntimeId=arn["runtime_id"])
         except Exception as exc:  # noqa: BLE001 — not answering: offered as blocked, never tried
             logger.info("agentcore: %s not read (%s)", inst.get("name"), type(exc).__name__)
+            if _credentials_refused(exc):            # never for DENIED_CODES: see there
+                self._sessions.forget(session)
             out["blocked"] = "unreachable"
             return out
         out["status"] = rt.get("status")
@@ -1208,8 +1255,9 @@ class AgentCoreLocation:
     async def open_run(self, dispatch_id: str, round: int, deadline: Any,
                        needs: Optional[Needs] = None) -> RunHandle:
         """Start the round's session and return its handle. ``LocationUnavailable`` only
-        when the runtime refused before anything was written (throttled, at its quota,
-        too little time left); any other failure is an AgentCoreError. *needs*: nothing
+        when the start was refused before anything was written to the location (throttled,
+        at its quota, its credentials refused, too little time left); any other failure is
+        an AgentCoreError. *needs*: nothing
         in it is the location's to refuse (every round has its own microVM and Brain
         copy: no Brain is held here). The handle names its chat session
         (``extra["session_id"]``, ``RunHandle.session``) None: the backend names it when
@@ -1242,16 +1290,32 @@ class AgentCoreLocation:
         def start() -> tuple[Any, Optional[str], str]:
             # the start's client is made under the kept session's lock, which another build
             # of this session may hold: its time is what is left once a thread of the pool is
-            # free and the lock is held, so neither wait is added on top of the deadline (the
-            # lock is held for the build only, never for the start itself)
+            # free and the lock is held (the lock is held for the build only, never for the
+            # start itself). A client's timeout is fixed when it is built, and a cold build
+            # takes 21-33 s with CPU-bound threads holding the GIL (LocationSessions): one that
+            # returns with less left than its timeout is built again with what is left (the
+            # session's service model is loaded by then: 2 ms against 71 ms idle, measured).
+            # So the read timeout the start is sent with ends no more than BUILD_SLACK_S past
+            # start_ends, whatever the waits for a thread, the lock and the build took; each
+            # rebuild has less left, and below MIN_START_S the start is refused. (The timeout
+            # bounds each socket read: connecting, up to min(10 s, t), comes before it.)
             with self._sessions.building(session):
                 t = start_ends - time.monotonic()
-                if t < MIN_START_S:
-                    raise LocationUnavailable(f"{self.name}: too little time left to start a session")
-                client = self._sessions.make(session, SERVICE, arn["region"], t)
+                while True:
+                    if t < MIN_START_S:
+                        raise LocationUnavailable(f"{self.name}: too little time left to start a session")
+                    client = self._sessions.make(session, SERVICE, arn["region"], t)
+                    left = start_ends - time.monotonic()
+                    if left >= t - BUILD_SLACK_S:
+                        break
+                    t = left
             # the run credential and a new attempt for every start (an earlier one may have
             # been released, or started without its answer coming back: its supervisor then
-            # refuses a second start), written in this thread, never the default executor's
+            # refuses a second start), written in this thread, never the default executor's.
+            # A start refused for its credentials, throttled or at quota leaves both here,
+            # harmlessly: the credential is the round's own (a start of the round on another
+            # location carries the same), and the attempt is used up (the platform turned the
+            # call away, so no microVM has that session id; it is never asked for again).
             cred = run_credential(dispatch_id, round, True)
             sid = _next_attempt(dispatch_id, round)
             payload = {"action": "start", "sid": sid, "bucket": bucket,
@@ -1296,7 +1360,8 @@ class AgentCoreLocation:
         """InvokeAgentRuntime(start): (parsed answer, session endpoint URL). Blocking. The
         payload carries the run credential: it is never logged. *client*: made for this start
         with its own timeout (``open_run``), else made here, under the kept session's lock;
-        never kept."""
+        never kept. Refused credentials drop *session* (``LocationSessions.forget``) and are
+        ``LocationUnavailable``: the platform turned the call away, so nothing started."""
         if client is None:
             client = self._sessions.make(session, SERVICE, region, timeout)
         try:
@@ -1308,6 +1373,10 @@ class AgentCoreLocation:
             if code in UNAVAILABLE_CODES:
                 raise LocationUnavailable(
                     f"{self.name}: {'at_quota' if code == 'ServiceQuotaExceededException' else 'throttled'}") from None
+            if _credentials_refused(exc, denied=True):
+                self._sessions.forget(session)
+                raise LocationUnavailable(
+                    f"{self.name}: credentials refused or not allowed ({code or type(exc).__name__})") from None
             raise AgentCoreError(f"Elastic Workers {self.name} did not start the session "
                                  f"({code or type(exc).__name__})") from None
         url = r.get("sessionEndpointUrl")

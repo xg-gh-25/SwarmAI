@@ -1060,6 +1060,19 @@ def endpoint_unreachable(exc: BaseException) -> bool:
     return isinstance(exc, (EndpointConnectionError, ConnectTimeoutError))
 
 
+def credentials_unavailable(exc: BaseException) -> bool:
+    """Whether *exc* itself says no credentials could be had for a call (none found, only
+    part of them, or a credential process or token refresh that failed: an ada credential
+    that no longer yields one). It does not follow ``__cause__``: the caller walks a chain."""
+    try:
+        from botocore.exceptions import (CredentialRetrievalError, NoCredentialsError,
+                                         PartialCredentialsError, TokenRetrievalError)
+    except ImportError:  # pragma: no cover - botocore ships with the backend
+        return False
+    return isinstance(exc, (NoCredentialsError, PartialCredentialsError,
+                            CredentialRetrievalError, TokenRetrievalError))
+
+
 def client_error_message(exc: BaseException) -> str | None:
     """The service's own message when *exc* itself is a botocore ``ClientError`` (what an
     AWS API answered, e.g. a Bedrock ``ValidationException``'s text); None for any other

@@ -407,9 +407,12 @@ async def test_a_refused_start_is_an_ordinary_error(world):
     with pytest.raises(ac.AgentCoreError) as e:
         await _open(world)
     assert not isinstance(e.value, LocationUnavailable) and "replaced" in str(e.value)
-    world.data.answer, world.data.invoke_error = {"started": True}, "AccessDeniedException"
-    with pytest.raises(ac.AgentCoreError):
+    # a failure that is neither throttling nor refused credentials (those fall back:
+    # test_placement_probe_pools) ends the dispatch too
+    world.data.answer, world.data.invoke_error = {"started": True}, "ValidationException"
+    with pytest.raises(ac.AgentCoreError) as e:
         await _open(world)
+    assert not isinstance(e.value, LocationUnavailable)
 
 
 async def test_an_endpoint_off_aws_is_refused(world, monkeypatch):

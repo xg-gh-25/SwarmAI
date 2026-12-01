@@ -17,6 +17,11 @@ Each test answers one question:
 - is a session resolved again when the account row or the connected SwarmAI account changed,
   and never kept for the previous SwarmAI account's kept credentials (record method)?
 - does a start that waited for its kept session's lock get only the time left?
+- does a start or a readiness read refused for its credentials drop that session (and only
+  that one), and a start so refused fall back (LocationUnavailable); does a throttled start
+  or another failed read keep it?
+- does a slow build of the start's own client end before start_ends, or refuse when too
+  little is left?
 - with the default executor held, do an EC2 Hive's start and stop finish; is the SSM
   client of the start's health check made off the event loop?
 """
@@ -26,6 +31,8 @@ import asyncio
 import sqlite3
 import threading
 import time
+
+import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from core.carriers import agentcore as ac
@@ -164,6 +171,151 @@ async def test_a_record_method_session_is_never_kept(world, monkeypatch):  # noq
     await car.offers(Needs())
     await car.offers(Needs())
     assert [p for _a, _r, p in world.purposes] == ["manage", "manage"]
+
+
+# ── a start refused for its credentials; the start's own client build ────────────────
+
+def _refusal(name):
+    """The error of a call refused for its credentials: an AWS error code, or botocore's own
+    error when a credential process no longer yields credentials."""
+    from botocore.exceptions import CredentialRetrievalError
+    from tests.test_carriers_agentcore import _err
+    if name == "CredentialRetrievalError":
+        return CredentialRetrievalError(provider="custom-process", error_msg="expired")
+    return _err(name, "Op")
+
+
+@pytest.mark.parametrize("refusal", ["ExpiredTokenException", "UnrecognizedClientException",
+                                     "AccessDeniedException", "CredentialRetrievalError"])
+async def test_a_start_refused_for_its_credentials_falls_back_and_drops_the_session(
+        world, monkeypatch, refusal):  # noqa: F811
+    # the kept session's credential expired or was revoked after placement read the offer:
+    # the start falls back (LocationUnavailable) and the session is resolved again next time,
+    # so session_for decides on the credential before anything else is started
+    _counting(world, monkeypatch)
+    car = world.carrier
+    await car.offers(Needs())
+    (session,) = [s for _t, s in car._located._kept.values()]
+    err = _refusal(refusal)
+    real = world.data.invoke_agent_runtime
+
+    def refused(**kw):
+        world.data.invokes.append(kw)
+        raise err
+    monkeypatch.setattr(world.data, "invoke_agent_runtime", refused)
+    with pytest.raises(LocationUnavailable):
+        await _open(world)
+    assert not any(s is session for _t, s in car._located._kept.values())
+    monkeypatch.setattr(world.data, "invoke_agent_runtime", real)
+    await _open(world)
+    assert [p for _a, _r, p in world.purposes] == ["manage", "manage"]
+
+
+async def test_a_throttled_start_keeps_the_session(world, monkeypatch):  # noqa: F811
+    _counting(world, monkeypatch)
+    car = world.carrier
+    await car.offers(Needs())
+    world.data.invoke_error = "ThrottlingException"
+    with pytest.raises(LocationUnavailable):
+        await _open(world)
+    world.data.invoke_error = None
+    await _open(world)
+    assert [p for _a, _r, p in world.purposes] == ["manage"]
+
+
+@pytest.mark.parametrize("refusal", ["ExpiredTokenException", "UnrecognizedClientException",
+                                     "CredentialRetrievalError"])
+async def test_a_readiness_read_refused_for_its_credentials_drops_the_session(
+        world, monkeypatch, refusal):  # noqa: F811
+    # offered blocked (unreachable) as before, but the dead session is not kept for
+    # SESSION_CACHE_S: the next offers resolves it again, and session_for decides
+    _counting(world, monkeypatch)
+    car = world.carrier
+    err = _refusal(refusal)
+    real = world.control.get_agent_runtime
+
+    def refused(agentRuntimeId):
+        raise err
+    monkeypatch.setattr(world.control, "get_agent_runtime", refused)
+    [o] = await car.offers(Needs())
+    assert o.blocked == "unreachable" and car._located._kept == {}
+    monkeypatch.setattr(world.control, "get_agent_runtime", real)
+    [o] = await car.offers(Needs())
+    assert o.blocked is None
+    assert [p for _a, _r, p in world.purposes] == ["manage", "manage"]
+
+
+@pytest.mark.parametrize("failure", ["ResourceNotFoundException", "AccessDeniedException"])
+async def test_a_readiness_read_that_fails_otherwise_keeps_the_session(world, monkeypatch, failure):  # noqa: F811
+    # a runtime gone, or an IAM gap (AccessDenied: the credentials work): resolving the
+    # session again would change nothing, and would cost a resolution on every placement
+    _counting(world, monkeypatch)
+    car = world.carrier
+    real = world.control.get_agent_runtime
+
+    def failed(agentRuntimeId):
+        raise _refusal(failure)
+    monkeypatch.setattr(world.control, "get_agent_runtime", failed)
+    [o] = await car.offers(Needs())
+    assert o.blocked == "unreachable" and len(car._located._kept) == 1
+    monkeypatch.setattr(world.control, "get_agent_runtime", real)
+    await car.offers(Needs())
+    assert [p for _a, _r, p in world.purposes] == ["manage"]
+
+
+
+async def test_forget_drops_only_that_session(world):  # noqa: F811
+    # a session resolved meanwhile for another key (here: another purpose) stays kept
+    car = world.carrier
+    await car.offers(Needs())
+    await car.location("ac1").probe()
+    by_purpose = {k[-1]: s for k, (_t, s) in car._located._kept.items()}
+    lock = car._located.building(by_purpose["manage"])
+    car._located.forget(by_purpose["manage"])
+    assert [k[-1] for k in car._located._kept] == ["read"]
+    assert car._located._kept_session(by_purpose["read"])
+    # a start or read that got the forgotten session before still builds under its one lock
+    assert car._located.building(by_purpose["manage"]) is lock
+
+
+def _slow_start_build(world, monkeypatch, seconds):
+    """The first start client built takes *seconds* (a cold build under GIL contention):
+    (when each start client's build began, its read timeout), and when each start was sent."""
+    builds: list[tuple[float, float]] = []
+    sent: list[float] = []
+
+    class Slow(FakeSession):
+        def client(self, service, region_name=None, config=None):
+            if service == ac.SERVICE:
+                builds.append((time.monotonic(), config.read_timeout))
+                if len(builds) == 1:
+                    time.sleep(seconds)
+            return super().client(service, region_name, config)
+    monkeypatch.setattr(ac, "_session_for", lambda acct, region, purpose: Slow(world))
+    real = world.data.invoke_agent_runtime
+
+    def invoke(**kw):
+        sent.append(time.monotonic())
+        return real(**kw)
+    monkeypatch.setattr(world.data, "invoke_agent_runtime", invoke)
+    return builds, sent
+
+
+async def test_a_slow_start_client_build_is_not_added_on_top_of_the_start(world, monkeypatch):  # noqa: F811
+    # the start ends by start_ends (at most START_TIMEOUT_S after the start began, which was
+    # before the first build): the client it is sent with may wait only what is left then
+    builds, sent = _slow_start_build(world, monkeypatch, 3.0)
+    h = await _open(world)
+    assert h.run_ref and len(sent) == 1
+    first_build_began, used_timeout = builds[0][0], builds[-1][1]
+    assert sent[0] + used_timeout <= first_build_began + ac.START_TIMEOUT_S + ac.BUILD_SLACK_S, builds
+
+
+async def test_a_start_build_that_leaves_too_little_time_is_unavailable(world, monkeypatch):  # noqa: F811
+    builds, sent = _slow_start_build(world, monkeypatch, 4.0)
+    with pytest.raises(LocationUnavailable):
+        await world.carrier.location("ac1").open_run(DID, 1, 8.0)
+    assert sent == [] and world.data.invokes == []
 
 
 # ── the panel: GET /api/hive/elastic ────────────────────────────────────────────────
