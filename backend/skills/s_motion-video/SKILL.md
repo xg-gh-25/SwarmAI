@@ -38,7 +38,9 @@ A missing dependency is an environment error: the script exits 2 with one line t
 it (`tts.py` does this for edge-tts and boto3; for ffmpeg/ffprobe the line says SwarmAI installs them on first use
 and why it could not, e.g. offline). Tell the person that line; do not work around it. The scripts find
 ffmpeg/ffprobe only through `scripts/media.py` (SwarmAI's resolver), never on PATH; a shell command of your own
-takes the path from `"$SWARM_BACKEND_BIN" py -m core.media_tools --which ffmpeg`.
+takes the path from `"$SWARM_BACKEND_BIN" py -m core.media_tools --which ffmpeg`. That ffmpeg is FFmpeg + x264 only: it
+has no PNG encoder or decoder (it writes BMP and JPEG). A still from a video is
+`"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/frame.py" --video <mp4> --at <seconds> --out <name>.png` (or `.jpg`, `.bmp`).
 
 **Voice engine.** `tts.py` speaks with edge-tts or Amazon Polly (neural voices, word timings from speech
 marks); both give the same files, timings and duration rule. Without `--engine`, the engine is the one the

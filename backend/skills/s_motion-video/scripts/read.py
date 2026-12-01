@@ -13,7 +13,8 @@ is opened. Three stages, at the step INSTRUCTIONS.md names:
   add --list to print the sections and their sizes instead of their text
 
 --scenes N > 6 adds the brief for parallel scene writers; --images (the film uses AI-generated images) adds the
-image sections. The style's CSS is printed as a digest (its tokens and classes): the page links the whole file, and
+image sections; the film layer's parts (plate, mask, vignette, kicker, progress) and templates/film.json come only
+with a style whose file asks for them (its "Film layer:" line). The style's CSS is printed as a digest (its tokens and classes): the page links the whole file, and
 the style's .md says how its blocks are used. A film of a minute or more reads the full references instead
 (INSTRUCTIONS.md, the table).
 
@@ -45,10 +46,13 @@ SHORT_FILM_S = 60          # a film shorter than this takes this path; a longer 
 #   review:<genre>       the review step of a film of that genre (its symptoms and fixes)
 #   images               the film uses AI-generated images
 #   style:digest         the style's CSS, as a digest of its tokens and classes (css_digest)
+#   layer-parts          the style asks for film-layer parts (a "Film layer:" line in its .md): plate, mask, ...
 # and why a short film never reads one:
-#   new-style            only to make a new style (stylegen.md, the style-file contract)
+#   new-style            only to make or improve a style (stylegen.md, the style-file contract, a style's known gaps)
 #   revision             only on a revision turn (INSTRUCTIONS.md § Revision turns)
 #   long                 only a film of a minute or more (its section says so: "A minute or more")
+#   examples             code that restates a section's numbers as a sample (a style's "Snippets"): a film of a
+#                        minute or more reads it with the rest; a short film takes the numbers from the text
 # A heading not named is covered by its nearest named ancestor ("*" = the whole file).
 READING_MAP = {
     "references/project-contract.md": {"*": "all"},
@@ -63,16 +67,19 @@ READING_MAP = {
     # the catalog lists every style, ported or not: the ported ones are all named in § How to choose, and an
     # unported one is a new style (stylegen.md)
     "references/styles/INDEX.md": {"*": "choose", "Catalog (50)": "new-style", "Style contract": "new-style"},
-    "references/styles/<style>.md": {"*": "style:*", "Image-gen guidance": "images"},
+    # a style's Known gaps say what its port cannot reproduce yet: for improving the style (stylegen.md), not for
+    # making a film with it
+    "references/styles/<style>.md": {"*": "style:*", "Image-gen guidance": "images", "Known gaps": "new-style",
+                                      "Snippets": "examples"},
     "references/styles/<style>.css": {"*": "style:digest"},
-    "references/scene-contract.md": {"*": "all"},
+    "references/scene-contract.md": {"*": "all", "Parts a style asks for": "layer-parts"},
     "templates/scene.html": {"*": "all"},
-    "templates/film.json": {"*": "all"},
+    "templates/film.json": {"*": "layer-parts"},
     "templates/scene-writer-brief.md": {"*": "scenes>6"},
     "references/craft-rubric.md": {"*": "review"},
     "references/stylegen.md": {"*": "new-style"},
 }
-SKIP_REASONS = {"new-style", "revision", "long"}
+SKIP_REASONS = {"new-style", "revision", "long", "examples"}
 # reading order inside each stage
 ORDER = {
     "choose": ["references/writing-methods.md", "references/production-modes.md", "references/styles/INDEX.md"],
@@ -158,6 +165,8 @@ def resolve(when, name, choice):
         return choice["scenes"] > 6
     if when == "images":
         return choice["images"]
+    if when == "layer-parts":
+        return choice.get("layer", False)
     return False
 
 
@@ -290,6 +299,11 @@ def css_digest(text, rel):
     return "\n".join(out) + "\n"
 
 
+def asks_for_layer_parts(style):
+    """the style's file names film-layer parts it asks for (its "Film layer:" line)"""
+    return bool(re.search(r"^Film layer: ", read(f"references/styles/{style}.md"), re.M))
+
+
 def choice_from(a):
     known = methods()
     if a.method not in known:
@@ -299,7 +313,7 @@ def choice_from(a):
     if a.style not in styles():
         raise UsageError(f"--style {a.style!r}: one of {', '.join(styles())} (a new style: references/stylegen.md)")
     return {"genre": known[a.method], "method": a.method, "mode": a.mode, "style": a.style,
-            "scenes": a.scenes or 0, "images": bool(a.images)}
+            "scenes": a.scenes or 0, "images": bool(a.images), "layer": asks_for_layer_parts(a.style)}
 
 
 def main(argv=None):

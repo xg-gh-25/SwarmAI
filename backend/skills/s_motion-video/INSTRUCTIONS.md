@@ -15,8 +15,8 @@ at the step named here, and never open a reference whole:
 method, mode and style (its CSS as a digest of tokens and classes), the shot types of the genre, the scene contract and
 the templates (add `--scenes N` for more than 6 scenes, `--images` when the film uses AI-generated images, `--list` for
 the sections and their sizes). What it leaves out belongs to another method, mode, style or genre, to a film of a
-minute or more, to the review (a genre's symptoms and fixes), to a new style, to a revision turn, or to AI images the
-film does not use. Each rule it prints is stated once.
+minute or more, to the review (a genre's symptoms and fixes), to a new style, to a revision turn, to AI images the
+film does not use, or to film-layer parts its style does not ask for. Each rule it prints is stated once.
 
 **A film of a minute or more** reads the references below, as the work needs them:
 
@@ -61,8 +61,8 @@ counted limits (stop when used up). *Goal* = intent and named anti-patterns (use
    summary what you filled in, and do not stop again.
 3. Defaults: explainer 60–90 s or ad 15/30 s; 1920×1080, 30 fps (portrait 1080×1920 for
    phone feeds); narration in the person's language; captions on; music `calm` for
-   explainers, `bright` for ads (moods: `bgm.py --help`); style picked from `INDEX.md`
-   by audience and tone. Say in one line what you chose. A film under a minute picks method, mode and style from
+   explainers, `bright` for ads (moods: `bgm.py --help`); style by `INDEX.md` §
+   How to choose. Say in one line what you chose. A film under a minute picks method, mode and style from
    `read.py --stage choose`, then reads `read.py --stage make` (top of this file) before the brief.
 
 Create the project where Pollinate puts a new work (a film is one), with a short slug for the film:
@@ -146,6 +146,10 @@ matches it fails `check.py` with a message naming `film.py`.
 
 ## 5. Sample scene, then the design contract
 
+**A film made from a Pollinate deck** draws the deck's type, not the style's, unless the person asked for other type:
+before the sample scene run `"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/deck_type.py" --project "$P" --deck <the deck's folder>`,
+then `film.py` (`scene-contract.md` § The film layer, a deck's type).
+
 1. Write the most representative scene (usually S01 or the hero scene) per `scene-contract.md`
    and the style file. Every element the narration names appears at `MV.cue("<cue id>")` (or
    `FL.at("<cue id>", move, text)` near the end); a name the scene's `cues` do not declare fails `check.py`.
@@ -153,9 +157,9 @@ matches it fails `check.py` with a message naming `film.py`.
    `"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/render.py" --project "$P" --scene S01 --preview`; read the 3
    stills. **Budget: at most 3 checks per scene**, then record the problem and move on.
 3. When it passes, write `design.md` (≤ 30 lines): palette, type scale, caption look, shot
-   grammar, how scenes join, shared blocks in `scenes/shared.css`. Write `film.json` (from
-   `templates/film.json`): the shared parts the style asks for (exec-dark: plate, mask, vignette,
-   kicker, progress), then re-run `film.py`. Never rebuild these parts in a scene or a project
+   grammar, how scenes join, shared blocks in `scenes/shared.css`. When the style asks for film-layer parts
+   (`scene-contract.md` § The film layer), switch them on in `film.json` (edit the project's own, keeping a
+   deck's `"type"`; none yet: copy `templates/film.json`), then re-run `film.py`. Never rebuild these parts in a scene or a project
    script: every scene calls `FL.setup(tl, opts)`. Freeze `shared.css` and `film.json` now.
 
 ## 6. All other scenes
@@ -244,7 +248,7 @@ stays as it was; the new one is its own Pollinate work.
    "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/register.py" --project "$P" --derived-from "$OLD"
    ```
 5. **Voice, film data, carry:** `tts.py` (it re-voices changed and new lines and reuses the copied voices),
-   `film.py` (it refuses a camera push above 1.05: an older `film.json` with more is lowered to 1.05), then `derive.py --carry --to "$P"`: a reused scene keeps its finished render when its picture
+   `film.py` (it refuses a camera push above the contract's cap: lower an older `film.json`'s push to it), then `derive.py --carry --to "$P"`: a reused scene keeps its finished render when its picture
    cannot have changed (same page and files, voice, duration, fade tail and film-layer entry). With the
    progress bar on, a scene whose place in the film moved has a different bar, so it re-renders.
 6. **Write the new scenes** (§6, the brief works the same). Reused scenes keep their `cues`; a cue whose `at`

@@ -29,8 +29,7 @@ Default: `explainer`. Use another mode only when the material calls for it.
 
 ### Transitions: `cut` and `fade` only between scenes
 
-The contract allows two scene transitions: `cut`, and `fade` (a 0.4 s crossfade into the
-next scene; total length unchanged). Any other joining effect is built **inside** the
+The contract allows two scene transitions, `cut` and `fade`. Any other joining effect is built **inside** the
 scenes, as motion of the incoming (or outgoing) scene:
 
 | Effect a mode asks for | How to build it |
@@ -42,7 +41,6 @@ scenes, as motion of the incoming (or outgoing) scene:
 | dip to dark (chapter) | `cut` or `fade`; the incoming scene rises from near-black (e.g. #0B0D11), never pure black frames |
 | match cut (cause, "then") | `cut`; the last element of one scene becomes the first element of the next, same place |
 
-- The first 0.4 s of a scene holds no key text (it may be under a fade).
 - Transitions serve logic, never decoration. No page turns, spins or glitches unless the
   style owns them.
 - At most two kinds of joining effect per film unless the mode says otherwise.

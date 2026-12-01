@@ -37,7 +37,7 @@ Choosing when the user did not:
 - Method: pick from content. Unsure explainer: `principle` or `science`. Unsure ad: `product`.
 - Mode: `explainer` (code-drawn animation) unless the material clearly calls for another
   mode (user footage -> `footage-edit`, a meeting record -> `meeting-share`, ...).
-- Style: the method's default style (see `writing-methods.md`).
+- Style: `styles/INDEX.md` § How to choose.
 - At most two styles per film: one main style plus at most one insert style. An insert is a
   group of consecutive scenes with a transition on both sides, never mixed inside a scene.
 - Record every choice the user did not make in `brief.md` under "Decided by the agent".
@@ -264,11 +264,10 @@ These are measured after render; break them and the review will catch it.
   keep the rhythm by overlapping them.
 - A large camera move (more than half the frame) lasts at least 0.6 s. Films with many fast
   moves can use 60 fps.
-- The whole frame is never fully still for more than 2 s, except the end-card hold. Give
-  every scene one thing that always moves: a slow push, a progress line, a counter, a
-  breathing drift. "Moves" means as fast as a viewer sees (project-contract.md, measured by
-  `defects.py`): the film layer's default push does it for content out at the margins; a
-  small subject in the middle of the frame barely moves under a push.
+- The whole frame is never fully still beyond the contract's limit (project-contract.md: how long, and what
+  counts as moving, measured by `defects.py`). Give every scene one thing that always moves: a slow push, a
+  progress line, a counter, a breathing drift. The film layer's default push does it for content out at the
+  margins; a small subject in the middle of the frame barely moves under a push.
 - Entrances and exits overlap. Never "all in place -> stop -> next batch".
 - The last motion of a scene settles 0.3 s before the scene ends.
 - Default easing: a strong ease-out with no bounce (GSAP `expo.out` / `power3.out`). Use an
@@ -303,9 +302,7 @@ faster: 15 s = 2-3 scenes, one thing per scene, product or result in the first s
 
 ## 11. The close and the end card
 
-- Explainer close: return to the opening question or image and answer it; compress the
-  thesis to one sentence plus at most three points; no new content. The explainer's
-  "call to action" is a usable way to judge ("Next time you see X, first ask Y").
+- Explainer close: `explainer-playbook.md` section 4 (summary and callback).
 - Ad close: one end card with one action, built early in the last scene and then held (`ad-playbook.md`
   section 8).
 - Either way the closing frame holds at least 1.5 s (K8).
@@ -338,9 +335,9 @@ section 6).
 - Speak a rounded number; show the exact one on screen ("12,345 people" -> spoken "over
   twelve thousand", 一万两千多人).
 - Write numbers and symbols the way they are spoken, because TTS reads literally and the
-  captions show the same text: 3:2 -> "three to two"; 1/3 -> "one third"; 5-8 -> "5 to 8";
-  10x -> "10 times"; 10/14 -> "October 14"; 8:00 -> "8 o'clock". Spell out a rare
-  abbreviation the first time. Years, integers, percentages and decimals can stay digits.
+  captions show the same text: 3:2 -> "three to two" (三比二); 1/3 -> "one third" (三分之一); 5-8 -> "5 to 8"
+  (5 到 8); 10x -> "10 times" (10 倍); 10/14 -> "October 14" (10 月 14 日); 8:00 -> "8 o'clock" (8 点). Spell out
+  a rare abbreviation the first time. Years, integers, percentages and decimals can stay digits.
 - A number needs a weighted graphic (bar, ring, area, physical count). Never a lone number
   floating in empty space.
 - **Approximate numbers stay approximate.** "Tens of thousands", "over 20", "hundreds"

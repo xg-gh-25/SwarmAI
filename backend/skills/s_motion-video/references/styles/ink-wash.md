@@ -57,7 +57,7 @@ All text is ink on paper: no box, halo, outline or shadow. Every headline and co
 
 | Shot | Expresses | How |
 |---|---|---|
-| fixed frame on the sheet | the sheet is the stage; forms arrive by being painted | `#camera` slow push 3 % over the shot, `ease: "none"` (i) |
+| fixed frame on the sheet | the sheet is the stage; forms arrive by being painted | the film layer's push of `#camera` (project-contract.md, camera push) (i) |
 | handscroll pan, right to left | a span of time or road unrolled as a single picture | a world wider than the frame (2200-5600u); translate it +x, `power2.inOut`, 5 s per ~1560u (m); paper travels with it |
 | hanging-scroll tilt | height; stages one above another | world taller than the frame, translate y, `power2.inOut` (i) |
 | lateral tracking with lead room | travel, a journey | subject at ~60 % of frame width, far ranges at 0.2-0.4 x the near speed (m)/(i) |

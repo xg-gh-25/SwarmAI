@@ -57,7 +57,7 @@ The stage never travels: the frame itself moves (m). Vocabulary, not a route.
 
 | Shot | Expresses | How |
 |---|---|---|
-| locked frontal wide | the whole stage as a game board | every scene; plus a shot-long push 1.00 -> 1.03 on `#camera` (i, the contract's still-frame rule) |
+| locked frontal wide | the whole stage as a game board | every scene; plus the film layer's push of `#camera` (i, project-contract.md: camera push, still-frame rule) |
 | beat punch | the hit felt in the frame | `#punch` scale +0.8 % (ticks) / +2 % (hits) / +3-5 % (slams) around centre, attack 12 %, decay over 0.3 s (m 0.16 s decay, stretched to the 0.25 s minimum) |
 | several punches in a bar | the frame breathing with the music | one per beat, amounts summed < 0.06 so the edge never shows (m) |
 | hard cut on a bar line + white flash | a new round, a new set | scene `cut`; incoming scene opens with a white layer 0.5 -> 0 in 0.25 s, `expo.out` (m 0.08 s at 0.5) |

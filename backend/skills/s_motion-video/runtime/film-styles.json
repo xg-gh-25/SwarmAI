@@ -1,61 +1,75 @@
 {
-  "_about": "How the film layer (runtime/film-layer.js) takes its look from each ported style. scripts/film.py copies the entry of the storyboard's style into scenes/film-data.js; film.json 'classes' and 'tokens' override it per project. tokens: CSS variables of the style that the layer's neutral parts read (accent, ink, muted, rule, font); a token the style lacks falls back to the text colour and the inherited font. classes: the style's own class for a part, added next to the layer's neutral class, so the style's rules win; '{mask}' is replaced by the mask side. A style made with references/stylegen.md gets an entry here when it is ported (or a 'tokens' block in the project's film.json). tests/test_film_layer.py checks that every name here exists in the style's .css.",
+  "_about": "How the film layer (runtime/film-layer.js) takes its look from each ported style. scripts/film.py copies the entry of the storyboard's style into scenes/film-data.js; film.json 'classes' and 'tokens' override it per project. tokens: CSS variables of the style that the layer's neutral parts read (accent, ink, muted, rule, font); a token the style lacks falls back to the text colour and the inherited font. classes: the style's own class for a part, added next to the layer's neutral class, so the style's rules win; '{mask}' is replaced by the mask side. A style made with references/stylegen.md gets an entry here when it is ported (or a 'tokens' block in the project's film.json). type: which of the style's font tokens the film layer sets to a deck's stacks (film.json 'type', scripts/deck_type.py): display (titles, statements), body (text and captions), label (labels, numbers); a style's hand or brush faces are its identity and stay. tests/test_film_layer.py and tests/test_deck_type.py check that every name here exists in the style's .css.",
   "styles": {
     "exec-brief": {
       "tokens": {"accent": "--eb-accent", "ink": "--eb-ink", "muted": "--eb-mute", "rule": "--eb-rule", "font": "--eb-sans"},
+      "type": {"display": ["--eb-serif"], "body": ["--eb-sans"]},
       "classes": {"kicker": "eb-kicker"}
     },
     "exec-dark": {
       "tokens": {"accent": "--ed-accent", "ink": "--ed-text", "muted": "--ed-mute", "rule": "--ed-rule2", "font": "--ed-sans"},
+      "type": {"display": ["--ed-serif"], "body": ["--ed-sans"]},
       "classes": {"plate": "ed-plate", "mask": "ed-shade-{mask}", "vignette": "ed-vignette", "kicker": "ed-kicker",
                   "progress": "ed-progress", "progress_fill": "ed-progress-fill", "progress_mark": "ed-progress-mark"}
     },
     "dark-keynote": {
       "tokens": {"accent": "--dk-accent", "ink": "--dk-text", "muted": "--dk-mute", "rule": "--dk-line", "font": "--dk-sans"},
+      "type": {"body": ["--dk-sans"], "label": ["--dk-mono"]},
       "classes": {"vignette": "dk-vignette"}
     },
     "dataviz": {
       "tokens": {"accent": "--dv-accent", "ink": "--dv-ink", "muted": "--dv-ink-soft", "rule": "--dv-rule", "font": "--dv-mono"},
+      "type": {"body": ["--dv-sans"], "label": ["--dv-mono"]},
       "classes": {}
     },
     "iso-infographic": {
       "tokens": {"ink": "--iso-ink", "muted": "--iso-ink-soft", "rule": "--iso-line", "font": "--iso-sans"},
+      "type": {"body": ["--iso-sans"]},
       "classes": {}
     },
     "whiteboard": {
       "tokens": {"accent": "--wb-accent", "ink": "--wb-dark", "muted": "--wb-ghost", "rule": "--wb-ghost", "font": "--wb-hand"},
+      "type": {"body": ["--wb-sans"]},
       "classes": {}
     },
     "swiss-motion": {
       "tokens": {"accent": "--sw-signal", "ink": "--sw-ink", "muted": "--sw-mute", "rule": "--sw-grid", "font": "--sw-sans"},
+      "type": {"body": ["--sw-sans"]},
       "classes": {}
     },
     "living-screencast": {
       "tokens": {"accent": "--ls-clay", "ink": "--ls-ink", "muted": "--ls-mute", "rule": "--ls-line", "font": "--ls-sans"},
+      "type": {"display": ["--ls-display", "--ls-serif"], "body": ["--ls-sans"], "label": ["--ls-mono"]},
       "classes": {}
     },
     "hologram-hud": {
       "tokens": {"accent": "--hh-accent", "ink": "--hh-hi", "muted": "--hh-dim", "rule": "--hh-line-28", "font": "--hh-mono"},
+      "type": {"body": ["--hh-ui"], "label": ["--hh-mono"]},
       "classes": {"vignette": "hh-vignette"}
     },
     "blueprint": {
       "tokens": {"accent": "--bp-stamp", "ink": "--bp-ink", "muted": "--bp-ink-soft", "rule": "--bp-ink-faint", "font": "--bp-tech"},
+      "type": {"body": ["--bp-tech"], "label": ["--bp-mono"]},
       "classes": {"vignette": "bp-vignette"}
     },
     "anatomy": {
       "tokens": {"accent": "--an-lit", "ink": "--an-text", "muted": "--an-muted", "rule": "--an-rule", "font": "--an-mono"},
+      "type": {"body": ["--an-sans"], "label": ["--an-mono"]},
       "classes": {}
     },
     "ink-wash": {
       "tokens": {"accent": "--iw-zhu", "ink": "--iw-ink", "muted": "--iw-ink-cool", "font": "--iw-kai"},
+      "type": {"body": ["--iw-latin"]},
       "classes": {"vignette": "iw-vignette"}
     },
     "pictogram-motion": {
       "tokens": {"accent": "--pm-ember-0", "ink": "--pm-ink", "font": "--pm-mono"},
+      "type": {"body": ["--pm-sans"], "label": ["--pm-mono"]},
       "classes": {}
     },
     "game-show": {
       "tokens": {"accent": "--gs-yellow", "ink": "--gs-ink", "font": "--gs-hand"},
+      "type": {"display": ["--gs-black"], "body": ["--gs-round"]},
       "classes": {}
     }
   }

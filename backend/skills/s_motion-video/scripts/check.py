@@ -370,7 +370,8 @@ def hold_advice(*, start, land, duration, need, cjk, other, first=0.0, cue_id=No
     rate = (units per second, unit) of the narration; speech = the narration's seconds now (the scene is
     max(speech + VOICE_PAD, MIN_SCENE), frame-rounded at fps); pause = the seconds the narration's final punctuation
     becomes once more is said after it; film = (film length, target) to say what the added narration makes it.
-    The narration to add is a whole number of units after the cue, which moves the scene end and nothing before it.
+    The narration to add is a whole number of units after the cue, which moves the scene end and nothing before it;
+    it is at least one unit, since the final pause counted in it exists only once something is said after it.
     -> (sentence, seconds the scene grows by with that narration, True when adding it is the only fix: the cue
     cannot be named earlier, revealed before its words, or given a shorter text that holds)."""
     out, free = [], False
@@ -403,7 +404,7 @@ def hold_advice(*, start, land, duration, need, cjk, other, first=0.0, cue_id=No
         free = True
     add_units, add_s = 0, max(0.0, land + need - duration)
     if rate and speech is not None:
-        add_units = math.ceil(max(0.0, land + need - VOICE_PAD - speech - pause) * rate[0] - 1e-9)
+        add_units = max(1, math.ceil(max(0.0, land + need - VOICE_PAD - speech - pause) * rate[0] - 1e-9))
         add_s = round(LEN.scene_duration(speech + pause + add_units / rate[0], fps) - duration, 3)
         grow = f"the scene grows to {duration + add_s:.2f}s"
         if film:
@@ -623,12 +624,11 @@ def still_checks(project, previews, faded_in=frozenset(), durations=None, fps=30
         for c in r["console"]:
             add("fail" if c.startswith("error") else "warn", sid, f"console {c}")
         for st in r["stills"]:
-            std = pixel_std(st["path"])
-            st["std"] = round(std, 2)
+            std = st["std"] = round(pixel_std(st["path"]), 2)     # the value the message prints decides it
             rel = os.path.relpath(st["path"], project)
             if std < BLANK_STD and not (st["tag"] == "a" and sid in faded_in):
                 add("warn" if st["tag"] == "a" else "fail", sid,
-                    f"{rel} (t={st['t']}s) is almost a flat colour (std {std:.1f} < {BLANK_STD}): blank or black frame")
+                    f"{rel} (t={st['t']}s) is almost a flat colour (std {std:.2f} < {BLANK_STD:.2f}): blank or black frame")
             for x in st.get("band", []):
                 add("fail", sid, f"{rel} (t={st['t']}s): text '{x['text']}' reaches into the caption band "
                                  f"(bottom {x['bottom']}px > caption top {st.get('captionTop')}px)")

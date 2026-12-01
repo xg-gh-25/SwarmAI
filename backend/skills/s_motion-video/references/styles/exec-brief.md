@@ -32,9 +32,9 @@ Accent goes only to: the key phrase inside a statement, its underline, the Kicke
 
 ## Type
 
-Font stacks (macOS families first, then the bundled faces, see INDEX.md § Fonts):
-- Serif (statements, titles, chapter numbers, quotes, flow node titles, compare column titles), weight 600-700: `Georgia, "Songti SC", "MV Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", SimSun, "Times New Roman", serif`.
-- Sans (body, notes, labels, numbers): `-apple-system, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "MV Noto Sans SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif`.
+Font stacks (in exec-brief.css):
+- Serif `--eb-serif` (statements, titles, chapter numbers, quotes, flow node titles, compare column titles), weight 600-700.
+- Sans `--eb-sans` (body, notes, labels, numbers).
 
 Scale (u):
 
@@ -77,7 +77,7 @@ A vocabulary, not a route. One main move per scene; everything slow. Wrap the sc
 
 | Shot | Expresses | How |
 |---|---|---|
-| whole-scene slow push | focus, going deeper | scale 1 -> 1.04-1.06 over the full scene, `ease:"none"` on log scale (see Motion); present in every scene |
+| whole-scene slow push | focus, going deeper | the film layer's push of `#camera` (project-contract.md, camera push), present in every scene |
 | line-by-line rise | the argument is spoken sentence by sentence | statement lines staggered 0.18-0.36 s, aligned to narration sentences |
 | underline sweep | puts the stress | 0.6 s after the key phrase turns accent, sweep the underline |
 | count-up | scale, facts | 1.4 s ease-out count, unit follows, label rises 0.5 s later |
@@ -116,7 +116,7 @@ Other eases in the vocabulary: cubic out `power2.out`, cubic in `power2.in`, cub
 
 Sync: an element appears about 0.1 s before its sentence or keyword; a number starts counting as it is spoken. The main subject (not just the Kicker) is on screen within 0.3-0.8 s of scene start; never an empty paper waiting for the voice. Cards and flow nodes enter together with their text, never empty first. Elements do not exit: when a screen is done, the scene ends.
 
-Slow push with constant perceived speed: tween a proxy `z` from `Math.log(1)` to `Math.log(1.05)` with `ease:"none"` over the scene duration and set `scale = Math.exp(z)` in `onUpdate`.
+The slow push is the film layer's (`FL.setup`); never tween `#camera`'s scale yourself.
 
 ## Materials and light
 
@@ -131,39 +131,51 @@ Slow push with constant perceived speed: tween a proxy `z` from `Math.log(1)` to
 Capabilities, not obligations; the content decides which to use.
 
 - **Chapter card.** Opens the film and each part. Numbers "01 / 02 / 03" (or CJK numerals), consistent across the film. Huge accent serif number, 2u ink rule that grows, serif title, optional sans subline.
-  ```js
-  tl.fromTo(".eb-chapter-no", {y: 36*u, opacity: 0}, {y: 0, opacity: 1, duration: .8, ease: "power4.out"}, t0)
-    .fromTo(".eb-chapter-rule", {scaleX: 0}, {scaleX: 1, duration: .9, ease: "power4.out"}, t0 + .35)
-    .fromTo(".eb-chapter-title", {y: 28*u, opacity: 0}, {y: 0, opacity: 1, duration: .7, ease: "power4.out"}, t0 + .5);
-  ```
 - **Statement with accent phrase and underline.** Each line is a block; the key phrase is a `<span class="eb-em">` in accent colour with an absolutely positioned underline child at bottom -0.04em, height 0.055em, scaled from 0.
   ```html
   <div class="eb-statement"><div class="eb-line">Delegation still means</div>
   <div class="eb-line"><span class="eb-em">owning the result<i class="eb-underline"></i></span></div></div>
   ```
-  ```js
-  tl.fromTo(".eb-line", {y: 28*u, opacity: 0}, {y: 0, opacity: 1, duration: .7, ease: "power4.out", stagger: .18}, t0)
-    .fromTo(".eb-underline", {scaleX: 0}, {scaleX: 1, duration: .6, ease: "power4.out"}, t0 + .18 + .7);
-  ```
 - **Big number.** One per screen, beside a serif statement. Tween a plain object; write only `textContent`; group thousands with commas; tabular numerals keep width stable.
-  ```js
-  const o = {v: 0}, el = document.querySelector(".eb-stat-num");
-  tl.fromTo(o, {v: 0}, {v: 23000, duration: 1.4, ease: "power4.out",
-    onUpdate: () => el.textContent = Math.round(o.v).toLocaleString("en-US")}, t0);
-  ```
 - **Compare.** Two columns, each 5 columns wide, a 1.5u vertical rule in the gap that grows over 0.9 s from t0 + 0.1; left title at t0, right title at t0 + 0.25; items rise 16u, starting title + 0.35 s, stagger 0.14. The recommended side has an accent title and accent bullets (square 0.32 x item size, radius 0.06 x size); the other side ink title, `#5C616B` bullets.
 - **Flow.** 3-5 node cards across 12 columns, connector 48u between cards. Card height 150u, radius 10u, 1.5px border (`#CDC6B6`, accent for the conclusion node), padding 20u 22u; inside: serial "01" label 16u, serif title (28-36u by card width: clamp(24u, cardW/7.2, 36u)), sub 18-24u. Connector: 1.5u `#5C616B` line scaled from the left + a 10u dot at its end.
-  ```js
-  nodes.forEach((n, i) => {
-    tl.fromTo(n, {y: 26*u, opacity: 0}, {y: 0, opacity: 1, duration: .7, ease: "power4.out"}, t0 + i*.55);
-    if (links[i]) tl.fromTo(links[i], {scaleX: 0}, {scaleX: 1, duration: .5, ease: "power4.out"}, t0 + i*.55 + .3);
-  });
-  ```
 - **Timeline.** 4-6 steps across 12 columns in the lower half. Base rule 2u `#CDC6B6` draws 0.9 s; an accent bar 4u tall (radius 2u) fills linearly from t0 + 0.4 at one step per 0.7 s. Ticks are 18u circles with 2px border (`#CDC6B6` on paper fill, switching to accent fill and border when the bar reaches them; use a 0.25 s colour tween). Under each tick: label 18u 700 tracking 0.14em (accent when lit), text 24u; first label left-aligned, last right-aligned, others centred, label box 320u wide.
 - **Quote.** Opening quote mark at 3.2 x the quote size, accent at 18% opacity, offset left -0.35em, top -1.1em; serif text; byline label "— Name" 18u tracking 0.2em.
 - **List and cards.** 3-5 parallel points rising one by one (stagger 0.22, rise 18u), each with an accent square (0.3 x size) or a "01" accent serial; on paper or inside a card.
 - **Figure.** User image, screenshot or generated image; at most one per screen, at most 5 columns wide, one caption line 16u under it. Inner image scales 1 -> 1.06 over 8 s (`ease:"none"`).
 - **Folio and margin lines.** Present on every content screen; they make it editorial, not a slide.
+
+### Snippets
+
+The moves above as GSAP code (the numbers are the ones the text and the Motion table give).
+
+Chapter card:
+```js
+tl.fromTo(".eb-chapter-no", {y: 36*u, opacity: 0}, {y: 0, opacity: 1, duration: .8, ease: "power4.out"}, t0)
+  .fromTo(".eb-chapter-rule", {scaleX: 0}, {scaleX: 1, duration: .9, ease: "power4.out"}, t0 + .35)
+  .fromTo(".eb-chapter-title", {y: 28*u, opacity: 0}, {y: 0, opacity: 1, duration: .7, ease: "power4.out"}, t0 + .5);
+```
+
+Statement with accent phrase and underline:
+```js
+tl.fromTo(".eb-line", {y: 28*u, opacity: 0}, {y: 0, opacity: 1, duration: .7, ease: "power4.out", stagger: .18}, t0)
+  .fromTo(".eb-underline", {scaleX: 0}, {scaleX: 1, duration: .6, ease: "power4.out"}, t0 + .18 + .7);
+```
+
+Big number:
+```js
+const o = {v: 0}, el = document.querySelector(".eb-stat-num");
+tl.fromTo(o, {v: 0}, {v: 23000, duration: 1.4, ease: "power4.out",
+  onUpdate: () => el.textContent = Math.round(o.v).toLocaleString("en-US")}, t0);
+```
+
+Flow:
+```js
+nodes.forEach((n, i) => {
+  tl.fromTo(n, {y: 26*u, opacity: 0}, {y: 0, opacity: 1, duration: .7, ease: "power4.out"}, t0 + i*.55);
+  if (links[i]) tl.fromTo(links[i], {scaleX: 0}, {scaleX: 1, duration: .5, ease: "power4.out"}, t0 + i*.55 + .3);
+});
+```
 
 ## Transitions
 
@@ -173,22 +185,22 @@ The project contract offers `cut` or `fade` (0.4 s crossfade) between scene file
 - Style-owned, in-scene only (both pages live in one scene file as two full-frame `.eb-page` layers):
   - **Paper slide** (the style's default, 0.4 s = 12 frames at 30 fps, `power2.inOut`): the new page slides in from x = 100% W to 0 with a left-edge shadow `-(40*(1-p)+4)u 0 (80*(1-p)+10)u rgba(30,26,18,0.35*(1-p)+0.05)`; the old page moves to x = -12% W and darkens with an overlay rising to `rgba(30,26,18,.18)`.
   - **Rule wipe** (for chapter or argument changes, 0.4 s, `power4.out`): a 2u ink line at opacity 0.9 sweeps left to right; the new page is revealed behind it with `clip-path: inset(0 calc(100% - x) 0 0)`; the old page does not move.
-  ```js
-  tl.fromTo("#pageB", {xPercent: 100}, {xPercent: 0, duration: .4, ease: "power2.inOut"}, tSwap)
-    .fromTo("#pageA", {xPercent: 0}, {xPercent: -12, duration: .4, ease: "power2.inOut"}, tSwap)
-    .fromTo("#pageA .eb-dim", {opacity: 0}, {opacity: 1, duration: .4, ease: "power2.inOut"}, tSwap);
-  ```
 No black frames, no dip to black. Scene code never fades its own whole frame.
+
+### Snippets
+
+The moves above as GSAP code (the numbers are the ones the text and the Motion table give).
+
+Transitions:
+```js
+tl.fromTo("#pageB", {xPercent: 100}, {xPercent: 0, duration: .4, ease: "power2.inOut"}, tSwap)
+  .fromTo("#pageA", {xPercent: 0}, {xPercent: -12, duration: .4, ease: "power2.inOut"}, tSwap)
+  .fromTo("#pageA .eb-dim", {opacity: 0}, {opacity: 1, duration: .4, ease: "power2.inOut"}, tSwap);
+```
 
 ## Captions
 
-Ink pill, bottom centre, ivory text, accent tick on the left. The box stays while lines change; only the text swaps; width is sized to the scene's longest line (no width jumping) and the text shrinks rather than truncates. First line enters with a 12u rise and 0.25 s fade. Max width 86% W (portrait 90%), height 1.85 x font size, side padding about 1.15 x size, shadow `0 10u 30u rgba(30,26,18,.25)`. Accent tick: left 0.8 x size, width 0.1 x size, height 0.64 x size. Keep the caption zone (bottom 160u) free of other text.
-
-```css
---cap-bg: rgba(22,24,30,.9); --cap-fg: #F7F3EA; --cap-font: <sans stack>; --cap-size: calc(40 * var(--u));
---cap-radius: calc(8 * var(--u)); --cap-bottom: calc(72 * var(--u));   /* portrait: 220u */
---cap-weight: 500; --cap-accent: var(--eb-accent); --cap-mark: tick; --cap-shadow: 0 calc(10*var(--u)) calc(30*var(--u)) rgba(30,26,18,.25);
-```
+Ink pill, bottom centre, ivory text, accent tick on the left. The box stays while lines change; only the text swaps; width is sized to the scene's longest line (no width jumping) and the text shrinks rather than truncates. First line enters with a 12u rise and 0.25 s fade. Max width 86% W (portrait 90%), height 1.85 x font size, side padding about 1.15 x size, shadow `0 10u 30u rgba(30,26,18,.25)`. Accent tick: left 0.8 x size, width 0.1 x size, height 0.64 x size. Keep the caption zone (bottom 160u) free of other text. The `--cap-*` tokens are in exec-brief.css.
 
 ## Image-gen guidance
 

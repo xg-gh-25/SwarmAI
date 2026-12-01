@@ -72,7 +72,8 @@ def test_docs_teach_storyboard_cues_not_arrows():
     assert "--storyboard" in section(ins, "3. Script and storyboard")       # checked before any voice
     assert "cues.json" in section(ins, "4. Voice first") and "MV.cue(" in section(ins, "5. Sample scene")
     sc = text("references", "scene-contract.md")
-    assert "`MV.cue(id, lead = 0.1)`" in sc and "camera at rest" in sc and "1.05" in sc
+    assert "`MV.cue(id, lead = 0.1)`" in sc and "camera at rest" in sc
+    assert "the contract's cap" in sc and "1.05" not in sc        # the cap is stated once, in the contract
     assert 'MV.cue("title")' in text("templates", "scene.html") and '"cues": [' in text("templates", "scene.html")
     assert "`cues`" in text("templates", "scene-writer-brief.md")
     pc = text("references", "project-contract.md")

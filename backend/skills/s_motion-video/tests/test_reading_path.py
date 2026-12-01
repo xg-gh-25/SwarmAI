@@ -14,9 +14,10 @@ from mv_fixtures import SKILL
 import read as RD  # noqa: E402  (mv_fixtures puts scripts/ on the path)
 
 READS = {"all", "choose", "review", "review:explainer", "review:ad", "scenes>6", "images", "genre:explainer",
-         "genre:ad", "method:*", "mode:*", "style:*", "style:digest"}
+         "genre:ad", "method:*", "mode:*", "style:*", "style:digest", "layer-parts"}
 NEVER_SHORT = RD.SKIP_REASONS          # a new style, a revision turn, a film of a minute or more
-MAKE_BUDGET_KB = {"explainer": 106.0, "ad": 109.0}    # a ratchet: lower it when the path shrinks, never raise it
+MAKE_BUDGET_KB = {"explainer": 98.5, "ad": 104.0}     # a ratchet: lower it when the path shrinks, never raise it
+SHORT_PATH_KB = 127.5      # choose + make + review of a 30 s principle explainer in exec-brief (was 133.8): a ratchet
 
 
 def text(rel):
@@ -110,6 +111,7 @@ def test_short_path_for_a_30s_explainer_is_short():
               "references/scene-contract.md", "templates/scene.html", "templates/film.json", "references/craft-rubric.md"]
     before = sum(len(text(r).encode("utf-8")) for r in routed)
     assert size(units) <= 0.6 * before, (size(units), before)
+    assert size(units) / 1000 <= SHORT_PATH_KB, size(units)
     for c in (choice(), choice(genre="ad", method="product", mode="feed-ad", style="dark-keynote")):
         make = size(RD.path("make", c)) / 1000
         assert make <= MAKE_BUDGET_KB[c["genre"]], (c["method"], make)
@@ -163,10 +165,16 @@ def test_short_path_reads_the_rules_a_short_film_needs():
                             "支持 65W 快充", "Full-screen impacts"))
         for rule in genre_only:
             assert rule in joined, (c["method"], rule)
-        # one copy: a rule stated in director.md is not stated again in the playbook it reads
+        # one copy: a rule stated in director.md is not stated again in the playbook it reads (compared without
+        # whitespace, so a copy in another layout, such as the CSS digest's, still counts)
+        flat = re.sub(r"\s+", "", joined)
         for once in ("hold >= Chinese chars / 4.5", "Hello everyone", "赋能 (empower)", "| 0.1-0.3 s |",
-                     "The picture grows with the narration", "最 (most)"):
-            assert joined.count(once) <= 1, (c["method"], once)
+                     "The picture grows with the narration", "最 (most)",
+                     # kept once when the short path stopped repeating them
+                     "The body almost always runs 3-6 scenes", "Years, integers, percentages and decimals",
+                     "first ask Y", "adjacent scenes never", "chars x 0.75", "= 2 chars", "never fully still for more than 2 s",
+                     "three to two", "--cap-bg: rgba(22,24,30"):
+            assert flat.count(re.sub(r"\s+", "", once)) <= 1, (c["method"], once)
 
 
 def test_instructions_route_short_films_to_read_py():
@@ -194,3 +202,20 @@ def test_read_py_cli(tmp_path):
                            "--method", "principle", "--style", "exec-brief", "--list"],
                           capture_output=True, text=True, timeout=60)
     assert long.returncode == 0 and "not under a minute" in long.stderr
+
+
+def test_short_path_skips_what_a_30s_explainer_does_not_use():
+    """a style's known gaps and code samples, and the film layer's parts when the style asks for none, are off the
+    short path; a style that asks for parts gets them with the template; nothing is lost from the files"""
+    make = "\n".join(u["text"] for u in RD.path("make", choice()))
+    for gone in ("## Known gaps", "### Snippets", "eb-chapter-no\", {y: 36", "### Parts a style asks for", "\"_about\""):
+        assert gone not in make, gone
+    assert "FL.setup(tl, opts)" in make and "FL.at(id, move, text)" in make and "A deck's type" in make
+    files = [u["file"] for u in RD.path("make", choice())]
+    assert "templates/film.json" not in files
+    dark = RD.path("make", choice(method="meeting-share", mode="meeting-share", style="exec-dark", layer=True))
+    assert "### Parts a style asks for" in "\n".join(u["text"] for u in dark)
+    assert "templates/film.json" in [u["file"] for u in dark]
+    assert RD.asks_for_layer_parts("exec-dark") and not RD.asks_for_layer_parts("exec-brief")
+    eb = text("references/styles/exec-brief.md")
+    assert "## Known gaps" in eb and "### Snippets" in eb and "eb-chapter-no" in eb

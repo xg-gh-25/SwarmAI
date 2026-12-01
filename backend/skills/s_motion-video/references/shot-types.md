@@ -5,14 +5,8 @@ enforces the list). The type decides the picture and its timing parameters; the 
 decides how it looks. Write the cue points in the scene's `cues` (`{"id", "at": "<words of the narration>", "show"}`);
 `visual` stays prose.
 
-All types obey the motion floor (`director.md` section 9) and the contract: moves at least
-0.25 s, never fully still beyond the contract limit except an end-card hold, last motion
-settles before the scene end. "Hold" below means the element stays readable and unchanged;
-keep one slow drift in the frame. Chinese char limits convert to English at 2 chars = 1 word.
-
-Layout rule for every family: at least three different layouts across the film (centred,
-left/right split, top/bottom, full-width band, triptych); adjacent scenes never share one.
-Portrait: splits and triptychs become vertical stacks.
+All types obey the motion floor (`director.md` section 9) and the layout rule (`director.md` section 8, Camera).
+"Hold" below means the element stays readable and unchanged; keep one slow drift in the frame.
 
 ---
 
@@ -43,7 +37,7 @@ Portrait: splits and triptychs become vertical stacks.
 
 | id | Name | Picture and motion | Use for | Parameters and rules |
 |---|---|---|---|---|
-| `hero-reveal` | Hero reveal | a mask or light band uncovers the product; light push 1.00 -> 1.05 | product reveal | the most ceremonial moment of the film; product 40-50% of frame height; a "stop" scene or beat right before it; a full-screen impact counts toward the 2-3 per film |
+| `hero-reveal` | Hero reveal | a mask or light band uncovers the product; a light push up to the camera-push cap (`FL.setup` `push`, project-contract.md) | product reveal | the most ceremonial moment of the film; product 40-50% of frame height; a "stop" scene or beat right before it; a full-screen impact counts toward the 2-3 per film |
 | `detail-push` | Detail push | after the frame settles 0.5-1.5 s, push into a part over 1-2 s to 1.5-3x | one key part or spec | hold at least 1.5 s after the push; before pushing, check that text is still inside the safe area at the end of the push |
 | `callout` | Callout | a leader line draws from a point on the product to a label | 2-3 selling points on one picture | one leader line per narration clause; label at most 6 chars (3 words) |
 | `number-flip` | Number flip | a number rolls, or flips digit by digit, to the target | battery life, speed, price, countdown, time saved | roll 1.2-2.5 s; land on the spoken word; then unchanged at least 0.5 s |

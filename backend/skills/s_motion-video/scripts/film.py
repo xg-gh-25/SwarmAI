@@ -10,7 +10,9 @@ A scene page cannot read storyboard.json (no network), so this script writes wha
 the film length, every scene's start (the sum of the earlier scenes' frame-rounded durations, which is
 where the scene starts in the joined film; fades keep the length), the chapter marks, each scene's
 chapter kicker and the title of the section that follows, plus the project's layer settings from
-film.json (template: templates/film.json) and the style's classes and tokens (runtime/film-styles.json).
+film.json (template: templates/film.json) and the style's classes and tokens (runtime/film-styles.json), and,
+for a film made from a Pollinate deck, the deck's type (film.json "type", written by scripts/deck_type.py: the
+font stacks the layer sets on the style's font tokens, runtime/film-styles.json "type", and their font files).
 
 Run it after every tts.py (tts.py rewrites the durations) and after changing film.json, a plate image,
 or the storyboard's order, titles or shot types. A scene whose duration no longer matches the data stops
@@ -52,12 +54,25 @@ DEFAULTS = {
     "chapters": ["chapter-card"],   # shot types that open a chapter
     "skip": {"kicker": ["title-card", "chapter-card", "logo-endcard"],
              "progress": ["title-card", "logo-endcard"]},
+    "type": False,         # false, or a deck's type: {"display", "body", "label": [families], "faces": [...]}
+                           # (scripts/deck_type.py; the layer sets the style's font tokens to these stacks)
     "classes": {},         # per part: the style's class (overrides runtime/film-styles.json)
     "tokens": {},          # accent | ink | muted | rule | font -> a CSS variable of the style, e.g. "--eb-accent"
 }
 PARTS = ("plate", "mask", "vignette", "kicker", "progress", "progress_fill", "progress_mark")
 TOKENS = ("accent", "ink", "muted", "rule", "font")
 PLATE_KEYS = ("image", "images", "class", "drift")
+TYPE_ROLES = ("display", "body", "label")
+TYPE_KEYS = TYPE_ROLES + ("faces", "from")
+FACE_KEYS = ("family", "src", "weight", "style", "unicode_range")
+GENERIC_FAMILIES = {"serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif",
+                    "ui-monospace", "ui-rounded", "math", "emoji"}
+# these become CSS text in every scene (family names, font URLs), so only plain names and patterns pass
+FAMILY_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}\Z")
+WEIGHT_RX = re.compile(r"(?:normal|bold|[1-9]00|[1-9]\d{0,2}(?: [1-9]\d{0,3})?)\Z")
+RANGE_RX = re.compile(r"[Uu]\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?(?:\s*,\s*[Uu]\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?)*\Z")
+FONT_FILE_RX = re.compile(r"[A-Za-z0-9._-]+\.(?:woff2|woff|ttf|otf)\Z")
+BUNDLED_FONTS = os.path.join(SKILL_DIR, "references", "styles", "fonts")
 VAR_RX = re.compile(r"--[A-Za-z0-9_-]+\Z")
 CLASS_RX = re.compile(r"[A-Za-z0-9_{} -]*\Z")
 # A chapter title carries its number only when it is clearly marked, so the kicker never shows a number the title
@@ -178,6 +193,8 @@ def load_options(project):
             not all(isinstance(v, str) and VAR_RX.match(v) for v in opts["tokens"].values()):
         raise UsageError(f'film.json: "tokens" maps {", ".join(TOKENS)} to a CSS variable of the style, e.g. "--eb-accent" '
                          "(the layer never brings its own colours or fonts)")
+    if opts["type"] is not False:
+        check_type(opts["type"])
     plate = opts["plate"]
     if plate is True:
         plate = opts["plate"] = {}
@@ -195,13 +212,67 @@ def load_options(project):
     return opts
 
 
+def check_type(t):
+    """film.json "type" (a deck's type, scripts/deck_type.py): stacks of plain family names, faces with a font file
+    of the project's assets/fonts/ or one the skill bundles (skill:fonts/<file>)"""
+    if not isinstance(t, dict) or set(t) - set(TYPE_KEYS):
+        raise UsageError(f'film.json: "type" is false or an object with {", ".join(TYPE_KEYS)} (scripts/deck_type.py writes it)')
+    if not any(t.get(r) for r in TYPE_ROLES):
+        raise UsageError(f'film.json: "type" names no stack ({", ".join(TYPE_ROLES)})')
+    for r in TYPE_ROLES:
+        v = t.get(r)
+        if v is None:
+            continue
+        if not isinstance(v, list) or not v or len(v) > 16 or \
+                not all(isinstance(x, str) and (x in GENERIC_FAMILIES or FAMILY_RX.match(x)) for x in v):
+            raise UsageError(f'film.json: type "{r}" is a list of font family names (letters, digits, spaces, . _ -) '
+                             f'or generic families, got {v!r}')
+    faces = t.get("faces", [])
+    if not isinstance(faces, list) or len(faces) > 600:
+        raise UsageError('film.json: type "faces" is a list of {"family", "src", "weight", "style", "unicode_range"}')
+    for f in faces:
+        if not isinstance(f, dict) or set(f) - set(FACE_KEYS) or not isinstance(f.get("family"), str) or \
+                not FAMILY_RX.match(f["family"]) or not isinstance(f.get("src"), str):
+            raise UsageError(f'film.json: type face {f!r} needs a plain "family" and a "src"')
+        if not WEIGHT_RX.match(str(f.get("weight", "normal"))) or f.get("style", "normal") not in ("normal", "italic", "oblique") \
+                or ("unicode_range" in f and not (isinstance(f["unicode_range"], str) and RANGE_RX.match(f["unicode_range"]))):
+            raise UsageError(f'film.json: type face {f["family"]}: weight, style or unicode_range is not valid CSS')
+
+
+def type_data(project, t):
+    """the deck's type as the layer reads it: stacks and faces with their URLs and file hashes (a changed font file
+    changes the film data, so render.py re-renders)"""
+    faces = []
+    for f in t.get("faces", []):
+        src = f["src"]
+        if src.startswith("skill:fonts/"):
+            name = src[len("skill:fonts/"):]
+            full = os.path.join(BUNDLED_FONTS, name)
+            if not FONT_FILE_RX.match(name) or not os.path.isfile(full):
+                raise UsageError(f"film.json: type face {f['family']}: the skill bundles no font {name!r} "
+                                 "(references/styles/fonts/)")
+            url = "/skill/references/styles/fonts/" + name
+        else:
+            if not src.replace("\\", "/").startswith("assets/fonts/") or not FONT_FILE_RX.match(os.path.basename(src)):
+                raise UsageError(f"film.json: type face {f['family']}: src {src!r} is a font file in the project's "
+                                 "assets/fonts/ (.woff2, .woff, .ttf, .otf) or skill:fonts/<bundled file>")
+            full = project_file(project, src, f"type face {f['family']}")
+            url = "/project/" + src.replace("\\", "/")
+        e = {"family": f["family"], "src": url, "weight": str(f.get("weight", "normal")),
+             "style": f.get("style", "normal"), "sha": file_sha(full)}
+        if f.get("unicode_range"):
+            e["unicode_range"] = f["unicode_range"]
+        faces.append(e)
+    return {"stacks": {r: t[r] for r in TYPE_ROLES if t.get(r)}, "faces": faces}
+
+
 def style_entry(style):
     try:
         table = json.load(open(STYLES_FILE, encoding="utf-8"))["styles"]
     except (OSError, ValueError, KeyError) as e:
         raise UsageError(f"cannot read {os.path.relpath(STYLES_FILE, SKILL_DIR)}: {e}")
     e = table.get(style) or {}
-    return dict(e.get("classes") or {}), dict(e.get("tokens") or {})
+    return dict(e.get("classes") or {}), dict(e.get("tokens") or {}), dict(e.get("type") or {})
 
 
 # ---------------------------------------------------------------- the data
@@ -220,9 +291,14 @@ def build_data(project):
     opts = load_options(project)
     fps = sb["fps"]
     scenes = sb["scenes"]
-    classes, tokens = style_entry(sb.get("style") or "")
+    classes, tokens, roles = style_entry(sb.get("style") or "")
     classes.update(opts.pop("classes"))
     tokens.update(opts.pop("tokens"))
+    if opts["type"] is not False:
+        if not roles:
+            raise UsageError(f"film.json: \"type\" needs the style's font roles, and runtime/film-styles.json has none "
+                             f"for style {sb.get('style')!r}")
+        opts["type"] = dict(type_data(project, opts["type"]), roles=roles)
 
     frames = [max(1, int(round(float(s["duration"]) * fps))) for s in scenes]
     total_f = sum(frames)
@@ -361,7 +437,7 @@ def main(argv=None):
         print(f"error: {e}", file=sys.stderr)
         return 2
     f = data["film"]
-    on = [k for k in ("plate", "mask", "vignette", "kicker", "progress", "push") if data["layer"]["options"].get(k)]
+    on = [k for k in ("plate", "mask", "vignette", "kicker", "progress", "push", "type") if data["layer"]["options"].get(k)]
     print(f"wrote {DATA_REL}: {len(data['scenes'])} scenes, {f['total']:.3f} s, chapter marks at "
           f"{', '.join(f'{m:.2f}' for m in f['marks']) or 'none'}; layer parts on: {', '.join(on) or 'none'}")
     return 0

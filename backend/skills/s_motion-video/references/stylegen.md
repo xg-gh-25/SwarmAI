@@ -32,14 +32,15 @@ Budget: about 2 h per style. Inventory about 15 min; at most 4 compare rounds pe
    - Hold = energy < 0.0015 for >= 0.4 s. Motion peaks = smoothed energy >= max(0.004, 75th percentile) and a local maximum.
 2. **Look material** (ffmpeg only):
    ```sh
-   "$MV_FFMPEG" -v error -i ref/ref.mp4 -vf "fps=2,scale=320:-1,tile=6x4" probe/sheet-%02d.png      # contact sheets, 0.5 s per cell
-   "$MV_FFMPEG" -v error -ss <t> -i ref/ref.mp4 -frames:v 1 keys/s<NN>-<t>.png                     # start, middle, end, stillest frame per shot
-   "$MV_FFMPEG" -v error -ss <t-0.5> -t 1.25 -i ref/ref.mp4 -vf "fps=12,scale=384:-1,tile=5x3" -frames:v 1 strips/cut-<t>.png   # around each cut and peak
+   "$MV_FFMPEG" -v error -i ref/ref.mp4 -vf "fps=2,scale=320:-1,tile=6x4" probe/sheet-%02d.jpg      # contact sheets, 0.5 s per cell
+   "$MV_FFMPEG" -v error -ss <t> -i ref/ref.mp4 -frames:v 1 keys/s<NN>-<t>.bmp                     # start, middle, end, stillest frame per shot
+   "$MV_FFMPEG" -v error -ss <t-0.5> -t 1.25 -i ref/ref.mp4 -vf "fps=12,scale=384:-1,tile=5x3" -frames:v 1 strips/cut-<t>.jpg   # around each cut and peak
    ```
-   Put `-ss` before `-i` (fast seek, same frame). Keep full-resolution frames on disk; never hold seconds of 1080p frames in memory (one frame is 6 MB; the helper streams one frame at a time and stops above 800 MB).
+   SwarmAI's ffmpeg has no PNG encoder or decoder: write stills as `.bmp` (lossless, for the light metrics) or `.jpg`;
+   a single still as PNG comes from `scripts/frame.py`. Put `-ss` before `-i` (fast seek, same frame). Keep full-resolution frames on disk; never hold seconds of 1080p frames in memory (one frame is 6 MB; the helper streams one frame at a time and stops above 800 MB).
 3. **Light metrics** on keyframes (Lab L units, independent of frame size):
    ```sh
-   python3 -I tools/mvstyle.py light keys/*.png
+   python3 -I tools/mvstyle.py light keys/*.bmp
    ```
    - `range` = p98 - p2 of L; `highlight` = share of pixels with L > 80; `glow` = mean L of a halo ring around bright pixels (box blur radius 3% of width, > 0.04) minus the median L of the rest; `texture` = mean |L - blur1(L)| over midtones 12 < L < 88; `vignette` = centre (middle third) mean minus the four corner sixths; `chroma` = mean Lab chroma.
    - Light peaks = the frames with the highest sum of z-scores of highlight, glow and texture, at least 2 s apart; look at those at full resolution.
@@ -172,7 +173,14 @@ def decode(path, fps, w, h, **kw):
     return np.stack(out)
 
 
-def image(path, w=None, h=None):        # one still (png/jpg/webp) -> RGB array, optionally resized
+def image(path, w=None, h=None):        # one still (bmp/jpg/webp; png through PIL) -> RGB array, optionally resized
+    if path.lower().endswith(".png"):     # SwarmAI's ffmpeg reads no PNG
+        try:
+            from PIL import Image
+        except ImportError:
+            sys.exit(f"{path}: SwarmAI's ffmpeg reads no PNG; run this helper with \"$SWARM_BACKEND_BIN\" py (PIL) or save it as .jpg")
+        im = Image.open(path).convert("RGB")
+        return np.asarray(im if w is None else im.resize((w, h), Image.BOX))
     if w is None:
         w, h = map(int, subprocess.run([FFPROBE, "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", path],
                                        capture_output=True, text=True, check=True).stdout.strip().split(",")[:2])
@@ -379,7 +387,7 @@ def compare(ref, start, end, clip, out):
 
 
 def similar(ref, *items):
-    still = ref.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))      # a still has no 1 fps stream
+    still = ref.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp"))      # a still has no 1 fps stream
     R = [edges(image(ref, SW, SH))] if still else [edges(f) for f in stream(ref, 1, SW, SH)]
     for it in items:
         frames = list(stream(it, 1, SW, SH)) if it.lower().endswith((".mp4", ".mov", ".webm")) else [image(it, SW, SH)]

@@ -29,29 +29,13 @@ no web fonts: system fonts or `@font-face` with `url(/project/assets/fonts/...)`
 
 ## Required structure
 
-```html
-<head>
-  <script src="/skill/runtime/gsap.min.js"></script>          <!-- 1. GSAP -->
-  <script src="/skill/runtime/scene-runtime.js"></script>     <!-- 2. runtime (after GSAP) -->
-  <script src="/skill/runtime/film-layer.js"></script>        <!-- 3. film layer + this film's data -->
-  <script src="/project/scenes/film-data.js"></script>
-  <link rel="stylesheet" href="/skill/references/styles/exec-brief.css">
-  <link rel="stylesheet" href="/project/scenes/shared.css">
-  <style>/* this scene's layout */</style>
-</head>
-<body>
-<div id="stage" class="eb-stage">          <!-- the frame; style's stage class -->
-  <div id="camera"> ... scene content ... </div>
-</div>
-<script>
-  const tl = gsap.timeline({ paused: true, defaults: { ease: "power3.out", duration: 0.6 } });
-  FL.setup(tl, { mask: "left" });          // right after the timeline: the film's shared parts
-  tl.fromTo("#title", { opacity: 0, y: 40 * MV.u }, { opacity: 1, y: 0 }, MV.cue("title"));   // a cue id
-  // ... every tween ...
-  MV.register(tl);                         // last line, after every tween is added
-</script>
-</body>
-```
+`templates/scene.html` is a page with all of it:
+- `<head>`, in this order: `/skill/runtime/gsap.min.js`, `/skill/runtime/scene-runtime.js` (after GSAP),
+  `/skill/runtime/film-layer.js` with `/project/scenes/film-data.js`, the style's
+  `/skill/references/styles/<style>.css`, `/project/scenes/shared.css`, then the scene's own `<style>` (layout only).
+- `<body>`: `<div id="stage" class="<the style's stage class>">` holding `<div id="camera">` with the scene's content.
+- One `<script>` at the end: the paused timeline, `FL.setup(tl, opts)` right after it, every tween, and
+  `MV.register(tl)` as the last line.
 
 The runtime sizes `html`, `body` and `#stage` to the storyboard frame and appends the caption box.
 Do not draw captions yourself.
@@ -75,19 +59,10 @@ Renderer hooks (do not call them): `window.__MV_DATA` (injected before page scri
 
 ## The film layer: `window.FL`
 
-The parts every scene of a film shares come from one place, so no film rebuilds them: a background
-**plate** behind `#camera` (an image from the project's `assets/` and/or a style class, drifting slowly,
-direction alternating scene by scene), a **mask** (directional shade: `left`, `right`, `center`, `warm`),
-a **vignette**, the chapter **kicker** (chapter number, chapter name, section title; static, top left),
-the film-wide **progress** bar on the bottom edge with chapter marks (each scene's fill runs from its
-start to its end, so neighbours meet exactly) and the shot-long camera **push** of `#camera` (log space,
-constant perceived speed). Every part is optional.
+The parts every scene of a film shares come from one place, so no film rebuilds them: the shot-long camera
+**push** of `#camera` (log space, constant perceived speed), and, when the style asks for them, a plate, a mask, a
+vignette, the chapter kicker and the film-wide progress bar (§ Parts a style asks for).
 
-- **One place per project:** `film.json` in the project (copy `templates/film.json`, keep only what you
-  change). It switches the parts on for the film and names the plate image(s) (`"images": {"S03": ...}`
-  for a scene with its own photo), the chapter shot types (default `chapter-card`) and the shot types
-  without kicker or bar. Turn on what the style file asks for (exec-dark: plate, mask, vignette, kicker,
-  progress); without `film.json` only the push is on.
 - **Film data:** `"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/film.py" --project "$P"` writes `scenes/film-data.js`
   (film length, each scene's start, chapter marks, each scene's kicker and the next section's title, the
   settings). **Re-run it after every `tts.py`** (durations change) and after editing `film.json`, a plate
@@ -97,11 +72,9 @@ constant perceived speed). Every part is optional.
   so every scene that loads it re-renders when it changes (with the progress bar on, every scene's
   picture does change when any duration does).
 - **In the scene:** `FL.setup(tl, opts)` right after creating the timeline, before the scene's own tweens.
-  Per-scene `opts`: `mask` (another side or `false`), `vignette` (`false`, `true` or extra class names),
-  `plate` (`false` or `{class, drift}`), `push` (`false`, `true` = the default slow push at the same speed in every scene, or the end scale; default
-  from `film.json`, `true`),
-  `origin` (the push's transform origin, put it on the focus), `kicker: false`, `progress: false`
-  (these two are switched on only in `film.json`). An unknown option is a page error.
+  Per-scene `opts`: `push` (`false`, `true` = the default slow push at the same speed in every scene, or the end
+  scale; default from `film.json`, `true`), `origin` (the push's transform origin, put it on the focus), and the
+  parts' options (§ Parts a style asks for). An unknown option is a page error.
   It returns the elements it made (`plate`, `mask`, `vignette`, `kicker`, `progress`, `camera`).
 - `FL.scene` is this scene's entry (`title`, `chapter {no, name}`, `section`, `next`, `kicker`,
   `progress`): use it for a chapter card that names the next section. Never read film totals or other
@@ -110,8 +83,29 @@ constant perceived speed). Every part is optional.
   neighbour's title changes.) `FL.at(id, move, text)` is the cue `id` clamped so a
   move of `move` seconds still settles by `MV.end()` and, with `text`, so that text keeps its hold.
 - When the push is on, the layer owns `#camera`'s `scale`: move the camera with `x`/`y`, or animate an
-  inner wrapper for a scene's own zoom. The push is at most 1.05 (a larger one is a page error, and `film.py`
-  refuses it in `film.json`): more can crop text at the frame edge.
+  inner wrapper for a scene's own zoom. The push has the contract's cap (project-contract.md, camera push: a larger one is a page
+  error, and `film.py` refuses it in `film.json`).
+- **A deck's type.** A film made from a Pollinate deck draws the deck's fonts: `film.json` `"type"` (written by
+  `scripts/deck_type.py` from the deck's `--font-display`, `--font-body`, `--font-label`, with their font files) sets
+  the style's font tokens to the deck's stacks in every scene (`runtime/film-styles.json` `type` says which token
+  is display, body or label); the scene page changes nothing.
+
+### Parts a style asks for
+
+Turn on only the parts the style file's `Film layer:` line names; a style without one, like a project without
+`film.json`, has only the push. The parts: a background **plate** behind `#camera` (an image from the project's
+`assets/` and/or a style class, drifting slowly, direction alternating scene by scene), a **mask** (directional
+shade: `left`, `right`, `center`, `warm`), a **vignette**, the chapter **kicker** (chapter number, chapter name,
+section title; static, top left) and the film-wide **progress** bar on the bottom edge with chapter marks (each
+scene's fill runs from its start to its end, so neighbours meet exactly).
+
+- **One place per project:** `film.json` in the project (edit the project's own, keeping a deck's `"type"`;
+  none yet: copy `templates/film.json` and keep only what you change). It switches the parts on for the film and names the plate image(s) (`"images": {"S03": ...}`
+  for a scene with its own photo), the chapter shot types (default `chapter-card`) and the shot types
+  without kicker or bar.
+- Per-scene `opts` of `FL.setup`: `mask` (another side or `false`), `vignette` (`false`, `true` or extra class
+  names), `plate` (`false` or `{class, drift}`), `kicker: false`, `progress: false` (these two are switched on only
+  in `film.json`).
 - **The look is the style's.** Each part gets a neutral `fl-*` class whose colours and font are the
   style's own tokens (`runtime/film-styles.json`: accent, ink, muted, rule, font) plus the style's own
   class where it has one (exec-dark `ed-kicker`, `ed-progress`, ...); the neutral rules have zero
@@ -134,7 +128,8 @@ constant perceived speed). Every part is optional.
 - A static start state goes in `gsap.set(target, props)` before the timeline, not `tl.set(target, props, 0)`:
   a zero-length set at time 0 may not render on the first seek, so frame 0 differs from frame 1.
 - Animate `x`, `y`, `scale`, `rotation`, `opacity` (and `clipPath: inset(...)` for wipes, `scaleX/Y` +
-  `transformOrigin` for growing bars, `strokeDashoffset` for line draws). Not `left/top/width/height/margin`.
+  `transformOrigin` for growing bars, `strokeDashoffset` for line draws: a round cap shows a dot at full offset,
+  so hide the path until it draws). Not `left/top/width/height/margin`.
 - Counters: `tl.fromTo(obj, {v: 0}, {v: 90, onUpdate: () => el.textContent = Math.round(obj.v)}, t)`;
   `onUpdate` only writes text, never measures layout.
 - Finite repeats only: `repeat: Math.max(0, Math.floor(secs / period) - 1)`.
@@ -156,11 +151,8 @@ unmuted `<video>`, `.to(` / `.from(` calls, a missing `MV.register(`, missing ru
   (project-contract.md, key text hold): clamp late cues with `FL.at(id, <move length>, "<the text it reveals>")`
   (without the film layer: `Math.min(MV.cue(id), MV.duration - <hold> - <move length>)`). When the clamp pulls
   the text far ahead of its words, move the words earlier in the narration instead.
-- Every move lasts at least 0.25 s (8 frames at 30 fps), per item in a stagger too.
-- The whole frame is never fully still for more than 2 s (except an end-card hold): keep one shot-long
-  slow push on `#camera` (the film layer's default push from `FL.setup`, 1.03 over 6 s, at the same speed in every
-  scene) or another slow drift. `defects.py` flags 2.5 s in which nothing moves as fast as a viewer sees
-  (project-contract.md): a push moves content at the margins enough; a small subject at the centre needs its own drift.
+- Moves and stills (project-contract.md): a stagger's every item lasts the minimum move too; the layer's default
+  push (`FL.setup`) keeps the margins moving, and a small subject at the centre needs its own drift.
 - `transition: "fade"` on a scene cross-fades its frozen last frame into the first 0.4 s of the NEXT scene.
   So: never fade a scene in or out yourself, and keep key text out of a scene's first 0.4 s when the
   previous scene fades into it.

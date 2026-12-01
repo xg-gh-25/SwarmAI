@@ -39,8 +39,6 @@ Answer the six questions in `brief.md` (`director.md` section 2: the thesis is a
   are parallel, List; there is a concrete case, Story.
 - Structures may nest, but say which inside which ("Concept; the mechanism part as a
   Process"). Never glue paragraphs of several structures together.
-- The body almost always runs 3-6 scenes in a row, each advancing one mechanism, step or
-  item. A one-scene body explains nothing.
 
 ---
 
@@ -158,21 +156,6 @@ Cue points, spoken style, the numbers rule, pauses: `director.md` sections 4.3 a
   one caption line.
 - In Chinese, avoid strings of 的; the stress falls on the end: "最后决定答案质量的，是检索" is stronger than
   "检索决定了最后答案的质量".
-- Voice: popular science = friendly chat; serious topics and data = formal broadcast;
-  stories = storytelling.
-
-**Numbers and symbols in Chinese narration** (TTS reads literally, and captions show the same text)
-
-| Source | Write in narration as |
-|---|---|
-| 3:2, 1/3 | 三比二, 三分之一 (three to two, one third) |
-| 5-8 个 | 5 到 8 个 (5 to 8) |
-| 10x | 10 倍 (10 times) |
-| 10/14, 8:00 | 10 月 14 日, 8 点 (October 14, 8 o'clock) |
-| 12,345 人 | 一万两千多人 (over twelve thousand); the screen shows the exact number |
-| rare English abbreviation | add a plain explanation the first time |
-
-Years, integers, percentages and decimals may stay as digits.
 
 **Verbatim mode.** If the user wants their text read as is, keep every word; only split it
 into scenes by sentence. The rewriting rules above do not apply.
@@ -195,7 +178,7 @@ Growing the picture, emphasis, on-screen text density and its hold, composition:
 
 ## 9. Explainer shot types
 
-Use the explainer family in `shot-types.md` (its layout rule holds for every family).
+Use the explainer family in `shot-types.md`.
 
 ---
 

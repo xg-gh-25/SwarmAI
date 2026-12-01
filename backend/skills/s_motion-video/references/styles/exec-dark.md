@@ -6,6 +6,8 @@ Units: `u` = frame short side / 1080. At 1920x1080, 1u = 1px. In CSS write `calc
 
 A management talk lit by screen light in a night office: near-black, warm white type, one colour, amber. Each content scene lies on a darkened office photo that drifts slowly; content sits on one side on glass cards; a Kicker top-left names chapter and section; a thin amber bar on the bottom edge shows how far the film has come. Statements rise from blur to sharp; numbers count up, dots fill cards, week cards light in turn; a chapter opens dimmed, its centred title shrinking into the Kicker. It must read as a carefully made internal review film, never a slide deck or launch event. Six identity rules, all mandatory: near-black + warm white + exactly one accent; a visible photo under every content scene, darkened by a directional mask, not a flat black layer; content on glass on the dark side; a Kicker in every content scene; the full-film progress bar; blur-to-sharp rise with no overshoot except the light pop.
 
+Film layer: plate, mask, vignette, kicker, progress (`film.json`; the layer draws them, never the scene).
+
 Best for: leadership talks, internal comms, executive viewpoints, retros, methodology and team mechanisms (weekly reports, OKRs), quarterly reviews, strategy readouts; default for management scripts. Not for: hardware showcases (3D product style), software UI demos (dark-keynote), white-paper look (exec-brief), playful or handmade topics.
 
 ## Palette
@@ -66,7 +68,7 @@ One main move per scene; all slow. Two movers keep every frame alive: the photo'
 | Shot | Expresses | How |
 |---|---|---|
 | photo slow push | realism, breathing | plate 1.09 -> 1.0, x +1% -> -1% W (alternate sign, 1-2%), `ease:"none"` |
-| micro push | frame always moves | `#camera` 1 -> 1.02 (to 1.04), log space, `ease:"none"` |
+| micro push | frame always moves | the film layer's push of `#camera` (project-contract.md, camera push), origin at the focus |
 | blur-to-sharp rise + underline | argument sentence by sentence, stress | lines 0.3 s apart; underline 0.6 s after the phrase |
 | count-up, dots | scale, quantity | count 1.6 s; matrix 2.2 s; dots every 0.06 s |
 | slide-in list | division of work, checks | every 0.45 s, red / amber / green marks |
@@ -137,12 +139,7 @@ Capabilities, not obligations. Sizes not given here are in `exec-dark.css`.
     .fromTo(".ed-underline", {scaleX: 0}, {scaleX: 1, duration: .6, ease: "power4.out"}, t0 + i*.3 + underlineAt);
   ```
 - **Kicker.** Accent number + grey chapter + white section ("01  Root cause  Problem and impact"); not on title, closing-line or brand cards. The section is shown, not spoken.
-- **Full-film progress bar.** Fill `linear-gradient(90deg, accent 75%, accent)` scaled from the left; chapter ticks 2u x 15u, 45% white. Not on opening, title or end cards, though their time counts. Continuity across files: in play order, `at` = sum of durations of all earlier scenes, `total` = sum of all durations (fades keep it), `marks` = start of each chapter's first scene. A scene cannot read `storyboard.json` (no fetch): write the three numbers as literals; regenerate them whenever `tts.py` rewrites durations. The fill runs linearly from at/total to (at + DUR)/total, so neighbours meet.
-  ```js
-  const FILM = {at: 21.3, total: 119.8, marks: [21.3, 65.1]};
-  tl.fromTo(".ed-progress-fill", {scaleX: FILM.at/FILM.total}, {scaleX: (FILM.at + DUR)/FILM.total, duration: DUR, ease: "none"}, 0);
-  // one .ed-progress-mark per entry in FILM.marks at left = 100*m/total %
-  ```
+- **Full-film progress bar.** Fill `linear-gradient(90deg, accent 75%, accent)` scaled from the left; chapter ticks 2u x 15u, 45% white. Not on opening, title or end cards, though their time counts. The film layer draws it (`film.json` `"progress": true`, its `ed-progress` classes) from the film data `film.py` writes, so neighbours meet.
 - **Chapter card** (in-scene, a chapter's first scene, 1.6 s). `#0B0D11` at 75% holds 0.8 s, clears over 0.8 s `power4.out`. Centred 88u title sharpens in over 0.352 s (22%), holds to 0.992 s (62%), then over 0.608 s `power2.inOut` shrinks to 26/88 and flies to the Kicker spot; its section text fades in meanwhile. The real Kicker rises at 1.3 s.
   ```js
   const w = el.offsetWidth;   // measured once, before building; el rests at the Kicker spot, origin 0 50%

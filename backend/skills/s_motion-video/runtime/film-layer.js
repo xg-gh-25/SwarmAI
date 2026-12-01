@@ -23,6 +23,10 @@
  * kicker and progress can only be switched off per scene: they need data that film.py writes only when they
  * are on in film.json.
  *
+ * type (film.json "type", a film made from a Pollinate deck: scripts/deck_type.py) is the deck's font stacks: the
+ * layer loads their font files (FontFace, so the page is ready only once they are) and sets the style's font tokens
+ * (runtime/film-styles.json "type": which token is display, body or label) on :root, where --cap-font resolves too.
+ *
  * The look belongs to the style. Each part gets a neutral class (fl-*) whose colours and font are --fl-*
  * variables pointing at the style's own tokens, plus the style's own class when it has one
  * (runtime/film-styles.json, film.json "classes"); the neutral rules have zero specificity (:where), so
@@ -70,6 +74,8 @@
     "height:calc(3 * var(--fl-progress-h,calc(5 * var(--u))));background:var(--fl-muted,var(--fl-ink,currentColor));}"
   ].join("\n");
   var PER_SCENE = { plate: 1, mask: 1, vignette: 1, kicker: 1, progress: 1, push: 1, origin: 1 };
+  var GENERIC = { "serif": 1, "sans-serif": 1, "monospace": 1, "cursive": 1, "fantasy": 1, "system-ui": 1, "ui-serif": 1,
+    "ui-sans-serif": 1, "ui-monospace": 1, "ui-rounded": 1, "math": 1, "emoji": 1 };
   var MASKS = { left: 1, right: 1, center: 1, warm: 1 };
   var done = false;
 
@@ -89,6 +95,28 @@
     if (before) before.parentNode.insertBefore(e, before); else parent.appendChild(e);
     return e;
   }
+  // the deck's type: its faces loaded through the FontFace API (document.fonts.ready waits for them) and the style's
+  // font tokens set on :root to the deck's stacks (names film.py let through: plain family names or generic ones)
+  function applyType(T) {
+    if (!T || typeof FontFace !== "function") return;
+    (T.faces || []).forEach(function (f) {
+      var d = { weight: f.weight || "normal", style: f.style || "normal", display: "block" };
+      if (f.unicode_range) d.unicodeRange = f.unicode_range;
+      var face = new FontFace(f.family, "url(" + JSON.stringify(f.src) + ")", d);
+      document.fonts.add(face);
+      face.load().catch(function () {
+        console.error("FL: the font " + f.family + " (" + f.src + ") did not load: re-run scripts/deck_type.py, then film.py");
+      });
+    });
+    var roles = T.roles || {}, stacks = T.stacks || {}, root = document.documentElement;
+    Object.keys(roles).forEach(function (role) {
+      var st = stacks[role];
+      if (!st || !st.length) return;
+      var css = st.map(function (n) { return GENERIC[n] ? n : '"' + n + '"'; }).join(", ");
+      roles[role].forEach(function (tok) { root.style.setProperty(tok, css); });
+    });
+  }
+
   function film() {
     var F = window.MV_FILM;
     if (!F || !F.scenes || !F.layer) fail("no film data: run \"$SWARM_BACKEND_BIN\" py \"$SKILL_DIR/scripts/film.py\" --project <project> and load " +
@@ -139,6 +167,7 @@
     var T = MV.duration, W = MV.width, H = {};
     var tk = L.tokens || {};
     Object.keys(tk).forEach(function (k) { stage.style.setProperty("--fl-" + k, "var(" + tk[k] + ")"); });
+    applyType((L.options || {}).type);
 
     if (opt.plate) {
       H.plate = el("div", "fl-plate " + (C.plate || "") + " " + (opt.plate["class"] || ""), stage, cam);

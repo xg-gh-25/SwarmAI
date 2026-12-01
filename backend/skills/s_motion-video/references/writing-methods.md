@@ -9,24 +9,23 @@ Unsure which to pick: explainer -> `principle` or `science`; ad -> `product`.
 
 Style ids below refer to the skill's style list; if one is not installed, use the closest
 installed style. A user-chosen style always wins; the method's structure stays the same and
-is told with that style's visual means. English narration word counts use chars x 0.75 (the contract's measured
-narration rates, about 4 Chinese chars or 3 English words per second); on-screen limits count 2 chars as 1 word.
+is told with that style's visual means.
 
-| id | Name | Group | One-line test |
-|---|---|---|---|
-| `science` | Popular science | explainer | everyday curiosity; the motive is "that's interesting" |
-| `principle` | Mechanism explainer | explainer | the viewer wants to really understand how it works |
-| `tutorial` | How-to steps | explainer | the viewer must be able to *do* it afterwards |
-| `listicle` | List | explainer | parallel items with no order |
-| `story` | Case story | explainer | a real case, event or history; tension carries it |
-| `data` | Data story | explainer | numbers are the hero |
-| `meeting-share` | Meeting record share | explainer | a structured document told faithfully |
-| `product` | Product introduction | ad | explain a product clearly and credibly |
-| `launch` | New product launch | ad | first appearance, built around one hero reveal |
-| `feature` | Feature update | ad | existing users, "before vs now" |
-| `brand` | Brand story | ad | attitude and identification, not features |
-| `promo` | Promotion | ad | offer + deadline + action |
-| `game-drama` | Game ad short drama | ad | a named hero plays the game for the viewer |
+| id | Name | Group | One-line test | Fallback style |
+|---|---|---|---|---|
+| `science` | Popular science | explainer | everyday curiosity; the motive is "that's interesting" | `iso-infographic` |
+| `principle` | Mechanism explainer | explainer | the viewer wants to really understand how it works | `iso-infographic` |
+| `tutorial` | How-to steps | explainer | the viewer must be able to *do* it afterwards | `whiteboard` |
+| `listicle` | List | explainer | parallel items with no order | `swiss-motion` |
+| `story` | Case story | explainer | a real case, event or history; tension carries it | `halftone-dossier` |
+| `data` | Data story | explainer | numbers are the hero | `dataviz` |
+| `meeting-share` | Meeting record share | explainer | a structured document told faithfully | `exec-dark` |
+| `product` | Product introduction | ad | explain a product clearly and credibly | `living-screencast` (software), `glass-product` (physical) |
+| `launch` | New product launch | ad | first appearance, built around one hero reveal | `dark-keynote` |
+| `feature` | Feature update | ad | existing users, "before vs now" | `living-screencast` |
+| `brand` | Brand story | ad | attitude and identification, not features | `swiss-motion` |
+| `promo` | Promotion | ad | offer + deadline + action | `swiss-motion` |
+| `game-drama` | Game ad short drama | ad | a named hero plays the game for the viewer | `live-drama` |
 
 ---
 
@@ -82,7 +81,7 @@ sentences. Friendly-chat voice; cartoon voice for children. Music bright or calm
 **Shots**: `question-card`, `myth-fix`, `analogy-map`, `zoom-detail`, `structure-reveal`,
 `big-number` with a physical reference, `summary-card` back to the opening image.
 
-**Default style**: `iso-infographic`. Alternatives: warm hand-drawn `watercolor`; children
+**Other styles**: warm hand-drawn `watercolor`; children
 `crayon-book`; light humour `midcentury-toon`; pop-up book `paper-popup`.
 
 | Symptom | Fix |
@@ -130,7 +129,7 @@ one sub-mechanism each, one-line summary at the end of each part.
 **Shots**: `structure-reveal`, `flowchart`, `cause-chain`, `formula-breakdown`,
 `analogy-map`, `zoom-detail`, `compare-columns`.
 
-**Default style**: `iso-infographic`. Alternatives: hard mechanical and engineering
+**Other styles**: hard mechanical and engineering
 (one machine through the whole film) `anatomy`; engineering drawing `blueprint`; derive as
 you talk `whiteboard`.
 
@@ -183,7 +182,7 @@ covers the rhythm of the steps.
 **Shots**: `numbered-list`, `flowchart`, `ui-walkthrough`, `cursor-action`,
 `compare-columns` (wrong way vs right way).
 
-**Default style**: `whiteboard`. Alternatives: software operation `living-screencast`;
+**Other styles**: software operation `living-screencast`;
 assembly and engineering steps `blueprint`.
 
 | Symptom | Fix |
@@ -227,7 +226,7 @@ items in two groups with one transition line between groups.
 **Shots**: `numbered-list`, `myth-fix`, `compare-columns`, `big-number`; the opening may use
 `feature-grid` to preview all N titles.
 
-**Default style**: `swiss-motion`. Alternatives: game-show feel `game-show`; retro archive
+**Other styles**: game-show feel `game-show`; retro archive
 `halftone-dossier`; icon-based and light `pictogram-motion`.
 
 | Symptom | Fix |
@@ -282,7 +281,7 @@ lesson; 60 s full structure; 3 min+ three acts, or two or three alternating thre
 **Shots**: `timeline`, `question-card` as a suspense card, `compare-columns`, `big-number`
 showing the cost, `breather-card`, `summary-card`.
 
-**Default style**: `halftone-dossier` (retro archive). Alternatives: warm stories
+**Other styles**: warm stories
 `watercolor`, `urban-sketch`; ancient and traditional subjects `ink-wash`,
 `shadow-puppet`; period feel `silent-film`, `engraving`.
 
@@ -328,7 +327,7 @@ what it means, or what comes next.
 
 **Shots**: `big-number`, `data-chart`, `compare-columns`, `timeline`, `structure-reveal`.
 
-**Default style**: `dataviz`. Alternatives: isometric infographic `iso-infographic`;
+**Other styles**: isometric infographic `iso-infographic`;
 brand-grade annual report `swiss-motion`.
 
 | Symptom | Fix |
@@ -432,7 +431,7 @@ scene.
 more columns), `timeline` (plans, milestones), `meter` (ratios, gaps), `summary-card`
 (conclusion line plus action items).
 
-**Default style**: `exec-dark`; white paper look `exec-brief`; 3D stage look `3d-stage`.
+**Other styles**: white paper look `exec-brief`; 3D stage look `3d-stage`.
 Recommended mode: `meeting-share`.
 
 | Symptom | Fix |
@@ -492,8 +491,7 @@ services calm.
 **Shots**: `ui-walkthrough`, `cursor-action`, `input-generate`, `callout`, `before-after`,
 `social-proof`, `logo-endcard`.
 
-**Default style**: software and apps `living-screencast`; physical products
-`glass-product`. Also common: dark keynote `dark-keynote`; explaining how the product works
+**Other styles**: dark keynote `dark-keynote`; explaining how the product works
 `iso-infographic`.
 
 | Symptom | Fix |
@@ -537,7 +535,7 @@ structure.
 
 **Shots**: `hero-reveal`, `detail-push`, `number-flip`, `callout`, `logo-endcard`.
 
-**Default style**: `dark-keynote`. Alternatives: material feel `glass-product`; young and
+**Other styles**: material feel `glass-product`; young and
 trendy `swiss-motion`.
 
 | Symptom | Fix |
@@ -579,7 +577,7 @@ new features, each with its own before/after.
 **Shots**: `before-after`, `ui-walkthrough`, `cursor-action`, `number-flip` (time or steps
 saved), `logo-endcard`.
 
-**Default style**: `living-screencast`. Alternatives: typographic announcement
+**Other styles**: typographic announcement
 `swiss-motion`; icon-based and light `pictogram-motion`.
 
 | Symptom | Fix |
@@ -631,7 +629,7 @@ bright.
 **Shots**: `anchored-rotation`, `timeline`, `hero-reveal` as a hero picture,
 `breather-card`, `logo-endcard`.
 
-**Default style**: `swiss-motion`. Alternatives: humanities and tradition `ink-wash`,
+**Other styles**: humanities and tradition `ink-wash`,
 `papercut-red`, `paper-lantern`; city and tourism `urban-sketch`, `silkscreen-poster`,
 `tilt-shift`.
 
@@ -676,7 +674,7 @@ reveal; 60 s two or three products, one price reveal each.
 **Shots**: `price-reveal`, `number-flip` (countdown, discount), `hero-reveal` as product
 hero, `logo-endcard`.
 
-**Default style**: `swiss-motion`. Alternatives: holidays `papercut-red`, `paper-lantern`;
+**Other styles**: holidays `papercut-red`, `paper-lantern`;
 young and playful `pictogram-motion`, `microgame`, `rubber-hose`.
 
 | Symptom | Fix |
@@ -773,8 +771,8 @@ electronic plus percussion, about 130 BPM, a short sulky minor intro at the hook
 `compare-columns` for the two paths, `logo-endcard` as the call-to-action button. Mode
 `game-drama` gives the 13-scene skeleton.
 
-**Default style**: `live-drama` (photoreal drama stills plus a sticker layer). For a game
-look instead of live action, `pixel-rpg`; the sticker naming logic stays the same.
+**Other styles**: for a game look instead of live action, `pixel-rpg`; the sticker naming
+logic stays the same.
 
 **Taboos** (built-in negative list for any generated stills)
 - No cartoonising: never chibi, anime or 3D cartoon faces; always "photoreal drama still".

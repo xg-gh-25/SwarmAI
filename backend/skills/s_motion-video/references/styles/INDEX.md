@@ -59,7 +59,7 @@ A style is the look of a film: one style per film, written into `storyboard.json
 
 ## How to choose
 
-Decide in this order; the first match wins. Ask the user only if two ported styles fit equally and the brief gives no tone.
+The one rule for a film's style: the person's choice wins; otherwise decide in this order, the first match wins; when nothing below matches, take the method's fallback style (the table in `writing-methods.md`; one not ported: the closest ported style). Two ported styles fitting equally: take the first listed.
 
 **By topic (what is on screen most of the time)**
 - An argument with a thesis, evidence and an action plan: exec-brief (light) or exec-dark (dark).
@@ -99,7 +99,7 @@ Decide in this order; the first match wins. Ask the user only if two ported styl
 
 A style defines only the look. The engine (HTML pages, GSAP timeline, renderer, captions runtime, TTS, mixer) is implementation and never part of the style's identity. Changing the engine changes the means, not the style: rebuild the look from the style file without lowering the bar.
 
-**A style file defines exactly these, under these headings**: Identity (the few identity rules that carry recognisability; best for / not for), Palette (hex + role; one-accent rule; alternatives), Type (font stacks, size scale, weights, tracking), Layout grid (grid, margins, safe area, elements per screen, subject size, portrait), Camera grammar (vocabulary: shot -> expresses -> how), Motion (timing table, easing, durations, stagger, beat grid, signature moves), Materials and light (gradients, vignette, shadows, glow, textures with numbers), Technique library (capabilities with how-to and snippets), Transitions, Captions, Image-gen guidance, Taboos (only what the style never uses), Known gaps (what this port cannot yet reproduce).
+**A style file defines exactly these, under these headings**: Identity (the few identity rules that carry recognisability; best for / not for), Palette (hex + role; one-accent rule; alternatives), Type (font stacks, size scale, weights, tracking), Layout grid (grid, margins, safe area, elements per screen, subject size, portrait), Camera grammar (vocabulary: shot -> expresses -> how), Motion (timing table, easing, durations, stagger, beat grid, signature moves), Materials and light (gradients, vignette, shadows, glow, textures with numbers), Technique library (capabilities with how-to and snippets), Transitions, Captions, Image-gen guidance, Taboos (only what the style never uses), Known gaps (what this port cannot yet reproduce). Code that only restates a section's numbers as a sample goes in a `### Snippets` subsection of that section (a film under a minute reads the numbers, not the sample).
 
 **Shared conventions every style file and .css follows**
 - Unit: `u` = frame short side / 1080. CSS: `--u: calc(min(100vw, 100vh) / 1080)` is a length (1px at 1080p); sizes are `calc(N * var(--u))`; only 1px hairlines stay literal. GSAP: `const u = MV.u`.
