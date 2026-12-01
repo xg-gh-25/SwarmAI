@@ -88,7 +88,7 @@ def _manifest_lines_fn() -> str:
 def test_verify_reads_the_manifest_the_build_writes(tmp_path):
     stage = tmp_path / "stage" / "python-backend"
     (stage / "_internal").mkdir(parents=True)
-    (stage / "python-backend").write_text("bin")
+    (stage / "SwarmAI-Agent").write_text("bin")       # the executable the writer requires
     (stage / "_internal" / "lib.so").write_text("lib")
     res = tmp_path / "res"
     res.mkdir()

@@ -59,6 +59,14 @@ RUN mkdir -p /opt/swarmai \
     && rm -f /tmp/hive.tar.gz \
     && bash /opt/swarmai/hive/ensure-node.sh
 
+# What the product's own checks need on this machine (hive/replay-host.sh steps 5 and 6, as
+# root, from the package just unpacked into root's /opt/swarmai): the pinned uv in
+# /usr/local/bin and git's fallback identity for SwarmAI's commits in the image's system config
+# (the person's own ~/.gitconfig, mounted with their home, still wins). Warn-only: an update
+# without GitHub still builds.
+RUN bash /opt/swarmai/hive/replay-host.sh tools \
+    || echo "WARN: the Hive's tools (uv, git identity) not set up; the next update tries again"
+
 WORKDIR /opt/swarmai/backend
 RUN python3.12 -m venv .venv \
     && .venv/bin/pip install -q --upgrade pip \

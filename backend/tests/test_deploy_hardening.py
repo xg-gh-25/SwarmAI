@@ -18,7 +18,10 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parent.parent.parent
 DAEMON_LIB = REPO / "scripts" / "daemon-lib.sh"
@@ -85,6 +88,9 @@ class TestShellDeployFailures:
         assert not (runtime / "active.next").exists()
         assert (runtime / "current").read_text() == "0.0.0"
 
+    @pytest.mark.skipif(sys.platform != "darwin",
+                        reason="plutil -lint is macOS-only: daemon-lib.sh lints the rendered plist "
+                               "only where launchd runs it")
     def test_invalid_rendered_plist_never_replaces_the_live_one(self, tmp_path):
         bundle = tmp_path / "desktop" / "src-tauri" / "binaries" / "python-backend-aarch64-apple-darwin"
         bundle.mkdir(parents=True)

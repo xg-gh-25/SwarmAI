@@ -166,6 +166,9 @@ _CHILD = r"""
 import sys, time
 sys.path.insert(0, sys.argv[1])
 from core.code_intel import grammars, parser
+# no generated directory, whether or not this checkout has one (the test session bundles it:
+# tests/_grammar_setup.py): only the library's own, empty, cache is left
+grammars.grammar_dir = lambda: None
 t0 = time.time()
 try:
     grammars.get_language("python")
@@ -185,8 +188,6 @@ def test_the_real_library_on_an_empty_home_is_refused_without_a_connection(tmp_p
     parser takes its regex path, the startup pre-warm returns, and nothing connects.
     Before the fix the load went to the library, which blocked on the download."""
     pytest.importorskip("tree_sitter_language_pack")
-    if g.grammar_dir() is not None:
-        pytest.skip("backend/generated/tree_sitter_grammars exists here: the grammars are on disk")
     proxy = _StallingProxy()
     url = f"http://127.0.0.1:{proxy.port}"
     env = {k: v for k, v in os.environ.items()

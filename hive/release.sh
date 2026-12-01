@@ -360,7 +360,15 @@ rm -rf "${STAGING}"
 
 echo "[release] Generating checksums..."
 cd "${DIST_DIR}"
-shasum -a 256 "${PACKAGE_NAME}.tar.gz" > checksums.txt
+# "<sha256>  <file>": shasum (macOS, Ubuntu), else coreutils sha256sum (Amazon Linux has no
+# shasum), else Python; the same line either way (a Host checks the package against it)
+sha256_line() {
+    if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1"
+    elif command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"
+    else python3 -c 'import hashlib, sys; p = sys.argv[1]; print(hashlib.sha256(open(p, "rb").read()).hexdigest() + "  " + p)' "$1"
+    fi
+}
+sha256_line "${PACKAGE_NAME}.tar.gz" > checksums.txt
 # <package>.build.json: its BUILD.json plus the package's sha256, so a Host can tell the
 # build of a package (here, in the bucket, in a release) without unpacking it
 python3 "${PROJECT_ROOT}/backend/scripts/build_identity.py" sidecar "${BUILD_INFO}.in" \

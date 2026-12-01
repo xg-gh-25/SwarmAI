@@ -3,7 +3,8 @@
 What is tested:
 - write_install_manifest.py lists every staged backend file plus the desktop/resources
   files the bundle config maps, with sha256, paths relative to Tauri's resource dir, in exactly the
-  format scripts/verify_installer.sh C3 checks (``shasum -a 256 -c`` from Resources);
+  format scripts/verify_installer.sh C3 checks (``sha256sum -c`` / ``shasum -a 256 -c``
+  from Resources, whichever it picks on the machine);
   it refuses a stage without the backend executable;
 - every build path bundles the staged backend: tauri.bundle.conf.json maps it to
   python-backend/ and the manifest to install-manifest.json, signs on macOS with ad-hoc
@@ -19,6 +20,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 DESKTOP = ROOT / "desktop"
@@ -58,9 +61,22 @@ def test_manifest_matches_what_verify_installer_checks(tmp_path):
     shutil.copytree(res / "daemon", app_res / "daemon")
     shutil.copy(res / "seed.db", app_res / "seed.db")
     lines = "".join(f"{f['sha256']}  {f['path']}\n" for f in m["files"])
-    r = subprocess.run(["shasum", "-a", "256", "-c", "--quiet"], input=lines, text=True,
-                       cwd=app_res, capture_output=True)
+    check = _verify_installer_checker()
+    if check is None:
+        pytest.skip("neither GNU sha256sum nor shasum here, the two checkers verify_installer.sh uses")
+    r = subprocess.run(check, input=lines, text=True, cwd=app_res, capture_output=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _verify_installer_checker() -> list[str] | None:
+    """The command scripts/verify_installer.sh C3 checks the manifest with on this machine:
+    GNU sha256sum (Linux), else shasum (macOS, whose own sha256sum has no --quiet)."""
+    gnu = shutil.which("sha256sum")
+    if gnu and "GNU" in subprocess.run([gnu, "--version"], capture_output=True, text=True).stdout:
+        return [gnu, "-c", "--quiet"]
+    if shutil.which("shasum"):
+        return ["shasum", "-a", "256", "-c", "--quiet"]
+    return None
 
 
 def test_manifest_refuses_a_stage_without_the_backend(tmp_path):

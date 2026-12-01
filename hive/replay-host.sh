@@ -33,21 +33,46 @@
 #      instance metadata service (169.254.169.254, fd00:ec2::254), loaded now and at every boot by
 #      its own systemd unit, so a replayed app cannot read the instance role's credentials.
 #
-# An image (the Elastic Workers image, hive/agentcore/Dockerfile) runs steps 1-3 at build time,
-# as root (`replay-host.sh image`): its container then runs as the Hive user with no systemd, so
-# nothing could load step 4's rule at run time, and replay there finds the metadata service
-# open to the replay user and reports its walks not_run with that reason. A failed step fails
-# the image build instead of only warning.
+# Two more steps give the machine what the product's own checks need, so nobody sets a Hive up
+# by hand (both idempotent, both after the firewall so a slow download never takes the
+# boundary's share of the step's deadline):
+#   5. uv: the pinned release (UV_VERSION, the dev tool backend/uv.lock pins), its static
+#      archive for this architecture checked against the sha256 below, installed root-owned in
+#      /usr/local/bin. A replay runs the app target's `uv` steps as the replay user, whose PATH
+#      holds no folder inside the Hive user's home (core/feature_map/replay_user.replay_path), so
+#      a uv in ~/.local/bin or in a clone's venv is never found there. Installed only when the
+#      folder has none, or one older than the pin (a newer one is left as it is). To move to a
+#      newer uv: its version and the two lines of its release's .sha256 files.
+#   6. git's identity for SwarmAI's own commits on this machine: Swarm <swarm@swarmai.dev>
+#      (core/repo_pipeline_config.SWARM_IDENTITY) in git's system config, for each key it has
+#      no value for. It ranks below every global or repository identity, so a person's or a
+#      repository's own always wins; the pipeline's landing (which reads the repository's
+#      author with `git var`) and its rebases then work with nothing set by hand. The system
+#      config is read whatever HOME a process has, and no GIT_CONFIG_* variable is needed
+#      (the pipeline's own git drops those).
+#
+# An image (the Elastic Workers image, hive/agentcore/Dockerfile) runs steps 1-3, 5 and 6 at
+# build time, as root (`replay-host.sh image`): its container then runs as the Hive user with no
+# systemd, so nothing could load step 4's rule at run time, and replay there finds the metadata
+# service open to the replay user and reports its walks not_run with that reason. A failed step
+# 1-3 fails the image build instead of only warning; steps 5 and 6 only warn in every mode but
+# `tools` (they need GitHub, the boundary does not). The SSH-machine image (backend/hive/
+# ssh_image.py), which has no replay user, runs steps 5 and 6 only (`replay-host.sh tools`).
+# On a Hive every commit is SwarmAI's: a task's writable clone already carries this identity in
+# its own config (core/hive_workspace), and the system fallback gives the same one to any other
+# repository there, a test's temporary repo included.
 #
 # Usage: replay-host.sh                       the steps above (idempotent)
-#        replay-host.sh image                 steps 1-3, for an image build (no firewall)
+#        replay-host.sh image                 steps 1-3, 5, 6, for an image build (no firewall)
+#        replay-host.sh tools                 steps 5 and 6 only
 #        replay-host.sh render-nft <uid>        print the nftables ruleset for that uid
 #        replay-host.sh render-sudoers <user> [classic|rs]   print the sudoers drop-in for the
 #                                       Hive user (default: the dialect of the installed sudo)
 #        replay-host.sh render-unit <nft>       print the systemd unit that loads the ruleset
 #        replay-host.sh packages                print the package set
 # Environment: SWARM_USER (the Hive user, default swarm), REPLAY_HOST_DNF_DEADLINE_S (default 200),
-# REPLAY_HOST_STATE_DIR (root's state folder, default /var/lib/swarmai; the tests use a temp one).
+# REPLAY_HOST_STATE_DIR (root's state folder, default /var/lib/swarmai; the tests use a temp one),
+# REPLAY_HOST_TOOL_DIR (where uv goes, default /usr/local/bin; the tests use a temp one).
 
 set -uo pipefail
 
@@ -61,6 +86,22 @@ SUDOERS_FILE="/etc/sudoers.d/swarmai-replay"
 STATE_DIR="${REPLAY_HOST_STATE_DIR:-/var/lib/swarmai}"
 SHARED_DIR="$STATE_DIR/replay"
 PRIVATE_MARK="$STATE_DIR/home-private.v1"
+TOOL_DIR="${REPLAY_HOST_TOOL_DIR:-/usr/local/bin}"
+# uv's static (musl) release archives: https://github.com/astral-sh/uv/releases/tag/<version>,
+# the sha256 its uv-<target>.tar.gz.sha256 files publish
+UV_VERSION="0.13.10"
+UV_SHA256_AARCH64="68174084fe40b6300361c5b2038066120dc62c92920c22a0f31f6fc74b066b57"
+UV_SHA256_X86_64="5597970380083a340b7983af05a84824b4db1c62b7059c796935b7fd6dc95fd2"
+# the whole download: in setup mode one try, so dnf's share (REPLAY_HOST_DNF_DEADLINE_S, 200 s)
+# and it fit the step's own deadline (backend/hive/user_data.py REPLAY_HOST_DEADLINE_S, 240 s;
+# a test keeps the sum inside it). Only those two are budgeted: the other steps are best
+# effort, and a tool step the deadline cuts only warns (the next update runs it again). An
+# image build has no such deadline, so image and tools mode retry (UV_RETRY, set below).
+UV_DOWNLOAD_DEADLINE_S=25
+UV_RETRY=""
+# SwarmAI's own commit identity (core/repo_pipeline_config.SWARM_IDENTITY; a test keeps them equal)
+SWARM_GIT_NAME="Swarm"
+SWARM_GIT_EMAIL="swarm@swarmai.dev"
 
 # The shell's libraries, by the soname ldd reported missing: libatk-1.0 (atk), libatspi
 # (at-spi2-core), libasound (alsa-lib), libX11, libxcb, libXcomposite, libXdamage, libXext,
@@ -142,6 +183,85 @@ EOF
 }
 
 warn() { echo "WARN: replay host: $*; Feature Map replay reports its walks not_run until this is fixed"; }
+warn_tool() { echo "WARN: host tools: $*; the next update tries again"; }
+
+# true when version $1 >= version $2 (dotted numbers)
+version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }
+
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+    elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
+    else python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
+    fi
+}
+
+install_uv() {
+    local have asset want tmp got dir
+    have="$("$TOOL_DIR/uv" --version 2>/dev/null | awk '{print $2}')"
+    if [ -n "$have" ] && version_ge "$have" "$UV_VERSION"; then
+        echo "host tools: uv $have in $TOOL_DIR"
+        return 0
+    fi
+    case "$(uname -m)" in
+        aarch64|arm64) asset="aarch64-unknown-linux-musl"; want="$UV_SHA256_AARCH64" ;;
+        x86_64|amd64) asset="x86_64-unknown-linux-musl"; want="$UV_SHA256_X86_64" ;;
+        *) warn_tool "no pinned uv for $(uname -m)"; return 1 ;;
+    esac
+    tmp="$(mktemp -d)" || { warn_tool "no temporary folder for the uv download"; return 1; }
+    # shellcheck disable=SC2086
+    if ! curl -fsSL $UV_RETRY --connect-timeout 10 --max-time "$UV_DOWNLOAD_DEADLINE_S" -o "$tmp/uv.tar.gz" \
+            "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$asset.tar.gz"; then
+        rm -rf "$tmp"
+        warn_tool "uv $UV_VERSION could not be downloaded"
+        return 1
+    fi
+    got="$(sha256_of "$tmp/uv.tar.gz")"
+    if [ "$got" != "$want" ]; then
+        rm -rf "$tmp"
+        warn_tool "the uv $UV_VERSION archive has sha256 $got, expected $want; not installed"
+        return 1
+    fi
+    dir="$tmp/uv-$asset"
+    if ! tar xzf "$tmp/uv.tar.gz" -C "$tmp" --no-same-owner "uv-$asset/uv" "uv-$asset/uvx" \
+            || [ "$("$dir/uv" --version 2>/dev/null | awk '{print $2}')" != "$UV_VERSION" ]; then
+        rm -rf "$tmp"
+        warn_tool "the uv $UV_VERSION archive did not unpack to a uv that runs"
+        return 1
+    fi
+    # each file whole or not at all (a step ended by its deadline never leaves a cut uv): a
+    # new name in the same folder, then a rename over the old one
+    rm -f "$TOOL_DIR/.uv.new" "$TOOL_DIR/.uvx.new"        # what a run ended by its deadline left
+    install -d -m 0755 "$TOOL_DIR" \
+        && install -m 0755 -o root -g root "$dir/uv" "$TOOL_DIR/.uv.new" \
+        && install -m 0755 -o root -g root "$dir/uvx" "$TOOL_DIR/.uvx.new" \
+        && mv -f "$TOOL_DIR/.uvx.new" "$TOOL_DIR/uvx" \
+        && mv -f "$TOOL_DIR/.uv.new" "$TOOL_DIR/uv" \
+        || { rm -rf "$tmp" "$TOOL_DIR/.uv.new" "$TOOL_DIR/.uvx.new"; warn_tool "uv could not be installed in $TOOL_DIR"; return 1; }
+    rm -rf "$tmp"
+    echo "host tools: uv $UV_VERSION installed in $TOOL_DIR"
+}
+
+# Steps 5 and 6. Their failure is theirs: it never fails the boundary's setup or an image
+# build (they need GitHub, the boundary does not), it prints its own WARN, and only the
+# tools mode exits with it.
+host_tools() {
+    local s=0
+    install_uv || s=1
+    git_identity || s=1
+    return "$s"
+}
+
+git_identity() {
+    local key value
+    command -v git >/dev/null 2>&1 || { warn_tool "git is not installed; SwarmAI's commits here have no identity"; return 1; }
+    for key in user.name user.email; do
+        if [ "$key" = user.name ]; then value="$SWARM_GIT_NAME"; else value="$SWARM_GIT_EMAIL"; fi
+        [ -n "$(git config --system --get "$key" 2>/dev/null)" ] && continue
+        git config --system "$key" "$value" \
+            || { warn_tool "git's system $key could not be set"; return 1; }
+    done
+    echo "host tools: git's system identity is $(git config --system --get user.name) <$(git config --system --get user.email)>"
+}
 
 install_packages() {
     local pkgs="$BROWSER_LIBRARIES $BROWSER_FONTS $BOUNDARY_PACKAGES"
@@ -268,8 +388,8 @@ case "${1:-setup}" in
     render-sudoers) render_sudoers "${2:-}" "${3:-}"; exit $? ;;
     render-unit) render_unit "${2:-/usr/sbin/nft}"; exit $? ;;
     packages) echo "$BROWSER_LIBRARIES $BROWSER_FONTS $BOUNDARY_PACKAGES"; exit 0 ;;
-    setup|image) ;;
-    *) echo "usage: $0 [setup|image|render-nft <uid>|render-sudoers <user> [classic|rs]|render-unit <nft>|packages]" >&2; exit 2 ;;
+    setup|image|tools) ;;
+    *) echo "usage: $0 [setup|image|tools|render-nft <uid>|render-sudoers <user> [classic|rs]|render-unit <nft>|packages]" >&2; exit 2 ;;
 esac
 
 if [ "$(id -u)" != 0 ]; then
@@ -278,6 +398,11 @@ if [ "$(id -u)" != 0 ]; then
 fi
 
 status=0
+case "${1:-setup}" in image|tools) UV_RETRY="--retry 2" ;; esac
+if [ "${1:-setup}" = tools ]; then
+    host_tools
+    exit $?
+fi
 install_packages || status=1
 ensure_user || status=1
 shared_location || status=1
@@ -289,4 +414,5 @@ if [ "${1:-setup}" = image ]; then
 else
     install_firewall || status=1
 fi
+host_tools || echo "host tools: incomplete (the WARN above); the replay boundary is not affected"
 exit "$status"

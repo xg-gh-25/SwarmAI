@@ -18,7 +18,10 @@ test, and the home holds the person's conversations, memory and stored secrets).
 a replay runs lives there: on such a machine the pinned runtime and the task tools are in
 the shared location (``shared_dir``, ``SHARED_DIR``), which the host makes as root (the Hive
 user writes it, the replay user's group reads it), and the PATH a replay process gets holds
-no folder inside the home (``outside_home``). It holds tools only, never the person's data:
+no folder inside the home (``outside_home``) and always reaches the system tool folders a
+Hive's root setup installs into (``replay_path``: uv in /usr/local/bin, hive/replay-host.sh);
+a tool the Hive user has only inside the home is named when it is missing (``home_only``).
+The shared location holds tools only, never the person's data:
 a replay can read every task's tools there, another task's venv included. What the Hive
 user writes there with its 0077 umask is made readable for the replay user (``publish``)
 before every probe.
@@ -47,8 +50,9 @@ may not signal it). Files the replay user wrote are removed as that user first
 (``remove_tree``); a start state's folder and its fixture are made as that user (``mkdir``,
 ``copy``), because by then a process of that user may have put links in the sandbox.
 
-Exports: REPLAY_USER, SHARED_DIR, ReplayUser, Unavailable, current, imds_answers,
-needs_replay_user, outside_home, private_paths, publish, remove_tree, resolve, shared_dir.
+Exports: REPLAY_USER, SHARED_DIR, SYSTEM_TOOL_DIRS, ReplayUser, Unavailable, current, home_only,
+imds_answers, needs_replay_user, outside_home, private_paths, publish, remove_tree, replay_path,
+resolve, shared_dir.
 """
 from __future__ import annotations
 
@@ -192,10 +196,8 @@ def private_paths() -> list[Path]:
     return out
 
 
-def outside_home(path_value: str) -> str:
-    """*path_value* (a PATH) without the folders inside the Hive user's home (its passwd
-    home and $HOME, links resolved): the replay user cannot run anything there, and a
-    program found there by the Hive user would not start as the replay user."""
+def _homes() -> set[str]:
+    """The Hive user's home folders (its passwd home and $HOME, links resolved)."""
     homes = set()
     if pwd is not None:
         try:
@@ -204,15 +206,52 @@ def outside_home(path_value: str) -> str:
             pass
     homes.add(os.path.realpath(str(Path.home())))
     homes.discard(os.sep)                # a home of "/" would take every folder away
-    keep = []
+    return homes
+
+
+def _inside(entry: str, homes: set[str]) -> bool:
+    real = os.path.realpath(entry)
+    return any(real == h or real.startswith(h.rstrip(os.sep) + os.sep) for h in homes)
+
+
+def outside_home(path_value: str) -> str:
+    """*path_value* (a PATH) without the folders inside the Hive user's home (its passwd
+    home and $HOME, links resolved): the replay user cannot run anything there, and a
+    program found there by the Hive user would not start as the replay user."""
+    homes = _homes()
+    return os.pathsep.join(e for e in path_value.split(os.pathsep) if e and not _inside(e, homes))
+
+
+#: Where a Hive's root setup installs the tools a replay runs (hive/replay-host.sh: uv in
+#: /usr/local/bin, as ensure-node.sh links node there), and the system's own.
+SYSTEM_TOOL_DIRS = ("/usr/local/bin", "/usr/bin", "/bin")
+
+
+def replay_path(path_value: str) -> str:
+    """The PATH a replay user's process gets: *path_value* without the Hive user's home
+    (``outside_home``), then each of ``SYSTEM_TOOL_DIRS`` it lacked, so a tool the Hive's own
+    setup installed is found whatever PATH the caller had."""
+    keep = outside_home(path_value)
+    have = set(keep.split(os.pathsep)) if keep else set()
+    extra = [d for d in SYSTEM_TOOL_DIRS if d not in have]
+    return os.pathsep.join([*([keep] if keep else []), *extra])
+
+
+def home_only(program: str, path_value: str) -> str | None:
+    """The folder inside the Hive user's home where *path_value* finds *program*, when it is
+    found there and in no folder outside the home; else None. Says why a replay user could
+    not run a tool the Hive user has."""
+    homes = _homes()
+    found = None
     for entry in path_value.split(os.pathsep):
         if not entry:
             continue
-        real = os.path.realpath(entry)
-        if any(real == h or real.startswith(h.rstrip(os.sep) + os.sep) for h in homes):
-            continue
-        keep.append(entry)
-    return os.pathsep.join(keep)
+        candidate = os.path.join(entry, program)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            if not _inside(entry, homes):
+                return None
+            found = found or entry
+    return found
 
 
 def needs_replay_user() -> bool:

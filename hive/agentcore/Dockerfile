@@ -31,12 +31,13 @@ RUN --mount=type=bind,source=swarmai-hive.tar.gz,target=/tmp/hive.tar.gz \
 # the Hive user owns), run as root (no USER yet) in its image mode: the pinned Chromium's
 # system libraries and fonts, the swarm-replay user, the shared location for the runtime and
 # the task tools (outside the Hive user's home, which is 0700 with no way in for that user),
-# and the sudoers rule for the Hive user.
+# and the sudoers rule for the Hive user; then the machine's tools (the pinned uv in
+# /usr/local/bin, git's fallback identity for SwarmAI's commits), which only warn.
 # Its firewall rule (no metadata service for that user) needs root and nftables at run time,
 # which this image does not have: the container runs as the Hive user, with no systemd. So
 # replay here finds the unit that loads that rule inactive and reports its walks not_run with
 # the reason (core/feature_map/replay_user.py network_rule_loaded), whatever way the platform
-# hands out credentials, never running without it. A failed step fails the build.
+# hands out credentials, never running without it. A failed boundary step fails the build.
 RUN --mount=type=bind,source=swarmai-hive.tar.gz,target=/tmp/hive.tar.gz \
     mkdir -p -m 0755 /usr/local/libexec/swarmai \
     && (umask 077; tar xzf /tmp/hive.tar.gz --wildcards --no-wildcards-match-slash -O '*/hive/replay-host.sh' > /usr/local/libexec/swarmai/replay-host.sh) \

@@ -46,7 +46,7 @@ The repo's commands do not decide it:
   that user (ACL), each start goes through sudo with a spawn tag, stopping a start stops
   every process with its tag as that user, closing stops every process of that user, and
   the package caches are that user's own, and its PATH holds no folder inside the Hive
-  user's home (``replay_user.outside_home``). Once a process of that user has run, the
+  user's home and always the system tool folders (``replay_user.replay_path``). Once a process of that user has run, the
   person's process writes nothing in the folder by a name that process could have set up
   (a link there would turn the write into one anywhere the person can write): what it
   writes there is a new file (``write_new``: a random name, exclusive create, links not
@@ -89,7 +89,7 @@ from pathlib import Path
 from typing import Iterable, Mapping
 
 from core.feature_map.files import FeatureMap, Target
-from core.feature_map.replay_user import ReplayUser, outside_home
+from core.feature_map.replay_user import ReplayUser, home_only, replay_path
 
 STEP_TIMEOUT_S = 1200          # a hang guard per prepare/setup command, never a budget
 PORT_CLOSE_S = 10              # how long a stopped service's port may take to close
@@ -593,6 +593,12 @@ class Sandbox:
         if os.sep not in program:
             program = shutil.which(program, path=env.get("PATH", "")) or ""
             if not program:
+                inside = home_only(argv[0], os.environ.get("PATH", ""))
+                if inside:
+                    raise FileNotFoundError(
+                        f"{argv[0]} is only in {inside}, inside the Hive user's home, which the "
+                        "replay user cannot enter; a Hive's own setup installs it outside "
+                        "(hive/replay-host.sh, at its next update)")
                 raise FileNotFoundError(f"{argv[0]} is not on PATH")
         self._spawns += 1
         tag = f"{self.dir.name}/{self._spawns}"
@@ -618,8 +624,10 @@ class Sandbox:
                           own_caches=self.user is None, person_key=self.person_key)
         if self.user is not None:
             # the replay user has no way into the Hive user's home: its tools are elsewhere
-            # (replay_user.shared_dir), and one found in the home would not start
-            env["PATH"] = outside_home(env.get("PATH", ""))
+            # (replay_user.shared_dir, and the system tool folders a Hive's root setup
+            # installs into, which replay_path always adds), and one found in the home would
+            # not start
+            env["PATH"] = replay_path(env.get("PATH", ""))
         return env
 
     def _cwd(self, target: Target) -> Path:

@@ -386,3 +386,37 @@ def test_a_release_download_that_fails_falls_back_or_refuses(monkeypatch):
     with pytest.raises(prov.BuildPackageMissing):
         asyncio.run(p._sync_release_to_s3(Session(), "swarmai-hive-1234-us-east-1", "9.9.9", "us-east-1",
                                           build=host, strict=True))
+
+
+def _sha256_line_fn() -> str:
+    text = RELEASE.read_text()
+    start = text.index("sha256_line() {")
+    return text[start:text.index("\n}\n", start) + 3]
+
+
+@pytest.mark.parametrize("have", ["shasum", "sha256sum", "neither"])
+def test_the_package_checksum_line_is_the_same_on_every_machine(tmp_path, have):
+    """checksums.txt is "<sha256>  <file>" whether the machine has shasum (macOS, Ubuntu),
+    only coreutils sha256sum (Amazon Linux: a Hive) or neither (Python)."""
+    import hashlib
+    import shutil
+    pkg = tmp_path / "swarmai-hive-v9.9.9-linux-arm64.tar.gz"
+    pkg.write_bytes(b"package bytes")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    for tool in ("python3", "cut", "cat"):
+        if shutil.which(tool):
+            (bin_ / tool).symlink_to(shutil.which(tool))
+    if have == "sha256sum":
+        if not shutil.which("sha256sum"):
+            pytest.skip("no sha256sum on this machine")
+        (bin_ / "sha256sum").symlink_to(shutil.which("sha256sum"))
+    if have == "shasum":
+        if not shutil.which("shasum"):
+            pytest.skip("no shasum on this machine (Amazon Linux)")
+        (bin_ / "shasum").write_text(f"#!/bin/sh\nexec {shutil.which('shasum')} \"$@\"\n")
+        (bin_ / "shasum").chmod(0o755)
+    r = subprocess.run([shutil.which("bash"), "-c", _sha256_line_fn() + f'\nsha256_line "{pkg.name}"'],
+                       cwd=tmp_path, env={"PATH": str(bin_)}, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == f"{hashlib.sha256(b'package bytes').hexdigest()}  {pkg.name}\n"

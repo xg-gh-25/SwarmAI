@@ -349,12 +349,31 @@ def _stub_host(tmp_path: Path, missing_user: bool = False, home: Path | None = N
         "useradd": "exit 1\n" if missing_user else "exit 0\n",
         "runuser": '[ "$1" = -u ] && [ "$3" = -- ] || exit 9\nshift 3\nexec "$@"\n',
     }
+    # the tool steps: no download (curl only logs and fails), a uv at the pinned version
+    # already in the tool folder, git's system config a temp file
+    stubs["curl"] = "exit 22\n"
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    _fake_uv(tools, _pinned("UV_VERSION"))
     for name in ("id", "rpm", "dnf", "useradd", "install", "getent", "setfacl", "visudo", "systemctl", "nft",
-                 "runuser"):
+                 "runuser", "curl"):
         (bin_ / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\n' + stubs.get(name, "exit 0\n"))
         (bin_ / name).chmod(0o755)
     return {"PATH": f"{bin_}:/usr/bin:/bin", "SWARM_USER": "swarm", "HOME": str(tmp_path),
-            "REPLAY_HOST_STATE_DIR": str(state)}, log
+            "REPLAY_HOST_STATE_DIR": str(state), "REPLAY_HOST_TOOL_DIR": str(tools),
+            "GIT_CONFIG_SYSTEM": str(tmp_path / "gitconfig-system")}, log
+
+
+def _pinned(name: str) -> str:
+    """A ``NAME="value"`` constant of replay-host.sh."""
+    m = re.search(rf'^{name}="([^"]*)"$', SCRIPT.read_text(), re.M)
+    assert m, name
+    return m.group(1)
+
+
+def _fake_uv(folder: Path, version: str) -> None:
+    (folder / "uv").write_text(f'#!/bin/sh\necho "uv {version} (fake)"\n')
+    (folder / "uv").chmod(0o755)
 
 
 def test_the_image_mode_sets_up_everything_but_the_firewall(tmp_path):
@@ -401,7 +420,7 @@ def test_no_home_traverse_and_an_old_one_is_removed(tmp_path):
     assert _mode(home) == 0o700, (oct(_mode(home)), r.stdout)
     assert "traverse on" not in r.stdout
     text = SCRIPT.read_text()
-    main = text[text.index('status=0\ninstall_packages'):]
+    main = text[text.index('\ninstall_packages || status=1'):]
     assert main.index("private_home") < main.index('if [ "${1:-setup}" = image ]')
 
 
@@ -652,3 +671,216 @@ def test_the_release_smokes_the_package_on_amazon_linux_2023_before_it_is_upload
     assert next(i for i, r in enumerate(runs) if "verify_package.sh --public" in r) < at
     assert at < next(i for i, s in enumerate(steps) if "upload-artifact" in (s.get("uses") or ""))
 
+
+
+# ── the machine's tools (steps 5 and 6): uv where a replay finds it, git's identity ──
+
+def _tools(env: dict, *mode: str) -> subprocess.CompletedProcess:
+    return subprocess.run([shutil.which("bash"), str(SCRIPT), *(mode or ("tools",))], capture_output=True,
+                          text=True, timeout=60, env=env)
+
+
+def test_the_uv_pin_is_the_dev_tool_the_lock_pins():
+    """One uv for the backend's dev environment and the Hive (backend/uv.lock), checked
+    against a sha256 per architecture."""
+    lock = (REPO / "backend" / "uv.lock").read_text()
+    m = re.search(r'\[\[package\]\]\nname = "uv"\nversion = "([^"]+)"', lock)
+    assert m and _pinned("UV_VERSION") == m.group(1)
+    for arch in ("AARCH64", "X86_64"):
+        assert re.fullmatch(r"[0-9a-f]{64}", _pinned(f"UV_SHA256_{arch}"))
+
+
+@pytest.mark.parametrize("version", ["pinned", "9999.0.0"])
+def test_a_uv_at_or_above_the_pin_is_left_as_it_is(tmp_path, version):
+    env, log = _stub_host(tmp_path)
+    if version != "pinned":
+        _fake_uv(tmp_path / "tools", version)
+    r = _tools(env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = log.read_text()
+    assert "curl " not in calls and "install " not in calls, calls
+    assert "host tools: uv " in r.stdout
+
+
+def test_an_older_uv_is_replaced_only_by_the_pinned_archive(tmp_path):
+    """An archive whose sha256 is not the pinned one is never installed: a WARN line, the
+    folder keeps what it had, and tools mode exits with the failure (setup and image mode
+    only warn: test_a_tool_step_that_fails_never_fails_the_boundary_or_an_image_build)."""
+    env, log = _stub_host(tmp_path)
+    _fake_uv(tmp_path / "tools", "0.1.0")
+    curl = tmp_path / "stubs" / "curl"
+    curl.write_text(f'#!/bin/sh\necho "curl $*" >> "{log}"\n'
+                    'while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\n'
+                    'printf "not uv" > "$out"\n')
+    r = _tools(env)
+    assert r.returncode != 0
+    assert "WARN: host tools: the uv " in r.stdout and "expected" in r.stdout, r.stdout
+    calls = log.read_text()
+    assert re.search(r"curl .*--max-time \d+ .*https://github\.com/astral-sh/uv/releases/download/"
+                     + re.escape(_pinned("UV_VERSION")) + r"/uv-(aarch64|x86_64)-unknown-linux-musl\.tar\.gz",
+                     calls) or "no pinned uv" in r.stdout, calls
+    assert "install " not in calls
+    assert "uv 0.1.0" in subprocess.run([str(tmp_path / "tools" / "uv"), "--version"],
+                                        capture_output=True, text=True).stdout
+
+
+def test_a_failed_download_installs_nothing_and_the_git_step_still_runs(tmp_path):
+    env, log = _stub_host(tmp_path)
+    (tmp_path / "tools" / "uv").unlink()
+    r = _tools(env)
+    assert r.returncode != 0
+    assert "could not be downloaded" in r.stdout or "no pinned uv" in r.stdout, r.stdout
+    assert "install " not in log.read_text()
+    assert not (tmp_path / "tools" / "uv").exists()
+    # the git step still ran
+    assert "host tools: git's system identity is Swarm <swarm@swarmai.dev>" in r.stdout
+
+
+def _git_var(env: dict, repo: Path) -> str:
+    return subprocess.run(["git", "-C", str(repo), "var", "GIT_AUTHOR_IDENT"], capture_output=True,
+                          text=True, env=env).stdout
+
+
+def test_git_gets_swarms_identity_where_it_has_none(tmp_path):
+    """git's system config gets SWARM_IDENTITY, so a repository on this machine whose git has
+    no identity of its own (a test's temp repo, any HOME) names Swarm as its author, which is
+    what the landing reads (landing.repo_ident)."""
+    from core.repo_pipeline_config import SWARM_IDENTITY
+    env, _log = _stub_host(tmp_path)
+    r = _tools(env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (_pinned("SWARM_GIT_NAME"), _pinned("SWARM_GIT_EMAIL")) == SWARM_IDENTITY
+    repo, empty_home = tmp_path / "repo", tmp_path / "empty-home"
+    empty_home.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    git_env = {"PATH": "/usr/bin:/bin", "HOME": str(empty_home),
+               "GIT_CONFIG_SYSTEM": env["GIT_CONFIG_SYSTEM"]}
+    assert _git_var(git_env, repo).startswith(f"{SWARM_IDENTITY[0]} <{SWARM_IDENTITY[1]}> ")
+    # a person's own global identity still wins over the system fallback
+    (empty_home / ".gitconfig").write_text("[user]\n\tname = Person\n\temail = person@example.invalid\n")
+    assert _git_var(git_env, repo).startswith("Person <person@example.invalid> ")
+
+
+def test_a_system_identity_already_there_is_kept(tmp_path):
+    env, _log = _stub_host(tmp_path)
+    Path(env["GIT_CONFIG_SYSTEM"]).write_text("[user]\n\tname = Machine Owner\n")
+    r = _tools(env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    get = lambda key: subprocess.run(["git", "config", "--system", "--get", key], capture_output=True,
+                                     text=True, env={**env, "PATH": "/usr/bin:/bin"}).stdout.strip()
+    assert get("user.name") == "Machine Owner" and get("user.email") == "swarm@swarmai.dev"
+
+
+def test_without_git_the_uv_step_still_runs(tmp_path):
+    env, log = _stub_host(tmp_path)
+    only = tmp_path / "nogit"
+    only.mkdir()
+    for tool in ("awk", "sort", "head"):
+        (only / tool).symlink_to(shutil.which(tool))
+    env["PATH"] = f"{tmp_path / 'stubs'}:{only}"
+    r = _tools(env)
+    assert r.returncode != 0
+    assert "WARN: host tools: git is not installed" in r.stdout
+    assert "host tools: uv " in r.stdout
+
+
+def test_every_mode_runs_the_tool_steps_after_the_boundary():
+    """setup and image run them after the firewall (setup) or sudoers (image), so a slow
+    download never takes the boundary's share of the step's deadline; tools runs only them."""
+    text = SCRIPT.read_text()
+    main = text[text.index('status=0\n'):]
+    tools_branch = main[:main.index("install_packages")]
+    assert "host_tools\n    exit $?" in tools_branch
+    rest = main[main.index("install_packages"):]
+    assert rest.index("install_firewall") < rest.index("host_tools")
+    fn = text[text.index("host_tools() {"):]
+    fn = fn[:fn.index("\n}\n")]
+    assert "install_uv || s=1" in fn and "git_identity || s=1" in fn
+    assert "setup|image|tools) ;;" in text
+
+
+def test_a_tool_step_that_fails_never_fails_the_boundary_or_an_image_build(tmp_path):
+    """No GitHub (the download fails): image mode still succeeds, with the tool step's own
+    WARN, and says the replay boundary is not affected; tools mode reports the failure."""
+    env, log = _stub_host(tmp_path)
+    (tmp_path / "tools" / "uv").unlink()
+    r = _tools(env, "image")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "WARN: host tools:" in r.stdout and "the replay boundary is not affected" in r.stdout
+    assert "WARN: replay host:" not in r.stdout
+    assert _tools(env).returncode != 0
+
+
+def test_the_uv_download_fits_the_steps_deadline_after_dnf():
+    """In setup mode the tool steps run inside the boundary step's own deadline, after dnf's
+    share: one try of the download, bounded as a whole, so dnf and the download fit it (the
+    other steps are best effort; a tool step the deadline cuts only warns). Image builds have
+    no such deadline and retry."""
+    text = SCRIPT.read_text()
+    fn = text[text.index("install_uv() {"):]
+    fn = fn[:fn.index("\n}\n")]
+    curl = next(ln for ln in _logical(fn) if ln.strip().startswith("if ! curl "))
+    assert '--max-time "$UV_DOWNLOAD_DEADLINE_S"' in curl and "--retry" not in curl, curl
+    assert "$UV_RETRY" in curl and 'UV_RETRY=""\n' in text
+    main = text[text.index("status=0\n"):]
+    assert 'case "${1:-setup}" in image|tools) UV_RETRY="--retry 2" ;; esac' in main
+    assert REPLAY_HOST_DNF_DEADLINE_S + int(_pinned_num("UV_DOWNLOAD_DEADLINE_S")) <= REPLAY_HOST_DEADLINE_S - 10
+    # the manual reference scripts use the same deadlines
+    for path in ("hive/setup.sh", "hive/update-hive.sh"):
+        line = _step_line((REPO / path).read_text())
+        assert f"timeout {REPLAY_HOST_DEADLINE_S} env " in line, line
+        assert f"REPLAY_HOST_DNF_DEADLINE_S={REPLAY_HOST_DNF_DEADLINE_S} " in line, line
+
+
+def _pinned_num(name: str) -> str:
+    m = re.search(rf"^{name}=(\d+)$", SCRIPT.read_text(), re.M)
+    assert m, name
+    return m.group(1)
+
+
+def test_an_image_build_retries_the_download(tmp_path):
+    """No outer deadline in an image build: a transient GitHub failure is tried again there
+    (tools mode, as the SSH-machine image runs it)."""
+    env, log = _stub_host(tmp_path)
+    (tmp_path / "tools" / "uv").unlink()
+    r = _tools(env)
+    if "no pinned uv" in r.stdout:
+        pytest.skip("no pinned uv for this machine's architecture: nothing is downloaded")
+    curl = [ln for ln in log.read_text().splitlines() if ln.startswith("curl ")]
+    assert curl and all("--retry 2" in ln for ln in curl), curl
+
+
+def test_uv_is_installed_whole_or_not_at_all():
+    """A step ended by its deadline never leaves a cut uv: each file goes to a new name in
+    the tool folder, then a rename over the old one; the names a cut run left are removed
+    before the next install writes them."""
+    text = SCRIPT.read_text()
+    fn = text[text.index("install_uv() {"):]
+    fn = fn[:fn.index("\n}\n")]
+    cleanup = 'rm -f "$TOOL_DIR/.uv.new" "$TOOL_DIR/.uvx.new"'
+    assert cleanup in fn and fn.index(cleanup) < fn.index("install -m 0755")
+    assert 'install -m 0755 -o root -g root "$dir/uv" "$TOOL_DIR/.uv.new"' in fn
+    assert 'mv -f "$TOOL_DIR/.uv.new" "$TOOL_DIR/uv"' in fn
+    assert 'mv -f "$TOOL_DIR/.uvx.new" "$TOOL_DIR/uvx"' in fn
+    assert '"$dir/uv" "$TOOL_DIR/uv"' not in fn
+
+
+def test_the_image_mode_installs_the_tools(tmp_path):
+    env, _log = _stub_host(tmp_path)
+    r = _tools(env, "image")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "host tools: uv " in r.stdout and "git's system identity is Swarm" in r.stdout
+
+
+def test_the_ssh_image_runs_the_tools_from_its_own_package():
+    """The SSH-machine image has no replay user: it runs only the tool steps, as root, from
+    the package it unpacked into root's /opt/swarmai, warn-only (the update still builds)."""
+    from hive.ssh_image import DOCKERFILE
+    lines = _logical(DOCKERFILE)
+    run = [ln for ln in lines if "replay-host.sh tools" in ln]
+    assert len(run) == 1, run
+    assert "bash /opt/swarmai/hive/replay-host.sh tools" in run[0]
+    assert re.search(r"\|\|\s*echo \"WARN:", run[0]), run[0]
+    text = DOCKERFILE
+    at = text.index("replay-host.sh tools")
+    assert text.index("tar xzf /tmp/hive.tar.gz") < at < text.index("USER ${HIVE_UID}")

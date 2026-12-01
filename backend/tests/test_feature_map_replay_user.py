@@ -938,7 +938,10 @@ def test_the_replay_users_path_leaves_out_the_hive_home(tmp_path, monkeypatch):
     sb_dir.mkdir()
     sb = sandbox.Sandbox(tmp_path, user=user)
     sb.dir = sb_dir
-    assert sb.env(SimpleNamespace(env={}))["PATH"] == os.pathsep.join(["/opt/tools/bin", "/usr/bin"])
+    # the home's folders left out; the system tool folders a Hive's root setup installs into
+    # (hive/replay-host.sh: uv in /usr/local/bin) follow, those the caller's PATH lacked
+    assert sb.env(SimpleNamespace(env={}))["PATH"] == os.pathsep.join(
+        ["/opt/tools/bin", "/usr/bin", "/usr/local/bin", "/bin"])
     monkeypatch.setenv("HOME", "/")                  # a home of "/" never empties PATH
     monkeypatch.setattr(replay_user.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_dir="/"))
     assert replay_user.outside_home("/opt/tools/bin:/usr/bin") == "/opt/tools/bin:/usr/bin"
@@ -946,3 +949,34 @@ def test_the_replay_users_path_leaves_out_the_hive_home(tmp_path, monkeypatch):
     person = sandbox.Sandbox(tmp_path)               # the person's own replay: PATH as it is
     person.dir = sb_dir
     assert str(home / "bin") in person.env(SimpleNamespace(env={}))["PATH"]
+
+
+def test_the_system_tool_folders_are_never_doubled_and_never_put_first(monkeypatch):
+    """replay_path keeps the caller's order and adds only what is missing, last."""
+    monkeypatch.setenv("HOME", "/nonexistent-hive-home")
+    assert replay_user.replay_path("/usr/local/bin:/opt/x/bin") == "/usr/local/bin:/opt/x/bin:/usr/bin:/bin"
+    assert replay_user.replay_path("") == "/usr/local/bin:/usr/bin:/bin"
+    assert replay_user.replay_path("/bin:/usr/bin:/usr/local/bin") == "/bin:/usr/bin:/usr/local/bin"
+
+
+def test_a_tool_only_inside_the_hive_home_is_named_in_the_reason(tmp_path, monkeypatch):
+    """uv only in ~/.local/bin (a Hive before its update): the replay user cannot run it, and
+    the reason says where it is and why it was not used, not only that it is missing."""
+    fake, _log = _fake_sudo(tmp_path)
+    home = tmp_path / "hive-home"
+    tools = home / ".local" / "bin"
+    tools.mkdir(parents=True)
+    (tools / "fm-home-only-tool").write_text("#!/bin/sh\n")
+    (tools / "fm-home-only-tool").chmod(0o755)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tools), "/usr/bin", "/bin"]))
+    sb = _sandbox_with(tmp_path, _user(tmp_path, fake))
+    env = sb.env(SimpleNamespace(env={}))
+    assert str(tools) not in env["PATH"]
+    with pytest.raises(FileNotFoundError) as exc:
+        sb.popen(["fm-home-only-tool"], cwd=tmp_path, env=env)
+    msg = str(exc.value)
+    assert str(tools) in msg and "cannot enter" in msg and "replay-host.sh" in msg, msg
+    with pytest.raises(FileNotFoundError) as exc:            # nowhere at all: as before
+        sb.popen(["no-such-program-fm"], cwd=tmp_path, env=env)
+    assert "is not on PATH" in str(exc.value) and "cannot enter" not in str(exc.value)

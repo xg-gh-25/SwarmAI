@@ -370,6 +370,26 @@ def pytest_configure(config):
 
 
 # ---------------------------------------------------------------------------
+# Code intel's tree-sitter grammars, on disk before any test runs
+# ---------------------------------------------------------------------------
+
+def pytest_sessionstart(session):
+    """The bundle script for this checkout's own grammars (tests/_grammar_setup.py): a fresh
+    clone or a run worktree has none, and code-intel tests then see only the regex path. A
+    no-op when they are there; a failure only warns. Not in an xdist worker."""
+    from tests import _grammar_setup
+    if not _grammar_setup.should_bundle(session.config):
+        return
+    warning = _grammar_setup.ensure_grammars()
+    if warning:
+        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        if reporter is not None:
+            reporter.write_line(f"WARNING: {warning}", yellow=True)
+        else:
+            print(f"WARNING: {warning}", file=_sys.stderr)
+
+
+# ---------------------------------------------------------------------------
 # A function-loop test's own DB pools are closed on its own loop
 # ---------------------------------------------------------------------------
 
