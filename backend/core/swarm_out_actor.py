@@ -22,7 +22,7 @@ agent the routes refuse what is the person's to decide:
 - a command the panel does not offer the person on the run now (its ``/runs`` row's
   ``actions``): accept only while the run awaits it, on the final result the row shows
   (``ended_at``); stop only while it runs (``row_blocker``);
-- "landed by hand" (``manual_landed``, the person's button) at all: it settles the run
+- "landed by hand" (``manual_landed``, a person-only route that no app surface offers) at all: it settles the run
   and releases its workspace with any commits not landed yet, on the person's word. An
   agent lands commits with ``return_land``; when that answers a conflict it lands them
   itself and records it with ``landed_by_hand``, which git here checks first (the named
@@ -169,11 +169,11 @@ def row_blocker(a: Actor, command: str, row: Optional[dict[str, Any]],
             return (f"its Swarm Run {found.run_id} has ended ({found.status}): its children are "
                     "closed with it; stop or discard this one")
     if command == "manual_landed":
-        # the person's "landed by hand" settles the run and releases its workspace with
-        # whatever commits are not landed yet, unchecked: an agent records its own hand
-        # landing with landed_by_hand, which git checks first
+        # manual_landed settles the run and releases its workspace with whatever commits
+        # are not landed yet, unchecked, so it is refused to an agent: an agent records its
+        # own hand landing with landed_by_hand, which git checks first
         return ("an agent lands commits with return-land, and records a landing it made by hand with "
-                "`swarm_out landed-by-hand` (git checks the commits); the manual-landed button is the person's")
+                "`swarm_out landed-by-hand` (git checks the commits); manual-landed is not an agent command")
     if command == "settle_without_files":
         return files_blocker(row)
     key, variant = _NEEDS[command]

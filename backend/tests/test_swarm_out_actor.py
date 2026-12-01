@@ -131,7 +131,7 @@ def test_an_agent_gives_only_what_the_panel_offers_now():
     # the person's "landed by hand" button is never an agent's: it would release commits
     # not landed yet, unchecked; the agent records its own hand landing, which git checks
     for variant in ("manual", "land"):
-        assert "the manual-landed button is the person's" in act.row_blocker(
+        assert "manual-landed is not an agent command" in act.row_blocker(
             a, "manual_landed", _offer("accept", accept=variant))
     assert act.row_blocker(a, "landed_by_hand", _offer("accept", accept="land")) is None
     assert act.row_blocker(a, "landed_by_hand", _offer("accept", accept="manual")) is not None

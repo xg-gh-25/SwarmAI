@@ -107,7 +107,7 @@ _STATIC: "tuple[Op, ...]" = (
     # refuse for ``by: agent`` (core/swarm_out_actor) ──
     _op("run.accept", "POST", f"{_SO}/runs/{{dispatch_id}}/verdict", _PO, "irreversible"),
     # "landed by hand" settles the run and releases its workspace with any commits not
-    # landed yet: the person's button (an agent lands commits with return/land)
+    # landed yet: person-only, unchecked (an agent lands commits with return/land)
     _op("run.manual_landed", "POST", f"{_SO}/runs/{{dispatch_id}}/manual-landed", _P, "irreversible"),
     # the dispatching agent's record of a landing it made by hand after return/land
     # answered a conflict: git here checks the named commits first (on the prepared

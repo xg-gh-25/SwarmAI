@@ -16,8 +16,8 @@ repositories:
 - is a run whose returned files hold a person-only path (CI, git hooks, agent configuration)
   refused to the agent's hand landing as return-land refuses it, whether the agent names the
   path dropped, lands it in a commit it does not name, or the capped review does not show
-  it, while the person's button still settles it;
-- does the person's manual-landed button still settle what it settled before.
+  it, while the person-only manual-landed route still settles it;
+- does the person-only manual-landed route still settle what it settled before.
 """
 from __future__ import annotations
 
