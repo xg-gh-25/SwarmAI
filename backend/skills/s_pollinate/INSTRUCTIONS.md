@@ -173,8 +173,8 @@ look (optional; it reports what `cut` would fail) → `cut` (cards/cut.md); a fa
    for the same issue"), put those slides in the scope too.
    If you already edited before opening, say so with `--mine`: those edits are yours, not
    the person's, and they must fit the scope. Never leave your own edit to be stored as
-   the person's version. (SwarmAI records your Write, Edit and Bash writes in the work
-   folder; `open` keeps the ones it sees out of the person's version by itself, §5.)
+   the person's version. (SwarmAI records your Write, Edit and Bash writes in every
+   registered work; `open` keeps the ones it sees out of the person's version by itself, §5.)
 3. **Cut.** `work.py cut --dir D`. It folds the person's edits since `open` into your work
    (they are never yours to undo) and guards only your draft. A change you wrote straight
    into `src/` is not folded as theirs: cut names it in `agent_writes` and puts it back. If the guard fails, your draft
@@ -215,30 +215,39 @@ around it changed (a CSS rule that counts slides) is named too.
 
 Who wrote a change in the source is decided by SwarmAI's write record, not by the bytes:
 around every agent Write, Edit, MultiEdit, NotebookEdit and Bash call, SwarmAI compares the
-content of the source of each work the call may touch (the work the call runs in, every
-work a path in the call lies in, `D=/path` and `--dir D` included, and every work the
-session met earlier while it has a revision open), and keeps each file it changed with its
-content before and after, in `D/.pollinate-writes/`. So a write through a shell variable, a
-script or a move is recorded, not only a command that names the file. The person's own
-edits are no agent tool call and are never in it; run by hand or in CI there is no record
-and nothing below applies. A source change the record says an agent made during the
-revision is **not** the person's: cut leaves it out of `folded`, lists it in `agent_writes`
-(slide, session, tool, time), and a passing cut puts it back in the source as it was before
-that write (what the agent wrote is kept in `.versions/<id>/agent-writes/`). If that slide
-is in your scope and your draft does not have the change, cut stops (exit 1): make the
-change in your draft. If cut says an agent write cannot be told apart from the person's
-(too large to record, or its call waited or ran longer than 10 s), show the person and do
-what they say. A slide the person changed after the agent wrote it is theirs. At `open`,
-an edit the record says an agent made since the current version stays in the revision as
-the agent's (like `--mine`), and open refuses it outside the scope. A save the person makes
-while an agent Bash call on the same work runs counts as that call's: a change to a file
-the command does not name is `unsure` once the call ran longer than a second (a render, a
-test run), and then cut asks instead of putting it back. Write and Edit compare only the
-file they name. Not seen: a write that lands after the call returned (a command left
-running in the background), a tool other than these five (an MCP file writer), more than
-four works in one call, more than 256 files in a source, the files the hook did not reach
-within its one-second budget (and then any new file in that call); such a change counts as
-the person's.
+content of the source of each work the call may touch and keeps each file it changed with its
+content before and after, in `D/.pollinate-writes/`. A Write or an Edit touches the work its
+file lies in. A Bash call touches every registered work (the registry, §2) and every other
+work it runs in or names a path of (`D=/path` and `--dir D` included), so a write through a
+shell variable, a script that finds the work through the registry, or a move is recorded
+whether or not the command names the work. The record knows which works the session named,
+ran in or met earlier in a call, whether or not a revision is open: a change there is the
+agent's. A change in a registered work the session never met is recorded too, but a person's
+save there while an unrelated call ran looks the same, so it is `unsure`: open and cut stop
+and say so, and the agent asks the person instead of putting anything back or storing it as
+theirs (nothing is asked once the person saved that file again, and such a change after a call
+longer than 10 s is not recorded: a test run or a render, during which the person's saves are
+the likelier writer). The person's own edits are no agent tool call and are never in it; run by hand or in
+CI there is no record and nothing below applies. A source change the record says an agent
+made during the revision is **not** the person's: cut leaves it out of `folded`, lists it in
+`agent_writes` (slide, session, tool, time), and a passing cut puts it back in the source as
+it was before that write (what the agent wrote is kept in `.versions/<id>/agent-writes/`). If
+that slide is in your scope and your draft does not have the change, cut stops (exit 1): make
+the change in your draft. If cut says an agent write cannot be told apart from the person's
+(too large to record, its call waited or ran longer than 10 s, or it is the unsure kind
+above), show the person and do what they say. A slide the person changed after the agent
+wrote it is theirs. At `open`, an edit the record says an agent made since the current
+version stays in the revision as the agent's (like `--mine`), and open refuses it outside the
+scope. A save the person makes while an agent Bash call on the same work runs counts as that
+call's: a change to a file the command does not name is `unsure` once the call ran longer
+than a second (a render, a test run), and then cut asks instead of putting it back. Write and
+Edit compare only the file they name. Not seen: a write that lands after the call returned (a
+command left running in the background), a tool other than these five (an MCP file writer), a
+work that is not registered and the call does not reach, more than four works one command
+names, more than 16 works the session met, more than 64 registered works (the least recently
+updated beyond them) or 1024 files of theirs in one call, more than 256 files in a source, the files the hook did not reach within
+its one-second budget (and then any new file in that call); such a change counts as the
+person's.
 
 The guard answers the complaints that made it: "you reverted my change", "you deleted my
 two slides", "the portraits are gone", "you overwrote what I just fixed".

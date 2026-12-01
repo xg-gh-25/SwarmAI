@@ -179,13 +179,12 @@ typography:
     textTransform: uppercase
 
 spacing:
-  slide-gutter: 90px
-  content-gutter: 120px
-  topbar-height: 90px
+  pad-x: 120px
+  pad-y: 96px
+  gap: 32px
   section-border: 6px
+  card-border: 5px
   inner-border: 3px
-  grid-gap-lg: 90px
-  grid-gap-md: 30px
   frame-inset: 48px
 
 canvas:
@@ -193,107 +192,24 @@ canvas:
   height: 1080px
 
 components:
+  letterpress:
+    textShadow: "0.04em 0.04em 0 {colors.red}, 0.08em 0.08em 0 {colors.red-deep}"
   inset-frame:
     border: "6px solid {colors.cream}"
     position: absolute
     inset: 48px
-  topbar:
-    position: absolute
-    top: 0
-    left: 0
-    right: 0
-    height: 90px
-    background: "{colors.blue}"
-    color: "{colors.cream}"
-    padding: 0 90px
-    fontFamily: "DM Mono, monospace"
-    letterSpacing: 0.18em
-    borderBottom: "6px solid {colors.cream}"
-  section-divider:
-    borderBottom: "6px solid {colors.ink}"
-    height: 6px
-  toc-row:
-    display: grid
-    gridTemplateColumns: "90px 1fr 100px"
-    gap: 24px
-    padding: "20px 0"
-    borderBottom: "3px solid {colors.ink}"
-  toc-num:
-    fontFamily: "Alfa Slab One, serif"
-    color: "{colors.orange}"
-    textShadow: "3px 3px 0 {colors.red}"
-  pillar-col:
-    padding: "60px 50px"
-    borderRight: "6px solid {colors.ink}"
-    background: "{colors.paper}"
-  pillar-col-alt:
-    background: "{colors.blue}"
-    color: "{colors.cream}"
-  pillar-tag:
-    fontFamily: "DM Mono, monospace"
-    letterSpacing: 0.18em
-    borderTop: "3px solid {colors.ink}"
-    paddingTop: 18px
-    marginTop: 14px
-    alignSelf: flex-start
   kpi-card:
     border: "5px solid {colors.ink}"
-    padding: "28px 30px"
+    borderRadius: 0
     background: "{colors.paper}"
-  kpi-card-alt:
-    background: "{colors.blue}"
-    color: "{colors.cream}"
-  timeline-dot:
-    width: 60px
-    height: 60px
-    borderRadius: 50%
-    background: "{colors.orange}"
-    border: "6px solid {colors.ink}"
+    color: "{colors.ink}"
     boxShadow: "6px 6px 0 {colors.red}"
-  timeline-dot-alt:
-    background: "{colors.blue}"
-  timeline-track:
-    height: 14px
-    background: "{colors.ink}"
-  compare-side-left:
-    background: "{colors.paper}"
-    borderRight: "6px solid {colors.ink}"
-    padding: "60px 70px"
-  compare-side-right:
-    background: "{colors.blue}"
-    color: "{colors.cream}"
-    padding: "60px 70px"
-  compare-label:
-    fontFamily: "DM Mono, monospace"
-    letterSpacing: 0.22em
-    paddingBottom: 14px
-    borderBottom: "4px solid {colors.ink}"
-    alignSelf: flex-start
   diamond-bullet:
     width: 24px
     height: 24px
     background: "{colors.red}"
     borderRadius: 4px
     transform: rotate(45deg)
-  diamond-bullet-alt:
-    background: "{colors.orange}"
-  avatar:
-    width: 120px
-    height: 120px
-    borderRadius: 50%
-    background: "{colors.blue}"
-    border: "6px solid {colors.blue}"
-    boxShadow: "6px 6px 0 {colors.red}"
-  quote-stamp:
-    background: "{colors.blue}"
-    color: "{colors.orange}"
-    padding: "18px 32px"
-    transform: rotate(-3deg)
-    border: "5px solid {colors.cream}"
-    fontFamily: "Alfa Slab One, serif"
-    letterSpacing: 0.04em
-    boxShadow: "6px 6px 0 {colors.red}"
-    textTransform: uppercase
   circular-stamp:
     width: 200px
     height: 200px
@@ -303,42 +219,7 @@ components:
     border: "6px solid {colors.orange}"
     transform: rotate(-9deg)
     boxShadow: "8px 8px 0 {colors.red}"
-  meta-pill:
-    border: "3px solid {colors.cream}"
-    padding: "8px 20px"
-    borderRadius: 999px
-  ribbon:
-    position: absolute
-    bottom: 0
-    left: 0
-    right: 0
-    height: 60px
-    background: "{colors.orange}"
-    color: "{colors.blue}"
-    borderTop: "6px solid {colors.ink}"
-    fontFamily: "DM Mono, monospace"
-    letterSpacing: 0.22em
-    fontWeight: 600
-  lede-block:
-    fontFamily: "Archivo Narrow, sans-serif"
-    fontWeight: 500
-    lineHeight: 1.35
-    borderLeft: "4px solid {colors.ink}"
-    paddingLeft: 50px
-  lede-block-top:
-    borderTop: "6px solid {colors.ink}"
-    paddingTop: 24px
-  underline-rule:
-    height: 14px
-    background: "{colors.ink}"
-    width: "30%"
-    marginTop: 60px
-  kicker:
-    fontFamily: "DM Mono, monospace"
-    letterSpacing: 0.22em
-    color: "{colors.red}"
-    marginBottom: 48px
-  grain-overlay:
+  grain:
     position: absolute
     inset: 0
     pointerEvents: none
@@ -347,11 +228,6 @@ components:
     backgroundPosition: "0 0, 1px 2px"
     mixBlendMode: multiply
     opacity: 0.5
-  orange-dot:
-    width: 10px
-    height: 10px
-    borderRadius: 50%
-    background: "{colors.orange}"
 ---
 
 ## On the deck stage
@@ -363,11 +239,9 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
-nav buttons and keyboard hints it describes belong to that source template: the deck stage
-navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+The rest of this document describes the system as drawn from its source template. Every size
+in this document is a stage pixel the Theme CSS sets. The deck stage navigates, so draw no
+navigation, slide transitions, progress bars, nav buttons or keyboard hints on slides. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
@@ -425,199 +299,178 @@ deck-stage > section.orange { background-color: var(--c-orange); --accent: var(-
 deck-stage .col + .col { border-left: 6px solid var(--ink); padding-left: 36px; }
 /* on the <section>: class="grain" (every slide), the screen-print halftone texture */
 deck-stage > section.grain::after { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: radial-gradient(rgba(0, 0, 0, 0.06) 1px, transparent 1px), radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px); background-size: 3px 3px, 5px 5px; background-position: 0 0, 1px 2px; mix-blend-mode: multiply; opacity: 0.5; }
+/* on the <section>: class="inset-frame" (blue slides), a 6px cream frame 48px inside the slide edge */
+deck-stage > section.inset-frame::before { content: ""; position: absolute; inset: 48px; border: 6px solid var(--c-cream); pointer-events: none; }
+/* class="letterpress" on orange or cream display text: the stacked offset shadow, scaled to the type */
+deck-stage .letterpress { text-shadow: 0.04em 0.04em 0 var(--c-red), 0.08em 0.08em 0 var(--c-red-deep); }
+/* cards are square, with a heavy ink border */
+deck-stage .card { border: 5px solid var(--ink); border-radius: 0; }
+/* class="card kpi-card": a KPI card on paper, ink text, the red offset shadow */
+deck-stage .kpi-card { --ink: var(--c-ink); --ink-muted: rgba(14, 14, 20, 0.72); --accent: var(--c-blue); background-color: var(--c-paper); color: var(--ink); box-shadow: 6px 6px 0 var(--c-red); }
+/* <ul class="diamond-bullet">: each item marked with a rotated red diamond (orange on a blue slide) */
+deck-stage .diamond-bullet { list-style: none; padding-left: 48px; }
+deck-stage .diamond-bullet > li { position: relative; }
+deck-stage .diamond-bullet > li::before { content: ""; position: absolute; left: -48px; top: 10px; width: 24px; height: 24px; border-radius: 4px; background-color: var(--c-red); transform: rotate(45deg); }
+deck-stage > section.blue .diamond-bullet > li::before { background-color: var(--c-orange); }
+/* class="circular-stamp": the seal, a short uppercase word or two in a rotated cream circle */
+deck-stage .circular-stamp { display: flex; flex: none; align-items: center; justify-content: center; width: 200px; height: 200px; padding: 24px; border-radius: 50%; border: 6px solid var(--c-orange); background-color: var(--c-cream); color: var(--c-blue); box-shadow: 8px 8px 0 var(--c-red); transform: rotate(-9deg); font-family: var(--font-display); font-size: var(--size-label); line-height: 1.1; text-align: center; text-transform: uppercase; }
 ```
 
 
 ## Overview
 
-People's Platform is a **WPA-poster-meets-political-campaign slide system** — the visual language of conviction, the graphic register of public address. The canvas is warm paper (`{colors.paper}` — #F5F2EA), a hair warmer than white, and every slide gets a grain texture applied via a CSS pseudo-element that makes the whole deck feel screen-printed rather than rendered.
+People's Platform is a **WPA-poster-meets-political-campaign slide system** — the visual language of conviction, the graphic register of public address. The slide surface is warm cream (`{colors.cream}` — #F4E9D6, the Theme CSS `--slide-bg`), and every slide gets a grain texture applied via a CSS pseudo-element (`.grain` on the `<section>`) that makes the whole deck feel screen-printed rather than rendered.
 
-The typeface stack is a three-way class system. **Alfa Slab One** owns the stage at extreme sizes — compressed, slab-heavy, all caps, intrinsically authoritative. It is the voice that shouts. **Caveat Brush** is the human interrupt — handwritten, lowercase, slightly rotated, emotionally present. It is the voice that whispers. **DM Mono** is the bureaucratic record-keeper — monospace, wide-tracked uppercase, 24px, always — the voice that accounts for things. Archivo Narrow is the workhorse body face: never used at display sizes, always condensed, weight 500 for readability.
+The typeface stack is a three-way class system. **Alfa Slab One** (`--font-display`) owns the stage at extreme sizes — compressed, slab-heavy, all caps, intrinsically authoritative. It is the voice that shouts. **Caveat Brush** (the `.script` class) is the human interrupt — handwritten, lowercase, slightly rotated, emotionally present. It is the voice that whispers. **DM Mono** (`--font-label`) is the bureaucratic record-keeper — monospace, tracked uppercase, at `--size-label` (26px) — the voice that accounts for things. **Archivo Narrow** (`--font-body`) is the workhorse body face: never used at display sizes, always condensed, weight 500 for readability.
 
-The palette has five named colors but three functional roles. **Blue** (`{colors.blue}` — #2C2CDC) is the primary structural color: backgrounds for high-emphasis surfaces, borders for content dividers, text color on non-blue backgrounds. **Orange** (`{colors.orange}` — #F2A03A) is the energy color: stat figures, column numerals, accent text within blue surfaces. **Red** (`{colors.red}` — #E83A2A) is the depth color — it never appears as a surface fill, only as the first layer of a stacked text-shadow or box-shadow. Blue-deep and red-deep are the outer shadow layers in the double-stacked shadow system.
+The palette has five named colors but three functional roles. **Blue** (`{colors.blue}` — #2C2CDC) is the primary structural color: backgrounds for high-emphasis surfaces, the accent (`--accent`) on cream slides, text color on non-blue backgrounds. **Orange** (`{colors.orange}` — #F2A03A) is the energy color: stat figures, column numerals, accent text within blue surfaces. **Red** (`{colors.red}` — #E83A2A) is the depth color — it never appears as a surface fill, only as the first layer of a stacked text-shadow or box-shadow, the small diamond bullet and the `.script` annotation. Blue-deep and red-deep are the outer shadow layers in the double-stacked shadow system.
 
-The signature depth technique is the **stacked offset text-shadow**: orange text casts a red shadow at 6–12px, which casts a red-deep shadow at 12–24px. This creates a three-layer quasi-3D letterpress effect that is the system's most recognisable trait. Box-shadows on interactive elements mirror the same treatment: `6px 6px 0 {colors.red}`.
+The signature depth technique is the **stacked offset text-shadow** (`.letterpress`): orange text casts a red shadow, which casts a red-deep shadow at twice the offset. This creates a three-layer quasi-3D letterpress effect that is the system's most recognisable trait. Box-shadows on decorative elements mirror the same treatment: `6px 6px 0 {colors.red}`.
 
 **Key Characteristics:**
-- Paper canvas (`{colors.paper}` — #F5F2EA) with grain overlay via CSS pseudo-element on every slide.
-- Stacked double text-shadow: `Npx Npx 0 {colors.red}, 2Npx 2Npx 0 {colors.red-deep}`. Shadow size scales with font size.
-- Alfa Slab One for all display and structural type — uppercase, line-height 0.82–1.04, letter-spacing 0.005em.
-- Red (`{colors.red}`) functions exclusively as a shadow color — never a surface background.
-- Heavy 6px ink borders for all major structural divisions (topbars, section headers, column separators, inset frames).
-- DM Mono labels at exactly 24px with 0.18–0.22em tracking across all slides.
-- Caveat Brush appears at 64–96px, always lowercase, always rotated 2–5 degrees — a deliberate roughness signal.
-- Orange bottom ribbon: a horizontal marquee strip anchored to the bottom of data-heavy slides.
-- Inset decorative frame (6px solid cream at `inset: 48px`) used on blue-background slides.
+- Cream slide surface (`{colors.cream}` — #F4E9D6) with grain overlay via CSS pseudo-element on every slide.
+- Stacked double text-shadow (`.letterpress`): `0.04em 0.04em 0 {colors.red}, 0.08em 0.08em 0 {colors.red-deep}`. The shadow scales with the font size.
+- Alfa Slab One for all display and structural type — uppercase, line-height 0.88 (`--leading-display`) to 1.04 (`--leading-title`), letter-spacing 0.005em.
+- Red (`{colors.red}`) functions as a shadow color — never a surface background.
+- Heavy 6px ink borders for the major structural divisions (column separators, the inset frame); cards carry a 5px ink border.
+- DM Mono labels at `--size-label` (26px), uppercase, tracked 0.12em, across all slides.
+- Caveat Brush (`.script`) appears at `--size-subtitle` (44px) or larger, always lowercase, rotated -4deg — a deliberate roughness signal.
+- Inset decorative frame (`.inset-frame`: 6px solid cream, 48px inside the slide edge) used on blue-background slides.
 
 ## Colors
 
 ### Primary Palette
-- **Blue** (`{colors.blue}` — #2C2CDC): Electric cobalt. The dominant surface color for high-emphasis slides and structural elements. Used as full-slide background, column fills, topbar backgrounds, text on cream/paper surfaces, avatar fills, and compare-panel dark side.
-- **Blue Deep** (`{colors.blue-deep}` — #1B1BB0): A darker blue. Used exclusively as the outermost layer of stacked text-shadows. Never a surface fill.
-- **Orange** (`{colors.orange}` — #F2A03A): Warm amber. The energy accent. Used for oversized stat numerals, column ordinals, CTA button fill, ribbon background, accent text within blue surfaces, and text-shadow inner layer on stamp elements.
+- **Blue** (`{colors.blue}` — #2C2CDC): Electric cobalt. The dominant surface color for high-emphasis slides and structural elements. Used as full-slide background (`.blue` on the `<section>`), the accent on cream slides, and text on cream/paper surfaces.
+- **Blue Deep** (`{colors.blue-deep}` — #1B1BB0): A darker blue. Used as the outermost layer of stacked text-shadows, and as the accent on orange slides. Never a surface fill.
+- **Orange** (`{colors.orange}` — #F2A03A): Warm amber. The energy accent. Used for oversized stat numerals, column ordinals, the `.orange` slide surface, accent text within blue surfaces, and the circular stamp's border.
 - **Orange Deep** (`{colors.orange-deep}` — #E89321): Darker amber. Reserved for the deepest shadow layer on orange elements. Not used as a surface fill.
-- **Red** (`{colors.red}` — #E83A2A): Hot red. The depth color. Used exclusively in text-shadows and box-shadows — the first offset layer on most display text and buttons. Never appears as a background or primary text color.
-- **Red Deep** (`{colors.red-deep}` — #B7281C): Dark red. The outermost layer of the double text-shadow on the largest display elements. Never a surface fill.
+- **Red** (`{colors.red}` — #E83A2A): Hot red. The depth color. Used in text-shadows and box-shadows — the first offset layer on display text, cards and stamps — and for the diamond bullet and the `.script` annotation. Never appears as a background or as headline or body text.
+- **Red Deep** (`{colors.red-deep}` — #B7281C): Dark red. The outermost layer of the double text-shadow on display elements. Never a surface fill.
 
 ### Surface Palette
-- **Cream** (`{colors.cream}` — #F4E9D6): Warm cream. Used as text/border color on blue surfaces (inverted mode), as the inset frame border, and as the full background on cream-tone slides.
-- **Paper** (`{colors.paper}` — #F5F2EA): Off-white with a warm cast. The default slide background — slightly warmer and less stark than #fff. Most content slides use this.
-- **Ink** (`{colors.ink}` — #0E0E14): Near-black with a barely-perceptible blue undertone. Used for all structural borders, body text, column dividers, timeline tracks, and KPI card borders.
+- **Cream** (`{colors.cream}` — #F4E9D6): Warm cream. The default slide surface (`--slide-bg`) and the stage around it; the text and border color on blue surfaces (inverted mode), and the inset frame border.
+- **Paper** (`{colors.paper}` — #F5F2EA): Off-white with a warm cast, slightly warmer and less stark than #fff. The surface of the KPI card (`.kpi-card`).
+- **Ink** (`{colors.ink}` — #0E0E14): Near-black with a barely-perceptible blue undertone. Used for all structural borders, body text, column dividers and card borders.
 
 ### Color Roles Summary
 - **Blue surfaces** = high-emphasis, conclusive, authoritative moments
 - **Paper/cream surfaces** = content-first, readable, subordinate moments
 - **Orange** = the number, the energy, the thing that matters most on a given slide
-- **Red** = never a color you see directly — only a shadow you feel
+- **Red** = never a color you see as a surface — a shadow you feel
 
 ## Typography
 
 ### Font Families
-Three typefaces; each occupies a completely non-overlapping register:
+Three typefaces carry the system and each occupies a non-overlapping register; Caveat Brush adds the script interrupt:
 
-**Alfa Slab One** is the primary voice. A compressed, heavy slab serif with strong verticals and blocky serifs. Used at weight 400 (the only weight available, which is intrinsically bold) in strict uppercase for every display moment from 28px stamps to 540px stat figures. Its compressed letterform means even massive sizes don't feel wide — they feel tall and column-like. The slight positive letter-spacing (0.005em) keeps glyphs from touching at large sizes.
+**Alfa Slab One** (`--font-display`) is the primary voice. A compressed, heavy slab serif with strong verticals and blocky serifs. Used at weight 400 (the only weight available, which is intrinsically bold) in strict uppercase for all display type, from stamp text at `--size-label` (26px) to the metric layout's `.big-number`. Its compressed letterform means even massive sizes don't feel wide — they feel tall and column-like. The slight positive letter-spacing (0.005em) keeps glyphs from touching at large sizes.
 
-**Caveat Brush** is the human voice. A rough handwritten script face used only at large sizes (64–96px), always lowercase, always with a small rotation (-2 to -5 degrees). It appears at moments of warmth, transition, or informality — a script annotation in an otherwise rigidly structured deck. It is never used for body copy or labels.
+**Caveat Brush** (the `.script` class) is the human voice. A rough handwritten script face used only at large sizes (`--size-subtitle`, 44px, or larger), always lowercase, always with a small rotation (the class sets -4deg). It appears at moments of warmth, transition, or informality — a script annotation in an otherwise rigidly structured deck. It is never used for body copy or labels.
 
-**DM Mono** is the accounting voice. Monospace, 24px, wide letter-spacing (0.18–0.22em), uppercase. It appears on topbars, footers, kicker labels, metadata rows, source citations, and ribbon text. It is always a supporting element — the technical spec printed at the bottom of a poster, not the headline.
+**DM Mono** (`--font-label`) is the accounting voice. Monospace, `--size-label` (26px), tracked 0.12em, uppercase. It sets eyebrows and kicker labels (`.eyebrow`, `.label`), captions and source citations (`.caption`), and the slide counter. It is always a supporting element — the technical spec printed at the bottom of a poster, not the headline.
 
-**Archivo Narrow** is the body voice. A condensed sans used for all running body copy: pillar descriptions, list item paragraphs, compare list items, stat annotations. Weight 500 for most body text; 400 for smaller captions. Never used at display sizes.
+**Archivo Narrow** (`--font-body`) is the body voice. A condensed sans used for all running body copy: column descriptions, list item paragraphs, compare table cells, stat annotations, and the `.lead` and `.subtitle` lines. Weight 500 (`--weight-body`). Never used at display sizes.
 
 ### Display Scale
 
-| Token | Size | Family | Weight | Use |
-|---|---|---|---|---|
-| `{typography.display-jumbo}` | 540px | Alfa Slab One | 400 | Full-bleed oversized stat numeral |
-| `{typography.display-hero}` | 260px | Alfa Slab One | 400 | Dominant closing or opening headline |
-| `{typography.display-title}` | 240px | Alfa Slab One | 400 | Primary deck title |
-| `{typography.display-xl}` | 180px | Alfa Slab One | 400 | Large column ordinal numeral |
-| `{typography.display-lg}` | 140px | Alfa Slab One | 400 | Section headline, primary |
-| `{typography.display-md}` | 120px | Alfa Slab One | 400 | Section headline, secondary |
-| `{typography.display-sm}` | 108px | Alfa Slab One | 400 | Body-adjacent manifesto headline |
-| `{typography.stat-unit}` | 130px | Alfa Slab One | 400 | Superscript unit symbol alongside stat |
-| `{typography.quote-mark}` | 300px | Alfa Slab One | 400 | Decorative oversized quotation mark |
-| `{typography.quote-body}` | 78px | Alfa Slab One | 400 | Pull quote body text |
-| `{typography.kpi-value}` | 88px | Alfa Slab One | 400 | KPI or metric card value |
-| `{typography.subtitle}` | 72px | Alfa Slab One | 400 | Subtitle or secondary title alongside a primary headline |
-| `{typography.card-title}` | 54px | Alfa Slab One | 400 | Card or column heading |
-| `{typography.section-num}` | 54px | Alfa Slab One | 400 | Section or item ordinal numeral |
-| `{typography.cta}` | 48px | Alfa Slab One | 400 | CTA button label |
-| `{typography.url}` | 46px | Alfa Slab One | 400 | URL or contact address |
-| `{typography.item-title}` | 38px | Alfa Slab One | 400 | List item or node heading |
-| `{typography.toc-entry}` | 36px | Alfa Slab One | 400 | Table of contents entry title |
-| `{typography.item-title-sm}` | 30px | Alfa Slab One | 400 | Dense list item heading |
-| `{typography.stamp}` | 28px | Alfa Slab One | 400 | Stamp or badge label |
+| Token | Size on the stage | Family | Use |
+|---|---|---|---|
+| `{typography.display-hero}`, `{typography.quote-mark}` | `--size-hero` (260px) | Alfa Slab One | Dominant closing or opening headline; decorative oversized quotation mark |
+| `{typography.display-jumbo}` | the metric layout's `.big-number`, 1.6 × `--size-display` | Alfa Slab One | Oversized stat numeral |
+| `{typography.display-title}`, `{typography.display-xl}` | `--size-display` (168px) | Alfa Slab One | Cover and section title (h1); column ordinal (`.step-num`) |
+| `{typography.display-lg}`, `{typography.display-md}`, `{typography.display-sm}`, `{typography.stat-unit}` | `--size-title` (80px) | Alfa Slab One | Content slide title (h2); unit beside a stat |
+| `{typography.kpi-value}` | `--size-title` (80px) | Alfa Slab One | KPI or card value (`.card-figure`) |
+| `{typography.quote-body}` | the quote layout's blockquote, 1.45 × `--size-subtitle` | Alfa Slab One | Pull quote body text |
+| `{typography.card-title}`, `{typography.section-num}`, `{typography.item-title}`, `{typography.cta}`, `{typography.url}` | `--size-subtitle` (44px) | Alfa Slab One | Card or column heading (h3), item ordinal, list item heading, call to action, URL |
+| `{typography.item-title-sm}`, `{typography.toc-entry}` | `--size-body` (30px) | Alfa Slab One | Dense list item heading, contents entry |
+| `{typography.stamp}` | `--size-label` (26px) | Alfa Slab One | Stamp or badge label (`.circular-stamp`) |
 
 ### Script Scale
 
-| Token | Size | Use |
+| Token | Size on the stage | Use |
 |---|---|---|
-| `{typography.script-lg}` | 96px | Prominent handwritten accent — transition word, emotional opener |
-| `{typography.script-md}` | 64px | Smaller handwritten annotation — subtitle callout, sub-label |
+| `{typography.script-lg}` | `--size-title` (80px) | Prominent handwritten accent — transition word, emotional opener |
+| `{typography.script-md}` | `--size-subtitle` (44px) | Smaller handwritten annotation — subtitle callout, sub-label |
 
-Both script tokens are always lowercase and always applied with a rotation between -2deg and -5deg. Never use Caveat Brush without rotation.
+Both script tokens are always lowercase and set with the `.script` class, which rotates them -4deg. Never use Caveat Brush without rotation.
 
 ### Body and Label Scale
 
-| Token | Size | Family | Weight | Use |
+| Token | Size on the stage | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.body-lg}` | 30px | Archivo Narrow | 500 | Stat annotation, primary body paragraph |
-| `{typography.body-md}` | 28px | Archivo Narrow | 500 | Column body, lede paragraph, compare list |
-| `{typography.body-sm}` | 26px | Archivo Narrow | 500 | Supporting body paragraphs |
-| `{typography.body-xs}` | 24px | Archivo Narrow | 400 | Dense list items, captions |
-| `{typography.label}` | 24px | DM Mono | 400 | Standard metadata label (0.18em tracking) |
-| `{typography.label-wide}` | 24px | DM Mono | 400 | Footline and ribbon text (0.22em tracking) |
-| `{typography.label-accent}` | 32px | DM Mono | 600 | Highlighted metadata (e.g. section count) |
-| `{typography.signoff}` | 26px | DM Mono | 400 | Footer sign-off block (0.20em tracking) |
+| `{typography.subtitle}` | `--size-subtitle` (44px) | Archivo Narrow | 500 | Subtitle alongside a headline (`.subtitle`), lede (`.lead`) |
+| `{typography.body-lg}`, `{typography.body-md}`, `{typography.body-sm}`, `{typography.body-xs}` | `--size-body` (30px) | Archivo Narrow | 500 | Paragraphs, column body, list items, compare cells |
+| `{typography.label}`, `{typography.label-wide}` | `--size-label` (26px) | DM Mono | 400 | Metadata label, eyebrow, kicker (0.12em tracking) |
+| `{typography.label-accent}` | `--size-body` (30px) | DM Mono | 500 | Highlighted metadata (e.g. section count) |
+| `{typography.signoff}` | `--size-caption` (26px) | DM Mono | 400 | Captions, sources, footer sign-off, the slide counter |
 
 ### Typography Principles
-Alfa Slab One is always uppercase — never use it in sentence case or lowercase. Line-height at display sizes is tight: 0.82–0.88 for large headlines, 1.04 only for multi-line body-adjacent text where line collision would occur. The 0.005em letter-spacing is nearly invisible but prevents glyph collision at 100px+ sizes.
+Alfa Slab One is always uppercase — never use it in sentence case or lowercase; the Theme CSS sets h1 and h2 uppercase. Line-height at display sizes is tight: 0.88 (`--leading-display`) for large headlines, 1.04 (`--leading-title`) for content titles and multi-line text where line collision would occur. The 0.005em letter-spacing is nearly invisible but prevents glyph collision at large sizes.
 
-The stacked text-shadow is the inline styling rule for display text: orange display type always casts `{colors.red}` as its first shadow. At sizes above 200px, add a second `{colors.red-deep}` layer at double the offset. At sizes below 100px, a single 3px–6px offset in `{colors.red}` is sufficient.
+The stacked text-shadow is the styling rule for orange and cream display text: add `.letterpress`, which casts `{colors.red}` at 0.04em and `{colors.red-deep}` at 0.08em, so the offset grows with the type.
 
-DM Mono labels are always 24px regardless of context. The tracking varies by placement: 0.18em for topbar/footer, 0.22em for ribbon and footline, 0.16em for side labels in split panels. Never reduce tracking on DM Mono — at 24px without tracking, it reads as utilitarian rather than editorial.
+DM Mono labels are always `--size-label` (26px), tracked 0.12em (`--label-tracking`). Never reduce the tracking on DM Mono — untracked, it reads as utilitarian rather than editorial.
 
 Archivo Narrow is always weight 400 or 500. Never use it at display sizes. It is a supporting voice, not a headline voice.
 
 ## Layout
 
 ### Canvas System
-Every slide is 1920×1080px. The `deck-stage` custom element handles scaling. All content is absolutely positioned or uses CSS grid — no scrolling.
+Every slide is a 1920×1080 `<section>` on the deck stage, laid out with the base layouts (`data-layout` on the section). The deck stage scales, navigates and prints the slides; draw none of this.
 
-### Gutter System
-- **Slide gutter** (90px left/right): The standard edge padding for most content sections.
-- **Content gutter** (120px left/right): Used for body content within slides that already have a structural header — provides extra breathing room for reading text.
-- **Topbar height** (90px): The fixed-height blue topbar band that sits at the absolute top of a slide.
-- **Frame inset** (48px): The distance from the slide edge to the decorative inset frame border used on blue-background slides.
+### Spacing
+- **Slide padding**: `--pad-x` (120px) left and right, `--pad-y` (96px) top and bottom.
+- **Gap**: `--gap` (32px) between the blocks of a slide.
+- **Frame inset** (48px): the distance from the slide edge to the decorative inset frame on blue-background slides.
 
-### Universal Chrome
-The system does not enforce a universal topbar on every slide. Two chrome patterns exist:
-
-**Topbar pattern** — A full-width 90px blue bar anchored to the top (`position:absolute; top:0; left:0; right:0`). Contains DM Mono 24px label text at 0.18em tracking. Carries a 6px solid cream bottom border. Used on high-emphasis blue-background slides.
-
-**Section-divider pattern** — A 6px solid ink horizontal rule between a header block and the content area below. The header block uses 90px left/right padding; the content below uses 90px padding. No topbar — the rule is the dividing element.
-
-Both patterns can coexist on a single slide or be used independently.
+### Structure
+Columns side by side (`.col`) are divided by a 6px solid ink rule: every column after the first carries it on its left edge, 36px from its text. On a blue slide the rule is cream. The 6px rule is the dividing element of the system; there is no persistent bar across the top or bottom of a slide.
 
 ## Depth and Elevation
 
 ### Stacked Text-Shadow (Primary Technique)
-The system's signature. Display text casts layered offset shadows in the same direction (bottom-right), creating a quasi-3D letterpress effect. Three tiers by element size:
-
-| Tier | Offset layer 1 | Offset layer 2 | Use |
-|---|---|---|---|
-| Small | `3px 3px 0 {colors.red}` | — | Items below 72px |
-| Medium | `5px–6px 5px–6px 0 {colors.red}` | — | 72px–140px display |
-| Large | `10px 10px 0 {colors.red}, 20px 20px 0 {colors.red-deep}` | | 140px–260px display |
-| Jumbo | `12px 12px 0 {colors.red}, 24px 24px 0 {colors.red-deep}` | | 260px+ stat figures |
+The system's signature. Display text casts layered offset shadows in the same direction (bottom-right), creating a quasi-3D letterpress effect. The `.letterpress` class sets both layers in em, so one class serves every size: `0.04em 0.04em 0 {colors.red}, 0.08em 0.08em 0 {colors.red-deep}`.
 
 The orange display text is the "face" layer; red is the "body"; red-deep is the "foot." The illusion is of a letterform with physical thickness.
 
 ### Box-Shadow (Secondary Technique)
-Interactive and decorative elements (stamps, avatars, CTA buttons, KPI cards) use the same offset logic in box-shadow form: `6px 6px 0 {colors.red}` or `8px 8px 0 {colors.red}`. This unifies the depth system: all elements in the deck cast shadows in the same direction at the same apparent light angle.
+Decorative elements use the same offset logic in box-shadow form: the KPI card casts `6px 6px 0 {colors.red}`, the circular stamp `8px 8px 0 {colors.red}`. This unifies the depth system: all elements in the deck cast shadows in the same direction at the same apparent light angle.
 
 ### Grain Texture (Atmospheric Depth)
 Every slide carries the `.grain` class on its `<section>`, drawn on its `::after` pseudo-element: two overlapping radial-gradient dot grids at 3px and 5px pitch, with `mix-blend-mode: multiply` and 50% opacity. This simulates screen-print halftone texture, giving the flat digital surfaces a physical, printed quality. It is not elevation but atmosphere — the entire deck reads as produced rather than rendered.
 
 ### Flat Elements
-DM Mono labels, ink section rules, body text, and grid lines are completely flat. No shadows on structural dividers.
+DM Mono labels, ink column rules, body text, and grid lines are completely flat. No shadows on structural dividers.
 
 ## Shapes and Treatment
 
 ### Border Radius Scale
 | Value | Use |
 |---|---|
-| 999px (pill) | Meta label pills in topbar/header areas |
-| 50% (circle) | Avatar elements, timeline milestone dots, circular stamp |
-| 4px | Diamond bullet pseudo-elements (rotated 45deg to form a diamond) |
-| 0px | All structural elements: columns, cards, topbars, frames, ribbons, KPI cards, stamps |
+| 50% (circle) | The circular stamp |
+| 4px | The diamond bullet (rotated 45deg to form a diamond) |
+| 0 (square) | All structural elements: columns, cards, KPI cards, frames |
 
-The system is almost entirely square. The only soft shapes are the pill (for metadata chips), the circle (for avatars, dots, the closing stamp), and the diamond bullet. The squareness of structural elements reinforces the printed/constructed aesthetic.
+The system is almost entirely square. The only soft shapes are the circle of the stamp and the diamond bullet. The squareness of structural elements reinforces the printed/constructed aesthetic.
 
 ### Border Weights
-- **6px solid `{colors.ink}`** — Primary structural borders: section dividers, column separators, topbar bottom edges, inset frames, KPI card borders, CTA button border.
-- **6px solid `{colors.cream}`** — Inverted structural borders on blue surfaces: inset frame, topbar divider in cream-on-blue mode.
-- **5px solid** — Secondary structural borders: quote stamp, compare list item treatment.
-- **4px solid** — Tertiary dividers: side labels in compare panels, lede left-border.
-- **3px solid `{colors.ink}`** — Fine structural lines: TOC row separators, column tags, stat source dividers, inner timeline lines.
+- **6px solid `{colors.ink}`** — Primary structural borders: column separators.
+- **6px solid `{colors.cream}`** — Inverted structural borders on blue surfaces: the inset frame, column separators on a blue slide.
+- **6px solid `{colors.orange}`** — The circular stamp's ring.
+- **5px solid `{colors.ink}`** — Cards and KPI cards.
+- **3px solid `{colors.ink}`** — Fine structural lines a slide may draw itself: row separators, stat source dividers.
 
 ### Decorative Elements
 
-**Inset frame** — A 6px solid cream border at `inset: 48px` creates a second inner rectangle on blue-background slides. It reinforces the poster/placard aesthetic — the design within a design.
+**Inset frame** — `.inset-frame` on the `<section>`: a 6px solid cream border 48px inside the slide edge creates a second inner rectangle on blue-background slides. It reinforces the poster/placard aesthetic — the design within a design.
 
-**Orange ribbon** — A 60px bottom-anchored strip in `{colors.orange}` with 6px ink top border and repeating DM Mono text at 0.22em tracking. Functions as a marquee footer on data slides.
+**Diamond bullet** — `<ul class="diamond-bullet">`: each item's `::before` is a 24px × 24px square in `{colors.red}` with a 4px radius, rotated 45deg, 48px left of the text. On a blue slide the diamond is `{colors.orange}`.
 
-**Diamond bullet** — List item marker using a `::before` pseudo-element: 24px × 24px, `background: {colors.red}`, `border-radius: 4px`, `transform: rotate(45deg)`. On blue-background lists, uses `{colors.orange}` instead. The shape sits 48px left of the text (positioned absolutely).
+**Circular stamp** — A 200px circle (`{components.circular-stamp}`) rotated -9deg with a 6px orange border and an 8px red box-shadow, holding a word or two of Alfa Slab One at `--size-label` (26px). Functions as a seal — the physical-world approval mark on a bureaucratic document.
 
-**Circular stamp** — A 200px circle (`{components.circular-stamp}`) rotated -9deg with 6px orange border and an 8px red box-shadow. Functions as a seal — the physical-world approval mark on a bureaucratic document.
+**Script annotation** — `.script`: Caveat Brush at `--size-subtitle` (44px) or larger, lowercase, rotated -4deg. Always appears adjacent to an Alfa Slab One headline it qualifies or interrupts — never alone.
 
-**Rotated rectangular stamp** — A rectangular block rotated -3deg with 5px cream border and 6px red box-shadow. Contains Alfa Slab One 28px text at 0.04em tracking. Lighter rotation than the circular stamp — feels like an address label placed at a slight angle.
-
-**Script annotation** — Caveat Brush 64–96px, lowercase, rotated 2–5 degrees. Always appears adjacent to an Alfa Slab One headline it qualifies or interrupts — never alone.
-
-**Column ordinal** — 180px Alfa Slab One orange numeral with a 5px red text-shadow, followed by a 3px ink top-border DM Mono tag label below it. This pairing (large orange numeral + small mono tag) is the system's standard way of labelling columns or sections.
-
-**Underline rule** — A 14px tall solid ink rectangle, width 30% of its container, used as a full-stop after a manifesto headline. It is heavier than a hairline rule — closer to a redaction bar.
+**Column ordinal** — A large orange Alfa Slab One numeral with the letterpress shadow, followed by a DM Mono `.label` tag below it; in the steps layout it is the `.step-num` at `--size-display` (168px). This pairing (large orange numeral + small mono tag) is the system's standard way of labelling columns or sections.
 
 **Grain overlay** — The `.grain` class on the `<section>` adds `::after` pseudo-element texture to every slide. It cannot be removed from a slide in this system — it is structural to the aesthetic.
 
@@ -625,33 +478,28 @@ The system is almost entirely square. The only soft shapes are the pill (for met
 
 ### Do
 - Apply the grain overlay (`.grain` on the `<section>`) to every slide. It is not decorative — it is the surface that everything else is printed on.
-- Use the stacked text-shadow on all orange and cream display text. Shadowless Alfa Slab One reads flat and loses the letterpress character.
-- Scale shadow offset proportionally to font size: small offset for small type, jumbo offset for jumbo type.
-- Keep red exclusively as a shadow color. The moment red appears as a text color or background fill, the depth system collapses.
-- Use Caveat Brush only at large sizes (64px+), always lowercase, always slightly rotated. Never for body text.
-- Keep DM Mono labels at exactly 24px with at least 0.16em letter-spacing. The monospace face at body size with normal tracking reads as code, not editorial.
+- Use the stacked text-shadow (`.letterpress`) on all orange and cream display text. Shadowless Alfa Slab One reads flat and loses the letterpress character.
+- Keep red a shadow color. The moment red appears as a headline or body text color or a background fill, the depth system collapses.
+- Use Caveat Brush only at large sizes (`--size-subtitle`, 44px, or larger), always lowercase, always slightly rotated. Never for body text.
+- Keep DM Mono labels at `--size-label` (26px) with the theme's 0.12em letter-spacing. The monospace face at body size with normal tracking reads as code, not editorial.
 - Use the 6px border weight for major structural divisions. Thinner reads as SaaS; thicker looks like a design mistake.
-- When a slide uses a blue background, use the inset frame — it distinguishes blue-background slides as "framed" rather than merely filled.
+- When a slide uses a blue background, use the inset frame (`class="blue inset-frame grain"`) — it distinguishes blue-background slides as "framed" rather than merely filled.
 - Apply `{colors.orange}` as the numerals, values, and accent text on blue surfaces. Blue-on-orange or cream-on-blue are the only other permitted text combinations on dark surfaces.
 
 ### Don't
-- Don't use red as a background or primary text color. It is a shadow material, not a surface material.
+- Don't use red as a background or as headline or body text. It is a shadow material, not a surface material.
 - Don't use Caveat Brush at body sizes or without rotation. Flat, small handwriting reads as untidy, not intentional.
 - Don't apply Alfa Slab One in mixed case. The uppercase lock is essential to the slab's authority.
 - Don't soften the border weights. 1px or 2px borders on structural elements break the printed-matter aesthetic.
-- Don't round card or container corners. The inset frame and KPI cards are strictly square.
+- Don't round card or container corners. The Theme CSS sets cards and KPI cards strictly square.
 - Don't use Archivo Narrow for headlines. It is a body and lede face only — it lacks the visual weight for display use.
-- Don't use blue-deep or red-deep as surface colors. They are shadow-only values — their role is depth, not fill.
-- Don't omit the diamond bullet rotation on list items. A 45deg-rotated square is a diamond; an upright square is a box — the shape signals hand-crafted, not generic.
-- Don't vary the DM Mono font size. 24px is the single fixed size for all monospace label text — increasing it for emphasis breaks the system; use `{typography.label-accent}` (32px, weight 600) as the sole exception.
+- Don't use blue-deep or red-deep as surface colors. They are shadow values — their role is depth, not fill.
+- Don't omit the diamond bullet (`.diamond-bullet`) rotation on list items. A 45deg-rotated square is a diamond; an upright square is a box — the shape signals hand-crafted, not generic.
+- Don't vary the DM Mono font size. `--size-label` (26px) is the single size for monospace label text — increasing it for emphasis breaks the system; use `{typography.label-accent}` (`--size-body`, 30px, weight 500) as the sole exception.
 
 ## Responsive Behavior
 
-This template is designed exclusively for 1920×1080 presentation display. The `deck-stage` custom element handles viewport scaling via CSS transforms — the 1920×1080 canvas scales proportionally to any screen size without layout changes.
-
-Slides advance via keyboard or presentation clicker through `deck-stage.js`. No hover states, no interactive form elements, no responsive breakpoints.
-
-For print and PDF export: at 96dpi, the 1920×1080 canvas maps to a 20×11.25 inch frame. The grain overlay uses `mix-blend-mode: multiply` — in PDF export, blend modes may flatten; test print output and consider disabling the grain for printed formats.
+The deck stage scales, navigates and prints the slides; draw none of this.
 
 ## CJK & International Content
 
@@ -694,7 +542,7 @@ Simplified Chinese family the Theme CSS names.
 
 People's Platform is a WPA-poster system built on three load-bearing typefaces, and **none of the three has a clean Chinese transfer**.
 
-**Alfa Slab One** is a compressed slab serif at extreme sizes (up to 540px) in uppercase. There is no Chinese slab serif of equivalent weight and authority available on CDN. **Noto Serif SC at weight 900** is the closest match — it carries the slab-like heaviness and the structural authority — but it reads as more "literary monument" than "protest placard." Accept this register shift: Chinese versions of this system feel closer to a heritage-era public-notice board (think 大字报 or museum signage) than to a 1930s WPA poster. The stacked red text-shadow still applies and still carries the system's letterpress depth signature.
+**Alfa Slab One** is a compressed slab serif at extreme sizes (up to `--size-hero`, 260px) in uppercase. There is no Chinese slab serif of equivalent weight and authority available on CDN. **Noto Serif SC at weight 900** is the closest match — it carries the slab-like heaviness and the structural authority — but it reads as more "literary monument" than "protest placard." Accept this register shift: Chinese versions of this system feel closer to a heritage-era public-notice board (think 大字报 or museum signage) than to a 1930s WPA poster. The stacked red text-shadow still applies and still carries the system's letterpress depth signature.
 
 **Caveat Brush** is the "human interrupt" voice — lowercase, rotated, emotionally warm. **This does not transfer to Chinese.** Chinese brush calligraphy (Ma Shan Zheng / 马善政) carries cultural and traditional weight — it reads as ceremonial, formal, even bureaucratic, NOT the casual personal voice of Latin Caveat. **Recommended approach: leave the brush moment out entirely on pure-CJK slides.** A second option: use a short Latin word in Caveat Brush as the interrupt even within Chinese content (e.g., a script `yes!` annotation beside a Chinese headline) — this preserves the casual interrupt energy and signals "voice break" without invoking Chinese calligraphic tradition.
 
@@ -712,20 +560,16 @@ The diamond bullet marker, the rotated rubber stamp, the inset cream frame, the 
 
 ## Iteration Guide
 
-1. The stacked shadow is a hard invariant — any new display element in orange or cream must carry it. Determine the offset by dividing the font size by approximately 20 to get the first shadow distance, double it for the second.
-2. Any new slide with a blue background gets an inset frame (6px cream, `inset: 48px`) and, if it has a header bar, that bar uses the topbar pattern with a 6px cream bottom border.
-3. New columns or side-by-side panels follow the 6px ink separator convention. Asymmetric layouts (e.g. 60/40 split) are fine as long as the separator border remains 6px.
-4. New KPI or data cards use the `{components.kpi-card}` pattern: 5px ink border, paper background, optional alt variant in blue. The number inside uses Alfa Slab One with the standard text-shadow.
-5. New list items always use the diamond bullet (24px × 24px, 4px radius, rotate 45deg). Use red for ink-background items, orange for blue-background items.
-6. If a new decorative stamp or badge is needed, use Alfa Slab One with `letter-spacing: 0.04em`, a box-shadow of `6px 6px 0 {colors.red}`, and a slight rotation (–3 to –9deg). Circular stamps get 50% border-radius; rectangular ones stay square.
+1. The stacked shadow is a hard invariant — any new display element in orange or cream must carry it: add `.letterpress`, whose offsets scale with the type.
+2. Any new slide with a blue background gets the inset frame (`.inset-frame` on the `<section>`: 6px cream, 48px inside the slide edge).
+3. New columns or side-by-side panels follow the 6px ink separator convention (`.col`). Asymmetric layouts (e.g. 60/40 split) are fine as long as the separator border remains 6px.
+4. New KPI or data cards use the `{components.kpi-card}` pattern (`class="card kpi-card"`): 5px ink border, paper background, red offset shadow. The number inside is the `.card-figure`, in Alfa Slab One.
+5. New list items always use the diamond bullet (`.diamond-bullet` on the list): red on cream and orange slides, orange on blue slides.
+6. If a new decorative stamp or badge is needed, use the `.circular-stamp`: Alfa Slab One, a box-shadow in `{colors.red}`, a -9deg rotation.
 7. The grain overlay is a CSS pseudo-element on the `section` element — it must be present on every new slide via the `.grain` class.
-8. Script (Caveat Brush) text is an interrupt, not a default. Use it once per slide maximum, and only at 64px+.
+8. Script (`.script`, Caveat Brush) text is an interrupt, not a default. Use it once per slide maximum, and only at `--size-subtitle` (44px) or larger.
 
 ## Known Gaps
 
-- `deck-stage.js` is an external script dependency not documented here. Slide navigation and scaling are handled by it entirely.
-- The orange ribbon on data slides is implemented with static repeated text — there is no JavaScript marquee animation. At 1920px width, the text wraps naturally; for longer strings, manually duplicate the text.
 - The grain overlay uses `mix-blend-mode: multiply`. This requires a semi-transparent background or a parent with a visible fill to produce the texture effect — on pure white or pure black surfaces the effect may be invisible.
-- Speaker notes are embedded as a `<script type="application/json">` block in the template — this data is presentational, not part of the design system, and is not captured in these tokens.
-- Archivo Narrow is loaded as a web font. It has broad system fallback (`system-ui, sans-serif`) but the condensed width of the system font stack fallback will differ significantly from Archivo Narrow and may break layouts at tight grid configurations.
-- The `text-wrap: pretty` property on quote text is a modern CSS feature with limited browser support — it may not apply in older export environments.
+- Archivo Narrow is loaded as a web font; the body stack falls back to Noto Sans SC and then `sans-serif`. Neither is condensed, so a fallback face sets body text noticeably wider than Archivo Narrow and may break layouts at tight grid configurations.

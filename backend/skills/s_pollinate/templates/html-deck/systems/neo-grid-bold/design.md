@@ -117,19 +117,10 @@ components:
     gridTemplateRows: "repeat(8, 1fr)"
     gap: "{spacing.grid-gap}"
     description: "The universal slide frame — a 12-column × 8-row CSS grid inset 40px from each slide edge with 12px gaps between cells. Every slide composes its layout by spanning cells inside this frame."
-  card:
-    background: "{colors.paper}"
-    position: relative
-    overflow: hidden
-    description: "Generic colored panel. Paper is the default fill; .ink switches to black with paper text; .lemon switches to yellow with ink text; .photo switches to deep-black with white text for image regions."
-  card-ink:
-    background: "{colors.ink}"
-    color: "{colors.paper}"
-    description: "Inverted card — black background, paper text. Used as a contrast block in any composition."
-  card-lemon:
-    background: "{colors.accent-lemon}"
-    color: "{colors.ink}"
-    description: "Yellow accent card — full neon-yellow fill with ink text. The system's loudest signal."
+  panel:
+    border: "2px solid {colors.ink}"
+    padding: 36px
+    description: "Generic grid panel with a 2px ink outline on the paper slide. .panel.ink switches to a black fill with paper text; .panel.lemon switches to a neon-yellow fill with ink text, the system's loudest signal; .photo is the deep-black image region."
   pagenum:
     position: "absolute; left: 0; bottom: 0"
     background: "{colors.paper}"
@@ -138,37 +129,10 @@ components:
     fontFamily: "JetBrains Mono, monospace"
     letterSpacing: 0.04em
     description: "Bottom-left page-number tag as the `<span data-slide-counter><span data-slide-number='2'></span> / <span data-slide-total='2'></span></span>` marker (the deck runtime fills in number / total). Three variants: default (paper bg), .invert (ink bg), .lemon (yellow bg)."
-  corner-mark:
-    position: "absolute; top: 22px; right: 22px"
-    width: 36px
-    height: 36px
-    display: "grid 2x2"
-    gap: 4px
-    description: "Top-right 2x2 block mark — three solid currentColor squares plus one transparent. A small structural identity stamp."
   blockmark:
     width: 56px
     height: 56px
-    display: "grid 2x2"
-    gap: 4px
-    description: "Larger 2x2 block stamp with diagonal squares filled — used as a brand mark on covers and dividers. May be sized 56px, 96px, or larger."
-  qr-tile:
-    width: 90px
-    height: 90px
-    display: "grid 5x5"
-    description: "Decorative QR-pattern tile composed of a 5x5 grid of black squares with some accent-lemon squares interspersed. Decorative, not a real scannable code."
-  table-cell:
-    padding: "18px 22px"
-    borderBottom: "1.5px solid {colors.ink}"
-    borderRight: "1.5px solid {colors.ink}"
-    lineHeight: 1.35
-    description: "Comparison-matrix cell. Solid hairline ink dividers on bottom and right; last column has no right border."
-  table-head-row:
-    background: "{colors.ink}"
-    color: "{colors.paper}"
-    fontFamily: "JetBrains Mono, monospace"
-    letterSpacing: 0.12em
-    textTransform: uppercase
-    description: "Inverted table header — black row with paper mono uppercase text."
+    description: "2x2 block stamp: two 26px squares in currentColor, top-left and bottom-right, with a 4px gap between them. A brand mark on covers and dividers, or a small identity stamp in a panel corner."
   pill-yes:
     background: "{colors.accent-lemon}"
     color: "{colors.ink}"
@@ -177,34 +141,17 @@ components:
   pill-part:
     background: "{colors.paper}"
     color: "{colors.ink}"
-    border: "1.5px solid {colors.ink}"
+    border: "2px solid {colors.ink}"
     description: "Partial-state pill — paper fill, ink border, ink text."
   pill-no:
     background: "{colors.ink}"
     color: "{colors.paper}"
     description: "Negative pill — black fill, paper text."
-  arrow:
-    width: 64px
-    height: 64px
-    description: "Inline SVG arrow glyph (right-pointing) at 64px square. Used as a flow indicator between process steps and as an out-of-cell pointer on stat cards."
   highlight-mark:
     background: "{colors.accent-lemon}"
     color: "{colors.ink}"
     padding: "0 6px"
     description: "Inline <mark> element — yellow background swatch wrapping one or more words inside a headline for emphasis."
-  bar-fill-ink:
-    background: "{colors.ink}"
-    description: "Solid black vertical bar for chart series A."
-  bar-fill-lemon:
-    background: "{colors.accent-lemon}"
-    border: "1.5px solid {colors.ink}"
-    description: "Yellow vertical bar with ink border for chart series B."
-  copyright:
-    position: "absolute; left: 22px; bottom: 22px"
-    fontFamily: "JetBrains Mono, ui-monospace, monospace"
-    lineHeight: 1.4
-    color: "{colors.ink}"
-    opacity: 0.85
 ---
 
 ## On the deck stage
@@ -216,9 +163,7 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+The rest of this document describes the source template the system was drawn from. Every size in this document is a stage pixel the Theme CSS sets. Navigation, slide transitions, progress bars,
 nav buttons and keyboard hints it describes belong to that source template: the deck stage
 navigates, so do not draw them on slides. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
@@ -286,6 +231,16 @@ deck-stage .pagenum [data-slide-counter] { padding: 0; background-color: transpa
 deck-stage .photo { position: relative; overflow: hidden; background-color: var(--c-ink); color: var(--c-paper); }
 deck-stage .photo .ph { position: absolute; inset: 0; background: radial-gradient(ellipse at 40% 35%, rgba(245, 244, 239, 0.28) 0%, transparent 65%), repeating-linear-gradient(45deg, rgba(245, 244, 239, 0.06) 0 2px, transparent 2px 6px); }
 deck-stage .photo img { width: 100%; height: 100%; object-fit: cover; }
+/* signal panel: neon-yellow fill, ink text */
+deck-stage .panel.lemon { background-color: var(--c-accent-lemon); color: var(--c-ink); }
+/* headline emphasis: <mark> (or .highlight-mark) is a neon-yellow swatch */
+deck-stage mark, deck-stage .highlight-mark { padding: 0 6px; background-color: var(--c-accent-lemon); color: var(--c-ink); }
+/* 2x2 block stamp: two currentColor squares on the diagonal, 4px apart */
+deck-stage .blockmark { display: inline-block; flex: none; width: 56px; height: 56px; background: linear-gradient(currentColor, currentColor) 0 0 / 26px 26px no-repeat, linear-gradient(currentColor, currentColor) 100% 100% / 26px 26px no-repeat; }
+/* comparison pills: square mono tags, yes (lemon) / part (outlined paper) / no (ink) */
+deck-stage .pill-yes, deck-stage .pill-part, deck-stage .pill-no { display: inline-block; padding: 6px 14px; font-family: var(--font-label); font-size: var(--size-label); line-height: 1.2; text-transform: var(--label-transform); letter-spacing: var(--label-tracking); background-color: var(--c-accent-lemon); color: var(--c-ink); }
+deck-stage .pill-part { background-color: var(--c-paper); border: 2px solid var(--c-ink); }
+deck-stage .pill-no { background-color: var(--c-ink); color: var(--c-paper); }
 ```
 
 
@@ -295,42 +250,42 @@ Neo-Grid Bold is a **heavy editorial poster system** built on a single structura
 
 The typeface stack is intentionally narrow. **Space Grotesk** at weight 700 carries every display moment in strict uppercase with negative letter-spacing. Body copy runs at weight 400 in mixed case. **JetBrains Mono** at weight 400 carries every label, page number, axis tag, and metadata string — always uppercase with 0.08–0.12em positive tracking. There is no third face. The contrast between heavy Space Grotesk uppercase and JetBrains Mono uppercase is the system's primary typographic rhythm.
 
-The palette has three working colors plus a putty surface. **Paper** (`{colors.paper}` — a warm ecru off-white) is the default panel fill. **Ink** (`{colors.ink}` — a near-black) is the structural color: text on paper, fills for inverted panels, all dividers, all rules. **Accent Lemon** (`{colors.accent-lemon}` — an electric neon-yellow #E6FF3D) is the loud signal — used as panel fill, as a highlight `<mark>` swatch inside headlines, and as the second series in charts. **Putty BG** (`{colors.bg}`) is the slightly cooler ecru that sits behind the 40px slide inset, framing the composition like a passe-partout. **Muted graphite** is present in the token list but rarely used in practice.
+The palette has three working colors plus a putty surface. **Paper** (`{colors.paper}` — a warm ecru off-white) is the default panel fill. **Ink** (`{colors.ink}` — a near-black) is the structural color: text on paper, fills for inverted panels, all dividers, all rules. **Accent Lemon** (`{colors.accent-lemon}` — an electric neon-yellow #E6FF3D) is the loud signal — used as panel fill, as a highlight `<mark>` swatch inside headlines, and as the second series in charts. **Putty BG** (`{colors.bg}`) is the slightly cooler ecru of the slide-counter tag. **Muted graphite** is the `--ink-muted` the base gives captions and sources.
 
-Depth is created entirely through **panel adjacency and color contrast**, not shadows. Cards do not carry box-shadows; cards do not have rounded corners; cards do not have borders (except for table cells and pill outlines, which use 1.5px solid ink). The visual weight of a slide is determined by how many cells are filled with `{colors.ink}` vs. `{colors.accent-lemon}` vs. `{colors.paper}`. A composition with three yellow panels reads as much more aggressive than one with a single yellow panel.
+Depth is created entirely through **panel adjacency and color contrast**, not shadows. Panels do not carry box-shadows and do not have rounded corners; a `.panel` carries the 2px ink outline of its Theme CSS rule, and otherwise only table rules and the partial pill are outlined (2px solid ink). The visual weight of a slide is determined by how many cells are filled with `{colors.ink}` vs. `{colors.accent-lemon}` vs. `{colors.paper}`. A composition with three yellow panels reads as much more aggressive than one with a single yellow panel.
 
-**Density philosophy: dense.** Neo-Grid Bold reads as authoritative when the 12×8 grid is fully populated with panels of varying span and color. A slide with only one or two panels and large empty grid areas reads as broken; the system was designed as an editorial poster, and posters are dense. The expected pattern is 4–8 panels per slide, each occupying a non-trivial cell span, with the grid fully used corner-to-corner. The exception is a section-divider slide where a single 320px section number occupies an entire pane of the grid — but even there, the rest of the canvas is filled with a second panel of contrasting color.
+**Density philosophy: dense.** Neo-Grid Bold reads as authoritative when the 12×8 grid is fully populated with panels of varying span and color. A slide with only one or two panels and large empty grid areas reads as broken; the system was designed as an editorial poster, and posters are dense. The expected pattern is 4–8 panels per slide, each occupying a non-trivial cell span, with the grid fully used corner-to-corner. The exception is a section-divider slide where a single `.stat` section number at `--size-hero` (240px) occupies an entire pane of the grid — but even there, the rest of the canvas is filled with a second panel of contrasting color.
 
 **Key Characteristics:**
 - Universal 12-column × 8-row CSS grid (`{components.frame}`) inset 40px from each slide edge, with 12px gaps between cells.
 - Three-color panel system: paper ecru (`{colors.paper}`) as default, ink black (`{colors.ink}`) for inverted blocks, accent lemon (`{colors.accent-lemon}`) for signal blocks.
 - Space Grotesk weight 700 uppercase with negative letter-spacing for every display element.
 - JetBrains Mono uppercase with 0.08–0.12em tracking for every label, page number, axis tag.
-- A signature corner-mark and blockmark — small 2×2 block stamps that act as decorative identity tags.
+- A signature blockmark (`{components.blockmark}`) — a small 2×2 block stamp that acts as a decorative identity tag.
 - Inline `<mark>` element that wraps words inside a headline in a neon-yellow swatch — the system's headline emphasis mechanism.
 - A persistent page-number tag (`{components.pagenum}`) anchored bottom-left of every slide.
 - No rounded corners, no drop shadows, no gradients (apart from photo-region stylized noise textures).
-- Stat numerals scale up to 240px and even 320px — type is allowed to dominate entire panels.
+- Stat numerals (`.stat`) scale up to `--size-hero` (240px) — type is allowed to dominate entire panels.
 
 ## Colors
 
 ### Palette
 
 - **Paper** (`{colors.paper}` — #F5F4EF): Warm ecru off-white. The default panel fill, the default text color when inverted, and the canvas of any "neutral" card. Slightly creamier than pure white — chosen so the neon-yellow accent doesn't vibrate against it.
-- **BG (Putty)** (`{colors.bg}` — #ECECE8): A cooler ecru that sits behind the 40px slide inset, framing the grid composition like a passe-partout. The 40px border of putty around every slide is the system's universal frame.
+- **BG (Putty)** (`{colors.bg}` — #ECECE8): A cooler ecru. The Theme CSS gives it to the slide-counter tag; the slide itself is paper (`--slide-bg`), and the 40px margin around the `.frame` grid is paper too.
 - **Ink** (`{colors.ink}` — #0A0A0A): The structural near-black. Used for all text on paper, all inverted panel fills, all dividers, all table cell borders, all pill outlines. Not pure #000 — slightly softer.
 - **Accent Lemon** (`{colors.accent-lemon}` — #E6FF3D): Electric neon-yellow. The signal color. Used as a panel fill, as the inline `<mark>` highlight swatch inside headlines, as the second chart series, as the affirmative pill fill, and as page-number variant background. Never as a text color (the yellow is too light to read as type against any surface).
-- **Muted** (`{colors.muted}` — #8A8A85): A reserved graphite tone present in the token list but used only at low opacity on photo-region tags. Available for de-emphasized text but rarely deployed.
+- **Muted** (`{colors.muted}` — #8A8A85): A graphite tone, the Theme CSS's `--ink-muted`: the base sets captions and sources in it. Otherwise reserved for de-emphasized text and photo-region tags.
 - **Stage BG** (`{colors.stage-bg}` — #1A1A1A): The viewport background outside the 1920×1080 slide canvas. This is the deck-stage container color, not part of slide design.
 
 ### Defaults
 
-- **Default slide canvas background**: `{colors.bg}` — visible as the 40px putty frame around every grid composition.
+- **Default slide canvas background**: `{colors.paper}` (`--slide-bg`) — visible as the 40px margin around every grid composition and in the 12px gaps between panels.
 - **Default panel fill**: `{colors.paper}`. When in doubt, a panel is paper.
 - **Default primary headline color**: `{colors.ink}` on paper or lemon panels; `{colors.paper}` on ink panels.
 - **Default body text color**: `{colors.ink}` on paper/lemon; `{colors.paper}` on ink.
 - **Default label / metadata color**: `{colors.ink}` on paper, at opacity 0.7–0.85 to mute; `{colors.paper}` on ink, at opacity 0.7–0.85.
-- **Default chart series color**: `{colors.ink}` for series A; `{colors.accent-lemon}` for series B (with 1.5px ink border).
+- **Default chart series color**: `{colors.ink}` for series A; `{colors.accent-lemon}` for series B (with a 2px ink border).
 - **Default emphasis mechanism inside a headline**: wrap in `<mark>` for a neon-yellow swatch on ink text. This is the system's primary headline-level emphasis.
 - **Default affirmative state**: `{colors.accent-lemon}` fill. Default negative state: `{colors.ink}` fill. Default neutral state: `{colors.paper}` fill with `{colors.ink}` border.
 
@@ -350,29 +305,29 @@ A second inline mixing rule: **the `<mark>` element wraps words inside a Space G
 
 | Token | Size | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.section-num}` | 320px | Space Grotesk | 700 | Hero section ordinal in a section-divider panel |
-| `{typography.stat-num-lg}` | 240px | Space Grotesk | 700 | Featured large numerical stat |
-| `{typography.stat-num}` | 156px | Space Grotesk | 700 | Standard stat numeral |
-| `{typography.display}` | 132px | Space Grotesk | 700 | Cover, section, or hero display headline |
-| `{typography.stat-num-sm}` | 96px | Space Grotesk | 700 | Compact stat numeral inside a small card |
-| `{typography.title}` | 88px | Space Grotesk | 700 | Primary content-slide headline |
-| `{typography.subtitle}` | 56px | Space Grotesk | 700 | Secondary headline, region heading |
-| `{typography.card-headline}` | 44px | Space Grotesk | 700 | Card title at panel-fill scale |
-| `{typography.card-h3}` | 30px | Space Grotesk | 700 | Sub-headline inside a smaller card |
-| `{typography.body}` | 28px | Space Grotesk | 400 | Body paragraph inside a feature card |
-| `{typography.label}` | 24px | JetBrains Mono | 400 | Standard mono label or kicker |
-| `{typography.body-sm}` | 22px | Space Grotesk | 400 | Compact body inside dense cards |
-| `{typography.pagenum}` | 24px | JetBrains Mono | 400 | Page-number tag (the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker) |
-| `{typography.label-sm}` | 16px | JetBrains Mono | 400 | Secondary metadata label, copyright text |
-| `{typography.label-xs}` | 14px | JetBrains Mono | 400 | Axis labels, table header text, fine print |
+| `{typography.section-num}` | `--size-hero` (240px) | Space Grotesk | 700 | Hero section ordinal in a section-divider panel (`.stat`) |
+| `{typography.stat-num-lg}` | `--size-hero` (240px) | Space Grotesk | 700 | Featured large numerical stat (`.stat`) |
+| `{typography.display}` | `--size-display` (132px) | Space Grotesk | 700 | Cover, section, or hero display headline (h1) |
+| `{typography.stat-num}` | `--size-display` (132px) | Space Grotesk | 700 | Standard stat numeral |
+| `{typography.title}` | `--size-title` (88px) | Space Grotesk | 700 | Primary content-slide headline (h2) |
+| `{typography.stat-num-sm}` | `--size-title` (88px) | Space Grotesk | 700 | Compact stat numeral inside a small card |
+| `{typography.subtitle}` | `--size-subtitle` (44px) | Space Grotesk | 700 | Secondary headline, region heading |
+| `{typography.card-headline}` | `--size-subtitle` (44px) | Space Grotesk | 700 | Card title at panel-fill scale (h3) |
+| `{typography.card-h3}` | `--size-body` (30px) | Space Grotesk | 700 | Sub-headline inside a smaller card |
+| `{typography.body}` | `--size-body` (30px) | Space Grotesk | 400 | Body paragraph inside a feature card |
+| `{typography.body-sm}` | `--size-body` (30px) | Space Grotesk | 400 | Body inside dense cards: same size, fewer words |
+| `{typography.label}` | `--size-label` (24px) | JetBrains Mono | 400 | Standard mono label or kicker |
+| `{typography.label-sm}` | `--size-label` (24px) | JetBrains Mono | 400 | Secondary metadata label |
+| `{typography.label-xs}` | `--size-caption` (24px) | JetBrains Mono | 400 | Axis labels, table header text, fine print |
+| `{typography.pagenum}` | `--size-caption` (24px) | JetBrains Mono | 400 | Page-number tag (the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker) |
 
 ### Defaults
 
-- **Default primary section headline**: `{typography.title}` (88px) — the workhorse content-slide headline.
-- **Default cover or section-opening display**: `{typography.display}` (132px) for a cover; `{typography.section-num}` (320px) for a section-divider ordinal.
-- **Default body paragraph size**: `{typography.body}` (28px). For dense multi-card slides, drop to `{typography.body-sm}` (22px).
-- **Default label / metadata size**: `{typography.label}` (24px) for standalone mono tags; `{typography.label-sm}` (16px) for inline metadata.
-- **Default stat numeral**: `{typography.stat-num}` (156px). Reach for `{typography.stat-num-lg}` (240px) only when the stat occupies an entire featured panel.
+- **Default primary section headline**: `{typography.title}` at `--size-title` (88px) — the workhorse content-slide headline.
+- **Default cover or section-opening display**: `{typography.display}` at `--size-display` (132px) for a cover; `{typography.section-num}` as a `.stat` at `--size-hero` (240px) for a section-divider ordinal.
+- **Default body paragraph size**: `{typography.body}` at `--size-body` (30px). Dense multi-card slides keep `--size-body` and cut words instead.
+- **Default label / metadata size**: `--size-label` (24px) for mono tags and inline metadata alike.
+- **Default stat numeral**: `{typography.stat-num}` at `--size-display` (132px). Reach for `.stat` at `--size-hero` (240px) only when the stat occupies an entire featured panel.
 - **Default weight for any display element**: 700. Display in any other weight does not exist in this system.
 - **Default weight for body**: 400.
 
@@ -387,8 +342,8 @@ These treatments are **non-optional whenever the corresponding element type is u
 - **Every JetBrains Mono element is uppercase** with at least 0.08em positive tracking.
 - **The `<mark>` element inside a headline always uses `{colors.accent-lemon}` background with `{colors.ink}` text and 0 6px padding.** The yellow highlighter swatch is the system's headline emphasis signal.
 - **The `<em>` element inside a headline switches to `{colors.accent-lemon}` color and stays upright (font-style: normal).** Italic letterforms are not used.
-- **Negative letter-spacing scales with size**: smaller headlines use -0.005em to -0.015em; larger displays use -0.02 to -0.05em. The tighter the tracking, the more compressed and brutalist the headline reads — at 320px size, -0.05em is correct.
-- **Page numbers are always JetBrains Mono at 24px with 0.04em tracking** as the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker (the deck runtime fills in number / total).
+- **Negative letter-spacing scales with size**: smaller headlines use -0.005em to -0.015em; larger displays use -0.02 to -0.05em. The tighter the tracking, the more compressed and brutalist the headline reads — at `--size-hero` (240px) the `.stat` rule's -0.04em is correct.
+- **Page numbers are always JetBrains Mono at `--size-caption` (24px) with 0.04em tracking** as the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker (the deck runtime fills in number / total).
 
 ### Typography Principles
 
@@ -406,34 +361,28 @@ The viewport background outside the deck stage is `{colors.stage-bg}` (#1A1A1A) 
 
 ### The Universal Frame
 
-Every slide carries a `.frame` div positioned `absolute; inset: 40px` with `display: grid; grid-template-columns: repeat(12, 1fr); grid-template-rows: repeat(8, 1fr); gap: 12px`. This is the structural constant of the system: a 12-column × 8-row grid with 12px gaps, inset 40px from the slide edges. Some slide variants increase the grid gap to 16–18px for breathing room, but the column/row counts and the 40px inset never change.
+Every slide carries a `.frame` div positioned `absolute; inset: 40px` with `display: grid; grid-template-columns: repeat(12, 1fr); grid-template-rows: repeat(8, 1fr); gap: 12px`. This is the structural constant of the system: a 12-column × 8-row grid with 12px gaps, inset 40px from the slide edges. The column/row counts, the 12px gap and the 40px inset never change.
 
 Composition happens entirely by spanning cells inside this grid. A panel occupying `grid-column: 1 / span 4; grid-row: 1 / span 3` is a 4-cell-wide × 3-row-tall card in the upper-left. The grid is the only layout language — flexbox is used only for internal alignment inside a single cell.
 
 ### Padding Inside Cells
 
-Internal padding inside a cell varies with cell size and purpose:
-- Compact cards (small stat tiles): 24px × 28px
-- Standard cards (feature panels): 28px × 32px
-- Large cards (chapter panels): 36px × 32px
-- Hero cards (section dividers): 40px × 44px
+A `.panel` carries 36px of padding on every side (its Theme CSS rule). Keep it: it gives the panel's type room to breathe without losing the panel's identity. Fit content to the panel at that padding rather than shrinking it.
 
-These are not rigid tokens — they're a practical scale. Choose the padding that gives the card's internal type room to breathe without losing the panel's identity.
-
-### Persistent Chrome
+### Page Tag
 
 Every slide carries a `{components.pagenum}` tag bottom-left as the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker (the deck runtime fills in number / total). Three variants:
 - Default: paper background, ink text.
 - `.invert`: ink background, paper text.
 - `.lemon`: yellow background, ink text.
 
-Some slides also carry a `{components.corner-mark}` (small 2×2 block) top-right, a `{components.copyright}` bottom-left, or a `{components.blockmark}` (larger 2×2 stamp) as a brand identifier.
+Some slides also carry a `{components.blockmark}` (2×2 stamp) as a brand identifier, on a cover or divider or in a panel corner.
 
 ## Depth and Elevation
 
 ### No Shadows, Color-Block Adjacency Only
 
-The system uses **zero box-shadow declarations** on any structural panel. Depth is entirely a function of color adjacency: a paper panel next to an ink panel reads as elevated (paper toward viewer); a yellow panel next to an ink panel reads as the loudest signal in the composition. The 12px grid gap between panels reveals the putty `{colors.bg}` between cells, which acts as a unifying frame color.
+The system uses **zero box-shadow declarations** on any structural panel. Depth is entirely a function of color adjacency: a paper panel next to an ink panel reads as elevated (paper toward viewer); a yellow panel next to an ink panel reads as the loudest signal in the composition. The 12px grid gap between panels reveals the paper slide between cells, which acts as a unifying frame color.
 
 ### No Gradients (Except Photo Regions)
 
@@ -441,12 +390,13 @@ The only gradients in the system are inside photo-region placeholder textures, w
 
 ### Borders on Tables and Pills
 
-- Table cells (`{components.table-cell}`) use 1.5px solid ink dividers on bottom and right edges to create a wireframe grid.
-- Comparison pills (`{components.pill-part}`) use a 1.5px solid ink border as the partial-state outline.
+- Panels (`{components.panel}`) carry a 2px solid ink outline.
+- Comparison tables (the `compare` layout) draw 2px solid ink rules under every row; the header row's rule is ink too.
+- Comparison pills (`{components.pill-part}`) use a 2px solid ink border as the partial-state outline.
 - Chart axes use 2px solid ink as the bottom-left wireframe.
-- The yellow bar in a bar chart (`{components.bar-fill-lemon}`) carries a 1.5px solid ink border to prevent the bright fill from vibrating against the paper background.
+- The yellow bar in a bar chart carries a 2px solid ink border to prevent the bright fill from vibrating against the paper background.
 
-No other elements carry borders. Cards are borderless and rely on fill contrast.
+No other elements carry borders; within the panels, contrast comes from fill.
 
 ## Shapes and Treatment
 
@@ -454,43 +404,38 @@ No other elements carry borders. Cards are borderless and rely on fill contrast.
 
 | Value | Use |
 |---|---|
-| 0px | Every element — cards, pills, tags, page numbers, table cells, chart bars, blockmarks |
+| 0 | Every element — panels, pills, tags, page numbers, table cells, chart bars, blockmarks |
 
-The system has **zero border-radius** on any element. Every shape is a strict rectangle or square. The block-stamp and corner-mark glyphs are composed of right-angle squares.
+The system has **zero border-radius** on any element. Every shape is a strict rectangle or square. The block stamp is composed of right-angle squares.
 
 ### Border Weights
 
-- **1.5px solid `{colors.ink}`** — used on table cell dividers, pill outlines, and the yellow bar's border. The most common border weight.
-- **2px solid `{colors.ink}`** — used on chart axes (left and bottom of the plot area) for slightly stronger wireframe.
+- **2px solid `{colors.ink}`** — the one border weight: panel outlines, table rules, the partial pill's outline, the yellow bar's border and chart axes (left and bottom of the plot area).
 
-No other border weights exist. There are no muted-color borders, no dashed borders (except a very specific `1px dashed rgba(0,0,0,.18)` chart grid line used internally).
+No other border weights exist. There are no muted-color borders and no dashed borders.
 
 ### Decorative Element Types
 
-**Block stamp (`{components.blockmark}`)** — A 2×2 grid of small squares with the top-left and bottom-right cells filled (and the other two transparent). A diagonal-fill stamp that acts as a brand identity mark. Sized from 36px (corner-mark) up to 96px (block stamp on quote slides). May render in ink or accent-lemon.
+**Block stamp (`{components.blockmark}`)** — A 56px square with its top-left and bottom-right 26px squares filled and the other two empty, 4px apart. A diagonal-fill stamp that acts as a brand identity mark on covers and dividers, or as a small identity tag in a panel's top-right corner. It draws in `currentColor`: ink on paper or lemon, paper on ink.
 
-**Corner mark (`{components.corner-mark}`)** — A 36px × 36px version of the block stamp anchored top-right of a panel. Acts as a small structural identity tag.
+**Arrow** — An inline SVG right-pointing arrow in the slide's own markup, drawn in ink. Used as a flow signal between process steps and as an out-pointing indicator on stat panels.
 
-**QR tile (`{components.qr-tile}`)** — A 5×5 grid of small squares with a checkerboard-like pattern of ink and accent-lemon fills. Decorative QR-pattern visual, not a real scannable code. Used as a cover-slide flourish.
-
-**Arrow (`{components.arrow}`)** — An inline SVG right-pointing arrow at 64px × 64px (or 24px × 24px for small flow indicators). Used as a flow signal between process steps and as an out-pointing indicator on stat panels.
-
-**Highlight mark (`{components.highlight-mark}`)** — A neon-yellow swatch wrapping one or more words inside a headline via the `<mark>` element. The system's headline emphasis mechanism. Padding is `0 6px` (or `0 8px` at larger sizes).
+**Highlight mark (`{components.highlight-mark}`)** — A neon-yellow swatch wrapping one or more words inside a headline via the `<mark>` element. The system's headline emphasis mechanism. Padding is `0 6px`.
 
 **Page number (`{components.pagenum}`)** — Bottom-left position-tag as the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker (the deck runtime fills in number / total) with a colored background. The three background variants (paper, ink, lemon) let the page number adapt to whichever color is most visible against the active slide's dominant panels.
 
-**Photo region** — A cell classed `.photo` with a deep-black background (#111) containing a `.ph` child that renders a stylized B&W noise texture (radial + diagonal stripes). A small mono tag inside the cell labels the region (e.g., "PORTRAIT / B&W"). Used as a placeholder until real photography arrives.
+**Photo region** — A cell classed `.photo` with a deep-black `{colors.ink}` background containing a `.ph` child that renders a stylized B&W noise texture (radial + diagonal stripes). A small mono tag inside the cell labels the region (e.g., "PORTRAIT / B&W"). Used as a placeholder until real photography arrives.
 
 **Pills (`{components.pill-yes}`, `{components.pill-part}`, `{components.pill-no}`)** — Inline mono uppercase labels in a comparison cell with three color states: yellow fill (affirmative), paper with ink border (partial), ink fill with paper text (negative). All three are 0-radius rectangles, not rounded pills despite the name.
 
-**Section ordinal panel** — A panel containing a 320px Space Grotesk weight-700 numeral as the entire content. Used as the visual identity of a section-divider slide; the rest of the slide carries a complementary headline panel in ink.
+**Section ordinal panel** — A panel containing a `.stat` numeral (Space Grotesk 700 at `--size-hero`, 240px) as the entire content. Used as the visual identity of a section-divider slide; the rest of the slide carries a complementary headline panel in ink.
 
 **Chart bar pair** — Vertical bars in groups of two (series A in solid ink, series B in yellow with ink border). The bars share equal width inside their column and the column gap is set by the parent grid.
 
 ## Do's and Don'ts
 
 ### Do
-- Compose every slide on the 12-column × 8-row grid (`{components.frame}`) with 40px inset and 12px (or 18px for breathing room) gaps. The grid is the system's identity.
+- Compose every slide on the 12-column × 8-row grid (`{components.frame}`) with 40px inset and 12px gaps. The grid is the system's identity.
 - Fill the grid corner to corner. The system reads as authoritative when the grid is densely populated with panels of varying span.
 - Use `{colors.paper}` as your default panel fill, `{colors.ink}` for contrast blocks, and `{colors.accent-lemon}` for one to three signal panels per slide.
 - Set every display, title, subtitle, and stat numeral in Space Grotesk 700 uppercase with negative letter-spacing. The combination is the system's typographic voice.
@@ -499,7 +444,7 @@ No other border weights exist. There are no muted-color borders, no dashed borde
 - Place a `{components.pagenum}` tag bottom-left of every slide. Choose the background variant (paper / ink / lemon) that contrasts with the lower-left panel.
 - Use JetBrains Mono uppercase with at least 0.08em tracking for every label, page number, axis tag, and metadata string.
 - Render pills (yes / part / no) in their canonical three-color treatment inside comparison tables.
-- Allow stat numerals to scale to 156–320px when they occupy a featured panel. Large numbers are part of the editorial poster identity.
+- Allow stat numerals to scale from `--size-display` (132px) to `--size-hero` (240px) when they occupy a featured panel. Large numbers are part of the editorial poster identity.
 
 ### Don't
 - Don't add box-shadow to any panel. Depth comes from color adjacency only.
@@ -508,37 +453,14 @@ No other border weights exist. There are no muted-color borders, no dashed borde
 - Don't put body copy in uppercase. Mixed case at weight 400 is the body voice.
 - Don't introduce a second accent color. Neon yellow is the only chromatic accent — adding red, blue, or green breaks the system.
 - Don't use the yellow as a text color. The accent is too light to read as type; it's a fill color only.
-- Don't compose layouts outside the 12×8 grid. Absolutely-positioned elements that break the grid (page number, corner mark, copyright) are explicitly the only exceptions.
+- Don't compose layouts outside the 12×8 grid. Absolutely-positioned elements that break the grid (the page number, a corner blockmark) are explicitly the only exceptions.
 - Don't use italic letterforms. The `<em>` tag is repurposed as a color switch — italic visual style does not exist here.
 - Don't use rounded "pill" shapes despite the pill component naming. Pills are 0-radius rectangles.
 - Don't sparsely populate the grid. A slide with one panel and seven empty cells reads as broken — the system needs density to function as an editorial poster.
 
 ## Responsive Behavior
 
-The system targets a **fixed 1920×1080 canvas** rendered inside a `<deck-stage>` web component (loaded via `deck-stage.js`). The stage scales the entire 1920×1080 composition proportionally to fit the browser viewport — type sizes, panel positions, grid gaps, and inset values are all pixel-fixed inside the canvas, and the stage handles the responsive transform.
-
-This means: every typographic and layout decision in the system is made at 1920×1080 resolution. Sizes do not scale per breakpoint; the entire canvas scales as a single unit. There are no media queries inside slide styles.
-
-### Presenter Behavior
-- The `<deck-stage>` web component manages slide-to-slide navigation, viewport scaling, and presenter chrome.
-- Keyboard navigation, touch swipe, and mouse wheel are handled by the stage component, not by inline scripts.
-- The slide canvas is constant 1920×1080 regardless of browser viewport; the stage proportionally scales it.
-
-### Fixed-Stage Note
-
-On the deck stage, keep the fixed 1920×1080 model. Do not translate the 12-column × 8-row
-grid, fixed typography and fixed spacing into viewport-responsive `clamp()` values: that breaks
-the relationship between panel size and type scale, especially with CJK text, and can clip text
-the original template would have scaled cleanly.
-
-1. Each slide is a 1920×1080 `<section>` on the `<deck-stage>`, which scales it to the window.
-2. Keep the internal `.frame` grid at `inset: 40px`, `12` columns, `8` rows, and `12px` gaps.
-3. Fit content at the 1920×1080 design size; the cut's overflow and overlap checks then hold
-   at any window size. A `scrollHeight` check can pass while one grid panel visually covers
-   another, so read the rendered slides too.
-
-### Print Behavior
-The template uses the deck-stage component for rendering. Print export depends on the component's print handling, which may render slide-per-page or capture the active slide only.
+The deck stage scales, navigates and prints the slides; draw none of this. Keep the `.frame` grid, the type scale and the padding at their stage pixels.
 
 ## CJK & International Content
 
@@ -578,13 +500,13 @@ Simplified Chinese family the Theme CSS names.
 
 ### Aesthetic Notes for This System
 
-Neo-Grid Bold is heavy uppercase Space Grotesk 700 with negative letter-spacing at sizes up to 320px. **Chinese has no concept of uppercase**, so the system's primary typographic signature (uppercase brutalist headlines) must transfer through *weight and density* instead. Set every Chinese display moment in **Noto Sans SC 900** — the heaviest available weight — to match the visual weight of Space Grotesk 700 ALL CAPS at large sizes. Chinese headlines should also drop the negative letter-spacing entirely; CJK glyphs are designed on a square em-box and tightening them causes glyph collision.
+Neo-Grid Bold is heavy uppercase Space Grotesk 700 with negative letter-spacing at sizes up to `--size-hero` (240px). **Chinese has no concept of uppercase**, so the system's primary typographic signature (uppercase brutalist headlines) must transfer through *weight and density* instead. Set every Chinese display moment in **Noto Sans SC 900** — the heaviest available weight — to match the visual weight of Space Grotesk 700 ALL CAPS at large sizes. Chinese headlines should also drop the negative letter-spacing entirely; CJK glyphs are designed on a square em-box and tightening them causes glyph collision.
 
 The `<mark>` neon-yellow swatch highlighting one word inside a headline is a perfect transfer to Chinese — wrap one CJK character or one phrase in `<mark>` and the lemon swatch reads the same. **Keep the highlighter mechanism as the system's primary headline emphasis in CJK.** The `<em>` color switch (yellow inline) also transfers cleanly.
 
 JetBrains Mono uppercase labels (page numbers, the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker) are pure Latin / numeric — keep them in JetBrains Mono. Don't try to render Chinese in monospace; CJK glyphs are already monospaced by design and forcing JetBrains Mono produces missing glyphs. For mixed mono labels containing CJK, fall through to Noto Sans SC 400 at the same size.
 
-Section numerals (320px Space Grotesk 700) and stat numerals (156–240px) are pure digits — they transfer unchanged. The neon-yellow accent panel system is script-agnostic; the brutalist poster aesthetic survives the script switch as long as the weight stays at 900.
+Section numerals and stat numerals (Space Grotesk 700 at `--size-display` (132px) to `--size-hero` (240px)) are pure digits — they transfer unchanged. The neon-yellow accent panel system is script-agnostic; the brutalist poster aesthetic survives the script switch as long as the weight stays at 900.
 
 ### Known CJK Gap
 
@@ -592,10 +514,10 @@ The negative letter-spacing (-0.005 to -0.05em) scales with display size in this
 
 ## Iteration Guide
 
-1. Every new slide composes its layout on the 12×8 grid via `grid-column` and `grid-row` span declarations. Never break the grid with absolute positioning except for the page-number tag, corner-mark, and copyright stamp.
+1. Every new slide composes its layout on the 12×8 grid via `grid-column` and `grid-row` span declarations. Never break the grid with absolute positioning except for the page-number tag and a corner blockmark.
 2. Every new panel uses one of three fill colors: paper (default), ink (inverted), or accent-lemon (signal). Don't introduce a fourth panel color.
-3. Every new display headline is Space Grotesk weight 700 uppercase with negative letter-spacing scaled to the headline size (-0.005em at 30px, up to -0.05em at 320px).
-4. Every new body element is Space Grotesk weight 400 mixed case at one of the three body sizes (28px, 24px, 22px).
+3. Every new display headline is Space Grotesk weight 700 uppercase with negative letter-spacing scaled to the headline size (-0.005em at `--size-body` (30px), up to -0.04em at `--size-hero` (240px)).
+4. Every new body element is Space Grotesk weight 400 mixed case at `--size-body` (30px).
 5. Every new label or metadata tag is JetBrains Mono uppercase with at least 0.08em tracking.
 6. Every new chart-series color is either `{colors.ink}` (series A) or `{colors.accent-lemon}` with an ink border (series B). Don't add a third series color.
 7. Every new card uses 0 border-radius. Square corners are non-negotiable.
@@ -605,11 +527,7 @@ The negative letter-spacing (-0.005 to -0.05em) scales with display size in this
 
 ## Known Gaps
 
-- The system relies on a `<deck-stage>` web component loaded via `deck-stage.js`. Without this script, the 1920×1080 canvas will not scale to the viewport and slides will render at native pixel size.
 - Photo regions use stylized CSS-generated noise textures (radial + diagonal stripe gradients) as placeholders. Real photography must be inserted by replacing the `.photo` cell contents with an `<img>` and ensuring the surrounding panel colors complement the photo's negative space.
-- The QR-pattern tile is decorative — the 5×5 grid of squares does not encode a real scannable code. Real QR codes would need a separate SVG generated externally.
 - Bar chart heights are set via inline `style="height: XX%"` declarations on each bar fill. There is no data-binding layer.
 - The arrow SVG used between process steps is hand-pathed inside each slide template; if a slide adds or removes process nodes, the arrow positions must be recomputed manually.
-- The `<deck-stage>` component is not loaded directly by this template's script tag — it's expected to be globally available via `deck-stage.js`. Missing the script will silently render slides as flat absolute-positioned divs.
-- The system uses fixed pixel sizes throughout (no `vw`/`vh`). At unusual viewport aspect ratios, the deck-stage proportional scaling may letterbox the canvas with putty bars.
-- The `{colors.muted}` (#8A8A85) token is defined but used only in low-opacity overlays on photo region tags — it has no role in the main type or panel system.
+- The `{colors.muted}` (#8A8A85) token is the `--ink-muted` of captions and sources and of low-opacity photo-region tags; it has no role in the panel system.

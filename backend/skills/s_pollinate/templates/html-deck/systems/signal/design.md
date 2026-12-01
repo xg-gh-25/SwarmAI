@@ -103,15 +103,11 @@ components:
     height: 1px
     background: "{colors.gold}"
     description: "Short gold rule used as a kicker separator above headlines and as a chapter accent mark."
-  rule-full:
+  rule:
     width: "100%"
     height: 1px
     background: "{colors.border-dark}"
     description: "Full-width hairline divider, color shifts to {colors.border-light} on cream surfaces."
-  kicker:
-    color: "{colors.gold}"
-    typography: "{typography.label}"
-    description: "Mono uppercase label in antique gold, sits above a headline."
   tag:
     border: "1px solid {colors.gold}"
     color: "{colors.gold}"
@@ -120,57 +116,21 @@ components:
     description: "Outlined gold pill containing a mono uppercase label."
   chrome-bar:
     borderBottom: "1px solid {colors.border-dark}"
-    paddingBottom: "{spacing.gap-sm}"
-    marginBottom: "{spacing.gap-md}"
-    description: "Top chrome strip with mono label left, mono counter right, hairline rule beneath."
-  foot-bar:
+    paddingBottom: 18px
+    description: "Top chrome strip with mono label left, mono slide counter right, hairline rule beneath."
+  slide-foot:
     borderTop: "1px solid {colors.border-dark}"
-    paddingTop: "{spacing.gap-sm}"
-    marginTop: "{spacing.gap-md}"
-    description: "Bottom chrome strip, mirror of chrome-bar."
-  stat-card:
-    borderTop: "1px solid {colors.border-dark}"
-    padding: "{spacing.gap-md} {spacing.gap-md} {spacing.gap-md} 0"
-    description: "Stat tile with a top hairline rule, big gold serif numeral above a sans label and mono note."
-  bullet-marker:
-    content: "—"
+    paddingTop: 18px
+    description: "Bottom chrome strip (source left, slide counter right), mirror of chrome-bar."
+  dash-list:
+    marker: "—"
     color: "{colors.gold}"
     fontFamily: "{typography.label.fontFamily}"
-    description: "Em-dash bullet rendered in mono gold prefixes every list item."
-  vt-spine:
-    width: 1px
-    background: "{colors.border-dark}"
-    description: "Vertical hairline spine for timeline column, with a 9px gold dot marking each entry."
-  vt-dot:
-    width: 9px
-    height: 9px
-    borderRadius: 50%
-    background: "{colors.gold}"
-    description: "Gold node sitting on the timeline spine at each date."
-  pie-donut:
-    borderRadius: 50%
-    innerCutout: "22% inset, painted to match slide background"
-    description: "SVG/CSS donut chart, segments in palette colors with a 1px gold ring divider where used."
-  bar-fill-default:
-    background: "{colors.text-hint-dark}"
-    description: "Default bar fill in muted slate; switches to gold for the highlighted bar."
-  bar-fill-accent:
-    background: "{colors.gold}"
-  compare-divider:
-    borderRight: "1px solid {colors.border-dark}"
-    description: "Single vertical hairline separating two comparison panels."
-  pyramid-band:
-    borderLeft: "3px solid {colors.gold}"
-    fillFunction: "color-mix(in srgb, {colors.gold} N%, {colors.navy})"
-    description: "Horizontal band in pyramid layouts; opacity of gold mix decreases from top tier to bottom."
+    description: "List whose every item is prefixed with an em-dash in mono gold."
   grid-texture:
     background: "linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px)"
     backgroundSize: "80px 80px"
-    description: "Near-invisible 80px grid overlay applied to every dark slide via ::before pseudo-element."
-  cycle-step:
-    borderTop: "2px solid {colors.gold}"
-    padding: "{spacing.gap-md}"
-    description: "Cycle/process step card with a 2px gold rule at top, gold numeral, serif title, sans body."
+    description: "Near-invisible 80px grid overlay on a dark slide, set by class=\"grid-texture\" on the <section>."
 ---
 
 ## On the deck stage
@@ -183,8 +143,7 @@ faces, its type scale in stage pixels, and a few signature classes. Its font lin
 § CJK & International Content › Loading.
 
 The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+Every size in this document is a stage pixel the Theme CSS sets. Navigation, slide transitions, progress bars,
 nav buttons and keyboard hints it describes belong to that source template: the deck stage
 navigates, so do not draw them on slides. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
@@ -249,6 +208,18 @@ deck-stage .card { padding: 36px; border: 1px solid var(--rule); }
 deck-stage .lead { font-family: var(--font-body); font-size: var(--size-body); font-weight: 400; line-height: var(--leading-body); color: var(--ink); }
 deck-stage .lead em { font-family: var(--font-display); font-style: italic; color: var(--c-gold); }
 deck-stage .lead em:is(:lang(zh), :lang(ja), :lang(ko)) { font-style: normal; }
+/* the 36px gold rule between a kicker or chapter number and the headline */
+deck-stage .rule-short { flex: none; width: 36px; height: 1px; background-color: var(--c-gold); }
+/* an outlined gold mono label */
+deck-stage .tag { display: inline-block; align-self: flex-start; padding: 0.3em 0.8em; border: 1px solid var(--c-gold); color: var(--c-gold); font-family: var(--font-label); font-size: var(--size-label); font-weight: 500; line-height: 1.2; letter-spacing: 0.14em; text-transform: uppercase; }
+/* the top chrome strip of a standard slide (section label left, slide counter right) and the foot that mirrors it */
+deck-stage .chrome-bar { display: flex; justify-content: space-between; align-items: baseline; gap: var(--gap); padding-bottom: 18px; border-bottom: 1px solid var(--rule); font-family: var(--font-label); font-size: var(--size-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-muted); }
+deck-stage .slide-foot { padding-top: 18px; border-top: 1px solid var(--rule); }
+/* a list with gold mono em-dash markers */
+deck-stage .dash-list { list-style: none; padding-left: 0; }
+deck-stage .dash-list > li::before { content: "\2014"; margin-right: 0.5em; font-family: var(--font-label); color: var(--c-gold); }
+/* on a dark <section>: class="grid-texture" (the near-invisible 80px grid) */
+deck-stage > section.grid-texture { background-image: linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px); background-size: 80px 80px; }
 ```
 
 
@@ -270,9 +241,9 @@ Depth is **flat plus hairline**. There are no drop shadows, no rounded card chro
 - Dual surfaces — `{colors.navy}` (dark) and `{colors.cream}` (light) — used interchangeably, never blended in the same slide except in special split layouts.
 - Antique gold (`{colors.gold}`) is the only accent. It marks rules, italic emphasis, and numerical figures, and appears nowhere else.
 - Hairline 1px borders in `{colors.border-dark}` / `{colors.border-light}` separate every region. No card chrome, no rounded panels.
-- A near-invisible 80px grid texture overlays every dark slide as a barely-perceived fingerprint.
-- Em-dash bullet markers in gold mono replace the standard list dot.
-- Mono uppercase chrome at the top of every standard slide carries a section label and a slide counter.
+- A near-invisible 80px grid texture (`{components.grid-texture}`) overlays every dark slide as a barely-perceived fingerprint.
+- Em-dash bullet markers in gold mono (`{components.dash-list}`) replace the standard list dot.
+- Mono uppercase chrome at the top of every standard slide (`{components.chrome-bar}`) carries a section label and a slide counter.
 - No drop shadows, no gradients (except the bottom-up scrim on fullbleed image slides), no rounded corners (except the donut chart).
 
 ## Colors
@@ -289,7 +260,7 @@ Depth is **flat plus hairline**. There are no drop shadows, no rounded card chro
 - **Ink** (`{colors.ink}` — #1A2030): Near-black with a navy bias. Primary text on cream. Picks up the dark surface color rather than fighting it.
 - **Text Muted Light** (`{colors.text-muted-light}` — #5A6270): Secondary text on cream.
 - **Text Hint Light** (`{colors.text-hint-light}` — #9AA0A8): Tertiary text on cream.
-- **Gold** (`{colors.gold}` — #C8A870): Antique gold. The single accent color of the system. Appears on rules, italic emphasis inside headlines, statistical numerals, kicker labels, and bullet markers. Never used as a fill, never used on body text.
+- **Gold** (`{colors.gold}` — #C8A870): Antique gold. The single accent color of the system. Appears on rules, italic emphasis inside headlines, statistical numerals, kicker labels (`.eyebrow`), and bullet markers. Never used as a fill, never used on body text.
 - **Border Dark** (`{colors.border-dark}` — #2E3D5C): Hairline divider on navy surfaces. Visible but quiet.
 - **Border Light** (`{colors.border-light}` — #CAC4B4): Hairline divider on cream surfaces. Warm greige.
 
@@ -322,31 +293,31 @@ The emotional contrast is: serif = voice, sans = substance, mono = timestamp. Mi
 
 ### Type Scale
 
-| Token | Size | Family | Weight | Use |
+| Token | Size on the stage | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.display}` | 9.5vw | Source Serif 4 | 700 | Hero cover headline at maximum scale |
-| `{typography.h1}` | 5.2vw | Source Serif 4 | 600 | Chapter title or single-statement headline |
-| `{typography.stat-value}` | 5.5vw | Source Serif 4 | 600 | Large statistical numeral in gold |
-| `{typography.quote-mark}` | 8vw | Source Serif 4 | 300 | Decorative opening quotation glyph in gold |
-| `{typography.quote-text}` | 3.6vw | Source Serif 4 | 400 | Pull-quote body |
-| `{typography.h2}` | 3vw | Source Serif 4 | 600 | Primary slide headline |
-| `{typography.editorial-headline}` | 2.75vw | Source Serif 4 | 600 | Headline for editorial / newsletter layouts |
-| `{typography.dense-headline}` | 2.4vw | Source Serif 4 | 600 | Headline for two-column dense text layouts |
-| `{typography.h3}` | 1.9vw | Source Serif 4 | 500 | Sub-headline, panel title, intra-region heading |
-| `{typography.lead}` | 1.4vw | DM Sans | 400 | Lead paragraph, intro sentence, list item body |
-| `{typography.body}` | 1.05vw | DM Sans | 400 | Paragraph body, bullet body |
-| `{typography.caption}` | 0.82vw | DM Sans | 400 | Caption, footnote, source attribution |
-| `{typography.label}` | 0.7vw | IBM Plex Mono | 500 | Mono uppercase chrome label, kicker, tag, mono metadata |
+| `{typography.display}` | `--size-display` (144px) | Source Serif 4 | 700 | Hero cover headline at maximum scale (h1) |
+| `{typography.h1}` | `--size-title` (88px) | Source Serif 4 | 600 | Chapter title or single-statement headline |
+| `{typography.stat-value}` | `--size-hero` (200px) | Source Serif 4 | 600 | Large statistical numeral in gold (`.stat`) |
+| `{typography.quote-mark}` | `--size-hero` (200px) | Source Serif 4 | 300 | Decorative opening quotation glyph in gold |
+| `{typography.quote-text}` | the quote layout's blockquote (1.45 × `--size-subtitle`) | Source Serif 4 | 400 | Pull-quote body |
+| `{typography.h2}` | `--size-title` (88px) | Source Serif 4 | 600 | Primary slide headline |
+| `{typography.editorial-headline}` | `--size-subtitle` (44px) | Source Serif 4 | 600 | Headline for editorial / newsletter layouts |
+| `{typography.dense-headline}` | `--size-subtitle` (44px) | Source Serif 4 | 600 | Headline for two-column dense text layouts |
+| `{typography.h3}` | `--size-subtitle` (44px) | Source Serif 4 | 500 | Sub-headline, panel title, intra-region heading |
+| `{typography.lead}` | `--size-body` (30px) | DM Sans | 400 | Lead paragraph (`.lead`), intro sentence, list item body |
+| `{typography.body}` | `--size-body` (30px) | DM Sans | 400 | Paragraph body, bullet body |
+| `{typography.caption}` | `--size-caption` (24px) | DM Sans | 400 | Caption, footnote, source attribution |
+| `{typography.label}` | `--size-label` (24px) | IBM Plex Mono | 500 | Mono uppercase chrome label, kicker, tag, mono metadata |
 
 ### Defaults
 
-- **Default size for a primary section headline**: `{typography.h2}` (3vw).
-- **Default size for a chapter opener**: `{typography.h1}` (5.2vw).
-- **Default size for a cover hero**: `{typography.display}` (9.5vw).
-- **Default size for a paragraph**: `{typography.body}` (1.05vw).
-- **Default size for a lead sentence beneath a headline**: `{typography.lead}` (1.4vw).
-- **Default size for any chrome, kicker, or metadata label**: `{typography.label}` (0.7vw).
-- **Default size for a statistical numeral**: `{typography.stat-value}` (5.5vw), in `{colors.gold}`.
+- **Default size for a primary section headline**: `{typography.h2}` at `--size-title` (88px).
+- **Default size for a chapter opener**: `{typography.h1}` at `--size-title` (88px), or `--size-display` (144px) for a chapter that opens a part.
+- **Default size for a cover hero**: `{typography.display}` at `--size-display` (144px).
+- **Default size for a paragraph**: `{typography.body}` at `--size-body` (30px).
+- **Default size for a lead sentence beneath a headline**: `{typography.lead}` at `--size-body` (30px), set apart by its gold serif italic `<em>`.
+- **Default size for any chrome, kicker, or metadata label**: `{typography.label}` at `--size-label` (24px).
+- **Default size for a statistical numeral**: `{typography.stat-value}` at `--size-hero` (200px), in `{colors.gold}`.
 - **Default headline color**: primary text color for the surface (`{colors.text-warm}` on navy, `{colors.ink}` on cream). Never gold.
 
 When unsure between `{typography.h2}` and `{typography.h3}` for a primary moment, reach for `{typography.h2}` — `h3` is for sub-headlines within a region, not for the slide's main statement.
@@ -357,7 +328,7 @@ These treatments are **non-optional whenever the corresponding element type is u
 
 - **An `<em>` tag inside any serif headline (`display`, `h1`, `h2`, `h3`, `editorial-headline`, `dense-headline`) must render in italic Source Serif 4 in `{colors.gold}`.** This is the system's most distinctive typographic moment — mixing roman and italic mid-sentence with a color shift. A headline with an emphasized phrase without this treatment reads as a different design system.
 - **An `<em>` tag inside a sans `.lead` or body paragraph must switch font-family to Source Serif 4, italic, in `{colors.gold}`.** Emphasis in body never stays in DM Sans italic — the font switch is the emphasis.
-- **Every kicker is mono uppercase in `{colors.gold}` with at least 0.14em letter-spacing.** A kicker that is sans, lowercase, or not in gold is not a kicker.
+- **Every kicker (an `.eyebrow`) is mono uppercase in `{colors.gold}` with at least 0.14em letter-spacing.** A kicker that is sans, lowercase, or not in gold is not a kicker.
 - **Every statistical numeral is in Source Serif 4 600 in `{colors.gold}` with -0.02em letter-spacing.** Stats in sans, or stats in primary text color, break the system.
 - **Every chrome bar carries a 1px hairline rule beneath it in `{colors.border-dark}` / `{colors.border-light}`.** The hairline is what makes the chrome read as chrome rather than as floating text.
 - **Every chapter slide carries a 36px gold rule between the chapter number and the chapter title.** The rule is the section break — no rule, no chapter.
@@ -375,29 +346,29 @@ Line-height runs tight at display scale (0.96 on display, 1.08 on h1) and opens 
 
 ### Canvas System
 
-The system targets `100vw × 100vh` — full viewport. Each `.slide` flexes to fill the viewport exactly, and slides sit side-by-side in a horizontal strip that translates left/right on navigation. All sizes use viewport-relative units (`vw`, `vh`) so the layout scales with window size — there are no fixed pixel measurements except chrome dot/counter sizes.
+The deck stage scales, navigates and prints the slides; draw none of this.
 
 ### Padding and Gap Scale
 
-| Token | Value | Use |
+| Space | Value | Use |
 |---|---|---|
-| `{spacing.pad-x}` | 7.5vw | Horizontal slide padding |
-| `{spacing.pad-y}` | 5.5vh | Vertical slide padding |
-| `{spacing.gap-lg}` | 4vh | Between major content sections |
-| `{spacing.gap-md}` | 2.5vh | Between related elements |
-| `{spacing.gap-sm}` | 1.2vh | Between tightly coupled elements |
+| `--pad-x` | 120px | Horizontal slide padding |
+| `--pad-y` | 96px | Vertical slide padding |
+| `--gap` | 32px | Between a slide's blocks |
+| chrome gap | 18px | Between a chrome bar's (or foot's) type and its hairline |
+| card padding | 36px | Inside a `.card` |
 
-Quote slides increase pad-x to 1.1× and pad-y to 1.2× to give the pull-quote extra breathing room. Compare layouts use `pad-x * 0.55` as inset padding on each panel.
+A quote slide may open its padding to 1.1 × `--pad-x` and 1.2 × `--pad-y` to give the pull-quote extra breathing room. Compare layouts use 0.55 × `--pad-x` as inset padding on each panel.
 
 ### Chrome Frame
 
-Standard slides carry a top chrome bar and a bottom foot bar — both are flex rows with a mono label left, mono counter right, separated from the body by a 1px hairline rule. The chrome and foot disappear on cover, chapter, statement, quote, and end slides — those layouts are chromeless and let the type breathe edge to edge.
+Standard slides carry a top chrome bar (`{components.chrome-bar}`: a mono label left, the slide counter right, a 1px hairline beneath) and a bottom foot (`{components.slide-foot}`: a source left, the counter right, a 1px hairline above). The chrome and foot disappear on cover, chapter, statement, quote, and end slides — those layouts are chromeless and let the type breathe edge to edge.
 
-Each slide is a CSS grid with `grid-template-rows: auto 1fr auto` — the chrome and foot are the auto rows, the body is the 1fr row that fills.
+The slide is a column: the chrome bar first, then the body, then the foot, which sits at the bottom.
 
 ### Grid Texture
 
-Every dark slide carries a near-invisible 80px × 80px grid overlay drawn with two linear-gradient backgrounds at 3% white opacity. The grid is the system's visual fingerprint — it is not meant to be consciously perceived, only sensed as "this slide has structure." Cream slides do not carry this overlay.
+Every dark slide carries a near-invisible 80px × 80px grid overlay (`class="grid-texture"` on the `<section>`) drawn with two linear-gradient backgrounds at 3% white opacity. The grid is the system's visual fingerprint — it is not meant to be consciously perceived, only sensed as "this slide has structure." Cream slides do not carry this overlay.
 
 ## Depth and Elevation
 
@@ -414,7 +385,7 @@ The single exception is the **fullbleed gradient scrim**: on fullbleed image sli
 | Value | Use |
 |---|---|
 | 0 | Every shape in the system except donut charts and donut center wells |
-| 50% (circle) | Donut chart shapes, the 9px timeline dots, the 2px round-ended border on swatches |
+| 50% (circle) | Donut chart shapes, the 12px timeline dots, the round-ended border on swatches |
 | 2px | Pie legend swatch (subtle softening only) |
 
 Signal has effectively **no rounded chrome**. Stat tiles, chrome bars, compare panels, image frames — all rectangular with sharp corners.
@@ -423,28 +394,27 @@ Signal has effectively **no rounded chrome**. Stat tiles, chrome bars, compare p
 
 - **1px solid** — the universal hairline border. Used on every chrome bar, every stat tile top rule, every column divider, every compare panel divider, every editorial column boundary. Color follows the surface (`{colors.border-dark}` or `{colors.border-light}`).
 - **1px dashed** — used only inside the chart plot for grid lines (rgba transparency, very low opacity).
-- **2px solid `{colors.gold}`** — used on the top rule of a cycle/process step.
-- **3px solid `{colors.gold}`** — used as the left-border on pyramid bands.
+- **2px solid `{colors.gold}`** — used on the top rule of a cycle/process step and as the left border of a pyramid band.
 
 ### Decorative Element Types
 
-**Short gold rule** — a 36px × 1px solid gold horizontal bar. Sits between a kicker and a headline, or as a chapter accent mark. The smallest atomic decorative element in the system.
+**Short gold rule** (`{components.rule-short}`) — a 36px × 1px solid gold horizontal bar. Sits between a kicker and a headline, or as a chapter accent mark. The smallest atomic decorative element in the system.
 
-**Full hairline rule** — a 100% × 1px horizontal rule in `{colors.border-dark}` / `{colors.border-light}`. Used as section dividers, chrome separators, stat-tile top edges, column boundaries.
+**Full hairline rule** (`{components.rule}`) — a 100% × 1px horizontal rule in `{colors.border-dark}` / `{colors.border-light}`. Used as section dividers, chrome separators, stat-tile top edges, column boundaries.
 
-**Outlined gold tag** — a small inline-block with a 1px gold border around mono uppercase gold text. The "pill" version of a kicker — same typographic spec, with an outline.
+**Outlined gold tag** (`{components.tag}`) — a small inline-block with a 1px gold border around mono uppercase gold text at `--size-label` (24px). The "pill" version of a kicker — same typographic spec, with an outline.
 
-**Editorial column divider** — a 1px hairline running floor-to-ceiling between two columns in editorial layouts. Padding inside the columns is `pad-x * 0.38`.
+**Editorial column divider** — a 1px hairline running floor-to-ceiling between two columns in editorial layouts. Padding inside the columns is 0.38 × `--pad-x`.
 
-**Vertical timeline spine** — a 1px vertical hairline running the height of a vertical timeline, with 9px circular gold dots positioned at each entry along the spine.
+**Vertical timeline spine** — drawn in the slide's own CSS: a 1px vertical hairline running the height of a vertical timeline, with 12px circular gold dots positioned at each entry along the spine.
 
-**Pyramid band** — a horizontal band with a 3px solid gold left-border, filled with `color-mix(in srgb, gold N%, navy)` where N decreases from 70% at the top tier to 8% at the bottom tier. Each tier is also progressively wider (38% → 100%). This creates the visual pyramid through color saturation and width, without any actual triangular geometry.
+**Pyramid band** — drawn in the slide's own CSS: a horizontal band with a 2px solid gold left border, filled with `color-mix(in srgb, gold N%, navy)` where N decreases from 70% at the top tier to 8% at the bottom tier. Each tier is also progressively wider (38% → 100%). This creates the visual pyramid through color saturation and width, without any actual triangular geometry.
 
 **Donut center well** — the inner 22% inset of a pie donut is filled with the slide background color (navy or cream) to create the donut hole.
 
 **Connector arrow** — in cycle and diagram layouts, a low-contrast arrow glyph in `{colors.border-dark}` (or `{colors.border-light}`) sits between sequential steps. The arrow is intentionally muted — the steps lead, the connector recedes.
 
-**Mono dash bullet** — every list item carries an em-dash (`—`) in mono gold as the bullet marker, with a 1.2em column for the marker and 0.5em gap.
+**Mono dash bullet** (`{components.dash-list}`) — every item of a dash list carries an em-dash (`—`) in mono gold as the bullet marker, with a 0.5em gap after it.
 
 ## Do's and Don'ts
 
@@ -456,10 +426,10 @@ Signal has effectively **no rounded chrome**. Stat tiles, chrome bars, compare p
 - Set every chrome bar to carry a 1px hairline beneath it in the surface-appropriate border color. The hairline is non-negotiable; chrome without a rule reads as floating text.
 - Alternate navy and cream surfaces freely across a deck. Neither is "the" background — both are first-class.
 - Color every statistical numeral in `{colors.gold}` using Source Serif 4 600 with -0.02em tracking. Stats are the second most-recognizable element after the italic gold headline emphasis.
-- Replace standard bullet dots with em-dashes in mono gold. Standard dots break the editorial register.
+- Replace standard bullet dots with em-dashes in mono gold (`{components.dash-list}`). Standard dots break the editorial register.
 - Use the 36px gold rule as the chapter break and the kicker separator. It is the system's small punctuation.
-- Apply the 80px grid texture overlay to every dark slide via `::before`. It is the system's fingerprint and should never be removed.
-- Pad with `{spacing.pad-x}` 7.5vw / `{spacing.pad-y}` 5.5vh — Signal needs the breathing room; tight padding breaks the editorial restraint.
+- Apply the 80px grid texture overlay to every dark slide (`class="grid-texture"` on the `<section>`). It is the system's fingerprint and should never be removed.
+- Keep the base padding (`--pad-x` 120px, `--pad-y` 96px) — Signal needs the breathing room; tight padding breaks the editorial restraint.
 
 ### Don't
 
@@ -468,29 +438,15 @@ Signal has effectively **no rounded chrome**. Stat tiles, chrome bars, compare p
 - Don't add drop shadows or rounded card chrome. The system is flat-plus-hairline; elevation breaks the editorial frame.
 - Don't put serif type on body or paragraph text. The serif/sans separation is structural — serif leads, sans supports.
 - Don't bold inside body text for emphasis. Use the italic serif gold `<em>` pattern instead — the font switch is the emphasis.
-- Don't round corners on chrome, panels, stat tiles, or image frames. The only round shapes in the system are the donut chart and the 9px timeline dots.
+- Don't round corners on chrome, panels, stat tiles, or image frames. The only round shapes in the system are the donut chart and the timeline dots.
 - Don't introduce a second accent color. Antique gold is the only hot color; adding a second accent dilutes its weight.
 - Don't fill more than half a typical slide with content. The system reads as broken when crowded — restraint is the register.
 - Don't use mono outside metadata roles (label, kicker, chrome, counter, caption note). Mono in body or headline breaks the typographic ladder.
 - Don't omit the 1px hairline beneath chrome or above a stat tile. Hairlines are the system's depth substitute; without them the elements float.
 
-## Responsive Behavior
+## On the Stage
 
-Signal targets a 1920×1080 viewport but is implemented entirely in viewport-relative units (`vw`, `vh`), so it scales fluidly between 1280×720 and 2560×1440 without breakpoints. The 80px grid texture is the only fixed-pixel measurement that persists across viewport changes — it becomes proportionally finer at larger viewports.
-
-### Scaling Behavior
-
-- Display headline scales with viewport: at 1920px, 9.5vw renders as ~182px. At 1280px, ~122px.
-- Body text scales: 1.05vw → ~20px at 1920px, ~13px at 1280px.
-- Padding scales: pad-x 7.5vw → ~144px at 1920px, ~96px at 1280px.
-
-### Presenter Behavior
-
-The deck is JS-driven. Slides advance via the navigation strip (translateX on the deck container), with nav dots and a slide counter fixed at the bottom. Each slide carries `is-active` when current; elements with `[data-anim]` attributes animate in via fade-up, fade-in, reveal-right, reveal-left, or scale-in keyframes with staggered `data-delay` (0–6). Animations are short (0.5–0.85s) and use a sharp `cubic-bezier(0.77, 0, 0.175, 1)` slide ease and a spring-y `cubic-bezier(0.16, 1, 0.3, 1)` entrance ease.
-
-### Print Behavior
-
-There is no dedicated print stylesheet. Static export should render each slide as a sequential page; the deck container's horizontal layout would need to be unwound for print fidelity.
+The deck stage scales, navigates and prints the slides; draw none of this.
 
 ## CJK & International Content
 
@@ -536,8 +492,8 @@ Simplified Chinese family the Theme CSS names.
 - **Statistical numerals at Source Serif 4 600 in gold** remain Latin numerals (the Western-numeral convention for stats is universal in modern editorial design). Don't substitute Chinese numerals (一二三四) — they lose the catalogue-statistical voice.
 - **The em-dash bullet (`—` in mono gold) translates perfectly** — em-dash bullets are equally idiomatic in Chinese typography.
 - **The 80px grid texture, hairline borders, dual surface (navy + cream), gold rules, chapter slides, fullbleed image scrim, chromeless statement layouts** are all glyph-agnostic. The editorial restraint and intelligence-briefing register carry through unaffected.
-- **Line-height on CJK body should open from 1.58–1.72 to 1.75–1.85** — Chinese characters fill their em-box and need additional vertical breathing for readability at the system's body sizes (1.05vw, 1.4vw).
-- **Quote-mark glyph (the 8vw decorative opening quotation)** should switch to a Chinese opening guillemet (「) or curly quote (") — Latin opening-quote glyphs read as alien on Chinese pull-quotes.
+- **Line-height on CJK body should open from 1.58–1.72 to 1.75–1.85** — Chinese characters fill their em-box and need additional vertical breathing for readability at the system's body size (`--size-body`, 30px).
+- **Quote-mark glyph (the decorative opening quotation at `--size-hero`)** should switch to a Chinese opening guillemet (「) or curly quote (") — Latin opening-quote glyphs read as alien on Chinese pull-quotes.
 
 ### Known CJK Gap
 
@@ -552,7 +508,7 @@ The system's most distinctive typographic treatment (roman + italic-gold mid-sen
 5. Any new accent treatment uses `{colors.gold}` — there is no second accent. If a slide needs more visual differentiation, vary the surface (navy vs. cream) rather than adding color.
 6. Any new bullet list uses the em-dash gold mono marker. Adding a different bullet style breaks the system.
 7. Cover, chapter, statement, quote, and end layouts are chromeless. Standard layouts carry chrome and foot. Don't mix — a chromeless statement is correct; a chromed statement reads as a different system.
-8. The 80px grid overlay is part of the dark-surface identity. Any new dark slide should inherit `.slide.dark` so the `::before` overlay applies automatically.
+8. The 80px grid overlay is part of the dark-surface identity. Any new dark slide carries `class="grid-texture"` on its `<section>`.
 9. New layouts should keep the editorial breathing room. If a layout requires content edge-to-edge, reconsider — Signal is a restrained system.
 10. Italic in body text always means font-family switch to Source Serif 4 italic in `{colors.gold}`. Italic DM Sans is not a system primitive.
 
@@ -560,8 +516,7 @@ The system's most distinctive typographic treatment (roman + italic-gold mid-sen
 
 - The four font families load from Google Fonts at runtime. If fonts fail to load (network issues, ad blockers), fallbacks are Georgia (for serif), system-ui (for sans), and Courier-style monospace — the resulting rendering loses much of the editorial character but remains legible.
 - Chinese fallbacks (Noto Serif SC, Noto Sans SC) are wired into every font-family stack but render slightly different metrics from the Latin faces; pure Chinese decks will read slightly tighter.
-- The 80px grid texture is a magic number tied to viewport scale; at very large viewports (>2560px), the grid may begin to feel coarse rather than imperceptible.
-- The slide navigation is JavaScript-driven with hardcoded `transform: translateX(...)` on the deck container. The system depends on this engine; replacing it requires preserving the `is-active` class behavior for animations to fire.
+- The 80px grid texture is drawn at 3% white: on a dim projector it may vanish entirely, which is acceptable for a fingerprint.
 - The `--c-bg-alt`, `--c-bg-light-alt`, and several muted color tokens are defined but used sparingly — they exist as a reserve for adjacent-surface differentiation that the source template uses only occasionally.
 - The pyramid layout uses `color-mix(in srgb, ...)` which requires modern browser support; older browsers may render bands as flat fill rather than tiered.
 - The fullbleed slide gradient is hardcoded to `rgba(15, 20, 36, 0.9)` (close to navy but not parameterized via a token). Changing the navy color requires updating this gradient in parallel.

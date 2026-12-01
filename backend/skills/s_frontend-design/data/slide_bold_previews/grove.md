@@ -10,7 +10,7 @@ Use this small file for title-slide previews only. For final deck generation, re
 ## Selection Metadata
 
 - Slug: `grove`
-- Tagline: Forest-green canvas with cream type, classical Playfair serifs, and a single rust accent.
+- Tagline: Forest-green canvas with cream type, classical Playfair Display serifs, and a single rust accent.
 - Mood: organic, considered, warm, literary, natural
 - Tone: classical, warm, considered, patient
 - Formality: medium-high

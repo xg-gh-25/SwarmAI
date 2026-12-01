@@ -63,7 +63,7 @@
 
 /* Chinese, Japanese and Korean have no case and crowd at Latin tracking and
    leading: drop case and tracking and open the body leading for a CJK deck
-   (<html lang="zh-CN">). This rule outranks a theme's :root, so it holds after it. */
+   (<html lang="zh">, as work.py init writes it for a Chinese title). This rule outranks a theme's :root, so it holds after it. */
 :root:lang(zh), :root:lang(ja), :root:lang(ko) {
     --leading-body: 1.75;
     --tracking-display: 0;
@@ -399,12 +399,17 @@ deck-stage > section[data-layout="metric"] > .breakdown b {
 }
 
 /* cards: 2-4 parallel items of equal weight: a figure, a heading, a sentence, and a last
-   line at the card's foot (an owner, a source), side by side in one row, one column each */
+   line (an owner, a source), side by side in one row, one column each. The row is as tall as
+   its tallest card's content, never the slide's leftover height: a card stretched to that
+   height keeps its text at the top and shows an empty band under it, which reads as a
+   half-empty card. The height the slide has left over stays one empty area between the cards
+   and the slide's foot, where the craft check's fill measures it as the slide's own; a slide
+   whose cards leave too much of it needs more in the cards, not taller boxes. */
 deck-stage .cards {
-    flex: 1;
     display: grid;
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
+    align-content: start;
     gap: var(--gap);
 }
 deck-stage .card {
@@ -418,13 +423,13 @@ deck-stage .card {
 deck-stage .card > :last-child:not(:nth-child(-n+2)) {
     margin-top: auto;
 }
-/* The row of cards is four grid rows and every card spans them. A card of the four parts (a
-   figure first, a heading, a sentence, a last line) lays its parts on those rows: each part
-   lines up across the cards, and a card taller than its text splits the free height above the
-   heading and above the last line instead of leaving one empty band. Any other card stays the
-   flex column above. */
+/* The row of cards is four grid rows, each as tall as the tallest part on it, and every card
+   spans them. A card of the four parts (a figure first, a heading, a sentence, a last line)
+   lays its parts on those rows, so each part lines up across the cards; a card whose part is
+   shorter than its neighbours' keeps only that difference free. Any other card stays the flex
+   column above, as tall as the row. */
 deck-stage .cards {
-    grid-template-rows: auto 1fr auto 1fr;
+    grid-template-rows: repeat(4, auto);
 }
 deck-stage .cards > .card {
     grid-row: span 4;
@@ -433,9 +438,6 @@ deck-stage .cards > .card:has(> .card-figure:first-child):has(> :nth-child(4):la
     display: grid;
     grid-template-rows: subgrid;
     row-gap: calc(var(--gap) / 2);
-}
-deck-stage .cards > .card:has(> .card-figure:first-child):has(> :nth-child(4):last-child) > :nth-child(2) {
-    align-self: end;
 }
 /* the card's figure: the number or fact the card stands for, first in the card */
 deck-stage .card-figure {

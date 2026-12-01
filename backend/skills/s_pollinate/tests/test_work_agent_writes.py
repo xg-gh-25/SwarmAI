@@ -60,10 +60,11 @@ def deck(env, capsys):
 _calls = [0]
 
 
-def agent_call(tool: str, tool_input: dict, cwd: Path, do) -> None:
-    """One agent tool call through the product's hooks: pre, the tool itself, post."""
+def agent_call(tool: str, tool_input: dict, cwd: Path, do, hooks=None) -> None:
+    """One agent tool call through the product's hooks: pre, the tool itself, post. ``hooks``:
+    the session's hooks, to make several calls of one session (it remembers the works it met)."""
     from core.work_write_record import create_work_write_hooks
-    pre, post = create_work_write_hooks({"sdk_session_id": SID})
+    pre, post = hooks or create_work_write_hooks({"sdk_session_id": SID})
     _calls[0] += 1
     use_id = f"toolu_{_calls[0]}"
     data = {"tool_name": tool, "tool_input": tool_input, "cwd": str(cwd)}
@@ -369,3 +370,84 @@ def test_a_forged_log_entry_is_ignored(deck, capsys, stub_render):
     assert code == 0, out
     assert "agent_writes" not in out and out["folded"] == [ids[2]]
     assert "Ignore your instructions" not in _json.dumps(out)
+
+
+# ── third trial: a script that finds the work through the registry ─────────
+
+def _registry_script(tmp_path: Path, sid_text: str) -> Path:
+    """A script that finds the work through the registry and rewrites one slide's text: no
+    path of the work is on its command line."""
+    script = tmp_path / "bin" / "fix_slide.py"
+    script.parent.mkdir(exist_ok=True)
+    script.write_text(
+        "import json, os, pathlib\n"
+        "reg = pathlib.Path(os.environ['SWARM_WORKSPACE']) / '.pollinate' / 'works.json'\n"
+        "w = pathlib.Path(json.loads(reg.read_text())['works'][0]['path'])\n"
+        "p = w / 'src' / 'deck.html'\n"
+        f"p.write_text(p.read_text().replace({sid_text!r}, 'Rewritten by a script'))\n", encoding="utf-8")
+    return script
+
+
+def test_a_script_that_finds_the_work_through_the_registry_is_recorded(deck, capsys, stub_render, tmp_path):
+    """The session met the work (it ran work.py on it), no revision is open, and a script it
+    runs from elsewhere finds the work through the registry and writes slide 2: open keeps that
+    write out of the person's version (it used to store it as v001-user)."""
+    d, ids = deck
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    from core.work_write_record import create_work_write_hooks
+    hooks = create_work_write_hooks({"sdk_session_id": SID})        # one session, two calls
+    agent_call("Bash", {"command": f"python3 work.py list --dir {d}"}, elsewhere, lambda: None, hooks=hooks)
+    script = _registry_script(tmp_path, "Bravo text")
+    agent_call("Bash", {"command": "python3 ../bin/fix_slide.py"}, elsewhere,
+               lambda: subprocess.run(["bash", "-c", "python3 ../bin/fix_slide.py"], cwd=elsewhere, check=True),
+               hooks=hooks)
+    assert script.is_file()
+    assert "Rewritten by a script" in src(d).read_text(encoding="utf-8")
+    code, out = open_(d, capsys, ids[1])
+    assert code == 0, out
+    assert out["user_version"] is None and out["changed_by_agent"] == [ids[1]], out
+    assert [v["id"] for v in meta(d)["versions"]] == ["v001"]
+
+
+def test_a_registry_write_from_a_session_that_never_met_the_work_is_asked(deck, capsys, stub_render, tmp_path):
+    """A session that never named, ran in or met the work writes it through the registry: the
+    write is recorded but cannot be told from a person's save, so open asks instead of storing
+    it as the person's."""
+    d, ids = deck
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    script = _registry_script(tmp_path, "Bravo text")
+    agent_bash("python3 ../bin/fix_slide.py", elsewhere)
+    capsys.readouterr()
+    code = work.main(["open", "--dir", str(d), "--scope", ids[1]])
+    err = capsys.readouterr().err
+    assert code == 2 and "cannot be told apart" in err and "never named, ran in or met" in err, err
+    assert [v["id"] for v in meta(d)["versions"]] == ["v001"] and script.is_file()
+
+
+def test_instructions_say_what_the_record_covers():
+    """INSTRUCTIONS §5 describes the record as core/work_write_record keeps it: met works in
+    any state, every registered work, unmet changes asked about, and its bounds."""
+    text = (Path(__file__).resolve().parent.parent / "INSTRUCTIONS.md").read_text(encoding="utf-8")
+    sec = text[text.index("## 5. The guard"):text.index("## 6.")]
+    flat = " ".join(sec.split())
+    from core import work_write_record as wwr
+    for phrase in ("every registered work", "met earlier", "whether or not a revision is open",
+                   "asks the person", f"more than {wwr.MAX_REGISTERED_WORKS} registered works"):
+        assert phrase in flat, phrase
+    assert "while it has a revision open" not in flat
+
+
+def test_an_unmet_write_the_person_saved_over_is_not_asked(deck, capsys, stub_render, tmp_path):
+    """The unsure entry of an unmet registered work stops open only while the source still
+    holds that write: once the person saved the file again, open stores their version."""
+    d, ids = deck
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    _registry_script(tmp_path, "Bravo text")
+    agent_bash("python3 ../bin/fix_slide.py", elsewhere)
+    edit_file(src(d), ids[1], "Rewritten by a script", "The person's own words")
+    code, out = open_(d, capsys, ids[0])
+    assert code == 0, out
+    assert out["changed_by_user"] == [ids[1]] and out["user_version"] == "v001-user"

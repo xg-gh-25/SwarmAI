@@ -2,6 +2,12 @@
 with its Theme CSS.
 
 Reads the real systems/<id>/design.md files (no network, no browser):
+  - every component a design.md names (a front-matter component id, {components.x}, or a class
+    the prose writes as `.x`) has a rule for its class in the Theme CSS or in viewport-base.css,
+    so a design.md never describes a component an agent then finds unstyled;
+  - the prose gives sizes on the stage: no vw, vh, vmin, vmax, rem or clamp(), every px value
+    is one the Theme CSS or viewport-base.css sets, and a `--size-x` it gives with a px value
+    gives that variable's value;
   - a component the prose requires (named in a sentence that says every / always / any new /
     must / non-optional / required / don't omit) has a rule for its class in the Theme CSS, so
     an agent that follows the prose finds the class styled;
@@ -120,6 +126,103 @@ def test_required_components_have_css(slug):
     missing = {n: s for n, s in req.items() if n not in classes and n not in DECK_MACHINERY}
     assert not missing, (f"{slug}: the prose requires components its Theme CSS has no rule for:\n"
                          + "\n".join(f"  .{n}: {s[:160]}" for n, s in sorted(missing.items())))
+
+
+# ---------- every component a design.md names has CSS ----------
+
+BASE_CSS = (SKILL / "templates" / "html-deck" / "shared" / "viewport-base.css").read_text(encoding="utf-8")
+
+
+def _prose(text: str) -> str:
+    """The prose of a design.md: everything but its front matter and its code blocks."""
+    body = text.split("\n---", 1)[1] if text.startswith("---") else text
+    return re.sub(r"^```.*?^```", "", body, flags=re.M | re.S)
+
+
+def named_components(text: str) -> dict:
+    """{component: where it is named} for a design.md: each front-matter component id, each
+    {components.x} and each class the prose writes as `.x`."""
+    found = {name: "front matter components" for name in (_front_matter(text).get("components") or {})}
+    prose = _prose(text)
+    for name in re.findall(r"\{components\.([a-z0-9-]+)\}", prose):
+        found.setdefault(name, f"{{components.{name}}} in the prose")
+    for name in re.findall(r"`\.([a-z][a-z0-9-]*)", prose):
+        found.setdefault(name, f"`.{name}` in the prose")
+    return found
+
+
+def unstyled_components(text: str) -> dict:
+    classes = css_classes(_theme_match(text).group(1)) | css_classes(BASE_CSS)
+    return {n: w for n, w in named_components(text).items() if n not in classes and n not in DECK_MACHINERY}
+
+
+def test_named_component_detector():
+    """Every form a design.md names a component in counts, with or without a requirement word;
+    a class inside a code block is not a mention, and a class viewport-base.css styles is styled."""
+    text = ("---\nname: x\ncomponents:\n  cover-dots: {}\n  bar-fill: {}\n  nav-btn: {}\n---\n\n"
+            "## Theme CSS\n\n```css\n:root { --x: 1px; }\ndeck-stage .bar-fill { width: 1px; }\n```\n\n"
+            "The quiet {components.closing-circles} sit behind the title.\n"
+            "A `.detail-block` holds a list; a `.card` holds the rest.\n"
+            "```css\n.in-code { }\n```\n")
+    assert sorted(unstyled_components(text)) == ["closing-circles", "cover-dots", "detail-block"]
+
+
+@pytest.mark.parametrize("slug", SYSTEMS)
+def test_named_components_have_css(slug):
+    missing = unstyled_components(_design(slug))
+    assert not missing, (f"{slug}: the design.md names components its Theme CSS has no rule for "
+                         "(add the rule or drop the component):\n"
+                         + "\n".join(f"  .{n} ({w})" for n, w in sorted(missing.items())))
+
+
+# ---------- the prose's sizes are the Theme CSS's ----------
+
+PX = re.compile(r"(?<![\w.#])(\d+(?:\.\d+)?)px\b")
+# a range written with its unit once (13.6-16.8px): both ends are sizes
+PX_RANGE = re.compile(r"(?<![\w.#])(\d+(?:\.\d+)?)\s*[-\u2013\u2014]\s*\d+(?:\.\d+)?px\b")
+PROSE_VIEWPORT = re.compile(r"\d+(?:\.\d+)?\s*(?:vw|vh|vmin|vmax|rem)\b|clamp\(")
+SIZE_VAR_PX = re.compile(r"`(--size-[a-z]+)`[^`|\n]{0,12}?(\d+(?:\.\d+)?)px")
+
+
+def _px_values(css: str) -> set:
+    return {float(v) for v in PX.findall(_uncomment(css))}
+
+
+def prose_size_problems(text: str) -> list:
+    css = _theme_match(text).group(1)
+    allowed = _px_values(css) | _px_values(BASE_CSS)
+    prose = _prose(text)
+    out = [f"{m.group(0)!r} is not a stage size" for m in PROSE_VIEWPORT.finditer(prose)]
+    out += [f"{v}px is a size its Theme CSS does not set" for v in PX.findall(prose) + PX_RANGE.findall(prose)
+            if float(v) not in allowed]
+    variables = dict(re.findall(r"(--size-[a-z]+)\s*:\s*(\d+(?:\.\d+)?)px", _uncomment(css)))
+    variables = {**dict(re.findall(r"(--size-[a-z]+)\s*:\s*(\d+(?:\.\d+)?)px", _uncomment(BASE_CSS))),
+                 **variables}
+    for var, v in SIZE_VAR_PX.findall(prose):
+        if var in variables and float(variables[var]) != float(v):
+            out.append(f"`{var}` is given as {v}px; the Theme CSS sets {variables[var]}px")
+    return out
+
+
+def test_prose_size_check_flags_viewport_and_foreign_px():
+    """The check itself, on the trial's blue-professional prose: a clamp range in px, a vw
+    padding and a `--size-body` with a size the CSS does not set are refused; a px the CSS sets is not."""
+    text = ("---\nname: x\n---\n\n## Theme CSS\n\n```css\n:root { --size-body: 30px; }\n"
+            "deck-stage .card { border: 1.5px solid red; }\n```\n\n"
+            "Body uses Inter at 13.6-16.8px clamp. Slide padding is 3.5vw. Use `clamp()`.\n"
+            "Body is `--size-body` (28px). Cards carry a 1.5px border; body text is `--size-body` (30px).\n")
+    problems = prose_size_problems(text)
+    assert len(problems) == 6, problems
+    assert any("13.6px" in p for p in problems) and any("16.8px" in p for p in problems)
+    assert any("3.5vw" in p for p in problems) and any("clamp(" in p for p in problems)
+    assert any("28px" in p and "30px" in p for p in problems)
+
+
+@pytest.mark.parametrize("slug", SYSTEMS)
+def test_prose_sizes_agree_with_theme(slug):
+    problems = prose_size_problems(_design(slug))
+    assert not problems, (f"{slug}: the prose gives sizes its Theme CSS does not ({len(problems)}):\n  "
+                          + "\n  ".join(dict.fromkeys(problems)))
 
 
 # ---------- the front matter's sizes agree with the Theme CSS ----------

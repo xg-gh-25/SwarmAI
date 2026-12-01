@@ -106,17 +106,9 @@ typography:
 spacing:
   rule-short: "36px"
 
-motion:
-  ease-slide: "cubic-bezier(0.77, 0, 0.175, 1)"
-  dur-slide: "0.9s"
-  ease-enter: "cubic-bezier(0.16, 1, 0.3, 1)"
-  dur-enter: "0.7s"
-  stagger-delays: "0 / 0.08s / 0.18s / 0.3s / 0.44s / 0.6s / 0.78s"
-
-
 components:
   slide-chrome:
-    description: "Thin top bar separating slide content from the page edge. A flex space-between row holding mono label text on each side, separated below by a 1px hairline in {colors.border} (or {colors.border-light} on light slides). Pads with {spacing.gap-sm} above the rule, then {spacing.gap-md} below before content starts."
+    description: "Thin top bar separating slide content from the page edge. A flex space-between row holding mono label text on each side, separated below by a 1px hairline in {colors.border} (or {colors.border-light} on light slides), 16px under the labels; the slide's gap follows before content starts."
     border: "1px solid {colors.border}"
     typography: "{typography.label}"
   slide-foot:
@@ -124,7 +116,7 @@ components:
     border: "1px solid {colors.border}"
     typography: "{typography.label}"
   grove-num:
-    description: "Massive serif digit placed in the background at very low opacity (6%) as compositional texture. Sits absolutely at right: {spacing.pad-x}, bottom: -0.15em, with pointer-events disabled. The system's signature wallpaper element on chapter and section moments."
+    description: "Massive serif digit placed in the background at very low opacity (6%) as compositional texture. Sits absolutely at the slide's right padding and bottom edge, with pointer-events disabled. The system's signature wallpaper element on chapter and section moments."
     color: "{colors.watermark-dark} on dark / {colors.watermark-light} on light"
   grove-stat:
     description: "Stat card: large Playfair value in {colors.accent}, mono uppercase label beneath, 1px border-bottom hairline. No background fill — the card is defined by the rule and the type ratio alone."
@@ -153,24 +145,11 @@ components:
   chapter-num:
     typography: "{typography.chapter-num}"
     color: "{colors.accent}"
-    marginBottom: "{spacing.gap-md}"
+    marginBottom: "30px"
   quote-mark:
     typography: "{typography.quote-mark}"
     color: "{colors.accent}"
     description: "Massive Playfair opening-quote glyph in coral, placed above the italic quote body."
-  img-placeholder:
-    background: "{colors.bg-alt} on dark / {colors.border-light} on light"
-    color: "{colors.fg-3} on dark / {colors.fg-light-3} on light"
-    typography: "{typography.label}"
-    description: "Image-region marker — solid darker-than-background fill with a mono caption stating the placeholder text. Use this in place of <img> until a real image is available."
-  nav-dots:
-    position: "fixed"
-    placement: "bottom: 24px, horizontally centered"
-    dotSize: "5px"
-    dotBackground: "rgba(255, 255, 255, 0.22)"
-    activeBackground: "rgba(255, 255, 255, 0.8)"
-    activeTransform: "scale(1.4)"
-    description: "Small white dots at the bottom of the viewport indicating slide position. The fixed counter (#slide-counter) is intentionally disabled — the slide-foot already shows NN / TT."
 ---
 
 ## On the deck stage
@@ -182,9 +161,8 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+The rest of this document describes the source template the system was drawn from. Every
+size in this document is a stage pixel the Theme CSS sets. Navigation, slide transitions, progress bars,
 nav buttons and keyboard hints it describes belong to that source template: the deck stage
 navigates, so do not draw them on slides. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
@@ -258,6 +236,14 @@ deck-stage > section.light .grove-num { color: var(--c-watermark-light); }
 deck-stage .bullet-list { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 16px; }
 deck-stage .bullet-list > li { display: grid; grid-template-columns: 2em 1fr; }
 deck-stage .bullet-list > li::before { content: "\2014"; font-family: var(--font-label); color: var(--accent); }
+/* an <em> in a serif headline or quote turns italic coral */
+deck-stage :is(h1, h2, h3, .quote) em { font-style: italic; color: var(--accent); }
+/* the kicker -> coral rule -> headline triad, the full-width divider, the quote mark, the stat card */
+deck-stage .kicker { font-family: var(--font-label); font-size: var(--size-label); font-weight: 400; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); }
+deck-stage .rule-coral { width: 36px; height: 1px; background-color: var(--c-accent); }
+deck-stage .rule-full { border-top: 1px solid var(--rule); }
+deck-stage .quote-mark { font-family: var(--font-display); font-size: var(--size-display); line-height: 0.6; color: var(--accent); }
+deck-stage .grove-stat { display: flex; flex-direction: column; gap: 16px; padding-bottom: var(--gap); border-bottom: 1px solid var(--rule); }
 ```
 
 
@@ -276,9 +262,9 @@ The palette is a tight two-surface system with one accent. Dark slides use `{col
 
 Depth is **flat and air-based**. There are no drop shadows, no gradients, no blur, no glow. The only "depth" devices are 1px hairline borders (the chrome bars, the stat-card divider, the compare-panel separator) and the watermark numeral at 6% opacity. The whole system reads as printed ink on linen paper, not as a digital surface.
 
-The system carries a built-in **motion vocabulary**: slide-to-slide transitions use a sharp `cubic-bezier(0.77, 0, 0.175, 1)` pan at 0.9s; element entrances stagger via `[data-anim]` and `[data-delay]` attributes (fade-up / fade-in / reveal-right / reveal-left / scale-in) with a spring-y `cubic-bezier(0.16, 1, 0.3, 1)` curve at 0.7s and delays of 0 / 0.08 / 0.18 / 0.3 / 0.44 / 0.6 / 0.78s. Animation is part of the system identity; new slides should use the animation attribute stack rather than authoring custom transitions.
+Grove draws no motion of its own: the deck stage shows one slide at a time, and every element is present when its slide appears.
 
-**Density philosophy: sparse and breathing.** Grove reads as elegant when slides are quiet — one headline, one supporting paragraph, three stats in a row, two columns of text-and-image. The 8vw horizontal and 6.5vh vertical padding is generous by design. A slide that crowds 6 elements into the canvas breaks the system; a slide with one headline, one lede, and one accent rule reads as authoritative. Reach for fewer, larger elements. The system rewards silence around the type, not density of content.
+**Density philosophy: sparse and breathing.** Grove reads as elegant when slides are quiet — one headline, one supporting paragraph, three stats in a row, two columns of text-and-image. The stage padding (120px at the sides, 96px top and bottom) is generous by design. A slide that crowds 6 elements into the canvas breaks the system; a slide with one headline, one lede, and one accent rule reads as authoritative. Reach for fewer, larger elements. The system rewards silence around the type, not density of content.
 
 **Key Characteristics:**
 - Playfair Display at weight 400 — never bold — for every serif moment. Italic in `{colors.accent}` is the headline accent.
@@ -288,23 +274,22 @@ The system carries a built-in **motion vocabulary**: slide-to-slide transitions 
 - One accent color: `{colors.accent}` terracotta coral. Used only for italic headline emphasis, the 36px coral rule, em-dash bullets, stat figures, chapter ordinals, and the quote mark.
 - 1px hairline borders only (`{colors.border}` on dark, `{colors.border-light}` on light). No thick borders, no shadows, no gradients.
 - Em-dash glyph rendered in JetBrains Mono coral is the system's universal bullet.
-- A massive serif watermark numeral (`{components.grove-num}` at 18vw, 6% opacity) sits in the bottom-right corner of chapter and section slides as compositional texture.
-- A staggered fade / reveal animation system (`[data-anim]` + `[data-delay]`) is built-in; new content should use it rather than appearing without entrance.
+- A massive serif watermark numeral (`{components.grove-num}` at 346px, 6% opacity) sits in the bottom-right corner of chapter and section slides as compositional texture.
 
 ## Colors
 
 ### Palette
 - **BG / Deep Forest** (`{colors.bg}` — #192b1b): The dominant dark canvas. A deep, considered forest green — grounded, editorial, the Grove base. The default slide background.
-- **BG Alt** (`{colors.bg-alt}` — #1e3221): A slightly lighter forest green for secondary dark surfaces. Used as the `{components.img-placeholder}` fill on dark slides, where it reads as a tonal step up from the canvas without leaving the green family.
+- **BG Alt** (`{colors.bg-alt}` — #1e3221): A slightly lighter forest green for secondary dark surfaces. Used as the fill of a secondary dark panel, where it reads as a tonal step up from the canvas without leaving the green family.
 - **BG Light / Parchment** (`{colors.bg-light}` — #e8e4d6): The warm parchment surface used on light slides. Reads as good-quality paper stock, not as digital white.
 - **BG Light Alt** (`{colors.bg-light-alt}` — #dedad0): A slightly cooler parchment for secondary light surfaces. Available for tonal separation between adjacent light regions.
 - **FG / Warm Cream** (`{colors.fg}` — #d4cfbf): Primary text color on dark surfaces. Warm cream — never pure white. The off-white temperature is essential to the printed-ink feel.
 - **FG-2** (`{colors.fg-2}` — rgba(212,207,191,0.6)): Secondary / muted text on dark. Used for ledes, captions, and supporting copy that needs to recede from primary.
-- **FG-3** (`{colors.fg-3}` — rgba(212,207,191,0.32)): Tertiary / hint text on dark. Near-invisible — used for image-placeholder captions and the faintest metadata.
+- **FG-3** (`{colors.fg-3}` — rgba(212,207,191,0.32)): Tertiary / hint text on dark. Near-invisible — used for the faintest metadata.
 - **FG Light** (`{colors.fg-light}` — #192b1b): Primary text on light surfaces. **Shares its hex with `{colors.bg}`** — the deep forest green is used both as the dark canvas and as the dark text-on-light color. This is the system's primary surface-text inversion device.
 - **FG Light 2** (`{colors.fg-light-2}` — rgba(25,43,27,0.58)): Secondary muted text on light.
 - **FG Light 3** (`{colors.fg-light-3}` — rgba(25,43,27,0.33)): Tertiary text on light.
-- **Accent / Terracotta Coral** (`{colors.accent}` — #c8524a): The single warm note. Used sparingly: italic emphasis inside headlines, the 36px coral rule under a kicker, the em-dash bullet, the stat figure, the chapter ordinal, the opening quote mark, and nav-dot active state. Never used as a surface fill, never used for body paragraphs.
+- **Accent / Terracotta Coral** (`{colors.accent}` — #c8524a): The single warm note. Used sparingly: italic emphasis inside headlines, the 36px coral rule under a kicker, the em-dash bullet, the stat figure, the chapter ordinal, and the opening quote mark. Never used as a surface fill, never used for body paragraphs.
 - **Border** (`{colors.border}` — rgba(212,207,191,0.12)): Hairline divider on dark slides. 12% cream — visible as a structural line but never loud.
 - **Border Light** (`{colors.border-light}` — rgba(25,43,27,0.14)): Hairline divider on light slides. 14% forest green.
 
@@ -312,7 +297,7 @@ The system carries a built-in **motion vocabulary**: slide-to-slide transitions 
 - **Default slide background**: `{colors.bg}` (deep forest green) for the deck's dominant tonal register. Reach for `{colors.bg-light}` (parchment) when the content wants a literal "page" feel — typically for quote slides, lighter chapters, or contrast.
 - **Default primary text color on dark surface**: `{colors.fg}` (warm cream).
 - **Default primary text color on light surface**: `{colors.fg-light}` (deep forest green — same hex as the dark surface).
-- **Default secondary / muted text**: `{colors.fg-2}` on dark, `{colors.fg-light-2}` on light. Use the `.muted` utility class.
+- **Default secondary / muted text**: `{colors.fg-2}` on dark, `{colors.fg-light-2}` on light. Set it with `color: var(--ink-muted)`, which follows the surface.
 - **Default headline color**: matches the surface's primary text color. Headlines never appear in coral except for the italic `<em>` accent inside them.
 - **Default body color**: matches the surface's primary text color.
 - **Default border color**: `{colors.border}` on dark, `{colors.border-light}` on light — both at 1px solid hairline weight.
@@ -337,43 +322,44 @@ The four-family stack is strict by role: Playfair for every serif moment (displa
 
 | Token | Size | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.grove-num}` | 18vw | Playfair | 400 | Watermark ordinal numeral, 6% opacity, absolute bottom-right |
-| `{typography.display}` | 10vw | Playfair | 400 | Cover hero title |
-| `{typography.quote-mark}` | 8vw | Playfair | 400 | Opening quotation glyph |
-| `{typography.h1}` | 5.5vw | Playfair | 400 | Chapter title, statement headline |
-| `{typography.stat-value}` | 4.5vw | Playfair | 400 / coral | Stat-card numeric value |
-| `{typography.h2}` | 3.2vw | Playfair | 400 | Routine slide headline |
-| `{typography.quote-text}` | 3.2vw | Playfair | 400 italic | Quote body |
-| `{typography.h3}` | 2vw | Playfair | 400 | Sub-headline, compare-panel title |
-| `{typography.lead}` | 1.45vw | Jost | 300 | Lead paragraph |
-| `{typography.body-list-emph}` | max(1.4vw, 17px) | Jost | 300 | List-slide body / bullets — emphasized for legibility |
-| `{typography.body}` | 1.05vw | Jost | 300 | Standard body paragraph |
-| `{typography.caption}` | 0.82vw | Jost | 300 | Captions, footnotes, chart sources |
-| `{typography.label}` | 0.7vw | JetBrains Mono | 300 / 0.12em | Chrome label, mono metadata |
-| `{typography.kicker}` | 0.7vw | JetBrains Mono | 300 / 0.14em / UPPER | Eyebrow above a headline |
-| `{typography.chapter-num}` | 0.7vw | JetBrains Mono | 300 / 0.2em / UPPER | Chapter ordinal label |
-| `{typography.stat-label}` | 0.7vw | JetBrains Mono | 300 / 0.12em / UPPER | Mono label beneath a stat figure |
+| `{typography.grove-num}` | 346px (`.grove-num`) | Playfair | 400 | Watermark ordinal numeral, 6% opacity, absolute bottom-right |
+| `{typography.display}` | `--size-display` (160px) | Playfair | 400 | Cover hero title |
+| `{typography.quote-mark}` | `--size-display` (160px) | Playfair | 400 | Opening quotation glyph (`.quote-mark`) |
+| `{typography.h1}` | `--size-display` (160px) | Playfair | 400 | Chapter title |
+| `{typography.h1-statement}` | `--size-title` (88px) | Playfair | 400 | Statement headline |
+| `{typography.stat-value}` | 96px (`.stat`) | Playfair | 400 / coral | Stat-card numeric value |
+| `{typography.h2}` | `--size-title` (88px) | Playfair | 400 | Routine slide headline |
+| `{typography.quote-text}` | 64px (`.quote`) | Playfair | 400 italic | Quote body |
+| `{typography.h3}` | `--size-subtitle` (44px) | Playfair | 400 | Sub-headline, compare-panel title |
+| `{typography.lead}` | `--size-subtitle` (44px) (`.lead`) | Jost | 300 | Lead paragraph |
+| `{typography.body-list-emph}` | `--size-body` (30px) | Jost | 300 | List-slide body / bullets |
+| `{typography.body}` | `--size-body` (30px) | Jost | 300 | Standard body paragraph |
+| `{typography.caption}` | `--size-caption` (24px) | Jost | 300 | Captions, footnotes, chart sources |
+| `{typography.label}` | `--size-label` (24px) | JetBrains Mono | 300 / 0.12em | Chrome label, mono metadata |
+| `{typography.kicker}` | `--size-label` (24px) | JetBrains Mono | 300 / 0.14em / UPPER | Eyebrow above a headline (`.kicker`) |
+| `{typography.chapter-num}` | `--size-label` (24px) | JetBrains Mono | 300 / 0.2em / UPPER | Chapter ordinal label (`.chapter-num`) |
+| `{typography.stat-label}` | `--size-label` (24px) | JetBrains Mono | 300 / 0.12em / UPPER | Mono label beneath a stat figure |
 
 ### Defaults
-- **Default size for a routine slide headline**: `{typography.h2}` (3.2vw).
-- **Default size for a chapter or statement headline**: `{typography.h1}` (5.5vw). For statement-class moments specifically, use `{typography.h1-statement}` which caps at `min(4.5vw, 7.5vh, 88px)` to prevent overflow on short viewports.
-- **Default size for a cover hero title**: `{typography.display}` (10vw).
-- **Default size for a body paragraph**: `{typography.body}` (1.05vw) in Jost weight 300.
-- **Default size for a lede / introductory paragraph**: `{typography.lead}` (1.45vw).
-- **Default size for a kicker / eyebrow**: `{typography.kicker}` (0.7vw) in JetBrains Mono uppercase 0.14em with `{colors.accent}` color.
-- **Default size for a stat-card figure**: `{typography.stat-value}` (4.5vw) in Playfair coral.
+- **Default size for a routine slide headline**: `--size-title` (88px).
+- **Default size for a chapter headline**: `--size-display` (160px). A statement headline uses `--size-title` (88px).
+- **Default size for a cover hero title**: `--size-display` (160px).
+- **Default size for a body paragraph**: `--size-body` (30px) in Jost weight 300.
+- **Default size for a lede / introductory paragraph**: `.lead`, at `--size-subtitle` (44px).
+- **Default size for a kicker / eyebrow**: `--size-label` (24px) in JetBrains Mono uppercase 0.14em with `{colors.accent}` color (`.kicker`).
+- **Default size for a stat-card figure**: the `.stat` value, 96px in Playfair coral.
 - **Default weight for every serif element**: 400.
 - **Default weight for every body / Jost element**: 300.
 - **Default weight for every mono / JetBrains element**: 300.
 
-When the body text on a list-style slide reads too small at 1.05vw on typical laptop viewports, the system bumps it to `{typography.body-list-emph}` (max of 1.4vw or 17px). Reach for the emphasized size whenever a slide's primary content moment is a body paragraph or bulleted list — the default 1.05vw is calibrated for projector viewing, not laptop reading.
+Body paragraphs and bullets on a list-style slide stay at `--size-body` (30px) like every other paragraph; the stage needs no larger list size.
 
 ### Signature Treatments
 These treatments are **non-optional whenever the corresponding element type is used**:
 
 - **Every Playfair element runs at weight 400.** Bold serif (weight 700) is not used anywhere in the system. This is the system's most important typographic rule.
-- **An `<em>` tag inside any Playfair headline (h1, h2, h3, or quote) renders as italic in `{colors.accent}` coral.** This is the signature Grove accent — the way you add emphasis to a headline is to italicize a word in coral. The em-style switch is automatic via CSS.
-- **The opening quote mark on a quote slide is rendered as a massive Playfair glyph at 8vw in `{colors.accent}` coral.** A quote without the oversized coral quote-mark is broken.
+- **An `<em>` tag inside any Playfair headline (h1, h2, h3, or quote) renders as italic in `{colors.accent}` coral.** This is the signature Grove accent — the way you add emphasis to a headline is to italicize a word in coral. The em-style switch is automatic via the Theme CSS.
+- **The opening quote mark on a quote slide is rendered as a massive Playfair glyph (`.quote-mark`, at `--size-display` 160px) in `{colors.accent}` coral.** A quote without the oversized coral quote-mark is broken.
 - **The quote body is always italic.** Roman-style quote text is not in the system.
 - **Every kicker / chapter-num / footline / label / caption is JetBrains Mono uppercase with at least 0.12em letter-spacing.** Mono in sentence case or without tracking reads as code, not chrome.
 - **Bullet glyphs are em-dashes (`—`) rendered in JetBrains Mono `{colors.accent}` coral.** Never bullets (`•`), never hyphens (`-`), never asterisks. The em-dash is the system's bullet language.
@@ -382,31 +368,28 @@ These treatments are **non-optional whenever the corresponding element type is u
 ### Typography Principles
 The Playfair-400 / Jost-300 / JetBrains-Mono-300 weight commitment is the system's voice. Switching any of those weights breaks the editorial register. There is no weight ladder — each face has exactly one weight.
 
-Italics are reserved for two specific roles: the coral accent inside headlines (via `<em>`) and the quote body. Italic body paragraphs are not used. Underline is not used. Emphasis in body text is communicated by the `.accent` color utility (changes color to coral), not by italic or bold.
+Italics are reserved for two specific roles: the coral accent inside headlines (via `<em>`) and the quote body. Italic body paragraphs are not used. Underline is not used. Emphasis in body text is communicated by coral colour (`color: var(--accent)` on the word), not by italic or bold.
 
 ## Layout
 
 ### Canvas System
-The system targets a fluid viewport — each `.slide` is `100vw × 100vh` with `padding: {spacing.pad-y} {spacing.pad-x}` (6.5vh / 8vw). Slides sit side-by-side in a horizontal `#deck` flex strip and translate via `transform: translateX(...)` with the `{motion.dur-slide}` / `{motion.ease-slide}` transition. Only one slide is `is-active` at a time; non-active slides hold their content invisible (`[data-anim]` is `opacity: 0`) until the active class triggers the entrance animations.
+The system targets the fixed 1920×1080 deck stage.
 
 ### Padding Scale
 | Token | Value | Use |
 |---|---|---|
-| `{spacing.pad-x}` | 8vw | Horizontal slide padding |
-| `{spacing.pad-y}` | 6.5vh | Vertical slide padding |
-| `{spacing.pad-quote-x}` | 8.8vw | Slightly wider horizontal padding on quote slides |
-| `{spacing.pad-quote-y}` | 7.8vh | Slightly taller vertical padding on quote slides |
-| `{spacing.gap-lg}` | 4.5vh | Between major content sections |
-| `{spacing.gap-md}` | 2.8vh | Between related elements |
-| `{spacing.gap-sm}` | 1.4vh | Between tightly coupled elements |
+| `--pad-x` | 120px | Horizontal slide padding |
+| `--pad-y` | 96px | Vertical slide padding |
+| `--gap` | 32px | Between a slide's blocks |
+| bullet gap | 16px | Between the items of a `.bullet-list` and the parts of a `.grove-stat` |
 
 ### Chrome Anatomy
-Every content slide carries a **slide-chrome** at the top — a thin flex space-between row holding two mono labels separated below by a 1px hairline border — and a **slide-foot** at the bottom — a matching row with section name + "NN / TT" counter, separated above by a matching hairline.
+Every content slide carries a **slide-chrome** at the top — a thin flex space-between row holding two mono labels separated below by a 1px hairline border — and a **slide-foot** at the bottom — a matching row with section name + the slide counter, separated above by a matching hairline.
 
 The chrome and foot are hidden on cover, chapter, quote, and end slides — those are the deck's chromeless emotional moments. Every other slide carries the frame.
 
 ### Border-Radius
-**Zero structural radius.** No rounded cards, no rounded buttons, no rounded image placeholders. The only round shapes in the system are the 5px nav-dots (50% radius — fully circular) at the bottom of the viewport.
+**Zero radius.** No rounded cards, no rounded buttons, no rounded image panels.
 
 ## Depth and Elevation
 
@@ -420,7 +403,7 @@ The system uses **zero box-shadow, zero text-shadow, zero blur, zero gradient**.
 The absence of shadow is itself the elevation language. Adding `box-shadow: 0 4px 12px rgba(0,0,0,0.1)` shatters the printed-ink feel.
 
 ### Watermark Numeral
-The `{components.grove-num}` element is a Playfair digit at 18vw / 6% opacity, positioned absolutely at `right: {spacing.pad-x}, bottom: -0.15em`. It reads as a faint background texture, never as content. Use it on chapter / section / statement slides where the empty bottom-right would otherwise feel un-anchored. It is part of the depth language even though it appears as a decorative element.
+The `{components.grove-num}` element is a Playfair digit at 346px in the 6% watermark colour, positioned absolutely at the slide's right padding (`--pad-x`, 120px) and bottom edge. It reads as a faint background texture, never as content. Use it on chapter / section / statement slides where the empty bottom-right would otherwise feel un-anchored. It is part of the depth language even though it appears as a decorative element.
 
 ## Shapes and Treatment
 
@@ -447,15 +430,11 @@ Borders are never thicker than 1px. Never dashed, never dotted. The 1px hairline
 
 **Em-Dash Bullet** (`{components.bullet-list}`) — A two-column grid list (2em / 1fr) where the bullet is a coral em-dash glyph rendered in JetBrains Mono. Never use a true bullet (`•`); always the em-dash.
 
-**Grove Stat** (`{components.grove-stat}`) — A vertical stack: large Playfair coral value (4.5vw) on top, mono uppercase label beneath, 1px border-bottom hairline. No background fill — the card is defined by the rule + the type, not by a containing box.
+**Grove Stat** (`{components.grove-stat}`) — A vertical stack: large Playfair coral value (the `.stat`, 96px) on top, mono uppercase label beneath, 1px border-bottom hairline. No background fill — the card is defined by the rule + the type, not by a containing box.
 
-**Quote Mark** (`{components.quote-mark}`) — Massive Playfair opening-quote glyph at 8vw in coral, placed above the italic quote body. Always present on a quote slide.
+**Quote Mark** (`{components.quote-mark}`) — Massive Playfair opening-quote glyph at `--size-display` (160px) in coral, placed above the italic quote body. Always present on a quote slide.
 
-**Watermark Numeral** (`{components.grove-num}`) — Playfair digit at 18vw / 6% opacity in the bottom-right corner. Compositional texture only, never UI.
-
-**Image Placeholder** (`{components.img-placeholder}`) — A solid `{colors.bg-alt}` (on dark) or `{colors.border-light}` (on light) fill marking where a real `<img>` will go. Holds a mono caption like "[ image ]" in `{colors.fg-3}`.
-
-**Nav Dots** (`{components.nav-dots}`) — Fixed 5px circular dots at the bottom of the viewport indicating slide position. Inactive: 22% white. Active: 80% white at 1.4× scale.
+**Watermark Numeral** (`{components.grove-num}`) — Playfair digit at 346px / 6% opacity in the bottom-right corner. Compositional texture only, never UI.
 
 ## Do's and Don'ts
 
@@ -468,7 +447,6 @@ Borders are never thicker than 1px. Never dashed, never dotted. The 1px hairline
 - Pair the kicker with the 36px coral rule as a single compositional unit above the slide's primary headline.
 - Use the em-dash glyph (`—`) in coral as the universal bullet. Never use round bullets or hyphens.
 - Apply the `{components.grove-num}` watermark numeral to chapter and section-opener slides — the bottom-right corner needs that anchor.
-- Use the built-in `[data-anim]` + `[data-delay]` animation stack (fade-up / fade-in / reveal-right / reveal-left / scale-in, with delays 0–6) for every new content element. Animation is part of the system identity, not optional polish.
 - Keep slides spacious — one headline + one supporting paragraph + one accent rule is the rhythm. Reach for fewer elements at larger sizes.
 
 ### Don't
@@ -477,7 +455,7 @@ Borders are never thicker than 1px. Never dashed, never dotted. The 1px hairline
 - Don't use coral as a surface fill or for body paragraphs. Coral is the accent voice: italic emphasis, kicker, rule, em-dash bullet, stat figure, quote mark, chapter ordinal. That's the entire coral vocabulary.
 - Don't use box-shadow, gradient, blur, or any rgba shadow. The system is flat.
 - Don't use thick borders (2px+). The 1px hairline is the system's structural rhythm.
-- Don't round any corners. The only round shape is the 5px nav-dot.
+- Don't round any corners.
 - Don't use round bullets, hyphens, or asterisks for list items. The em-dash in coral is the only bullet glyph.
 - Don't put a kicker without a coral rule below it. The kicker → rule → headline triad is one unit.
 - Don't render mono text in sentence case or without letter-spacing. Mono is always uppercase chrome with 0.12em+ tracking.
@@ -486,33 +464,7 @@ Borders are never thicker than 1px. Never dashed, never dotted. The 1px hairline
 
 ## Responsive Behavior
 
-The system uses **vw / vh units throughout** — every size, padding, gap, and rule is proportional to the viewport. The same composition renders correctly on a 1280×720 laptop, a 1920×1080 monitor, and a 2560×1440 display without breakpoints.
-
-### Scaling Behavior
-- Display headline scales linearly with viewport width (10vw → 192px at 1920, 128px at 1280).
-- Body text scales similarly (1.05vw → 20.16px at 1920, 13.44px at 1280) — except on list-slide body, where the `max(1.4vw, 17px)` floor prevents the text from going unreadable on smaller viewports.
-- Padding, gaps, and grove-num all scale proportionally with vw/vh.
-- The 1px hairline borders are fixed-pixel and do not scale, which means at larger viewports they appear proportionally finer. This is by design.
-
-### Presenter Behavior
-- Slides advance via right/down arrow / space / page-down (handled by the deck JavaScript).
-- Slides reverse via left/up arrow / page-up.
-- The horizontal `#deck` strip translates via `transform: translateX(-N * 100vw)` between slides, with the `{motion.dur-slide}` sharp deceleration curve at 0.9s.
-- Each slide carries an `is-active` class that triggers the staggered entrance animations on its `[data-anim]` elements.
-- Bottom nav-dots reflect current slide position; clicking a dot jumps to that slide.
-
-### Animation
-The `[data-anim]` + `[data-delay]` system is built-in:
-- `fade-up`: opacity 0 → 1, translateY 28px → 0
-- `fade-in`: opacity 0 → 1
-- `reveal-right`: clip-path inset(0 100% 0 0) → inset(0 0 0 0)
-- `reveal-left`: clip-path inset(0 0 0 100%) → inset(0 0 0 0)
-- `scale-in`: opacity 0 → 1, scale 0.94 → 1
-
-All entrance animations use `{motion.ease-enter}` at `{motion.dur-enter}` (0.7s). Stagger delays: 0 / 0.08s / 0.18s / 0.3s / 0.44s / 0.6s / 0.78s.
-
-### Print / Export
-The system has no `@media print` rule. Print export will inherit the horizontal-strip layout and is unlikely to paginate cleanly. Treat Grove as a screen-first system; PDF export requires a dedicated print stylesheet.
+The deck stage scales, navigates and prints the slides; draw none of this.
 
 ## CJK & International Content
 
@@ -520,11 +472,11 @@ The system has no `@media print` rule. Print export will inherit the horizontal-
 
 | Role | Chinese Face | Weight | Why |
 |---|---|---|---|
-| Display / h1 / h2 / h3 (Playfair roles, 2–10vw) | 霞鹜文楷 LXGW WenKai | 400 | Literary, hand-set warmth that mirrors Playfair Display at weight 400 — never bold, exactly the Grove rule |
-| Quote text / mark (8vw mark, 3.2vw text) | 霞鹜文楷 LXGW WenKai | 400 | The same literary warmth carries the italic-quote moment; Chinese has no italic so the face does the expressive work |
-| Stat figure (4.5vw, coral) | 霞鹜文楷 LXGW WenKai | 400 | Keeps stat figures in the Playfair register; the coral color carries the accent |
-| Watermark numeral (18vw) | 霞鹜文楷 LXGW WenKai | 400 | The 6%-opacity watermark works at this scale with LXGW WenKai's open letterforms |
-| Body / lede (Jost roles, 1.05–1.45vw) | 思源宋体 Noto Serif SC | 300–400 | Mincho body voice — calm, literary, sits back like Jost weight 300 |
+| Display / h1 / h2 / h3 (Playfair roles, `--size-subtitle` 44px to `--size-display` 160px) | 霞鹜文楷 LXGW WenKai | 400 | Literary, hand-set warmth that mirrors Playfair Display at weight 400 — never bold, exactly the Grove rule |
+| Quote text / mark (160px mark, 64px text) | 霞鹜文楷 LXGW WenKai | 400 | The same literary warmth carries the italic-quote moment; Chinese has no italic so the face does the expressive work |
+| Stat figure (96px, coral) | 霞鹜文楷 LXGW WenKai | 400 | Keeps stat figures in the Playfair register; the coral color carries the accent |
+| Watermark numeral (346px) | 霞鹜文楷 LXGW WenKai | 400 | The 6%-opacity watermark works at this scale with LXGW WenKai's open letterforms |
+| Body / lede (Jost roles, `--size-body` 30px and up) | 思源宋体 Noto Serif SC | 300–400 | Mincho body voice — calm, literary, sits back like Jost weight 300 |
 | Label / kicker / chapter-num (JetBrains Mono roles) | 思源黑体 Noto Sans SC | 300–400 | Preserves the typewriter-chrome quality for kickers and footlines |
 
 ### Mixed-Content Strategy
@@ -542,7 +494,7 @@ font-family: 'JetBrains Mono', 'Noto Sans SC', monospace;
 
 (Note: the system currently lists `'Noto Sans SC'` in the Jost stack — for Grove's literary register, swap to `'Noto Serif SC'` instead. The Mincho body voice is closer to Jost weight 300's "good paper" feel than the Hei sans face.)
 
-Baseline mismatch at display sizes (5.5–10vw) is mild — LXGW WenKai and Playfair Display both sit at similar optical baselines, so mixed-script headlines like `A Quiet 山林` read cleanly. The `<em>` italic-coral accent rule is the more delicate piece (see Known CJK Gap below).
+Baseline mismatch at display sizes (`--size-title` 88px to `--size-display` 160px) is mild — LXGW WenKai and Playfair Display both sit at similar optical baselines, so mixed-script headlines like `A Quiet 山林` read cleanly. The `<em>` italic-coral accent rule is the more delicate piece (see Known CJK Gap below).
 
 ### Loading
 
@@ -575,7 +527,7 @@ Grove's whole voice is "literary monograph / boutique brand book" with a single 
 
 The em-dash bullet glyph in DM Mono coral works in Chinese without modification — the em-dash character itself is the same Unicode glyph (—) and reads as a deliberate mark in front of a Chinese list item. Keep the bullet column in Noto Sans SC at weight 300 coral, exactly mirroring the Latin pattern.
 
-The watermark numeral (18vw, 6% opacity) is particularly effective in Chinese — render a Chinese ordinal character (e.g., 「三」or 「五」) instead of a Western digit. At 6% opacity it reads as faint compositional texture, and the Han glyph's denser visual weight at that scale balances the slide better than a thin Western numeral would.
+The watermark numeral (346px, 6% opacity) is particularly effective in Chinese — render a Chinese ordinal character (e.g., 「三」or 「五」) instead of a Western digit. At 6% opacity it reads as faint compositional texture, and the Han glyph's denser visual weight at that scale balances the slide better than a thin Western numeral would.
 
 ### Known CJK Gap
 
@@ -595,25 +547,18 @@ This gives the Latin portion italic-coral and the CJK portion face-shift-coral. 
 
 ## Iteration Guide
 
-1. Any new headline is Playfair Display weight 400. Pick the size from the headline ladder (10vw display / 5.5vw h1 / 3.2vw h2 / 2vw h3) — do not invent a new size.
+1. Any new headline is Playfair Display weight 400. Pick the size from the headline ladder (`--size-display` 160px for display and h1 / `--size-title` 88px for h2 / `--size-subtitle` 44px for h3) — do not invent a new size.
 2. Any new emphasis inside a headline uses `<em>` and renders as italic coral automatically. Do not author a manual color/italic style.
-3. Any new body paragraph is Jost weight 300 at 1.05vw (or 1.45vw for lede, or `max(1.4vw, 17px)` on list-style slides).
+3. Any new body paragraph is Jost weight 300 at `--size-body` (30px) (or the lede size, `--size-subtitle` (44px)).
 4. Any new label / kicker / footline / counter / caption is JetBrains Mono weight 300 uppercase with at least 0.12em letter-spacing.
 5. Any new chrome line (top bar, bottom bar, section divider, stat-card border) is a 1px solid hairline in `{colors.border}` (dark) or `{colors.border-light}` (light). No thicker borders.
 6. Any new bullet list uses the `{components.bullet-list}` pattern (two-column grid, em-dash in coral mono). Do not author a different bullet style.
 7. Any new accent moment uses `{colors.accent}` terracotta coral. The accent is for italic headline emphasis, the 36px rule, em-dashes, stat figures, quote marks, chapter ordinals, and the kicker text. Nothing else.
 8. Any new chapter or section-opener slide carries a `{components.grove-num}` watermark numeral in the bottom-right corner.
-9. Any new content element gets a `[data-anim]` attribute (fade-up, fade-in, reveal-right, reveal-left, or scale-in) plus a `[data-delay]` (0–6) for staggered entrance. Do not author custom transitions.
-10. When in doubt, add space rather than content. Grove's editorial register is silence, not density.
+9. When in doubt, add space rather than content. Grove's editorial register is silence, not density.
 
 ## Known Gaps
 
 - The four Google Fonts (Playfair Display, Jost, JetBrains Mono, Noto Serif SC / Noto Sans SC) are loaded via `<link>`. Offline rendering will fall back to Georgia, system-ui, monospace, and system serif/sans for the Noto roles — which preserves the rough character but loses the typographic identity. Self-hosting recommended for offline / print reliability.
 - The system loads Playfair weight 500 and Jost weights 200/400/500 — these are not used in the published CSS but are available. Using them would break the system's single-weight commitment.
-- The `<em>` italic-coral treatment relies on the CSS rule `.h1 em, .h2 em, .h3 em { color: var(--c-accent); }` — note that the actual italic property is NOT set in the rule (the comment block is empty). The italic comes from the browser's default `<em>` styling. If a stylesheet override removes the default italic, the coral accent will lose its italic character.
-- The grove-num watermark uses 18vw font-size — on extremely wide viewports (3000px+) this becomes very large and may push the slide-foot area. The CSS positions it at `bottom: -0.15em` to absorb some overflow, but very tall numerals at very wide viewports may need adjustment.
-- The vertical sidebar component (`.grove-sidebar`) is loaded in the CSS but explicitly disabled (`display: none !important`). It was a chapter-tab decoration that read as clutter; the slide-chrome bar provides the section name already.
-- The fixed slide-counter (`#slide-counter`) is also disabled — the slide-foot bar already shows "NN / TT" so the fixed counter was a duplicate.
-- The CSS has a few empty rule blocks (`.h1 em { }`, `.grove-stat-val em { }`, `.quote-text { ... }`) which appear to be leftover stubs from earlier iterations. They are inert and can be removed without effect.
 - The deck is built bilingually-aware (Chinese fallbacks via Noto Serif SC / Noto Sans SC) but no actual Chinese content is in the published source — the bilingual support is structural, not active.
-- The image-placeholder component is a layout reservation, not a real image. Replacing the placeholder div with an `<img>` requires manually matching the parent's flex behavior and background.

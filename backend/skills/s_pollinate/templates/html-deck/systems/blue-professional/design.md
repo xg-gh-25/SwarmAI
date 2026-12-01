@@ -2,7 +2,7 @@
 version: alpha
 name: Blue Professional
 register: professional
-description: A restrained, consulting-grade presentation system on a warm cream canvas (#fdfae7) with a single saturated cobalt blue (#1e2bfa) as the only accent color. Display type runs Space Grotesk for headlines and numerical callouts; Inter handles body and chrome. Cards are soft-tinted cobalt at 4% opacity with 1.5px translucent borders and 10-14px rounded corners — quiet, never bordered in solid color. The aesthetic borrows from investment-research reports, McKinsey-grade quarterly briefings, and contemporary financial dashboards — measured, data-dense without feeling crowded, and unmistakably professional. The system is built for executive readability at distance, with strong typographic hierarchy and a single accent color carrying every emphasis moment.
+description: A restrained, consulting-grade presentation system on a warm cream canvas (#fdfae7) with a single saturated cobalt blue (#1e2bfa) as the only accent color. Display type runs Space Grotesk for headlines and numerical callouts; Inter handles body and chrome. Cards are an opaque pale cobalt (#eef0fd) with 1.5px translucent cobalt borders and 12-14px rounded corners — quiet, never bordered in solid color. The aesthetic borrows from investment-research reports, McKinsey-grade quarterly briefings, and contemporary financial dashboards — measured, data-dense without feeling crowded, and unmistakably professional. The system is built for executive readability at distance, with strong typographic hierarchy and a single accent color carrying every emphasis moment.
 
 colors:
   bg: "#fdfae7"
@@ -10,10 +10,10 @@ colors:
   text: "#111111"
   text-muted: "#6b6b6b"
   text-light: "#9a9a9a"
-  accent-light: "rgba(30, 43, 250, 0.08)"
-  accent-medium: "rgba(30, 43, 250, 0.15)"
+  accent-light: "#e4e7fd"
+  accent-medium: "#d5dafc"
   border: "rgba(30, 43, 250, 0.2)"
-  card-bg: "rgba(30, 43, 250, 0.04)"
+  card-bg: "#eef0fd"
   positive: "#059669"
   negative: "#dc2626"
 
@@ -101,12 +101,6 @@ typography:
     fontWeight: 500
     lineHeight: 1.35
     color: "{colors.text}"
-  quote-mark:
-    fontFamily: "'Space Grotesk', sans-serif"
-    fontWeight: 700
-    lineHeight: 0.5
-    color: "{colors.primary}"
-    opacity: 0.15
   step-circle-text:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 700
@@ -160,75 +154,45 @@ radii:
   pill: "100px"
   card-lg: "14px"
   card-md: "12px"
-  card-sm: "10px"
   bar: "6px"
   circle: "50%"
 
 components:
-  card-tinted:
-    background: "{colors.card-bg}"
-    border: "1.5px solid {colors.border}"
-    borderRadius: 14px
-    description: "Primary content card. Cobalt tinted at 4% with a 20% cobalt 1.5px border. Soft 14px radius. Never solid-colored, never outlined in full primary."
   card-tinted-sm:
     background: "{colors.card-bg}"
     border: "1px solid {colors.border}"
     borderRadius: 12px
-    description: "Compact tinted card with 1px border. Used for stat cells and small data blocks."
-  card-tinted-xs:
-    background: "{colors.card-bg}"
-    border: "1px solid {colors.border}"
-    borderRadius: 10px
-    description: "Mini tinted card used for inline mini-stats."
-  detail-block:
-    background: "{colors.card-bg}"
-    border: "1px solid {colors.border}"
-    borderRadius: 10px
-    description: "Detail block holding a small h3 + a bulleted ul. Used in detail-analysis grids."
+    description: "Compact tinted card with a 1px border, on a .card. Used for stat cells, detail blocks (a small h3 + a list) and small data blocks."
   tag-pill:
     background: "{colors.accent-light}"
     color: "{colors.primary}"
     borderRadius: 100px
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 500
-    description: "Pill-shaped tag sitting in the top-right of the slide-header. Fully rounded, soft cobalt tint background, cobalt text."
+    description: "Pill-shaped tag sitting in the top-right of the slide-header. Fully rounded, pale cobalt background, cobalt text."
   cta-button:
     background: "{colors.primary}"
     color: "{colors.bg}"
     borderRadius: 100px
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    description: "Primary CTA. Fully rounded solid cobalt pill with cream text. Hover lifts -2 with a soft cobalt drop shadow."
-  nav-btn:
-    width: 44px
-    height: 44px
-    borderRadius: 50%
-    border: "1.5px solid {colors.border}"
-    background: "{colors.bg}"
-    color: "{colors.primary}"
-    description: "Circular nav-arrow button. Hover inverts: cobalt fill, cream icon. Disabled state at 30% opacity."
+    description: "Primary CTA. Fully rounded solid cobalt pill with cream text."
   accent-line:
     width: 60px
     height: 4px
     background: "{colors.primary}"
     borderRadius: 2px
-    description: "Short horizontal cobalt rule, 60×4px, slightly rounded. Used above cover titles and as eyebrow separators."
-  accent-dot:
-    width: 8px
-    height: 8px
-    background: "{colors.primary}"
-    borderRadius: 50%
-    description: "Small inline cobalt dot. Decorative inline marker."
+    description: "Short horizontal cobalt rule, 60x4px, slightly rounded. Used above cover titles and as eyebrow separators."
   bar-track:
     height: 36px
     background: "{colors.accent-light}"
     borderRadius: 6px
-    description: "Horizontal bar chart track. Soft cobalt tint with 6px rounded corners."
+    description: "Horizontal bar chart track. Pale cobalt with 6px rounded corners."
   bar-fill:
     height: "100%"
     background: "{colors.primary}"
     borderRadius: 6px
-    description: "Solid cobalt fill inside bar-track. Width carries the data value. Animates from 0 to value on slide entry."
+    description: "Solid cobalt fill inside bar-track. Width carries the data value."
   step-circle:
     width: 72px
     height: 72px
@@ -236,39 +200,24 @@ components:
     background: "{colors.primary}"
     color: "{colors.bg}"
     description: "Circular numbered step marker in cobalt with cream numeral. Sequential steps reduce opacity (1.0 → 0.85 → 0.7 → 0.55) to suggest fade-into-future."
-  metric-change-positive:
-    color: "{colors.positive}"
-    fontFamily: "'Space Grotesk', sans-serif"
-    fontWeight: 600
-    description: "Inline positive-change chip with up-arrow glyph and percentage. Green text inline; no border or fill."
-  metric-change-negative:
-    color: "{colors.negative}"
-    fontFamily: "'Space Grotesk', sans-serif"
-    fontWeight: 600
-    description: "Inline negative-change chip with up/down-arrow glyph and percentage. Red text inline; no border or fill."
-  insight-list-item:
-    description: "Numbered insight list with a Space Grotesk 600 counter (decimal-leading-zero) at position absolute left. Numbers in cobalt, body in default text color."
   split-highlight-block:
     background: "{colors.accent-light}"
     borderLeft: "4px solid {colors.primary}"
     borderRadius: 12px
-    description: "Highlighted callout block with cobalt left rule and tinted cobalt fill. Used for inline pull-quotes inside split-column layouts."
-  progress-bar:
-    position: "fixed bottom 0 left 0"
-    height: 3px
-    background: "{colors.primary}"
-    description: "Thin cobalt progress bar at the bottom edge of the viewport, width grows linearly with slide index."
+    description: "Highlighted callout block with cobalt left rule and pale cobalt fill. Used for inline pull-quotes inside split-column layouts."
   cover-decoration:
     background: "{colors.accent-light}"
-    clipPath: "polygon(30% 0, 100% 0, 100% 100%, 0% 100%)"
-    description: "Diagonal accent panel filling the right ~35% of cover surfaces. Soft cobalt tint, clip-path angled cut on the left edge."
+    description: "Diagonal pale cobalt panel filling the right ~35% of a cover slide, set as a class on the slide's section."
   cover-dots:
-    layout: "3x3 grid of 6px cobalt dots at 12px gap, 25% opacity"
-    description: "Small dotted decoration used on cover and other open-space surfaces."
+    width: 42px
+    height: 42px
+    description: "A 3x3 grid of cobalt dots at 25% opacity, placed in open space on cover surfaces."
   closing-circles:
+    width: 500px
+    height: 500px
     border: "1px solid {colors.border}"
     borderRadius: "50%"
-    description: "Two concentric centered circles (500px outer, 360px inner) as atmospheric decoration on closing-class surfaces. Opacity 0.3-0.4."
+    description: "Two concentric centered circles (500px outer, 360px inner) as atmospheric decoration on closing-class surfaces."
 ---
 
 ## On the deck stage
@@ -280,11 +229,8 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
-nav buttons and keyboard hints it describes belong to that source template: the deck stage
-navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+Every size in this document is a stage pixel the Theme CSS sets. The deck stage scales,
+navigates and prints the slides; draw none of this. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
@@ -300,10 +246,10 @@ when the deck is rendered.
     --c-text: #111111;
     --c-text-muted: #6b6b6b;
     --c-text-light: #9a9a9a;
-    --c-accent-light: rgba(30, 43, 250, 0.08);
-    --c-accent-medium: rgba(30, 43, 250, 0.15);
+    --c-accent-light: #e4e7fd;
+    --c-accent-medium: #d5dafc;
     --c-border: rgba(30, 43, 250, 0.2);
-    --c-card-bg: rgba(30, 43, 250, 0.04);
+    --c-card-bg: #eef0fd;
     --c-positive: #059669;
     --c-negative: #dc2626;
     /* roles read by viewport-base.css */
@@ -353,6 +299,15 @@ deck-stage :nth-child(n+4) > .step-circle { opacity: 0.55; }
 deck-stage .bar-track { height: 36px; border-radius: 6px; background-color: var(--c-accent-light); overflow: hidden; }
 deck-stage .bar-fill { height: 100%; border-radius: 6px; background-color: var(--accent); }
 deck-stage .split-highlight-block { padding: 28px 32px; border-left: 4px solid var(--accent); border-radius: 12px; background-color: var(--c-accent-light); color: var(--ink); font-family: var(--font-display); font-size: var(--size-subtitle); font-weight: 500; line-height: 1.4; }
+/* a compact card, on a .card: class="card card-tinted-sm" (stat cells, detail blocks) */
+deck-stage .card-tinted-sm { padding: 24px 28px; border-width: 1px; border-radius: 12px; }
+/* cover: class="cover-decoration" on the <section> draws the diagonal pale cobalt panel on its right */
+deck-stage > section.cover-decoration { background-image: linear-gradient(105deg, transparent 62%, var(--c-accent-light) 62%); }
+/* a 3x3 grid of cobalt dots; position it in open space (style="position: absolute; left: ...; top: ...") */
+deck-stage .cover-dots { width: 42px; height: 42px; opacity: 0.25; background-image: radial-gradient(circle at 3px 3px, var(--accent) 3px, transparent 3px); background-size: 18px 18px; }
+/* closing: two concentric rings centred on the slide */
+deck-stage .closing-circles { position: absolute; left: 50%; top: 50%; width: 500px; height: 500px; transform: translate(-50%, -50%); border: 1px solid var(--c-border); border-radius: 50%; pointer-events: none; }
+deck-stage .closing-circles::after { content: ""; position: absolute; left: 50%; top: 50%; width: 360px; height: 360px; transform: translate(-50%, -50%); border: 1px solid var(--c-border); border-radius: 50%; }
 ```
 
 
@@ -362,37 +317,37 @@ Blue Professional is a **consulting-grade presentation system** designed for exe
 
 The type system uses two open Google Fonts in tightly defined roles. **Space Grotesk** (weights 300-700) is the display, headline, numerical, and chrome face — used for h1-h3 headings, all metric/stat numerals, eyebrow labels (in uppercase with 0.08em tracking), tag pills, CTAs, slide counters, agenda numbers, and step circles. Its slightly geometric character + soft humanist warmth makes it read as both modern (suitable for AI/tech audiences) and trustworthy (suitable for finance audiences). **Inter** (weights 300-600) is the body face — used for paragraph text, list bodies, metric descriptions, and table-style content. The Space Grotesk / Inter pairing is deliberately ordinary; what makes the system feel distinctive is the discipline of their usage, not the novelty of the faces.
 
-The color philosophy is **one accent, three text grays**. Cobalt does all the emphasis work: headlines stay in `{colors.text}` (a near-black `#111111`), but every metric value, every eyebrow, every CTA, every chart bar, every callout border, every step circle, every progress indicator is cobalt. Body text uses a three-step gray ladder — `{colors.text}` for primary body, `{colors.text-muted}` (`#6b6b6b`) for paragraph body and metric descriptions, `{colors.text-light}` (`#9a9a9a`) for tertiary metadata. Only two non-cobalt accent colors exist: `{colors.positive}` (a subdued green `#059669`) and `{colors.negative}` (a subdued red `#dc2626`), used only on directional change indicators (arrows and percentages on metric cards) — and these are inline text colors, not fills.
+The color philosophy is **one accent, three text grays**. Cobalt does all the emphasis work: headlines stay in `{colors.text}` (a near-black `#111111`), but every metric value, every eyebrow, every CTA, every chart bar, every callout border, every step circle is cobalt. Body text uses a three-step gray ladder — `{colors.text}` for primary body, `{colors.text-muted}` (`#6b6b6b`) for paragraph body and metric descriptions, `{colors.text-light}` (`#9a9a9a`) for tertiary metadata. Only two non-cobalt accent colors exist: `{colors.positive}` (a subdued green `#059669`) and `{colors.negative}` (a subdued red `#dc2626`), used only on directional change indicators (arrows and percentages on metric cards, in the `.up` and `.down` classes) — and these are inline text colors, not fills.
 
-Depth is **soft and tinted**, never offset or shadowed. Cards are 4% cobalt tints (`{colors.card-bg}`) with 1.5px translucent cobalt borders (`{colors.border}` — cobalt at 20% opacity) and 10-14px rounded corners. There are no drop shadows except a single subtle cobalt-tinted shadow on the CTA hover state (`0 8px 24px rgba(30, 43, 250, 0.25)`). The lack of harsh shadows is what gives the system its quiet, premium feel — every elevation is implied by border + tint, not by shadow.
+Depth is **soft and tinted**, never offset or shadowed. Cards are an opaque pale cobalt (`{colors.card-bg}` — `#eef0fd`) with 1.5px translucent cobalt borders (`{colors.border}` — cobalt at 20% opacity) and 12-14px rounded corners. There are no drop shadows. The lack of harsh shadows is what gives the system its quiet, premium feel — every elevation is implied by border + tint, not by shadow.
 
-**Density philosophy: balanced and data-dense without crowding.** This system is built to carry information — six-stat dashboards, six-detail-block grids, seven-bar rankings, multi-column splits with callouts and mini-stats. The system reads as authoritative when populated with substantive content and timid when sparse. A typical surface holds: a slide-header (h4 eyebrow + tag pill) + a section h2 headline + a grid or list of 3-6 information cells. Cards have moderate internal padding (1.5rem) and moderate inter-card gap (1.2-1.5rem) — neither tight nor airy. The system can support both quote/cover-class surfaces (one bold statement in space) and dashboard-class surfaces (six cards of dense data) without feeling like two different systems.
+**Density philosophy: balanced and data-dense without crowding.** This system is built to carry information — six-stat dashboards, six-card detail grids, seven-bar rankings, multi-column splits with callouts and mini-stats. The system reads as authoritative when populated with substantive content and timid when sparse. A typical surface holds: a slide-header (eyebrow + tag pill) + a section h2 headline + a grid or list of 3-6 information cells. Cards have moderate internal padding (32px 36px) and a moderate inter-card gap (the `--gap`, 32px) — neither tight nor airy. The system can support both quote/cover-class surfaces (one bold statement in space) and dashboard-class surfaces (six cards of dense data) without feeling like two different systems.
 
 **Key Characteristics:**
 - Warm cream ground (`{colors.bg}`) on every surface — never pure white, never gray.
-- Single saturated cobalt (`{colors.primary}`) as the only accent — used for every eyebrow, metric, CTA, chart fill, and progress indicator.
+- Single saturated cobalt (`{colors.primary}`) as the only accent — used for every eyebrow, metric, CTA, and chart fill.
 - Space Grotesk (display + chrome) + Inter (body) — never substitute either.
-- Cards are 4% cobalt tints with 1.5px cobalt-at-20% borders and 10-14px rounded corners.
+- Cards are an opaque pale cobalt with 1.5px cobalt-at-20% borders and 12-14px rounded corners.
 - Soft pill-shaped chrome (`{components.tag-pill}`, `{components.cta-button}`) with full `100px` border-radius.
 - Headlines use Space Grotesk weight 600-700 with -0.02em tracking on a near-black text color.
-- Body uses Inter weight 400 at 13.6-16.8px with 1.6 line-height in the muted gray.
+- Body uses Inter weight 400 at `--size-body` (30px) with 1.6 line-height in the muted gray.
 - Every slide carries a slide-header (eyebrow + tag pill), a single h2, and a flexible content region — the structure is rhythmic across the deck.
-- Persistent chrome: cobalt progress bar at bottom edge, slide-counter at bottom-left, circular nav-arrows at bottom-right.
-- Decorative atmospheric elements (concentric circles, dot grids, diagonal accent panels) appear only on cover and closing-class surfaces.
+- The only chrome on a slide is its counter marker in the slide foot; the deck stage navigates.
+- Decorative atmospheric elements (`{components.closing-circles}`, `{components.cover-dots}`, the `{components.cover-decoration}` diagonal panel) appear only on cover and closing-class surfaces.
 
 ## Colors
 
 ### Palette
 
 - **Bg** (`{colors.bg}` — `#fdfae7`): The warm cream canvas. The default and universal surface. Slightly green-cream-leaning warmth that distinguishes the system from corporate-template white. Every slide rests on this ground.
-- **Primary** (`{colors.primary}` — `#1e2bfa`): The signature cobalt. A highly saturated electric blue that carries every emphasis moment. Used for h4 eyebrows, metric values, stat numerals, chart bar fills, CTA fills, step circles, progress bars, accent lines, agenda numbers, and the cite border on highlight blocks. No other accent color exists.
+- **Primary** (`{colors.primary}` — `#1e2bfa`): The signature cobalt. A highly saturated electric blue that carries every emphasis moment. Used for eyebrows, metric values, stat numerals, chart bar fills, CTA fills, step circles, accent lines, agenda numbers, and the left rule on highlight blocks. No other accent color exists.
 - **Text** (`{colors.text}` — `#111111`): The primary text color. Near-black, slightly warmer than `#000000`. Used for h1-h3 headlines, primary content text, metric labels, and any text that should carry full weight.
 - **Text-muted** (`{colors.text-muted}` — `#6b6b6b`): Secondary text — body paragraphs, metric descriptions, captions. Reads as comfortably softer than the primary text without disappearing.
 - **Text-light** (`{colors.text-light}` — `#9a9a9a`): Tertiary text — slide meta info, hairline dividers in text, stat context lines. The lightest readable gray; below this, text becomes ambient noise.
-- **Accent-light** (`{colors.accent-light}` — `rgba(30, 43, 250, 0.08)`): The default cobalt tint for tag pills, bar tracks, highlight callouts, and cover-decoration panels.
-- **Accent-medium** (`{colors.accent-medium}` — `rgba(30, 43, 250, 0.15)`): A slightly darker cobalt tint, available but used sparingly.
-- **Border** (`{colors.border}` — `rgba(30, 43, 250, 0.2)`): Cobalt at 20% opacity. The universal soft border color for cards, nav buttons, decorative circles, and structural rules.
-- **Card-bg** (`{colors.card-bg}` — `rgba(30, 43, 250, 0.04)`): Cobalt at 4% opacity. The universal card fill — softer than accent-light, reading as a barely-tinted surface that lifts slightly off the cream ground.
+- **Accent-light** (`{colors.accent-light}` — `#e4e7fd`): An opaque pale cobalt, the default tint for tag pills, bar tracks, highlight callouts, and the cover-decoration panel.
+- **Accent-medium** (`{colors.accent-medium}` — `#d5dafc`): A slightly deeper opaque pale cobalt, available but used sparingly.
+- **Border** (`{colors.border}` — `rgba(30, 43, 250, 0.2)`): Cobalt at 20% opacity. The universal soft border color for cards, decorative circles, and structural rules.
+- **Card-bg** (`{colors.card-bg}` — `#eef0fd`): An opaque pale cobalt, the palest of the three tints. The universal card fill — softer than accent-light, reading as a clearly blue surface that lifts slightly off the cream ground.
 - **Positive** (`{colors.positive}` — `#059669`): Subdued green. Used only inline as the text color for positive-change indicators (up-arrow + percentage). Never used as a fill or border.
 - **Negative** (`{colors.negative}` — `#dc2626`): Subdued red. Used only inline as the text color for negative-change indicators. Never used as a fill or border.
 
@@ -401,14 +356,14 @@ Depth is **soft and tinted**, never offset or shadowed. Cards are 4% cobalt tint
 - **Default surface background**: `{colors.bg}` — every surface starts on cream.
 - **Default headline color**: `{colors.text}` (`#111111`) — headlines are near-black, never cobalt. Cobalt is reserved for accent moments (eyebrows, metrics, CTAs).
 - **Default body text color**: `{colors.text-muted}` (`#6b6b6b`) — body paragraphs default to muted, not full black.
-- **Default eyebrow / h4 color**: `{colors.primary}` — eyebrows are always cobalt, always uppercase, always with 0.08em tracking.
-- **Default card fill**: `{colors.card-bg}` (cobalt at 4%) — the universal soft tint.
+- **Default eyebrow color**: `{colors.primary}` — eyebrows are always cobalt, always uppercase, always with 0.08em tracking.
+- **Default card fill**: `{colors.card-bg}` (opaque pale cobalt, `#eef0fd`) — the universal soft tint.
 - **Default card border**: `{colors.border}` (cobalt at 20%) at 1px or 1.5px. Never solid full-cobalt borders.
-- **Default card border-radius**: 10-14px depending on card size (`{radii.card-sm}` for stat cells, `{radii.card-md}` for stat cards and detail blocks, `{radii.card-lg}` for metric cards).
+- **Default card border-radius**: 14px on `.card` (`{radii.card-lg}`, metric cards), 12px on `{components.card-tinted-sm}` (`{radii.card-md}`, stat cells and detail blocks).
 - **Default accent for any numerical value (metric, stat, agenda number, bar percentage)**: `{colors.primary}`.
 - **Default chart bar color**: `{colors.primary}` solid fill on a `{colors.accent-light}` track.
 - **Default CTA**: `{components.cta-button}` — solid cobalt pill with cream text and 100px border-radius.
-- **Default tag pill**: `{components.tag-pill}` — soft cobalt tint with cobalt text and 100px border-radius, paired with an h4 eyebrow in the slide-header.
+- **Default tag pill**: `{components.tag-pill}` — soft cobalt tint with cobalt text and 100px border-radius, paired with an eyebrow in the slide-header.
 
 The system has **no secondary accent color**. Don't reach for orange, teal, or purple to differentiate categories — the single-cobalt discipline is the system's identity. Categorical differentiation should be done through positioning, sizing, or labeling, not through additional hues.
 
@@ -417,70 +372,69 @@ The system has **no secondary accent color**. Don't reach for orange, teal, or p
 ### Font Family Stack
 The system runs two faces, each with a single role.
 
-**Space Grotesk** (Google Fonts, weights 300-700) is the display + numerical + chrome face. Used for every h1, h2, h3, h4 heading; every numerical callout (metric values, stat numbers, agenda numbers, bar percentages, step circles); every chrome element (tag pills, CTAs, slide counters, hint text); and every uppercase eyebrow with 0.08em tracking. Its slightly geometric character + softly rounded humanist forms read as both contemporary and trustworthy — suitable for both AI/tech and finance audiences.
+**Space Grotesk** (Google Fonts, weights 300-700) is the display + numerical + chrome face. Used for every h1, h2, h3, h4 heading; every numerical callout (metric values, stat numbers, agenda numbers, bar percentages, step circles); every chrome element (tag pills, CTAs, slide counters); and every uppercase eyebrow with 0.08em tracking. Its slightly geometric character + softly rounded humanist forms read as both contemporary and trustworthy — suitable for both AI/tech and finance audiences.
 
-**Inter** (Google Fonts, weights 300-600) is the body face. Used for paragraph text, list bodies, metric descriptions, agenda descriptions, detail-block body, and any longer-form content. Set at weight 400 with line-height 1.6 in the muted gray, Inter reads as comfortable, generous, and editorial.
+**Inter** (Google Fonts, weights 300-600) is the body face. Used for paragraph text, list bodies, metric descriptions, agenda descriptions, detail-card body, and any longer-form content. Set at weight 400 with line-height 1.6 in the muted gray, Inter reads as comfortable, generous, and editorial.
 
 The face roles are non-overlapping: Space Grotesk handles every numeral and every heading; Inter handles every paragraph and list body. Don't cross the boundary — Inter h1 reads as a different brand; Space Grotesk body reads as a tech startup landing page.
 
 ### Typography Scale
 
-| Token | Size (clamp / px) | Family | Weight | Use |
+| Token | Size (stage) | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.h1}` | 44.8–67.2px clamp | Space Grotesk | 700 | Cover or closing title |
-| `{typography.h2}` | 28.8–41.6px clamp | Space Grotesk | 600 | Primary section headline on each slide |
-| `{typography.h3}` | 17.6–24px clamp | Space Grotesk | 500 | Agenda item / region title |
-| `{typography.h4-eyebrow}` | 13.6–16px clamp | Space Grotesk | 600 | Uppercase eyebrow in the slide-header (always cobalt) |
-| `{typography.body}` | 13.6–16.8px clamp | Inter | 400 | Standard body paragraph |
-| `{typography.metric-value}` | 35.2–48px clamp | Space Grotesk | 700 | Large metric numeral in a callout card |
-| `{typography.metric-label}` | 15.2–17.6px clamp | Inter | 600 | Metric label line under the numeral |
-| `{typography.metric-desc}` | 12.5–14.4px clamp | Inter | 400 | Metric supporting description paragraph |
-| `{typography.metric-support}` | 12–13.6px clamp | Inter | 400 | Metric supporting bullet list |
-| `{typography.stat-num}` | 25.6–33.6px clamp | Space Grotesk | 700 | Stat-cell numeral (smaller than metric-value) |
-| `{typography.stat-name}` | 13.6–15.2px clamp | Inter | 500 | Stat-cell descriptive name line |
-| `{typography.stat-context}` | 12px | Inter | 400 | Stat-cell tertiary context line below a hairline divider |
-| `{typography.agenda-num}` | 28.8px | Space Grotesk | 700 | Agenda item numeral |
-| `{typography.insight-num}` | 12.5px | Space Grotesk | 600 | Counter-style number prefix on insight list items |
-| `{typography.split-highlight}` | 18.4–24px clamp | Space Grotesk | 500 | Inline pull-quote text inside a split-highlight block |
-| `{typography.blockquote}` | 25.6–38.4px clamp | Space Grotesk | 500 | Quote-class headline body |
-| `{typography.quote-mark}` | 128px | Space Grotesk | 700 | Decorative oversized quote glyph at 15% opacity above a blockquote |
-| `{typography.step-circle-text}` | 20.8px | Space Grotesk | 700 | Numeral inside a circular step marker |
-| `{typography.step-title}` | 15.2–18.4px clamp | Space Grotesk | 600 | Step title beneath a step circle |
-| `{typography.bar-label}` | 12.8–16px clamp | Inter | 500 | Bar chart row label |
-| `{typography.bar-pct}` | 15.2px | Space Grotesk | 600 | Bar chart row percentage value |
-| `{typography.tag}` | 12px | Space Grotesk | 500 | Tag pill text in slide-header |
-| `{typography.counter}` | 12.8px | Space Grotesk | 500 | Persistent slide counter |
-| `{typography.meta}` | 12.8px | Space Grotesk | 400 | Cover meta line (e.g., date / confidential marker) |
-| `{typography.cite}` | 12.5px | Space Grotesk | 500 | Cite/attribution under a pull-quote, uppercase with 0.04em tracking |
+| `{typography.h1}` | `--size-display` (120px) | Space Grotesk | 700 | Cover or closing title |
+| `{typography.h2}` | `--size-title` (72px) | Space Grotesk | 600 | Primary section headline on each slide |
+| `{typography.h3}` | `--size-subtitle` (40px) | Space Grotesk | 500 | Agenda item / region title |
+| `{typography.h4-eyebrow}` | `.eyebrow` at `--size-label` (24px) | Space Grotesk | 600 | Uppercase eyebrow in the slide-header (always cobalt) |
+| `{typography.body}` | `--size-body` (30px) | Inter | 400 | Standard body paragraph |
+| `{typography.metric-value}` | `.metric` at 88px | Space Grotesk | 700 | Large metric numeral in a callout card |
+| `{typography.metric-label}` | `--size-body` (30px) | Inter | 600 | Metric label line under the numeral |
+| `{typography.metric-desc}` | `--size-body` (30px) | Inter | 400 | Metric supporting description paragraph |
+| `{typography.metric-support}` | `--size-body` (30px) | Inter | 400 | Metric supporting bullet list |
+| `{typography.stat-num}` | `.card-figure` at `--size-title` (72px) | Space Grotesk | 700 | Stat-cell numeral |
+| `{typography.stat-name}` | `--size-body` (30px) | Inter | 500 | Stat-cell descriptive name line |
+| `{typography.stat-context}` | `--size-caption` (24px) | Inter | 400 | Stat-cell tertiary context line below a hairline divider |
+| `{typography.agenda-num}` | `--size-subtitle` (40px) | Space Grotesk | 700 | Agenda item numeral |
+| `{typography.insight-num}` | `--size-label` (24px) | Space Grotesk | 600 | Number prefix ("01", "02") of a numbered list item |
+| `{typography.split-highlight}` | `.split-highlight-block` at `--size-subtitle` (40px) | Space Grotesk | 500 | Inline pull-quote text inside a split-highlight block |
+| `{typography.blockquote}` | the quote layout's blockquote, 1.45 x `--size-subtitle` | Space Grotesk | 500 | Quote-class headline body |
+| `{typography.step-circle-text}` | `--size-label` (24px) | Space Grotesk | 700 | Numeral inside a circular step marker |
+| `{typography.step-title}` | `--size-subtitle` (40px) | Space Grotesk | 600 | Step title beneath a step circle |
+| `{typography.bar-label}` | `--size-body` (30px) | Inter | 500 | Bar chart row label |
+| `{typography.bar-pct}` | `--size-label` (24px) | Space Grotesk | 600 | Bar chart row percentage value |
+| `{typography.tag}` | `--size-label` (24px) | Space Grotesk | 500 | Tag pill text in slide-header |
+| `{typography.counter}` | `--size-caption` (24px) | Space Grotesk | 500 | Slide counter |
+| `{typography.meta}` | `--size-caption` (24px) | Space Grotesk | 400 | Cover meta line (e.g., date / confidential marker) |
+| `{typography.cite}` | `.attribution` at `--size-label` (24px) | Space Grotesk | 500 | Cite/attribution under a pull-quote, uppercase with 0.04em tracking |
 
 ### Defaults
 
-- **Default size for a cover title**: `{typography.h1}` (44.8–67.2px). Always Space Grotesk weight 700 with -0.02em tracking.
-- **Default size for the primary section headline on each slide**: `{typography.h2}` (28.8–41.6px). Space Grotesk weight 600. The "section h2" is the system's structural workhorse — every content slide has one.
-- **Default size for a region or agenda-item title**: `{typography.h3}` (17.6–24px).
-- **Default size for the eyebrow above the h2**: `{typography.h4-eyebrow}` (13.6–16px) in cobalt, uppercase, 0.08em tracking.
-- **Default size for paragraph body**: `{typography.body}` (13.6–16.8px clamp). Inter weight 400 with line-height 1.6.
-- **Default size for a large metric numeral**: `{typography.metric-value}` (35.2–48px). For dashboard stat cells, step down to `{typography.stat-num}` (25.6–33.6px).
-- **Default size for a quote body**: `{typography.blockquote}` (25.6–38.4px). Always Space Grotesk weight 500.
+- **Default size for a cover title**: `{typography.h1}` at `--size-display` (120px). Always Space Grotesk weight 700 with -0.02em tracking.
+- **Default size for the primary section headline on each slide**: `{typography.h2}` at `--size-title` (72px). Space Grotesk weight 600. The "section h2" is the system's structural workhorse — every content slide has one.
+- **Default size for a region or agenda-item title**: `{typography.h3}` at `--size-subtitle` (40px).
+- **Default size for the eyebrow above the h2**: `{typography.h4-eyebrow}`, the `.eyebrow` at `--size-label` (24px) in cobalt, uppercase, 0.08em tracking.
+- **Default size for paragraph body**: `{typography.body}` at `--size-body` (30px). Inter weight 400 with line-height 1.6.
+- **Default size for a large metric numeral**: `{typography.metric-value}`, the `.metric` at 88px. For dashboard stat cells, step down to `{typography.stat-num}`, a `.card-figure` at `--size-title` (72px).
+- **Default size for a quote body**: `{typography.blockquote}`, the quote layout's blockquote. Always Space Grotesk weight 500.
 - **Default weight for Space Grotesk headings**: 500 (h3) → 600 (h2 and eyebrow) → 700 (h1 and numerical callouts). Don't reach for weight 400 or 800; the weight ladder is fixed.
 - **Default weight for Inter body**: 400. Inter body at 500-600 reads as too assertive; at 300 reads as too thin.
 - **Default tracking for h1-h3 headings**: -0.02em. Without negative tracking, Space Grotesk display reads as untreated.
 - **Default tracking for the h4 eyebrow**: 0.08em uppercase. Without the wide tracking + uppercase combination, the eyebrow doesn't read as an eyebrow.
 
-When unsure which heading token to reach for, default to `{typography.h2}` (28.8–41.6px) for the slide's primary text moment. `{typography.h3}` is for region or agenda-item titles; `{typography.h1}` is reserved for cover and closing.
+When unsure which heading token to reach for, default to `{typography.h2}` (`--size-title`, 72px) for the slide's primary text moment. `{typography.h3}` is for region or agenda-item titles; `{typography.h1}` is reserved for cover and closing.
 
 ### Signature Treatments
 
 These treatments are **non-optional whenever the corresponding element type is used**:
 
-- **Every h4 eyebrow is Space Grotesk weight 600 in `{colors.primary}` cobalt, uppercase, with 0.08em letter-spacing.** No exceptions. An eyebrow without uppercase + tracking + cobalt color is not the system's eyebrow — it's a stray sans element.
+- **Every eyebrow (`.eyebrow`) is Space Grotesk weight 600 in `{colors.primary}` cobalt, uppercase, with 0.08em letter-spacing.** No exceptions. An eyebrow without uppercase + tracking + cobalt color is not the system's eyebrow — it's a stray sans element.
 - **Every headline (h1, h2, h3) uses negative letter-spacing of -0.02em.** Default-tracked Space Grotesk display reads as untreated and breaks the editorial discipline.
 - **Every headline uses `{colors.text}` (`#111111`), not cobalt.** Cobalt headlines are forbidden — cobalt is reserved for accent moments (eyebrows, metrics, CTAs, chart bars). Reversing this collapses the visual hierarchy.
 - **Every numerical callout (metric value, stat number, agenda number, bar percentage, step circle) is Space Grotesk weight 600-700 in `{colors.primary}` cobalt.** Numerical values are the system's primary accent moment.
 - **Every body paragraph is Inter weight 400 in `{colors.text-muted}` (`#6b6b6b`) with line-height 1.6.** Body in pure black reads as too heavy; body in text-light reads as too faint.
-- **Every CTA is the `{components.cta-button}` pattern: solid cobalt pill with cream text, 100px border-radius, 0.9rem × 2.2rem padding.** CTAs in any other shape or color don't exist.
-- **Every tag pill is the `{components.tag-pill}` pattern: soft cobalt tint with cobalt text, 100px border-radius, 0.35rem × 0.9rem padding.** Tag pills with solid backgrounds or borders break the system.
-- **Every slide-header places the h4 eyebrow on the left and the tag pill on the right.** This is the structural rhythm of every content slide.
+- **Every CTA is the `{components.cta-button}` pattern: solid cobalt pill with cream text, 100px border-radius, 20px × 48px padding.** CTAs in any other shape or color don't exist.
+- **Every tag pill is the `{components.tag-pill}` pattern: pale cobalt with cobalt text, 100px border-radius, 8px × 22px padding.** Tag pills with solid backgrounds or borders break the system.
+- **Every `.slide-header` places the eyebrow on the left and the tag pill on the right.** This is the structural rhythm of every content slide.
 
 ### Typography Principles
 
@@ -491,38 +445,23 @@ Numerical content is **always Space Grotesk**, even small numerical labels (bar 
 ## Layout
 
 ### Canvas System
-The system targets `100vw × 100vh` per slide. Slides are absolutely positioned and animated in via opacity + translateX (40px → 0px) on 500ms ease. Only the `.active` slide is `opacity: 1`; the previous slide gets a `.prev` class and translates -40px out of view.
-
-Default slide padding is asymmetric: `3.5vw` left, top, and right; `8.5vh` bottom. The extra bottom space reserves room for the fixed slide-counter (left) and nav-controls (right) which sit at `bottom: 2.5vh` overlapping the viewport bottom.
+Each slide is the 1920×1080 stage, padded at `--pad-y` (96px) and `--pad-x` (120px) by the base. The deck stage scales, navigates and prints the slides; draw none of this.
 
 ### Padding and Gap Scale
 
-| Token | Value | Use |
+| Space | Stage value | Use |
 |---|---|---|
-| `{spacing.pad-slide-x}` | 4vw | Slide horizontal padding |
-| `{spacing.pad-slide-y-top}` | 3.5vw | Slide top padding |
-| `{spacing.pad-slide-y-bottom}` | 8.5vh | Slide bottom padding (extra to clear nav chrome) |
-| `{spacing.pad-card-lg}` | 1.5rem 1.6rem | Large card internal padding (metric cards) |
-| `{spacing.pad-card-md}` | 1.4rem 1.5rem | Medium card internal padding (stat cells) |
-| `{spacing.pad-card-sm}` | 1rem 1.2rem | Small card internal padding (detail blocks) |
-| `{spacing.pad-mini}` | 0.9rem 1rem | Mini card internal padding (mini-stat cells) |
-| `{spacing.gap-grid-lg}` | 3.5rem | Large gap between split columns |
-| `{spacing.gap-grid-md}` | 2rem 3rem | Medium gap in two-column grids (row × col) |
-| `{spacing.gap-grid-sm}` | 1.5rem | Standard gap in 3-column metric grids |
-| `{spacing.gap-cards}` | 1.2rem | Gap between dashboard stat cells |
-| `{spacing.gap-mini}` | 1rem | Gap between mini-stats |
-| `{spacing.header-margin}` | 2.5vh | Margin below the slide-header |
+| Slide padding | `--pad-y` 96px, `--pad-x` 120px | From the slide edge to content |
+| Card padding | 32px 36px | Inside a `.card` (metric cards) |
+| Compact card padding | 24px 28px | Inside a `{components.card-tinted-sm}` (stat cells, detail blocks) |
+| Highlight padding | 28px 32px | Inside a `{components.split-highlight-block}` |
+| Gap | `--gap` 32px | Between the blocks of a slide, between cards, below the slide-header |
 
-### Persistent Chrome
-Three elements appear on every slide:
-- **Slide counter** at bottom-left — Space Grotesk 12.8px weight 500 in text-muted gray, fixed at `bottom: 2.5vh; left: 3vw`.
-- **Nav controls** at bottom-right — two circular 44px nav-buttons with 1.5px cobalt-at-20% borders, fixed at `bottom: 2.5vh; right: 3vw`. Disabled state at 30% opacity (first slide / last slide).
-- **Progress bar** at bottom edge — 3px solid cobalt strip with width = `(currentSlide + 1) / total * 100%`. Animates on slide change.
-
-A **keyboard hint** ("Use arrow keys to navigate") appears at bottom center in text-light gray.
+### Slide Counter
+Where a slide shows its number, write the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker in the slide's `.slide-foot`; the base sets it in Space Grotesk at `--size-caption` (24px) in text-muted gray.
 
 ### Slide-Header Structure
-Every content slide carries a `.slide-header` band at the top: an h4 eyebrow on the left, a tag pill on the right. Below the slide-header sits the section h2, then the content region (a grid, list, chart, or split). Cover, quote, and closing slides skip the slide-header in favor of centered content.
+Every content slide carries a `.slide-header` band at the top: an `.eyebrow` on the left, a tag pill on the right. Below the slide-header sits the section h2, then the content region (a grid, list, chart, or split). Cover, quote, and closing slides skip the slide-header in favor of centered content.
 
 ### Content Grids
 The system uses repeated grid patterns for content layout: 2×3 agenda grid, 3-column metric row, 3-column stats grid (becomes 2 rows on dashboards), 1.05fr/1fr split-body, 4-step timeline row, 2-column detail grid. These are content-density containers; the grid choice depends on content volume, not on a fixed layout vocabulary.
@@ -530,35 +469,34 @@ The system uses repeated grid patterns for content layout: 2×3 agenda grid, 3-c
 ## Depth and Elevation
 
 ### Tinted Cards (Primary Depth Mechanism)
-The system uses **soft cobalt-tinted backgrounds + soft cobalt-borders + rounded corners** to create the impression of elevation without using shadows. A card with `background: {colors.card-bg}` (cobalt at 4%) and `border: 1.5px solid {colors.border}` (cobalt at 20%) sits visually above the cream ground without any actual offset. This treatment is the system's depth language.
+The system uses **soft cobalt-tinted backgrounds + soft cobalt-borders + rounded corners** to create the impression of elevation without using shadows. A card with `background: {colors.card-bg}` (opaque pale cobalt, `#eef0fd`) and `border: 1.5px solid {colors.border}` (cobalt at 20%) sits visually above the cream ground without any actual offset. This treatment is the system's depth language.
 
 ### No Drop Shadows on Cards
-There are no `box-shadow` declarations on cards, stat cells, detail blocks, or any content container. The only shadow in the system is a single soft cobalt-tinted hover state on the CTA button: `0 8px 24px rgba(30, 43, 250, 0.25)`, which appears for 200ms on hover and disappears on mouse-out. This is the only colored, blurred shadow in the system.
+There are no `box-shadow` declarations on cards, stat cells, detail cards, or any content container, and none on the CTA either.
 
 ### Border-Left Accent (Highlight Block)
 The `{components.split-highlight-block}` uses a 4px solid cobalt left border to signal "this is a quoted callout, distinct from surrounding body". This is the system's structural accent mechanism — it's not a shadow, but it carries the same elevation cue (the colored rule pulls the block forward visually).
 
 ### Rounded Corners as Softness
-The 10-14px border-radius on cards is part of the depth language. Without rounded corners, the cobalt-tinted cards would read as flat panels; the soft radius softens them into "lifted" surfaces.
+The 12-14px border-radius on cards is part of the depth language. Without rounded corners, the cobalt-tinted cards would read as flat panels; the soft radius softens them into "lifted" surfaces.
 
 ### Atmospheric Decorations
-Decorative elements (cover-decoration diagonal panel, concentric closing-circles, cover-dots grid, quote decoration circles) appear only on cover, quote, and closing-class surfaces. They are atmospheric, not structural — used to soften open-space surfaces without filling them with content.
+Decorative elements (the `{components.cover-decoration}` diagonal panel and the `{components.cover-dots}` grid on a cover, the concentric `{components.closing-circles}` on a closing slide) appear only on cover and closing-class surfaces. They are atmospheric, not structural — used to soften open-space surfaces without filling them with content.
 
 ## Shapes and Treatment
 
 ### Border Radius
 - **`{radii.pill}` = 100px** — fully rounded. Used on `{components.tag-pill}`, `{components.cta-button}`, and any pill-shaped chrome.
 - **`{radii.card-lg}` = 14px** — used on large metric cards.
-- **`{radii.card-md}` = 12px** — used on standard stat cells, split-highlight blocks.
-- **`{radii.card-sm}` = 10px** — used on detail blocks and mini-stats.
+- **`{radii.card-md}` = 12px** — used on `{components.card-tinted-sm}` stat cells and detail cards, and on split-highlight blocks.
 - **`{radii.bar}` = 6px** — used on bar tracks and bar fills.
-- **`{radii.circle}` = 50%** — used on step circles, nav-button circles, accent dots, closing decoration circles, cover dots, quote decoration circles.
+- **`{radii.circle}` = 50%** — used on step circles, the closing circles, and the cover dots.
 
-The radius ladder is graduated: tighter radii on smaller chrome, larger radii on bigger cards, fully rounded on pills, perfect circles on chrome. The system has **no square (0px) corners** anywhere except the progress bar.
+The radius ladder is graduated: tighter radii on smaller chrome, larger radii on bigger cards, fully rounded on pills, perfect circles on chrome. The system has **no square corners** anywhere.
 
 ### Border Weights
-- **1px solid `{colors.border}`** — universal soft border. Used on stat cells, mini-stats, detail blocks, agenda items (bottom border only), stat-context dividers (top border only).
-- **1.5px solid `{colors.border}`** — slightly heavier soft border. Used on metric cards, nav-buttons.
+- **1px solid `{colors.border}`** — universal soft border. Used on `{components.card-tinted-sm}` cells, agenda items (bottom border only), stat-context dividers (top border only), and the closing circles.
+- **1.5px solid `{colors.border}`** — slightly heavier soft border. Used on `.card` (metric cards).
 - **2px solid `{colors.border}`** — used on the split column divider (border-left on the right column of split layouts).
 - **4px solid `{colors.primary}`** — used only as the left rule on `{components.split-highlight-block}` to signal a quoted callout.
 
@@ -566,98 +504,61 @@ The borders are **never opaque cobalt** — they are always at 20% opacity (`{co
 
 ### Decorative Element Types
 
-**Tinted card** (`{components.card-tinted}`) — Cobalt-at-4% background with 1.5px cobalt-at-20% border, 14px radius. The primary content card.
+**Tinted card** (`.card`) — Opaque pale cobalt background (`#eef0fd`) with 1.5px cobalt-at-20% border, 14px radius. The primary content card; `{components.card-tinted-sm}` is its compact form (1px border, 12px radius).
 
-**Tag pill** (`{components.tag-pill}`) — Fully rounded cobalt-at-8% pill with cobalt text. Sits in the top-right of the slide-header.
+**Tag pill** (`{components.tag-pill}`) — Fully rounded pale cobalt (`#e4e7fd`) pill with cobalt text. Sits in the top-right of the slide-header.
 
-**Eyebrow** (`{typography.h4-eyebrow}`) — Uppercase cobalt label with 0.08em tracking. Sits in the top-left of the slide-header.
+**Eyebrow** (`.eyebrow`, `{typography.h4-eyebrow}`) — Uppercase cobalt label with 0.08em tracking. Sits in the top-left of the slide-header.
 
 **CTA button** (`{components.cta-button}`) — Solid cobalt pill with cream text. The system's only solid-color element. Used once per closing surface.
 
 **Accent line** (`{components.accent-line}`) — A short 60×4 horizontal cobalt rule with 2px radius. Used above cover titles and as eyebrow separators on open-space surfaces.
 
-**Step circle** (`{components.step-circle}`) — A 56×56 solid cobalt circle with cream Space Grotesk numeral inside. Sequential timeline steps reduce opacity (1.0 → 0.85 → 0.7 → 0.55) to suggest fade-into-future.
+**Step circle** (`{components.step-circle}`) — A 72×72 solid cobalt circle with cream Space Grotesk numeral inside. Sequential timeline steps reduce opacity (1.0 → 0.85 → 0.7 → 0.55) to suggest fade-into-future.
 
-**Bar track + fill** (`{components.bar-track}` + `{components.bar-fill}`) — 28px-tall track in cobalt-at-8% with a solid cobalt fill whose width carries the data. 6px rounded corners on both.
+**Bar track + fill** (`{components.bar-track}` + `{components.bar-fill}`) — 36px-tall track in pale cobalt (`#e4e7fd`) with a solid cobalt fill whose width carries the data. 6px rounded corners on both.
 
-**Insight list item** (`{components.insight-list-item}`) — A counter-numbered list using CSS counter() to render decimal-leading-zero prefixes ("01", "02") in cobalt Space Grotesk 600 / 12.5px positioned absolute left.
+**Split highlight block** (`{components.split-highlight-block}`) — A pale cobalt (`#e4e7fd`) block with a 4px cobalt left rule and a cite line below. Used for inline pull-quotes inside split-column layouts.
 
-**Split highlight block** (`{components.split-highlight-block}`) — A cobalt-at-8% tinted block with a 4px cobalt left rule and a cite line below. Used for inline pull-quotes inside split-column layouts.
+**Cover decoration** (`{components.cover-decoration}`) — A class on the cover's `<section>` that draws a diagonal pale cobalt panel filling the right ~35% of the slide. Reads as a printed accent without enclosing the layout.
 
-**Cover decoration** (`{components.cover-decoration}`) — A clipped diagonal cobalt-tinted panel filling the right ~35% of cover surfaces. Reads as a printed accent without enclosing the layout.
+**Cover dots** (`{components.cover-dots}`) — A 3×3 grid of cobalt dots (3px radius, 18px apart), 25% opacity, positioned absolutely. Decorative atmosphere on open-space surfaces.
 
-**Cover dots** (`{components.cover-dots}`) — A 3×3 grid of 6px cobalt dots at 12px gap, 25% opacity. Decorative atmosphere on open-space surfaces.
+**Closing circles** (`{components.closing-circles}`) — Two concentric circles centred on the slide (500px outer, 360px inner) with 1px cobalt-at-20% borders. Atmospheric decoration on closing-class surfaces.
 
-**Closing circles** (`{components.closing-circles}`) — Two concentric centered circles (500px outer, 360px inner) with 1px cobalt-at-20% borders, opacity 0.3-0.4. Atmospheric decoration on closing-class surfaces.
-
-**Metric change chip** (`{components.metric-change-positive}` / `{components.metric-change-negative}`) — Inline directional indicator: a small arrow glyph + percentage value in `{colors.positive}` or `{colors.negative}`. No fill, no border — pure inline text color.
+**Metric change chip** (`.up` / `.down`) — Inline directional indicator: a small arrow glyph + percentage value in `{colors.positive}` or `{colors.negative}`. No fill, no border — pure inline text color.
 
 ## Do's and Don'ts
 
 ### Do
 
 - Apply `{colors.bg}` (cream) as the universal canvas. Every surface starts on warm cream, never pure white.
-- Use `{colors.primary}` cobalt as the only accent color across the entire deck — for eyebrows, metrics, CTAs, chart fills, step circles, and progress indicators.
+- Use `{colors.primary}` cobalt as the only accent color across the entire deck — for eyebrows, metrics, CTAs, chart fills, and step circles.
 - Set headlines (h1, h2, h3) in `{colors.text}` (`#111111`) near-black with -0.02em tracking. Cobalt headlines are forbidden; cobalt is for accent moments only.
-- Set every h4 eyebrow in cobalt Space Grotesk weight 600 with uppercase + 0.08em tracking. The eyebrow is the universal section opener.
-- Use `{components.card-tinted}` (cobalt-at-4% fill + cobalt-at-20% 1.5px border + 14px radius) as the universal content card pattern.
-- Pair every slide-header with an h4 eyebrow on the left and a `{components.tag-pill}` on the right. The rhythm is the system's structural identity.
-- Set body in Inter weight 400 at 13.6-16.8px in `{colors.text-muted}` (`#6b6b6b`) with line-height 1.6. The muted gray body is what makes the system feel premium.
+- Set every eyebrow in cobalt Space Grotesk weight 600 with uppercase + 0.08em tracking. The eyebrow is the universal section opener.
+- Use `.card` (opaque pale cobalt fill + cobalt-at-20% 1.5px border + 14px radius) as the universal content card pattern.
+- Pair every slide-header with an eyebrow on the left and a `{components.tag-pill}` on the right. The rhythm is the system's structural identity.
+- Set body in Inter weight 400 at `--size-body` (30px) in `{colors.text-muted}` (`#6b6b6b`) with line-height 1.6. The muted gray body is what makes the system feel premium.
 - Render every numerical callout (metric, stat, bar percentage, agenda number) in Space Grotesk weight 600-700 in cobalt. The cobalt numerical accent is the system's data voice.
-- Use full 100px border-radius on all chrome (tag pills, CTAs, nav-buttons). The pill shape is the system's chrome signature.
-- Use directional change chips (`{components.metric-change-positive}` / `{components.metric-change-negative}`) inline with no fill — green for positive, red for negative, both subdued.
+- Use full 100px border-radius on all chrome (tag pills, CTAs). The pill shape is the system's chrome signature.
+- Use directional change chips (`.up` / `.down`) inline with no fill — green for positive, red for negative, both subdued.
 
 ### Don't
 
 - Don't introduce a second accent color. Cobalt is the only accent — orange, teal, purple, or any additional brand color breaks the single-accent discipline.
 - Don't set headlines in cobalt. Headlines are near-black; cobalt is reserved for eyebrows, metrics, CTAs, and chart fills.
-- Don't use drop shadows on cards or content. The system has zero box-shadows except a single soft cobalt CTA hover.
-- Don't use square corners (0px radius) anywhere. The system is built around soft rounded corners — square corners immediately read as a different aesthetic.
+- Don't use drop shadows on cards or content. The system has zero box-shadows.
+- Don't use square corners anywhere. The system is built around soft rounded corners — square corners immediately read as a different aesthetic.
 - Don't use opaque cobalt borders on cards. Borders are always cobalt-at-20% (`{colors.border}`). Full-opacity borders break the quiet, lifted feel.
 - Don't substitute fonts. Space Grotesk + Inter is the pairing. Substituting Arial, Helvetica, Roboto, or Open Sans collapses the typographic identity.
 - Don't crowd the canvas with bordered hard-edged elements. The system depends on soft tints and gentle borders; adding heavy outlines makes it feel like a different system.
-- Don't omit the slide-header (h4 eyebrow + tag pill) on a content slide. The header is the editorial rhythm.
-- Don't use uppercase body text. Uppercase is reserved for h4 eyebrows and the cite line under highlight blocks.
+- Don't omit the slide-header (eyebrow + tag pill) on a content slide. The header is the editorial rhythm.
+- Don't use uppercase body text. Uppercase is reserved for eyebrows and the cite line under highlight blocks.
 - Don't use directional chips for non-directional emphasis. The green/red change chips are reserved for actual positive/negative comparisons (e.g., "+11 pts vs. prior quarter"). They are not general accent colors.
 
 ## Responsive Behavior
 
-Blue Professional is designed as a **1920×1080 presentation system** (effective 100vw × 100vh). Sizing uses CSS `clamp()` for type and `vw / vh / rem` for spacing. The system has minimal responsive behavior — it's built for landscape presentation contexts.
-
-### Scaling Behavior
-- h1 scales 44.8px → 67.2px on viewport width.
-- h2 scales 28.8px → 41.6px.
-- Body scales 13.6px → 16.8px.
-- Metric values scale 35.2px → 48px.
-- Card padding (rem-based) scales with the user's font-size setting; default cards stay around 24-26px internal padding.
-- Borders (1px, 1.5px, 2px), border-radii (10-14px), and pill radius (100px) are fixed and do not scale.
-
-### Component Adjustments at Low Viewport Heights
-A single `@media (max-height: 700px)` block tightens spacing on dense slides:
-- Slide padding reduces from 3.5vw / 8.5vh to 2.5vh / 3vw.
-- Agenda grid gap reduces.
-- Metric and detail card padding reduces to 1rem.
-- Bar item padding reduces.
-
-This ensures the system fits on shorter laptop screens without breaking the structural layout.
-
-### Presenter Behavior
-- Slides advance via `ArrowRight`, `Space`, or `PageDown`.
-- Slides reverse via `ArrowLeft` or `PageUp`.
-- `Home` jumps to first, `End` to last.
-- Horizontal touch swipe with a 50px threshold advances/reverses.
-- Slide transitions are 500ms ease with opacity fade + 40px translateX slide-in/out.
-- Nav-buttons disable at first/last slide (opacity 0.3).
-- Progress bar at the bottom edge animates to the current slide percentage with a 400ms ease.
-
-### Print Behavior
-The system has no `@media print` rule. The slide transition is screen-only; printing produces only the active slide. For static export, screenshots of each slide preserve all atmospheric elements (cover decoration, dots, concentric circles are all CSS).
-
-### Interactive States
-- Nav-buttons invert on hover (cobalt fill, cream icon).
-- Agenda items get a subtle `{colors.card-bg}` background on hover (200ms transition).
-- CTA button lifts -2px on hover with a soft cobalt drop shadow (the only shadow in the system).
-- Bar fills animate from 0 to data value with a 0.8s ease transition — most visible on slide entry.
+The deck stage scales, navigates and prints the slides; draw none of this. Borders (1px, 1.5px, 2px), radii (12-14px) and the pill radius (100px) are stage pixels and scale with the stage as a whole.
 
 ## CJK & International Content
 
@@ -701,7 +602,7 @@ Simplified Chinese family the Theme CSS names.
 
 The system's identity rests on **restraint with one strong commitment** — cream ground, cobalt accent, soft tinted cards, no shadows. None of that depends on Latin typography; it transfers cleanly to Chinese. The h4-eyebrow loses its "uppercase + 0.08em tracked + cobalt" character in CJK because both uppercase and wide tracking drop. Compensate by **always pairing the eyebrow with the cobalt accent-line component above the headline** — the 60×4 cobalt rule does the chrome-recognition work that the tracked-uppercase did in Latin. Keep the eyebrow's cobalt color and weight-600 contrast against the muted-gray body.
 
-The cobalt color discipline (`#1e2bfa` as the only accent, full-opacity on numerals and CTAs, 20% opacity on borders, 4% opacity on card fills) is the system's actual identity and transfers entirely to a CJK build. Numerical callouts remain Latin Arabic digits in Chinese consulting decks by convention (业绩 $24.3M, 同比 +18%), so the cobalt Space Grotesk → 思源黑体 swap mostly affects labels and headlines, not the headline-grabbing numerical figures. Keep numerals in 思源黑体 weight 700 for the digit rendering.
+The cobalt color discipline (`#1e2bfa` as the only accent, full-opacity on numerals and CTAs, 20% opacity on borders, opaque pale cobalt tints on card fills) is the system's actual identity and transfers entirely to a CJK build. Numerical callouts remain Latin Arabic digits in Chinese consulting decks by convention (业绩 $24.3M, 同比 +18%), so the cobalt Space Grotesk → 思源黑体 swap mostly affects labels and headlines, not the headline-grabbing numerical figures. Keep numerals in 思源黑体 weight 700 for the digit rendering.
 
 ### Known CJK Gap
 
@@ -712,26 +613,21 @@ The cobalt color discipline (`#1e2bfa` as the only accent, full-opacity on numer
 ## Iteration Guide
 
 1. Any new slide starts on `{colors.bg}` cream ground. Don't switch the background per slide; the constant ground is the system's identity.
-2. Any new content slide carries a slide-header at the top: h4 eyebrow (cobalt, uppercase, 0.08em) on the left + tag-pill on the right.
-3. Any new headline uses Space Grotesk weight 600-700 in `{colors.text}` near-black with -0.02em tracking. Reach for h2 (28.8-41.6px) for primary moments.
-4. Any new card uses the tinted pattern: `{colors.card-bg}` (cobalt at 4%) + 1-1.5px `{colors.border}` (cobalt at 20%) + 10-14px radius. Never use solid color fills or opaque borders.
+2. Any new content slide carries a `.slide-header` at the top: `.eyebrow` (cobalt, uppercase, 0.08em) on the left + tag-pill on the right.
+3. Any new headline uses Space Grotesk weight 600-700 in `{colors.text}` near-black with -0.02em tracking. Reach for h2 (`--size-title`, 72px) for primary moments.
+4. Any new card uses the tinted pattern: `.card` (`{colors.card-bg}`, opaque pale cobalt) + 1.5px `{colors.border}` (cobalt at 20%) + 14px radius, or its compact `{components.card-tinted-sm}`. Never use saturated color fills or opaque borders.
 5. Any new numerical callout (metric value, stat number, agenda number, bar percentage, step circle) is Space Grotesk weight 600-700 in `{colors.primary}` cobalt. Numbers are the accent moment.
 6. Any new accent line, divider, or directional rule uses cobalt — solid for the primary rule, soft-cobalt (20% opacity) for borders.
 7. Any new CTA uses the `{components.cta-button}` pattern: solid cobalt pill with cream text, 100px radius, no other CTA shape exists.
-8. Any new chart bar uses `{components.bar-fill}` (solid cobalt) on `{components.bar-track}` (cobalt at 8%) with 6px radius.
+8. Any new chart bar uses `{components.bar-fill}` (solid cobalt) on `{components.bar-track}` (pale cobalt, `#e4e7fd`) with 6px radius.
 9. Any new step or sequential indicator uses the `{components.step-circle}` with diminishing opacity for future steps (1.0 → 0.85 → 0.7 → 0.55).
-10. If a surface feels too sparse, add information (more stats, more detail blocks) — don't add a second accent color or a heavier border to fill space. The system reads as elegant when populated with substance, not noise.
+10. If a surface feels too sparse, add information (more stats, more detail cards) — don't add a second accent color or a heavier border to fill space. The system reads as elegant when populated with substance, not noise.
 
 ## Known Gaps
 
 - **Space Grotesk and Inter are loaded from Google Fonts** via a preconnect + `<link>`. There are no system fallbacks beyond `sans-serif` — in environments where Google Fonts fail, the system collapses to system defaults and loses its character.
 - **The directional change colors (`{colors.positive}` and `{colors.negative}`) are inline-only.** There is no token-level support for status fills, success/error badges, or alerts beyond these two inline text colors.
 - **The single-accent discipline limits categorical color encoding.** Multi-series charts must distinguish through positioning or labeling — there is no design-system answer for "show 4 categorical series in different colors". This is intentional but limits chart expressiveness.
-- **The agenda-item hover state changes background to `{colors.card-bg}`** — interactive on hover. This may not work as expected in static screen-share contexts.
-- **Bar fills animate from 0 to value on entry** but only the active slide's bars are visible. Re-entering a slide replays the animation; the system does not preserve animation state.
-- **The progress bar reads as decorative on slide 1** (it's at ~10% on a 10-slide deck) and not very informative until later in the deck. Combine with the slide-counter for explicit position cues.
-- **The slide transition uses translateX (40px in/out)** with opacity fade. On very wide displays the 40px shift is barely perceptible; on small displays it may feel jarring.
 - **The system loads Inter weights 300-600** but uses only weight 400 in practice. Lighter or heavier Inter weights are not part of the visual vocabulary; loading them is technically wasteful.
 - **The metric-change indicator uses HTML entities (`&uarr;`, `&darr;`)** for arrow glyphs. These render correctly in most browsers but may render as small/inconsistent glyphs depending on the system font; replacing with SVG or Unicode characters would standardize rendering.
-- **The closing-decoration concentric circles are absolutely positioned with fixed 500px / 360px sizes.** On very small viewports they may exceed the viewport bounds; on very large viewports they may feel undersized.
-- **The cover-decoration uses clip-path** which is widely supported but not universal. Browsers without clip-path support will render the panel as a full right column rectangle.
+- **The closing circles are centred on the slide at fixed 500px / 360px sizes.** Keep the closing title short enough to sit inside or across them cleanly.

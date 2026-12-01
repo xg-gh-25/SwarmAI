@@ -40,7 +40,8 @@ before each version.
 
 ## 4. Pick the look
 
-- deck: pick a design system (kinds/deck.md § Pick a design system).
+- deck: pick a design system (kinds/deck.md § Pick a design system). Its three pictures go in
+  the one message of step 2, or, with nothing to ask, you take the first and show them there.
 - poster: pick two directions (kinds/poster.md).
 - page, copy: see their kind pages.
 

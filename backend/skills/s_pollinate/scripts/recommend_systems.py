@@ -9,13 +9,20 @@ editorial, expressive or playful). The register is the request's dominant axis: 
 audience and outcome (derive_tone), maps to one (professional, serious, quiet, technical ->
 professional; elegant -> editorial; bold, dramatic -> expressive; playful, creative ->
 playful), every system of that register ranks above every other system (rank()), and the
-score orders each part. With no tone at all, a register leaned from the context or the
-audience only adds to the score. Deterministic ordering so `--offset`
-paginates a stable "next batch" without repeats or gaps.
+score orders each part. A professional request (a clean, professional register) also puts
+every sans system (display and body faces both sans in its Theme CSS) before every serif one
+after its register's systems: a literary serif is the editorial register's voice, so the next
+picks it shows are clean sans systems, nearest register first. With no tone at all, a register
+leaned from the context or the audience only adds to the score. Deterministic ordering so
+`--offset` paginates a stable "next batch" without repeats or gaps.
 
 Usage:
   recommend_systems.py --audience leadership --outcome alignment \\
-      --context meeting --tone serious --top 3 [--offset 0] [--json]
+      --context meeting --tone serious --top 3 [--offset 0] [--lang zh] [--json]
+
+--lang zh (a Chinese brief) points at the Chinese thumbnails (<slug>.zh.png, drawn by
+render_style_thumbnails.py --lang zh), which carry a line of Chinese in the system's own
+Chinese family.
 
 Output (JSON): ranked list of {slug, score, register, formality, scheme, tagline,
 thumbnail, thumbnail_url, thumbnail_missing, why}. `thumbnail` is the
@@ -132,6 +139,24 @@ def request_register(audience, context, tone):
     return None, 0.0
 
 
+def _stack(css, var):
+    m = re.search(rf"{re.escape(var)}\s*:\s*([^;]+);", re.sub(r"/\*.*?\*/", "", css, flags=re.S))
+    return [f.strip().strip("'\"") for f in m.group(1).split(",")] if m else []
+
+
+def system_faces(slug):
+    """'sans' when the Theme CSS's display and body stacks both fall back to a sans (or a
+    monospace) generic, 'serif' when either falls back to serif; None without a Theme CSS."""
+    try:
+        css = thumbs.theme_css(slug)
+    except (OSError, thumbs.ThemeError):
+        return None
+    stacks = [_stack(css, "--font-display"), _stack(css, "--font-body")]
+    if not all(stacks):
+        return None
+    return "serif" if any(s[-1] == "serif" for s in stacks) else "sans"
+
+
 def system_register(slug):
     """The register a system's design.md front matter declares, or None."""
     path = SYSTEMS / slug / "design.md"
@@ -175,6 +200,7 @@ def load_cards():
             "best_for": field("Best for").lower(),
             "avoid_for": field("Avoid for").lower(),
             "register": system_register(slug),
+            "faces": system_faces(slug),
         })
     return cards
 
@@ -225,15 +251,27 @@ def score(card, audience, outcome, context, tone):
 def rank(cards, audience, outcome, context, tone):
     """[(score, card, why)] best first. When the tone (main passes the given tone or the one
     derive_tone guessed) maps to a register, the systems of that register come first, each
-    part ordered by score; otherwise by score alone. Ties go by slug, so the order is stable
-    for --offset."""
+    part ordered by score; otherwise by score alone. A professional request then puts the
+    sans systems before the serif ones, nearest register first (AFFINITY), so its next picks
+    are clean sans systems. Ties go by slug, so the order is stable for --offset."""
     wanted, weight = request_register(audience, context, tone)
     first = wanted if weight >= 1.0 else None
+    clean = first == "professional"
     ranked = []
     for c in cards:
         sc, why = score(c, audience, outcome, context, tone)
         ranked.append((sc, c, why))
-    ranked.sort(key=lambda x: (0 if first and x[1].get("register") == first else 1, -x[0], x[1]["slug"]))
+
+    def key(x):
+        sc, c, _why = x
+        if first and c.get("register") == first:
+            return (0, 0, 0.0, -sc, c["slug"])
+        if clean:
+            near = AFFINITY["professional"].get(c.get("register"), -1.0)
+            return (1, 1 if c.get("faces") == "serif" else 0, -near, -sc, c["slug"])
+        return (1, 0, 0.0, -sc, c["slug"])
+
+    ranked.sort(key=key)
     return ranked
 
 
@@ -243,6 +281,8 @@ def main():
     ap.add_argument("--context");  ap.add_argument("--tone")
     ap.add_argument("--top", type=int, default=3)
     ap.add_argument("--offset", type=int, default=0)
+    ap.add_argument("--lang", choices=thumbs.LANGS, default="en",
+                    help="zh: point at the Chinese thumbnails (a Chinese brief)")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
 
@@ -258,30 +298,33 @@ def main():
     for sc, c, why in page:
         # missing: no PNG, or one drawn from inputs that have changed since (a stale picture
         # would show the person a look the deck will not have)
-        exists = ((thumbs.OUT / f"{c['slug']}.png").is_file()
-                  and drawn.get(c["slug"]) == thumbs.thumb_sig(c["slug"]))
+        png = thumbs.png_name(c["slug"], a.lang)
+        exists = ((thumbs.OUT / png).is_file()
+                  and drawn.get(thumbs.sig_key(c["slug"], a.lang)) == thumbs.thumb_sig(c["slug"], lang=a.lang))
         if not exists:
             missing.append(c["slug"])
         out.append({
             "slug": c["slug"], "score": sc, "register": c["register"],
             "formality": c["formality"], "scheme": c["scheme"],
             "tagline": c["tagline"],
-            "thumbnail": f"{THUMB_REL}/{c['slug']}.png",
+            "faces": c["faces"],
+            "thumbnail": f"{THUMB_REL}/{png}",
             # use THIS in chat markdown; null until the PNG exists (see make_thumbnails)
-            "thumbnail_url": f"{THUMB_URL_PREFIX}{THUMB_REL}/{c['slug']}.png" if exists else None,
+            "thumbnail_url": f"{THUMB_URL_PREFIX}{THUMB_REL}/{png}" if exists else None,
             "thumbnail_missing": not exists,
             "why": why,
         })
     result = {
         "profile": {"audience": a.audience, "outcome": a.outcome,
-                    "context": a.context, "tone": a.tone,
+                    "context": a.context, "tone": a.tone, "lang": a.lang,
                     "effective_tone": effective_tone,
                     "tone_derived": a.tone is None and effective_tone is not None},
         "total": len(ranked), "offset": a.offset, "returned": len(out),
         "has_more": a.offset + a.top < len(ranked),
         "recommendations": out,
         "make_thumbnails": ('"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/render_style_thumbnails.py" --only '
-                            + ",".join(missing)) if missing else None,
+                            + ",".join(missing) + (f" --lang {a.lang}" if a.lang != "en" else ""))
+                           if missing else None,
     }
     if a.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -2,7 +2,7 @@
 version: alpha
 name: Pink Script (After Hours)
 register: editorial
-description: A nocturnal couture editorial system rendered in hot fuchsia ink on dim warm-black paper, with a soft film-grain overlay and a hairline interior frame. DM Serif Display carries every script and editorial moment at sizes up to 600px; Inter at weight 300 carries the body voice; JetBrains Mono carries the boutique-catalog metadata. The aesthetic borrows from glossy fashion magazine spreads, late-night perfume advertising, and the editorial pages of high-end zines — closer to a Maison's seasonal lookbook than a startup deck.
+description: A nocturnal couture editorial system rendered in hot fuchsia ink on dim warm-black paper, with a soft film-grain overlay and a hairline interior frame. DM Serif Display carries every script and editorial moment, the hero script at 280px; Inter at weight 300 carries the body voice; JetBrains Mono carries the boutique-catalog metadata. The aesthetic borrows from glossy fashion magazine spreads, late-night perfume advertising, and the editorial pages of high-end zines — closer to a Maison's seasonal lookbook than a startup deck.
 
 colors:
   ink-deep: "#060507"
@@ -162,12 +162,10 @@ typography:
     textTransform: uppercase
 
 spacing:
-  edge-x: 60px
-  edge-top-chrome: 60px
-  edge-bottom-chrome: 60px
-  content-top: 140px
-  content-bottom: 140px
-  inner-frame-inset: 36px
+  pad-x: 120px
+  pad-y: 96px
+  gap: 32px
+  inner-frame-inset: 48px
 
 canvas:
   width: 1920px
@@ -178,38 +176,16 @@ components:
     background: "radial-gradient(ellipse 90% 70% at 30% 30%, #1A1218 0%, #0A0709 55%, #050306 100%)"
     description: "Universal dark surface — radial ellipse from a slightly warmer #1A1218 in the upper-left fading to near-black in the lower-right. The off-center light source is part of the system's identity."
   film-grain:
-    selector: ".slide::before"
+    selector: "section.film-grain::before"
     background: "fractalNoise SVG via data URI, baseFrequency=0.9, octaves=2"
     opacity: 0.08
     mixBlendMode: screen
-    description: "Subtle film grain overlay on every slide via ::before. Opacity 0.08 with screen blend — barely visible but reads as photographic grain rather than digital flatness."
+    description: "Subtle film grain overlay on every dark slide via ::before. Opacity 0.08 with screen blend — barely visible but reads as photographic grain rather than digital flatness."
   hairline-frame:
-    selector: ".slide::after"
-    position: "absolute; inset: 36px"
+    selector: "section.hairline-frame::after"
+    position: "absolute; inset: 48px"
     border: "1px solid {colors.hair-paper}"
-    description: "1px paper-blush-at-14%-opacity interior frame inset 36px from each slide edge. Always present. Functions as the editorial border of the magazine page."
-  runner:
-    position: "absolute; top: 60px; left: 60px; right: 60px"
-    fontFamily: "JetBrains Mono, monospace"
-    letterSpacing: 0.14em
-    textTransform: uppercase
-    description: "Top metadata runner — brand name on left (colored pink), section / chapter tag on right (muted paper-blush)."
-  footer:
-    position: "absolute; bottom: 60px; left: 60px; right: 60px"
-    fontFamily: "JetBrains Mono, monospace"
-    letterSpacing: 0.14em
-    textTransform: uppercase
-    description: "Bottom metadata runner — source / confidentiality on left, page-position (the `<span data-slide-counter><span data-slide-number='2'></span> / <span data-slide-total='2'></span></span>` marker) on right. Page-position has paper-blush base text with a pink ::em for the current number."
-  pink-rule:
-    height: 1px
-    background: "{colors.pink}"
-    opacity: 0.45
-    description: "Hairline pink rule for soft section separators."
-  hair-rule:
-    height: 1px
-    background: "{colors.paper-blush}"
-    opacity: 0.25
-    description: "Hairline paper rule for muted section separators."
+    description: "1px paper-blush-at-14%-opacity interior frame inset 48px from each slide edge. Always present on a dark slide. Functions as the editorial border of the magazine page."
   pink-glow:
     textShadow: "0 0 80px rgba(237, 61, 140, 0.18)"
     description: "Soft pink halo behind large script titles. Applied via text-shadow on hero serif text only."
@@ -219,21 +195,11 @@ components:
   callout-rail:
     borderLeft: "1px solid {colors.pink}"
     paddingLeft: 24px
-    description: "Pink left rule with right-aligned content — used as a callout container beside a chart, beside a chapter explanation."
-  matrix-cell:
-    padding: "16px 24px"
-    borderBottom: "1px solid {colors.line-pink}"
-    fontFamily: "Inter, sans-serif"
-    fontWeight: 300
-    color: "{colors.paper-blush}"
-    description: "Comparison matrix cell. Rows are separated by hairline pink-at-32% rules; columns are gap-separated, no vertical borders."
-  matrix-cell-us:
-    background: "rgba(237, 61, 140, 0.08)"
-    description: "Highlighted matrix row variant — soft pink wash to mark the 'our' column."
+    description: "Pink left rule with the content stacked to its right — used as a callout container beside a chart, beside a chapter explanation."
   pill-outline:
     border: "1px solid {colors.pink}"
     color: "{colors.pink}"
-    padding: "6px 14px"
+    padding: "8px 18px"
     fontFamily: "JetBrains Mono, monospace"
     letterSpacing: 0.08em
     textTransform: uppercase
@@ -248,27 +214,6 @@ components:
     borderColor: "{colors.hair-paper}"
     color: "{colors.mute-paper}"
     description: "Dim pill — muted paper border, muted paper text. The de-emphasized state."
-  qr-tile:
-    width: 180px
-    height: 180px
-    background: "{colors.paper-blush}"
-    padding: 12px
-    description: "QR-code container — solid paper-blush square with 12px white padding around the SVG QR. The only large light-surface element in the system."
-  stat-row:
-    display: "grid; columns: 240px 1fr"
-    borderBottom: "1px solid {colors.hair-paper}"
-    paddingBottom: 16px
-    description: "Stat row pattern — large pink serif figure on the left (with a paper-blush superscript unit) paired with a mono label and Inter description on the right. Rows are separated by 1px paper hairline."
-  callout-num:
-    fontFamily: "DM Serif Display, serif"
-    lineHeight: 0.9
-    color: "{colors.pink}"
-    description: "Chart callout number — large pink serif numeral with smaller paper-colored unit suffix."
-  arrow-glyph:
-    width: 24px
-    height: 24px
-    color: "{colors.pink}"
-    description: "Small pink right-arrow SVG used between process steps."
 ---
 
 ## On the deck stage
@@ -280,11 +225,9 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
-nav buttons and keyboard hints it describes belong to that source template: the deck stage
-navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+The rest of this document describes the system on that stage. Every size in this document is
+a stage pixel the Theme CSS sets. The deck stage scales, navigates and prints the slides; draw
+none of this. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
@@ -346,30 +289,38 @@ deck-stage > section.hairline-frame::after { content: ""; position: absolute; in
 /* hero script (280px and larger) and section-divider mega numerals */
 deck-stage .pink-glow { text-shadow: 0 0 80px rgba(237, 61, 140, 0.18); }
 deck-stage .pink-glow-mega { text-shadow: 0 0 120px rgba(237, 61, 140, 0.22); }
+/* the counter: muted paper-blush, the current number in pink */
+deck-stage [data-slide-counter] [data-slide-number] { color: var(--accent); }
+/* callout beside a chart or a chapter explanation: a 1px pink left rule, the content stacked to its right */
+deck-stage .callout-rail { display: flex; flex-direction: column; gap: calc(var(--gap) / 2); padding-left: 24px; border-left: 1px solid var(--accent); }
+/* pills: square-cornered rectangles; outline is the default state, solid the featured one, dim the de-emphasized one */
+deck-stage .pill-outline, deck-stage .pill-solid, deck-stage .pill-dim { display: inline-block; padding: 8px 18px; border: 1px solid var(--accent); color: var(--accent); font-family: var(--font-label); font-size: var(--size-label); line-height: 1.2; letter-spacing: 0.08em; text-transform: var(--label-transform); }
+deck-stage .pill-solid { border-color: var(--c-pink); background-color: var(--c-pink); color: var(--c-ink-deep); font-weight: 500; }
+deck-stage .pill-dim { border-color: var(--c-hair-paper); color: var(--ink-muted); }
 ```
 
 
 ## Overview
 
-Pink Script is a **nocturnal couture editorial system** built on a single atmospheric premise: a deep warm-black surface lit from the upper-left by a slightly warmer #1A1218 ellipse that fades to near-black across the lower-right. The off-center light source reads as a studio softbox catching one corner of a magazine spread. Over this, a subtle film-grain overlay at 8% opacity with screen blend adds the photographic graininess of late-night editorial photography. Inside this surface sits a 1px hairline interior frame (paper-blush at 14% opacity, inset 36px from each edge) — the editorial border of every page. Without the lit gradient, the film grain, and the interior frame, the system collapses into flat dark UI.
+Pink Script is a **nocturnal couture editorial system** built on a single atmospheric premise: a deep warm-black surface lit from the upper-left by a slightly warmer #1A1218 ellipse that fades to near-black across the lower-right. The off-center light source reads as a studio softbox catching one corner of a magazine spread. Over this, a subtle film-grain overlay at 8% opacity with screen blend adds the photographic graininess of late-night editorial photography. Inside this surface sits a 1px hairline interior frame (paper-blush at 14% opacity, inset 48px from each edge) — the editorial border of every page. Without the lit gradient, the film grain, and the interior frame, the system collapses into flat dark UI.
 
-The typeface stack is a deliberate three-voice editorial pairing. **DM Serif Display** carries every editorial moment — script titles (treated as the system's "pink script"), serif headlines, stat figures, quote text. It runs at weight 400 only; the face has just one weight and that's the system's display voice. The serif scales freely from 32px (table labels) all the way up to 600px (section-divider numerals). **Inter** at weight 300 carries every body paragraph, lead, description, and caption — the ultra-light geometric sans is the system's calm prose voice. **JetBrains Mono** at weight 400 carries every label, kicker, page number, axis tag, runner, and footer string — always uppercase with at least 0.08em positive tracking.
+The typeface stack is a deliberate three-voice editorial pairing. **DM Serif Display** carries every editorial moment — script titles (treated as the system's "pink script"), serif headlines, stat figures, quote text. It runs at weight 400 only; the face has just one weight and that's the system's display voice. The serif runs from `--size-subtitle` (44px, card and row titles) up to `--size-hero` (280px, the hero script and section-divider numerals). **Inter** at weight 300 carries every body paragraph, lead, description, and caption — the ultra-light geometric sans is the system's calm prose voice. **JetBrains Mono** at weight 400 carries every label, kicker, page number, axis tag, and footer string — always uppercase with at least 0.08em positive tracking.
 
 The palette is anchored to a single signature: **hot pink fuchsia** (`{colors.pink}` — #ED3D8C) against deep warm-black (`{colors.ink-deep}` — #060507). The pink is the entire editorial accent system; it appears as script title color, as kicker color, as chart line color, as pill border, as inline `<em>` switch inside paper-blush headlines, as callout numerals, as rule color, and as the soft halo (text-shadow glow) behind hero script titles. **Paper-blush** (`{colors.paper-blush}` — #F5EDF1) is the secondary text color — used for editorial sans-serif headlines, paragraph copy, and any moment that should read as ink rather than highlight. Muted paper at 55% opacity handles secondary text; hairline paper at 14% handles separators and the interior frame.
 
-Depth is created through three layered mechanisms: the **off-center radial gradient surface** (lit from the upper-left), the **subtle film-grain overlay** (8% opacity, screen blend, adds photographic texture), and the **pink halo text-shadow** on hero script titles (a soft 80–120px glow that simulates the light bleed of large neon-saturated type on photographic paper). There are no drop shadows on any element; the depth is atmospheric and photographic, not structural.
+Depth is created through three layered mechanisms: the **off-center radial gradient surface** (lit from the upper-left), the **subtle film-grain overlay** (8% opacity, screen blend, adds photographic texture), and the **pink halo text-shadow** on hero script titles (a soft 80px or 120px glow that simulates the light bleed of large neon-saturated type on photographic paper). There are no drop shadows on any element; the depth is atmospheric and photographic, not structural.
 
-**Density philosophy: sparse-medium with one hero moment.** Pink Script reads as elegant when a single oversized script anchors the slide and the rest is generous negative space punctuated by 2–4 small editorial fragments (a runner, a kicker, a paragraph, a footer). A slide with the hero script taking up 60–70% of the canvas and the supporting copy quietly orbiting the remaining margin is correct. Cramming the canvas with multiple equally-weighted regions breaks the late-night magazine feeling. The exception is the stats slide (5 stat rows side-by-side), the comparison matrix (full-grid table), and the system slide (multiple panels) — these slides are denser by design because the editorial purpose is reference, not poetry. Process and TOC slides are populated but always hierarchical: a giant script header dominates, with smaller card rows orbiting beneath.
+**Density philosophy: sparse-medium with one hero moment.** Pink Script reads as elegant when a single oversized script anchors the slide and the rest is generous negative space punctuated by 2–4 small editorial fragments (a kicker, a paragraph, a footer). A slide with the hero script taking up 60–70% of the canvas and the supporting copy quietly orbiting the remaining margin is correct. Cramming the canvas with multiple equally-weighted regions breaks the late-night magazine feeling. The exception is the stats slide (a figure and its breakdown rows), the comparison matrix (full-grid table), and the system slide (multiple panels) — these slides are denser by design because the editorial purpose is reference, not poetry. Process and TOC slides are populated but always hierarchical: a giant script header dominates, with smaller card rows orbiting beneath.
 
 **Key Characteristics:**
 - Deep warm-black surface (`{components.slide-surface}`) lit from the upper-left by a radial gradient ellipse.
-- A subtle film-grain overlay (`{components.film-grain}`) on every slide — opacity 0.08, screen blend.
-- A 1px paper-blush interior frame (`{components.hairline-frame}`) inset 36px from each edge, present on every slide.
+- A subtle film-grain overlay (`{components.film-grain}`) on every dark slide — opacity 0.08, screen blend.
+- A 1px paper-blush interior frame (`{components.hairline-frame}`) inset 48px from each edge, present on every dark slide.
 - Hot fuchsia pink (`{colors.pink}`) is the single chromatic accent — used as script color, kicker color, line color, pill outline, inline emphasis, and the soft halo behind hero scripts.
-- DM Serif Display carries every editorial moment, scaling from 32px to 600px. There is no second display face.
+- DM Serif Display carries every editorial moment, from `--size-subtitle` (44px) to `--size-hero` (280px). There is no second display face.
 - Inter at weight 300 carries every body paragraph — ultra-light sans is the system's prose voice.
-- JetBrains Mono uppercase at 0.08em+ tracking carries every label, page number, and runner string.
-- Top runner and bottom footer chromes appear on every slide; the runner brand text is pink, everything else in chrome is muted paper-blush.
+- JetBrains Mono uppercase at 0.08em+ tracking carries every label, page number, and footer string.
+- A pink kicker opens a content slide and the `.slide-foot` closes it; the kicker is pink, the footer and the slide counter are muted paper-blush with the current number in pink.
 - The inline `<em>` element switches paper-blush serif headlines to pink — the system's editorial emphasis mechanism.
 
 ## Colors
@@ -378,24 +329,25 @@ Depth is created through three layered mechanisms: the **off-center radial gradi
 
 - **Ink Deep** (`{colors.ink-deep}` — #060507): The base surface color. A near-black with a faint warm shift. Combined with the radial gradient, this anchors the dark editorial surface.
 - **Ink Violet** (`{colors.ink-violet}` — #0F0D11): A slightly lifted dark with a violet cast. Reserved alternate dark — available but rarely used in current slide types.
-- **Paper Blush** (`{colors.paper-blush}` — #F5EDF1): A warm off-white with a faint pink undertone. The primary editorial text color, the QR-tile background, and the secondary highlight surface. Reads as paper rather than pure white.
+- **Paper Blush** (`{colors.paper-blush}` — #F5EDF1): A warm off-white with a faint pink undertone. The primary editorial text color, the ground of a light `paper` slide, and the secondary highlight surface. Reads as paper rather than pure white.
 - **Pink** (`{colors.pink}` — #ED3D8C): Hot fuchsia. The system's single chromatic accent. Used as the script title color, kicker color, inline `<em>` color, callout numeral color, rule color, chart line color, pill outline color, and the source color for the halo text-shadow.
 - **Pink Light** (`{colors.pink-light}` — #FF66A8): A brighter pink. Defined but not used in current slide types.
-- **Pink Deep** (`{colors.pink-deep}` — #B81D67): A darker pink. Defined but not used in current slide types.
+- **Pink Deep** (`{colors.pink-deep}` — #B81D67): A darker pink. The accent of a light `paper` slide, where full pink would not read as text.
 - **Line Pink** (`{colors.line-pink}` — rgba(237,61,140,0.32)): Pink at 32% opacity for table row dividers and chart axis lines.
 - **Mute Paper** (`{colors.mute-paper}` — rgba(245,237,241,0.55)): Paper-blush at 55% for muted body text and metadata.
 - **Hair Paper** (`{colors.hair-paper}` — rgba(245,237,241,0.14)): Paper-blush at 14% for the interior hairline frame, dim pill borders, and toc-row dividers.
 
 ### Defaults
 
-- **Default slide surface**: `{components.slide-surface}` — the lit warm-black radial gradient. Always.
+- **Default slide surface**: `{components.slide-surface}` — the lit warm-black radial gradient. Always. Write `class="slide-surface film-grain hairline-frame"` on every dark `<section>`.
 - **Default film grain**: `{components.film-grain}` at opacity 0.08 with screen blend. Non-optional.
 - **Default interior frame**: `{components.hairline-frame}` at 1px paper-blush 14%. Non-optional.
+- **The rare light page**: `<section class="paper">` turns a slide paper-blush with deep-ink text and `{colors.pink-deep}` as its accent, so pink never sits as text on paper.
 - **Default primary headline color**: For a hero script moment, `{colors.pink}`. For an editorial headline that should read as ink (not highlight), `{colors.paper-blush}`.
 - **Default body text color**: `{colors.paper-blush}` for primary copy; `{colors.mute-paper}` for muted lead and description.
 - **Default kicker color**: `{colors.pink}`. The eyebrow label is always pink.
-- **Default label / metadata color**: `{colors.mute-paper}` for runner, footer, and metadata.
-- **Default line / divider color**: `{colors.pink}` at 45% opacity for soft pink rules; `{colors.hair-paper}` for muted hairlines.
+- **Default label / metadata color**: `{colors.mute-paper}` for footer, counter, and metadata.
+- **Default line / divider color**: `{colors.line-pink}` (the `--rule` role) for soft pink rules; `{colors.hair-paper}` for muted hairlines.
 - **Default emphasis mechanism inside a paper-blush headline**: wrap in `<em>` to switch that word to `{colors.pink}` (font-style stays upright).
 - **Default pill state**: outline (`{components.pill-outline}`) — pink border, pink text.
 - **Default chart series**: pink line for primary; muted paper-blush dashed for secondary.
@@ -406,81 +358,66 @@ The pink is the only chromatic color in regular use; the other pink variants (Pi
 
 ### Font Family
 
-The system loads three web fonts: **DM Serif Display** (weight 400, italic 0 only) carries every editorial / display moment from 32px up to 600px; **Inter** (weights 300, 400, 500, 600) carries every body paragraph and lead; **JetBrains Mono** (weights 400, 500) carries every label, runner, footer, and metadata string.
+The system loads three web fonts: **DM Serif Display** (`--font-display`, weight 400, italic 0 only) carries every editorial / display moment from `--size-subtitle` (44px) up to `--size-hero` (280px); **Inter** (`--font-body`, weights 300, 400, 500, 600) carries every body paragraph and lead; **JetBrains Mono** (`--font-label`, weights 400, 500) carries every label, footer, counter, and metadata string.
 
 The emotional register of each face is distinct:
 - DM Serif Display reads as **editorial, perfume-magazine, late-night couture** — the face has elegant high-contrast strokes and the system uses it for every moment that should feel literary or magazine-typeset.
 - Inter at weight 300 reads as **calm, contemporary, neutrally elegant** — the ultra-light weight matches the editorial tone without competing with the serif.
-- JetBrains Mono reads as **archival, boutique-catalog, edition-numbered** — the mono uppercase voice handles edition numbers, page positions, runner brand text, and section tags.
+- JetBrains Mono reads as **archival, boutique-catalog, edition-numbered** — the mono uppercase voice handles edition numbers, page positions, brand text, and section tags.
 
 A key inline mixing rule: **the `<em>` element inside a DM Serif Display headline switches color to `{colors.pink}`** (font-style normalized to upright). This is the system's primary headline emphasis — pink ink inside paper-blush serif text.
 
-A second inline mixing rule: **a `<sup>` element inside a stat figure renders at ~36px in `{colors.paper-blush}`** with a slight top-padding offset — used for unit suffixes (%, ×, M).
+A second inline mixing rule: **a `<sup>` element inside a stat figure renders at 0.35em of the figure in `{colors.paper-blush}`** with a slight top-padding offset — used for unit suffixes (%, ×, M).
 
 ### Type Scale
 
-| Token | Size | Family | Weight | Use |
+Every size is a Theme CSS variable on the stage. The front-matter typography tokens name the voice; the variable sets the size.
+
+| Token | Size on the stage | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.script-section}` | 600px | DM Serif Display | 400 | Section-divider mega numeral |
-| `{typography.script-huge}` | 540px | DM Serif Display | 400 | Hero script in a feature display position |
-| `{typography.script-giant}` | 360px | DM Serif Display | 400 | Large editorial script title |
-| `{typography.script-cover}` | 280px | DM Serif Display | 400 | Cover script title |
-| `{typography.script-large}` | 220px | DM Serif Display | 400 | TOC primary script |
-| `{typography.script-med}` | 156px | DM Serif Display | 400 | Process slide primary headline |
-| `{typography.serif-cta}` | 140px | DM Serif Display | 400 | Closing CTA headline (paper-blush color) |
-| `{typography.script-sm}` | 132px | DM Serif Display | 400 | Stat-slide headline, matrix headline |
-| `{typography.serif-stat}` | 116px | DM Serif Display | 400 | Stat row figure |
-| `{typography.callout-num}` | 120px | DM Serif Display | 400 | Chart callout numeral |
-| `{typography.serif-quote}` | 92px | DM Serif Display | 400 | Quote-slide body text |
-| `{typography.serif-chart-h}` | 90px | DM Serif Display | 400 | Chart-slide headline |
-| `{typography.serif-section-h}` | 88px | DM Serif Display | 400 | Section divider supporting headline |
-| `{typography.serif-toc-num}` | 64px | DM Serif Display | 400 | TOC row numeral |
-| `{typography.serif-toc-title}` | 56px | DM Serif Display | 400 | TOC row title |
-| `{typography.serif-quote-attr}` | 48px | DM Serif Display | 400 | Quote attribution name |
-| `{typography.serif-process-h}` | 38px | DM Serif Display | 400 | Process step heading |
-| `{typography.serif-matrix-label}` | 32px | DM Serif Display | 400 | Matrix row label |
-| `{typography.body}` | 24px | Inter | 300 | Standard body paragraph |
-| `{typography.body-muted}` | 22px | Inter | 300 | Muted lead and description |
-| `{typography.body-toc-desc}` | 24px | Inter | 300 | TOC row description |
-| `{typography.mono-runner}` | 24px | JetBrains Mono | 400 | Top runner and bottom footer |
-| `{typography.mono-kicker}` | 22px | JetBrains Mono | 400 | Pink kicker eyebrow |
-| `{typography.mono-label}` | 22px | JetBrains Mono | 400 | Standard paper-blush label |
-| `{typography.mono-cover-pre}` | 28px | JetBrains Mono | 400 | Cover preamble line (with 0.42em wide tracking) |
-| `{typography.mono-pill}` | 16px | JetBrains Mono | 400 | Pill text |
+| `{typography.script-cover}`, `{typography.script-huge}`, `{typography.script-giant}`, `{typography.script-section}` | `--size-hero` (280px), the `.script` class | DM Serif Display | 400 | Cover script title, hero script, section-divider mega numeral |
+| `{typography.script-large}`, `{typography.script-med}` | `--size-display` (168px), h1 | DM Serif Display | 400 | TOC primary script, process slide headline, section title |
+| `{typography.script-sm}`, `{typography.serif-cta}`, `{typography.serif-chart-h}`, `{typography.serif-section-h}` | `--size-title` (96px), h2 | DM Serif Display | 400 | Content headline (stats, matrix, chart), closing CTA headline in paper-blush, section supporting headline |
+| `{typography.serif-stat}` | the metric layout's `.big-number` (1.6 × `--size-display`) | DM Serif Display | 400 | Stat figure |
+| `{typography.serif-quote}` | the quote layout's blockquote (1.45 × `--size-subtitle`) | DM Serif Display | 400 | Quote-slide body text |
+| `{typography.serif-toc-num}`, `{typography.serif-toc-title}`, `{typography.serif-quote-attr}`, `{typography.serif-process-h}`, `{typography.serif-matrix-label}` | `--size-subtitle` (44px), h3 | DM Serif Display | 400 | TOC row numeral and title, quote attribution name, process step heading, matrix column header |
+| `{typography.body}`, `{typography.body-toc-desc}` | `--size-body` (30px) | Inter | 300 | Standard body paragraph, TOC row description |
+| `{typography.body-muted}` | `--size-body` (30px); a lead under a headline is `.lead` at `--size-subtitle` (44px) | Inter | 300 | Muted description and lead |
+| `{typography.mono-kicker}`, `{typography.mono-label}`, `{typography.mono-pill}`, `{typography.mono-cover-pre}` | `--size-label` (26px) | JetBrains Mono | 400 | Pink kicker (`.eyebrow`), paper-blush label (`.label`), pill text, cover preamble line (with 0.42em wide tracking) |
+| `{typography.mono-runner}` | `--size-caption` (26px) | JetBrains Mono | 400 | Footer strings and the slide counter |
 
 ### Defaults
 
-- **Default primary content headline**: `{typography.script-sm}` (132px) — when the slide is a content moment with a strong headline.
-- **Default cover / opening headline**: `{typography.script-cover}` (280px) — the cover script lockup.
-- **Default section-divider mega numeral**: `{typography.script-section}` (600px).
-- **Default body paragraph**: `{typography.body}` (24px Inter 300).
-- **Default muted lead / description**: `{typography.body-muted}` (22px Inter 300, mute-paper color).
-- **Default label / kicker**: `{typography.mono-kicker}` (22px JetBrains Mono, pink).
-- **Default footer / runner**: `{typography.mono-runner}` (24px JetBrains Mono).
-- **Default stat figure**: `{typography.serif-stat}` (116px) with a 36px paper-blush `<sup>` for unit.
+- **Default primary content headline**: an h2 at `--size-title` (96px) — when the slide is a content moment with a strong headline.
+- **Default cover / opening headline**: the `.script` lockup at `--size-hero` (280px).
+- **Default section-divider mega numeral**: `.script` at `--size-hero` (280px) with `.pink-glow-mega`.
+- **Default body paragraph**: `--size-body` (30px Inter 300).
+- **Default muted lead / description**: `.lead` at `--size-subtitle` (44px Inter 300, mute-paper color); a muted description stays at `--size-body` (30px).
+- **Default label / kicker**: `.eyebrow` at `--size-label` (26px JetBrains Mono, pink).
+- **Default footer**: `.slide-foot` at `--size-caption` (26px JetBrains Mono).
+- **Default stat figure**: the metric layout's `.big-number` with a 0.35em paper-blush `<sup>` for unit.
 - **Default weight for any display element**: 400 (DM Serif Display has only one weight).
 - **Default weight for body**: 300.
 
-When unsure, the canonical pattern is: a 22px pink kicker + a 132–156px DM Serif Display headline (with one `<em>`-wrapped word in pink if extra emphasis is needed) + a 22–24px Inter 300 paragraph in muted paper-blush. That three-element pattern is the system's most reliable rhythm.
+When unsure, the canonical pattern is: an `.eyebrow` pink kicker at `--size-label` (26px) + a DM Serif Display h2 at `--size-title` (96px) (with one `<em>`-wrapped word in pink if extra emphasis is needed) + an Inter 300 paragraph at `--size-body` (30px) in muted paper-blush. That three-element pattern is the system's most reliable rhythm.
 
 ### Signature Treatments
 
 These treatments are **non-optional whenever the corresponding element type is used**:
 
-- **Every slide carries the radial-gradient surface, the film-grain overlay, AND the 1px paper-blush interior frame.** All three together. Removing any one collapses the editorial-magazine reading.
-- **Every hero script element (sizes 280px and larger) carries the pink halo text-shadow.** `{components.pink-glow}` for hero scripts (80px blur); `{components.pink-glow-mega}` for section-divider mega numerals (120px blur). The halo simulates the light bleed of neon-saturated print.
+- **Every dark slide carries the radial-gradient surface, the film-grain overlay, AND the 1px paper-blush interior frame** (`class="slide-surface film-grain hairline-frame"` on the `<section>`). All three together. Removing any one collapses the editorial-magazine reading.
+- **Every hero script element (the `.script` class at `--size-hero`, 280px) carries the pink halo text-shadow.** `{components.pink-glow}` for hero scripts (80px blur); `{components.pink-glow-mega}` for section-divider mega numerals (120px blur). The halo simulates the light bleed of neon-saturated print.
 - **Every script color is `{colors.pink}`.** DM Serif Display in any other color is not "script" — it becomes "serif headline." The pink color is what defines script vs. headline in this system.
-- **Paper-blush serif headlines may switch one word to pink via `<em>`** — this is the system's headline emphasis mechanism. The `<em>` stays upright (font-style: normal).
+- **Paper-blush serif headlines may switch one word to pink via `<em>`** — this is the system's headline emphasis mechanism. The Theme CSS keeps the `<em>` upright (font-style: normal) inside h1 and h2.
 - **DM Serif Display headlines always have `padding-bottom: .1em` (or `.12em` for the largest script).** This compensates for the serif descenders so the visual baseline reads correctly aligned.
-- **All JetBrains Mono is uppercase with at least 0.08em positive tracking** (most chrome and labels use 0.12–0.18em; the cover preamble uses 0.42em).
+- **All JetBrains Mono is uppercase with at least 0.08em positive tracking** (labels, the counter and the kicker use 0.14em; pills 0.08em; the cover preamble 0.42em).
 - **Body text is always Inter at weight 300.** Inter at any other weight is not body — switching to 400 reads as a different tone.
 - **The kicker is always pink** in `{colors.pink}`. The eyebrow color is non-negotiable.
-- **Runner brand text on the left is always pink; the right-side meta is always muted paper-blush.** The pink brand text is the system's persistent identity signal.
-- **The page-position footer uses paper-blush base text with a pink `<em>` for the current number.** Write it as the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker; the deck runtime fills in the number and the total.
+- **The slide counter is muted paper-blush with the current number in pink.** Write it as the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker; the deck runtime fills in the number and the total, and the Theme CSS colours the number.
 
 ### Typography Principles
 
-The rhythm of Pink Script is **oversized pink script + paper-blush serif paragraph headline + muted Inter prose + small mono editorial tag**. Switching any voice (e.g., setting a script in Inter, or body in DM Serif) collapses the system's editorial register. The serif scales freely from 32px to 600px; choose the size based on the slide's hero moment, not on a fixed scale.
+The rhythm of Pink Script is **oversized pink script + paper-blush serif paragraph headline + muted Inter prose + small mono editorial tag**. Switching any voice (e.g., setting a script in Inter, or body in DM Serif) collapses the system's editorial register. The serif runs from `--size-subtitle` (44px) to `--size-hero` (280px); choose the step based on the slide's hero moment.
 
 Italic letterforms are not used (DM Serif Display does have an italic, but it's not loaded by the template). The `<em>` tag is repurposed as a pink color switch. Underline is not used. Bold weight is not available in DM Serif Display, and using bold Inter for body breaks the calm prose voice.
 
@@ -488,28 +425,22 @@ Italic letterforms are not used (DM Serif Display does have an italic, but it's 
 
 ### Canvas System
 
-The system targets a **fixed 1920×1080 canvas** rendered inside a `<deck-stage>` web component. All sizes are pixel-fixed; the stage handles proportional scaling.
-
-Most slides use **absolute positioning** with edge-anchored elements. The standard content area is `inset: 140px 60px 140px 60px` — a 140px top reserve for the runner + headline area, 140px bottom reserve for the footer, and 60px left/right edge margins.
+Each slide is a `<section>` of the 1920×1080 `<deck-stage>`. The base lays it out as a column of blocks inside `--pad-y` (96px) top and bottom and `--pad-x` (120px) left and right padding, with `--gap` (32px) between blocks; a content slide names its layout on the `<section>` (`data-layout="statement"`, `split`, `steps`, `compare`, `quote`, `metric` or `cards`) and the base places its parts.
 
 ### Padding and Anchoring
 
 | Anchor | Value | Use |
 |---|---|---|
-| `edge-x` | 60px | Left and right edge margins for content |
-| `edge-top-chrome` | 60px | Top inset for the runner chrome |
-| `edge-bottom-chrome` | 60px | Bottom inset for the footer chrome |
-| `content-top` | 140px | Top inset for slide body content (below runner) |
-| `content-bottom` | 140px | Bottom inset for slide body content (above footer) |
-| `inner-frame-inset` | 36px | The hairline interior frame inset |
+| `--pad-x` | 120px | Left and right slide padding |
+| `--pad-y` | 96px | Top and bottom slide padding |
+| `--gap` | 32px | Space between the blocks of a slide |
+| hairline frame inset | 48px | The interior frame, drawn outside the padding |
 
-### Chrome Frame
+### Slide Frame
 
-Every slide carries a **top runner** at 60px top / 60px sides — a brand name on the left (always pink) and a section / chapter tag on the right (muted paper-blush). The runner is JetBrains Mono uppercase at 24px with 0.14em tracking.
+A content slide opens with a pink `.eyebrow` kicker (the section or chapter tag) above its headline, and closes with the base's `.slide-foot`: a source or confidentiality string on the left and the slide counter marker on the right (`<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`), muted paper-blush with the current number in pink.
 
-Every slide also carries a **bottom footer** at 60px bottom / 60px sides — typically a source or confidentiality string on the left and a page-position marker on the right. The page-position uses paper-blush base with a pink `<em>` for the current number (the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker).
-
-The **hairline interior frame** at 1px paper-blush 14% sits at `inset: 36px` on every slide. It is the editorial border of the magazine page and present unconditionally.
+The **hairline interior frame** at 1px paper-blush 14% sits 48px inside the slide edge on every dark slide, outside the padding. It is the editorial border of the magazine page.
 
 ## Depth and Elevation
 
@@ -519,7 +450,7 @@ The system uses **zero box-shadow declarations** on any structural element. Dept
 
 1. **The radial-gradient surface** (`{components.slide-surface}`) — lit from the upper-left by a warm dark ellipse fading to near-black across the lower-right. This creates the impression of a studio softbox catching one corner of the page.
 2. **The film-grain overlay** (`{components.film-grain}`) — 8% opacity, screen blend, adds photographic graininess to the surface.
-3. **The pink halo text-shadow** on hero script titles — a soft 80–120px blur in pink at low alpha that simulates the light bleed of large neon-saturated type on photographic paper.
+3. **The pink halo text-shadow** on hero script titles — a soft 80px or 120px blur in pink at low alpha that simulates the light bleed of large neon-saturated type on photographic paper.
 
 ### No Drop Shadows on Cards or Panels
 
@@ -528,22 +459,16 @@ Cards, tables, and panels do not carry shadows. The system's "card" pattern is s
 ### Hairline Rules as Structural Depth
 
 Where the system needs to separate regions, it uses:
-- 1px pink at 45% opacity (`{components.pink-rule}`) for soft pink rules.
-- 1px paper-blush at 14% (`{components.hair-paper}`) for muted hairline separators.
-- 1px pink at 32% (`{colors.line-pink}`) for table row dividers and chart axis lines.
+- 1px `{colors.line-pink}` (the `--rule` role) for soft pink rules, table row dividers and chart axis lines.
+- 1px `{colors.hair-paper}` for muted hairline separators.
 
-Never a 2px or thicker rule. Never a colored rule outside pink and paper.
+A rule a slide draws itself is 1px, drawn as a border on the element it separates. The only heavier lines are the base layouts' own: the 2px `--rule` row rules of the split, compare and metric layouts and the 4px pink top border of each step. Never a colored rule outside pink and paper.
 
 ## Shapes and Treatment
 
 ### Border Radius
 
-| Value | Use |
-|---|---|
-| 0px | Cards, panels, table cells, QR tiles, runner / footer text |
-| 999px | None — pills here are explicitly rectangular |
-
-The system has **zero border-radius** on any structural element. Pills are 0-radius rectangles (despite the "pill" naming convention). The only round element is the small chart-callout circle marker (an SVG `<circle>` element marking an inflection point).
+The system has **zero border-radius** on any element: cards, panels, table cells, pills, footer text. Pills are square-cornered rectangles (despite the "pill" naming convention). The only round element is the small chart-callout circle marker (an SVG `<circle>` element marking an inflection point).
 
 ### Border Weights
 
@@ -551,54 +476,50 @@ The system has **zero border-radius** on any structural element. Pills are 0-rad
 - **1px solid pink** (`{colors.pink}`) — pill outlines.
 - **1px solid pink at 32%** (`{colors.line-pink}`) — table dividers, chart axes.
 - **1px solid paper-blush at 14%** — TOC row dividers, footer separators.
-- **1px solid pink** at full opacity — left callout-rail border, top-of-step border in process slides.
+- **1px solid pink** at full opacity — the left callout-rail border.
 - **1px dashed pink at 18%** — chart grid lines.
 
-No other border weights exist. There is no 2px, 3px, or thicker border anywhere in the system.
+The base layouts add their own row rules (2px `--rule`) and the steps' 4px pink top border; nothing else is heavier than 1px.
 
 ### Decorative Element Types
 
-**Hero script title** — A DM Serif Display headline at 220–600px in pink with the halo text-shadow. The defining moment of any slide that uses it. Always pink, always with the glow, always carries `padding-bottom: .1em` to compensate for descenders.
+**Hero script title** — The `.script` class: DM Serif Display at `--size-hero` (280px) in pink, with `.pink-glow`. The defining moment of any slide that uses it. Always pink, always with the glow, always carries `padding-bottom: .1em` to compensate for descenders.
 
-**Paper-blush serif headline** — A DM Serif Display headline at 88–140px in paper-blush. Used when the moment should read as ink rather than highlight. May contain `<em>` to switch one word to pink.
+**Paper-blush serif headline** — A DM Serif Display h2 at `--size-title` (96px), or an h1 at `--size-display` (168px), in paper-blush. Used when the moment should read as ink rather than highlight. May contain `<em>` to switch one word to pink.
 
-**Pink kicker** — A 22px JetBrains Mono uppercase eyebrow in `{colors.pink}` placed above a headline. The system's most consistent appearance of pink alongside the hero script.
+**Pink kicker** — The `.eyebrow`: JetBrains Mono uppercase at `--size-label` (26px) in `{colors.pink}` placed above a headline. The system's most consistent appearance of pink alongside the hero script.
 
-**Mono runner / footer** — Standard JetBrains Mono chrome at 24px / 0.14em tracking. The brand on the runner is always pink; the rest is muted paper-blush.
+**Mono footer** — The `.slide-foot`: JetBrains Mono at `--size-caption` (26px) / 0.14em tracking in muted paper-blush, the current slide number in pink.
 
-**Pink rule (`{components.pink-rule}`)** — 1px pink at 45% opacity. Used as a soft separator.
+**Rules** — 1px `{colors.line-pink}` for soft pink separators, 1px `{colors.hair-paper}` for muted separators and TOC row dividers, each drawn as a border on the element it separates.
 
-**Hairline rule (`{components.hair-rule}`)** — 1px paper-blush at 14% opacity. Used as a muted separator and as the TOC row divider.
+**Callout rail (`{components.callout-rail}`)** — A 1px pink left border with the content stacked to its right at a 24px padding. Used as a vertical callout container beside charts or beside a chapter explanation.
 
-**Callout rail (`{components.callout-rail}`)** — A 1px pink left border with right-aligned content padding-left 24px. Used as a vertical callout container beside charts or beside a chapter explanation.
+**Stat figure** — The `metric` layout: the `.big-number` figure in pink DM Serif Display with a paper-blush `<sup>` unit, and its `.breakdown` rows, each a label and a figure separated by the `--rule` line. Figures are pink; descriptions are muted paper-blush.
 
-**Stat row (`{components.stat-row}`)** — A 240px serif figure paired with a mono label + Inter description, separated from the next row by a 1px paper hairline. Stat figures are pink; descriptions are muted paper-blush.
+**Pills (`{components.pill-outline}`, `{components.pill-solid}`, `{components.pill-dim}`)** — Three pill states: hollow pink (default), solid pink with deep-ink text (affirmative / featured), and dim hairline (de-emphasized). All are square-cornered rectangles in JetBrains Mono at `--size-label` (26px).
 
-**Pills (`{components.pill-outline}`, `{components.pill-solid}`, `{components.pill-dim}`)** — Three pill states: hollow pink (default), solid pink with deep-ink text (affirmative / featured), and dim hairline (de-emphasized). All are 0-radius rectangles.
+**Chart callout** — A pink DM Serif Display numeral at `--size-title` (96px) with a 0.5em paper-colored unit suffix, plus a `.label` and a muted Inter description at `--size-body` (30px), stacked inside a `.callout-rail` to the right of a chart.
 
-**QR tile (`{components.qr-tile}`)** — A 180×180 paper-blush square with 12px white padding and an SVG QR inside. The only large light-surface element in the system; it functions as a "ticket" object on the CTA slide.
+**Chart line** — A 4px solid pink line for the primary series; a 2px paper-blush dashed line for the secondary series. The inflection point on the primary line carries a 12px solid pink dot with a 24px hollow ring at 50% opacity and a vertical dashed line dropping to the axis.
 
-**Chart callout** — A 120px pink serif numeral with a 0.5em paper-colored unit suffix, plus a small mono label and a 22px muted Inter description, anchored to the right of a chart by a 1px pink callout rail.
+**Process step** — The `steps` layout: each step is a column under the base's 4px pink top border, with a pink `.step-num` serif numeral at `--size-display` (168px), an h3 paper-blush serif heading at `--size-subtitle` (44px), and an Inter description.
 
-**Chart line** — A 3px solid pink line for the primary series; a 2px paper-blush dashed line for the secondary series. The inflection point on the primary line carries a 9px solid pink circle with an 18px hollow ring at 50% opacity and a vertical dashed line dropping to the axis.
-
-**Process step** — A vertical column anchored by a 1px solid pink top border with a 96px pink serif numeral, a 38px paper-blush serif heading, and an Inter description. Steps are separated by a 24px gap and connected by a small pink arrow glyph.
-
-**Matrix table** — A 4-column grid with the first column being a 32px paper-blush serif label, the column header row colored pink, and the "our column" row tinted with `rgba(237, 61, 140, 0.08)` to mark it.
+**Matrix table** — The `compare` layout: a table whose column headers are DM Serif Display at `--size-subtitle` (44px), whose row labels are JetBrains Mono at `--size-label` (26px), with `--rule` row dividers and no vertical borders; the cells of "our" column carry `.pick` (pink, weight 600).
 
 ## Do's and Don'ts
 
 ### Do
-- Apply the radial-gradient surface, the film-grain overlay, and the 1px paper-blush interior frame to every slide. All three are non-optional.
+- Apply the radial-gradient surface, the film-grain overlay, and the 1px paper-blush interior frame to every dark slide. All three are non-optional.
 - Set hero script titles in `{colors.pink}` with the halo text-shadow. The glow is part of the script's identity.
 - Use DM Serif Display for every editorial / display moment. The serif is the system's only editorial face — don't substitute a second face.
 - Set body paragraphs in Inter at weight 300. The ultra-light weight is the system's calm prose voice.
-- Use JetBrains Mono uppercase with at least 0.08em tracking for every label, page number, runner, and footer string.
+- Use JetBrains Mono uppercase with at least 0.08em tracking for every label, page number, and footer string.
 - Use `<em>` inside a paper-blush serif headline to switch one word to pink — the system's primary headline emphasis.
 - Place a pink kicker above every primary headline. The pink eyebrow is the system's editorial signal.
 - Use the pink left-rule callout (`{components.callout-rail}`) to anchor a stat, a callout, or a chapter explanation to the right of a chart or content region.
 - Add `padding-bottom: .1em` to every DM Serif Display headline. The serif descenders need compensation.
-- Use the page-position footer pattern with pink `<em>` for the current number: `<em>03</em> / 09`.
+- Close a content slide with the `.slide-foot` and the counter marker; the Theme CSS sets the current number in pink.
 
 ### Don't
 - Don't omit the film grain or the interior hairline frame. The system's editorial atmosphere depends on both.
@@ -607,22 +528,10 @@ No other border weights exist. There is no 2px, 3px, or thicker border anywhere 
 - Don't render the pink fuchsia as text on the paper-blush surface — the contrast inverts and looks like a typo.
 - Don't put body copy in DM Serif Display. The serif is for editorial moments, not paragraphs.
 - Don't put display headlines in Inter. The sans is the body voice, not the headline voice.
-- Don't round any element. Cards, pills, tables, QR tiles — all strict rectangles.
+- Don't round any element. Cards, pills, tables — all strict rectangles.
 - Don't use blurred shadows on any element. The only "shadow" in the system is the pink halo text-shadow on hero scripts, and that's a glow, not a drop shadow.
 - Don't use italic letterforms. The `<em>` tag is repurposed as a pink color switch.
 - Don't crowd a slide with multiple equally-weighted regions. The system reads as elegant when one hero moment dominates.
-
-## Responsive Behavior
-
-The system targets a **fixed 1920×1080 canvas** rendered inside a `<deck-stage>` web component. The stage handles proportional scaling to the browser viewport — all pixel-fixed sizes inside the canvas scale uniformly.
-
-### Presenter Behavior
-- Navigation, scaling, and presenter chrome are handled by the `<deck-stage>` component.
-- Keyboard, touch, and mouse-wheel navigation are managed by the stage.
-- The canvas is constant 1920×1080 regardless of viewport.
-
-### Print Behavior
-Print export depends on the deck-stage component's print handling. The pink halo text-shadow and the film-grain overlay may render inconsistently in PDF export — test before assuming visual parity.
 
 ## CJK & International Content
 
@@ -631,9 +540,9 @@ Print export depends on the deck-stage component's print handling. The pink halo
 | Role | Latin face | Chinese face (recommended) | Weight | Notes |
 |---|---|---|---|---|
 | Script / display (DM Serif Display) | DM Serif Display | **思源宋体 Noto Serif SC** | **900** | Heavy serif that holds visual mass on dark backgrounds. The default choice. |
-| Display alternate (delicate moments) | DM Serif Display | 站酷小薇体 ZCOOL XiaoWei | 400 | Couture-thin display face — use only at very large sizes (400px+) where delicacy reads as intentional. Too thin on dark backgrounds at typical headline sizes (40–200px). |
+| Display alternate (delicate moments) | DM Serif Display | 站酷小薇体 ZCOOL XiaoWei | 400 | Couture-thin display face — use only at the hero size (`--size-hero`, 280px) where delicacy reads as intentional. Too thin on dark backgrounds at typical headline sizes (`--size-subtitle` to `--size-display`). |
 | Body (Inter 300) | Inter | Noto Serif SC (思源宋体) | 400 | Serif body keeps the editorial register cohesive with the heavy display. |
-| Label / runner (JetBrains Mono UPPERCASE tracked) | JetBrains Mono | Noto Sans SC | 400 (do not force monospace on CJK) | |
+| Label / footer (JetBrains Mono UPPERCASE tracked) | JetBrains Mono | Noto Sans SC | 400 (do not force monospace on CJK) | |
 
 ### Mixed-Content Strategy
 
@@ -665,21 +574,21 @@ Simplified Chinese family the Theme CSS names.
 
 ### Aesthetic Notes for This System
 
-Pink Script (After Hours) is a nocturnal couture system whose entire editorial identity rests on DM Serif Display in hot fuchsia pink at sizes up to 600px against dim warm-black paper. The visual weight of DM Serif Display at any size is substantial — high-contrast strokes, serif terminals, and a typographic mass that holds against the dark background.
+Pink Script (After Hours) is a nocturnal couture system whose entire editorial identity rests on DM Serif Display in hot fuchsia pink at sizes up to `--size-hero` (280px) against dim warm-black paper. The visual weight of DM Serif Display at any size is substantial — high-contrast strokes, serif terminals, and a typographic mass that holds against the dark background.
 
 The recommended Chinese equivalent is **思源宋体 Noto Serif SC at weight 900**. This carries the same visual mass as DM Serif Display: bold serif terminals, sufficient stroke density to read clearly against the dark surface, and the editorial register that defines the system. Weight 900 is non-negotiable for display moments — anything lighter (400, 500, even 700) will visually disappear against the pink-glow + dark-paper combination and break the entire couture register.
 
-**站酷小薇体 ZCOOL XiaoWei** is a viable secondary option for moments where extreme delicacy reads as intentional — a single 400-px+ pull-quote, a hairline section divider title, a brand wordmark at the very top of a cover slide. Its single-weight 400 with extreme stroke contrast carries a different feeling: dressier, more whisper-thin, more vintage-Vogue than modern-fashion-editorial. For most display work, choose Noto Serif SC 900; reach for XiaoWei only when the moment is genuinely a delicate accent at extreme size.
+**站酷小薇体 ZCOOL XiaoWei** is a viable secondary option for moments where extreme delicacy reads as intentional — a single hero-size pull-quote, a hairline section divider title, a brand wordmark at the very top of a cover slide. Its single-weight 400 with extreme stroke contrast carries a different feeling: dressier, more whisper-thin, more vintage-Vogue than modern-fashion-editorial. For most display work, choose Noto Serif SC 900; reach for XiaoWei only when the moment is genuinely a delicate accent at extreme size.
 
-The pink halo text-shadow (`{components.pink-glow}` at 80–120px blur) transfers perfectly to Chinese characters regardless of which display face you choose. **Apply the same glow to every Chinese display moment in pink** — the neon bleed effect is script-agnostic and the late-night magazine atmosphere survives the script switch fully.
+The pink halo text-shadow (`{components.pink-glow}` at 80px blur, `{components.pink-glow-mega}` at 120px) transfers perfectly to Chinese characters regardless of which display face you choose. **Apply the same glow to every Chinese display moment in pink** — the neon bleed effect is script-agnostic and the late-night magazine atmosphere survives the script switch fully.
 
 The pink color (`{colors.pink}` — #ED3D8C) as the only chromatic accent works unchanged. The inline `<em>` color switch (paper-blush headline with one word in pink) is a clean transfer to Chinese — wrap one CJK character or one phrase in `<em>` and the pink ink switch reads exactly the same.
 
 **Inter at weight 300 for body** does not transfer directly. Noto Serif SC at weight 400 is the recommended body face — its high-contrast serif stroke matches the couture register of the system's overall feel. Body color stays paper-blush (`{colors.paper-blush}`); the ultra-light register is achieved through size, paper-blush color, and the muted 55%-opacity lead, not through font weight.
 
-JetBrains Mono uppercase tracked labels (runner brand, page numbers, footer chrome) do not transfer to CJK. Pure Latin chrome strings (the brand name itself, edition numbers) keep JetBrains Mono. For Chinese chrome text (a section / chapter tag in the upper-right), use Noto Sans SC 400 at the same 24px size with letter-spacing reset to 0 and no uppercase.
+JetBrains Mono uppercase tracked labels (brand text, page numbers, footer strings) do not transfer to CJK. Pure Latin label strings (the brand name itself, edition numbers) keep JetBrains Mono. For Chinese label text (a section / chapter tag in the kicker), use Noto Sans SC 400 at the same `--size-label` (26px) with letter-spacing reset to 0 and no uppercase.
 
-The radial-gradient surface, the film-grain overlay, the 1px paper-blush interior frame — all script-agnostic. The pink halo, the kicker, the callout rail, the stat-row pattern, the matrix-cell — all transfer unchanged.
+The radial-gradient surface, the film-grain overlay, the 1px paper-blush interior frame — all script-agnostic. The pink halo, the kicker, the callout rail, the stat figure, the matrix — all transfer unchanged.
 
 ### Known CJK Gap
 
@@ -689,26 +598,23 @@ ZCOOL XiaoWei is the only CDN-loadable Chinese face that captures the "high-cont
 
 ## Iteration Guide
 
-1. Every new slide background is the lit radial gradient (`{components.slide-surface}`) with film grain and the interior hairline frame. Don't skip any of the three layers.
-2. Every new hero script title is DM Serif Display in `{colors.pink}` with the halo text-shadow at 80–120px blur.
+1. Every new dark slide background is the lit radial gradient (`{components.slide-surface}`) with film grain and the interior hairline frame. Don't skip any of the three layers.
+2. Every new hero script title is DM Serif Display in `{colors.pink}` with the halo text-shadow (`.pink-glow`, 80px blur; `.pink-glow-mega`, 120px, on mega numerals).
 3. Every new editorial headline that should read as ink (not highlight) is DM Serif Display in `{colors.paper-blush}`. Use `<em>` inside to switch a word to pink.
 4. Every new body paragraph is Inter at weight 300 in paper-blush (full) or mute-paper (muted).
-5. Every new label, runner, footer, or metadata tag is JetBrains Mono uppercase at 0.08em+ tracking.
+5. Every new label, footer, or metadata tag is JetBrains Mono uppercase at 0.08em+ tracking.
 6. Every new kicker eyebrow is pink. Don't render a kicker in any other color.
-7. Every new pill is a 0-radius rectangle. Choose outline (default), solid (affirmative), or dim (de-emphasized) state.
-8. Every new table or matrix uses 1px pink-at-32% row dividers and no vertical borders.
-9. Every chart uses a 3px solid pink line for primary and a 2px paper-blush dashed line for secondary. Don't introduce a third color.
-10. The runner brand text is always pink; the right-side meta is always muted paper-blush. Don't swap.
+7. Every new pill is a square-cornered rectangle. Choose outline (default), solid (affirmative), or dim (de-emphasized) state.
+8. Every new table or matrix is the `compare` layout: `--rule` (pink-at-32%) row dividers and no vertical borders.
+9. Every chart uses a 4px solid pink line for primary and a 2px paper-blush dashed line for secondary. Don't introduce a third color.
+10. The kicker is always pink; the footer and counter are always muted paper-blush, the current number pink. Don't swap.
 
 ## Known Gaps
 
-- The system depends on a `<deck-stage>` web component loaded via `deck-stage.js`. Without it, the 1920×1080 canvas will not scale and slides will render at native pixel size.
 - The film-grain overlay uses a data-URI SVG with `feTurbulence`. Some browsers (older Safari) render the noise inconsistently or skip it in PDF export.
 - DM Serif Display has only weight 400. There is no bold or italic variant available — the system has no fallback weight scale and depends on size alone for hierarchy.
-- The pink halo text-shadow uses fixed 80px and 120px blur values. At very small viewport scales, the glow may dominate the type; at very large scales, the glow may appear weak.
-- The `{colors.pink-light}`, `{colors.pink-deep}`, and `{colors.ink-violet}` tokens are defined but inactive in current slide types. They are reserved for future variation.
-- The QR-tile SVG inside the CTA slide is a hand-coded pattern of `<rect>` elements that does not encode a real scannable code. Real QR codes need to be generated externally.
+- The `{colors.pink-light}` and `{colors.ink-violet}` tokens are defined but inactive in current slide types. They are reserved for future variation.
 - Chart line points and inflection markers are SVG `<polyline>` coordinates that must be computed manually. There is no data-binding layer.
-- The cover script lockup uses `padding-left: 180px` on the second line for an indented hanging effect. This is a hardcoded layout decision and doesn't generalize to other word lengths — long second lines may break the centering.
-- The runner and footer rely on `white-space: nowrap` to prevent line-wrap. Extremely long brand names or page-position strings may overflow the 60px edge margin.
-- The matrix `cell.us` column highlight is a hardcoded `rgba(237, 61, 140, 0.08)` wash. Tinting other columns requires per-column class additions.
+- An indented second line in the cover script lockup is a fixed offset chosen for one pair of words; it does not generalize to other word lengths.
+- Extremely long source strings in the `.slide-foot` crowd the slide counter; keep them short.
+- The matrix marks "our" column with `.pick` on each of its cells; there is no column-level highlight.

@@ -120,7 +120,6 @@ spacing:
   gap-md: 32px
   gap-sm: 24px
   gap-xs: 16px
-  pad-bottom-clearance: 110px
 
 canvas:
   default-background: "{colors.offwhite}"
@@ -135,11 +134,6 @@ components:
     border: "4px solid {colors.black}"
     background: "{colors.white}"
     description: "Bordered card without elevation shadow. Used for secondary content cells inside multi-card grids where the shadow would compound."
-  card-small:
-    border: "3px solid {colors.black}"
-    background: "{colors.white}"
-    boxShadow: "{shadows.small}"
-    description: "Compact card with thinner border + smaller offset shadow. Used for intro-cards, stat-cards, team-cards, and timeline-steps."
   label-pill:
     border: "3px solid {colors.black}"
     padding: "6px 16px"
@@ -164,36 +158,15 @@ components:
     height: 32px
     border: "3px solid {colors.black}"
     description: "Two L-shaped brackets at opposite corners of a card or frame (tl + br + tr + bl pattern available). Sits inside the card edge as a decorative frame-within-frame."
-  icon-square:
-    width: 64px
-    height: 64px
-    border: "3px solid {colors.black}"
-    description: "Solid pastel square (pink/blue/green) holding a single uppercase letter glyph at weight 700 / 28px. Used as feature-card icons."
-  feature-deco:
-    width: 48px
-    height: 48px
-    border: "3px solid {colors.black}"
-    background: "{colors.yellow}"
-    position: "absolute top -12px right 24px"
-    description: "Yellow square notch that protrudes from the top edge of a feature card, breaking the card's top border line."
   stat-deco-dot:
     width: 12px
     height: 12px
     borderRadius: 50%
     border: "2px solid {colors.black}"
     description: "Small black-bordered colored circle pinned to the top-right of a stat card. The only round shape used on cards. Fill cycles through the pastel palette."
-  avatar-square:
-    width: 72px
-    height: 72px
-    border: "3px solid {colors.black}"
-    background: "{colors.pink}"
-    fontFamily: "'Inter', sans-serif"
-    fontWeight: 900
-    textTransform: uppercase
-    description: "Square avatar with two-letter initials, used in team grids. Fill cycles through the pastel palette."
   list-number:
-    width: 36px
-    height: 36px
+    width: 48px
+    height: 48px
     border: "3px solid {colors.black}"
     background: "{colors.yellow}"
     fontFamily: "'Space Grotesk', monospace"
@@ -215,19 +188,6 @@ components:
   tilt-card:
     transform: "rotate(±2deg) or rotate(±8deg)"
     description: "Card with intentional tilt. Stat cards alternate -2deg / +2deg; decorative rectangles tilt up to ±12deg. The tilt is the system's playful structural signature."
-  nav-btn:
-    width: 48px
-    height: 48px
-    border: "3px solid {colors.black}"
-    background: "{colors.white}"
-    boxShadow: "{shadows.small}"
-    description: "Square nav arrow button. Hover translates -2/-2 and grows shadow; active translates 2/2 and shrinks shadow."
-  slide-counter:
-    border: "3px solid {colors.black}"
-    background: "{colors.white}"
-    padding: "10px 18px"
-    boxShadow: "{shadows.small}"
-    description: "Persistent slide counter pill at bottom-left. Space Grotesk uppercase number / total, written as the `<span data-slide-counter><span data-slide-number='2'></span> / <span data-slide-total='2'></span></span>` marker."
 ---
 
 ## On the deck stage
@@ -239,11 +199,8 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
-nav buttons and keyboard hints it describes belong to that source template: the deck stage
-navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+Every size in this document is a stage pixel the Theme CSS sets. The deck stage scales,
+navigates and prints the slides; draw none of this. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
@@ -310,6 +267,17 @@ deck-stage .corner-bracket.tl { top: 16px; left: 16px; border-right: 0; border-b
 deck-stage .corner-bracket.bl { bottom: 16px; left: 16px; border-right: 0; border-top: 0; } deck-stage .corner-bracket.br { bottom: 16px; right: 16px; border-left: 0; border-top: 0; }
 deck-stage .star-burst { width: 160px; height: 160px; border: 3px solid var(--ink); background-color: var(--c-pink); clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); transform: rotate(12deg); }
 deck-stage .stripe-block { width: 240px; height: 120px; border: 3px solid var(--ink); background: repeating-linear-gradient(45deg, var(--c-black), var(--c-black) 6px, var(--c-green) 6px, var(--c-green) 16px); transform: rotate(-4deg); }
+/* card variants, on a .card: class="card card-elevated" (primary, 4px + 8px shadow), class="card card-flat" (4px, no shadow) */
+deck-stage .card-elevated { border-width: 4px; box-shadow: 8px 8px 0 var(--ink); }
+deck-stage .card-flat { border-width: 4px; box-shadow: none; }
+/* stat cards alternate -2deg / +2deg */
+deck-stage .tilt-card { transform: rotate(-2deg); }
+deck-stage .tilt-card:nth-child(even) { transform: rotate(2deg); }
+/* the system's only round shape: a pastel dot at the top right of a stat card */
+deck-stage .stat-deco-dot { position: absolute; top: 16px; right: 16px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--ink); background-color: var(--c-pink); }
+deck-stage .list-number { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border: 3px solid var(--ink); background-color: var(--c-yellow); font-family: var(--font-label); font-size: var(--size-label); font-weight: 700; line-height: 1; }
+/* a faint dot-grid block: place it in a corner of the slide or a card, at opacity 0.3-0.4 */
+deck-stage .bg-dot-grid { background-image: radial-gradient(circle, var(--c-black) 1.2px, transparent 1.2px); background-size: 24px 24px; }
 ```
 
 
@@ -321,7 +289,7 @@ The type system pivots on **Inter** (weights 400-900) for display, body, and sta
 
 The palette is built around **five saturated pastels** (pink `#FE90E8`, blue `#C0F7FE`, green `#99E885`, yellow `#F7CB46`, cream `#FFDC8B`) plus **pure black** (`#000000`) for borders and text, **white** (`#FFFFFF`) for clean card fills, and **off-white** (`#FFFDF5`) for warm canvas. The pastels are not subtle accents — they are full-bleed surface fills. A typical deck cycles every slide through a different colored ground (offwhite cover → blue intro → offwhite content → green chart → pink quote → yellow split → offwhite timeline → blue stats → cream team → black close). This color cycling is the system's primary rhythm.
 
-Depth is **hard offset shadow at 4px and 8px**, always solid black, always zero blur, always positioned bottom-right. Larger elements get 8px, smaller chrome gets 4px. The close-frame uses a single 12px offset in **yellow** (the only colored shadow in the system) as the system's loudest depth statement, and inverted close-frames pair 6px **white** shadows on black surfaces. Borders are 4px solid black on primary cards, 3px solid black on secondary chrome. Border weight and shadow size are tightly coupled — a 4px border carries an 8px shadow; a 3px border carries a 4px shadow.
+Depth is **hard offset shadow at 4px and 8px**, always solid black, always zero blur, always positioned bottom-right. Larger elements get 8px, smaller chrome gets 4px. The close-frame uses a single 12px offset in **yellow** (the only colored shadow in the system) as the system's loudest depth statement, and inverted close-frames pair 6px **white** shadows on black surfaces. Borders are 4px solid black on primary cards, 3px solid black on secondary chrome. Border weight and shadow size are tightly coupled — a 4px border carries an 8px shadow; the default 3px `.card` carries a 6px shadow; 3px chrome carries a 4px shadow.
 
 **Density philosophy: comfortably dense.** This system reads as authoritative when packed and timid when sparse. A typical surface holds: a label-pill eyebrow + a large headline + a multi-card grid (3-6 cards) + at least one decorative element (tilted rectangle, star burst, stripe block, corner bracket, deco dots). Empty space within a region reads as "broken" — every card should be filled, every grid should be complete. The system's joy depends on the visual chatter of many bordered objects existing in the same frame.
 
@@ -342,12 +310,12 @@ Depth is **hard offset shadow at 4px and 8px**, always solid black, always zero 
 ### Palette
 
 - **Black** (`{colors.black}` — `#000000`): The structural color. Every border, every primary text moment, every shadow. Pure black, no warm bias. The system's contrast anchor.
-- **White** (`{colors.white}` — `#FFFFFF`): The default card fill. Used on every primary card and as the background of label-pills and nav-buttons. Pure white, no warmth.
+- **White** (`{colors.white}` — `#FFFFFF`): The default card fill. Used on every primary card and as the background of label-pills and the slide counter. Pure white, no warmth.
 - **Off-white** (`{colors.offwhite}` — `#FFFDF5`): The warm canvas tone. The default body/slide background when no pastel ground is in play. Subtly warmer than pure white so that white cards sitting on top still feel layered.
-- **Pink** (`{colors.pink}` — `#FE90E8`): A high-key candy magenta. Used as a full-surface ground, as label-pill fill, as icon-square fill, as star-burst fill, and as one of the pastel chart series. The most saturated of the five pastels.
-- **Blue** (`{colors.blue}` — `#C0F7FE`): A pale cyan-ice blue. Used as a full-surface ground (the "intro" and "stats" feel), as label-pill fill, as icon-square fill, and as a chart series.
-- **Green** (`{colors.green}` — `#99E885`): A bright spring green. Used as a full-surface ground, as label-pill fill, as icon-square fill, in the stripe-block diagonal pattern, and as a chart series.
-- **Yellow** (`{colors.yellow}` — `#F7CB46`): The CTA color. Used as the default button fill, as the close-frame shadow color, as list-number squares, as the feature-deco notch, and as label-pill fill. The brightest, most attention-pulling pastel.
+- **Pink** (`{colors.pink}` — `#FE90E8`): A high-key candy magenta. Used as a full-surface ground, as label-pill fill, as star-burst fill, as the default stat-deco dot, and as one of the pastel chart series. The most saturated of the five pastels.
+- **Blue** (`{colors.blue}` — `#C0F7FE`): A pale cyan-ice blue. Used as a full-surface ground (the "intro" and "stats" feel), as label-pill fill, and as a chart series.
+- **Green** (`{colors.green}` — `#99E885`): A bright spring green. Used as a full-surface ground, as label-pill fill, in the stripe-block diagonal pattern, and as a chart series.
+- **Yellow** (`{colors.yellow}` — `#F7CB46`): The CTA color. Used as the default button fill, as the close-frame shadow color, as list-number squares, and as label-pill fill. The brightest, most attention-pulling pastel.
 - **Cream** (`{colors.cream}` — `#FFDC8B`): A warm yellow-cream. Softer than yellow, more saturated than offwhite. Used as a full-surface ground (the "team" or "cover" feel), as label-pill fill, and as a tertiary chart accent.
 
 ### Defaults
@@ -371,46 +339,46 @@ The system runs two faces.
 
 **Inter** (weights 400-900) is the display, body, headline, and stat face. Used at weight 900 for hero/close titles and quote text, weight 800 for primary headlines, weight 700 for medium headlines and card titles, weight 500 for body. Display weights are always uppercase with negative letter-spacing (-0.02 to -0.03em); body weights are always sentence case with default tracking. The contrast between heavy uppercase display and weight-500 sentence body is the system's typographic rhythm.
 
-**Space Grotesk** (weights 400-700) is the label and chrome face. Used at weight 600 for label-pills (13px, 0.08em tracking, uppercase) and at weight 500 for monospace meta callouts. The face is technically not monospace, but its slightly geometric character + the wide tracking treatment makes it read as the system's "code" voice.
+**Space Grotesk** (weights 400-700) is the label and chrome face. Used at weight 600 for label-pills (`--size-label`, 24px, 0.08em tracking, uppercase) and at weight 500 for monospace meta callouts. The face is technically not monospace, but its slightly geometric character + the wide tracking treatment makes it read as the system's "code" voice.
 
 Don't introduce a third face. The Inter + Space Grotesk pairing is the entire typographic palette.
 
 ### Typography Scale
 
-| Token | Size (clamp / px) | Family | Weight | Use |
+| Token | Size (stage) | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.heading-xl}` | 48–96px clamp | Inter | 900 | Hero or cover-scale headline |
-| `{typography.heading-lg}` | 32–64px clamp | Inter | 800 | Primary section headline |
-| `{typography.heading-md}` | 24–40px clamp | Inter | 700 | Region headline, chart title |
-| `{typography.close-title}` | 40–80px clamp | Inter | 900 | Closing-statement title (inverted surface) |
-| `{typography.quote-text}` | 28–52px clamp | Inter | 900 | Quote body — always uppercase |
-| `{typography.stat-number}` | 36–64px clamp | Inter | 900 | Stat numeral |
-| `{typography.card-title}` | 22px | Inter | 700 | Feature card title — uppercase |
-| `{typography.step-num}` | 48px | Inter | 900 | Numeral inside a timeline-step (opacity 0.6) |
-| `{typography.body}` | 16–20px clamp | Inter | 500 | Standard body paragraph |
-| `{typography.body-card}` | 15px | Inter | 500 | Body inside compact cards |
-| `{typography.list-body}` | 16px | Inter | 500 | Numbered list body |
-| `{typography.label}` | 13px | Space Grotesk | 600 | Text inside label-pill |
-| `{typography.mono-tag}` | 14px | Space Grotesk | 600 | Mono tag/badge, slide-counter |
-| `{typography.mono-meta}` | 15px | Space Grotesk | 500 | Inline mono metadata |
-| `{typography.subtitle-mono}` | 18px | Space Grotesk | 500 | Hero subtitle / close subtitle |
-| `{typography.counter}` | 14px | Space Grotesk | 700 | Persistent slide counter (`<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`) |
-| `{typography.legend-item}` | 13px | Space Grotesk | 600 | Chart legend label |
+| `{typography.heading-xl}` | `--size-display` (144px) | Inter | 900 | Hero or cover-scale headline (`h1`) |
+| `{typography.heading-lg}` | `--size-title` (80px) | Inter | 800 | Primary section headline (`h2`) |
+| `{typography.heading-md}` | `--size-subtitle` (44px) | Inter | 700 | Region headline, chart title (`h3`) |
+| `{typography.close-title}` | `--size-display` (144px) | Inter | 900 | Closing-statement title (inverted surface) |
+| `{typography.quote-text}` | the quote layout's blockquote, 1.45 x `--size-subtitle` | Inter | 900 | Quote body — always uppercase |
+| `{typography.stat-number}` | `.card-figure` at `--size-title` (80px); the metric `.big-number` at 1.6 x `--size-display` | Inter | 900 | Stat numeral |
+| `{typography.card-title}` | `--size-subtitle` (44px) | Inter | 700 | Card title (`h3`) — uppercase |
+| `{typography.step-num}` | `.step-num` at `--size-display` (144px) | Inter | 900 | Numeral of a step in the steps layout (opacity 0.6) |
+| `{typography.body}` | `--size-body` (30px) | Inter | 500 | Standard body paragraph |
+| `{typography.body-card}` | `--size-body` (30px) | Inter | 500 | Body inside cards |
+| `{typography.list-body}` | `--size-body` (30px) | Inter | 500 | Numbered list body |
+| `{typography.label}` | `--size-label` (24px) | Space Grotesk | 600 | Text inside label-pill |
+| `{typography.mono-tag}` | `--size-label` (24px) | Space Grotesk | 600 | Mono tag/badge |
+| `{typography.mono-meta}` | `--size-caption` (24px) | Space Grotesk | 500 | Inline mono metadata |
+| `{typography.subtitle-mono}` | `.subtitle` at `--size-subtitle` (44px) | Space Grotesk | 500 | Hero subtitle / close subtitle |
+| `{typography.counter}` | `--size-caption` (24px) | Space Grotesk | 700 | Slide counter (`<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`) |
+| `{typography.legend-item}` | `--size-caption` (24px) | Space Grotesk | 600 | Chart legend label |
 
 ### Defaults
 
-- **Default size for a hero or cover title**: `{typography.heading-xl}` (48–96px). Always uppercase, always weight 900, always with -0.03em tracking.
-- **Default size for a primary section headline**: `{typography.heading-lg}` (32–64px). Uppercase, weight 800, -0.02em.
-- **Default size for a region or chart title**: `{typography.heading-md}` (24–40px). The only Inter heading not in uppercase by default — though uppercase is permitted.
-- **Default size for a stat numeral**: `{typography.stat-number}` (36–64px). Weight 900, line-height 1.
-- **Default size for body paragraph**: `{typography.body}` (16–20px clamp). Weight 500, sentence case, line-height 1.6.
-- **Default size for an eyebrow label**: `{typography.label}` (13px) inside the `{components.label-pill}`.
+- **Default size for a hero or cover title**: `{typography.heading-xl}` at `--size-display` (144px). Always uppercase, always weight 900, always with -0.03em tracking.
+- **Default size for a primary section headline**: `{typography.heading-lg}` at `--size-title` (80px). Uppercase, weight 800, -0.02em.
+- **Default size for a region or chart title**: `{typography.heading-md}` at `--size-subtitle` (44px). The only Inter heading not in uppercase by default — though uppercase is permitted.
+- **Default size for a stat numeral**: `{typography.stat-number}`, a `.card-figure` at `--size-title` (80px). Weight 900, line-height 1.
+- **Default size for body paragraph**: `{typography.body}` at `--size-body` (30px). Weight 500, sentence case, line-height 1.6.
+- **Default size for an eyebrow label**: `{typography.label}` at `--size-label` (24px) inside the `{components.label-pill}`.
 - **Default weight for any Inter display**: 800 or 900. Inter display at weight 700 reads as "almost there"; only use 700 for `{typography.heading-md}` or card titles.
 - **Default weight for any Inter body**: 500. Body at 400 reads as too light, body at 700 reads as oversized.
 - **Default tracking for any Space Grotesk label/chrome**: 0.05-0.10em. Wide tracking is the face's "chrome" signal.
 - **Default tracking for any Inter display**: -0.01em (heading-md) to -0.03em (heading-xl). Display without negative tracking reads as untreated.
 
-When unsure which heading token to reach for, default to `{typography.heading-lg}` (32–64px) for the slide's primary text moment. `{typography.heading-md}` is for region or chart titles within a slide.
+When unsure which heading token to reach for, default to `{typography.heading-lg}` (`--size-title`, 80px) for the slide's primary text moment. `{typography.heading-md}` is for region or chart titles within a slide.
 
 ### Signature Treatments
 
@@ -423,44 +391,33 @@ These treatments are **non-optional whenever the corresponding element type is u
 - **Every Space Grotesk label/chrome/counter is uppercase with 0.05-0.1em tracking.** Sentence-case Space Grotesk does not exist in this system except for body-adjacent metadata (mono-meta, mono inline).
 - **Every stat numeral is Inter weight 900 with line-height 1.** Stat numerals are display moments, not data chrome.
 - **Every Inter body block is sentence case with line-height 1.6 (or 1.5 for compact card body).** Body in uppercase or with tight line-height reads as broken.
-- **Step numbers inside timeline-step cards are 48px weight 900 at opacity 0.6.** The reduced opacity is mandatory — full-opacity step numbers overwhelm the step title.
+- **Step numbers (`.step-num` in the steps layout) are weight 900; set them at opacity 0.6 in the slide's CSS.** Full-opacity step numbers overwhelm the step title.
 
 ### Typography Principles
 
 The voice contrast is **bold uppercase display ↔ sentence body ↔ wide-tracked label**. Italic is never used. Underline is never used. The only emphasis mechanism is weight contrast within the Inter ladder and the uppercase/sentence-case switch.
 
-Display elements should be allowed to **dominate the canvas**. The system is built for poster-scale typography; reading a heading-xl at small size collapses its character. Lean into the upper bound of every clamp.
+Display elements should be allowed to **dominate the canvas**. The system is built for poster-scale typography; reading a heading-xl at small size collapses its character. Lean into the large end of the scale.
 
 ## Layout
 
 ### Canvas System
-The system targets `100vw × 100vh` per slide. Slides are absolutely positioned and toggled via `display: none` / `display: flex` on the `.active` class. Default slide padding is 60px on all sides. Slides that contain bottom-anchored grids (timeline, team grid, chart with stat column) carry an additional `padding-bottom: 110px` to clear the fixed slide-counter and nav-controls chrome.
-
-The default slide flex direction is column with `justify-content: center`. For two-column splits (intro slide, split image+text), flex direction switches to row.
+Each slide is the 1920×1080 stage, padded at `--pad-y` (96px) and `--pad-x` (120px) by the base. The deck stage scales, navigates and prints the slides; draw none of this. A slide is a flex column; for a two-column split use the `split` layout.
 
 ### Padding and Gap Scale
 
-| Token | Value | Use |
+| Space | Stage value | Use |
 |---|---|---|
-| `{spacing.slide-pad}` | 60px | Default slide padding from edge to content |
-| `{spacing.card-pad-lg}` | 60px | Hero-frame and quote-frame internal padding |
-| `{spacing.card-pad-md}` | 36px | Feature-card internal padding |
-| `{spacing.card-pad-sm}` | 28px | Intro-card internal padding |
-| `{spacing.card-pad-xs}` | 22px | Team-card and small-cell padding |
-| `{spacing.gap-lg}` | 48px | Gap between major sections (header-to-grid) |
-| `{spacing.gap-md}` | 32px | Gap between feature cards |
-| `{spacing.gap-sm}` | 24px | Gap between intro cards, stat cards |
-| `{spacing.gap-xs}` | 16px | Gap inside list items, intra-card content |
-| `{spacing.pad-bottom-clearance}` | 110px | Bottom padding reserve to clear fixed nav chrome |
+| Slide padding | `--pad-y` 96px, `--pad-x` 120px | From the slide edge to content |
+| Card padding | 32px | Inside every `.card` |
+| Gap | `--gap` 32px | Between the blocks of a slide and between cards |
+| Decoration inset | 16px | Corner brackets and the stat-deco dot inside a card |
 
-### Persistent Chrome
-Three elements appear on every slide:
-- **Slide counter** at bottom-left — 3px black border, white fill, 4px shadow, Space Grotesk 14px weight 700 uppercase, number / total, written as the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker.
-- **Nav controls** at bottom-right — two 48px square nav buttons with 3px borders, white fills, 4px shadows.
-- The slide-counter and nav-controls are not part of the slide composition — they live outside `.slides-container` and overlap the bottom edge.
+### Slide Counter
+Where a slide shows its number, write the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker in the slide's `.slide-foot`. The Theme CSS draws it as a white pill: 3px black border, 4px shadow, Space Grotesk weight 700 at `--size-caption` (24px).
 
 ### Card-on-Card Structure
-The system's primary layout pattern is **cards on grounds on grounds**. A typical slide places a colored-ground surface, on which sits a white card with 4px black border + 8px shadow, which may contain smaller cards or icon-squares. Each level of nesting carries its own border weight: 4px for the outer card, 3px for inner chrome. This nested-bordered structure is what gives the system its dense, packed feel.
+The system's primary layout pattern is **cards on grounds on grounds**. A typical slide places a colored-ground surface, on which sits a white `card card-elevated` (4px black border + 8px shadow), which may contain smaller cards or list-numbers. Each level of nesting carries its own border weight: 4px for the outer card, 3px for inner cards and chrome. This nested-bordered structure is what gives the system its dense, packed feel.
 
 ### Decorative Disruption
 Tilted decorative elements (rotated rectangles, stars, badges, dot grids) are placed absolutely on slide and card surfaces to puncture the grid intentionally. These are not "background decoration" — they are part of the composition. A surface without any decorative element reads as too clean.
@@ -469,73 +426,65 @@ Tilted decorative elements (rotated rectangles, stars, badges, dot grids) are pl
 
 ### Hard Offset Shadow Stack
 The system uses three primary shadow values:
-- **`{shadows.default}`** = `8px 8px 0px {colors.black}` — primary card shadow. Used on hero-frame, feature-card, quote-frame, chart-frame, and any elevated card.
-- **`{shadows.small}`** = `4px 4px 0px {colors.black}` — secondary chrome shadow. Used on intro-card, stat-card, team-card, timeline-step, label-pill, button-primary, nav-btn, slide-counter.
-- **`{shadows.hover}`** = `6px 6px 0px {colors.black}` — hover state for buttons and nav. Triggered with a -2/-2 transform.
+- **`{shadows.default}`** = `8px 8px 0 {colors.black}` — primary card shadow, on `{components.card-elevated}` (hero-frame, quote-frame, chart-frame and any elevated card).
+- **`{shadows.hover}`** = `6px 6px 0 {colors.black}` — the default `.card` shadow.
+- **`{shadows.small}`** = `4px 4px 0 {colors.black}` — secondary chrome shadow, on the label-pill, the eyebrow, button-primary and the slide counter.
 
-All shadows are solid black, zero blur, fixed offset bottom-right. The shadow + transform pairing on hover creates a "lifting off the page" interaction signature — the element translates -2/-2 while the shadow grows to 6/6, simulating a peel-up.
+All shadows are solid black, zero blur, fixed offset bottom-right.
 
 ### Inverted Shadows
 On the dark close-surface, shadows invert their color but keep the offset logic:
-- **`{shadows.close-yellow}`** = `12px 12px 0px {colors.yellow}` — the loudest depth statement in the system. Used on close-frame to make the inverted surface read as still "elevated" despite its dark ground.
-- **`{shadows.close-white}`** = `6px 6px 0px {colors.white}` — used on the close-btn to maintain elevation on the black ground.
+- **`{shadows.close-yellow}`** = `12px 12px 0 {colors.yellow}` — the loudest depth statement in the system. Used on close-frame to make the inverted surface read as still "elevated" despite its dark ground.
+- **`{shadows.close-white}`** = `6px 6px 0 {colors.white}` — used on a white-bordered box on the black ground to keep it elevated.
 
 These colored shadows are the only exceptions to the "shadows are always black" rule, and they appear only on the dark surface.
 
 ### Border-Based Depth
-Most of the system's apparent layering comes from the 4px or 3px ink borders, not from shadow. A card with a border but no shadow still reads as "an object on a surface" — the shadow is what makes it read as "lifted". Use shadow for elevated cards; use border-only for secondary cards inside a multi-card grid where stacked shadows would compound into noise.
+Most of the system's apparent layering comes from the 4px or 3px ink borders, not from shadow. A card with a border but no shadow still reads as "an object on a surface" — the shadow is what makes it read as "lifted". Use shadow for elevated cards; use border-only `{components.card-flat}` for secondary cards inside a multi-card grid where stacked shadows would compound into noise.
 
 ### Tilted Elements as Depth
-The system's playful depth signature is **tilt**. Stat cards alternate -2deg / +2deg rotation. Decorative pink rectangles tilt up to ±12deg. The yellow button tab on the hero frame tilts -3deg. These tilts break the grid alignment intentionally and create perceived dimensionality without using actual perspective or shadow.
+The system's playful depth signature is **tilt**. Stat cards alternate -2deg / +2deg rotation (`{components.tilt-card}`: odd cards -2deg, even cards +2deg). Decorative pink rectangles tilt up to ±12deg. The yellow button tab on the hero frame tilts -3deg. These tilts break the grid alignment intentionally and create perceived dimensionality without using actual perspective or shadow.
 
 ## Shapes and Treatment
 
 ### Border Radius
-- **0px** on everything structural — cards, label-pills, buttons, icon-squares, list-numbers, avatars, badges. Square corners are non-negotiable.
+- **Zero** on everything structural — cards, label-pills, buttons, list-numbers, badges. Square corners are non-negotiable.
 - **50% (circle)** used only for the stat-deco dot (12×12 circular accent pinned to stat cards). This is the only round shape in the system.
 
 The square-corner discipline is the system's structural identity. Adding rounded corners to any card or chip immediately reads as a different aesthetic.
 
 ### Border Weights
-- **4px solid `{colors.black}`** — used on primary cards (hero-frame, feature-card, quote-frame, chart-frame, team-card border, timeline-step border, stat-card border) and the close-frame inverse (4px solid white on black ground).
-- **3px solid `{colors.black}`** — used on secondary chrome (label-pill, button, intro-card, icon-square, list-number, avatar, corner-bracket, nav-btn, slide-counter, stripe-block, star-burst). The 3px weight signals "secondary structural" vs. the 4px "primary structural".
+- **4px solid `{colors.black}`** — used on primary cards (`{components.card-elevated}`, `{components.card-flat}`: hero-frame, quote-frame, chart-frame) and the close-frame inverse (4px solid white on black ground).
+- **3px solid `{colors.black}`** — used on the default `.card` and on secondary chrome (label-pill, eyebrow, button, list-number, corner-bracket, slide counter, stripe-block, star-burst). The 3px weight signals "secondary structural" vs. the 4px "primary structural".
 - **2px solid `{colors.black}`** — used only on legend swatches (16×16 chart swatches) and stat-deco dots. The thinnest border weight, reserved for atomic chrome.
 - **4px solid `{colors.white}`** — used only on the inverted close-frame, the visual-box, and its ::after offset frame on the dark split-visual surface.
 
-The border weight ladder (2 / 3 / 4) is fixed. No 1px borders, no 5px+ borders.
+The border weight ladder (2 / 3 / 4) is fixed: nothing thinner than 2px, nothing heavier than 4px.
 
 ### Decorative Element Types
 
-**Label-pill** — Square bordered pill (3px black border, 4px shadow), pastel or white fill, Space Grotesk 13px weight 600 uppercase text with 0.08em tracking. The universal section eyebrow.
+**Label-pill** — Square bordered pill (3px black border, 4px shadow), pastel or white fill, Space Grotesk weight 600 uppercase text at `--size-label` (24px) with 0.08em tracking. The universal section eyebrow.
 
 **Corner-bracket** — Two L-shaped brackets (or four for full enclosure) at the corners of a card, 3px black border. Creates a frame-within-frame decorative motif.
 
 **Star-burst** — 10-point star clipped via CSS clip-path with a 3px border, pastel fill. Decorative attention-grabber pinned to corners of close-frames and feature cards.
 
-**Stripe-block** — Diagonal 4px-on, 8px-off stripe pattern in black + a pastel color, framed with a 3px black border. Decorative attention block used on poster-class surfaces.
+**Stripe-block** — Diagonal 6px black stripes in a 16px repeat with a pastel color, framed with a 3px black border. Decorative attention block used on poster-class surfaces.
 
-**Dot-grid** — 1.2px radial-gradient dot pattern at 24×24 spacing. Used as a faint decorative overlay in corners of slides, at 30-40% opacity.
-
-**Feature-deco notch** — 48×48 yellow square with 3px black border, positioned absolutely to protrude from the top edge of a feature card. The notch breaks the card's top border, suggesting it's been "stapled on".
-
-**Icon-square** — 64×64 pastel square with 3px black border holding a single uppercase letter glyph at Inter weight 700 / 28px. Used as feature-card icons.
+**Dot-grid** — `{components.bg-dot-grid}`: a 1.2px radial-gradient dot pattern at 24×24 spacing. Used as a faint decorative block in corners of slides, at 30-40% opacity.
 
 **Stat-deco dot** — 12×12 circle with 2px black border, pastel fill, pinned to the top-right of a stat card. The system's only round shape.
 
-**List-number** — 36×36 yellow square with 3px black border holding a Space Grotesk 14px weight 700 numeral. Used as bullets on numbered lists.
+**List-number** — 48×48 yellow square with 3px black border holding a Space Grotesk weight 700 numeral at `--size-label` (24px). Used as bullets on numbered lists.
 
-**Avatar-square** — 72×72 pastel square with 3px black border holding two uppercase initials at Inter weight 900 / 28px. Used in team grids; fills cycle through pastels.
-
-**Step-connector** — A 28×4 horizontal black bar pinned to the right edge of a timeline-step card, mid-height. Visually links adjacent steps in a horizontal flow.
-
-**Tilted decoration** — Any rectangle, badge, or star with a rotate(±2deg to ±12deg) transform. The tilt is intentional disruption of the grid; without it, the system reads as too uniform.
+**Tilted decoration** — Any rectangle, badge, or star with a rotate(±2deg to ±12deg) transform; `{components.tilt-card}` tilts a card by ±2deg. The tilt is intentional disruption of the grid; without it, the system reads as too uniform.
 
 ## Do's and Don'ts
 
 ### Do
 
 - Apply 4px solid black borders to primary cards (`{components.card-elevated}`, hero-frame, quote-frame) and 3px to secondary chrome. The border weight ladder is the system's structural backbone.
-- Pair every 4px border with an 8px offset shadow, and every 3px border with a 4px offset shadow. The border/shadow coupling is non-negotiable.
+- Pair every 4px border with an 8px offset shadow (`{components.card-elevated}`), the 3px `.card` with its 6px shadow, and 3px chrome with a 4px shadow. The border/shadow coupling is non-negotiable.
 - Cycle slide backgrounds through the pastel palette — offwhite, cream, blue, pink, green, yellow — to keep the deck visually rhythmic. Staying on one color for many slides flattens the system.
 - Set every Inter display element in uppercase with negative letter-spacing (-0.01 to -0.03em) and weight 800+. The combination is the typographic identity.
 - Use the `{components.label-pill}` (3px border, 4px shadow, pastel fill, Space Grotesk uppercase 0.08em) as the universal section eyebrow on every region.
@@ -547,7 +496,7 @@ The border weight ladder (2 / 3 / 4) is fixed. No 1px borders, no 5px+ borders.
 
 ### Don't
 
-- Don't round any corner on cards, buttons, label-pills, icon-squares, or avatars. Border-radius is forbidden except on the stat-deco dot (12px circle).
+- Don't round any corner on cards, buttons, label-pills, or list-numbers. Border-radius is forbidden except on the stat-deco dot (12px circle).
 - Don't blur any shadow. Every shadow is hard-edged at zero blur. `box-shadow: 0 4px 12px rgba(0,0,0,0.1)` does not exist in this system.
 - Don't use colored borders. Borders are always pure black, except for the inverted 4px white border on the close-frame.
 - Don't use Inter display weights in sentence case. Uppercase is mandatory on heading-xl, heading-lg, quote-text, close-title, and card-title.
@@ -560,29 +509,7 @@ The border weight ladder (2 / 3 / 4) is fixed. No 1px borders, no 5px+ borders.
 
 ## Responsive Behavior
 
-BlockFrame is designed as a **1920×1080 presentation system** (effective 100vw × 100vh). Sizing uses CSS `clamp()` for type and fixed px for borders, shadows, and structural padding. The system has three component-level breakpoints for narrow viewports.
-
-### Scaling Behavior
-- Heading-xl scales 48px → 96px on viewport width.
-- Heading-lg scales 32px → 64px.
-- Body scales 16px → 20px.
-- Borders (3px, 4px), shadows (4px, 8px), and structural padding (60px slide-pad) are fixed and do not scale.
-
-### Component Breakpoints
-- `max-width: 1024px` — slide padding shrinks 60px → 40px, two-column splits stack vertically, feature card row stacks vertically, timeline track stacks vertically with step-connectors hidden, stats grid collapses to 2 columns, team grid collapses to 2 columns. Split visual loses left border and gains a top border.
-- `max-width: 640px` — stats grid collapses to 1 column, team grid collapses to 1 column, hero-frame padding shrinks to 32px, quote-frame padding shrinks to 32px.
-
-### Presenter Behavior
-- Slides advance via `ArrowRight` or `Space`.
-- Slides reverse via `ArrowLeft`.
-- Horizontal touch swipe with a 50px threshold advances/reverses.
-- Slide transitions are instant (`display: none` ↔ `display: flex` on the `.active` class), with no crossfade.
-
-### Print Behavior
-The system has no `@media print` rule. Slides are absolute-positioned and only one is visible at a time — printing produces only the active slide. For static export, screenshots of each slide preserve all borders, shadows, and decorations (all are CSS, not image assets).
-
-### Interactive States
-- Buttons and nav-buttons translate -2/-2 on hover and shadow grows to 6px (`{shadows.hover}`); on active, translate 2/2 and shadow shrinks to 2px. The hover-press behavior is unusual for a presentation system; it reflects BlockFrame's hybrid identity as both deck and interactive product mockup.
+The deck stage scales, navigates and prints the slides; draw none of this. Borders, shadows and paddings are stage pixels and scale with the stage as a whole.
 
 ## CJK & International Content
 
@@ -627,7 +554,7 @@ Simplified Chinese family the Theme CSS names.
 
 The Latin original's typographic identity rests entirely on the **heavy uppercase + negative tracking** combination on Inter display. CJK has no case, so this signal disappears. The system survives because its identity is **80% structural, 20% typographic**: the 4px black borders, 8px hard offset shadows, five-pastel palette, tilted decorations, label-pills, star bursts, stripe blocks, and dot grids do the brutalist work. Set 思源黑体 900 in sentence case at the same large sizes; the chunky black-on-pastel + hard-shadow framing reads as brutalist regardless of whether the type is in caps.
 
-The label-pill (Space Grotesk 600 uppercase, 0.08em tracking, 3px border + 4px shadow, pastel fill) loses the uppercase + tracked-mono character. Render Chinese label-pills with 思源黑体 weight 600 at 0 tracking and a slightly tighter fontSize (11–12px instead of 13px) — the bordered pill shape and shadow do the chrome-recognition work. Keep the pastel fill rotation (pink / blue / green / yellow / cream) intact; it's the system's most recognizable signal after the borders themselves.
+The label-pill (Space Grotesk 600 uppercase, 0.08em tracking, 3px border + 4px shadow, pastel fill) loses the uppercase + tracked-mono character. Render Chinese label-pills with 思源黑体 weight 600 at 0 tracking, at the same `--size-label` (24px) — the bordered pill shape and shadow do the chrome-recognition work. Keep the pastel fill rotation (pink / blue / green / yellow / cream) intact; it's the system's most recognizable signal after the borders themselves.
 
 ### Known CJK Gap
 
@@ -636,11 +563,11 @@ The label-pill (Space Grotesk 600 uppercase, 0.08em tracking, 3px border + 4px s
 
 ## Iteration Guide
 
-1. Any new card uses a 4px or 3px solid black border + the matched-weight offset shadow (8px or 4px). Never use a card without both.
+1. Any new card uses a 4px or 3px solid black border + the matched-weight offset shadow (8px on `{components.card-elevated}`, 6px on `.card`); only `{components.card-flat}` drops the shadow.
 2. Any new region begins with a `{components.label-pill}` eyebrow in pastel fill, then the headline in uppercase Inter weight 800+, then content. The label-headline-content sequence is the system's editorial rhythm.
-3. Any new headline uses uppercase Inter with negative letter-spacing and weight 800-900. Reach for `{typography.heading-lg}` (32-64px) for primary moments and `{typography.heading-xl}` (48-96px) for cover/hero scale.
+3. Any new headline uses uppercase Inter with negative letter-spacing and weight 800-900. Reach for `{typography.heading-lg}` (`--size-title`, 80px) for primary moments and `{typography.heading-xl}` (`--size-display`, 144px) for cover/hero scale.
 4. Any new accent or surface fill picks from the 5-pastel palette (pink, blue, green, yellow, cream) — never introduce a sixth pastel.
-5. Any new CTA uses the `{components.button-primary}` pattern: 3px black border, yellow fill, 4px black shadow, Inter weight 700 / 16px. Hover lifts -2/-2 with shadow growing to 6px.
+5. Any new CTA uses the `{components.button-primary}` pattern: 3px black border, yellow fill, 4px black shadow, Inter weight 700 at `--size-body` (30px).
 6. Any new chart cycles through pink → blue → green for series order, with yellow/cream available for additional series. Legend swatches use 2px black border.
 7. Any new stat or metric uses Inter weight 900 + line-height 1 for the numeral, paired with Space Grotesk uppercase label below. Decorate the card with a `{components.stat-deco-dot}` in a pastel color.
 8. Any new slide adds at least one decorative disruption (tilted rectangle, star-burst, stripe-block, dot-grid corner, corner-bracket frame) — empty surfaces feel timid.
@@ -649,13 +576,7 @@ The label-pill (Space Grotesk 600 uppercase, 0.08em tracking, 3px border + 4px s
 
 ## Known Gaps
 
-- **Inter and Space Grotesk are loaded from Google Fonts** via inline `@import`. There are no system fallbacks beyond `sans-serif` and `monospace` — in environments where Google Fonts fail, the system collapses to system defaults and loses its identity.
-- **The system uses `@import` inside the `<style>` block** rather than a `<link>` preconnect. This is slower than the standard `<link>` approach and may delay first paint of typography.
+- **Inter and Space Grotesk are loaded from Google Fonts** via a preconnect + `<link>`. There are no system fallbacks beyond `sans-serif` — in environments where Google Fonts fail, the system collapses to system defaults and loses its identity.
 - **The chart is rendered as inline SVG with hardcoded coordinates** (`viewBox="0 0 800 360"`, hardcoded `x/y/width/height` per `<rect>`). Adding new chart slides requires manual coordinate math; there is no data-binding layer.
-- **The hover/active state on buttons assumes a pointing device.** On touch devices the lift-and-press feedback only triggers on tap and may feel inconsistent.
-- **The tilt on stat cards is hardcoded with `:nth-child(odd)` -2deg and `:nth-child(even)` +2deg.** Re-ordering cards changes which tilts which direction — there's no per-card tilt control beyond ordering.
-- **The decorative star uses a CSS clip-path polygon with 10 points.** Browsers without clip-path support (very old IE/Edge) will render the star as a colored rectangle.
-- **The slide-counter and nav-controls overlap the slide content area at the bottom edge.** The 110px bottom padding on certain slides (slide-4, slide-9) reserves space, but other slides may have content that crowds the bottom-left counter pill.
+- **The `.tilt-card` tilt follows position: odd cards -2deg, even cards +2deg.** Re-ordering cards changes which tilts which direction; set `transform` on a card for any other tilt.
 - **The black close-surface uses pure `#000000` ground with white text** — accessibility-wise this is high-contrast and fine, but the colored decorations on this surface (yellow shadow, white border) don't pass the WCAG color contrast checks at small sizes.
-- **The dot-grid background is a CSS radial-gradient.** At very large viewport sizes the dots may look too small to read as a grid; at very small sizes they may visually merge into solid noise.
-- **There is no transition between slides** other than the binary display toggle. Adding a fade or slide animation requires modifying the JS and adding transition CSS.

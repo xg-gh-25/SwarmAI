@@ -2,7 +2,7 @@
 version: alpha
 name: 8-Bit Orbit
 register: playful
-description: A retro-futuristic pixel-art presentation system that fuses 16-bit arcade nostalgia with editorial discipline. Display type runs in Tektur (a chunky geometric display face built on pixel-grid logic) paired with Chakra Petch for body and Space Mono for code-flavored labels and tabular data. The palette pivots on a deep cosmic navy (`#0F1B3D` / `#0A0E27`) lit by three saturated neons — cyan, hot pink, and a high-key yellow — with a soft lavender pastel for warm reprieves. Depth is built from stacked hard offset shadows in 4px increments (the pixel unit), CRT scanlines, atmospheric grain, vignettes, and animated starfields. The effect sits between an arcade cabinet and a Tron-era boardroom — unmistakably digital, intentionally lo-fi, and engineered to feel as if it just booted up.
+description: A retro-futuristic pixel-art presentation system that fuses 16-bit arcade nostalgia with editorial discipline. Display type runs in Tektur (a chunky geometric display face built on pixel-grid logic) paired with Chakra Petch for body and Space Mono for code-flavored labels and tabular data. The palette pivots on a deep cosmic navy (`#0F1B3D` / `#0A0E27`) lit by three saturated neons — cyan, hot pink, and a high-key yellow — with a soft lavender pastel for warm reprieves. Depth is built from stacked hard offset shadows in 4px increments (the pixel unit), CRT scanlines, a CRT vignette and an etched pixel grid. The effect sits between an arcade cabinet and a Tron-era boardroom — unmistakably digital, intentionally lo-fi, and engineered to feel as if it just booted up.
 
 colors:
   dark-void: "#0A0E27"
@@ -108,46 +108,17 @@ components:
   label-pill:
     background: "{colors.deep-navy}"
     color: "{colors.neon-yellow}"
-    padding: "6px 14px"
+    padding: "8px 20px"
     fontWeight: 700
     letterSpacing: 0.2em
     textTransform: uppercase
     fontFamily: "'Space Mono', monospace"
     description: "Universal section tag. Default fill is deep-navy with neon-yellow text. Variant fills swap text color so the pill stays legible (e.g., navy bg with cyan text, navy bg with pink text)."
-  pixel-button:
-    background: "{colors.neon-cyan}"
-    color: "{colors.deep-navy}"
-    padding: "16px 36px"
-    fontFamily: "'Tektur', cursive"
-    fontWeight: 700
-    letterSpacing: 0.08em
-    textTransform: uppercase
-    boxShadow: "{shadows.pixel-stack-cyan-yellow}"
-    description: "The signature stacked-shadow CTA. The pink variant swaps cyan body for pink and yellow shadow halo for cyan halo."
   pixel-corner-bracket:
     width: 24px
     height: 24px
     borderWidth: 4px
-    description: "Two outward-facing L-shapes (top-left + bottom-right) bracketing a region. Default color is neon-cyan; yellow and pink variants exist. Sits 8px outside the bracketed element."
-  feature-card:
-    background: "rgba(255, 255, 255, 0.15)"
-    backdropFilter: "blur(8px)"
-    padding: "32px 24px"
-    border: "2px solid rgba(15, 27, 61, 0.2)"
-    description: "Frosted-glass card with inset navy L-brackets (top-left + bottom-right) replacing rounded corners. Used on light-surface slides."
-  stat-block:
-    background: "rgba(94, 220, 244, 0.08)"
-    border: "2px solid rgba(94, 220, 244, 0.2)"
-    padding: "32px 16px"
-    description: "Cyan-tinted glass stat tile with cyan L-bracket accents at opposite corners. Used on dark surfaces. Stat numeral uses the pixel-text-shadow-small treatment."
-  bar-track-light:
-    height: 32px
-    background: "rgba(15, 27, 61, 0.1)"
-    description: "Horizontal track for hbar charts on light surfaces. Fill is solid navy/cyan/pink with a yellow offset shadow."
-  bar-vertical:
-    background: "{colors.neon-cyan}"
-    boxShadow: "{shadows.pixel-l-shape}"
-    description: "Vertical chart bar with three-piece navy L-shadow. Color cycles cyan → pink → yellow."
+    description: "Two L-shapes (top-left + bottom-right) drawn in neon-cyan inside the corners of a card or region, in place of its full outline."
   timeline-node:
     width: 24px
     height: 24px
@@ -158,12 +129,6 @@ components:
     width: 4px
     background: "repeating-linear-gradient(to bottom, {colors.deep-navy} 0px, {colors.deep-navy} 16px, transparent 16px, transparent 24px)"
     description: "Dashed pixel rail running between timeline nodes."
-  date-chip:
-    background: "{colors.deep-navy}"
-    color: "{colors.neon-cyan}"
-    padding: "2px 10px"
-    fontFamily: "'Space Mono', monospace"
-    description: "Small inline date marker on timeline events."
   hero-badge:
     border: "2px solid {colors.neon-yellow}"
     color: "{colors.neon-yellow}"
@@ -176,33 +141,14 @@ components:
     backgroundColor: "{colors.dark-void}"
     backgroundImage: "linear-gradient(rgba(94, 220, 244, 0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(94, 220, 244, 0.07) 1px, transparent 1px)"
     backgroundSize: "40px 40px"
-    description: "40px cyan-on-navy grid wallpaper for dark surfaces. Pink, cyan, and lavender variants invert the relationship (colored ground with low-opacity navy grid lines)."
+    description: "40px cyan-on-navy grid wallpaper for dark surfaces, set as a class on the slide's section."
   scanlines:
     background: "repeating-linear-gradient(0deg, transparent 0px, transparent 2px, rgba(10, 14, 39, 0.04) 2px, rgba(10, 14, 39, 0.04) 4px)"
     mixBlendMode: multiply
-    description: "Horizontal CRT scanline overlay applied via ::after at z-index 50. Always present on every slide."
-  grain:
-    opacity: 0.035
-    description: "SVG fractal-noise grain layer applied via ::before at z-index 49. Always present on every slide."
+    description: "Horizontal CRT scanline overlay drawn by the section's ::before at z-index 50, set as a class on the slide's section."
   crt-glow:
     background: "radial-gradient(ellipse at center, transparent 50%, rgba(10, 14, 39, 0.25) 100%)"
     description: "Radial vignette that darkens the corners to mimic a CRT bulge. Applied to dark-surface slides via ::after at z-index 51."
-  starfield:
-    description: "Container of small 4-6px colored squares (cyan, yellow, pink) positioned absolutely with a 3s twinkle keyframe. Lives on dark surfaces only."
-  pixel-particles:
-    description: "Floating 8px colored squares with an 8s float keyframe. Decorative ambient layer on hero and CTA-type surfaces."
-  nav-dot:
-    width: 12px
-    height: 12px
-    border: "2px solid {colors.neon-cyan}"
-    background: transparent
-    description: "Hollow square pip with a 2px inset cyan fill on active state. Fixed vertical rail at right edge."
-  quote-line:
-    width: 60px
-    height: 4px
-    background: "{colors.neon-yellow}"
-    boxShadow: "4px 4px 0 {colors.deep-navy}"
-    description: "Short yellow rule with navy offset shadow, used as a separator under quote bodies."
 ---
 
 ## On the deck stage
@@ -214,11 +160,8 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
-nav buttons and keyboard hints it describes belong to that source template: the deck stage
-navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+Every size in this document is a stage pixel the Theme CSS sets. The deck stage scales,
+navigates and prints the slides; draw none of this. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
@@ -273,20 +216,29 @@ deck-stage [data-slide-counter] { color: var(--c-neon-yellow); }
 deck-stage > section.crt-glow::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 51; background-image: radial-gradient(ellipse at center, transparent 50%, rgba(10, 14, 39, 0.25) 100%); }
 deck-stage .label-pill { display: inline-block; width: fit-content; padding: 8px 20px; background-color: var(--c-deep-navy); color: var(--c-neon-yellow); font-family: var(--font-label); font-size: var(--size-label); font-weight: 700; line-height: 1.2; letter-spacing: var(--label-tracking); text-transform: var(--label-transform); }
 deck-stage .timeline-rail { flex: none; align-self: stretch; width: 4px; background-image: repeating-linear-gradient(to bottom, var(--c-deep-navy) 0px, var(--c-deep-navy) 16px, transparent 16px, transparent 24px); }
+/* on the <section>: class="bg-grid" (the 40px etched cyan grid) and class="scanlines" (the CRT scanline overlay) */
+deck-stage > section.bg-grid { background-image: linear-gradient(rgba(94, 220, 244, 0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(94, 220, 244, 0.07) 1px, transparent 1px); background-size: 40px 40px; }
+deck-stage > section.scanlines::before { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 50; background-image: repeating-linear-gradient(0deg, transparent 0px, transparent 2px, rgba(10, 14, 39, 0.04) 2px, rgba(10, 14, 39, 0.04) 4px); mix-blend-mode: multiply; }
+/* two L-shaped brackets (top-left + bottom-right) in place of a card's full outline */
+deck-stage .pixel-corner-bracket { border-color: transparent; background-image: linear-gradient(var(--c-neon-cyan), var(--c-neon-cyan)), linear-gradient(var(--c-neon-cyan), var(--c-neon-cyan)), linear-gradient(var(--c-neon-cyan), var(--c-neon-cyan)), linear-gradient(var(--c-neon-cyan), var(--c-neon-cyan)); background-size: 24px 4px, 4px 24px, 24px 4px, 4px 24px; background-position: left top, left top, right bottom, right bottom; background-repeat: no-repeat; }
+deck-stage .hero-badge { display: inline-block; width: fit-content; padding: 8px 16px; border: 2px solid var(--c-neon-yellow); color: var(--c-neon-yellow); font-family: var(--font-label); font-size: var(--size-label); line-height: 1.2; letter-spacing: 0.1em; text-transform: var(--label-transform); }
+deck-stage .timeline-node { flex: none; width: 24px; height: 24px; background-color: var(--c-neon-cyan); border: 4px solid var(--c-deep-navy); }
+/* stat numerals: the small hard navy text shadow */
+deck-stage :is(.big-number, .card-figure) { text-shadow: 3px 3px 0 var(--c-deep-navy); }
 ```
 
 
 ## Overview
 
-8-Bit Orbit is a **retro-futuristic pixel-art presentation system**. Its foundational premise is the **4-pixel unit**: every shadow offset, every border, every corner bracket, every label height resolves to a multiple of 4px. Layouts feel as if they were rasterized on an old CRT and dragged into HTML — and atmospheric overlays (scanlines, grain, vignette glow, animated starfields) reinforce the illusion on every surface.
+8-Bit Orbit is a **retro-futuristic pixel-art presentation system**. Its foundational premise is the **4-pixel unit**: every shadow offset, every border, every corner bracket, every label height resolves to a multiple of 4px. Layouts feel as if they were rasterized on an old CRT and dragged into HTML — and atmospheric overlays (the etched grid, scanlines, the CRT vignette glow) reinforce the illusion on every surface.
 
 The type stack is three faces working in concert. **Tektur** is the display face — a chunky, geometric, semi-pixelated grotesque that carries headlines, hero text, stat numerals, and any text that needs to feel like it was drawn on the pixel grid. **Chakra Petch** is the body face — a humanist sans with subtle geometric cuts that reads cleanly at small sizes and avoids fighting Tektur for attention. **Space Mono** is the system face — used exclusively for labels, captions, badges, chart values, dates, and counters. The mono treatment + wide tracking on these elements makes them feel like HUD readouts, not editorial captions.
 
 The palette is built around **deep navy as ground** (`{colors.dark-void}` and `{colors.deep-navy}`) lit by **three saturated neons** — cyan, hot pink, yellow — plus a soft lavender pastel. Surfaces alternate: a dark navy surface (cyan grid wallpaper, white text, neon accents glowing in front) followed by a colored surface (pink, cyan, or lavender ground with navy text and navy grid lines etched at low opacity). The neons never appear as body text — they are reserved for headlines, stat numerals, accent rules, and label fills. The result is high contrast without being harsh: the neons feel illuminated rather than printed.
 
-Depth is the system's signature trick: **stacked hard offset shadows in the pixel unit**. The flagship pattern is a six-piece shadow on buttons — three navy offsets stepping down-right at 4px, then three colored halo offsets stepping further at 8px. Hero text gets a two-layer text shadow (yellow at +4/+4, navy at +8/+8). Cards get either a 6px navy box shadow or an 8px yellow box shadow on the featured tier. Every shadow is hard-edged, zero blur, locked to the 4px grid. Atmospheric depth comes from the always-on **scanlines + grain + CRT glow** overlay trio that subtly modulates every surface.
+Depth is the system's signature trick: **stacked hard offset shadows in the pixel unit**. The flagship pattern is a six-piece shadow cascade — three navy offsets stepping down-right at 4px, then three colored halo offsets stepping further at 8px. Hero text gets a two-layer text shadow (yellow at +4/+4, navy at +8/+8). Cards get either a soft navy offset shadow or an 8px yellow box shadow on the featured tier. Every shadow is hard-edged, zero blur, locked to the 4px grid. Atmospheric depth comes from the always-on **etched grid + scanlines + CRT glow** overlay trio that subtly modulates every surface.
 
-**Density philosophy: moderately dense, atmospherically loaded.** The system reads as broken when surfaces are clean and unaccompanied — without scanlines, grain, vignette, particles, or a colored grid behind, the type loses its arcade context and starts to look like generic web typography. Always layer the atmosphere. Within content regions, however, breathing room matters: cards are widely spaced (24-32px gaps), stat tiles get heavy internal padding, and hero text is allowed to dominate. A typical slide carries one display moment + a small constellation of supporting elements (badges, labels, a chart, or a small grid), all sitting on a fully decorated atmospheric background.
+**Density philosophy: moderately dense, atmospherically loaded.** The system reads as broken when surfaces are clean and unaccompanied — without scanlines, vignette, or a colored grid behind, the type loses its arcade context and starts to look like generic web typography. Always layer the atmosphere. Within content regions, however, breathing room matters: cards are widely spaced (the `--gap`, 32px), cards get a 32px internal padding, and hero text is allowed to dominate. A typical slide carries one display moment + a small constellation of supporting elements (badges, labels, a chart, or a small grid), all sitting on a fully decorated atmospheric background.
 
 **Key Characteristics:**
 - Three-font stack: Tektur (display), Chakra Petch (body), Space Mono (HUD/labels) — never substitute, never mix outside their roles.
@@ -294,27 +246,26 @@ Depth is the system's signature trick: **stacked hard offset shadows in the pixe
 - Three neons (cyan, pink, yellow) reserved for display, stats, rules, and label fills — never for body text.
 - All measurements snap to the 4px pixel unit: borders 2-4px, shadow offsets 4px / 8px, corner brackets 24×24 with 4px stroke.
 - Stacked hard offset shadows are the system's depth language — never blurred, never colored on text shadows except in the yellow→navy cascade.
-- Every slide carries the persistent scanline + grain + CRT-vignette trio at z-index 49-51.
-- L-shaped corner brackets (`{components.pixel-corner-bracket}`) replace rounded corners and frame regions, cards, and stat tiles.
+- Every slide carries the `bg-grid` + `scanlines` classes on its section, and a dark slide adds `crt-glow` (the overlays sit at z-index 50-51).
+- L-shaped corner brackets (`{components.pixel-corner-bracket}`) replace rounded corners and frame regions and cards.
 - A monospace label pill (`{components.label-pill}`) sits as the universal eyebrow on every region — navy fill, neon text, 0.2em tracking, uppercase.
-- Animated starfields and floating particle squares wallpaper dark surfaces — ambient, not decorative.
 
 ## Colors
 
 ### Palette
 
 - **Dark Void** (`{colors.dark-void}` — `#0A0E27`): The deepest ground, used on `<body>` and as the base for dark-grid surfaces. Reads as black-with-blue-bias under the CRT vignette.
-- **Deep Navy** (`{colors.deep-navy}` — `#0F1B3D`): The structural color — all shadow stacks, label fills, dark cards, button text on neon surfaces, and chart bar text. Slightly warmer than the void; the two read as ground and figure when stacked.
-- **Neon Cyan** (`{colors.neon-cyan}` — `#5EDCF4`): The system's primary glow. Used for headlines on dark surfaces, primary button fill, stat numerals, primary chart bars, timeline nodes, navigation dots, corner brackets, and grid lines on dark surfaces (at 7% opacity).
-- **Neon Pink** (`{colors.neon-pink}` — `#F0A6CA`): The warm accent. Used as a colored surface ground (40px navy-on-pink grid), secondary button fill, secondary chart bars, mouth detail in pixel avatars, and tertiary corner brackets.
-- **Neon Yellow** (`{colors.neon-yellow}` — `#F4D03F`): The high-key alert color. Used in shadow halos behind buttons and on featured tier cards, as the active timeline-node fill, on hero badges, in label-pill text variants, in the quote-line, and as Tektur text-shadow layer 1.
+- **Deep Navy** (`{colors.deep-navy}` — `#0F1B3D`): The structural color — all shadow stacks, label fills, dark cards, text on neon surfaces, and chart bar text. Slightly warmer than the void; the two read as ground and figure when stacked.
+- **Neon Cyan** (`{colors.neon-cyan}` — `#5EDCF4`): The system's primary glow. Used for headlines on dark surfaces, stat numerals, primary chart bars, timeline nodes, corner brackets, and grid lines on dark surfaces (at 7% opacity).
+- **Neon Pink** (`{colors.neon-pink}` — `#F0A6CA`): The warm accent. Used as a colored surface ground (40px navy-on-pink grid), secondary chart bars, mouth detail in pixel avatars, and tertiary corner brackets.
+- **Neon Yellow** (`{colors.neon-yellow}` — `#F4D03F`): The high-key alert color. Used in the stacked shadow halos, as the active timeline-node fill, on hero badges, in label-pill text, on the slide counter, and as Tektur text-shadow layer 1.
 - **Soft Lavender** (`{colors.soft-lavender}` — `#E2D5F2`): The calm pastel surface — used as ground for slides that need a softer reprieve from the neon-on-navy intensity. Carries the same etched-navy grid wallpaper as the other colored surfaces.
 - **White** (`{colors.white}` — `#FFFFFF`): Text color on dark/neon surfaces only. Never used as a slide background.
 
 ### Defaults
 
-- **Default surface background**: `{colors.dark-void}` with the 40px cyan grid (`{components.bg-grid}`). Always apply scanlines + grain + crt-glow on top.
-- **Default headline color on dark surfaces**: `{colors.neon-cyan}`, with the `{shadows.pixel-text-shadow-small}` or `{shadows.pixel-text-shadow}` treatment for hero-scale text.
+- **Default surface background**: `{colors.dark-void}` with the 40px cyan grid (`{components.bg-grid}`). Always apply scanlines + crt-glow on top.
+- **Default headline color on dark surfaces**: `{colors.neon-cyan}`; the Theme CSS gives every `h1` a soft cyan glow, and a hero title may take the `{shadows.pixel-text-shadow}` cascade in the slide's CSS.
 - **Default headline color on colored grids (pink/cyan/lavender)**: `{colors.deep-navy}` — neon text becomes illegible on neon grounds.
 - **Default body text color on dark surfaces**: `rgba(255, 255, 255, 0.7)` — softened white, not pure white.
 - **Default body text color on colored grids**: `rgba(15, 27, 61, 0.75)` — softened navy.
@@ -332,7 +283,7 @@ The system runs three faces, each locked to its role.
 
 **Tektur** is the display face — a wide-bodied, semi-geometric grotesque with subtle pixel-grid cuts. Used for every hero title, headline, stat numeral, quote mark, and large numeral. Tektur's chunky personality is what makes the system feel arcade-native; replacing it with Inter or Space Grotesk breaks the entire aesthetic.
 
-**Chakra Petch** is the body face — a humanist sans with mild geometric/squared character that reads cleanly at 14-22px and has enough personality to sit next to Tektur without disappearing. Used for paragraphs, hero taglines, quote bodies, and any longer-form prose.
+**Chakra Petch** is the body face — a humanist sans with mild geometric/squared character that reads cleanly at `--size-body` (30px) and has enough personality to sit next to Tektur without disappearing. Used for paragraphs, hero taglines, quote bodies, and any longer-form prose.
 
 **Space Mono** is the HUD face — a monospace used exclusively for labels, badges, chart values/axes, page counters, date chips, and any element that should feel like a system readout. The mono + wide-tracked uppercase combination is the system's "interface" voice.
 
@@ -340,31 +291,31 @@ Never use Tektur for body, never use Chakra Petch for chrome/HUD, never use Spac
 
 ### Typography Scale
 
-| Token | Size (clamp) | Family | Weight | Use |
+| Token | Size (stage) | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.pixel-hero}` | 48–128px | Tektur | 900 | Hero or cover display title — always carries the two-layer text shadow |
-| `{typography.display}` | 32–64px | Tektur | 700 | Large section opener |
-| `{typography.headline}` | 24–45px | Tektur | 700 | Primary section headline |
-| `{typography.subhead}` | 17.6–24px | Tektur | 700 | Region-level subheading or card title |
-| `{typography.stat-number}` | 32–56px | Tektur | 900 | Stat tile numeral — pairs with the small text shadow |
-| `{typography.body}` | 14.4–18.4px | Chakra Petch | 400 | Paragraph body |
-| `{typography.hero-tagline}` | 14.4–19.2px | Chakra Petch | 400 | Hero subtitle / lede paragraph below a pixel-hero |
-| `{typography.quote-body}` | 17.6–25.6px | Chakra Petch | 500 | Quote text |
-| `{typography.label-pill}` | 12px | Space Mono | 700 | Text inside the navy label pill |
-| `{typography.label-eyebrow}` | 13.6px | Space Mono | 400 | Standalone uppercase eyebrow above a headline (heavier tracking than the pill) |
-| `{typography.badge}` | 11.2px | Space Mono | 400 | Outline-only hero badge text |
-| `{typography.chart-value}` | 12px | Space Mono | 700 | Chart bar value numerals |
-| `{typography.chart-label}` | 11.2px | Space Mono | 400 | Chart axis or category labels |
-| `{typography.date-chip}` | 11.2px | Space Mono | 400 | Date marker on timeline events |
-| `{typography.counter}` | 12.8px | Space Mono | 400 | Persistent slide counter (`<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`) |
+| `{typography.pixel-hero}` | `--size-display` (128px) | Tektur | 900 | Hero or cover display title (`h1`) |
+| `{typography.display}` | `--size-display` (128px) | Tektur | 700 | Section opener (`h1`) |
+| `{typography.headline}` | `--size-title` (72px) | Tektur | 700 | Content slide headline (`h2`) |
+| `{typography.subhead}` | `--size-subtitle` (40px) | Tektur | 700 | Region-level subheading or card title (`h3`) |
+| `{typography.stat-number}` | `.card-figure` at `--size-title` (72px); the metric `.big-number` at 1.6 x `--size-display` | Tektur | 900 | Stat numeral — carries the small navy text shadow |
+| `{typography.body}` | `--size-body` (30px) | Chakra Petch | 400 | Paragraph body |
+| `{typography.hero-tagline}` | `.lead` at `--size-subtitle` (40px) | Chakra Petch | 400 | Hero subtitle / lede paragraph below a pixel-hero |
+| `{typography.quote-body}` | the quote layout's blockquote, 1.45 x `--size-subtitle` | Chakra Petch | 500 | Quote text |
+| `{typography.label-pill}` | `--size-label` (22px) | Space Mono | 700 | Text inside the navy label pill |
+| `{typography.label-eyebrow}` | `--size-label` (22px) | Space Mono | 400 | Standalone uppercase eyebrow above a headline |
+| `{typography.badge}` | `--size-label` (22px) | Space Mono | 400 | Outline-only hero badge text |
+| `{typography.chart-value}` | `--size-label` (22px) | Space Mono | 700 | Chart bar value numerals |
+| `{typography.chart-label}` | `--size-caption` (22px) | Space Mono | 400 | Chart axis or category labels |
+| `{typography.date-chip}` | `--size-caption` (22px) | Space Mono | 400 | Date marker on timeline events |
+| `{typography.counter}` | `--size-caption` (22px) | Space Mono | 400 | Slide counter (`<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`) |
 
 ### Defaults
 
-- **Default size for a hero or cover title**: `{typography.pixel-hero}` (48–128px clamp) — always Tektur weight 900 with the two-layer text shadow.
-- **Default size for a primary section headline**: `{typography.headline}` (24–45px clamp) — Tektur weight 700.
-- **Default size for paragraph body**: `{typography.body}` (14.4–18.4px clamp) — Chakra Petch weight 400.
-- **Default size for a stat numeral**: `{typography.stat-number}` (32–56px clamp) — Tektur weight 900, always carries the 3px navy text shadow.
-- **Default size for an eyebrow label**: `{typography.label-pill}` (12px) housed in the navy pill — or `{typography.label-eyebrow}` (13.6px) if the eyebrow sits standalone.
+- **Default size for a hero or cover title**: `{typography.pixel-hero}` at `--size-display` (128px) — Tektur weight 900.
+- **Default size for a primary section headline**: `{typography.headline}` at `--size-title` (72px) — Tektur weight 700.
+- **Default size for paragraph body**: `{typography.body}` at `--size-body` (30px) — Chakra Petch weight 400.
+- **Default size for a stat numeral**: `.card-figure` at `--size-title` (72px) or the metric `.big-number` — Tektur weight 900, with the 3px navy text shadow the Theme CSS gives both.
+- **Default size for an eyebrow label**: `--size-label` (22px), housed in the navy `{components.label-pill}` — or as a standalone `.eyebrow` (neon pink in the Theme CSS).
 - **Default tracking for any Space Mono label**: 0.1em (badges) to 0.3em (eyebrow labels). Mono without wide tracking reads as code, not HUD.
 - **Default body weight**: 400 for Chakra Petch, 500 for quote bodies.
 - **Default display weight**: 700 for headlines, 900 for hero scale and stat numerals.
@@ -375,12 +326,12 @@ When unsure which display token to reach for, default to `{typography.headline}`
 
 These treatments are **non-optional whenever the corresponding element type is used**:
 
-- **Every pixel-hero element carries the stacked text-shadow.** The pattern is `4px 4px 0 {colors.neon-yellow}, 8px 8px 0 {colors.deep-navy}` on cyan text. A pixel-hero element without this two-layer cascade reads as untreated display type and breaks the arcade voice.
-- **Every stat numeral carries the small text-shadow.** The pattern is `3px 3px 0 {colors.deep-navy}` on cyan text. Stat numerals on dark surfaces need this shadow to feel illuminated; without it they read flat.
+- **A pixel-hero title takes the stacked text-shadow.** The Theme CSS gives every `h1` a soft cyan glow; for the full arcade cascade, set `4px 4px 0 {colors.neon-yellow}, 8px 8px 0 {colors.deep-navy}` on the cover title in the slide's CSS.
+- **Every stat numeral carries the small text-shadow.** The Theme CSS sets `3px 3px 0 {colors.deep-navy}` on `.card-figure` and `.big-number`. Stat numerals on dark surfaces need this shadow to feel illuminated; without it they read flat.
 - **Every Space Mono element is uppercase with wide tracking** — minimum 0.05em for chart labels, 0.08–0.2em for pills and badges, 0.3em for standalone eyebrow labels. Sentence-case mono does not exist in this system.
 - **Every Tektur display element keeps its native letter-spacing or slight positive (+0.04em on hero scale).** Tektur is wide-bodied by design — adding negative tracking compresses it into something that no longer reads as the same face.
 - **Every Chakra Petch body block uses line-height ≥ 1.6.** The face is dense; tighter line-height on body bleeds into unreadable.
-- **Every label pill uses Space Mono at 12px with 0.2em letter-spacing.** No exceptions — the pill is the system's most recognizable small chrome and any deviation in size or tracking breaks it.
+- **Every label pill uses Space Mono at `--size-label` (22px) with 0.2em letter-spacing**, as the Theme CSS `.label-pill` sets it. No exceptions — the pill is the system's most recognizable small chrome and any deviation in size or tracking breaks it.
 - **Every chart bar value / axis label uses Space Mono.** Numerical chrome is mono, never Tektur or Chakra Petch.
 
 ### Typography Principles
@@ -392,29 +343,19 @@ Tektur should always feel **planted** — left-aligned, generous line-height, ne
 ## Layout
 
 ### Canvas System
-The system targets `100vw × 100vh` per slide. Slides are stacked vertically inside a `slides-container` and translated via `transform: translateY(...)` for navigation. Only one slide occupies the viewport at a time, with cubic-bezier `(0.22, 1, 0.36, 1)` easing on an 800ms transition.
-
-Default slide padding is `3vh 4vw`. The inner `slide-content` caps at `max-width: 1200px` and centers, so on wide displays content keeps editorial column width while the colored background fills the viewport.
+Each slide is the 1920×1080 stage. The base pads it at `--pad-y` (96px) and `--pad-x` (120px) and spaces its blocks by `--gap` (32px). The deck stage scales, navigates and prints the slides; draw none of this.
 
 ### Pixel Unit
-Every measurement in the system snaps to a **4px grid**. Border widths are 2px or 4px. Shadow offsets are 4px or 8px. Corner brackets are 24×24 with 4px stroke. The background grid is 40px (10 × pixel-unit). Card padding usually resolves to multiples of 8 (16, 24, 32, 48). This discipline is what makes the system feel rasterized rather than vector.
+Every measurement in the system snaps to a **4px grid**. Border widths are 2px or 4px. Shadow offsets are 4px or 8px. Corner brackets are 24×24 with 4px stroke. The background grid is 40px (10 × pixel-unit). Card padding is 32px in the Theme CSS; other paddings resolve to multiples of 8. This discipline is what makes the system feel rasterized rather than vector.
 
-### Persistent Chrome
-Three elements appear on every slide:
-- **Navigation dot rail** — vertical stack of 12×12 cyan-bordered squares, fixed at `right: 24px`, vertically centered. Active state fills the inner 8×8 with cyan.
-- **Slide counter** — Space Mono `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker, fixed at `bottom: 24px`, horizontally centered, dark-navy semi-transparent pill background.
-- **Nav hint** — `USE KEYS ↑ ↓`, Space Mono 11px at 50% opacity, fixed at `bottom: 24px right: 24px`.
-
-The cursor across the entire deck is `crosshair` — an additional arcade signal.
+### Slide Counter
+Where a slide shows its number, write the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker in the slide's `.slide-foot`; the Theme CSS sets it in Space Mono neon yellow at `--size-caption` (22px).
 
 ### Atmospheric Overlay Stack
-Every slide carries (in z-order):
-1. Surface background — either `{components.bg-grid}` (cyan-on-navy) or one of the colored grid variants.
-2. Grain layer at z-index 49, opacity 0.035.
-3. Scanlines at z-index 50, multiply blend mode.
-4. CRT vignette glow at z-index 51 (dark surfaces only).
-5. Optional starfield / pixel particles at z-index 1 inside the surface.
-6. `.slide-content` at z-index 10 above the atmospheric layers.
+Every slide carries (in z-order), as classes on its `<section>`:
+1. Surface background — `{components.bg-grid}` (the 40px cyan-on-navy grid), or a colored grid variant written in the slide's CSS.
+2. `{components.scanlines}` at z-index 50, multiply blend mode.
+3. `{components.crt-glow}`, the CRT vignette at z-index 51 (dark surfaces only).
 
 This overlay stack is the system's identity. A slide rendered without it looks like a wireframe.
 
@@ -424,33 +365,33 @@ This overlay stack is the system's identity. A slide rendered without it looks l
 The system uses **stacked, multi-step hard offset shadows** in the 4px pixel unit. Every shadow value is composed in one of three patterns:
 
 - **Three-step navy L-shape** (`{shadows.pixel-l-shape}`) — three offsets at `4px 0`, `0 4px`, `4px 4px` in deep-navy, zero blur. Used on chart bars and small elevated chrome to suggest a single-layer drop.
-- **Six-step button cascade** (`{shadows.pixel-stack-cyan-yellow}` / `{shadows.pixel-stack-pink-cyan}`) — three navy offsets at 4px stepping then three colored halo offsets at 8px stepping behind. Creates a two-layer pixel-bevel effect. Used exclusively on `{components.pixel-button}`.
-- **Two-layer text-shadow** (`{shadows.pixel-text-shadow}` / `{shadows.pixel-text-shadow-small}`) — yellow layer at +4/+4 then navy layer at +8/+8 (or just navy at +3/+3 for stat-scale numerals). Used on every Tektur display element.
+- **Six-step button cascade** (`{shadows.pixel-stack-cyan-yellow}` / `{shadows.pixel-stack-pink-cyan}`) — three navy offsets at 4px stepping then three colored halo offsets at 8px stepping behind. Creates a two-layer pixel-bevel effect. Reserve it for the one call to action of a closing slide.
+- **Two-layer text-shadow** (`{shadows.pixel-text-shadow}` / `{shadows.pixel-text-shadow-small}`) — yellow layer at +4/+4 then navy layer at +8/+8 (or just navy at +3/+3 for stat-scale numerals). Used on Tektur hero titles and stat numerals.
 
 All shadows are zero-blur, hard-edged, locked to the pixel unit. A blurred drop shadow does not exist anywhere in the system.
 
 ### Card Shadows
 Two simpler patterns serve cards:
-- `{shadows.card-offset}` = `6px 6px 0 rgba(15, 27, 61, 0.15)` — soft navy offset for non-featured tier cards on light surfaces.
+- `{shadows.card-offset}` — a soft navy offset for non-featured tier cards on light surfaces.
 - `{shadows.card-featured}` = `8px 8px 0 {colors.neon-yellow}` — neon-yellow offset for featured tier cards, paired with a `-12px` translateY lift.
 
 ### Corner Brackets as Depth
-The L-shaped corner brackets (`{components.pixel-corner-bracket}`) replace traditional border treatments on regions and cards. Two brackets at opposite corners imply a frame without enclosing it — the eye fills in the missing edges. On stat blocks and feature cards, brackets sit inset at `top: -2px / left: -2px` and `bottom: -2px / right: -2px` so they break the cell edge slightly, reinforcing the pixel-bevel feel.
+The L-shaped corner brackets (`{components.pixel-corner-bracket}`) replace traditional border treatments on regions and cards. Two brackets at opposite corners imply a frame without enclosing it — the eye fills in the missing edges. Add the class to a `.card` (`class="card pixel-corner-bracket"`): the Theme CSS clears the card's outline and draws the two 24px brackets with a 4px stroke inside its top-left and bottom-right corners.
 
 ### Atmospheric Depth
-The scanline + grain + CRT-vignette stack provides ambient depth on every surface without requiring shadow on individual elements. Animated starfields and floating particles layer additional spatial cues behind content. None of these are decorative add-ons — they are core to the depth perception of the system.
+The grid + scanline + CRT-vignette stack provides ambient depth on every surface without requiring shadow on individual elements. None of these are decorative add-ons — they are core to the depth perception of the system.
 
 ## Shapes and Treatment
 
 ### Border Radius
-Effectively zero. The only round shape that appears anywhere is the donut-style nav dot inner-fill (which is still a square in this system — the nav dots are square pips, not circles). Rounded buttons, rounded cards, or rounded pill chips break the pixel-art aesthetic immediately.
+Effectively zero: the Theme CSS gives `.card` a 4px radius and nothing else is rounded. Rounded buttons, rounded cards, or rounded pill chips break the pixel-art aesthetic immediately.
 
 The pixel-face avatar zone uses square eyes and a rectangular mouth — anatomy rendered in pixels, not curves.
 
 ### Border Weights
-- **2px solid** — used on feature-card outlines, hero badges, nav dots, stat-block frames, chart bars (inline edges).
+- **2px solid** — used on card outlines, hero badges, chart bars (inline edges).
 - **3px stroke** — used for chart axes inside SVG charts (deep-navy).
-- **4px solid** — used on corner brackets, timeline node borders, the quote-line, and the inner pixel-bevel of buttons.
+- **4px solid** — used on corner brackets, timeline node borders, and the inner pixel-bevel of the stacked shadows.
 
 Borders are always solid, always navy or neon, never dashed except for the timeline rail (`{components.timeline-rail}`) which is intentionally rendered as a 16px-on, 8px-off repeating linear gradient to mimic a pixel-dashed line.
 
@@ -458,25 +399,17 @@ Borders are always solid, always navy or neon, never dashed except for the timel
 
 **Pixel corner bracket** — Two outward L-shapes (top-left + bottom-right) bracketing a region. 24×24 with 4px stroke. Default color is cyan; yellow and pink variants exist. The bracket pattern is the system's most distinctive non-typographic mark.
 
-**Label pill** — Navy rectangle with neon-yellow Space Mono text at 12px / 0.2em. The universal section eyebrow. Variants flip the text color to cyan or pink while keeping the navy fill.
+**Label pill** — Navy rectangle with neon-yellow Space Mono text at `--size-label` (22px) / 0.2em. The universal section eyebrow. Variants flip the text color to cyan or pink while keeping the navy fill.
 
 **Hero badge** — Outline-only 2px yellow border with yellow Space Mono text. Appears in clusters under hero titles as feature tags.
 
-**Stat block** — Cyan-tinted glass tile (8% cyan fill, 20% cyan border) with cyan corner brackets at top-left and bottom-right. Holds a large stat numeral over a Space Mono pink label.
+**Stat card** — A `.card` with `pixel-corner-bracket`, holding a `.card-figure` stat numeral (cyan, with the small navy text shadow) over a Space Mono pink `.label`.
 
-**Feature card** — Frosted-glass white card (15% white fill, blur) with navy corner brackets at opposite corners. Used on colored-grid surfaces.
-
-**Pixel button** — Cyan rectangle with the six-step stacked shadow cascade. On hover, the button translates +2/+2 and the shadow collapses to a 4-step cascade — simulating a key-press in pixel art.
-
-**Quote-line** — A 60×4 yellow rectangle with a 4×4 navy offset shadow. Used as a separator beneath quote bodies.
-
-**Timeline node** — 24×24 cyan square with a 4px navy border, positioned on a dashed navy rail. Active state swaps fill to yellow.
-
-**Date chip** — Inline 2px-padded navy pill with cyan Space Mono text, used to mark timeline events.
+**Timeline node** — 24×24 cyan square with a 4px navy border, positioned on the dashed navy `{components.timeline-rail}`. Active state swaps fill to yellow.
 
 **Pixel face** — A 120×120 grouping of square "facial features" (cyan eyes, pink mouth) rendered as absolutely positioned divs inside a navy avatar zone. Functions as both a friendly mascot and a system-signature decorative module.
 
-**Tier card** — White rectangle, 6px navy offset shadow. Featured tier swaps fill to deep-navy and shadow to 8px yellow, with a `-12px` translateY lift. Tier features use a `+` ::before glyph in cyan instead of standard bullets.
+**Tier card** — White rectangle with the soft navy offset shadow. Featured tier swaps fill to deep-navy and shadow to 8px yellow, with a `-12px` translateY lift. Tier features use a `+` ::before glyph in cyan instead of standard bullets.
 
 **Pixel landscape** — A row of variable-height navy mountains at the bottom of CTA-class surfaces, opacity 0.3. Pure decoration suggesting an arcade horizon.
 
@@ -484,16 +417,15 @@ Borders are always solid, always navy or neon, never dashed except for the timel
 
 ### Do
 
-- Apply the scanlines + grain + CRT-vignette overlay stack to every slide. The atmosphere is the design system; surfaces without it look like wireframes.
+- Apply the grid + scanlines + CRT-vignette overlay stack (`bg-grid`, `scanlines`, `crt-glow` on the section) to every slide. The atmosphere is the design system; surfaces without it look like wireframes.
 - Use `{colors.neon-cyan}` as the default headline color on dark surfaces and `{colors.deep-navy}` as the default headline color on colored grids (pink/cyan/lavender).
-- Apply `{shadows.pixel-text-shadow}` to every pixel-hero element and `{shadows.pixel-text-shadow-small}` to every stat numeral. Tektur display type without its text-shadow reads flat.
+- Give a hero title the `{shadows.pixel-text-shadow}` cascade; stat numerals carry `{shadows.pixel-text-shadow-small}` from the Theme CSS. Tektur display type without its text-shadow reads flat.
 - Snap every measurement to the 4px pixel unit — border widths, shadow offsets, padding, corner-bracket dimensions. Off-grid values break the rasterized feel.
 - Use Tektur for display, Chakra Petch for body, Space Mono for chrome — exclusively. Cross-mixing the three voices flattens the system.
 - Wrap eyebrows in the `{components.label-pill}` (navy bg, yellow Space Mono text, 0.2em tracking, uppercase) as the universal section tag.
-- Pair the navy ground with at least one neon glow per region — text, chart bar, corner bracket, or button shadow halo. Pure navy without a neon accent reads as dead screen.
-- Layer animated starfields and pixel-particle floaters on dark hero and CTA surfaces. The motion is part of the atmosphere.
+- Pair the navy ground with at least one neon glow per region — text, chart bar, corner bracket, or shadow halo. Pure navy without a neon accent reads as dead screen.
 - Render charts with cyan → pink → yellow series order and Space Mono numerals/labels. The neon trio is the chart palette.
-- Bracket cards and stat tiles with the L-shaped corner brackets at opposite corners instead of fully outlining them. The implied frame is the system's signature card treatment.
+- Bracket cards with the L-shaped corner brackets at opposite corners instead of fully outlining them. The implied frame is the system's signature card treatment.
 
 ### Don't
 
@@ -510,33 +442,7 @@ Borders are always solid, always navy or neon, never dashed except for the timel
 
 ## Responsive Behavior
 
-8-Bit Orbit is a **viewport-fluid system** built around `vw/vh`-based sizing and CSS `clamp()` ranges. There are no hard breakpoints for the deck itself — every font size, padding value, and gap interpolates between a minimum and maximum based on viewport width.
-
-### Scaling Behavior
-- Hero text scales 48px → 128px on viewport width.
-- Stat numerals scale 32px → 56px.
-- Body scales 14.4px → 18.4px.
-- The 4px pixel unit, 40px grid size, scanline 4px stripe, and corner-bracket dimensions are fixed — they do not scale, which means at larger viewports the pixel chrome appears proportionally finer (intentionally — the larger the canvas, the smaller and more refined the pixels read).
-
-### Component Breakpoints
-Three component-level breakpoints exist:
-- `max-width: 1024px` — feature grid collapses 4→2 columns, two-column split layouts stack.
-- `max-width: 900px` — feature grid further collapses, hbar chart label column shrinks.
-- `max-width: 500px` — feature grid becomes single column, stats grid stacks.
-
-### Presenter Behavior
-- Slides advance via `ArrowDown`, `ArrowRight`, or `Space`.
-- Slides reverse via `ArrowUp` or `ArrowLeft`.
-- `Home` jumps to first, `End` to last.
-- Vertical swipe on touch devices advances/reverses with a 50px threshold.
-- Mouse wheel scroll advances/reverses with an 800ms debounce lock.
-- Slide transitions use 800ms cubic-bezier `(0.22, 1, 0.36, 1)` on a translateY transform.
-
-### Animation Triggers
-Chart bars and stat counters animate in on slide entry with `setTimeout` staggers (100-150ms between items). When a slide is exited, its bars/counters reset to 0 so re-entry replays the animation. The `prefers-reduced-motion` media query disables transitions and the starfield/particle twinkle keyframes.
-
-### Print Behavior
-The system has no `@media print` rule. The deck is screen-first; printing produces only the active slide. For static export, screenshots of each slide preserve all atmospheric overlays (scanlines and grain are CSS-rendered, not assets).
+The deck stage scales, navigates and prints the slides; draw none of this. The 4px pixel unit, the 40px grid, the 4px scanline stripe and the 24px corner brackets are stage pixels and scale with the stage as a whole.
 
 ## CJK & International Content
 
@@ -578,36 +484,32 @@ Simplified Chinese family the Theme CSS names.
 
 ### Aesthetic Notes for This System
 
-The system's identity rests on three voices — Tektur (chunky arcade display), Chakra Petch (humanist body), Space Mono (HUD readouts) — and a CJK build cannot preserve that three-face contrast. Compensate by leaning harder on the **non-typographic** signature elements: the stacked text-shadow (yellow at +4/+4, navy at +8/+8) still works on 思源黑体 900 headlines and is what carries the arcade voice when the face itself is generic. Keep all atmospheric overlays (scanlines, grain, CRT vignette, starfields, grid wallpaper) — they do more identity work in a CJK build than in the Latin original.
+The system's identity rests on three voices — Tektur (chunky arcade display), Chakra Petch (humanist body), Space Mono (HUD readouts) — and a CJK build cannot preserve that three-face contrast. Compensate by leaning harder on the **non-typographic** signature elements: the stacked text-shadow (yellow at +4/+4, navy at +8/+8) still works on 思源黑体 900 headlines and is what carries the arcade voice when the face itself is generic. Keep all atmospheric overlays (scanlines, CRT vignette, grid wallpaper) — they do more identity work in a CJK build than in the Latin original.
 
-The system's Space Mono label-pill (navy fill, neon-yellow text, 0.2em tracking, uppercase) is the most recognizable small chrome and translates poorly: CJK characters won't accept the wide tracking or uppercase transform. Render Chinese label-pills with 思源黑体 weight 500 at 0 tracking, no transform, and a slightly tighter fontSize (10–11px instead of 12px) to preserve the chip's compact silhouette. The colored pill background and corner-bracket framing carry the recognition load.
+The system's Space Mono label-pill (navy fill, neon-yellow text, 0.2em tracking, uppercase) is the most recognizable small chrome and translates poorly: CJK characters won't accept the wide tracking or uppercase transform. Render Chinese label-pills with 思源黑体 weight 500 at 0 tracking, no transform, at the same `--size-label` (22px). The colored pill background and corner-bracket framing carry the recognition load.
 
 ### Known CJK Gap
 
-- **No CDN-loadable Chinese pixel font.** The system's arcade aesthetic depends on Tektur's semi-pixel grotesque character — there is no equivalent Chinese face on Google Fonts or major CDNs that reads as "pixel-art" while remaining legible. 思源黑体 at weight 900 gives heft but loses the pixel-grid signal entirely. The atmospheric overlays (scanlines, grain, vignette, starfields) and pixel-bevel shadow stacks must carry the arcade voice on their own.
+- **No CDN-loadable Chinese pixel font.** The system's arcade aesthetic depends on Tektur's semi-pixel grotesque character — there is no equivalent Chinese face on Google Fonts or major CDNs that reads as "pixel-art" while remaining legible. 思源黑体 at weight 900 gives heft but loses the pixel-grid signal entirely. The atmospheric overlays (scanlines, vignette, grid) and pixel-bevel shadow stacks must carry the arcade voice on their own.
 - **No CDN Chinese monospace face for HUD labels.** Space Mono's "system readout" voice depends on monospaced rhythm + uppercase + 0.1–0.3em tracking — none of which transfer to CJK. The label-pill loses its mono character; lean on the navy fill + neon text + corner-bracket framing to keep chrome recognizable.
 
 ## Iteration Guide
 
-1. Any new slide gets the full atmospheric overlay trio (scanlines + grain + crt-glow on dark surfaces, scanlines + grain on colored surfaces) and a 40px etched grid surface. Don't skip the overlays.
+1. Any new slide gets the atmospheric overlays as classes on its section: `bg-grid` (the 40px etched grid) and `scanlines`, plus `crt-glow` on dark surfaces. Don't skip the overlays.
 2. Any new display element uses Tektur. Any new body element uses Chakra Petch. Any new label, badge, counter, or chart value uses Space Mono. Never cross the role boundaries.
 3. Any new headline gets `{colors.neon-cyan}` on dark surfaces or `{colors.deep-navy}` on colored grids — both with the appropriate Tektur weight and (for hero scale) the stacked text-shadow.
-4. Any new eyebrow uses the `{components.label-pill}` — navy fill, neon-yellow Space Mono text at 12px / 0.2em / uppercase. Don't substitute a plain h-tag.
-5. Any new card or region gets the L-shaped corner brackets at opposite corners (top-left + bottom-right) instead of a full outline. The implied frame is the system's signature.
+4. Any new eyebrow uses the `{components.label-pill}` — navy fill, neon-yellow Space Mono text at `--size-label` (22px) / 0.2em / uppercase. Don't substitute a plain h-tag.
+5. Any new card or region gets the L-shaped corner brackets (`{components.pixel-corner-bracket}`) at opposite corners (top-left + bottom-right) instead of a full outline. The implied frame is the system's signature.
 6. Any new measurement snaps to the 4px pixel unit. Borders 2-4px, shadow offsets 4px / 8px, corner brackets 24px, grid 40px. Off-grid values feel wrong.
-7. Any new shadow is hard-edged at zero blur. For buttons use the six-step cascade; for cards use 6px navy or 8px yellow; for text use the two-layer cascade.
+7. Any new shadow is hard-edged at zero blur. For a call to action use the six-step cascade; for cards use the soft navy offset or the 8px yellow one; for text use the two-layer cascade.
 8. Any new chart cycles cyan → pink → yellow in series order. Numerical labels and axis labels are always Space Mono.
 9. If a surface needs to feel warmer or softer, switch to the pink, cyan, or lavender etched grid variant — but keep all typographic rules intact (navy headlines, softened-navy body).
-10. Animated elements (starfield, particles, chart bar grow, counter rollup) should respect `prefers-reduced-motion`. Atmospheric overlays (scanlines, grain, vignette) are not animated and stay on always.
+10. Atmospheric overlays (grid, scanlines, vignette) are not animated and stay on always.
 
 ## Known Gaps
 
-- **Tektur, Chakra Petch, and Space Mono are Google Fonts** loaded via a preconnect + `<link>`. The system has no fallback strategy beyond `cursive` / `sans-serif` / `monospace` — in environments where Google Fonts fail (offline, restricted networks), the aesthetic collapses to system defaults and loses its character.
-- **Starfield and pixel-particle elements are generated by inline JS** that creates a fixed count of absolutely-positioned divs with random positions and animation delays. The animation keyframes are present in CSS, but the elements are only created if the JS runs successfully.
-- **The chart system is hardcoded**: bar heights, hbar widths, and stat counter targets are stored in `data-*` attributes and animated via `setTimeout` staggers triggered by slide-index matching. There is no data-binding layer — adding a new chart requires copying the HTML pattern and updating the JS slide-index matcher.
-- **The pixel-landscape on CTA surfaces is JS-generated** from a hardcoded heights array `[30, 50, 70, ...]`. Width varies per mountain (60 + (i % 3) * 20px). Replacing the landscape requires editing the JS heights array.
+- **Tektur, Chakra Petch, and Space Mono are Google Fonts** loaded via a preconnect + `<link>`. The renderer caches and inlines them; where they fail to load, the aesthetic collapses to the generic `sans-serif` / `monospace` fallbacks and loses its character.
+- **Charts are drawn by hand**: bar lengths and stat values are written into each slide's HTML and CSS. There is no data-binding layer.
 - **The CRT vignette glow uses a fixed dark-navy radial gradient.** Adjusting it requires editing the CSS gradient stops; there is no tokenized vignette intensity.
-- **The cursor is set to `crosshair` deck-wide** for atmospheric reasons. This may conflict with text-selection expectations in contexts where the deck is embedded.
-- **No keyboard navigation hint exists for the wheel/touch fallback.** The nav-hint reads `USE KEYS ↑ ↓` even though wheel and touch are also wired up.
 - **The slide counter is the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker.** The deck runtime writes the number and the total; give the marker a fixed width (`min-width` in `ch`) so a two-digit count does not shift the layout.
-- **The pixel-corner-bracket sizing is fixed at 24×24 with 4px stroke** and does not scale with viewport. On very large or very small viewports the brackets may feel proportionally off.
+- **The pixel-corner-bracket is fixed at 24×24 with a 4px stroke** whatever the size of the card it frames; on a very small card the brackets may feel proportionally heavy.

@@ -409,3 +409,55 @@ def test_metric_number_and_breakdown_take_the_spare_height():
         assert rows[row - 1] == "1fr", f"{part} sits on row {row} ({rows[row - 1]}) of {rows}"
     for part, row in (("h2", 2), (".slide-foot", 4)):
         assert re.search(rf"grid-row:\s*{row}\b", rules[f"{base} > {part}"]), part
+
+
+# ---------- the cards row, the gallery and the language line say one thing ----------
+
+def _rules_of(css: str) -> list:
+    code = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    return [(sel.strip(), body) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", code)]
+
+
+def test_cards_row_sizes_to_its_content():
+    """From the third trial: a row of 3-5 cards took the slide's leftover height (flex: 1, rows
+    of 1fr), so each card was stretched and showed a 100-160px empty band under its text. The
+    row is as tall as its content: no flex growth, no fr row, rows aligned to the start."""
+    rules = [(s, b) for s, b in _rules_of(_read(SHARED / "viewport-base.css"))
+             if re.fullmatch(r"deck-stage \.cards", s)]
+    assert rules, "viewport-base.css has no deck-stage .cards rule"
+    body = " ".join(b for _, b in rules)
+    assert not re.search(r"(?<![-\w])flex(?:-grow)?\s*:\s*[1-9]", body), body
+    rows = re.findall(r"grid-template-rows\s*:\s*([^;]+);", body)
+    assert rows and not any("fr" in r for r in rows), rows
+    assert re.search(r"align-content\s*:\s*start", body), body
+    cards = " ".join(b for s, b in _rules_of(_read(SHARED / "viewport-base.css")) if ".card" in s)
+    assert not re.search(r"align-self\s*:\s*end", cards), "a card part is pushed down a stretched row"
+
+
+def test_gallery_rides_in_the_one_ask():
+    """kinds/deck.md's gallery and the brief's "ask at most once" agree: the pick rides in the
+    brief's one message, or is decided and shown when there is nothing to ask; never a second
+    question."""
+    kind = _read(KIND)
+    sec = kind[kind.index("## Pick a design system"):kind.index("## Write the source")]
+    flat = " ".join(sec.split())
+    assert "Ask at most once" in flat and "never a second round" in flat
+    assert "take the first result" in flat and "no second question" in flat
+    for stale in ("When the person picks", "ask after each batch", "If the person does not want to choose"):
+        assert stale not in flat, stale
+    brief = " ".join(_read(SKILL / "cards" / "brief.md").split())
+    assert "Ask the person **once**" in brief and "the one message of step 2" in brief
+    rules = " ".join(_read(SKILL / "INSTRUCTIONS.md").split())
+    assert "**Ask at most once.**" in rules
+
+
+def test_cjk_lang_comment_matches_init():
+    """viewport-base.css names the lang value work.py init writes for a Chinese title."""
+    sys.path.insert(0, str(SKILL / "scripts"))
+    import work
+    lang = work.lang_of("AI 辅助编码的正确用法")
+    base = _read(SHARED / "viewport-base.css")
+    named = set(re.findall(r'<html lang="([^"]+)"', base))
+    assert named == {lang}, (named, lang)
+    tpl = _read(SHARED / "html-template.md")
+    assert f'lang="{lang}"' in tpl and "zh-CN" not in tpl + base

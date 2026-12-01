@@ -300,3 +300,130 @@ def test_broken_theme_css_is_an_error(monkeypatch):
         rt.theme_inputs("blue-professional")
     with pytest.raises(rt.ThemeError, match="unknown design system"):
         rt.main(["--only", "no-such-system"])
+
+
+# ---------- a clean professional request: sans systems first, taglines that agree ----------
+
+PROFESSIONAL_PROFILES = [p for p, (want, _n), _a, _b in REGISTER_TABLE if want == PROFESSIONAL]
+
+
+@pytest.mark.parametrize("profile", PROFESSIONAL_PROFILES)
+def test_professional_request_ranks_sans_systems_first(profile):
+    """From the third trial: 「简洁专业」 ranked monochrome's literary card and editorial-forest's
+    Source Serif 4 second and third. A professional request's first three are sans systems (display
+    and body faces), and no serif system ranks above a sans one."""
+    cards = {c["slug"]: c for c in rec.load_cards()}
+    order = _ranked(*profile)
+    assert all(cards[s]["faces"] == "sans" for s in order[:3]), [(s, cards[s]["faces"]) for s in order[:3]]
+    faces = [cards[s]["faces"] for s in order if cards[s]["register"] != "professional"]
+    assert faces == sorted(faces, key=lambda f: f == "serif"), list(zip(order, faces))
+
+
+def test_system_faces_read_the_theme_css():
+    assert rec.system_faces("blue-professional") == "sans"
+    assert rec.system_faces("editorial-forest") == "serif"      # Source Serif 4
+    assert rec.system_faces("long-table") == "serif"            # a Fraunces body
+
+
+def _theme_families(slug):
+    import re
+    css = rt.theme_css(slug)
+    out = set()
+    for m in re.finditer(r"(?:--font-[a-z-]+|font-family)\s*:\s*([^;]+);", css):
+        out |= {f.strip().strip("'\"") for f in m.group(1).split(",")}
+    return out - {"serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui"}
+
+
+def tagline_font_problems(slug, tagline, known):
+    """The fonts a tagline names that its Theme CSS does not set, and a family it names as the
+    headline or display face that is not the Theme CSS's display face."""
+    import re
+    own = _theme_families(slug)
+    display = rt.theme_inputs(slug)["display"]
+    text, named = tagline, []
+    for fam in sorted(known, key=len, reverse=True):      # "Caveat Brush" before "Caveat"
+        if re.search(rf"\b{re.escape(fam)}\b", text):
+            named.append(fam)
+            text = re.sub(rf"\b{re.escape(fam)}\b", "§", text)
+    out = [f"names {f}, which its Theme CSS does not set" for f in named if f not in own]
+    for fam in named:
+        if re.search(rf"\b{re.escape(fam)}\b(?:[ -](?:serifs?|sans|italic|display))* (?:headlines?|display)\b",
+                     tagline) and fam != display:
+            out.append(f"calls {fam} its headline face; its Theme CSS display face is {display}")
+    return out
+
+
+def test_taglines_name_theme_fonts():
+    """Tagline, thumbnail and register agree: the thumbnail draws the Theme CSS display face and
+    the register follows the fonts, so a tagline names only the Theme CSS's fonts, in their roles
+    (monochrome's said "Lora serif headlines" while its headlines are Jost)."""
+    known = set().union(*(_theme_families(s) for s in rt.systems())) | {"Instrument Serif", "Lora", "Playfair"}
+    problems = {c["slug"]: p for c in rec.load_cards()
+                if (p := tagline_font_problems(c["slug"], c["tagline"], known))}
+    assert not problems, problems
+
+
+def test_tagline_check_refuses_the_trials_monochrome_line():
+    known = {"Lora", "Jost", "Instrument Serif"}
+    assert tagline_font_problems("monochrome", "Ivory ledger paper; Lora serif headlines, Jost body", known)
+    assert not tagline_font_problems("monochrome", "Ivory ledger paper; Jost headlines, Lora quotes", known)
+
+
+# ---------- Chinese thumbnails for a Chinese brief ----------
+
+def test_chinese_thumbnail_page_carries_a_chinese_line():
+    css = rt.theme_css("blue-professional")
+    links = rt.thumb_links("blue-professional", lang="zh")
+    assert any("Noto+Sans+SC" in u for u in links), links          # its own Chinese family
+    assert not any("Noto" in u for u in rt.thumb_links("blue-professional"))   # Latin stays Latin
+    page = rt.build_html("blue-professional", "Blue Professional", css, links, "", "", "zh")
+    assert rt.CJK_LINE in page and '<html lang="zh">' in page and "Noto+Sans+SC" in page
+    assert rt.CJK_LINE not in rt.build_html("blue-professional", "Blue Professional", css,
+                                            rt.thumb_links("blue-professional"), "", "")
+    assert rt.png_name("monochrome", "zh") == "monochrome.zh.png" and rt.png_name("monochrome") == "monochrome.png"
+    assert rt.thumb_sig("monochrome", lang="zh") != rt.thumb_sig("monochrome")
+
+
+def test_chinese_brief_points_at_chinese_thumbnails(tmp_path):
+    res = _recommend(tmp_path, "--audience", "team", "--tone", "professional", "--top", "2", "--lang", "zh")
+    recs = res["recommendations"]
+    assert all(r["thumbnail"].endswith(".zh.png") and r["thumbnail_missing"] for r in recs), recs
+    assert res["make_thumbnails"].endswith(" --lang zh")
+    shots = tmp_path / "Knowledge" / "assets" / "deck-styles"
+    shots.mkdir(parents=True)
+    a = recs[0]["slug"]
+    (shots / f"{a}.png").write_bytes(b"png")                       # a Latin one does not count
+    (shots / ".thumb-inputs.json").write_text(json.dumps({a: rt.thumb_sig(a)}))
+    again = _recommend(tmp_path, "--audience", "team", "--tone", "professional", "--top", "2", "--lang", "zh")
+    assert again["recommendations"][0]["thumbnail_missing"]
+    (shots / f"{a}.zh.png").write_bytes(b"png")
+    (shots / ".thumb-inputs.json").write_text(json.dumps({f"{a}.zh": rt.thumb_sig(a, lang="zh")}))
+    done = _recommend(tmp_path, "--audience", "team", "--tone", "professional", "--top", "2", "--lang", "zh")
+    assert done["recommendations"][0]["thumbnail_url"].endswith(f"{a}.zh.png")
+
+
+@pytest.mark.slow
+def test_chinese_thumbnail_draws_the_chinese_line(tmp_path, monkeypatch):
+    """Rendered: the zh thumbnail differs from the Latin one where the Chinese line sits."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_work_common import browser_problem
+    problem = browser_problem()
+    if problem:
+        pytest.skip(problem)
+    monkeypatch.setattr(rt, "OUT", tmp_path)
+    try:
+        assert rt.main(["--only", "blue-professional"]) == 0
+        assert rt.main(["--only", "blue-professional", "--lang", "zh"]) == 0
+    except Exception as exc:  # noqa: BLE001 — no network for the font files
+        if type(exc).__name__ in ("RenderEnvError", "RenderError", "FetchError"):
+            pytest.skip(str(exc))
+        raise
+    from PIL import Image, ImageChops
+    en = Image.open(tmp_path / "blue-professional.png").convert("L")
+    zh = Image.open(tmp_path / "blue-professional.zh.png").convert("L")
+    w, h = zh.size
+    band = ImageChops.difference(en, zh).crop((0, int(h * 0.55), w, h))
+    assert band.getbbox() is not None, "the Chinese line is not drawn"
+    def dark(img):
+        return sum(img.crop((0, int(h * 0.55), w, h)).histogram()[:90])
+    assert dark(zh) > dark(en) + 500

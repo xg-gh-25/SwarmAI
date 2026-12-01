@@ -795,9 +795,10 @@ async def build_hooks(
                           "feature_map_notice_failure", matcher="Bash")
 
     # ── Pollinate work write record (docs/Pollinate-Content-Engine.md §5) ──
-    # Records, never denies: PreToolUse keeps what a file an agent Write / Edit / Bash
-    # names inside a Pollinate work folder holds; PostToolUse (and PostToolUseFailure: a
-    # failing Bash may have written) appends the write to the work's .pollinate-writes/,
+    # Records, never denies: PreToolUse hashes the source of each Pollinate work a call may
+    # touch (the file a Write / Edit names; for Bash the works it names or runs in, the works
+    # the session met and every registered work); PostToolUse (and PostToolUseFailure: a
+    # failing Bash may have written) appends each change to the work's .pollinate-writes/,
     # so work.py open / cut tell an agent's direct edit of the source from the person's
     # (core/work_write_record.py). Its own matcher string, so it is chained with no other
     # hook; it bounds itself and fails open.

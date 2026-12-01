@@ -102,25 +102,19 @@ motion:
 components:
   slide-chrome:
     layout: "flex row, justify space-between"
-    paddingBottom: "{spacing.gap-sm}"
+    paddingBottom: 16px
     borderBottom: "1px solid {colors.border-dark}"
-    marginBottom: "{spacing.gap-md}"
     description: "Top chrome bar carrying section label on left, slide number/meta on right. Suppressed on cover, chapter, quote, and end slides."
   slide-foot:
     layout: "flex row, justify space-between"
-    paddingTop: "{spacing.gap-sm}"
+    paddingTop: 16px
     borderTop: "1px solid {colors.border-dark}"
-    marginTop: "{spacing.gap-md}"
     description: "Bottom chrome bar, mirrors top chrome. Same suppression rules."
   rule:
-    width: 36px
-    height: 2px
+    width: 72px
+    height: 4px
     background: "{colors.fire-orange}"
     description: "Stub accent rule. On orange slides this flips to {colors.ink-black}."
-  rule-full:
-    width: "100%"
-    height: 2px
-    background: "{colors.border-dark}"
   kicker:
     fontFamily: "{typography.label.fontFamily}"
     letterSpacing: 0.14em
@@ -133,47 +127,18 @@ components:
     textTransform: uppercase
     color: "{colors.fire-orange}"
     border: "1px solid {colors.fire-orange}"
-    padding: "0.3em 0.8em"
-    description: "Bordered mono tag. On orange slides flips to dark ink with 40%-opacity dark border."
-  broadside-num:
-    fontFamily: "IBM Plex Mono, monospace"
-    fontWeight: 500
-    letterSpacing: 0.1em
-    color: "rgba(17, 17, 17, 0.45)"
-    description: "Catalogue-style slide number, typically anchored top-left on orange slides. On dark slides, color shifts to {colors.cream-hint}."
+    padding: "8px 20px"
+    description: "Bordered mono tag. On orange slides flips to dark ink with a 40%-opacity dark border."
   stat-card:
     borderTop: "1px solid {colors.border-dark}"
-    padding: "{spacing.gap-md} {spacing.gap-md} {spacing.gap-md} 0"
+    padding: "32px 32px 32px 0"
     description: "Top-border-only data card. Big orange numeral above body label above mono note."
   bullet-marker:
     content: "/"
     color: "{colors.fire-orange}"
     fontFamily: "IBM Plex Mono, monospace"
     fontWeight: 700
-    description: "Slash glyph rendered via ::before on every bullet item. Orange on dark, dark-at-45%-opacity on orange."
-  compare-panel-left:
-    paddingRight: "calc({spacing.pad-x} * 0.55)"
-    borderRight: "1px solid {colors.border-dark}"
-  compare-panel-right:
-    paddingLeft: "calc({spacing.pad-x} * 0.55)"
-  compare-panel-orange:
-    background: "{colors.fire-orange}"
-    description: "Right-half panel filled with fire orange — the 'after' or payoff side in compare layouts."
-  bar-track:
-    borderLeft: "1px solid {colors.border-dark}"
-    description: "Vertical bar chart container. Bars are cream-hint by default; one bar per chart gets the .accent class for fire orange."
-  bar-fill:
-    background: "{colors.cream-hint}"
-  bar-fill-accent:
-    background: "{colors.fire-orange}"
-  img-placeholder:
-    background: "rgba(255, 255, 255, 0.04)"
-    border: "1px dashed {colors.border-dark}"
-    textTransform: uppercase
-    letterSpacing: 0.12em
-    description: "Dashed-border placeholder shown when no image is wired. Same footprint as a real img."
-  fadelist-stack:
-    description: "Vertical stack of three display-weight words, opacities 1.0 / 0.5 / 0.22 top-to-bottom. The SPACE10 'before/during/after' treatment."
+    description: "Class on a list: a slash glyph rendered via ::before on every item. Orange on dark, dark ink on orange."
 ---
 
 ## On the deck stage
@@ -185,11 +150,8 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
-nav buttons and keyboard hints it describes belong to that source template: the deck stage
-navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+Every size in this document is a stage pixel the Theme CSS sets. The deck stage scales,
+navigates and prints the slides; draw none of this. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
@@ -247,18 +209,30 @@ deck-stage .fade-2 { opacity: 0.5; }
 deck-stage .fade-3 { opacity: 0.22; }
 deck-stage .kicker { font-family: var(--font-label); font-size: var(--size-label); font-weight: 500; line-height: 1.3; letter-spacing: var(--label-tracking); text-transform: var(--label-transform); color: var(--c-fire-orange); }
 deck-stage > section.orange .kicker { color: var(--c-ink-on-orange-hint); }
+/* the stub accent rule: <div class="rule"></div>; ink on an orange slide */
+deck-stage .rule { flex: none; width: 72px; height: 4px; background-color: var(--accent); }
+deck-stage .tag { display: inline-block; width: fit-content; padding: 8px 20px; border: 1px solid var(--accent); font-family: var(--font-label); font-size: var(--size-label); font-weight: 500; line-height: 1.2; letter-spacing: var(--label-tracking); text-transform: var(--label-transform); color: var(--accent); }
+deck-stage > section.orange .tag { border-color: var(--c-ink-on-orange-faint); }
+/* the top chrome bar of a content slide (label left, slide number right); the foot mirrors it */
+deck-stage .slide-chrome { display: flex; justify-content: space-between; align-items: baseline; gap: var(--gap); padding-bottom: 16px; border-bottom: 1px solid var(--rule); }
+deck-stage .slide-foot { padding-top: 16px; border-top: 1px solid var(--rule); }
+deck-stage .stat-card { padding: 32px 32px 32px 0; border-top: 1px solid var(--rule); }
+/* on the <ul>: class="bullet-marker", the orange mono slash on every item */
+deck-stage .bullet-marker { list-style: none; padding-left: 0; }
+deck-stage .bullet-marker > li { position: relative; padding-left: 48px; }
+deck-stage .bullet-marker > li::before { content: "/"; position: absolute; left: 0; color: var(--accent); font-family: var(--font-label); font-weight: 700; }
 ```
 
 
 ## Overview
 
-Broadside is a **protest-poster editorial system**. The defining premise: type is so large it stops behaving as text and starts behaving as graphic primitive. Display sizes at `13vw` (`{typography.display}`) put a single word at roughly 187px on a 1440-wide screen — wide enough that the eye scans letterforms before reading. This is the system's primary expressive instrument.
+Broadside is a **protest-poster editorial system**. The defining premise: type is so large it stops behaving as text and starts behaving as graphic primitive. The display size (`{typography.display}`, `--size-hero` at 240px) puts a single word across a large part of the 1920-wide stage — wide enough that the eye scans letterforms before reading. This is the system's primary expressive instrument.
 
 The typeface stack is monolithic. **Barlow** carries every text role from `{typography.display}` down to `{typography.body}` — there is no serif companion, no script accent, no secondary display face. The expressive range is achieved entirely through weight (400 to 900) and size, not face contrast. **IBM Plex Mono** is the only secondary face and it appears only in chrome: slide numbers, kickers, labels, tags, captions, and the bullet-list slash markers. **Noto Sans SC** sits in every font-family stack as the CJK fallback at matching weights. The voice is uniform, heavy, and lowercase — *Broadside does not use uppercase headlines.* That is a meaningful inversion of the brutalist norm.
 
-The palette functions in two distinct registers. The **dark register** uses near-black canvas `{colors.ink-black}` with cream text `{colors.cream}` and `{colors.fire-orange}` as the singular accent — the orange is used only for emphasis (kickers, accent stats, bullet markers, the leading bar). The **orange register** flips the relationship entirely: `{colors.fire-orange}` becomes the full slide background, and the same dark `#111111` ink is used for headlines and body. There is no light/cream slide variant — the `.light` class is intentionally aliased to dark in the source. Cover and chapter slides default to the orange register; content slides default to dark.
+The palette functions in two distinct registers. The **dark register** uses near-black canvas `{colors.ink-black}` with cream text `{colors.cream}` and `{colors.fire-orange}` as the singular accent — the orange is used only for emphasis (kickers, accent stats, bullet markers, the leading bar). The **orange register** flips the relationship entirely: `{colors.fire-orange}` becomes the full slide background, and the same dark `#111111` ink is used for headlines and body. There is no light/cream slide variant: the source's light class was aliased to dark. Cover and chapter slides default to the orange register; content slides default to dark.
 
-Depth is **flat**. There are no drop shadows, no elevation tokens, no soft surfaces. Hierarchy is constructed entirely from type weight, type size, and 1px hairline dividers. The `slide-chrome` and `slide-foot` borders, the `stat-card` top borders, and the `compare-panel` divider are the system's only depth signals. Everything sits on a single plane.
+Depth is **flat**. There are no drop shadows, no elevation tokens, no soft surfaces. Hierarchy is constructed entirely from type weight, type size, and 1px hairline dividers. The `slide-chrome` and `slide-foot` borders, the `stat-card` top borders, and the compare layout's row rules are the system's only depth signals. Everything sits on a single plane.
 
 **Density philosophy: low to medium.** Broadside is built for negative space. A correctly composed slide pairs one massive display moment with a 1–2 line caption and nothing else. Bullet lists are explicitly capped at three items — the system prizes density of impact over density of information. A slide that feels broken in this system is one where four columns of body copy compete for attention; the correct density is one statement, one rule, breathing room. Cover, chapter, and quote slides take this furthest, suppressing chrome entirely and leaving the type alone in the field.
 
@@ -271,12 +245,12 @@ Depth is **flat**. There are no drop shadows, no elevation tokens, no soft surfa
 - Mono kickers, mono tags, mono catalogue numbers — the chrome voice is always IBM Plex Mono uppercase.
 - Bullet lists use `/` glyph in mono as the marker, capped at three items per list.
 - Flat plane — no shadows, no rounded surfaces, no gradient backgrounds.
-- `{spacing.pad-x}` of 5.5vw + `{spacing.pad-y}` of 5.5vh creates a generous frame; type fills the remaining space.
+- The base's `--pad-x` (120px) + `--pad-y` (96px) create the frame; type fills the remaining space.
 
 ## Colors
 
 ### The Two Registers
-Broadside operates on a binary surface system. Every slide is either **dark** (near-black background, cream text, orange as singular accent) or **orange** (fire-orange background, dark-ink text, dark-ink as the muted-emphasis tone). There is no cream/paper register — the `.light` class is aliased to dark in the source. Choose one register per slide and commit to it.
+Broadside operates on a binary surface system. Every slide is either **dark** (near-black background, cream text, orange as singular accent) or **orange** (fire-orange background, dark-ink text, dark-ink as the muted-emphasis tone). There is no cream/paper register. Choose one register per slide and commit to it.
 
 ### Palette
 - **Ink Black** (`{colors.ink-black}` — #111111): The dark register's primary canvas, and the primary text color on orange slides. Slightly softer than pure black but reads as black. This is the universal "ink" of the system.
@@ -310,29 +284,29 @@ Italic is not used. Underline is not used. The only emphasis mechanisms are weig
 
 ### Display, Heading, and Body Scale
 
-| Token | Size | Family | Weight | Use |
+| Token | Size (stage) | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.display}` | 13vw | Barlow | 900 | Cover-scale display — the single dominant element on a slide where type *is* the composition |
-| `{typography.fadelist-title}` | 10.5vw | Barlow | 900 | Oversized side-of-stage display in a fadelist composition |
-| `{typography.quote-mark}` | 10vw | Barlow | 900 | The opening quotation glyph on a pull-quote slide |
-| `{typography.h1}` | 7.5vw | Barlow | 800 | Chapter or section-opener title |
-| `{typography.fadelist-item}` | 7.5vw | Barlow | 900 | Each stacked word in a three-stage fadelist treatment |
-| `{typography.stat-value}` | 5.5vw | Barlow | 900 | Large data figure inside a stat card |
-| `{typography.h2}` | 4.5vw | Barlow | 700 | Primary slide headline |
-| `{typography.quote-text}` | 3.8vw | Barlow | 700 | Pull-quote body |
-| `{typography.h3}` | 2.8vw | Barlow | 600 | Sub-headline or panel title inside a comparison |
-| `{typography.lead}` | 1.6vw | Barlow | 400 | Lead paragraph, list items, prominent supporting copy |
-| `{typography.body}` | 1.2vw | Barlow | 400 | Standard body paragraph |
-| `{typography.caption}` | 0.9vw | Barlow | 400 | Image caption, footnote, source line |
-| `{typography.label}` | 0.72vw | IBM Plex Mono | 500 | Chrome labels, kickers, tags, mono notes |
+| `{typography.display}` | `--size-hero` (240px) | Barlow | 900 | Cover-scale display — the single dominant element on a slide where type *is* the composition (the `.stat` sets a figure at this size) |
+| `{typography.fadelist-title}` | `--size-display` (168px) | Barlow | 900 | Oversized side-of-stage display in a fadelist composition |
+| `{typography.quote-mark}` | `--size-display` (168px) | Barlow | 900 | The opening quotation glyph on a pull-quote slide |
+| `{typography.h1}` | `--size-display` (168px) | Barlow | 800 | Chapter or section-opener title |
+| `{typography.fadelist-item}` | `--size-title` (96px) | Barlow | 900 | Each stacked word in a three-stage fadelist treatment |
+| `{typography.stat-value}` | `.card-figure` at `--size-title` (96px) | Barlow | 900 | Large data figure inside a stat card |
+| `{typography.h2}` | `--size-title` (96px) | Barlow | 700 | Primary slide headline |
+| `{typography.quote-text}` | the quote layout's blockquote, 1.45 x `--size-subtitle` | Barlow | 700 | Pull-quote body |
+| `{typography.h3}` | `--size-subtitle` (40px) | Barlow | 600 | Sub-headline or panel title inside a comparison |
+| `{typography.lead}` | `.lead` at `--size-subtitle` (40px) | Barlow | 400 | Lead paragraph, prominent supporting copy |
+| `{typography.body}` | `--size-body` (30px) | Barlow | 400 | Standard body paragraph, list items |
+| `{typography.caption}` | `--size-caption` (26px) | Barlow | 400 | Image caption, footnote, source line |
+| `{typography.label}` | `--size-label` (26px) | IBM Plex Mono | 500 | Chrome labels, kickers, tags, mono notes |
 
 ### Defaults
-- **Default size for a primary content slide headline**: `{typography.h2}` (4.5vw).
-- **Default size for a cover or chapter title**: `{typography.h1}` (7.5vw).
-- **Default size for the single declarative display moment on a statement slide**: `{typography.display}` (13vw).
-- **Default size for paragraph body**: `{typography.body}` (1.2vw); for the lead paragraph immediately following a headline, `{typography.lead}` (1.6vw).
-- **Default size for any inline chrome element (label, kicker, tag, slide number, axis label)**: `{typography.label}` (0.72vw).
-- **Default size for a hero numerical figure inside a stat card**: `{typography.stat-value}` (5.5vw).
+- **Default size for a primary content slide headline**: `{typography.h2}` at `--size-title` (96px).
+- **Default size for a cover or chapter title**: `{typography.h1}` at `--size-display` (168px).
+- **Default size for the single declarative display moment on a statement slide**: `{typography.display}` at `--size-hero` (240px).
+- **Default size for paragraph body**: `{typography.body}` at `--size-body` (30px); for the lead paragraph immediately following a headline, `{typography.lead}`, the `.lead` at `--size-subtitle` (40px).
+- **Default size for any inline chrome element (label, kicker, tag, slide number, axis label)**: `{typography.label}` at `--size-label` (26px).
+- **Default size for a hero numerical figure inside a stat card**: `{typography.stat-value}`, a `.card-figure` at `--size-title` (96px).
 - **Default weight for any Barlow display moment (h2 and above)**: 700+; for the largest display, 900.
 - **Default weight for body**: 400.
 
@@ -346,7 +320,7 @@ These treatments are **non-optional whenever the corresponding element type is u
 - **All display tokens carry negative letter-spacing.** `{typography.display}` and `{typography.stat-value}` at -0.04em; `{typography.h1}` and `{typography.fadelist-title}` at -0.03em or -0.04em; `{typography.h2}` and `{typography.quote-text}` at -0.02em. Barlow at display weight without negative tracking reads as untreated.
 - **All Barlow display elements run at weight 700, 800, or 900 — never lighter.** Lighter Barlow at display sizes loses the broadside density.
 - **On orange slides, every Barlow display/h1/h2/h3 element is forced to `{colors.ink-black}`.** This is the "ink on fire" rule — cream-colored headlines on orange do not exist.
-- **Every bulleted list item carries the orange `/` mono marker via `::before`.** Bullet discs, dashes, or numerals do not exist in this system.
+- **Every bulleted list carries the `{components.bullet-marker}` class**, which draws the orange `/` mono marker via `::before` on each item. Bullet discs, dashes, or numerals do not exist in this system.
 - **Every kicker is uppercase IBM Plex Mono at `{typography.label}` size in `{colors.fire-orange}`** (or dark-ink-at-55%-opacity on orange).
 
 ### Typography Principles
@@ -357,25 +331,25 @@ Line-height collapses at scale: `{typography.display}` runs at 0.88, `{typograph
 ## Layout
 
 ### Canvas System
-The canvas is `100vw × 100vh` — full viewport with hidden overflow. Slides sit side-by-side in a horizontal `#deck` flexbox; navigation translates the deck container horizontally rather than swapping `display`. All sizes are viewport-relative (`vw` / `vh`) — there is no fixed 1920×1080 grid.
+Each slide is the 1920×1080 stage. The deck stage scales, navigates and prints the slides; draw none of this.
 
 ### Padding and Gap Scale
-| Token | Value | Use |
+| Space | Stage value | Use |
 |---|---|---|
-| `{spacing.pad-x}` | 5.5vw | Outer horizontal padding on every slide |
-| `{spacing.pad-y}` | 5.5vh | Outer vertical padding on every slide |
-| `{spacing.gap-lg}` | 3.5vh | Large vertical spacing between major blocks |
-| `{spacing.gap-md}` | 2vh | Standard spacing between sibling elements |
-| `{spacing.gap-sm}` | 1vh | Tight spacing — kicker to headline, chrome bar inner gap |
+| Horizontal padding | `--pad-x` 120px | Outer horizontal padding on every slide |
+| Vertical padding | `--pad-y` 96px | Outer vertical padding on every slide |
+| Gap | `--gap` 32px | Spacing between the blocks of a slide |
+| Chrome inset | 16px | Between a chrome bar's hairline and its text |
+| Stat card padding | 32px | Top, right and bottom of a `{components.stat-card}` |
 
-The padding is deliberately tighter than a generic editorial system. Broadside's massive type needs the slide's edge to feel close, not distant — the type is supposed to crowd the frame.
+Broadside's massive type needs the slide's edge to feel close, not distant — the type is supposed to crowd the frame.
 
 ### Chrome Frame
-The system has an optional chrome frame consisting of two horizontal hairline bars: a top `slide-chrome` bar (label left, slide number right) and a bottom `slide-foot` bar (mirror). Both are 1px solid borders in `{colors.border-dark}` on dark slides, or `rgba(17, 17, 17, 0.2)` on orange. Internal padding/margin uses `{spacing.gap-sm}` and `{spacing.gap-md}`.
+The system has an optional chrome frame consisting of two horizontal hairline bars: a top `{components.slide-chrome}` bar (label left, slide number right) and a bottom `.slide-foot` bar (mirror). The Theme CSS draws both as 1px solid `{colors.border-dark}` borders with 16px between the hairline and the text.
 
 The chrome is **suppressed entirely** on the system's "declarative" slide types — cover, chapter, statement, quote, and end. Those slides remove all chrome and let the type occupy the whole field. Content slides (split, stats, list, compare, chart, diagram) keep the chrome.
 
-A separate `broadside-num` element (mono, ~1.1vw, low-opacity) may also be placed independently of the chrome bar as a catalogue-style slide number anchored at the top-left of orange cover/chapter slides.
+A catalogue-style slide number may also sit at the top-left of orange cover/chapter slides: write the slide counter marker inside a `.kicker`.
 
 ## Depth and Elevation
 
@@ -384,7 +358,7 @@ Broadside is entirely flat. There are no drop shadows, no inner shadows, no blur
 
 Hierarchy is constructed from:
 - **Type weight + size contrast** — the dominant signal.
-- **1px hairline dividers** — `slide-chrome`/`slide-foot` borders, `stat-card` top borders, `compare-panel` dividers, `bar-track` left border, `chart-baseline` baseline.
+- **1px hairline dividers** — `slide-chrome`/`slide-foot` borders, `stat-card` top borders, the compare layout's row rules, a chart's baseline.
 - **Color shift** — orange against ink, ink against cream, cream-muted against cream.
 - **Negative space** — generous padding and intentional empty regions.
 
@@ -393,32 +367,31 @@ Introducing a `box-shadow`, a card with elevation, or a soft gradient breaks the
 ## Shapes and Treatment
 
 ### Border Radius
-Border radius is **0px everywhere** except `nav-dot` (50% — the tiny navigation circles at the bottom). Cards, panels, tags, image placeholders, stat cards, chart bars — all rectangles with sharp corners.
+Border radius is **zero everywhere**. Cards, panels, tags, stat cards, chart bars — all rectangles with sharp corners.
 
 ### Border Weights
-- **1px solid** — the only structural weight. Used on `slide-chrome`, `slide-foot`, `stat-card` top, `compare-panel` divider, `bar-track` left edge, `chart-baseline`, image captions, the `rule.full` divider.
-- **1px dashed** — used only on `img-placeholder` to signal "no image wired".
-- **2px solid** — used only on the small `rule` accent stub (36px wide) and the `chapter-rule` mark.
+- **1px solid** — the only structural weight. Used on `slide-chrome`, `slide-foot`, `stat-card` top, the `tag` outline, and a chart's baseline.
+- **4px solid** — used only on the small `{components.rule}` accent stub (72px wide).
 
 All borders are either `{colors.border-dark}` (dark slides), `rgba(17, 17, 17, 0.2)` (orange slides), or `{colors.fire-orange}` (the tag border on dark slides).
 
 ### Decorative Element Types
 
-**Stub accent rule** — A 36×2px solid bar in `{colors.fire-orange}` (on dark) or `{colors.ink-black}` (on orange). Used as a visual "section break" mark above a chapter title, above a stat, or beside a kicker. Functions as Broadside's only ornament.
+**Stub accent rule** (`{components.rule}`) — A 72×4px solid bar in `{colors.fire-orange}` (on dark) or `{colors.ink-black}` (on orange). Used as a visual "section break" mark above a chapter title, above a stat, or beside a kicker. Functions as Broadside's only ornament.
 
-**Mono catalogue number** — A small IBM Plex Mono numeral anchored top-left on cover/chapter slides at low opacity (`rgba(17, 17, 17, 0.45)` on orange, `{colors.cream-hint}` on dark). Reads as a publication catalogue mark.
+**Mono catalogue number** — The slide counter marker in a `.kicker`, anchored top-left on cover/chapter slides. Reads as a publication catalogue mark.
 
-**Stat card** — A top-border-only data block: 1px solid border on top, no other borders, padded body containing `{typography.stat-value}` (large orange numeral on dark; dark ink on orange) above `{typography.body}` (label) above `{typography.caption}` (mono note in `{colors.cream-hint}` or dark-faint).
+**Stat card** (`{components.stat-card}`) — A top-border-only data block: 1px solid border on top, no other borders, 32px padding (none on the left), containing `{typography.stat-value}` (large orange numeral on dark; dark ink on orange) above `{typography.body}` (label) above `{typography.caption}` (mono note in `{colors.cream-hint}` or dark-faint).
 
-**Compare panel pair** — Two equal-width panels divided by a 1px vertical border. The right panel may optionally be filled with `{colors.fire-orange}` (`compare-panel-orange`) as the "after" / payoff side; the left panel remains transparent over the dark canvas.
+**Compare** — The compare layout's table, its payoff column marked `.pick` in fire orange.
 
-**Vertical bar chart** — A `bar-track` container with `border-left` only (no other axes), bars dropping from the top with `cream-hint` fill, one bar per chart carrying the `.accent` class for fire orange. Axis labels in mono uppercase below the baseline.
+**Vertical bar chart** — Bars drawn in the slide's CSS over a 1px baseline (no other axes), in `{colors.cream-hint}`, one bar per chart in fire orange. Axis labels in mono uppercase below the baseline.
 
-**Fadelist** — A SPACE10-style composition: three stacked Barlow-900 words at descending opacity (1.0 / 0.5 / 0.22) paired with one oversized display title on the opposite side of the slide. Used for "before / during / after" or "past / present / future" narratives.
+**Fadelist** — A SPACE10-style composition: three stacked Barlow-900 words at descending opacity (1.0, then `.fade-2` at 0.5 and `.fade-3` at 0.22) paired with one oversized display title on the opposite side of the slide. Used for "before / during / after" or "past / present / future" narratives.
 
-**Pull quote** — An oversized fire-orange `{typography.quote-mark}` glyph (with line-height 0.6 so it sits on the baseline rather than below), followed by `{typography.quote-text}` capped at ~78% of the column width, followed by a two-line `quote-attr` with name above mono role/affiliation.
+**Pull quote** — An oversized fire-orange `{typography.quote-mark}` glyph (with line-height 0.6 so it sits on the baseline rather than below), followed by `{typography.quote-text}` capped at ~78% of the column width, followed by a two-line `.attribution` with name above mono role/affiliation.
 
-**Bordered mono tag** — A small inline pill in IBM Plex Mono uppercase with a 1px solid border, padded 0.3em vertical × 0.8em horizontal. The border and text are both `{colors.fire-orange}` on dark; dark ink at 40% opacity on orange.
+**Bordered mono tag** (`{components.tag}`) — A small inline pill in IBM Plex Mono uppercase with a 1px solid border, padded 8px vertical × 20px horizontal. The border and text are both `{colors.fire-orange}` on dark; dark ink at 40% opacity on orange.
 
 ## Do's and Don'ts
 
@@ -431,16 +404,16 @@ All borders are either `{colors.border-dark}` (dark slides), `rgba(17, 17, 17, 0
 - Apply negative letter-spacing on every Barlow display moment — -0.04em on the largest, -0.02em on h2.
 - Use 1px hairline borders (`{colors.border-dark}` on dark, `rgba(17,17,17,0.2)` on orange) for all structural division. They are the system's only hierarchy chrome.
 - Suppress slide-chrome and slide-foot on cover, chapter, statement, quote, and end slides — let the type breathe edge-to-edge.
-- Place the `broadside-num` catalogue number top-left on orange cover/chapter slides as a publication-style mark.
-- Use the `/` mono glyph in fire orange as the bullet marker on every list item.
+- Place the slide counter marker in a `.kicker` top-left on orange cover/chapter slides as a publication-style mark.
+- Use the `/` mono glyph in fire orange (`{components.bullet-marker}`) as the bullet marker on every list item.
 
 ### Don't
-- Don't uppercase Barlow at display or heading weights. Uppercase Barlow at 13vw reads as a different design system entirely.
+- Don't uppercase Barlow at display or heading weights. Uppercase Barlow at `--size-hero` reads as a different design system entirely.
 - Don't introduce a second accent color. Orange is *the* color — adding a blue, yellow, or green accent breaks the protest-poster identity.
 - Don't add drop shadows, blurred elevations, or rounded surfaces. Broadside is strictly flat — depth comes from type and 1px lines.
 - Don't use cream-colored text on orange slides. The "ink on fire" rule is absolute: orange slides use `{colors.ink-black}` for headlines and body.
 - Don't pair Barlow with a serif companion. The single-typeface monolith is part of the identity.
-- Don't use border-radius on cards, tags, panels, or stat blocks. The only round shapes in the system are the small nav dots.
+- Don't use border-radius on cards, tags, panels, or stat blocks. There are no round shapes in the system.
 - Don't pack more than one display moment into a slide. Broadside is for one statement, one rule, breathing room — not magazine-style layered composition.
 - Don't render chrome elements in Barlow. Chrome is exclusively IBM Plex Mono uppercase.
 - Don't introduce a third surface register. There are two: dark and orange. A cream/paper slide does not exist.
@@ -448,23 +421,7 @@ All borders are either `{colors.border-dark}` (dark slides), `rgba(17, 17, 17, 0
 
 ## Responsive Behavior
 
-This is a viewport-fluid 1920×1080 presentation system that uses `vw`/`vh` units throughout. There are no fixed pixel breakpoints. Every typography token, padding value, and component dimension scales linearly with the viewport.
-
-### Scaling Behavior
-- Display headline (`{typography.display}`) scales from ~138px at 1066-wide viewports to ~250px at 1920-wide.
-- Body text (`{typography.body}`) scales from ~13px to ~23px across the same range.
-- Outer padding (`{spacing.pad-x}` 5.5vw) scales from ~59px to ~106px.
-- All borders are fixed at 1px or 2px and do not scale.
-
-### Presenter Behavior
-- Slides advance via `ArrowRight`, `ArrowDown`, `Space`, or `PageDown`.
-- Slides reverse via `ArrowLeft`, `ArrowUp`, or `PageUp`.
-- Navigation translates the deck container horizontally with a `cubic-bezier(0.77, 0, 0.175, 1)` ease at 0.8s.
-- Per-element entry animations (`data-anim="fade-up"`, `fade-in`, `reveal-right`, `reveal-left`, `scale-in`) replay every time a slide becomes `.is-active`, staggered by `data-delay` (0 through 6).
-- Nav dots at bottom-center, mono slide counter at bottom-right.
-
-### Print / Export
-Not explicitly handled by the source. Each slide is a `100vw × 100vh` block; export workflows should target 1920×1080 PNG/PDF per slide.
+The deck stage scales, navigates and prints the slides; draw none of this. Every size here is a stage pixel and scales with the stage as a whole; the 1px hairlines stay hairlines.
 
 ## CJK & International Content
 
@@ -501,44 +458,43 @@ Simplified Chinese family the Theme CSS names.
 - **Letter-spacing**: set to 0 on every CJK run. The template's −0.02 to −0.04em negative tracking on Barlow display overlaps CJK strokes; the +0.14em positive tracking on IBM Plex Mono chrome reads as gappy on square glyphs.
 - **Text transform**: don't apply `uppercase` to Chinese text — CJK has no case. Every IBM Plex Mono label, kicker, tag, slide number, and bullet marker uses `text-transform: uppercase` in the Latin original; remove for CJK runs.
 - **Punctuation**: use full-width Chinese punctuation （，。：；！？「」（））.
-- **No period on display headlines**: Chinese typography convention omits trailing 。 on display-scale headlines. Especially important for Broadside's massive display moments — a trailing 。 at 13vw is visually disruptive.
+- **No period on display headlines**: Chinese typography convention omits trailing 。 on display-scale headlines. Especially important for Broadside's massive display moments — a trailing 。 at 240px is visually disruptive.
 - **Space between CJK and Latin (盘古之白)**: insert an ASCII space between every Chinese character and adjacent Latin character or digit. Write `2024 大字海报` not `2024大字海报`.
 - **One font per sentence**: 思源宋体 covers both CJK and Latin glyphs in a unified serif style for display; 霞鹜文楷 covers both for body. Don't let the browser fall back to Barlow mid-word for ASCII characters in a Chinese sentence.
 
 ### Aesthetic Notes for This System
 
-Broadside's most distinctive single decision is **lowercase Barlow at weight 900 at 13vw display sizes**. The lowercase-display choice is what separates this system from generic brutalist decks. In CJK that signal disappears entirely — Chinese has no case. The system compensates because its identity is **80% structural + color**: the two-register surface system (dark / orange), the singular fire-orange accent, the flat plane, the 1px hairline dividers, the `/` mono bullet markers, the suppressed chrome on declarative slides, and the negative-space-as-composition philosophy all transfer cleanly.
+Broadside's most distinctive single decision is **lowercase Barlow at weight 900 at `--size-hero` (240px) display sizes**. The lowercase-display choice is what separates this system from generic brutalist decks. In CJK that signal disappears entirely — Chinese has no case. The system compensates because its identity is **80% structural + color**: the two-register surface system (dark / orange), the singular fire-orange accent, the flat plane, the 1px hairline dividers, the `/` mono bullet markers, the suppressed chrome on declarative slides, and the negative-space-as-composition philosophy all transfer cleanly.
 
 The closest Chinese face to Barlow's "monolithic heavy grotesque" register is **思源宋体 weight 900** — but a serif heavy display rather than a sans heavy display. This is a deliberate register shift: heavy Chinese serif at protest-poster scale reads as "broadside printed-poster" (the system's actual cultural reference) more credibly than heavy Chinese sans, which reads more "corporate signage." For the body face, **霞鹜文楷 LXGW WenKai** brings a handwritten/calligraphic warmth that pairs with the editorial-protest register; if a more institutional body is needed, swap to 思源宋体 400.
 
-Keep the chrome's "stamped metadata" voice by maintaining the small font size (0.72vw equivalent) and the orange color on kickers/labels. The IBM Plex Mono uppercase + tracked treatment loses both signals in CJK, but the orange color carries enough chrome-recognition on its own. The `/` bullet marker can stay as a Latin slash character even in Chinese contexts — it's a graphic mark, not a language element.
+Keep the chrome's "stamped metadata" voice by maintaining the label size (`--size-label`, 26px) and the orange color on kickers/labels. The IBM Plex Mono uppercase + tracked treatment loses both signals in CJK, but the orange color carries enough chrome-recognition on its own. The `/` bullet marker can stay as a Latin slash character even in Chinese contexts — it's a graphic mark, not a language element.
 
 ### Known CJK Gap
 
 - **No CDN Chinese face matches Barlow's monolithic grotesque + lowercase identity.** Barlow's distinctive choice in this system is lowercase-display at heavy weights — and CJK has no equivalent expressive lever. The system's "protest-poster lowercase-shouting" character softens to "heavy-serif declarative." The two-register color system (dark / orange) and the singular fire-orange accent carry the protest-poster identity on their own.
 - **No CDN Chinese monospace face for the chrome voice.** IBM Plex Mono's role (kickers, labels, slide numbers, `/` bullet markers) depends on monospaced rhythm + uppercase + 0.14em tracking. 思源黑体 weight 500 at 0 tracking is the closest match but loses the "catalogue mark" signal. Keep the orange color and the small font size; the color and scale do the chrome-recognition work.
 - **霞鹜文楷 LXGW WenKai is the Simplified cut, loaded from jsDelivr (`lxgw-wenkai-webfont`, § Loading).** The cut Google Fonts serves is Traditional and draws 眞 for 真, so it is not used. Keep `'Noto Serif SC'` in the body stack as the fallback.
-- **The quote-mark glyph at 10vw with line-height 0.6 is a Latin-quote convention.** Chinese typography uses 「」 or 『』 framing rather than oversized opening-quote glyphs. For Chinese pull-quotes, consider replacing the oversized fire-orange quote-mark with a full-width 「 character at 8vw, or dropping the decorative quote glyph entirely and relying on the orange color + larger size to signal "this is a quoted passage."
+- **The quote-mark glyph at `--size-display` with line-height 0.6 is a Latin-quote convention.** Chinese typography uses 「」 or 『』 framing rather than oversized opening-quote glyphs. For Chinese pull-quotes, consider replacing the oversized fire-orange quote-mark with a full-width 「 character at `--size-title` (96px), or dropping the decorative quote glyph entirely and relying on the orange color + larger size to signal "this is a quoted passage."
 
 ## Iteration Guide
 
 1. Every new content slide opens with a `kicker` in mono uppercase fire orange, followed by `{typography.h2}` headline in Barlow lowercase. Don't skip the kicker — it is the system's content-slide chrome signal.
 2. Every cover, chapter, statement-payoff, or end slide uses the orange register. Don't use orange for content/data slides — orange is for declaration moments.
 3. New stat cards use the `stat-card` top-border-only pattern with `{typography.stat-value}` in orange (on dark) or ink (on orange). Don't bottom-border or fully-border stat cards.
-4. New bullet lists use the `/` mono marker in fire orange. Cap at three items.
-5. New charts use the `bar-track` vertical-bar pattern with one accent bar per chart in fire orange; remaining bars in `{colors.cream-hint}`.
+4. New bullet lists use the `{components.bullet-marker}` class (the `/` mono marker in fire orange). Cap at three items.
+5. New charts draw vertical bars in the slide's CSS with one accent bar per chart in fire orange; remaining bars in `{colors.cream-hint}`.
 6. New quotes use the oversized fire-orange `{typography.quote-mark}` opening glyph, followed by `{typography.quote-text}` at max 78% width.
 7. Headlines on orange slides are always `{colors.ink-black}`. There are no cream headlines on orange.
-8. New tags use `tag` styling: 1px fire-orange border + fire-orange mono uppercase text on dark; dark-ink at 40% opacity on orange.
+8. New tags use `{components.tag}` styling: 1px fire-orange border + fire-orange mono uppercase text on dark; dark-ink at 40% opacity on orange.
 9. The system has nine canonical layout patterns — cover, chapter, statement, split, stats, quote, list, compare, end — plus fadelist, chart, and diagram extensions. New layouts should respect the chrome/no-chrome rule based on whether the slide is declarative or content-bearing.
 
 ## Known Gaps
 
-- Broadside's `.light` slide class is intentionally overridden to dark — the source comments confirm "there are no cream/white slides." Any attempt to use `.light` will fall back to the dark register.
+- There are no cream/white slides: the Theme CSS has only the dark register and the `orange` section class.
 - Noto Sans SC is in every font stack as the CJK fallback but the system was not designed with mixed Latin/CJK headlines in mind; line-height behavior on CJK display sizes may need per-slide adjustment.
 - The bullet marker glyph (`/`) is set in IBM Plex Mono via `::before` — replacing it with a different glyph requires editing CSS, not markup.
-- The bar chart `bar-fill` heights are inline-styled via `style="height: NN%"` in the source; there is no data-binding layer.
-- The fadelist and bar-chart layouts are not in the canonical "9 layout patterns" comment block; they are extensions added beyond the documented system.
-- Image placeholders use a dashed `{colors.border-dark}` border and a mono uppercase label — replace with a real `<img src>` at the same 55vh height to maintain layout.
+- Bar charts are drawn per slide (bar heights inline as `style="height: NN%"`); there is no data-binding layer.
+- The fadelist and bar-chart compositions are extensions beyond the nine canonical layout patterns.
 - The `c-fg-light` token exists in the palette (`#111111`) for "light theme primary text" but since the light theme is suppressed, this token is effectively unused in the rendered output.
 - The system loads three Google Fonts families (Barlow, IBM Plex Mono, Noto Sans SC) with multiple weights — initial render requires successful font load to avoid Times New Roman fallback.

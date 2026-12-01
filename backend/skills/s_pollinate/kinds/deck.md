@@ -14,11 +14,13 @@ per slide, and on request a `deck.pptx`.
 system's Theme CSS (its palette, font stacks and type scale as CSS variables, plus a few
 signature classes), its font links (§ Loading) and the design itself in prose: palette, type
 roles, layouts, do's and don'ts. It has no ready-made slides; you write those. There are too
-many to list, so recommend three and show them as pictures:
+many to list, so recommend three and show them as pictures. The pick is part of the brief's one
+question (cards/brief.md, INSTRUCTIONS.md § 8 "Ask at most once"), never a second round:
 
-1. Map the brief to the recommender's values and run it:
+1. Map the brief to the recommender's values and run it (`--lang zh` when the brief is
+   Chinese: the thumbnails then carry a line of Chinese in each system's own Chinese face):
    ```
-   "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/recommend_systems.py" --audience <a> --outcome <o> --context <c> --tone <t> --top 3 --offset 0 --json
+   "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/recommend_systems.py" --audience <a> --outcome <o> --context <c> --tone <t> --top 3 --offset 0 [--lang zh] --json
    ```
    - audience: `leadership`, `customer`, `team`, `developer_community`, `social_followers`
    - outcome: `awareness`, `alignment`, `action`, `data_decision`, `education`
@@ -30,12 +32,18 @@ many to list, so recommend three and show them as pictures:
    the results say `thumbnail_missing: true` with `thumbnail_url: null`, and the output's
    `make_thumbnails` is the command that draws exactly those. Run it once, then run the
    recommender again.
-3. "Show more" → the same command with `--offset 3`, then 6, 9 … (the order is stable, so
-   batches never repeat). "See all" → batches of 6, and ask after each batch.
-4. When the person picks (by name, or "the orange one"), load only that one `design.md`.
+3. **When the brief has questions to ask**, the three pictures go in that one message, with
+   the questions; the person's answer picks the system too. **When the brief has nothing to
+   ask** (the person gave the audience, the formats and the look, as 「风格简洁专业」 does),
+   do not stop to ask for a style: take the first result, say so, and show the three pictures
+   in the same message as what you decided, so the person can name another one. Either way
+   there is no second question; a later "use the orange one" is an ordinary change (with no
+   version cut yet, switch the Theme CSS in `src/shared.css` and cut again).
+4. "Show more" → the same command with `--offset 3`, then 6, 9 … (the order is stable, so
+   batches never repeat). "See all" → batches of 6. Neither is a question you ask.
+5. Load only the chosen system's `design.md`.
 
-If the person does not want to choose, pick the first result and say so. A reference deck
-the person names overrides the gallery: match it (§ Reference deck).
+A reference deck the person names overrides the gallery: match it (§ Reference deck).
 
 ## Write the source: `src/deck.html`
 

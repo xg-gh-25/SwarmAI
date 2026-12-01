@@ -154,12 +154,10 @@ typography:
     opacity: 0.75
 
 spacing:
-  slide-pad: 96px
-  chrome-gutter: 64px
+  slide-pad: "96px 120px"
   section-gap: 48px
   card-pad: 28px 28px 30px
   chart-pad: 48px 48px 56px
-  footer-bottom: 36px
   grid-gap: 24px
   endorsement-pad: 20px 0
 
@@ -174,17 +172,9 @@ components:
     fontFamily: "Bricolage Grotesque, sans-serif"
     fontWeight: 500
     lineHeight: 1.0
-  cover-pill:
-    borderRadius: 999px
-    padding: 16px 38px
-    fontWeight: 500
-  closer-pill:
-    borderRadius: 999px
-    padding: 12px 28px
   value-card:
     borderRadius: 28px
     padding: 28px 28px 30px
-    height: 340px
   value-card-dark:
     background: "{colors.burgundy}"
     color: "{colors.butter}"
@@ -196,64 +186,6 @@ components:
     color: "{colors.burgundy}"
     borderRadius: 32px
     padding: 48px 48px 56px
-  timeline-ribbon:
-    background: "{colors.burgundy}"
-    color: "{colors.butter}"
-    borderRadius: 999px
-    padding: 24px 44px
-    fontFamily: "JetBrains Mono, monospace"
-    letterSpacing: 0.15em
-    textTransform: uppercase
-  timeline-ribbon-accent:
-    fontFamily: "Instrument Serif, serif"
-    fontWeight: 400
-    letterSpacing: 0
-    textTransform: none
-    color: "{colors.pink}"
-  footer-chrome:
-    position: absolute
-    left: 64px
-    right: 64px
-    bottom: 36px
-    fontFamily: "JetBrains Mono, monospace"
-    letterSpacing: 0.12em
-    textTransform: uppercase
-    opacity: 0.75
-  footer-dot:
-    width: 8px
-    height: 8px
-    borderRadius: 999px
-    background: currentColor
-    opacity-inactive: 0.3
-    opacity-active: 1.0
-  swatch-circle:
-    width: 36px
-    height: 36px
-    borderRadius: 999px
-  stat-breakdown-bar:
-    height: 10px
-    borderRadius: 999px
-    background: "rgba(246,237,220,0.15)"
-  stat-breakdown-divider:
-    borderTop: "1px solid rgba(246,237,220,0.25)"
-  endorsement-divider:
-    borderTop: "1px solid rgba(246,237,220,0.30)"
-  avatar:
-    width: 72px
-    height: 72px
-    borderRadius: 999px
-    background: "{colors.burgundy}"
-    border: "3px solid {colors.burgundy}"
-  timeline-axis:
-    height: 4px
-    background: "{colors.burgundy}"
-    opacity: 0.15
-  timeline-dot:
-    width: 28px
-    height: 28px
-    borderRadius: 999px
-    border: "4px solid {colors.butter}"
-    background: "{colors.burgundy}"
 ---
 
 ## On the deck stage
@@ -265,9 +197,8 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+The rest of this document describes the source template the system was drawn from. Every
+size in this document is a stage pixel the Theme CSS sets. Navigation, slide transitions, progress bars,
 nav buttons and keyboard hints it describes belong to that source template: the deck stage
 navigates, so do not draw them on slides. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
@@ -318,6 +249,14 @@ deck-stage .serif { font-family: 'Instrument Serif', 'ZCOOL XiaoWei', serif; fon
 deck-stage > section.butter { background-color: var(--c-butter); }
 deck-stage > section.burgundy { background-color: var(--c-burgundy); color: var(--c-pink); --ink: var(--c-pink); --ink-muted: rgba(242, 182, 198, 0.78); --accent-ink: var(--c-butter); }
 deck-stage .wordmark { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 800; line-height: 0.82; letter-spacing: -0.04em; }
+/* the universal tag: burgundy with pink text; .butter for butter with burgundy text */
+deck-stage .pill { display: inline-flex; align-items: center; padding: 0.35em 0.9em; border-radius: 999px; font-family: var(--font-display); font-weight: 500; line-height: 1; background-color: var(--c-burgundy); color: var(--c-pink); }
+deck-stage .pill.butter { background-color: var(--c-butter); color: var(--c-burgundy); }
+/* value cards alternate light (butter) and dark (burgundy) */
+deck-stage .value-card { display: flex; flex-direction: column; gap: calc(var(--gap) / 2); padding: 28px 28px 30px; border-radius: 28px; background-color: var(--c-butter); color: var(--c-burgundy); }
+deck-stage .value-card.value-card-light { background-color: var(--c-butter); color: var(--c-burgundy); }
+deck-stage .value-card.value-card-dark { background-color: var(--c-burgundy); color: var(--c-butter); }
+deck-stage .chart-card { padding: 48px 48px 56px; border-radius: 32px; background-color: var(--c-butter); color: var(--c-burgundy); }
 ```
 
 
@@ -336,10 +275,9 @@ The editorial voice is that of an independent magazine with a colophon — the d
 - Three-color palette with semantic aliases: blush pink (#F2B6C6), golden butter (#F2D86A), deep burgundy (#7A1F35).
 - Mixed typography: Bricolage Grotesque grotesque for display and body; Instrument Serif for expressive accent numerals, quotes, and years; JetBrains Mono for all labels.
 - The `em` tag within Bricolage Grotesque headlines always triggers a switch to Instrument Serif italic — the system's primary typographic mix.
-- Pills (border-radius 999px) are the universal tag component; used at three different sizes across cover, chart legend, and closer.
-- Value cards have a generous 28px border-radius — soft, rounded, not brutalist.
+- Pills (`.pill`, border-radius 999px) are the universal tag component; used at two sizes across cover, chart legend, and closer.
+- Value cards (`.value-card`) have a generous 28px border-radius — soft, rounded, not brutalist.
 - Dividers on dark surfaces use low-opacity rgba (0.25–0.30) rather than solid colors — whispered separators.
-- Footer dot row: a progress indicator using 8px circles at 30% opacity (inactive) and 100% opacity (active).
 - The sole SVG chart combines four series types on a single canvas: filled area, vertical bars, connected circles, dotted line.
 
 ## Colors
@@ -388,61 +326,60 @@ Within Instrument Serif blockquotes, a `<b>` tag triggers a switch back to Brico
 
 | Token | Size | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.display-stat}` | 540px | Bricolage Grotesque | 700 | Full-bleed oversized stat or number figure |
-| `{typography.display-closer}` | 320px | Bricolage Grotesque | 700 | Jumbo title or closing wordmark |
-| `{typography.display-wordmark}` | 300px | Bricolage Grotesque | 800 | Primary wordmark or deck title |
-| `{typography.display-stat-unit}` | 220px | Instrument Serif | 400 | Accent symbol alongside a stat figure |
-| `{typography.chapter-num}` | 240px | Instrument Serif | 400 | Large chapter or section numeral |
-| `{typography.quote-mark}` | 200px | Instrument Serif | 400 | Decorative large quotation mark |
-| `{typography.display-xl}` | 84px | Bricolage Grotesque | 700 | Section headline for data or chart layouts |
-| `{typography.display-lg}` | 76px | Bricolage Grotesque | 700 | Section headlines |
-| `{typography.signature}` | 64px | Instrument Serif | 400 | Signature or sign-off element |
-| `{typography.lede}` | 56px | Bricolage Grotesque | 500 | Lede or opening statement |
-| `{typography.quote-heading}` | 56px | Bricolage Grotesque | 600 | Panel heading or editorial subhead |
-| `{typography.endorsement-num}` | 56px | Instrument Serif | 400 | Endorsement or list ordinals |
-| `{typography.timeline-year}` | 56px | Instrument Serif | 400 | Year stamps or large ordinal accents |
-| `{typography.subhead-serif}` | 48px | Instrument Serif | 400 | Secondary subheads on dark surfaces |
-| `{typography.cover-pill}` | 44px | Bricolage Grotesque | 500 | Large tag cloud or keyword pills |
-| `{typography.chart-title}` | 40px | Instrument Serif | 400 | Card or panel title |
-| `{typography.card-title}` | 40px | Bricolage Grotesque | 600 | Card or value title |
+| `{typography.display-stat}` | `--size-hero` (300px) | Bricolage Grotesque | 700 | Full-bleed oversized stat or number figure |
+| `{typography.display-closer}` | `--size-hero` (300px) | Bricolage Grotesque | 700 | Jumbo title or closing wordmark |
+| `{typography.display-wordmark}` | `--size-hero` (300px) | Bricolage Grotesque | 800 | Primary wordmark or deck title (`.wordmark`) |
+| `{typography.display-stat-unit}` | `--size-display` (168px) | Instrument Serif | 400 | Accent symbol alongside a stat figure |
+| `{typography.chapter-num}` | `--size-display` (168px) | Instrument Serif | 400 | Large chapter or section numeral |
+| `{typography.quote-mark}` | `--size-display` (168px) | Instrument Serif | 400 | Decorative large quotation mark |
+| `{typography.display-xl}` | `--size-title` (84px) | Bricolage Grotesque | 700 | Section headline for data or chart layouts |
+| `{typography.display-lg}` | `--size-title` (84px) | Bricolage Grotesque | 700 | Section headlines |
+| `{typography.signature}` | `--size-subtitle` (44px) | Instrument Serif | 400 | Signature or sign-off element |
+| `{typography.lede}` | `--size-subtitle` (44px) | Bricolage Grotesque | 500 | Lede or opening statement |
+| `{typography.quote-heading}` | `--size-subtitle` (44px) | Bricolage Grotesque | 600 | Panel heading or editorial subhead |
+| `{typography.endorsement-num}` | `--size-subtitle` (44px) | Instrument Serif | 400 | Endorsement or list ordinals |
+| `{typography.timeline-year}` | `--size-subtitle` (44px) | Instrument Serif | 400 | Year stamps or large ordinal accents |
+| `{typography.subhead-serif}` | `--size-subtitle` (44px) | Instrument Serif | 400 | Secondary subheads on dark surfaces |
+| `{typography.cover-pill}` | `--size-subtitle` (44px) | Bricolage Grotesque | 500 | Large tag cloud or keyword pills |
+| `{typography.chart-title}` | `--size-subtitle` (44px) | Instrument Serif | 400 | Card or panel title |
+| `{typography.card-title}` | `--size-subtitle` (44px) | Bricolage Grotesque | 600 | Card or value title |
 
 ### Body and Label Scale
 
 | Token | Size | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.body-lg}` | 28px | Bricolage Grotesque | 400 | Manifesto right-column body |
-| `{typography.body-md}` | 26px | Bricolage Grotesque | 600/400 | Attribution name, endorsement body |
-| `{typography.body-sm}` | 24px | Bricolage Grotesque | 400 | Card descriptions, stat annotation, closer index |
-| `{typography.label}` | 24px | JetBrains Mono | 400 | Standard section labels (0.15em tracking) |
-| `{typography.label-wide}` | 24px | JetBrains Mono | 400 | Kickers on dark slides (0.18em tracking) |
-| `{typography.label-mid}` | 24px | JetBrains Mono | 400 | Manifesto bottom meta (0.12em) |
-| `{typography.label-tight}` | 24px | JetBrains Mono | 400 | Legend categories, breakdown labels (0.10em) |
-| `{typography.footer}` | 16px | JetBrains Mono | 400 | Page footer chrome (0.12em, opacity 0.75) |
+| `{typography.body-lg}` | `--size-body` (30px) | Bricolage Grotesque | 400 | Manifesto right-column body |
+| `{typography.body-md}` | `--size-body` (30px) | Bricolage Grotesque | 600/400 | Attribution name, endorsement body |
+| `{typography.body-sm}` | `--size-body` (30px) | Bricolage Grotesque | 400 | Card descriptions, stat annotation, closer index |
+| `{typography.label}` | `--size-label` (26px) | JetBrains Mono | 400 | Standard section labels (0.15em tracking) |
+| `{typography.label-wide}` | `--size-label` (26px) | JetBrains Mono | 400 | Kickers on dark slides (0.18em tracking) |
+| `{typography.label-mid}` | `--size-label` (26px) | JetBrains Mono | 400 | Manifesto bottom meta (0.12em) |
+| `{typography.label-tight}` | `--size-label` (26px) | JetBrains Mono | 400 | Legend categories, breakdown labels (0.10em) |
+| `{typography.footer}` | `--size-caption` (26px) | JetBrains Mono | 400 | Page footer chrome (0.12em, in `--ink-muted`) |
 
 ### Principles
-Bricolage Grotesque's optical-size axis makes the face significantly more expressive at large sizes and more legible at small sizes without changing weight. At 540px and 300px (stat and wordmark), the display renders with wide, open letterforms; at 24px (body), it compresses. Both are weight 700 or 800 at display; both are weight 400 at body. The face is never used in intermediate sizes (48–72px) — that zone belongs to Instrument Serif.
+Bricolage Grotesque's optical-size axis makes the face significantly more expressive at large sizes and more legible at small sizes without changing weight. At `--size-hero` (300px), the size of the stat and the wordmark, the display renders with wide, open letterforms; at `--size-body` (30px), it compresses. Both are weight 700 or 800 at display; both are weight 400 at body. At `--size-subtitle` (44px), Bricolage Grotesque carries only the lede and panel headings — the numerals, years and signatures at that size belong to Instrument Serif.
 
-Letter-spacing on Bricolage Grotesque is always negative at display: -0.04em at 300px, -0.05em at 320px, -0.06em at 540px. At body sizes (24–28px), no letter-spacing is applied.
+Letter-spacing on Bricolage Grotesque is always negative at display: -0.04em on the wordmark, -0.05em on a closing title, -0.06em on a stat figure. At body size (`--size-body`, 30px), no letter-spacing is applied.
 
 JetBrains Mono label tracking is always positive and varies by use: 0.10em for dense data contexts, 0.12em for secondary meta, 0.15em for standard section labels, 0.18em for headline kickers on dark slides.
 
 ## Layout
 
 ### Canvas System
-Every slide is exactly 1920×1080px. The `deck-stage` custom element handles centering and scaling.
+Every slide is the fixed 1920×1080 stage.
 
-### Gutter System
-- **Chrome gutter** (64px left/right): Used by footer chrome and most content edges.
-- **Generous slide padding** (96px): Most slides use `padding: 96px 64px` — the top/bottom pad is larger than the sides, giving a portrait-publication feel even on landscape slides.
-- **Wide slide padding** (88px top on chart slide): Slight reduction to accommodate the two-column layout.
+### Slide Padding
+- **Slide padding**: every slide keeps the stage padding, `--pad-y` (96px) top and bottom and `--pad-x` (120px) left and right. Content and footer chrome share those edges.
+- **Gap**: `--gap` (32px) between a slide's blocks.
 
 
 ### Slide Internal Spacing Pattern
 Each slide follows a top-to-bottom reading order:
-1. Section marker (`§ XX — Title`, JetBrains Mono, 24px, label tracking)
+1. Section marker (`§ XX — Title`, JetBrains Mono, `--size-label` (26px), label tracking)
 2. Headline or major content
 3. Body / grid content
-4. Footer meta (absolute, bottom 36px)
+4. Footer meta (the base's `.slide-foot` row at the bottom of the slide)
 
 ## Elevation and Depth
 
@@ -465,26 +402,26 @@ On dark (burgundy) surfaces, all dividers and structural lines use rgba rather t
 The cream values (246,237,220) in those rgba strings approximate the butter color at full opacity — dividers feel like recessed etchings rather than drawn lines.
 
 ### Chart Card Lift
-The chart card (slide 6) achieves its "lifted" feeling through border-radius 32px on a butter card placed over a burgundy background. No shadow — the rounded corner on a contrasting surface signals elevation.
+The chart card (`.chart-card`) achieves its "lifted" feeling through border-radius 32px on a butter card placed over a burgundy background. No shadow — the rounded corner on a contrasting surface signals elevation.
 
 ## Shapes and Treatment
 
 ### Border Radius Scale
 | Value | Use |
 |---|---|
-| 999px | All pills, timeline ribbon, swatch circles, avatar, breakdown bars, timeline dots, footer dots, chart data circles |
-| 32px | Chart card (slide 6) |
-| 28px | Value cards (slide 3) |
+| 999px | All pills, timeline ribbon, swatch circles, avatar, breakdown bars, timeline dots, chart data circles |
+| 32px | Chart card (`.chart-card`) |
+| 28px | Value cards (`.value-card`) |
 | 4px | SVG chart bars (rx="4") |
-| 0px | Section headlines, grid cells (no rounding) |
+| none | Section headlines, grid cells (no rounding) |
 
 The system has a strong binary: either fully rounded (pills, circles) or square (content blocks). The exception is the chart card (32px) and value cards (28px) — large enough radius to feel "soft" but geometric rather than circular.
 
 ### Pill System
-Pills are the universal label/tag component. Three size variants:
-- **Cover pills**: 44px font, 16px 38px padding — large enough to read as headline elements in the tag cloud
-- **Standard pills** (section labels, legend items): 22–24px font, 10–12px 24–28px padding
-- **Color assignments** alternate: burgundy-bg/pink-text and butter-bg/burgundy-text on cover; burgundy/cream or lime/ink on closer
+Pills (`.pill`) are the universal label/tag component. Their padding is in em, so a pill grows with its type. Two size variants:
+- **Cover pills**: `--size-subtitle` (44px) type — large enough to read as headline elements in the tag cloud
+- **Standard pills** (section labels, legend items): `--size-label` (26px) type
+- **Color assignments** alternate: burgundy-bg/pink-text (the default) and butter-bg/burgundy-text (`.pill.butter`) on cover; butter on a burgundy closer
 
 ### SVG Chart (Slide 6)
 The inline SVG chart at 720×380 viewBox combines four series types deliberately to demonstrate the range of a single chart surface:
@@ -493,7 +430,7 @@ The inline SVG chart at 720×380 viewBox combines four series types deliberately
 - **Connected circle series** (Series B): Butter circles (r=8) with burgundy stroke/fill on a burgundy line at weight 3
 - **Dotted line** (Series D): Burgundy dashed stroke (stroke-dasharray="2 10", stroke-linecap="round") at 60% opacity
 
-Y-axis labels are JetBrains Mono 24px at 60% opacity, left-aligned to x=0.
+Y-axis labels are JetBrains Mono at `--size-label` (26px) at 60% opacity, left-aligned to x=0.
 
 ## Do's and Don'ts
 
@@ -504,7 +441,7 @@ Y-axis labels are JetBrains Mono 24px at 60% opacity, left-aligned to x=0.
 - Give all label text (JetBrains Mono) positive letter-spacing between 0.10em and 0.18em. Monospace without tracking reads as code, not editorial.
 - Alternate surface colors across the two-column split slides. One side is always butter, the other always burgundy.
 - Keep body text in Bricolage Grotesque at weights 400 (text) and 500–600 (emphasized labels). The weight axis is the tonal dial.
-- Use pills at multiple sizes — the pill is the universal tag and its size signals context: 44px for headline-level categorization, 22–24px for utility labels.
+- Use pills at multiple sizes — the pill is the universal tag and its size signals context: `--size-subtitle` (44px) for headline-level categorization, `--size-label` (26px) for utility labels.
 - Section markers follow the pattern `§ NN — Title` in JetBrains Mono — every slide opens with this convention.
 
 ### Don't
@@ -519,17 +456,7 @@ Y-axis labels are JetBrains Mono 24px at 60% opacity, left-aligned to x=0.
 
 ## Responsive Behavior
 
-This template is designed **exclusively for 1920x1080 presentation display**. The `deck-stage` web component handles viewport scaling via CSS transforms; the 1920x1080 canvas scales proportionally to any screen without layout changes.
-
-### Presenter Behavior
-- Slide advancement via keyboard or presentation clicker (handled by `deck-stage.js`).
-- No hover states are defined.
-- No interactive elements.
-
-### Print / Export
-- At 96dpi, 1920x1080 maps to a 20x11.25 inch frame.
-- The stat figure at 540px renders at ~405pt — suitable for large-format print.
-- The three-color palette is print-safe; burgundy is a deep PMS-range wine tone, butter is a warm yellow, pink is a muted blush — all reproduce well in CMYK offset.
+The deck stage scales, navigates and prints the slides; draw none of this. The three-color palette is print-safe; burgundy is a deep PMS-range wine tone, butter is a warm yellow, pink is a muted blush — all reproduce well in CMYK offset.
 
 ## CJK & International Content
 
@@ -537,11 +464,11 @@ This template is designed **exclusively for 1920x1080 presentation display**. Th
 
 | Role | Chinese Face | Weight | Why |
 |---|---|---|---|
-| Display wordmark / closer / stat (300–540px) | 站酷小薇体 ZCOOL XiaoWei | 400 | A literary decorative serif with the same expressive personality as Bricolage Grotesque + Instrument Serif italic at extreme scale |
-| Section headlines (76–84px) | 思源黑体 Noto Sans SC | 700 | The grotesque equivalent in CJK — carries the Bricolage Grotesque structural weight |
-| Chapter numerals / quote marks / years (200–240px) | 霞鹜文楷 LXGW WenKai | 400 | Hand-set warmth that matches Instrument Serif's expressive accent role |
-| Body paragraph (24–28px) | 思源宋体 Noto Serif SC | 400 | Mincho body voice; literary register |
-| Lede / quote-heading (56px) | 思源黑体 Noto Sans SC | 500–600 | Matches Bricolage Grotesque weight 500/600 |
+| Display wordmark / closer / stat (`--size-hero`, 300px) | 站酷小薇体 ZCOOL XiaoWei | 400 | A literary decorative serif with the same expressive personality as Bricolage Grotesque + Instrument Serif italic at extreme scale |
+| Section headlines (`--size-title`, 84px) | 思源黑体 Noto Sans SC | 700 | The grotesque equivalent in CJK — carries the Bricolage Grotesque structural weight |
+| Chapter numerals / quote marks / years (`--size-display`, 168px) | 霞鹜文楷 LXGW WenKai | 400 | Hand-set warmth that matches Instrument Serif's expressive accent role |
+| Body paragraph (`--size-body`, 30px) | 思源宋体 Noto Serif SC | 400 | Mincho body voice; literary register |
+| Lede / quote-heading (`--size-subtitle`, 44px) | 思源黑体 Noto Sans SC | 500–600 | Matches Bricolage Grotesque weight 500/600 |
 | Mono label / section marker / footer | 思源黑体 Noto Sans SC | 400–500 | Preserves the JetBrains Mono chrome quality for `§ NN — Title` markers |
 
 ### Mixed-Content Strategy
@@ -566,7 +493,7 @@ h1 em, h2 em, .lede em, .quote-heading em {
 }
 ```
 
-Watch for baseline mismatch at display sizes (300–540px): Bricolage Grotesque at -0.04em to -0.06em tracking sits visually tighter than Noto Sans SC, so a mixed-script wordmark like `INTO 中国` may feel uneven. For hero / wordmark moments, prefer single-script lines and let the second script live on its own line below.
+Watch for baseline mismatch at display sizes (`--size-hero`, 300px): Bricolage Grotesque at -0.04em to -0.06em tracking sits visually tighter than Noto Sans SC, so a mixed-script wordmark like `INTO 中国` may feel uneven. For hero / wordmark moments, prefer single-script lines and let the second script live on its own line below.
 
 ### Loading
 
@@ -596,31 +523,28 @@ These adjustments apply to **every CJK block** in this system, regardless of siz
 
 Editorial Tri-Tone's literary-magazine voice depends on the typographic contrast between Bricolage Grotesque (structural) and Instrument Serif italic (expressive). In Chinese, that same contrast lives in the **思源黑体 ↔ 站酷小薇体** pairing — a clean grotesque set against a literary decorative serif. The em-rule inside headlines should switch from 思源黑体 to **站酷小薇体** specifically (not 霞鹜文楷, which is warmer but less "literary-decorative"); this preserves the typographic mix that defines the system.
 
-For the system's signature display moments — the 300px wordmark, the 540px stat figure, the 240px chapter numeral — Chinese is at its loudest. Reach for **站酷小薇体** when the moment is decorative (a chapter ordinal "第一章" rendered in literary serif) and **思源黑体 weight 700** when the moment is structural (a section headline like "我们的方法"). The 200px quote-mark glyph is harder in Chinese — Chinese quotation marks (「」) don't carry the same decorative weight as Latin 'curly quotes', so consider rendering the entire quote moment in the Latin glyph (using the `Instrument Serif` face on the punctuation character itself) and let the body text below switch to 思源宋体.
+For the system's signature display moments — the 300px wordmark and stat figure, the 168px chapter numeral — Chinese is at its loudest. Reach for **站酷小薇体** when the moment is decorative (a chapter ordinal "第一章" rendered in literary serif) and **思源黑体 weight 700** when the moment is structural (a section headline like "我们的方法"). The 168px quote-mark glyph is harder in Chinese — Chinese quotation marks (「」) don't carry the same decorative weight as Latin 'curly quotes', so consider rendering the entire quote moment in the Latin glyph (using the `Instrument Serif` face on the punctuation character itself) and let the body text below switch to 思源宋体.
 
 The section marker convention `§ NN — Title` works in Chinese: `§ 02 — 我们的承诺`. Keep the section sign and the numeral in JetBrains Mono / Noto Sans SC; the title text can switch to 思源黑体 weight 400 with 0.05em tracking to preserve the chrome quality.
 
 ### Known CJK Gap
 
-ZCOOL XiaoWei is the right aesthetic match for the em-switch role, but it ships as **weight 400 only with no italic cut**. Chinese has no italic concept (slanted Han glyphs read as broken, not emphasized), so the lack of italic is fine — but the visual softness contrast that Instrument Serif italic provides in Latin (a slanted, more flowing letterform) cannot be exactly replicated in Chinese. The decorative-terminal serif quality of ZCOOL XiaoWei provides the closest equivalent, but the contrast against 思源黑体 is **face-based, not slant-based**. Decks with heavy reliance on the em-rule should test the visual rhythm in Chinese before committing — if the contrast feels muted, increase the em-portion font-size by 4–8px to compensate.
+ZCOOL XiaoWei is the right aesthetic match for the em-switch role, but it ships as **weight 400 only with no italic cut**. Chinese has no italic concept (slanted Han glyphs read as broken, not emphasized), so the lack of italic is fine — but the visual softness contrast that Instrument Serif italic provides in Latin (a slanted, more flowing letterform) cannot be exactly replicated in Chinese. The decorative-terminal serif quality of ZCOOL XiaoWei provides the closest equivalent, but the contrast against 思源黑体 is **face-based, not slant-based**. Decks with heavy reliance on the em-rule should test the visual rhythm in Chinese before committing — if the contrast feels muted, increase the em-portion font-size slightly to compensate.
 
 ## Iteration Guide
 
 1. Section labels always use the `§ NN — Title` convention in JetBrains Mono with `{typography.label}` tracking.
 2. Every headline with an em/italic moment uses `<em>` to trigger Instrument Serif. Never use `font-style: italic` on Bricolage Grotesque directly.
-3. Value card alternation: odd-numbered cards (c1, c3, c5, c7) are dark (burgundy/butter); even-numbered (c2, c4, c6, c8) are light (butter/burgundy).
+3. Value card alternation: odd-numbered cards (c1, c3, c5, c7) are dark (`.value-card.value-card-dark`, burgundy/butter); even-numbered (c2, c4, c6, c8) are light (`.value-card.value-card-light`, butter/burgundy).
 4. New dark-surface sections use `rgba(246,237,220,0.25)` for dividers — not `{colors.butter}` at full opacity.
 5. New pills follow the existing alternation: burgundy-bg/pink-text and butter-bg/burgundy-text for variety in clusters.
 6. Adding a chart series: use the four established visual encodings (area, bars, circles, dotted line) before inventing a new one.
 7. All section backgrounds must be one of the three palette colors — never mix (no half-pink half-butter).
-8. Footer chrome is shared across all slides: `position:absolute; left:64px; right:64px; bottom:36px; font-family:JetBrains Mono; font-size:16px; opacity:0.75`.
+8. Footer chrome is shared across all slides: the base's `.slide-foot` row in JetBrains Mono at `--size-caption` (26px), in `--ink-muted`.
 
 ## Known Gaps
 
-- The `deck-stage.js` script is an external dependency not documented here.
-- The footer dot-row progress indicator (`.footer .dotrow`) is rendered in the HTML but the dots are all styled with class "on" or left as inactive — a presenter would need to update slide state dynamically.
 - The SVG chart uses hardcoded paths, coordinates, and placeholder values — no data-binding layer exists.
 - The breakdown bars in slide 4 use inline `width: XX%` as a style — percentages must be set manually.
-- The timeline stop dots (`.stop .dot`) have `display: none` — they are styled but not visible. A presenter populating this slide would enable them via CSS.
 - Instrument Serif italic is loaded as a font variant but is not explicitly called with `font-style: italic` in every context — in some cases the browser selects it from the variable font's italic axis automatically based on surrounding context.
 - Color swatch circles on slide 4 reference `--terracotta` and `--sky`, which resolve identically to `--butter` and `--pink` — the visual distinction exists only semantically in the source, not visually.

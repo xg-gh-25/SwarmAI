@@ -10,7 +10,7 @@ Use this small file for title-slide previews only. For final deck generation, re
 ## Selection Metadata
 
 - Slug: `cartesian`
-- Tagline: Quiet warm-neutral palette with classical Playfair serifs; tasteful and unhurried.
+- Tagline: Quiet warm-neutral palette with classical Playfair Display serifs; tasteful and unhurried.
 - Mood: quiet, considered, elegant, warm-minimal
 - Tone: classical, literary, restrained, confident-quiet
 - Formality: high

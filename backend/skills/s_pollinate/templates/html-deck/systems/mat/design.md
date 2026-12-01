@@ -83,52 +83,40 @@ typography:
 
 
 components:
-  kicker:
+  eyebrow:
     fontFamily: "{typography.label.fontFamily}"
     letterSpacing: 0.12em
     textTransform: uppercase
     color: "{colors.accent-orange}"
+    description: "The kicker: a mono uppercase label in warm orange above a headline."
   rule:
     width: 32px
     height: 1px
     background: "{colors.accent-orange}"
-  bullet-marker:
+  bullet-list:
     content: "—"
     color: "{colors.accent-orange}"
     fontFamily: "{typography.label.fontFamily}"
-    description: "Em-dash prefix in warm orange; emerges in mono face. The system's standard list mark; never a bullet, never a checkmark."
+    description: "On the <ul>: an em-dash prefix in warm orange, set in the mono face. The system's standard list mark; never a bullet, never a checkmark."
   info-card:
     background: "{colors.bg-cream}"
     color: "{colors.ink-dark}"
-    padding: "{spacing.gap-md} calc({spacing.pad-x} * 0.8)"
+    padding: "30px calc(var(--pad-x) * 0.8)"
     description: "Cream inset box embedded on a dark green field. The signature material-contrast component; carries a heading and a body block, no border, no shadow."
   chrome-band:
     borderBottom: "1px solid {colors.border-on-dark}"
-    paddingBottom: "{spacing.gap-sm}"
+    paddingBottom: "16px"
     description: "Label-pair on top of a 1px rule; suppressed on cover/quote/end slide types."
   foot-band:
     borderTop: "1px solid {colors.border-on-dark}"
-    paddingTop: "{spacing.gap-sm}"
+    paddingTop: "16px"
     description: "Label-pair under a 1px rule; mirrors the chrome band."
   stat-cell:
     borderRight: "1px solid {colors.border-on-dark}"
-    padding: "{spacing.gap-md} {spacing.pad-x} {spacing.gap-md} 0"
+    padding: "30px 32px"
     description: "A vertically-divided cell containing a large numerical value (with optional inline orange-emphasis em-span) and a one-line label. Last cell has no right border."
-  bar-fill:
-    width: "100%"
-    background: "{colors.ink-cream-3}"
-    description: "Vertical bar in muted cream; gets the orange accent (.accent variant) when it's the highlighted data point."
-  compare-divider:
-    width: 1px
-    background: "{colors.border-on-dark}"
-    description: "A 1px-wide vertical column (not a border) used to split a before/after comparison; subtle, not loud."
-  image-placeholder:
-    background: "rgba(240, 232, 210, 0.06)"
-    border: "1px solid {colors.border-on-dark}"
-    color: "{colors.ink-cream-3}"
-    description: "Hairline-bordered void with centered mono label until photography is available."
   atmospheric-glow:
-    selector: ".slide.dark::before"
+    selector: "section.atmospheric-glow::before"
     position: "bottom-right ellipse, 55% wide × 70% tall"
     gradient: "radial-gradient(ellipse at 70% 80%, rgba(122, 78, 36, 0.28) 0%, rgba(80, 50, 20, 0.14) 40%, transparent 70%)"
     description: "The wood-brown atmospheric glow that lives on every dark slide via ::before. Non-optional on dark surfaces; defines the warmth of the system."
@@ -143,9 +131,8 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+The rest of this document describes the source template the system was drawn from. Every
+size in this document is a stage pixel the Theme CSS sets. Navigation, slide transitions, progress bars,
 nav buttons and keyboard hints it describes belong to that source template: the deck stage
 navigates, so do not draw them on slides. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
@@ -213,6 +200,18 @@ deck-stage .info-card { display: flex; flex-direction: column; gap: 30px; paddin
 deck-stage .chrome-band, deck-stage .foot-band { display: flex; justify-content: space-between; align-items: baseline; font-family: var(--font-label); font-size: var(--size-label); text-transform: var(--label-transform); letter-spacing: var(--label-tracking); color: var(--ink-muted); }
 deck-stage .chrome-band { padding-bottom: 16px; border-bottom: 1px solid var(--rule); }
 deck-stage .foot-band { padding-top: 16px; border-top: 1px solid var(--rule); }
+/* the 32px orange accent rule between a kicker and a headline */
+/* <em> is an upright orange accent: a unit suffix in a stat, a word in a quote attribution */
+deck-stage em { font-style: normal; color: var(--accent); }
+deck-stage .rule { width: 32px; height: 1px; background-color: var(--accent); }
+/* on the <ul>: class="bullet-list", an orange mono em-dash before each item */
+deck-stage .bullet-list { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 16px; }
+deck-stage .bullet-list > li { display: grid; grid-template-columns: 1.4em 1fr; }
+deck-stage .bullet-list > li::before { content: "\2014"; font-family: var(--font-label); color: var(--accent); }
+/* a row of stat cells: a .stat value over a muted label, split by hairlines */
+deck-stage .stat-cell { display: flex; flex-direction: column; gap: 16px; padding: 30px 32px; border-right: 1px solid var(--rule); }
+deck-stage .stat-cell:first-child { padding-left: 0; }
+deck-stage .stat-cell:last-child { border-right: 0; }
 ```
 
 
@@ -224,9 +223,9 @@ The typeface stack is a deliberate three-voice pairing. **Bricolage Grotesque** 
 
 The palette is intentionally narrow. **Dark forest green** is the dominant surface (`{colors.bg-dark}`), with a slightly lighter alternate available for layered regions. **Warm cream** is the primary text color on dark and the secondary surface color when a slide flips light. **Warm orange** (`{colors.accent-orange}`) is the single accent — it appears only as small inline marks: kicker text, bullet em-dashes, the `<em>` inside a stat numeral, the opening quote glyph, the single highlighted bar in a chart. Orange is never a background and never a large headline color; it's the structural emphasis dot of the system.
 
-Depth is minimal and atmospheric, not stacked. There are no drop shadows. There are no rounded corners on any structural element. The only depth signal is the wood-brown radial glow that sits behind every dark slide via a `::before` pseudo-element. Region separation comes from **thin 1px hairline rules** in low-opacity cream — for chrome bands, foot bands, stat cell dividers, compare panel splits, and chart baselines. Nothing about this system is loud.
+Depth is minimal and atmospheric, not stacked. There are no drop shadows. There are no rounded corners on any structural element. The only depth signal is the wood-brown radial glow that sits behind every dark slide (the class `atmospheric-glow` on the section). Region separation comes from **thin 1px hairline rules** in low-opacity cream — for chrome bands, foot bands, stat cell dividers, compare panel splits, and chart baselines. Nothing about this system is loud.
 
-**Density philosophy: medium-sparse.** Mat reads as elegant when the slide breathes — generous left and right padding (`{spacing.pad-x}` at 5.5vw), one main typographic moment, and one secondary block of supporting copy. Cramming three columns of bullets onto a slide breaks the system; the warm green field needs negative space to do its atmospheric work. The exception is the stats and compare slide types, where a clean three-up or two-up arrangement of restrained cells is correct. A slide with a single headline and one paragraph of lead copy is right in this system's lane. A slide that fills 80% of its area with type is fighting the design.
+**Density philosophy: medium-sparse.** Mat reads as elegant when the slide breathes — generous left and right padding (`--pad-x`, 120px), one main typographic moment, and one secondary block of supporting copy. Cramming three columns of bullets onto a slide breaks the system; the warm green field needs negative space to do its atmospheric work. The exception is the stats and compare slide types, where a clean three-up or two-up arrangement of restrained cells is correct. A slide with a single headline and one paragraph of lead copy is right in this system's lane. A slide that fills 80% of its area with type is fighting the design.
 
 **Key Characteristics:**
 - Dark forest green canvas (`{colors.bg-dark}`) with a warm wood-brown radial glow (`{components.atmospheric-glow}`) anchored to the bottom-right corner of every dark slide.
@@ -245,7 +244,7 @@ Depth is minimal and atmospheric, not stacked. There are no drop shadows. There 
 - **Dark Forest Green** (`{colors.bg-dark}` — #232E26): The dominant environment. Default background for every slide unless a deliberate light-slide variant is chosen. The green is muted enough that cream type sits on it without vibration.
 - **Slightly Lighter Green** (`{colors.bg-dark-alt}` — #2E3D30): A tonal step-up reserved for layered or recessed surfaces within a dark slide. Available but used sparingly.
 - **Warm Cream** (`{colors.bg-cream}` — #EDE6D0): The light-slide background and the fill color of the info-card inset. Reads as warm paper, not white — the warmth is essential to the system's material identity.
-- **Deeper Cream** (`{colors.bg-cream-alt}` — #E4DAC4): A secondary cream tone for image placeholders on light slides.
+- **Deeper Cream** (`{colors.bg-cream-alt}` — #E4DAC4): A secondary cream tone for a second region on light slides.
 - **Cream Ink** (`{colors.ink-cream}` — #F0E8D2): Primary text color on every dark surface. Slightly warmer than the background cream — chosen so headlines feel like they're carved into the green rather than printed on it.
 - **Cream Ink at 58% / 30%** (`{colors.ink-cream-2}`, `{colors.ink-cream-3}`): Secondary and tertiary text on dark. Used for muted lead copy and barely-there metadata respectively.
 - **Dark Ink** (`{colors.ink-dark}` — #1E2820): Primary text color on cream surfaces (info-card body, light slide). A very dark forest green, never pure black.
@@ -258,7 +257,7 @@ Depth is minimal and atmospheric, not stacked. There are no drop shadows. There 
 - **Default surface background**: `{colors.bg-dark}` (forest green). The system is dark-default; cream slides are an intentional tonal break, not a routine choice.
 - **Default headline color on dark**: `{colors.ink-cream}`. Headlines never appear in orange.
 - **Default headline color on cream**: `{colors.ink-dark}`.
-- **Default body text color on dark**: `{colors.ink-cream-2}` (the 58% cream — the `.muted` helper).
+- **Default body text color on dark**: `{colors.ink-cream-2}` (the 58% cream, `--ink-muted`).
 - **Default body text color on cream**: `{colors.ink-dark-2}`.
 - **Default border / divider color**: `{colors.border-on-dark}` on dark; `{colors.border-on-cream}` on cream. Always 1px, never thicker.
 - **Default kicker color**: `{colors.accent-orange}`. The kicker is the system's eyebrow label and is the most consistent place orange shows up.
@@ -281,24 +280,24 @@ Italics are not used for typographic decoration in this system. The `<em>` tag i
 
 | Token | Size | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.display}` | 12vw | Bricolage Grotesque | 800 | Cover or opening hero display — massive, line-broken into 1–2 words per line |
-| `{typography.h1}` | 7vw | Bricolage Grotesque | 800 | Chapter-opening or closing headline |
-| `{typography.h2}` | 4vw | Bricolage Grotesque | 700 | Primary content-slide headline |
-| `{typography.stat-value}` | 5.5vw | Bricolage Grotesque | 800 | Large numerical figure inside a stat cell |
-| `{typography.quote-mark}` | 8vw | Bricolage Grotesque | 800 | Decorative opening quotation glyph in warm orange |
-| `{typography.quote-text}` | 3.4vw | Bricolage Grotesque | 600 | Pull-quote body text |
-| `{typography.h3}` | 2.4vw | Bricolage Grotesque | 600 | Sub-headline or region heading |
-| `{typography.lead}` | 1.5vw | DM Sans | 400 | Lead paragraph or large bullet item |
-| `{typography.body}` | 1.05vw | DM Sans | 400 | Body paragraph and info-card body |
-| `{typography.caption}` | 0.82vw | DM Sans | 400 | Image caption, tagline, fine print |
-| `{typography.label}` | 0.7vw | DM Mono | 400 | Kicker, chrome tag, footer label, metadata, chart label |
+| `{typography.display}` | `--size-hero` (200px) | Bricolage Grotesque | 800 | Cover or opening hero display — massive, line-broken into 1–2 words per line |
+| `{typography.h1}` | `--size-display` (160px) | Bricolage Grotesque | 800 | Chapter-opening or closing headline |
+| `{typography.h2}` | `--size-title` (88px) | Bricolage Grotesque | 700 | Primary content-slide headline |
+| `{typography.stat-value}` | `--size-hero` (200px) | Bricolage Grotesque | 800 | Large numerical figure inside a stat cell (`.stat`) |
+| `{typography.quote-mark}` | `--size-display` (160px) | Bricolage Grotesque | 800 | Decorative opening quotation glyph in warm orange |
+| `{typography.quote-text}` | the quote layout's size (1.45 × `--size-subtitle`) | Bricolage Grotesque | 600 | Pull-quote body text |
+| `{typography.h3}` | `--size-subtitle` (40px) | Bricolage Grotesque | 600 | Sub-headline or region heading |
+| `{typography.lead}` | `--size-subtitle` (40px) | DM Sans | 400 | Lead paragraph (`.lead`) or large bullet item |
+| `{typography.body}` | `--size-body` (30px) | DM Sans | 400 | Body paragraph and info-card body |
+| `{typography.caption}` | `--size-caption` (24px) | DM Sans | 400 | Image caption, tagline, fine print |
+| `{typography.label}` | `--size-label` (24px) | DM Mono | 400 | Kicker, chrome tag, footer label, metadata, chart label |
 
 ### Defaults
 
-- **Default primary section headline**: `{typography.h2}` (4vw).
-- **Default opening or cover display**: `{typography.display}` (12vw) on a cover; `{typography.h1}` (7vw) on a chapter or closing moment.
-- **Default body paragraph size**: `{typography.body}` (1.05vw). Reach for `{typography.lead}` (1.5vw) when the paragraph is the single supporting block under a large headline.
-- **Default label / kicker size**: `{typography.label}` (0.7vw).
+- **Default primary section headline**: `--size-title` (88px).
+- **Default opening or cover display**: `--size-hero` (200px) on a cover; `--size-display` (160px) on a chapter or closing moment.
+- **Default body paragraph size**: `--size-body` (30px). Reach for the lead size, `--size-subtitle` (40px), when the paragraph is the single supporting block under a large headline.
+- **Default label / kicker size**: `--size-label` (24px).
 - **Default weight for any display element**: 700 (h2) or 800 (display, h1, stat-value).
 - **Default weight for body**: 400.
 - **Default headline letter-spacing**: negative — display at -0.03em, h1 at -0.025em, h2 at -0.02em. The negative tracking is essential.
@@ -327,33 +326,28 @@ Italics are not used. Underline is not used. The only emphasis mechanism inside 
 
 ### Canvas System
 
-Mat is **viewport-fluid by design**. All sizes use `vw` and `vh` units so the layout scales linearly with the viewport. The slide container is `100vw × 100vh` and the deck is a horizontal flex strip that translates left/right by full viewport widths. There is no fixed canvas dimension; the same composition renders correctly on any 16:9-ish viewport.
+Mat is drawn on the fixed 1920×1080 deck stage.
 
-### Padding and Gap Scale
+### Padding and Gap
 
 | Token | Value | Use |
 |---|---|---|
-| `{spacing.pad-x}` | 5.5vw | Slide horizontal padding; the breathing room on left and right edges |
-| `{spacing.pad-y}` | 5.5vh | Slide vertical padding |
-| `{spacing.gap-lg}` | 4.5vh | Between major content sections |
-| `{spacing.gap-md}` | 2.8vh | Between related elements (headline → lead, stat → label) |
-| `{spacing.gap-sm}` | 1.4vh | Between tightly related elements (label pair in chrome band) |
+| `--pad-x` | 120px | Slide horizontal padding; the breathing room on left and right edges |
+| `--pad-y` | 96px | Slide vertical padding |
+| `--gap` | 32px | Between a slide's blocks (headline → lead, stat → label) |
+| band padding | 16px | Between a chrome or foot band's labels and its rule |
 
-The horizontal padding is generous — content occupies roughly the middle 89% of the viewport. Pushing content closer to the edges breaks the system's editorial spaciousness.
+The horizontal padding is generous — content keeps 120px clear at each side. Pushing content closer to the edges breaks the system's editorial spaciousness.
 
 ### Chrome Frame
 
 Most slide types carry a **chrome band** (`{components.chrome-band}`) at the top and a **foot band** (`{components.foot-band}`) at the bottom. Each is a `flex space-between` row of two DM Mono labels (typically a section name on the left and a slide-position or section number on the right) separated from the body by a 1px hairline rule. Cover, quote, and end-style slides suppress both bands entirely — those moments are chromeless by convention.
 
-### Navigation Chrome
-
-A row of nav-dots is fixed center-bottom (5px circles in low-opacity white) and a slide counter sits bottom-right (10px DM Mono in `rgba(255,255,255,0.25)`, the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker). These are presentation chrome, not part of the design language proper — they're consistent across all template families in this library.
-
 ## Depth and Elevation
 
 ### Atmospheric Glow (Primary Depth Mechanism)
 
-The system's only depth treatment is the **bottom-right wood-brown radial glow** that lives on every dark slide via `::before`. The pseudo-element occupies 55% width × 70% height anchored to the bottom-right corner, with a radial gradient from `rgba(122,78,36,0.28)` to `rgba(80,50,20,0.14)` to transparent. The glow sits at `z-index: 0`; all slide content sits at `z-index: 1`. This is the depth — there are no drop shadows, no elevation cards, no glow effects on text.
+The system's only depth treatment is the **bottom-right wood-brown radial glow** that lives on every dark slide (`<section class="atmospheric-glow">`, drawn by its `::before`). The pseudo-element occupies 55% width × 70% height anchored to the bottom-right corner, with a radial gradient from `rgba(122,78,36,0.28)` to `rgba(80,50,20,0.14)` to transparent. The glow sits behind the content (`z-index: -1` inside the isolated section). This is the depth — there are no drop shadows, no elevation cards, no glow effects on text.
 
 ### Hairline Rules (Structural Separation)
 
@@ -369,33 +363,30 @@ There are no `box-shadow` declarations on any structural element. The info-card 
 
 | Value | Use |
 |---|---|
-| 0px | Every structural element — info-card, image placeholders, stat cells, compare panels, bars |
-| 50% | Nav-dot circles only |
+| none | Every structural element — info-card, stat cells, compare panels, bars |
 
-The system has **no rounded corners** on any composed content. Cards, panels, and image frames are all strict rectangles. The only round shapes are the navigation UI dots.
+The system has **no rounded corners** on any composed content. Cards, panels, and image frames are all strict rectangles.
 
 ### Border Weights
 
-- **1px solid hairline** — the universal structural border. Used for chrome bands, foot bands, stat cell dividers, compare panel splits, chart baselines, and image placeholder outlines. Color is `{colors.border-on-dark}` on dark surfaces and `{colors.border-on-cream}` on cream.
-- No other border weights exist. A 2px border breaks the system; a 3px border belongs to a different design family.
+- **1px solid hairline** — the universal structural border. Used for chrome bands, foot bands, stat cell dividers, compare panel splits, and chart baselines. Color is `{colors.border-on-dark}` on dark surfaces and `{colors.border-on-cream}` on cream.
+- No other border weights exist. A heavier border breaks the system and belongs to a different design family.
 
 ### Decorative Element Types
 
-**Kicker** — A small DM Mono uppercase tag in warm orange with 0.12em positive tracking, placed above a headline as an eyebrow label. The most consistent appearance of orange in the system. Typically 0.7vw size.
+**Kicker** (`{components.eyebrow}`) — A small DM Mono uppercase tag in warm orange with 0.12em positive tracking, placed above a headline as an eyebrow label. The most consistent appearance of orange in the system. Set at `--size-label` (24px).
 
-**Rule** — A 32px-wide × 1px-tall horizontal accent line in warm orange. Used as a small underline-style separator between a kicker and a headline, or beneath a chapter number. Decorative, not structural.
+**Rule** (`{components.rule}`) — A 32px-wide × 1px-tall horizontal accent line in warm orange. Used as a small underline-style separator between a kicker and a headline, or beneath a chapter number. Decorative, not structural.
 
-**Bullet em-dash** — The list marker for every bullet list. Renders as `—` in DM Mono colored warm orange, prepended to the list item via the marker column of a CSS grid (`grid-template-columns: 1.4em 1fr`). The bullet voice of the system.
+**Bullet em-dash** (`{components.bullet-list}`) — The list marker for every bullet list. Renders as `—` in DM Mono colored warm orange, prepended to the list item via the marker column of a CSS grid (`grid-template-columns: 1.4em 1fr`). The bullet voice of the system.
 
 **Info-card** — A cream inset rectangle (`{components.info-card}`) placed on a dark slide. Carries a heading (h3-scale, dark ink) and a body block (body-scale, muted dark ink). The single most distinctive component in the system — used to puncture the green field with a piece of warm paper. Has no border, no shadow, no rounded corners; the tonal jump alone defines the edge.
 
-**Stat cell** — A vertically-divided cell containing a large numerical value (`{typography.stat-value}`) above a one-line label (`{typography.body}` in muted cream). Cells line up in groups of three with a 1px right border separating each (last cell has no right border). The numerical value supports an inline `<em>` in orange for unit suffixes (e.g., the suffix in `4.7k`).
+**Stat cell** (`{components.stat-cell}`) — A vertically-divided cell containing a large numerical value (`.stat`, at `--size-hero` 200px) above a one-line label (`{typography.body}` in muted cream). Cells line up in groups of three with a 1px right border separating each (last cell has no right border). The numerical value supports an inline `<em>` in orange for unit suffixes (e.g., the suffix in `4.7k`).
 
 **Quote mark** — An oversized opening quotation glyph at `{typography.quote-mark}` size in warm orange. Sits above the quote text as a typographic ornament. Used only inside the quote slide type.
 
-**Compare divider** — A 1px-wide vertical CSS column (not a border) between two side-by-side panels. Subtle by design — the contrast between the two panels does the visual work, not the divider.
-
-**Image placeholder** — A void rectangle with a 1px hairline border, 6% cream background, and centered DM Mono label reading the placeholder name. Used until real photography is dropped in. The placeholder color is intentionally close to the background — image regions should not announce themselves.
+**Compare split** — Two side-by-side panels split by a 1px hairline in the rule colour (a right border on the first panel). Subtle by design — the contrast between the two panels does the visual work, not the divider.
 
 ## Do's and Don'ts
 
@@ -415,7 +406,7 @@ The system has **no rounded corners** on any composed content. Cards, panels, an
 - Don't uppercase any Bricolage display, h1, h2, or h3 text. Display type is always mixed case. Uppercase is exclusively for DM Mono labels.
 - Don't introduce a second accent color. The system has one accent (warm orange) and it cannot share that role.
 - Don't add drop shadows, blur shadows, or elevation effects on any component. Depth is the atmospheric glow only.
-- Don't round any corner on a structural element. Cards, panels, image frames, bars — all strict rectangles. Only the nav-dot circles are round.
+- Don't round any corner on a structural element. Cards, panels, image frames, bars — all strict rectangles.
 - Don't fill a slide with three columns of bullets or stack five regions vertically. Mat reads as broken when crowded.
 - Don't use orange as a background fill. Orange is inline-only.
 - Don't use a serif face anywhere. There is no serif in this system; the rounded grotesque carries every editorial moment.
@@ -425,18 +416,7 @@ The system has **no rounded corners** on any composed content. Cards, panels, an
 
 ## Responsive Behavior
 
-Mat targets a fluid `100vw × 100vh` viewport and uses `vw`/`vh` units for every typographic size, padding, and gap. The same composition renders correctly across 1280×720, 1920×1080, and 2560×1440 displays without breakpoints. Because all sizes are viewport-relative, content scales linearly — at wider viewports, both text and padding grow proportionally, so the visual density stays constant.
-
-### Presenter Behavior
-- Arrow Right / Arrow Down / Space advance to the next slide.
-- Arrow Left / Arrow Up move back.
-- Home jumps to the first slide; End jumps to the last.
-- Touch swipe (horizontal) advances or reverses on mobile.
-- Mouse wheel advances with a 1000ms debounce to prevent accidental multi-skip.
-- Slides translate horizontally as a single flex strip with a 0s transition (the deck is configured for instant navigation, not animated transitions — the `--dur-slide` token is set to `0s`).
-
-### Print Behavior
-The template does not declare a `@media print` rule. To produce a PDF, use the browser's screenshot or printing tool; multi-slide PDF export requires manually triggering each slide.
+The deck stage scales, navigates and prints the slides; draw none of this.
 
 ## CJK & International Content
 
@@ -444,11 +424,11 @@ The template does not declare a `@media print` rule. To produce a PDF, use the b
 
 | Role | Chinese Face | Weight | Why |
 |---|---|---|---|
-| Display / h1 / h2 / h3 / stat-value (Bricolage roles, 2.4–12vw) | 思源宋体 Noto Serif SC | 700 | Mincho heavy weight provides the structural mass that Bricolage 700–800 provides in Latin, while preserving the warm material register |
-| Quote text / quote mark (3.4vw / 8vw) | 思源宋体 Noto Serif SC | 600–700 | Same Mincho voice for editorial moments |
-| Lead / body / caption (DM Sans roles, 0.82–1.5vw) | 思源宋体 Noto Serif SC | 400 | Mincho body voice — calm and material; pairs with the wood-glow warmth |
+| Display / h1 / h2 / h3 / stat-value (Bricolage roles, `--size-subtitle` 40px to `--size-hero` 200px) | 思源宋体 Noto Serif SC | 700 | Mincho heavy weight provides the structural mass that Bricolage 700–800 provides in Latin, while preserving the warm material register |
+| Quote text / quote mark (160px mark) | 思源宋体 Noto Serif SC | 600–700 | Same Mincho voice for editorial moments |
+| Lead / body / caption (DM Sans roles, `--size-caption` 24px to `--size-subtitle` 40px) | 思源宋体 Noto Serif SC | 400 | Mincho body voice — calm and material; pairs with the wood-glow warmth |
 | Info-card body / heading | 思源宋体 Noto Serif SC | 400 / 600 | Maintains the warm-paper-on-green contrast in Chinese |
-| Label / kicker / chrome / footer (DM Mono roles, 0.7vw) | 思源宋体 Noto Serif SC | 500 with 0.05em letter-spacing | Replaces DM Mono — Chinese has no monospace tradition that reads as editorial chrome |
+| Label / kicker / chrome / footer (DM Mono roles, `--size-label` 24px) | 思源宋体 Noto Serif SC | 500 with 0.05em letter-spacing | Replaces DM Mono — Chinese has no monospace tradition that reads as editorial chrome |
 
 ### Mixed-Content Strategy
 
@@ -511,16 +491,13 @@ The Bricolage Grotesque "heavy, rounded grotesque with mechanical character" is 
 4. Any new label, eyebrow, tag, or metadata text uses DM Mono uppercase with 0.12em tracking. Mono in mixed case does not exist here.
 5. Any new bullet list uses the em-dash prefix in DM Mono colored warm orange. The marker face and color are non-negotiable.
 6. Any new accent moment (a highlighted number, an emphasis word, a kicker) uses warm orange. Don't introduce a second accent.
-7. Any new dark slide carries the atmospheric glow on `::before`. If you make a custom slide layout, replicate the pseudo-element or the slide will read flat.
+7. Any new dark slide carries the atmospheric glow: put the class `atmospheric-glow` on its section, or the slide will read flat.
 8. If a slide needs a piece of warm paper to anchor it (a CTA, a summary, an attribution block), use the info-card. Don't invent a parallel card pattern.
 9. Tonal break slides (cream backgrounds) are used once per deck for emphasis, not as a routine alternative to dark. The system reads as dark-default.
 
 ## Known Gaps
 
-- The `--c-bg-dark-alt` (#2E3D30) variable is defined for a slightly lighter green surface but is not actively used in any selector. It's reserved for future layered-region work.
-- The atmospheric glow is hardcoded to the bottom-right corner via the `::before` pseudo-element. Repositioning it requires editing the CSS rule directly; there's no token for glow position or intensity.
+- The `--c-bg-dark-alt` (#2E3D30) variable is the slightly lighter green surface; only the card fill uses it. It's reserved for layered-region work.
+- The atmospheric glow is fixed to the bottom-right corner by its `::before` pseudo-element. Repositioning it requires editing the CSS rule directly; there's no token for glow position or intensity.
 - The system loads four Google Fonts (Bricolage Grotesque, DM Sans, DM Mono, Noto Sans SC) — render parity depends on those fonts loading. The CJK fallback stack covers Chinese, but Japanese and Korean glyphs fall back to system serif/sans.
-- The slide-transition duration is set to `0s` (instant). The `--ease-slide` and `--dur-slide` tokens exist for animation but are inert; if a deck needs animated transitions, the duration value must be raised.
 - The vertical bar chart uses inline `style="height: XX%"` declarations on each bar fill. There is no data-binding layer; bar heights must be computed manually.
-- The `.split-center` image region is fixed at 52vh height. Tall portrait imagery may need a layout-level override.
-- Nav dots and slide counter use hardcoded `rgba(255,255,255,...)` values that don't adapt to the cream-slide variant — on cream slides, the white dots read as washed-out.

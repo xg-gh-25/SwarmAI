@@ -10,7 +10,7 @@ Use this small file for title-slide previews only. For final deck generation, re
 ## Selection Metadata
 
 - Slug: `monochrome`
-- Tagline: Ivory ledger paper with all-black type; Lora serif headlines, Jost body, no color at all.
+- Tagline: Ivory ledger paper with all-black type; light Jost headlines and body, Lora italic only for quotes, no color at all.
 - Mood: restrained, literary, archival, ledger
 - Tone: literary, considered, neutral, honest
 - Formality: high

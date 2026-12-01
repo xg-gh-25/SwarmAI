@@ -109,9 +109,6 @@ typography:
 
 spacing:
   slide-pad-default: "96px 120px"
-  slide-pad-narrow: "100px 120px"
-  slide-pad-wide: "100px 140px"
-  slide-pad-statement: "130px 160px"
   grid-gap-cards: 28
   grid-gap-topics: 24
   grid-gap-kpi: 60
@@ -135,7 +132,6 @@ components:
     description: "Vertical card carrying a mono ordinal, a serif title, body paragraph, and a mono marker row separated by a top rule. Background fills: cream-with-green-border, solid green, or solid pink."
     borderRadius: "{spacing.radius-card-step}"
     padding: "40px 32px 32px"
-    minHeight: "470px"
     border: "2.5px solid currentColor-region"
   monogram-circle:
     width: "130px"
@@ -150,31 +146,12 @@ components:
     placement: "top edge of slide"
     layout: "flex space-between, baseline-aligned"
     content: "{components.label} on the left, monogram-circle or counter on the right"
-  footline:
-    position: "absolute"
-    placement: "bottom edge of slide, full-width between slide padding"
-    layout: "flex space-between"
-    typography: "{typography.caption-mono}"
-  meta-dl:
-    description: "Three-column definition list separated by a top rule (2px {colors.green}). Each entry has a mono dt label and a serif dd value."
-    columns: 3
-    gap: "36px"
-    topBorder: "2px solid {colors.green}"
   bar:
     width: "56px"
     borderRadius: "{spacing.radius-bar-top}"
     description: "Vertical chart bar in pink, cream, or green. Value label printed above bar in mono."
-  chart-axis:
-    border: "2px solid currentColor"
-    description: "Y-axis and x-axis use a single 2px rule on the inner edges of the plot region; no full axis box."
-  rule-thin:
-    description: "Hairline 2px rule, used as section separator above kpi rows, summary grids, meta dls. Color follows region (green on cream, pink on green)."
-  legend-swatch:
-    display: "inline-block"
-    width: "26px"
-    height: "26px"
-    borderRadius: "2px"
-    description: "Small filled square preceding a mono legend label. 2px corner radius is the smallest radius in the system."
+  hairline:
+    description: "Hairline 2px rule, used as section separator above kpi rows and summary grids. Color follows region (green on cream, pink on green)."
 ---
 
 ## On the deck stage
@@ -186,9 +163,8 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+The rest of this document describes the source template the system was drawn from. Every
+size in this document is a stage pixel the Theme CSS sets. Navigation, slide transitions, progress bars,
 nav buttons and keyboard hints it describes belong to that source template: the deck stage
 navigates, so do not draw them on slides. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
@@ -247,6 +223,13 @@ deck-stage .figure { font-family: var(--font-display); font-size: var(--size-her
 /* every slide's first child: mono label on one edge, a monogram circle or counter / location on the other */
 deck-stage .topbar { display: flex; justify-content: space-between; align-items: baseline; gap: var(--gap); font-family: var(--font-label); font-size: var(--size-label); font-weight: 500; text-transform: var(--label-transform); letter-spacing: var(--label-tracking); color: var(--accent); }
 deck-stage .monogram-circle { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 130px; height: 130px; border-radius: 50%; border: 2px solid var(--c-pink); font-family: var(--font-label); font-size: var(--size-label); font-weight: 500; letter-spacing: 0.1em; }
+/* agenda tile and process tile: cream-2 with a green border by default; .fill-green / .fill-pink for the solid fills */
+deck-stage .topic-tile { display: flex; flex-direction: column; gap: calc(var(--gap) / 2); padding: 40px 40px 36px; border-radius: 6px; border: 2px solid var(--c-green); background-color: var(--c-cream-2); color: var(--c-green); }
+deck-stage .step-tile { display: flex; flex-direction: column; gap: calc(var(--gap) / 2); padding: 40px 32px 32px; border-radius: 8px; border: 2.5px solid var(--c-green); background-color: var(--c-cream); color: var(--c-green); }
+deck-stage :is(.topic-tile, .step-tile).fill-green { background-color: var(--c-green); border-color: var(--c-green); color: var(--c-pink); }
+deck-stage :is(.topic-tile, .step-tile).fill-pink { background-color: var(--c-pink); border-color: var(--c-pink-deep); color: var(--c-green-deep); }
+/* a chart bar: the slide sets its height */
+deck-stage .bar { width: 56px; border-radius: 3px 3px 0 0; background-color: var(--c-pink); }
 ```
 
 
@@ -260,13 +243,13 @@ The palette is a tight five-color editorial set built around three primary surfa
 
 Depth is **flat and paper-based**. There are no drop shadows, no glows, no gradients, no overlays. Elevation is communicated entirely through color-block contrast, 2px hairline rules, and the difference between a filled region and a bordered region. The 6px and 8px card radii are the only roundness in the system besides the monogram circle. The page feels printed, not glassy.
 
-**Density philosophy: spacious and committed.** Each slide carries one strong subject — a headline, a quote, a chart, a stat row, a card grid — surrounded by deep negative space. The slide padding of 96–140px is generous; the top of the slide carries a mono topbar (label + monogram or counter), the bottom carries a mono footline, and the middle holds the main subject at scale. A slide that crams two competing content blocks reads as broken; a slide with one display headline + supporting cards + breathing room reads as authoritative. Reach for fewer elements at larger sizes rather than more elements at smaller sizes.
+**Density philosophy: spacious and committed.** Each slide carries one strong subject — a headline, a quote, a chart, a stat row, a card grid — surrounded by deep negative space. The stage padding of 96px top and bottom and 120px at the sides is generous; the top of the slide carries a mono topbar (label + monogram or counter), the bottom carries a mono footline, and the middle holds the main subject at scale. A slide that crams two competing content blocks reads as broken; a slide with one display headline + supporting cards + breathing room reads as authoritative. Reach for fewer elements at larger sizes rather than more elements at smaller sizes.
 
 **Key Characteristics:**
 - Three-color editorial palette: deep forest green, dusty rose pink, oat cream paper. Two surface tones per slide is typical; three is loud.
 - Source Serif 4 at weight 500 for every headline, body, and display moment. Optical-size axis engaged for size-aware letterforms.
 - JetBrains Mono at weight 500 uppercase with wide tracking (0.14em–0.18em) for every label, caption, axis tick, and footline.
-- Display type scales to 220px for cover and stat-figure moments; 96px for primary headlines; 56–84px for card titles.
+- Display type scales to `--size-hero` (220px) for cover and stat-figure moments; `--size-title` (96px) for primary headlines; `--size-subtitle` (44px) for card titles.
 - 2px hairline rules separate stacked sections — never thicker, never colored beyond region context.
 - Card radius is 6px for topic tiles and 8px for step tiles. The monogram circle is the only fully round shape.
 - Every slide carries a topbar (label + monogram or counter) and most carry a footline (mono caption row). The chrome anchors the editorial feel.
@@ -311,49 +294,49 @@ Source Serif 4 is run at **weight 500** for nearly every moment. Weight 400 appe
 
 | Token | Size | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.display-hero}` | 220px | Source Serif 4 | 500 | Cover-scale or closing-scale headline |
-| `{typography.display}` | 140px | Source Serif 4 | 500 | Pull-quote / big-idea statement |
-| `{typography.headline-xl}` | 96px | Source Serif 4 | 500 | Primary section headline on cream |
-| `{typography.headline}` | 84px | Source Serif 4 | 500 | Primary section headline on green |
-| `{typography.headline-sm}` | 80px | Source Serif 4 | 500 | Stat-row introductory headline |
-| `{typography.title-card-lg}` | 84px | Source Serif 4 | 500 | Title inside a hero topic tile (largest tile in a grid) |
-| `{typography.title-card}` | 68px | Source Serif 4 | 500 | Title inside a step tile |
-| `{typography.title-card-sm}` | 56px | Source Serif 4 | 500 | Title inside a standard topic tile |
-| `{typography.figure-caption-serif}` | 56px | Source Serif 4 | 500 | Centered figure / image-placeholder caption |
-| `{typography.stat-figure}` | 220px | Source Serif 4 | 500 | KPI numeral |
-| `{typography.stat-figure-unit}` | 110px | Source Serif 4 | 500 | Unit suffix on a KPI numeral (e.g. "%") |
-| `{typography.name}` | 44px | Source Serif 4 | 600 | Personal name in an attribution row |
-| `{typography.meta-value}` | 32px | Source Serif 4 | 500 | Definition-list value in a meta row |
-| `{typography.body-lg}` | 32px | Source Serif 4 | 400 | Primary body paragraph in a summary or stat description |
-| `{typography.body}` | 30px | Source Serif 4 | 400 | Standard body paragraph |
-| `{typography.body-card}` | 26px | Source Serif 4 | 400 | Body inside a card or tile |
-| `{typography.label}` | 26px | JetBrains Mono | 500 / 0.18em | Eyebrow or section label in topbar |
-| `{typography.label-tight}` | 26px | JetBrains Mono | 500 / 0.14em | Caption row, foot line, attribution row, tile ordinal |
-| `{typography.caption-mono}` | 24px | JetBrains Mono | 500 / 0.12–0.16em | Tile foot, tile marker, kpi tag, meta-dl term |
-| `{typography.axis-mono}` | 26px | JetBrains Mono | 500 / 0.08em | Chart axis ticks and labels |
+| `{typography.display-hero}` | `--size-hero` (220px) | Source Serif 4 | 500 | Cover-scale or closing-scale headline |
+| `{typography.display}` | `--size-display` (168px) | Source Serif 4 | 500 | Pull-quote / big-idea statement |
+| `{typography.headline-xl}` | `--size-title` (96px) | Source Serif 4 | 500 | Primary section headline on cream |
+| `{typography.headline}` | `--size-title` (96px) | Source Serif 4 | 500 | Primary section headline on green |
+| `{typography.headline-sm}` | `--size-title` (96px) | Source Serif 4 | 500 | Stat-row introductory headline |
+| `{typography.title-card-lg}` | `--size-title` (96px) | Source Serif 4 | 500 | Title inside a hero topic tile (largest tile in a grid) |
+| `{typography.title-card}` | `--size-subtitle` (44px) | Source Serif 4 | 500 | Title inside a step tile |
+| `{typography.title-card-sm}` | `--size-subtitle` (44px) | Source Serif 4 | 500 | Title inside a standard topic tile |
+| `{typography.figure-caption-serif}` | `--size-subtitle` (44px) | Source Serif 4 | 500 | Centered figure / image-placeholder caption |
+| `{typography.stat-figure}` | `--size-hero` (220px) | Source Serif 4 | 500 | KPI numeral (the `.figure` class) |
+| `{typography.stat-figure-unit}` | `--size-title` (96px) | Source Serif 4 | 500 | Unit suffix on a KPI numeral (e.g. "%") |
+| `{typography.name}` | `--size-subtitle` (44px) | Source Serif 4 | 600 | Personal name in an attribution row |
+| `{typography.meta-value}` | `--size-body` (30px) | Source Serif 4 | 500 | Value in a credits / details row |
+| `{typography.body-lg}` | `--size-body` (30px) | Source Serif 4 | 400 | Primary body paragraph in a summary or stat description |
+| `{typography.body}` | `--size-body` (30px) | Source Serif 4 | 400 | Standard body paragraph |
+| `{typography.body-card}` | `--size-body` (30px) | Source Serif 4 | 400 | Body inside a card or tile |
+| `{typography.label}` | `--size-label` (26px) | JetBrains Mono | 500 / 0.18em | Eyebrow or section label in topbar |
+| `{typography.label-tight}` | `--size-label` (26px) | JetBrains Mono | 500 / 0.14em | Caption row, foot line, attribution row, tile ordinal |
+| `{typography.caption-mono}` | `--size-caption` (26px) | JetBrains Mono | 500 / 0.12–0.16em | Tile foot, tile marker, kpi tag, details-row term |
+| `{typography.axis-mono}` | `--size-label` (26px) | JetBrains Mono | 500 / 0.08em | Chart axis ticks and labels |
 
 ### Defaults
-- **Default size for a primary section headline**: `{typography.headline-xl}` (96px) on cream surfaces, `{typography.headline}` (84px) on green surfaces.
-- **Default size for a cover-scale or closing-scale moment**: `{typography.display-hero}` (220px).
-- **Default size for a quote / big-idea statement**: `{typography.display}` (140px).
-- **Default size for a body paragraph**: `{typography.body}` (30px) in serif weight 400.
-- **Default size for a body paragraph inside a card / tile**: `{typography.body-card}` (26px).
-- **Default size for a meta dt label or tile ordinal**: `{typography.caption-mono}` (24px) in JetBrains Mono uppercase.
-- **Default size for a topbar label / eyebrow**: `{typography.label}` (26px) in JetBrains Mono uppercase with 0.18em tracking.
+- **Default size for a primary section headline**: `--size-title` (96px), on cream and on green surfaces alike.
+- **Default size for a cover-scale or closing-scale moment**: `--size-hero` (220px).
+- **Default size for a quote / big-idea statement**: `--size-display` (168px).
+- **Default size for a body paragraph**: `--size-body` (30px) in serif weight 400.
+- **Default size for a body paragraph inside a card / tile**: `--size-body` (30px) as well.
+- **Default size for a tile ordinal or a details-row term**: `--size-caption` (26px) in JetBrains Mono uppercase.
+- **Default size for a topbar label / eyebrow**: `--size-label` (26px) in JetBrains Mono uppercase with 0.18em tracking.
 - **Default weight for any serif moment**: 500. (400 is reserved for body paragraphs; 600 only for a proper name in attribution.)
 - **Default weight for any mono moment**: 500.
 
-When unsure, reach for `{typography.headline-xl}` (96px) for the slide's primary headline on cream, not the larger display sizes. The 140–220px tier is reserved for statement, stat-figure, and hero/closing moments — using it for routine headlines flattens the system's hierarchy.
+When unsure, reach for `--size-title` (96px) for the slide's primary headline, not the larger display sizes. The 168–220px tier is reserved for statement, stat-figure, and hero/closing moments — using it for routine headlines flattens the system's hierarchy.
 
 ### Signature Treatments
 These treatments are **non-optional whenever the corresponding element type is used**:
 
 - **Every JetBrains Mono element is UPPERCASE with letter-spacing of at least 0.08em.** Mono in sentence case or without tracking reads as code, not editorial chrome. The wide tracking is what makes mono feel like a caption row in a magazine, not a terminal.
 - **Every Source Serif 4 display element uses negative letter-spacing (-0.01em to -0.03em).** Tighter tracking pulls the large serif glyphs into a single mass and is essential for the 96–220px sizes. Display serif at default tracking reads loose and untreated.
-- **Display headlines use line-height between 0.92 and 1.02.** Tight line-height is part of the system's display voice. Larger headlines run tighter (0.92 at 220px); smaller headlines (84–96px) run at 0.96–1.0.
+- **Display headlines use line-height between 0.92 and 1.02.** Tight line-height is part of the system's display voice. Larger headlines run tighter (0.92 at 220px); `--size-title` headlines (96px) run at 0.96–1.0.
 - **Body paragraphs use serif weight 400, not 500.** The weight drop from headline to body is the system's reading rhythm. Body at 500 reads heavy.
 - **Every slide carries a topbar (mono label + monogram or counter on the opposite edge).** The topbar is the system's universal chrome anchor.
-- **Hairline rules between sections are always 2px solid.** Never 1px (reads as web app), never 3px+ (reads as poster).
+- **Hairline rules between sections are always 2px solid (`.hairline`).** Never thinner (reads as web app), never heavier (reads as poster).
 
 ### Typography Principles
 The weight 500 + optical-size + tight tracking combination is the system's display voice — switching any of those three properties (e.g., serif weight 700, or default tracking, or no opsz) reads as a different design system. The serif/mono role split is strict: mono never appears at headline scale, serif never appears at axis-tick scale.
@@ -363,30 +346,27 @@ Italics are not used anywhere in the system. Underline is not used. Emphasis is 
 ## Layout
 
 ### Canvas System
-The system targets a fixed **1920×1080** canvas. Slides are `<section>` elements at exact width/height; rendering relies on `deck-stage.js` to scale the canvas to fit the viewport. The canvas is paper, not a viewport — designed for projector, printer, or PDF export.
+The system targets the fixed **1920×1080** deck stage. The canvas is paper, not a viewport — designed for projector, printer, or PDF export.
 
-### Slide Padding Scale
+### Slide Padding
 | Token | Value | Use |
 |---|---|---|
-| `{spacing.slide-pad-default}` | 96px 120px | Standard slide padding |
-| `{spacing.slide-pad-narrow}` | 100px 120px | Data, framework, stats slides — slightly taller top padding |
-| `{spacing.slide-pad-wide}` | 100px 140px | Cover, summary slides — extra side padding for hero headlines |
-| `{spacing.slide-pad-statement}` | 130px 160px | Statement slide — most generous padding for the display-quote moment |
+| `--pad-y` / `--pad-x` | 96px 120px | Every slide's padding (`{spacing.slide-pad-default}`) |
+| `--gap` | 32px | The space between a slide's blocks |
 
-Pick the padding that matches the content gravity. Statement-class moments get the widest padding; everyday content slides use the default 96×120.
+Every slide keeps this padding. Statement-class moments get their air from fewer elements, not from wider padding.
 
 ### Chrome Anatomy
-Every slide carries (at minimum) a **topbar** at the top edge — a flex-row with a JetBrains Mono `{typography.label}` on one side and either a `{components.monogram-circle}` or a mono counter / location string on the other. Heavier slides (cover, data, summary) also carry a **footline** absolutely positioned at `bottom: 60–80px` with a mono caption row spanning the slide width between the padding.
+Every slide carries (at minimum) a **topbar** at the top edge — a flex-row with a JetBrains Mono `{typography.label}` on one side and either a `{components.monogram-circle}` or a mono counter / location string on the other. Heavier slides (cover, data, summary) also carry a **footline** at the bottom: the base's `.slide-foot` row, holding mono `.caption` strings across the slide width.
 
 The topbar is the system's spine. Without it, a slide reads as untreated.
 
 ### Card Radii
 | Value | Use |
 |---|---|
-| 2px | Legend swatch only (smallest radius in the system) |
-| 3px 3px 0 0 | Top corners of bar-chart bars |
-| 6px | Topic tile (agenda-style grid) |
-| 8px | Step tile (framework-style grid) |
+| 3px 3px 0 0 | Top corners of bar-chart bars (`.bar`) |
+| 6px | Topic tile (`.topic-tile`, agenda-style grid) |
+| 8px | Step tile (`.step-tile`, framework-style grid) |
 | 50% | Monogram circle |
 
 Cards are subtly rounded — never sharp-cornered, never heavily-rounded. The 6–8px radius gives the system its paper-not-plastic feel.
@@ -397,7 +377,7 @@ Cards are subtly rounded — never sharp-cornered, never heavily-rounded. The 6�
 There are **no shadows in this system**. Not on cards, not on tiles, not on text, not on the monogram circle. Elevation is communicated entirely through:
 
 1. **Color-block contrast** — a green tile on a cream slide reads as elevated because the dark green block separates from the paper ground.
-2. **2px hairline rules** — section separators (above kpi rows, summary grids, meta dls) sit on a 2px line in the region's accent color.
+2. **2px hairline rules** — section separators (above kpi rows and summary grids) sit on a 2px line in the region's accent color.
 3. **Border vs fill** — a cream-2 tile with a 2px green border reads as a different elevation than a solid-fill tile beside it.
 
 The absence of shadow is itself the elevation language. Adding `box-shadow: 0 4px 12px rgba(0,0,0,0.1)` would shatter the editorial feel.
@@ -408,30 +388,28 @@ Every surface in the system reads as paper, not as a digital pane. The cream ton
 ## Shapes and Treatment
 
 ### Border Weight and Style
-- **2px solid** — the universal hairline. Section separator rules above kpi rows / summary grids / meta dls / chart axes; the border on cream-2 tiles; the border on the monogram circle.
+- **2px solid** — the universal hairline. Section separator rules above kpi rows / summary grids / chart axes; the border on cream-2 tiles; the border on the monogram circle.
 - **2.5px solid** — step-tile borders. Slightly heavier so the tile reads as a separate object from a hairline rule.
 
 Borders take the region's accent color (`{colors.green}` on cream, `{colors.pink}` on green, `{colors.green-deep}` or `{colors.pink-deep}` on pink).
 
 ### Decorative Element Types
 
-**Monogram Circle** (`{components.monogram-circle}`) — A 130px outlined circle with a 2px pink border, holding a 2–3-character JetBrains Mono monogram at 28px. Lives in the top-right of cover and summary slides. The system's identity stamp.
+**Monogram Circle** (`{components.monogram-circle}`) — A 130px outlined circle with a 2px pink border, holding a 2–3-character JetBrains Mono monogram at `--size-label` (26px). Lives in the top-right of cover and summary slides. The system's identity stamp.
 
 **Topbar** (`{components.topbar}`) — A flex row spanning the top of every slide. A JetBrains Mono label on one side, a monogram or counter or location string on the other. The topbar establishes which surface family the slide belongs to (label color tells you).
 
-**Footline** (`{components.footline}`) — An absolutely positioned flex row at `bottom: 60–80px` spanning the slide between padding. Two mono caption strings (e.g., a section name on the left, a page number on the right). Used on cover, data, summary, and any slide that wants to feel like a printed page.
+**Footline** — The base's `.slide-foot` row at the bottom of the slide, spanning it between the padding. Two mono caption strings (e.g., a section name on the left, a page number on the right). Used on cover, data, summary, and any slide that wants to feel like a printed page.
 
-**Topic Tile** (`{components.topic-tile}`) — A 6px-radius rectangular region holding a mono ordinal, a serif title, optional body, and a mono foot string. Background fills rotate through green, green-lite, pink, or cream-2-with-green-border. A grid of these tiles is the agenda / table-of-contents pattern.
+**Topic Tile** (`{components.topic-tile}`) — A 6px-radius rectangular region (`.topic-tile`) holding a mono ordinal, a serif title, optional body, and a mono foot string. Background fills rotate through green (`.fill-green`), pink (`.fill-pink`), or the default cream-2-with-green-border; set green-lite inline from `--c-green-lite`. A grid of these tiles is the agenda / table-of-contents pattern.
 
-**Step Tile** (`{components.step-tile}`) — An 8px-radius vertical card with 2.5px border, holding a mono ordinal, a serif title (68px), a body paragraph, and a mono marker row separated by a top rule. Background fills: cream-with-green-border, solid green, or solid pink. A row of 3–4 step tiles is the framework / process pattern.
+**Step Tile** (`{components.step-tile}`) — An 8px-radius vertical card (`.step-tile`) with 2.5px border, holding a mono ordinal, a serif title at `--size-subtitle` (44px), a body paragraph, and a mono marker row separated by a top `.hairline`. Background fills: the default cream-with-green-border, solid green (`.fill-green`), or solid pink (`.fill-pink`). A row of 3–4 step tiles is the framework / process pattern.
 
-**KPI Block** — A vertical stack: mono tag (24px) on top, oversized serif figure (220px) with optional 110px unit, then a serif description paragraph (30px). Sits inside a row separated above by a 2px pink rule on green surfaces.
+**KPI Block** — A vertical stack: mono tag at `--size-label` (26px) on top, the oversized serif `.figure` at `--size-hero` (220px) with an optional unit at `--size-title` (96px), then a serif description paragraph at `--size-body` (30px). Sits inside a row separated above by a 2px pink rule on green surfaces.
 
-**Bar (chart)** — A 56px-wide rectangle with top corners rounded at 3px, filled in pink, cream, or green. The value label is mono 24px, absolutely positioned 38px above the bar.
+**Bar (chart)** (`{components.bar}`) — A 56px-wide rectangle with top corners rounded at 3px, pink by default, or cream or green set on the bar. The slide sets each bar's height. The value label is mono at `--size-label` (26px), printed just above the bar.
 
-**Meta Definition List** (`{components.meta-dl}`) — A three-column dt/dd grid with a 2px top border. The dt is mono 24px uppercase tracked, the dd is serif 32px weight 500. Used as a credits / specs / details row at the bottom of a two-column slide.
-
-**Legend Row** — A horizontal flex of mono uppercase items, each preceded by a 26×26px filled swatch with 2px corner radius. Used in chart and data contexts.
+**Legend Row** — A horizontal flex of mono uppercase items, each preceded by a small filled square swatch in the series colour. Used in chart and data contexts.
 
 ## Do's and Don'ts
 
@@ -441,9 +419,9 @@ Borders take the region's accent color (`{colors.green}` on cream, `{colors.pink
 - Place a topbar (mono label + monogram or counter) on every slide. The topbar is the system's spine.
 - Pick a single dominant surface per slide (green, pink, or cream) and let it carry the whole canvas. Two surface colors per slide is the maximum.
 - Pair tile fills in a grid: rotate through green + pink + green-lite + cream-2-with-green-border rather than reusing one fill across all tiles.
-- Use 2px solid hairline rules to separate stacked sections (kpi rows, summary grids, meta dls). The hairline is the system's separator language.
-- Scale display type aggressively when content allows — 140–220px for statement, hero, and closing moments. The system rewards bigness when there's room.
-- Use generous slide padding (96–160px). Negative space is part of the editorial register; cramped padding reads as broken.
+- Use 2px solid hairline rules to separate stacked sections (kpi rows, summary grids). The hairline is the system's separator language.
+- Scale display type aggressively when content allows — `--size-display` (168px) to `--size-hero` (220px) for statement, hero, and closing moments. The system rewards bigness when there's room.
+- Keep the generous stage padding (96px top and bottom, 120px at the sides). Negative space is part of the editorial register; cramped padding reads as broken.
 - Reserve the monogram circle for cover and summary moments. Using it on every slide dilutes its function as an identity stamp.
 
 ### Don't
@@ -452,7 +430,7 @@ Borders take the region's accent color (`{colors.green}` on cream, `{colors.pink
 - Don't run serif text in italic or underline. Emphasis is size and color, not type variant.
 - Don't render JetBrains Mono in sentence case or without letter-spacing. Mono without uppercase + tracking reads as code, not chrome.
 - Don't introduce a fourth chromatic family (yellow, blue, lavender). The green / pink / cream triad is the entire palette.
-- Don't use heavy borders (4px+) or thin hairlines (1px). The system has 2px and 2.5px — pick one.
+- Don't use heavy borders (4px or more) or hairlines thinner than 2px. The system has 2px and 2.5px — pick one.
 - Don't pile two competing content blocks on one slide. One subject per slide; expand or split.
 - Don't use rgba transparency for surface colors. Each surface is solid ink-on-paper.
 - Don't run serif body text at weight 500 — it reads heavy. Body is weight 400; display is weight 500.
@@ -460,16 +438,7 @@ Borders take the region's accent color (`{colors.green}` on cream, `{colors.pink
 
 ## Responsive Behavior
 
-This is a **fixed 1920×1080 presentation system** rendered through `deck-stage.js`. The canvas is not responsive in the web sense — there are no media queries, no breakpoints, no fluid sizing. Every measurement is in fixed pixels at 1920×1080.
-
-### Scaling Behavior
-The `deck-stage.js` script wraps each `<section>` and scales the 1920×1080 canvas uniformly to fit the browser viewport, letterboxing as needed. Type, padding, gaps, and rule weights are all in pixels and scale proportionally with the canvas. Borders that read as 2px at 1920px will read as 1px at 960px viewport width — this is acceptable inside the system's tolerance.
-
-### Presenter Behavior
-Navigation is delegated to whatever wrapper `deck-stage.js` provides — there is no inline keyboard handler. Treat each `<section>` as a slide; the runtime handles transitions.
-
-### Print / Export
-Because every measurement is fixed-pixel inside a 1920×1080 canvas, the system exports cleanly to PDF at the same aspect ratio (16:9). Source Serif 4 with the optical-size axis renders well at print resolution because the small-sized variants pick up the print-appropriate letterform detail automatically.
+The deck stage scales, navigates and prints the slides; draw none of this.
 
 ## CJK & International Content
 
@@ -477,8 +446,8 @@ Because every measurement is fixed-pixel inside a 1920×1080 canvas, the system 
 
 | Role | Chinese Face | Weight | Why |
 |---|---|---|---|
-| Display headline (220 / 140 / 96 / 84px) | 霞鹜文楷 LXGW WenKai (Noto Serif SC fallback) | 400 | Literary, handwritten-ish brushwork; matches the Penguin-classic register of Source Serif 4 |
-| Body paragraph (26 / 30 / 32px) | 思源宋体 Noto Serif SC | 400 | Reads as the printed body voice of a literary quarterly |
+| Display headline (`--size-hero` 220px down to `--size-title` 96px) | 霞鹜文楷 LXGW WenKai (Noto Serif SC fallback) | 400 | Literary, handwritten-ish brushwork; matches the Penguin-classic register of Source Serif 4 |
+| Body paragraph (`--size-body`, 30px) | 思源宋体 Noto Serif SC | 400 | Reads as the printed body voice of a literary quarterly |
 | Stat figure (220px) | 思源宋体 Noto Serif SC | 700 | Mincho weight 700 gives the numeric mass that Source Serif 4 weight 500 provides in Latin |
 | Mono label / caption / footline (24–26px) | 思源黑体 Noto Sans SC | 500 | JetBrains Mono has no CJK glyphs; Noto Sans SC preserves the typewriter-chrome quality |
 
@@ -490,7 +459,7 @@ Use **Strategy C** — keep Source Serif 4 as the Latin face and fall back to LX
 font-family: 'Source Serif 4', 'Source Serif Pro', 'LXGW WenKai', 'Noto Serif SC', Georgia, serif;
 ```
 
-Browsers per-glyph fall back: Latin characters render in Source Serif 4 at weight 500 with opsz engaged, Chinese characters render in LXGW WenKai (display) or Noto Serif SC (body). The baseline mismatch at display sizes (96–220px) is the main thing to watch — LXGW WenKai sits slightly higher than Source Serif 4 in optical baseline, so a mixed-script line like "Designed in 北京" may show a 1–2px vertical wobble. Acceptable for slide content; for printed export, prefer all-CJK or all-Latin lines.
+Browsers per-glyph fall back: Latin characters render in Source Serif 4 at weight 500 with opsz engaged, Chinese characters render in LXGW WenKai (display) or Noto Serif SC (body). The baseline mismatch at display sizes (96–220px) is the main thing to watch — LXGW WenKai sits slightly higher than Source Serif 4 in optical baseline, so a mixed-script line like "Designed in 北京" may show a slight vertical wobble. Acceptable for slide content; for printed export, prefer all-CJK or all-Latin lines.
 
 ### Loading
 
@@ -525,27 +494,25 @@ The system's mono / serif role split (JetBrains Mono for chrome, Source Serif 4 
 
 ### Known CJK Gap
 
-LXGW WenKai's brushwork warmth is its strength at large display sizes, but at body scale (26–32px) the same brushwork reads slightly noisy. The system bumps body to Noto Serif SC (a cleaner Mincho) to avoid this, but the visual handoff between a 96px LXGW WenKai headline and a 30px Noto Serif SC paragraph below it is the system's biggest CJK seam — the two faces have different stroke contrast profiles. If the seam reads loud, use Noto Serif SC for both display and body (sacrifices warmth for consistency), or use LXGW WenKai for both (sacrifices body legibility for consistency). The default split is the right trade-off for most decks, but worth a manual check on cover and statement slides.
+LXGW WenKai's brushwork warmth is its strength at large display sizes, but at body scale (`--size-body`, 30px) the same brushwork reads slightly noisy. The system bumps body to Noto Serif SC (a cleaner Mincho) to avoid this, but the visual handoff between a 96px LXGW WenKai headline and a 30px Noto Serif SC paragraph below it is the system's biggest CJK seam — the two faces have different stroke contrast profiles. If the seam reads loud, use Noto Serif SC for both display and body (sacrifices warmth for consistency), or use LXGW WenKai for both (sacrifices body legibility for consistency). The default split is the right trade-off for most decks, but worth a manual check on cover and statement slides.
 
 ## Iteration Guide
 
-1. Any new headline is Source Serif 4 weight 500 with negative letter-spacing. Pick the size from the display ladder (220 / 140 / 96 / 84 / 80 / 68 / 56) — do not invent a new size.
-2. Any new label, caption, or tag is JetBrains Mono weight 500 uppercase with 0.08em–0.18em letter-spacing. Pick the size from the mono ladder (26 / 24).
+1. Any new headline is Source Serif 4 weight 500 with negative letter-spacing. Pick the size from the display ladder (`--size-hero` 220px, `--size-display` 168px, `--size-title` 96px, `--size-subtitle` 44px) — do not invent a new size.
+2. Any new label, caption, or tag is JetBrains Mono weight 500 uppercase with 0.08em–0.18em letter-spacing. Set it at `--size-label` (26px) or `--size-caption` (26px).
 3. Any new slide carries a topbar at the top. The mono label color follows the surface (pink-on-green, green-on-cream, green-deep-on-pink).
-4. Any new card uses 6px (topic tile) or 8px (step tile) radius. The monogram circle is the only fully round shape; do not introduce a fourth radius.
-5. Any new section separator is a 2px hairline rule in the region's accent color. No 1px rules, no 3px rules.
+4. Any new card is a `.topic-tile` (6px radius) or a `.step-tile` (8px radius). The monogram circle is the only fully round shape; do not introduce a fourth radius.
+5. Any new section separator is a 2px hairline rule in the region's accent color. Never thinner, never heavier.
 6. Any new fill color must come from the existing palette (`{colors.green}`, `{colors.green-lite}`, `{colors.pink}`, `{colors.cream}`, `{colors.cream-2}`). Do not introduce a yellow, blue, or third pink.
-7. Any new body paragraph is serif weight 400 at 26–32px. Do not run body at weight 500.
-8. Any new KPI figure is `{typography.stat-figure}` (220px). Smaller KPI sizes are not in the system — if the layout can't accommodate 220px, restructure the slide.
+7. Any new body paragraph is serif weight 400 at `--size-body` (30px). Do not run body at weight 500.
+8. Any new KPI figure is `{typography.stat-figure}`, the `.figure` class at `--size-hero` (220px). Smaller KPI sizes are not in the system — if the layout can't accommodate 220px, restructure the slide.
 9. Any new chart uses the bar treatment (pink / cream / green fills, mono axes, 2px axis rules) on a green surface. The data composition is part of the system identity.
 10. When in doubt, reach for fewer elements at larger sizes. The system's editorial register collapses when crowded.
 
 ## Known Gaps
 
-- The system depends on `deck-stage.js` for canvas scaling and slide navigation. The script is not described in this design.md — treat it as a runtime dependency.
 - Source Serif 4 and JetBrains Mono are loaded from Google Fonts via `<link>`. Offline rendering will fall back to Georgia serif and Menlo mono respectively, which will preserve the rough character but lose the optical-size axis and the JetBrains Mono identity. Self-hosting recommended for offline / print reliability.
 - The Source Serif 4 optical-size axis (`opsz` 8..60) is critical to the system's quality — using a non-opsz fallback face flattens the size-aware letterform contrast.
-- The bar chart uses hand-set bar heights (`%` of a fixed 520px plot region). There is no data-binding — extending the chart requires manually computing heights.
+- The bar chart uses hand-set bar heights (`%` of a fixed plot region). There is no data-binding — extending the chart requires manually computing heights.
 - The monogram circle, footline strings, and tile counters carry hardcoded text in the source. Replacing them with a deck's actual identity is required per-deck.
-- The system has no `@media print` rule and no responsive breakpoints — it is fixed 1920×1080 and relies on `deck-stage.js` for any viewport adaptation.
-- The green-on-pink and pink-on-green text contrast ratios are sufficient at the display sizes used (84px+) but would fail WCAG AA at body-text sizes. Do not put 26px body text in pink-on-green or green-on-pink — keep small text in cream-on-green or ink-on-cream.
+- The green-on-pink and pink-on-green text contrast ratios are sufficient at the display sizes used (`--size-title`, 96px, and up) but would fail WCAG AA at body-text sizes. Do not put body text in pink-on-green or green-on-pink — keep small text in cream-on-green or ink-on-cream.

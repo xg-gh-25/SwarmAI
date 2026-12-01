@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -225,9 +226,10 @@ def _session_hooks():
     return one
 
 
-def test_a_work_the_session_met_is_watched_while_its_revision_is_open(work, tmp_path):
-    """A script that holds the path, run far from the work: seen when the session met the
-    work before (here: work.py open --dir W) and the work has a revision open."""
+def test_a_work_the_session_met_is_watched_open_or_not(work, tmp_path):
+    """A script that holds the path, run far from the work: seen once the session met the
+    work (here: work.py list --dir W), whether or not a revision is open (the third trial's
+    script wrote slide 2 with no revision open and open stored it as the person's edit)."""
     one = _session_hooks()
     script = tmp_path / "edit.py"
     script.write_text(f"open({str(work / 'src' / 'deck.html')!r}, 'a').write('x')\n", encoding="utf-8")
@@ -236,11 +238,12 @@ def test_a_work_the_session_met_is_watched_while_its_revision_is_open(work, tmp_
     run_script = lambda: subprocess.run([sys.executable, str(script)], check=True)  # noqa: E731
     one("Bash", {"command": f"python3 work.py list --dir {work}"}, elsewhere, lambda: None)
     one("Bash", {"command": "python3 ../edit.py"}, elsewhere, run_script)
-    assert entries(work) == []            # no revision open: the call names nothing of it
+    [e] = entries(work)                   # no revision open, the call names nothing of it
+    assert e["file"] == "src/deck.html" and "unmet" not in e and "unsure" not in e
     wj = json.loads((work / "work.json").read_text(encoding="utf-8"))
     (work / "work.json").write_text(json.dumps(dict(wj, open={"scope": []})), encoding="utf-8")
     one("Bash", {"command": "python3 ../edit.py"}, elsewhere, run_script)
-    assert [e["file"] for e in entries(work)] == ["src/deck.html"]
+    assert [e["file"] for e in entries(work)] == ["src/deck.html", "src/deck.html"]
 
 
 def test_a_call_far_from_any_work_reads_no_file(work, tmp_path, monkeypatch):
@@ -469,3 +472,197 @@ def test_a_broad_glob_outside_any_work_is_never_expanded(work, monkeypatch):
     assert str((work / "src" / "deck.html").resolve()) in wwr.bash_paths(
         "perl -pi -e 's/a/b/' src/*.html", str(work))
     assert expanded == [str((work / "src").resolve()) + "/*.html"]
+
+
+# ── registered works: a write the command never names ─────────────────────
+
+def _register(ws: Path, *works: Path, monkeypatch=None) -> None:
+    reg = ws / ".pollinate" / "works.json"
+    reg.parent.mkdir(parents=True, exist_ok=True)
+    reg.write_text(json.dumps({"schema": 1, "works": [
+        {"path": str(w), "kind": "deck", "title": w.name, "updated": f"2026-12-01T10:0{i}:00"}
+        for i, w in enumerate(works)]}), encoding="utf-8")
+
+
+def _registry_script(tmp_path: Path) -> Path:
+    """A script that finds the work through the registry: no path of the work in the command."""
+    script = tmp_path / "bin" / "touch_deck.py"
+    script.parent.mkdir(exist_ok=True)
+    script.write_text(
+        "import json, os, pathlib\n"
+        "reg = pathlib.Path(os.environ['SWARM_WORKSPACE']) / '.pollinate' / 'works.json'\n"
+        "w = pathlib.Path(json.loads(reg.read_text())['works'][0]['path'])\n"
+        "(w / 'src' / 'deck.html').write_text('<section>by script</section>\\n')\n", encoding="utf-8")
+    return script
+
+
+def test_a_change_in_an_unmet_registered_work_is_unsure(work, tmp_path, monkeypatch):
+    """A registered work the call neither names, runs in nor met: its change is recorded, and
+    unsure (a person's save there during an unrelated call looks the same), so work.py asks."""
+    ws = tmp_path / "ws"
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
+    _register(ws, work)
+    script = _registry_script(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    call("Bash", {"command": "python3 ../bin/touch_deck.py"}, elsewhere,
+         lambda: subprocess.run([sys.executable, str(script)], check=True), sid="sess-fresh")
+    [e] = entries(work)
+    assert e["file"] == "src/deck.html" and e["unsure"] is True and e["unmet"] is True
+    assert e["before_kept"] is False          # only hashed: an unsure entry is never taken apart
+
+
+def test_an_unregistered_work_far_from_the_call_is_not_read(work, tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
+    other = tmp_path / "other"
+    (other / "src").mkdir(parents=True)
+    (other / "work.json").write_text((work / "work.json").read_text(encoding="utf-8"), encoding="utf-8")
+    (other / "src" / "deck.html").write_text("<section>o</section>\n", encoding="utf-8")
+    _register(ws, other)
+    reads = []
+    real = wwr._read
+    monkeypatch.setattr(wwr, "_read", lambda p, b: reads.append(p) or real(p, b))
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    bash("echo hi > notes.txt", plain)
+    assert not any(str(work) in r for r in reads)
+    assert any(str(other) in r for r in reads)            # the registered one is hashed
+
+
+def test_an_invalid_registry_adds_no_work(work, tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
+    (ws / ".pollinate").mkdir(parents=True)
+    (ws / ".pollinate" / "works.json").write_text("{not json", encoding="utf-8")
+    assert wwr.registry_works() == []
+    (ws / ".pollinate" / "works.json").write_text(json.dumps({"works": [{"path": "relative/deck"},
+                                                                         {"path": str(tmp_path / "gone")},
+                                                                         {"path": str(work)}]}), encoding="utf-8")
+    assert wwr.registry_works() == [str(work.resolve())]
+    # the call is recorded as before
+    bash("echo x >> src/deck.html", work)
+    assert [e["file"] for e in entries(work)] == ["src/deck.html"]
+
+
+def test_at_most_max_registered_works_newest_first(work, tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
+    others = []
+    for i in range(3):
+        o = tmp_path / f"w{i}"
+        (o / "src").mkdir(parents=True)
+        (o / "work.json").write_text((work / "work.json").read_text(encoding="utf-8"), encoding="utf-8")
+        others.append(o)
+    _register(ws, *others)
+    monkeypatch.setattr(wwr, "MAX_REGISTERED_WORKS", 2)
+    assert wwr.registry_works() == [str(others[2].resolve()), str(others[1].resolve())]
+
+
+def test_a_cached_walk_still_sees_a_new_file(work, tmp_path, monkeypatch):
+    """The source walk is reused while its folders' stat is unchanged; a file made in a folder
+    changes that folder, so it is still found as new."""
+    monkeypatch.setattr(wwr, "RACY_NS", 0)
+    old = 1_000_000_000
+    for f in [work, *work.rglob("*")]:                   # a settled work: its last change long ago,
+        os.utime(f, (old, old))                          # so a new file always moves its folder's mtime
+    bash("true", work)                                   # walk cached
+    listed = []
+    real = os.listdir
+    monkeypatch.setattr(wwr.os, "listdir", lambda p: listed.append(p) or real(p))
+    bash("true", work)
+    assert listed == []                                  # nothing changed: no folder listed
+    bash("D=src/assets; mkdir -p $D && echo x > $D/new.txt", work)
+    assert [e["file"] for e in entries(work)] == ["src/assets/new.txt"]
+
+
+def test_a_symlinked_or_oversized_registry_adds_no_work(work, tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
+    real = tmp_path / "elsewhere.json"
+    real.write_text(json.dumps({"works": [{"path": str(work)}]}), encoding="utf-8")
+    (ws / ".pollinate").mkdir(parents=True)
+    (ws / ".pollinate" / "works.json").symlink_to(real)
+    assert wwr.registry_works() == []
+    (ws / ".pollinate" / "works.json").unlink()
+    (ws / ".pollinate" / "works.json").write_text(real.read_text(encoding="utf-8"), encoding="utf-8")
+    assert wwr.registry_works() == [str(work.resolve())]
+    monkeypatch.setattr(wwr, "MAX_REGISTRY_BYTES", 8)
+    assert wwr.registry_works() == []
+
+
+def test_an_unmet_empty_file_keeps_no_content(work, tmp_path, monkeypatch):
+    """An unmet registered work is only hashed: an empty file is no exception."""
+    ws = tmp_path / "ws"
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
+    _register(ws, work)
+    empty = work / "src" / "notes.md"
+    empty.write_text("", encoding="utf-8")
+    snaps = wwr.snapshot("Bash", {"command": "true"}, str(tmp_path))
+    held = [s for s in snaps["files"] if s["path"] == str(empty.resolve())]
+    assert held and held[0]["data"] is None and held[0]["unmet"] is True
+
+
+def test_an_unmet_change_after_a_long_call_is_not_recorded(work, tmp_path, monkeypatch):
+    """A long unrelated call (a test run) is when the person's saves land: not recorded."""
+    ws = tmp_path / "ws"
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
+    _register(ws, work)
+    monkeypatch.setattr(wwr, "UNMET_MAX_S", -1.0)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    f = work / "src" / "deck.html"
+    call("Bash", {"command": "pytest"}, elsewhere, lambda: f.write_text("<section>saved</section>\n"),
+         sid="sess-fresh")
+    assert entries(work) == []
+
+
+def test_registered_works_hash_at_most_max_registered_files(work, tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
+    _register(ws, work)
+    monkeypatch.setattr(wwr, "MAX_REGISTERED_FILES", 1)
+    snaps = wwr.snapshot("Bash", {"command": "true"}, str(tmp_path))
+    assert len(snaps["files"]) == 1 and snaps["works"][str(work.resolve())] is False
+
+
+def test_registry_works_stops_after_max_registered_works(work, tmp_path, monkeypatch):
+    """Past MAX_REGISTERED_WORKS valid works the rest of the registry is not even looked at
+    (each look is a stat and, past the work.json cache, a parse)."""
+    ws = tmp_path / "ws"
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
+    others = []
+    for i in range(5):
+        o = tmp_path / f"r{i}"
+        (o / "src").mkdir(parents=True)
+        (o / "work.json").write_text((work / "work.json").read_text(encoding="utf-8"), encoding="utf-8")
+        others.append(o)
+    _register(ws, *others)
+    monkeypatch.setattr(wwr, "MAX_REGISTERED_WORKS", 2)
+    looked = []
+    real = wwr._is_work
+    monkeypatch.setattr(wwr, "_is_work", lambda w: looked.append(w) or real(w))
+    assert len(wwr.registry_works()) == 2 and len(looked) == 2
+
+
+def test_a_bad_registry_row_never_costs_the_calls_own_works(work, tmp_path, monkeypatch):
+    """A planted registry row that is no usable path (a NUL byte) is skipped; a call that
+    names its own work is still recorded."""
+    ws = tmp_path / "ws"
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
+    (ws / ".pollinate").mkdir(parents=True)
+    (ws / ".pollinate" / "works.json").write_text(json.dumps({"works": [{"path": "/x\u0000y"},
+                                                                         {"path": str(work)}]}), encoding="utf-8")
+    assert wwr.registry_works() == [str(work.resolve())]
+    monkeypatch.setattr(wwr, "registry_works", lambda: 1 / 0)
+    bash("echo x >> src/deck.html", work)
+    assert [e["file"] for e in entries(work)] == ["src/deck.html"]
+
+
+def test_no_home_folder_means_no_registry(monkeypatch):
+    import config
+
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+    monkeypatch.setattr(config, "get_swarmws", no_home)
+    assert wwr.registry_works() == []

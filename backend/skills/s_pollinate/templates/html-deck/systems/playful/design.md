@@ -82,81 +82,35 @@ typography:
 
 components:
   rough-box:
-    border: "3px solid {colors.text}"
+    border: "4px solid {colors.text}"
     background: "{colors.bg}"
-    offsetShadowOffset: "6px 6px"
-    offsetShadowBorder: "2–3px solid {colors.text}"
-    description: "Generic content card with a double-stroke effect — the inner box has a 3px solid border, and an absolutely-positioned ::before pseudo-element offsets a second 2–3px border down-and-right by 6–8px to simulate a hand-drawn double outline. No fill on the offset; the canvas shows through."
+    offsetShadowBorder: "3px solid {colors.text}"
+    padding: 32px
+    description: "Generic content card with a double-stroke effect: a 4px charcoal outline, and a ::before pseudo-element carrying a second 3px outline set down-and-right of it, to simulate a hand-drawn double outline. The card's own fill (::after) masks the ghost outline inside the card, so the ghost shows only where it runs past the bottom and right edges."
   filled-block:
     background: "{colors.text}"
     color: "{colors.bg}"
-    description: "Inverted card: dark charcoal background with peach text. Used as the visual counterpoint to outlined cards in a collage of mixed treatments."
+    description: "Inverted rough-box (`rough-box filled-block`): dark charcoal fill with peach text. Used as the visual counterpoint to outlined cards in a collage of mixed treatments."
   blob-frame-organic:
-    border: "3px solid {colors.text}"
+    border: "4px solid {colors.text}"
     borderRadius: "40% 60% 70% 30% / 40% 50% 60% 50%"
-    description: "Organic outlined blob, asymmetric border-radius. Decorative wrapper that holds a smaller solid filled-blob inside it."
-  blob-frame-pebble:
-    border: "3px solid {colors.text}"
-    borderRadius: "255px 15px 225px 15px / 15px 225px 15px 255px"
-    description: "Pebble-shaped frame with extreme alternating border-radius — two opposing corners pulled long, the other two pinched short. Reads as a hand-drawn lozenge."
+    description: "Organic outlined blob, asymmetric border-radius. Decorative wrapper that holds a smaller solid blob-fill inside it. The slide gives it its width and height."
   blob-fill:
     background: "{colors.text}"
     borderRadius: "60% 40% 30% 70% / 60% 30% 70% 40%"
-    description: "Solid dark blob with asymmetric organic radius. Used inside an outlined blob-frame or floating on its own as decorative mass."
+    description: "Solid dark blob with asymmetric organic radius. Used inside an outlined blob-frame-organic or on its own as decorative mass. The slide gives it its width and height."
   scribble-svg:
     stroke: "{colors.text}"
-    strokeWidth: 2
+    strokeWidth: 3
     fill: none
     strokeLinecap: round
-    description: "Inline SVG path drawn as a single hand-drawn line — wavy stub, scribbled circle, star outline, squiggle, arrow. Always 2px stroke, rounded caps. Placed absolutely in corners and edges as decorative breath."
-  doodle-circle:
-    border: "3px solid {colors.text}"
-    borderRadius: "50%"
-    description: "Plain round outlined circle used as a decorative anchor in slide corners."
-  doodle-rect:
-    border: "3px solid {colors.text}"
-    rotation: "5–10deg"
-    description: "Plain outlined rectangle, slightly rotated, used as a decorative anchor in slide corners."
-  card-rotated:
-    transform: "rotate(-3deg to 3deg)"
-    description: "Any card or block can carry a small ±3deg rotation. Rotations stagger so adjacent cards rotate in opposite directions — never all in the same direction, never more than 3deg."
-  step-node-circle:
-    width: 64px
-    height: 64px
-    border: "3px solid {colors.text}"
-    borderRadius: "50%"
-    background: "{colors.bg}"
-    fontFamily: "Syne, sans-serif"
-    fontWeight: 800
-    description: "Round outlined node containing a single numeric digit at display weight. Used as a timeline or process marker; alternates between outlined (bg fill) and filled (charcoal fill, bg text)."
-  avatar-placeholder:
-    width: 60px
-    height: 60px
-    background: "{colors.text}"
-    borderRadius: "50%"
-    description: "Solid dark circle used as a portrait stand-in inside a team or people card."
+    description: "Class on an inline SVG drawn as hand-drawn lines: wavy stub, scribbled circle, star outline, squiggle, arrow. 3px charcoal stroke, rounded caps and joins, no fill. Placed in corners and edges as decorative breath."
   tag-pill:
     background: "{colors.text}"
     color: "{colors.bg}"
     fontFamily: "Space Grotesk, sans-serif"
     fontWeight: 600
-    description: "Small charcoal pill with peach text, anchored to the bottom-left of an image frame as a category label."
-  bar-chart:
-    barFillSolid: "{colors.text}"
-    barFillOutlined: "3px solid {colors.text} + transparent"
-    axisStroke: "3px solid {colors.text}"
-    description: "Custom HTML bar chart. Bars are either solid charcoal (primary series) or outlined transparent (secondary series). Axes are 3px solid charcoal lines, no grid."
-  vertical-text:
-    fontFamily: "Syne, sans-serif"
-    fontWeight: 700
-    letterSpacing: 0.1em
-    transform: "rotate(90deg)"
-    description: "Display-weight text rotated 90deg, anchored to a slide edge as a magazine-style spine label."
-  ghost-blob:
-    background: "{colors.text}"
-    borderRadius: "40% 60% 70% 30% / 40% 50% 60% 50%"
-    opacity: 0.08
-    description: "Oversized organic blob at very low opacity placed behind content as atmospheric wallpaper. Functions like a watermark cloud."
+    description: "Small sharp-cornered charcoal tag with peach text, anchored to the bottom-left of an image frame as a category label."
 ---
 
 ## On the deck stage
@@ -168,11 +122,9 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
-nav buttons and keyboard hints it describes belong to that source template: the deck stage
-navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+The rest of this document describes how the system looks on the stage. Every size in this
+document is a stage pixel the Theme CSS sets. The deck stage scales, navigates and prints the
+slides; draw none of this (no nav buttons, progress bars or keyboard hints). Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
@@ -225,6 +177,12 @@ deck-stage .rough-box { --rough-fill: var(--c-bg); position: relative; isolation
 deck-stage .rough-box::before { content: ""; position: absolute; top: 6px; left: 6px; right: -14px; bottom: -14px; z-index: -1; border: 3px solid var(--c-text); pointer-events: none; }
 deck-stage .rough-box::after { content: ""; position: absolute; inset: 0; z-index: -1; background-color: var(--rough-fill); pointer-events: none; }
 deck-stage .rough-box.filled-block { --rough-fill: var(--c-text); color: var(--c-bg); }
+/* organic blobs: an outlined frame and a solid mass; the slide sets their width and height */
+deck-stage .blob-frame-organic { border: 4px solid var(--c-text); border-radius: 40% 60% 70% 30% / 40% 50% 60% 50%; }
+deck-stage .blob-fill { background-color: var(--c-text); border-radius: 60% 40% 30% 70% / 60% 30% 70% 40%; }
+/* hand-drawn marks: an inline <svg class="scribble-svg">; its paths inherit the stroke */
+deck-stage .scribble-svg { fill: none; stroke: var(--c-text); stroke-width: 3px; stroke-linecap: round; stroke-linejoin: round; }
+deck-stage .tag-pill { display: inline-block; padding: 8px 20px; background-color: var(--c-text); color: var(--c-bg); font-family: var(--font-label); font-size: var(--size-label); font-weight: 600; line-height: 1.2; }
 ```
 
 
@@ -236,14 +194,14 @@ The typeface stack is **Syne for display, Space Grotesk for body**. Syne is the 
 
 The color philosophy is **monochrome warmth**: a single ink color on a single warm surface, plus two tonal siblings of the canvas (`{colors.bg-alt}` slightly darker for image placeholders, `{colors.light}` slightly lighter for gentle layering). The peach is saturated enough to read as a deliberate aesthetic choice, not a neutral. The ink is slightly softened from pure black (#1A1A1A) to sit comfortably on the warm paper. The system's emotional register is "studio sketchbook" — confident but warm, structured but unpolished.
 
-Depth is **double-stroke offset borders** and **hand-drawn marks**, not blurred shadows. The signature treatment: a 3px charcoal border on a card, plus a `::before` pseudo-element offset down-and-right by 6–8px carrying a second 2–3px border — the visual effect is a hand-drawn double outline that suggests imperfect tracing. Combined with small rotations (±0.5deg to ±3deg on cards) and scribbled SVG paths placed in slide corners, the system reads as crafted-by-hand rather than rendered-by-software.
+Depth is **double-stroke offset borders** and **hand-drawn marks**, not blurred shadows. The signature treatment, `{components.rough-box}`: a 4px charcoal outline on a card, plus a `::before` pseudo-element set down-and-right of it carrying a second 3px outline — the visual effect is a hand-drawn double outline that suggests imperfect tracing. Combined with small rotations (±0.5deg to ±3deg on cards) and scribbled SVG paths placed in slide corners, the system reads as crafted-by-hand rather than rendered-by-software.
 
 **Density philosophy: medium-low.** Each slide is anchored by a single dominant element — a statement, a chart, a roster — surrounded by deliberate breathing room and one or two decorative scribbles. Crowding the canvas with simultaneous cards, doodles, and copy collapses the hand-touched feeling into clutter. The correct density is one substantive moment per slide with one or two SVG scribbles or organic blobs serving as visual punctuation in the negative space.
 
 **Key Characteristics:**
 - Peach-clay canvas (`{colors.bg}`) with charcoal ink (`{colors.text}`) as the only color. No secondary brand palette.
 - Syne at weight 700–800 with negative letter-spacing for every display and numeric moment; Space Grotesk at 400–500 for body.
-- Double-stroke offset borders on cards — a 3px outline plus a 6–8px offset ghost border via `::before`.
+- Double-stroke offset borders on cards — `.rough-box`: a 4px outline plus a 3px ghost outline set down-and-right via `::before`.
 - Small ±0.5deg to ±3deg rotations on cards, blocks, and statistics for a hand-placed feel.
 - Organic blob shapes with asymmetric border-radius act as decorative frames and fills.
 - Inline 2px-stroke SVG scribbles (squiggles, stars, circles, arrows) live in slide corners as hand-drawn punctuation.
@@ -267,7 +225,7 @@ The `accent` alias resolves to `{colors.text}` — the system has no separate ac
 - **Default border color**: `{colors.text}` — every outlined card, blob, doodle, and chart axis is charcoal.
 - **Default text color on filled charcoal blocks**: `{colors.bg}` — peach text on dark surfaces is the only color inversion.
 - **Default image-placeholder fill**: `{colors.bg-alt}` — slightly darker than the canvas so the placeholder reads as a distinct region without using white.
-- **Default decorative-blob fill**: `{colors.text}` at full opacity (foreground) or at 0.08 opacity (atmospheric ghost-blob behind content).
+- **Default decorative-blob fill**: `{colors.text}` at full opacity (`.blob-fill`).
 
 The system has no concept of "primary vs secondary color." Every visual decision is a binary between canvas (peach) and ink (charcoal), modulated by opacity, scale, and shape.
 
@@ -283,31 +241,31 @@ There is no third face. Italic and underline are not used. Emphasis comes from w
 
 ### Type Scale
 
-| Token | Size (clamp) | Family | Weight | Use |
+| Token | Size on the stage | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.display-hero}` | 4–9rem | Syne | 800 | Oversized cover or opening date/title |
-| `{typography.display}` | 3–7rem | Syne | 800 | Closing or major declarative headline |
-| `{typography.headline}` | 2.5–5rem | Syne | 700 | Primary section headline |
-| `{typography.statement}` | 2.5–4.5rem | Syne | 700 | Long-form quoted statement or manifesto line |
-| `{typography.title}` | 2–3.5rem | Syne | 700 | Region or section title |
-| `{typography.number-hero}` | 4–7rem | Syne | 800 | Hero statistic numeral |
-| `{typography.number-md}` | 2.5rem | Syne | 800 | Mid-scale ordinal or stat numeral |
-| `{typography.number-sm}` | 2rem | Syne | 800 | Inline ordinal or step numeral |
-| `{typography.title-sm}` | 1.3rem | Syne | 700 | Card title within a small block |
-| `{typography.body-md}` | 1.2rem | Space Grotesk | 500 | Subtitle or emphasized body |
-| `{typography.body}` | 1–1.1rem | Space Grotesk | 400 | Paragraph body |
-| `{typography.label-eyebrow}` | 0.85rem | Space Grotesk | 600 | Section eyebrow above a headline, uppercase tracked |
-| `{typography.caption}` | 0.85rem | Space Grotesk | 500 | Subtitle, fine print, footnote |
-| `{typography.tag}` | 0.75rem | Space Grotesk | 600 | Pill tag text inside a charcoal label |
+| `{typography.display-hero}` | `--size-display` (144px), the `h1` | Syne | 800 | Oversized cover or opening date/title |
+| `{typography.display}` | `--size-display` (144px), the `h1` | Syne | 800 | Closing or major declarative headline |
+| `{typography.headline}` | `--size-title` (88px), the `h2` | Syne | 700 | Primary section headline |
+| `{typography.statement}` | `--size-title` (88px), the `h2` | Syne | 700 | Long-form quoted statement or manifesto line |
+| `{typography.title}` | `--size-subtitle` (44px), the `h3` | Syne | 700 | Region or section title |
+| `{typography.number-hero}` | `.number` (140px); `.big-number` on a metric slide | Syne | 800 | Hero statistic numeral |
+| `{typography.number-md}` | `--size-title` (88px), as `.card-figure` | Syne | 800 | Mid-scale stat numeral in a card |
+| `{typography.number-sm}` | `--size-subtitle` (44px) | Syne | 800 | Inline ordinal |
+| `{typography.title-sm}` | `--size-subtitle` (44px), the `h3` | Syne | 700 | Card title within a small block |
+| `{typography.body-md}` | `--size-subtitle` (44px), as `.lead` or `.subtitle` | Space Grotesk | 500 | Subtitle or emphasized body |
+| `{typography.body}` | `--size-body` (30px) | Space Grotesk | 400 | Paragraph body |
+| `{typography.label-eyebrow}` | `--size-label` (24px), as `.eyebrow` | Space Grotesk | 600 | Section eyebrow above a headline, uppercase tracked |
+| `{typography.caption}` | `--size-caption` (24px), as `.caption` | Space Grotesk | 500 | Fine print, footnote, source line |
+| `{typography.tag}` | `--size-label` (24px), as `.tag-pill` | Space Grotesk | 600 | Tag text inside a charcoal label |
 
 ### Defaults
-- **Default size for a primary section headline**: `{typography.headline}` (2.5–5rem clamp).
-- **Default size for a cover or major opening moment**: `{typography.display-hero}` (4–9rem clamp).
-- **Default size for paragraph body**: `{typography.body}` (1–1.1rem clamp).
-- **Default size for a subtitle or emphasized lead body**: `{typography.body-md}` (1.2rem).
-- **Default size for any inline caption, footnote, or fine print**: `{typography.caption}` (0.85rem).
-- **Default size for a hero numerical figure**: `{typography.number-hero}` (4–7rem clamp).
-- **Default size for a stat tile or ordinal numeral**: `{typography.number-md}` (2.5rem).
+- **Default size for a primary section headline**: `{typography.headline}`, the `h2` at `--size-title` (88px).
+- **Default size for a cover or major opening moment**: `{typography.display-hero}`, the `h1` at `--size-display` (144px).
+- **Default size for paragraph body**: `{typography.body}` at `--size-body` (30px).
+- **Default size for a subtitle or emphasized lead body**: `{typography.body-md}` at `--size-subtitle` (44px).
+- **Default size for any inline caption, footnote, or fine print**: `{typography.caption}` at `--size-caption` (24px).
+- **Default size for a hero numerical figure**: `{typography.number-hero}`, `.number` at 140px.
+- **Default size for a stat tile numeral**: `{typography.number-md}`, `.card-figure` at `--size-title` (88px).
 - **Default weight for any display element (headline, statement, title, numeral)**: 700 or 800 — never lower.
 - **Default weight for any body element**: 400 or 500.
 
@@ -320,7 +278,7 @@ These treatments are **non-optional whenever the corresponding element type is u
 - **Every Syne element uses negative letter-spacing**: -0.01em to -0.03em depending on size. Syne at default tracking reads as untreated; the negative tracking is what gives display type its tight, compressed personality.
 - **Every body and label element is set in Space Grotesk.** Syne for body paragraphs reads as overwrought.
 - **Eyebrow labels are uppercase with 0.15em letter-spacing.** A label without uppercase + tracked spacing reads as a body fragment, not a label.
-- **Statistics and numerals are always weight 800.** Even mid-scale numerals (2rem) follow the display-weight convention. A weight-500 numeral reads as inventory, not a brag.
+- **Statistics and numerals are always weight 800.** Even inline numerals at `--size-subtitle` (44px) follow the display-weight convention. A weight-500 numeral reads as inventory, not a brag.
 - **Numerals and statistics may carry a small rotation (±0.5deg to ±1deg)** when they sit as standalone stat-items rather than inside a chart or table. The rotation reinforces the hand-placed feeling.
 
 ### Typography Principles
@@ -332,35 +290,29 @@ Italic does not exist in this system. Underline does not exist. Emphasis is achi
 
 ## Layout
 
-### Canvas System
-The system targets `100vw × 100vh` — full viewport. Every `.slide` is absolutely positioned to fill the viewport, and only the `.active` slide is visible (opacity 1, others at opacity 0). Slide navigation is JS-driven via arrow keys, space, click on next/prev buttons, and touch swipe. A 4px-tall charcoal progress bar runs along the bottom of the viewport, growing to indicate slide position. All sizes use `clamp()` so the layout fluidly scales without breakpoints down to a mobile reflow at 768px.
+### Canvas
+Every slide is a 1920x1080 section on the deck stage. The deck stage scales, navigates and prints the slides; draw none of this.
 
-### Padding Scale
+### Spacing
 | Token | Value | Use |
 |---|---|---|
-| `{spacing.pad-slide-lg}` | 4rem 5rem | Cover, statement, and closing slides — generous outer padding |
-| `{spacing.pad-slide-md}` | 3rem 4rem | Standard content slides — outer padding |
-| `{spacing.pad-card-lg}` | 2rem 3rem | Large card or contact block interior padding |
-| `{spacing.pad-card-md}` | 1.5rem | Standard card interior padding |
-| `{spacing.gap-lg}` | 3rem | Large grid/flex gaps between major regions |
-| `{spacing.gap-md}` | 2rem | Standard grid/flex gaps between cells |
-| `{spacing.gap-sm}` | 1.5rem | Tight inline gaps |
+| Slide padding | `--pad-y` (96px) top and bottom, `--pad-x` (120px) left and right | Every slide, from viewport-base.css |
+| Gap | `--gap` (32px) | Between the regions of a slide and between cards |
+| `.rough-box` padding | 32px | The signature card's interior |
+| `.card` padding | 36px | The plain card's interior |
+
+Generous negative space comes from leaving regions empty, not from larger padding.
 
 ### Chrome
-A fixed 48px×48px navigation cluster sits at bottom-right (prev arrow, slide counter, next arrow — all outlined in 2px charcoal). A 4px-tall charcoal progress bar runs flush along the bottom edge of the viewport. Neither is part of the slide composition; they exist as the deck's persistent presenter chrome and should not be styled against.
-
-The progress bar and nav buttons are the only persistent UI elements. Slides themselves carry no top bar, no footer chrome, no slide numbers within the canvas.
+Slides carry no top bar and no presenter chrome. A slide that needs a source line or a slide number puts it in `.slide-foot`, in `--size-caption` (24px).
 
 ## Depth and Elevation
 
 ### Double-Stroke Offset Border (Primary Technique)
-The signature depth treatment is a **double-stroke offset border**. A card carries a 3px solid charcoal border, and a `::before` pseudo-element absolutely positioned over the card carries a second 2–3px border offset 6–8px down-and-right. The offset border has no fill — the canvas shows through. The visual effect is a hand-drawn double outline that suggests imperfect tracing, like a pen pulled twice along an edge. This is the system's elevation device; it replaces what most systems would do with a `box-shadow`.
+The signature depth treatment is a **double-stroke offset border**. A `.rough-box` carries a 4px solid charcoal outline, and a `::before` pseudo-element behind it carries a second 3px outline that starts 6px inside the top-left corner and runs 14px past the bottom-right one. The card's own fill (`::after`, the canvas peach by default) masks the ghost inside the card, so it shows only past the bottom and right edges. The visual effect is a hand-drawn double outline that suggests imperfect tracing, like a pen pulled twice along an edge. This is the system's elevation device; it replaces what most systems would do with a `box-shadow`.
 
 ### Rotation (Secondary Technique)
 Small rotations (±0.5deg to ±3deg) on cards, blocks, statistics, and decorative shapes provide a hand-placed feeling. Rotation directions alternate across adjacent elements — never two cards rotated the same direction next to each other — to suggest someone laid each piece down by hand rather than via a snapped grid.
-
-### Atmospheric Ghost-Blob
-A signature treatment: an oversized organic blob (`{components.ghost-blob}`) filled with charcoal at 0.08 opacity, placed absolutely in a slide corner as atmospheric wallpaper. The blob reads as a soft watermark cloud behind the content. Use sparingly — at most one ghost-blob per slide, anchored to a corner the primary content does not occupy.
 
 ### No Web Shadows
 The system uses **no `box-shadow` blur values, no `drop-shadow`, no rgba shadows**. All apparent depth comes from the double-stroke offset border, rotation, and ink-density contrast. A blurred shadow on any element breaks the hand-crafted aesthetic — the marks should look drawn, not rendered.
@@ -370,60 +322,52 @@ The system uses **no `box-shadow` blur values, no `drop-shadow`, no rgba shadows
 ### Border Radius Scale
 | Value | Use |
 |---|---|
-| 0px | Cards, blocks, tags, image frames, table cells |
-| 50% | Round avatar placeholders, step-node circles, doodle circles |
-| Asymmetric organic (e.g. `40% 60% 70% 30% / 40% 50% 60% 50%`) | Blob frames and blob fills only |
-| Pebble-asymmetric (e.g. `255px 15px 225px 15px / 15px 225px 15px 255px`) | Pebble-shaped frames only |
+| Sharp (no radius) | `.rough-box` cards and inverted blocks, `.tag-pill`, image frames, table cells |
+| 24px | The plain `.card`, a soft `{colors.light}` panel (the Theme CSS sets it) |
+| 50% | Round marks, scribbled circles |
+| Asymmetric organic (e.g. `40% 60% 70% 30% / 40% 50% 60% 50%`) | `.blob-frame-organic` and `.blob-fill` only |
 
-The system avoids smooth medium radii (4px, 8px, 12px) — corners are either sharp, perfectly round, or organically blob-shaped. The middle ground reads as a generic web app, which is the wrong signal.
+The signature shapes are sharp, perfectly round, or organically blob-shaped. The plain `.card` is the one soft-cornered surface; use it for quiet supporting content and keep the `.rough-box` for the cards the slide is about.
 
 ### Border Weights
-- **3px solid `{colors.text}`** — the standard outlined-card and blob-frame border weight.
-- **2–3px solid `{colors.text}`** — the offset ghost-border weight on the `::before` pseudo-element (slightly thinner than the primary).
-- **3px solid `{colors.text}`** — the chart axis weight (X and Y axes on bar charts).
-- **2px solid `{colors.text}`** — the nav-button border weight and the timeline-track horizontal line.
-- **2px stroke** — the standard SVG scribble stroke weight with rounded line-caps.
+- **4px solid `{colors.text}`** — the outline of `.rough-box` and `.blob-frame-organic`.
+- **3px solid `{colors.text}`** — the ghost outline on the rough-box's `::before` (slightly thinner than the main outline).
+- **3px solid `{colors.text}`** — chart axes (X and Y axes on bar charts).
+- **3px stroke** — the `.scribble-svg` stroke, with rounded caps and joins.
 
 ### Decorative Element Types
 
-**Rough-box card** — A rectangular content card with the signature double-stroke offset border. Background can be canvas peach (default), or solid charcoal (inverted card). Padding from the `{spacing.pad-card-*}` scale. Optional small rotation (±0.5–3deg).
+**Rough-box card** (`{components.rough-box}`) — A rectangular content card with the signature double-stroke offset border, 32px padding, canvas peach fill. Add `filled-block` (`class="rough-box filled-block"`, `{components.filled-block}`) for the inverted charcoal card with peach text. Optional small rotation (±0.5–3deg) as an inline `transform`.
 
-**Organic blob frame** — A decorative outlined wrapper with asymmetric border-radius. Used as a portrait frame or decorative anchor; often holds a smaller solid blob-fill inside. Two characteristic shapes: the wavy organic blob (`{components.blob-frame-organic}`) and the pebble shape (`{components.blob-frame-pebble}`).
+**Organic blob frame** (`{components.blob-frame-organic}`) — A decorative 4px outlined wrapper with asymmetric border-radius. Used as a portrait frame or decorative anchor; often holds a smaller `.blob-fill` inside. The slide sets its width and height.
 
-**Solid blob fill** — A charcoal organic shape with asymmetric border-radius. Used either inside an outlined blob-frame (creating a frame-and-mass pairing) or floating alone as a decorative mass.
+**Solid blob fill** (`{components.blob-fill}`) — A charcoal organic shape with asymmetric border-radius. Used either inside a `.blob-frame-organic` (creating a frame-and-mass pairing) or alone as a decorative mass. The slide sets its width and height.
 
-**Scribble SVG** — Inline SVG path drawn as a single 2px-stroke charcoal line with round caps. The vocabulary: wavy stub, star outline, scribbled circle, squiggle waveform, arrow, concentric circles. Placed absolutely in slide corners or edges as decorative breath. Every slide gets at least one scribble; the most populated slides carry two or three.
+**Scribble SVG** (`{components.scribble-svg}`) — An inline `<svg class="scribble-svg">` whose paths draw single charcoal lines with round caps; the class gives them the 3px stroke and no fill. The vocabulary: wavy stub, star outline, scribbled circle, squiggle waveform, arrow, concentric circles. Placed in slide corners or edges as decorative breath. Every slide gets at least one scribble; the most populated slides carry two or three.
 
-**Doodle circle / doodle rect** — Plain outlined circle or rectangle, slightly rotated, placed absolutely in slide corners as a minimal decorative anchor. The simpler counterpart to the blob shapes — when a slide needs visual punctuation but a blob would feel too organic.
+**Steps** — A process slide uses the steps layout; its `.step-num` numerals are Syne 800 in charcoal, from viewport-base.css.
 
-**Step-node circle** — A 64px round outlined node containing a single digit in Syne 800. Alternates between outlined (canvas fill, charcoal digit) and filled (charcoal fill, canvas digit) in sequence — odd steps filled, even steps outlined, or any consistent pattern.
+**Tag pill** (`{components.tag-pill}`) — A small sharp-cornered charcoal tag with peach text in Space Grotesk 600 at `--size-label` (24px), padded 8px by 20px. Anchored to the bottom-left of an image frame as a category label. The only inverted text-on-charcoal element that is not a full card.
 
-**Tag pill** — A small charcoal rectangle with peach text at 0.75rem weight 600. Anchored to the bottom-left of an image frame as a category label. The only inverted text-on-charcoal element that is not a full card.
-
-**Vertical spine label** — Syne 700 text at 1.5rem rotated 90deg, anchored to a slide's right edge with 0.1em letter-spacing. Reads as a magazine-spine wayfinder.
-
-**Ghost-blob wallpaper** — Oversized organic blob at 0.08 opacity, placed absolutely in a slide corner as atmospheric wallpaper.
-
-**Connector arrow doodle** — A small SVG sketched arrow (single 2px line with chevron head) used to suggest "next" or "see also" in the negative space of a slide.
+**Connector arrow doodle** — A small `.scribble-svg` arrow (one line with a chevron head) used to suggest "next" or "see also" in the negative space of a slide.
 
 ## Do's and Don'ts
 
 ### Do
 - Use Syne for every display moment (headline, statement, title, number, vertical label) and Space Grotesk for every body and label. The two-face contrast is the system's typographic rhythm.
 - Apply negative letter-spacing (-0.01em to -0.03em) to every Syne element. Default tracking on Syne reads as untreated.
-- Apply the double-stroke offset border to every primary content card — 3px main outline plus a 6–8px offset ghost border via `::before`. This is the system's signature elevation device.
+- Make every primary content card a `.rough-box` — the 4px main outline plus the 3px ghost outline via `::before`. This is the system's signature elevation device.
 - Place a scribbled SVG mark (squiggle, star, circle, arrow) in at least one corner of every slide as hand-drawn breath. The marks are punctuation, not content.
 - Give cards, blocks, and statistics a small ±0.5–3deg rotation. Alternate rotation direction across adjacent elements so nothing reads as snapped to a grid.
 - Use `{colors.text}` (charcoal) as the only ink color. Headlines, body, borders, scribbles, fills — all the same color.
 - Reach for `{colors.bg-alt}` when a region needs to read as a distinct surface without introducing white or a new color.
 - Let negative space breathe. One dominant element per slide plus one or two scribbles is the correct density.
-- Pair an outlined blob frame with a smaller solid blob fill inside it when you need a portrait-like decorative anchor.
-- Place an oversized ghost-blob (charcoal at 0.08 opacity) in a slide corner when the negative space feels empty but a scribble would be too small.
+- Pair a `.blob-frame-organic` with a smaller `.blob-fill` inside it when you need a portrait-like decorative anchor.
 
 ### Don't
 - Don't introduce a third color. The system is peach-canvas + charcoal-ink only. No blues, no reds, no chart-segment palettes — chart bars are solid charcoal or outlined charcoal, never colored.
 - Don't use blurred `box-shadow`. All depth comes from double borders and rotation. A blurred shadow breaks the hand-drawn aesthetic immediately.
-- Don't apply medium border-radius values (4px, 8px, 12px). Corners are sharp, fully round, or organically blob-shaped — nothing between.
+- Don't give the signature pieces small rounded corners. Rough-boxes, tags and frames are sharp; marks are fully round or organically blob-shaped. The plain `.card`'s 24px radius is the one soft corner.
 - Don't use Space Grotesk for headlines or display moments. Syne is the personality face; substituting Space Grotesk loses the studio voice.
 - Don't use Syne for body paragraphs. It reads as overwrought at small sizes and at low weights.
 - Don't rotate elements more than 3deg. Beyond ±3deg the hand-placed feeling tips into wonky and amateur.
@@ -432,21 +376,9 @@ The system avoids smooth medium radii (4px, 8px, 12px) — corners are either sh
 - Don't use italic or underline for emphasis. Switch face or weight instead.
 - Don't put display-weight text at default tracking. Always tighten Syne with negative letter-spacing.
 
-## Responsive Behavior
+## On the Stage
 
-The system targets `100vw × 100vh` and uses `clamp()` throughout, so type and padding scale fluidly between viewport sizes without media queries. A single media query at `max-width: 768px` reflows multi-column grids to single-column, collapses the horizontal timeline track to vertical, and reduces slide padding to 2rem.
-
-### Presenter Behavior
-- Slides advance via `ArrowRight`, `Space`, or `Enter`.
-- Slides reverse via `ArrowLeft`.
-- The active slide carries the `.active` class; inactive slides are visibility-hidden at opacity 0.
-- Slide transitions use a 0.6s opacity fade.
-- A 4px-tall charcoal progress bar runs along the bottom of the viewport, growing as the deck advances.
-- A bottom-right nav cluster shows prev/next buttons (48px outlined squares) and the current/total slide counter.
-- Touch swipe horizontal on mobile advances/reverses.
-
-### Print Behavior
-No `@media print` rule is defined. The deck is web/viewport-first; printing will not render correctly without custom print styles.
+The deck stage scales, navigates and prints the slides; draw none of this.
 
 ## CJK & International Content
 
@@ -487,11 +419,11 @@ Simplified Chinese family the Theme CSS names.
 
 Playful is a hand-crafted editorial system built on Syne (quirky humanist display) plus Space Grotesk (warm geometric body) on a peach-clay canvas. The Chinese transfer is exceptionally strong because both Chinese faces selected here carry the same "warm, hand-touched, independent studio" register as the Latin pairing.
 
-**站酷快乐体 ZCOOL KuaiLe** is a rounded, friendly Chinese display face with quirky humanist proportions — the closest CDN-available equivalent to Syne's expressive studio voice. At display weights (4–9rem), KuaiLe reads as a contemporary independent Chinese studio voice, not a corporate or formal one. It pairs naturally with the peach canvas and charcoal ink. **Drop the negative letter-spacing (-0.01em to -0.03em) for Chinese display** — KuaiLe is designed on a square em-box and tightening causes glyph collision. The face's intrinsic warmth replaces what negative tracking does for Syne.
+**站酷快乐体 ZCOOL KuaiLe** is a rounded, friendly Chinese display face with quirky humanist proportions — the closest CDN-available equivalent to Syne's expressive studio voice. At display sizes (`--size-title`, 88px, to `--size-display`, 144px), KuaiLe reads as a contemporary independent Chinese studio voice, not a corporate or formal one. It pairs naturally with the peach canvas and charcoal ink. **Drop the negative letter-spacing (-0.01em to -0.03em) for Chinese display** — KuaiLe is designed on a square em-box and tightening causes glyph collision. The face's intrinsic warmth replaces what negative tracking does for Syne.
 
-**思源黑体 Noto Sans SC** is a clear, neutral Chinese sans-serif for body reading; the peach canvas and KuaiLe display carry the warmth. Set every Chinese body paragraph and label in Noto Sans SC 400. The eyebrow label treatment (0.15em letter-spacing + uppercase in Latin) does not transfer to CJK; for Chinese eyebrows, use Noto Sans SC at the same 0.85rem size with letter-spacing 0 and no uppercase — small size alone reads as label.
+**思源黑体 Noto Sans SC** is a clear, neutral Chinese sans-serif for body reading; the peach canvas and KuaiLe display carry the warmth. Set every Chinese body paragraph and label in Noto Sans SC 400. The eyebrow label treatment (0.15em letter-spacing + uppercase in Latin) does not transfer to CJK; for Chinese eyebrows, use Noto Sans SC at the same `--size-label` (24px) with letter-spacing 0 and no uppercase — small size alone reads as label.
 
-The double-stroke offset border, the small ±3deg rotations, the organic blob shapes, the SVG scribbles, the ghost-blob wallpaper — all script-agnostic. The single-color discipline (peach + charcoal) and the hand-crafted aesthetic survive the script switch fully.
+The double-stroke offset border, the small ±3deg rotations, the organic blob shapes, the SVG scribbles — all script-agnostic. The single-color discipline (peach + charcoal) and the hand-crafted aesthetic survive the script switch fully.
 
 The system's typographic rhythm (Syne-vs-Space-Grotesk contrast) becomes (KuaiLe-vs-Noto Sans SC contrast) in pure Chinese — both pairs carry the same "expressive editorial built on a reliable grid" rhythm. Statistics and numerals are pure digits and transfer unchanged in Syne 800; only when a stat carries a Chinese unit suffix (`亿`, `万`) does the suffix glyph fall through to KuaiLe.
 
@@ -501,23 +433,21 @@ ZCOOL KuaiLe is a single-weight face (400); Noto Sans SC has weights but the bod
 
 ## Iteration Guide
 
-1. Any new card uses the rough-box pattern: 3px charcoal border, peach background (or charcoal if inverted), padding from `{spacing.pad-card-*}`, and a `::before` ghost-border offset 6–8px down-and-right at 2–3px weight.
+1. Any new card uses `.rough-box`: the 4px charcoal outline, peach fill (or `rough-box filled-block` if inverted), 32px padding, and the 3px `::before` ghost outline down-and-right.
 2. Any new card carries a small rotation (±0.5–3deg). Alternate rotation direction with neighboring cards; never align all cards to the same angle.
 3. Any new headline uses Syne at weight 700–800 with negative letter-spacing. If the headline is the primary slide moment, reach for `{typography.headline}` or `{typography.display}` — not `{typography.title}` (which is sub-region scale).
-4. Any new body or label uses Space Grotesk at weight 400–600. Use `{typography.label-eyebrow}` (0.85rem, weight 600, uppercase, 0.15em tracking) for the small label above a headline.
-5. Any new statistic or numeral uses Syne at weight 800 with negative letter-spacing. Even small numerals (2rem) follow the display-weight convention.
-6. Any new slide gets at least one scribbled SVG mark in a corner — squiggle, star, circle, arrow. Stroke 2px with rounded line-caps in `{colors.text}`.
-7. Any decorative shape uses asymmetric organic border-radius (blob) or sharp 0px (rectangle) or 50% (round). Avoid medium radii.
-8. If the slide negative space feels heavy, add a ghost-blob (charcoal at 0.08 opacity, oversized organic shape) anchored to a corner the content does not occupy.
+4. Any new body or label uses Space Grotesk at weight 400–600. Use `{typography.label-eyebrow}` (`.eyebrow`, `--size-label` 24px, weight 600, uppercase, 0.15em tracking) for the small label above a headline.
+5. Any new statistic or numeral uses Syne at weight 800 with negative letter-spacing. Even inline numerals at `--size-subtitle` (44px) follow the display-weight convention.
+6. Any new slide gets at least one `.scribble-svg` mark in a corner — squiggle, star, circle, arrow. The class gives it the 3px `{colors.text}` stroke with rounded caps.
+7. Any decorative shape uses asymmetric organic border-radius (blob), sharp corners (rectangle) or 50% (round). Avoid small rounded corners on the signature pieces.
+8. If the slide negative space feels heavy, add a `.blob-fill` or a `.blob-frame-organic` anchored to a corner the content does not occupy.
 9. Charts (bar, donut, line) use only `{colors.text}` and `{colors.bg-alt}` as fills. Do not introduce chromatic chart palettes.
 10. Cards may be either outlined (default — canvas fill, charcoal border, charcoal text) or inverted (charcoal fill, peach text). Inverted cards are the system's emphasis device; reserve them for the cell you want to anchor the slide's attention.
 
 ## Known Gaps
 
 - The system loads two Google Fonts (Syne, Space Grotesk) over the network. If fonts fail to load, the fallback sans-serif will render but the system's voice will be lost. Self-hosting is recommended for production.
-- The double-stroke offset border (`::before` with 6–8px offset) requires the parent card to have `position: relative` and the pseudo-element to be visually inside the card's bounding box plus the offset. Cards near a slide edge may have their offset border clipped.
-- The mobile responsive breakpoint at 768px reflows grids but does not adjust the absolutely-positioned decorative SVGs and blobs — they remain at desktop coordinates and may overlap or fall off-screen on small viewports. Treat the responsive behavior as basic, not polished.
+- The rough-box's ghost outline runs 14px past the card's bottom and right edges. Cards set against the slide's bottom or right edge may have their ghost outline clipped; keep them inside the slide padding.
 - The peach canvas (#F0C8A0) has a strong cultural register (earthy, warm, slightly rustic). It does not pair well with cool-toned brand palettes and is not interchangeable with a neutral cream or white — the warmth is foundational.
 - Image placeholders (`{colors.bg-alt}` fills with a centered "IMG 01" label) are stubs only. Production decks need real images that respect the warm palette; cool-toned photos will fight the canvas.
 - There is no defined dark-mode variant. The system is single-mode (warm peach canvas only).
-- The hover states on nav buttons (background fills to charcoal, text inverts to peach) are interactive presenter-chrome behaviors and are not part of the deck's slide composition.

@@ -252,15 +252,17 @@ def test_template_cuts_clean_in_every_system(slug, tmp_path, monkeypatch, capsys
 FOUR_CARDS = "".join(
     f'<div class="card"><p class="card-figure">{fig}</p><h3>{head}</h3><p>{line}</p>'
     f'<p class="caption">{owner}</p></div>'
-    for fig, head, line, owner in [("2+ days", "Default", "Every change over two days.", "Engineering leads"),
-                                   ("2 h", "Rota", "One reviewer a week.", "Team managers"),
-                                   ("Q1", "Measure", "Rework and review hours.", "Analytics"),
-                                   ("Q2", "Report", "Results to the leads.", "Platform")])
+    for fig, head, line, owner in [("2+ days", "Default", "Every change over two days starts with a design.", "Engineering leads"),
+                                   ("2 h", "Rota", "One reviewer from another team, each week.", "Team managers"),
+                                   ("Q1", "Measure", "Rework, time to merge and review hours.", "Analytics"),
+                                   ("Q2", "Report", "The results go to the engineering leads.", "Platform")])
 
 
 def _four_cards(html_text: str) -> str:
     """The template with four cards on its cards slide (kinds/deck.md allows two to four),
-    each short enough that the slide stays under the density cap."""
+    each short enough that the slide stays under the density cap and long enough to fill its
+    card: cards take their content's height, so four one-line cards leave the slide half empty
+    (the fill check says so)."""
     m = re.search(r'(<div class="cards">)(.*?)(\n    </div>\n    <footer)', html_text, re.S)
     assert m and m.group(2).count('<div class="card">') == 3
     return html_text[:m.start(2)] + FOUR_CARDS + html_text[m.end(2):]
@@ -305,3 +307,44 @@ def test_template_card_of_three_parts_keeps_its_last_line_at_the_foot(tmp_path, 
     for card, last in zip(sorted(cards), sorted(lasts)):
         gap = (card[1] + card[3]) - (last[1] + last[3])
         assert 0 <= gap <= 60, f"the last line is {gap:.0f}px above its card's foot: {last} in {card}"
+
+
+ZH_CARDS = {
+    3: [("01", "先说清问题", "把需求、约束和不做什么写成三五行，再交给 AI。", "负责人：作者"),
+        ("02", "给足上下文", "贴上相关代码、接口和报错，不要让它凭空猜。", "来源：团队实践"),
+        ("03", "小步提问", "一次只要一个函数或一处修改，便于逐段审查。", "来源：评审记录")],
+    5: [("1", "密钥", "不要把密钥贴进对话。", "安全"), ("2", "生产数据", "不要上传客户数据。", "合规"),
+        ("3", "架构决定", "方案由人来定夺。", "评审"), ("4", "安全检查", "不要放宽权限检查。", "安全"),
+        ("5", "最终负责", "提交的人负责到底。", "作者")],
+}
+
+
+def _zh_cards(n):
+    def edit(html_text: str) -> str:
+        m = re.search(r'(<div class="cards">)(.*?)(\n    </div>\n    <footer)', html_text, re.S)
+        cards = "".join(f'<div class="card"><p class="card-figure">{f}</p><h3>{h}</h3><p>{s}</p>'
+                        f'<p class="caption">{c}</p></div>' for f, h, s, c in ZH_CARDS[n])
+        out = html_text[:m.start(2)] + cards + html_text[m.end(2):]
+        return out.replace('<html lang="en">', '<html lang="zh">')
+    return edit
+
+
+@pytest.mark.parametrize("n", [3, 5])
+def test_cards_size_to_their_content(n, tmp_path, monkeypatch, capsys):
+    """From the third trial: a row of 3-5 Chinese cards in blue-professional was stretched to
+    the slide's leftover height, each card 618px tall with a 106-173px empty band (17-28 %).
+    Cards now take their content's height: the largest empty band of each is its padding and a
+    gap or so, under 15 % of the card and under 72px."""
+    code, fails, _slides, _html, d = _cut_template("blue-professional", None, "png", tmp_path, monkeypatch,
+                                                   capsys, edit=_zh_cards(n))
+    measure = max(d.rglob("measure.json"), key=lambda q: q.stat().st_mtime)
+    slide = next(sl for sl in json.loads(measure.read_text(encoding="utf-8"))["slides"] if sl["slide"] == "s-e5f6")
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    import craft_checks as cc
+    s = cc._Slide(slide, 1920, 1080, cc.merge_config(None))
+    _content, cards = s.seen()
+    assert len(cards) == n, [c[1] for c in cards]
+    bands = [(cc._largest_band(box, inner)[1], box[3], text) for box, text, inner in cards]
+    for band, height, text in bands:
+        assert band < 0.15 * height and band < 72, f"{text!r}: an empty band of {band:.0f}px in {height:.0f}px"
+    assert code == 0 and not fails, _findings_text(fails)

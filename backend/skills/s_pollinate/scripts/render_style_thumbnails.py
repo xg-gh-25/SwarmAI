@@ -11,9 +11,15 @@ hundreds of font files), downloaded once into the Pollinate font cache and inlin
 Chromium of SwarmAI's browser runtime, every network request blocked)
 → Knowledge/assets/deck-styles/<slug>.png.
 
-Usage: render_style_thumbnails.py [--only <slug>,<slug>] [--force]
+A Chinese brief gets Chinese thumbnails (--lang zh): the same cover with one more line in
+Chinese, set in the system's own Simplified Chinese family (its whole font link, CJK families
+included; only the faces the line draws are inlined), drawn to <slug>.zh.png. The person then
+sees how the system sets their language, not only Latin.
+
+Usage: render_style_thumbnails.py [--only <slug>,<slug>] [--force] [--lang zh]
   --only   draw just these systems (the recommender's make_thumbnails names the missing ones)
   --force  redraw even when a system's inputs did not change
+  --lang   zh: the Chinese thumbnails (<slug>.zh.png); default: the Latin ones (<slug>.png)
 
 Exit 1 when a design.md has no usable Theme CSS block (or --only names an unknown system),
 2 when the browser cannot run or a browser request fails.
@@ -117,6 +123,28 @@ def latin_link(slug: str, text: str = None) -> str:
     return "https://fonts.googleapis.com/css2?" + "&".join(keep) + "&display=swap"
 
 
+def all_links(slug: str, text: str = None) -> list:
+    """Every font stylesheet of the system's § Loading, CJK families included (a Chinese
+    thumbnail sets its Chinese line in the system's own Chinese family)."""
+    text = text if text is not None else design_text(slug)
+    loading = text[text.find("### Loading"):] if "### Loading" in text else text
+    return [_html.unescape(u) for u in re.findall(r'<link href="(https://[^"]+)" rel="stylesheet">', loading)]
+
+
+LANGS = ("en", "zh")
+#: the Chinese line of a zh thumbnail: common Simplified characters, a full-width comma
+CJK_LINE = "让对的人，看见对的内容"
+
+
+def png_name(slug: str, lang: str = "en") -> str:
+    """The thumbnail file of a system in a language: <slug>.png, or <slug>.zh.png."""
+    return f"{slug}.png" if lang == "en" else f"{slug}.{lang}.png"
+
+
+def sig_key(slug: str, lang: str = "en") -> str:
+    return slug if lang == "en" else f"{slug}.{lang}"
+
+
 def display_name(slug: str, text: str) -> str:
     m = re.search(r"^name:\s*(.+)$", text, re.M)
     return m.group(1).strip().strip("'\"") if m else slug
@@ -133,13 +161,19 @@ deck-stage > section.thumb { justify-content: center; padding: 120px 140px; gap:
 .thumb .thumb-stat-label { font-family: var(--font-label); font-size: 28px; color: var(--ink-muted);
   text-transform: uppercase; letter-spacing: 0.1em; }
 .thumb .subtitle { margin-top: 30px; font-size: 40px; }
+.thumb .thumb-cjk { margin-top: 36px; font-family: var(--font-display); font-size: 72px;
+  font-weight: var(--weight-display); line-height: 1.2; letter-spacing: 0; color: var(--ink); }
 """
 
 
-def build_html(slug: str, name: str, css: str, link: str, vp: str, deck_js: str) -> str:
-    head_link = f'<link href="{_html.escape(link, quote=True)}" rel="stylesheet">' if link else ""
+def build_html(slug: str, name: str, css: str, link, vp: str, deck_js: str, lang: str = "en") -> str:
+    """The thumbnail page. ``link``: one stylesheet URL or a list of them; with ``lang`` zh
+    the cover carries CJK_LINE in the system's display stack (its Chinese family draws it)."""
+    links = [link] if isinstance(link, str) else list(link or [])
+    head_link = "".join(f'<link href="{_html.escape(u, quote=True)}" rel="stylesheet">' for u in links if u)
     title = _html.escape(name)
-    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">{head_link}<style>
+    cjk = f'<p class="thumb-cjk" lang="zh">{CJK_LINE}</p>' if lang == "zh" else ""
+    return f"""<!DOCTYPE html><html lang="{'zh' if lang == 'zh' else 'en'}"><head><meta charset="utf-8">{head_link}<style>
 {vp}
 {css}
 {THUMB_CSS}
@@ -150,7 +184,7 @@ def build_html(slug: str, name: str, css: str, link: str, vp: str, deck_js: str)
 <div class="thumb-rule"></div>
 <div class="thumb-row"><span class="thumb-stat">1</span><span class="thumb-stat-label">builder<br>+ AI = a team</span></div>
 <p class="subtitle">The right format for the right audience: this is the {title} design system.</p>
-</section></deck-stage><script>{deck_js}</script></body></html>"""
+{cjk}</section></deck-stage><script>{deck_js}</script></body></html>"""
 
 
 SIDECAR = ".thumb-inputs.json"
@@ -161,15 +195,26 @@ def _base_files() -> tuple:
             (DECK / "shared" / "deck-stage.js").read_text(encoding="utf-8"))
 
 
-def thumb_sig(slug: str, text: str = None, base: tuple = None) -> str:
+def thumb_links(slug: str, text: str = None, lang: str = "en") -> list:
+    """The font stylesheets a thumbnail loads: the Latin families only, or, for zh, every
+    stylesheet of the system (its Chinese families draw the Chinese line)."""
+    if lang == "zh":
+        return all_links(slug, text)
+    link = latin_link(slug, text)
+    return [link] if link else []
+
+
+def thumb_sig(slug: str, text: str = None, base: tuple = None, lang: str = "en") -> str:
     """The fingerprint of everything a system's thumbnail is drawn from: its Theme CSS, font
-    link and name, and the shared base files. A thumbnail recorded with another fingerprint
-    is stale (the recommender treats it as missing)."""
+    links and name, the language and the shared base files. A thumbnail recorded with another
+    fingerprint is stale (the recommender treats it as missing)."""
     text = text if text is not None else design_text(slug)
     vp, deck_js = base or _base_files()
     base_sig = hashlib.md5((vp + deck_js + THUMB_CSS).encode(), usedforsecurity=False).hexdigest()
-    css, link, name = theme_css(slug, text), latin_link(slug, text), display_name(slug, text)
-    return hashlib.md5(f"{base_sig}{css}{link}{name}".encode(), usedforsecurity=False).hexdigest()[:12]
+    css, name = theme_css(slug, text), display_name(slug, text)
+    links = "|".join(thumb_links(slug, text, lang))
+    extra = f"{lang}{CJK_LINE}" if lang != "en" else ""
+    return hashlib.md5(f"{base_sig}{css}{links}{name}{extra}".encode(), usedforsecurity=False).hexdigest()[:12]
 
 
 def recorded_sigs() -> dict:
@@ -193,13 +238,19 @@ def _args(argv: list):
         if i + 1 >= len(argv):
             raise ThemeError("--only needs a comma-separated list of system ids")
         only = [s.strip() for s in argv[i + 1].split(",") if s.strip()]
-    return force, only
+    lang = "en"
+    if "--lang" in argv:
+        i = argv.index("--lang")
+        if i + 1 >= len(argv) or argv[i + 1] not in LANGS:
+            raise ThemeError(f"--lang needs one of {', '.join(LANGS)}")
+        lang = argv[i + 1]
+    return force, only, lang
 
 
 def main(argv: list) -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import work_render
-    force, only = _args(argv)
+    force, only, lang = _args(argv)
     known = systems()
     if only is not None:
         unknown = [s for s in only if s not in known]
@@ -210,8 +261,8 @@ def main(argv: list) -> int:
     jobs = []
     for slug in slugs:                      # read every input first: a broken block stops the run
         text = design_text(slug)
-        jobs.append((slug, display_name(slug, text), theme_css(slug, text), latin_link(slug, text),
-                     theme_inputs(slug), thumb_sig(slug, text, (vp, deck_js))))
+        jobs.append((slug, display_name(slug, text), theme_css(slug, text), thumb_links(slug, text, lang),
+                     theme_inputs(slug), thumb_sig(slug, text, (vp, deck_js), lang)))
     OUT.mkdir(parents=True, exist_ok=True)
     sidecar = OUT / SIDECAR
     prev = recorded_sigs()
@@ -219,17 +270,21 @@ def main(argv: list) -> int:
     rendered = skipped = 0
     browser = None                          # started when the first thumbnail needs drawing
     try:
-        for slug, name, css, link, inputs, sig in jobs:
-            png = OUT / f"{slug}.png"
-            if not force and png.exists() and prev.get(slug) == sig:
+        for slug, name, css, links, inputs, sig in jobs:
+            png = OUT / png_name(slug, lang)
+            key = sig_key(slug, lang)
+            if not force and png.exists() and prev.get(key) == sig:
                 skipped += 1
                 continue
-            html = build_html(slug, name, css, link, vp, deck_js)
+            html = build_html(slug, name, css, links, vp, deck_js, lang)
             problems = []
-            html = work_render.Inliner(OUT, problems).html(html, OUT)  # fonts from the cache, inlined
+            # fonts from the cache, inlined; only the faces whose unicode-range the page draws
+            # (a Chinese family is hundreds of faces, the line needs a handful)
+            points = sorted({ord(c) for c in html} | {ord(c) for c in html.upper()})
+            html = work_render.Inliner(OUT, problems, points=points).html(html, OUT)
             for f in problems:
                 print(f"  {slug}: {f['msg']}", file=sys.stderr)
-            hp = OUT / f"_{slug}.html"
+            hp = OUT / f"_{key}.html"
             hp.write_text(html, encoding="utf-8")
             try:
                 if browser is None:
@@ -245,7 +300,7 @@ def main(argv: list) -> int:
                     pg.close()
             finally:
                 hp.unlink(missing_ok=True)  # keep only PNGs
-            cur[slug] = sig
+            cur[key] = sig
             rendered += 1
             print(f"  {slug:20} bg={inputs['bg']} ink={inputs['ink']} accent={inputs['accent']} "
                   f"display={inputs['display']} body={inputs['body']}")

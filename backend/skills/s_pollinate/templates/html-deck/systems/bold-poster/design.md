@@ -2,7 +2,7 @@
 version: alpha
 name: Bold Poster
 register: expressive
-description: "A populist editorial poster system that mashes vintage Italian sports-magazine display lettering with classical serif body and tight monospace metadata. The display face is Shrikhand — a heavy slab/script hybrid with playful italic personality — rendered at poster scale (often 200-320px) and routinely tilted off-axis. Body runs Libre Baskerville for a literary editorial register; Space Grotesk handles tiny uppercase labels and chrome. The palette is uncompromising: white canvas, deep brown-black ink (#1C1410), single saturated tomato red (#D8000F), and a warm off-white (#F5F2EF) for alternating panels. Borders are bold 1.5-3px ink rules; the only shadow is a single stacked offset behind red display text. The aesthetic is loud, confident, and unmistakably print-poster — closer to a 1970s European brand annual report or a wine merchant's catalogue than a contemporary slide deck."
+description: "A populist editorial poster system that mashes vintage Italian sports-magazine display lettering with classical serif body and tight monospace metadata. The display face is Shrikhand — a heavy slab/script hybrid with playful italic personality — rendered at poster scale (160-260px on the stage) and routinely tilted off-axis. Body runs Libre Baskerville for a literary editorial register; Space Grotesk handles tiny uppercase labels and chrome. The palette is uncompromising: white canvas, deep brown-black ink (#1C1410), single saturated tomato red (#D8000F), and a warm off-white (#F5F2EF) for alternating panels. Borders are bold 1.5-3px ink rules; the only shadow is a single stacked offset behind red display text. The aesthetic is loud, confident, and unmistakably print-poster — closer to a 1970s European brand annual report or a wine merchant's catalogue than a contemporary slide deck."
 
 colors:
   bg: "#FFFFFF"
@@ -46,7 +46,7 @@ typography:
     fontWeight: 400
     lineHeight: 1.15
     color: "{colors.bg}"
-    textShadow: "2px 2px 0 rgba(28,20,16,0.25), 4px 4px 0 rgba(28,20,16,0.2), 6px 6px 0 rgba(28,20,16,0.15)"
+    textShadow: "3px 3px 0 rgba(28,20,16,0.25), 5px 5px 0 rgba(28,20,16,0.2), 8px 8px 0 rgba(28,20,16,0.15)"
   section-header:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
@@ -200,7 +200,6 @@ spacing:
   gap-grid-roadmap: "28px 36px"
   gap-grid-stats: "48px"
   gap-stat-row: "20px"
-  pad-bottom-clearance: "40px"
   max-width-content: 1100px
   max-width-services: 1000px
 
@@ -208,82 +207,43 @@ canvas:
   background: "{colors.bg}"
 
 components:
-  progress-bar:
-    position: "fixed, bottom 0 left 0"
-    height: 5px
-    background: "{colors.red}"
-    description: "Persistent thick red progress strip at the bottom of the viewport. Width grows linearly with slide index. The system's most prominent piece of chrome."
-  counter:
-    position: "fixed, bottom 18px right 24px"
-    color: "{colors.dark}"
-    opacity: 0.5
-    fontFamily: "'Space Grotesk', sans-serif"
-    letterSpacing: 2px
-    description: "Persistent slide counter number / total (`<span data-slide-counter><span data-slide-number='2'></span> / <span data-slide-total='2'></span></span>`) at 50% opacity in Space Grotesk uppercase."
-  hint-pill:
-    position: "fixed, bottom 18px center"
-    background: "{colors.light}"
-    padding: "6px 14px"
-    borderRadius: 4px
-    opacity: 0
-    description: "Bottom-center hint pill that fades to 50% opacity on body hover. Subtle wayfinding only."
   section-bordered-grid:
     border: "3px solid {colors.dark}"
-    description: "Heavy 3px ink border enclosing a grid of cells. Each child cell carries a 1.5px ink inner border, producing a hairline-on-heavy double-border tabular grid. Used for financial-figure and summary-highlight grids."
+    description: "Heavy 3px ink border enclosing a three-column grid of cells. Each child cell carries a 1.5px ink inner border, producing a hairline-on-heavy double-border tabular grid. Used for financial-figure and summary-highlight grids."
   cell-bordered:
     border: "1.5px solid {colors.dark}"
-    padding: "22px 20px"
+    padding: "28px"
     description: "Tabular cell with 1.5px ink border. Lives inside a 3px-bordered parent grid; the two border weights touch to produce the system's signature grid-with-double-edge."
   red-leftbar-card:
     borderLeft: "4px solid {colors.red}"
-    paddingLeft: 18px
-    description: "Service or content card marked by a 4px solid red left rule and 18px left padding. The system's editorial card pattern — no outline, just the red rule signaling the start of a block."
-  red-leftbar-card-thin:
-    borderLeft: "3px solid {colors.red}"
-    paddingLeft: 16px
-    description: "Thinner variant of the red-leftbar card used on dark surfaces (roadmap phases). Same pattern, scaled-down rule weight."
+    paddingLeft: 24px
+    description: "Service or content card marked by a 4px solid red left rule and 24px left padding. The system's editorial card pattern — no outline, just the red rule signaling the start of a block."
   bullet-em-dash:
     glyph: "—"
     color: "{colors.red}"
     fontWeight: 700
-    paddingLeft: 14px
+    paddingLeft: 40px
     description: "List bullet using a red em-dash (—) glyph in place of a disc. The dash sits at position absolute left and the body text indents to clear it."
   bullet-bullet:
     glyph: "•"
     color: "{colors.red}"
-    paddingLeft: 12px
+    paddingLeft: 40px
     description: "List bullet using a red round bullet (•) glyph. Same indent pattern as the em-dash variant."
   pillar-panel:
     flex: 1
     padding: "32px 24px"
     borderRight: "3px solid {colors.dark}"
-    description: "Vertical column panel inside a multi-pillar layout. Each pillar separated by a 3px ink vertical rule. Alternating panels swap background from {colors.bg} to {colors.light} for striping."
-  pillar-bullet-row:
-    padding: "5px 0"
-    borderBottom: "1px solid rgba(28, 20, 16, 0.08)"
-    description: "Bullet row inside a pillar with a hairline-soft bottom border (ink at 8%) separating items. The last item drops the border."
-  global-card:
-    border: "2px solid {colors.dark}"
-    padding: 24px
-    description: "Bordered information card with 2px ink outline. Used on the global presence layout. Heavier than the leftbar pattern, more contained."
-  stacked-text-shadow:
-    textShadow: "2px 2px 0 rgba(28,20,16,0.25), 4px 4px 0 rgba(28,20,16,0.2), 6px 6px 0 rgba(28,20,16,0.15)"
-    description: "Three-step decreasing-opacity stacked offset shadow in ink. Applied only to large red display text on red panels. The system's only shadow treatment."
+    description: "Vertical column panel inside a multi-pillar layout. Each pillar separated by a 3px ink vertical rule. Even panels swap background from {colors.bg} to {colors.light} for striping."
   red-panel:
     background: "{colors.red}"
     color: "{colors.bg}"
-    description: "Full-bleed saturated red panel surface. Carries white text with the stacked-text-shadow treatment on display."
+    description: "Full-bleed saturated red panel surface, set as a class on the slide's section. Carries white text with the stacked text-shadow on its headings and quote."
   dark-panel:
     background: "{colors.dark}"
     color: "{colors.bg}"
-    description: "Full-bleed deep brown-black panel surface. Carries white text and red accents (left bars, mono labels)."
-  link-underline:
-    color: "{colors.dark}"
-    borderBottom: "2px solid {colors.red}"
-    paddingBottom: 4px
-    description: "Footer link style — Space Grotesk uppercase with a 2px red underline. Hover swaps text color to red."
+    description: "Full-bleed deep brown-black panel surface, set as a class on the slide's section. Carries white text and red accents (left bars, labels)."
   hero-title-stack:
-    description: "A three-line stacked title where each line is a Shrikhand display element at a slightly different size. Two of the three lines carry rotation transforms (-4deg, +2deg) and one is set in red. The composition is the system's signature opener."
+    description: "A three-line stacked title (three spans in the h1): the first line in ink, the second in red rotated -4deg, the third in ink rotated +2deg. The composition is the system's signature opener."
 ---
 
 ## On the deck stage
@@ -295,11 +255,8 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
-nav buttons and keyboard hints it describes belong to that source template: the deck stage
-navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+Every size in this document is a stage pixel the Theme CSS sets. The deck stage scales,
+navigates and prints the slides; draw none of this. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
@@ -356,6 +313,19 @@ deck-stage .bullet-em-dash, deck-stage .bullet-bullet { list-style: none; paddin
 deck-stage .bullet-em-dash > li, deck-stage .bullet-bullet > li { position: relative; padding-left: 40px; }
 deck-stage .bullet-em-dash > li::before { content: "\2014"; position: absolute; left: 0; color: var(--accent); font-family: var(--font-label); font-weight: 700; }
 deck-stage .bullet-bullet > li::before { content: "\2022"; position: absolute; left: 4px; color: var(--accent); font-family: var(--font-label); font-weight: 700; }
+/* on the <section>: class="dark-panel", the full-bleed dark surface (red accents stay red) */
+deck-stage > section.dark-panel { background-color: var(--c-dark); color: var(--c-bg); --ink: var(--c-bg); --ink-muted: rgba(255, 255, 255, 0.8); }
+/* the double-border tabular grid: a 3px outer frame around 1.5px cells */
+deck-stage .section-bordered-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 3px solid var(--ink); }
+deck-stage .cell-bordered { padding: 28px; border: 1.5px solid var(--ink); }
+/* pillars: <div class="pillars" style="display: flex"> of .pillar-panel columns, even ones striped off-white */
+deck-stage .pillar-panel { flex: 1; padding: 32px 24px; border-right: 3px solid var(--ink); }
+deck-stage .pillar-panel:nth-child(even) { background-color: var(--c-light); }
+deck-stage .pillar-panel:last-child { border-right: 0; }
+/* the cover's three-line title: <h1 class="hero-title-stack"><span>..</span><span>..</span><span>..</span></h1> */
+deck-stage .hero-title-stack > * { display: block; color: var(--c-dark); }
+deck-stage .hero-title-stack > :nth-child(2) { color: var(--c-red); transform: rotate(-4deg); }
+deck-stage .hero-title-stack > :nth-child(3) { transform: rotate(2deg); }
 ```
 
 
@@ -363,11 +333,11 @@ deck-stage .bullet-bullet > li::before { content: "\2022"; position: absolute; l
 
 Bold Poster is a **populist editorial poster system** that lifts its visual vocabulary from vintage Italian sports magazines, mid-century European brand annual reports, and wine-merchant catalogues. The premise is that every slide should feel printed — set in heavy display type, locked to one strong red accent, on a white or off-white sheet, with grids ruled in ink and decoration kept to a strict minimum.
 
-The type system is three faces working in tight roles. **Shrikhand** (Google Fonts) is the display face — a heavy slab/script hybrid with chunky italic terminals, narrow apertures, and a distinctly Italian-sports-script personality. Used at poster scale (often 100-320px) and almost always with playful rotation (-6° to +2°), Shrikhand carries every hero title, every section header, every stat figure, every card title. **Libre Baskerville** (Google Fonts) is the body face — a classical literary serif with strong stroke contrast that anchors the system in editorial register. Used at 11-16px with 1.5-1.75 line-height in deep ink, Libre Baskerville is what makes the system feel printed rather than digital. **Space Grotesk** (Google Fonts) is the chrome face — used exclusively for tiny uppercase labels (9-12px, 2-3px tracking), bullet body inside cards, slide counters, and footer links. The Space Grotesk treatment is the system's "metadata" voice.
+The type system is three faces working in tight roles. **Shrikhand** (Google Fonts) is the display face — a heavy slab/script hybrid with chunky italic terminals, narrow apertures, and a distinctly Italian-sports-script personality. Used at poster scale (`--size-display` 160px to `--size-hero` 260px) and almost always with playful rotation (-6° to +2°), Shrikhand carries every hero title, every section header, every stat figure, every card title. **Libre Baskerville** (Google Fonts) is the body face — a classical literary serif with strong stroke contrast that anchors the system in editorial register. Used at `--size-body` (30px) with 1.55-1.75 line-height in deep ink, Libre Baskerville is what makes the system feel printed rather than digital. **Space Grotesk** (Google Fonts) is the chrome face — used exclusively for uppercase labels (`--size-label`, 24px, 0.12em tracking), bullet body inside cards, and slide counters. The Space Grotesk treatment is the system's "metadata" voice.
 
 The color philosophy is **uncompromising restraint**: white canvas, deep brown-black ink (`{colors.dark}` — `#1C1410`), single saturated tomato red (`{colors.red}` — `#D8000F`), and a warm off-white (`{colors.light}` — `#F5F2EF`) for alternating panels. There are no secondary brand colors, no gradients (except the inside of the stacked text-shadow), no tints, no semantic state colors. Every numerical callout, every active rule, every CTA, every emphasis moment is red — and red is reserved for these moments only (it is never used as body text, never as fill on a card without text on top, never as a tint).
 
-Depth is **structural, not atmospheric**. The system has no drop shadows except a single stacked text-shadow applied to red display text on red panels (three steps at 2/2, 4/4, 6/6 in decreasing-opacity ink). All other depth comes from heavy borders: 3px ink outlines on tabular grids, 1.5-2px ink borders on cells, 4px red left rules on editorial cards, 1px hairline rules between bullet items. The double-border treatment (3px outer + 1.5px inner) is the system's signature tabular pattern — it produces a printed-newsprint quality that defines the look.
+Depth is **structural, not atmospheric**. The system has no drop shadows except a single stacked text-shadow applied to display text on red panels (three steps at 3/3, 5/5, 8/8 in decreasing-opacity ink). All other depth comes from heavy borders: 3px ink outlines on tabular grids, 1.5-2px ink borders on cells, 4px red left rules on editorial cards. The double-border treatment (3px outer + 1.5px inner) is the system's signature tabular pattern — it produces a printed-newsprint quality that defines the look.
 
 **Density philosophy: high — populist and packed.** This system reads as authoritative when slides are dense and timid when sparse. Roadmap, pillar, and financial slides routinely carry 3-6 distinct cells with body paragraphs, bullet lists, and tabular data — and they read as energetic, not crowded. Conversely, hero, closing, and statement slides intentionally drop to one or two huge display elements with massive negative space — the very-low and very-high density polarities are both deliberate. A typical content slide carries a section header + a grid of 3-6 cells, each holding a red numerical/title + a Libre Baskerville body paragraph + 3-6 Space Grotesk mono bullets. A typical statement slide carries one rotated red Shrikhand element occupying half the canvas with a single tagline below.
 
@@ -376,12 +346,10 @@ Depth is **structural, not atmospheric**. The system has no drop shadows except 
 - Single tomato red (`{colors.red}`) as the only accent — used for every numerical figure, every section rule, every label, every left-bar marker.
 - Three-face stack: Shrikhand (display + numerical), Libre Baskerville (body), Space Grotesk (mono labels + bullets + chrome).
 - Display Shrikhand is routinely tilted (-6° to +2°) — the rotation is the system's signature movement.
-- Heavy ink borders: 3px on tabular grid containers, 1.5-2px on cells, 4px red on editorial leftbar cards, 1px hairlines between bullet rows.
-- Stacked text-shadow (three steps at 2/2, 4/4, 6/6 in decreasing ink opacity) on red display elements — the only shadow in the system.
-- Persistent red progress bar (5px thick) at the bottom edge of every slide.
+- Heavy ink borders: 3px on tabular grid containers, 1.5-2px on cells, 4px red on editorial leftbar cards.
+- Stacked text-shadow (three steps at 3/3, 5/5, 8/8 in decreasing ink opacity) on red-panel display elements — the only shadow in the system.
 - Em-dash and bullet glyphs in red as list markers — never default disc bullets.
-- Hero compositions stack three Shrikhand lines at varying sizes with at least one in red and at least one tilted.
-- Footer links use Space Grotesk uppercase with a 2px red underline.
+- Hero compositions stack three Shrikhand lines (`{components.hero-title-stack}`) with one in red and two tilted.
 
 ## Colors
 
@@ -389,8 +357,8 @@ Depth is **structural, not atmospheric**. The system has no drop shadows except 
 
 - **Bg** (`{colors.bg}` — `#FFFFFF`): Pure white canvas. The default ground for most surfaces. Reads as fresh newsprint paper.
 - **Dark** (`{colors.dark}` — `#1C1410`): A deep brown-black with warm bias — not pure black. Used for every line of body text, every border, every Space Grotesk label, every Libre Baskerville paragraph, and as a full-bleed panel ground on roadmap-class surfaces. The warmth distinguishes it from generic editorial black.
-- **Red** (`{colors.red}` — `#D8000F`): Saturated tomato red. The system's single accent. Used for every numerical figure (Shrikhand red numerals are the most common element), every section eyebrow label, every leftbar rule on editorial cards, every list bullet glyph, every footer link underline, the persistent progress bar, and as a full-bleed panel ground on statement-class surfaces. Never used as body text color, never as a tint, never as a card fill without overlaid text.
-- **Light** (`{colors.light}` — `#F5F2EF`): Warm off-white. Used for alternating panel backgrounds inside pillar layouts (every other pillar swaps to off-white for vertical striping). The source template also filled its navigation hint pill with it; the deck stage navigates, so that pill is not drawn (see the preamble). Subtly warmer than the white canvas — creates surface differentiation without disrupting the printed-paper register.
+- **Red** (`{colors.red}` — `#D8000F`): Saturated tomato red. The system's single accent. Used for every numerical figure (Shrikhand red numerals are the most common element), every section eyebrow label, every leftbar rule on editorial cards, every list bullet glyph, and as a full-bleed panel ground on statement-class surfaces. Never used as body text color, never as a tint, never as a card fill without overlaid text.
+- **Light** (`{colors.light}` — `#F5F2EF`): Warm off-white. Used for alternating panel backgrounds inside pillar layouts (every other pillar swaps to off-white for vertical striping). Subtly warmer than the white canvas — creates surface differentiation without disrupting the printed-paper register.
 
 ### Defaults
 
@@ -399,8 +367,8 @@ Depth is **structural, not atmospheric**. The system has no drop shadows except 
 - **Default headline color on red panels**: `{colors.bg}` (white) with the stacked text-shadow treatment.
 - **Default headline color on dark panels**: `{colors.bg}` (white). Numerical accents stay `{colors.red}`.
 - **Default body text color**: `{colors.dark}` on white/light surfaces, `{colors.bg}` (white) on dark/red surfaces with opacity 0.5-0.8 for tertiary content.
-- **Default eyebrow / label color**: `{colors.red}` on white surfaces (red Space Grotesk uppercase at 2-3px tracking), `{colors.dark}` for the smaller cell labels inside grids.
-- **Default leftbar rule color**: `{colors.red}`. The 4px (or 3px on dark surfaces) red left rule is the editorial card signature.
+- **Default eyebrow / label color**: `{colors.red}` on white surfaces (red Space Grotesk uppercase at 0.12em tracking), `{colors.dark}` for the smaller cell labels inside grids.
+- **Default leftbar rule color**: `{colors.red}`. The 4px red left rule is the editorial card signature.
 - **Default border color for cells and grids**: `{colors.dark}`. There are no colored cell borders.
 - **Default bullet glyph color**: `{colors.red}`. Default disc bullets do not exist in this system; every list uses red em-dash or red round-bullet glyphs.
 
@@ -411,140 +379,129 @@ The system commits **hard** to the four-color palette. Don't introduce a fifth c
 ### Font Family Stack
 The system runs three faces, each tightly bound to its role.
 
-**Shrikhand** (Google Fonts) is the display + numerical face. It's a single-weight (400) heavy slab-script with playful italic-leaning forms and narrow apertures — a face that reads as both old-world (postcard-script) and contemporary (variable-weight digital display). Used at every scale from 18px (inline stats) to 320px (the hero stat). Always weight 400 (the face has no other weights). Rotation is part of the face's voice — multiple Shrikhand elements per slide carry transforms ranging from -6° to +2°.
+**Shrikhand** (Google Fonts) is the display + numerical face. It's a single-weight (400) heavy slab-script with playful italic-leaning forms and narrow apertures — a face that reads as both old-world (postcard-script) and contemporary (variable-weight digital display). Used at every scale from `--size-subtitle` (40px, inline stats) to `--size-hero` (260px, the hero stat). Always weight 400 (the face has no other weights). Rotation is part of the face's voice — multiple Shrikhand elements per slide carry transforms ranging from -6° to +2°.
 
-**Libre Baskerville** (Google Fonts, 400 / 700 + italic) is the body face. A classical literary serif with high stroke contrast — used for every paragraph, every body cell, every metadata line, every cite, every close-sub. Set at 11-16px with 1.5-1.75 line-height, the face reads as comfortably editorial. The face's italic and bold weights are loaded but used sparingly — italic exists for inline emphasis, bold weight 700 is rarely needed since Shrikhand already handles all the heavy display work.
+**Libre Baskerville** (Google Fonts, 400 / 700 + italic) is the body face. A classical literary serif with high stroke contrast — used for every paragraph, every body cell, every metadata line, every cite, every close-sub. Set at `--size-body` (30px) with 1.55-1.75 line-height, the face reads as comfortably editorial. The face's italic and bold weights are loaded but used sparingly — italic exists for inline emphasis, bold weight 700 is rarely needed since Shrikhand already handles all the heavy display work.
 
-**Space Grotesk** (Google Fonts, weights 400-700) is the metadata + chrome face. Used at 9-12px in uppercase with 2-3px letter-spacing for labels, eyebrows, slide counters, link text, card bullet bodies (when not using Libre Baskerville), and progress chrome. The wide-tracked uppercase treatment is the system's "stamped metadata" voice.
+**Space Grotesk** (Google Fonts, weights 400-700) is the metadata + chrome face. Used at `--size-label` (24px) in uppercase with 0.12em letter-spacing for labels, eyebrows, slide counters, and card bullet bodies (when not using Libre Baskerville). The wide-tracked uppercase treatment is the system's "stamped metadata" voice.
 
 The roles are non-overlapping: Shrikhand handles every display moment and every numerical figure; Libre Baskerville handles every body paragraph and editorial text; Space Grotesk handles every uppercase label, bullet, and chrome element. Don't cross — Shrikhand body would be illegible; Libre Baskerville labels would look like book footnotes; Space Grotesk headlines would feel like a tech startup.
 
 ### Typography Scale
 
-| Token | Size (clamp / px) | Family | Weight | Use |
+| Token | Size (stage) | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.stat-big}` | 120–320px clamp | Shrikhand | 400 | Hero-class stat figure (always rotated -6°, always red) |
-| `{typography.hero-title-red}` | 84–260px clamp | Shrikhand | 400 | Red word in a multi-line hero stack (always rotated -4°) |
-| `{typography.close-big}` | 80–260px clamp | Shrikhand | 400 | Closing-statement title (always rotated -5°, always red) |
-| `{typography.hero-title}` | 72–220px clamp | Shrikhand | 400 | Top line of a hero stack (default no rotation) |
-| `{typography.hero-title-bottom}` | 64–200px clamp | Shrikhand | 400 | Bottom line of a hero stack (always rotated +2°) |
-| `{typography.section-header-lg}` | 36–72px clamp | Shrikhand | 400 | Large section header for financial / dense-data slides |
-| `{typography.section-header}` | 32–64px clamp | Shrikhand | 400 | Standard section header (summary, services, global, close) |
-| `{typography.pillar-num}` | 36–64px clamp | Shrikhand | 400 | Numeral atop a pillar panel (red) |
-| `{typography.cell-number-lg}` / `{typography.cell-number-md}` | 28–52px clamp | Shrikhand | 400 | Tabular cell numerical figure (always red) |
-| `{typography.stat-item-num}` | 28–56px clamp | Shrikhand | 400 | Inline supplementary stat numeral (dark color) |
-| `{typography.card-title}` | 22–36px clamp | Shrikhand | 400 | Service card title or global card title |
-| `{typography.card-title-sm}` | 20–32px clamp | Shrikhand | 400 | Smaller card title (global cards) |
-| `{typography.pillar-title}` | 18–28px clamp | Shrikhand | 400 | Pillar panel title |
-| `{typography.roadmap-title}` | 18–32px clamp | Shrikhand | 400 | Roadmap phase title (white on dark surface) |
-| `{typography.red-quote}` | 32–90px clamp | Shrikhand | 400 | Quote body on a red panel (white text + stacked shadow) |
-| `{typography.inline-stat}` | 18–28px clamp | Shrikhand | 400 | Inline mini-stat number (red) inside a body block |
-| `{typography.body}` | 13–16px clamp | Libre Baskerville | 400 | Standard body paragraph |
-| `{typography.body-card}` | 12–14px clamp | Libre Baskerville | 400 | Card body inside service/global cards |
-| `{typography.body-cell}` | 11–13px clamp | Libre Baskerville | 400 | Tabular cell body inside grids |
-| `{typography.body-small}` | 11–13px clamp | Libre Baskerville | 400 | Small body for summary highlights |
-| `{typography.hero-meta}` | 11–14px clamp | Libre Baskerville | 400 | Hero meta line above the title stack |
-| `{typography.red-cite}` | 13–16px clamp | Libre Baskerville | 400 | Citation under a red-panel quote (white text) |
-| `{typography.close-sub}` | 14–18px clamp | Libre Baskerville | 400 | Subtitle / contact line under a closing title |
-| `{typography.label-red}` / `{typography.tag-label}` | 10–12px | Space Grotesk | 600 | Section label (uppercase, 2-3px tracking, red) |
-| `{typography.label}` | 10px | Space Grotesk | 600 | Cell label inside grids (uppercase, 2px tracking, dark) |
-| `{typography.rm-label}` | 9px | Space Grotesk | 600 | Roadmap phase label (uppercase, 3px tracking, red) |
-| `{typography.bullet-body}` | 10–12px clamp | Space Grotesk | 400 | List bullet body inside cards and pillars |
-| `{typography.counter}` | 11px | Space Grotesk | 600 | Persistent slide counter |
-| `{typography.link}` | 10–12px clamp | Space Grotesk | 600 | Footer / closing link text (uppercase, 2px tracking) |
-| `{typography.fc-micro}` | 10px | Space Grotesk | 400 | Tiny micro-context line at the bottom of a tabular cell |
+| `{typography.stat-big}` | `--size-hero` (260px) | Shrikhand | 400 | Hero-class stat figure (rotated -6°, always red) |
+| `{typography.hero-title-red}` | `--size-display` (160px) | Shrikhand | 400 | Red second line of the hero stack (rotated -4°) |
+| `{typography.close-big}` | `--size-display` (160px) | Shrikhand | 400 | Closing-statement title (rotated -5°, always red) |
+| `{typography.hero-title}` | `--size-display` (160px) | Shrikhand | 400 | Top line of the hero stack (no rotation) |
+| `{typography.hero-title-bottom}` | `--size-display` (160px) | Shrikhand | 400 | Bottom line of the hero stack (rotated +2°) |
+| `{typography.section-header-lg}` | `--size-title` (88px) | Shrikhand | 400 | Large section header for financial / dense-data slides |
+| `{typography.section-header}` | `--size-title` (88px) | Shrikhand | 400 | Standard section header (`h2`: summary, services, close) |
+| `{typography.pillar-num}` | `--size-subtitle` (40px) | Shrikhand | 400 | Numeral atop a pillar panel (red) |
+| `{typography.cell-number-lg}` / `{typography.cell-number-md}` | `.card-figure` at `--size-title` (88px) | Shrikhand | 400 | Tabular cell numerical figure (in red) |
+| `{typography.stat-item-num}` | `--size-subtitle` (40px) | Shrikhand | 400 | Inline supplementary stat numeral (dark color) |
+| `{typography.card-title}` | `--size-subtitle` (40px) | Shrikhand | 400 | Card title (`h3`) |
+| `{typography.card-title-sm}` | `--size-subtitle` (40px) | Shrikhand | 400 | Cell title |
+| `{typography.pillar-title}` | `--size-subtitle` (40px) | Shrikhand | 400 | Pillar panel title |
+| `{typography.roadmap-title}` | `--size-subtitle` (40px) | Shrikhand | 400 | Roadmap phase title (white on dark surface) |
+| `{typography.red-quote}` | the quote layout's blockquote, 1.45 x `--size-subtitle` | Shrikhand | 400 | Quote body on a red panel (white text + stacked shadow) |
+| `{typography.inline-stat}` | `--size-subtitle` (40px) | Shrikhand | 400 | Inline mini-stat number (red) inside a body block |
+| `{typography.body}` | `--size-body` (30px) | Libre Baskerville | 400 | Standard body paragraph |
+| `{typography.body-card}` | `--size-body` (30px) | Libre Baskerville | 400 | Card body |
+| `{typography.body-cell}` | `--size-body` (30px) | Libre Baskerville | 400 | Tabular cell body inside grids |
+| `{typography.body-small}` | `--size-body` (30px) | Libre Baskerville | 400 | Body for summary highlights |
+| `{typography.hero-meta}` | `--size-caption` (24px) | Libre Baskerville | 400 | Hero meta line above the title stack |
+| `{typography.red-cite}` | `.attribution` at `--size-label` (24px) | Libre Baskerville | 400 | Citation under a red-panel quote (white text) |
+| `{typography.close-sub}` | `.lead` at `--size-subtitle` (40px) | Libre Baskerville | 400 | Subtitle / contact line under a closing title |
+| `{typography.label-red}` / `{typography.tag-label}` | `--size-label` (24px) | Space Grotesk | 600 | Section label (uppercase, 0.12em tracking, red) |
+| `{typography.label}` | `--size-label` (24px) | Space Grotesk | 600 | Cell label inside grids (uppercase, 0.12em tracking, dark) |
+| `{typography.rm-label}` | `--size-label` (24px) | Space Grotesk | 600 | Roadmap phase label (uppercase, 0.12em tracking, red) |
+| `{typography.bullet-body}` | `--size-body` (30px) | Space Grotesk | 400 | List bullet body inside cards and pillars |
+| `{typography.counter}` | `--size-caption` (24px) | Space Grotesk | 600 | Slide counter |
+| `{typography.link}` | `--size-label` (24px) | Space Grotesk | 600 | Closing contact line (uppercase, 0.12em tracking) |
+| `{typography.fc-micro}` | `--size-caption` (24px) | Space Grotesk | 400 | Micro-context line at the bottom of a tabular cell |
 
 ### Defaults
 
-- **Default size for a hero or cover title**: `{typography.hero-title}` (72–220px) at the top of a stack, paired with `{typography.hero-title-red}` (84–260px, red, rotated -4°) on a second line and `{typography.hero-title-bottom}` (64–200px, rotated +2°) on a third line. The three-line stacked composition is the system's standard hero pattern.
-- **Default size for a primary section headline**: `{typography.section-header}` (32–64px). Always Shrikhand.
-- **Default size for a hero-class statistic**: `{typography.stat-big}` (120–320px) rotated -6°, always red.
-- **Default size for a tabular cell numeral**: `{typography.cell-number-md}` (28–52px) in red.
-- **Default size for body**: `{typography.body}` (13–16px) Libre Baskerville at line-height 1.75.
-- **Default size for a card body**: `{typography.body-card}` (12–14px) at line-height 1.6.
-- **Default size for a section eyebrow label**: `{typography.tag-label}` (10–12px) Space Grotesk weight 600 in red, uppercase, with 2-3px letter-spacing.
-- **Default size for a list bullet body**: `{typography.bullet-body}` (10–12px) Space Grotesk weight 400.
+- **Default size for a hero or cover title**: the `{components.hero-title-stack}` h1 at `--size-display` (160px): `{typography.hero-title}` on the first line, `{typography.hero-title-red}` (red, rotated -4°) on the second and `{typography.hero-title-bottom}` (rotated +2°) on the third. The three-line stacked composition is the system's standard hero pattern.
+- **Default size for a primary section headline**: `{typography.section-header}` at `--size-title` (88px). Always Shrikhand.
+- **Default size for a hero-class statistic**: `{typography.stat-big}` at `--size-hero` (260px) rotated -6°, always red.
+- **Default size for a tabular cell numeral**: `{typography.cell-number-md}`, a `.card-figure` at `--size-title` (88px) in red.
+- **Default size for body**: `{typography.body}` at `--size-body` (30px), Libre Baskerville at line-height 1.55-1.75.
+- **Default size for a card body**: `{typography.body-card}` at `--size-body` (30px) at line-height 1.6.
+- **Default size for a section eyebrow label**: `{typography.tag-label}` at `--size-label` (24px), Space Grotesk weight 600 in red, uppercase, with 0.12em letter-spacing.
+- **Default size for a list bullet body**: `{typography.bullet-body}` at `--size-body` (30px), Space Grotesk weight 400.
 - **Default weight for Shrikhand**: 400 — the face has no other weights.
 - **Default weight for Libre Baskerville body**: 400. Bold (700) is used only for inline emphasis inside body paragraphs.
 - **Default weight for Space Grotesk labels**: 600. Wide tracking is the system's label voice; weight 400 is for bullet bodies only.
 
-When unsure which display token to reach for, default to `{typography.section-header}` (32–64px) for a primary slide section opener. Reserve `{typography.stat-big}` for hero-stat moments and `{typography.hero-title}` triples for cover-class surfaces.
+When unsure which display token to reach for, default to `{typography.section-header}` (`--size-title`, 88px) for a primary slide section opener. Reserve `{typography.stat-big}` for hero-stat moments and `{typography.hero-title}` triples for cover-class surfaces.
 
 ### Signature Treatments
 
 These treatments are **non-optional whenever the corresponding element type is used**:
 
-- **Every hero-class Shrikhand element is part of a multi-line stacked composition with at least one rotated line and at least one red line.** A single-line Shrikhand hero title without rotation or color contrast collapses into a generic display moment.
-- **Every tabular numerical cell figure is Shrikhand at the cell-number scale (28–52px) in `{colors.red}`.** Numerical cells in dark text break the system's hierarchy — red is the data signal.
-- **Every section eyebrow is Space Grotesk weight 600 in `{colors.red}`, uppercase, with 2-3px letter-spacing.** No exceptions. Eyebrows at any other tracking, weight, color, or case are not the system's eyebrow.
-- **Every statement-class Shrikhand element (stat-big, close-big) is rotated -5° to -6° in `{colors.red}`.** Untilted red Shrikhand at hero scale looks like a misplaced word — the tilt is the system's "movement" signal.
-- **Every red-panel display element carries the stacked text-shadow** (`2px 2px 0 rgba(28,20,16,0.25), 4px 4px 0 rgba(28,20,16,0.2), 6px 6px 0 rgba(28,20,16,0.15)`). Without the shadow, white Shrikhand on red reads as floating; with it, the text feels printed-and-pressed into the panel.
-- **Every list bullet uses a `{colors.red}` em-dash (—) or round-bullet (•) glyph** at position absolute left with a 12-14px padding-left on the body. Default disc bullets do not exist; the red marker is the system's list signal.
+- **Every hero-class Shrikhand title is a multi-line stacked composition (`{components.hero-title-stack}`) with rotated lines and a red line.** A single-line Shrikhand hero title without rotation or color contrast collapses into a generic display moment.
+- **Every tabular numerical cell figure is Shrikhand at the cell-number scale (`--size-title`, 88px) in `{colors.red}`.** Numerical cells in dark text break the system's hierarchy — red is the data signal.
+- **Every section eyebrow is Space Grotesk weight 600 in `{colors.red}`, uppercase, with 0.12em letter-spacing.** No exceptions. Eyebrows at any other tracking, weight, color, or case are not the system's eyebrow.
+- **Every statement-class Shrikhand element (stat-big, close-big) is rotated -5° to -6° in `{colors.red}`** (set the rotation in the slide's CSS). Untilted red Shrikhand at hero scale looks like a misplaced word — the tilt is the system's "movement" signal.
+- **Every red-panel display element carries the stacked text-shadow** (`3px 3px 0 rgba(28,20,16,0.25), 5px 5px 0 rgba(28,20,16,0.2), 8px 8px 0 rgba(28,20,16,0.15)`), which the `red-panel` section class gives its h1-h3 and blockquote. Without the shadow, white Shrikhand on red reads as floating; with it, the text feels printed-and-pressed into the panel.
+- **Every list bullet uses a `{colors.red}` em-dash (—) or round-bullet (•) glyph** (`{components.bullet-em-dash}` / `{components.bullet-bullet}` on the list), at position absolute left with a 40px indent on the body. Default disc bullets do not exist; the red marker is the system's list signal.
 - **Every Libre Baskerville body is at line-height ≥ 1.5 (preferably 1.6-1.75).** Tighter line-height collapses the editorial register.
 - **Every body strong (`<strong>`) inside a Libre Baskerville paragraph switches face to Space Grotesk weight 600.** The inline face-switch is the system's primary inline emphasis mechanism — a serif strong tag does not produce the same effect.
 
 ### Typography Principles
 
-The voice contrast is **chunky tilted display Shrikhand ↔ literary serif body ↔ wide-tracked mono labels**. Italic is rare (Libre Baskerville italic exists but is used only for inline emphasis inside body); underline is reserved for the red-underline footer link treatment. Bold within Libre Baskerville body is replaced by an inline face-switch to Space Grotesk weight 600 — the change-of-face is the emphasis signal.
+The voice contrast is **chunky tilted display Shrikhand ↔ literary serif body ↔ wide-tracked mono labels**. Italic is rare (Libre Baskerville italic exists but is used only for inline emphasis inside body); underline is not used. Bold within Libre Baskerville body is replaced by an inline face-switch to Space Grotesk weight 600 — the change-of-face is the emphasis signal.
 
 Numerical content (stat figures, financial values, percentage callouts, mini-stats) is always Shrikhand in red. Even small inline stats inside body cells become red Shrikhand. The numerical-as-display pattern is what gives the system its sports-magazine register.
 
 ## Layout
 
 ### Canvas System
-The system targets `100vw × 100vh` per slide. Slides are absolutely positioned and animate in via opacity + translateY (30px) + scale (0.98 → 1) on 550ms ease. Only one slide is `.active` at a time. Default slide padding is `48px 56px` with major variations:
-- Hero slides: `5vh 7vw` top-padding, alignment shifted to top-left.
-- Roadmap slides: `40px 48px` to accommodate the dense two-column grid.
-- Pillars slides: `0` (the pillar columns provide their own internal padding).
+Each slide is the 1920×1080 stage, padded at `--pad-y` (96px) and `--pad-x` (120px) by the base. The deck stage scales, navigates and prints the slides; draw none of this. Hero slides align their title stack to the top left.
 
 ### Padding and Gap Scale
 
-| Token | Value | Use |
+| Space | Stage value | Use |
 |---|---|---|
-| `{spacing.pad-slide}` | 48px 56px | Default slide padding |
-| `{spacing.pad-cell}` | 22px 20px | Tabular cell internal padding (financial grid) |
-| `{spacing.pad-cell-sm}` | 20px 24px | Summary highlight cell padding |
-| `{spacing.pad-pillar}` | 32px 24px | Pillar column padding |
-| `{spacing.pad-card}` | 24px | Global card padding |
-| `{spacing.pad-roadmap}` | 40px 48px | Roadmap surface padding |
-| `{spacing.gap-grid-md}` | 24px 32px | Standard service/global grid gap (row × col) |
-| `{spacing.gap-grid-roadmap}` | 28px 36px | Roadmap two-column grid gap |
-| `{spacing.gap-grid-stats}` | 48px | Big stat row gap |
-| `{spacing.gap-stat-row}` | 20px | Vertical gap within a stat-item stack |
+| Slide padding | `--pad-y` 96px, `--pad-x` 120px | From the slide edge to content |
+| Cell padding | 28px | Inside a `.cell` or `{components.cell-bordered}` |
+| Pillar padding | 32px 24px | Inside a `{components.pillar-panel}` |
+| Leftbar padding | 24px | Between the red rule and the text of a `{components.red-leftbar-card}` |
+| Gap | `--gap` 32px | Between the blocks of a slide and between cards |
 
-### Persistent Chrome
-Three elements appear on every slide:
-- **Progress bar** at the bottom edge — a 5px thick `{colors.red}` strip that grows in width with slide index. The thickest, most visible piece of chrome; it functions as both progress indicator and bottom-edge poster trim.
-- **Slide counter** at bottom-right (`bottom: 18px right: 24px`) — Space Grotesk weight 600 uppercase number / total (`<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`) at 50% opacity.
-- **Hint pill** at bottom-center — Space Grotesk uppercase text in an off-white pill, opacity 0 by default, fading to 50% on `body:hover`.
+### Slide Counter
+Where a slide shows its number, write the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker in the slide's `.slide-foot`; the base sets it in Space Grotesk at `--size-caption` (24px) in muted ink.
 
 ### Surface Variations
 The deck cycles through five surface treatments:
 - **White content surfaces** — default, most slides.
 - **Off-white striped panels** — inside pillar layouts, alternating columns get `{colors.light}` background for vertical striping.
-- **Full-bleed red panel** — statement / quote slides flood the canvas in `{colors.red}` with white display text and the stacked text-shadow.
-- **Full-bleed dark panel** — roadmap-class surfaces use `{colors.dark}` ground with white text and red accents.
-- **Bordered tabular grids** — financial-figure and summary-highlight grids carry a 3px ink outer border + 1.5px ink inner cell borders, producing the system's signature double-border tabular composition.
+- **Full-bleed red panel** (`{components.red-panel}` on the section) — statement / quote slides flood the canvas in `{colors.red}` with white display text and the stacked text-shadow.
+- **Full-bleed dark panel** (`{components.dark-panel}` on the section) — roadmap-class surfaces use `{colors.dark}` ground with white text and red accents.
+- **Bordered tabular grids** — financial-figure and summary-highlight grids (`{components.section-bordered-grid}` of `{components.cell-bordered}` cells) carry a 3px ink outer border + 1.5px ink inner cell borders, producing the system's signature double-border tabular composition.
 
 ### Hero Stack Composition
-The standard cover/hero pattern is a **three-line Shrikhand stack** where each line carries a different size and at least one carries rotation and at least one is in red. The stack reads top-left → bottom-right, with the smallest line at the bottom and the boldest red rotation in the middle. The composition is the system's most distinctive opener.
+The standard cover/hero pattern is a **three-line Shrikhand stack** (`{components.hero-title-stack}`): the second line is red and rotated -4°, the third rotated +2°; the slide may size the lines differently. The stack reads top-left → bottom-right, with the smallest line at the bottom and the boldest red rotation in the middle. The composition is the system's most distinctive opener.
 
 ## Depth and Elevation
 
 ### No Cards, No Shadows (Mostly)
 The system uses **almost no box-shadows**. Cards do not float off the surface via shadow. Depth comes from:
-- **Heavy borders** (3px outer + 1.5px inner double-border on tabular grids; 2px solid borders on global cards; 4px red left rules on editorial leftbar cards).
+- **Heavy borders** (3px outer + 1.5px inner double-border on tabular grids; 2px solid borders on `.cell` cards; 4px red left rules on editorial leftbar cards).
 - **Surface inversion** (full-bleed red or dark panels switch the entire surface).
 - **Tilted display elements** that break the grid alignment.
 
 ### The Single Shadow Pattern (Stacked Text Shadow)
-The only shadow in the entire system is the **stacked text-shadow on red display text on red panels**: three steps at 2/2, 4/4, 6/6 with decreasing-opacity ink fill (0.25, 0.20, 0.15). The shadow is applied via `text-shadow:` not `box-shadow:`. The effect is a printed-press feel — the text reads as having been stamped slightly off-register, three times. This treatment appears only on the red-quote and certain rotated Shrikhand display moments on red panels.
+The only shadow in the entire system is the **stacked text-shadow on red display text on red panels**: three steps at 3/3, 5/5, 8/8 with decreasing-opacity ink fill (0.25, 0.20, 0.15). The shadow is applied via `text-shadow:` not `box-shadow:`. The effect is a printed-press feel — the text reads as having been stamped slightly off-register, three times. The `red-panel` section class applies it to the headings and blockquote of a red slide only.
 
 ### Border-as-Depth (Tabular Grid Signature)
 The financial-grid and summary-highlight-grid patterns use a **3px solid ink outer border** with **1.5px solid ink inner cell borders** — the two border weights touch at every cell intersection, producing a printed-newsprint quality. This is the system's primary structural depth mechanism on data-heavy surfaces.
 
 ### Leftbar Rules
-Editorial cards (service cards, roadmap phases, global cards) are marked by a **4px (or 3px on dark surfaces) red solid left border** with 16-18px padding-left. The leftbar rule signals "this is a card" without enclosing it — the card reads as cantilevered off the red rule. This is the system's most common card pattern.
+Editorial cards (service cards, roadmap phases) are marked by a **4px red solid left border** with 24px padding-left (`{components.red-leftbar-card}`). The leftbar rule signals "this is a card" without enclosing it — the card reads as cantilevered off the red rule. This is the system's most common card pattern.
 
 ### Tilt as Depth
 Rotated Shrikhand display elements break the horizontal baseline and create perceived dimensionality without using perspective. The standard rotations are -6° (stat-big), -5° (close-big), -4° (hero-title-red), +2° (hero-title-bottom). These tilts are part of the system's spatial language.
@@ -552,46 +509,39 @@ Rotated Shrikhand display elements break the horizontal baseline and create perc
 ## Shapes and Treatment
 
 ### Border Radius
-- **0px** on everything except the hint-pill (4px) and the bar-track elements (none in this template, but if used should be 0px). Every card, every cell, every panel, every callout is a strict rectangle.
-- **4px** on the hint-pill only — a minor concession for the floating chrome.
+- **Zero** on everything. Every card, every cell, every panel, every callout is a strict rectangle.
 
 The square-corner discipline is essential. Rounded cards immediately collapse the printed-poster feel into generic web aesthetic.
 
 ### Border Weights
-- **5px solid `{colors.red}`** — used only on the persistent progress bar.
-- **4px solid `{colors.red}`** — used on the editorial leftbar card (service cards on white surfaces).
-- **3px solid `{colors.dark}`** — used on the outer border of tabular grids (financial-grid, summary-highlights) and as the vertical pillar separator.
-- **3px solid `{colors.red}`** — used on the leftbar of roadmap phase cards (on dark surfaces).
-- **2px solid `{colors.red}`** — used as the underline rule on footer links.
-- **2px solid `{colors.dark}`** — used as the outline border on global cards.
-- **1.5px solid `{colors.dark}`** — used on inner cells of tabular grids.
-- **1px solid `rgba(28, 20, 16, 0.08)`** — hairline-soft separator between bullet rows inside pillar panels.
+- **4px solid `{colors.red}`** — used on the editorial leftbar card, on white and dark surfaces.
+- **3px solid `{colors.dark}`** — used on the outer border of tabular grids (`{components.section-bordered-grid}`) and as the vertical pillar separator.
+- **2px solid `{colors.dark}`** — used as the outline border on `.cell` cards.
+- **1.5px solid `{colors.dark}`** — used on inner cells of tabular grids (`{components.cell-bordered}`).
 
-The border ladder (1px-soft / 1.5px / 2px / 3px / 4px / 5px) is fixed. Every border is solid; dashed and dotted borders do not exist.
+The border ladder (1.5px / 2px / 3px / 4px) is fixed. Every border is solid; dashed and dotted borders do not exist.
 
 ### Decorative Element Types
 
-**Hero title stack** — A three-line Shrikhand composition at varying sizes with rotation and color contrast. The system's signature opener.
+**Hero title stack** (`{components.hero-title-stack}`) — A three-line Shrikhand composition with rotation and color contrast. The system's signature opener.
 
-**Red panel** — Full-bleed `{colors.red}` ground with white display text carrying the stacked text-shadow. Used for statement / quote moments.
+**Red panel** (`{components.red-panel}`) — Full-bleed `{colors.red}` ground with white display text carrying the stacked text-shadow. Used for statement / quote moments.
 
-**Dark panel** — Full-bleed `{colors.dark}` ground with white text and red accents. Used for roadmap-class dense-data surfaces.
+**Dark panel** (`{components.dark-panel}`) — Full-bleed `{colors.dark}` ground with white text and red accents. Used for roadmap-class dense-data surfaces.
 
-**Tabular bordered grid** — 3px ink outer border + 1.5px ink inner cell borders producing a double-border tabular composition. Each cell holds a Shrikhand red numeral + Space Grotesk uppercase label + Libre Baskerville body paragraph + optional Space Grotesk micro line at bottom.
+**Tabular bordered grid** (`{components.section-bordered-grid}` + `{components.cell-bordered}`) — 3px ink outer border + 1.5px ink inner cell borders producing a double-border tabular composition. Each cell holds a Shrikhand red numeral + Space Grotesk uppercase label + Libre Baskerville body paragraph + optional Space Grotesk micro line at bottom.
 
-**Red leftbar card** — A 4px solid red left rule with 18px left padding holding a Shrikhand card title + Libre Baskerville body + Space Grotesk red-bullet list. The system's primary editorial card pattern.
+**Red leftbar card** (`{components.red-leftbar-card}`) — A 4px solid red left rule with 24px left padding holding a Shrikhand card title + Libre Baskerville body + Space Grotesk red-bullet list. The system's primary editorial card pattern.
 
-**Pillar panel** — A vertical column inside a multi-pillar layout, separated by 3px ink vertical rules and alternating between white and off-white backgrounds. Each pillar holds a Shrikhand red numeral, Shrikhand title, Libre Baskerville lead, and Space Grotesk bullets separated by 1px hairline-soft rules.
+**Pillar panel** (`{components.pillar-panel}`) — A vertical column inside a multi-pillar layout, separated by 3px ink vertical rules and alternating between white and off-white backgrounds. Each pillar holds a Shrikhand red numeral, Shrikhand title, Libre Baskerville lead, and a red-bullet list.
 
-**Global card** — A 2px solid ink-bordered card with 24px padding holding a Space Grotesk red label + Shrikhand title + Libre Baskerville body + inline gc-stats row. Used on the global-presence surface.
+**Bordered cell** (`.cell`) — A 2px solid ink-bordered card with 28px padding holding a Space Grotesk red label + Shrikhand title + Libre Baskerville body + an inline stats row.
 
-**Em-dash bullet** — A red em-dash glyph at position absolute left with 14px padding-left on the body. The system's primary list marker.
+**Em-dash bullet** (`{components.bullet-em-dash}`) — A red em-dash glyph at position absolute left with a 40px indent on the body. The system's primary list marker.
 
-**Round bullet** — A red round-bullet glyph at position absolute left with 12px padding-left on the body. Secondary list marker, used in card and pillar bullets.
+**Round bullet** (`{components.bullet-bullet}`) — A red round-bullet glyph at position absolute left with a 40px indent on the body. Secondary list marker, used in card and pillar bullets.
 
-**Footer link** — Space Grotesk uppercase text with a 2px red underline and 4px padding-bottom. Hover swaps text color to red.
-
-**Stacked text shadow** — Three-step decreasing-opacity ink shadow applied to red display text on red panels. The system's only shadow treatment.
+**Stacked text shadow** — Three-step decreasing-opacity ink shadow that the `red-panel` class applies to display text on red panels. The system's only shadow treatment.
 
 **Tilted display** — Shrikhand elements rotated -6° to +2°. Used on hero-title-red, stat-big, close-big, and hero-title-bottom.
 
@@ -602,10 +552,10 @@ The border ladder (1px-soft / 1.5px / 2px / 3px / 4px / 5px) is fixed. Every bor
 - Apply `{colors.bg}` (white) as the default canvas on most surfaces. Switch to `{colors.red}` for statement slides, `{colors.dark}` for dense-data slides, and alternate `{colors.bg}` / `{colors.light}` for vertical pillar striping.
 - Set every hero-class title as a multi-line Shrikhand stack with at least one rotated line and at least one red line. The composed-stack is the system's opener signature.
 - Use Shrikhand at every numerical-callout moment in `{colors.red}` — tabular cells, summary highlights, pillar numbers, inline mini-stats. Red Shrikhand numerals are the system's data voice.
-- Set every section eyebrow in Space Grotesk weight 600 uppercase with 2-3px letter-spacing in `{colors.red}`. The wide-tracked red label is the universal section opener.
+- Set every section eyebrow in Space Grotesk weight 600 uppercase with 0.12em letter-spacing in `{colors.red}`. The wide-tracked red label is the universal section opener.
 - Apply the stacked text-shadow to red display text on red panels. The three-step decreasing-opacity ink shadow is the system's only shadow and creates the printed-press feel.
 - Use the 4px red leftbar pattern (`{components.red-leftbar-card}`) for editorial cards. The cantilevered-off-the-rule treatment is the system's primary card pattern.
-- Build tabular grids with the double-border treatment: 3px ink outer border + 1.5px ink inner cell borders touching at intersections.
+- Build tabular grids with the double-border treatment (`{components.section-bordered-grid}` of `{components.cell-bordered}` cells): 3px ink outer border + 1.5px ink inner cell borders touching at intersections.
 - Render every list bullet with a red em-dash (`{components.bullet-em-dash}`) or red round-bullet (`{components.bullet-bullet}`) at position absolute left. Default disc bullets are forbidden.
 - Tilt Shrikhand statement elements (-5° to -6°) to create the system's signature movement. Untilted red statement display reads as misplaced.
 - Use Libre Baskerville at line-height 1.5-1.75 in `{colors.dark}` for every body paragraph. The literary editorial body is what makes the system feel printed.
@@ -613,7 +563,7 @@ The border ladder (1px-soft / 1.5px / 2px / 3px / 4px / 5px) is fixed. Every bor
 ### Don't
 
 - Don't introduce a second accent color. Red is the only accent — green for positive, blue for info, yellow for highlight all break the single-accent discipline.
-- Don't round any corner on cards, panels, cells, or callouts. Square corners are non-negotiable; the only exception is the 4px hint-pill chrome.
+- Don't round any corner on cards, panels, cells, or callouts. Square corners are non-negotiable.
 - Don't add drop shadows or blurred shadows. The system has zero box-shadows; the only shadow is the stacked text-shadow on red display text.
 - Don't substitute fonts. Shrikhand + Libre Baskerville + Space Grotesk is the trio. Replacing Shrikhand with any other display face collapses the entire identity.
 - Don't use Shrikhand for body or Libre Baskerville for labels. The three-face role discipline is non-negotiable.
@@ -625,44 +575,7 @@ The border ladder (1px-soft / 1.5px / 2px / 3px / 4px / 5px) is fixed. Every bor
 
 ## Responsive Behavior
 
-Bold Poster is designed as a **1920×1080 presentation system**. Sizing uses CSS `clamp()` with `vw`-based mid values for display type, fixed `px` for borders and chrome, and `rem`-adjacent fixed values for cell padding. The system has a single responsive breakpoint at 768px for narrow viewports.
-
-### Scaling Behavior
-- Hero stat scales 120px → 320px on viewport width.
-- Hero titles scale 64px → 260px.
-- Section headers scale 32px → 72px.
-- Body scales 11px → 16px.
-- Borders (1px-soft / 1.5px / 2px / 3px / 4px / 5px) and rotation transforms are fixed and do not scale.
-
-### Mobile Breakpoint (max-width: 768px)
-A single `@media (max-width: 768px)` block restructures dense layouts for narrow viewports:
-- Slide padding shrinks from 48px × 56px to 32px × 24px.
-- Summary columns collapse from 2 → 1.
-- Summary highlights grid collapses from 3 → 1.
-- Financial grid collapses from 3 → 2.
-- Service grid collapses from 2 → 1.
-- Roadmap grid collapses from 2 → 1.
-- Pillars switch from horizontal flex-row to vertical flex-column; vertical separators become horizontal bottom borders.
-- Global grid collapses from 2 → 1.
-- Stat row stacks vertically.
-- Hero tagline shifts from absolute-positioned bottom-right to relative-positioned below the hero title stack.
-
-The system is functional but not optimized for sub-768px portrait usage — it's designed for landscape presentation contexts.
-
-### Presenter Behavior
-- Slides advance via `ArrowRight`, `ArrowDown`, `Space`, `Enter`, or `PageDown`.
-- Slides reverse via `ArrowLeft`, `ArrowUp`, or `PageUp`.
-- Click on the right half of the viewport advances; click on the left half reverses.
-- Horizontal touch swipe with a 50px threshold advances/reverses.
-- Slide transitions are 550ms cubic-bezier `(0.22, 1, 0.36, 1)` with combined opacity, translateY (30px), and scale (0.98 → 1).
-- Progress bar at bottom edge animates to current slide percentage with a 500ms cubic-bezier ease.
-
-### Print Behavior
-The system has no `@media print` rule. The transition is screen-only. For static export, screenshots of each slide preserve all rotation transforms and the stacked text-shadow (both are pure CSS).
-
-### Interactive States
-- Footer links swap text color from `{colors.dark}` to `{colors.red}` on hover.
-- The hint-pill fades from opacity 0 to 0.5 on `body:hover` via a 400ms ease.
+The deck stage scales, navigates and prints the slides; draw none of this. Borders and rotation transforms are stage values and scale with the stage as a whole; rotations and the stacked text-shadow print as they show.
 
 ## CJK & International Content
 
@@ -695,7 +608,7 @@ Simplified Chinese family the Theme CSS names.
 ### Universal CJK Adjustments
 
 - **Line-height**: increase by ~15–25% from the Latin spec. Body 1.75–1.85 (already close to Libre Baskerville 1.75; keep at 1.8 for CJK), display 1.1–1.25 (up from the very tight 0.82–0.9 used on Shrikhand). Display at 0.82 collides vertically in CJK; open to 1.0 minimum.
-- **Letter-spacing**: set to 0 on every CJK run. The template's 1px positive tracking on hero-title and the 2–3px tracking on Space Grotesk labels both read as gappy on square CJK glyphs.
+- **Letter-spacing**: set to 0 on every CJK run. The template's slight positive tracking on hero-title and the wide tracking on Space Grotesk labels both read as gappy on square CJK glyphs.
 - **Text transform**: don't apply `uppercase` to Chinese text — CJK has no case. Every Space Grotesk label, tag-label, rm-label, counter, and link uses `text-transform: uppercase` in the Latin original; remove for CJK runs.
 - **Punctuation**: use full-width Chinese punctuation （，。：；！？「」（））.
 - **No period on display headlines**: Chinese typography convention omits trailing 。 on display-scale headlines.
@@ -711,20 +624,20 @@ The system's three-face role discipline (Shrikhand display / Libre Baskerville b
 ### Known CJK Gap
 
 - **No exact online CJK match for Shrikhand's slab-script personality.** The face is Italian-sports-magazine display script with chunky terminals and playful italic forms — there is no Chinese equivalent on Google Fonts, Adobe Fonts, or cn-fontsource. 思源宋体 weight 900 gives heft and editorial register but reads as serious rather than playful. The rotation transforms and saturated red carry the playful-sports-magazine voice on their own; don't drop the tilts when translating to CJK.
-- **No CDN Chinese monospace face for the chrome voice.** Space Grotesk's role (uppercase tracked labels, slide counter, footer links with red underline) depends on the uppercase + 2–3px tracking treatment. 思源黑体 weight 500–600 at 0 tracking is the closest match but loses the "stamped metadata" signal. The red color and 1–2px border treatments on tags/links do most of the chrome-recognition work in a CJK build.
+- **No CDN Chinese monospace face for the chrome voice.** Space Grotesk's role (uppercase tracked labels, slide counter) depends on the uppercase + 2–3px tracking treatment. 思源黑体 weight 500–600 at 0 tracking is the closest match but loses the "stamped metadata" signal. The red color and the border and leftbar treatments do most of the chrome-recognition work in a CJK build.
 - **Libre Baskerville's classical literary register has no exact Chinese counterpart.** 思源宋体 reads as institutional-modern rather than 19th-century-literary. For projects that need the literary-quarterly voice specifically (long body paragraphs in essays or manifestos), consider 霞鹜文楷 LXGW WenKai instead of 思源宋体 — it carries a hand-written/calligraphic warmth closer to Baskerville's editorial personality.
 
 ## Iteration Guide
 
-1. Any new content slide starts with a Shrikhand section header at `{typography.section-header}` (32–64px) in `{colors.dark}`, optionally preceded by a Space Grotesk red eyebrow label.
+1. Any new content slide starts with a Shrikhand section header at `{typography.section-header}` (`--size-title`, 88px) in `{colors.dark}`, optionally preceded by a Space Grotesk red eyebrow label.
 2. Any new numerical callout (cell figure, pillar number, inline stat, summary highlight) is Shrikhand in `{colors.red}` at the appropriate cell-number scale.
 3. Any new body paragraph is Libre Baskerville weight 400 in `{colors.dark}` at line-height 1.5-1.75.
-4. Any new editorial card uses the `{components.red-leftbar-card}` pattern (4px red left rule + 18px padding-left), holding a Shrikhand title + Libre Baskerville body + Space Grotesk red-bullet list.
-5. Any new data-grid is wrapped in a 3px ink outer border with 1.5px ink inner cell borders. Each cell holds: Shrikhand red numeral + Space Grotesk uppercase label + Libre Baskerville body + optional Space Grotesk micro-context line at bottom.
-6. Any new statement slide uses a full-bleed `{colors.red}` panel with white Shrikhand display text carrying the stacked text-shadow, and white Libre Baskerville cite below.
-7. Any new dense-data slide uses a full-bleed `{colors.dark}` panel with white text, red Space Grotesk labels, red 3px leftbar rules on phase cards, and red round-bullet glyphs on lists.
+4. Any new editorial card uses the `{components.red-leftbar-card}` pattern (4px red left rule + 24px padding-left), holding a Shrikhand title + Libre Baskerville body + Space Grotesk red-bullet list.
+5. Any new data-grid is a `{components.section-bordered-grid}` (3px ink outer border) of `{components.cell-bordered}` cells (1.5px ink inner borders). Each cell holds: Shrikhand red numeral + Space Grotesk uppercase label + Libre Baskerville body + optional Space Grotesk micro-context line at bottom.
+6. Any new statement slide uses a full-bleed `{colors.red}` panel (`{components.red-panel}` on the section) with white Shrikhand display text carrying the stacked text-shadow, and white Libre Baskerville cite below.
+7. Any new dense-data slide uses a full-bleed `{colors.dark}` panel (`{components.dark-panel}` on the section) with white text, red Space Grotesk labels, red leftbar rules on phase cards, and red round-bullet glyphs on lists.
 8. Any new list uses red em-dash or red round-bullet glyphs at position absolute left — never default disc bullets.
-9. Any new hero composition is a multi-line Shrikhand stack: at least three lines, at least one rotated, at least one in red. Don't collapse to a single horizontal title.
+9. Any new hero composition is the `{components.hero-title-stack}`: three lines, two rotated, one in red. Don't collapse to a single horizontal title.
 10. If a surface feels too monotone, switch the surface ground (white → red / dark / off-white panel) — don't add a second accent color or a third typeface.
 
 ## Known Gaps
@@ -732,10 +645,5 @@ The system's three-face role discipline (Shrikhand display / Libre Baskerville b
 - **Shrikhand is a single-weight (400) display face** — there are no bolder or lighter weights available. Every Shrikhand element is the same weight; visual hierarchy comes from size, color, and rotation only.
 - **Shrikhand, Libre Baskerville, and Space Grotesk are loaded from Google Fonts** via a single `<link>` request. There are no system fallbacks beyond `cursive` / `serif` / `sans-serif` — in environments where Google Fonts fail, the system collapses to generic system fonts and loses its identity entirely.
 - **The stacked text-shadow is hardcoded for ink-on-red contexts.** Applying it to different color combinations (e.g., red text on a light ground) does not produce the same effect; the three-step shadow is specifically tuned for the red-panel surface.
-- **Rotation transforms are fixed per element type** (-6° on stat-big, -5° on close-big, -4° on hero-title-red, +2° on hero-title-bottom). Adjusting individual rotations requires per-instance style overrides.
+- **Only the hero title stack's rotations are in the Theme CSS** (-4° on its second line, +2° on its third). Rotate stat-big (-6°) and close-big (-5°) in the slide's CSS.
 - **The financial-grid and summary-highlights grid use overlapping borders** (3px outer + 1.5px inner that physically overlap by half-pixel due to box-sizing). Browser rendering of this overlap is generally clean but can produce subtle 1-pixel artifacts at certain zoom levels.
-- **The pillars layout uses `overflow-y: auto`** on each pillar column. On surfaces with long content, this introduces visible scrollbars on certain operating systems — the system is designed for content that fits the viewport.
-- **The hero tagline on slide-hero is absolutely positioned at `bottom: 8vh; right: 7vw`** with a 300px max-width. On very wide aspect ratios or very narrow ones it may misalign with the hero title stack.
-- **The progress bar is a 5px height strip** that may visually overlap content on slides with bottom-edge text — the slide-close surface in particular places close-links at `bottom: 5vh` which clears the progress bar but only by a small margin.
-- **The click-to-advance interaction divides the viewport at 50% width** for next/prev. This may conflict with click-to-interact behaviors on links inside slides (the close-slide footer links). The system relies on link click events to stopPropagation, which they do not by default.
-- **The bullet-list class is defined globally** with em-dash glyphs but is not used in the demo template — the pillar bullets, service bullets, and roadmap bullets all redefine their own bullet styles inline. There's some inconsistency between the defined utility and the actual usage patterns.

@@ -2,7 +2,7 @@
 version: alpha
 name: Monochrome (Ivory Ledger)
 register: professional
-description: A literary editorial system rendered in black ink on cream paper. Ultra-light geometric sans (Jost at weight 200–300) carries every headline; Lora italic serif handles quote text and insight-card titles; JetBrains Mono provides the structural chrome. There are no chromatic accents — every color in the palette is a graphite or cream tone, and "accent" simply means "darker ink." The aesthetic borrows from independent research reports, scholarly monographs, and the quietest end of contemporary editorial design — closer to a printed journal than a tech presentation.
+description: A literary editorial system rendered in black ink on cream paper. Ultra-light geometric sans (Jost at weight 200–300) carries every headline and the body; Lora serif sets pull-quote text (italic) and insight-card titles (roman); JetBrains Mono provides the labels, captions and structural chrome. There are no chromatic accents — every color in the palette is a graphite or cream tone, and "accent" simply means "darker ink." The aesthetic borrows from independent research reports, scholarly monographs, and the quietest end of contemporary editorial design — closer to a printed journal than a tech presentation.
 
 colors:
   cream-paper: "#FAFADF"
@@ -88,17 +88,6 @@ components:
     height: 1px
     background: "{colors.ink-black}"
     description: "A 36-pixel hairline accent rule. The system's signature small punctuation mark — appears under chapter labels, beside kickers, above stat values."
-  rule-full:
-    width: "100%"
-    height: 1px
-    background: "{colors.ink-black}"
-    description: "Full-width 1px hairline rule for chrome bands, foot bands, and section dividers."
-  kicker:
-    fontFamily: "{typography.label.fontFamily}"
-    letterSpacing: 0.14em
-    textTransform: uppercase
-    color: "{colors.ink-graphite-light}"
-    description: "Muted mono uppercase eyebrow label above a headline."
   tag:
     border: "1px solid {colors.ink-black}"
     padding: "0.3em 0.8em"
@@ -106,47 +95,20 @@ components:
     letterSpacing: 0.12em
     textTransform: uppercase
     description: "Bordered inline tag for version numbers, status labels."
-  bullet-marker:
+  dash-list:
     content: "—"
     color: "{colors.ink-graphite-light}"
     fontFamily: "{typography.label.fontFamily}"
-    description: "Em-dash in muted graphite via JetBrains Mono. The standard list mark; never a dot, never a check."
+    description: "A list whose items each carry an em-dash marker in muted graphite JetBrains Mono. The standard list mark; never a dot, never a check."
   insight-card:
     background: "{colors.cream-warm}"
-    borderRadius: 16px
-    description: "Tall rounded-rectangle card in cream tone (one of three near-identical creams). Holds a large Lora serif title and a Jost body block at the bottom."
+    borderRadius: 21px
+    padding: 48px
+    description: "Tall rounded-rectangle card in cream tone (one of three near-identical creams). Holds a Lora roman h3 title on top and a Jost body block at the bottom."
   stat-cell:
     borderTop: "1px solid {colors.ink-black}"
-    padding: "{spacing.gap-md} {spacing.gap-md} {spacing.gap-md} 0"
-    description: "Rule-topped vertical cell with a weight-200 numeral, a Jost label, and a mono source note."
-  timeline-dot:
-    width: 8px
-    height: 8px
-    borderRadius: 50%
-    background: "{colors.ink-black}"
-    border: "2px solid {colors.cream-warm}"
-    description: "Solid black dot with a cream border ring that punches through a horizontal connector rule."
-  vtimeline-spine:
-    width: 1px
-    background: "{colors.ink-black}"
-    description: "1px vertical rule that anchors a vertical timeline. Carries a 9px solid black dot at the top of each entry."
-  pie-donut:
-    borderRadius: 50%
-    description: "Donut ring rendered by overlaying a same-color circular ::after pseudo on a conic-gradient or similar. Center cutout is the slide background."
-  pyramid-bar:
-    borderLeft: "2px solid {colors.ink-black}"
-    background: "color-mix(in srgb, {colors.ink-black} N%, {colors.cream-paper})"
-    description: "Horizontal pyramid level. Width grows down each level (36% → 100%); fill darkens up the pyramid via color-mix at increasing percentages."
-  bar-fill:
-    width: "100%"
-    background: "{colors.ink-graphite-light}"
-    opacity: 0.5
-    description: "Vertical bar in muted graphite at half opacity. Accented variant uses solid ink-black at full opacity."
-  img-placeholder:
-    border: "1px solid {colors.ink-black}"
-    background: "{colors.cream-paper-3}"
-    color: "{colors.ink-graphite}"
-    description: "Hairline-bordered cream void with a centered mono label. Used until photography is dropped in."
+    padding: "32px 32px 32px 0"
+    description: "Rule-topped vertical cell with a weight-200 numeral (.stat-value), a Jost label, and a mono source note."
 ---
 
 ## On the deck stage
@@ -158,9 +120,8 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+The rest of this document describes the source template the system was drawn from. Every
+size in this document is a stage pixel the Theme CSS sets. Navigation, slide transitions, progress bars,
 nav buttons and keyboard hints it describes belong to that source template: the deck stage
 navigates, so do not draw them on slides. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
@@ -216,6 +177,17 @@ deck-stage .eyebrow { color: var(--ink-muted); }
 /* insight card: an h3 title (Lora roman) on top, the Jost body block pushed to the bottom */
 deck-stage .insight-card { display: flex; flex-direction: column; justify-content: space-between; gap: 32px; padding: 48px; background-color: var(--c-cream-warm); border-radius: 21px; color: var(--ink); }
 deck-stage .insight-card h3 { font-family: 'Lora', 'Noto Serif SC', serif; font-size: var(--size-subtitle); font-style: normal; font-weight: 400; line-height: 1.2; }
+/* the 36px short rule: the system's signature punctuation mark */
+deck-stage .rule { display: block; width: 36px; height: 1px; background-color: var(--ink); }
+/* bordered mono tag for a version number or a status */
+deck-stage .tag { display: inline-block; border: 1px solid var(--ink); padding: 0.3em 0.8em; font-family: var(--font-label); font-size: var(--size-label); letter-spacing: var(--label-tracking); text-transform: var(--label-transform); }
+/* em-dash list: a muted mono dash in a marker column, never a dot */
+deck-stage .dash-list { list-style: none; padding-left: 0; }
+deck-stage .dash-list > li { display: grid; grid-template-columns: 1.2em 1fr; }
+deck-stage .dash-list > li::before { content: "\2014"; font-family: var(--font-label); color: var(--c-ink-graphite-light); }
+/* stat cell: a rule-topped cell, its weight-200 numeral on top */
+deck-stage .stat-cell { display: flex; flex-direction: column; gap: calc(var(--gap) / 2); border-top: 1px solid var(--ink); padding: 32px 32px 32px 0; }
+deck-stage .stat-value { font-family: var(--font-display); font-size: var(--size-title); font-weight: var(--weight-display); line-height: 1.0; letter-spacing: -0.03em; }
 ```
 
 
@@ -223,23 +195,23 @@ deck-stage .insight-card h3 { font-family: 'Lora', 'Noto Serif SC', serif; font-
 
 Monochrome (Ivory Ledger) is a **literary editorial system** built on a single material constraint: black ink on cream paper, and nothing else. The palette has eight tokens, but seven of them are tonal variations of cream or graphite. There is no chromatic accent — the "accent" color is just darker ink. The result is a system that reads as a carefully typeset research report or a quiet contemporary monograph, not a presentation.
 
-The typeface stack is a three-voice editorial pairing. **Jost** at weights 200, 300, and 400 carries every display, headline, body, and label — its geometric sans construction stays calm at ultra-light weights and the contrast between weight 200 (display) and weight 300 (body) is the system's primary typographic rhythm. **Lora** italic serif is reserved for two specific moments: the body text of a pull-quote and the title of an insight card. The serif italic provides the only typographic warmth in the system — wherever it appears, it signals "this is the human voice." **JetBrains Mono** at weight 400 carries every structural marker: chrome labels, sidebar tags, version numbers, footer text, bullet dashes, axis labels, dates. Mono is uppercase and tracked at 0.12em or wider.
+The typeface stack is a three-voice editorial pairing. **Jost** at weights 200 and 300 carries every display, headline and body line (`--font-display` and `--font-body`) — its geometric sans construction stays calm at ultra-light weights and the contrast between weight 200 (display) and weight 300 (body) is the system's primary typographic rhythm. **Lora** serif (the Theme CSS's `.serif` class and the insight-card title) is reserved for two specific moments: the body text of a pull-quote, set italic, and the title of an insight card, set roman. The serif provides the only typographic warmth in the system — wherever it appears, it signals "this is the human voice." **JetBrains Mono** at weight 400 (`--font-label`) carries every structural marker: chrome labels, eyebrows, tags, version numbers, captions, footer text, bullet dashes, axis labels, dates. Mono is uppercase and tracked at 0.12em or wider.
 
 The palette functions in three roles. **Cream paper** (`{colors.cream-paper}` and its three near-identical sibling tones) is the canvas — slides are never white, always a warm off-yellow cream. **Black ink** (`{colors.ink-black}` — actually #1A1A16, a very dark olive-black) is every text moment, every border, every divider, every shape fill that isn't decorative cream. **Graphite** in two tones (`{colors.ink-graphite}` for secondary text, `{colors.ink-graphite-light}` for tertiary) handles muted copy. That's the whole color system.
 
 Depth is achieved entirely through **1px hairline rules** and **generous whitespace**. There are no drop shadows, no gradients, no elevation, no atmospheric effects. When two regions need separation, a 1px black line divides them. When a region needs visual weight, it gets more padding, not a fill change. The insight-card surfaces are nearly indistinguishable from the page itself — the cards are defined by their corner radius and padding, not by a contrast jump.
 
-**Density philosophy: sparse.** Ivory Ledger reads as elegant when generous whitespace dominates and a single typographic moment anchors the slide. The horizontal padding is set to 8vw (the most generous in the library), and content typically uses only the middle 60–70% of the canvas. A slide that fills 80% of its area with type reads as cramped and breaks the editorial reading. The system is asking the agent to leave space — to let a single Jost-200 headline carry an otherwise nearly-empty slide. When density is required (a research timeline, a two-column dense-text spread, a 12-row table), the system holds together only because the type is so light and the rules so thin that even dense content reads as airy.
+**Density philosophy: sparse.** Ivory Ledger reads as elegant when generous whitespace dominates and a single typographic moment anchors the slide. The slide padding is `--pad-x` (120px) left and right and `--pad-y` (96px) top and bottom, and content typically uses only the middle 60–70% of the slide. A slide that fills 80% of its area with type reads as cramped and breaks the editorial reading. The system is asking the agent to leave space — to let a single Jost-200 headline carry an otherwise nearly-empty slide. When density is required (a research timeline, a two-column dense-text spread, a 12-row table), the system holds together only because the type is so light and the rules so thin that even dense content reads as airy.
 
 **Key Characteristics:**
 - Cream paper background (`{colors.cream-paper}`) on every slide — never white, never dark by default. The cream is the surface, not a stylistic choice.
 - Ultra-light Jost (weight 200 for display, weight 300 for body) is the dominant typographic voice.
-- Lora italic serif appears in two specific moments: pull-quote bodies and insight-card titles. Nowhere else.
-- JetBrains Mono uppercase with 0.12em+ tracking handles every structural label, chrome tag, axis, and bullet marker.
+- Lora serif appears in two specific moments: pull-quote bodies (italic) and insight-card titles (roman). Nowhere else.
+- JetBrains Mono uppercase with 0.12em+ tracking handles every structural label, chrome tag, caption, axis, and bullet marker.
 - The system has no chromatic accent. The accent color is `{colors.ink-black}` — slightly darker ink.
 - All structural separation is 1px hairline rules in black, plus the signature 36px short rule (`{components.rule}`) used as a small punctuation mark.
-- The bullet list marker is an em-dash in muted graphite via JetBrains Mono.
-- Generous 8vw horizontal padding — the most spacious in the template library.
+- The bullet list marker is an em-dash in muted graphite via JetBrains Mono (`{components.dash-list}`).
+- Generous whitespace inside the 120px side padding; content never runs to the edges.
 
 ## Colors
 
@@ -274,7 +246,7 @@ The three "insight card surfaces" (`--c-card-a`, `--c-card-b`, `--c-card-c`) are
 
 ### Font Family
 
-The system loads five faces: **Jost** (weights 200, 300, 400, 500, 600) carries all sans display and body; **Lora** (italic and roman, weights 400, 500, 600) carries only the pull-quote text and the insight-card title; **JetBrains Mono** (weights 300, 400, 500) carries every structural label; **Noto Serif SC** is the CJK fallback for Lora; **Noto Sans SC** is the CJK fallback for Jost.
+The system loads five faces: **Jost** (weights 200, 300, 400, 500, 600) carries all sans display and body; **Lora** (italic and roman, weights 400, 500, 600) carries only the pull-quote text and the insight-card title; **JetBrains Mono** (weights 300, 400, 500) carries every structural label and caption; **Noto Serif SC** is the CJK fallback for Lora; **Noto Sans SC** is the CJK fallback for Jost and for the mono labels.
 
 The emotional register is deliberate:
 - Jost reads as **quiet, geometric, almost mathematical** at weight 200. It is the system's editorial voice.
@@ -285,26 +257,26 @@ The emotional register is deliberate:
 
 | Token | Size | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.display}` | 8.5vw | Jost | 200 | Cover or opening hero display — generous and airy |
-| `{typography.h1}` | 5vw | Jost | 200 | Chapter-opening or section-break headline |
-| `{typography.h2}` | 3.2vw | Jost | 300 | Primary content-slide headline |
-| `{typography.stat-value}` | 5.5vw | Jost | 200 | Large numerical figure inside a stat cell |
-| `{typography.quote-serif}` | 3.2vw | Lora italic | 400 | Pull-quote body text |
-| `{typography.insight-serif}` | 2.8vw | Lora | 400 | Insight-card title |
-| `{typography.h3}` | 2vw | Jost | 400 | Sub-headline, region heading, flow-step title |
-| `{typography.lead}` | 1.5vw | Jost | 300 | Lead paragraph or large bullet item |
-| `{typography.body}` | 1.1vw | Jost | 300 | Body paragraph |
-| `{typography.caption}` | 0.85vw | Jost | 300 | Image caption, source note, fine print |
-| `{typography.label}` | 0.72vw | JetBrains Mono | 400 | Kicker, chrome label, axis label, version tag |
-| `{typography.flow-num}` | 3.5vw | Jost | 200 | Large step numeral in a process diagram |
+| `{typography.display}` | `--size-display` (144px) | Jost | 200 | Cover or opening hero display (the h1) — generous and airy |
+| `{typography.h1}` | `--size-display` (144px) | Jost | 200 | Chapter-opening or section-break headline (the h1 of a sparse slide) |
+| `{typography.h2}` | `--size-title` (80px) | Jost | 300 | Primary content-slide headline |
+| `{typography.stat-value}` | `--size-title` (80px) | Jost | 200 | Numeral inside a stat cell (`.stat-value`); the metric layout's `.big-number` is set larger by the base |
+| `{typography.quote-serif}` | the quote layout's blockquote size (the base sets it from `--size-subtitle`) | Lora italic (`.serif`) | 400 | Pull-quote body text |
+| `{typography.insight-serif}` | `--size-subtitle` (44px) | Lora | 400 | Insight-card title (`.insight-card h3`) |
+| `{typography.h3}` | `--size-subtitle` (44px) | Jost | 300 | Sub-headline, region heading, flow-step title |
+| `{typography.lead}` | `--size-subtitle` (44px) | Jost | 300 | Lead paragraph (`.lead`) under a headline |
+| `{typography.body}` | `--size-body` (30px) | Jost | 300 | Body paragraph and list item |
+| `{typography.caption}` | `--size-caption` (24px) | JetBrains Mono | 400 | Image caption, source note, fine print (`.caption`) |
+| `{typography.label}` | `--size-label` (24px) | JetBrains Mono | 400 | Kicker (`.eyebrow`), chrome label (`.label`), axis label, version tag (`{components.tag}`) |
+| `{typography.flow-num}` | `--size-display` (144px) | Jost | 200 | Large step numeral in the steps layout (`.step-num`) |
 
 ### Defaults
 
-- **Default primary section headline**: `{typography.h2}` (3.2vw at weight 300). Don't reach for `{typography.h1}` for a standard content slide — that size is for chapter breaks.
-- **Default opening or cover display**: `{typography.display}` (8.5vw at weight 200).
-- **Default body paragraph size**: `{typography.body}` (1.1vw at weight 300).
-- **Default lead paragraph size**: `{typography.lead}` (1.5vw at weight 300) when a paragraph is the single supporting block under a headline.
-- **Default label / kicker size**: `{typography.label}` (0.72vw).
+- **Default primary section headline**: `{typography.h2}` (`--size-title`, 80px, at weight 300). Don't reach for `{typography.h1}` for a standard content slide — that size is for chapter breaks.
+- **Default opening or cover display**: `{typography.display}` (`--size-display`, 144px, at weight 200).
+- **Default body paragraph size**: `{typography.body}` (`--size-body`, 30px, at weight 300).
+- **Default lead paragraph size**: `{typography.lead}` (`--size-subtitle`, 44px, at weight 300) when a paragraph is the single supporting block under a headline.
+- **Default label / kicker size**: `{typography.label}` (`--size-label`, 24px).
 - **Default weight for any display element**: 200. Jost at 200 is the system's display voice.
 - **Default weight for body**: 300.
 
@@ -316,15 +288,15 @@ These treatments are **non-optional whenever the corresponding element type is u
 
 - **Every Jost display, h1, h2, h3 element is mixed case** — never uppercase. Uppercase is reserved exclusively for JetBrains Mono labels.
 - **Every label, kicker, chrome tag, footer, axis label, and source note uses JetBrains Mono uppercase with at least 0.12em positive tracking** (most are 0.14–0.18em). Mono in sentence case does not exist here.
-- **The pull-quote body is always Lora italic.** A pull-quote in Jost reads as a different design system.
-- **The insight-card title is always Lora roman (not italic).** The serif face is the card's defining visual signal.
-- **The bullet-list marker is always an em-dash in JetBrains Mono colored `{colors.ink-graphite-light}`.** Never a dot, never a check, never a numeral.
+- **The pull-quote body is always Lora italic.** Put the Theme CSS's `.serif` class on the blockquote and set it italic in the slide CSS; without it the base sets the blockquote in Jost, which reads as a different design system.
+- **The insight-card title is always Lora roman (not italic).** The `.insight-card h3` rule sets it; the serif face is the card's defining visual signal.
+- **The bullet-list marker is always an em-dash in JetBrains Mono colored `{colors.ink-graphite-light}` (`.dash-list`).** Never a dot, never a check, never a numeral.
 - **Stat values, display headlines, and flow numerals all use Jost weight 200 with negative letter-spacing.** The combination of ultra-light weight and tight tracking is the system's display signature.
 - **Headlines and body text are colored `{colors.ink-black}`; muted lead is `{colors.ink-graphite}`; labels are `{colors.ink-graphite-light}`.** Headlines never carry the graphite tones.
 
 ### Typography Principles
 
-The rhythm of Ivory Ledger is **ultra-light Jost + Lora italic in two specific moments + tracked mono labels**. Switching Jost to a heavier weight (500+) for a headline reads as a different system. Setting body text in Lora reads as a different system. Setting a label in Jost rather than JetBrains Mono reads as a different system. The role of each face is narrow and unmoving.
+The rhythm of Ivory Ledger is **ultra-light Jost + Lora in two specific moments + tracked mono labels**. Switching Jost to a heavier weight (500+) for a headline reads as a different system. Setting body text in Lora reads as a different system. Setting a label in Jost rather than JetBrains Mono reads as a different system. The role of each face is narrow and unmoving.
 
 Italic is used exclusively in Lora (pull-quote body) and not in Jost. Underline is not used anywhere. Bold is not used to emphasize body text — emphasis inside a paragraph is achieved either by Lora italic switch (rare) or by isolation through whitespace.
 
@@ -332,27 +304,23 @@ Italic is used exclusively in Lora (pull-quote body) and not in Jost. Underline 
 
 ### Canvas System
 
-The system targets a fluid `100vw × 100vh` viewport with all sizes in `vw`/`vh`. The deck is a horizontal flex strip with slide-to-slide transitions at 0.9s with a smooth easing curve. Animation tokens (`fade-up`, `fade-in`, `reveal-right`, `reveal-left`, `scale-in`) are available with stagger delays via `data-delay` attributes — these run on each slide entrance.
+The deck stage scales, navigates and prints the slides; draw none of this.
 
 ### Padding and Gap Scale
 
 | Token | Value | Use |
 |---|---|---|
-| `{spacing.pad-x}` | 8vw | Slide horizontal padding (the most generous in the library) |
-| `{spacing.pad-y}` | 6vh | Slide vertical padding |
-| `{spacing.gap-lg}` | 5vh | Between major content sections |
-| `{spacing.gap-md}` | 3vh | Between related elements |
-| `{spacing.gap-sm}` | 1.5vh | Between tightly related elements |
+| `--pad-x` | 120px | Slide left and right padding |
+| `--pad-y` | 96px | Slide top and bottom padding |
+| `--gap` × 2 | twice `--gap` | Between major content sections |
+| `--gap` | 32px | Between related elements (the slide's own flex gap) |
+| `--gap` ÷ 2 | half `--gap` | Between tightly related elements |
 
-The slide container reserves an additional 3.5vw on the left for a vertical sidebar element (currently disabled in the source — see Known Gaps), so total left padding is ~11.5vw. Content sits inside this generous gutter system.
+Content sits inside this padding; leave the space empty rather than widening the content to fill it.
 
 ### Chrome Frame
 
-Most content slides carry a **chrome header** and **chrome foot**: each is a `flex space-between` row of two JetBrains Mono labels, separated from the slide body by a 1px solid black rule. Cover-style, chapter-break, quote, and closing slide types suppress chrome and foot entirely.
-
-### Disabled Sidebar
-
-The CSS defines a `.slide-sidebar` element — a thin vertical 1px black line in the left gutter with rotated mono labels reading bottom-to-top. The source explicitly disables this with `display: none !important`, with a comment noting it reads as "visual noise." The styling remains in the CSS as a dormant artifact; do not re-enable without intentional design rationale.
+Most content slides carry a **chrome header** and **chrome foot**: the header is a `flex space-between` row of two JetBrains Mono `.label`s, the foot is the base `.slide-foot` (a source on the left, the slide counter on the right), each separated from the slide body by a 1px solid `{colors.ink-black}` rule; the `.ledger` class draws a band with a 1px rule above and below. Cover-style, chapter-break, quote, and closing slide types suppress chrome and foot entirely.
 
 ## Depth and Elevation
 
@@ -362,7 +330,7 @@ The system uses **zero box-shadow declarations** on any structural element. Dept
 
 1. **1px hairline rules in solid `{colors.ink-black}`** — under chrome bands, above foot bands, between compare panels, above stat cells, across timeline tracks, across chart baselines. The rule is the divider, the separator, the structural mark.
 2. **The 36px short rule** (`{components.rule}`) — a small punctuation mark used under chapter labels, beside kickers, or as a delicate accent break.
-3. **Generous whitespace** — the primary depth signal is the 8vw horizontal gutter and the space around each typographic moment.
+3. **Generous whitespace** — the primary depth signal is the 120px side padding and the space around each typographic moment.
 
 ### No Atmospheric Effects
 
@@ -374,45 +342,45 @@ There are no gradients, no glows, no textures, no grain overlays. Even the donut
 
 | Value | Use |
 |---|---|
-| 0px | Every structural element — image placeholders, stat cells, compare panels, tables, chart areas |
-| 16px | Insight cards only |
-| 50% (circle) | Pie/donut chart shape, timeline-dot small circles, vt-spine dot |
-| 999px (pill) | None — pills are not used |
+| none (square) | Every structural element — image placeholders, stat cells, compare panels, tables, chart areas |
+| 21px | Insight cards only (`{components.insight-card}`) |
+| 50% (circle) | Pie/donut chart shape, timeline dots, vertical-timeline dots |
+| pill | None — pills are not used |
 
-The system is dominantly square-cornered. The 16px rounded radius on insight cards is the only structural soft edge and is the visual signal that distinguishes a card from a region.
+The system is dominantly square-cornered. The 21px rounded radius on insight cards is the only structural soft edge and is the visual signal that distinguishes a card from a region.
 
 ### Border Weights
 
 - **1px solid `{colors.ink-black}`** — the universal structural rule weight. Used for every divider, every chrome rule, every chart axis, every cell border.
-- **2px solid `{colors.ink-black}`** — used only on the pyramid-bar left edge (`{components.pyramid-bar}`) as a slightly stronger left-anchor for that specific chart type.
+- **2px solid `{colors.ink-black}`** — used only on the left edge of a pyramid-chart bar as a slightly stronger left-anchor for that specific chart type.
 
 There is no thicker border weight, no dashed border (except a `1px dashed` graphite hint inside dense charts), no colored border.
 
 ### Decorative Element Types
 
-**36px short rule** — A small 36px-wide × 1px-tall solid black horizontal accent rule. The system's signature punctuation mark. Used under a chapter number, beside a kicker, or as a delicate section break.
+**36px short rule** — A small 36px-wide × 1px-tall solid black horizontal accent rule (`{components.rule}`). The system's signature punctuation mark. Used under a chapter number, beside a kicker, or as a delicate section break.
 
-**Kicker / mono eyebrow** — A muted JetBrains Mono uppercase label in `{colors.ink-graphite-light}` placed above a headline. The eyebrow is barely-there by design.
+**Kicker / mono eyebrow** — The base `.eyebrow`: a muted JetBrains Mono uppercase label at `--size-label` (24px) placed above a headline. The eyebrow is barely-there by design.
 
-**Bordered tag** — A small inline element with a 1px black border and 0.3em × 0.8em padding, containing a mono uppercase string. Used for version tags or status labels.
+**Bordered tag** — A small inline element (`{components.tag}`) with a 1px black border and 0.3em × 0.8em padding, containing a mono uppercase string at `--size-label` (24px). Used for version tags or status labels.
 
-**Bullet em-dash** — A `—` glyph in JetBrains Mono colored `{colors.ink-graphite-light}`, prepended to each list item via a CSS grid marker column (`grid-template-columns: 1.2em 1fr`).
+**Bullet em-dash** — A `—` glyph in JetBrains Mono colored `{colors.ink-graphite-light}`, prepended to each item of a `{components.dash-list}` through a marker column (`grid-template-columns: 1.2em 1fr`).
 
-**Insight card** — A 16px-rounded rectangle (`{components.insight-card}`) on a slightly warmer cream surface. Carries a Lora roman title (2.8vw weight 400) and a Jost body block (weight 300) pushed to the bottom of the card. The card is identified by its rounded corners and its serif title, not by a color contrast.
+**Insight card** — A 21px-rounded rectangle (`{components.insight-card}`) on a slightly warmer cream surface with 48px padding. Carries a Lora roman h3 title (`--size-subtitle`, 44px, weight 400) and a Jost body block (weight 300) pushed to the bottom of the card. The card is identified by its rounded corners and its serif title, not by a color contrast.
 
-**Stat cell** — A vertical region with a 1px solid black top rule (`{components.stat-cell}`), containing a 5.5vw Jost-200 numeral, a Jost label, and a small mono source note. Three stat cells side by side is the canonical arrangement.
+**Stat cell** — A vertical region with a 1px solid black top rule (`{components.stat-cell}`), containing a Jost-200 numeral (`.stat-value`, `--size-title`, 80px), a Jost label, and a mono source note at `--size-caption` (24px). Three stat cells side by side is the canonical arrangement.
 
-**Timeline dot** — An 8px solid black circle with a 2px cream-warm border ring (`{components.timeline-dot}`) that punches through the horizontal connector rule. The ring color matches the warm-cream slide surface so the dot reads as floating on the rule, not crossing it.
+**Timeline dot** — A small solid black circle with a 2px cream-warm border ring that punches through the horizontal connector rule, drawn in the slide's own CSS. The ring color matches the warm-cream slide surface so the dot reads as floating on the rule, not crossing it.
 
-**Vertical timeline spine** — A 1px-wide vertical solid black line (`{components.vtimeline-spine}`) with 9px solid black dots at the top of each entry. Used in long chronological lists.
+**Vertical timeline spine** — A 1px-wide vertical solid black line with a small solid black dot at the top of each entry, drawn in the slide's own CSS. Used in long chronological lists.
 
-**Pie / donut chart** — A circle (`{components.pie-donut}`) at min(26vw, 42vh) size, with a same-color circular cutout via `::after` to create the donut ring. The chart sits beside a legend column.
+**Pie / donut chart** — A circle sized in stage pixels in the slide's own CSS, with a same-color circular cutout via `::after` to create the donut ring. The chart sits beside a legend column.
 
-**Pyramid bar** — A horizontal bar (`{components.pyramid-bar}`) with a 2px solid black left edge and a tonal cream-to-graphite fill computed via `color-mix(in srgb, ink-black N%, cream-paper)` where N ranges from 4% to 55% across the five levels. Widths step from 36% (top, darkest) to 100% (bottom, lightest).
+**Pyramid bar** — A horizontal bar with a 2px solid black left edge and a tonal cream-to-graphite fill computed via `color-mix(in srgb, ink-black N%, cream-paper)` where N ranges from 4% to 55% across the five levels. Widths step from 36% (top, darkest) to 100% (bottom, lightest).
 
 **Vertical bar chart** — A muted graphite (`{colors.ink-graphite-light}`) bar at 50% opacity for default bars; a solid black bar at full opacity for the highlighted bar. The chart has a 1px black left axis and a 1px black baseline.
 
-**Image placeholder** — A 1px-bordered cream-paper-3 rectangle with centered mono label. Used until photography arrives.
+**Image placeholder** — A 1px-bordered `{colors.cream-paper-3}` rectangle with a centered mono label. Used until photography arrives.
 
 **Process flow with no arrows** — Flow diagrams in this system are explicit about not using arrows between steps. Whitespace between steps implies sequence; the system declares this with a comment in the CSS.
 
@@ -425,8 +393,8 @@ There is no thicker border weight, no dashed border (except a `1px dashed` graph
 - Reach for Lora italic only when the text is a pull-quote body; reach for Lora roman only when it's an insight-card title. The serif's two roles are non-overlapping.
 - Use JetBrains Mono uppercase with at least 0.12em tracking for every structural label, axis tag, footer, and bullet marker. Mono is the catalog-card voice.
 - Render every structural divider as a 1px solid black rule. There is no thicker, no muted, no dashed border in the system.
-- Apply the em-dash marker in muted graphite via JetBrains Mono for every bullet list.
-- Leave generous whitespace. Content should sit comfortably in the middle 60–70% of the canvas; cramming content to the edges breaks the editorial reading.
+- Apply the em-dash marker in muted graphite via JetBrains Mono for every bullet list (`.dash-list`).
+- Leave generous whitespace. Content should sit comfortably in the middle 60–70% of the slide; cramming content to the edges breaks the editorial reading.
 
 ### Don't
 - Don't introduce a chromatic color. Red, blue, green, yellow do not exist in this system. The accent is darker ink.
@@ -434,26 +402,11 @@ There is no thicker border weight, no dashed border (except a `1px dashed` graph
 - Don't put a pull-quote in Jost. The Lora italic body is the quote's identity — switching to sans collapses the typographic distinction.
 - Don't use box-shadow on any element. The system has no elevation.
 - Don't use a card surface with chromatic contrast. Insight cards are identified by corner radius and serif title; a colored fill breaks the monochrome reading.
-- Don't crowd a slide. The horizontal padding is 8vw for a reason — content needs to breathe.
+- Don't crowd a slide. The 120px side padding is the minimum margin, not space to fill — content needs to breathe.
 - Don't use bold to emphasize body text. Inline emphasis is rare; when used, switch to Lora italic, not weight increase.
 - Don't substitute the em-dash bullet marker with a dot, check, arrow, or numeral. The em-dash is the system's only list mark.
-- Don't enable the disabled sidebar (`.slide-sidebar`). It's hidden intentionally — re-enabling it adds visual noise that the system was tuned to remove.
-- Don't round any element other than insight cards (16px) or true circles (dots, donut). Square corners are the structural default.
-
-## Responsive Behavior
-
-The system is viewport-fluid by design. All sizes use `vw`/`vh` so the same composition renders correctly across any 16:9 viewport without breakpoints. At smaller viewports, both typography and padding scale linearly so the visual density and the negative-space ratio stay constant.
-
-### Presenter Behavior
-- Standard keyboard navigation: arrows, space, Home, End.
-- Touch swipe for mobile.
-- Mouse wheel with debounce to prevent multi-skip.
-- Slide-to-slide transitions animate over 0.9s with a smooth easing curve.
-- Each slide can declare entrance animations on individual elements via `data-anim` (fade-up, fade-in, reveal-right, reveal-left, scale-in) with stagger delays via `data-delay="N"` where N maps to a discrete delay step (0s, 0.08s, 0.18s, 0.3s, 0.44s, 0.6s, 0.78s, 0.96s).
-- Elements with `[data-anim]` start invisible (opacity:0) and animate on `.is-active` — re-visiting a slide replays the entrance.
-
-### Print Behavior
-The template does not declare a `@media print` rule. Browser-driven PDF export will capture only the active slide; multi-slide export requires manual navigation per slide.
+- Don't add a sidebar of rotated labels in the left gutter. The source dropped it as visual noise.
+- Don't round any element other than insight cards (21px) or true circles (dots, donut). Square corners are the structural default.
 
 ## CJK & International Content
 
@@ -504,28 +457,26 @@ The em-dash bullet marker (`—`) works perfectly in Chinese — the Chinese em-
 
 ### Known CJK Gap
 
-The 8vw horizontal padding (the most generous in the library) was tuned for Latin's narrower glyph widths. Chinese characters are roughly square and consume more horizontal space at the same point size. Long Chinese headlines that would fit on one line in English may wrap to two. Reduce display headline sizes by ~15% (Jost 8.5vw → Noto Sans SC 7.2vw) when the headline is pure Chinese, or accept the wrap as part of the editorial rhythm.
+The 120px side padding and the light display were tuned for Latin's narrower glyph widths. Chinese characters are roughly square and consume more horizontal space at the same point size. Long Chinese headlines that would fit on one line in English may wrap to two. Set a pure-Chinese display headline about 15% smaller than `--size-display` in the slide CSS, or accept the wrap as part of the editorial rhythm.
 
 ## Iteration Guide
 
 1. Any new slide background is `{colors.cream-paper}` (or `{colors.cream-warm}` for the insight/timeline sub-aesthetic). Never introduce a dark or chromatic background.
 2. Any new headline uses Jost in mixed case at weight 200 (display, h1) or 300 (h2). Never reach for heavier weights.
 3. Any new label, eyebrow, tag, or metadata text uses JetBrains Mono uppercase with at least 0.12em tracking colored `{colors.ink-graphite-light}`.
-4. Any new structural divider is a 1px solid black rule. Use `{components.rule}` (36px short) for decorative accents and `{components.rule-full}` for region separation.
+4. Any new structural divider is a 1px solid black rule. Use `{components.rule}` (36px short) for decorative accents and a full-width 1px `{colors.ink-black}` border (or the `.ledger` band) for region separation.
 5. Any new pull-quote uses Lora italic at `{typography.quote-serif}` size. Quotes never appear in sans.
-6. Any new card moment uses 16px rounded corners and a Lora roman title. Don't introduce square cards or sans-titled cards.
-7. Any new bullet list uses the em-dash in muted graphite via JetBrains Mono.
+6. Any new card moment is an `{components.insight-card}`: 21px rounded corners and a Lora roman title. Don't introduce square cards or sans-titled cards.
+7. Any new bullet list is a `{components.dash-list}`: the em-dash in muted graphite via JetBrains Mono.
 8. Generous whitespace is a feature, not a missing layout. Don't fill space because it's available.
 9. If you need to emphasize a moment, increase size or wrap a span in Lora italic. Do not introduce color.
 10. Color tokens that look chromatic (e.g. `--c-accent`) are aliased to `{colors.ink-black}` — they exist for token compatibility but resolve to black. Don't add a chromatic value to them.
 
 ## Known Gaps
 
-- The CSS defines a `.slide-sidebar` element (rotated mono labels in the left gutter) that is intentionally hidden via `display: none !important`. The dormant styles remain in the source; re-enabling without design review will add visual noise the system was tuned to remove.
 - The three insight-card surface tokens (`--c-card-a`, `--c-card-b`, `--c-card-c`) resolve to two near-identical values (#FAFADF, #F5F0E4). The card "color variation" is effectively cosmetic — cards are distinguished by serif title and padding, not surface tone.
 - The pie/donut chart uses a `::after` pseudo cutout that requires the chart background to match the slide surface. Slides with a different background (e.g., the cream-warm variant) need the `--c-bg-light` token adjusted for the cutout to disappear correctly.
 - The pyramid chart uses `color-mix(in srgb, ...)` which requires a modern browser. Older browsers will render the bars as solid `{colors.cream-paper}`.
-- The animation system requires the `.is-active` class to be applied to a slide for entrance animations to play. Without proper navigation engine wiring, `[data-anim]` elements will remain at opacity 0.
-- Lora italic at large sizes (3.2vw quote body) has noticeably wider stroke contrast than the surrounding Jost — this is intentional but creates a perceived weight jump. Don't compensate by making the surrounding text heavier.
-- The bar-chart `bar-fill` uses inline `style="height: XX%"` declarations — there's no data-binding layer. Heights are computed manually.
+- Lora italic at large sizes (the quote layout's blockquote) has noticeably wider stroke contrast than the surrounding Jost — this is intentional but creates a perceived weight jump. Don't compensate by making the surrounding text heavier.
+- The bar chart's bars take inline `style="height: XX%"` declarations — there's no data-binding layer. Heights are computed manually.
 - The system was originally named "Ivory Ledger" in the source comments. The template is exposed in the library as "Monochrome"; both names refer to the same design system.

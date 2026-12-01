@@ -145,13 +145,10 @@ components:
     description: "1px ink at 18-20% opacity. Used for between-row separators inside dense ledger or strand lists where a full-weight rule would feel oppressive."
   sun-bloom:
     background: "radial-gradient using {colors.sun} {colors.sun-soft} {colors.haze} blending to transparent on {colors.paper}"
-    description: "Large soft radial bloom of solar yellow placed off-center or behind a focal element. The system's primary atmospheric layer. Sized 42-70% of viewport in the larger axis."
+    description: "Large soft radial bloom of solar yellow placed off-center or behind a focal element. The system's primary atmospheric layer. A 1200x1000px box placed with inline left/top."
   ember-bloom:
     background: "radial-gradient using {colors.ember} at 15-22% opacity blending to transparent"
     description: "Small warm peach bloom used as a counter-temperature accent in a corner opposite the sun bloom. Always subordinate; never dominant."
-  block-tile:
-    background: "{colors.sun} at 40-70% opacity"
-    description: "Geometric blocks of translucent solar yellow placed on an 8-row × 4-column grid behind cover or colophon surfaces. Suggests a layered poster underprint."
   yellow-panel:
     background: "{colors.sun}"
     color: "{colors.ink}"
@@ -171,13 +168,7 @@ components:
     description: "Four-column tabular row for calendars and itineraries. Date column is mono, title is serif, venue is sans, duration is mono right-aligned."
   footer-band:
     layout: "grid 4-column with hairline-rule top border on each cell, gap 44px"
-    description: "Four-column metadata strip pinned to the bottom of cover and colophon surfaces. Each cell has a tiny uppercase tag + a brief plain-English statement."
-  vertical-rail:
-    transform: "rotate(-90deg) translateY(-50%) at left edge"
-    fontFamily: "'Archivo', sans-serif"
-    letterSpacing: 0.32em
-    textTransform: uppercase
-    description: "Rotated vertical text label running up the left edge. Used on chapter/divider surfaces as a section marker."
+    description: "Four-column metadata strip at the bottom of cover and colophon surfaces. Each cell has a hairline top rule, a label + a brief plain-English statement."
   date-rail-stack:
     fontFamily: "'Instrument Serif', Georgia, serif"
     lineHeight: 0.96
@@ -194,11 +185,8 @@ read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplif
 faces, its type scale in stage pixels, and a few signature classes. Its font links are under
 § CJK & International Content › Loading.
 
-The rest of this document describes the source template the system was drawn from. Sizes it
-gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
-window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
-nav buttons and keyboard hints it describes belong to that source template: the deck stage
-navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+Every size in this document is a stage pixel the Theme CSS sets. The deck stage scales,
+navigates and prints the slides; draw none of this. Where it shows a slide number, write the empty
 marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
@@ -265,6 +253,13 @@ deck-stage .ledger-row > :nth-child(1), deck-stage .ledger-row > :nth-child(4) {
 deck-stage .ledger-row > :nth-child(2) { font-family: var(--font-display); font-size: var(--size-subtitle); line-height: 1.1; }
 deck-stage .ledger-row > :nth-child(3) { font-family: var(--font-body); font-size: var(--size-body); }
 deck-stage .ledger-row > :nth-child(4) { text-align: right; }
+/* chart bars: width carries the value (inline style="width: 64%"); the lit bar marks the current row */
+deck-stage .bar-ink { height: 40px; background-color: var(--c-ink); }
+deck-stage .bar-lit { height: 40px; background-color: var(--c-sun); border: 1px solid var(--c-ink); }
+/* cover/colophon metadata strip: equal columns, each cell under a hairline */
+deck-stage .footer-band { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 44px; }
+deck-stage .footer-band > * { padding-top: 16px; border-top: 1px solid var(--c-ink); }
+deck-stage .date-rail-stack { font-family: var(--font-display); font-size: var(--size-title); line-height: 0.96; letter-spacing: -0.005em; text-align: right; color: var(--c-ink); }
 ```
 
 
@@ -272,25 +267,24 @@ deck-stage .ledger-row > :nth-child(4) { text-align: right; }
 
 Biennale Yellow is a **literary-editorial presentation system** modeled on the visual language of European art biennale catalogues, slow exhibition posters, and quarterly literary publications. There are no cards, no buttons, no shadows, no rounded corners. The structural vocabulary is just three things: paper, ink, and yellow.
 
-The typographic system pivots on **Instrument Serif**, a contemporary high-contrast serif with tall ascenders, elegant italics, and slightly flared terminals. It carries every display moment, every numeral, every quote — at scales ranging from headline-small (40px) to jumbo numerals over 700px. Set tight (line-height 0.86, letter-spacing −0.018em), it reads as confident editorial display; set looser in italic (line-height 1.04, letter-spacing −0.005em), it becomes a slow-reading quotation face. **Archivo** is the sans companion — used for body paragraphs and as small, wide-tracked uppercase labels (the "micro-label" treatment). **JetBrains Mono** handles all numerical and metadata callouts: dates, ledger figures, page numbers. The three-face system is rigid and disciplined; the contrast between them is the entire typographic story.
+The typographic system pivots on **Instrument Serif**, a contemporary high-contrast serif with tall ascenders, elegant italics, and slightly flared terminals. It carries every display moment, every numeral, every quote — at scales ranging from `--size-subtitle` (40px) to the `--size-hero` numeral (240px). Set tight (line-height 0.86, letter-spacing −0.018em), it reads as confident editorial display; set looser in italic (line-height 1.04, letter-spacing −0.005em), it becomes a slow-reading quotation face. **Archivo** is the sans companion — used for body paragraphs and as small, wide-tracked uppercase labels (the "micro-label" treatment). **JetBrains Mono** handles all numerical and metadata callouts: dates, ledger figures, page numbers. The three-face system is rigid and disciplined; the contrast between them is the entire typographic story.
 
-The color world is built on **warm parchment** (`{colors.paper}` — `#E9E5DB`) as the universal ground, marked by a single **ink** color (`{colors.ink}` — `#1B2566`, a deep indigo navy) used for every line of type and every rule. The system's signature color is **sun** (`{colors.sun}` — `#F1EE2E`), a highly saturated solar yellow used as a flooded panel, as a soft blooming radial gradient, or as a geometric tile underprint. A **soft ember peach** (`{colors.ember}` — `#E26B4A`) appears only as a subordinate counter-temperature accent, always at 15-22% opacity in a corner radial bloom. Inverted color treatments are not used; the system commits to navy ink on a warm ground.
+The color world is built on **warm parchment** (`{colors.paper}` — `#E9E5DB`) as the universal ground, marked by a single **ink** color (`{colors.ink}` — `#1B2566`, a deep indigo navy) used for every line of type and every rule. The system's signature color is **sun** (`{colors.sun}` — `#F1EE2E`), a highly saturated solar yellow used as a flooded panel or as a soft blooming radial gradient. A **soft ember peach** (`{colors.ember}` — `#E26B4A`) appears only as a subordinate counter-temperature accent, always at 15-22% opacity in a corner radial bloom. Inverted color treatments are not used; the system commits to navy ink on a warm ground.
 
-Depth is **atmospheric, not structural**. There are no drop shadows anywhere in the system. Depth comes from layered radial gradients of yellow (the sun-bloom and ember-bloom components) and the optional block-tile underprint on cover-class surfaces. Cards have no borders; regions are separated only by 1px hairline rules in ink. The lack of border weight is itself the aesthetic — the design feels printed, not engineered.
+Depth is **atmospheric, not structural**. There are no drop shadows anywhere in the system. Depth comes from layered radial gradients of yellow (the sun-bloom and ember-bloom components). Cards have no borders; regions are separated only by 1px hairline rules in ink. The lack of border weight is itself the aesthetic — the design feels printed, not engineered.
 
-**Density philosophy: editorial-restrained.** This system reads as elegant when sparse and broken when crowded. A typical surface holds one large display moment + a handful of supporting elements (a micro-label, a body paragraph, an ordered list, or a single radial bloom). Crowding the canvas with cards, buttons, panels, or stacked components turns the system into a different aesthetic entirely. Even dense surfaces (a calendar or programme) achieve density through tabular repetition, not visual richness — many quiet rows of hairline-separated metadata, not many bordered cells. Generous edge padding (40-76px) and wide footer/header bands let the canvas breathe.
+**Density philosophy: editorial-restrained.** This system reads as elegant when sparse and broken when crowded. A typical surface holds one large display moment + a handful of supporting elements (a micro-label, a body paragraph, an ordered list, or a single radial bloom). Crowding the canvas with cards, buttons, panels, or stacked components turns the system into a different aesthetic entirely. Even dense surfaces (a calendar or programme) achieve density through tabular repetition, not visual richness — many quiet rows of hairline-separated metadata, not many bordered cells. Generous edge padding (the base's 96px `--pad-y` and 120px `--pad-x`) and wide footer/header bands let the canvas breathe.
 
 **Key Characteristics:**
 - Warm parchment ground (`{colors.paper}`) on every surface; never white, never gray.
 - Single ink color (`{colors.ink}`) for all text and all rules — no secondary text colors.
-- Solar yellow (`{colors.sun}`) deployed three ways: as a flooded panel, as a soft radial bloom, as a translucent geometric tile underprint.
-- Instrument Serif handles every display moment at scales from 40px to 720px+.
+- Solar yellow (`{colors.sun}`) deployed two ways: as a flooded panel and as a soft radial bloom.
+- Instrument Serif handles every display moment at scales from 40px to 240px.
 - Archivo Bold uppercase + 0.16–0.32em tracking is the universal label voice.
 - JetBrains Mono is reserved exclusively for dates, ledger numerals, and page numbers.
 - 1px hairline rules in `{colors.ink}` are the only border treatment — used for header bands, ledger rows, footer columns, and strand separators.
-- No drop shadows, no rounded corners, no card outlines, no buttons. Decoration is atmospheric (radial blooms) or geometric (translucent tile blocks).
+- No drop shadows, no rounded corners, no card outlines, no buttons. Decoration is atmospheric (radial blooms).
 - Persistent `01 / NN` JetBrains Mono pagenumber at bottom-right of every surface at 75% opacity.
-- Optional vertical rotated rail-label at the left edge of chapter/divider surfaces.
 
 ## Colors
 
@@ -299,7 +293,7 @@ Depth is **atmospheric, not structural**. There are no drop shadows anywhere in 
 - **Paper** (`{colors.paper}` — `#E9E5DB`): The warm parchment canvas. The default and near-universal background. Reads as a softened off-white with strong warmth — never neutral, never cold.
 - **Paper-deep** (`{colors.paper-deep}` — `#DCD6C4`): A slightly darker parchment tone, available as a secondary surface or to suggest a shadow band without using actual shadow. Reserved for moments that need surface differentiation while staying within the warm-paper family.
 - **Ink** (`{colors.ink}` — `#1B2566`): The single text and line color across the entire system. A deep indigo navy that reads as confident editorial black-with-blue-bias. Used for headlines, body, micro-labels, monos, hairline rules, and ink-bar fills. The `--line` CSS variable resolves to this same color.
-- **Sun** (`{colors.sun}` — `#F1EE2E`): The system's signature solar yellow. Highly saturated, slightly green-leaning. Used three ways: as a flooded full-bleed or column-bleed panel, as the core of soft radial blooms, and as 40-70% opacity geometric tile blocks.
+- **Sun** (`{colors.sun}` — `#F1EE2E`): The system's signature solar yellow. Highly saturated, slightly green-leaning. Used two ways: as a flooded full-bleed or column-bleed panel, and as the core of soft radial blooms.
 - **Sun-soft** (`{colors.sun-soft}` — `#F8F39B`): A paler buttery yellow used in the middle stops of sun-bloom gradients to soften the transition from saturated sun to paper.
 - **Haze** (`{colors.haze}` — `#F0DA7C`): A warmer mustard-leaning yellow used in the outermost stops of sun-bloom gradients to extend the bloom into the paper without a hard edge.
 - **Ember** (`{colors.ember}` — `#E26B4A`): A warm peach-orange used only as a subordinate counter-temperature accent in 15-22% opacity radial blooms. Never used as a fill color, never as a text color. Its job is to balance a sun-bloom on the opposite side of the canvas.
@@ -324,50 +318,50 @@ The system runs three faces, each with a tightly defined role.
 
 **Instrument Serif** (Google Fonts, italic + roman) is the display and editorial face. Its high contrast, tall ascenders, and slightly flared terminals give it a contemporary literary register — closer to a magazine masthead than a traditional book serif. Roman is used for headlines, numerals, ledger titles, and date rails. Italic is used for manifesto quotes and certain emphasis moments. Set tight (line-height ≤ 1.06, negative letter-spacing −0.005 to −0.04em).
 
-**Archivo** (Google Fonts) is the sans companion. Used at weight 400 for body paragraphs (line-height 1.5) and at weight 600 for the universal micro-label treatment (uppercase, 0.16-0.32em tracking, 10-14px). Never used at intermediate weights, never used for headlines.
+**Archivo** (Google Fonts) is the sans companion. Used at weight 400 for body paragraphs (line-height 1.5) and at weight 600 for the universal micro-label treatment (uppercase, 0.16-0.32em tracking, `--size-label` (26px)). Never used at intermediate weights, never used for headlines.
 
-**JetBrains Mono** (Google Fonts) is the numerical/metadata face. Used exclusively for dates in ledgers, mono numerical callouts in data slides, page numbers, and the nav-hint. Its slab character gives editorial weight to numerical content without leaning on bold styling.
+**JetBrains Mono** (Google Fonts) is the numerical/metadata face. Used exclusively for dates in ledgers, mono numerical callouts in data slides, and page numbers. Its slab character gives editorial weight to numerical content without leaning on bold styling.
 
 ### Typography Scale
 
-| Token | Size (clamp) | Family | Weight | Use |
+| Token | Size (stage) | Family | Weight | Use |
 |---|---|---|---|---|
-| `{typography.display}` | 120–240px | Instrument Serif | 400 | Cover-scale display title |
-| `{typography.display-sm}` | 110–200px | Instrument Serif | 400 | Editorial display in a panel context |
-| `{typography.display-md}` | 80–200px | Instrument Serif | 400 | Closing-statement display |
-| `{typography.display-it}` | 56–120px | Instrument Serif italic | 400 | Manifesto-scale italic quote body |
-| `{typography.numeral-jumbo}` | 220–720px | Instrument Serif | 400 | Chapter-divider ordinal numeral |
-| `{typography.numeral-lg}` | 120–280px | Instrument Serif | 400 | Decorative quotation mark, oversized punctuation |
-| `{typography.numeral-md}` | 72–144px | Instrument Serif | 400 | Hero stat figure |
-| `{typography.headline}` | 40–88px | Instrument Serif | 400 | Primary section headline, large quote body |
-| `{typography.headline-sm}` | 32–56px | Instrument Serif | 400 | Region headline, ledger/calendar topbar |
-| `{typography.date-rail}` | 48–96px | Instrument Serif | 400 | Date or date-range stacked at top of a surface |
-| `{typography.ledger-title}` | 20–30px | Instrument Serif | 400 | Title cell inside a calendar/ledger row |
-| `{typography.strand-title}` | 22–32px | Instrument Serif | 400 | Title inside a numbered strand/list row |
-| `{typography.strand-num}` | 28–38px | Instrument Serif | 400 | Numeral cell inside a strand row |
-| `{typography.body-lede}` | 15–18px | Archivo | 400 | Lede paragraph following a chapter headline |
-| `{typography.body}` | 14–16px | Archivo | 400 | Standard body paragraph |
-| `{typography.body-sm}` | 11–13px | Archivo | 400 | Footer-band body text, dense metadata |
-| `{typography.micro-label}` | 11–14px | Archivo | 600 | Universal uppercase eyebrow label |
-| `{typography.micro-label-tight}` | 10–12px | Archivo | 600 | Smaller uppercase label inside footer cells |
-| `{typography.rail-label}` | 11–13px | Archivo | 600 | Vertical rotated rail label |
-| `{typography.mono-data}` | 12–14px | JetBrains Mono | 400 | Chart year/value labels, mono inline data |
-| `{typography.mono-date}` | 13–16px | JetBrains Mono | 400 | Date column in calendar ledgers |
-| `{typography.pagenum}` | 11–13px | JetBrains Mono | 400 | Persistent page number |
+| `{typography.display}` | `--size-display` (168px) | Instrument Serif | 400 | Cover-scale display title (`h1`) |
+| `{typography.display-sm}` | `--size-display` (168px) | Instrument Serif | 400 | Editorial display in a panel context |
+| `{typography.display-md}` | `--size-display` (168px) | Instrument Serif | 400 | Closing-statement display |
+| `{typography.display-it}` | `--size-title` (88px), italic | Instrument Serif italic | 400 | Manifesto-scale italic quote body |
+| `{typography.numeral-jumbo}` | `.hero-num` at `--size-hero` (240px) | Instrument Serif | 400 | Chapter-divider ordinal numeral |
+| `{typography.numeral-lg}` | `--size-hero` (240px) | Instrument Serif | 400 | Decorative quotation mark, oversized punctuation |
+| `{typography.numeral-md}` | `.card-figure` at `--size-title` (88px); the metric `.big-number` at 1.6 x `--size-display` | Instrument Serif | 400 | Hero stat figure |
+| `{typography.headline}` | `--size-title` (88px) | Instrument Serif | 400 | Primary section headline (`h2`) |
+| `{typography.headline-sm}` | `--size-subtitle` (40px) | Instrument Serif | 400 | Region headline (`h3`), ledger/calendar topbar |
+| `{typography.date-rail}` | `.date-rail-stack` at `--size-title` (88px) | Instrument Serif | 400 | Date or date-range stacked at top of a surface |
+| `{typography.ledger-title}` | `--size-subtitle` (40px) | Instrument Serif | 400 | Title cell inside a calendar/ledger row |
+| `{typography.strand-title}` | `--size-subtitle` (40px) | Instrument Serif | 400 | Title inside a numbered strand/list row |
+| `{typography.strand-num}` | `--size-subtitle` (40px) | Instrument Serif | 400 | Numeral cell inside a strand row |
+| `{typography.body-lede}` | `.lead` at `--size-subtitle` (40px) | Archivo | 400 | Lede paragraph following a chapter headline |
+| `{typography.body}` | `--size-body` (30px) | Archivo | 400 | Standard body paragraph |
+| `{typography.body-sm}` | `--size-body` (30px) | Archivo | 400 | Footer-band body text, dense metadata |
+| `{typography.micro-label}` | `--size-label` (26px) | Archivo | 600 | Universal uppercase eyebrow label |
+| `{typography.micro-label-tight}` | `--size-label` (26px) | Archivo | 600 | Label inside footer cells |
+| `{typography.rail-label}` | `--size-label` (26px) | Archivo | 600 | Rail label |
+| `{typography.mono-data}` | `--size-label` (26px) | JetBrains Mono | 400 | Chart year/value labels, mono inline data |
+| `{typography.mono-date}` | `--size-label` (26px) | JetBrains Mono | 400 | Date column in calendar ledgers |
+| `{typography.pagenum}` | `--size-caption` (26px) | JetBrains Mono | 400 | Page number |
 
 ### Defaults
 
-- **Default size for a cover-scale display headline**: `{typography.display}` (120–240px clamp). Anything smaller reads as section-level, not cover-level.
-- **Default size for a primary section headline**: `{typography.headline}` (40–88px clamp).
-- **Default size for a chapter-divider numeral**: `{typography.numeral-jumbo}` (220–720px clamp). Don't shrink — the jumbo numeral is the point of a divider surface.
-- **Default size for a hero statistic**: `{typography.numeral-md}` (72–144px clamp). Stat figures share the same serif as headlines — they are display moments, not data chrome.
-- **Default size for a paragraph body**: `{typography.body}` (14–16px). For a lede after a chapter headline, step up to `{typography.body-lede}` (15–18px).
-- **Default size for any eyebrow label**: `{typography.micro-label}` (11–14px) at weight 600, uppercase, 0.18em tracking.
+- **Default size for a cover-scale display headline**: `{typography.display}` at `--size-display` (168px). Anything smaller reads as section-level, not cover-level.
+- **Default size for a primary section headline**: `{typography.headline}` at `--size-title` (88px).
+- **Default size for a chapter-divider numeral**: `{typography.numeral-jumbo}`, the `.hero-num` at `--size-hero` (240px). Don't shrink — the jumbo numeral is the point of a divider surface.
+- **Default size for a hero statistic**: `{typography.numeral-md}` — a `.card-figure` at `--size-title` (88px) or the metric `.big-number`. Stat figures share the same serif as headlines — they are display moments, not data chrome.
+- **Default size for a paragraph body**: `{typography.body}` at `--size-body` (30px). For a lede after a chapter headline, step up to `{typography.body-lede}`, the `.lead` at `--size-subtitle` (40px).
+- **Default size for any eyebrow label**: `{typography.micro-label}` at `--size-label` (26px), weight 600, uppercase, 0.18em tracking.
 - **Default weight for any Archivo body**: 400. Archivo body at any other weight breaks the rhythm.
 - **Default weight for any micro-label**: 600. Labels at weight 400 or 700 read as either timid or oversized.
 - **Default tracking for any uppercase label**: 0.16em minimum, 0.32em maximum. Labels without wide tracking read as code, not editorial.
 
-When unsure which display token to reach for, default to `{typography.headline}` (40–88px) for the primary moment, and `{typography.numeral-md}` (72–144px) for a single hero statistic. The display, display-sm, and display-md tokens are reserved for cover/colophon/poster-scale moments.
+When unsure which display token to reach for, default to `{typography.headline}` (`--size-title`, 88px) for the primary moment, and `{typography.numeral-md}` for a single hero statistic. The display, display-sm, and display-md tokens are reserved for cover/colophon/poster-scale moments.
 
 ### Signature Treatments
 
@@ -378,7 +372,7 @@ These treatments are **non-optional whenever the corresponding element type is u
 - **Every Instrument Serif display element uses negative letter-spacing.** Display, headline, jumbo numerals at −0.018 to −0.04em; italic display at −0.005em. Without negative tracking, the wide-bodied glyphs read as untreated.
 - **Every micro-label is uppercase Archivo weight 600 with tracking ≥ 0.16em.** No exceptions. A label without uppercase + tracking is not a label in this system; it's a stray sans element.
 - **Every numerical metadata element (date, page number, chart value, calendar date) is JetBrains Mono.** Serif numerals are for display moments; mono numerals are for data chrome. Don't cross the line.
-- **Every italic manifesto-scale quote uses `{typography.display-it}`.** Setting an italic quote at headline scale (40–88px) reads as a smaller moment; the italic is meant to dominate.
+- **Every italic manifesto-scale quote uses `{typography.display-it}`.** Set it at `--size-title` (88px) or larger; an italic quote at the quote layout's smaller blockquote size reads as a smaller moment, and the italic is meant to dominate.
 - **Every body paragraph is Archivo weight 400 with line-height ≥ 1.45.** Body in Instrument Serif does not exist — Instrument is for display only.
 
 ### Typography Principles
@@ -392,33 +386,31 @@ Color is locked to ink on every element. There is no "accent color text" treatme
 ## Layout
 
 ### Canvas System
-The system targets `100vw × 100vh` per slide. Slides are absolutely positioned and crossfade via opacity transition (280ms ease). Only one slide is `.active` at a time. Every measurement uses CSS `clamp()` with both vw and vh terms — typography clamps include `min(...vw, ...vh)` patterns so display type scales by whichever viewport axis is shorter.
+Each slide is the 1920×1080 stage; the deck stage scales, navigates and prints the slides; draw none of this.
 
 ### Padding and Margin Scale
 
-| Token | Range | Use |
+| Space | Stage value | Use |
 |---|---|---|
-| `{spacing.pad-edge}` | 40–76px | Standard edge padding from any slide edge to content |
-| `{spacing.pad-region}` | 40–80px | Internal padding inside a flooded yellow panel or major region |
-| `{spacing.pad-foot}` | 56–88px | Bottom padding when the footer band is present |
-| `{spacing.gap-region}` | 20–48px | Gap between two major content columns/regions |
-| `{spacing.gap-strand}` | 14–22px | Gap between strand rows in a numbered list |
-| `{spacing.gap-footer-col}` | 20–44px | Gap between columns of the footer-band metadata strip |
-| `{spacing.pagenum-bottom}` | 22–42px | Bottom inset of the persistent pagenum |
-| `{spacing.pagenum-right}` | 24–48px | Right inset of the persistent pagenum |
+| Edge padding | `--pad-y` 96px, `--pad-x` 120px | From any slide edge to content (the base's section padding) |
+| Region padding | 64px | Inside a flooded `{components.yellow-panel}` |
+| Region gap | `--gap` 32px | Between two major content columns/regions |
+| Strand row | 27px | Space under each `{components.strand-row}`, above its hairline |
+| Footer columns | 44px | Gap between the cells of the `{components.footer-band}` |
+| Pagenum inset | 56px bottom, 64px right | Where the `{components.pagenum}` sits |
 
 ### Persistent Chrome
-The **pagenum** is the only persistent on-canvas element. It appears at `bottom-right` of every slide in JetBrains Mono at 11–13px, color ink, opacity 0.75. A **nav-hint** (`← / → · space`) appears once, fixed to the bottom-left of the viewport in JetBrains Mono at 10–12px / opacity 0.4. The nav-hint is not part of the slide composition — it lives outside the `.stage`.
+The **pagenum** is the only persistent on-canvas element: `<span class="pagenum" data-slide-counter>` holding the counter marker. The Theme CSS pins it 56px from the bottom and 64px from the right of every slide in JetBrains Mono at `--size-caption` (26px), color ink, opacity 0.75.
 
 ### Edge Discipline
-Every meaningful element respects a minimum 40px (mobile) to 76px (desktop) edge inset. The system's elegance depends on negative space at the edges — pushing content to the bleed (other than full-bleed panels, blooms, and tile blocks) breaks the catalogue feel.
+Every meaningful element respects the base's edge inset (`--pad-y` 96px, `--pad-x` 120px). The system's elegance depends on negative space at the edges — pushing content to the bleed (other than full-bleed panels and blooms) breaks the catalogue feel.
 
 ### Atmospheric Layer
 Every slide may carry one or both atmospheric layers behind content:
-- A **sun-bloom** (`{components.sun-bloom}`) — a large soft radial gradient of solar yellow, sized 42-70% of viewport, placed off-center or behind a focal element.
+- A **sun-bloom** (`{components.sun-bloom}`) — a large soft radial gradient of solar yellow in a 1200px × 1000px box, placed off-center or behind a focal element with inline `left` / `top`.
 - An **ember-bloom** (`{components.ember-bloom}`) — a small warm peach radial gradient at 15-22% opacity, placed in a corner opposite the sun bloom.
 
-These layers are not optional decoration — they are the system's primary depth mechanism. A surface without a bloom reads as flat parchment.
+These layers are not optional decoration — they are the system's primary depth mechanism. The Theme CSS already gives every slide a sun bloom in its top-right corner; a surface without a bloom reads as flat parchment.
 
 ## Depth and Elevation
 
@@ -432,13 +424,10 @@ The primary depth mechanism is the **sun-bloom** — a large soft radial gradien
 - ~55-65%: `{colors.haze}` at 18-22% opacity (the soft extension)
 - 80-90%: `{colors.paper}` at 0% (smooth fade into ground)
 
-Bloom size and position varies by surface need: cover surfaces use a centered or slightly-off-center bloom 42% × 38% of viewport; chapter surfaces use a corner-anchored 720px-radius bloom; closing surfaces use a bottom-anchored 55% × 50% bloom rising from below.
+Bloom position varies by surface need: every slide carries the Theme CSS's corner bloom (top right); cover surfaces add a centered or slightly-off-center `.sun-bloom`; closing surfaces place one low so it rises from below.
 
 ### Counter-Temperature Accent (Ember Bloom)
 An optional **ember-bloom** in a corner opposite the sun-bloom provides warm-cool color tension without raising the saturation of the canvas. Always at 15-22% opacity, always smaller than the sun-bloom, always subordinate.
-
-### Geometric Underprint (Block Tiles)
-On cover and colophon surfaces, an additional **block-tile** layer can appear behind content — translucent solar yellow rectangles placed on an 8-row × 4-column grid system at 40-70% opacity. This layer suggests a layered poster underprint without committing to a solid panel. The tiles are decorative geometry, not active content regions.
 
 ### Yellow Panel (Structural Color)
 For surfaces that need the strongest possible color statement, a **yellow-panel** flood (`{components.yellow-panel}`) covers a column, half, or third of the canvas in saturated `{colors.sun}`. This is the only "hard" color treatment in the system — when a panel is used, ink text sits on top at full opacity. Panels do not have borders or shadows; they meet the paper edge or another panel edge directly.
@@ -455,7 +444,7 @@ Internal structural depth is delivered by **1px solid ink hairline rules** separ
 - **1px solid `{colors.ink}`** — the universal rule. Used for header-band underlines, ledger row separators, footer-column tops, and the bordered chart bar accent on the lit row.
 - **1px solid `rgba(27, 37, 102, 0.18-0.2)`** — soft variant of the same rule. Used for secondary row separators inside dense lists where full-weight ink would feel heavy.
 
-The system has **no thicker borders**. There are no 2px, 3px, or 4px outlines anywhere. The visual structure depends on the lightness of the hairline.
+The system has **no thicker borders**. There is no outline heavier than the 1px hairline anywhere. The visual structure depends on the lightness of the hairline.
 
 ### Decorative Element Types
 
@@ -463,25 +452,21 @@ The system has **no thicker borders**. There are no 2px, 3px, or 4px outlines an
 
 **Ember-bloom** — Small warm peach radial gradient at 15-22% opacity, placed in a corner opposite the sun-bloom. Subordinate atmospheric balance.
 
-**Block-tile underprint** — Translucent solar yellow rectangles placed on an 8×4 grid system. Decorative geometry suggesting a layered poster, used on cover and colophon-type surfaces.
-
 **Yellow panel** — A full-bleed column, half, or third of the canvas flooded with `{colors.sun}`. The system's strongest color statement. Carries ink text on top.
 
 **Hairline rule** — 1px solid ink. Used for header-band underlines, ledger separators, footer column tops. The system's only border.
 
-**Footer band** — A four-column metadata strip at the bottom of cover/colophon surfaces. Each cell has a `{components.hairline-rule}` top border, an Archivo micro-label, and a short body statement.
+**Footer band** — A four-column metadata strip (`{components.footer-band}`) at the bottom of cover/colophon surfaces. The Theme CSS gives each cell a 1px ink top rule; a cell holds a micro-label and a short body statement.
 
 **Strand row** — Numbered editorial list row with serif numeral cell + serif title + sans body, separated from the next row by a hairline-soft rule.
 
 **Ledger row** — Four-column tabular calendar/itinerary row: mono date + serif title + sans venue + mono duration (right-aligned), separated by hairline-soft rules.
 
-**Vertical rail label** — Rotated Archivo uppercase text running up the left edge of a chapter-divider surface, with 0.32em tracking.
+**Date rail** — Large serif date or date-range (`{components.date-rail-stack}`, right-aligned at `--size-title`) stacked at top-right of cover surfaces, often using an en-dash to indicate a span across years or months.
 
-**Date rail** — Large serif date or date-range stacked at top-right of cover surfaces, often using an en-dash to indicate a span across years or months.
+**Jumbo numeral** — A single huge Instrument Serif numeral (the `.hero-num`, 240px) dominating a divider surface. Always serif, always at weight 400, always with tight line-height.
 
-**Jumbo numeral** — A single huge Instrument Serif numeral (220-720px) dominating a divider surface. Always serif, always at weight 400, always with tight line-height.
-
-**Chart bar** — A solid ink rectangle whose width carries the data value. The featured/current bar swaps to yellow fill with a 1px ink stroke (`{components.bar-lit}`). Chart layouts use grid-row patterns: mono year label + bar + mono value, separated by gap.
+**Chart bar** — A solid ink rectangle whose width carries the data value. Draw it as `{components.bar-ink}` (40px high, width inline); the featured/current bar swaps to yellow fill with a 1px ink stroke (`{components.bar-lit}`). Chart layouts use grid-row patterns: mono year label + bar + mono value, separated by gap.
 
 ## Do's and Don'ts
 
@@ -496,13 +481,13 @@ The system has **no thicker borders**. There are no 2px, 3px, or 4px outlines an
 - Set every uppercase label in Archivo weight 600 with 0.16-0.32em tracking. Without the wide tracking, labels read as code, not editorial.
 - Use `{components.yellow-panel}` (full-bleed sun column or panel) when a surface needs strongest color commitment — keep ink text on top at full opacity.
 - Place the persistent `{components.pagenum}` (JetBrains Mono, 75% opacity ink) at bottom-right of every surface.
-- Reserve JetBrains Mono exclusively for numerical and metadata callouts: dates, ledger figures, chart values, page numbers, nav-hint. Never use mono for display or body.
+- Reserve JetBrains Mono exclusively for numerical and metadata callouts: dates, ledger figures, chart values, page numbers. Never use mono for display or body.
 
 ### Don't
 
 - Don't add drop shadows. The system has zero box-shadows and zero text-shadows. Adding any blurred or offset shadow breaks the printed-paper feel immediately.
 - Don't round any corner. Every shape is strict rectangle. Border-radius is forbidden.
-- Don't use borders thicker than 1px. The hairline rule is the only border vocabulary; 2px, 3px, or 4px outlines do not exist.
+- Don't use borders thicker than 1px. The hairline rule is the only border vocabulary; heavier outlines do not exist.
 - Don't set Instrument Serif at weight 700 or any bold weight. The serif's character lives at weight 400; bold serif display flattens the system.
 - Don't introduce a second text color. Yellow text on paper, ember text anywhere, or muted-ink secondary text — none exist. Text is always full-opacity ink.
 - Don't crowd the canvas with cards or panels. The system reads as elegant when sparse. Bordered cards, button stacks, or multi-region grids of containers break the editorial restraint.
@@ -513,28 +498,7 @@ The system has **no thicker borders**. There are no 2px, 3px, or 4px outlines an
 
 ## Responsive Behavior
 
-This system is built as a **viewport-fluid 100vw × 100vh deck** with no responsive breakpoints. Every font size, padding value, and gap uses CSS `clamp()` with both vw and vh terms — `clamp(40px, min(4.4vw, 7vh), 88px)` is a typical pattern. Display type scales by whichever viewport axis is shorter, so portrait orientations don't blow out the headlines.
-
-### Scaling Behavior
-- Cover-scale display scales 120px → 240px.
-- Chapter-divider jumbo numeral scales 220px → 720px.
-- Headline scales 40px → 88px.
-- Body scales 14px → 16px.
-- Edge padding scales 40px → 76px.
-- Hairline rule (1px) and pagenum sizing (11-13px) are essentially fixed.
-
-### Presenter Behavior
-- Slides advance via `ArrowRight`, `PageDown`, or `Space`.
-- Slides reverse via `ArrowLeft` or `PageUp`.
-- `Home` jumps to first slide, `End` to last.
-- Horizontal touch swipe with a 40px threshold advances/reverses.
-- Slide crossfades at 280ms ease via `opacity` toggle on the `.active` class. Only the active slide is `pointer-events: auto`.
-
-### Print Behavior
-The system has no `@media print` rule. The crossfade transition is screen-only. For static export, capturing each slide individually via screenshot preserves all atmospheric layers (the radial blooms are pure CSS gradients, not assets).
-
-### Mobile Behavior
-The `min(vw, vh)` pattern in display clamps means narrow portrait viewports automatically shrink display type to fit. The strand and ledger rows use fixed-px first columns (56px, 92px) that may feel tight on narrow widths — the system is designed for landscape presentation contexts and is functional but not optimized for sub-768px portrait usage.
+The deck stage scales, navigates and prints the slides; draw none of this. Every size here is a stage pixel and scales with the stage as a whole; the radial blooms are pure CSS gradients and print as they show.
 
 ## CJK & International Content
 
@@ -605,9 +569,5 @@ The "single text color, single accent" discipline of this system transfers clean
 - **Instrument Serif, Archivo, and JetBrains Mono are loaded from Google Fonts** via a preconnect + `<link>`. Fallbacks (`Georgia`, `Helvetica Neue`, `ui-monospace`) are defined but render very differently — in environments where Google Fonts fail, the system collapses to generic editorial defaults and loses its identity.
 - **The Instrument Serif italic axis is loaded** but used only for the manifesto-scale quote treatment. Other italic moments (an `<em>` inside a body paragraph, for instance) will not stylistically signal the same as the dedicated italic display.
 - **The system has no chart engine** — the data slide uses inline `style="width: XX%"` on bar divs. Building dynamic charts requires computing widths in JS or templating the markup server-side.
-- **The block-tile underprint uses hardcoded grid positions** (`grid-column: 1 / 3; grid-row: 6 / 9;`) per tile. Tiles are decorative and the placements are tuned per surface; there is no parametric tile placement system.
-- **The vertical rail-label uses a rotated transform** that can produce subtle subpixel rendering artifacts on some browsers. The label is decorative; if rendering looks off, it can safely be dropped.
-- **The slide navigation has no slide indicator beyond the pagenum.** There are no dot-rails, no progress bar, no thumbnail bar. The pagenum text is the only positional cue.
-- **The crossfade transition is screen-only** and doesn't degrade to a sensible print/static state. Capturing slides for PDF export requires manual screenshot per surface.
-- **The cover and colophon footer-band columns use fractional widths** (`1.1fr 1fr 1.4fr 2fr` and `1.2fr 1.1fr 1fr 1.4fr`). These ratios are tuned to the demo content and may need adjusting if footer cells carry significantly different text length.
+- **The footer band gives its cells equal columns.** If cells carry very different text lengths, set `grid-template-columns` on the slide's footer band.
 - **The system loads Google Fonts with `ital` axis for Instrument Serif** but only `wght` axes for Archivo and JetBrains Mono. Adding italic body or italic mono moments requires updating the font-loading request.

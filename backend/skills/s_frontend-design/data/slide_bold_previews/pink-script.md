@@ -10,7 +10,7 @@ Use this small file for title-slide previews only. For final deck generation, re
 ## Selection Metadata
 
 - Slug: `pink-script`
-- Tagline: Black canvas, hot pink accent, pearl-cream paper, Instrument Serif headlines: late-night editorial luxury.
+- Tagline: Black canvas, hot pink accent, pearl-cream paper, DM Serif Display headlines: late-night editorial luxury.
 - Mood: nocturnal, moody, intentional, luxe, expressive
 - Tone: literary, sultry, considered, magazine
 - Formality: medium-high

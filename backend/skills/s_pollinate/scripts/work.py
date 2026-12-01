@@ -1181,7 +1181,9 @@ def agent_source_writes(wdir: Path, meta: dict, rel: str, ref: dict, files: dict
         o["stale"] = True
     out["opaque"] = [{"file": o["file"], "session": o["entry"].get("session"), "tool": o["entry"].get("tool"),
                       "at": o["entry"].get("at"),
-                      "why": ("the call took long enough for the person to have saved while it waited or "
+                      "why": ("the call never named, ran in or met this work, so a save of the person's "
+                              "while it ran looks the same" if o["entry"].get("unmet") is True else
+                              "the call took long enough for the person to have saved while it waited or "
                               "ran" if o["entry"].get("unsure") else "the change was too large to record")}
                      for o in out["opaque"] if not o.get("stale")]
     found = {}
