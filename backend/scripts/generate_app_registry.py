@@ -9,9 +9,8 @@ The App index (``OUTPUT_INDEX``) is not committed: it holds a sha256 over every 
 App declares, so any edit to one moves it, and no commit, rebase or merge keeps it fresh.
 It is written where it is used, from the tree being built or started: the backend build
 (desktop/scripts/build-backend.sh), the Hive package (hive/release.sh) and the source
-starts (dev.sh, desktop/scripts/dev-with-backend.sh, backend/Makefile ``dev``, the macOS
-daemon's venv fallback backend/channels/swarmai_backend.sh, hive/swarmai-hive.sh, with
-``--index-only``). The runtime reads it, never rebuilds it, and fails by name when it is
+starts (dev.sh, desktop/scripts/dev-with-backend.sh, backend/Makefile ``dev``,
+hive/swarmai-hive.sh, with ``--index-only``). The runtime reads it, never rebuilds it, and fails by name when it is
 missing (core/app_registry).
 """
 from __future__ import annotations

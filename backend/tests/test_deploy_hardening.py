@@ -1,9 +1,6 @@
 """Deploy / lifecycle hardening (follow-ups to the 2026-10-18 offline dive).
 
 What is tested:
-- install_backend_daemon._deploy_daemon_binary deploys a onedir bundle
-  DIRECTORY (it used to copy2 the directory as a file → IsADirectoryError),
-  keeps the daemon's own resources/ + .version, and reports a failed sync.
 - daemon-lib.sh _deploy_daemon_binary returns non-zero when rsync fails even
   with errexit suspended, and prod.sh / dev.sh stop on version-sync / deploy
   failures instead of restarting.
@@ -15,7 +12,7 @@ What is tested:
   new-user smoke via SWARMAI_NO_CLI_SWEEP=1).
 
 Methodology: real shell functions under bash with a temp HOME and stubbed
-launchctl; the installer and log filter are exercised in-process.
+launchctl; the log filter is exercised in-process.
 """
 from __future__ import annotations
 
@@ -25,157 +22,6 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
 DAEMON_LIB = REPO / "scripts" / "daemon-lib.sh"
-
-
-def _bundle(root: Path, marker: str) -> Path:
-    b = root / "bundle"
-    (b / "_internal").mkdir(parents=True, exist_ok=True)
-    (b / "SwarmAI-Agent").write_text(f"#!/bin/sh\n# {marker}\n")
-    (b / "_internal" / "lib.txt").write_text(marker)
-    return b
-
-
-class TestInstallerOnedir:
-    def test_deploys_bundle_dir_and_keeps_daemon_resources(self, tmp_path):
-        from channels import install_backend_daemon as mod
-
-        src = _bundle(tmp_path, "v2")
-        daemon = tmp_path / "daemon"
-        (daemon / "resources").mkdir(parents=True)
-        (daemon / "resources" / "default-agent.json").write_text("{}")
-        (daemon / ".version").write_text("1.0 abc")
-        (daemon / "stale.so").write_text("old")  # not in bundle → pruned
-
-        assert mod._deploy_daemon_binary(sources=[src], daemon_dir=daemon) is True
-        assert "v2" in (daemon / "SwarmAI-Agent").read_text()
-        assert (daemon / "_internal" / "lib.txt").read_text() == "v2"
-        assert (daemon / "resources" / "default-agent.json").exists()
-        assert (daemon / ".version").read_text() == "1.0 abc"
-        assert not (daemon / "stale.so").exists()
-        assert (daemon / "SwarmAI-Agent").stat().st_mode & 0o111
-
-    def test_up_to_date_skips(self, tmp_path):
-        import os
-        from channels import install_backend_daemon as mod
-
-        src = _bundle(tmp_path, "v1")
-        daemon = tmp_path / "daemon"
-        assert mod._deploy_daemon_binary(sources=[src], daemon_dir=daemon) is True
-        (daemon / "SwarmAI-Agent").write_text("deployed-later")
-        st = (src / "SwarmAI-Agent").stat()
-        os.utime(daemon / "SwarmAI-Agent", (st.st_atime + 60, st.st_mtime + 60))
-        assert mod._deploy_daemon_binary(sources=[src], daemon_dir=daemon) is True
-        assert (daemon / "SwarmAI-Agent").read_text() == "deployed-later"
-
-    def test_failed_sync_raises_and_install_stops_before_launchctl(self, tmp_path, monkeypatch):
-        import pytest
-        from unittest.mock import MagicMock, patch
-        from channels import install_backend_daemon as mod
-
-        src = _bundle(tmp_path, "v1")
-        calls = []
-
-        def fake_run(cmd, **kw):
-            calls.append(cmd[0])
-            r = MagicMock()
-            r.returncode = 23 if cmd[0] == "rsync" else 0
-            r.stderr = "disk full"
-            return r
-
-        with patch("subprocess.run", side_effect=fake_run):
-            with pytest.raises(mod.DaemonDeployError):
-                mod._deploy_daemon_binary(sources=[src], daemon_dir=tmp_path / "d")
-        # install(): the deploy error must abort before any launchctl call
-        calls.clear()
-        monkeypatch.setattr(mod, "LAUNCH_AGENTS", tmp_path / "la")
-        with patch("subprocess.run", side_effect=fake_run), \
-             patch.object(mod, "_deploy_daemon_binary",
-                          side_effect=mod.DaemonDeployError("boom")):
-            with pytest.raises(mod.DaemonDeployError):
-                mod.install()
-        assert "launchctl" not in calls
-
-    def test_newest_source_wins(self, tmp_path):
-        import os
-        from channels import install_backend_daemon as mod
-
-        old = _bundle(tmp_path / "a", "old")
-        new = _bundle(tmp_path / "b", "new")
-        os.utime(old / "SwarmAI-Agent", (1_700_000_000, 1_700_000_000))
-        daemon = tmp_path / "daemon"
-        assert mod._deploy_daemon_binary(sources=[old, new], daemon_dir=daemon) is True
-        assert "new" in (daemon / "SwarmAI-Agent").read_text()
-
-    def test_failed_bundle_sync_leaves_live_dir_untouched(self, tmp_path):
-        import pytest
-        from unittest.mock import MagicMock, patch
-        from channels import install_backend_daemon as mod
-
-        src = _bundle(tmp_path, "v2")
-        daemon = tmp_path / "daemon"
-        (daemon / "_internal").mkdir(parents=True)
-        (daemon / "python-backend").write_text("LIVE")
-        import os
-        os.utime(daemon / "python-backend", (1_700_000_000, 1_700_000_000))  # older build
-        real_run = subprocess.run
-
-        def run(cmd, **kw):
-            if cmd[0] == "rsync" and "--delete" in cmd:
-                r = MagicMock(); r.returncode = 12; r.stderr = "disk full"
-                return r
-            return real_run(cmd, **kw)
-
-        with patch("subprocess.run", side_effect=run):
-            with pytest.raises(mod.DaemonDeployError):
-                mod._deploy_daemon_binary(sources=[src], daemon_dir=daemon)
-        assert (daemon / "python-backend").read_text() == "LIVE"
-        assert not (tmp_path / "daemon.next").exists()
-
-    def test_symlinked_prev_leftover_is_cleared(self, tmp_path):
-        """rmtree(ignore_errors) silently keeps a symlink → the live→prev rename
-        would fail; the leftover must be unlinked (the target left alone)."""
-        from channels import install_backend_daemon as mod
-
-        src = _bundle(tmp_path, "v2")
-        daemon = tmp_path / "daemon"
-        (daemon / "_internal").mkdir(parents=True)
-        (daemon / "python-backend").write_text("LIVE")
-        target = tmp_path / "elsewhere"
-        target.mkdir()
-        (target / "keep.txt").write_text("x")
-        (tmp_path / "daemon.prev").symlink_to(target)
-
-        mod._sync_bundle_staged(src, daemon)
-        assert "v2" in (daemon / "SwarmAI-Agent").read_text()
-        assert not (daemon / "python-backend").exists()       # the old name is not kept
-        assert (tmp_path / "daemon.prev" / "python-backend").read_text() == "LIVE"
-        assert (target / "keep.txt").exists()
-
-    def test_failed_move_aside_raises_deploy_error_and_keeps_live(self, tmp_path, monkeypatch):
-        import pytest
-        from channels import install_backend_daemon as mod
-
-        src = _bundle(tmp_path, "v2")
-        daemon = tmp_path / "daemon"
-        (daemon / "_internal").mkdir(parents=True)
-        (daemon / "python-backend").write_text("LIVE")
-        real_rename = Path.rename
-
-        def rename(self, dst):
-            if Path(dst).name == "daemon.prev":
-                raise OSError("EBUSY")
-            return real_rename(self, dst)
-
-        monkeypatch.setattr(Path, "rename", rename)
-        with pytest.raises(mod.DaemonDeployError, match="moving the live bundle aside"):
-            mod._sync_bundle_staged(src, daemon)
-        assert (daemon / "python-backend").read_text() == "LIVE"
-        assert not (tmp_path / "daemon.next").exists()
-
-    def test_no_source_returns_false(self, tmp_path):
-        from channels import install_backend_daemon as mod
-        assert mod._deploy_daemon_binary(sources=[tmp_path / "missing"],
-                                         daemon_dir=tmp_path / "d") is False
 
 
 def _bash(script: str, home: Path) -> subprocess.CompletedProcess:

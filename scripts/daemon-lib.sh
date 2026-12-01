@@ -477,8 +477,6 @@ _daemon_kill_and_bootstrap() {
     # 4. Deploy fresh plist (ensures ExitTimeOut=15 is active for future bootouts)
     local plist_dst="$HOME/Library/LaunchAgents/${DAEMON_LABEL}.plist"
     local plist_src="$DESKTOP_DIR/resources/daemon/com.swarmai.backend.plist.template"
-    # Fallback: backend/channels/ has the authoritative template (used by main.py upgrade)
-    [ -f "$plist_src" ] || plist_src="$PROJECT_ROOT/backend/channels/com.swarmai.backend.plist"
     if [ -f "$plist_src" ]; then
         local log_dir="$HOME/.swarm-ai/logs"
         mkdir -p "$log_dir"

@@ -196,9 +196,6 @@ def test_screen_capture_docs_name_the_fixed_path():
 
 # ── the executable's name: SwarmAI-Agent, a copy named python-backend still runs ──────
 
-CHANNELS_WRAPPER = ROOT / "backend" / "channels" / "swarmai_backend.sh"
-
-
 def test_current_backend_dir_finds_either_name(tmp_path, monkeypatch):
     data = _home(tmp_path, monkeypatch)
     rt = data / "runtime"
@@ -214,16 +211,14 @@ def test_current_backend_dir_finds_either_name(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="bash wrapper")
-@pytest.mark.parametrize("wrapper", [WRAPPER, CHANNELS_WRAPPER], ids=["app", "channels"])
-def test_wrapper_starts_either_name(tmp_path, wrapper):
+def test_wrapper_starts_either_name(tmp_path):
+    wrapper = WRAPPER
     rt = tmp_path / ".swarm-ai" / "runtime"
     legacy_dir = tmp_path / ".swarm-ai" / "daemon"
     old = _exe(legacy_dir, name="python-backend")            # the legacy daemon/ of an old build
     assert _wrapper_choice(tmp_path, wrapper) == str(old)
     new = _exe(legacy_dir)
     assert _wrapper_choice(tmp_path, wrapper) == str(new)    # both there: the new name wins
-    if wrapper is CHANNELS_WRAPPER:
-        return                                               # it runs daemon/ only
     rolled_back = _exe(rt / "active", name="python-backend")  # a rollback swapped back an old build
     assert _wrapper_choice(tmp_path, wrapper) == str(rolled_back)
     (rt / "active" / "python-backend").unlink()
@@ -251,6 +246,6 @@ def test_every_shell_lookup_lists_the_same_names_in_the_same_order():
     """The launchd wrappers and verify_installer.sh run on their own and cannot source
     daemon-lib.sh: each carries the lookup, with the same names in the same order."""
     loop = "for _n in SwarmAI-Agent python-backend; do"
-    for script in (WRAPPER, CHANNELS_WRAPPER, DAEMON_LIB, ROOT / "scripts" / "verify_installer.sh"):
+    for script in (WRAPPER, DAEMON_LIB, ROOT / "scripts" / "verify_installer.sh"):
         text = script.read_text()
         assert "_swarm_backend_exe() {" in text and loop in text, script

@@ -280,31 +280,3 @@ class TestGuardianPlistAndNoRegression:
         loop_idx = body.index("for attempt in")
         assert body.index("SENTINEL_FILE", loop_idx) > loop_idx, \
             "guardian must re-check sentinel inside the bootstrap loop"
-
-    def test_install_copies_standalone_guard_script(self):
-        src = (Path(__file__).parent.parent / "channels" / "install_backend_daemon.py").read_text()
-        assert "GUARDIAN_GUARD_PY_DEST" in src and "daemon_guard.py" in src, \
-            "install_guardian must copy the standalone daemon_guard.py"
-        assert "GUARDIAN_BACKEND_DIR_FILE" not in src, \
-            "obsolete backend_dir mechanism must be removed"
-
-    def test_uninstall_hardens_guardian_removal(self):
-        # PE review: a git-conflict revert silently dropped the uninstall
-        # hardening, and NO test covered it — so the regression was invisible.
-        # Guard the hardening: (1) rc-checked guardian bootout with SIGKILL
-        # fallback, (2) guardian plist unlinked BEFORE the backend bootout (so a
-        # mid-flight guardian hits its missing-plist guard and can't resurrect
-        # the backend being removed).
-        src = (Path(__file__).parent.parent / "channels" / "install_backend_daemon.py").read_text()
-        uninstall_idx = src.index("def uninstall(")
-        next_def = src.index("\ndef ", uninstall_idx + 1)
-        body = src[uninstall_idx:next_def]
-        assert "returncode not in" in body, \
-            "uninstall must check the guardian bootout return code"
-        assert "SIGKILL" in body, \
-            "uninstall must SIGKILL the guardian as a fallback if bootout fails"
-        # Ordering: guardian plist unlink must precede the backend bootout.
-        guardian_unlink_idx = body.index("guardian_plist.unlink")
-        backend_bootout_idx = body.index("DAEMON_LABEL")
-        assert guardian_unlink_idx < backend_bootout_idx, \
-            "guardian plist must be unlinked before the backend is booted out"

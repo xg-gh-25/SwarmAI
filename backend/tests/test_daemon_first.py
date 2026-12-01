@@ -12,19 +12,15 @@ Acceptance criteria tested:
 
 Methodology: TDD RED — tests written before implementation changes.
 The Rust (lib.rs) changes are verified by integration test + script tests.
-Python installer changes and bash wrapper changes are unit-testable.
+The bash wrapper (the copy the app installs) is unit-testable.
 """
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock, patch
-
 
 
 BACKEND_DIR = Path(__file__).parent.parent
-CHANNELS_DIR = BACKEND_DIR / "channels"
-WRAPPER_SCRIPT = CHANNELS_DIR / "swarmai_backend.sh"
-INSTALLER_MODULE = "channels.install_backend_daemon"
+WRAPPER_SCRIPT = BACKEND_DIR.parent / "desktop" / "resources" / "daemon" / "swarmai_backend.sh"
 DAEMON_LABEL = "com.swarmai.backend"
 DAEMON_PORT = 18321
 
@@ -102,84 +98,6 @@ class TestWrapperPortConflictExitCode:
             keyword in content
             for keyword in ["rm -f", "rm ", "echo 0", "> /dev/null", "FAIL_STAMP"]
         ), "Wrapper should reset failure counter when port is free"
-
-
-# ---------------------------------------------------------------------------
-# AC1: Installer handles already-bootstrapped (idempotent)
-# ---------------------------------------------------------------------------
-
-
-class TestInstallerIdempotent:
-    """Installer must handle being run when daemon is already bootstrapped."""
-
-    def test_install_handles_already_bootstrapped(self, tmp_path):
-        """AC1: Running install when daemon already loaded should not crash.
-
-        launchctl bootstrap returns exit code 37 when the service is already
-        loaded. The installer should handle this gracefully.
-        """
-        import importlib
-        mod = importlib.import_module(INSTALLER_MODULE)
-
-        # Mock subprocess.run to simulate already-bootstrapped (exit 37)
-        mock_results = []
-
-        def mock_run(cmd, **kwargs):
-            result = MagicMock()
-            if "bootstrap" in cmd:
-                result.returncode = 37  # Already bootstrapped
-                result.stderr = "Bootstrap failed: 37: Operation already in progress"
-                result.stdout = ""
-            else:
-                result.returncode = 0
-                result.stderr = ""
-                result.stdout = ""
-            mock_results.append((cmd, result))
-            return result
-
-        # bundle deploy is covered by test_deploy_hardening.py — stub it here
-        with patch.object(mod, "LAUNCH_AGENTS", tmp_path), \
-             patch.object(mod, "_deploy_daemon_binary", return_value=True), \
-             patch("subprocess.run", side_effect=mock_run):
-            # Should not raise even when bootstrap returns 37
-            mod.install()
-
-        # Verify plist was still written
-        dest = tmp_path / f"{DAEMON_LABEL}.plist"
-        assert dest.exists(), "Plist should be written even if already bootstrapped"
-
-    def test_install_reports_bootstrap_failure(self, tmp_path, capsys):
-        """Install should report non-37 bootstrap failures."""
-        import importlib
-        mod = importlib.import_module(INSTALLER_MODULE)
-
-        def mock_run(cmd, **kwargs):
-            result = MagicMock()
-            if "bootstrap" in cmd:
-                result.returncode = 5  # I/O error
-                result.stderr = "Bootstrap failed: 5: Input/output error"
-                result.stdout = ""
-            else:
-                result.returncode = 0
-                result.stderr = ""
-                result.stdout = ""
-            return result
-
-        with patch.object(mod, "LAUNCH_AGENTS", tmp_path), \
-             patch.object(mod, "_deploy_daemon_binary", return_value=True), \
-             patch("subprocess.run", side_effect=mock_run):
-            mod.install()
-
-        captured = capsys.readouterr()
-        # Should mention the failure or the label (current behavior just prints "Loaded")
-        # After fix, should print error for non-37 failures
-        assert dest_exists_or_error_printed(tmp_path, captured)
-
-
-def dest_exists_or_error_printed(tmp_path, captured):
-    """Helper: either plist exists or error was printed."""
-    dest = tmp_path / f"{DAEMON_LABEL}.plist"
-    return dest.exists() or "failed" in captured.out.lower() or "error" in captured.err.lower()
 
 
 # ---------------------------------------------------------------------------

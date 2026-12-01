@@ -262,12 +262,46 @@ def test_no_app_means_no_person(registry, peer, monkeypatch):
     assert hive_reg.person_key() is None
 
 
+# A file system with coarse timestamps (FAT, HFS+: 1 s) can stamp a file written in the
+# test's first second before the start; reading a few older files costs nothing.
+_MTIME_SLACK_S = 2.0
+
+
+def _files_holding(needle: bytes, whole: set[Path], recent: set[Path], since: float) -> list[str]:
+    """Files holding ``needle``: every file under a ``whole`` root, and under a ``recent``
+    root only the files changed at or after ``since``. A developer's $TMPDIR holds
+    hundreds of thousands of files no test wrote; reading them all takes minutes, while a
+    stat each is cheap."""
+    hits: list[str] = []
+    for root, cutoff in [(r, None) for r in whole] + [(r, since) for r in recent - whole]:
+        if not root.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv")]
+            for name in filenames:
+                p = Path(dirpath) / name
+                try:
+                    st = p.stat()
+                    if cutoff is not None and st.st_mtime < cutoff:
+                        continue
+                    if p.is_file() and st.st_size < 50_000_000 and needle in p.read_bytes():
+                        hits.append(str(p))
+                except OSError:
+                    continue
+    return hits
+
+
 def test_person_key_never_on_disk(registry, peer, tmp_path, monkeypatch, caplog):
     """After start, a claim and a counts flush, the key is in no file of the data directory
-    (SWARM_DATA_DIR, pinned to a scratch dir by conftest) nor of the temp dir, and in no log
-    record."""
+    (SWARM_DATA_DIR, pinned to a scratch dir by conftest) or tmp_path, in no file of the
+    temp dir changed since the test started, and in no log record. The scan is then shown
+    to find the key in a temp file written inside the test window."""
+    import tempfile
+    import time
+
     from config import get_app_data_dir
     from core.caller_log import CallerLog
+    since = time.time() - _MTIME_SLACK_S
     caplog.set_level(logging.DEBUG)
     key = registry.start_person()
     r = _client().post("/api/caller/claim", json={})
@@ -276,19 +310,34 @@ def test_person_key_never_on_disk(registry, peer, tmp_path, monkeypatch, caplog)
     log.count("POST", "/api/caller/claim", "person")
     asyncio.run(log.flush())
     needle = key.encode()
-    roots = {Path(get_app_data_dir()), Path(os.environ.get("TMPDIR", "/tmp")), tmp_path}
-    hits = []
-    for root in roots:
-        if not root.is_dir():
-            continue
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv")]
-            for name in filenames:
-                p = Path(dirpath) / name
-                try:
-                    if p.is_file() and p.stat().st_size < 50_000_000 and needle in p.read_bytes():
-                        hits.append(str(p))
-                except OSError:
-                    continue
-    assert hits == []
+    tmpdir = Path(os.environ.get("TMPDIR", "/tmp"))
+    whole = {Path(get_app_data_dir()), tmp_path}
+    assert _files_holding(needle, whole, {tmpdir}, since) == []
     assert all(key not in rec.getMessage() for rec in caplog.records)
+
+    fd, planted = tempfile.mkstemp(dir=tmpdir, prefix="person-key-probe-")
+    try:
+        os.write(fd, b"x" + needle + b"x")
+        os.close(fd)
+        assert planted in _files_holding(needle, whole, {tmpdir}, since)
+    finally:
+        os.unlink(planted)
+
+
+def test_key_scan_reads_only_recent_tmpdir_files(tmp_path):
+    """A temp-dir file last changed before the test started is not read (no test wrote
+    it), a file under a whole root is read whatever its age."""
+    import time
+
+    needle = b"needle-0123456789"
+    tmpdir, data = tmp_path / "tmp", tmp_path / "data"
+    (tmpdir / "old").mkdir(parents=True)
+    data.mkdir()
+    since = time.time() - _MTIME_SLACK_S
+    old_tmp, new_tmp, old_data = tmpdir / "old" / "a", tmpdir / "b", data / "c"
+    for f in (old_tmp, new_tmp, old_data):
+        f.write_bytes(needle)
+    for f in (old_tmp, old_data):
+        os.utime(f, (since - 3600, since - 3600))
+    assert sorted(_files_holding(needle, {data}, {tmpdir}, since)) == sorted(
+        [str(new_tmp), str(old_data)])

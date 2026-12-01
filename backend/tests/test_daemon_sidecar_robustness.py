@@ -2,7 +2,7 @@
 
 Acceptance criteria:
   G4: remove_backend_json() only removes if current mode matches startup mode
-  G6: POST /api/system/install-daemon installs launchd plist and returns status
+  G6: POST /api/system/install-daemon and its deprecated installer are gone
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -78,53 +77,41 @@ class TestRemoveBackendJsonModeGuard:
 
 
 # ---------------------------------------------------------------------------
-# G6: POST /api/system/install-daemon endpoint
+# G6: the deprecated Python installer and its route are gone
 # ---------------------------------------------------------------------------
+# POST /api/system/install-daemon ran channels/install_backend_daemon.py, which deployed
+# the backend into runtime/active/ but installed a wrapper that started only
+# ~/.swarm-ai/daemon/. Nothing called it (the app installs the daemon itself: lib.rs
+# auto_install_daemon), so the route, the module and its wrapper were deleted.
 
 
 class TestInstallDaemonEndpoint:
-    """POST /api/system/install-daemon must install the launchd plist."""
+    def test_route_is_gone(self, client):
+        # never patch the platform to darwin here: where the route still exists that
+        # would run the real installer against this machine's launchd
+        resp = client.post("/api/system/install-daemon")
+        assert resp.status_code in (404, 405), resp.text
 
-    def test_endpoint_exists(self, client):
-        """Endpoint must exist and accept POST."""
-        with patch("routers.system.sys.platform", "darwin"), \
-             patch("routers.system._run_install_daemon") as mock_install:
-            mock_install.return_value = {"status": "installed", "port": 18321}
-            resp = client.post("/api/system/install-daemon")
-            assert resp.status_code == 200
+    def test_verify_build_probes_only_existing_modules(self):
+        """Every module the build's capability probe imports resolves here (a backend module
+        in the source, a dependency in the locked environment), so deleting or renaming a
+        module without its probe entry fails here, not in a release build."""
+        import importlib.util
 
-    def test_returns_installed_status(self, client):
-        """Successful install returns status and port."""
-        with patch("routers.system.sys.platform", "darwin"), \
-             patch("routers.system._run_install_daemon") as mock_install:
-            mock_install.return_value = {"status": "installed", "port": 18321}
-            resp = client.post("/api/system/install-daemon")
-            data = resp.json()
-            assert data["status"] == "installed"
-            assert data["port"] == 18321
+        from scripts import verify_build
 
-    def test_returns_error_on_failure(self, client):
-        """Failed install returns error status."""
-        with patch("routers.system.sys.platform", "darwin"), \
-             patch("routers.system._run_install_daemon") as mock_install:
-            mock_install.side_effect = RuntimeError("Plist template not found")
-            resp = client.post("/api/system/install-daemon")
-            assert resp.status_code == 500
-
-    def test_an_agent_cannot_install_the_daemon(self, client):
-        from core import caller_identity
-        agent = {caller_identity.HEADER: caller_identity.agent_key("sess-install-daemon-test")}
-        with patch("routers.system.sys.platform", "darwin"), \
-             patch("routers.system._run_install_daemon") as mock_install:
-            resp = client.post("/api/system/install-daemon", headers=agent)
-            assert resp.status_code == 403, resp.text
-            mock_install.assert_not_called()
-
-    def test_macos_only(self, client):
-        """On non-macOS, endpoint returns 400."""
-        with patch("routers.system.sys.platform", "linux"):
-            resp = client.post("/api/system/install-daemon")
-            assert resp.status_code == 400
+        imports = [path for _name, path, _sev in verify_build.CAPABILITY_MANIFEST
+                   if ":" not in path]          # __data__: / __native__: are not imports
+        assert imports, "the manifest names no import: the filter is wrong"
+        missing = []
+        for path in imports:
+            try:
+                found = importlib.util.find_spec(path) is not None
+            except ModuleNotFoundError:          # a missing parent package
+                found = False
+            if not found:
+                missing.append(path)
+        assert missing == []
 
 
 # ---------------------------------------------------------------------------
@@ -136,8 +123,8 @@ class TestInstallDaemonEndpoint:
 def client():
     """FastAPI test client WITHOUT lifespan startup.
 
-    These tests only POST /api/system/install-daemon (with the daemon-install
-    internals mocked) — they do NOT need the real FastAPI lifespan. Constructing
+    These tests only POST /api/system/install-daemon — they do NOT need the real
+    FastAPI lifespan. Constructing
     ``TestClient(main.app)`` *without* the ``with`` context manager skips lifespan
     enter/exit (Starlette runs startup/shutdown only when TestClient is a context
     manager).
@@ -156,7 +143,7 @@ def client():
     try:
         # NOTE: deliberately NOT `with TestClient(...)` — the context-manager form
         # triggers lifespan startup. A bare TestClient serves routes without it.
-        # the App's caller key: install-daemon is the person's (caller_policy.person_only)
+        # the App's caller key, so a refusal can only mean the route is gone
         from core import caller_identity
         yield TestClient(main.app,
                          headers={caller_identity.HEADER: caller_identity.start_person()})

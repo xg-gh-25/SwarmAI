@@ -1,7 +1,7 @@
 #!/bin/bash
 # SwarmAI Hive — entry point for EC2/Linux cloud deployment
 #
-# Equivalent of channels/swarmai_backend.sh but for Linux (systemd).
+# Equivalent of desktop/resources/daemon/swarmai_backend.sh but for Linux (systemd).
 # Differences from macOS version:
 #   - No caffeinate (Linux doesn't sleep daemons)
 #   - No dscl (no macOS Directory Service)

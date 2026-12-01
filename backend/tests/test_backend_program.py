@@ -268,7 +268,6 @@ def test_every_daemon_flag_is_an_option_of_the_daemon_parser():
 def test_the_callers_that_start_the_daemon_pass_a_daemon_flag_first():
     repo = BACKEND.parent
     sources = {
-        "backend/channels/swarmai_backend.sh": '"${DAEMON_BINARY}" \\\n        --host',
         # the copy the app bundles and launchd runs (lib.rs copies it to ~/.swarm-ai)
         "desktop/resources/daemon/swarmai_backend.sh": '"${DAEMON_BINARY}" \\\n        --host',
         "desktop/src-tauri/src/lib.rs": 'cmd.args(["--host", "127.0.0.1", "--port"',

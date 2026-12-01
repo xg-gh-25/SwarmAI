@@ -488,7 +488,7 @@ mkdir -p "$STAGE_DIR"
 cp -R "$SOURCE_DIR" "$STAGE_DIR/python-backend"
 # macOS: both copies are the executable signed above; check that each still carries that
 # signature (design 2026-11-30-macos-backend-identity D3: the onedir copy is what
-# scripts/daemon-lib.sh, dev.sh and install_backend_daemon.py deploy, the staged one what the
+# scripts/daemon-lib.sh and dev.sh deploy, the staged one what the
 # installer carries).
 if [[ "$OSTYPE" == "darwin"* ]]; then
     for _copy in "$OUTPUT_BINARY_DIR/$BACKEND_EXE" "$STAGE_DIR/python-backend/$BACKEND_EXE"; do

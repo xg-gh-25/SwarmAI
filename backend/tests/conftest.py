@@ -979,7 +979,7 @@ def _reroot_frozen_app_data_constants(sandbox, monkeypatch, *, basetemp=None) ->
     real = Path.home() / ".swarm-ai"
     # The source tree itself is never app data, even when it lives under ~/.swarm-ai
     # (a pipeline worktree is ~/.swarm-ai/worktrees/<run>/…): re-rooting it would hide
-    # files the code ships with (e.g. channels/install_backend_daemon.TEMPLATE).
+    # files the code ships with (e.g. channels/com.swarmai.guardian.plist).
     source_root = Path(__file__).resolve().parents[2]
 
     def _stale_suffix(val):

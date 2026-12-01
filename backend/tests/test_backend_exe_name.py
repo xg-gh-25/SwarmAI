@@ -13,8 +13,7 @@ What is tested:
   ``core.security_hooks``) treat a call the same whether its program word is
   ``$SWARM_BACKEND_BIN`` (whatever the variable names), a SwarmAI-Agent path or a
   python-backend path;
-- the deprecated Python dev deploy (``channels/install_backend_daemon``) and
-  ``scripts/verify_build.py`` read either name.
+- ``scripts/verify_build.py`` reads either name.
 """
 from __future__ import annotations
 
@@ -163,39 +162,7 @@ def test_security_hooks_see_the_backend_program_under_both_names(program):
     assert not sh._is_link_reader_program(["/a/SwarmAI", "status"])
 
 
-# ── the Python readers of a deployed backend ─────────────────────────────────────────
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="rsync")
-@pytest.mark.parametrize("src_name", ["SwarmAI-Agent", "python-backend"])
-def test_install_backend_daemon_deploys_either_name(tmp_path, src_name):
-    import shutil
-    if not shutil.which("rsync"):
-        pytest.skip("rsync")
-    from channels import install_backend_daemon as ibd
-    src = tmp_path / "bundle"
-    (src / "_internal").mkdir(parents=True)
-    (src / src_name).write_text("build")
-    daemon = tmp_path / "runtime" / "active"
-    assert ibd._deploy_daemon_binary(sources=[src], daemon_dir=daemon) is True
-    assert (daemon / src_name).read_text() == "build"
-    # the same build again: already up to date, under whichever name it has
-    assert ibd._deploy_daemon_binary(sources=[src], daemon_dir=daemon) is True
-
-
-def test_install_backend_daemon_one_file_copy_drops_the_other_name(tmp_path):
-    import os
-    from channels import install_backend_daemon as ibd
-    one_file = tmp_path / "MacOS" / "python-backend"     # the legacy one-file app binary
-    one_file.parent.mkdir()
-    one_file.write_text("one-file build")
-    daemon = tmp_path / "active"
-    daemon.mkdir()
-    (daemon / "SwarmAI-Agent").write_text("older onedir")
-    os.utime(daemon / "SwarmAI-Agent", (1_700_000_000, 1_700_000_000))
-    assert ibd._deploy_daemon_binary(sources=[one_file], daemon_dir=daemon) is True
-    assert bb.backend_exe_in(daemon) == daemon / "python-backend"
-    assert not (daemon / "SwarmAI-Agent").exists()
+# ── the Python reader of a deployed backend ─────────────────────────────────────────
 
 
 def test_verify_build_defaults_to_the_deployed_backend_under_either_name(tmp_path, monkeypatch):

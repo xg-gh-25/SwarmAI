@@ -1,8 +1,7 @@
 """Daemon launchd job definition: priority + reload-on-change.
 
 What is tested:
-- Both backend plist copies (the desktop bundle template and backend/channels,
-  used by install_backend_daemon.py) run the daemon at
+- The backend plist template the app and daemon-lib.sh install runs the daemon at
   ``ProcessType=Standard``; the guardian stays ``Background``.
 - ``_deploy_daemon_binary`` (scripts/daemon-lib.sh) reports whether the rendered
   plist changed via ``_DAEMON_PLIST_CHANGED``.
@@ -28,7 +27,6 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent.parent
 DAEMON_LIB = REPO / "scripts" / "daemon-lib.sh"
 TEMPLATE = REPO / "desktop" / "resources" / "daemon" / "com.swarmai.backend.plist.template"
-CHANNELS_PLIST = REPO / "backend" / "channels" / "com.swarmai.backend.plist"
 GUARDIAN_PLISTS = [
     REPO / "backend" / "channels" / "com.swarmai.guardian.plist",
     REPO / "desktop" / "resources" / "daemon" / "com.swarmai.guardian.plist.template",
@@ -44,9 +42,8 @@ def _load(path: Path) -> dict:
 
 
 class TestPlistPriority:
-    def test_both_backend_plists_are_standard(self):
-        for p in (TEMPLATE, CHANNELS_PLIST):
-            assert _load(p).get("ProcessType") == "Standard", f"{p} must use Standard"
+    def test_backend_plist_is_standard(self):
+        assert _load(TEMPLATE).get("ProcessType") == "Standard"
 
     def test_guardian_stays_background(self):
         for p in GUARDIAN_PLISTS:

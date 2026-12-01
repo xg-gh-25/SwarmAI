@@ -1,11 +1,12 @@
-"""Tests for SwarmAI backend daemon installer and wrapper script.
+"""Tests for the SwarmAI backend daemon's launchd plist template and wrapper script.
 
-Tests the install/uninstall lifecycle, plist generation, port conflict
-detection, and wrapper script correctness. All tests run without root
-privileges or actual launchd interaction (mocked).
+The copies the app bundles and installs (desktop/resources/daemon/, installed by
+lib.rs auto_install_daemon and scripts/daemon-lib.sh): plist structure, port conflict
+detection and wrapper script correctness. No launchd interaction.
 
-Acceptance criteria tested:
-  AC1: launchd plist installs and starts on login
+Acceptance criteria tested (the install itself is lib.rs auto_install_daemon's,
+tested in test_runtime_paths.py and lib.rs's own tests):
+  AC1: the plist template starts the daemon on login (RunAtLoad)
   AC2: Backend runs standalone without Tauri (fixed port 18321)
   AC3: Slack bot responds when macOS lid closed (caffeinate)
   AC4: Daemon survives macOS sleep via caffeinate
@@ -18,8 +19,6 @@ import plistlib
 import socket
 import stat
 from pathlib import Path
-from unittest.mock import patch
-
 
 
 # ---------------------------------------------------------------------------
@@ -27,10 +26,10 @@ from unittest.mock import patch
 # ---------------------------------------------------------------------------
 
 BACKEND_DIR = Path(__file__).parent.parent
-CHANNELS_DIR = BACKEND_DIR / "channels"
-PLIST_TEMPLATE = CHANNELS_DIR / "com.swarmai.backend.plist"
-WRAPPER_SCRIPT = CHANNELS_DIR / "swarmai_backend.sh"
-INSTALLER_MODULE = "channels.install_backend_daemon"
+CHANNELS_DIR = BACKEND_DIR / "channels"   # the guardian's source assets
+RESOURCES_DAEMON_DIR = BACKEND_DIR.parent / "desktop" / "resources" / "daemon"
+PLIST_TEMPLATE = RESOURCES_DAEMON_DIR / "com.swarmai.backend.plist.template"
+WRAPPER_SCRIPT = RESOURCES_DAEMON_DIR / "swarmai_backend.sh"
 
 DAEMON_PORT = 18321
 DAEMON_LABEL = "com.swarmai.backend"
@@ -154,57 +153,6 @@ class TestCaffeinateIntegration:
 
 
 # ---------------------------------------------------------------------------
-# Installer tests
-# ---------------------------------------------------------------------------
-
-
-class TestInstaller:
-    """Verify the installer can generate, install, and uninstall the plist."""
-
-    def test_installer_module_importable(self):
-        """The installer module must be importable."""
-        import importlib
-        mod = importlib.import_module(INSTALLER_MODULE)
-        assert hasattr(mod, "install")
-        assert hasattr(mod, "uninstall")
-        assert hasattr(mod, "status")
-
-    def test_installer_generates_valid_plist(self, tmp_path):
-        """Installer must produce a valid plist with placeholders resolved."""
-        import importlib
-        mod = importlib.import_module(INSTALLER_MODULE)
-
-        # Mock the install to write to tmp instead of ~/Library/LaunchAgents
-        dest = tmp_path / f"{DAEMON_LABEL}.plist"
-        # The bundle deploy is covered by test_deploy_hardening.py; stub it here
-        # so this plist test neither syncs a real bundle nor trips on a mocked rsync.
-        with patch.object(mod, "LAUNCH_AGENTS", tmp_path), \
-             patch.object(mod, "_deploy_daemon_binary", return_value=True), \
-             patch("subprocess.run"):
-            mod.install()
-
-        assert dest.exists(), "Plist not written to expected location"
-        content = dest.read_text()
-        # No unresolved placeholders
-        assert "__WRAPPER_PATH__" not in content
-        assert "__LOG_DIR__" not in content
-
-    def test_uninstall_removes_plist(self, tmp_path):
-        """Uninstall must remove the plist file."""
-        import importlib
-        mod = importlib.import_module(INSTALLER_MODULE)
-
-        dest = tmp_path / f"{DAEMON_LABEL}.plist"
-        dest.write_text("<plist></plist>")
-
-        with patch.object(mod, "LAUNCH_AGENTS", tmp_path), \
-             patch("subprocess.run"):
-            mod.uninstall()
-
-        assert not dest.exists(), "Plist not removed after uninstall"
-
-
-# ---------------------------------------------------------------------------
 # Port conflict detection (unit test)
 # ---------------------------------------------------------------------------
 
@@ -256,10 +204,9 @@ def _check_port_free(host: str, port: int) -> bool:
 # ---------------------------------------------------------------------------
 # Guardian bundling (run_8a9de435) — guardian assets must ship in the .app so
 # the Rust auto_install_daemon can install the C034 recovery watchdog for
-# end-user installs (not just the deprecated Python installer).
+# end-user installs.
 # ---------------------------------------------------------------------------
 
-RESOURCES_DAEMON_DIR = BACKEND_DIR.parent / "desktop" / "resources" / "daemon"
 GUARDIAN_PLIST_TEMPLATE = RESOURCES_DAEMON_DIR / "com.swarmai.guardian.plist.template"
 GUARDIAN_SCRIPT = RESOURCES_DAEMON_DIR / "swarmai_guardian.sh"
 GUARDIAN_GUARD_PY = RESOURCES_DAEMON_DIR / "daemon_guard.py"

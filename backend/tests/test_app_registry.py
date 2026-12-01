@@ -120,7 +120,6 @@ def test_registry_without_an_index_fails_by_name(tmp_path: Path) -> None:
 @pytest.mark.parametrize(("script", "start"), [
     ("dev.sh", "python main.py"),
     ("desktop/scripts/dev-with-backend.sh", "python main.py"),
-    ("backend/channels/swarmai_backend.sh", "-m uvicorn main:app"),
     ("hive/swarmai-hive.sh", "-m uvicorn main:app"),
     ("backend/Makefile", "-m uvicorn main:app"),
     ("hive/release.sh", 'tar czf "${PACKAGE_NAME}.tar.gz"'),

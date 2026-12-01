@@ -211,7 +211,7 @@ Frontend senders of these fields, for reference:
 | desktop/src-tauri/src/lib.rs (`claim_person_key`) | desktop shell | reqwest | POST | `/api/caller/claim` (step 1) |
 | desktop/src-tauri/src/lib.rs:1372, :1439, :1482, :2351 | desktop shell | reqwest | GET | `/health` |
 
-The daemon port is handed to child processes by backend/main.py:1053 (`SWARM_BACKEND_PORT`), backend/core/service_manager.py:257-259 (`SWARM_BACKEND_PORT`, `SWARM_BACKEND_URL` for managed services), desktop/src-tauri/src/lib.rs:2231 and backend/channels/swarmai_backend.sh:88 (`SWARMAI_PORT`).
+The daemon port is handed to child processes by backend/main.py:1053 (`SWARM_BACKEND_PORT`), backend/core/service_manager.py:257-259 (`SWARM_BACKEND_PORT`, `SWARM_BACKEND_URL` for managed services), desktop/src-tauri/src/lib.rs:2231 and desktop/resources/daemon/swarmai_backend.sh:133 (`SWARMAI_PORT`).
 
 ### (c2) Backend checks of `X-Swarm-User-Action`
 

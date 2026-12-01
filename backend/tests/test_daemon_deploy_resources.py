@@ -164,38 +164,3 @@ def test_ac5_negative_bare_delete_wipes_resources(tmp_path):
         "Expected bare --delete to wipe resources (the bug). If this fails, "
         "the platform rsync has different --delete semantics — re-examine the fix."
     )
-
-
-# ---------------------------------------------------------------------------
-# The Python dev deploy (channels/install_backend_daemon.py) lands in the fixed
-# runtime/active/ (design 2026-11-30-macos-backend-identity D1) with the resources
-# of the dir the daemon ran from before
-# ---------------------------------------------------------------------------
-
-@pytest.mark.skipif(shutil.which("rsync") is None, reason="rsync not available")
-def test_python_deploy_lands_in_active_with_resources(tmp_path, monkeypatch):
-    from channels import install_backend_daemon as mod
-    from utils import runtime_paths
-
-    data = tmp_path / ".swarm-ai"
-    monkeypatch.setattr("config.get_app_data_dir", lambda: data)
-    old = data / "runtime" / "2.6.0"
-    (old / "resources").mkdir(parents=True)
-    (old / "python-backend").write_text("the old build")     # a build from before the rename
-    (old / "resources" / "default-agent.json").write_text('{"behavior":"x"}')
-    (old / ".version").write_text("2.6.0 abc 2026-11-01")
-    (data / "runtime" / "current").write_text("2.6.0")
-    src = tmp_path / "bundle"
-    (src / "_internal").mkdir(parents=True)
-    (src / "SwarmAI-Agent").write_text("the new dev build")
-    (src / "_internal" / "lib.so").write_text("lib")
-
-    assert mod._deploy_daemon_binary(sources=[src]) is True
-    active = data / "runtime" / "active"
-    assert (active / "SwarmAI-Agent").read_text() == "the new dev build"
-    assert not (active / "python-backend").exists()      # cloned from 2.6.0/, dropped by --delete
-    assert (active / "_internal" / "lib.so").is_file()
-    assert (active / "resources" / "default-agent.json").read_text() == '{"behavior":"x"}'
-    assert (active / ".version").is_file()
-    assert runtime_paths.current_backend_dir() == active
-    assert (old / "python-backend").read_text() == "the old build"   # the old dir is untouched

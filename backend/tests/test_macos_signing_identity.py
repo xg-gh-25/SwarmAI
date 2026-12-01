@@ -117,7 +117,7 @@ def test_the_signature_check_wants_the_picked_certificate(tmp_path):
 
 def test_both_build_copies_are_checked():
     """build-backend.sh signs dist/python-backend/SwarmAI-Agent once, copies it to the onedir output (what
-    daemon-lib.sh / dev.sh / install_backend_daemon.py deploy) and to the installer's stage,
+    daemon-lib.sh / dev.sh deploy) and to the installer's stage,
     then checks each copy."""
     text = BUILD.read_text()
     sign = text.index('codesign --force --sign "$SIGN_ID" --identifier "$SWARMAI_BACKEND_IDENTIFIER"')

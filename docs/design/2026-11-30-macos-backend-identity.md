@@ -58,8 +58,8 @@ headless codesign, sets `SWARMAI_SIGNING_IDENTITY` (which `desktop/scripts/macos
 Environment limited to release tags. Without the secret (forks, PRs) the build is ad-hoc, as today.
 
 **D3. Source builds sign with the machine's local identity** (`e824294d5`; made once by `scripts/create-macos-signing-identity.sh`), including the onedir
-`binaries/python-backend-<target>` tree that `daemon-lib.sh`, `dev.sh` and `install_backend_daemon.py`
-deploy, not only the staged installer copy.
+`binaries/python-backend-<target>` tree that `daemon-lib.sh` and `dev.sh` (and, until it was deleted as
+unreachable, `install_backend_daemon.py`) deploy, not only the staged installer copy.
 
 **Not done: the SwarmAI.app bundle (r1).** It would show a proper name in Settings, but the
 review found it moves the executable away from the files the backend finds next to itself
