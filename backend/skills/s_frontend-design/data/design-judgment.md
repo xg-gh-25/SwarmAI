@@ -364,7 +364,7 @@ Each pattern: **convergence** (who landed on it) · **why** (the human need) ·
   `RESULT → machine run status → action required → one output card → folded assumptions
   → proposed-next-step chips` (omit empty slots). The machine status keeps only trusted
   run facts above its disclosure when Result already explains the work. Action means an
-  unresolved gate or not-push-ready cause; self-answered decisions and open assumptions
+  unresolved gate or not-landed cause; self-answered decisions and open assumptions
   sit in a folded `Assumptions to verify` disclosure beside the proposed next steps. One
   output card, two sections at most: code changes (from the backend's per-turn diff only —
   machine-written logs, context files and deliverable copies excluded) and deliverables

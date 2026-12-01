@@ -25,7 +25,14 @@ tier: lazy
 
 > One requirement in → a landed, audited delivery out, through the event-sourced Pipeline v1
 > protocol (`"$SWARM_BACKEND_BIN" pipeline-v1`). Deterministic checks own every stage exit,
-> and the landing; the model proposes, the checks dispose. Pushing is the user's call.
+> and the landing; the model proposes, the checks dispose. No check decides a push.
+
+> **Landing stays on this machine.** Where the repository's ship grant is `auto`, SHIP (the
+> daemon) pushes the landed work: do not `git push` that branch yourself; when it must go out
+> now, run `"$SWARM_BACKEND_BIN" ship now` (`ship status` shows the grant and what is not on
+> origin yet). Done then means CI green on the pushed commit, and a red belongs to the
+> landing's owner: `"$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship status|fixed|rerun|reverted`.
+> Where the grant is `off`, pushing stays the person's.
 
 > This skill loads full instructions on activation. Read INSTRUCTIONS.md before proceeding.
 

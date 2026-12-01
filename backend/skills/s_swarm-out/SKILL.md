@@ -43,6 +43,8 @@ Commands (they call the local daemon; Hive addresses and credentials stay inside
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out stop|discard <dispatch_id> --why "<w>"
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ask-person <dispatch_id> --decide "<what the person decides>" --judgment "<yours>" --why "<why you cannot decide>"
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out reverted <dispatch_id> [--commit <sha> ...] --why "<what you did>"
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship status [--repo <path>]
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship rerun --red <sha> [--why "<w>"] | fixed --red <sha> --landing <id> --why "<w>" | reverted --red <sha> --commit <sha> --why "<w>"
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out update-hive --hive <name> [--version <v>]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out start-hive --hive <name>
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out restart-hive --hive <name>
@@ -71,8 +73,9 @@ It stays local when it is an interactive back-and-forth or a small change, needs
 internal or private resources and no SSH machine reaches them (`spec` says so in
 `private_reach`), or is verified on this machine's own data, build or daemon. Leaning to a Hive: dispatch it, and
 say in one line where it went and why; do not wait for an answer. The Hives are the
-person's own SwarmAI on their own account, set up to take this work (a run's own
-off-Hive actions, such as a push, still need the person). The person can say to keep it
+person's own SwarmAI on their own account, set up to take this work (a run never pushes:
+its commits land here, and SHIP pushes them where the repository's ship grant is `auto`; a
+pull request, a release or a message outside still need the person). The person can say to keep it
 local at any time; that holds for the same kind of task in this session. No Hive: run it
 here, and propose a Hive once when the work is long, never per task.
 
@@ -334,7 +337,12 @@ numbered text options ("reply with a number"). Only this question.
      machine to machine (an index, a database, a corpus), also run the changed path on
      this machine's own data before landing: a Hive's data is smaller, so its timings and
      its green tests say nothing about this machine. It lands on this
-     machine only: pushing stays the person's, and is not part of the run. When prepare
+     machine only, and pushing is not part of the run. Where the repository's ship grant
+     is `auto`, SHIP (the daemon) pushes the landing, and you answer for it until CI is
+     green on the pushed commit: do not `git push` that branch yourself (run
+     `"$SWARM_BACKEND_BIN" ship now` when it must go out at once), and take a red with
+     `swarm_out ship status|fixed|rerun|reverted`. Where the grant is `off`, pushing
+     stays the person's. When prepare
      lists protected paths (they guard the agent or run code here), read those files'
      diff with extra care and say in `--why` what they change and why it is right: the
      repository's own protected paths land with the rest. Two kinds, in any repository, you
@@ -352,7 +360,8 @@ numbered text options ("reply with a number"). Only this question.
      how many more). The landed commit's message and the run's card list them. Only you, the
      session that dispatched the run, may name them: another session is refused, and so is a
      sub-agent's `--reviewed`. Never send a landing in the person's name, and never hand a
-     landing to the person: pushing stays theirs. A repository's `[hive_return] protected`
+     landing to the person: you land it, and its push is SHIP's (grant `auto`) or the
+     person's (grant `off`). A repository's `[hive_return] protected`
      adds paths to read with care; it cannot remove these.
      A run never carries a generated file, in any repository (a file the repository's own
      generator writes from its sources: its header or the repository's guidance names the

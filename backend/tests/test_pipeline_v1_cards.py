@@ -118,11 +118,26 @@ def test_every_option_in_the_cards_exists_and_no_card_names_the_runner():
     known = _options(pipeline_v1.parser())
     # a span that runs the cognition command names that command's options
     cognition = _options(knowledge_cli.parser("cognition"))
+    # a span that runs a dispatched task's checks names task_checks' options (its parser is
+    # built inside main, so they are read from its add_argument calls)
+    task_checks = set(re.findall(r"add_argument\(\s*\"(--[a-z][a-z0-9-]*)\"",
+                                 (Path(__file__).resolve().parents[1] / "scripts" / "task_checks.py").read_text(encoding="utf-8")))
+    assert "--run" in task_checks
+    # a span that runs swarm_out (a run sent to a Hive) names swarm_out's options
+    from scripts import swarm_out
+    swarm = _options(swarm_out._parser())
     for doc in DOCS:
         text = doc.read_text(encoding="utf-8")
         assert "pipeline_test" not in text and "--mode" not in text, doc.name
         for span in _code_spans(text):
-            options = cognition if re.search(r"\b(cognition|knowledge) (find|get|map)\b", span) else known
+            if re.search(r"\bscripts\.task_checks\b", span):
+                options = task_checks
+            elif re.search(r"\bswarm_out\b", span):
+                options = swarm
+            elif re.search(r"\b(cognition|knowledge) (find|get|map)\b", span):
+                options = cognition
+            else:
+                options = known
             for flag in re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]*)", span):
                 assert flag in options, (doc.name, span, flag)
             if "pipeline-v1 create" in span and "--profile direct" in span:

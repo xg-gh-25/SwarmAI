@@ -186,7 +186,9 @@ You judge; a tool writes:
 A 0-asset brain gets only `research` (and the modes you propose) and no validations.
 Every brain may run on a Hive; the actions a Project Agent session asks the person for
 (push, a pull request, a release, a message outside) are the product's, the same for
-every brain. P6 runs the same validator the tool uses. Binding a repo later
+every brain (its commits land on the person's machine; SHIP pushes them where the
+repository's ship grant is `auto`, the person where it is `off`). P6 runs the same
+validator the tool uses. Binding a repo later
 (`artifact_cli bind`) redrafts it, so it gains the repo's code-change mode and checks.
 
 **Rules** are the one part nobody drafts: a standing requirement the person states for

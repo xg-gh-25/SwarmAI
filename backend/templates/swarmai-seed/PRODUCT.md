@@ -28,7 +28,8 @@ compounds across sessions instead of resetting.
   judgment stays true and load-bearing.
 - **Skills that compound** -- a library of invocable capabilities; new ones are built
   when a capability gap is hit, and they improve from use.
-- **An autonomous pipeline** -- one requirement → push-ready delivery as a black box,
+- **An autonomous pipeline** -- one requirement → a landed delivery as a black box (pushed and
+  done at CI green where the repo's ship grant is `auto`),
   guarded by adversarial quality gates rather than by iterating cheap drafts.
 - **Self-evolution** -- recurring mistakes become structural gates where the wrong move
   can't happen, not one more logged lesson.

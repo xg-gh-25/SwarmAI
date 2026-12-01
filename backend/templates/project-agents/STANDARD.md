@@ -9,7 +9,9 @@ as an error is decided by `project_agent.validate`.
 
 The actions a Project Agent session always asks the person for (push, opening a pull
 request, publishing a release, sending a message outside) are the product's, the same for
-every Brain. What comes back from a run (an answer, a document or commits) is chosen when
+every Brain. The session itself never pushes: its commits land on the person's machine,
+where SHIP pushes them if the repository's ship grant is `auto` and the person does if it is
+`off`. What comes back from a run (an answer, a document or commits) is chosen when
 the task is dispatched.
 
 ## Two reference definitions

@@ -112,10 +112,16 @@ bindings:
       build_system: none           # none | local-script | (an enterprise build system)  (orthogonal to remote_kind)
       branch: main
       review_path: s_expert-review   # s_expert-review (github) | the host's internal review skill
-      auto_send: manual-push       # manual-push = stop at PUSH-READY (commit=auto, push=user) | on-clean-review; required
+      auto_send: manual-push       # required label (manual-push | on-clean-review); on SwarmAI no push reads it, see below
       refresh_policy: on-develop   # when the ⑥ refresher regenerates code-intel
 ```
 - **Delivery policy lives in the binding, not a global rule file** — each repo carries its own.
+- **Push on SwarmAI is the person's ship grant, not `auto_send`.** Landing stays on this
+  machine. A repo whose ship grant is `auto` (set once by the person) is pushed by SHIP (the
+  daemon): a session does not `git push` that branch, it runs `SwarmAI-Agent ship now` when it
+  must, and done means CI green on the pushed commit (a red is the landing owner's:
+  `swarm_out ship status|fixed|rerun|reverted`). Where the grant is `off`, pushing stays the
+  person's.
 - **After writing bindings.yaml → RECONCILE the project's class (SSOT).** A DDD's class is
   DERIVED from its bindings (no bindings = `none`; any `kind:internal` = `internal`; else
   `external`) — never a stored flag. Binding an **internal** repo means the project now needs

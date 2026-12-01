@@ -4,7 +4,7 @@ You are the orchestrator. One user intent becomes one auditable Agent Delivery U
 
 ## Start or resume
 
-First decide where the run runs (AGENT R1). A pipeline run is long work: when the person has a running Hive it leans there, sent with the s_swarm-out skill (`--execution pipeline:<profile>`, `--returns commits`; `document` for research), unless the person said to keep it local or the task needs this machine's own data, build or daemon. `create` measures it for you: its output carries `hive_hint` (the running Hives and the dispatch step) exactly when a Hive can take the run, and none with no running Hive, an unreadable Hive list, or inside a Hive. That field is the measured signal and wins over the habit of starting locally: follow it (dispatch, say in one line where it went and why without waiting for an answer, then `abandon` the local run), or say in one line which exception keeps the run here. Never drive a run a Hive could take with session-bound background sub-agents on this machine: they die with the session or the daemon. No `hive_hint`: continue here.
+First decide where the run runs (AGENT R1). A pipeline run is long work: when the person has a running Hive it leans there, sent with the s_swarm-out skill (`swarm_out --execution pipeline:<profile> --returns commits`; `document` for research), unless the person said to keep it local or the task needs this machine's own data, build or daemon. `create` measures it for you: its output carries `hive_hint` (the running Hives and the dispatch step) exactly when a Hive can take the run. It is measured and wins over the habit of starting locally: follow it (dispatch, say in one line where it went and why without waiting for an answer, then `abandon` the local run), or say in one line which exception keeps the run here. Never drive a run a Hive could take with session-bound background sub-agents on this machine: they die with the session or the daemon. No `hive_hint`: continue here.
 
 Create one run:
 
@@ -14,13 +14,13 @@ Pass the user's words as `--requirement` for every profile: create recalls proje
 
 `<P>` is the project the repo is bound to (`Projects/<P>/bindings.yaml`); create refuses another name. For an unbound repo name one; `has_ddd` says if it has a DDD.
 
-Every run's code is in its own git worktree per repo; there is no other mode. Worktree creation failure pauses the run.
+Every run's code is in its own git worktree per repo; a worktree creation failure pauses the run.
 
 Each `pipeline-v1` command prints one JSON object on stdout, logs on stderr: never `2>&1`.
 
-Read state with `"$SWARM_BACKEND_BIN" pipeline-v1 status --project <P> --run-id <R>` before anything else in a turn that continues a run. `paused` with reason `user_stop` / `session_lost` means the user stopped it: continue only when the user asks, then `resume`. Restore an abandoned or completed-not-landed snapshot with `restore`; explicitly stop a nonterminal run with `abandon --reason <reason>` (add `--landed-as [<repo>=]<commit>` when its change was landed by hand; see the DELIVER card). Continuing another session's run is allowed once that session is not streaming: your first owner command records the takeover. A run without protected `contract.json` is unsupported: create a new run.
+Read state with `"$SWARM_BACKEND_BIN" pipeline-v1 status --project <P> --run-id <R>` before anything else in a turn that continues a run. `paused` with reason `user_stop` / `session_lost` means the user stopped it: continue only when the user asks, then `resume`. Restore an abandoned or completed-not-landed snapshot with `restore`; stop a nonterminal run with `abandon --reason <reason>` (add `--landed-as [<repo>=]<commit>` when its change was landed by hand; see the DELIVER card). Continuing another session's run is allowed once that session is not streaming: your first owner command records the takeover. A run without protected `contract.json` is unsupported: create a new run.
 
-Gate-0 is executable only through `gate0-start`. Never edit `run.json` to simulate any transition.
+Gate-0 runs only through `gate0-start`. Never edit `run.json` to simulate any transition.
 
 ## Asking a person
 
@@ -28,7 +28,7 @@ A requirement/design choice goes through `decision-request` only. Its output (an
 
 ## Execute
 
-Every `"$SWARM_BACKEND_BIN" pipeline-v1` response ends with `next`: what to do now (`action`, `command`, `why`), the checks that still fail (`blocking`), and the stage card (`card_text`, included when the call entered a new stage). Follow it; there is no need to call `status` between stages. `repos` names where to edit the run's code: the call that enters a code stage creates the worktrees.
+Every `"$SWARM_BACKEND_BIN" pipeline-v1` response ends with `next`: what to do now (`action`, `command`, `why`), the checks that still fail (`blocking`), and the stage card (`card_text`, included when the call entered a new stage). Follow it; no `status` call is needed between stages. `repos` names where to edit the run's code: the call that enters a code stage creates the worktrees.
 
 For every stage:
 
@@ -36,7 +36,7 @@ For every stage:
 2. `"$SWARM_BACKEND_BIN" pipeline-v1 stage-complete --project <P> --run-id <R> --artifact -` with the artifact JSON on stdin when the card requires one; omit `--artifact` otherwise. BUILD and TEST end with your validation report as the artifact.
 3. Continue immediately with the returned `next`. Stop only for a DC-1 human decision, user stop, or terminal state.
 
-Token usage is measured from the run's transcripts before the DELIVER REPORT and again when REFLECT ends; there is no measuring command.
+Token usage is measured from the run's transcripts; there is no measuring command.
 
 Profiles and exact stage order come from `core/run_protocol/lifecycle.py`: full/bugfix, trivial, direct, research (no goal profile: a large requirement is one full run whose PLAN lists every part; EVALUATE says when to make separate runs). There is no skipped stage.
 
@@ -47,7 +47,7 @@ direct is for a small, unambiguous change: `create --profile direct --requiremen
 - Model writes only `artifacts/requirements.json`, `artifacts/design_spec.json`, fixing-spec JSON and reflect JSON through the CLI. Markdown is renderer-owned.
 - REQUIREMENTS uses structured EARS fields. DESIGN_SPEC references R/P/F/T/X IDs.
 - Every stage attempt evaluates the complete registered check roster and returns all failures together.
-- `stage`, `land`, and `push` effects are independent. A land-only check never blocks stage completion.
+- `stage`, `land` and `audit` effects are independent: a land-only check never blocks stage completion.
 - Mechanical failure is fixed autonomously or reaches a bounded not-landed terminal state (a PLAN refused three times instead goes on to BUILD, REVIEW and TEST: the PLAN card). It never becomes a user question.
 
 ## Expert handouts
@@ -60,4 +60,4 @@ The pipeline does not run or watch tests: test with the repo's own commands in t
 
 ## Human boundary
 
-Autonomy means less intervention, not none. Ask only through a valid DC-1 requirement ambiguity or irreversible/high-risk design tradeoff. Dangerous commands, production actions, permissions, external sends and destructive operations retain approval. Never ask because retries ended.
+Ask only through a valid DC-1 requirement ambiguity or irreversible/high-risk design tradeoff. Dangerous commands, production actions, permissions, external sends and destructive operations retain approval. Never ask because retries ended.
