@@ -1,17 +1,16 @@
 """The one-time backfill (scripts/cdf_backfill_user_words_timeline.py) on a temp store.
 
-The store is first filled by the live pipeline as it decided before the change: user_check
-refusing (so a quoted correction citing tool output went to the project DDD) and the
+The store is first filled by the live pipeline as it decided before the change: the
 third-party answer unknown (so every event citing tool output went under "Not injected").
 Then, with the new rules:
 
-- the dry run reports the unit to decide again and the events to move, calls no model and
-  leaves both stores and every workspace file byte-identical;
-- ``--apply`` backs up both stores and the files it touches first (verified), writes the
-  correction to EVOLUTION through the writer and withdraws its DDD copy (recorded),
-  moves the own-work event under its month without its taint mark, leaves the
-  third-party and unknown ones, never lowers a row count or removes a file, and a second
-  ``--apply`` changes nothing;
+- the dry run reports the events to move, calls no model and leaves both stores and every
+  workspace file byte-identical;
+- ``--apply`` backs up both stores and the files it touches first (verified), moves the
+  own-work event under its month without its taint mark, leaves the third-party and
+  unknown ones, never lowers a row count or removes a file, and a second ``--apply``
+  changes nothing (the rerouted corrections are the re-admission's,
+  tests/test_cdf_rerouted_corrections.py);
 - a backup that fails stops the run before any write.
 """
 from __future__ import annotations
@@ -66,14 +65,6 @@ def before(cdf_env, monkeypatch):
     old = pytest.MonkeyPatch()               # the pipeline as it decided before the change
     old.setattr(user_check, "grounds", lambda c, t, **_: user_check.Verdict(False, "old rule"))
     old.setattr(provenance, "lineage_third_party", lambda *a, **k: None)
-    _enqueue({"kind": "cognition", "type": "correction", "scope": "agent",
-              "title": "Read the current state before editing",
-              "what": "Before changing anything, read the current state instead of memory.",
-              "applicability": "Before any edit.", "evidence": [f"event:{user}", f"event:{own}"],
-              "user_quote": "改之前先看当前状态"})
-    _enqueue({"kind": "cognition", "type": "correction", "scope": "agent", "title": "An unquoted lesson",
-              "what": "Something the agent concluded on its own from the log.",
-              "applicability": "Sometimes.", "evidence": [f"event:{own}"]})
     _enqueue(_event("Chose the tab design", [f"event:{user}", f"event:{own}"]))
     _enqueue(_event("Read an outside page", [f"event:{user}", f"event:{web}"]))
     _enqueue(_event("Something of unknown origin", [f"event:{user}", f"event:{lost}"]))
@@ -81,7 +72,7 @@ def before(cdf_env, monkeypatch):
         rows = _drain(cdf_env)
     finally:
         old.undo()                            # the new rules from here on
-    assert [r["state"] for r in rows] == ["written"] * 5, [(r["state"], r["reason"]) for r in rows]
+    assert [r["state"] for r in rows] == ["written"] * 3, [(r["state"], r["reason"]) for r in rows]
     timeline = (cdf_env["workspace"] / ".context/TIMELINE.md").read_text(encoding="utf-8")
     assert timeline.count("taint:external") == 3 and not re.search(r"^## 2026-11$", timeline, re.M)
     asked: list[str] = []
@@ -123,8 +114,7 @@ def _sections(env) -> dict[str, str]:
 def test_the_dry_run_reports_and_writes_nothing(before):
     snapshot = _snapshot(before)
     report = _run(before, apply=False)
-    assert [u["title"] for u in report["units"]["redecide"]] == ["Read the current state before editing"]
-    assert {u["reason"] for u in report["units"]["skipped"]} == {"no_user_quote"}
+    assert "units" not in report                      # the rerouted corrections are not this script's
     assert [e["title"] for e in report["events"]["move"]] == ["2026-11-18 Chose the tab design"]
     assert sorted(e["reason"] for e in report["events"]["stay"]) == ["cannot_tell", "third_party"]
     assert _snapshot(before) == snapshot              # both stores and every file byte-identical
@@ -142,33 +132,18 @@ def test_apply_backs_up_first_is_idempotent_and_never_deletes(before):
     conn.commit()
     conn.close()
     files_before, counts_before = set(_snapshot(before)), _counts(before)
-    improvement = before["ddd"] / "IMPROVEMENT.md"
-    assert "Read the current state before editing" in improvement.read_text(encoding="utf-8")
     report = _run(before, apply=True)
 
     backup = Path(report["backup"]["dir"])
     for name in ("ingestion.db", "data.db"):
         with sqlite3.connect(backup / name) as conn:
             assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    assert {".context/TIMELINE.md", ".context/EVOLUTION.md",
-            "Projects/P/2-understanding/IMPROVEMENT.md"} <= set(report["backup"]["files"])
+    assert ".context/TIMELINE.md" in set(report["backup"]["files"])
     # the backed-up TIMELINE is the one before the move
     assert (backup / "files/.context/TIMELINE.md").read_text(encoding="utf-8").count("taint:external") == 3
 
-    (unit,) = report["units"]["redecide"]
-    assert unit["outcome"].startswith("written to EVOLUTION"), unit["outcome"]
-    assert before["asked"]                            # user_check was asked, with --apply only
-    evolution = (before["workspace"] / ".context/EVOLUTION.md").read_text(encoding="utf-8")
-    assert "Read the current state before editing" in evolution
-    assert "Read the current state before editing" not in improvement.read_text(encoding="utf-8")
+    assert before["asked"] == []                      # no model call
     from core.ingestion.store import connect_ro
-    from core.ingestion import withdrawn
-    conn = connect_ro()
-    try:
-        records = withdrawn.records(conn)
-    finally:
-        conn.close()
-    assert [(r.status, r.path) for r in records] == [("overridden", "Projects/P/2-understanding/IMPROVEMENT.md")]
 
     sections = _sections(before)
     assert "Chose the tab design" in sections["2026-11"] and "taint:external" not in sections["2026-11"]
@@ -199,7 +174,7 @@ def test_apply_backs_up_first_is_idempotent_and_never_deletes(before):
 
     snapshot, counts = _snapshot(before), _counts(before)
     again = _run(before, apply=True)
-    assert again["units"]["redecide"] == [] and again["events"]["move"] == []
+    assert again["events"]["move"] == []
     assert "backup" not in again                      # nothing to do: nothing written
     assert _snapshot(before) == snapshot and _counts(before) == counts
 

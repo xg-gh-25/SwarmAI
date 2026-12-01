@@ -266,6 +266,15 @@ def _with_relations(decision: UnitDecision, declared: dict[str, Any],
     return decision
 
 
+def _checked(decision: UnitDecision, user_check: dict[str, Any] | None) -> UnitDecision:
+    """*decision* carrying what user_check answered, when it was asked: the record says why
+    the unit rests on what it does, on every outcome past the check (a caller that records
+    the answer for good tells a "no" from a check that did not answer)."""
+    if user_check is not None:
+        decision.version_vector["user_check"] = user_check
+    return decision
+
+
 def _same_entry(decision: UnitDecision, entry: Any) -> UnitDecision:
     """*decision* naming the entry the unit is the same as: a reinforcement strengthens
     that entry, which may sit in another file than the unit's own destination (the
@@ -419,7 +428,7 @@ _SUPERSEDES_SOURCES: frozenset[str] = frozenset()
 
 
 def _check_overrides(unit, row, root, destination, corpus_project, resolved, home=None,
-                     basis=None, admitted_by=None):
+                     basis=None):
     """``overrides.check`` for a cognition unit that declares overrides,
     ``overrides.check_session_own`` for an event, else None. An unreadable store refuses
     every declaration (logged): nothing is retired on a guess."""
@@ -445,7 +454,7 @@ def _check_overrides(unit, row, root, destination, corpus_project, resolved, hom
                                declared=declared, new_root_ids=getattr(resolved, "root_ids", ()),
                                cited_external=bool(getattr(resolved, "cited_external", True)),
                                home=home, destination_store=getattr(destination, "store", None),
-                               basis=basis, admitted_by=admitted_by,
+                               basis=basis,
                                destination_path=getattr(destination, "relative_path", None))
     finally:
         conn.close()
@@ -762,55 +771,6 @@ def _home(unit: SourceUnit, destination: Any, project: str | None, subject: str 
     return home.model_copy(update={"rerouted_from": destination.store})
 
 
-def _repeat_opens(unit: Any, declared_rel: dict[str, Any], declared: Any, destination: Any,
-                  facts: Facts, row: Any) -> bool:
-    """Whether a correction about the agent that its evidence kept out of EVOLUTION goes
-    there anyway: it declares it repeats a recorded correction (one of
-    ``relations_v2.corrections``) that another conversation recorded, so the mistake has
-    now been made in two, and it cites nothing external. A first occurrence stays in the
-    General Brain; a repeat of this conversation's own entry is no second occurrence.
-    Who recorded the earlier entry is read from CDF's own records only: its inbox row
-    (a CDF entry) or the writer's baseline origin (a person's edit). An in-file marker
-    with no record, or an entry of unknown origin, is not a second occurrence."""
-    from . import relations_v2
-    earlier = declared_rel.get("repeats")
-    if not (isinstance(unit, CognitionUnit) and unit.type == "correction" and earlier is not None
-            and declared.store == "EVOLUTION" and destination.store != "EVOLUTION"
-            and not facts.cited_external and relations_v2.corrections([earlier])):
-        return False
-    from .units import cand_id
-    cand = cand_id(earlier.text)
-    if cand is None:
-        # no CDF unit id: it counts only when the writer's record says a person's own
-        # edit introduced it; an entry of unknown origin (a marker-less line anyone can
-        # write) is recorded as unknown and opens nothing
-        from .writer import ORIGIN_PERSON, baseline_origin
-        origin = baseline_origin(str(getattr(earlier, "anchor", "") or ""))
-        if origin != ORIGIN_PERSON:
-            logger.info("cdf: repeat of %s not counted: origin %s",
-                        getattr(earlier, "anchor", "?"), origin)
-        return origin == ORIGIN_PERSON
-    session = _get(row, "source_ref")
-    try:
-        from .store import connect_ro
-        conn = connect_ro()
-    except (OSError, sqlite3.Error):
-        return False                      # unknown whose it is: stays in the General Brain
-    try:
-        found = conn.execute("SELECT source_ref FROM ingestion_inbox WHERE id=?",
-                             (cand,)).fetchone()
-    except sqlite3.Error:
-        return False
-    finally:
-        conn.close()
-    if not found:
-        # a cand marker CDF has no record of is text in a file, not provenance
-        logger.info("cdf: repeat of %s not counted: origin unknown (no record of %s)",
-                    getattr(earlier, "anchor", "?"), cand)
-        return False
-    return not (session and found[0] == session)
-
-
 def _event_known(root: Path, event_key: str) -> bool:
     """Whether an event with *event_key* is already in TIMELINE or on its way there."""
     try:
@@ -922,7 +882,6 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         facts = replace(facts, confirmed=verdict.holds)
         if not verdict.holds:
             facts = replace(facts, user_words=False)
-    declared_destination = destination
     if not _admitted(destination.store, facts):
         destination = _home(unit, destination, corpus_project, subject,
                             cited_external=facts.cited_external)
@@ -965,7 +924,7 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         if not isinstance(unit, EventUnit):
             carried = withdrawn.carried_by(unit.model_dump(mode="json"), restated_by, entries)
         if carried is None:
-            return _decision(unit_id, "reject", "reject", "withdrawn", **done)
+            return _checked(_decision(unit_id, "reject", "reject", "withdrawn", **done), user_check)
 
     # the relations the producing agent declared (D1): code checks only that the id and
     # the first line name one entry; a declaration that does not stands for nothing
@@ -987,20 +946,13 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
             declared_rel[name] = entry
     if carried is not None:
         declared_rel["same"] = carried
-    admitted_by = None
-    if _repeat_opens(unit, declared_rel, declared_destination, destination, facts, row):
-        # the same mistake recorded in two conversations is a measurement: the repeat
-        # goes where the correction was declared for, read in every session
-        destination = declared_destination
-        done["destination"] = destination
-        admitted_by = "repeat"
     for name in ("same", "adds"):
         entry = declared_rel.get(name)
         if entry is None or not entry.section.startswith("withdrawn:"):
             continue
         if entry.section[len("withdrawn:"):] in withdrawn.REFUSING:
             # the same as (or more of) what the user took out: it stays out
-            return _decision(unit_id, "reject", "reject", "withdrawn", **done)
+            return _checked(_decision(unit_id, "reject", "reject", "withdrawn", **done), user_check)
         # the same as a closed or done entry is a recurrence: written again as new
         declared_rel.pop(name)
     if "same" not in declared_rel and isinstance(unit, CognitionUnit):
@@ -1028,13 +980,14 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         if isinstance(unit, CognitionUnit):
             support = reinforce_or_reject(declared_rel["same"].anchor, resolved, source_unit_id=unit_id)
             if support.reinforced:
-                return _same_entry(_with_relations(_decision(unit_id, "reinforce", "reinforce", "reinforced", **done),
-                                                   declared_rel, refused), declared_rel["same"])
-        return _same_entry(_with_relations(_decision(unit_id, "reject", "reject", "already_exists", **done),
-                                           declared_rel, refused), declared_rel["same"])
+                return _checked(_same_entry(_with_relations(
+                    _decision(unit_id, "reinforce", "reinforce", "reinforced", **done),
+                    declared_rel, refused), declared_rel["same"]), user_check)
+        return _checked(_same_entry(_with_relations(_decision(unit_id, "reject", "reject", "already_exists", **done),
+                                                    declared_rel, refused), declared_rel["same"]), user_check)
     # last before writing: a unit refused or already known never asks for a section
     if not _section_exists(root, destination):
-        return _decision(unit_id, "defer", "defer", "missing_section", **done)
+        return _checked(_decision(unit_id, "defer", "defer", "missing_section", **done), user_check)
     hints = _relation_hints(unit, str(_get(row, "source_v2", _get(row, "source", ""))))
     if "adds" in declared_rel:
         hints.append({"predicate": "derived_from", "object_anchor": declared_rel["adds"].anchor})
@@ -1043,7 +996,7 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     # session's for S7 (a session about one project does not retire another's entries)
     home = _resolve_project(root, declared) or session_home
     checked = _check_overrides(unit, row, root, destination, corpus_project, resolved, home,
-                               basis=facts.basis, admitted_by=admitted_by)
+                               basis=facts.basis)
     if checked is not None and checked.ask_user:
         _ask_user_about_targets(checked, unit, row)
     if checked is not None and checked.older:
@@ -1064,8 +1017,7 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     if checked is not None and checked.refused:
         result.version_vector["override_refused"] = checked.refused
     _with_relations(result, declared_rel, refused)
-    if user_check is not None:
-        result.version_vector["user_check"] = user_check
+    _checked(result, user_check)
     result.version_vector["relation_hints"] = hints
     # what the entry rests on: the trust the baseline registers it with, so a unit citing
     # it later is no stronger than it; only "external" is marked in the file
@@ -1073,8 +1025,6 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     fold = _fold_target(declared_rel.get("adds"), destination, facts.basis, checked)
     if fold:
         result.version_vector["fold"] = fold
-    if admitted_by:
-        result.version_vector["admitted_by"] = admitted_by
     if event_key:
         result.version_vector["event_key"] = event_key
     return result

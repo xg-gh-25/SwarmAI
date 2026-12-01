@@ -167,14 +167,14 @@ def _memory(cdf_env, *entries: str):
     return path
 
 
-def _check_global(cdf_env, ref, *, store, basis="user", admitted_by=None, path=None):
+def _check_global(cdf_env, ref, *, store, basis="user", path=None):
     from core.ingestion import overrides
     from core.ingestion.api import connect_rw
     conn = connect_rw()
     try:
         return overrides.check(conn, workspace=cdf_env["workspace"], project=None, source="S7",
                                declared=[ref], new_root_ids=(), cited_external=False, home=None,
-                               destination_store=store, basis=basis, admitted_by=admitted_by,
+                               destination_store=store, basis=basis,
                                destination_path=path)
     finally:
         conn.close()
@@ -189,13 +189,11 @@ def _set_basis(cand: str, basis: str):
     conn.close()
 
 
-def test_an_inferred_or_repeat_admitted_unit_cannot_retire_an_every_turn_entry(cdf_env):
+def test_an_inferred_unit_cannot_retire_an_every_turn_entry(cdf_env):
     path = _evolution(cdf_env, _HANDBACK)
     ref = _ref(cdf_env, path, "Deferred Hive")
     inferred = _check_global(cdf_env, ref, store="EVOLUTION", basis="inferred")
-    repeat = _check_global(cdf_env, ref, store="EVOLUTION", basis="user", admitted_by="repeat")
     assert (inferred.targets, inferred.refused[0]["reason"]) == ([], "every_turn_basis")
-    assert (repeat.targets, repeat.refused[0]["reason"]) == ([], "every_turn_basis")
 
 
 def test_an_every_turn_entry_is_retired_only_from_its_own_file(cdf_env):

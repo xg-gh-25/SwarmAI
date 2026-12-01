@@ -321,8 +321,8 @@ def _repeated(conn: sqlite3.Connection, item: dict) -> Optional[str]:
     """The anchor of the earlier correction CDF recorded this chat correction as repeating
     (``version_vector.repeats``: declared by the agent that held the conversation, resolved
     by CDF to one entry), when that one came from another conversation and was written on
-    an earlier day; None otherwise. The same reading as ``pipeline_v2._repeat_opens``: a
-    repeat of this conversation's own entry is no second occurrence."""
+    an earlier day; None otherwise. A repeat of this conversation's own entry is no second
+    occurrence (the earlier entry's inbox ``source_ref`` is this conversation's)."""
     anchor = item.get("repeats")
     if item.get("mode") != "chat" or not anchor:
         return None

@@ -90,10 +90,13 @@ def _target_basis(conn: sqlite3.Connection, cand: str) -> str:
 
 
 def _ddd_target_basis(conn: sqlite3.Connection, cand: str) -> str | None:
-    """The basis a project DDD target was recorded with, as ``policies()`` reads it: no
-    record is no policy (None; an entry written before bases were recorded is not the
-    person's, and an inference may still retire it); a store that cannot be read counts as
-    ``user``: an entry is never retired on a guess about what it rested on."""
+    """The basis a project DDD target was recorded with, read from ``unit_basis`` as
+    ``policies()`` reads it: no record is no policy (None; an entry written before bases
+    were recorded is not the person's, and an inference may still retire it); a store that
+    cannot be read counts as ``user``: an entry is never retired on a guess about what it
+    rested on. A copy the router moved out of EVOLUTION / MEMORY, which ``policies()`` never
+    delivers (``basis_rejudge.rerouted_self``), keeps its basis here on purpose: resting on
+    the person's words, it is retired only by their words too."""
     try:
         row = conn.execute("SELECT basis FROM unit_basis WHERE unit_id=?", (f"{cand}.unit",)).fetchone()
     except sqlite3.Error:
@@ -102,14 +105,14 @@ def _ddd_target_basis(conn: sqlite3.Connection, cand: str) -> str | None:
 
 
 def _global_refusal(kind: str, entry, *, store: str | None, path: str | None,
-                    basis: str | None, admitted_by: str | None) -> str | None:
+                    basis: str | None) -> str | None:
     """Why a unit may not retire this every-turn or General Brain *entry*, or None.
 
     An every-turn entry leaves only for a unit going to the same file that itself passed
     that file's floor. A General Brain entry leaves for a unit going to its own document
     (the same subject, as a DDD entry leaves for its project) or for one going up into
     MEMORY / EVOLUTION over that floor."""
-    up = basis in _EVERY_TURN_BASIS and admitted_by != "repeat"
+    up = basis in _EVERY_TURN_BASIS
     if kind == "every_turn":
         if store != EVERY_TURN_TARGETS.get(entry.path):
             return "every_turn_floor"
@@ -162,8 +165,7 @@ def _cdf_anchor(workspace: Path, path: str, cand: str) -> str | None:
 # Brain (``relations_v2.general_brain_files``). STEERING / USER / TOOLS are the user's own.
 EVERY_TURN_TARGETS = {".context/MEMORY.md": "MEMORY", ".context/EVOLUTION.md": "EVOLUTION"}
 # What a unit must rest on to take an entry out of the files read in every turn: the same
-# floor as writing one there (design 2026-10-30-cdf-agent-decides §2 K1). A correction let
-# into EVOLUTION as a repeat (``admitted_by="repeat"``) rests on neither.
+# floor as writing one there (design 2026-10-30-cdf-agent-decides §2 K1).
 _EVERY_TURN_BASIS = frozenset({"user", "measured"})
 
 
@@ -206,7 +208,7 @@ def _said_later(conn: sqlite3.Connection, out: Checked, ref: str, entry_text: st
 def check(conn: sqlite3.Connection, *, workspace: Path, project: str | None, source: str,
           declared, new_root_ids, cited_external: bool = True,
           home: str | None = None, destination_store: str | None = None,
-          basis: str | None = None, admitted_by: str | None = None,
+          basis: str | None = None,
           destination_path: str | None = None) -> Checked:
     """The anchors a unit's declared overrides may retire (see module doc).
     *cited_external*: the unit's own evidence includes external content (a web page, a
@@ -218,8 +220,7 @@ def check(conn: sqlite3.Connection, *, workspace: Path, project: str | None, sou
 
     A declaration naming an entry of MEMORY, EVOLUTION or the General Brain belongs to no
     project: it needs no project or home, but ``_global_refusal`` (*destination_store* and
-    *destination_path*: where the new unit goes; *basis*: what it rests on, ``Facts.basis``;
-    *admitted_by*: "repeat" for a correction let into EVOLUTION as a repeat), the marker
+    *destination_path*: where the new unit goes; *basis*: what it rests on, ``Facts.basis``), the marker
     and said-later rules, and, for a target that rests on the user's words, a unit that
     does too plus the isolated user check (``Checked.ask_user``; design
     2026-11-02-knowledge-reaches-judgment ②: without this the every-turn files were only
@@ -263,7 +264,7 @@ def check(conn: sqlite3.Connection, *, workspace: Path, project: str | None, sou
             continue
         entry, kind = hits[0]
         why = _global_refusal(kind, entry, store=destination_store, path=destination_path,
-                              basis=basis, admitted_by=admitted_by)
+                              basis=basis)
         if why is not None:
             if project:
                 local.append((ref, uid, head))      # the same text may be a DDD entry too

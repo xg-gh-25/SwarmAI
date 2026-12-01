@@ -129,7 +129,7 @@ routers/workspace_api.py:create_file._create  # exempt: non-governed paths only:
 routers/workspace_api.py:delete_folder._delete  # exempt: non-governed paths only; a dir with governed descendants is refused by forbid_dir_op
 routers/workspace_api.py:put_workspace_file._write  # exempt: non-governed paths only; governed files go through apply_user_edit before this
 routers/workspace_api.py:rename_item._rename  # exempt: non-governed paths only; governed trees go through move_tree
-scripts/cdf_backfill_user_words_timeline.py:run  # exempt: one-time CDF repair; writes through the CDF writer, governed_edit.withdraw and apply_user_edit after a verified backup
+scripts/cdf_backfill_user_words_timeline.py:run  # exempt: one-time CDF repair; moves TIMELINE events through apply_user_edit after a verified backup
 scripts/cdf_backfill_user_words_timeline.py:take_backups  # exempt: copies the files it will touch into <data dir>/backups before any write (SHA-256 compared)
 scripts/cdf_relink_skipped.py:run  # exempt: one-time CDF repair; records relations through the CDF writer
 scripts/clean_daily_activity.py:main  # exempt: DailyActivity cleanup tool (working memory)
@@ -148,6 +148,8 @@ scripts/probe_knowledge.py:_mount_holds  # exempt: probe writes into its own tem
 scripts/probe_memory.py:_inject_holds  # exempt: probe writes into its own temp workspace
 scripts/probe_recall.py:_archive_holds  # exempt: probe writes into its own temp workspace
 scripts/probe_recall.py:_seed_projects  # exempt: probe writes into its own temp workspace
+scripts/readmit_rerouted_corrections.py:_relations  # exempt: the session review's relation turn (s7_review._relations); its only file write removes the turn's own CLI conversation
+scripts/readmit_rerouted_corrections.py:run  # exempt: one-time CDF repair; writes through run_unit_v2 and the CDF writer after a verified backup
 scripts/recall_replay.py:cmd_replay  # exempt: replay output dir
 scripts/recall_replay.py:cmd_sample  # exempt: replay output dir
 scripts/recall_replay.py:cmd_score  # exempt: replay output dir

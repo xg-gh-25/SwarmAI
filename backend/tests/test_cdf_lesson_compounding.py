@@ -5,10 +5,10 @@ Questions:
   (same / adds / repeats), and a Library document CDF never wrote into not?
 - are the corrections the General Brain keeps among the corrections a new correction is
   shown (``relations_v2.corrections``)?
-- does a correction about the agent that repeats a recorded correction go to EVOLUTION
-  even without the user's words (two conversations with the same mistake are a
-  measurement), and only then: not a correction declaring nothing, not one citing external
-  content, not one about the world?
+- does a correction about the agent that repeats a correction another conversation
+  recorded stay out of EVOLUTION without the person's words (design
+  2026-12-02-correction-loop-gaps §3.2: the repeat door never fired and was removed), its
+  repeat still recorded for the class view?
 """
 from __future__ import annotations
 
@@ -71,7 +71,8 @@ def _repeat(ws, **over):
 @pytest.fixture
 def inbox(tmp_path, monkeypatch):
     """The CDF store's inbox, holding the earlier correction's candidate from another
-    session (the test sets source_ref): what _repeat_opens reads."""
+    session (the test sets source_ref): the record the removed repeat door read to call
+    the mistake a second occurrence."""
     import sqlite3
     from core.ingestion import store
     db = tmp_path / "ingestion.db"
@@ -86,31 +87,17 @@ def inbox(tmp_path, monkeypatch):
     return set_ref
 
 
-def test_a_repeated_correction_goes_to_evolution(tmp_path, inbox):
+def test_repeat_no_longer_opens_evolution(tmp_path, inbox):
+    """A repeat of a correction another conversation recorded, without the person's words,
+    stays in the General Brain like any agent correction; the repeat is still recorded."""
     ws = _ws(tmp_path)
     _general(ws)
     earlier = _earlier(ws)
     got = _repeat(ws, repeats=earlier.shown())
     assert got.decision == "write", got
-    assert (got.destination.store, got.destination.section) == ("EVOLUTION", "Corrections Captured")
-    assert got.version_vector["repeats"] == earlier.anchor
-    assert got.version_vector["admitted_by"] == "repeat"
-
-
-def test_only_a_repeat_opens_evolution(tmp_path, inbox):
-    from core.ingestion.pipeline_v2 import run_unit_v2
-    ws = _ws(tmp_path)
-    _general(ws)
-    earlier = _earlier(ws)
-    assert _repeat(ws).destination.relative_path == GENERAL
-    external = run_unit_v2(_row(_cog(scope="agent", type="correction", user_quote=None,
-                                     title="Grepped only production code", what="Again.",
-                                     repeats=earlier.shown()), cited_external=True), ws)
-    assert external.destination.store != "EVOLUTION"
-    world = run_unit_v2(_row(_cog(scope="world", type="correction", user_quote=None,
-                                  title="Grepped only production code", what="Again.",
-                                  repeats=earlier.shown())), ws)
-    assert world.destination.store not in ("EVOLUTION", "MEMORY")
+    assert got.destination.store != "EVOLUTION" and got.destination.relative_path == GENERAL
+    assert "admitted_by" not in got.version_vector
+    assert got.version_vector["repeats"] == earlier.anchor         # the class view counts it
 
 
 def test_the_review_is_told_what_is_no_lesson_and_no_reference():
@@ -124,23 +111,6 @@ def test_the_review_is_told_what_is_no_lesson_and_no_reference():
                  "Commit hashes, run ids, version numbers of a document and approval dates"):
         assert rule in prompt, rule
     assert "is a reference" not in prompt
-
-
-def test_a_repeat_of_this_conversations_own_correction_stays_in_the_general_brain(tmp_path, inbox):
-    """The earlier correction's candidate came from this session (source_ref "s", the
-    row's): the same mistake once, recorded twice, is no second occurrence. An unreadable
-    store keeps it in the General Brain too."""
-    from core.ingestion import store
-    ws = _ws(tmp_path)
-    _general(ws)
-    earlier = _earlier(ws)
-    inbox("s")
-    assert _repeat(ws, repeats=earlier.shown()).destination.relative_path == GENERAL
-
-    def unreadable():
-        raise FileNotFoundError("no store")
-    store.connect_ro = unreadable
-    assert _repeat(ws, repeats=earlier.shown()).destination.relative_path == GENERAL
 
 
 def test_the_general_brain_is_a_main_cognition_file(tmp_path, monkeypatch):

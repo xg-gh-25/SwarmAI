@@ -17,7 +17,9 @@ Brain is and what the person requires of it is read here, at the moment it is re
 - ``policies(project_dir)``: the Brain's standing requirements, the entries of its four
   main files (PRODUCT, TECH, IMPROVEMENT, PROJECT) that CDF recorded as resting on the
   person's words (``unit_basis`` = ``user`` in ``ingestion.db``, looked up by the entry's
-  own ``<!-- cand:… -->`` marker). Each whole (its text without comments, on one line),
+  own ``<!-- cand:… -->`` marker). An entry whose unit the router moved out of EVOLUTION
+  or MEMORY (``basis_rejudge.rerouted_self``: a lesson about the agent or the world, whose
+  home is that file) is no policy, whatever its basis. Each whole (its text without comments, on one line),
   with the file and line it starts at, in file then line order. An entry with no marker,
   or no record, or another basis is no policy: the store decides, never a comment in the
   file. A policy CDF overrides, or the person withdraws, leaves its main file and so leaves
@@ -131,8 +133,9 @@ def _warn_once(kind: str, exc: BaseException) -> None:
 
 
 def _user_ids(ids: list[str]) -> set[str]:
-    """Of *ids* (CDF unit ids), those ``unit_basis`` records as ``user``: one query. Empty
-    when there is no store, or it cannot be read (logged once)."""
+    """Of *ids* (CDF unit ids), those ``unit_basis`` records as ``user``, less those the
+    router moved out of EVOLUTION or MEMORY (``basis_rejudge.rerouted_self``). Empty when
+    there is no store, or it cannot be read (logged once)."""
     if not ids:
         return set()
     from core.ingestion.store import connect_ro
@@ -143,16 +146,20 @@ def _user_ids(ids: list[str]) -> set[str]:
     except (OSError, sqlite3.Error) as exc:
         _warn_once("connect", exc)
         return set()
+    from core.ingestion.basis_rejudge import rerouted_self
     try:
         rows = conn.execute("SELECT unit_id FROM unit_basis WHERE basis='user' "
                             "AND unit_id IN (SELECT value FROM json_each(?))",
                             (json.dumps(sorted(set(ids))),)).fetchall()
+        user = {str(r[0]) for r in rows}
+        # a lesson the router moved out of EVOLUTION / MEMORY has its home there, never here
+        user -= rerouted_self(conn, user)
     except sqlite3.Error as exc:
         _warn_once("query", exc)
         return set()
     finally:
         conn.close()
-    return {str(r[0]) for r in rows}
+    return user
 
 
 def _entry_text(raw: str) -> str:

@@ -16,7 +16,8 @@ found verbatim in a person's message it cites (a user-trust ``event:``), and
   otherwise the basis its other facts give (``pipeline_v2.Facts.basis``: external when it
   cites external content, else measured or inferred). What cannot be checked (no candidate
   record left, no person's message, a payload no longer valid, a text longer than the check
-  reads) is not ``user``. Each unit
+  reads) is not ``user``. A unit the router moved out of EVOLUTION or MEMORY
+  (``rerouted_self``) is no target. Each unit
   is asked at most once: the outcome is a ``basis_rejudge`` row, and a unit with one is
   never asked again. A call that did not answer (``Verdict.reason`` "check failed: …": the
   model unreachable, a timeout), or a session store that could not be read
@@ -30,7 +31,17 @@ found verbatim in a person's message it cites (a user-trust ``event:``), and
   its own admission floor decides its basis) asks ``grounds`` about the entry's own text
   with the person's messages the unit cites; when it holds the entry rests on ``user``.
   The entry is neither replaced nor retired. A real but unrelated quote paired with a
-  planted entry does not hold, so the planted entry stays what it was.
+  planted entry does not hold, so the planted entry stays what it was. A rerouted entry
+  (``rerouted_self``) is never raised.
+- ``rerouted_self(conn, unit_ids)``: the units whose decision records that the router moved
+  them out of EVOLUTION or MEMORY into a project's DDD or the General Brain
+  (``pipeline_v2._home`` stamps ``destination.rerouted_from`` with the store the producing
+  agent declared). Their producer declared a lesson about the agent or the world, not a
+  requirement of the Brain: the lesson's home is EVOLUTION / MEMORY (re-admitted there by
+  ``scripts/readmit_rerouted_corrections.py`` when the person's words hold), so the DDD
+  copy is never raised to ``user`` here and is never a policy (``project_agent_ddd``). The
+  fact is read from the router's record, never from the ``rerouted_from:`` text the writer
+  puts in the entry's marker: a file's text is not provenance.
 
 Only ``unit_basis`` and ``basis_rejudge`` are written, in one transaction that first checks
 the basis is still the one read before the ask (the judge may raise it meanwhile); no file
@@ -70,6 +81,9 @@ CREATE INDEX IF NOT EXISTS ix_basis_rejudge_unit ON basis_rejudge(unit_id);
 #: calls in a row that did not answer before the pass stops (the model is unreachable)
 MAX_FAILED_IN_A_ROW = 3
 _FAILED = "check failed"
+#: the every-turn files whose units are lessons about the agent or the world
+#: (pipeline_v2.AGENT_SELF_STORES): one rerouted out of them is no Brain policy
+SELF_STORES = ("EVOLUTION", "MEMORY")
 _COMMENT = re.compile(r"<!--.*?-->", re.S)
 
 
@@ -82,6 +96,20 @@ def entry_claim(text: str) -> str:
 
 def ensure_table(conn: sqlite3.Connection) -> None:
     conn.executescript(TABLE_DDL)
+
+
+def rerouted_self(conn: sqlite3.Connection, unit_ids) -> set[str]:
+    """Of *unit_ids*, those whose decision records the router moved them out of EVOLUTION or
+    MEMORY (module doc); one query. A destination that is no valid JSON names nothing."""
+    ids = sorted({str(u) for u in unit_ids or ()})
+    if not ids:
+        return set()
+    rows = conn.execute(
+        "SELECT unit_id FROM ingestion_units WHERE unit_id IN (SELECT value FROM json_each(?)) "
+        "AND COALESCE(CASE WHEN json_valid(destination) THEN "
+        "json_extract(destination,'$.rerouted_from') END, rerouted_from) IN (?,?)",
+        (json.dumps(ids), *SELF_STORES)).fetchall()
+    return {str(r[0]) for r in rows}
 
 
 def _now() -> str:
@@ -185,7 +213,7 @@ def _judge(conn: sqlite3.Connection, unit_id: str, text: str) -> Outcome | None:
     from . import user_check
     from .contracts_v2 import SOURCE_UNIT
     from .pipeline_v2 import _facts, _resolved, read_user_texts
-    if _judged(conn, unit_id):
+    if _judged(conn, unit_id) or rerouted_self(conn, [unit_id]):
         return None
     before = _basis(conn, unit_id)
     cand = unit_id[:-len(".unit")] if unit_id.endswith(".unit") else unit_id
@@ -283,13 +311,14 @@ def raise_restated(entry: Any, unit: Any, row: Any, by_unit: str) -> bool:
         conn = connect_ro()
         try:
             before = _basis(conn, unit_id)
+            rerouted = bool(rerouted_self(conn, [unit_id]))
         finally:
             conn.close()
     except (OSError, sqlite3.Error):
         logger.warning("cdf: restated entry %s not raised (store unreadable)", unit_id, exc_info=True)
         return False
     claim = entry_claim(entry.text)
-    if before == "user" or len(claim) > user_check.MAX_CLAIM_CHARS:
+    if before == "user" or rerouted or len(claim) > user_check.MAX_CLAIM_CHARS:
         return False
     texts = read_user_texts(unit, row)
     if texts is None:

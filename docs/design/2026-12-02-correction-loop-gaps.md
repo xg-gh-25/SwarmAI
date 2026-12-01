@@ -2,7 +2,7 @@
 title: The correction loop — what the repeat number measures, and what to fix
 created: 2026-12-02
 updated: 2026-12-02
-status: r3 (XG 2026-12-02: settled; P1 dispatched, P2 waits for the person-words run)
+status: r4 (XG 2026-12-02: settled; P1 landed; P2 implemented, § 3.5; P2b runs on the person's machine)
 tags: [cdf, evolution, north-star, governance]
 ---
 
@@ -190,6 +190,30 @@ SwarmAI entries. Two consequences:
   policy set (for example: an entry whose unit was rerouted from EVOLUTION is not a policy), so
   each lesson has one home that every session reads.
 
+### 3.5 P2 as implemented (read against the landed person-words code)
+
+- **One home.** The fact is the router's own record: `pipeline_v2._home` stamps
+  `destination.rerouted_from` (the store the producing agent declared) on every rerouted
+  decision, in `ingestion_units.destination`, since 2026-10-30 (the legacy `rerouted_from`
+  column is the fallback). `basis_rejudge.rerouted_self` reads it for EVOLUTION / MEMORY;
+  G1 (`_judge`) and G2 (`raise_restated`) skip such a unit before any model call, and
+  `project_agent_ddd.policies` leaves it out whatever its basis, so a basis raised before
+  this landed cannot make it a policy either. The `rerouted_from:` text in the entry's
+  marker is not used: a file's text is not provenance. Reroutes from STEERING / USER /
+  TOOLS keep today's rule: those are the person's standing requests.
+- **Re-admission.** Only the session review's second turn declares `same` / `adds`
+  (`extract_llm._NOT_EXTRACTED`); `run_unit_v2` only checks declarations. So
+  `scripts/readmit_rerouted_corrections.py` sends `s7_review.relation_prompt` in a fresh
+  conversation, shown the entries of the file the unit is declared for and never its own
+  copy, keeps `same` / `adds` only (no `overrides`, no `repeats`), and decides the unit with
+  `run_unit_v2` on a new candidate carrying the original inbox row. It writes only an
+  EVOLUTION / MEMORY decision; a check that did not answer records nothing.
+- **One door.** The unit part of `scripts/cdf_backfill_user_words_timeline.py` (B1), which
+  re-decided the same rows and withdrew their DDD copies, is removed; its TIMELINE part
+  stays, and units it decided are skipped by the re-admission.
+- **The repeat door.** `_repeat_opens` and the `admitted_by` argument of `overrides.check`
+  are gone; `health` C5 still reads `admitted_by` on stored decisions.
+
 ## 4. Open tabs and new corrections: deferred
 
 The mechanism is real. The system prompt reaches the CLI once, at `SessionUnit._spawn`, and an
@@ -260,6 +284,7 @@ P1 goes out now and P2 when that run has landed. P2b runs here because only this
 
 ## Changelog
 
+- r4: P2 implemented (§ 3.5).
 - r3 (2026-12-02): settled by XG. Adds § 3.4, the overlap with the person-words design; P2 waits
   for that implementation.
 

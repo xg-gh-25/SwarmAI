@@ -1,12 +1,9 @@
 """Who wrote an earlier entry is read from CDF's own records, never from a marker.
 
-Before: an earlier correction without a ``cand:`` marker counted as written by another
-conversation or by the person (a "repeat" that opens EVOLUTION), a marker CDF had no
-record of counted too, and every baseline entry without a CDF unit id was registered as
-the user's own words (raising the strength of whatever cited it). Markers are comments
-in files an agent can write. Now an earlier entry counts only with a CDF inbox record or
-the writer's record that a person's edit introduced it; unknown origin is recorded as
-``unknown`` and raises nothing.
+Before: every baseline entry without a CDF unit id was registered as the user's own words
+(raising the strength of whatever cited it). Markers are comments in files an agent can
+write. Now an entry counts as a person's only with the writer's record that a person's
+edit introduced it; unknown origin is recorded as ``unknown`` and raises nothing.
 """
 from __future__ import annotations
 
@@ -15,23 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_cdf_lesson_compounding import GENERAL, _earlier, _general, _repeat, inbox  # noqa: F401
-from tests.test_cdf_refactor import _ws, user_check_agrees  # noqa: F401
 
 PLAIN = ("- [correction] **Called a constant dead after grepping only production code** "
          "a test imported it.")
-
-
-def _plain_general(ws: Path) -> None:
-    """The earlier correction written without a CDF unit id (by hand, or by a command)."""
-    _general(ws)
-    path = ws / GENERAL
-    text = path.read_text(encoding="utf-8")
-    text = text.replace(" <!-- cand:cand-111111111111111111111111.unit -->", "")
-    # another entry CDF wrote keeps the document one CDF writes into (the pool's rule)
-    text += ("- [correction] **Pushed without running the build** the release broke. "
-             "<!-- cand:cand-333333333333333333333333.unit -->\n")
-    path.write_text(text, encoding="utf-8")
 
 
 @pytest.fixture
@@ -48,40 +31,6 @@ def manifest(tmp_path, monkeypatch):
             {"section": section, "identity": identity, "byte_hash": "0" * 64,
              "origin": origin, "trust": "user"}]}}}), encoding="utf-8")
     return record
-
-
-def test_unknown_origin_does_not_open_evolution(tmp_path, inbox, manifest):
-    ws = _ws(tmp_path)
-    _plain_general(ws)
-    earlier = _earlier(ws)
-    assert "cand:" not in earlier.text
-    got = _repeat(ws, repeats=earlier.shown())
-    assert got.destination.relative_path == GENERAL, got        # no record: not a repeat
-    manifest(earlier.anchor, "unknown")
-    assert _repeat(ws, repeats=earlier.shown()).destination.relative_path == GENERAL
-
-
-def test_a_person_source_counts(tmp_path, inbox, manifest):
-    ws = _ws(tmp_path)
-    _plain_general(ws)
-    earlier = _earlier(ws)
-    manifest(earlier.anchor, "person")
-    got = _repeat(ws, repeats=earlier.shown())
-    assert got.destination.store == "EVOLUTION", got
-    assert got.version_vector["admitted_by"] == "repeat"
-
-
-def test_a_marker_cdf_has_no_record_of_does_not_count(tmp_path, inbox):
-    ws = _ws(tmp_path)
-    _general(ws)
-    earlier = _earlier(ws)
-    import sqlite3
-    from core.ingestion import store
-    with store.connect_ro() as conn:                  # the fixture's db, read-only
-        db = conn.execute("PRAGMA database_list").fetchone()[2]
-    with sqlite3.connect(db) as conn:
-        conn.execute("DELETE FROM ingestion_inbox")
-    assert _repeat(ws, repeats=earlier.shown()).destination.relative_path == GENERAL
 
 
 def test_baseline_records_origin_and_trusts_only_a_person(tmp_path, monkeypatch):
