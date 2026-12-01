@@ -33,7 +33,19 @@ import { brainsWithPinnedQuery } from '../../services/ddd';
 import { attentionService } from '../../services/attention';
 import { workspaceLocationsService } from '../../services/workspace';
 import { inboxService, type LaneName, type SendsFilter } from '../../services/inbox';
-import { botsService } from '../../services/bots';
+
+/** The Bots service loads on demand, with the Bots page that uses it (its own chunk): the
+ *  first bundle carries only this import (desktop/scripts/check-bundle-size.mjs). Loaded
+ *  once and kept (a load that failed is tried again on the next read). */
+type BotsService = typeof import('../../services/bots')['botsService'];
+let botsLoad: Promise<BotsService> | null = null;
+const bots = (): Promise<BotsService> => {
+  botsLoad ??= import('../../services/bots').then((m) => m.botsService, (err: unknown) => {
+    botsLoad = null;
+    throw err;
+  });
+  return botsLoad;
+};
 
 /** A JSON GET whose body is the data (typed by the overlay that reads it). */
 const getJson = <T,>(url: string) => async (): Promise<T> => (await api.get<T>(url)).data;
@@ -237,12 +249,12 @@ export const overlayQuery = {
   /** The Bots page: the list, and one Bot's page (design 2026-11-27-bots §9). */
   botsList: () => ({
     queryKey: ['overlay', 'bots', 'list'] as const,
-    queryFn: () => botsService.list(),
+    queryFn: async () => (await bots()).list(),
     staleTime: OVERLAY_STALE_MS,
   }),
   botDetail: (id: string) => ({
     queryKey: ['overlay', 'bots', 'detail', id] as const,
-    queryFn: () => botsService.detail(id),
+    queryFn: async () => (await bots()).detail(id),
     staleTime: OVERLAY_STALE_MS,
   }),
   /** The templates a Bot can be added from, and a draft's enable form (design
@@ -250,12 +262,12 @@ export const overlayQuery = {
    *  change while it waits). */
   botTemplates: () => ({
     queryKey: ['overlay', 'bots', 'templates'] as const,
-    queryFn: () => botsService.templates(),
+    queryFn: async () => (await bots()).templates(),
     staleTime: 0,
   }),
   botDraft: (id: string) => ({
     queryKey: ['overlay', 'bots', 'draft', id] as const,
-    queryFn: () => botsService.draft(id),
+    queryFn: async () => (await bots()).draft(id),
     staleTime: 0,
   }),
   /** The Inputs page's "used by" (design 2026-12-01-bots-entry §3). Under 'inbox': a source
@@ -263,7 +275,7 @@ export const overlayQuery = {
    *  away from its settings changes it too). */
   botInputs: () => ({
     queryKey: ['overlay', 'inbox', 'bot-inputs'] as const,
-    queryFn: () => botsService.inputs(),
+    queryFn: async () => (await bots()).inputs(),
     staleTime: 0,
   }),
   needsYou: () => ({

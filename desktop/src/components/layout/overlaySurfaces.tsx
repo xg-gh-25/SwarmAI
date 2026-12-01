@@ -55,13 +55,19 @@ function SettingsSurface() {
   return <SettingsPage initialTab={settingsTab} />;
 }
 
-/** Bots surface content — takes the deep-link Bot and tab from LayoutContext (botsTarget,
- *  set by the swarm:open-bot event before openOverlay('bots')) once, when it opens, and
- *  clears it so the next open from the nav starts on the Inbox Bot again. */
-export function BotsSurface(props: { close: () => void; onDispatch: DispatchPrompt }) {
+/** Bots surface content — takes the Bot, page and item to open from LayoutContext
+ *  (botsTarget, set by the swarm:open-bot event before openOverlay('bots')) and clears it,
+ *  so the next open from the nav starts on the Inbox Bot again. A target that comes while
+ *  Bots is already open (a swarmai:// link clicked again) is taken too: each one is a new
+ *  object, which BotsContent follows. */
+export function BotsSurface(props: { close: () => void; onDispatch?: DispatchPrompt }) {
   const { botsTarget, setBotsTarget } = useLayout();
-  const [target] = useState(botsTarget);
-  useEffect(() => { if (target) setBotsTarget(undefined); }, [target, setBotsTarget]);
+  const [target, setTarget] = useState(botsTarget);
+  useEffect(() => {
+    if (!botsTarget) return;
+    setTarget(botsTarget);
+    setBotsTarget(undefined);
+  }, [botsTarget, setBotsTarget]);
   return <BotsContent {...props} target={target} />;
 }
 
@@ -221,7 +227,9 @@ registerOverlay({
 registerOverlay({
   id: 'bots',
   render: ({ close, dispatchPrompt }) => (
-    <BotsSurface close={close} onDispatch={dispatchPrompt ?? (() => false)} />
+    // no chat to put a prompt in (the bridge is not mounted): undefined, and the Add
+    // page's "build one in chat" says to open a chat first
+    <BotsSurface close={close} onDispatch={dispatchPrompt} />
   ),
 });
 

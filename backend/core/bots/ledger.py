@@ -22,10 +22,11 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   ``{measure: number | null}``, ``cursors`` ``{input: cursor}`` (kept from a wake that did
   not fail, or that failed only on ``input_errors``), ``dm`` — the wake's one message to the person
   (``executor.send_wake_message``): ``{built, delivered, why, result, threads, told,
-  digest, reminders?}`` with ``told`` ``{thread: facts sha}`` (each thread it told, and the facts it
-  told it with), ``digest`` ``{kind: morning | update, day, threads}`` or null and
-  ``reminders`` the open loops whose reminder line it held in full (their ``remind``
-  records follow its outcome),
+  digest, reminders?, report_week?, report_snapshot?}`` with ``told`` ``{thread: facts sha}``
+  (each thread it told, and the facts it told it with), ``digest`` ``{kind: morning |
+  update, day, threads}`` or null, ``reminders`` the open loops whose reminder line it held
+  in full (their ``remind`` records follow its outcome), and, when it carried the week's
+  report whole, the week and the table it carried (``report.history``),
   ``input_errors`` ``{input: error type}`` (an input whose ``pending`` failed: the wake is
   ``failed``, and only the inputs it read have a cursor in it, which is kept),
   ``ran_at`` (the place it ran: ``local``, or the machine of a Bot whose home is another
@@ -67,11 +68,24 @@ digest sees) is parsed whole again. A torn last line waits until it is whole. Th
 are shared between readers: they are read, never changed (a reader that needs another
 shape copies). ``summary`` is cached the same way, per file state and *since*, and
 returns its own copy of every list and mapping in it. Both are thread-safe. Only the
-``MAX_CACHED`` most recently read Bots are kept: a year of busy wakes parses to well over
-a hundred megabytes.
+``MAX_CACHED`` most recently read Bots are kept.
+
+**What the cache keeps of an old wake.** A wake older than the newest ``LAST_WAKES`` (the
+page shows those whole) is kept without the fields no reader of an old wake reads
+(``OLD_WAKE_DROPPED``: its research context, where research ran, measure notes, loops,
+Brains, notes), with only each thread's ``ask_kind`` of its facts (the permission
+ladder's ``draft_ask_kinds``) and without the cursors a later wake supersedes (the summary
+keeps the newest cursor of each input); its short repeated strings and its trigger are
+kept once. Every record
+after the oldest of the newest ``LAST_WAKES`` wakes, and every record that is not a wake,
+is kept whole. A busy Bot's year (``scripts/bench_bot_ledger.py``) then takes well under
+half the memory, at the same read speed; ``tests/test_bots_l_ledger.py`` holds every
+reader (summary, weekly report, ladder, loops, the Host's reminders, waiting proposals) to
+the same answers from the cache as from the whole file. A new reader of an old wake's
+field drops it from ``OLD_WAKE_DROPPED`` first.
 
 Public: ``VERSION``, ``ledger_path``, ``append_record``, ``read_ledger``, ``summary``,
-``snapshot``, ``summary_for``, ``FAILURE_STREAK``.
+``snapshot``, ``derived``, ``summary_for``, ``FAILURE_STREAK``, ``OLD_WAKE_DROPPED``.
 """
 from __future__ import annotations
 
@@ -79,10 +93,11 @@ import hashlib
 import json
 import logging
 import os
+import sys
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -121,12 +136,95 @@ _TAIL_CHECK = 4096
 
 
 class _Cached:
-    __slots__ = ("dev", "ino", "offset", "check", "records", "generation")
+    __slots__ = ("dev", "ino", "offset", "check", "records", "generation", "slim_upto")
 
     def __init__(self, dev: int, ino: int, offset: int, check: bytes, records: list,
-                 generation: int) -> None:
+                 generation: int, slim_upto: int = 0) -> None:
         self.dev, self.ino, self.offset, self.check = dev, ino, offset, check
         self.records, self.generation = records, generation
+        #: the records before this index are kept slim (``_slim_old``)
+        self.slim_upto = slim_upto
+
+
+#: the fields of a wake no reader of an old wake reads: the cache drops them from a wake
+#: older than the newest ``LAST_WAKES`` (module docstring)
+OLD_WAKE_DROPPED = frozenset({"context", "research_at", "measure_notes", "loops", "brains", "notes"})
+#: values many records repeat ("quiet", "local", "inbox", "nothing new"): kept once
+_SHARED_KEYS = ("bot", "kind", "outcome", "ran_at", "reason")
+_SHARED_MAX = 64
+
+
+def _shared(value: Any) -> Any:
+    return sys.intern(value) if isinstance(value, str) and len(value) <= _SHARED_MAX else value
+
+
+#: one copy of each trigger mapping old wakes carry ({"kind": "input", "value": "inbox"}):
+#: records are never changed, so equal ones can be the same object
+_TRIGGERS: dict[tuple, dict] = {}
+
+
+def _trigger(value: dict) -> dict:
+    try:
+        key = tuple(sorted(value.items()))
+        hash(key)
+    except TypeError:
+        return value
+    if len(_TRIGGERS) > 256 and key not in _TRIGGERS:
+        return {k: _shared(v) for k, v in value.items()}
+    return _TRIGGERS.setdefault(key, {k: _shared(v) for k, v in value.items()})
+
+
+def _keeps_cursors(record: dict) -> bool:
+    """Whether the summary takes this wake's cursors (``_summary``)."""
+    return (record.get("outcome") != "failed" or bool(record.get("input_errors"))) \
+        and isinstance(record.get("cursors"), dict)
+
+
+def _slim(record: dict, cursors_covered: bool = False) -> dict:
+    """An old wake as the cache keeps it (module docstring): a new dict, never a change of
+    *record* (a reader may hold it). *cursors_covered*: a later wake the summary takes the
+    cursors of has every input this one has a cursor for, so its own are never read."""
+    out = {k: _shared(v) if k in _SHARED_KEYS else v
+           for k, v in record.items() if k not in OLD_WAKE_DROPPED}
+    facts = record.get("facts")
+    if isinstance(facts, dict):
+        out["facts"] = {t: {"ask_kind": f["ask_kind"]} for t, f in facts.items()
+                        if isinstance(f, dict) and "ask_kind" in f}
+    trigger = record.get("trigger")
+    if isinstance(trigger, dict):
+        out["trigger"] = _trigger(trigger)
+    if cursors_covered:
+        out.pop("cursors", None)
+    return out
+
+
+def _slim_old(records: list, slim_upto: int) -> int:
+    """Slim, in *records*, every wake from *slim_upto* up to the oldest of the newest
+    ``LAST_WAKES`` wakes; returns the index the records are slim up to now. A slimmed
+    wake also loses the cursors a later wake supersedes (the summary keeps only the newest
+    cursor of each input)."""
+    seen, whole_from = 0, len(records)
+    for i in range(len(records) - 1, slim_upto - 1, -1):
+        if records[i]["kind"] == "wake":
+            seen += 1
+            if seen == LAST_WAKES:
+                whole_from = i
+                break
+    else:
+        return slim_upto        # fewer than LAST_WAKES wakes since: nothing more to slim
+    # the inputs whose cursor a wake from whole_from on gives: older ones are superseded
+    covered: set = set()
+    for r in records[whole_from:]:
+        if r["kind"] == "wake" and _keeps_cursors(r):
+            covered.update(r["cursors"])
+    for i in range(whole_from - 1, slim_upto - 1, -1):
+        r = records[i]
+        if r["kind"] != "wake":
+            continue
+        mine = set(r["cursors"]) if _keeps_cursors(r) else set()
+        records[i] = _slim(r, cursors_covered=mine <= covered)
+        covered |= mine
+    return whole_from
 
 
 #: the Bots whose parsed ledger is kept (the most recently read ones); another Bot's is
@@ -185,37 +283,86 @@ def _records(bot_id: str) -> tuple[list[dict], int]:
                         return cached.records, cached.generation
                     fh.seek(cached.offset)
                     data = fh.read(st.st_size - cached.offset)
-                    base, records = cached.offset, list(cached.records)
+                    base, records, slim_upto = cached.offset, list(cached.records), cached.slim_upto
                 else:
                     fh.seek(0)
                     data = fh.read(st.st_size)
-                    base, records = 0, []
+                    base, records, slim_upto = 0, [], 0
                 end = data.rfind(b"\n") + 1      # whole lines only: a torn last line waits
                 if end == 0 and base and cached is not None:
                     return cached.records, cached.generation
                 if end:
                     records.extend(_parse_lines(data[:end].decode("utf-8", errors="replace")))
+                slim_upto = _slim_old(records, slim_upto)
                 offset = base + end
                 _generation += 1
-                entry = _Cached(st.st_dev, st.st_ino, offset, _digest(fh, offset), records, _generation)
+                entry = _Cached(st.st_dev, st.st_ino, offset, _digest(fh, offset), records, _generation,
+                                slim_upto)
                 _CACHE.pop(key, None)
                 _CACHE[key] = entry             # the newest last: the oldest goes first
                 while len(_CACHE) > MAX_CACHED:
                     gone = next(iter(_CACHE))
                     del _CACHE[gone]
-                    for old in [k for k in _SUMMARIES if k[0] == gone]:
+                    # its summaries go with its records; what ``derived`` computed stays
+                    # while the file does not change (_STATES)
+                    for old in [k for k in _SUMMARIES if k[0] == gone and not _is_derived(k)]:
                         del _SUMMARIES[old]
                 for old in [k for k in _SUMMARIES if k[0] == key]:
                     del _SUMMARIES[old]
+                _STATES.pop(key, None)
+                _STATES[key] = (entry.dev, entry.ino, entry.offset, entry.check, entry.generation)
+                while len(_STATES) > MAX_STATES:
+                    gone = next(iter(_STATES))
+                    del _STATES[gone]
+                    for old in [k for k in _SUMMARIES if k[0] == gone]:
+                        del _SUMMARIES[old]
                 return entry.records, entry.generation
         except (OSError, ValueError):
             _CACHE.pop(key, None)
+            _STATES.pop(key, None)
             return [], -1
+
+
+#: the file state (device, inode, offset parsed up to, digest, generation) of each Bot's
+#: ledger read lately, kept after its records left the cache: ``derived`` answers from it
+#: while the file has not changed, without parsing it again
+_STATES: dict[str, tuple] = {}
+MAX_STATES = 256
+
+
+def _is_derived(key: tuple) -> bool:
+    return isinstance(key[2], tuple) and key[2][:1] == ("derived",)
+
+
+def _unchanged(bot_id: str) -> Optional[int]:
+    """The generation of the Bot's ledger when the file holds no whole line more than
+    what was last parsed (``_STATES``), else None. Never raises."""
+    path = ledger_path(bot_id)
+    key = str(path)
+    with _LOCK:
+        state = _STATES.get(key)
+        if state is None:
+            return None
+        dev, ino, offset, check, generation = state
+        try:
+            with open(path, "rb") as fh:
+                st = os.fstat(fh.fileno())
+                if (st.st_dev, st.st_ino) != (dev, ino) or st.st_size < offset \
+                        or _digest(fh, offset) != check:
+                    return None
+                if st.st_size > offset:
+                    fh.seek(offset)
+                    if b"\n" in fh.read(st.st_size - offset):
+                        return None     # it grew by a whole line: parse it
+                return generation
+        except OSError:
+            return None
 
 
 def read_ledger(bot_id: str, *, kinds: Optional[tuple[str, ...]] = None) -> list[dict]:
     """Every readable record, oldest first; *kinds* keeps only those. A new list each
-    call; its records are shared (module docstring). Never raises."""
+    call; its records are shared, and a wake older than the newest ``LAST_WAKES`` is
+    kept without ``OLD_WAKE_DROPPED`` (module docstring). Never raises."""
     records, _gen = _records(bot_id)
     if kinds is None:
         return list(records)
@@ -314,19 +461,47 @@ def _summary(records: list[dict], since: Optional[str]) -> dict:
     }
 
 
+def _cached_value(path: str, generation: int, name: Any, make: Callable[[], Any]) -> Any:
+    """*make()* once per file state of *path* (kept with the summaries, evicted with them)."""
+    key = (path, generation, name)
+    with _LOCK:
+        hit = _SUMMARIES.get(key, _MISSING) if generation >= 0 else _MISSING
+    if hit is _MISSING:
+        hit = make()
+        if generation >= 0:
+            with _LOCK:
+                _SUMMARIES[key] = hit
+    return hit
+
+
+_MISSING = object()
+
+
 def snapshot(bot_id: str, since: Optional[str] = None) -> tuple[list[dict], dict]:
     """``(read_ledger(bot_id), summary(bot_id, since=since))`` of one and the same read of
     the file (a wake's pre-check reads both): from the cache when the file did not change."""
     records, generation = _records(bot_id)
-    key = (str(ledger_path(bot_id)), generation, since)
-    with _LOCK:
-        hit = _SUMMARIES.get(key) if generation >= 0 else None
-    if hit is None:
-        hit = _summary(records, since)
-        if generation >= 0:
-            with _LOCK:
-                _SUMMARIES[key] = hit
+    hit = _cached_value(str(ledger_path(bot_id)), generation, since, lambda: _summary(records, since))
     return list(records), _copy(hit)
+
+
+def derived(bot_id: str, derive: dict[Any, Callable[[list[dict]], Any]]) -> dict:
+    """``{name: fn(records)}`` of the Bot's ledger as it is now, each computed once per
+    file state and kept while the file does not change, also after its records left the
+    cache (``MAX_CACHED``): a read of many Bots (the Bots list) parses no ledger that did
+    not change. The values are shared: read them, never change them. *name* must say
+    everything its *fn* depends on besides the records. Never raises (a *fn* may)."""
+    path = str(ledger_path(bot_id))
+    generation = _unchanged(bot_id)
+    if generation is not None:
+        with _LOCK:
+            hits = {name: _SUMMARIES.get((path, generation, ("derived", name)), _MISSING)
+                    for name in derive}
+        if all(v is not _MISSING for v in hits.values()):
+            return hits
+    records, generation = _records(bot_id)
+    return {name: _cached_value(path, generation, ("derived", name), lambda fn=fn: fn(records))
+            for name, fn in derive.items()}
 
 
 def summary_for(bot_id: str) -> dict:

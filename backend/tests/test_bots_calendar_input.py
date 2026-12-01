@@ -497,15 +497,13 @@ def test_a_windows_time_zone_is_read_and_an_unknown_one_leaves_the_event_out():
 
 def test_seed_accepts_only_the_inputs_it_wrote(tmp_path, monkeypatch):
     """A session that swaps bot.yaml while the seed runs does not get its input accepted."""
-    from core.bots import templates
+    from core.bots import definition_io
     ws = ib.make_workspace(tmp_path, monkeypatch)
-    real = templates._write_new
+    real = definition_io.create_new
 
-    def swapped(path, data):
-        if path.name == "bot.yaml":
-            data = data.replace(b"inputs: [inbox]", b"inputs: [inbox, calendar]")
-        real(path, data)
-    monkeypatch.setattr(templates, "_write_new", swapped)
+    def swapped(folder, data):     # the seed writes bot.yaml through definition_io
+        real(folder, data.replace(b"inputs: [inbox]", b"inputs: [inbox, calendar]"))
+    monkeypatch.setattr(definition_io, "create_new", swapped)
     assert seed_inbox_bot(ws, calendar=False) == "created"
     assert load_bot(ws, INBOX_BOT).inputs == ["inbox", "calendar"]
     assert store.get_accepted(INBOX_BOT)["inputs"] == ["inbox"]
@@ -514,15 +512,13 @@ def test_seed_accepts_only_the_inputs_it_wrote(tmp_path, monkeypatch):
 def test_seed_with_calendar_accepts_it_whatever_else_the_file_holds(tmp_path, monkeypatch):
     """The seed accepts the inputs it wrote even when bot.yaml no longer has its exact bytes
     (only an input it did not write is kept out)."""
-    from core.bots import templates
+    from core.bots import definition_io
     ws = ib.make_workspace(tmp_path, monkeypatch)
-    real = templates._write_new
+    real = definition_io.create_new
 
-    def renamed(path, data):
-        if path.name == "bot.yaml":
-            data = data.replace(b"name: Inbox Bot", b"name: My Inbox Bot")
-        real(path, data)
-    monkeypatch.setattr(templates, "_write_new", renamed)
+    def renamed(folder, data):     # the seed writes bot.yaml through definition_io
+        real(folder, data.replace(b"name: Inbox Bot", b"name: My Inbox Bot"))
+    monkeypatch.setattr(definition_io, "create_new", renamed)
     assert seed_inbox_bot(ws, calendar=True) == "created"
     assert store.get_accepted(INBOX_BOT)["inputs"] == ["inbox", "calendar"]
 

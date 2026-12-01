@@ -5,7 +5,9 @@
  *
  * - OPEN_SETTINGS_EVENT `{tab?}`: open Settings on that tab.
  * - OPEN_SWARM_OUT_SETTINGS: open the Swarm Out tab on its settings view (Hives, Elastic Workers).
- * - OPEN_BOT_EVENT `{bot, tab?}`: open Bots on that Bot and tab.
+ * - OPEN_BOT_EVENT `{bot, tab?, item?, thread?}`: open Bots on that Bot and page, and on the
+ *   Inbox Bot the Inbox item (`openBotTarget`, the one way every opener opens a Bot: a
+ *   Need You row, a draft card, a swarmai:// link from outside).
  * - FIX_SIGN_IN_EVENT: a chat error card's "fix the sign-in" button. The chat's sign-in
  *   line (CredentialBanner) takes it: it re-verifies, shows itself and runs its one action,
  *   so the card and the line never disagree about what to do.
@@ -23,13 +25,22 @@ export const OPEN_SWARM_OUT_SETTINGS = 'swarm:open-swarm-out-settings';
 export function openSwarmOutSettings(): void {
   window.dispatchEvent(new CustomEvent(OPEN_SWARM_OUT_SETTINGS));
 }
-/** Open Bots on one Bot and tab `{bot, tab?}` (a Need You row about a Bot; design
- *  docs/design/2026-12-01-bots-entry.md §5). The shell keeps the request until the Bots
- *  overlay reads it once. */
+/** Open Bots on one Bot and page (a Need You row about a Bot, a draft card, a swarmai://
+ *  link; design docs/design/2026-12-01-bots-entry-closeout.md §5.1). The shell keeps the
+ *  request until the Bots overlay takes it. Only navigation: nothing is written. */
 export const OPEN_BOT_EVENT = 'swarm:open-bot';
 
+/** What to open: the Bot, its page, the Inbox item on it, or an old link's thread (the
+ *  shape of common/botLink's BotOpenTarget, `page` called `tab` here). */
+export interface OpenBotDetail { bot: string; tab?: 'work' | 'report' | 'settings'; item?: string; thread?: string }
+
+export function openBotTarget(target: { bot: string; page?: 'work' | 'report' | 'settings'; item?: string; thread?: string }): void {
+  const detail: OpenBotDetail = { bot: target.bot, tab: target.page, item: target.item, thread: target.thread };
+  window.dispatchEvent(new CustomEvent(OPEN_BOT_EVENT, { detail }));
+}
+
 export function openBot(bot: string, tab?: 'work' | 'report' | 'settings'): void {
-  window.dispatchEvent(new CustomEvent(OPEN_BOT_EVENT, { detail: { bot, tab } }));
+  openBotTarget({ bot, page: tab });
 }
 export const TERMINAL_RUN_EVENT = 'swarm:terminal-run';
 export const FIX_SIGN_IN_EVENT = 'swarm:fix-sign-in';

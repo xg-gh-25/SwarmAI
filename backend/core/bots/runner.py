@@ -338,7 +338,10 @@ def _input_failure(errors: dict) -> str:
 
 def _weekly(records: list[dict], measures: dict, defn, now: datetime) -> Optional[dict]:
     """The week's report this wake's message carries, or None (core.bots.report.week_due):
-    the table as it stands with this wake's own readings, the rows that have a number."""
+    the table as it stands with this wake's own readings, the rows that have a number, and
+    the window it covers (``since`` .. ``until``, the wake's time): what the message keeps
+    as the week's snapshot once it went out whole (``executor.send_wake_message``)."""
+    from datetime import timedelta
     from core.bots import report
     week = report.week_due(records, now, defn.report)
     if week is None:
@@ -346,7 +349,10 @@ def _weekly(records: list[dict], measures: dict, defn, now: datetime) -> Optiona
     current = [*records, {"kind": "wake", "at": now.isoformat(), "measures": dict(measures)}]
     rows = [r for r in report.rows(current, tuple(defn.measures))
             if r["this_week"] is not None or r["baseline"] is not None]
-    return {"week": week, "rows": rows} if rows else None
+    if not rows:
+        return None
+    return {"week": week, "rows": rows, "until": now.isoformat(),
+            "since": (now - timedelta(days=report.DAYS)).isoformat()}
 
 
 def _watched(thread, facts: dict, watch: dict) -> bool:

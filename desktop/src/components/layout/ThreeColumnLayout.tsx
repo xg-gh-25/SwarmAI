@@ -24,11 +24,12 @@ import { EXPLORER_OPEN_TERMINAL } from '../../constants/explorerEvents';
 // CMBrainOverlay retired (M3): migrated to OverlayHost registry (overlaySurfaces.tsx).
 // LibraryOverlay retired (M3): migrated to OverlayHost registry (overlaySurfaces.tsx).
 import SwarmWorkspaceWarningDialog from '../common/SwarmWorkspaceWarningDialog';
-import { OPEN_BOT_EVENT, OPEN_SETTINGS_EVENT, TERMINAL_RUN_EVENT } from '../common/settingsEvents';
+import { OPEN_BOT_EVENT, OPEN_SETTINGS_EVENT, TERMINAL_RUN_EVENT, openBotTarget } from '../common/settingsEvents';
 import { openExternal } from '../../utils/openExternal';
 import WorkspaceSettingsModal from '../modals/WorkspaceSettingsModal';
 import type { FileTreeItem } from '../workspace-explorer/FileTreeNode';
 import api from '../../services/api';
+import { isDesktop } from '../../services/tauri';
 
 
 // Left sidebar width constant
@@ -823,17 +824,32 @@ function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
     return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpenSettings);
   }, [openOverlay, setSettingsTab]);
 
-  // A Need You row about a Bot (OPEN_BOT_EVENT): Bots on that Bot and tab, the same way
+  // A Need You row about a Bot, a draft card or a swarmai:// link (OPEN_BOT_EVENT): Bots on
+  // that Bot, page and item, the same way
   useEffect(() => {
     const onOpenBot = (e: Event) => {
       const d = (e as CustomEvent<BotsTarget>).detail;
       if (!d?.bot) return;
-      setBotsTarget({ bot: d.bot, tab: d.tab });
+      setBotsTarget({ bot: d.bot, tab: d.tab, item: d.item, thread: d.thread });
       openOverlay('bots');
     };
     window.addEventListener(OPEN_BOT_EVENT, onOpenBot);
     return () => window.removeEventListener(OPEN_BOT_EVENT, onOpenBot);
   }, [openOverlay, setBotsTarget]);
+
+  // A swarmai:// link clicked outside the app (design 2026-12-01-bots-entry-closeout §5.2):
+  // the desktop shell keeps it until the handler takes it. The handler loads on demand
+  // (its parser too), so the first bundle carries one dynamic import.
+  useEffect(() => {
+    if (!isDesktop()) return undefined;
+    let stop: (() => void) | undefined;
+    let gone = false;
+    void import('../common/deepLinkHandler')
+      .then((m) => m.startDeepLinks(openBotTarget))
+      .then((unlisten) => { if (gone) unlisten(); else stop = unlisten; })
+      .catch((err) => { console.warn('[deep-link] the handler did not start', (err as Error)?.name ?? 'error'); });
+    return () => { gone = true; stop?.(); };
+  }, []);
 
   // Integrated terminal: global Ctrl/Cmd-` toggle (AC5). The panel is now always
   // mounted and self-hides on panelOpen, so this scope no longer needs the

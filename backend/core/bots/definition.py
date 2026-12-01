@@ -14,6 +14,7 @@
         research: [elastic]   # places tried in order: elastic | cloud-desktop:<name> |
                               # hive:<name> | auto
     measures: [handled_share] # script ids: Bots/<id>/scripts/<id>.py
+    headline: handled_share   # optional: the measure the Bots list shows beside the Bot
     report: weekly            # weekly | daily | none
 
 The person drafts it with Swarm in an owner session. ``load_bot`` never raises: what
@@ -30,6 +31,10 @@ script hashes the person accepted.
 ``with_input(text, kind)`` adds an input to a definition's text, keeping the rest of it
 (``store.add_input``, the Bot page's "add" of an input); ``without_input(text, kind)`` takes
 one out with its triggers (``store.remove_input``).
+
+``headline`` names the one measure the Bots list shows on the Bot's row (core/bots/cards):
+any measure id, a script's or one an input computes itself (the Inbox's
+``handled_by_hand_share``), so it need not be in ``measures``.
 
 Public: ``BOTS_DIR``, ``BotDefinition``, ``load_bot``, ``list_bots``, ``bot_dir``,
 ``valid_bot_id`` (never one of ``RESERVED_IDS``), ``valid_place``, ``RUNTIME_HOMES``,
@@ -58,7 +63,7 @@ REPORTS = ("weekly", "daily", "none")
 RUNTIME_HOMES = ("local", "elastic", "cloud-desktop:", "hive:", "auto")
 #: the steps of a wake that may be sent to another place (``runtime.delegate``)
 DELEGABLE_STEPS = ("research",)
-_KEYS = {"name", "keeps", "inputs", "triggers", "runtime", "measures", "report"}
+_KEYS = {"name", "keeps", "inputs", "triggers", "runtime", "measures", "headline", "report"}
 _RUNTIME_KEYS = {"home", "always_on", "needs_private", "delegate"}
 #: a machine name as Swarm Out keeps it (core/swarm_out.NAME_RE)
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}")
@@ -84,6 +89,8 @@ class BotDefinition:
     #: step -> the places it may run, in order (``DELEGABLE_STEPS``)
     delegate: dict[str, list[str]] = field(default_factory=dict)
     measures: list[str] = field(default_factory=list)
+    #: the measure the Bots list shows on the Bot's row ('' for none named, module docstring)
+    headline: str = ""
     report: str = "weekly"
     problems: list[str] = field(default_factory=list)
 
@@ -262,6 +269,13 @@ def load_bot(workspace: Path, bot_id: str, text: Optional[str] = None) -> BotDef
             continue
         if measure not in out.measures:
             out.measures.append(measure)
+
+    headline = doc.get("headline")
+    if headline is not None:
+        if not isinstance(headline, str) or not _MEASURE_RE.fullmatch(headline):
+            problems.append(f"headline {headline!r} is not a measure id (a-z, 0-9 and _)")
+        else:
+            out.headline = headline
 
     report = doc.get("report", "weekly")
     if report not in REPORTS:

@@ -3,7 +3,8 @@
 # groups own code no walk exercises past start-up: api-health-q56c owns backend parts
 # that only load at start-up (Inbox, Hive and Swarm Out, eval, job handlers, CLI
 # scripts), and no-account-banner-6atk, the walk that loads the UI, owns the overlays no
-# walk opens (each a lazy chunk). The chat walks co-own the turn path's gates, recall
+# walk opens (each a lazy chunk; the Bots page and the Inbox in it are the bots-* walks').
+# The chat walks co-own the turn path's gates, recall
 # and prompt sources (run_protocol, ingestion, feature_map, skills, context).
 schema: 2
 features:
@@ -138,7 +139,6 @@ features:
       - desktop/src/components/layout/CognitionLevel.tsx
       - desktop/src/components/layout/CognitiveDistillationFlow.tsx
       - desktop/src/components/layout/HistoryOverlay.tsx
-      - desktop/src/components/layout/InboxOverlay.tsx
       - desktop/src/components/layout/LibraryOverlay.tsx
       - desktop/src/components/layout/LibraryTree.tsx
       - desktop/src/components/layout/libraryRecent.ts
@@ -311,3 +311,39 @@ features:
       - desktop/src/components/swarm-out/planLayout.ts
       - desktop/src/pages/chat/components/PlanCard.tsx
     spec: specs/plan-card-dag-p4c8.spec.ts
+  - id: bots-inbox-bot-goal-r4wk
+    title: A new Inbox Bot starts once its goal is written in Settings
+    reach: Click Bots in the left nav; the Inbox Bot says Not started; Write the goal, save it
+    expect: The goal box in Settings is focused; once the goal is saved the Bot is Working and its status line is gone
+    target: app
+    owns:
+      - backend/core/bots/
+      - backend/routers/bots.py
+      - backend/templates/bots/
+      - desktop/src/components/layout/BotsOverlay.tsx
+      - desktop/src/components/layout/BotDrafts.tsx
+      - desktop/src/components/layout/BotOpenLoops.tsx
+      - desktop/src/components/layout/BotReplyClasses.tsx
+      - desktop/src/components/layout/botsText.ts
+    spec: specs/bots-inbox-bot-goal-r4wk.spec.ts
+  - id: bots-inbox-while-slow-m8qd
+    title: The Inbox shows while the Bots are slow to answer
+    reach: Click Bots in the left nav while the Bots endpoints do not answer yet
+    expect: The Inbox and its lanes show at once; the left list says the Bots are loading, then lists them
+    target: app
+    owns:
+      - backend/routers/bots.py
+      - desktop/src/components/layout/BotsOverlay.tsx
+      - desktop/src/components/layout/InboxOverlay.tsx
+      - desktop/src/components/inbox/
+    spec: specs/bots-inbox-while-slow-m8qd.spec.ts
+  - id: bots-reply-survives-sources-h2tc
+    title: A half-written reply survives a visit to Sources
+    reach: In Bots, start editing a reply's draft, open Sources, come back to the reply lane
+    expect: The draft box holds the half-written text
+    target: app
+    owns:
+      - desktop/src/components/layout/BotsOverlay.tsx
+      - desktop/src/components/layout/InboxOverlay.tsx
+      - desktop/src/components/inbox/
+    spec: specs/bots-reply-survives-sources-h2tc.spec.ts

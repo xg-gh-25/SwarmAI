@@ -55,7 +55,8 @@ def test_owner_dm_fixed_recipient_no_draft_redacted(tmp_path, monkeypatch, owner
     assert "4,213" not in message.text
     assert TOKEN not in message.text, "the outbound redactor ran"
     assert "review" in message.text and "Alpha" in message.text and "2026-11-28" in message.text
-    assert dm.open_link(BOT, "t1") in message.text
+    # Slack's own escaping: the link's "&" is "&amp;" in the text, which Slack shows as "&"
+    assert dm.open_link(BOT, "t1").replace("&", "&amp;") in message.text
 
 
 def test_the_builder_takes_no_recipient_and_needs_an_owner(monkeypatch):

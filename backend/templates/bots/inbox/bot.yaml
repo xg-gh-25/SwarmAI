@@ -6,4 +6,5 @@ triggers:
   - timer: "08:30"
 runtime:
   home: local
+headline: handled_by_hand_share
 report: weekly

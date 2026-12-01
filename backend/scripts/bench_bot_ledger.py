@@ -1,18 +1,22 @@
-"""Ledger timings for a year of wakes (design docs/design/2026-11-27-bots.md §23 item 11):
-read_ledger, summary, and a repeated read after one more record, as the Bot page, a wake
-and Needs You do them.
+"""Ledger timings and memory for a year of wakes (design docs/design/2026-11-27-bots.md §23
+item 11): read_ledger, summary, and a repeated read after one more record, as the Bot page,
+a wake and Needs You do them, and the memory the ledger cache holds for the Bot.
 
 Run from backend/: ``python scripts/bench_bot_ledger.py <empty tmp dir>``. Builds a
 synthetic ledger of 365 days x 100 wakes (80% quiet, 20% with facts, context and actions)
 plus open/close records under that dir's app data (``SWARM_DATA_DIR``), prints one JSON
-line of timings (seconds, best of three where repeated)."""
+line of timings (seconds, best of three where repeated) and ``cache_mb``: what the cache
+holds after a cold read and five page summaries (tracemalloc, in a pass of its own so it
+does not slow the timings)."""
 from __future__ import annotations
 
+import gc
 import json
 import os
 import random
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 
 tmp = Path(sys.argv[1])
@@ -60,6 +64,7 @@ for day in range(365):
                                  "item": f"i{day - 1}"}) + "\n")
 path.write_text("".join(lines), encoding="utf-8")
 size = path.stat().st_size
+del lines
 
 
 def timed(fn, n=3):
@@ -81,6 +86,21 @@ with path.open("a", encoding="utf-8") as fh:     # one more record, as the execu
 tail_t, recs2 = timed(lambda: ledger.read_ledger(BOT), 1)
 assert len(recs2) == len(recs) + 1
 page_t, _ = timed(lambda: [ledger.summary_for(BOT) for _ in range(5)], 1)
-print(json.dumps({"records": len(recs2), "bytes": size, "read_first_s": round(first_t, 4),
+count = len(recs2)
+
+# memory: a cold read and the page's summaries, with nothing else of this script held
+del recs, recs2
+ledger._CACHE.clear()
+ledger._SUMMARIES.clear()
+gc.collect()
+tracemalloc.start()
+ledger.read_ledger(BOT)
+for _ in range(5):
+    ledger.summary_for(BOT)
+gc.collect()
+held, _peak = tracemalloc.get_traced_memory()
+tracemalloc.stop()
+print(json.dumps({"records": count, "bytes": size, "read_first_s": round(first_t, 4),
                   "read_again_s": round(again_t, 4), "read_after_append_s": round(tail_t, 4),
-                  "summary_s": round(summ_t, 4), "five_summaries_s": round(page_t, 4)}))
+                  "summary_s": round(summ_t, 4), "five_summaries_s": round(page_t, 4),
+                  "cache_mb": round(held / 1e6, 1)}))

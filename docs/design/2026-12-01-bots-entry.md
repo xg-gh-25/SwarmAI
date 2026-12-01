@@ -1,9 +1,9 @@
 ---
-title: "Bots 入口：Inbox 并进 Bots，Bot 列表 + 三个 tab + 共享输入"
+title: "Bots 入口：Inbox 并进 Bots，Bot 列表 + 一层导航 + 共享 Sources"
 created: 2026-12-01
 updated: 2026-12-01
 project: SwarmAI
-status: draft r4（r4：导航改成一层 + 面包屑，§5A；r3：受保护记录改为 B、草稿与启用契约、输入两层、导航改动列全；§11 第 1 条 XG 已确认 B）
+status: implemented（2026-12-01：§1-§10 全部落地；收口见 2026-12-01-bots-entry-closeout.md：深链、折叠行摘要、历史周报、添加页的聊天创建；§11 三条都已定。r4：导航改成一层 + 面包屑，§5A；r3：受保护记录改为 B、草稿与启用契约、输入两层）
 related:
   - docs/design/2026-11-27-bots.md
   - docs/design/2026-11-20-inbox.md
@@ -17,14 +17,17 @@ related:
 
 左侧导航的 **Inbox** 和 **Bots** 合成一个入口 **Bots**。打开后：
 
-- **左边**：Bot 列表（每个 Bot 一张卡：状态、等你处理的条数、最关键的一个指标比基线的变化），
-  下面是"＋ 添加 Bot"和"输入"。
-- **右边**：选中的 Bot 的页面，三个 tab：**工作 / 周报 / 设置**。每个 Bot 都是这三个 tab，
-  只有"工作"的内容因 Bot 而异。
-- 默认选中 Inbox Bot 的"工作"tab：每天打开看到的还是消息，和今天一样。
+- **左边是唯一的一层导航**（§5A）：Bot 列表。选中的 Bot 展开它的页：**工作**（Inbox Bot 是它的各个 lane）、
+  **周报**、**设置**；别的 Bot 收起成一行，写状态、等你处理的条数和主指标比基线（或上周）的变化
+  （`attention_count`、`headline`，后端算，closeout §5.3）。列表下面是"＋ 添加 Bot"和 **Sources**。
+- **右边**是选中的页，没有第二层 tab；顶上是面包屑 `Bots › Bot › 页面`。
+- 默认选中 Inbox Bot 的工作（等你回复）：每天打开看到的还是消息，和今天一样。
 - 导航图标上的角标照旧：Inbox 等你回复的条数。
-- 新 Bot 有两条路：在入口里**从模板选**（§4），或在**聊天里用 `s_bot-builder` skill 一问一答地建**（§4A）。
-  两条路建出来的都是**草稿**，你在 Bots 页上看过、点"启用"之后才开始跑。
+- 新 Bot 有两条路：在入口里**从模板选**（§4），或在**聊天里用 `s_bot-builder` skill 一问一答地建**（§4A；
+  添加页上"在聊天里创建"把一条固定的请求放进聊天输入框，不自动发送）。两条路建出来的都是**草稿**，
+  你在 Bots 页上看过、点"启用"之后才开始跑。
+- Bot 私信里的链接 `swarmai://bots/<bot>?page=...` 在装好的 App 里打开对应的 Bot、页面和 Inbox 条目
+  （closeout §5.1、§5.2）。
 
 ## 1. 今天的样子（2026-12-01 读代码）
 
@@ -40,7 +43,9 @@ related:
 问题：同一件事有两个入口。Inbox Bot 备的草稿在 Inbox 里有，等你决定的事在 Bots 页里有，
 你得在两个页面之间来回切。渠道配置挂在 Inbox 下面，但日历这种输入不只给 Inbox 用。
 
-## 2. 三个 tab 放什么
+## 2. 每个 Bot 的三页放什么
+
+r1-r3 时这三页是右边的三个 tab；r4 起它们是左边列表里展开的页（§5A），内容不变。
 
 ### 2.1 工作：它替你干的活
 
@@ -49,12 +54,13 @@ related:
 - **下面是这个 Bot 的工作区**。Inbox Bot 的工作区就是今天的 `InboxContent`，原样嵌进来：
   4 个 lane（等你回复 / 需要知道 / 趋势 / 已发）、草稿、发送、"拿到聊天里"都不变。
   Bots 页今天的"没闭环"（`BotOpenLoops`）挪进来，作为第 5 个 lane。
-- 一个还没有专属工作区的 Bot，"工作"tab 只显示"等你决定"和它最近干的活（ledger 里的 `done` 记录）。
+- 一个还没有专属工作区的 Bot，"工作"页只显示"等你决定"和它最近干的活（ledger 里的 `done` 记录）。
 
 ### 2.2 周报：它离目标有多远
 
 - 最上面：你用原话写的目标（今天 Bots 页的 `bot-goal`，在这里编辑）。
-- 中间：周报表格，指标 | 基线 | 上周 | 本周 | 变化。右上角可以切换看前几周。
+- 中间：周报表格，指标 | 基线 | 上周 | 本周 | 变化。右上角的周选择器列出最多 12 份已经发出的周报，
+  选一份就显示它发出时的表格，不按今天的数据重算（closeout §5.4）。
   怎么算、怎么推送见 `2026-12-01-bot-weekly-report.md`。
 - 下面：本周概况一句话（今天的 `bot-report`）。
 
@@ -65,9 +71,11 @@ related:
 - **Policy 和 SOP**：能读什么、能做什么、什么要问你；改 policy、看 SOP。
 - 今天 Bots 页"设置"那个折叠区（`bot-setup`）里的内容全部搬到这里。
 
-## 3. 输入：所有 Bot 共用一层
+## 3. Sources：所有 Bot 共用一层
 
-- 左边列表下面的"输入"打开一页：每个来源的状态、上次拉取时间、**哪些 Bot 在用它**。
+页面上叫 **Sources**（§5A）；代码里仍叫 inputs（`INPUT_KINDS`、`/api/bots/inputs`）。
+
+- 左边列表下面的 Sources 打开一页：每个来源的状态、上次拉取时间、**哪些 Bot 在用它**。
 - 内容就是今天 Inbox 的"渠道"视图（`ChannelSettings`、`AddChannel`、feeds），挪过来，多一列"用它的 Bot"。
 - **两层要分开**：**输入种类**是 Bot 用的（`inbox`、`calendar`，`INPUT_KINDS`）；**来源**是你连上的
   （Slack、Outlook、GitHub、feeds，在 `inbox_sources`）。一个输入种类背后是一个或几个来源：
@@ -89,7 +97,7 @@ related:
   "用它"按醒来实际读什么算：`bot.yaml` 写了**而且**接受记录里有（和 `runner.wake` 一样）。
   会话只往 `bot.yaml` 加一个输入不算；会话只从 `bot.yaml` 删掉一个输入，醒来就不读它了，也不算。
   `/inputs` 读不到时，渠道照样能管，页面上说"用它的 Bot"读不出来。
-- Inbox 工作 tab 里的齿轮和"修渠道"链接都打开左边的"输入"页，不再在 Inbox 里原地打开渠道页。
+- Inbox 里的"修渠道"链接打开左边的 Sources 页，不再在 Inbox 里原地打开渠道页（齿轮在 §5A 后不显示）。
 - 去掉输入时"写新的 hash 记录"留给第 5 步：hash 表要到第 5 步才有。
 - 去掉输入时 `bot.yaml` 只按行改（输入列表和 `- input: <kind>` 那几行，带引号、带注释、CRLF 都行），
   **写之前**先在内存里加载改后的文本核对：除了这个输入和它的 trigger 之外有任何变化就拒绝，什么都不写；
@@ -111,7 +119,8 @@ related:
   这需要一个只抄文件的新函数；今天的 `seed_inbox_bot` 会顺手设 policy、接受 SOP
   （`core/bots/templates.py` 80-125 行），它只留给"连上第一个对话来源时自动建 Inbox Bot"这一条老路，不改。
   抄文件沿用它的规矩：不经过链接、不覆盖已有文件。
-- **今天只有 Inbox 一个模板，而且已经添加了**，所以添加页只会显示"Inbox Bot · 已添加"。
+- **今天只有 Inbox 一个模板，而且已经添加了**，所以添加页上的模板只有"Inbox Bot · 已添加"；
+  添加页最上面固定有"在聊天里创建"，模板都已添加时它是页面的主行动（closeout §5.5），添加页不再是死路。
   会议准备、PR review、额度花费这些模板，每个都是一个新 Bot 的行为，各自要单独设计，不在这份里。
   mockup 里画的四张模板卡是示意。
 
@@ -206,7 +215,7 @@ related:
   - 文件不存在不算"被改过"：没有 policy、目标或接受记录的 Bot 本来就是"未启动"，原因写得更清楚。
   - 数据库读不了：这次不醒，状态是"未启动 · 现在核对不了"，Needs You 不说它被改过（不知道的事不说）。
   - 被改过的 Bot 如果住在别的机器上，Host 的同步会把它从那台机器撤下来（`hosting.sync` 只给能跑的 Bot 推包）。
-  - 确认接口 `POST /api/bots/{id}/records/confirm`（只认你本人）；被改过的 Bot 打开就是"设置"tab，
+  - 确认接口 `POST /api/bots/{id}/records/confirm`（只认你本人）；被改过的 Bot 打开就是"设置"页，
     最上面一块说哪条记录被改了；目标被改了就把现在的目标摊开、旁边能重新设，接受记录被改了就把 SOP 全文、
     脚本和输入摊开（policy 本来就在下面）。按钮是"就按现在的样子，让 Bot 继续跑"。不对就在页面上重新设。
   - Bot 列表每张卡、Needs You 每个 Bot 各开一次 SQLite 连接核对：实测一次约 1 毫秒（连接 + 查询 +
@@ -274,10 +283,12 @@ related:
 
 ## 5. 导航和 overlay 的改法
 
+（r3 的改法，已落地；其中"工作 tab"在 r4 改成左边列表里的页，见 §5A。）
+
 - **一个导航项**：`navId="bots"`，图标和名字是 Bots，角标是今天 Inbox 的角标（等你回复的条数）。
   `navId="inbox"` 删掉。
 - **一个 overlay**：保留 `bots`，删掉 `inbox` 的注册。`InboxContent` 不再是 overlay，
-  变成 Inbox Bot "工作"tab 里的一个组件。要改的地方不只注册那一处：
+  变成 Inbox Bot 工作页里的一个组件。要改的地方不只注册那一处：
   `overlayIds.ts`（37-51 行）、`navTable.ts`（67-70 行）、`overlayChunks.ts`（17-31 行）、
   `NAV_PREFETCH` 里的 `inbox`、`ThreeColumnLayout.tsx` 的 `A10Card` 和 546 行的 `case 'inbox'`，
   以及 `navOverlayContract.test.tsx`、`InboxNav.test.tsx`、`navVisualSystem.test.ts` 等导航测试。
@@ -288,17 +299,20 @@ related:
   需要 `dispatchPrompt`（今天 `inbox` 的注册才传）。
 - **默认选中 Inbox Bot**：今天 Bots 页默认选排序后的第一个 Bot（`BotsOverlay.tsx` 382-388 行），
   改成：有 Inbox Bot 就选它，否则选第一个。
-- **切 tab 不丢草稿编辑**："工作"tab 切走时 `InboxContent` 不卸载，只隐藏（`hidden`），
+- **切页不丢草稿编辑**：从 Inbox 的 lane 切走时 `InboxContent` 不卸载，只隐藏（`hidden`），
   否则你改到一半的草稿会丢，回来还会重新拉数据。
-- `InboxContent` 按它自己容器的宽度判断窄屏（`ResizeObserver`，720px），嵌进 tab 里照样工作。
+- `InboxContent` 按它自己容器的宽度判断窄屏（`ResizeObserver`，720px），嵌进 Bot 的页里照样工作。
 - 两个入口都不在 `ALL_SHOW_EVENTS`，合并后也不在：agent 打不开它。
 - **Needs You**：今天没有"打开 Inbox"的链接（Inbox 来源的条目是把内容放进聊天；Bot 条目带了
   `bot_review` 但前端没有对应的打开动作，`attention_authority.py` 1407-1450、1514-1522 行，
-  `NeedsYouRow.tsx` 74-94 行）。这次给 Bot 条目接上：点了打开 Bots → 那个 Bot → 对应的 tab
+  `NeedsYouRow.tsx` 74-94 行）。这次给 Bot 条目接上：点了打开 Bots → 那个 Bot → 对应的页
   （待决定的事去"工作"，"被改过"去"设置"）。Inbox 来源的条目不变。
-- **左边卡片上的指标**：今天 Bot 列表接口只返回 escalation 数（`routers/bots.py` 121-138 行）。
-  列表接口加两个字段：等你处理的条数（Inbox Bot 是等你回复的条数），和一个"主指标"相对基线的变化。
-  主指标由 `bot.yaml` 新增的可选字段 `headline: <指标名>` 指定；没写就取 `measures` 的第一个；都没有就不显示。
+- **左边卡片上的指标**（已实现，closeout §5.3）：列表接口每张卡多两个字段。`attention_count` 是等你做的事的件数：
+  Inbox Bot 等你回复的每个 thread、每个打开的 escalation（问一份 SOP 提议的那条算在提议里，同一件事只算一次）、
+  每份待你接受的提议、受保护记录被改过算一件；草稿是 1；有一项读不出来就是 null，不给部分和。
+  `headline` 是一个主指标：`bot.yaml` 可选字段 `headline: <指标名>`，没写就取 `measures` 的第一个，
+  再没有就按第一个输入的产品默认（`inbox` 是 `handled_by_hand_share`），都没有就不显示；它的值就是周报里
+  这个指标那一行（基线、本周、比谁、变化、好坏）。折叠的行显示这两样，展开的行显示各页的数字。
 
 ## 5A. 导航改版：一层导航 + 面包屑（r4，2026-12-01）
 
@@ -323,7 +337,7 @@ XG 看过第 1–7 步做出来的样子："双层 tab 体验太差"，"Bots →
   在左边（或面包屑）每选一次都会让 Inbox 回到那个 lane 本身：在"待你批准"里再点"已发"，回到已发列表（`navSeq`）。
   `InboxContent` 不传 `lane` 时还是今天的样子（它自己的测试照旧）。
 - 切到周报 / 设置时 Inbox 不卸载（§5），草稿编辑和已拉的数据都在。
-- Needs You 打开 Bot 的 tab 映射：`work` → Inbox Bot 的"等你决定"（没有就"等你回复"），别的 Bot 的"工作"；
+- Needs You 打开 Bot 的页映射：`work` → Inbox Bot 的"等你决定"（没有就"等你回复"），别的 Bot 的"工作"；
   `settings`、`report` 不变。
 - 页面文案"输入"改叫 **Sources**；代码里的 `inputs`（`INPUT_KINDS`、`/api/bots/inputs`）不改名。
 
@@ -336,11 +350,11 @@ XG 看过第 1–7 步做出来的样子："双层 tab 体验太差"，"Bots →
   不碰聊天等的默认池。
 - runner 每次醒来前多算一次受保护记录的 sha256（三个小文件），在 Bot 自己的后台任务里，不在聊天路径上。
 - 打开入口时只取左边列表和当前选中 Bot 的数据；切到别的 Bot 才取那个 Bot 的。
-  Inbox 的数据只在 Inbox Bot 的"工作"tab 打开时取。
+  Inbox 的数据只在 Inbox Bot 的工作页打开时取。
 
-## 7. 落地顺序（每步一个提交，先写测试）
+## 7. 落地顺序（每步一个提交，先写测试；已全部完成，第 2、3 步的三个 tab 后来按 §5A 改成一层导航）
 
-1. **周报**：按 `2026-12-01-bot-weekly-report.md` 做完，成为"周报"tab 的内容。
+1. **周报**：按 `2026-12-01-bot-weekly-report.md` 做完，成为"周报"页的内容。
 2. **三个 tab**：Bots 页改成工作 / 周报 / 设置，内容从今天的 Bots 页搬，不加新东西。
 3. **并入 Inbox**：`InboxContent` 嵌进 Inbox Bot 的"工作"tab，"没闭环"成为第 5 个 lane；
    导航合成一个，删 `inbox` overlay 注册，Needs You 改链接。
@@ -357,10 +371,10 @@ XG 看过第 1–7 步做出来的样子："双层 tab 体验太差"，"Bots →
 ## 8. 验收测试
 
 1. 导航只有一个 Bots 项，角标等于 Inbox 等你回复的条数；发送一条后角标更新。
-2. 打开 Bots，默认选中 Inbox Bot、"工作"tab，看到的 lane 和今天的 Inbox 一样，多一个"没闭环"。
-3. Inbox 的发送、改草稿、"拿到聊天里"在"工作"tab 里都能用（沿用今天的 Inbox 测试，改挂载点）。
-4. 有升级提议时，"工作"tab 最上面出现"等你决定"；批准后它消失，"设置"里的权限阶梯跟着变。
-5. 三个 tab 切换不重新拉 Inbox 的数据。
+2. 打开 Bots，默认选中 Inbox Bot 的工作（等你回复），看到的 lane 和今天的 Inbox 一样，多一个"没闭环"。
+3. Inbox 的发送、改草稿、"拿到聊天里"在 Inbox Bot 的 lane 里都能用（沿用今天的 Inbox 测试，改挂载点）。
+4. 有升级提议时，左边多出"等你决定"；批准后它消失，"设置"里的权限阶梯跟着变。
+5. 在 lane、周报、设置之间切换不重新拉 Inbox 的数据。
 6. `/api/bots/inputs` 按接受记录列出用每个输入的 Bot；只改 `bot.yaml` 加一个输入，列表不变；
    `DELETE /api/bots/{id}/inputs/calendar` 之后那一行少一个 Bot，以日历为条件的 trigger 没了，账本游标还在；
    去掉最后一个输入被拒。
@@ -377,8 +391,9 @@ XG 看过第 1–7 步做出来的样子："双层 tab 体验太差"，"Bots →
 13. 启用表单里，比最严默认放宽的动作被标出来；`send_reply` 在任何草稿里都不能是"自动"。
 14. 按 `goal_event` 核对目标：消息不属于 `owner_session`、不是你发的、或 `goal_said` 不是它里面的整句话，
     启用被拒，页面让你重打。是问答开头那条消息（不是最新一条）时，核对通过。
-15. 切到"周报"再切回"工作"，正在改的草稿还在，Inbox 没有重新拉数据。
-16. Needs You 里 Bot 的条目点了打开 Bots 里对应的 Bot 和 tab。
+15. 切到"周报"或 Sources 再切回来，正在改的草稿还在，Inbox 没有重新拉数据（Feature Map 走查
+    `bots-reply-survives-sources-h2tc`）。
+16. Needs You 里 Bot 的条目点了打开 Bots 里对应的 Bot 和页。
 17. 草稿要求一个不存在的输入种类或动作时，`bot.yaml` 校验不通过，skill 说明缺什么，不写草稿。
 
 ## 9. 和 mockup 不一样的地方
@@ -395,10 +410,11 @@ XG 看过第 1–7 步做出来的样子："双层 tab 体验太差"，"Bots →
 - 不做跨 Bot 的总报表。左边每张卡上的指标变化就是总览。
 - 不改 Inbox 的分类、草稿、发送逻辑。这份只改它放在哪。
 
-## 11. 要 XG 定
+## 11. 决定（三条都已定）
 
 1. **受保护区的 Bash 缺口**（§4A.2）。r1：XG 选了 A（签名）。r2：审查核实 A 立不住
    （同一个系统用户下没有聊天会话读不到的密钥位置），改推荐 **B：路由记 hash，runner 比对，不一致就停下并告诉你**。
    **XG 2026-12-01 确认 B。** 另两个选择：真正挡住蓄意会话的 OS 级隔离（另立设计）；或 C，只在 skill 里写"不准写"。
-2. 入口名用"Bots"（推荐）还是保留"Inbox"。
-3. "没闭环"作为第 5 个 lane（推荐），还是留在"需要知道"里。
+2. **入口名：Bots（已定）。** 导航只有一个 Bots 项，Inbox 是 Inbox Bot 的工作页；代码已经这样做（§5、§5A）。
+3. **"没闭环"是 Inbox Bot 的一个 lane（已定）。** 它在左边列表里，和等你回复、需要知道、已发、趋势并列；
+   Bot 记着要跟进、又不是 open loop 的事（`track_item`）也在这一页，能关掉（closeout 的 K 包交接）。

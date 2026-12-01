@@ -161,11 +161,11 @@ async def test_the_report_rides_in_the_wake_message_once_a_week(tmp_path, monkey
     ws, fake = await _bot(monkeypatch, tmp_path)
     await _wake_at(ws, MON)
     (text,) = [p for p in fake.posts if "this week" in p or "本周" in p]
-    assert "swarmai://bots/" in text and "tab=report" in text
+    assert "swarmai://bots/" in text and "page=report" in text
     assert _wakes()[-1]["dm"]["report_week"] == "2026-W49"
     n = len(fake.posts)
     await _wake_at(ws, MON + timedelta(hours=4))
-    assert not any("tab=report" in p for p in fake.posts[n:]), "once a week"
+    assert not any("page=report" in p for p in fake.posts[n:]), "once a week"
 
 
 async def test_a_report_not_delivered_goes_with_the_next_wake(tmp_path, monkeypatch):
@@ -176,7 +176,7 @@ async def test_a_report_not_delivered_goes_with_the_next_wake(tmp_path, monkeypa
     assert "report_week" not in (_wakes()[-1]["dm"] or {})
     fake.post_error = None
     await _wake_at(ws, MON + timedelta(hours=1))
-    assert any("tab=report" in p for p in fake.posts)
+    assert any("page=report" in p for p in fake.posts)
     assert _wakes()[-1]["dm"]["report_week"] == "2026-W49"
 
 
@@ -222,7 +222,7 @@ async def test_a_quiet_input_wake_still_carries_the_report(tmp_path, monkeypatch
                                 today=MON.date(), now=MON)
     assert outcome == "done"
     (text,) = fake.posts
-    assert "tab=report" in text and "misrouted" in text
+    assert "page=report" in text and "misrouted" in text
     assert _wakes()[-1]["dm"]["report_week"] == "2026-W49"
 
 
@@ -236,7 +236,7 @@ async def test_a_reminder_wake_that_carries_the_report_is_done(tmp_path, monkeyp
     outcome = await runner.wake(ib.BOT, {"kind": "input", "value": "inbox"}, workspace=ws,
                                 today=MON.date(), now=MON)
     (text,) = fake.posts
-    assert "tab=report" in text
+    assert "page=report" in text
     last = _wakes()[-1]
     assert last["dm"]["report_week"] == "2026-W49"
     assert outcome == "done" and last["reason"] == "the week's report"

@@ -1,14 +1,15 @@
 /**
  * Bots API client (backend routers/bots.py; design docs/design/2026-11-27-bots.md).
  *
- * Reads: the Bot list (each card's status with its reason code, and whether its home is
- * being checked), one Bot's page (definition, goal, policy, acceptance, the SOP and scripts
+ * Reads: the Bot list (each card's status with its reason code, whether its home is being
+ * checked, what waits for the person and its headline measure), one Bot's page (definition, goal, policy, acceptance, the SOP and scripts
  * as they are now with their hashes, status, its ledger summary, open loops, its watch
  * list, its weekly report, and the reply classes it may send itself with their evidence
  * and its automatic replies) and every Brain's visibility mark. Changes (policy, goal,
  * the watch list, accept with the hashes shown, declining a proposed SOP, adding or
- * removing an input, closing what the Bot asked or an open loop, approving or demoting a
- * reply class, pause/resume, a Brain's visibility) are the person's: the backend checks
+ * removing an input, closing what the Bot asked, an open loop or something it keeps track of,
+ * approving or demoting a reply class, pause/resume, a Brain's visibility) are the person's:
+ * the backend checks
  * that the caller is this desktop app (its caller key), not a process SwarmAI started.
  *
  * Types mirror the backend's JSON in snake_case.
@@ -56,7 +57,28 @@ export interface BotCard {
   delegate?: Record<string, string[]>;
   /** made from a template or in chat and not enabled yet (backend core/bots/drafts) */
   draft?: boolean;
+  /** how many things wait for the person (backend core/bots/cards): null when a fact it
+   *  needs could not be read (never a partial count) */
+  attention_count?: number | null;
+  /** its headline measure against the baseline or last week (backend core/bots/cards) */
+  headline?: BotHeadline | null;
 }
+
+/** A Bot's headline measure (backend core/bots/cards.headline): its weekly-report row. A
+ *  share's delta is in points (current - compared). */
+export interface BotHeadline {
+  measure: string;
+  unit: 'share' | 'seconds' | 'count' | null;
+  baseline: number | null;
+  current: number;
+  compare: 'baseline' | 'last_week' | null;
+  delta: number | null;
+  trend: 'better' | 'worse' | 'same' | null;
+}
+
+/** Whether this machine runs measure scripts in the product's sandbox, or why not
+ *  (backend core/bots/executor.measure_sandbox). */
+export interface MeasureSandbox { sandboxed: boolean; why: string }
 
 /** Where one group's research of a wake ran: here, a delegated place, or back here
  *  because no place took it (``fell_back``, with each place tried). */
@@ -186,6 +208,8 @@ export interface DraftView {
   /** a chat draft only: whether its goal_said is whole sentences of the message it names,
    *  one the person wrote in that chat (drafts.goal_check); null for a template's */
   goal_check?: { ok: boolean; reason: string | null } | null;
+  /** whether the measure scripts run sandboxed here (null: not known) */
+  measure_sandbox?: MeasureSandbox | null;
 }
 
 /** The Inputs view (backend core/bots/input_sources.input_map): per input kind the Bots
@@ -208,6 +232,17 @@ export interface WeeklyReport {
   digests: number;
   measures: Record<string, { first: number; last: number; n: number }>;
   /** The weekly table, one row per measure (report.rows): the page shows it, never computes it. */
+  rows: WeeklyRow[];
+  /** The reports the Bot sent, newest first, at most 12 (report.history): each week's
+   *  table as it was sent, never computed again. */
+  history?: ReportSnapshot[];
+}
+
+/** One sent weekly report: its week, the window it covered and the rows it carried. */
+export interface ReportSnapshot {
+  week: string;
+  since: string;
+  until: string;
   rows: WeeklyRow[];
 }
 
@@ -241,10 +276,14 @@ export interface BotDetail extends BotCard {
    *  that a wake does not read (taken away earlier, or named in bot.yaml, never accepted). */
   offers?: string[];
   paused: boolean;
-  /** The protected records changed outside the Bots page (backend core/bots/record_hashes). */
-  records_changed?: Array<'policy' | 'goal' | 'accepted'>;
+  /** The protected records changed outside the Bots page (backend core/bots/record_hashes.KINDS). */
+  records_changed?: Array<'policy' | 'goal' | 'accepted' | 'state' | 'watch' | 'definition' | 'visibility'>;
   /** The accepted SOP whole, only when the acceptance is one of those records. */
   accepted_sop?: string | null;
+  /** bot.yaml whole, only when the definition is one of those records. */
+  definition_text?: string | null;
+  /** whether the measure scripts run sandboxed here (null: not known) */
+  measure_sandbox?: MeasureSandbox | null;
   /** The SOP and measure scripts as they are on disk now, with the hashes Accept sends
    *  back (a file changed since the page was read is refused). null: cannot be read. */
   current?: { sop: { text: string | null; sha: string | null };
@@ -256,7 +295,8 @@ export interface BotDetail extends BotCard {
     measures: Record<string, Array<{ at: string; value: number }>>;
     last_measures: Record<string, number | null>;
     failure_streak: number;
-    open_items: Array<{ item: string; thread: string; what: string; due: string }>;
+    /** what the Bot keeps track of; an open loop has ``loop`` (promised / waiting) */
+    open_items: Array<{ item: string; thread: string; what: string; due: string; loop?: string }>;
     open_escalations: Array<{ escalation: string; asks: string; summary: string; at: string;
       /** set on a reply-class proposal: approve it on this page */
       auto_class?: { id: string; who: string };
@@ -351,6 +391,10 @@ export const botsService = {
   /** The person answered (or dismissed) what the Bot asked. */
   async closeEscalation(id: string, escalation: string, why: 'answered' | 'dismissed' = 'answered'): Promise<void> {
     await api.post(`/bots/${enc(id)}/escalations/${enc(escalation)}/close`, { why });
+  },
+  /** The person closed something the Bot keeps track of that is not an open loop. */
+  async closeTracked(id: string, item: string, why: 'done' | 'not needed' = 'done'): Promise<void> {
+    await api.post(`/bots/${enc(id)}/tracked/${enc(item)}/close`, { why });
   },
   /** The person closed an open loop (done, or not needed any more). */
   async closeLoop(id: string, item: string, why: 'done' | 'not needed' = 'done'): Promise<void> {

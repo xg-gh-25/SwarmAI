@@ -7,7 +7,7 @@ a draft (a delivery may add a Send button under a line, §18).
   ``core.inbox.bot_input`` registers the Slack user id of the person's own Inbox Slack
   source). It takes no recipient argument: nothing a model proposed can choose who gets it;
 - the text is built from structured fields only (``DMItem``: who, what, due, the
-  suggested action, a link that opens the thread in SwarmAI; an empty field is left
+  suggested action, a link that opens the Bot in SwarmAI; an empty field is left
   out, so an event's line is its time and title), each cut to
   ``FIELD_CHARS`` on one line, then any web or mail address in it replaced by ``[link]``
   and Slack's markup characters escaped: a name or reason a sender wrote never becomes a
@@ -39,8 +39,13 @@ from typing import Awaitable, Callable, Optional, Sequence
 
 FIELD_CHARS = 80
 MAX_ITEMS = 10
-LINK = "swarmai://bots/{bot}?thread={thread}"
-REPORT_LINK = "swarmai://bots/{bot}?tab=report"
+#: the links a message carries (design docs/design/2026-12-01-bots-entry-closeout.md §5.2):
+#: the desktop app registers ``swarmai`` and opens the Bot's page, and on the Inbox Bot the
+#: Inbox item a line is about (``item``); ``thread`` is kept for a line with no item. The
+#: app still reads the old ``?thread=`` and ``?tab=report`` forms; nothing writes them.
+LINK = "swarmai://bots/{bot}?page=work&thread={thread}"
+ITEM_LINK = "swarmai://bots/{bot}?page=work&item={item}&thread={thread}"
+REPORT_LINK = "swarmai://bots/{bot}?page=report"
 
 
 class DMUnavailable(Exception):
@@ -90,13 +95,18 @@ def set_delivery(delivery: Optional[Callable[[OwnerDM], Awaitable[str]]]) -> Non
     _delivery = delivery
 
 
-def open_link(bot_id: str, thread_id: str) -> str:
+def open_link(bot_id: str, thread_id: str, item_id: str = "") -> str:
+    """The link of a line about *thread_id*: the Bot's work page, with the Inbox item
+    *item_id* when the line is about one (every value percent-encoded)."""
     from urllib.parse import quote
-    return LINK.format(bot=quote(bot_id, safe=""), thread=quote(thread_id, safe=""))
+    bot, thread = quote(bot_id, safe=""), quote(thread_id, safe="")
+    if item_id:
+        return ITEM_LINK.format(bot=bot, item=quote(item_id, safe=""), thread=thread)
+    return LINK.format(bot=bot, thread=thread)
 
 
 def report_link(bot_id: str) -> str:
-    """The link a weekly-report line carries: the Bot's page, its report tab."""
+    """The link a weekly-report line carries: the Bot's report page."""
     from urllib.parse import quote
     return REPORT_LINK.format(bot=quote(bot_id, safe=""))
 

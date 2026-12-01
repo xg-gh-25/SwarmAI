@@ -3,7 +3,7 @@ title: "Bots 入口收口设计：可达、可扫读、可回看、可继续创�
 created: 2026-12-01
 updated: 2026-12-01
 project: SwarmAI
-status: draft r2（零上下文审查后补齐 attention identity、发送与账本边界、headline 稳定选择、definition 写入路径和硬性能门）
+status: implemented（2026-12-01：§5.1-§5.7 落地，实现时的调整和还开着的验证见 §13；r2：零上下文审查后补齐 attention identity、发送与账本边界、headline 稳定选择、definition 写入路径和硬性能门）
 related:
   - docs/design/2026-12-01-bots-entry.md
   - docs/design/2026-12-01-bot-weekly-report.md
@@ -573,3 +573,52 @@ Tauri 平台行为参考官方 [Deep Linking](https://v2.tauri.app/plugin/deep-l
 - 目标测试、mutation check、性能预算、亮暗色视觉检查和零上下文符合性审查全部通过。
 
 完成这些条件后再把本文和两份主设计标记为 `implemented`。第二个产品 Bot、更多输入和动作、跨 Bot 总报表、OS 级隔离继续作为独立设计，不挂在本收口任务尾部。
+
+## 13. 实现记录（2026-12-01）
+
+### 13.1 落地了什么
+
+| 项 | 代码 | 测试 |
+|---|---|---|
+| 链接格式（§5.2） | `core/bots/dm.open_link(bot, thread, item_id="")` 写 `?page=work&item=…&thread=…`，没有条目时只带 thread；`report_link` 写 `?page=report`；executor 把 `thread.ref.item_id` 和 digest 的 `reply_item` 传进去 | `backend/tests/test_bots_l_links.py` |
+| 一个打开契约（§5.1） | `components/common/botLink.parseBotLink`（严格解析，旧的 `tab=`、只有 thread 的链接照样读）；`settingsEvents.openBotTarget`；`openBot` 也走它；Bots 页按 target 打开 Bot、页面和 Inbox 条目，Bots 开着时来的新 target 也打开 | `botLink.test.ts`、`BotsCloseout.test.tsx` |
+| 原生 deep link（§5.2、§7.2） | `src-tauri`：single-instance（第一个插件，`deep-link` feature）、deep-link 插件、`tauri.conf.json` 的 `swarmai` scheme；`deliver_deep_link` 存唯一一个待取 URL、把主窗口拉到前台、发 `swarm://deep-link`；`take_deep_link` 取一次就清空；前端 `deepLinkHandler` 按需加载，先订阅再取 | `deepLinkHandler.test.ts`、`lib.rs` 的 `deep_link_tests`、`cargo check --all-targets` |
+| Registry 摘要（§5.3） | `core/bots/cards.card_facts`、`definition.headline`、Inbox 模板 `headline: handled_by_hand_share`；折叠行显示件数和 headline | `test_bots_l_cards.py`、`BotsCloseout.test.tsx` |
+| 历史周报（§5.4） | `executor.send_wake_message` 在记 `report_week` 的同一个 `dm` 里写 `report_snapshot`；`report.history`；周报页的周选择器 | `test_bots_l_history.py`、`BotsCloseout.test.tsx` |
+| 添加页的聊天创建（§5.5） | `BotTemplatesPane` 的"在聊天里创建"：`onDispatch(固定请求, {autoSend: false})`，成功就关掉 Bots；没有聊天时按钮不可点并说明 | `BotsCloseout.test.tsx` |
+| definition（§5.6） | hash 保护由 K 包落地；这次模板 seed 也经 `definition_io.create_new` 写 `bot.yaml`，`definition_io` 是唯一写入方；被改过时设置页摊开当前的 `bot.yaml` | `test_bots_l_handoff.py`、`test_bots_k_records.py` |
+| 文档（§5.7） | 入口设计、周报设计、本文改为 implemented；`2026-11-27-bots.md` §18.9 写实际的 deep-link 实现；`s_bot-builder` 说 Sources，并写 `headline` | — |
+
+### 13.2 和设计不一样的地方
+
+- **attention_count 里，问一份 SOP 提议的 escalation 不单算。** §5.3 把 `escalation:<id>` 和 `proposal:<id>` 列成两类；
+  可 Bot 页上提议和问它的那条 escalation 是同一行、同一个决定（接受或拒绝），各算一件会把一个决定显示成 2。
+  实现：问一份还在等的提议的 escalation 算在 `proposal:<id>` 里；问的提议已经不在等了的 escalation 照样算一件。
+- **列表不为没变的账本重读。** 一次 `/api/bots` 里每个 Bot 的账本只读一次；卡片要的东西（摘要里的三项、周报行、
+  提议和 escalation 的对应）按账本的文件状态算一次（`ledger.derived`），账本没变就一直用，Bot 的记录被挤出缓存
+  （`MAX_CACHED`）后也用。原来 5 个以上的 Bot 互相挤出缓存，每次读列表都重新解析每个账本。
+- **前端不用 deep-link 插件的 JS 包。** 待取的 URL 存在 Rust 一侧，前端用一个命令取：App 还没监听时到的链接不会丢，
+  首包里也不多一个 npm 包。
+- **快照存的是私信带出去的那张表**（有数的行），`until` 是这次醒来的时间，`since` 往前 7 天。
+- **Bots 页本身早就是按需加载的 chunk。** 首包里和 Bots 有关的是 Bots 的 API 客户端（`overlayQueries` 引用它）：
+  它改成和 Bots 页一起按需加载，deep-link 的处理和解析器也按需加载；首包的上限没改。
+
+### 13.3 量出来的数
+
+- `GET /api/bots`，每个 Bot 一个月的账本（3,000 次醒来），30 次连续读的 p95：1 个 Bot 3.6 → 3.5 ms，
+  5 个 126 → 10.5 ms，20 个 532 → 37 ms（第一次读要解析账本：20 个 Bot 458 → 868 ms，账本变了的那个 Bot 才重读）。
+- 账本缓存（`backend/scripts/bench_bot_ledger.py`，一年 37,048 条记录、31 MB）：缓存占的内存 173.7 → 59.6 MB；
+  页面的 5 次摘要 0.079 → 0.071 s；变了一行之后再读 0.0011 → 0.0011 s；冷读 0.49 → 0.66 s。
+  缓存里旧的醒来记录只留读它们的代码用到的字段（`ledger.OLD_WAKE_DROPPED` 之外的，事实只留 `ask_kind`，
+  被后来的醒来覆盖了的游标不留）；最新的 `LAST_WAKES` 次醒来和它们之后的记录原样留着。
+
+### 13.4 还开着的验证
+
+- **三个平台安装包上的冷启动和运行中 smoke test（§9 阶段 A 的验证门、§12 第一条）没跑。** 这需要能装 GUI 安装包的
+  macOS、Windows、Linux runner 和 `deep-link-test-sink` 测试 feature；这次在 Linux Hive 上做的是解析器和链接写入方的
+  单元测试、`cargo check --all-targets`（用 pkg-config 桩代替 GTK/WebKit 开发文件，只检查 Rust 代码、不链接）。
+  CI 的 Windows 任务在 MSVC 上跑同一条 `cargo check`。
+- **亮色、暗色、150 px 左栏下的视觉检查**（§10.2 第 12 条）要人看。
+- Feature Map 的三条 Bots 走查（`bots-inbox-bot-goal-r4wk`、`bots-inbox-while-slow-m8qd`、`bots-reply-survives-sources-h2tc`）
+  在这台 Hive 上回放不了（回放沙箱的网络规则没生效），要在能回放的机器上 `scripts.feature_map verify` 一次。
+

@@ -235,6 +235,7 @@ def test_the_page_of_the_fixture_ledger_is_the_desktop_fixture(client, monkeypat
         d["goal"]["at"] = None
         d["accepted"]["at"] = None
         d["report"] = None      # the last 7 days counted from now: shown, not pinned here
+        d["measure_sandbox"] = None     # this machine's sandbox: not the fixture's to pin
     assert page == fixture
 
 

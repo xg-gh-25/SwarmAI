@@ -44,3 +44,7 @@ time = "=0.3.51"
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+# Deep links (swarmai://...): the OS hands a clicked URL to the App at cold start, or to a
+# second process that single-instance forwards to the running one (src/lib.rs deliver_deep_link).
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-deep-link = "2"

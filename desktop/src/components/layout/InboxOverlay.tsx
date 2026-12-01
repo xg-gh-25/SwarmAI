@@ -71,6 +71,10 @@ interface InboxContentProps {
   onLane?: (lane: InboxLane) => void;
   /** Bumped by the caller each time the person chooses a lane there (also the one shown). */
   navSeq?: number;
+  /** Open this item (a swarmai:// link to it, design 2026-12-01-bots-entry-closeout §3.1):
+   *  as 有回复 does, in 等你回复 or 待你批准; an item no longer waiting is said so and no
+   *  other item is opened. Each new `seq` opens it again. */
+  openItem?: { id: string; seq: number };
 }
 
 /** The Inbox's lanes (its tabs when it stands alone). */
@@ -92,7 +96,7 @@ function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
   return narrow;
 }
 
-export function InboxContent({ close, onDispatch, loops, onOpenChannels, lane, onLane, navSeq }: InboxContentProps) {
+export function InboxContent({ close, onDispatch, loops, onOpenChannels, lane, onLane, navSeq, openItem }: InboxContentProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -210,6 +214,11 @@ export function InboxContent({ close, onDispatch, loops, onOpenChannels, lane, o
       else notify(t('ui.InboxOverlay.reply.gotoMissing'));
     });
   };
+
+  // an item a link asked for: opened once per request (gotoItem is redefined each render)
+  const gotoRef = useRef(gotoItem);
+  gotoRef.current = gotoItem;
+  useEffect(() => { if (openItem?.id) gotoRef.current(openItem.id); }, [openItem?.id, openItem?.seq]);
 
   const toChat = (item: ItemOut) => { if (onDispatch(inboxChatPrompt(item), { autoSend: false })) close(); };
   const learn = (p: TrendPoint) => { if (onDispatch(inboxLearnPrompt(p), { autoSend: false })) close(); };

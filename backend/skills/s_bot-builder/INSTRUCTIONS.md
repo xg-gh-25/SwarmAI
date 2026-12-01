@@ -47,13 +47,14 @@ back as if they were theirs.
    be the person's words in this chat, whole sentences, copied exactly. If what they
    said is a fragment, ask them to say the goal as a sentence.
 2. **What it reads.** Pick from the inputs above and check the kind is connected. A
-   kind that is not connected: say how to connect it (Bots → Inputs) and that the Bot
+   kind that is not connected: say how to connect it (Bots → Sources) and that the Bot
    will not wake on it until then.
 3. **When it wakes.** New input, a time of day, or both.
 4. **What it may do.** For each action it needs: automatic or ask you. Default every one
    to "ask you" and say so; `send_reply` is always "ask you".
 5. **How to tell it does well.** One or two measures. Use the input's own measures where
-   they fit; otherwise write a measure script and show its whole code.
+   they fit; otherwise write a measure script and show its whole code. The first one the
+   person picks is the Bot's headline: the Bots list shows it on the Bot's row.
 6. **How it works.** Write the SOP from the answers (what it looks at on each wake, what
    it does, when it asks the person) and show it whole. Change it until the person is
    happy.
@@ -87,6 +88,7 @@ triggers:
 runtime:
   home: local
 measures: [brief_ready]      # leave out when it has no script of its own
+headline: brief_ready        # the first measure the person picked (a script's or an input's own)
 report: weekly               # weekly | daily | none
 ```
 

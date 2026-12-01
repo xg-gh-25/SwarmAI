@@ -11,7 +11,14 @@
 - ``messages``: its messages to the person that were delivered, and ``digests`` among them;
 - ``measures``: each measure's first and last reading in the window, and how many;
 - ``rows``: the weekly table (design docs/design/2026-12-01-bot-weekly-report.md), one row
-  per measure: its baseline, last week's and this week's reading, and the change.
+  per measure: its baseline, last week's and this week's reading, and the change;
+- ``history``: the reports the Bot sent, for looking back (design
+  docs/design/2026-12-01-bots-entry-closeout.md §5.4): each delivered wake message that
+  carried the week's report whole keeps the table it carried in its ``dm.report_snapshot``
+  (``executor.send_wake_message``), and ``history`` lists them, newest first, the first one
+  of each week, at most ``HISTORY_MAX``, each with the rows it was sent with (never
+  computed again). Weeks sent before snapshots were kept have only ``report_week`` and are
+  not listed; a snapshot that cannot be read is skipped (logged without its rows).
 
 **Baseline** (``baseline``): the measures of the Bot's first ``wake`` record. A wake computes
 its measures before any action runs (``core.bots.runner``), over the 7 days before it, so the
@@ -29,13 +36,20 @@ ISO week at or after Monday ``PUSH_AT`` local time, once the Bot's first wake is
 ``DAYS`` days old, unless a delivered message of a wake in that week already carried it
 (``dm.report_week``) or the definition says ``report: none``.
 
-Public: ``DAYS``, ``PUSH_AT``, ``DIRECTIONS``, ``UNITS``, ``weekly_report``, ``baseline``,
-``rows``, ``week_due``.
+``trend`` is the change's verdict a row carries (better, worse, same, or None for a measure
+of unknown direction); the Bots list's headline uses it too (core/bots/cards).
+
+Public: ``DAYS``, ``PUSH_AT``, ``DIRECTIONS``, ``UNITS``, ``HISTORY_MAX``, ``weekly_report``,
+``baseline``, ``rows``, ``trend``, ``history``, ``week_due``.
 """
 from __future__ import annotations
 
+import logging
+import re
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
 
 DAYS = 7
 #: Monday's local time from which a wake carries the week's report (the Inbox Bot's timer)
@@ -53,6 +67,9 @@ _ACTION_KINDS = frozenset({"open", "close", "remind", "escalation", "escalation_
 SAME_SHARE = 0.05
 SAME_RELATIVE = 0.05
 _NEAR = timedelta(days=1)
+#: the sent reports ``history`` lists
+HISTORY_MAX = 12
+_WEEK_RE = re.compile(r"\d{4}-W\d{2}")
 
 
 def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
@@ -92,7 +109,44 @@ def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
             m["n"] += 1
     return {"days": DAYS, "since": since, "wakes": outcomes, "threads": len(threads),
             "actions": actions, "drafts": drafts, "messages": messages, "digests": digests,
-            "measures": measures, "rows": rows(records, tuple(definition_measures))}
+            "measures": measures, "rows": rows(records, tuple(definition_measures)),
+            "history": history(records, bot_id)}
+
+
+def _snapshot(value: Any) -> Optional[dict]:
+    """A ``report_snapshot`` as history shows it, or None when it is not one."""
+    if not isinstance(value, dict) or value.get("v") != 1:
+        return None
+    week, rows_ = value.get("week"), value.get("rows")
+    if not isinstance(week, str) or not _WEEK_RE.fullmatch(week) or not isinstance(rows_, list) \
+            or not all(isinstance(r, dict) for r in rows_):
+        return None
+    since, until = value.get("since"), value.get("until")
+    if not isinstance(since, str) or not isinstance(until, str):
+        return None
+    return {"week": week, "since": since, "until": until, "rows": rows_}
+
+
+def history(records: list[dict], bot_id: str = "") -> list[dict]:
+    """The reports the Bot sent, newest first (module docstring)."""
+    seen: set[str] = set()
+    out: list[dict] = []
+    for r in records:
+        dm = r.get("dm") if r.get("kind") == "wake" else None
+        if not isinstance(dm, dict) or not dm.get("delivered") or "report_snapshot" not in dm:
+            continue
+        snap = _snapshot(dm["report_snapshot"])
+        if snap is None:
+            # what is wrong with it, never its rows (they are the person's numbers)
+            logger.warning("bots: a report snapshot of %s at %s cannot be read; it is not listed",
+                           bot_id or "a Bot", r.get("at"))
+            continue
+        if snap["week"] in seen:
+            continue
+        seen.add(snap["week"])
+        out.append(snap)
+    out.reverse()
+    return out[:HISTORY_MAX]
 
 
 def _num(value: Any) -> Optional[float]:
@@ -138,7 +192,9 @@ def _readings(records: list[dict]) -> dict[str, list[tuple[datetime, float]]]:
     return out
 
 
-def _trend(name: str, delta: float, against: float) -> Optional[str]:
+def trend(name: str, delta: float, against: Optional[float]) -> Optional[str]:
+    """Whether a change of *delta* against *against* is better, worse or the same for
+    measure *name*; None when its direction is not known (module docstring)."""
     direction = DIRECTIONS.get(name)
     if direction is None:
         return None
@@ -176,7 +232,7 @@ def rows(records: list[dict], measures: tuple[str, ...] = ()) -> list[dict]:
         out.append({"measure": name, "unit": UNITS.get(name), "direction": DIRECTIONS.get(name),
                     "baseline": b, "last_week": last, "this_week": this, "compare": compare,
                     "delta": delta,
-                    "trend": _trend(name, delta, against) if delta is not None else None})
+                    "trend": trend(name, delta, against) if delta is not None else None})
     return out
 
 

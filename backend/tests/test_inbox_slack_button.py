@@ -211,7 +211,7 @@ async def test_expired_token_sends_nothing(monkeypatch):
     button_id = button["value"].split(".", 1)[0]
     assert (await db.inbox_get_button(button_id))["outcome"] == "expired"
     status = _line_status(bot.updates[-1], button_id)
-    assert "expired" in status and dm.open_link(ib.BOT, "ib-1") in status
+    assert "expired" in status and dm.open_link(ib.BOT, "ib-1").replace("&", "&amp;") in status
     # clicked again: still expired, still nothing sent
     assert await slack_button.handle_click(bot, _click(button["value"])) == "used"
     assert fake.sent == [] and "expired" in _line_status(bot.updates[-1], button_id)
@@ -228,7 +228,7 @@ async def test_other_user_click_sends_nothing(monkeypatch):
     first, second = _buttons(bot.posts[0])
     assert await slack_button.handle_click(bot, _click(first["value"], user="U0ATTACK1")) == "not_owner"
     status = _line_status(bot.updates[-1], first["value"].split(".", 1)[0])
-    assert "only you" in status and dm.open_link(ib.BOT, "ib-1") in status
+    assert "only you" in status and dm.open_link(ib.BOT, "ib-1").replace("&", "&amp;") in status
     # the clicker is the stored owner id, but the source's live whoami does not say so
     fake.me = Identity(ids=frozenset({"U0SOMEONE"}), display="?")
     assert await slack_button.handle_click(bot, _click(second["value"])) == "not_owner"

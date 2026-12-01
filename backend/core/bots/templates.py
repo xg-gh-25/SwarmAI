@@ -6,8 +6,9 @@ mail, GitHub): ``seed_inbox_bot`` is called after such a source is connected
 (``main``), and does this only when ``Bots/inbox`` does not exist and the Bot has no
 policy yet:
 
-- writes ``Bots/inbox/bot.yaml`` and ``SOP.md`` from ``templates/bots/inbox`` (shipped
-  with the backend), creating the folder (never through a link, never over a file).
+- writes ``Bots/inbox/bot.yaml`` (through ``definition_io.create_new``, the one writer of a
+  definition) and ``SOP.md`` from ``templates/bots/inbox`` (shipped with the backend),
+  creating the folder (never through a link, never over a file).
   When the person has an Outlook mail source (``core.inbox.sources.calendar``), the
   definition lists ``calendar`` as its second input (``inputs: [inbox, calendar]``);
   otherwise it is the shipped file as it is. An existing Bot is never rewritten: it gets
@@ -113,9 +114,13 @@ def seed_inbox_bot(workspace: Path, calendar: Optional[bool] = None) -> Optional
         return None     # made meanwhile
     made: list[Path] = []
     try:
+        from core.bots import definition_io
         for name, data in files.items():
             made.append(folder / name)      # before the write: a file cut short goes too
-            _write_new(folder / name, data)
+            if name == DEFINITION_FILE:
+                definition_io.create_new(folder, data)
+            else:
+                _write_new(folder / name, data)
         sop = folder / SOP_FILE
         if not sop.is_symlink() and sop.read_bytes() == files[SOP_FILE]:
             # accept keeps only those of the seeded inputs bot.yaml still lists

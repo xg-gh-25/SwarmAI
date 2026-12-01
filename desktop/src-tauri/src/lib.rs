@@ -3165,9 +3165,111 @@ fn devtools_wanted(debug_build: bool, swarmai_debug: Option<&std::ffi::OsStr>) -
     debug_build || swarmai_debug.map_or(false, |v| !v.is_empty() && v != "0")
 }
 
+// ---------------------------------------------------------------------------
+// Deep links (`swarmai://...`), docs/design/2026-12-01-bots-entry-closeout.md §5.2, §7.2.
+//
+// The App registers the `swarmai` URL scheme (tauri.conf.json plugins.deep-link).
+// - Cold start (App not running): the OS starts the App with the URL; the deep-link
+//   plugin records it and `setup` reads it with `get_current()`.
+// - App already running: the OS starts a second process; single-instance (feature
+//   `deep-link`) hands its URL to the running instance's `on_open_url` and the second
+//   process exits. On macOS the URL arrives as `RunEvent::Opened`, also via `on_open_url`.
+// Either way `deliver_deep_link` keeps the URL as the one pending URL, brings the main
+// window forward and emits `swarm://deep-link` (empty payload). The frontend then calls
+// `take_deep_link`, which returns the pending URL once and clears it, so a URL that
+// arrives before the UI listens is not lost and is never handled twice.
+// ---------------------------------------------------------------------------
+
+/// The longest deep link the App accepts, in bytes.
+const DEEP_LINK_MAX_LEN: usize = 2048;
+
+/// The app event that tells the frontend a deep link is pending (payload: none).
+const DEEP_LINK_EVENT: &str = "swarm://deep-link";
+
+/// The one deep link waiting for the frontend to take it (take-once, newest wins).
+#[derive(Default)]
+struct DeepLinkState {
+    pending: std::sync::Mutex<Option<String>>,
+}
+
+/// Whether a URL from the OS may reach the frontend: scheme `swarmai` (any case) and
+/// at most `DEEP_LINK_MAX_LEN` bytes. The frontend parses and checks the rest.
+fn deep_link_accepted(url: &str) -> bool {
+    url.len() <= DEEP_LINK_MAX_LEN
+        && url
+            .as_bytes()
+            .get(..b"swarmai://".len())
+            .map_or(false, |prefix| prefix.eq_ignore_ascii_case(b"swarmai://"))
+}
+
+/// The scheme of a rejected URL, for the log only (never the URL itself: it is external input).
+fn deep_link_scheme_for_log(url: &str) -> &str {
+    match url.split_once(':') {
+        Some((scheme, _))
+            if !scheme.is_empty()
+                && scheme.len() <= 32
+                && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b)) =>
+        {
+            scheme
+        }
+        _ => "<none>",
+    }
+}
+
+/// Show, unminimize and focus the main window, if it exists.
+fn focus_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Hand a URL from the OS to the frontend: keep it as the pending deep link, bring the
+/// main window forward and tell the frontend to take it. A URL that is not accepted
+/// (`deep_link_accepted`) is dropped.
+fn deliver_deep_link(app: &tauri::AppHandle, url: &str) {
+    if !deep_link_accepted(url) {
+        eprintln!(
+            "[Tauri] deep link dropped (scheme {}, {} bytes)",
+            deep_link_scheme_for_log(url),
+            url.len()
+        );
+        return;
+    }
+    {
+        let state = app.state::<DeepLinkState>();
+        let mut pending = state.pending.lock().unwrap_or_else(|e| e.into_inner());
+        *pending = Some(url.to_string());
+    }
+    focus_main_window(app);
+    if let Err(e) = app.emit(DEEP_LINK_EVENT, ()) {
+        eprintln!("[Tauri] deep link event failed: {}", e);
+    }
+}
+
+/// The pending deep link, once: returns it and clears it (None when there is none).
+#[tauri::command]
+fn take_deep_link(state: tauri::State<'_, DeepLinkState>) -> Option<String> {
+    state.pending.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut builder = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+
+    // Single-instance must be the first plugin: a second process (started by the OS for
+    // a `swarmai://` link) forwards its arguments to this one and exits. With the
+    // `deep-link` feature it passes the URL on to the deep-link plugin's on_open_url;
+    // the callback here only brings the main window forward.
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            focus_main_window(app);
+        }));
+    }
+
+    builder = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -3177,6 +3279,7 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder
+            .plugin(tauri_plugin_deep_link::init())
             .plugin(tauri_plugin_process::init())
             .plugin(tauri_plugin_updater::Builder::new().build());
     }
@@ -3184,6 +3287,7 @@ pub fn run() {
     builder
         .manage(Arc::new(Mutex::new(BackendState::default())))
         .manage(TerminalState::default())
+        .manage(DeepLinkState::default())
         .invoke_handler(tauri::generate_handler![
             start_backend,
             get_caller_key,
@@ -3204,6 +3308,8 @@ pub fn run() {
             terminal::pty_get_all_pids,
             // One-tap screen capture (app-level — see screen_capture.rs)
             screen_capture::screen_capture_current_display,
+            // Deep links: the pending swarmai:// URL, take-once (see deliver_deep_link)
+            take_deep_link,
         ])
         .setup(|app| {
             // Backend will be started by frontend via initializeBackend()
@@ -3295,6 +3401,35 @@ pub fn run() {
                 });
             }
 
+            // Deep links, after the main window exists (see deliver_deep_link). A failure
+            // here is logged and never stops the App from starting.
+            #[cfg(desktop)]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                // App already running: a later link (second instance or macOS Opened).
+                let handle = app.handle().clone();
+                app.deep_link().on_open_url(move |event| {
+                    for url in event.urls() {
+                        deliver_deep_link(&handle, url.as_str());
+                    }
+                });
+                // Cold start: the link the App was started with.
+                match app.deep_link().get_current() {
+                    Ok(Some(urls)) => {
+                        for url in urls {
+                            deliver_deep_link(app.handle(), url.as_str());
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => eprintln!("[Tauri] deep link: reading the start URL failed: {}", e),
+                }
+                // An AppImage or a Windows dev build is not registered by an installer.
+                #[cfg(any(target_os = "linux", all(windows, debug_assertions)))]
+                if let Err(e) = app.deep_link().register_all() {
+                    eprintln!("[Tauri] deep link: registering the swarmai scheme failed: {}", e);
+                }
+            }
+
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -3334,6 +3469,45 @@ mod caller_key_port_tests {
         assert_eq!(person_key_port(DAEMON_PORT, true), DEV_BACKEND_PORT);
         assert_eq!(person_key_port(DAEMON_PORT, false), DAEMON_PORT);
         assert_eq!(person_key_port(18999, false), 18999);   // a release build: the state's port
+    }
+}
+
+// Which URLs from the OS reach the frontend as a deep link (deliver_deep_link).
+#[cfg(test)]
+mod deep_link_tests {
+    use super::{deep_link_accepted, deep_link_scheme_for_log, DEEP_LINK_MAX_LEN};
+
+    #[test]
+    fn swarmai_urls_are_accepted_in_any_case() {
+        assert!(deep_link_accepted("swarmai://bots/inbox?page=report"));
+        assert!(deep_link_accepted("SWARMAI://bots/x"));
+    }
+
+    #[test]
+    fn other_schemes_and_empty_are_rejected() {
+        assert!(!deep_link_accepted("https://x"));
+        assert!(!deep_link_accepted("file:///etc/passwd"));
+        assert!(!deep_link_accepted(""));
+        assert!(!deep_link_accepted("swarmai:"));
+        assert!(!deep_link_accepted("swarmaix://bots"));
+    }
+
+    #[test]
+    fn an_overlong_url_is_rejected() {
+        let long = format!("swarmai://bots/{}", "a".repeat(3000 - "swarmai://bots/".len()));
+        assert_eq!(long.len(), 3000);
+        assert!(!deep_link_accepted(&long));
+        let edge = format!("swarmai://{}", "a".repeat(DEEP_LINK_MAX_LEN - "swarmai://".len()));
+        assert!(deep_link_accepted(&edge));
+        assert!(!deep_link_accepted(&format!("{edge}a")));
+    }
+
+    #[test]
+    fn the_log_shows_only_a_plain_scheme() {
+        assert_eq!(deep_link_scheme_for_log("https://x/secret"), "https");
+        assert_eq!(deep_link_scheme_for_log("no scheme here"), "<none>");
+        assert_eq!(deep_link_scheme_for_log("a b:c"), "<none>");
+        assert_eq!(deep_link_scheme_for_log(""), "<none>");
     }
 }
 

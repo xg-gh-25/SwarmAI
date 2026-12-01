@@ -59,6 +59,13 @@ env:
   no_proxy: "127.0.0.1,localhost"
 start_states:
   home: {setup: [[curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]]}
+  # a new user's Inbox Bot, made from its template as connecting the first conversation
+  # channel makes it (core/bots/templates.seed_inbox_bot): policy and SOP set, no goal yet
+  inbox-bot:
+    setup:
+      - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c,
+         "from config import get_swarmws; from core.bots.templates import seed_inbox_bot; ws = get_swarmws(); ws.mkdir(parents=True, exist_ok=True); assert seed_inbox_bot(ws, calendar=False) == 'created'"]
   # signed in with a (fake) Bedrock API key, so chat reaches the stand-in; the last step
   # lets the backend's 10 s readiness sample see the key before a page loads
   chat:

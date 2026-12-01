@@ -254,9 +254,13 @@ def _dm_items(ctx: WakeContext, thread_ids: list[str]) -> list:
         what = " / ".join([str(facts.get("ask_kind") or "other"), *(facts.get("projects") or [])])
         # the item a prepared reply answers: the input's own handle names it (Inbox: item_id)
         reply_item = str((thread.ref or {}).get("item_id") or "")
+        # the link opens that item only on a line about a reply that waits for the person
+        # (the app opens it in 等你回复); any other line opens the Bot's work page
+        needs_reply = bool(facts.get("needs_reply"))
         items.append(DMItem(who=who, what=what, due=str(facts.get("due") or ""),
-                            action="reply" if facts.get("needs_reply") else "look",
-                            link=open_link(ctx.bot_id, tid), reply_item=reply_item))
+                            action="reply" if needs_reply else "look",
+                            link=open_link(ctx.bot_id, tid, reply_item if needs_reply else ""),
+                            reply_item=reply_item))
     return items
 
 
@@ -319,6 +323,7 @@ def _auto_dm_items(ctx: WakeContext, thread_ids: list[str]) -> list:
         who = ", ".join(_dm_text(p.name or p.id) for p in thread.participants if not p.is_owner)
         items.append(DMItem(who=who or "someone", what=text(_AUTO_EN, _AUTO_ZH, "what"),
                             due="", action=text(_AUTO_EN, _AUTO_ZH, "action"),
+                            # sent already: nothing waits in the Inbox, the link opens the Bot
                             link=open_link(ctx.bot_id, tid)))
     return items
 
@@ -365,9 +370,11 @@ def _digest_items(ctx: WakeContext) -> list:
                                 due="", action="", link=open_link(ctx.bot_id, it.thread)))
             continue
         reason = it.reason or text(_REASON_EN, _REASON_ZH, it.action if it.action in _REASON_EN else "look")
+        reply_item = str(getattr(it, "reply_item", "") or "")
+        # the item only on a line that waits on a reply (the app opens it in 等你回复)
+        link_item = reply_item if it.action == "reply" else ""
         items.append(DMItem(who=it.who, what=f"{rank}. {reason}", due=it.due, action=it.action,
-                            link=open_link(ctx.bot_id, it.thread),
-                            reply_item=str(getattr(it, "reply_item", "") or "")))
+                            link=open_link(ctx.bot_id, it.thread, link_item), reply_item=reply_item))
     return items
 
 
@@ -477,8 +484,13 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
         if weekly and entry.get("weekly_shown"):
             # recorded only once delivered and shown whole: a message that did not go out,
             # or had no room for it, carries the report again at the next wake
-            # (core.bots.report.week_due)
+            # (core.bots.report.week_due). The table it carried is kept with it, in the
+            # same record, for looking back (report.history; design
+            # 2026-12-01-bots-entry-closeout §5.4): never computed again
             entry["report_week"] = weekly["week"]
+            entry["report_snapshot"] = {"v": 1, "week": weekly["week"],
+                                        "since": weekly.get("since"), "until": weekly.get("until"),
+                                        "rows": list(weekly.get("rows") or [])}
     else:
         entry["why"] = result
     ctx.dm = entry

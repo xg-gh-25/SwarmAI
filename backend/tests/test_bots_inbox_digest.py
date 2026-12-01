@@ -137,8 +137,9 @@ async def test_watched_person_thread_is_told(tmp_path, monkeypatch):
     assert await _wake(ws, {"kind": "input", "value": "inbox"}) == "done"
     (text,) = fake.posts
     from core.bots.dm import open_link
-    assert open_link(ib.BOT, "t-sam") in text and "→ look" in text
-    assert open_link(ib.BOT, "t-other") not in text, "an unwatched thread with nothing to do is not told"
+    # (the text has Slack's escaping: a link's "&" is "&amp;")
+    assert open_link(ib.BOT, "t-sam").replace("&", "&amp;") in text and "→ look" in text
+    assert "thread=t-other" not in text, "an unwatched thread with nothing to do is not told"
     assert _last()["dm"]["threads"] == ["t-sam"]
 
 
@@ -215,7 +216,8 @@ async def test_digest_and_notice_name_a_thread_once(tmp_path, monkeypatch):
     assert await _wake(ws, {"kind": "timer", "value": "08:30"}) == "done"
     (text,) = fake.posts
     from core.bots.dm import open_link
-    assert text.count(open_link(ib.BOT, tid)) == 1
+    assert text.count(f"thread={tid}") == 1
+    assert open_link(ib.BOT, tid, item["id"]).replace("&", "&amp;") in text
     rec = _last()
     assert rec["dm"]["told"] == {tid: rec["dm"]["told"][tid]}
     (row,) = [a for a in rec["actions"] if a["action"] == "notify_self"]
@@ -282,7 +284,7 @@ def test_a_bare_web_address_in_a_field_is_not_a_link(monkeypatch):
         message = dm.build_owner_dm([dm.DMItem(who=who, what=what, due="", action="reply",
                                                link=dm.open_link(ib.BOT, "ib-1"))])
         assert "evil" not in message.text and "sso-reset" not in message.text, message.text
-        assert "[link]" in message.text and dm.open_link(ib.BOT, "ib-1") in message.text
+        assert "[link]" in message.text and dm.open_link(ib.BOT, "ib-1").replace("&", "&amp;") in message.text
     plain = dm.build_owner_dm([dm.DMItem(who="Priya", what="1. score 4.5/5, v2.1 is out",
                                          due="2026-12-04", action="reply", link="l")])
     assert "4.5/5, v2.1 is out" in plain.text and "2026-12-04" in plain.text

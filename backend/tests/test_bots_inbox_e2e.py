@@ -100,7 +100,11 @@ async def test_dm_from_colleague_wakes_bot_drafts_and_sends_one_self_dm(tmp_path
     assert wake["dm"]["recipient"] == ib.OWNER and wake["dm"]["delivered"] is True
     assert wake["dm"]["threads"] == [tid] and wake["dm"]["lines"] == 1
     assert "Priya" in text and "review" in text and "Alpha" in text and "due 2026-12-04" in text
-    assert "→ reply" in text and open_link(ib.BOT, tid) in text
+    # the line opens the Inbox item it is about (Slack's escaping: "&" is "&amp;")
+    item_id = wake["facts"][tid]["input"].get("item") or ""
+    assert "→ reply" in text and f"thread={tid}" in text and "page=work&amp;item=it_" in text
+    if item_id:
+        assert open_link(ib.BOT, tid, item_id).replace("&", "&amp;") in text
     assert ib.DRAFT_TEXT not in text and "Thursday" not in text and "12 Dec" not in text
     # nothing sent to anyone but the person
     assert fake.replies == []

@@ -16,7 +16,11 @@ the last known check with ``home_checking`` until it is done.
 Each card's status is ``runner.bot_status``'s state, except ``cant_run`` for a Bot whose
 home cannot run it only for now (code ``home_unavailable``: the machine is off or does not
 answer; the runner keeps it ``not_started`` and never wakes it). ``status_reason`` is the
-English sentence; ``status_code`` and ``status_params`` are what the page translates.
+English sentence; ``status_code`` and ``status_params`` are what the page translates. Each
+card also says how many things wait for the person (``attention_count``) and its headline
+measure (``headline``), ``core.bots.cards``: from one ledger read of the Bot, and for the
+Inbox Bot the Inbox's reply threads, read once for the whole list (design
+2026-12-01-bots-entry-closeout §5.3).
 
 Changes, one route each: ``PUT /{id}/policy``, ``PUT /{id}/goal``, ``PUT /{id}/watch`` (the
 people and projects the person wants to hear about), ``POST /{id}/accept``
@@ -24,6 +28,8 @@ people and projects the person wants to hear about), ``POST /{id}/accept``
 hash the page showed, with the scripts' hashes; a body without them is refused with 422,
 other files or text with 409), ``POST /{id}/escalations/{escalation}/close`` (the person answered what the Bot
 asked), ``POST /{id}/loops/{item}/close`` (the person closed an open loop, design §8.2 C),
+``POST /{id}/tracked/{item}/close`` (the person closed something the Bot keeps track of
+that is not an open loop, ``executor.close_tracked``),
 ``POST /{id}/pause`` and ``/resume``, ``POST /{id}/inputs/{kind}`` (the person adds an
 input the Bot does not read, again after taking it away or one ``bot.yaml`` names that was
 never accepted: any input kind whose source is ready, the checks the seed makes, offered in
@@ -98,6 +104,10 @@ class LoopCloseIn(BaseModel):
     why: Literal["done", "not needed"] = "done"
 
 
+class TrackedCloseIn(BaseModel):
+    why: Literal["done", "not needed"] = "done"
+
+
 class ApproveIn(BaseModel):
     #: the reply-class proposal (its escalation id) the page showed
     escalation: str = Field(..., min_length=1, max_length=64)
@@ -151,16 +161,70 @@ def _bot_or_404(bot_id: str) -> str:
     return bot_id
 
 
-def _card(bot_id: str, checking: frozenset = frozenset()) -> dict:
-    """One Bot's card. *checking*: the Bots whose home check is running now. Blocking."""
-    from core.bots import drafts, ledger, runtime, store
+#: the replies-waiting keys of a Bot that is not the Inbox Bot: none apply (cards.attention)
+_NO_REPLIES: frozenset = frozenset()
+
+
+def _changed_fact(bot_id: str, status) -> Optional[bool]:
+    """Whether the Bot's protected records were changed outside the page, from its status
+    (a status decided before that check, as definition problems, checks it here); None
+    when they cannot be checked."""
+    from core.bots import record_hashes
+    if status.code == "records_unchecked":
+        return None
+    if status.code == "changed":
+        return True
+    if status.code != "definition_problems":
+        return False
+    try:
+        return bool(record_hashes.changed(bot_id))
+    except record_hashes.RecordsUnchecked:
+        return None
+
+
+def _card(bot_id: str, checking: frozenset = frozenset(),
+          reply_keys: Optional[frozenset] = _NO_REPLIES) -> dict:
+    """One Bot's card. *checking*: the Bots whose home check is running now; *reply_keys*:
+    the Inbox's reply-waiting keys for the Inbox Bot (None: the Inbox could not be read).
+    One read of the ledger gives the status, the count and the headline. Blocking."""
+    from core.bots import cards, drafts, ledger, runtime, store
     from core.bots.definition import load_bot
     from core.bots.runner import bot_status
+    from core.bots.templates import INBOX_BOT
+    from core.bots import report
     ws = _workspace()
     defn = load_bot(ws, bot_id)
-    summary = ledger.summary_for(bot_id)
+    measures = tuple(defn.measures)
+
+    since = store.resumed_at(bot_id)
+
+    def facts_of(records: list) -> dict:
+        # what the card reads of the ledger, computed once per ledger state and kept while
+        # it does not change (ledger.derived): a list of many Bots parses no ledger that
+        # did not change, and a year of wakes' weekly table takes tens of ms
+        summary_ = ledger.summary(bot_id, records, since=since)
+        try:
+            rows: Optional[list] = report.rows(records, measures)
+        except Exception as exc:  # noqa: BLE001 — no headline then; the row still shows
+            logger.warning("bots: the weekly table of %s could not be computed (%s)", bot_id, type(exc).__name__)
+            rows = None
+        return {"summary": {k: summary_[k] for k in ("failure_streak", "open_escalations", "last_wake_at")},
+                "rows": rows, "asked": _asked(records)}
+    got = ledger.derived(bot_id, {("card", since, measures): facts_of})[("card", since, measures)]
+    summary = got["summary"]
     status = bot_status(ws, bot_id, defn, summary)
     home = runtime.home_status(bot_id, defn, store.get_policy(bot_id)) if not defn.problems else None
+    draft = drafts.is_draft(ws, bot_id)
+    try:
+        proposals: Optional[list] = [p.get("id") for p in _waiting_from(
+            bot_id, got["asked"], {e.get("escalation") for e in summary["open_escalations"]})]
+    except Exception as exc:  # noqa: BLE001 — unreadable: the count is unknown, not smaller
+        logger.info("bots: the proposals of %s cannot be read (%s)", bot_id, type(exc).__name__)
+        proposals = None
+    facts = cards.card_facts(
+        bot_id, defn, got["rows"], open_escalations=summary["open_escalations"],
+        inbox_reply_keys=reply_keys if bot_id == INBOX_BOT else _NO_REPLIES,
+        proposals=proposals, draft=draft, changed=None if draft else _changed_fact(bot_id, status))
     return {"id": bot_id, "name": defn.name or bot_id, "keeps": defn.keeps,
             "status": CANT_RUN if status.code == "home_unavailable" else status.state,
             "status_reason": status.reason, "status_code": status.code,
@@ -174,7 +238,9 @@ def _card(bot_id: str, checking: frozenset = frozenset()) -> dict:
             "home": home.to_dict() if home is not None else None,
             "delegate": {k: list(v) for k, v in defn.delegate.items()},
             # made from a template or in chat, not enabled yet (core/bots/drafts)
-            "draft": drafts.is_draft(ws, bot_id)}
+            "draft": draft,
+            # what waits for the person and the headline measure (core/bots/cards)
+            **facts}
 
 
 def _to_check(bot_id: str) -> Optional[tuple]:
@@ -243,9 +309,30 @@ async def _check_homes(bot_ids: list[str]) -> frozenset:
                      if not task.done() and task.get_loop() is loop)
 
 
-def _list(checking: frozenset = frozenset()) -> list[dict]:
+def _reply_keys(reply_threads: Optional[list]) -> Optional[frozenset]:
+    """The attention keys of the Inbox's reply-waiting threads (None: unread)."""
+    if reply_threads is None:
+        return None
+    from core.inbox.bot_input import thread_id
+    return frozenset(f"reply:{thread_id(s, k)}" for s, k in reply_threads)
+
+
+def _list(checking: frozenset = frozenset(), reply_threads: Optional[list] = None) -> list[dict]:
+    """Every Bot's card; *reply_threads*: the Inbox's reply-waiting threads, read once for
+    the list (None: they could not be read)."""
     from core.bots.definition import list_bots
-    return [_card(b, checking) for b in list_bots(_workspace())]
+    keys = _reply_keys(reply_threads)
+    return [_card(b, checking, keys) for b in list_bots(_workspace())]
+
+
+async def _reply_threads() -> Optional[list]:
+    """The Inbox's threads waiting on the person's reply, or None when they cannot be read."""
+    from database import db
+    try:
+        return await db.inbox_reply_threads()
+    except Exception as exc:  # noqa: BLE001 — unreadable: the Inbox Bot's count is unknown
+        logger.info("bots: the Inbox's reply threads cannot be read (%s)", type(exc).__name__)
+        return None
 
 
 #: the input kinds in the order the page offers them (as the Sources page lists them)
@@ -312,17 +399,30 @@ def _current(ws: Path, bot_id: str, measures: list[str]) -> dict:
             "scripts": scripts}
 
 
-def _waiting_proposals(bot_id: str, records: Optional[list[dict]] = None) -> list[dict]:
+def _waiting_proposals(bot_id: str, records: Optional[list[dict]] = None,
+                       summary: Optional[dict] = None) -> list[dict]:
     """The SOP proposals still waiting for the person, oldest first: not accepted, not
     declined, and not one whose every escalation asking for it was closed (the person
-    answered it with Done before proposals could be declined: it is decided)."""
-    from core.bots import ledger, store
+    answered it with Done before proposals could be declined: it is decided). *summary*:
+    the ledger summary of the same *records*, when the caller has it."""
+    from core.bots import ledger
     records = ledger.read_ledger(bot_id) if records is None else records
+    summary = ledger.summary(bot_id, records) if summary is None else summary
+    return _waiting_from(bot_id, _asked(records), {e.get("escalation") for e in summary["open_escalations"]})
+
+
+def _asked(records: list[dict]) -> dict[str, frozenset]:
+    """Each SOP proposal and the escalations that asked for it."""
     asked: dict[str, set] = {}
     for r in records:
         if r.get("kind") == "escalation" and isinstance(r.get("proposal"), str):
             asked.setdefault(r["proposal"], set()).add(r.get("escalation"))
-    still_open = {e.get("escalation") for e in ledger.summary(bot_id, records)["open_escalations"]}
+    return {k: frozenset(v) for k, v in asked.items()}
+
+
+def _waiting_from(bot_id: str, asked: dict, still_open: set) -> list[dict]:
+    """``_waiting_proposals`` from *asked* (``_asked``) and the open escalation ids."""
+    from core.bots import store
     out = []
     for p in store.list_proposals(bot_id):
         if p.get("declined_at"):
@@ -343,9 +443,22 @@ def _reason_codes(detail: dict) -> None:
             change["why_code"] = _WHY_CODES.get(change.get("why"))
 
 
-def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = frozenset()) -> dict:
+def _definition_text(ws: Path, bot_id: str) -> Optional[str]:
+    """``bot.yaml`` as it is on disk, or None for a link or a file that cannot be read."""
+    from core.bots.definition import DEFINITION_FILE, bot_dir
+    path = bot_dir(ws, bot_id) / DEFINITION_FILE
+    try:
+        return None if path.is_symlink() else path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+
+
+def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = frozenset(),
+            reply_threads: Optional[list] = None) -> dict:
     """One Bot's page. *checking*: the Bots whose home check runs now; *ready*: the input
-    kinds whose source is connected (``_ready_kinds``). Blocking."""
+    kinds whose source is connected (``_ready_kinds``); *reply_threads*: the Inbox's
+    reply-waiting threads for the Inbox Bot's count (None: unread), as the list has them.
+    Blocking."""
     from core.bots import ledger, loops, store
     from core.bots.report import weekly_report
     from core.bots.definition import load_bot
@@ -358,12 +471,13 @@ def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = f
     from core.bots.inputs import accepted_inputs
     have = accepted_inputs(accepted) & set(defn.inputs)
     from core.bots import record_hashes
+    from core.bots.executor import measure_sandbox
     try:
         changed = record_hashes.changed(bot_id)
     except record_hashes.RecordsUnchecked:
         changed = []
     return {
-        **_card(bot_id, checking),
+        **_card(bot_id, checking, _reply_keys(reply_threads)),
         # the inputs the page can add with one click: every kind whose source is connected
         # and that a wake does not read (taken away earlier, or named in bot.yaml but never
         # accepted); "add" calls POST /{id}/inputs/{kind}
@@ -382,6 +496,11 @@ def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = f
         # what a confirm would keep
         "records_changed": changed,
         "accepted_sop": (accepted.get("sop") or {}).get("text") if "accepted" in changed else None,
+        # bot.yaml whole when it is what changed: the person reads what a confirm keeps
+        "definition_text": _definition_text(ws, bot_id) if "definition" in changed else None,
+        # whether the measure scripts below run in the product's sandbox here, or why not
+        # (core.bots.sandbox): the accept form says so beside them
+        "measure_sandbox": measure_sandbox(),
         "paused": store.is_paused(bot_id),
         # the SOP and scripts as they are now, with the hashes Accept sends back
         "current": _current(ws, bot_id, defn.measures),
@@ -402,8 +521,12 @@ def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = f
 @router.get("")
 async def list_bots_route() -> list[dict]:
     from core.bots.definition import list_bots
-    checking = await _check_homes(await _nav(list_bots, _workspace()))
-    return await _nav(_list, checking)
+    from core.bots.templates import INBOX_BOT
+    bots = await _nav(list_bots, _workspace())
+    checking = await _check_homes(bots)
+    # the Inbox's reply threads: once for the list, only when there is an Inbox Bot
+    replies = await _reply_threads() if INBOX_BOT in bots else []
+    return await _nav(_list, checking, replies)
 
 
 def _inputs_in_use() -> dict[str, list[str]]:
@@ -484,8 +607,11 @@ def _ladder_inputs(bot_id: str) -> tuple:
 async def get_bot(bot_id: str) -> dict:
     from core.bots import executor
     await _nav(_bot_or_404, bot_id)
+    from core.bots.templates import INBOX_BOT
     checking = await _check_homes([bot_id])
-    detail = await _nav(_detail, bot_id, checking, await _ready_kinds())
+    # the Inbox Bot's count reads the Inbox's reply threads, as the list does
+    replies = await _reply_threads() if bot_id == INBOX_BOT else []
+    detail = await _nav(_detail, bot_id, checking, await _ready_kinds(), replies)
     defn, policy, records, open_esc = await _nav(_ladder_inputs, bot_id)
     detail.update(await executor.reply_class_view(defn, bot_id, policy, records, open_esc))
     _reason_codes(detail)
@@ -770,6 +896,20 @@ async def close_loop(bot_id: str, item: str, body: LoopCloseIn, request: Request
     return {"closed": item}
 
 
+@router.post("/{bot_id}/tracked/{item}/close")
+async def close_tracked(bot_id: str, item: str, body: TrackedCloseIn, request: Request) -> dict:
+    """The person closed something the Bot keeps track of (an open item that is not an open
+    loop, ``executor.close_tracked``); an open loop is closed by its own route."""
+    by = _the_person(request, "closing what a Bot keeps track of")
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import executor
+    why = f"closed on the Bot page: {body.why}"
+    if not await _nav(lambda: executor.close_tracked(bot_id, item, why, by=by)):
+        raise HTTPException(status_code=404, detail={"code": "not_found",
+                                                     "message": "no such tracked item open"})
+    return {"closed": item}
+
+
 @router.post("/{bot_id}/reply-classes/approve")
 async def approve_reply_class(bot_id: str, body: ApproveIn, request: Request) -> dict:
     """The person approves a reply-class proposal: from now on the Bot sends that class's
@@ -820,8 +960,11 @@ async def _set_paused(bot_id: str, paused: bool, request: Request) -> dict:
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
     await _nav(store.set_paused, bot_id, paused)
+    from core.bots.templates import INBOX_BOT
     checking = await _check_homes([bot_id])
-    return await _nav(_card, bot_id, checking)
+    # the card answered is the list's card: the Inbox Bot's count reads the Inbox's replies
+    replies = await _reply_threads() if bot_id == INBOX_BOT else []
+    return await _nav(_card, bot_id, checking, _reply_keys(replies))
 
 
 @router.post("/{bot_id}/pause")

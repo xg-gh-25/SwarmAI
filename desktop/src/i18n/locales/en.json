@@ -6342,7 +6342,13 @@
       "enable": "Enable",
       "reload": "Read the draft again (your edits stay)",
       "discard": "Discard my edits",
-      "definitionFile": "bot.yaml"
+      "definitionFile": "bot.yaml",
+      "buildInChatTitle": "Build a Bot in chat",
+      "buildInChatHint": "Swarm asks you, one question at a time, what the Bot answers for, what it reads and may do, and leaves a draft here for you to enable.",
+      "buildInChat": "Build one in chat",
+      "buildInChatNoChat": "Open a chat first: the request goes into its input.",
+      "buildInChatBusy": "No chat can take it now (each one is busy or has a draft). Try again in a moment.",
+      "buildInChatPrompt": "Help me create a Bot. First ask me what outcome it answers for, then define it with me step by step from the existing inputs and actions."
     },
     "BotsOverlay": {
       "empty": "No Bots yet. A Bot lives in Bots/<id>/bot.yaml in your workspace: draft one with Swarm in a chat.",
@@ -6482,7 +6488,27 @@
       "addHint_calendar": "Your Outlook mail source reaches your calendar too: add it, and today's list also names the invitations you have not answered and the meetings starting soon with someone waiting on your reply (time and title only).",
       "addHint_inbox": "Your connected channels feed the Inbox: add it, and the Bot reads your messages again from where it stopped.",
       "sopDiffers": "The SOP below is not the one you accepted: read it before you accept it.",
-      "sopUnreadable": "This file cannot be read."
+      "sopUnreadable": "This file cannot be read.",
+      "record_state": "whether it is paused",
+      "record_watch": "who and what you watch",
+      "record_definition": "its definition (bot.yaml: sources, triggers, where it runs, report)",
+      "record_visibility": "which Brains Bots may use",
+      "changedDefinition": "bot.yaml as it is now",
+      "rowWaiting_one": "{{count}} thing waits for you",
+      "rowWaiting_other": "{{count}} things wait for you",
+      "headlineVsBaseline": "{{delta}} vs baseline",
+      "headlineVsLastWeek": "{{delta}} vs last week",
+      "points": "{{delta}} pts",
+      "reportWeekPicker": "Week",
+      "reportThisWeek": "This week (live)",
+      "reportPastWeek": "{{week}} · sent {{time}}",
+      "reportSentAt": "The report as it was sent on {{time}} ({{since}} to {{until}}).",
+      "linkOldThread": "This link is from an older message: it opens the Bot's work, not one item.",
+      "tracked": "It keeps track of",
+      "trackedClose": "Close",
+      "trackedDue": "due {{date}}",
+      "sandboxOn": "Measure scripts run in the product's sandbox here: no network, reads of this Bot's folder only.",
+      "sandboxOff": "Measure scripts are not sandboxed here: {{why}}. Read each script before you accept it."
     }
   },
   "sessionRuns": {

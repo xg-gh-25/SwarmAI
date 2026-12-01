@@ -96,7 +96,8 @@ async def test_one_dm_per_wake_fields_link_no_draft_text(tmp_path, monkeypatch):
     assert len(fake.posts) == 1, "one message for the wake, however many things to tell"
     (text,) = fake.posts
     tid_a = bot_input.thread_id("slack-1", a["thread_key"])
-    assert dm.open_link(ib.BOT, tid_a) in text
+    # the line opens the Inbox item it is about (Slack's escaping: "&" is "&amp;")
+    assert dm.open_link(ib.BOT, tid_a, a["id"]).replace("&", "&amp;") in text
     assert text.count("swarmai://bots/") == 2
     assert "review" in text and "2026-12-04" in text and "reply" in text
     assert ib.DRAFT_TEXT not in text and "Thursday" not in text, "no draft text in the message"

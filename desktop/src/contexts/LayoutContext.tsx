@@ -73,7 +73,9 @@ export interface LayoutContextValue {
   setBotsTarget: (target: BotsTarget | undefined) => void;
 }
 
-export interface BotsTarget { bot: string; tab?: 'work' | 'report' | 'settings' }
+/** Where Bots opens (common/settingsEvents OPEN_BOT_EVENT): the Bot, its page, the Inbox
+ *  item on the Inbox Bot, or an old link's thread (design 2026-12-01-bots-entry-closeout §5.1). */
+export interface BotsTarget { bot: string; tab?: 'work' | 'report' | 'settings'; item?: string; thread?: string }
 
 // LocalStorage keys for persistence
 const STORAGE_KEYS = {

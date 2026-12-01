@@ -5126,6 +5126,16 @@ class SQLiteDatabase(BaseDatabase):
         out["skipped"] = int(skipped[0])
         return out
 
+    async def inbox_reply_threads(self) -> list[tuple[str, str]]:
+        """``(source_id, thread_key)`` of each thread with an open item waiting on the
+        person's reply: the threads ``inbox_item_counts`` counts for the reply lane (the
+        Bots list's attention count, core/bots/cards)."""
+        async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
+            rows = await (await conn.execute(
+                "SELECT DISTINCT source_id, thread_key FROM inbox_items "
+                "WHERE state = 'open' AND lane = 'reply'")).fetchall()
+        return [(str(s), str(k)) for s, k in rows]
+
     async def inbox_later_item(self, source_id: str, thread_key: str, after: str) -> Optional[str]:
         """The newest pulled item of a thread received after ``after`` (a reply came
         back): the row the list shows for that thread."""

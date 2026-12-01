@@ -26,8 +26,18 @@
  * Policy, the watch list, runtime and the SOP are in 设置: they change rarely. The SOP and
  * measure scripts are shown as they are now before Accept, which sends their hashes (a file
  * changed since is refused).
- * "＋ Add a Bot" lists the templates (BotTemplatesPane); a draft's page is its enable form
- * (BotDraftPage), not unfolded (design 2026-12-01-bots-entry §4, §4A.3).
+ * "＋ Add a Bot" lists the templates and "build one in chat" (BotTemplatesPane: a fixed request
+ * into the chat's input, never sent); a draft's page is its enable form (BotDraftPage), not
+ * unfolded (design 2026-12-01-bots-entry §4, §4A.3; closeout §5.5).
+ * A collapsed Bot row says, under its name, how many things wait for the person and its
+ * headline measure against the baseline or last week (the card's `attention_count` and
+ * `headline`, computed by the backend, core/bots/cards; closeout §5.3).
+ * 周报 has a week picker: this week, live, or one of the reports the Bot sent (at most 12,
+ * `report.history`), shown as it was sent (closeout §5.4); switching reads nothing.
+ * Opening a Bot from outside (a Need You row, a draft card, a swarmai:// link: `target`)
+ * opens its page; an Inbox item on the Inbox Bot opens in the Inbox (or is said to be no
+ * longer waiting, never another one), and an old link with only a thread opens the work
+ * page and says it cannot point at one item (closeout §3.1, §5.1).
  * 设置 lists the accepted inputs, each removable after a confirmation (never the last, never
  * the Inbox Bot's Inbox), the inputs bot.yaml names that were never accepted, and the inputs
  * that can be added (again). Under the Bots, the Sources entry opens the channels shared by
@@ -66,12 +76,12 @@ import { InboxContent, type InboxLane } from './InboxOverlay';
 import { useOverlayCrumbs, type Crumb } from './overlayCrumbs';
 import { ChannelSettings, type SourceUse } from '../inbox/ChannelSettings';
 import { StatusLine } from '../inbox/parts';
-import { BotDraftPage, BotTemplatesPane } from './BotDrafts';
+import { BotDraftPage, BotTemplatesPane, SandboxNote } from './BotDrafts';
 import { OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
 import { SectionLabel, StatusBadge, Hint, tableHeadClass, type Tone } from '../overlay';
 import { parseApiError } from '../../services/api';
-import { botsService, type BotCard, type BotDetail, type WakeRecord, type WeeklyRow } from '../../services/bots';
+import { botsService, type BotCard, type BotDetail, type BotHeadline, type WakeRecord, type WeeklyRow } from '../../services/bots';
 import { BotOpenLoops } from './BotOpenLoops';
 import { BotReplyClasses } from './BotReplyClasses';
 import { botsLoadError, placeLabel, statusReason, unmetWords, type T } from './botsText';
@@ -138,6 +148,77 @@ function fmtMeasure(unit: WeeklyRow['unit'], v: number | null, delta = false): s
     default: return `${sign}${fmtValue(v)}`;
   }
 }
+
+/** A headline's change in its unit: a share in points (current - compared), else as fmtMeasure. */
+function headlineDelta(h: BotHeadline, t: T): string | null {
+  if (h.delta === null) return null;
+  const d = h.unit === 'share'
+    ? t('ui.BotsOverlay.points', { delta: `${h.delta >= 0 ? '+' : ''}${Math.round(h.delta * 100)}` })
+    : fmtMeasure(h.unit, h.delta, true);
+  return h.compare === 'last_week' ? t('ui.BotsOverlay.headlineVsLastWeek', { delta: d })
+    : t('ui.BotsOverlay.headlineVsBaseline', { delta: d });
+}
+
+/** A collapsed Bot row's second line: its status and, when it has one, its headline
+ *  measure (the name may be cut, never the numbers), coloured by its trend. */
+function RowSummary({ bot, t }: { bot: BotCard; t: T }) {
+  const h = bot.headline;
+  const change = h ? headlineDelta(h, t) : null;
+  const label = h ? (h.unit ? t(`ui.BotsOverlay.measure_${h.measure}`, { defaultValue: h.measure }) : h.measure) : '';
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 text-small" data-testid={`bots-row-summary-${bot.id}`}>
+      <StatusBadge tone={STATE_TONE[bot.status] ?? 'neutral'}>{t(`ui.BotsOverlay.state_${bot.status}`)}</StatusBadge>
+      {h && (
+        <span className="flex min-w-0 items-baseline gap-1" data-testid={`bots-row-headline-${bot.id}`}>
+          <span className={`min-w-0 truncate ${muted}`} title={label}>{label}</span>
+          <span className="shrink-0 tabular-nums">{fmtMeasure(h.unit, h.current)}</span>
+          {change && (
+            <span className={`shrink-0 tabular-nums ${TREND_CLASS[h.trend ?? 'none']}`} data-testid={`bots-row-change-${bot.id}`}
+              data-trend={h.trend ?? 'none'}>· {change}</span>
+          )}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** What waits for the person on a collapsed row: a count, beside the name. */
+function RowCount({ bot, t }: { bot: BotCard; t: T }) {
+  const n = bot.attention_count;
+  if (n == null || n <= 0) return null;
+  return (
+    <span className="shrink-0 rounded-full px-1.5 text-meta font-semibold leading-[18px] tabular-nums"
+      data-testid={`bots-row-count-${bot.id}`} title={t('ui.BotsOverlay.rowWaiting', { count: n })}
+      style={{ background: 'color-mix(in srgb, var(--color-status-error) 18%, transparent)', color: 'var(--color-status-error)' }}>
+      {n}
+    </span>
+  );
+}
+
+/** What the Bot keeps track of that is not an open loop, each closable (closeTracked). */
+function TrackedItems({ items, busy, onClose, t }: {
+  items: Array<{ item: string; what: string; due: string }>; busy: boolean; onClose: (item: string) => void; t: T;
+}) {
+  if (!items.length) return null;
+  return (
+    <section className="flex flex-col gap-2" data-testid="bot-tracked">
+      <SectionLabel>{t('ui.BotsOverlay.tracked')}</SectionLabel>
+      <ul className="flex flex-col gap-1.5">
+        {items.map((i) => (
+          <li key={i.item} className="flex items-baseline gap-3 text-body" data-testid={`bot-tracked-${i.item}`}>
+            <span className="min-w-0 flex-1 truncate">{i.what}</span>
+            {i.due && <span className={`text-small tabular-nums ${muted}`}>{t('ui.BotsOverlay.trackedDue', { date: i.due })}</span>}
+            <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid={`bot-tracked-close-${i.item}`}
+              onClick={() => onClose(i.item)}>{t('ui.BotsOverlay.trackedClose')}</button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The open items that are not open loops (what research asked to keep track of). */
+const trackedOf = (bot: BotDetail) => bot.summary.open_items.filter((i) => !i.loop);
 
 /** The Inbox Bot's id (backend core/bots/templates.INBOX_BOT): its Work tab is the Inbox. */
 export const INBOX_BOT = 'inbox';
@@ -310,9 +391,13 @@ function BotPage({ bot, page, onPage }: {
   // what waits for the person: first on the work page (the Inbox Bot: its 等你决定 page)
   const waitingCount = waitingOf(bot);
   const report = bot.report;
+  // the week shown: null for this week (live), else a sent report's week (report.history)
+  const [week, setWeek] = useState<string | null>(null);
+  const history = report?.history ?? [];
+  const sent = week ? history.find((h) => h.week === week) ?? null : null;
   // the weekly table as the backend built it (the definition's measures first, then every
-  // other measure the ledger records); the page computes nothing
-  const rows = report?.rows ?? [];
+  // other measure the ledger records), or as it was sent; the page computes nothing
+  const rows = sent ? sent.rows : report?.rows ?? [];
   const runsAt = bot.home?.accepted ? bot.home.runs_at : null;
   const showRunsAt = !!runsAt && (runsAt !== 'local' || bot.runtime !== 'local');
   const delegated = Object.entries(bot.delegate ?? {});
@@ -432,7 +517,20 @@ function BotPage({ bot, page, onPage }: {
       </section>
 
       <section className="flex flex-col gap-2" data-testid="bot-measures">
-        <SectionLabel>{t('ui.BotsOverlay.measures')}</SectionLabel>
+        <SectionLabel right={history.length > 0 ? (
+          <select className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] px-2 py-0.5 text-small"
+            aria-label={t('ui.BotsOverlay.reportWeekPicker')} data-testid="bot-report-week"
+            value={week ?? ''} onChange={(e) => setWeek(e.target.value || null)}>
+            <option value="">{t('ui.BotsOverlay.reportThisWeek')}</option>
+            {history.map((h) => (
+              <option key={h.week} value={h.week}>{t('ui.BotsOverlay.reportPastWeek', { week: h.week, time: fmtTs(h.until) })}</option>
+            ))}
+          </select>
+        ) : undefined}>{t('ui.BotsOverlay.measures')}</SectionLabel>
+        {sent && (
+          <p className={`text-small ${muted}`} data-testid="bot-report-sent">
+            {t('ui.BotsOverlay.reportSentAt', { time: fmtTs(sent.until), since: fmtTs(sent.since), until: fmtTs(sent.until) })}</p>
+        )}
         {rows.length === 0 ? <Hint>{t('ui.BotsOverlay.noMeasures')}</Hint> : (
           <table className="w-full text-body" data-testid="bot-weekly-table">
             <thead>
@@ -453,7 +551,7 @@ function BotPage({ bot, page, onPage }: {
                         <span className={`${r.unit ? 'text-small' : 'font-mono text-small'} w-56 truncate`} title={m}>
                           {r.unit ? t(`ui.BotsOverlay.measure_${m}`) : m}
                         </span>
-                        <Sparkline values={(bot.summary.measures[m] ?? []).map((p) => p.value)} testid={`bot-measure-line-${m}`} />
+                        {!sent && <Sparkline values={(bot.summary.measures[m] ?? []).map((p) => p.value)} testid={`bot-measure-line-${m}`} />}
                       </span>
                     </td>
                     <td className={`py-1.5 pr-4 tabular-nums ${r.baseline === null ? muted : ''}`}>
@@ -470,7 +568,7 @@ function BotPage({ bot, page, onPage }: {
             </tbody>
           </table>
         )}
-        {report && (
+        {report && !sent && (
           <p className={`text-small ${muted}`} data-testid="bot-report">
             {t('ui.BotsOverlay.reportWeek', {
               wakes: report.wakes.quiet + report.wakes.done + report.wakes.failed,
@@ -495,6 +593,8 @@ function BotPage({ bot, page, onPage }: {
           <div className={PANEL_BODY}>
             {waitingCount > 0 && waitingSection}
             {openLoops}
+            <TrackedItems items={trackedOf(bot)} busy={busy} t={t}
+              onClose={(item) => { void run(() => botsService.closeTracked(bot.id, item)); }} />
             {wakesSection}
           </div>
         </div>
@@ -550,6 +650,12 @@ function BotPage({ bot, page, onPage }: {
                     scripts: Object.keys(bot.accepted.scripts).join(', ') || '—',
                     inputs: (bot.accepted.inputs ?? []).map(inputName).join(', ') || '—',
                   })}</span>
+                </div>
+              )}
+              {changedKinds.includes('definition') && (
+                <div className="flex flex-col gap-1" data-testid="bot-changed-definition">
+                  <span className="text-small font-semibold">{t('ui.BotsOverlay.changedDefinition')}</span>
+                  <pre className={pre}>{bot.definition_text ?? '—'}</pre>
                 </div>
               )}
               <button type="button" className="btn-sm btn-primary self-start" disabled={busy} data-testid="bot-records-confirm"
@@ -665,6 +771,7 @@ function BotPage({ bot, page, onPage }: {
                 <pre className={pre} data-testid={`bot-current-script-${s.measure}`}>{s.code ?? t('ui.BotsOverlay.sopUnreadable')}</pre>
               </div>
             ))}
+            {(current?.scripts ?? []).length > 0 && <SandboxNote sandbox={bot.measure_sandbox} t={t} />}
             <button type="button" className="btn-sm btn-ghost self-start" data-testid="bot-accept"
               disabled={busy || !current?.sop.sha || !scriptsReadable}
               onClick={() => run(() => botsService.accept(bot.id, { sop_sha: current?.sop.sha ?? '', scripts: shownScripts }))}>
@@ -679,10 +786,12 @@ function BotPage({ bot, page, onPage }: {
 
 interface BotsContentProps {
   close: () => void;
-  /** Puts an Inbox item into chat (the Inbox Bot's lanes, "拿到聊天里"). */
+  /** Puts a prompt into the chat's input (an Inbox item's "拿到聊天里", the Add page's
+   *  "build one in chat"); absent when no chat can take one. */
   onDispatch?: DispatchPrompt;
-  /** Open on this Bot and page (a Need You row about a Bot); a Bot not in the list is
-   *  looked for again, then said not found. */
+  /** Open on this Bot, page and item (a Need You row, a draft card, a swarmai:// link); a
+   *  Bot not in the list is looked for again, then said not found. Each new target object
+   *  is opened, also while Bots is open. */
   target?: BotsTarget;
 }
 
@@ -712,7 +821,9 @@ function NavPage({ label, count, alert, on, onClick, testid }: {
 
 const checkingPoll = (checking: boolean) => (checking ? CHECKING_POLL_MS : false);
 
-export function BotsContent({ close, onDispatch = () => false, target }: BotsContentProps) {
+const NO_DISPATCH: DispatchPrompt = () => false;
+
+export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   // read again while a machine home is checked: its answer arrives in the background
@@ -721,9 +832,35 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
   const listed = listQ.data !== undefined;
   const bots = useMemo(() => listQ.data ?? [], [listQ.data]);
   const [chosen, setChosen] = useState<string | null>(target?.bot ?? null);
-  // the page each Bot was last on, kept when another Bot is chosen; a Need You row's first
-  const [pages, setPages] = useState<Record<string, BotPageKey>>(
-    target?.bot && target.tab ? { [target.bot]: target.tab } : {});
+  // the page each Bot was last on, kept when another Bot is chosen; a target's first (an
+  // Inbox item opens in the Inbox, closeout §3.1)
+  const pageOfTarget = (x: BotsTarget): BotPageKey | undefined =>
+    (x.item && x.bot === INBOX_BOT ? 'reply' : x.tab);
+  const [pages, setPages] = useState<Record<string, BotPageKey>>(() => {
+    const p = target?.bot ? pageOfTarget(target) : undefined;
+    return target?.bot && p ? { [target.bot]: p } : {};
+  });
+  // the Inbox item a target names (the Inbox Bot only), and the Bot whose old thread-only
+  // link is said not to point at one item
+  const [openItem, setOpenItem] = useState<{ id: string; seq: number } | undefined>(
+    target?.item && target.bot === INBOX_BOT ? { id: target.item, seq: 1 } : undefined);
+  const [linkNote, setLinkNote] = useState<string | null>(target?.thread && !target.item ? target.bot : null);
+  const firstTarget = useRef(target);
+  useEffect(() => {
+    if (!target?.bot || target === firstTarget.current) return;
+    firstTarget.current = target;
+    setChosen(target.bot);
+    const p = pageOfTarget(target);
+    setPages((all) => {
+      const n = { ...all };
+      if (p) n[target.bot] = p; else delete n[target.bot];
+      return n;
+    });
+    if (target.item && target.bot === INBOX_BOT) setOpenItem((o) => ({ id: target.item!, seq: (o?.seq ?? 0) + 1 }));
+    setLinkNote(target.thread && !target.item ? target.bot : null);
+    setNavSeq((n) => n + 1);
+  }, [target]);
+  const choose = (key: string) => { setChosen(key); setLinkNote(null); };
   // no Inbox Bot yet (it is made when the first conversation channel is connected,
   // core/bots/templates.seed_inbox_bot): the Inbox is still here, on its own, so its
   // channels can be connected
@@ -774,15 +911,15 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
   const [lastLane, setLastLane] = useState<InboxLane>('reply');
   useEffect(() => { if (isInbox && isLane(page)) setLastLane(page); }, [isInbox, page]);
   // the Inbox's "fix the channel" links open Sources
-  const openInputs = () => setChosen(INPUTS);
+  const openInputs = () => choose(INPUTS);
   // the Inbox Bot's open loops, closed from its 没闭环 lane
   const [loopBusy, setLoopBusy] = useState(false);
   const [loopError, setLoopError] = useState<string | null>(null);
-  const closeLoop = async (item: string) => {
+  const closeOpen = async (fn: () => Promise<void>) => {
     setLoopBusy(true);
     setLoopError(null);
     try {
-      await botsService.closeLoop(INBOX_BOT, item);
+      await fn();
       await invalidateOverlay(qc, 'bots');
     } catch (e) {
       setLoopError(errorText(e));
@@ -790,6 +927,8 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
       setLoopBusy(false);
     }
   };
+  const closeLoop = (item: string) => closeOpen(() => botsService.closeLoop(INBOX_BOT, item));
+  const closeTracked = (item: string) => closeOpen(() => botsService.closeTracked(INBOX_BOT, item));
 
   const pageLabel = (p: BotPageKey) => (isLane(p) ? t(`ui.InboxOverlay.tabs.${p}`)
     : t(`ui.BotsOverlay.${p === 'decide' ? 'page_decide' : `tab_${p}`}`));
@@ -809,7 +948,7 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
     switch (lane) {
       case 'reply': return { count: c?.reply, alert: true };
       case 'aware': return { count: c?.aware };
-      case 'loops': return { count: inboxDetail ? loopsOf(inboxDetail) : undefined };
+      case 'loops': return { count: inboxDetail ? loopsOf(inboxDetail) + trackedOf(inboxDetail).length : undefined };
       case 'sent': return c && c.sends_need_you > 0 ? { count: c.sends_need_you, alert: true } : { count: c?.proposed };
       case 'trend': return { count: c?.trend };
     }
@@ -842,15 +981,20 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
     );
   };
 
+  const card_ = (key: string) => bots.find((b) => b.id === key);
   const item = (key: string, name: string, badge: ReactNode) => (
     <div key={key}>
-      <button type="button" onClick={() => setChosen(key)} aria-pressed={key === id}
+      <button type="button" onClick={() => choose(key)} aria-pressed={key === id}
         aria-expanded={key === INPUTS || key === ADD || bots.find((b) => b.id === key)?.draft ? undefined : key === id}
         aria-controls={key === id && pageRows() ? `bots-pages-${key}` : undefined}
         data-testid={key === INPUTS ? 'bots-item-inputs' : key === ADD ? 'bots-item-add' : `bots-item-${key}`}
         className={`w-full text-left px-4 py-2 flex flex-col gap-0.5 ${key === id && (key === INPUTS || key === ADD || draftCard)
           ? 'bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)]' : ''}`}>
-        <span className="text-body font-semibold truncate">{name}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 flex-1 text-body font-semibold truncate">{name}</span>
+          {/* collapsed: how many things wait for the person (the open Bot shows its pages' counts) */}
+          {key !== id && card_(key) && !card_(key)?.draft && <RowCount bot={card_(key)!} t={t} />}
+        </span>
         {badge}
       </button>
       {pagesOf(key)}
@@ -859,19 +1003,23 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
   const ordered = [...bots.filter((b) => b.id === INBOX_BOT), ...bots.filter((b) => b.id !== INBOX_BOT)];
   const badgeOf = (b: BotCard) => (b.draft
     ? <StatusBadge tone="warning">{t('ui.BotDrafts.draftToEnable')}</StatusBadge>
+    // collapsed: the status and the headline measure; open: the status (its pages say the rest)
+    : b.id !== id ? <RowSummary bot={b} t={t} />
     : <StatusBadge tone={STATE_TONE[b.status] ?? 'neutral'}>{t(`ui.BotsOverlay.state_${b.status}`)}</StatusBadge>);
 
   // the Inbox, on screen for the Inbox's lanes; mounted once shown, kept (hidden) after
   const showInbox = isInbox && !draftCard && isLane(page);
   const inboxLane = isInbox && isLane(page) ? page : lastLane;
-  const loopsCount = inboxDetail ? loopsOf(inboxDetail) : 0;
+  const tracked = inboxDetail ? trackedOf(inboxDetail) : [];
+  const loopsCount = inboxDetail ? loopsOf(inboxDetail) + tracked.length : 0;
   const loops = inboxDetail ? {
     count: loopsCount,
     node: (
       <>
         {loopError && <div className="pb-2 text-small text-[var(--color-status-error)]" role="alert">{loopError}</div>}
-        {loopsCount ? <BotOpenLoops loops={inboxDetail.open_loops} busy={loopBusy} onClose={(x) => { void closeLoop(x); }} />
-          : <Hint>{t('ui.BotOpenLoops.none')}</Hint>}
+        {loopsOf(inboxDetail) ? <BotOpenLoops loops={inboxDetail.open_loops} busy={loopBusy} onClose={(x) => { void closeLoop(x); }} />
+          : !tracked.length && <Hint>{t('ui.BotOpenLoops.none')}</Hint>}
+        <TrackedItems items={tracked} busy={loopBusy} t={t} onClose={(x) => { void closeTracked(x); }} />
       </>
     ),
   } : undefined;
@@ -883,7 +1031,7 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
     : null;
   let pane: ReactNode = null;
   if (inputsPage) pane = <BotInputsPane names={names} />;
-  else if (addPage) pane = <BotTemplatesPane onAdded={(made) => setChosen(made)} />;
+  else if (addPage) pane = <BotTemplatesPane onAdded={(made) => setChosen(made)} onDispatch={onDispatch} close={close} />;
   else if (draftCard) pane = <BotDraftPage bot={draftCard} />;
   else if (notFound) pane = <div className="px-6 py-5"><Hint testid="bot-not-found">{t('ui.BotsOverlay.notFound', { id })}</Hint></div>;
   else if (isInbox) {
@@ -913,6 +1061,9 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
         </div>
       </nav>
       <div className="flex-1 min-h-0 flex flex-col">
+        {linkNote === id && (
+          <div className="shrink-0 px-6 pt-3"><Hint testid="bot-link-note">{t('ui.BotsOverlay.linkOldThread')}</Hint></div>
+        )}
         {pane}
         {(inboxMounted || isInbox) && (
           // one Inbox for the whole overlay: hidden, never unmounted, while something else
@@ -920,8 +1071,9 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
           // (design 2026-12-01-bots-entry §5, §5A)
           <div hidden={!showInbox} data-testid="bot-panel-work"
             className={showInbox ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
-            <InboxContent close={close} onDispatch={onDispatch} onOpenChannels={openInputs}
-              lane={inboxLane} onLane={(l) => setPageOf(INBOX_BOT, l)} navSeq={navSeq} loops={loops} />
+            <InboxContent close={close} onDispatch={onDispatch ?? NO_DISPATCH} onOpenChannels={openInputs}
+              lane={inboxLane} onLane={(l) => setPageOf(INBOX_BOT, l)} navSeq={navSeq} loops={loops}
+              openItem={openItem} />
           </div>
         )}
       </div>

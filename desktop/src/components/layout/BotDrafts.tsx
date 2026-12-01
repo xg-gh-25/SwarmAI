@@ -2,8 +2,12 @@
  * BotDrafts — adding a Bot from a template and enabling a draft, in the Bots overlay
  * (design docs/design/2026-12-01-bots-entry.md §4, §4A.3).
  *
- * - `BotTemplatesPane`: the left list's "＋ Add a Bot": each shipped template with what it
- *   does, its inputs (ready on this machine or not), its measures, whether it is added,
+ * - `BotTemplatesPane`: the left list's "＋ Add a Bot": first "build one in chat" (design
+ *   2026-12-01-bots-entry-closeout §5.5: a fixed request, in the UI language, put into the
+ *   chat's input with `onDispatch(prompt, {autoSend: false})`, never sent; the overlay
+ *   closes once it landed; with no chat to take it the button is off and says why; it is the
+ *   page's main action once every template is added), then each shipped template with what
+ *   it does, its inputs (ready on this machine or not), its measures, whether it is added,
  *   and where its proposed policy allows more than the strictest. Add copies the template
  *   (POST /bots/templates/{id}): the Bot is a draft, nothing runs.
  * - `BotDraftPage`: a draft's page is its enable form, no tabs, everything shown whole (GET
@@ -11,14 +15,15 @@
  *   be checked, only when it is whole sentences of a message you wrote in that chat; else
  *   you type it, and why is shown), the inputs and triggers, bot.yaml itself, whole, the
  *   policy (each line looser than the strictest marked, editable as JSON), the SOP and
- *   every measure script. Enable sends the form's policy and goal with the hashes of
+ *   every measure script (and whether they run sandboxed here, `SandboxNote`). Enable sends
+ *   the form's policy and goal with the hashes of
  *   bot.yaml, the SOP and the scripts shown; the backend refuses when a file changed
  *   since. The form's goal and policy are the person's from the first read on: a read
  *   again (Reload, after such a refusal) shows the files as they are now and keeps what
  *   they typed; Discard puts the draft's own values back. A draft with problems lists
  *   them and offers no Enable.
  *
- * @exports BotTemplatesPane, BotDraftPage
+ * @exports BotTemplatesPane, BotDraftPage, SandboxNote
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -28,8 +33,9 @@ import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import { OverlayError, OverlayLoading } from './OverlayState';
 import { SectionLabel, StatusBadge, Hint } from '../overlay';
 import { parseApiError } from '../../services/api';
-import { botsService, type BotCard } from '../../services/bots';
-import { botsLoadError } from './botsText';
+import { botsService, type BotCard, type MeasureSandbox } from '../../services/bots';
+import type { DispatchPrompt } from './overlayRegistry';
+import { botsLoadError, type T } from './botsText';
 
 const muted = 'text-[var(--color-text-muted)]';
 const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto';
@@ -39,7 +45,48 @@ function errorText(e: unknown): string {
   return axiosLike ? parseApiError(e as AxiosError).message : String((e as Error)?.message ?? e);
 }
 
-export function BotTemplatesPane({ onAdded }: { onAdded: (id: string) => void }) {
+/** Whether measure scripts run sandboxed here, beside the scripts a form accepts (backend
+ *  core/bots/executor.measure_sandbox). */
+export function SandboxNote({ sandbox, t }: { sandbox?: MeasureSandbox | null; t: T }) {
+  if (!sandbox) return null;
+  return (
+    <span className={`text-small ${sandbox.sandboxed ? muted : 'text-[var(--color-status-warning)]'}`} data-testid="bot-measure-sandbox"
+      data-sandboxed={sandbox.sandboxed ? 'true' : 'false'}>
+      {sandbox.sandboxed ? t('ui.BotsOverlay.sandboxOn') : t('ui.BotsOverlay.sandboxOff', { why: sandbox.why })}
+    </span>
+  );
+}
+
+/** "Build one in chat" (closeout §5.5): a fixed request in the UI language (zh for zh-*,
+ *  else English; t() falls back to English), never anything a Bot or model wrote. */
+function BuildInChat({ onDispatch, close, primary }: { onDispatch?: DispatchPrompt; close?: () => void; primary: boolean }) {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const start = () => {
+    if (!onDispatch) return;
+    if (onDispatch(t('ui.BotDrafts.buildInChatPrompt'), { autoSend: false })) close?.();
+    else setBusy(true);
+  };
+  return (
+    <section className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] p-4" data-testid="bot-build-in-chat">
+      <span className="text-heading font-semibold">{t('ui.BotDrafts.buildInChatTitle')}</span>
+      <p className="text-body">{t('ui.BotDrafts.buildInChatHint')}</p>
+      <button type="button" className={`btn-sm ${primary ? 'btn-primary' : 'btn-ghost'} self-start`} disabled={!onDispatch}
+        data-testid="bot-build-in-chat-start" onClick={start}>{t('ui.BotDrafts.buildInChat')}</button>
+      {!onDispatch && <span className={`text-small ${muted}`} data-testid="bot-build-in-chat-no-chat">{t('ui.BotDrafts.buildInChatNoChat')}</span>}
+      {busy && onDispatch && <span className="text-small text-[var(--color-status-warning)]" role="alert"
+        data-testid="bot-build-in-chat-busy">{t('ui.BotDrafts.buildInChatBusy')}</span>}
+    </section>
+  );
+}
+
+export function BotTemplatesPane({ onAdded, onDispatch, close }: {
+  onAdded: (id: string) => void;
+  /** Puts a prompt into the chat's input; absent when no chat can take one. */
+  onDispatch?: DispatchPrompt;
+  /** Closes the Bots overlay (after the request landed in the chat). */
+  close?: () => void;
+}) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const q = useQuery(overlayQuery.botTemplates());
@@ -63,9 +110,12 @@ export function BotTemplatesPane({ onAdded }: { onAdded: (id: string) => void })
       onRetry={() => { void q.refetch(); }} /></div>;
   }
   if (!q.data) return <OverlayLoading />;
+  // every template added already: building one in chat is what is left to do
+  const allAdded = q.data.every((tpl) => tpl.added);
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5" data-testid="bots-templates">
       <div className="flex flex-col gap-4 max-w-3xl">
+        <BuildInChat onDispatch={onDispatch} close={close} primary={allAdded} />
         <SectionLabel>{t('ui.BotDrafts.templatesTitle')}</SectionLabel>
         <Hint>{t('ui.BotDrafts.templatesHint')}</Hint>
         {error && <div className="text-small text-[var(--color-status-error)]" role="alert">{error}</div>}
@@ -251,6 +301,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
               <pre className={pre} data-testid={`bot-draft-script-${s.measure}`}>{s.code}</pre>
             </div>
           ))}
+          {view.scripts.length > 0 && <SandboxNote sandbox={view.measure_sandbox} t={t} />}
         </section>
         <div className="flex items-center gap-2">
           {view.problems.length === 0 && (

@@ -6342,7 +6342,13 @@
       "enable": "启用",
       "reload": "重新读草稿（你的修改保留）",
       "discard": "放弃我的修改",
-      "definitionFile": "bot.yaml"
+      "definitionFile": "bot.yaml",
+      "buildInChatTitle": "在聊天里创建 Bot",
+      "buildInChatHint": "Swarm 一次问一件事：它负责什么结果、看什么、能做什么，最后在这里留下一个草稿，等你启用。",
+      "buildInChat": "在聊天里创建",
+      "buildInChatNoChat": "先打开一个聊天：这条请求会放进它的输入框。",
+      "buildInChatBusy": "现在没有聊天能接收（都在忙或有未发的草稿），稍后再试。",
+      "buildInChatPrompt": "帮我创建一个 Bot。先问我它负责什么结果，再按现有输入和动作一步步帮我定义。"
     },
     "BotsOverlay": {
       "empty": "还没有 Bot。Bot 放在工作区的 Bots/<id>/bot.yaml：在聊天里和 Swarm 一起起草一个。",
@@ -6482,7 +6488,27 @@
       "addHint_calendar": "你的 Outlook 邮件来源也能读到日历：加入后，今天的清单还会列出你还没回复的会议邀请，以及快开始、且有人在等你回复的会议（只显示时间和标题）。",
       "addHint_inbox": "你连上的渠道都进 Inbox：加入后，Bot 从上次停下的地方接着读你的消息。",
       "sopDiffers": "下面的 SOP 不是你接受过的那份：先看一遍再接受。",
-      "sopUnreadable": "这个文件读不出来。"
+      "sopUnreadable": "这个文件读不出来。",
+      "record_state": "它是否暂停",
+      "record_watch": "你关注的人和项目",
+      "record_definition": "它的定义（bot.yaml：Source、何时醒、在哪跑、周报）",
+      "record_visibility": "Bot 能用哪些 Brain",
+      "changedDefinition": "现在的 bot.yaml",
+      "rowWaiting_one": "{{count}} 件事等你处理",
+      "rowWaiting_other": "{{count}} 件事等你处理",
+      "headlineVsBaseline": "比基线 {{delta}}",
+      "headlineVsLastWeek": "比上周 {{delta}}",
+      "points": "{{delta}} 个百分点",
+      "reportWeekPicker": "周",
+      "reportThisWeek": "本周（实时）",
+      "reportPastWeek": "{{week}} · 发送于 {{time}}",
+      "reportSentAt": "这是 {{time}} 发出的周报（{{since}} 至 {{until}}），不按今天的数据重算。",
+      "linkOldThread": "这条旧链接没有可定位的当前条目：打开的是这个 Bot 的工作页。",
+      "tracked": "它在跟踪",
+      "trackedClose": "关掉",
+      "trackedDue": "{{date}} 到期",
+      "sandboxOn": "指标脚本在这台机器上的沙箱里运行：不联网，只能读这个 Bot 的文件夹。",
+      "sandboxOff": "这台机器上指标脚本不在沙箱里运行：{{why}}。接受前请逐个读脚本。"
     }
   },
   "sessionRuns": {
