@@ -329,12 +329,12 @@ _DIGEST_WORD = re.compile(r"(?i)^(?:sha|sha1|sha256|sha512|digest|checksum)$")
 _SECRET_WORD = re.compile(r"(?i)secret|key|token|pass|pwd|hmac|auth|cred|sig|salt|private")
 
 
-def _public_digest(secret_type: str, value: "str | None", text: str) -> bool:
+def _public_digest(finding_type: str, value: "str | None", text: str) -> bool:
     """A sha256 digest named as one: ``"sha256": "<64 hex>"``, ``UV_SHA256_X86_64=<64 hex>``,
     ``"package_release_digest": "<64 hex>"``. Only that finding type, that length, a name
     with a digest word, and nothing before the value on its line hinting at a secret (a name
     is cut at a separator such as ``:`` or ``/``, so the whole start of the line is read)."""
-    if secret_type != "Hex High Entropy String" or not value or not _SHA256.fullmatch(value):
+    if finding_type != "Hex High Entropy String" or not value or not _SHA256.fullmatch(value):
         return False
     at = text.find(value)
     m = _KEY_BEFORE.search(text[:at]) if at > 0 else None
