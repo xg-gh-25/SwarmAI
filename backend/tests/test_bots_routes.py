@@ -68,7 +68,10 @@ def test_the_person_changes_a_bot_and_reads_its_page(client):
     assert bad.status_code == 422
     assert c.put(f"/api/bots/{BOT}/goal", json={"said": "短"}).status_code == 422
     assert c.put(f"/api/bots/{BOT}/goal", json={"said": "Nobody who needs my reply is missed."}).status_code == 200
-    r = c.post(f"/api/bots/{BOT}/accept", json={})
+    # Accept sends the hashes of the SOP and scripts the page showed (``current``)
+    now = c.get(f"/api/bots/{BOT}").json()["current"]
+    r = c.post(f"/api/bots/{BOT}/accept", json={
+        "sop_sha": now["sop"]["sha"], "scripts": {x["measure"]: x["sha"] for x in now["scripts"]}})
     assert r.status_code == 200 and set(r.json()["scripts"]) == {"handled_share"}
     executor.record(BOT, "wake", wake="w1", outcome="done", measures={"handled_share": 0.4})
     page = c.get(f"/api/bots/{BOT}").json()
@@ -114,21 +117,26 @@ def test_a_page_read_checks_a_machine_home_again_for_new_needs(tmp_path, monkeyp
         runtime._CHECKS[bot_id] = got
         return got
     monkeypatch.setattr(runtime, "check_home", check_home)
+    import asyncio
     app = FastAPI()
     app.include_router(bots_router.router)
-    c = TestClient(app)
-    c.get(f"/api/bots/{BOT}")
-    c.get(f"/api/bots/{BOT}")
-    assert calls == [("counterpart-history",)], "a fresh check for the same needs is reused"
-    store.set_policy(BOT, {**bf.POLICY, "read": {"brains": "all", "personal": []}})
-    page = c.get(f"/api/bots/{BOT}").json()
-    assert calls == [("counterpart-history",), ()]
+    with TestClient(app) as c:
+        c.get(f"/api/bots/{BOT}")
+        c.portal.call(asyncio.sleep, 0.05)      # the check runs in the background
+        c.get(f"/api/bots/{BOT}")
+        assert calls == [("counterpart-history",)], "a fresh check for the same needs is reused"
+        store.set_policy(BOT, {**bf.POLICY, "read": {"brains": "all", "personal": []}})
+        page = c.get(f"/api/bots/{BOT}").json()
+        c.portal.call(asyncio.sleep, 0.05)
+        assert calls == [("counterpart-history",), ()]
+        assert page["home_checking"] is True, "the read did not wait for the new check"
+        page = c.get(f"/api/bots/{BOT}").json()
     assert page["home"] is not None and page["home"]["reasons"] == ["Swarm Out has no Cloud Desktop office"]
 
 
-def test_a_slow_home_check_is_waited_for_once_and_never_started_twice(tmp_path, monkeypatch):
-    """The page does not wait longer than CHECKS_WAIT_S for a machine that does not answer,
-    shows the Bot as not checked yet, and a second read while that check runs starts no
+def test_a_slow_home_check_is_never_waited_for_nor_started_twice(tmp_path, monkeypatch):
+    """The page never waits for a machine that does not answer: it shows the Bot as not
+    checked yet (``home_checking``), and a second read while that check runs starts no
     other one; a check for other needs (the policy changed) is started anew, and one past
     CHECK_DEADLINE_S is ended so the next read checks again."""
     import asyncio
@@ -142,20 +150,22 @@ def test_a_slow_home_check_is_waited_for_once_and_never_started_twice(tmp_path, 
         started.append(policy.personal)
         await asyncio.Event().wait()
     monkeypatch.setattr(runtime, "check_home", never_answers)
-    monkeypatch.setattr(bots_router, "CHECKS_WAIT_S", 0.2)
     monkeypatch.setattr(bots_router, "_CHECKING", {})
     app = FastAPI()
     app.include_router(bots_router.router)
     with TestClient(app) as c:
         t0 = time.monotonic()
         page = c.get(f"/api/bots/{BOT}").json()
-        assert time.monotonic() - t0 < 5
+        assert time.monotonic() - t0 < 1
         assert page["home"] is None and page["status_reason"].startswith("checking whether")
+        assert page["home_checking"] is True and page["status_code"] == "home_checking"
         assert c.get("/api/bots").status_code == 200
-        assert started == [("counterpart-history",)], "the running check is waited on, not started again"
+        c.portal.call(asyncio.sleep, 0.05)
+        assert started == [("counterpart-history",)], "the running check is left running, not started again"
         first = bots_router._CHECKING[BOT][0]
         store.set_policy(BOT, {**bf.POLICY, "read": {"brains": "all", "personal": []}})
         c.get(f"/api/bots/{BOT}")
+        c.portal.call(asyncio.sleep, 0.05)
         assert started == [("counterpart-history",), ()], "a check for other needs is started anew"
         # the check for the old needs is cancelled: its late answer never overwrites the new one
         assert c.portal.call(lambda: first.cancelled()) is True
@@ -164,6 +174,7 @@ def test_a_slow_home_check_is_waited_for_once_and_never_started_twice(tmp_path, 
         c.get(f"/api/bots/{BOT}")                         # started with the short deadline
         time.sleep(0.3)
         c.get(f"/api/bots/{BOT}")
+        c.portal.call(asyncio.sleep, 0.05)
         assert started[-2:] == [("counterpart-history",), ("counterpart-history",)], \
             "a check past its deadline was ended: the next read checks again"
         for task, _key in list(bots_router._CHECKING.values()):
@@ -185,17 +196,19 @@ def test_the_homes_of_several_bots_are_checked_at_once_and_late_failures_logged(
         await asyncio.sleep(0.4)
         raise RuntimeError("the machine went away")
     monkeypatch.setattr(runtime, "check_home", slow_then_fails)
-    monkeypatch.setattr(bots_router, "CHECKS_WAIT_S", 1.0)
     app = FastAPI()
     app.include_router(bots_router.router)
     with TestClient(app) as c, caplog.at_level(logging.WARNING, logger="routers.bots"):
         t0 = time.monotonic()
-        assert c.get("/api/bots").status_code == 200
+        cards = c.get("/api/bots").json()
         took = time.monotonic() - t0
+        assert took < 0.3, f"the list did not wait for the checks ({took:.2f}s)"
+        assert [x["home_checking"] for x in cards] == [True, True]
+        c.portal.call(asyncio.sleep, 0.6)
         assert sorted(started) == [BOT, "mail-bot"]
-        assert took < 0.75, f"both checks ran at once ({took:.2f}s, one after another is 0.8s)"
+        assert not any(t.done() is False for t, _k in bots_router._CHECKING.values()), \
+            "both checks ran at once: done within one check's time"
         # a check that fails after the page answered is logged, not left unread
-        monkeypatch.setattr(bots_router, "CHECKS_WAIT_S", 0.05)
         bots_router._CHECKING.clear()
         caplog.clear()
         c.get(f"/api/bots/{BOT}")
@@ -237,9 +250,11 @@ def test_a_proposal_is_shown_whole_and_accepting_it_answers_its_escalation(clien
     page = c.get(f"/api/bots/{BOT}").json()
     (prop,) = page["proposals"]
     assert prop["text"] == "# SOP v2\nAlso watch #launch.\n" and len(prop["sha"]) == 64
-    bad = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": "0" * 64})
-    assert bad.status_code == 422
-    ok = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": prop["sha"]})
+    # the scripts the page showed go with it (test_bots_page_fixes has the refusals)
+    scripts = {x["measure"]: x["sha"] for x in page["current"]["scripts"]}
+    bad = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": "0" * 64, "scripts": scripts})
+    assert bad.status_code == 409
+    ok = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": prop["sha"], "scripts": scripts})
     assert ok.status_code == 200
     assert [i.id for i in authority._collect_bots(ws)] == [f"bot:{BOT}:review"], "one still open"
     c.caller["caller"] = AGENT

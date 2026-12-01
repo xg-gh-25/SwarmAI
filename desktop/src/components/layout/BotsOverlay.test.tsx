@@ -19,7 +19,7 @@
  *     (reply classes, runtime, policy, watch list, SOP; no disclosure); only the open
  *     page is rendered;
  *   - a Bot that does not start (its home cannot meet a need) says why, lists each unmet
- *     need under Runtime and offers no Pause;
+ *     need under Runtime (by its code) and keeps Pause (it has a policy, goal, acceptance);
  *   - where it runs is said only when that is not simply this machine; a wake says where a
  *     step ran only when it ran elsewhere or fell back here;
  *   - several Bots: a list to choose from; none: the empty state;
@@ -50,6 +50,20 @@ const svc = vi.hoisted(() => ({
 vi.mock('../../services/bots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/bots')>();
   return { ...actual, botsService: svc };
+});
+// the Inbox shows while the Bots list loads (it never waits on the Bots): answered empty
+const inboxSvc = vi.hoisted(() => {
+  const empty = () => Promise.resolve([]);
+  return {
+    counts: () => Promise.resolve({ reply: 0, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0,
+      unhealthy_sources: [], updated_at: new Date().toISOString() }),
+    items: empty, sources: empty, listFeeds: empty, availableSources: empty, refresh: () => Promise.resolve(),
+    sends: () => Promise.resolve({ need_you: [], sent: [], total_7d: 0, auto_7d: 0 }),
+  };
+});
+vi.mock('../../services/inbox', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/inbox')>();
+  return { ...actual, inboxService: inboxSvc };
 });
 
 import { BotsContent } from './BotsOverlay';
@@ -146,11 +160,11 @@ describe('BotsOverlay', () => {
     await waitFor(() => expect(svc.setPaused).toHaveBeenCalledWith('inbox-bot', true));
   });
 
-  it('a Bot whose home cannot meet a need says why, lists it and has no Pause', async () => {
+  it('a Bot whose home cannot meet a need says why, lists it and keeps Pause', async () => {
     const need = 'Elastic Workers cannot read your Inbox (your Slack and mail, read as you)';
     const reason = `Elastic Workers cannot run it: ${need}`;
     const notStarted: BotDetail = {
-      ...PAGE, status: 'not_started', status_reason: reason, runtime: 'elastic',
+      ...PAGE, status: 'not_started', status_reason: reason, status_code: '', status_params: {}, runtime: 'elastic',
       home: { home: 'elastic', accepted: false, runs_at: null, runs_at_label: null,
               unmet: ['personal_channels:inbox'], reasons: [need], checked_at: null },
     };
@@ -164,10 +178,13 @@ describe('BotsOverlay', () => {
     fireEvent.click(within(page).getByTestId('bot-status-settings'));
     expect(screen.getByTestId('bots-page-settings').getAttribute('aria-current')).toBe('page');
     expect(within(page).queryByTestId('bot-status-settings')).toBeNull();
-    expect(within(page).queryByTestId('bot-pause-toggle')).toBeNull();
+    // it has a policy, a goal and an acceptance: Pause stays (design: Pause / Resume
+    // whenever the Bot could run)
+    expect(within(page).getByTestId('bot-pause-toggle').textContent).toBe('Pause');
     expect(within(page).queryByTestId('bot-runs-at')).toBeNull();
     const runtime = within(page).getByTestId('bot-runtime');
-    expect(within(runtime).getByTestId('bot-unmet-need').textContent).toBe(need);
+    // the need said by its code, in the page's language
+    expect(within(runtime).getByTestId('bot-unmet-need').textContent).toBe('Elastic Workers cannot read Inbox with your own sign-ins');
   });
 
   it('a Bot at home on a Cloud Desktop says where it runs and what it delegates', async () => {
@@ -205,12 +222,13 @@ describe('BotsOverlay', () => {
   });
 
   it('a Bot without a goal takes the person’s words', async () => {
-    const noGoal: BotDetail = { ...PAGE, goal: null, status: 'not_started', status_reason: 'it has no goal yet' };
+    const noGoal: BotDetail = { ...PAGE, goal: null, status: 'not_started', status_reason: 'it has no goal yet',
+      status_code: 'no_goal', status_params: {} };
     svc.list.mockResolvedValue([card(noGoal)]);
     svc.detail.mockResolvedValue(noGoal);
     svc.setGoal.mockResolvedValue(undefined);
     renderBots();
-    await openTab('report');
+    await openTab('settings');
     const input = await screen.findByTestId('bot-goal-input');
     fireEvent.change(input, { target: { value: 'Nobody who needs my reply is missed.' } });
     fireEvent.click(screen.getByTestId('bot-goal-save'));
@@ -357,14 +375,17 @@ describe('BotsOverlay — what waits for the person', () => {
     const proposal = await screen.findByTestId('bot-proposal-p1');
     expect(proposal.textContent).toContain('Also watch #launch.');
     fireEvent.click(within(proposal).getByTestId('bot-accept-proposal-p1'));
-    await waitFor(() => expect(svc.accept).toHaveBeenCalledWith('inbox-bot', { id: 'p1', sha: 'abc123' }));
+    // the scripts shown on the page go with it (a script changed since is refused)
+    await waitFor(() => expect(svc.accept).toHaveBeenCalledWith('inbox-bot', { proposal: { id: 'p1', sha: 'abc123' },
+      scripts: { handled_share: PAGE.current!.scripts[0].sha } }));
     fireEvent.click(screen.getByTestId('bot-escalation-done-e-1'));
     await waitFor(() => expect(svc.closeEscalation).toHaveBeenCalledWith('inbox-bot', 'e-1'));
   });
 
   it('a Bot whose records were changed elsewhere opens on Settings and is confirmed there', async () => {
     const changed: BotDetail = { ...PAGE, status: 'changed',
-      status_reason: 'changed outside the Bots page: its policy. It stopped until you look at it and confirm on this page' };
+      status_reason: 'changed outside the Bots page: its policy. It stopped until you look at it and confirm on this page',
+      status_code: 'changed', status_params: { kinds: ['policy'] } };
     svc.list.mockResolvedValue([card(changed)]);
     svc.detail.mockResolvedValue(changed);
     svc.confirmRecords.mockResolvedValue(undefined);
@@ -413,7 +434,8 @@ describe('BotsOverlay — what waits for the person', () => {
   });
 
   it('a failing Bot offers Resume', async () => {
-    const failing: BotDetail = { ...PAGE, status: 'failing', status_reason: 'its last 3 wakes failed: it waits until you resume it' };
+    const failing: BotDetail = { ...PAGE, status: 'failing', status_reason: 'its last 3 wakes failed: it waits until you resume it',
+      status_code: '', status_params: {} };
     svc.list.mockResolvedValue([card(failing)]);
     svc.detail.mockResolvedValue(failing);
     svc.setPaused.mockResolvedValue(card(PAGE));

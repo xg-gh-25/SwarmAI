@@ -1,21 +1,25 @@
 /**
  * Bots API client (backend routers/bots.py; design docs/design/2026-11-27-bots.md).
  *
- * Reads: the Bot list, one Bot's page (definition, goal, policy, acceptance, status, its
- * ledger summary, open loops, its watch list, its weekly report, and the reply classes it
- * may send itself with their evidence and its automatic replies) and every Brain's
- * visibility mark. Changes (policy, goal, the watch list, accept, closing what the Bot
- * asked or an open loop, approving or demoting a reply class, pause/resume, a Brain's
- * visibility) are the person's: the backend checks that the caller is this desktop app
- * (its caller key), not a process SwarmAI started.
+ * Reads: the Bot list (each card's status with its reason code, and whether its home is
+ * being checked), one Bot's page (definition, goal, policy, acceptance, the SOP and scripts
+ * as they are now with their hashes, status, its ledger summary, open loops, its watch
+ * list, its weekly report, and the reply classes it may send itself with their evidence
+ * and its automatic replies) and every Brain's visibility mark. Changes (policy, goal,
+ * the watch list, accept with the hashes shown, declining a proposed SOP, adding or
+ * removing an input, closing what the Bot asked or an open loop, approving or demoting a
+ * reply class, pause/resume, a Brain's visibility) are the person's: the backend checks
+ * that the caller is this desktop app (its caller key), not a process SwarmAI started.
  *
  * Types mirror the backend's JSON in snake_case.
  */
 import api from './api';
 
 /** ``changed``: its policy, goal or acceptance holds what the Bots page did not write
- *  (backend core/bots/record_hashes); it does not wake until the person confirms. */
-export type BotState = 'not_started' | 'paused' | 'failing' | 'idle' | 'changed';
+ *  (backend core/bots/record_hashes); it does not wake until the person confirms.
+ *  ``cant_run``: its home cannot run it only for now (the machine is off or does not
+ *  answer: status code ``home_unavailable``); it does not wake until the machine can. */
+export type BotState = 'not_started' | 'paused' | 'failing' | 'idle' | 'changed' | 'cant_run';
 export type Visibility = 'internal-ok' | 'owner-only';
 
 /** Where a Bot runs (backend core/bots/runtime.HomeCheck.to_dict): its declared home, the
@@ -35,7 +39,14 @@ export interface BotCard {
   name: string;
   keeps: string;
   status: BotState;
+  /** the backend's English words: shown when the page does not know ``status_code`` */
   status_reason: string;
+  /** why, as a code with its parameters (backend core/bots/runner.STATUS_CODES): the
+   *  page says it in the person's language (components/layout/botsText.statusReason) */
+  status_code?: string;
+  status_params?: Record<string, unknown>;
+  /** a check of its home is running: ``home`` is the last known one meanwhile */
+  home_checking?: boolean;
   runtime: string;
   last_wake_at: string | null;
   open_escalations: number;
@@ -111,7 +122,8 @@ export interface ReplyClass {
   needed: number;
   drafts: number;
   proposal: string | null;
-  last_change: { change: 'approved' | 'demoted'; why: string; at: string; by: string } | null;
+  /** ``why_code``: the reason as a code the page translates (null: say ``why``) */
+  last_change: { change: 'approved' | 'demoted'; why: string; why_code?: string | null; at: string; by: string } | null;
 }
 
 /** A reply the Bot sent itself (backend core/bots/ladder.py auto_sends), newest first. */
@@ -225,13 +237,18 @@ export interface BotDetail extends BotCard {
   goal: { said: string; source: string; at: string } | null;
   policy: BotPolicy | null;
   accepted: { sop_sha: string | null; at: string | null; scripts: Record<string, string>; inputs?: string[] };
-  /** Inputs the page can add with one click (the calendar, with an Outlook mail source). */
+  /** Inputs the page can add with one click: every kind whose source is connected and
+   *  that a wake does not read (taken away earlier, or named in bot.yaml, never accepted). */
   offers?: string[];
   paused: boolean;
   /** The protected records changed outside the Bots page (backend core/bots/record_hashes). */
   records_changed?: Array<'policy' | 'goal' | 'accepted'>;
   /** The accepted SOP whole, only when the acceptance is one of those records. */
   accepted_sop?: string | null;
+  /** The SOP and measure scripts as they are on disk now, with the hashes Accept sends
+   *  back (a file changed since the page was read is refused). null: cannot be read. */
+  current?: { sop: { text: string | null; sha: string | null };
+    scripts: Array<{ measure: string; code: string | null; sha: string | null }> };
   watch?: WatchList;
   report?: WeeklyReport | null;
   summary: {
@@ -242,8 +259,11 @@ export interface BotDetail extends BotCard {
     open_items: Array<{ item: string; thread: string; what: string; due: string }>;
     open_escalations: Array<{ escalation: string; asks: string; summary: string; at: string;
       /** set on a reply-class proposal: approve it on this page */
-      auto_class?: { id: string; who: string } }>;
+      auto_class?: { id: string; who: string };
+      /** the SOP proposal it asks about: shown as that proposal's one row */
+      proposal?: string | null }>;
   };
+  /** The SOP proposals still waiting (not accepted, not declined). */
   proposals: Array<{ id: string; kind: string; at: string; text: string; sha: string }>;
   /** What the person promised and what they wait for, oldest first. */
   open_loops: { promised: OpenLoop[]; waiting: OpenLoop[] };
@@ -277,13 +297,21 @@ export const botsService = {
   async setWatch(id: string, watch: WatchList): Promise<void> {
     await api.put(`/bots/${enc(id)}/watch`, watch);
   },
-  /** Accept the SOP and measure scripts as they are, or a proposed SOP: then *sha* is the
-   *  hash of the text the page showed, and only that text is accepted. */
-  async accept(id: string, proposal?: { id: string; sha: string }): Promise<void> {
-    await api.post(`/bots/${enc(id)}/accept`,
-      proposal ? { proposal_id: proposal.id, proposal_sha: proposal.sha } : {});
+  /** Accept what the page showed: the SOP and measure scripts by the hashes of
+   *  ``current`` (``sop_sha``, ``scripts``), or a proposed SOP by the hash of its text (with
+   *  the scripts' hashes). The backend refuses (409) when a file is not what was shown. */
+  async accept(id: string, shown: { sop_sha?: string; scripts: Record<string, string>;
+    proposal?: { id: string; sha: string } }): Promise<void> {
+    await api.post(`/bots/${enc(id)}/accept`, shown.proposal
+      ? { proposal_id: shown.proposal.id, proposal_sha: shown.proposal.sha, scripts: shown.scripts }
+      : { sop_sha: shown.sop_sha, scripts: shown.scripts });
   },
-  /** Add an input the page offers (the calendar): the SOP stays as it was accepted. */
+  /** The person declines an SOP the Bot proposed: SOP.md stays, its escalation closes. */
+  async declineProposal(id: string, proposal: string): Promise<void> {
+    await api.post(`/bots/${enc(id)}/proposals/${enc(proposal)}/decline`, null);
+  },
+  /** Add an input the page offers (any kind whose source is connected, also one taken
+   *  away before): the SOP stays as it was accepted. */
   async addInput(id: string, kind: string): Promise<void> {
     await api.post(`/bots/${enc(id)}/inputs/${enc(kind)}`, null);
   },

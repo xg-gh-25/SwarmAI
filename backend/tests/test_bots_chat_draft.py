@@ -135,7 +135,7 @@ async def test_the_skill_makes_a_draft_for_its_own_chat(ws, ledger):
     assert drafts.read_draft(ws, BOT)[1] == []
     assert drafts.is_draft(ws, BOT)
     assert drafts.draft_view(ws, BOT)["goal_check"] == {"ok": True, "reason": None}
-    assert runner.bot_status(ws, BOT) == runner.Status(runner.NOT_STARTED, runner.DRAFT_REASON)
+    assert runner.bot_status(ws, BOT) == runner.Status(runner.NOT_STARTED, runner.DRAFT_REASON, code="draft")
     assert await runner.wake(BOT, {"kind": "manual"}, workspace=ws) == runner.NOT_STARTED
     assert not store.bot_store_dir(BOT).exists()
 

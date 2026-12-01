@@ -10,7 +10,8 @@
  *   - the header path (overlayCrumbs) names the Bot and the page; Sources and Add a Bot
  *     are one level;
  *   - switching to another page and back keeps the same Inbox (not mounted again, its
- *     lanes not fetched again), so a draft being edited survives;
+ *     lanes not fetched again), so a draft being edited survives; the Inbox is the
+ *     overlay's own (beside the Bot's page, not inside it);
  *   - the Inbox Bot's last wakes are under Settings (its Work tab is the Inbox);
  *   - with no Inbox Bot yet, the Inbox is still listed and opens on its own (its channels
  *     are connected there); with no Bot at all it is what opens.
@@ -115,12 +116,12 @@ describe('the Inbox Bot’s pages are its lanes, in the left list (§5A)', () =>
     expect(screen.getByTestId('bots-item-inputs').getAttribute('aria-expanded')).toBeNull();
     // one level of navigation: the Inbox draws no tabs and no gear of its own (hidden
     // while 等你决定 is shown, so the query includes hidden elements)
-    const box = within(page).getByTestId('inbox-overlay');
+    const box = screen.getByTestId('inbox-overlay');
     expect(within(box).queryAllByRole('tab', { hidden: true })).toHaveLength(0);
     expect(within(box).queryByTestId('inbox-settings')).toBeNull();
     fireEvent.click(screen.getByTestId('bots-page-loops'));
     expect(within(box).getByTestId('inbox-lane-loops').textContent).toContain('send the launch deck');
-    expect(within(page).getAllByTestId('bot-open-loops')).toHaveLength(1);
+    expect(screen.getAllByTestId('bot-open-loops')).toHaveLength(1);
     expect(current('loops')).toBe('page');
   });
 
@@ -130,15 +131,15 @@ describe('the Inbox Bot’s pages are its lanes, in the left list (§5A)', () =>
     renderBots();
     const page = await screen.findByTestId('bot-page-inbox');
     fireEvent.click(await screen.findByTestId('bots-page-reply'));
-    const box = await within(page).findByTestId('inbox-overlay');
+    const box = await screen.findByTestId('inbox-overlay');
     await waitFor(() => expect(inbox.items).toHaveBeenCalledWith('reply'));
     const fetched = inbox.items.mock.calls.length;
     fireEvent.click(screen.getByTestId('bots-page-report'));
-    expect(within(page).getByTestId('bot-panel-work').hidden).toBe(true);
+    expect(screen.getByTestId('bot-panel-work').hidden).toBe(true);
     expect(within(page).getByTestId('bot-panel-report')).toBeTruthy();
     fireEvent.click(screen.getByTestId('bots-page-reply'));
-    expect(within(page).getByTestId('bot-panel-work').hidden).toBe(false);
-    expect(within(page).getByTestId('inbox-overlay')).toBe(box);
+    expect(screen.getByTestId('bot-panel-work').hidden).toBe(false);
+    expect(screen.getByTestId('inbox-overlay')).toBe(box);
     expect(inbox.items.mock.calls.length).toBe(fetched);
     // the lane stays as it was left while 设置 is open: 已发 keeps its filter
     fireEvent.click(screen.getByTestId('bots-page-sent'));
@@ -224,7 +225,7 @@ describe('the Inbox Bot’s pages are its lanes, in the left list (§5A)', () =>
 });
 
 describe('opened for one Bot (a Need You row)', () => {
-  it('selects that Bot and tab instead of the Inbox Bot; an unknown Bot falls back', async () => {
+  it('selects that Bot and tab instead of the Inbox Bot; an unknown Bot is looked for again, then not found', async () => {
     bots.list.mockResolvedValue([card(INBOX_BOT), card(OTHER)]);
     bots.detail.mockImplementation(async (id) => (id === 'inbox' ? INBOX_BOT : OTHER));
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -242,10 +243,14 @@ describe('opened for one Bot (a Need You row)', () => {
     await screen.findByTestId('bot-page-inbox');
     expect(current('decide')).toBe('page');
     cleanup();
+    bots.list.mockClear();
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <BotsContent close={vi.fn()} target={{ bot: 'gone-bot', tab: 'report' }} />
     </QueryClientProvider>);
-    expect(await screen.findByTestId('bot-page-inbox')).toBeTruthy();
+    // not another Bot in its place: the list is read again, then it is said not found
+    expect(await screen.findByTestId('bot-not-found')).toBeTruthy();
+    expect(bots.list).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('bot-page-inbox')).toBeNull();
   });
 });
 
@@ -326,7 +331,7 @@ describe('the Inputs page (design 2026-12-01-bots-entry §3)', () => {
     expect(screen.getByTestId('bots-item-inputs').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('a Bot’s settings take an input away, never its last one', async () => {
+  it('a Bot’s settings take an input away after asking, never its last one nor the Inbox Bot’s Inbox', async () => {
     const two: BotDetail = { ...INBOX_BOT, definition: { ...INBOX_BOT.definition, inputs: ['inbox', 'calendar'] },
       accepted: { ...INBOX_BOT.accepted, inputs: ['inbox', 'calendar'] } };
     bots.list.mockResolvedValue([card(two)]);
@@ -334,11 +339,22 @@ describe('the Inputs page (design 2026-12-01-bots-entry §3)', () => {
     bots.removeInput.mockResolvedValue(undefined);
     renderBots();
     fireEvent.click(await screen.findByTestId('bots-page-settings'));
+    // the Inbox Bot's Inbox is never offered for removal
+    await screen.findByTestId('bot-input-calendar');
+    expect(screen.queryByTestId('bot-input-remove-inbox')).toBeNull();
     fireEvent.click(await screen.findByTestId('bot-input-remove-calendar'));
+    // it asks first: cancelling sends nothing
+    fireEvent.click(await screen.findByTestId('bot-input-remove-cancel-calendar'));
+    expect(bots.removeInput).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('bot-input-remove-calendar'));
+    fireEvent.click(await screen.findByTestId('bot-input-remove-confirm-calendar'));
     await waitFor(() => expect(bots.removeInput).toHaveBeenCalledWith('inbox', 'calendar'));
     cleanup();
-    bots.detail.mockResolvedValue(INBOX_BOT);       // the Inbox only
-    bots.list.mockResolvedValue([card(INBOX_BOT)]);
+    // another Bot's last input: Remove is there but cannot be used
+    const one: BotDetail = { ...OTHER, definition: { ...OTHER.definition, inputs: ['inbox'] },
+      accepted: { ...OTHER.accepted, inputs: ['inbox'] } };
+    bots.detail.mockResolvedValue(one);
+    bots.list.mockResolvedValue([card(one)]);
     renderBots();
     fireEvent.click(await screen.findByTestId('bots-page-settings'));
     expect((await screen.findByTestId('bot-input-remove-inbox') as HTMLButtonElement).disabled).toBe(true);
@@ -358,7 +374,7 @@ describe('before there is an Inbox Bot', () => {
     bots.list.mockResolvedValue([]);
     renderBots();
     expect(await screen.findByTestId('inbox-overlay')).toBeTruthy();
-    expect(screen.getByTestId('bots-empty')).toBeTruthy();
+    expect(await screen.findByTestId('bots-empty')).toBeTruthy();
     expect(bots.detail).toHaveBeenCalledTimes(1);   // only Mail Bot's page, never 'inbox'
   });
 });

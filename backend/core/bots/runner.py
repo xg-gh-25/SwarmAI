@@ -116,10 +116,15 @@ ELSEWHERE = "elsewhere"
 
 @dataclass(frozen=True)
 class Status:
+    """A Bot's status: ``state`` (what the runner acts on), ``reason`` in English words
+    (the fallback the page shows when it does not know ``code``), and ``code`` with its
+    ``params`` (``bot_status``: what the page says in the person's language)."""
     state: str
     reason: str = ""
     #: the home check (core.bots.runtime.HomeCheck) when it got that far
     home: Any = None
+    code: str = ""
+    params: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -155,48 +160,69 @@ def _workspace() -> Path:
     return Path(get_swarmws())
 
 
+#: ``bot_status`` codes (``Status.code``); the page translates each (en.json / zh.json,
+#: ``ui.BotsOverlay.reason_<code>``) with its params, and shows ``reason`` for any other
+STATUS_CODES = ("draft", "definition_problems", "records_unchecked", "changed", "no_policy",
+                "no_goal", "no_sop", "home_checking", "home_unavailable", "home_cannot",
+                "paused", "failing", "idle")
+
+
 def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition] = None,
                summary: Optional[dict] = None) -> Status:
-    """The Bot's status (module docstring). Blocking (file reads, one query)."""
+    """The Bot's status (module docstring), with its code and params (``STATUS_CODES``).
+    A home that cannot run the Bot only for now (every unmet code is one of
+    ``runtime.TRANSIENT``: the machine is stopped, does not answer, ...) is
+    ``home_unavailable``, one that cannot at all ``home_cannot``; both are ``not_started``
+    (never woken). Blocking (file reads, one query)."""
     from core.bots import drafts, record_hashes, runtime, store
     if drafts.is_draft(workspace, bot_id):
-        return Status(NOT_STARTED, DRAFT_REASON)
+        return Status(NOT_STARTED, DRAFT_REASON, code="draft")
     defn = definition or load_bot(workspace, bot_id)
     if defn.problems:
-        return Status(NOT_STARTED, "its definition has problems: " + "; ".join(defn.problems))
+        return Status(NOT_STARTED, "its definition has problems: " + "; ".join(defn.problems),
+                      code="definition_problems", params={"problems": list(defn.problems)})
     try:
         kinds = record_hashes.changed(bot_id)
     except record_hashes.RecordsUnchecked:
-        return Status(NOT_STARTED, "its records cannot be checked right now: it tries again at its next wake")
+        return Status(NOT_STARTED, "its records cannot be checked right now: it tries again at its next wake",
+                      code="records_unchecked")
     if kinds:
         return Status(CHANGED, "changed outside the Bots page: "
                       + ", ".join(record_hashes.WORDS[k] for k in kinds)
-                      + ". It stopped until you look at it and confirm on this page")
+                      + ". It stopped until you look at it and confirm on this page",
+                      code="changed", params={"kinds": list(kinds)})
     policy = store.get_policy(bot_id)
     if policy is None:
-        return Status(NOT_STARTED, "it has no policy yet: set one on this page")
+        return Status(NOT_STARTED, "it has no policy yet: set one on this page", code="no_policy")
     if store.get_goal(bot_id) is None:
-        return Status(NOT_STARTED, "it has no goal yet: write it in your words on this page")
+        return Status(NOT_STARTED, "it has no goal yet: write it in your words on this page",
+                      code="no_goal")
     if not (store.get_accepted(bot_id).get("sop") or {}).get("text"):
-        return Status(NOT_STARTED, "its SOP is not accepted yet")
+        return Status(NOT_STARTED, "its SOP is not accepted yet", code="no_sop")
+    place = defn.runtime_home
     home = runtime.home_status(bot_id, defn, policy)
     if home is None:
-        return Status(NOT_STARTED, f"checking whether {runtime.place_label(defn.runtime_home)} "
-                                   "can run it")
+        return Status(NOT_STARTED, f"checking whether {runtime.place_label(place)} can run it",
+                      code="home_checking", params={"place": place})
     if not home.accepted:
-        return Status(NOT_STARTED, f"{runtime.place_label(defn.runtime_home)} cannot run it: "
-                      + home.reason(), home)
+        params = {"place": place, "unmet": list(home.unmet), "reasons": list(home.reasons)}
+        if home.unmet and set(home.unmet) <= runtime.TRANSIENT:
+            return Status(NOT_STARTED, f"{runtime.place_label(place)} cannot run it now: "
+                          + home.reason(), home, code="home_unavailable", params=params)
+        return Status(NOT_STARTED, f"{runtime.place_label(place)} cannot run it: "
+                      + home.reason(), home, code="home_cannot", params=params)
     return _running_status(bot_id, summary, home, store.is_paused(bot_id))
 
 
 def _running_status(bot_id: str, summary: Optional[dict], home: Any, paused: bool) -> Status:
     """``paused`` / ``failing`` / ``idle`` for a Bot that can start."""
     if paused:
-        return Status(PAUSED, "you paused it", home)
+        return Status(PAUSED, "you paused it", home, code="paused")
     streak = (summary if summary is not None else ledger.summary_for(bot_id))["failure_streak"]
     if streak >= ledger.FAILURE_STREAK:
-        return Status(FAILING, f"its last {streak} wakes failed: it waits until you resume it", home)
-    return Status(IDLE, "", home)
+        return Status(FAILING, f"its last {streak} wakes failed: it waits until you resume it", home,
+                      code="failing", params={"streak": streak})
+    return Status(IDLE, "", home, code="idle")
 
 
 def _load(workspace: Path, bot_id: str) -> WakeState:

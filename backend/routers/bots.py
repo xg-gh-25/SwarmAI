@@ -2,21 +2,35 @@
 
 Reads (any caller): ``GET /api/bots`` (each Bot with its status), ``GET /api/bots/{id}``
 (definition, goal, policy, acceptance, status, the ledger summary, the watch list, the
-weekly report (``core.bots.report``), the proposals waiting, and the reply classes with
-their evidence and the Bot's automatic replies, ``executor.reply_class_view``),
-``GET /api/bots/brain-visibility`` (every Brain's mark). Each card says where the Bot runs
-(``home``: core/bots/runtime's check, every unmet need in words) and what it delegates;
-a Bot whose home is another place is checked again first when its last check is older
-than CHECK_FRESH_S (the machines are probed, never on the event loop's pools).
+weekly report (``core.bots.report``), the SOP and measure scripts as they are now with
+their hashes (``current``: what Accept accepts), the proposals still waiting (not
+accepted, not declined, and not one whose escalation the person closed), and the reply
+classes with their evidence and the Bot's automatic replies, ``executor.reply_class_view``,
+each last change with a reason code ``why_code``), ``GET /api/bots/brain-visibility``
+(every Brain's mark). Each card says where the Bot runs (``home``: core/bots/runtime's
+check, every unmet need in words) and what it delegates. A read never waits on a machine:
+a Bot whose home is another place and whose last check is older than CHECK_FRESH_S gets
+a check started in the background (never on the event loop's pools), and the card shows
+the last known check with ``home_checking`` until it is done.
+
+Each card's status is ``runner.bot_status``'s state, except ``cant_run`` for a Bot whose
+home cannot run it only for now (code ``home_unavailable``: the machine is off or does not
+answer; the runner keeps it ``not_started`` and never wakes it). ``status_reason`` is the
+English sentence; ``status_code`` and ``status_params`` are what the page translates.
 
 Changes, one route each: ``PUT /{id}/policy``, ``PUT /{id}/goal``, ``PUT /{id}/watch`` (the
 people and projects the person wants to hear about), ``POST /{id}/accept``
-(the SOP and measure scripts as they are, or a proposed SOP whose text hash the page
-showed), ``POST /{id}/escalations/{escalation}/close`` (the person answered what the Bot
+(the SOP and measure scripts whose hashes the page showed, or a proposed SOP whose text
+hash the page showed, with the scripts' hashes; a body without them is refused with 422,
+other files or text with 409), ``POST /{id}/escalations/{escalation}/close`` (the person answered what the Bot
 asked), ``POST /{id}/loops/{item}/close`` (the person closed an open loop, design §8.2 C),
-``POST /{id}/pause`` and ``/resume``, ``POST /{id}/inputs/calendar`` (the person adds the
-calendar to a Bot that has none, offered in the page's ``offers`` when they have an Outlook
-mail source; the SOP stays as accepted), ``PUT /brain-visibility/{brain}``, and the permission
+``POST /{id}/pause`` and ``/resume``, ``POST /{id}/inputs/{kind}`` (the person adds an
+input the Bot does not read, again after taking it away or one ``bot.yaml`` names that was
+never accepted: any input kind whose source is ready, the checks the seed makes, offered in
+the page's ``offers``; the SOP stays as accepted), ``DELETE /{id}/inputs/{kind}`` (never the
+Inbox Bot's ``inbox``), ``POST /{id}/proposals/{proposal}/decline`` (the person declines
+an SOP the Bot proposed: it is marked declined and its escalation closed),
+``PUT /brain-visibility/{brain}``, and the permission
 ladder's two (design §6.3, §20, B5): ``POST /{id}/reply-classes/approve`` (the person approves a
 reply-class proposal: the only way a class becomes one the Bot sends itself) and
 ``POST /{id}/reply-classes/{class}/demote`` (the person recalled or edited an automatic
@@ -64,6 +78,11 @@ class AcceptIn(BaseModel):
     proposal_id: Optional[str] = Field(None, max_length=64)
     #: the sha256 of the proposal text the page showed: only that text is accepted
     proposal_sha: Optional[str] = Field(None, max_length=64)
+    #: the sha256 of the SOP text the page showed (the page's ``current``), needed when no
+    #: proposal is accepted
+    sop_sha: Optional[str] = Field(None, max_length=64)
+    #: measure -> the sha256 of the script the page showed
+    scripts: Optional[dict[str, str]] = None
 
 
 class WatchIn(BaseModel):
@@ -93,6 +112,14 @@ class DemoteIn(BaseModel):
 _DEMOTE_WHY = {"recalled": "you recalled an automatic reply",
                "edited": "you edited an automatic reply after it went out",
                "not wanted": "you stopped it on the Bot page"}
+#: a reply class's change, by its words (this table's and the executor's own), as the code
+#: the page translates (``_reason_codes``); any other words have no code
+_WHY_CODES = {_DEMOTE_WHY["recalled"]: "recalled", _DEMOTE_WHY["edited"]: "edited",
+              _DEMOTE_WHY["not wanted"]: "not_wanted",
+              "the counterpart answered your automatic reply with a correction": "correction",
+              "you approved it on the Bot page": "approved"}
+#: the card status of a Bot whose home cannot run it only for now (module docstring)
+CANT_RUN = "cant_run"
 
 
 class VisibilityIn(BaseModel):
@@ -124,7 +151,8 @@ def _bot_or_404(bot_id: str) -> str:
     return bot_id
 
 
-def _card(bot_id: str) -> dict:
+def _card(bot_id: str, checking: frozenset = frozenset()) -> dict:
+    """One Bot's card. *checking*: the Bots whose home check is running now. Blocking."""
     from core.bots import drafts, ledger, runtime, store
     from core.bots.definition import load_bot
     from core.bots.runner import bot_status
@@ -134,7 +162,11 @@ def _card(bot_id: str) -> dict:
     status = bot_status(ws, bot_id, defn, summary)
     home = runtime.home_status(bot_id, defn, store.get_policy(bot_id)) if not defn.problems else None
     return {"id": bot_id, "name": defn.name or bot_id, "keeps": defn.keeps,
-            "status": status.state, "status_reason": status.reason,
+            "status": CANT_RUN if status.code == "home_unavailable" else status.state,
+            "status_reason": status.reason, "status_code": status.code,
+            "status_params": dict(status.params),
+            # a check of its home is running: the card shows the last known one meanwhile
+            "home_checking": bot_id in checking,
             "runtime": defn.runtime_home, "last_wake_at": summary["last_wake_at"],
             "open_escalations": len(summary["open_escalations"]),
             # where it runs and what its home cannot meet (core/bots/runtime); None while
@@ -165,13 +197,10 @@ def _to_check(bot_id: str) -> Optional[tuple]:
 #: a page read checks a Bot's home again when its last check is older than this, or was
 #: made for other needs
 CHECK_FRESH_S = 30
-#: what the checks of one page read may take together; a check not done by then is
-#: shown as not checked yet, and finishes for the next read
-CHECKS_WAIT_S = 20.0
 
 
 #: the home check running for each Bot, with the home and needs it checks: a page read
-#: while one runs for the same home and needs waits on that one instead of probing the
+#: while one runs for the same home and needs leaves it running instead of probing the
 #: machines again
 _CHECKING: dict = {}
 #: a home check still running after this is ended (a lookup that hangs), so the next read
@@ -186,16 +215,16 @@ def _check_done(bot_id: str, task) -> None:
         logger.warning("bots: the home check of %s failed (%s)", bot_id, type(task.exception()).__name__)
 
 
-async def _check_homes(bot_ids: list[str]) -> None:
-    """Check the homes of *bot_ids* before their cards are read, all at once and within
-    CHECKS_WAIT_S (machines are probed: never on the pools the chat path waits on). A
-    check already running for a Bot's same home and needs is waited on, never started
-    twice; one not done in time goes on (at most CHECK_DEADLINE_S), and the card shows the
-    Bot as not checked until it is."""
+async def _check_homes(bot_ids: list[str]) -> frozenset:
+    """Start checking the homes of *bot_ids* in the background, all at once, and return
+    the Bots whose check is running: a read never waits on a machine (one that is off
+    answers only when its probe gives up). Machines are probed on the event loop, never on
+    the pools the chat path waits on. A check already running for a Bot's same home and
+    needs is left running, never started twice; one runs at most CHECK_DEADLINE_S. The
+    card shows the last known check (or none yet) with ``home_checking`` until it is done."""
     import asyncio
     from core.bots import runtime
     loop = asyncio.get_running_loop()
-    todo = []
     for bot_id in bot_ids:
         got = await _nav(_to_check, bot_id)
         if got is None:
@@ -210,17 +239,113 @@ async def _check_homes(bot_ids: list[str]) -> None:
                                     name=f"bot-home-check:{bot_id}")
             _CHECKING[bot_id] = (task, key)
             task.add_done_callback(lambda t, b=bot_id: _check_done(b, t))
-        todo.append(task)
-    if todo:
-        await asyncio.wait(todo, timeout=CHECKS_WAIT_S)
+    return frozenset(b for b, (task, _key) in list(_CHECKING.items())
+                     if not task.done() and task.get_loop() is loop)
 
 
-def _list() -> list[dict]:
+def _list(checking: frozenset = frozenset()) -> list[dict]:
     from core.bots.definition import list_bots
-    return [_card(b) for b in list_bots(_workspace())]
+    return [_card(b, checking) for b in list_bots(_workspace())]
 
 
-def _detail(bot_id: str) -> dict:
+#: the input kinds in the order the page offers them (as the Sources page lists them)
+_INPUT_ORDER = ("inbox", "calendar")
+#: why an input whose source is not connected cannot be added
+_NOT_READY = {"inbox": "the Inbox needs a conversation source (Slack, mail or GitHub) connected",
+              "calendar": "the calendar needs an Outlook mail source in the Inbox"}
+
+
+async def _ready_kinds() -> frozenset:
+    """The input kinds whose source is connected here, by the checks the Inbox Bot's seed
+    makes: ``inbox`` when a conversation source is connected (``connect.seed_if_connected``),
+    ``calendar`` when an Outlook mail source is (``calendar.has_outlook_source``)."""
+    from core.inbox.models import SourceCategory
+    from core.inbox.sources.calendar import has_outlook_source
+    from database import db
+    ready = set()
+    try:
+        rows = await db.inbox_list_sources()
+    except Exception as exc:  # noqa: BLE001 — unreadable: nothing is offered now
+        logger.info("bots: the Inbox sources cannot be read (%s)", type(exc).__name__)
+        rows = []
+    if any(r.get("category") == SourceCategory.CONVERSATION.value for r in rows):
+        ready.add("inbox")
+    if await _nav(has_outlook_source):
+        ready.add("calendar")
+    return frozenset(ready)
+
+
+def _input_order() -> list[str]:
+    from core.bots.inputs import INPUT_KINDS
+    return [*[k for k in _INPUT_ORDER if k in INPUT_KINDS], *sorted(INPUT_KINDS - set(_INPUT_ORDER))]
+
+
+def _read_sop(path: Path) -> Optional[str]:
+    """``SOP.md`` as ``store.accept`` reads it (so its hash is the one accept compares), or
+    None for a link or a file that cannot be read."""
+    try:
+        if path.is_symlink():
+            return None
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+
+
+def _current(ws: Path, bot_id: str, measures: list[str]) -> dict:
+    """The SOP and every measure script as they are on disk now, each with the sha256
+    ``store.accept`` records (the SOP's text, a script's bytes): what Accept accepts."""
+    import hashlib
+    from core.bots.definition import SOP_FILE, bot_dir, script_path
+    sop = _read_sop(bot_dir(ws, bot_id) / SOP_FILE)
+    scripts = []
+    for measure in measures:
+        path = script_path(ws, bot_id, measure)
+        try:
+            data = None if path.is_symlink() else path.read_bytes()
+        except OSError:
+            data = None
+        scripts.append({"measure": measure,
+                        "code": data.decode("utf-8", errors="replace") if data is not None else None,
+                        "sha": hashlib.sha256(data).hexdigest() if data is not None else None})
+    return {"sop": {"text": sop,
+                    "sha": hashlib.sha256(sop.encode("utf-8")).hexdigest() if sop is not None else None},
+            "scripts": scripts}
+
+
+def _waiting_proposals(bot_id: str, records: Optional[list[dict]] = None) -> list[dict]:
+    """The SOP proposals still waiting for the person, oldest first: not accepted, not
+    declined, and not one whose every escalation asking for it was closed (the person
+    answered it with Done before proposals could be declined: it is decided)."""
+    from core.bots import ledger, store
+    records = ledger.read_ledger(bot_id) if records is None else records
+    asked: dict[str, set] = {}
+    for r in records:
+        if r.get("kind") == "escalation" and isinstance(r.get("proposal"), str):
+            asked.setdefault(r["proposal"], set()).add(r.get("escalation"))
+    still_open = {e.get("escalation") for e in ledger.summary(bot_id, records)["open_escalations"]}
+    out = []
+    for p in store.list_proposals(bot_id):
+        if p.get("declined_at"):
+            continue
+        escalations = asked.get(p.get("id"))
+        if escalations and not escalations & still_open:
+            continue
+        out.append(p)
+    return out
+
+
+def _reason_codes(detail: dict) -> None:
+    """Each reply class's last change gets ``why_code`` (``_WHY_CODES``; None for words
+    without one): the page says it in the person's language, ``why`` stays the fallback."""
+    for view in detail.get("reply_classes") or []:
+        change = view.get("last_change") if isinstance(view, dict) else None
+        if isinstance(change, dict):
+            change["why_code"] = _WHY_CODES.get(change.get("why"))
+
+
+def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = frozenset()) -> dict:
+    """One Bot's page. *checking*: the Bots whose home check runs now; *ready*: the input
+    kinds whose source is connected (``_ready_kinds``). Blocking."""
     from core.bots import ledger, loops, store
     from core.bots.report import weekly_report
     from core.bots.definition import load_bot
@@ -231,7 +356,6 @@ def _detail(bot_id: str) -> dict:
     policy = store.get_policy(bot_id)
     accepted = store.get_accepted(bot_id)
     from core.bots.inputs import accepted_inputs
-    from core.inbox.sources.calendar import has_outlook_source
     have = accepted_inputs(accepted) & set(defn.inputs)
     from core.bots import record_hashes
     try:
@@ -239,10 +363,11 @@ def _detail(bot_id: str) -> dict:
     except record_hashes.RecordsUnchecked:
         changed = []
     return {
-        **_card(bot_id),
-        # an input the page can add with one click (the person's Outlook mail source
-        # reaches the calendar too); "add" calls POST /{id}/inputs/{kind}
-        "offers": ["calendar"] if "calendar" not in have and has_outlook_source() else [],
+        **_card(bot_id, checking),
+        # the inputs the page can add with one click: every kind whose source is connected
+        # and that a wake does not read (taken away earlier, or named in bot.yaml but never
+        # accepted); "add" calls POST /{id}/inputs/{kind}
+        "offers": [k for k in _input_order() if k in ready and k not in have],
         "definition": {"inputs": defn.inputs,
                        "triggers": [{"kind": t.kind, "value": t.value} for t in defn.triggers],
                        "measures": defn.measures, "report": defn.report,
@@ -258,6 +383,8 @@ def _detail(bot_id: str) -> dict:
         "records_changed": changed,
         "accepted_sop": (accepted.get("sop") or {}).get("text") if "accepted" in changed else None,
         "paused": store.is_paused(bot_id),
+        # the SOP and scripts as they are now, with the hashes Accept sends back
+        "current": _current(ws, bot_id, defn.measures),
         "watch": store.get_watch(bot_id),
         "report": weekly_report(bot_id, definition_measures=tuple(defn.measures)),
         "summary": {k: summary[k] for k in ("last_wakes", "measures", "last_measures",
@@ -265,17 +392,18 @@ def _detail(bot_id: str) -> dict:
                                             "open_escalations")},
         # what the person promised and what they wait for (core.bots.loops), oldest first
         "open_loops": loops.open_loops(bot_id),
-        # shown whole: the person reads what the Bot proposes before accepting it
+        # shown whole: the person reads what the Bot proposes before accepting it; only
+        # those still waiting (a decided one never brings the page back to it)
         "proposals": [{k: p.get(k) for k in ("id", "kind", "at", "text", "sha")}
-                      for p in store.list_proposals(bot_id)],
+                      for p in _waiting_proposals(bot_id)],
     }
 
 
 @router.get("")
 async def list_bots_route() -> list[dict]:
     from core.bots.definition import list_bots
-    await _check_homes(await _nav(list_bots, _workspace()))
-    return await _nav(_list)
+    checking = await _check_homes(await _nav(list_bots, _workspace()))
+    return await _nav(_list, checking)
 
 
 def _inputs_in_use() -> dict[str, list[str]]:
@@ -356,10 +484,11 @@ def _ladder_inputs(bot_id: str) -> tuple:
 async def get_bot(bot_id: str) -> dict:
     from core.bots import executor
     await _nav(_bot_or_404, bot_id)
-    await _check_homes([bot_id])
-    detail = await _nav(_detail, bot_id)
+    checking = await _check_homes([bot_id])
+    detail = await _nav(_detail, bot_id, checking, await _ready_kinds())
     defn, policy, records, open_esc = await _nav(_ladder_inputs, bot_id)
     detail.update(await executor.reply_class_view(defn, bot_id, policy, records, open_esc))
+    _reason_codes(detail)
     return detail
 
 
@@ -384,7 +513,10 @@ async def put_goal(bot_id: str, body: GoalIn, request: Request) -> dict:
     try:
         goal = await _nav(lambda: store.set_goal(bot_id, body.said, session_id=body.session_id))
     except store.GoalError as exc:
+        # logged: a goal is what every wake waits for, and a save refused must be findable
+        logger.info("bots: the goal of %s was not set (%s)", bot_id, exc)
         raise HTTPException(status_code=422, detail={"code": "goal_not_verified", "message": str(exc)})
+    logger.info("bots: the goal of %s was set (%s)", bot_id, goal.get("source"))
     return {"goal": goal}
 
 
@@ -400,14 +532,65 @@ async def put_watch(bot_id: str, body: WatchIn, request: Request) -> dict:
     return {"watch": watch}
 
 
+class _NotShown(Exception):
+    """The files are not what the page showed (accept: 409)."""
+
+
+#: how store.accept says the files changed between its read and its write
+_CHANGED_WORDS = "changed after you opened it"
+
+
+def _accept(bot_id: str, body: AcceptIn) -> dict:
+    """``store.accept`` of what the page showed (``AcceptIn``, scripts always included):
+    the SOP (or the proposal's text) and the scripts are compared with their hashes here
+    first, so a refused acceptance writes nothing in the usual case, and store.accept
+    compares them again right before it records. That second check comes after a
+    proposal's text is written to SOP.md (store.accept's order), so a script changed in
+    the moment between the two leaves SOP.md holding the proposal, unaccepted; the page
+    then says the SOP differs from what was accepted. Raises _NotShown, LookupError (no
+    such waiting proposal) or AcceptError."""
+    from core.bots import store
+    from core.bots.definition import load_bot
+    ws = _workspace()
+    defn = load_bot(ws, bot_id)
+    now = _current(ws, bot_id, defn.measures)
+    scripts_now = {s["measure"]: s["sha"] for s in now["scripts"]}
+    if dict(body.scripts or {}) != scripts_now:
+        raise _NotShown("a measure script changed after you opened the page: open it again")
+    if body.proposal_id is not None:
+        waiting = {p.get("id"): p for p in _waiting_proposals(bot_id)}
+        if body.proposal_id not in waiting:
+            raise LookupError("no such proposal waiting")
+        if body.proposal_sha != waiting[body.proposal_id].get("sha"):
+            raise _NotShown("this is not the proposal you were shown: open the page again")
+        expect = (body.proposal_sha, dict(body.scripts or {}))
+    else:
+        if body.sop_sha != now["sop"]["sha"]:
+            raise _NotShown("the SOP changed after you opened the page: open it again")
+        expect = (body.sop_sha, dict(body.scripts or {}))
+    return store.accept(ws, bot_id, body.proposal_id, body.proposal_sha, expect=expect)
+
+
 @router.post("/{bot_id}/accept")
 async def accept(bot_id: str, body: AcceptIn, request: Request) -> dict:
+    """The person accepts what the page showed: the SOP and scripts with the hashes in
+    ``current`` (``sop_sha``, ``scripts``), or a proposal with the hash of its text (and
+    the scripts' hashes). Anything else on disk now is refused (409), nothing recorded."""
     _the_person(request, "accepting a Bot's SOP")
     await _nav(_bot_or_404, bot_id)
     from core.bots import executor, store
+    if body.scripts is None or (body.proposal_id is None and not body.sop_sha):
+        raise HTTPException(status_code=422, detail={
+            "code": "not_shown", "message": "open the Bot page again: Accept sends what it showed"})
     try:
-        record = await _nav(store.accept, _workspace(), bot_id, body.proposal_id, body.proposal_sha)
+        record = await _nav(_accept, bot_id, body)
+    except _NotShown as exc:
+        raise HTTPException(status_code=409, detail={"code": "changed", "message": str(exc)})
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": str(exc)})
     except store.AcceptError as exc:
+        if _CHANGED_WORDS in str(exc):
+            raise HTTPException(status_code=409, detail={"code": "changed", "message": str(exc)})
         raise HTTPException(status_code=422, detail={"code": "not_accepted", "message": str(exc)})
     if body.proposal_id:
         # the escalation that asked for this SOP is answered (Needs You drops it)
@@ -415,25 +598,26 @@ async def accept(bot_id: str, body: AcceptIn, request: Request) -> dict:
     return {"sop_sha": record["sop"]["sha"], "scripts": record["scripts"], "at": record["at"]}
 
 
-def _add_input(bot_id: str, kind: str) -> dict:
+def _add_input(bot_id: str, kind: str, ready: frozenset) -> dict:
     from core.bots import store
-    from core.inbox.sources.calendar import has_outlook_source
-    if kind != "calendar":
-        raise store.AcceptError(f"{kind} cannot be added from this page")
-    if not has_outlook_source():
-        raise store.AcceptError("the calendar needs an Outlook mail source in the Inbox")
+    from core.bots.inputs import INPUT_KINDS
+    if kind not in INPUT_KINDS:
+        raise store.AcceptError(f"unknown input {kind!r}")
+    if kind not in ready:
+        raise store.AcceptError(_NOT_READY.get(kind, f"{kind} has no source connected"))
     return store.add_input(_workspace(), bot_id, kind)
 
 
 @router.post("/{bot_id}/inputs/{kind}")
 async def add_input_route(bot_id: str, kind: str, request: Request) -> dict:
-    """The person adds an input to their Bot (``store.add_input``; only ``calendar``, and
-    only with an Outlook mail source)."""
+    """The person adds an input to their Bot (``store.add_input``): any input kind whose
+    source is connected (``_ready_kinds``), also one taken away before (its ledger cursor
+    stayed, so it reads on) or one ``bot.yaml`` names that was never accepted."""
     _the_person(request, "adding an input to a Bot")
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
     try:
-        record = await _nav(_add_input, bot_id, kind)
+        record = await _nav(_add_input, bot_id, kind, await _ready_kinds())
     except store.AcceptError as exc:
         raise HTTPException(status_code=422, detail={"code": "not_added", "message": str(exc)})
     return {"inputs": record.get("inputs") or []}
@@ -516,10 +700,15 @@ async def confirm_records(bot_id: str, request: Request) -> dict:
 @router.delete("/{bot_id}/inputs/{kind}")
 async def remove_input_route(bot_id: str, kind: str, request: Request) -> dict:
     """The person takes an input away from their Bot (``store.remove_input``: its triggers
-    go with it, its ledger cursor stays; never the last input)."""
+    go with it, its ledger cursor stays; never the last input, and never the Inbox Bot's
+    Inbox: that Bot is the Inbox)."""
     _the_person(request, "taking an input away from a Bot")
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
+    from core.bots.templates import INBOX_BOT
+    if bot_id == INBOX_BOT and kind == "inbox":
+        raise HTTPException(status_code=422, detail={
+            "code": "not_removed", "message": "the Inbox Bot always reads the Inbox: pause it instead"})
     try:
         record = await _nav(store.remove_input, _workspace(), bot_id, kind)
     except store.AcceptError as exc:
@@ -537,6 +726,35 @@ async def close_escalation(bot_id: str, escalation: str, body: CloseIn, request:
         raise HTTPException(status_code=404, detail={"code": "not_found",
                                                      "message": "no such open escalation"})
     return {"closed": escalation}
+
+
+def _decline(bot_id: str, proposal_id: str) -> Optional[int]:
+    """Decline a waiting proposal and close every open escalation that asks for it: how
+    many were closed, or None when no such proposal waits."""
+    from core.bots import executor, ledger, store
+    if proposal_id not in {p.get("id") for p in _waiting_proposals(bot_id)}:
+        return None
+    if not store.decline_proposal(bot_id, proposal_id):
+        return None
+    closed = 0
+    for esc in ledger.summary(bot_id)["open_escalations"]:
+        if esc.get("proposal") == proposal_id and executor.close_escalation(bot_id, esc["escalation"], "declined"):
+            closed += 1
+    return closed
+
+
+@router.post("/{bot_id}/proposals/{proposal_id}/decline")
+async def decline_proposal(bot_id: str, proposal_id: str, request: Request) -> dict:
+    """The person declines an SOP the Bot proposed: the proposal is marked declined
+    (``store.decline_proposal``), ``SOP.md`` stays, and the escalation that asked for it is
+    closed (Needs You drops it)."""
+    _the_person(request, "declining a Bot's SOP proposal")
+    await _nav(_bot_or_404, bot_id)
+    closed = await _nav(_decline, bot_id, proposal_id)
+    if closed is None:
+        raise HTTPException(status_code=404, detail={"code": "not_found",
+                                                     "message": "no such proposal waiting"})
+    return {"declined": proposal_id, "closed": closed}
 
 
 @router.post("/{bot_id}/loops/{item}/close")
@@ -602,7 +820,8 @@ async def _set_paused(bot_id: str, paused: bool, request: Request) -> dict:
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
     await _nav(store.set_paused, bot_id, paused)
-    return await _nav(_card, bot_id)
+    checking = await _check_homes([bot_id])
+    return await _nav(_card, bot_id, checking)
 
 
 @router.post("/{bot_id}/pause")

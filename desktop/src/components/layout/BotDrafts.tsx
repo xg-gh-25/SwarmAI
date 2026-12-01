@@ -9,11 +9,14 @@
  * - `BotDraftPage`: a draft's page is its enable form, no tabs, everything shown whole (GET
  *   /bots/{id}/draft): the goal in your words (a chat draft's sentence is offered, said to
  *   be checked, only when it is whole sentences of a message you wrote in that chat; else
- *   you type it, and why is shown), the inputs and triggers, the policy
- *   (each line looser than the strictest marked, editable as JSON), the SOP and every
- *   measure script. Enable sends the form's policy and goal with the hashes of the SOP and
- *   scripts shown; the backend refuses when a file changed since. A draft with problems
- *   lists them and offers no Enable.
+ *   you type it, and why is shown), the inputs and triggers, bot.yaml itself, whole, the
+ *   policy (each line looser than the strictest marked, editable as JSON), the SOP and
+ *   every measure script. Enable sends the form's policy and goal with the hashes of
+ *   bot.yaml, the SOP and the scripts shown; the backend refuses when a file changed
+ *   since. The form's goal and policy are the person's from the first read on: a read
+ *   again (Reload, after such a refusal) shows the files as they are now and keeps what
+ *   they typed; Discard puts the draft's own values back. A draft with problems lists
+ *   them and offers no Enable.
  *
  * @exports BotTemplatesPane, BotDraftPage
  */
@@ -24,8 +27,9 @@ import type { AxiosError } from 'axios';
 import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import { OverlayError, OverlayLoading } from './OverlayState';
 import { SectionLabel, StatusBadge, Hint } from '../overlay';
-import { classifyLoadError, parseApiError } from '../../services/api';
+import { parseApiError } from '../../services/api';
 import { botsService, type BotCard } from '../../services/bots';
+import { botsLoadError } from './botsText';
 
 const muted = 'text-[var(--color-text-muted)]';
 const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto';
@@ -55,7 +59,7 @@ export function BotTemplatesPane({ onAdded }: { onAdded: (id: string) => void })
     }
   };
   if (q.isError && !q.data) {
-    return <div className="px-6 py-5"><OverlayError testid="bots-templates-error" message={classifyLoadError(q.error, 'bots')}
+    return <div className="px-6 py-5"><OverlayError testid="bots-templates-error" message={botsLoadError(q.error, 'templates', t)}
       onRetry={() => { void q.refetch(); }} /></div>;
   }
   if (!q.data) return <OverlayLoading />;
@@ -108,11 +112,29 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
   // otherwise the box starts empty and the person types the goal
   const goalCheck = view?.goal_check ?? null;
   const said = goalCheck?.ok === true && typeof view?.draft?.goal_said === 'string' ? view.draft.goal_said : '';
-  useEffect(() => { setPolicyText(storedPolicy); }, [bot.id, storedPolicy]);
-  useEffect(() => { setGoal(said); }, [bot.id, said]);
+  // the editors start from the draft's values once per draft; a read again (Reload, or a
+  // refetch) never wipes what the person typed
+  const [startedFor, setStartedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!view || startedFor === bot.id) return;
+    setPolicyText(storedPolicy);
+    setGoal(said);
+    setStartedFor(bot.id);
+  }, [view, bot.id, startedFor, storedPolicy, said]);
+  const discard = () => { setPolicyText(storedPolicy); setGoal(said); setError(null); };
+  const [reloading, setReloading] = useState(false);
+  const reload = async () => {
+    setReloading(true);
+    try {
+      await q.refetch();
+      setError(null);
+    } finally {
+      setReloading(false);
+    }
+  };
 
   if (q.isError && !view) {
-    return <div className="px-6 py-5"><OverlayError testid="bot-draft-error" message={classifyLoadError(q.error, 'bot')}
+    return <div className="px-6 py-5"><OverlayError testid="bot-draft-error" message={botsLoadError(q.error, 'draft', t)}
       onRetry={() => { void q.refetch(); }} /></div>;
   }
   if (!view) return <OverlayLoading />;
@@ -150,6 +172,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
   }
   const act = edited?.act ?? {};
   const changedFromProposal = policyText.trim() !== storedPolicy.trim();
+  const editedForm = changedFromProposal || goal.trim() !== said.trim();
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5" data-testid={`bot-draft-${bot.id}`}>
@@ -159,7 +182,14 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
           <div className="flex items-center gap-2"><StatusBadge tone="warning">{t('ui.BotDrafts.draft')}</StatusBadge>
             <span className="text-body">{t('ui.BotDrafts.draftHint')}</span></div>
         </header>
-        {error && <div className="text-small text-[var(--color-status-error)]" role="alert" data-testid="bot-draft-enable-error">{error}</div>}
+        {error && (
+          <div className="flex flex-col gap-2" data-testid="bot-draft-enable-failed">
+            <div className="text-small text-[var(--color-status-error)]" role="alert" data-testid="bot-draft-enable-error">{error}</div>
+            {/* a file changed after the form was opened: read it again, keeping the edits */}
+            <button type="button" className="btn-sm btn-ghost self-start" disabled={reloading} data-testid="bot-draft-reload"
+              onClick={() => { void reload(); }}>{t('ui.BotDrafts.reload')}</button>
+          </div>
+        )}
         {view.problems.length > 0 && (
           <section className="flex flex-col gap-1" data-testid="bot-draft-problems">
             <SectionLabel>{t('ui.BotDrafts.problems')}</SectionLabel>
@@ -188,6 +218,9 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
           <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.triggers', {
             triggers: view.triggers.map((x) => (x.kind === 'timer' ? x.value : `${x.value} ↯`)).join(', '),
           })}</span>
+          {/* bot.yaml whole: what is enabled is what is shown (its hash goes with Enable) */}
+          <span className="font-mono text-small pt-1">{t('ui.BotDrafts.definitionFile')}</span>
+          <pre className={pre} data-testid="bot-draft-definition">{view.definition}</pre>
         </section>
         <section className="flex flex-col gap-2" data-testid="bot-draft-policy">
           <SectionLabel>{t('ui.BotsOverlay.policy')}</SectionLabel>
@@ -219,10 +252,16 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
             </div>
           ))}
         </section>
-        {view.problems.length === 0 && (
-          <button type="button" className="btn-md btn-primary self-start" disabled={busy || !goal.trim() || edited === null}
-            data-testid="bot-draft-enable" onClick={() => { void enable(); }}>{t('ui.BotDrafts.enable')}</button>
-        )}
+        <div className="flex items-center gap-2">
+          {view.problems.length === 0 && (
+            <button type="button" className="btn-md btn-primary" disabled={busy || reloading || !goal.trim() || edited === null}
+              data-testid="bot-draft-enable" onClick={() => { void enable(); }}>{t('ui.BotDrafts.enable')}</button>
+          )}
+          {editedForm && (
+            <button type="button" className="btn-md btn-ghost" disabled={busy} data-testid="bot-draft-discard"
+              onClick={discard}>{t('ui.BotDrafts.discard')}</button>
+          )}
+        </div>
       </div>
     </div>
   );

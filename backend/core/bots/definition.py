@@ -28,12 +28,12 @@ are in ``protected_paths.runs_later_rules``; a wake uses only the SOP text and t
 script hashes the person accepted.
 
 ``with_input(text, kind)`` adds an input to a definition's text, keeping the rest of it
-(``store.add_input``, the Bot page's "add calendar"); ``without_input(text, kind)`` takes
+(``store.add_input``, the Bot page's "add" of an input); ``without_input(text, kind)`` takes
 one out with its triggers (``store.remove_input``).
 
 Public: ``BOTS_DIR``, ``BotDefinition``, ``load_bot``, ``list_bots``, ``bot_dir``,
-``valid_bot_id``, ``valid_place``, ``RUNTIME_HOMES``, ``DELEGABLE_STEPS``, ``with_input``,
-``without_input``.
+``valid_bot_id`` (never one of ``RESERVED_IDS``), ``valid_place``, ``RUNTIME_HOMES``,
+``DELEGABLE_STEPS``, ``with_input``, ``without_input``.
 """
 from __future__ import annotations
 
@@ -95,8 +95,14 @@ class BotDefinition:
         return any(t.kind == "input" and t.value == kind for t in self.triggers)
 
 
+#: words the Bots API uses as routes beside ``/api/bots/{id}`` (routers/bots.py): a Bot
+#: with one of these ids could never be opened, so none is a Bot id
+RESERVED_IDS = frozenset({"inputs", "templates", "brain-visibility"})
+
+
 def valid_bot_id(bot_id: Any) -> bool:
-    return isinstance(bot_id, str) and bool(_ID_RE.fullmatch(bot_id))
+    return (isinstance(bot_id, str) and bool(_ID_RE.fullmatch(bot_id))
+            and bot_id not in RESERVED_IDS)
 
 
 def bots_root(workspace: Path) -> Path:

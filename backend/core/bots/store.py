@@ -672,3 +672,17 @@ def list_proposals(bot_id: str) -> list[dict]:
     out = [{**d, "sha": _sha(d["text"])} for d in (_read_json(f) for f in files)
            if isinstance(d, dict) and isinstance(d.get("text"), str) and not d.get("accepted_at")]
     return sorted(out, key=lambda d: str(d.get("at") or ""))
+
+
+def decline_proposal(bot_id: str, proposal_id: str) -> bool:
+    """The person declines SOP proposal *proposal_id* on the Bot page (the decline route
+    of ``routers.bots``): it gets ``declined_at`` and ``SOP.md`` stays as it is. False when
+    there is no such proposal or it is decided already (accepted or declined), and then
+    nothing is written. ``list_proposals`` still returns a declined one (with its
+    ``declined_at``); the Bot page lists only those still waiting."""
+    data = _proposal(bot_id, proposal_id)
+    if data is None or data.get("accepted_at") or data.get("declined_at"):
+        return False
+    data["declined_at"] = _now()
+    _write_json(bot_store_dir(bot_id) / "proposals" / f"{proposal_id}.json", data)
+    return True
