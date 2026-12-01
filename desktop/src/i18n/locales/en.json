@@ -2100,6 +2100,7 @@
         "person": "Landed by hand by you"
       },
       "yours": "the agent could not judge it: your call",
+      "reviewed": "Reviewed before landing (agent, CI and git configuration): {{files}}",
       "reruns_one": "re-ran once before",
       "reruns_other": "re-ran {{count}} times before",
       "ask": {

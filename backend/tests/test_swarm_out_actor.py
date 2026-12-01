@@ -289,14 +289,15 @@ def test_the_land_route_lets_an_agent_land_reviewed_protected_paths_but_never_gi
     _rows(monkeypatch, _offer("accept", "discard", accept="land"))
     body = {**AGENT, "key": "k", "tip": "t", "summary": "s"}
     assert c.post(f"/api/swarm-out/runs/{DID}/return/land", json=body).status_code == 200
-    # an agent lands the repository's protected paths it reviewed, never the git hooks
-    # and filters, CI or agent configuration (hive_return.PERSON_ONLY; design 2026-11-02-hive-run-decision-record §2);
+    # an agent lands the repository's protected paths it reviewed, and the git hooks and
+    # filters, CI or agent configuration only naming them reviewed (hive_return.PERSON_ONLY,
+    # reviewed_refusal; design 2026-11-02-hive-run-decision-record §2);
     # its summary becomes the landed commit's message body
-    assert landed == [(DID, "k", "t", False, "s")]
+    assert landed == [(DID, "k", "t", False, "s", [])]
     assert c.post(f"/api/swarm-out/runs/{DID}/return/land",
-                  json={"key": "k", "tip": "t"}, caller=PERSON).status_code == 200
-    # the person's landing needs no separate approval of protected paths either
-    assert landed[-1] == (DID, "k", "t", True, None)
+                  json={"key": "k", "tip": "t", "reviewed": [".mcp.json"]}, caller=PERSON).status_code == 200
+    # the person's landing needs no separate approval of protected paths, nor a reviewed list
+    assert landed[-1] == (DID, "k", "t", True, None, None)
 
 
 def test_the_dispatch_route_passes_the_dispatching_session(state, monkeypatch):

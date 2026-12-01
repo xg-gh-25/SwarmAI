@@ -2100,6 +2100,7 @@
         "person": "你手工落地"
       },
       "yours": "agent 判不了，等你定",
+      "reviewed": "落地前已逐个审阅（agent、CI 与 git 配置）：{{files}}",
       "reruns_one": "之前打回过 1 次",
       "reruns_other": "之前打回过 {{count}} 次",
       "ask": {

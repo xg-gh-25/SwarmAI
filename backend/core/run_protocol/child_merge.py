@@ -2,18 +2,22 @@
 point 2; impl docs/design/2026-11-03-swarm-run-impl.md step 5). Optional: a lead run may
 read ``refs/hive/...`` and write the change itself instead.
 
-``merge(engine, dispatch_ids)``: each child's commits are taken back into
+``merge(engine, dispatch_ids, reviewed)``: each child's commits are taken back into
 ``refs/hive/<dispatch>/<key>`` (Swarm Out's ``return-prepare``, the lead run's command)
 and put, in the order given, on a chain of commits on this run's snapshot ref
 ``refs/swarm/snapshots/<run>/chain-<repo>``. The chain starts with a commit of the run
 worktree's change as it is now (tracked edits and new untracked files), parent the
 worktree's HEAD (the run's base). Each child is a three-way ``merge-tree`` of the
 chain's tip and the child's tip over the child's own base; a conflict is reported and
-leaves the chain as it was. A child whose commits change a person-only path
-(``hive_return.PERSON_ONLY``: git hooks and filters, CI pipelines, coding-agent
-configuration) is refused, the rule an agent's landing follows; ``.aidlc/deliverables/`` stays as the chain has it (a child pipeline run's own
-records, added, changed or deleted there, are never the lead run's). One child's or
-repository's failure is reported as that item's; the others go on.
+leaves the chain as it was. Every child is taken back first; the person-only paths their
+commits change (``hive_return.PERSON_ONLY``: git hooks and filters, CI pipelines,
+coding-agent configuration; read from git over each child's ``base..tip``, not the capped
+review) must be exactly the *reviewed* paths the lead run names, the rule the dispatching
+agent's landing follows (``hive_return.reviewed_refusal``), or the whole merge is refused
+before the chain moves; the chain commit and the result name them. ``.aidlc/deliverables/``
+stays as the chain has it (a child pipeline run's own records, added, changed or deleted
+there, are never the lead run's). Otherwise one child's or repository's failure is reported
+as that item's; the others go on.
 
 ``apply(engine)``: the chain's tip is laid into the run worktree (``read-tree --reset
 -u``, then the index back to HEAD: HEAD stays the run's base and the change stays
@@ -141,9 +145,11 @@ def _chain_start(wt: Path, run_id: str, repo: str) -> "tuple[str, str]":
     return chain, tip
 
 
-def merge(engine, dispatch_ids: list[str]) -> dict[str, Any]:
+def merge(engine, dispatch_ids: list[str], reviewed: "list[str] | None" = None) -> dict[str, Any]:
+    from core import hive_return
     from core.run_protocol import child_cli
     out: list[dict[str, Any]] = []
+    taken: list[tuple[str, dict, dict, dict, list[str]]] = []    # (did, row, repo, prepared, held)
     for did in dispatch_ids:
         try:
             row = child_cli._own(engine.run_id, did)
@@ -156,32 +162,78 @@ def merge(engine, dispatch_ids: list[str]) -> dict[str, Any]:
             continue
         for r in repos:
             try:
-                out.append(_merge_one(engine, did, row, r))
-            except Exception as exc:  # noqa: BLE001 — this child's, named; the chain keeps what it took
+                got = _prepare_one(engine, did, row, r)
+                if got.get("ok") is False:
+                    out.append({"dispatch_id": did, "repo": r.get("name"), "ok": False, "detail": got.get("detail")})
+                    continue
+                if not all(got.get(k) for k in ("repo", "base", "tip")):
+                    # what it changes cannot be read from git: never judged from the review alone
+                    out.append({"dispatch_id": did, "repo": r.get("name"), "ok": False,
+                                "detail": "the take-back names no repository, base or tip: take it back again"})
+                    continue
+                taken.append((did, row, r, got, _held(got)))
+            except Exception as exc:  # noqa: BLE001 — this child's, named; the chain is not touched yet
                 out.append({"dispatch_id": did, "repo": r.get("name"), "ok": False,
-                            "detail": f"git failed on this child ({type(exc).__name__}: {str(exc)[:200]}); "
-                                      "the chain keeps what was merged before it"})
-    return {"ok": bool(out) and all(x.get("ok") for x in out), "merged": out,
+                            "detail": f"git failed on this child ({type(exc).__name__}: {str(exc)[:200]})"})
+    # the lead run's review of the person-only files, named for the whole command: checked
+    # before anything is merged, so a wrong list never leaves the merge half done
+    held_all = sorted({p for *_rest, held in taken for p in held})
+    why = reviewed_check([(r.get("url") or "", held) for _did, _row, r, _got, held in taken], reviewed)
+    if why:
+        for did, _row, r, _got, held in taken:
+            out.append({"dispatch_id": did, "repo": r.get("name"), "ok": False, "refused": True,
+                        "held": held, "detail": why + "; nothing was merged"})
+        return {"ok": False, "merged": out, "error": why + "; nothing was merged"}
+    for did, row, r, got, held in taken:
+        try:
+            out.append(_merge_one(engine, did, row, r, got, held))
+        except Exception as exc:  # noqa: BLE001 — this child's, named; the chain keeps what it took
+            out.append({"dispatch_id": did, "repo": r.get("name"), "ok": False,
+                        "detail": f"git failed on this child ({type(exc).__name__}: {str(exc)[:200]}); "
+                                  "the chain keeps what was merged before it"})
+    return {"ok": bool(out) and all(x.get("ok") for x in out), "merged": out, "reviewed": held_all,
             "next": "`pipeline-v1 child apply` lays the chain into the worktree"}
 
 
-def _merge_one(engine, did: str, row: dict, r: dict) -> dict[str, Any]:
-    """One child's commits in one repository onto the run's chain (see the module doc)."""
+def reviewed_check(held: "list[tuple[str, list[str]]]", reviewed: "list[str] | None") -> "str | None":
+    """Why *reviewed* is not exactly the person-only files of the children taken, else
+    None. *held*: per child and repository, its url and person-only paths; a path is named
+    once per repository (children of one repository share its chain), ``<url>::<path>``
+    when several repositories hold it, as a hand landing names it
+    (core/hive_return ``_reviewed``)."""
     from core import hive_return
+    urls = list(dict.fromkeys(u for u, _paths in held))
+    sets = [{p for u2, paths in held if u2 == u for p in paths} for u in urls]
+    try:
+        hive_return._reviewed([{"url": u} for u in urls], sets, list(reviewed or []))
+    except hive_return.ReturnError as e:
+        return str(e)
+    return None
+
+
+def _prepare_one(engine, did: str, row: dict, r: dict) -> dict[str, Any]:
+    """One child's commits in one repository taken back here (``return-prepare``): into
+    ``refs/hive/...`` only, nothing of the run is changed."""
     from core.run_protocol import child_cli
+    return child_cli._http("POST", f"/runs/{did}/return/prepare",
+                           {"by": "agent", "session": child_cli._session(), "url": r.get("url"),
+                            "why": f"take {row.get('wp')}'s commits into Swarm Run {engine.run_id}"})
+
+
+def _held(got: dict) -> list[str]:
+    """The person-only paths a prepared child's commits change: from every file its
+    ``base..tip`` changes (git), its review's files and its protected files."""
+    from core import hive_return
+    files = [f.get("path") for f in got.get("files") or [] if isinstance(f, dict) and isinstance(f.get("path"), str)]
+    whole = hive_return.changed_paths(Path(str(got["repo"])), str(got["base"]), str(got["tip"]))
+    return hive_return.person_only(sorted({*(got.get("protected_files") or []), *files, *whole}))
+
+
+def _merge_one(engine, did: str, row: dict, r: dict, got: dict, held: list[str]) -> dict[str, Any]:
+    """One prepared child's commits in one repository onto the run's chain (see the module
+    doc); *held*: its person-only files, named reviewed by the lead run."""
     from core.run_protocol.oplock import operation
     from config import get_app_data_dir
-    got = child_cli._http("POST", f"/runs/{did}/return/prepare",
-                          {"by": "agent", "session": child_cli._session(), "url": r.get("url"),
-                           "why": f"take {row.get('wp')}'s commits into Swarm Run {engine.run_id}"})
-    if got.get("ok") is False:
-        return {"dispatch_id": did, "repo": r.get("name"), "ok": False, "detail": got.get("detail")}
-    files = [f.get("path") for f in got.get("files") or [] if isinstance(f, dict) and isinstance(f.get("path"), str)]
-    held = hive_return.person_only(sorted({*(got.get("protected_files") or []), *files}))
-    if held:
-        return {"dispatch_id": did, "repo": r.get("name"), "ok": False, "refused": True,
-                "detail": hive_return.person_only_reason(held)
-                          + "; re-run the child asking it to leave them out"}
     name, wt = _repo_of(engine, got)
     if wt is None:
         return {"dispatch_id": did, "repo": r.get("name"), "ok": False,
@@ -197,9 +249,12 @@ def _merge_one(engine, did: str, row: dict, r: dict) -> dict[str, Any]:
                     "detail": "these paths conflict with what the chain has; nothing was "
                               "changed (write the change yourself, or re-run the child on it)"}
         tree = _without_deliverables(wt, tree, tip)
-        new = _commit(wt, tree, tip, f"swarm run {engine.run_id}: {row.get('wp')} ({did})")
+        msg = f"swarm run {engine.run_id}: {row.get('wp')} ({did})"
+        if held:
+            msg += "\n\nPerson-only files the lead run reviewed: " + ", ".join(held)
+        new = _commit(wt, tree, tip, msg)
         rw._out(wt, "update-ref", chain, new, tip)
-    return {"dispatch_id": did, "repo": name, "ok": True, "chain": chain, "tip": new,
+    return {"dispatch_id": did, "repo": name, "ok": True, "chain": chain, "tip": new, "reviewed": held,
             "files": [f.get("path") for f in got.get("files") or [] if isinstance(f, dict)][:50]}
 
 

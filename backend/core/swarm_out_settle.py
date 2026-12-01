@@ -254,7 +254,8 @@ def set_manual_landed(dispatch_id: str) -> dict[str, Any]:
 
 
 def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str], why: str,
-                       session: Optional[str], round: Optional[int] = None) -> dict[str, Any]:
+                       session: Optional[str], round: Optional[int] = None,
+                       reviewed: Optional[list[str]] = None) -> dict[str, Any]:
     """The dispatching agent landed the run's commits by hand (``return-land`` answered a
     conflict): checked from git here before anything is written. Every repository that
     brought commits back is prepared here (``return-prepare``: its state is what the
@@ -262,9 +263,9 @@ def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str],
     (core/hive_return ``of_result``: an earlier turn's take-back would settle the run with
     a later turn's commits never reviewed or landed); the named commits pass
     ``hive_return.verify_hand_landing`` for each one still waiting. Then, in one update,
-    ``manual_landed_at``, ``manual_landed_by: "agent"`` and ``manual_landed`` (the commits
-    and dropped paths per repository, the why, the session) and one ``land`` entry of
-    kind ``by_hand`` in the decision record: the run is landed by hand and passes, like
+    ``manual_landed_at``, ``manual_landed_by: "agent"`` and ``manual_landed`` (the commits,
+    dropped paths and reviewed person-only files per repository, the why, the session) and
+    one ``land`` entry of kind ``by_hand`` in the decision record, listing the reviewed files: the run is landed by hand and passes, like
     the person's ``set_manual_landed``, with no judgment after it (the agent landed and
     tested it itself); a return-land of another repository of the run still waits for
     the agent's accept (core/swarm_out_record.judgment_pending).
@@ -278,13 +279,13 @@ def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str],
     (``hive_return.run_start``); each repository entry then names its ``round``. *round*
     is refused while the current result has commits of its own: those are what land. A
     record refused after that take leaves the run's ``refs/hive`` ref at the bundle's tip,
-    where a re-run starts from too (``import_newest``); nothing else is written. The check refuses the
-    person-only paths (core/hive_return ``PERSON_ONLY``: CI pipelines, git hooks and
-    filters, coding-agent configuration) as the agent's ``return-land`` does: a run that
-    returned one is refused with nothing written, whatever the agent names ``dropped``, and
-    stays the person's to land (``set_manual_landed``, the run card's button, checks none
-    of this) unless the agent re-runs it asking the Hive to leave them out. Which agent may (the session that answers for the run, never on a
-    Swarm Run's child) is the route's (core/swarm_out_actor)."""
+    where a re-run starts from too (``import_newest``); nothing else is written. A run that
+    returned person-only paths (core/hive_return ``PERSON_ONLY``: CI pipelines, git hooks and
+    filters, coding-agent configuration) is recorded only when *reviewed* names exactly those
+    files, every one the run returned whether ``dropped`` or not, as the agent's
+    ``return-land`` checks them; otherwise it is refused with nothing written. Which agent may
+    (the session that answers for the run, never on a Swarm Run's child) is the route's
+    (core/swarm_out_actor)."""
     from core import hive_bundle, hive_return, swarm_out_record
     row = _row(dispatch_id)
     returns = (row.get("project_agent") or {}).get("returns")
@@ -330,7 +331,7 @@ def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str],
     if not waiting:
         raise SettleError("every repository of this run is landed already")
     try:
-        landed = hive_return.verify_hand_landing(waiting, commits, dropped)
+        landed = hive_return.verify_hand_landing(waiting, commits, dropped, reviewed)
     except hive_return.ReturnError as e:
         raise SettleError(str(e)) from None
     rounds = {x.get("key"): x["round"] for x in waiting if isinstance(x.get("round"), int)}
@@ -338,8 +339,11 @@ def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str],
         if x.get("key") in rounds:
             x["round"] = rounds[x["key"]]          # the round whose kept bundle it landed
     shas = [c for x in landed for c in x["commits"]]
+    several = len(landed) > 1
+    checked = [f"{x['url']}::{r}" if several else r for x in landed for r in x.get("reviewed") or []]
     e = swarm_out_record.entry("agent", "land", why, session, "landed_by_hand",
-                               {"commits": shas, "kind": "by_hand"}, swarm_out_record.observed(dispatch_id))
+                               {"commits": shas, "kind": "by_hand", "reviewed": checked},
+                               swarm_out_record.observed(dispatch_id))
 
     def change(rec):
         _not_settled(rec)

@@ -474,11 +474,11 @@ def test_skill_matches_the_code():
     assert "an accepted run settles by itself" in skill
     assert "variant `manual`" in skill and "take it over" in skill
     # the repository's protected paths: the agent lands them once reviewed; git hooks, CI
-    # and agent configuration never (hive_return.PERSON_ONLY; design
-    # 2026-11-02-hive-run-decision-record §2)
+    # and agent configuration only naming each one --reviewed (hive_return.PERSON_ONLY,
+    # reviewed_refusal; design 2026-11-02-hive-run-decision-record §2)
     flat = " ".join(skill.split())
     assert "the repository's own protected paths land with the rest" in flat
-    assert "never land from an agent, in any repository" in flat
+    assert "you land only naming each file as reviewed" in flat and "--reviewed <path>" in flat
 
 
 def test_z11_dispatch_asks_only_for_acceptance():

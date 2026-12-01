@@ -17,7 +17,8 @@ dispatch takes minutes).
 - ``wait [--since T]``    ``watch`` on the children: returns when one changes
 - ``accept|rerun|stop|discard <dispatch>``  the lead run's commands on a child
 - ``card|answer|escalate <dispatch> <request>``  a child's wait
-- ``merge <dispatch>…`` / ``apply``  take children's commits into the run (child_merge)
+- ``merge <dispatch>… [--reviewed <path>…]`` / ``apply``  take children's commits into the
+  run (child_merge; every person-only file they change named reviewed)
 
 Text a Hive wrote reaches the agent only framed as data (``card``), never in ``status``.
 """
@@ -430,8 +431,11 @@ def add_parser(sub) -> None:
             x.add_argument("--pick", required=True)
         if verb in ("answer", "escalate"):
             x.add_argument("--why", required=True)
-    m = cs.add_parser("merge")
+    # no abbreviated options: run_owner_gate reads --reviewed from the command text
+    m = cs.add_parser("merge", allow_abbrev=False)
     m.add_argument("dispatch_id", nargs="+")
+    m.add_argument("--reviewed", action="append", default=[],
+                   help="a person-only file of these children whose diff you read (repeat: every one)")
     cs.add_parser("apply")
 
 
@@ -491,8 +495,8 @@ def _run(args, engine: RunEngine) -> dict[str, Any]:
             return escalate(engine, args.dispatch_id, args.request_id, args.why)
         if verb in ("merge", "apply"):
             from core.run_protocol import child_merge
-            return child_merge.merge(engine, list(args.dispatch_id)) if verb == "merge" \
-                else child_merge.apply(engine)
+            return child_merge.merge(engine, list(args.dispatch_id), list(args.reviewed)) \
+                if verb == "merge" else child_merge.apply(engine)
     except (ChildError, EngineError) as exc:
         return {"ok": False, "error": str(exc)}
     return {"ok": False, "error": f"unknown child command {verb}"}

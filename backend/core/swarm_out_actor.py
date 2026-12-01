@@ -27,7 +27,7 @@ agent the routes refuse what is the person's to decide:
   agent lands commits with ``return_land``; when that answers a conflict it lands them
   itself and records it with ``landed_by_hand``, which git here checks first (the named
   commits on the prepared branch, after the base, carrying the run's change to the
-  returned files, none of them a person-only path:
+  returned files, every person-only one among them named reviewed:
   core/swarm_out_settle.set_landed_by_hand), only where the run offers landing and never
   over a check that errored (``land_blocker``), as for ``return_land``; or on a stopped
   run whose current result brought no commits back (``nothing_back``), checked against
@@ -56,10 +56,13 @@ host or re-runs, never hands unlanded work to the person); the land entry keeps 
 paths and its reason. The person-only paths (core/hive_return ``PERSON_ONLY``: git hooks,
 filters and submodules, which make this machine run code on their own, and CI pipelines and
 coding-agent configuration such as ``.github/workflows/``, ``.claude/``, ``.mcp.json`` and
-AGENTS.md / CLAUDE.md at any depth) an agent never lands, by ``return_land`` or by hand
-(``landed_by_hand`` refuses a run that returned one, whatever it names dropped): it re-runs
-the task asking the Hive to leave them out, or makes the change itself in its own session;
-only the person lands them from the run. A repository's ``[hive_return]`` adds protected paths, it never removes these.
+AGENTS.md / CLAUDE.md at any depth) the dispatching session lands too, by ``return_land``
+or by hand, but only naming each one as reviewed (``--reviewed <path>``, exactly the
+person-only files of the landing, checked from git: core/hive_return ``reviewed_refusal``);
+the land entry lists them. Whoever dispatched a run decides whether it lands; the person is
+asked only for what the dispatcher cannot handle (``ask-person``), never to land. Only that
+session may: another is refused here (``row_blocker``), and a sub-agent's ``--reviewed`` is
+refused by run_owner_gate. A repository's ``[hive_return]`` adds protected paths, it never removes these.
 
 Every command, the agent's and the person's, is one entry of the run's decision record
 (core/swarm_out_record: by, session, time, decision, reason, and the facts this host saw),
@@ -341,12 +344,13 @@ def hand_over(from_session: Optional[str], to_session: Optional[str],
     return moved
 
 
-def record(dispatch_id: str, a: Actor, command: str) -> None:
+def record(dispatch_id: str, a: Actor, command: str, extra: Optional[dict[str, Any]] = None) -> None:
     """Keep one entry for a command, the agent's or the person's, in the run's decision
-    record (core/swarm_out_record), with the facts this host sees now."""
+    record (core/swarm_out_record), with the facts this host sees now; *extra* is what the
+    command itself established (a landing's reviewed person-only files)."""
     from core import swarm_out_record
     swarm_out_record.append(dispatch_id, a.by, swarm_out_record.decision_of({"command": command}) or command,
-                            a.why, a.session if a.agent else None, command)
+                            a.why, a.session if a.agent else None, command, extra)
 
 
 #: how much of what was asked a kept answer line holds (the card's text, Hive-written)
@@ -463,8 +467,8 @@ def land_blocker(dispatch_id: str) -> Optional[str]:
     """Why an agent may not land this run's commits now, else None: a check the Brain
     declared for the run whose latest run on the result errored (core/swarm_out_results
     ``checks``: the Hive's own exit code). A change whose own check last failed is not
-    landed by an agent: it re-runs the task with the failure to fix, takes it over, or
-    the person lands it. ``pre_existing`` does not refuse: the check failed on the
+    landed by an agent: it re-runs the task with the failure to fix, or takes it over
+    (the person is asked only what the agent cannot handle, never to land). ``pre_existing`` does not refuse: the check failed on the
     commit the run started from too (the Hive ran it there, scripts/task_checks; for a
     correction round, where round 1 started or its equivalent on a rewritten branch,
     core/hive_workspace ``base_clone``), so the
@@ -475,10 +479,10 @@ def land_blocker(dispatch_id: str) -> Optional[str]:
     is not seen). ``not_affected`` does not refuse: task_checks did not run the check
     because the change touches nothing under the directory it is declared in nor any
     path its repository declares that directory's checks read, decided from git on the Hive (scripts/task_checks ``_not_affected``). A result this host cannot read refuses: the agent does not land what
-    it cannot see the checks of; it waits for the next refresh, or the person lands it."""
+    it cannot see the checks of; it waits for the next refresh."""
     from core import swarm_out_results
     unknown = ("the run's check results cannot be read on this host now: an agent does not land "
-               "without them; try again after the next refresh, or leave it for the person to land")
+               "without them; try again after the next refresh")
     try:
         kept = swarm_out_results.load(dispatch_id)
     except Exception as exc:  # noqa: BLE001 -- not knowing the checks is not "no check failed"
@@ -494,7 +498,7 @@ def land_blocker(dispatch_id: str) -> Optional[str]:
         return None
     return ("the run's own check errored on its last run (" + ", ".join(failed[:5])
             + "): an agent does not land a change whose check failed; re-run it with the failure "
-            "to fix (`swarm_out rerun`), take it over, or leave it for the person to land")
+            "to fix (`swarm_out rerun`) or take it over")
 
 
 def discard_blocker(row: Optional[dict[str, Any]]) -> Optional[str]:

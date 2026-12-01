@@ -78,17 +78,20 @@ hook, no filter), as one commit with a message this host writes (the Hive's comm
 and fast-forwards the branch to it; the message ends with the repository's own landing
 trailer and ``Hive-Dispatch: <dispatch id>``. Paths under an ignored or linked directory of the
 checkout are refused at prepare (git would write a file into a virtualenv), and the
-person-only paths (``PERSON_ONLY``) are protected in every repository. Not good enough is
-not recorded here: the person re-runs the task with a correction or discards it. Qualifying the change (build, tests,
-deploy) is the repository's own process and the person's, after this.
+person-only paths (``PERSON_ONLY``) are protected in every repository. The dispatching
+session lands those too (whoever dispatched a run decides whether it lands), but only
+naming each one it lands as reviewed (``reviewed``: exactly the person-only files of
+``base..tip``, read from git, ``reviewed_refusal``); the landed commit's message, the
+return state and the run's land entry list them. Not good enough is not recorded here: the
+dispatcher re-runs the task with a correction or discards it. Qualifying the change (build,
+tests, deploy) is the repository's own process, after this; pushing stays the person's.
 
-``verify_hand_landing(states, commits, dropped)``: when ``land`` refused (a conflict, a
-change larger than the review shows), the dispatching agent lands the change itself and
-names the commits; git here checks they are on the prepared branch, after the base, and
-carry the run's change to the returned files (core/swarm_out_settle.set_landed_by_hand records it).
-It refuses a run that returned a person-only path as the agent's ``land`` does, whole and
-whatever the agent says it dropped; only a person lands it (the run card's Land or Landed by
-hand, core/swarm_out_settle.set_manual_landed).
+``verify_hand_landing(states, commits, dropped, reviewed)``: when ``land`` refused (a
+conflict, a change larger than the review shows), the dispatching agent lands the change
+itself and names the commits; git here checks they are on the prepared branch, after the
+base, and carry the run's change to the returned files (core/swarm_out_settle.set_landed_by_hand
+records it). A run that returned person-only paths it records only when ``reviewed`` names
+exactly those (every one the run returned, dropped or not), as the agent's ``land`` does.
 """
 from __future__ import annotations
 
@@ -613,32 +616,66 @@ CI_AGENT_PROTECTED = (
     ".swarmai/**",
     "AGENTS.md", "**/AGENTS.md", "CLAUDE.md", "**/CLAUDE.md", "GEMINI.md", "**/GEMINI.md",
     ".vscode/tasks.json", ".devcontainer/**", ".devcontainer.json")
-#: what an agent never lands from a Hive (the person may): refused to the agent's landing
-#: here and to a Swarm Run's child merge (core/run_protocol/child_merge). Who is the person
-#: is the route's actor (core/swarm_out_actor): like every person-only step in Swarm Out
+#: what a landing from a Hive marks for the reviewer and lands only once reviewed: the
+#: dispatching session's ``land``, its hand landing (``verify_hand_landing``) and a Swarm
+#: Run's child merge (core/run_protocol/child_merge) each name every one of these files
+#: they land as reviewed (``reviewed_refusal``, checked from git), which the run's card and
+#: the landing summary list; the person's Land from the card needs no list. Who may is the
+#: route's actor (core/swarm_out_actor: the session that answers for the run, never another;
+#: run_owner_gate refuses a sub-agent's ``--reviewed``): like every such check in Swarm Out
 #: this stops the agent's own mistakes, not an agent set on getting past it (the agent and
-#: the daemon share an OS user)
+#: the daemon share an OS user). The name is from when only the person landed them
 PERSON_ONLY = GIT_PROTECTED + CI_AGENT_PROTECTED
 
 
 def person_only(paths: list[str]) -> list[str]:
-    """The *paths* an agent may not land (``PERSON_ONLY``)."""
+    """The *paths* an agent lands only naming each as reviewed (``PERSON_ONLY``)."""
     return [p for p in paths if _is_protected(p, list(PERSON_ONLY))]
 
 
-def person_only_reason(paths: list[str]) -> str:
-    """Why an agent's landing of *paths* (from ``person_only``) is refused."""
+def _names(paths: list[str]) -> str:
     more = f" and {len(paths) - 10} more" if len(paths) > 10 else ""
+    return ", ".join(paths[:10]) + more
+
+
+def person_only_reason(paths: list[str]) -> str:
+    """What the person-only *paths* (from ``person_only``) of a landing are."""
     return ("these commits change files that make code run on their own, here or on push, or that "
             "configure the coding agents (git hooks and filters, submodules, CI pipelines, agent "
-            "settings and instructions): " + ", ".join(paths[:10]) + more)
+            "settings and instructions): " + _names(paths))
 
 
 def person_only_refusal(paths: list[str]) -> str:
-    """The refusal of an agent's landing of *paths* (from ``person_only``), by ``land`` or by
-    hand (``verify_hand_landing``): only a person lands them."""
-    return (person_only_reason(paths) + "; only a person lands them, from the run's card: an agent "
-            "re-runs the task asking the Hive to leave them out, or leaves the run to the person")
+    """The refusal of an agent's landing of the person-only *paths* (from ``person_only``)
+    it did not name as reviewed, by ``land``, by hand (``verify_hand_landing``) or in a
+    child merge: the dispatching session lands them once it has read each one's diff."""
+    return (person_only_reason(paths) + "; the dispatching session lands them only after reading "
+            "each one's diff and naming it --reviewed <path>, one per file")
+
+
+def reviewed_refusal(held: list[str], reviewed: Optional[list[str]]) -> Optional[str]:
+    """Why the paths an agent named *reviewed* do not match the person-only files *held*
+    of its landing (both git paths, compared exactly), else None: every held file is named
+    and nothing else is. Pure; no model."""
+    named = {str(p) for p in reviewed or [] if str(p or "")}
+    want = set(held)
+    missing = sorted(want - named)
+    extra = sorted(named - want)
+    if not missing and not extra:
+        return None
+    parts = []
+    if missing:
+        parts.append(person_only_refusal(missing))
+    if extra:
+        parts.append("--reviewed names files that are not person-only files of this landing: "
+                     + _names(extra) + " (name exactly the person-only files it lands)")
+    return "; ".join(parts)
+
+
+def changed_paths(repo: Path, base: str, tip: str) -> set[str]:
+    """Every path ``base..tip`` changes, read from git (the review's file list is capped):
+    what a landing's person-only set is read from."""
+    return _changed(repo, base, tip)
 _BAD_CHARS = re.compile(r"[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 
 
@@ -1103,14 +1140,16 @@ SUMMARY_MAX = 4000
 
 
 def landing_message(title: str, hive: Any, dispatch_id: str, ref: str, files: list,
-                    protected: list, summary: Optional[str], mapped: Optional[dict] = None) -> str:
+                    protected: list, summary: Optional[str], mapped: Optional[dict] = None,
+                    reviewed: Optional[list] = None) -> str:
     """The landed commit's message, written on this machine: the run's title, the summary
     the landing's reviewer wrote (what changed and why), and the files with their line
     counts as prepare computed them. The Hive's own commit messages are its text and are
     never copied here (an agent reads this log later); they stay at *ref*. *mapped*
     (``base_mapped``: ``{from, to, differs, differs_total}``): the commits were replayed
     onto the equivalent of the base they built on, which this machine's branch rewrote;
-    the message says so and names the paths where the two bases differ."""
+    the message says so and names the paths where the two bases differ. *reviewed*: the
+    person-only files the dispatching session named as reviewed (``reviewed_refusal``)."""
     msg = f"hive: {title}"
     if summary:
         msg += "\n\n" + summary
@@ -1131,6 +1170,9 @@ def landing_message(title: str, hive: Any, dispatch_id: str, ref: str, files: li
     if protected:
         msg += ("\n\nChanges protected paths: " + ", ".join(protected[:20])
                 + (" …" if len(protected) > 20 else ""))
+    if reviewed:
+        # every one, never capped: this line is the record of what the dispatcher reviewed
+        msg += "\n\nPerson-only files the dispatching session reviewed: " + ", ".join(reviewed)
     return msg
 
 
@@ -1153,17 +1195,20 @@ def _summary(summary: Optional[str]) -> Optional[str]:
 
 
 def land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool = True,
-         summary: Optional[str] = None) -> dict[str, Any]:
+         summary: Optional[str] = None, reviewed: Optional[list[str]] = None) -> dict[str, Any]:
     """Land the prepared tip the person or the dispatching agent reviewed: landing is the
     judgment, so protected paths need no approval of their own (the landed commit's
     message names them). The agent's landing (the route passes ``allow_git_exec`` False
-    for it: design 2026-11-02-hive-run-decision-record §2) refuses the person-only paths
-    (``PERSON_ONLY``): git hooks and filters, which make git run code on this machine on
+    for it: design 2026-11-02-hive-run-decision-record §2) lands the person-only paths
+    (``PERSON_ONLY``: git hooks and filters, which make git run code on this machine on
     its own, and CI pipelines and coding-agent configuration, which run code on push or
-    steer an agent on this machine; the person may land them (``allow_git_exec`` decides
-    the whole ``PERSON_ONLY`` set; the name is from when it held git hooks only), and the
-    agent's hand landing refuses them as well (``verify_hand_landing``). A
-    repository's own protected globs the agent lands once reviewed. The commit is built from objects only
+    steer an agent on this machine) only when *reviewed* names exactly the person-only
+    files of ``base..tip``, read from git, not the capped review (``reviewed_refusal``):
+    the dispatcher decides whether its run lands, and its review of those files is
+    explicit. The landed commit's message, the state and the result list them. The
+    person's landing from the run's card (``allow_git_exec`` True; the name is from when
+    the set held git hooks only) needs no list. A repository's own protected globs the
+    agent lands once reviewed. The commit is built from objects only
     (``merge-tree --write-tree`` of the branch and the tip over the reviewed base, then
     ``commit-tree``): no working tree holds the Hive's files and no hook runs until the
     main checkout fast-forwards to it, which runs no hook either."""
@@ -1173,14 +1218,16 @@ def land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool = True,
     repo = Path(state["repo"])
     if _git(repo, "rev-parse", "--verify", "--quiet", f"{state['ref']}^{{commit}}").stdout.decode().strip() != tip:
         raise ReturnError("the ref of these commits moved since they were shown; review them again")
-    # from every file, not only the marked ones: a review prepared before a path joined
-    # PERSON_ONLY did not mark it
-    held = person_only(sorted({*state["protected_files"], *(f["path"] for f in state["files"])}))
-    if held and not allow_git_exec:
-        raise ReturnError(person_only_refusal(held))
-    # an agent's hand landing refuses the person-only files too (``verify_hand_landing``):
-    # the review may not show them all (capped, or prepared before a path joined PERSON_ONLY)
-    by_hand = "" if allow_git_exec else "; only a person lands the person-only files among them"
+    # from every file base..tip changes, not only the marked or shown ones: the review is
+    # capped, and one prepared before a path joined PERSON_ONLY did not mark it
+    held = person_only(sorted({*state["protected_files"], *(f["path"] for f in state["files"]),
+                               *changed_paths(repo, state["base"], tip)}))
+    if not allow_git_exec:
+        why = reviewed_refusal(held, reviewed)
+        if why:
+            raise ReturnError(why)
+    # the hand landing names the person-only files as reviewed too (``verify_hand_landing``)
+    by_hand = "" if allow_git_exec else "; name each person-only file among them --reviewed"
     if state["files_total"] > len(state["files"]):
         raise ReturnError(f"the commits change {state['files_total']} files, more than the review shows; "
                           f"land them by hand from {state['ref']}{by_hand}")
@@ -1201,7 +1248,7 @@ def land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool = True,
     title = " ".join(str(row.get("title") or "").split())[:72] or "a Hive run"
     msg = landing_message(title, row.get("hive"), dispatch_id, state.get("hive_ref") or state["ref"],
                           state["files"], sorted({*state["protected_files"], *held}), summary,
-                          state.get("base_mapped"))
+                          state.get("base_mapped"), held if not allow_git_exec else None)
     try:   # the repository's own author and trailer ([landing] in .swarmai/pipeline.toml)
         settings = landing_settings(str(repo), branch)
     except LandingError as e:
@@ -1226,12 +1273,14 @@ def land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool = True,
         raise ReturnError(f"{branch.replace('refs/heads/', '')} could not fast-forward (it moved, or the checkout "
                           f"has uncommitted edits to these files); the commit {new[:12]} is not landed")
     state.update({"status": "landed", "landed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                  "landed": new, "landed_tip": tip, "landed_hive_tip": state.get("hive_tip") or tip})
+                  "landed": new, "landed_tip": tip, "landed_hive_tip": state.get("hive_tip") or tip,
+                  # the person-only files the dispatcher named reviewed (equal to the held set)
+                  "reviewed": held if not allow_git_exec else []})
     _save(dispatch_id, key, state)
     from core import swarm_out_settle
     swarm_out_settle.mark_code_landed(dispatch_id)     # accepted: no turn adds commits now
     return {"landed": True, "head": new[:12], "into": branch.replace("refs/heads/", ""),
-            "protected_files": state["protected_files"][:20]}
+            "protected_files": state["protected_files"][:20], "reviewed": state["reviewed"]}
 
 
 
@@ -1308,9 +1357,40 @@ def _drops(states: list[dict], returned: list[set[str]], dropped: list[str]) -> 
     """Each repository's dropped paths: ``<path>`` for the one repository that returned
     it, ``<url>::<path>`` for one of several that did. Raises ReturnError for a path no
     repository returned, or one several returned without naming which."""
+    per, unknown, ambiguous = _scoped(states, returned, dropped)
+    if unknown:
+        raise ReturnError("these paths are not files the run returned: " + ", ".join(unknown[:_SHOWN]))
+    if ambiguous:
+        raise ReturnError("more than one repository of this run returned " + ", ".join(ambiguous[:_SHOWN])
+                          + f": name the one you dropped it from as <url>{_SCOPE}<path>")
+    return per
+
+
+def _reviewed(states: list[dict], held: list[set[str]], reviewed: list[str]) -> list[set[str]]:
+    """Each repository's person-only files the agent named reviewed, scoped as ``--dropped``
+    is (``<path>``, or ``<url>::<path>`` for a file several repositories returned). Raises
+    ReturnError when the names are not exactly the person-only files the run returned:
+    one missing, one extra (``reviewed_refusal``), or one several returned unscoped."""
+    per, unknown, ambiguous = _scoped(states, held, reviewed)
+    if ambiguous:
+        raise ReturnError("more than one repository of this run returned " + ", ".join(ambiguous[:_SHOWN])
+                          + f": name each one you reviewed as <url>{_SCOPE}<path>")
+    why = [w for w in [reviewed_refusal(sorted(h), sorted(n)) for h, n in zip(held, per)] if w]
+    if unknown:
+        why.append("--reviewed names files that are not person-only files the run returned: "
+                   + ", ".join(unknown[:_SHOWN]) + " (name exactly the person-only files it returned)")
+    if why:
+        raise ReturnError("; ".join(why))
+    return per
+
+
+def _scoped(states: list[dict], returned: list[set[str]], names: list[str]
+            ) -> tuple[list[set[str]], list[str], list[str]]:
+    """*names* (``<path>`` or ``<url>::<path>``) matched to the repository whose set holds
+    each: per repository the paths, the names none holds, the paths several hold unscoped."""
     per: list[set[str]] = [set() for _ in states]
     unknown, ambiguous = [], []
-    for raw in dropped or []:
+    for raw in names or []:
         d = str(raw or "")
         if not d:
             continue
@@ -1325,12 +1405,7 @@ def _drops(states: list[dict], returned: list[set[str]], dropped: list[str]) -> 
             ambiguous.append(path)
         else:
             per[hits[0]].add(path)
-    if unknown:
-        raise ReturnError("these paths are not files the run returned: " + ", ".join(unknown[:_SHOWN]))
-    if ambiguous:
-        raise ReturnError("more than one repository of this run returned " + ", ".join(ambiguous[:_SHOWN])
-                          + f": name the one you dropped it from as <url>{_SCOPE}<path>")
-    return per
+    return per, unknown, ambiguous
 
 
 def _ancestor(repo: Path, a: str, b: str) -> bool:
@@ -1340,7 +1415,8 @@ def _ancestor(repo: Path, a: str, b: str) -> bool:
     return p.returncode == 0
 
 
-def verify_hand_landing(states: list[dict], commits: list[str], dropped: list[str]) -> list[dict[str, Any]]:
+def verify_hand_landing(states: list[dict], commits: list[str], dropped: list[str],
+                        reviewed: Optional[list[str]] = None) -> list[dict[str, Any]]:
     """The commits the dispatching agent says landed a run's change by hand, after
     ``land`` answered a conflict (or a change larger than the review shows). *states* are
     the return-prepare states of the repositories still waiting to land (``prepare``:
@@ -1357,19 +1433,18 @@ def verify_hand_landing(states: list[dict], commits: list[str], dropped: list[st
       purpose, kept in the record: ``_drops``), one named commit leaves the file holding
       the run's whole change, so a commit unrelated to the run, or one that lands only
       part of it unsaid, cannot settle it; every repository needs a commit;
-    - no file the run returned is person-only (``person_only``, over the whole
-      ``base..tip``, not the capped review), checked before any commit is read: the agent's
-      ``land`` refuses such a run whole (``allow_git_exec`` False), so cherry-picking it and
-      recording that here would put those files on the branch with no person involved.
-      ``dropped`` does not lift it: which commit on the branch carries a file's bytes (one
-      not named, a resolution that changed a line) is not something git here can tell, so
-      the run is the person's to land (the run card's Land, or Landed by hand:
-      core/swarm_out_settle.set_manual_landed, which this does not check), or the agent
-      re-runs it asking the Hive to leave them out. Every caller is the agent's: the route
-      refuses the person.
+    - *reviewed* names exactly the person-only files the run returned (``person_only``,
+      over the whole ``base..tip``, not the capped review; ``<url>::<path>`` as for
+      *dropped*), checked before any commit is read, as the agent's ``land`` checks them
+      (``reviewed_refusal``): the dispatcher lands those files only by saying it reviewed
+      each one. Every person-only file the run returned is named, *dropped* or not: which
+      commit on the branch carries a file's bytes (one not named, a resolution that
+      changed a line) is not something git here can tell, so a dropped one may be on the
+      branch all the same. Every caller is the agent's: the route refuses the person
+      (whose own is the run card's Landed by hand, core/swarm_out_settle.set_manual_landed).
 
     Raises ReturnError naming what does not hold; returns per repository its url, key,
-    the full commit ids and the dropped paths."""
+    the full commit ids, the dropped paths and the reviewed person-only files."""
     wanted: list[str] = []
     for c in commits or []:
         c = str(c or "").strip().lower()
@@ -1385,11 +1460,12 @@ def verify_hand_landing(states: list[dict], commits: list[str], dropped: list[st
         raise ReturnError("no repository of this run waits to land")
     returned = [_changed(Path(s["repo"]), s["base"], s["tip"]) for s in states]
     drops = _drops(states, returned, dropped)
-    for s, files in zip(states, returned):
-        held = person_only(sorted(files))
-        if held:
-            raise ReturnError(f"in {s['url']}, " + person_only_refusal(held)
-                              + " (naming them --dropped does not change that)")
+    held = [set(person_only(sorted(files))) for files in returned]
+    try:
+        named = _reviewed(states, held, list(reviewed or []))
+    except ReturnError as e:
+        where = [s["url"] for s, h in zip(states, held) if h]
+        raise ReturnError((f"in {', '.join(where)}, " if where else "") + str(e)) from None
     per: list[list[str]] = [[] for _ in states]
     for c in wanted:
         hits, seen = [], set()
@@ -1421,7 +1497,7 @@ def verify_hand_landing(states: list[dict], commits: list[str], dropped: list[st
         raise ReturnError("no commit you named landed " + ", ".join(left)
                           + ": name the commit(s) on its branch that landed its change")
     out = []
-    for s, shas, files, drop in zip(states, per, returned, drops):
+    for s, shas, files, drop, rev in zip(states, per, returned, drops, named):
         if not files:
             raise ReturnError(f"the run's commits in {s['url']} change no file: there is nothing to land by hand")
         repo, carried, run = Path(s["repo"]), set(), {}
@@ -1462,7 +1538,8 @@ def verify_hand_landing(states: list[dict], commits: list[str], dropped: list[st
             raise ReturnError(f"no commit you named leaves the run's whole change in files it returned in "
                               f"{s['url']}: " + ", ".join(missing[:_SHOWN]) + more + "; name the commits that "
                               "land them, or --dropped <path> for each you left out on purpose")
-        out.append({"url": s["url"], "key": s["key"], "commits": shas, "dropped": sorted(drop)})
+        out.append({"url": s["url"], "key": s["key"], "commits": shas, "dropped": sorted(drop),
+                    "reviewed": sorted(rev)})
     return out
 
 

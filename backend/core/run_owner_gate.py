@@ -31,7 +31,9 @@ For a ``pipeline_v1.py`` command:
   2026-10-31-swarm-out-agent-owns-its-runs §2.1). A command that runs
   ``scripts.project_agent_rule`` or ``scripts.knowledge_withdraw`` gets it too: each checks
   words against this session's own user message, so the gate refuses one that names the
-  session variables itself or comes from a sub-agent.
+  session variables itself or comes from a sub-agent. So is a ``scripts.swarm_out`` or
+  ``pipeline-v1`` line that names ``--reviewed`` (a Hive run's person-only files the
+  dispatching session lands: core/hive_return ``reviewed_refusal``).
 - **builder**: a sub-agent spawned as a clean-context BUILD builder (its spawn prompt
   starts with ``BUILD-HANDOFF:``) may run only read-only pipeline-v1 commands; any
   other is denied (``run_protocol.build_handoff.builder_refusal``): the orchestrator
@@ -619,6 +621,17 @@ _RULE_CLI_RE = re.compile(
 #: the same way (``core.ingestion.withdraw_on_words``): the command needs the session id,
 #: and the same refusals
 _WITHDRAW_MODULE = "scripts.knowledge_withdraw"
+#: a landing that names a Hive run's person-only files as reviewed (``swarm_out return-land``
+#: / ``landed-by-hand``, ``pipeline-v1 child merge``: their parsers take no abbreviation)
+_REVIEWED_RE = re.compile(r"--reviewed\b")
+#: a command that RUNS one of those CLIs (on the unquoted text): the Swarm Out CLI as a
+#: module, a script path an interpreter is given, or an import; ``pipeline-v1`` after its
+#: program word. A grep or a read of their source is no run of them
+_REVIEWED_CLI_RE = re.compile(
+    r"-m\s+(?:scripts\.)?swarm_out(?![\w.])"
+    r"|\b(?:python[\d.]*|py|python-backend(?:\.exe)?)\s+(?:-\S+\s+)*\S*swarm_out(?:\.pyc?)?(?![\w.])"
+    r"|\b(?:import|from)\s+\S*swarm_out(?![\w.])"
+    r"|(?:\$\{?SWARM_BACKEND_BIN\}?|python-backend(?:\.exe)?)\s+pipeline-v1\b")
 _WITHDRAW_CLI_RE = re.compile(
     r"-m\s+(?:scripts\.)?knowledge_withdraw\b"
     r"|\b(?:python[\d.]*|py|" + _BACKEND_PROGRAM_RE + r")\s+(?:-\S+\s+)*\S*knowledge_withdraw\b"
@@ -709,6 +722,13 @@ def create_run_owner_gate(session_context: "dict[str, Any]", phase: str = "check
             return _deny("a Brain rule is added or removed only by the main agent of this "
                          "session, with the session the gate gives it: do not set "
                          f"{_SESSION_ENV} or {_TURN_ENV}, and do not run it from a sub-agent.")
+        if forged and phase == "check" and _REVIEWED_RE.search(bare) and _REVIEWED_CLI_RE.search(bare):
+            # landing a Hive run's person-only files is the dispatching session's own call
+            # (core/hive_return.reviewed_refusal); the daemon sees one caller key for the
+            # session and its sub-agents, so the sub-agent is told apart here
+            return _deny("person-only files of a Hive run are named --reviewed only by the main "
+                         "agent of the session that dispatched it, with the session the gate gives it: "
+                         f"do not set {_SESSION_ENV} or {_TURN_ENV}, and do not run it from a sub-agent.")
         if withdraw_cli and forged:
             # the same for a withdrawal on the person's words (core.ingestion.withdraw_on_words)
             return _deny("an entry is withdrawn on the person's words only by the main agent "

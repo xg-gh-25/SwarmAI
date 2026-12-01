@@ -733,6 +733,61 @@ def test_ci_and_agent_config_files_are_held_for_the_person(world, monkeypatch):
     assert sorted(named[0].removeprefix("Changes protected paths: ").split(", ")) == sorted(HELD_PATHS)
 
 
+def test_the_dispatcher_lands_person_only_files_it_names_reviewed(world, monkeypatch):
+    """Whoever dispatched a run decides whether it lands: the agent's landing takes the
+    person-only files once it names exactly them --reviewed (in any order); the landed
+    commit's message, the return state and the result list them."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    _commit(world["hive"], "src/a.py", "a = 2\n", "ordinary")
+    for path in HELD_PATHS:
+        _commit(world["hive"], path, f"x: {path}\n", "ci or agent config")
+    _hive_bundle(world)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    before = git(world["host"], "rev-parse", "main")
+    out = hive_return.land(DID, st["key"], st["tip"], allow_git_exec=False, reviewed=list(reversed(HELD_PATHS)))
+    assert out["landed"] and out["reviewed"] == sorted(HELD_PATHS)
+    for path in HELD_PATHS:
+        assert (world["host"] / path).read_text() == f"x: {path}\n"
+    assert git(world["host"], "rev-parse", "main") != before
+    lines = [ln for ln in git(world["host"], "log", "--format=%b", f"{before}..main").splitlines()
+             if ln.startswith("Person-only files the dispatching session reviewed: ")]
+    assert len(lines) == 1 and sorted(lines[0].split(": ", 1)[1].split(", ")) == sorted(HELD_PATHS)
+    assert hive_return.load(DID, st["key"])["reviewed"] == sorted(HELD_PATHS)
+
+
+def test_a_missing_or_extra_reviewed_path_refuses_the_agents_landing(world, monkeypatch):
+    """The reviewed names must be exactly the person-only files of base..tip, read from
+    git: one missing, one that is no person-only file of the landing, or one the capped
+    review does not show is refused naming it, and main does not move."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    ci, agents = ".github/workflows/ci.yml", "pkg/sub/AGENTS.md"
+    _commit(world["hive"], "src/a.py", "a = 2\n", "ordinary")
+    _commit(world["hive"], ci, "on: x\n", "ci")
+    _commit(world["hive"], agents, "rules\n", "agent rules")
+    _hive_bundle(world)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    before = git(world["host"], "rev-parse", "main")
+    for reviewed, named in (([], [ci, agents]), ([ci], [agents]), ([ci, agents, "src/a.py"], ["src/a.py"]),
+                            ([ci, agents, "x/AGENTS.md"], ["x/AGENTS.md"]), (None, [ci, agents])):
+        with pytest.raises(hive_return.ReturnError) as e:
+            hive_return.land(DID, st["key"], st["tip"], allow_git_exec=False, reviewed=reviewed)
+        assert "--reviewed" in str(e.value), reviewed
+        for path in named:
+            assert path in str(e.value), (reviewed, path)
+        assert git(world["host"], "rev-parse", "main") == before
+    # a person-only file the review does not show (capped, unmarked) is still read from git
+    state = hive_return.load(DID, st["key"])
+    hive_return._save(DID, st["key"], {**state, "protected_files": [agents],
+                                       "files": [f for f in state["files"] if f["path"] != ci]})
+    with pytest.raises(hive_return.ReturnError, match=r"\.github/workflows/ci\.yml"):
+        hive_return.land(DID, st["key"], st["tip"], allow_git_exec=False, reviewed=[agents])
+    with pytest.raises(hive_return.ReturnError, match="more than the review shows"):
+        hive_return.land(DID, st["key"], st["tip"], allow_git_exec=False, reviewed=[agents, ci])
+    assert git(world["host"], "rev-parse", "main") == before
+
+
 def test_a_review_prepared_before_a_path_was_held_still_holds_it(world, monkeypatch):
     """A review state saved by an older version marked only GIT_PROTECTED: the agent's
     landing checks every file, not only the marked ones."""

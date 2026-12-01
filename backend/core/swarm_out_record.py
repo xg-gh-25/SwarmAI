@@ -49,7 +49,10 @@ _COMMAND_DECISION = {"accept": "accept", "return_prepare": "review", "return_lan
                      "manual_landed": "land", "rerun": "rerun", "stop": "stop",
                      "discard": "discard", "answer_wait": "answer_wait"}
 #: what an entry may hold (``extra`` keys outside this are dropped)
-_EXTRA = ("request_id", "class", "pick", "asked", "for_person", "commits", "failed", "kind")
+_EXTRA = ("request_id", "class", "pick", "asked", "for_person", "commits", "failed", "kind",
+          # the person-only files a dispatcher's landing named as reviewed (core/hive_return
+          # ``reviewed_refusal``: equal to what git shows the landing holds)
+          "reviewed")
 MAX_WHY_CHARS = 2000
 MAX_FIELD_CHARS = 2000
 ASK_STATES = ("open", "keep", "revert", "reverted")

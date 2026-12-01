@@ -243,6 +243,67 @@ def test_merge_refuses_ci_and_agent_config_files(run):
     assert "pkg/sub/AGENTS.md" in out["merged"][1]["detail"]
 
 
+def test_merge_takes_person_only_files_named_reviewed_and_refuses_a_mismatch(run):
+    """The lead run decides what of its children it takes, person-only files included: the
+    merge takes them when --reviewed names exactly the person-only files the children
+    change (read from git, not the review's list); a missing or extra name refuses the
+    whole merge before the chain moves."""
+    rig, fake = run
+    _exec(rig, "plan", "--file", "-", stdin=json.dumps(PLAN))
+    _exec(rig, "dispatch", "W1", "W2")
+    d1, d2 = fake.rows[0]["dispatch_id"], fake.rows[1]["dispatch_id"]
+    ci, agents = ".github/workflows/ci.yml", "pkg/sub/AGENTS.md"
+    _prepared(rig, fake, d1, {"a.py": "x\n", ci: "on: x\n"}, protected=[ci])
+    _prepared(rig, fake, d2, {"b.py": "y\n", agents: "rules\n"})
+    fake.prepared[d2]["files"] = [{"path": "b.py"}]                 # the review does not show it
+    chain = child_merge.rw.snapshot_ref(rig.run_id, child_merge._label("chain", "repo"))
+
+    def chain_tip():
+        p = subprocess.run(["git", "rev-parse", "--verify", "--quiet", chain], cwd=str(rig.repo),
+                           capture_output=True, text=True)
+        return p.stdout.strip() if p.returncode == 0 else None
+
+    for reviewed, named in (([ci], agents), ([ci, agents, "a.py"], "a.py"), ([], ci)):
+        flags = [x for path in reviewed for x in ("--reviewed", path)]
+        out = _exec(rig, "merge", d1, d2, *flags)
+        assert not out["ok"] and named in out["error"] and "nothing was merged" in out["error"], (reviewed, out)
+        assert all(m.get("refused") for m in out["merged"])
+        assert chain_tip() is None                                          # the chain never moved
+    out = _exec(rig, "merge", d1, d2, "--reviewed", agents, "--reviewed", ci)
+    assert out["ok"], out
+    assert out["reviewed"] == sorted([ci, agents])
+    assert [m["reviewed"] for m in out["merged"]] == [[ci], [agents]]
+    tree = _g(rig.repo, "ls-tree", "-r", "--name-only", chain_tip()).split()
+    assert ci in tree and agents in tree
+    msg = _g(rig.repo, "log", "--format=%B", "-1", chain_tip())
+    assert f"Person-only files the lead run reviewed: {agents}" in msg
+
+
+def test_a_take_back_git_cannot_read_is_refused_never_judged_from_its_review(run):
+    rig, fake = run
+    _exec(rig, "plan", "--file", "-", stdin=json.dumps(PLAN))
+    _exec(rig, "dispatch", "W1")
+    d1 = fake.rows[0]["dispatch_id"]
+    _prepared(rig, fake, d1, {"a.py": "x\n", ".mcp.json": "{}\n"})
+    fake.prepared[d1]["files"] = [{"path": "a.py"}]
+    del fake.prepared[d1]["base"]
+    out = _exec(rig, "merge", d1)
+    assert not out["ok"] and "no repository, base or tip" in out["merged"][0]["detail"], out
+    chain = child_merge.rw.snapshot_ref(rig.run_id, child_merge._label("chain", "repo"))
+    assert subprocess.run(["git", "rev-parse", "--verify", "--quiet", chain], cwd=str(rig.repo)).returncode != 0
+
+
+def test_only_the_lead_runs_owner_merges_with_reviewed(run):
+    rig, fake = run
+    _exec(rig, "plan", "--file", "-", stdin=json.dumps(PLAN))
+    _exec(rig, "dispatch", "W1")
+    d1 = fake.rows[0]["dispatch_id"]
+    _prepared(rig, fake, d1, {".mcp.json": "{}\n"}, protected=[".mcp.json"])
+    before = len(fake.calls)
+    out = _exec(rig, "merge", d1, "--reviewed", ".mcp.json", session=OTHER)
+    assert out["code"] == "not_owner" and len(fake.calls) == before
+
+
 def test_a_child_can_start_from_the_runs_worktree_as_it_is_now(run):
     """§7 point 1: the lead run writes a contract first and its children start from it."""
     rig, fake = run

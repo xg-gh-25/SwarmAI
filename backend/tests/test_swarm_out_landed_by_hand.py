@@ -188,7 +188,7 @@ def test_the_agent_records_a_hand_landing_and_the_run_settles_accepted(world):
     assert rec["manual_landed_at"] and rec["manual_landed_by"] == "agent"
     assert rec["manual_landed"]["why"] == AGENT["why"]
     assert rec["manual_landed"]["repos"] == [{"url": URL, "key": world["lib"]["key"],
-                                              "commits": [sha], "dropped": []}]
+                                              "commits": [sha], "dropped": [], "reviewed": []}]
     hand = [e for e in rc.entries(rec) if e.get("command") == "landed_by_hand"]
     assert len(hand) == 1
     e = hand[0]
@@ -585,7 +585,7 @@ def _ci_run(world) -> str:
     return tip
 
 
-def test_an_agent_may_not_land_person_only_files_by_hand_after_return_land_refused_them(world):
+def test_an_agent_may_not_land_person_only_files_by_hand_without_naming_them_reviewed(world):
     # the release check's reproduction: the agent's land refuses the CI file, the agent
     # cherry-picks the run's commit onto main itself and records it as landed by hand
     tip = _ci_run(world)
@@ -595,16 +595,16 @@ def test_an_agent_may_not_land_person_only_files_by_hand_after_return_land_refus
     r = _post(world, [sha])
     assert r.status_code == 400, r.text
     detail = r.json()["detail"]
-    assert CI in detail and "only a person" in detail and "land them by hand" not in detail
+    assert CI in detail and "--reviewed" in detail and "land them by hand" not in detail
     _nothing_recorded()
-    assert _derived(world)["code"] == "waiting"                    # still the person's to land
+    assert _derived(world)["code"] == "waiting"                    # not landed until named reviewed
 
 
-def test_declaring_a_landed_person_only_file_dropped_does_not_let_the_agent_land_it(world):
+def test_declaring_a_landed_person_only_file_dropped_does_not_stand_for_reviewed(world):
     _ci_run(world)
     sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n", CI: "on: push\n"})
     r = _post(world, [sha], dropped=[CI])
-    assert r.status_code == 400 and CI in r.json()["detail"] and "only a person" in r.json()["detail"], r.text
+    assert r.status_code == 400 and CI in r.json()["detail"] and "--reviewed" in r.json()["detail"], r.text
     _nothing_recorded()
 
 
@@ -615,17 +615,17 @@ def test_a_person_only_file_landed_in_a_commit_not_named_is_still_refused(world)
     _hand_land(world, {CI: "on: push\n"})
     sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"})
     r = _post(world, [sha], dropped=[CI])
-    assert r.status_code == 400 and CI in r.json()["detail"] and "only a person" in r.json()["detail"], r.text
+    assert r.status_code == 400 and CI in r.json()["detail"] and "--reviewed" in r.json()["detail"], r.text
     _nothing_recorded()
 
 
-def test_a_person_only_file_left_out_on_purpose_still_leaves_the_run_to_the_person(world):
+def test_a_person_only_file_left_out_on_purpose_must_still_be_named_reviewed(world):
     # the agent lands only the ordinary files and drops the CI one: the run returned it, so
-    # the run is still the person's to land (or a re-run without it), as return-land holds it
+    # it is named reviewed all the same (git cannot tell it is not on the branch)
     _ci_run(world)
     sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"})
     r = _post(world, [sha], dropped=[CI])
-    assert r.status_code == 400 and CI in r.json()["detail"] and "only a person" in r.json()["detail"], r.text
+    assert r.status_code == 400 and CI in r.json()["detail"] and "--reviewed" in r.json()["detail"], r.text
     _nothing_recorded()
 
 
@@ -639,7 +639,59 @@ def test_a_person_only_file_the_capped_review_does_not_show_is_still_refused(wor
                                  "files": [f for f in state["files"] if f["path"] != CI]})
     sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n", CI: "on: push\n"})
     r = _post(world, [sha])
-    assert r.status_code == 400 and CI in r.json()["detail"] and "only a person" in r.json()["detail"], r.text
+    assert r.status_code == 400 and CI in r.json()["detail"] and "--reviewed" in r.json()["detail"], r.text
+    _nothing_recorded()
+
+
+def test_the_dispatcher_lands_person_only_files_by_hand_naming_them_reviewed(world):
+    # whoever dispatched the run decides whether it lands: naming the CI file it read
+    # --reviewed, the agent's hand landing is recorded, listed and settles accepted
+    _ci_run(world)
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n", CI: "on: push\n"})
+    r = _post(world, [sha], body={**AGENT, "reviewed": [CI]})
+    assert r.status_code == 200, r.text
+    assert r.json()["repos"][0]["reviewed"] == [CI]
+    rec = st.load(DID)
+    assert rec["manual_landed_by"] == "agent" and rec["manual_landed"]["repos"][0]["reviewed"] == [CI]
+    hand = [e for e in rc.entries(rec) if e.get("command") == "landed_by_hand"]
+    assert len(hand) == 1 and hand[0]["reviewed"] == [CI] and hand[0]["commits"] == [sha]
+    d = _derived(world)
+    assert d["code"] == "landed" and d["verdict"] == "pass" and d["stage"] == "accepted"
+    assert st.closed_state(rec) == "accepted"
+
+
+def test_a_dropped_person_only_file_is_named_reviewed_too(world):
+    # left out on purpose, it is still a file the run returned: named reviewed, it lands
+    _ci_run(world)
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"})
+    r = _post(world, [sha], dropped=[CI], body={**AGENT, "reviewed": [CI]})
+    assert r.status_code == 200, r.text
+    assert st.load(DID)["manual_landed"]["repos"][0] == {"url": URL, "key": world["lib"]["key"], "commits": [sha],
+                                                       "dropped": [CI], "reviewed": [CI]}
+
+
+def test_a_missing_or_extra_reviewed_path_refuses_the_hand_landing(world):
+    _ci_run(world)
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n", CI: "on: push\n"})
+    for reviewed, named in (([], CI), (["src/a.py", CI], "src/a.py"), ([CI, ".mcp.json"], ".mcp.json"),
+                            ([f"{URL}::{CI}", "AGENTS.md"], "AGENTS.md")):
+        r = _post(world, [sha], body={**AGENT, "reviewed": reviewed})
+        assert r.status_code == 400, (reviewed, r.text)
+        detail = r.json()["detail"]
+        assert named in detail and "--reviewed" in detail, (reviewed, detail)
+        _nothing_recorded()
+    assert _derived(world)["code"] == "waiting"
+    # scoped by the repository, as --dropped is: accepted
+    assert _post(world, [sha], body={**AGENT, "reviewed": [f"{URL}::{CI}"]}).status_code == 200
+
+
+def test_another_session_may_not_land_person_only_files_by_hand_with_reviewed(world):
+    _ci_run(world)
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n", CI: "on: push\n"})
+    r = _post(world, [sha], body={"why": AGENT["why"], "reviewed": [CI]}, caller=Caller("agent", "s-other"))
+    assert r.status_code == 403 and "another session" in r.json()["detail"], r.text
+    r = _post(world, [sha], body={**AGENT, "reviewed": [CI]}, caller=PERSON)
+    assert r.status_code == 403, r.text                      # the person's is the card's button
     _nothing_recorded()
 
 
@@ -724,7 +776,7 @@ def test_a_landing_from_an_earlier_rounds_bundle_is_recorded_and_the_run_settles
     assert r.status_code == 200, r.text
     rec = st.load(DID)
     assert rec["manual_landed_by"] == "agent"
-    assert rec["manual_landed"]["repos"] == [{"url": URL, "key": lib["key"], "commits": [sha], "dropped": [],
+    assert rec["manual_landed"]["repos"] == [{"url": URL, "key": lib["key"], "commits": [sha], "dropped": [], "reviewed": [],
                                               "round": 1}]
     assert git(lib["repo"], "rev-parse", lib["ref"]) == lib["tip"]   # taken into refs/hive
     hand = [e for e in rc.entries(rec) if e.get("command") == "landed_by_hand"]

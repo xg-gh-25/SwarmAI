@@ -236,6 +236,10 @@ class ReturnBody(ActorBody):
     key: Optional[str] = Field(default=None, max_length=16)
     tip: Optional[str] = Field(default=None, max_length=64)
     summary: Optional[str] = Field(default=None, max_length=8000)
+    # the person-only files the dispatching agent read and names as reviewed (exactly the
+    # landing's, checked from git by core/hive_return.reviewed_refusal); a bound on the body
+    # only, far above any real landing (the set it must equal has no limit of its own)
+    reviewed: list[str] = Field(default_factory=list, max_length=20000)
 
 
 def _actor(request: Request, body: "Optional[ActorBody]"):
@@ -284,13 +288,13 @@ async def _allowed(actor, command: str, dispatch_id: str,
         raise HTTPException(status_code=403, detail=f"{who} may not {command.replace('_', ' ')} this run now: {why}")
 
 
-def _recorded(actor, command: str, dispatch_id: str) -> None:
+def _recorded(actor, command: str, dispatch_id: str, extra: Optional[dict[str, Any]] = None) -> None:
     """Keep the command, the agent's or the person's, as one entry of the run's decision
     record (core/swarm_out_record, after it succeeded); a failure to keep it does not
     undo the command."""
     from core import swarm_out_actor
     try:
-        swarm_out_actor.record(dispatch_id, actor, command)
+        swarm_out_actor.record(dispatch_id, actor, command, extra)
     except Exception:  # noqa: BLE001 — the command happened; only its record is missing
         logger.warning("swarm_out: command not recorded for %s", dispatch_id, exc_info=True)
 
@@ -355,18 +359,22 @@ async def return_land(dispatch_id: str, body: ReturnBody, request: Request) -> d
     """Land the prepared commits: the panel's button, or the dispatching agent's command.
     The agent lands the repository's protected paths it reviewed (design
     2026-11-02-hive-run-decision-record §2: the funnel lands or re-runs, it never hands
-    unlanded work to the person; the land entry keeps the paths and the reason), but
-    never the person-only paths (``hive_return.PERSON_ONLY``: git hooks and filters, CI
-    pipelines, coding-agent configuration; ``allow_git_exec`` False: it re-runs without
-    them, or makes the change itself; ``landed-by-hand`` refuses them too)."""
+    unlanded work to the person; the land entry keeps the paths and the reason), and the
+    person-only paths (``hive_return.PERSON_ONLY``: git hooks and filters, CI pipelines,
+    coding-agent configuration; ``allow_git_exec`` False) only when ``reviewed`` names
+    exactly those of the landing: the land entry lists them (``landed-by-hand`` checks them
+    the same way). Only the session that answers for the run (``_allowed``)."""
     _require_desktop()
     import asyncio
     from core import hive_return
     actor = _actor(request, body)
+    if any(len(p) > 500 for p in body.reviewed):
+        raise HTTPException(status_code=400, detail="a path is too long")
     await _allowed(actor, "return_land", dispatch_id)
     out = await _return(asyncio.to_thread, hive_return.land, dispatch_id, body.key or "", body.tip or "",
-                        not actor.agent, body.summary)
-    _recorded(actor, "return_land", dispatch_id)
+                        not actor.agent, body.summary, list(body.reviewed) if actor.agent else None)
+    reviewed = (out.get("reviewed") or []) if isinstance(out, dict) else []
+    _recorded(actor, "return_land", dispatch_id, {"reviewed": reviewed} if reviewed else None)
     return out
 
 
@@ -506,6 +514,9 @@ class LandedByHandBody(ActorBody):
     # a run whose current result brought no commits back: the round whose kept bundle the
     # commits landed (None: the newest kept bundle across its rounds)
     round: Optional[int] = Field(default=None, ge=1, le=1000)
+    # every person-only file the run returned, named as reviewed (``<url>::<path>`` like
+    # ``dropped``; checked by core/hive_return.verify_hand_landing; bounded as ReturnBody's)
+    reviewed: list[str] = Field(default_factory=list, max_length=20000)
 
 
 @router.post("/runs/{dispatch_id}/landed-by-hand")
@@ -523,11 +534,11 @@ async def run_landed_by_hand(dispatch_id: str, body: LandedByHandBody, request: 
     if not actor.agent:
         raise HTTPException(status_code=403, detail="you say the commits were landed by hand with the "
                                                     "run's Landed by hand button")
-    if any(len(c) > 80 for c in body.commits) or any(len(p) > 500 for p in body.dropped):
+    if any(len(c) > 80 for c in body.commits) or any(len(p) > 500 for p in [*body.dropped, *body.reviewed]):
         raise HTTPException(status_code=400, detail="a commit id or a path is too long")
     await _allowed(actor, "landed_by_hand", dispatch_id)
     return await _settle(swarm_out_settle.set_landed_by_hand, dispatch_id, list(body.commits),
-                         list(body.dropped), actor.why, actor.session, body.round)
+                         list(body.dropped), actor.why, actor.session, body.round, list(body.reviewed))
 
 
 class RerunBody(ActorBody):

@@ -261,6 +261,8 @@ export interface SwarmOutDecision {
   asked?: string;
   commits?: string[];
   failed?: boolean;
+  /** land: the person-only files the dispatching agent named as reviewed (checked from git) */
+  reviewed?: string[];
 }
 
 /** ``closed``: discarded, reverted, expired or its Hive gone; which one is the row's

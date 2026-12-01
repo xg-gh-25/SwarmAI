@@ -122,6 +122,11 @@ function Row({ e, open, onToggle }: { e: SwarmOutDecision; open: boolean; onTogg
       <span className="font-semibold" style={toPerson ? { color: TONE_VAR.attention } : undefined}>
         {t(`swarmOut.funnel.decision.${e.decision}`, { defaultValue: e.decision })}</span>
       <span className="text-[var(--color-text-secondary)] break-words">{why}{facts ? (open ? ' ▾' : ' ▸') : ''}</span>
+      {e.reviewed && e.reviewed.length > 0 && (
+        <span className="text-[11.5px] text-[var(--color-text-muted)] break-words" style={{ gridColumn: 4 }}
+          data-testid="swarm-out-decision-reviewed">
+          {t('swarmOut.funnel.reviewed', { files: e.reviewed.join(', ') })}</span>
+      )}
       {open && facts && (
         <span className="font-mono text-[11px] text-[var(--color-text-muted)] whitespace-pre-wrap break-words"
           style={{ gridColumn: 4 }} data-testid="swarm-out-decision-observed">{JSON.stringify(facts, null, 1)}</span>

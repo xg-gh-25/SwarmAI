@@ -29,8 +29,8 @@ backend builds from the dispatch log (core/swarm_out_card).
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out adopt <dispatch_id> --why <one sentence>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out accept <dispatch_id> --ended-at <the result's ended_at> --why <w>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out return-prepare <dispatch_id> --url <repository url> --why <w>
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out return-land <dispatch_id> --key <k> --tip <sha> --summary-file <f> --why <w>
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out landed-by-hand <dispatch_id> --commit <sha> [--commit <sha> ...] [--dropped <path> ...] [--round <n>] --why <w>
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out return-land <dispatch_id> --key <k> --tip <sha> --summary-file <f> [--reviewed <path> ...] --why <w>
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out landed-by-hand <dispatch_id> --commit <sha> [--commit <sha> ...] [--dropped <path> ...] [--reviewed <path> ...] [--round <n>] --why <w>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out rerun <dispatch_id> --text-file <correction> --why <w>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ask-person <dispatch_id> --decide <what the person decides> --judgment <yours> --why <why you cannot decide>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out reverted <dispatch_id> [--commit <sha> ...] --why <what you did>
@@ -608,14 +608,19 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("--why", required=True, help="why you cannot decide it yourself")
     # return-land answered a conflict and you landed the change yourself (a session
     # worktree): the daemon checks the commits with git before it records them
-    lh = sub.add_parser("landed-by-hand", help="record the commits you landed by hand on the run's "
-                                               "branch after return-land answered a conflict")
+    # no abbreviated options: run_owner_gate reads --reviewed from the command text
+    lh = sub.add_parser("landed-by-hand", allow_abbrev=False,
+                        help="record the commits you landed by hand on the run's "
+                             "branch after return-land answered a conflict")
     lh.add_argument("dispatch_id", type=_dispatch_id)
     lh.add_argument("--commit", action="append", required=True,
                     help="a commit on the branch that landed the run's change (repeat; every repository)")
     lh.add_argument("--dropped", action="append", default=[],
                     help="a file the run returned that you left out on purpose (repeat; "
                          "<url>::<path> when several repositories returned it)")
+    lh.add_argument("--reviewed", action="append", default=[],
+                    help="a person-only file the run returned whose diff you read (repeat: every one, "
+                         "dropped or not; <url>::<path> when several repositories returned it)")
     lh.add_argument("--round", type=int, default=None,
                     help="when the run's current result brought no commits back: the round whose commits "
                          "you landed (default: the newest bundle its rounds left on this machine)")
@@ -632,11 +637,15 @@ def _parser() -> argparse.ArgumentParser:
                         ("settle-without-files", ()),
                         # take over a run whose owner session is gone (the same person's only)
                         ("adopt", ())):
-        c = sub.add_parser(name)
+        # return-land takes no abbreviated option: run_owner_gate reads --reviewed from the text
+        c = sub.add_parser(name, allow_abbrev=name != "return-land")
         c.add_argument("dispatch_id", type=_dispatch_id)
         c.add_argument("--why", required=True, help="one sentence the person sees: why this command")
         for flag in extra:
             c.add_argument(flag, required=True)
+        if name == "return-land":
+            c.add_argument("--reviewed", action="append", default=[],
+                           help="a person-only file of the landing whose diff you read (repeat: every one)")
     return p
 
 
@@ -651,8 +660,9 @@ def _run_command(args) -> int:
         return _call("POST", path + "/return/prepare", {**actor, "url": args.url}, timeout=300)
     if args.cmd == "return-land":
         # the repository's protected paths you reviewed land too (their paths are kept in
-        # the run's decision record); the person-only paths never do (hive_return.PERSON_ONLY:
-        # git hooks and filters, CI pipelines, coding-agent configuration).
+        # the run's decision record), and the person-only paths (hive_return.PERSON_ONLY: git
+        # hooks and filters, CI pipelines, coding-agent configuration) when --reviewed names
+        # each one the landing holds.
         # The landed commit's message carries this summary (yours, from the review), never
         # the Hive's own commit messages
         try:
@@ -661,7 +671,8 @@ def _run_command(args) -> int:
             print(json.dumps({"ok": False, "detail": f"cannot read the summary file: {type(e).__name__}"}))
             return 1
         return _call("POST", path + "/return/land", {**actor, "key": args.key, "tip": args.tip,
-                                                     "summary": summary}, timeout=300)
+                                                     "summary": summary, "reviewed": args.reviewed},
+                     timeout=300)
     if args.cmd == "rerun":
         text = open(args.text_file, encoding="utf-8").read()
         return _call("POST", path + "/rerun", {**actor, "text": text})
@@ -923,6 +934,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "landed-by-hand":
         return _call("POST", f"/runs/{args.dispatch_id}/landed-by-hand",
                      {**_actor(args), "commits": args.commit, "dropped": args.dropped,
+                      "reviewed": args.reviewed,
                       **({"round": args.round} if args.round is not None else {})}, timeout=300)
     if args.cmd == "reverted":
         return _call("POST", f"/runs/{args.dispatch_id}/reverted",

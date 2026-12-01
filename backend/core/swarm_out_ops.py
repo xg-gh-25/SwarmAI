@@ -104,9 +104,9 @@ _STATIC: "tuple[Op, ...]" = (
     _op("plan.view", "GET", f"{_SO}/plans", _PO, "read"),
     # ── the commands on a run (run-review §1.1): the person's, and the dispatching agent's
     # (design 2026-10-31-swarm-out-agent-owns-its-runs §2.1): every run was dispatched by
-    # an agent, which answers for it. What an agent may not do with them (land protected
-    # paths, discard while something would be lost, re-send more than twice) the routes
-    # refuse for ``by: agent`` (core/swarm_out_actor) ──
+    # an agent, which answers for it. What an agent may not do with them (land person-only
+    # paths it did not name reviewed, discard while something would be lost, re-send more
+    # than twice) the routes refuse for ``by: agent`` (core/swarm_out_actor) ──
     _op("run.accept", "POST", f"{_SO}/runs/{{dispatch_id}}/verdict", _PO, "irreversible"),
     # "landed by hand" settles the run and releases its workspace with any commits not
     # landed yet: person-only, unchecked (an agent lands commits with return/land)

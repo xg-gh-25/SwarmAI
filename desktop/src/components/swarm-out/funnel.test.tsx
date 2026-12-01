@@ -153,6 +153,27 @@ describe('the funnel on the card', () => {
   });
 });
 
+describe('a landing of person-only files', () => {
+  it('its land row lists the files the dispatching agent named reviewed (en and zh)', async () => {
+    const decisions: SwarmOutDecision[] = [...DECISIONS.slice(0, 3),
+      { ...DECISIONS[3], reviewed: ['.github/workflows/ci.yml', '.swarmai/pipeline.toml'] }, DECISIONS[4]];
+    svc.result.mockResolvedValue({ dispatch_id: 'so_aaaaaaaaaaaa', record: null, host_answers: [], decisions } as never);
+    card(run());
+    fireEvent.click(screen.getByTestId('swarm-out-review-tab-autonomy'));
+    const shown = await screen.findAllByTestId('swarm-out-decision-reviewed');
+    expect(shown).toHaveLength(1);
+    expect(shown[0].closest('[data-testid="swarm-out-decision"]')?.getAttribute('data-decision')).toBe('land');
+    expect(shown[0].textContent).toContain('Reviewed before landing');
+    expect(shown[0].textContent).toContain('.github/workflows/ci.yml, .swarmai/pipeline.toml');
+    await i18n.changeLanguage('zh');
+    try {
+      await waitFor(() => expect(screen.getByTestId('swarm-out-decision-reviewed').textContent).toContain('落地前已逐个审阅'));
+    } finally {
+      await i18n.changeLanguage('en');
+    }
+  });
+});
+
 describe('a landed result handed to the person', () => {
   it('its card is above the tabs, and the panel offers only keep and revert', () => {
     card(asking());

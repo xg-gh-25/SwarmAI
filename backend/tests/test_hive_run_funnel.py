@@ -256,14 +256,15 @@ def test_agent_lands_protected_but_not_git_executing_paths(env, monkeypatch):
     r = c.post(f"/runs/{DID}/return/land", json={"session": SID, "why": "reviewed the diff",
                                                  "key": "0123456789abcdef", "tip": "a" * 40})
     assert r.status_code == 200, r.text
-    _did, _key, _tip, allow_git_exec, _summary = calls[-1]
-    assert allow_git_exec is False
+    _did, _key, _tip, allow_git_exec, _summary, reviewed = calls[-1]
+    assert allow_git_exec is False and reviewed == []
     e = rc.entries(st.load(DID))[-1]
     assert (e["by"], e["decision"], e["why"]) == ("agent", "land", "reviewed the diff")
     # the git gate in land itself: hooks are refused, a reviewed protected path goes on
     class P:
         returncode, stdout = 0, b"t" * 40 + b"\n"
-    state = {"repo": "/tmp", "ref": "refs/hive/x/k", "tip": "t" * 40, "files": [], "files_total": 0, "branch": "refs/heads/main",
+    state = {"repo": "/tmp", "ref": "refs/hive/x/k", "tip": "t" * 40, "base": "b" * 40, "files": [],
+             "files_total": 0, "branch": "refs/heads/main",
              "protected_files": [".husky/pre-commit", "backend/core/security_hooks.py"]}
     monkeypatch.setattr(hive_return, "_prepared", lambda *a: state)
     monkeypatch.setattr(hive_return, "_git", lambda *a, **k: P())
@@ -273,13 +274,42 @@ def test_agent_lands_protected_but_not_git_executing_paths(env, monkeypatch):
     monkeypatch.setattr(hive_return, "_target_branch", reached)
     with pytest.raises(hive_return.ReturnError, match="git hooks"):
         real_land(DID, "k", "t" * 40, False)
-    # CI and agent configuration are held for the person too (hive_return.PERSON_ONLY)
+    # CI and agent configuration too (hive_return.PERSON_ONLY), unless named reviewed
     state["protected_files"] = ["backend/core/security_hooks.py", ".claude/settings.json"]
     with pytest.raises(hive_return.ReturnError, match=r"\.claude/settings\.json"):
         real_land(DID, "k", "t" * 40, False)
     state["protected_files"] = ["backend/core/security_hooks.py", "backend/tests/conftest.py"]
     with pytest.raises(hive_return.ReturnError, match="reached the merge"):
         real_land(DID, "k", "t" * 40, False)
+
+
+def test_the_dispatchers_reviewed_files_reach_land_and_its_land_entry(env, monkeypatch):
+    """The agent's --reviewed list is passed to land (the person's never is), and the
+    reviewed files land established is kept on the run's land entry the card shows."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers import swarm_out as so_router
+    calls = []
+    monkeypatch.setattr(hive_return, "land",
+                        lambda *a: calls.append(a) or {"landed": True, "reviewed": [".claude/settings.json"]})
+
+    async def row(d):
+        return {"dispatch_id": d, "dispatched_from": SID,
+                "actions": [{"key": "accept", "variant": "land"}], "stage": "awaiting"}
+    monkeypatch.setattr(swarm_out, "run_row", row)
+    monkeypatch.setattr(swarm_out, "_refresh_soon", lambda: None)
+    from core.caller_identity import Caller
+    from tests.caller_helpers import with_caller
+    app = FastAPI()
+    with_caller(app, Caller("agent", SID))
+    app.include_router(so_router.router)
+    r = TestClient(app).post(f"/runs/{DID}/return/land", json={
+        "session": SID, "why": "read the agent settings diff", "key": "0123456789abcdef", "tip": "a" * 40,
+        "reviewed": [".claude/settings.json"]})
+    assert r.status_code == 200, r.text
+    assert calls[-1][3:] == (False, None, [".claude/settings.json"])
+    e = rc.entries(st.load(DID))[-1]
+    assert (e["decision"], e["reviewed"]) == ("land", [".claude/settings.json"])
 
 
 # ── discarding unlanded commits that are on this host ───────────────────────
