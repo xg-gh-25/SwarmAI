@@ -5,7 +5,9 @@ IAM Role, Instance Profile, Security Group, EC2, Elastic IP, CloudFront, and, in
 where VPC Block Public Access is on, the SwarmAI Hive subnet and its exclusion
 (hive/bpa_subnet.py).
 
-All boto3 calls are sync — wrapped in asyncio.to_thread() for async compat.
+All boto3 calls are sync — wrapped in asyncio.to_thread() for async compat; the session
+(``_session``) resolves on the hive_session pool, and a Hive's start and stop (EC2 waiters,
+CloudFront, SSM health checks) run on hive_lifecycle, off the default executor.
 Each step updates the local SQLite DB so status is visible in the UI.
 
 Key design decisions (from approved design doc):
@@ -736,10 +738,12 @@ class HiveProvisioner:
 
     async def _session(self, account_row: dict, region: str = "us-east-1",
                        purpose: str = "manage"):
-        """``_get_session`` off the event loop (resolving the account can run ada)."""
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            None, lambda: self._get_session(account_row, region, purpose))
+        """``_get_session`` off the event loop (resolving the account can run ada), on the
+        hive_session pool: never the default executor, nor 'aws_account', which a chat
+        spawn's preflight waits on."""
+        from core import executors
+        return await executors.run_in(
+            "hive_session", lambda: self._get_session(account_row, region, purpose))
 
     async def _lifecycle_session(self, instance_id: str, account_row: dict, region: str,
                                  purpose: str):
@@ -1486,11 +1490,15 @@ class HiveProvisioner:
         Used for start() where the instance is already running but we can't
         reach it via network (SG only allows CloudFront).
         """
-        # Create client once — reused across all poll iterations (PE-H1)
-        ssm_client = session.client("ssm", region_name=region)
+        # one client for every poll (PE-H1), made in the first check's thread: a client
+        # build parses the service model (seconds under CPU load), never on the event loop
+        made: dict[str, Any] = {}
 
         def _check():
             try:
+                ssm_client = made.get("ssm")
+                if ssm_client is None:
+                    ssm_client = made["ssm"] = session.client("ssm", region_name=region)
                 resp = ssm_client.send_command(
                     InstanceIds=[ec2_id],
                     DocumentName="AWS-RunShellScript",
@@ -1514,9 +1522,11 @@ class HiveProvisioner:
                 logger.debug("SSM health check failed (retrying): %s", e)
             return False
 
+        from core import executors
         start = time.monotonic()
         while time.monotonic() - start < timeout:
-            if await asyncio.to_thread(_check):
+            # each check holds its thread up to 30 s: hive_lifecycle, never the default executor
+            if await executors.run_in("hive_lifecycle", _check):
                 logger.info("Hive %s healthy (SSM)", ec2_id)
                 return True
             await asyncio.sleep(10)
@@ -1873,7 +1883,8 @@ class HiveProvisioner:
             except Exception as e:
                 logger.warning("Failed to enable CloudFront %s: %s", dist_id, e)
 
-        await asyncio.to_thread(_enable)
+        from core import executors
+        await executors.run_in("hive_lifecycle", _enable)
 
     # ── Lifecycle operations ───────────────────────────────────────
 
@@ -1950,8 +1961,10 @@ class HiveProvisioner:
             ec2.stop_instances(InstanceIds=[ec2_id])
             ec2.get_waiter("instance_stopped").wait(InstanceIds=[ec2_id])
 
+        from core import executors
         try:
-            await asyncio.to_thread(_stop)
+            # the waiter holds its thread up to minutes: hive_lifecycle, never the default executor
+            await executors.run_in("hive_lifecycle", _stop)
         except Exception as e:
             # U1/PE-3: Rollback status on failure — prevent zombie 'stopping' state
             await self._update_instance(
@@ -2003,8 +2016,11 @@ class HiveProvisioner:
             ec2.start_instances(InstanceIds=[ec2_id])
             ec2.get_waiter("instance_running").wait(InstanceIds=[ec2_id])
 
+        from core import executors
         try:
-            await asyncio.to_thread(_start)
+            # a dispatch to a stopped Hive waits here (core/hive_idle.wake): the waiter holds
+            # its thread up to minutes, on hive_lifecycle, never the default executor
+            await executors.run_in("hive_lifecycle", _start)
         except Exception as e:
             # U1/PE-3: Rollback status on failure — prevent zombie 'starting' state
             await self._update_instance(

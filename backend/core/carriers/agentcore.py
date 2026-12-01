@@ -294,6 +294,128 @@ def _boto_config(timeout: float):
                                      retries={"max_attempts": 1, "mode": "standard"})
 
 
+def _resolve_session(acct: dict, region: str, purpose: str):
+    """``_session_for``, looked up when called (what LocationSessions resolves through)."""
+    return _session_for(acct, region, purpose)
+
+
+def _session_key(location_id: str, acct: dict, region: str, purpose: str) -> Optional[tuple]:
+    """What a kept session is reused for: the location, then what ``hive.accounts.session_for``
+    decides on (core/swarm_out ``_s3_key``: the account row with its credentials hashed, the
+    SwarmAI account connected now, the region, the purpose). None for the previous SwarmAI
+    account's kept credentials (record method): temporary and STS-checked on every use, so a
+    session made on them is never kept."""
+    from core import swarm_out
+    from hive import accounts
+    if (acct or {}).get("auth_method") == accounts.RECORD_METHOD:
+        return None
+    return (location_id, *swarm_out._s3_key({"_account": acct, "region": region}, purpose))
+
+
+class LocationSessions:
+    """The boto3 sessions of Elastic Workers locations, kept SESSION_CACHE_S per
+    ``_session_key``, and the clients made from them: placement's offers, a location's probe
+    and open_run (the carrier's), the Elastic Workers panel (hive/agentcore_provisioner's).
+
+    A new session and client per call cost 63 ms idle and 21-33 s with CPU-bound threads
+    holding the GIL (botocore parses the service model again). A changed key (another
+    account row, credentials or connected account) is resolved again, so ``session_for``'s
+    refusals still apply; a superseded entry of the same location and purpose is dropped.
+    Sessions resolve on the elastic_session pool, one resolution per key at a time (a
+    batch's dispatches place at once). A boto3 session is not thread-safe, its clients are:
+    every client made from a session handed out here is made under that session's own lock
+    (``building``), so builds for another location or purpose never queue behind it."""
+
+    def __init__(self, resolve: Any = _resolve_session) -> None:
+        self._resolve = resolve
+        self._kept: dict[tuple, tuple[float, Any]] = {}
+        #: (id of the session, service, region, timeout) -> (that session, its client)
+        self._clients: dict[tuple, tuple[Any, Any]] = {}
+        #: key -> (loop, future) of a resolution under way
+        self._pending: dict[tuple, tuple[Any, Any]] = {}
+        #: id of a kept session -> (that session, the lock its clients are made under)
+        self._locks: dict[int, tuple[Any, threading.RLock]] = {}
+        self._lock = threading.Lock()            # the tables above, never held for a build
+
+    async def session(self, location_id: str, acct: dict, region: str, purpose: str) -> Any:
+        """The location's session for *purpose*: kept, or resolved now (raises what
+        ``session_for`` raises)."""
+        from core import executors
+        key = _session_key(location_id, acct, region, purpose)
+        if key is None:
+            return await executors.run_in("elastic_session", self._resolve, acct, region, purpose)
+        got = self._kept.get(key)
+        if got is not None and time.monotonic() - got[0] < SESSION_CACHE_S:
+            return got[1]
+        # one resolution per key at a time, in a task of its own: a caller that goes away
+        # (its dispatch cancelled) leaves it running for the others waiting on it
+        loop = asyncio.get_running_loop()
+        pending = self._pending.get(key)
+        if pending is None or pending[0] is not loop or pending[1].done():
+            task = loop.create_task(self._resolved(key, acct, region, purpose))
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())   # always retrieved
+            self._pending[key] = pending = (loop, task)
+        return await asyncio.shield(pending[1])
+
+    async def _resolved(self, key: tuple, acct: dict, region: str, purpose: str) -> Any:
+        from core import executors
+        try:
+            session = await executors.run_in("elastic_session", self._resolve, acct, region, purpose)
+        finally:
+            got = self._pending.get(key)
+            if got is not None and got[1] is asyncio.current_task():
+                del self._pending[key]
+        with self._lock:
+            # a superseded entry of this location and purpose (another account, credentials
+            # or connected account), and the clients of sessions no longer kept, go
+            for k in [k for k in self._kept if k[0] == key[0] and k[-1] == key[-1] and k != key]:
+                del self._kept[k]
+            self._kept[key] = (time.monotonic(), session)
+            live = {id(s) for _t, s in self._kept.values()}
+            for k in [k for k, (s, _c) in self._clients.items() if id(s) not in live]:
+                del self._clients[k]
+            for k in [k for k in self._locks if k not in live]:
+                del self._locks[k]
+        return session
+
+    def _kept_session(self, session: Any) -> bool:
+        return any(s is session for _t, s in self._kept.values())
+
+    def building(self, session: Any) -> threading.RLock:
+        """The lock every client of *session* is made under (re-entrant: a caller holding it
+        may make clients). A session that is not kept gets a lock of its own: nobody else
+        holds it."""
+        with self._lock:
+            got = self._locks.get(id(session))
+            if got is not None and got[0] is session:
+                return got[1]
+            lock = threading.RLock()
+            if self._kept_session(session):
+                self._locks[id(session)] = (session, lock)
+            return lock
+
+    def client(self, session: Any, service: str, region: str, timeout: float) -> Any:
+        """The client of *service* made from *session* with ``_boto_config(timeout)``: kept
+        while the session is kept, made once. Blocking (a client build parses the model)."""
+        key = (id(session), service, region, timeout)
+        with self.building(session):
+            with self._lock:
+                got = self._clients.get(key)
+            if got is not None and got[0] is session:
+                return got[1]
+            made = session.client(service, region_name=region, config=_boto_config(timeout))
+            with self._lock:
+                if self._kept_session(session):
+                    self._clients[key] = (session, made)
+            return made
+
+    def make(self, session: Any, service: str, region: str, timeout: float) -> Any:
+        """A new client of *service* (a start's or a release's own timeout), never kept;
+        made under the session's lock like the kept ones. Blocking."""
+        with self.building(session):
+            return session.client(service, region_name=region, config=_boto_config(timeout))
+
+
 def _error_code(exc: BaseException) -> Optional[str]:
     resp = getattr(exc, "response", None)
     if isinstance(resp, dict):
@@ -977,15 +1099,18 @@ def _active_sessions(location_id: str) -> int:
 _quota_cache: dict[tuple[str, str], tuple[float, int]] = {}
 
 
-def _session_quota(session: Any, account: str, region: str) -> int:
+def _session_quota(session: Any, account: str, region: str,
+                   clients: Optional[LocationSessions] = None) -> int:
     """The account's active-session quota (Service Quotas), cached; DEFAULT_SESSION_QUOTA
-    when it cannot be read. Blocking."""
+    when it cannot be read. Blocking. *clients*: the LocationSessions *session* came from
+    (its clients are made under its lock)."""
     got = _quota_cache.get((account, region))
     if got and time.monotonic() - got[0] < QUOTA_CACHE_S:
         return got[1]
     value = DEFAULT_SESSION_QUOTA
     try:
-        sq = session.client("service-quotas", region_name=region, config=_boto_config(10))
+        sq = (clients.make(session, "service-quotas", region, 10) if clients is not None
+              else session.client("service-quotas", region_name=region, config=_boto_config(10)))
         kw: dict[str, Any] = {"ServiceCode": SERVICE}
         for _ in range(5):
             page = sq.list_service_quotas(**kw)
@@ -1021,10 +1146,14 @@ class AgentCoreLocation:
     carrier = AGENTCORE
 
     def __init__(self, location_id: str, name: Optional[str] = None,
-                 row: Optional[tuple[dict, Optional[dict]]] = None):
+                 row: Optional[tuple[dict, Optional[dict]]] = None,
+                 sessions: Optional[LocationSessions] = None):
         self.id = location_id
         self.name = name or location_id
         self._row = row
+        #: the carrier's kept sessions (``AgentCoreCarrier.location``); a location made on
+        #: its own resolves its own
+        self._sessions = sessions if sessions is not None else LocationSessions()
 
     async def _load(self) -> tuple[dict, dict, dict]:
         """(row, account row, parsed ARN), read now; AgentCoreError when unusable."""
@@ -1041,10 +1170,11 @@ class AgentCoreLocation:
 
     def _readiness(self, session: Any, inst: dict, arn: dict) -> dict[str, Any]:
         """Runtime status, image tag, active sessions and quota; ``blocked`` when the
-        runtime cannot take a run now. Blocking."""
+        runtime cannot take a run now. Blocking: run on the elastic_probe pool, with the
+        control-plane client kept for *session* (``LocationSessions.client``)."""
         out: dict[str, Any] = {"status": None, "image": None, "active": None, "quota": None, "blocked": None}
         try:
-            ctl = session.client(CONTROL_SERVICE, region_name=arn["region"], config=_boto_config(15))
+            ctl = self._sessions.client(session, CONTROL_SERVICE, arn["region"], 15)
             rt = ctl.get_agent_runtime(agentRuntimeId=arn["runtime_id"])
         except Exception as exc:  # noqa: BLE001 — not answering: offered as blocked, never tried
             logger.info("agentcore: %s not read (%s)", inst.get("name"), type(exc).__name__)
@@ -1054,7 +1184,7 @@ class AgentCoreLocation:
         out["image"] = _image_tag(((rt.get("agentRuntimeArtifact") or {}).get("containerConfiguration") or {})
                                   .get("containerUri"))
         out["active"] = _active_sessions(self.id)
-        out["quota"] = _session_quota(session, arn["account"], arn["region"])
+        out["quota"] = _session_quota(session, arn["account"], arn["region"], self._sessions)
         # a row being turned on, updated or turned off (hive/agentcore_provisioner) takes no
         # run, even while the runtime still answers READY
         if out["status"] != "READY" or inst.get("status") in CHANGING_ROW_STATUSES:
@@ -1066,10 +1196,13 @@ class AgentCoreLocation:
         return out
 
     async def probe(self) -> dict[str, Any]:
-        """The runtime's state and session count; touches no run."""
+        """The runtime's state and session count; touches no run. The session is kept
+        (``LocationSessions``), the runtime read on the elastic_probe pool: never the
+        default executor."""
+        from core import executors
         inst, acct, arn = await self._load()
-        session = await asyncio.to_thread(_session_for, acct, arn["region"], "read")
-        got = await asyncio.to_thread(self._readiness, session, inst, arn)
+        session = await self._sessions.session(self.id, acct, arn["region"], "read")
+        got = await executors.run_in("elastic_probe", self._readiness, session, inst, arn)
         return {"carrier": AGENTCORE, "name": self.name, **got}
 
     async def open_run(self, dispatch_id: str, round: int, deadline: Any,
@@ -1090,15 +1223,11 @@ class AgentCoreLocation:
         inst, acct, arn = await self._load()
         bucket = inst["s3_bucket"]
         try:
-            session = await asyncio.to_thread(_session_for, acct, arn["region"], "manage")
+            # kept since placement read the offer (LocationSessions): resolved again only
+            # for another account row or connected account, on elastic_session
+            session = await self._sessions.session(self.id, acct, arn["region"], "manage")
         except Exception as exc:  # noqa: BLE001 — an account this Host cannot use: nothing written
             raise LocationUnavailable(f"{self.name}: {type(exc).__name__}") from None
-        cred = await asyncio.to_thread(run_credential, dispatch_id, round, True)
-        # a new attempt for every start: an earlier one may have been released, or started
-        # without its answer coming back (its supervisor then refuses a second start)
-        sid = await asyncio.to_thread(_next_attempt, dispatch_id, round)
-        payload = {"action": "start", "sid": sid, "bucket": bucket,
-                   "hive_user": cred["user"], "hive_password": cred["password"]}
         # before the call: the platform's lifetime starts at the session's start, which is
         # no earlier than this
         opened_at = _now()
@@ -1110,15 +1239,27 @@ class AgentCoreLocation:
         if hasattr(deadline, "begin"):
             deadline.begin(f"opening a round on Elastic Workers {self.name}")
 
-        def start() -> tuple[Any, Optional[str]]:
-            # its time is what is left once a thread of the pool is free: a wait behind
-            # other rounds' starts is not added on top of the dispatch's deadline
-            t = start_ends - time.monotonic()
-            if t < MIN_START_S:
-                raise LocationUnavailable(f"{self.name}: too little time left to start a session")
-            return self._invoke(session, inst["runtime_arn"], arn["region"], sid, payload, t)
+        def start() -> tuple[Any, Optional[str], str]:
+            # the start's client is made under the kept session's lock, which another build
+            # of this session may hold: its time is what is left once a thread of the pool is
+            # free and the lock is held, so neither wait is added on top of the deadline (the
+            # lock is held for the build only, never for the start itself)
+            with self._sessions.building(session):
+                t = start_ends - time.monotonic()
+                if t < MIN_START_S:
+                    raise LocationUnavailable(f"{self.name}: too little time left to start a session")
+                client = self._sessions.make(session, SERVICE, arn["region"], t)
+            # the run credential and a new attempt for every start (an earlier one may have
+            # been released, or started without its answer coming back: its supervisor then
+            # refuses a second start), written in this thread, never the default executor's
+            cred = run_credential(dispatch_id, round, True)
+            sid = _next_attempt(dispatch_id, round)
+            payload = {"action": "start", "sid": sid, "bucket": bucket,
+                       "hive_user": cred["user"], "hive_password": cred["password"]}
+            return (*self._invoke(session, inst["runtime_arn"], arn["region"], sid, payload, t,
+                                  client=client), sid)
         try:
-            answer, url = await executors.run_in("elastic_start", start)
+            answer, url, sid = await executors.run_in("elastic_start", start)
         finally:
             if hasattr(deadline, "took"):
                 deadline.took(f"opening a round on Elastic Workers {self.name}", started)
@@ -1140,22 +1281,24 @@ class AgentCoreLocation:
                          extra={"bucket": bucket, "region": arn["region"], "runtime_arn": inst["runtime_arn"],
                                 "session_id": None})
 
-    @staticmethod
-    def _stop_quietly(session: Any, runtime_arn: str, region: str, sid: str) -> None:
+    def _stop_quietly(self, session: Any, runtime_arn: str, region: str, sid: str) -> None:
         """StopRuntimeSession for a session this Host started but cannot use. Blocking; a
         failure is logged (the session then ends at its idle timeout)."""
         try:
-            session.client(SERVICE, region_name=region, config=_boto_config(30)).stop_runtime_session(
+            self._sessions.make(session, SERVICE, region, 30).stop_runtime_session(
                 runtimeSessionId=sid, agentRuntimeArn=runtime_arn)
         except Exception as exc:  # noqa: BLE001 — the start's own error is the one raised
             logger.warning("agentcore: stopping session %s failed (%s)", sid, _error_code(exc) or type(exc).__name__)
         _mark_ended(sid, "released")
 
     def _invoke(self, session: Any, runtime_arn: str, region: str, sid: str, payload: dict,
-                timeout: float) -> tuple[Any, Optional[str]]:
+                timeout: float, client: Any = None) -> tuple[Any, Optional[str]]:
         """InvokeAgentRuntime(start): (parsed answer, session endpoint URL). Blocking. The
-        payload carries the run credential: it is never logged."""
-        client = session.client(SERVICE, region_name=region, config=_boto_config(timeout))
+        payload carries the run credential: it is never logged. *client*: made for this start
+        with its own timeout (``open_run``), else made here, under the kept session's lock;
+        never kept."""
+        if client is None:
+            client = self._sessions.make(session, SERVICE, region, timeout)
         try:
             r = client.invoke_agent_runtime(agentRuntimeArn=runtime_arn, runtimeSessionId=sid,
                                             payload=json.dumps(payload).encode("utf-8"),
@@ -1266,24 +1409,32 @@ class AgentCoreCarrier:
         #: a client is thread-safe, a session is not, so each is made once, under the lock
         self._s3_clients: dict[tuple[str, str, str], tuple[Any, Any]] = {}
         self._s3_lock = threading.Lock()
+        #: the sessions and control-plane clients of placement's offers and of the locations
+        #: it opens (``location``), kept per account row and connected account
+        self._located = LocationSessions()
 
     async def offers(self, needs: Needs) -> list[Offer]:
         """One tier-2 offer per runtime in an account this Host can manage; blocked
         ``not_ready`` / ``image_version`` / ``at_quota`` / ``unreachable`` when it cannot
-        take a run now (placement decides, and records why)."""
+        take a run now (placement decides, and records why). Off the default executor:
+        the session on elastic_session (kept), the runtime read on elastic_probe."""
+        from core import executors
         out: list[Offer] = []
         for inst, acct in await _location_rows():
             arn = parse_runtime_arn(inst.get("runtime_arn"))
             if acct is None or arn is None or not BUCKET_RE.fullmatch(inst.get("s3_bucket") or ""):
                 continue
+            loc = AgentCoreLocation(str(inst["id"]), str(inst.get("name") or inst["id"]), (inst, acct),
+                                    self._located)
             try:
-                session = await asyncio.to_thread(_session_for, acct, arn["region"], "manage")
+                # kept (LocationSessions): placement runs on every dispatch, and a session plus
+                # client built per call took 28 s with one CPU-bound thread
+                session = await self._located.session(loc.id, acct, arn["region"], "manage")
             except Exception as exc:  # noqa: BLE001 — not an account this Host can manage: not offered
                 logger.info("agentcore: %s not offered (%s)", inst.get("name"), type(exc).__name__)
                 continue
-            loc = AgentCoreLocation(str(inst["id"]), str(inst.get("name") or inst["id"]), (inst, acct))
             self._names[loc.id] = loc.name
-            got = await asyncio.to_thread(loc._readiness, session, inst, arn)
+            got = await executors.run_in("elastic_probe", loc._readiness, session, inst, arn)
             out.append(Offer(carrier=AGENTCORE, location_id=loc.id, name=loc.name, tier=TIER_ELASTIC,
                              open_runs=got["active"] or 0, start_s=START_S, reaches_private=self.reaches_private,
                              brain_lock_scope=self.brain_lock_scope,
@@ -1291,7 +1442,7 @@ class AgentCoreCarrier:
         return out
 
     def location(self, location_id: str) -> AgentCoreLocation:
-        return AgentCoreLocation(location_id, self._names.get(location_id))
+        return AgentCoreLocation(location_id, self._names.get(location_id), sessions=self._located)
 
     def writes_end_at(self, handle: RunHandle) -> Optional[float]:
         """When the round can have written nothing more (module ``writes_end_at``)."""

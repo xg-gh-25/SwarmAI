@@ -2091,14 +2091,15 @@ class TestZombieStatePrevention:
     async def test_stop_ec2_failure_rolls_back_to_error(self):
         """If EC2 stop_instances throws, status must go to 'error' not stay 'stopping'."""
         p, inst, acc, mock_conn = _make_provisioner_and_mocks()
+        # the EC2 call itself fails (it runs on the hive_lifecycle pool, not asyncio.to_thread)
+        session = MagicMock()
+        session.client.return_value.stop_instances.side_effect = Exception("EC2 API timeout")
 
         with patch.object(p, "_get_instance", new_callable=AsyncMock, return_value=inst), \
              patch.object(p, "_get_account", new_callable=AsyncMock, return_value=acc), \
              patch.object(p, "_update_instance", new_callable=AsyncMock) as mock_update, \
-             patch.object(p, "_get_session", return_value=MagicMock()), \
-             patch("hive.provisioner.aiosqlite.connect", return_value=mock_conn), \
-             patch("hive.provisioner.asyncio.to_thread", new_callable=AsyncMock,
-                   side_effect=Exception("EC2 API timeout")):
+             patch.object(p, "_get_session", return_value=session), \
+             patch("hive.provisioner.aiosqlite.connect", return_value=mock_conn):
 
             with pytest.raises(Exception, match="EC2 API timeout"):
                 await p.stop("inst-1")
@@ -2112,14 +2113,15 @@ class TestZombieStatePrevention:
     async def test_start_ec2_failure_rolls_back_to_error(self):
         """If EC2 start_instances throws, status must go to 'error' not stay 'starting'."""
         p, inst, acc, mock_conn = _make_provisioner_and_mocks()
+        # the EC2 call itself fails (it runs on the hive_lifecycle pool, not asyncio.to_thread)
+        session = MagicMock()
+        session.client.return_value.start_instances.side_effect = Exception("EC2 API timeout")
 
         with patch.object(p, "_get_instance", new_callable=AsyncMock, return_value=inst), \
              patch.object(p, "_get_account", new_callable=AsyncMock, return_value=acc), \
              patch.object(p, "_update_instance", new_callable=AsyncMock) as mock_update, \
-             patch.object(p, "_get_session", return_value=MagicMock()), \
-             patch("hive.provisioner.aiosqlite.connect", return_value=mock_conn), \
-             patch("hive.provisioner.asyncio.to_thread", new_callable=AsyncMock,
-                   side_effect=Exception("EC2 API timeout")):
+             patch.object(p, "_get_session", return_value=session), \
+             patch("hive.provisioner.aiosqlite.connect", return_value=mock_conn):
 
             with pytest.raises(Exception, match="EC2 API timeout"):
                 await p.start("inst-1")

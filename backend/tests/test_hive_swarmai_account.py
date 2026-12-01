@@ -430,11 +430,13 @@ def test_stop_and_start_never_leave_a_transitional_status(tmp_path, monkeypatch,
 
 
 def test_swarm_out_only_reads_another_accounts_hive(monkeypatch):
+    # swarm_out._make_s3 resolves through hive.accounts.session_for (the purpose decides what
+    # another account's Hive allows); its kept clients are cleared so both purposes resolve
     from core import swarm_out
     seen = []
-    from hive import provisioner
-    monkeypatch.setattr(provisioner.HiveProvisioner, "_get_session",
-                        lambda self, row, region, purpose: seen.append(purpose) or MagicMock())
+    monkeypatch.setattr(ha, "session_for",
+                        lambda row, region, purpose="manage": seen.append(purpose) or MagicMock())
+    monkeypatch.setattr(swarm_out, "_S3_CLIENTS", {})
     swarm_out._s3({"_account": {}, "region": "us-east-1"}, "read")
     swarm_out._s3({"_account": {}, "region": "us-east-1"})
     assert seen == ["read", "manage"]

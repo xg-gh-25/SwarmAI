@@ -54,12 +54,14 @@ API model, botocore 1.44): a public image is used as it is, and the role gets no
 permission; a private one must be this account's, in this region, and the role may pull
 exactly that repository. Anything else is refused before anything is created.
 
-Every boto3 call runs off the event loop (``asyncio.to_thread``); ARNs are built with
+Every boto3 call runs off the event loop (``asyncio.to_thread``; the panel's live state,
+``ElasticHive.status``, on the elastic_probe pool with a kept session); ARNs are built with
 string formatting only.
 """
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import re
@@ -264,9 +266,10 @@ def _host_version() -> str:
 
 
 async def _warm() -> None:
-    """Read this Host's build identity off the event loop (it may run git once)."""
-    from core import build_identity
-    await asyncio.to_thread(build_identity.current)
+    """Read this Host's build identity off the event loop (it may run git once), on the
+    elastic_probe pool: the Elastic Workers panel waits on it, never on the default executor."""
+    from core import build_identity, executors
+    await executors.run_in("elastic_probe", build_identity.current)
 
 
 def configured_image() -> Optional[str]:
@@ -422,17 +425,24 @@ def role_name(region: str) -> str:
 def sdk_missing() -> list[str]:
     """What this machine's AWS SDK does not know of the runtime spec (empty: all of it).
     A field the SDK does not know is refused by it, or with validation off, left out of
-    the request, and the runtime then gets the default size."""
+    the request, and the runtime then gets the default size. Read once per process (the
+    SDK does not change while it runs): reading it builds a botocore session and parses
+    the service model, which the Elastic Workers panel would otherwise pay on every look."""
+    return list(_sdk_missing())
+
+
+@functools.lru_cache(maxsize=1)
+def _sdk_missing() -> tuple[str, ...]:
     from core import aws_account
     try:
         model = aws_account.service_model(ac.CONTROL_SERVICE)
     except Exception:  # noqa: BLE001 — no AgentCore in this SDK at all
-        return list(SDK_FIELDS)
+        return tuple(SDK_FIELDS)
     missing: list[str] = []
     for op in ("CreateAgentRuntime", "UpdateAgentRuntime"):
         members = model.operation_model(op).input_shape.members
         missing += [f for f in SDK_FIELDS if f not in members and f not in missing]
-    return missing
+    return tuple(missing)
 
 
 def _check_sdk() -> None:
@@ -619,6 +629,9 @@ class ElasticHive:
 
     def __init__(self, db_path: Path):
         self.db_path = db_path
+        #: the panel's read sessions and control-plane clients (``_live``), kept per account
+        #: row and connected account (core/carriers/agentcore.LocationSessions)
+        self._sessions = ac.LocationSessions()
 
     async def _conn(self):
         conn = await aiosqlite.connect(str(self.db_path))
@@ -1190,7 +1203,8 @@ class ElasticHive:
         await _warm()
         try:
             image_location(configured_image(), str(account), str(region), _host_version())
-            await asyncio.to_thread(_check_sdk)
+            from core import executors
+            await executors.run_in("elastic_probe", _check_sdk)
         except ElasticRefused as exc:
             return str(exc)
         return None
@@ -1214,7 +1228,8 @@ class ElasticHive:
                 if row is None:
                     continue
             image = live.get("image_version")
-            open_runs = await asyncio.to_thread(ac._active_sessions, row["id"])
+            from core import executors
+            open_runs = await executors.run_in("elastic_probe", ac._active_sessions, row["id"])
             out.append({"id": row["id"], "name": row["name"], "account_ref": row["account_ref"],
                         "region": row["region"], "status": row["status"], "error_message": row.get("error_message"),
                         "runtime_status": live.get("runtime_status"),
@@ -1266,12 +1281,15 @@ class ElasticHive:
         arn = ac.parse_runtime_arn(row.get("runtime_arn"))
         if arn is None:
             return {}
+        # what GET /api/hive/elastic shows on every look: the session kept (LocationSessions,
+        # resolved on elastic_session), the control-plane client kept with it, the read on
+        # the elastic_probe pool; never the default executor
+        from core import executors
         try:
             acct = await self._account(row["account_ref"])
-            from hive.accounts import session_for
-            session = await asyncio.to_thread(session_for, acct, arn["region"], "read")
-            ctl = await asyncio.to_thread(_control, session, arn["region"])
-            rt = await asyncio.to_thread(lambda: ctl.get_agent_runtime(agentRuntimeId=arn["runtime_id"]))
+            session = await self._sessions.session(row["id"], acct, arn["region"], "read")
+            rt = await executors.run_in("elastic_probe", lambda: self._sessions.client(
+                session, ac.CONTROL_SERVICE, arn["region"], 60).get_agent_runtime(agentRuntimeId=arn["runtime_id"]))
         except Exception as exc:  # noqa: BLE001 — shown as not known
             code = ac._error_code(exc)
             if code in ac.NOT_FOUND_CODES:

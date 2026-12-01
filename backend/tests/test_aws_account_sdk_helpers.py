@@ -103,7 +103,11 @@ def test_sdk_missing_returns_every_field_when_the_sdk_has_no_agentcore(monkeypat
         raise UnknownServiceError(service_name=_name, known_service_names="sts")
 
     monkeypatch.setattr(aws_account, "service_model", unknown)
-    assert ep.sdk_missing() == list(ep.SDK_FIELDS)
+    ep._sdk_missing.cache_clear()           # read once per process: read again for this SDK
+    try:
+        assert ep.sdk_missing() == list(ep.SDK_FIELDS)
+    finally:
+        ep._sdk_missing.cache_clear()       # the next reader sees this machine's real SDK
 
 
 def test_sdk_version():

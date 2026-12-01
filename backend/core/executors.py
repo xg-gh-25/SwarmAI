@@ -59,6 +59,10 @@ another, and MUST never touch the default pool the event loop schedules on):
                 elastic round in a Runs refresh (``run_started``: the timeout counts the
                 read, not the wait for a thread)
   elastic_session — core/carriers/agentcore's session resolution, off 'aws_account'
+  elastic_probe — a runtime's readiness for placement and a location's probe, and the
+                Elastic Workers panel's live state (GetAgentRuntime, the session quota)
+  hive_session / hive_lifecycle — hive/provisioner's session resolution, and an EC2
+                Hive's start and stop (EC2 waiters, CloudFront, SSM health checks)
 """
 
 from __future__ import annotations
@@ -214,6 +218,23 @@ _POOL_SPECS: dict[str, int] = {
     "elastic_session": 2,  # core/carriers/agentcore: the boto3 session of a location (an STS
                       # check, ada for a kept account), cached SESSION_CACHE_S. Apart from
                       # 'aws_account', whose two threads a chat spawn's preflight waits on.
+    "elastic_probe": 4,  # core/carriers/agentcore ``_readiness``: GetAgentRuntime, the session
+                      # quota and the open-round count of a runtime, for placement's offers and a
+                      # location's probe; hive/agentcore_provisioner: the Elastic Workers panel's
+                      # live state (GET /api/hive/elastic) and its build and SDK checks. On the
+                      # default executor, with a session and client built per call, one offers
+                      # call took 28 s with one CPU-bound thread, past the dispatch's offers bound.
+                      # Sized to the dispatches placed at once (swarm_out.BATCH_CONCURRENCY), each
+                      # reading the runtime once; apart from elastic_s3 (round reads, round-end
+                      # checks), elastic_start (the starts that follow) and 'nav' (overlay reads).
+    "hive_session": 2,  # hive/provisioner ``_session``: the boto3 session of an EC2 Hive's
+                      # account for every provisioner step (an STS check, ada for a kept account).
+                      # Apart from 'aws_account' (a chat spawn's preflight) and elastic_session.
+    "hive_lifecycle": 4,  # hive/provisioner start and stop: StartInstances / StopInstances and
+                      # their waiters (up to minutes), the CloudFront enable and each SSM health
+                      # check (up to 30 s). A dispatch to a stopped Hive starts it here
+                      # (placement's cold tier, core/hive_idle.wake); never a thread of the
+                      # default executor held for an EC2 wait.
     "hive_auth": 2,   # middleware/hive_auth: the bcrypt check (cost 14, about 1 s) of a
                       # credential not yet in its success cache. A wrong password is never
                       # cached, so a flood of them lands here (the middleware caps how many

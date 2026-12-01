@@ -440,8 +440,12 @@ async def test_offers_ready_and_blocked(world):
         assert (await world.carrier.offers(Needs()))[0].blocked == "at_quota"
     finally:
         so._read_log = lambda: []
+    # another account: not offered. The row changes as an account change changes it, so the
+    # session placement keeps for it is resolved again (agentcore.LocationSessions)
     world.refused_accounts.add("acct1")
-    assert await world.carrier.offers(Needs()) == []        # another account: not offered
+    with sqlite3.connect(world.db) as c:
+        c.execute("UPDATE hive_accounts SET auth_config = '{\"profile\": \"other\"}' WHERE id = 'acct1'")
+    assert await world.carrier.offers(Needs()) == []
 
 
 def test_carrier_capabilities():
@@ -674,9 +678,9 @@ async def test_a_corrections_deadline_records_the_new_rounds_steps_without_short
     given = {}
     real = ac.AgentCoreLocation._invoke
 
-    def spy(self, session, runtime_arn, region, sid, payload, timeout):
+    def spy(self, session, runtime_arn, region, sid, payload, timeout, **kw):
         given["t"] = timeout
-        return real(self, session, runtime_arn, region, sid, payload, timeout)
+        return real(self, session, runtime_arn, region, sid, payload, timeout, **kw)
     monkeypatch.setattr(ac.AgentCoreLocation, "_invoke", spy)
     h = await world.carrier.open_next_round(row, "fix the typo", deadline=d)
     assert h.round == 2
