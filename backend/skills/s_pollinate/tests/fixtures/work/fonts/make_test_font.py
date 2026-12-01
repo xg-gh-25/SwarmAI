@@ -3,8 +3,8 @@
 
 Every printable ASCII letter is a plain filled box of its own width and
 height, so a page drawn with this font looks clearly different from one drawn
-with a fallback font. Needs fontTools (not a SwarmAI dependency; install it
-somewhere temporary to run this once): make_test_font.py OUT.ttf
+with a fallback font. Needs fontTools (a backend dependency):
+make_test_font.py OUT.ttf
 """
 import argparse
 

@@ -59,9 +59,15 @@ moves. The registry lives at `<workspace>/.pollinate/works.json` and stores only
   .pollinate-draft/ while a revision is open: your copy of src/, the only place you edit (gitignored)
   out/              outputs of the current version only, written only by a passing cut (gitignored)
   review/           review evidence of the current version: contact sheet, full frames; also
-                    render/ (render's preview), failed-<id>/ (the last failed cut's outputs) and
+                    render/ (render's preview with its measure.json and checks.json, until the
+                    next render or a passing cut), failed-<id>/ (the last failed cut's outputs
+                    with the checks.json, guard.json and measure.json it was judged by; a
+                    passing cut keeps it, it stays until the next failed cut replaces it) and
                     closed-<time>/ (what close put back) (gitignored)
 ```
+
+The `.versions/` snapshots (also each failed try's) are kept for good; what `review/` holds
+is the rendered pictures, which any version can make again (`render --version`).
 
 - **Where a new work goes.** Under the current project: `Projects/<P>/assets/<slug>/`.
   With no project: `Knowledge/Pollinate/<yyyy-mm-dd>-<slug>/`.
@@ -90,7 +96,7 @@ where `$SKILL_DIR` is this skill's base directory (shown when the skill loads).
 |---|---|
 | `work.py init --dir D --kind K --title T [--style S] [--size 1920x1080]` | Creates the folder, `work.json` and an empty source file, and registers the work |
 | `work.py adopt --dir D --kind K [--src <existing html>]` | Registers an existing work in place; adds missing slide ids; makes v001 (`by: user`). A deck with no `<section>` in its source whose script builds the slides (exports of slide tools, shadow DOM) is adopted as a static copy, below |
-| `work.py open --dir D --scope id,id [--add N] [--remove id,id] [--note "…"] [--shared] [--mine]` | Absorbs hand edits first: if the files on disk differ from the current version, saves them as `vNNN-user` (`by: user`) and uses that as the base; records the open scope. Then copies the source into your draft (`.pollinate-draft/`; the file to edit is printed as `edit`). `--mine`: the edits on disk are yours (made before you opened); they stay in this revision, and open refuses if any falls outside the scope. An edit SwarmAI's write record says an agent made is kept out of the person's version the same way, without `--mine` (§5) |
+| `work.py open --dir D [--scope id,id] [--add N] [--remove id,id] [--note "…"] [--shared] [--mine]` | `--scope` names the slides whose content may change; leave it out when the revision only changes shared files (`--shared`), adds or removes slides. Absorbs hand edits first: if the files on disk differ from the current version, saves them as `vNNN-user` (`by: user`) and uses that as the base; records the open scope. Then copies the source into your draft (`.pollinate-draft/`; the file to edit is printed as `edit`). `--mine`: the edits on disk are yours (made before you opened); they stay in this revision, and open refuses if any falls outside the scope. An edit SwarmAI's write record says an agent made is kept out of the person's version the same way, without `--mine` (§5) |
 | `work.py cut --dir D [--formats html,pdf,png,pptx] [--template T.pptx --keep-head N --base-index I --keep-tail M] [--pptx-pictures \| --pptx-editable] [--reference R] [--override id,id]` | Folds the person's edits to the source since open into your draft → render → measure → craft checks → guard (on your draft) → write a new version; updates `current`, writes the result into the source and removes the draft only if all pass; clears the open scope. A slide the person and you both changed is a conflict (exit 1, nothing written); `--override` only after the person chose your version. A source change an agent session wrote is not folded: `agent_writes`, put back (§5). A cut that fails is stored as `<version>-try<N>` and leaves out/ as it was. Before the first good version there is nothing to open: you write `src/`, and a failed first cut is fixed there and cut again |
 | `work.py render --dir D [--formats …]` | A preview, no new version: renders into `review/render/` (never `out/`, which keeps the current version's outputs) and reports the same checks `cut` runs (`failed_checks`, and `guard` while a revision is open); exit 1 when they fail, as a cut of the same files would. While a revision is open it renders your draft. Refused (exit 2) when the source differs from the current version and no revision is open: open first |
 | `work.py close --dir D` | Drops the open revision: the draft goes; what you put in `src/` for it (edits open kept as yours, `--mine`, and agent writes the record names) is put back as the base version has it (a copy goes to `review/closed-<time>/`); every edit the person made stays (`kept_person`). Open again to start over |
@@ -115,7 +121,8 @@ Fixed outputs in `out/`: `deck.html` (self-contained: CSS, images and fonts inli
 slide visible with JavaScript off), `deck.pdf`, `slides/NN-<id>.png` (NN from 01, in slide
 order, 1× canvas size), `deck.pptx` (each slide's text editable over a text-free picture,
 read from `text-layer/`; one picture per slide with `cut --pptx-pictures`, kinds/deck.md
-§ PPTX export); a poster gives `poster.png` (and `poster@<w>x<h>.png`); a page gives
+§ PPTX export; cut names the fonts it uses that Office lacks in `pptx_fonts_office_lacks`,
+for the delivery, cards/deliver.md); a poster gives `poster.png` (and `poster@<w>x<h>.png`); a page gives
 `page.png`.
 
 The renderer is the Chromium of SwarmAI's pinned browser runtime (the one Feature Map uses:
@@ -126,8 +133,12 @@ the font cache and rewrites them to local files; after that it blocks every netw
 while rendering. The font cache is `$POLLINATE_FONT_CACHE` when that is set, else
 `$SWARM_DATA_DIR/cache/fonts` (`~/.swarm-ai/cache/fonts` when `SWARM_DATA_DIR` is not set).
 `deck.html` inlines only the font faces whose `unicode-range` covers a character the deck
-uses (its source and the stylesheets and scripts it links), so a Chinese deck carries the
-CJK subsets it needs, not all of them. The font files download several at a time and each is
+uses (its source and the stylesheets and scripts it links), and each inlined font file is cut
+to the glyphs the deck draws (fontTools, bundled with SwarmAI; the cuts are cached in the font
+cache's `subsets/`): a 12-slide Chinese deck with Noto Sans SC and Noto Serif SC in four
+weights is about 2.3 MB, not 11.7 MB, and draws the same pixels. Characters a script makes
+up at run time (not written anywhere in the source) may draw in a fallback font. Without
+fontTools the faces are inlined whole. The font files download several at a time and each is
 kept as soon as it is complete, so a first render with many families (CJK needs hundreds of
 files; a line on stderr says how many) that is stopped part way resumes on the next render;
 an error names the file that failed. So keep a design system's font `<link>` in the source.
@@ -148,7 +159,10 @@ look (optional; it reports what `cut` would fail) → `cut` (cards/cut.md); a fa
 **Revise loop** (every round after the first, cards/revise.md):
 
 1. **Open with a declared scope.** Map the person's words to slide ids, then
-   `work.py open --dir D --scope s-7f3a,s-91c0 [--add N] [--remove id] --note "…"`.
+   `work.py open --dir D --scope s-7f3a,s-91c0 [--add N] [--remove id] [--shared] --note "…"`.
+   A look change across the deck (「整体字再大一点」, the footer on every slide) is the
+   shared files (`--shared`), not every slide: the scope names only the slides whose own
+   content changes, so the guard still checks all the others (cards/revise.md).
    This also saves the person's own hand edits as a `-user` version, so your work starts
    from their file, not from your memory of it.
 2. **Edit only that scope, in your draft.** Edit the file `open` printed as `edit`
@@ -192,7 +206,10 @@ With `--shared`, a shared file may change, and it changes how slides outside the
 look although their source did not. `cut` compares each slide's picture (without its
 generated slide numbers) with the base version's and lists those that look different in
 `render_changed` (and a note in `guard.json`); name them in the delivery as changed by the
-shared change. Once the base version carries these pictures (every version cut from now
+shared change. Their source is still guarded: a slide outside the scope whose source your
+draft changed fails the cut, whatever `--shared` allows. So declare a look change as
+`--shared` and the slides whose content changes, never as every slide (`open` notes it in
+`scope_note` when the scope names every slide). Once the base version carries these pictures (every version cut from now
 on), the comparison runs on every cut, so a slide that looks different because the deck
 around it changed (a CSS rule that counts slides) is named too.
 
@@ -234,7 +251,7 @@ complaint:
 | Check | What it measures | The complaint |
 |---|---|---|
 | `font_floor` | the smallest body text is at least a ratio of the canvas size | "the text is too small" |
-| `fill` | how much of the safe area the content covers, and the largest empty rectangle inside it (at most 30 %: a slide whose bottom third is bare fails) | "too empty", "cramped", a half-empty slide |
+| `fill` | what a reader sees: texts, pictures, graphics (a box with nothing in it: a colour block, a bar) and rule lines. How much of the safe area they cover, the largest empty rectangle between them (at most 30 %: a slide whose bottom third is bare fails), and inside each card (a box with a background, border or shadow that holds text or pictures) the largest empty band (at most 40 % of the card's height); a card's own empty inside is empty space, and the finding names the card | "too empty", "cramped", a half-empty slide, half-empty cards |
 | `align` | left and top edges of sibling blocks line up | "not aligned" |
 | `nowrap` | a text marked one-line (`data-nowrap`, `white-space: nowrap`) and a subtitle the markup names (`data-role="subtitle"`, a `subtitle`/`subhead` class) render as one line, on every slide; a title may wrap to two balanced lines (the shorter at least a third of the longer) | "the subtitle must not wrap; check the other slides too" |
 | `density` | words per slide stay under a limit for the canvas | "too much text" |

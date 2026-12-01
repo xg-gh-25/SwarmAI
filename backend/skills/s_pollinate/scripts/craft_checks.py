@@ -33,6 +33,8 @@ removed)::
                  "box", "container", "chars", "color"}],
      "blocks": [{"box", "group"}],
      "images": [{"src", "box", "loaded", "role"?, "fp"?}],
+     "boxes":  [{"box", "text"}],
+     "lines":  [{"box"}],
      "colors": [{"color", "use": "text|fill", "weight"}],
      "layout": "cover" | null}
 
@@ -45,9 +47,10 @@ needs colors and is skipped when a measurement has none. ``layout`` is the
 slide's ``data-layout`` attribute: a slide declared with one of the
 ``sparse_layouts`` names (``cover``, ``chapter``, ``statement``, ``quote`` ...)
 is meant to be sparse, and the fill check skips it. ``line_widths`` and
-``role_guessed`` and ``container_visible`` (the container is a card the reader
-sees, not only a clipping box) per text are additions too; a measure without them (an old
-measure.json) judges a two-line title as balanced and a subtitle as marked.
+``role_guessed`` per text are additions too; a measure without them (an old
+measure.json) judges a two-line title as balanced and a subtitle as marked. ``boxes``
+and ``lines`` (per slide) are additions for the fill check; a measure without them
+judges fill on texts and images only.
 
 How the probe reads the page:
 
@@ -75,6 +78,11 @@ How the probe reads the page:
   least two of them; ``group`` names that parent.
 * *images* are img, svg, canvas and video elements and elements with a CSS
   background image.
+* *boxes* are the areas an element draws of its own that a reader sees: a shadow, a
+  gradient, a border on all four sides, or a background colour that differs from the
+  colour behind it (a card, a panel, a chip, a bar). ``text`` is the start of the text
+  inside, so a finding can name the card. *lines* are the borders of an element bordered on
+  one to three sides (a list's row rules, an accent bar), each as the thin box it draws.
 
 The checks (design section 6) and their thresholds live in ``DEFAULTS``;
 see the comments there for each value and why it was chosen. Besides the
@@ -124,10 +132,13 @@ DEFAULTS: dict[str, Any] = {
     "font_anchor_ratio": {"title": 0.0, "subtitle": 0.2, "body": 0.2,
                           "label": 0.15, "caption": 0.15},
 
-    # fill: two measures of the empty space a reader sees, both over the
-    # safe area, of the content (texts, images that are not a backdrop, and
-    # the cards the texts sit in: a box with a background, border or shadow).
-    # 1) The content bounding box must cover at least fill_min of it. 2) The
+    # fill: the empty space a reader sees. Content is what a reader sees drawn:
+    # texts, images that are not a backdrop, graphics (a box, as the probe
+    # reports them, that holds no text or image: a colour block, a bar, a dot)
+    # and rule lines. A box that holds text or images is a container (a card):
+    # its own empty interior is empty space, so a slide of cards is judged by
+    # what is in them. Two measures over the safe area: 1) The content
+    # bounding box must cover at least fill_min of it. 2) The
     # largest empty rectangle between the content boxes may take at most
     # fill_empty_max of it: a bounding box that spans the width from the top bar down to the
     # middle covers 40 % while the bottom half is bare (a trial deck's slides
@@ -141,6 +152,18 @@ DEFAULTS: dict[str, Any] = {
     # with no content always fails.
     "fill_min": 0.35,
     "fill_empty_max": 0.30,
+    # 3) Inside each container, the largest horizontal band with no content
+    # (between the card's top or bottom edge and its content, or between two
+    # of its items) may take at most fill_card_empty_max of the card's height,
+    # unless it is under fill_card_min_band of the canvas height (a table row's
+    # padding). A band, not an area: a table row or a callout bar has wide
+    # empty stretches between short cells and still reads as full. Calibrated
+    # on fixtures/craft/cards.html: three cards holding only 「卡片/内容」 have
+    # a 76 % band and a trial deck's half-empty cards 70-77 %; a dense card
+    # deck's cards 22-37 %; a zebra table row's padding reaches 31 % of an
+    # 85 px row (26 px, under the floor).
+    "fill_card_empty_max": 0.40,
+    "fill_card_min_band": 0.08,
     # The names cover the sparse slide types of the shipped design systems
     # (cover, chapter, statement, quote, end ...); compared without case.
     "sparse_layouts": ["cover", "section", "chapter", "statement", "quote", "stat",
@@ -420,10 +443,10 @@ PROBE_JS = r"""
     let fontPx = 0, best = -1;
     for (const [fs, c] of sizeChars) { if (c > best) { best = c; fontPx = fs; } }
 
-    let cont = root, contVisible = false;
+    let cont = root;
     for (let e = owner; e && e !== root; e = e.parentElement) {
       const cs = style(e);
-      if (clips(cs) || hasVisibleBox(cs)) { cont = e; contVisible = hasVisibleBox(cs); break; }
+      if (clips(cs) || hasVisibleBox(cs)) { cont = e; break; }
     }
     const cs = style(owner);
     const color = parseColor(cs.color);
@@ -435,7 +458,6 @@ PROBE_JS = r"""
       line_widths: lineBoxes.map((l) => r1((l.right - l.left) / sx)),
       box: rel({left: L, top: T, width: R - L, height: B - T}),
       container: cont === root ? [0, 0, r1(W), r1(H)] : rel(cont.getBoundingClientRect()),
-      container_visible: contVisible,
       chars: chars, color: color,
     });
   }
@@ -534,6 +556,54 @@ PROBE_JS = r"""
     images.push(img);
   }
 
+  // ---- boxes and rule lines: the areas a reader sees drawn ----
+  // A box is an element that draws an area of its own: a shadow, a gradient, a border on all
+  // four sides, or a background colour different from the one behind it (a white card on a
+  // white slide with nothing else is not seen). An element with a background picture is an
+  // image (above). A border on one to three sides is a rule line (a list's row lines, an
+  // accent bar), not an enclosure.
+  const behind = (el) => {
+    for (let e = el; e; e = e.parentElement) {
+      const cs = style(e);
+      const c = parseColor(cs.backgroundColor);
+      if (c) { return c; }
+      if (cs.backgroundImage && cs.backgroundImage !== 'none') { return null; }  // a picture: any colour shows
+      if (e === root) { break; }
+    }
+    return parseColor(style(document.body).backgroundColor) || '#ffffff';
+  };
+  const sideShown = (cs, side) => parseFloat(cs['border' + side + 'Width']) > 0
+    && cs['border' + side + 'Style'] !== 'none' && !!parseColor(cs['border' + side + 'Color']);
+  const SIDES = ['Top', 'Right', 'Bottom', 'Left'];
+  const encloses = (el, cs) => {
+    if (cs.boxShadow && cs.boxShadow !== 'none') { return true; }
+    if (cs.backgroundImage && cs.backgroundImage !== 'none') { return true; }
+    if (SIDES.every((side) => sideShown(cs, side))) { return true; }
+    const bg = parseColor(cs.backgroundColor);
+    return !!bg && bg !== behind(el.parentElement);
+  };
+  const boxes = [], lines = [];
+  for (const el of all) {
+    if (el === root || SKIP_TAGS.has(el.tagName) || el.namespaceURI === SVG_NS || inSvg(el)) { continue; }
+    const cs = style(el);
+    if (isInline(cs) || !visible(el)) { continue; }
+    if (cs.backgroundImage && cs.backgroundImage.includes('url(')) { continue; }
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0.5 || r.height <= 0.5) { continue; }
+    if (encloses(el, cs)) {
+      boxes.push({box: rel(r), text: (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 60)});
+      continue;
+    }
+    for (const side of SIDES) {
+      if (!sideShown(cs, side)) { continue; }
+      const bw = parseFloat(cs['border' + side + 'Width']);
+      const across = side === 'Top' || side === 'Bottom';
+      lines.push({box: rel({left: side === 'Right' ? r.right - bw : r.left,
+                            top: side === 'Bottom' ? r.bottom - bw : r.top,
+                            width: across ? r.width : bw, height: across ? bw : r.height})});
+    }
+  }
+
   const colors = [];
   for (const [k, w] of colorWeight) {
     const [color, use] = k.split('|');
@@ -542,7 +612,8 @@ PROBE_JS = r"""
   colors.sort((a, b) => b.weight - a.weight);
 
   const layout = root.getAttribute('data-layout');
-  return {slide: slideId || 'main', w: r1(W), h: r1(H), texts: texts, blocks: blocks, images: images, colors: colors,
+  return {slide: slideId || 'main', w: r1(W), h: r1(H), texts: texts, blocks: blocks, images: images,
+          boxes: boxes, lines: lines, colors: colors,
           layout: layout ? layout.trim().toLowerCase() : null};
 }
 """
@@ -700,7 +771,6 @@ class _Slide:
                 "font_px": float(t.get("font_px") or 0), "lines": int(t.get("lines") or 1),
                 "nowrap": bool(t.get("nowrap")), "box": box, "container": cont,
                 "chars": chars, "color": t.get("color"), "line_widths": widths or None,
-                "card": cont if t.get("container_visible") is True else None,
             })
         self.blocks = []
         for i, b in enumerate(raw.get("blocks") or []):
@@ -721,6 +791,20 @@ class _Slide:
             self.images.append({"src": str(im.get("src", "")), "box": box, "backdrop": backdrop,
                                 "loaded": im.get("loaded", True) is not False,
                                 "fp": im.get("fp") if isinstance(im.get("fp"), str) else None})
+        # the boxes and rule lines a reader sees; a backdrop-sized box is the slide's own
+        # background, not a card
+        self.boxes, self.lines = [], []
+        for key, dest in (("boxes", self.boxes), ("lines", self.lines)):
+            for i, b in enumerate(raw.get(key) or []):
+                if not isinstance(b, dict):
+                    raise ValueError(f"slide {self.id}: {key}[{i}] must be an object")
+                box = _box(b.get("box"), f"slide {self.id} {key}[{i}].box")
+                if box[2] <= 0 or box[3] <= 0:
+                    continue
+                ix, iy = _inter(box, (0, 0, W, H))
+                if ix * iy >= bg_ratio * W * H:
+                    continue
+                dest.append({"box": box, "text": str(b.get("text") or "")})
         self.colors = [c for c in (raw.get("colors") or [])
                        if isinstance(c, dict) and isinstance(c.get("color"), str)]
         layout = raw.get("layout")
@@ -742,22 +826,26 @@ class _Slide:
         return ([t["box"] for t in self.texts]
                 + [im["box"] for im in self.images if not im["backdrop"]])
 
-    def card_boxes(self):
-        """The visible containers of the texts (a card, a panel: a box with a background,
-        a border or a shadow; the probe's ``container_visible``): a reader sees them as
-        filled space. A box that only clips is not seen, the slide itself and a
-        backdrop-sized box are not cards."""
-        out = []
-        for t in self.texts:
-            c = t["card"]
-            if c is None or c[2] <= 0 or c[3] <= 0:
-                continue
-            ix, iy = _inter(c, (0, 0, self.W, self.H))
-            if ix * iy >= self.cfg["background_area_ratio"] * self.W * self.H:
-                continue
-            if c not in out:
-                out.append(c)
-        return out
+    def seen(self):
+        """What a reader sees drawn, and the cards: ``(content, cards)``.
+
+        ``content`` is every box a reader sees as content: texts, content images, rule
+        lines and graphics (a box holding no text or image). ``cards`` are the boxes that
+        hold some, each as ``(box, its text, the content boxes inside it)``: their own
+        empty interior is empty space. An item is inside a box when its middle lies in the
+        box and it is smaller than the box (an image with a border is one thing)."""
+        items = self.content_boxes() + [ln["box"] for ln in self.lines]
+        seen_ids = {id(it) for it in items}
+        every = items + [b["box"] for b in self.boxes]
+        graphics, cards = [], []
+        for b in self.boxes:
+            B = b["box"]
+            inner = [it for it in every if it is not B and _middle_in(it, B) and _area(it) < 0.98 * _area(B)]
+            if any(id(it) in seen_ids for it in inner):
+                cards.append((B, b["text"], inner))
+            else:
+                graphics.append(B)
+        return items + graphics, cards
 
     def items(self):
         """Texts and content images, each as (label, box, kind)."""
@@ -856,32 +944,78 @@ def _largest_empty(boxes, frame):
     return best
 
 
+def _middle_in(item, box) -> bool:
+    cx, cy = item[0] + item[2] / 2, item[1] + item[3] / 2
+    return box[0] <= cx <= box[0] + box[2] and box[1] <= cy <= box[1] + box[3]
+
+
+def _largest_band(box, inner) -> tuple[float, float]:
+    """The tallest horizontal band of ``box`` that no item of ``inner`` reaches into, as
+    ``(top, height)``: above the first item, between two, or below the last."""
+    top, bottom = box[1], box[1] + box[3]
+    spans = sorted((max(it[1], top), min(it[1] + it[3], bottom)) for it in inner)
+    best, cur = (top, 0.0), top
+    for a, z in spans:
+        if a - cur > best[1]:
+            best = (cur, a - cur)
+        cur = max(cur, z)
+    if bottom - cur > best[1]:
+        best = (cur, bottom - cur)
+    return best
+
+
+CARD_EXAMPLES = 3
+
+
 def _check_fill(sl: _Slide) -> list[dict]:
-    boxes = sl.content_boxes()
     safe = sl.safe
-    if not boxes:
+    content, cards = sl.seen()
+    if not content:
         return [_finding(sl, "fill", "The slide has no content (太空).", _fmt_box(safe))]
     if sl.sparse:
         return []  # the author declared a cover, divider, quote or stat slide
     hint = ("make the content larger or spread it. If it is a cover or divider, mark the "
             "slide data-layout=\"cover\".")
-    boxes = boxes + sl.card_boxes()     # a card the text sits in is filled space too
-    u = _union(boxes)
+    out = []
+    u = _union(content)
     ix, iy = _inter(u, safe)
     ratio = ix * iy / _area(safe)
     if ratio < sl.cfg["fill_min"]:
-        return [_finding(sl, "fill",
-                         f"Content covers {ratio:.0%} of the safe area; at least "
-                         f"{sl.cfg['fill_min']:.0%} is needed. The slide looks too empty "
-                         f"(太空): {hint}", _fmt_box(u))]
-    area, hole = _largest_empty(boxes, safe)
-    share = area / _area(safe)
-    if share > sl.cfg["fill_empty_max"]:
-        return [_finding(sl, "fill",
-                         f"An empty area of {share:.0%} of the safe area has no content (at most "
-                         f"{sl.cfg['fill_empty_max']:.0%}). The slide looks half empty (太空): {hint}",
-                         f"empty {_fmt_box(hole)}")]
-    return []
+        out.append(_finding(sl, "fill",
+                            f"Content covers {ratio:.0%} of the safe area; at least "
+                            f"{sl.cfg['fill_min']:.0%} is needed (a card's empty inside counts as "
+                            f"empty). The slide looks too empty (太空): {hint}", _fmt_box(u)))
+    else:
+        area, hole = _largest_empty(content, safe)
+        share = area / _area(safe)
+        if share > sl.cfg["fill_empty_max"]:
+            out.append(_finding(sl, "fill",
+                                f"An empty area of {share:.0%} of the safe area has no content (at most "
+                                f"{sl.cfg['fill_empty_max']:.0%}; a card's empty inside counts as empty). "
+                                f"The slide looks half empty (太空): {hint}", f"empty {_fmt_box(hole)}"))
+    # each card on its own: one finding for the slide's half-empty cards, naming them
+    limit, floor = sl.cfg["fill_card_empty_max"], sl.cfg["fill_card_min_band"] * sl.H
+    half = []
+    for box, text, inner in cards:
+        band_top, band = _largest_band(box, inner)
+        if band > limit * box[3] and band >= floor:
+            half.append((box, text, band / box[3], band_top, band))
+    if half:
+        n = len(half)
+        named = "; ".join(f"\"{_short(text, 30) or 'no text'}\" {_fmt_box(box)} has an empty band of "
+                          f"{share:.0%} of its height ({band:.0f}px from y={top:.0f})"
+                          for box, text, share, top, band in half[:CARD_EXAMPLES])
+        more = f" (+{n - CARD_EXAMPLES} more)" if n > CARD_EXAMPLES else ""
+        what = "A card is" if n == 1 else f"{n} cards are"
+        f = _finding(sl, "fill",
+                     f"{what} half empty inside: {named}{more}. A card's largest empty band may take "
+                     f"at most {limit:.0%} of its height. Fill the card, make it smaller, or put the "
+                     f"text in fewer cards (太空).",
+                     "card " + "; ".join(_fmt_box(h[0]) for h in half[:CARD_EXAMPLES]) + more)
+        f["count"] = n
+        f["cards"] = [{"box": list(h[0]), "text": h[1], "empty": round(h[2], 3)} for h in half]
+        out.append(f)
+    return out
 
 
 def _check_align(sl: _Slide) -> list[dict]:

@@ -115,7 +115,8 @@ def test_fixed_cut_after_failure_passes(deck, capsys):
     replace_in_slide(d, ids[2], "Charlie changed", "Charlie")
     code, out = _cut(d, capsys)
     assert code == 0 and out["version"] == "v002" and out["current"] == "v002"
-    assert not list((d / "review").glob("failed-*"))
+    # the failed try's outputs stay for review (INSTRUCTIONS § 2), named by the try
+    assert [p.name for p in (d / "review").glob("failed-*")] == ["failed-v002-try1"]
 
 
 def test_user_edit_is_base_and_cannot_be_reverted(deck, capsys):

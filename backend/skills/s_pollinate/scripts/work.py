@@ -26,7 +26,10 @@ Commands (design section 13.2):
           registry entry)
   open    start a revision: when the source on disk differs from the current
           version (the person edited it), store it first as ``<current>-user``;
-          then record the declared scope (``--scope``, ``--add``, ``--remove``)
+          then record the declared scope (``--scope``, ``--add``, ``--remove``,
+          ``--shared``; a look change is ``--shared`` plus only the slides whose
+          content changes, and open adds ``scope_note`` when --shared comes with
+          every slide in the scope, which leaves the guard nothing to check)
           and the chat session running it (SWARM_APP_SESSION_ID, when set; cut
           records it on its version too).
           An edit SwarmAI's write record (below) says an agent session made is
@@ -79,8 +82,10 @@ there is no record, and open and cut behave as without it.
 Every version is a read-only snapshot in ``.versions/<id>/`` (the source,
 checks.json, guard.json, measure.json, and agent-writes/ when cut put back an agent's
 direct write to the source); so is each failed try. After a cut, out/ and review/ hold
-the current version's outputs (a failed cut's go to review/failed-<id>/); ``render``
-writes its preview to review/render/. Both are ignored by git.
+the current version's outputs; a failed cut's go to review/failed-<id>/ with the
+checks.json, guard.json and measure.json it was judged by, and stay there (a passing cut
+keeps them) until the next failed cut replaces them. ``render`` writes its preview, with
+its measure.json and checks.json, to review/render/. Both are ignored by git.
 
 Exit codes: 0 ok, 1 a check or the guard failed, 2 usage or environment error.
 """
@@ -1579,6 +1584,9 @@ def cmd_open(args) -> int:
     _refuse_video(meta)
     if args.add is not None and args.add < 0:
         raise UsageError("--add must be 0 or more")
+    if args.scope is None and not (args.shared or args.add or args.remove):
+        raise UsageError("say what the revision may change: --scope <slide ids> (may be empty), "
+                         "--shared for shared files, --add N or --remove <ids>")
     scope, remove = _parse_ids(args.scope), _parse_ids(args.remove)
     if meta.get("open"):
         op = meta["open"]
@@ -1596,8 +1604,10 @@ def cmd_open(args) -> int:
                 _restore_draft(wdir, meta, op)
                 note += "; the draft was missing and was restored to what the source held at open"
         save_meta(wdir, meta)
-        _print({"open": op, "user_version": None, "changed_by_user": [], "changed_by_agent": [],
-                "edit": str(edit) if edit else None, "note": note})
+        out = {"open": op, "user_version": None, "changed_by_user": [], "changed_by_agent": [],
+               "edit": str(edit) if edit else None, "note": note}
+        _add_scope_note(out, op, meta.get("slides") or [])
+        _print(out)
         return 0
     root, rel, _ = src_layout(wdir, meta)
     # Sections without an id get one on disk here; the hash each had before lets the write
@@ -1711,11 +1721,31 @@ def cmd_open(args) -> int:
         meta["open"]["session"] = _session()
     save_meta(wdir, meta)
     register(wdir, meta)
-    _print({"open": meta["open"], "user_version": user_vid,
-            "changed_by_user": [] if mine else changed,
-            "changed_by_agent": changed if mine else agent_changed,
-            "slides": state["slides"], "edit": str(draft_root(wdir) / rel)})
+    out = {"open": meta["open"], "user_version": user_vid,
+           "changed_by_user": [] if mine else changed,
+           "changed_by_agent": changed if mine else agent_changed,
+           "slides": state["slides"], "edit": str(draft_root(wdir) / rel)}
+    _add_scope_note(out, meta["open"], state["slides"])
+    _print(out)
     return 0
+
+
+def _add_scope_note(out: dict, open_: dict, slides: list) -> None:
+    """A shared change with every slide in the scope leaves the guard nothing to check.
+
+    A look change across the deck (shared.css, the deck's head) is declared as the shared
+    files (``--shared``) and only the slides whose content changes; cut then names the
+    slides it made look different (``render_changed``) and still compares every other
+    slide's source with the base. Declared as every slide, a slide the draft rewrote by
+    mistake in the same revision passes unseen."""
+    scope = set(open_.get("scope") or [])
+    if open_.get("shared") and len(slides) > 1 and set(slides) <= scope:
+        out["scope_note"] = (
+            "--scope names every slide, so the guard checks no slide's source in this revision. "
+            "For a look change across the deck, open with --shared and only the slides whose "
+            "content changes in --scope (none for a pure look change): cut then names the slides "
+            "that look different (render_changed) and still guards every other slide.")
+        print(f"note: {out['scope_note']}", file=sys.stderr)
 
 
 def cmd_close(args) -> int:
@@ -1992,18 +2022,21 @@ def _wants_text_layer(meta: dict, formats: list) -> bool:
             and not (meta.get("pptx") or {}).get("pictures"))
 
 
-def _export_pptx(meta: dict, slides_dir: Path, dest: Path, findings: list, outputs: dict) -> None:
+def _export_pptx(meta: dict, slides_dir: Path, dest: Path, findings: list, outputs: dict) -> list:
     """Run export_pptx.py: editable text over the text-free pictures of the deck's text
     layer (``out/text-layer/``, written by the render), or ``--pictures`` when the work
-    chose the all-picture export."""
+    chose the all-picture export. Returns the fonts the PPTX names that a typical Office
+    install on Windows or macOS lacks (export_pptx ``fonts_office_lacks``), also kept as a
+    warn finding with the exporter's note, so the delivery can say PowerPoint will show
+    other fonts there."""
     script = Path(__file__).resolve().parent / "export_pptx.py"
     if not script.is_file():
         findings.append({"slide": "", "check": "pptx", "level": "warn",
                          "msg": "export_pptx.py is not installed; deck.pptx was not made", "where": ""})
-        return
+        return []
     size = meta["size"]
     cmd = [*_python_argv(), str(script), "--slides", str(slides_dir), "--out", str(dest),
-           "--size", f"{size['w']}x{size['h']}"]
+           "--size", f"{size['w']}x{size['h']}", "--json"]
     opts = meta.get("pptx") or {}
     if opts.get("pictures"):
         cmd += ["--pictures"]
@@ -2020,13 +2053,24 @@ def _export_pptx(meta: dict, slides_dir: Path, dest: Path, findings: list, outpu
     except subprocess.TimeoutExpired:
         findings.append({"slide": "", "check": "pptx", "level": "fail",
                          "msg": "export_pptx.py did not finish in 10 minutes", "where": ""})
-        return
+        return []
     if proc.returncode != 0 or not dest.is_file():
         findings.append({"slide": "", "check": "pptx", "level": "fail",
                          "msg": f"export_pptx.py failed (exit {proc.returncode}): "
                                 f"{(proc.stderr or proc.stdout).strip()[:300]}", "where": ""})
-        return
+        return []
     outputs["pptx"] = work_render.sha256_file(dest)
+    try:
+        result = json.loads(proc.stdout)
+    except ValueError:
+        return []
+    lacking = [f for f in result.get("fonts_office_lacks") or [] if isinstance(f, dict) and f.get("font")]
+    if lacking:
+        note = next((n for n in result.get("notes") or [] if str(n).startswith("fonts Office lacks")), "")
+        findings.append({"slide": "", "check": "pptx", "level": "warn", "msg": note or (
+                            "fonts Office lacks: " + ", ".join(f["font"] for f in lacking)),
+                         "where": "deck.pptx", "fonts_office_lacks": lacking})
+    return lacking
 
 
 def _replace_dir(dest: Path, src: Path) -> None:
@@ -2291,8 +2335,9 @@ def cmd_cut(args) -> int:
         # folded as the person's, so a defect there is never waved through.
         findings = _checks(res, meta, craft, reference, base, state, base_render)
         outputs = res["outputs"]
+        pptx_fonts = []
         if meta["kind"] == "deck" and "pptx" in formats:
-            _export_pptx(meta, tmp / "out" / "slides", tmp / "out" / "deck.pptx", findings, outputs)
+            pptx_fonts = _export_pptx(meta, tmp / "out" / "slides", tmp / "out" / "deck.pptx", findings, outputs)
         # The guard judges the agent's own changes: its draft against the base. The person's
         # changes since open are not the agent's, so they are folded in, never violations.
         g = guard(base, _base_raws(wdir, base), agent_state or state, open_)
@@ -2334,8 +2379,10 @@ def cmd_cut(args) -> int:
             meta["slides"] = state["slides"]
             _replace_dir(wdir / "out", tmp / "out")
             _replace_dir(wdir / "review", tmp / "review")
-            for old in list((wdir / "review").glob("failed-*")) + [wdir / "review" / RENDER_DIR]:
-                shutil.rmtree(old, ignore_errors=True)
+            # The preview was of the draft this cut made a version of. The last failed cut's
+            # outputs stay (review/failed-<try>/, named by its try): a reviewer compares the
+            # try with the version that passed. The next failed cut replaces them.
+            shutil.rmtree(wdir / "review" / RENDER_DIR, ignore_errors=True)
         else:
             review = wdir / "review"
             review.mkdir(exist_ok=True)
@@ -2345,6 +2392,9 @@ def cmd_cut(args) -> int:
             os.replace(tmp / "out", failed)
             if (tmp / "review" / "sheet.jpg").is_file():
                 os.replace(tmp / "review" / "sheet.jpg", failed / "sheet.jpg")
+            # what the try was judged by, next to its pictures (also in .versions/<try>/)
+            for name, data in (("checks.json", checks), ("guard.json", g), ("measure.json", measure)):
+                write_json(failed / name, data)
         save_meta(wdir, meta)
         register(wdir, meta)
         if ok and merged is not None:
@@ -2358,6 +2408,8 @@ def cmd_cut(args) -> int:
            "outputs": str(wdir / "out") if ok else str(wdir / "review" / f"failed-{vid}")}
     if g.get("render_changed"):
         out["render_changed"] = g["render_changed"]
+    if pptx_fonts:
+        out["pptx_fonts_office_lacks"] = pptx_fonts
     if merged is not None:
         out.update({"folded": merged["folded"], "overrode": merged["overrode"]})
     if agents["units"]:
@@ -2420,6 +2472,7 @@ REFERENCE_COPY = ".reference/measure.json"
 # where ``render`` writes its preview (outputs and contact sheet): never out/, which holds
 # the current version's outputs and is written only by a passing cut
 RENDER_DIR = "render"
+RENDER_JUDGED = ("measure.json", "checks.json")
 
 
 def _apply_cut_options(wdir: Path, meta: dict, args) -> None:
@@ -2538,6 +2591,8 @@ def cmd_render(args) -> int:
     # The preview goes to review/render/, never out/: out/ holds the current version's
     # outputs (its PDF, its PPTX), which a preview of a draft must not replace.
     preview = wdir / "review" / RENDER_DIR
+    for name in RENDER_JUDGED:      # a render that stops part way leaves no stale measure
+        (preview / name).unlink(missing_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=".render-tmp-", dir=wdir))
     try:
         for key, data in files.items():
@@ -2554,11 +2609,19 @@ def cmd_render(args) -> int:
         base_render = _BaseRender(wdir, base, meta, craft, formats, tmp / "base")
         # The same checks cut runs, so a draft that renders clean also cuts clean.
         findings = _checks(res, meta, craft, _reference(wdir, meta), base, state, base_render)
+        pptx_fonts = []
         if meta["kind"] == "deck" and "pptx" in formats:
-            _export_pptx(meta, preview / "slides", preview / "deck.pptx", findings, res["outputs"])
+            pptx_fonts = _export_pptx(meta, preview / "slides", preview / "deck.pptx", findings, res["outputs"])
         g = guard(base, _base_raws(wdir, base), state, open_) if open_ else {"ok": True, "violations": [], "notes": []}
         if open_:
             _render_changes(g, base, state, state, open_, res["outputs"], base_render)
+        # The preview keeps what it was judged by, as a version does (a reviewer reads
+        # measure.json); the next render or a passing cut replaces it.
+        write_json(preview / "measure.json",
+                   {"schema": 1, "canvas": meta["size"], "probe": res["probe"], "slides": res["measure"]})
+        write_json(preview / "checks.json",
+                   {"ok": not any(f.get("level") == "fail" for f in findings), "probe": res["probe"],
+                    "formats": formats, "findings": findings})
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     fails = [f for f in findings if f.get("level") == "fail"]
@@ -2566,6 +2629,8 @@ def cmd_render(args) -> int:
            "guard": {"ok": g["ok"], "violations": g["violations"], "notes": g["notes"]}}
     if g.get("render_changed"):
         out["render_changed"] = g["render_changed"]
+    if pptx_fonts:
+        out["pptx_fonts_office_lacks"] = pptx_fonts
     _print(out)
     return 1 if fails or not g["ok"] else 0
 
@@ -2618,7 +2683,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="video only: the earlier film's project folder this one was made from (recorded as derived_from)")
     p = sub.add_parser("open", help="start a revision with a declared scope")
     p.add_argument("--dir", required=True)
-    p.add_argument("--scope", required=True, help="slide ids that may change, comma separated (may be empty)")
+    p.add_argument("--scope", help="slide ids whose content may change, comma separated (may be empty; "
+                                   "optional with --shared, --add or --remove)")
     p.add_argument("--add", type=int, help="how many slides will be added")
     p.add_argument("--remove", help="slide ids that may be deleted, comma separated")
     p.add_argument("--note", help="what this revision does")

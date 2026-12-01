@@ -69,6 +69,11 @@ dependencies = [
     # Video narration: s_motion-video's default Chinese voice (edge-tts, LGPL-3.0, shipped unmodified as
     # replaceable Python files; it reaches Microsoft Edge's read-aloud endpoint, see the skill's NOTICE.md)
     "edge-tts>=7.3.1,<8",
+    # s_pollinate: deck.html carries each inlined font cut to the glyphs the deck draws
+    # (scripts/work_render.py subset_font); fontTools is MIT and pure Python, brotli (MIT) lets
+    # it read and write the woff2 files web fonts come in
+    "fonttools>=4.69,<5",
+    "brotli>=1.2.1",
 ]
 
 [project.optional-dependencies]

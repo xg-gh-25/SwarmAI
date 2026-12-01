@@ -20,16 +20,29 @@ Read `work.json` (the slide order) and the current source. Turn each request int
 | "merge slides 3 and 4" | both ids, plus `--remove` for the one that goes away |
 | "add a slide about pricing after slide 5" | `--add 1` (and the neighbor only if you must change it) |
 | "the subtitle must not wrap; check the other slides too" | every slide that has a subtitle |
-| "change the footer on all slides" (a shared file) | the slides, and `--shared` on `open` |
+| 「整体字再大一点」, "change the footer on all slides" (a look change made in a shared file: `shared.css`, the deck's head) | `--shared` and no slide: `open --dir D --shared` |
+| 「字大一点，再把第 4 页拆成两页」 (a look change and a content change) | `--shared`, plus only the slides whose content changes: `--scope s-4c2e --add 1` |
 | "I adjusted slide 2, have a look" | nothing to change yet: `open` saves their edit; read it, then answer |
 
 If one request could mean two different sets of slides, ask once. Otherwise decide and say it.
 
+**A look change is declared as the shared files, never as every slide.** The scope lists the
+slides whose own content (their section in the source) changes. With `--shared` the shared
+files may change, and the guard still compares the source of every slide outside the scope
+with the base version, so a slide you changed by mistake in the same revision fails the cut.
+`cut` names the slides the shared change made look different (`render_changed`): that is how
+the delivery says which slides changed. Putting every slide in the scope turns the guard off
+for the whole revision (`open` says so in `scope_note`). If a look change needs a slide's
+own markup (a class on its section), that slide's content changes: put it in the scope.
+
 ## 3. Open
 
 ```
-"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/work.py" open --dir D --scope s-7f3a,s-91c0 [--add N] [--remove id,id] --note "what and why"
+"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/work.py" open --dir D --scope s-7f3a,s-91c0 [--add N] [--remove id,id] [--shared] --note "what and why"
 ```
+
+`--scope` may be left out when the revision only changes shared files (`--shared`), adds
+slides (`--add`) or removes them (`--remove`).
 
 If the files on disk differ from the current version, `open` first saves them as a
 `vNNN-user` version and uses it as the base. That is the person's hand edit. Never redo or

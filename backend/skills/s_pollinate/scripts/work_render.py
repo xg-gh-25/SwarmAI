@@ -27,7 +27,8 @@ and its font files are downloaded into the font cache
 (``$POLLINATE_FONT_CACHE``, else ``$SWARM_DATA_DIR/cache/fonts``, else
 ``~/.swarm-ai/cache/fonts``) and rewritten to local files. Only the @font-face
 rules whose unicode-range covers a character of the page are inlined
-(``drop_unused_faces``). Later renders read the cache. The font files are fetched
+(``drop_unused_faces``), and each inlined font file is cut to the glyphs the page draws
+(``subset_font``, fontTools; the whole file without it). Later renders read the cache. The font files are fetched
 concurrently, and each is kept as soon as it is complete, so a render that is
 killed part way (a time cap) leaves its finished files and the next render
 fetches only the rest. Only https URLs on public addresses are fetched. During capture the browser may load nothing but the rendered file
@@ -509,6 +510,8 @@ class Inliner:
         text = _CSS_IMPORT_RE.sub(imp, text)
         if self.points is not None:
             text = drop_unused_faces(text, self.points)
+            if self.fetch:
+                text = _FONT_FACE_RE.sub(lambda m: self._subset_face(m.group(0), base_dir, root), text)
 
         def url(m: re.Match) -> str:
             ref = m.group("u").strip()
@@ -519,6 +522,24 @@ class Inliner:
             return f'url("{self._local_data(ref, base_dir, root)}")'
 
         return _CSS_URL_RE.sub(url, text)
+
+    def _subset_face(self, face: str, base_dir: Path, root: Path) -> str:
+        """One @font-face with its font files inlined, each cut to the glyphs of the page's
+        characters in the face's unicode-range (``subset_font``); a file that cannot be cut
+        is inlined whole."""
+        rng = _UNICODE_RANGE_RE.search(face)
+        ranges = _ranges(rng.group(1)) if rng else []
+        drawn = sorted(set(self.points) | _ALWAYS_DRAWN_POINTS)
+        points = [p for p in drawn if any(lo <= p <= hi for lo, hi in ranges)] if ranges else drawn
+
+        def url(m: re.Match) -> str:
+            ref = m.group("u").strip()
+            if _skip_ref(ref):
+                return m.group(0)
+            uri = (self._remote_file_data(_abs_url(ref)) if _is_remote(ref)
+                   else self._local_data(ref, base_dir, root))
+            return f'url("{_subset_uri(uri, points)}")'
+        return _CSS_URL_RE.sub(url, face)
 
     def stylesheet(self, ref: str, base_dir: Path, root, depth: int = 0):
         """The inlined text of a linked stylesheet, or None when it cannot be read."""
@@ -845,10 +866,21 @@ def _escaped_chars(text: str) -> set:
     return chars
 
 
+# Characters the browser may draw that the page's text does not hold: printable ASCII and
+# the punctuation, list markers, arrows and symbols CSS adds (list-style bullets,
+# text-overflow's ellipsis, quotes, automatic hyphens, counters). A face the page keeps
+# keeps these glyphs too (Inliner._subset_face): with glyph subsetting a missing one would
+# fall back to another font and change the picture. They do not keep a face by themselves.
+_ALWAYS_DRAWN = (set(map(chr, range(0x20, 0x7F))) | set("\u00a0\u00ad\u00b7\u00d7")
+                 | set(map(chr, range(0x2010, 0x2028))) | set("\u2030\u2032\u2033\u2039\u203a\u20ac\u2122")
+                 | set("\u2190\u2191\u2192\u2193\u2212\u25aa\u25ab\u25cf\u25cb\u25e6\u25a0\u25a1\u2713\ufffd"))
+
+
 def used_code_points(src_root: Path, source: Path, text: str) -> list:
-    """The sorted code points of the page's text: its source and the local text files it
-    uses (stylesheets, scripts, SVG), with the characters they write as escapes, plus the
-    digits and separators the renderer writes (slide numbers)."""
+    """The sorted code points the page may draw: the characters of its source and of the
+    local text files it uses (stylesheets, scripts, SVG), with the characters they write as
+    escapes, each in upper and lower case (``text-transform``), and the digits and
+    separators the renderer writes (slide numbers)."""
     chars = set(text) | _escaped_chars(text) | set("0123456789 /")
     for p in local_files_of(src_root, source):
         if p.suffix.lower() in _TEXT_SUFFIXES:
@@ -857,7 +889,111 @@ def used_code_points(src_root: Path, source: Path, text: str) -> list:
             except OSError:
                 continue
             chars |= set(body) | _escaped_chars(body)
-    return sorted(ord(c) for c in chars)
+    cased = set()
+    for c in chars:
+        cased.update(c.upper(), c.lower(), c.title(), c.casefold())
+    return sorted(ord(c) for c in chars | cased)
+
+
+_ALWAYS_DRAWN_POINTS = frozenset(map(ord, _ALWAYS_DRAWN))
+
+
+# ── glyph subsets of the inlined fonts ─────────────────────────────────────
+#
+# A web-font face (one unicode-range slice of a CJK family, say) holds every glyph of its
+# range; a deck draws a few of them. Each inlined font file is cut to the glyphs of the
+# page's characters in its range with fontTools (MIT, bundled with the backend; brotli
+# reads and writes woff2), keeping its format, its layout features, names, hinting and
+# variations, so the page draws the same pixels. The cut is cached in the font cache
+# (``subsets/``), keyed by the font's bytes and the characters kept, so the next render
+# of the same deck pays nothing. Without fontTools (or brotli, for a woff2 file), or for a
+# file it cannot read, the face is inlined whole, as before.
+
+SUBSET_DIR = "subsets"
+# Tables the subsetter drops by default that can draw: embedded bitmaps.
+_KEEP_TABLES = {"EBDT", "EBLC", "EBSC"}
+# Part of every cache key: change it when the options in subset_font change, so a cut made
+# with other options is never served again (fontTools' own version is in the key too).
+SUBSET_OPTIONS_VERSION = "1"
+# A WOFF or WOFF2 file says how large the font is once unpacked (totalSfntSize); one that
+# says more than this is inlined whole, never unpacked here. The largest CJK families are
+# about 30 MB unpacked; a web font slice is well under 1 MB.
+SUBSET_MAX_SFNT = 64 * 1024 * 1024
+# Cost, measured on a 12-slide Chinese deck (Noto Sans SC and Noto Serif SC in four weights,
+# Inter, Space Grotesk: 134 faces, 34 distinct files): the render took 6.1 s before
+# subsetting, 10.9 s with an empty subset cache and 5.7 s with a warm one.
+
+
+def _subset_uri(uri: str, points: list) -> str:
+    """A ``data:`` URI of a font, cut to ``points``; the URI as it is when it cannot be."""
+    head, sep, b64 = uri.partition(";base64,")
+    if not sep or not head.startswith("data:") or not points:
+        return uri
+    try:
+        data = base64.b64decode(b64, validate=True)
+    except ValueError:
+        return uri
+    cut = subset_font(data, points)
+    return data_uri(cut, head[5:]) if cut is not None else uri
+
+
+def subset_font(data: bytes, points: list):
+    """``data`` (a TrueType, OpenType, WOFF or WOFF2 font) with only the glyphs ``points``
+    need, in the same format; None when fontTools is missing, cannot read the font, the
+    font says it unpacks to more than SUBSET_MAX_SFNT, maps none of ``points``, or the cut
+    is not smaller. fontTools also stops unpacking at the size the file declares."""
+    try:
+        import logging
+        import fontTools
+        from fontTools import subset
+        from fontTools.ttLib import TTFont
+    except ImportError:
+        return None
+    if data[:4] in (b"wOFF", b"wOF2") and (
+            len(data) < 20 or int.from_bytes(data[16:20], "big") > SUBSET_MAX_SFNT):
+        return None   # says it unpacks to more than any real font: never unpacked
+    key = hashlib.sha256(data).hexdigest()[:32] + "-" + hashlib.sha256(
+        f"{SUBSET_OPTIONS_VERSION}|{fontTools.version}|{','.join(map(str, points))}".encode("ascii")
+    ).hexdigest()[:16]
+    cache = font_cache_dir() / SUBSET_DIR / key
+    try:
+        return cache.read_bytes()
+    except OSError:
+        pass
+    logging.getLogger("fontTools").setLevel(logging.ERROR)
+    try:
+        font = TTFont(BytesIO(data))
+        flavor = font.flavor
+        cmap = font.getBestCmap() or {}
+        if not any(p in cmap for p in points):
+            return None   # nothing of the page in it: a font with no glyph left may not load
+        opts = subset.Options()
+        opts.layout_features = ["*"]
+        opts.name_IDs = ["*"]
+        opts.name_languages = ["*"]
+        opts.name_legacy = True
+        opts.legacy_kern = True
+        opts.notdef_outline = True
+        opts.drop_tables = [t for t in opts.drop_tables if t not in _KEEP_TABLES]
+        cutter = subset.Subsetter(opts)
+        cutter.populate(unicodes=points)
+        cutter.subset(font)
+        font.flavor = flavor
+        out = BytesIO()
+        font.save(out)
+        cut = out.getvalue()
+    except Exception:  # noqa: BLE001 - any font fontTools cannot cut is inlined whole
+        return None
+    if len(cut) >= len(data):
+        return None
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache.with_name(f".{cache.name}.{os.getpid()}.tmp")
+        tmp.write_bytes(cut)
+        os.replace(tmp, cache)
+    except OSError:
+        pass  # a cache that cannot be written only costs the next render the time
+    return cut
 
 
 # ── capture ────────────────────────────────────────────────────────────────

@@ -150,11 +150,13 @@ def test_the_subtitle_guess_skips_list_and_column_text(page):
     assert _by(lead, "Then a body paragraph")["role"] == "body"
 
 
-def test_cards_fill_the_slide_their_bare_text_does_not(page):
-    """A card (a box with a background) the texts sit in is filled space; the same short
-    texts with no card leave the slide's lower half bare."""
+def test_a_card_does_not_fill_the_slide_its_empty_inside_is_empty(page):
+    """A card (a box with a background) holding one short word is not filled space: the
+    card's empty inside is empty, so the slide fails, and the card is named. The same short
+    texts with no card, or in boxes that only clip, leave the slide's lower half bare too."""
     cards = page.evaluate(cc.PROBE_JS, "s-cards")
-    assert [f for f in cc.evaluate(cards, None) if f["check"] == "fill"] == []
+    found = [f for f in cc.evaluate(cards, None) if f["check"] == "fill"]
+    assert any(f.get("cards") for f in found) and any(not f.get("cards") for f in found), found
     for sid in ("s-bare", "s-clip"):        # a box that only clips is not seen
         m = page.evaluate(cc.PROBE_JS, sid)
         assert [f["check"] for f in cc.evaluate(m, None) if f["check"] == "fill"] == ["fill"], sid

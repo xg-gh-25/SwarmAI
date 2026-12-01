@@ -16,6 +16,10 @@ measured width. Fonts: each run's Latin typeface is the deck's own family (gener
 browser-only families map to fonts Office has), and its East-Asian typeface is the deck's
 CJK family or an Office CJK font, so Chinese never falls back to a Latin font. Text the
 renderer could not turn into a box (gradient text, SVG text, ...) stays in the picture.
+The result names the fonts the text boxes use (``fonts``) and those a typical Office install
+on Windows or macOS lacks (``fonts_office_lacks``: not in Microsoft's Office cloud fonts list,
+``office_fonts.txt``, or a macOS-only family), with a note: PowerPoint shows another font for
+those on a computer that does not have them.
 
 ``--pictures`` gives the all-picture export instead: each page is one picture (the full
 render ``NN-<id>.png``) and has no text box; no text layer is read. Use it for a deck
@@ -222,6 +226,60 @@ CJK_FAMILY_RE = re.compile(
     r"hiragino|heiti|songti|kaiti|fangsong|simsun|simhei|dengxian|mingliu|jhenghei|meiryo|"
     r"yu gothic|yu mincho|ms gothic|ms mincho|malgun|batang|gulim|dotum|source han|wenkai|"
     r"zcool|yozai|smiley sans|lxgw|hanyi|stheiti|stsong|stkaiti)")
+# The fonts Office has on Windows and macOS (Microsoft's cloud fonts list, office_fonts.txt)
+# and the macOS system families a deck may name, which Office on Windows lacks. A font a
+# PPTX names outside both is substituted by PowerPoint on a computer that does not have it
+# installed; the export says which (``office_lacks``).
+OFFICE_FONTS_FILE = Path(__file__).resolve().with_name("office_fonts.txt")
+MACOS_ONLY_FONTS = {
+    "pingfang sc", "pingfang tc", "pingfang hk", "hiragino sans", "hiragino sans gb",
+    "hiragino mincho pron", "hiragino kaku gothic pron", "songti sc", "songti tc", "heiti sc",
+    "heiti tc", "kaiti sc", "stheiti", "stsong", "stkaiti", "helvetica", "helvetica neue",
+    "avenir", "avenir next", "menlo", "monaco", "geneva", "lucida grande", "sf pro",
+    "sf pro display", "sf pro text", "new york", "apple color emoji", "apple sd gothic neo",
+}
+
+
+def office_fonts():
+    """The lower-cased families of office_fonts.txt, or None when it cannot be read."""
+    try:
+        lines = OFFICE_FONTS_FILE.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    return {ln.strip().lower() for ln in lines if ln.strip() and not ln.startswith("#")} or None
+
+
+def office_lacks(fonts):
+    """``[{"font", "missing_on"}]`` for each named font a typical Office install on Windows
+    or macOS lacks: ``missing_on`` is ``["Windows", "macOS"]``, or ``["Windows"]`` for a macOS
+    system family. Theme references (``+mn-lt``) are not font names. None when the list of
+    Office fonts cannot be read: then nothing is known, which is not "every font is missing"."""
+    has = office_fonts()
+    if has is None:
+        return None
+    out = []
+    for name in sorted({f for f in fonts if f and not f.startswith("+")}, key=str.lower):
+        key = name.lower()
+        if key in has:
+            continue
+        out.append({"font": name, "missing_on": ["Windows"] if key in MACOS_ONLY_FONTS else ["Windows", "macOS"]})
+    return out
+
+
+def office_note(lacking: list[dict]) -> str:
+    both = [f["font"] for f in lacking if len(f["missing_on"]) == 2]
+    win = [f["font"] for f in lacking if f["missing_on"] == ["Windows"]]
+    parts = []
+    if both:
+        parts.append(f"{', '.join(both)} {'is' if len(both) == 1 else 'are'} not installed with Office "
+                     f"on Windows or macOS")
+    if win:
+        parts.append(f"{', '.join(win)} {'is' if len(win) == 1 else 'are'} on macOS only")
+    return ("fonts Office lacks: " + "; ".join(parts) + ". PowerPoint shows another font there unless "
+            "the font is installed on that computer (install it there, or cut --pptx-pictures for a "
+            "deck whose look must not change)")
+
+
 KANA_RE = re.compile(r"[\u3040-\u30ff]")
 HANGUL_RE = re.compile(r"[\uac00-\ud7af\u1100-\u11ff]")
 HAN_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U0002fa1f]")
@@ -512,14 +570,14 @@ def layer_notes(pages: list[Page], used: set, notes: list[str]) -> None:
             notes.append(f"page {n} ({page.name}): {len(page.kept)} text block(s) stay in the "
                          f"picture, not editable ({what}{more})")
     if used:
-        notes.append("fonts in the text boxes: " + ", ".join(sorted(used)) + "; PowerPoint "
-                     "shows a font the computer does not have in a font it has")
+        notes.append("fonts in the text boxes: " + ", ".join(sorted(used)))
 
 
 # ---------------------------------------------------------------- no template
 
 
-def build_plain(pages: list[Page], size: tuple[int, int] | None, notes: list[str]):
+def build_plain(pages: list[Page], size: tuple[int, int] | None, notes: list[str],
+                fonts: set | None = None):
     canvas = size or (pages[0].width, pages[0].height)
     sw, sh = slide_emu(*canvas)
     prs = Presentation()
@@ -537,6 +595,8 @@ def build_plain(pages: list[Page], size: tuple[int, int] | None, notes: list[str
             ph._element.getparent().remove(ph._element)
         place_page(slide, page, full, used)
     layer_notes(pages, used, notes)
+    if fonts is not None:
+        fonts.update(used)
     return prs
 
 
@@ -729,7 +789,7 @@ def copy_slide(prs, base, dropped_parts: set, notes: set[str]):
 
 
 def build_templated(pages: list[Page], template: Path, head: int, base_index: int | None,
-                    tail: int, notes: list[str]):
+                    tail: int, notes: list[str], fonts: set | None = None):
     try:
         prs = Presentation(str(template))
     except Exception as exc:  # noqa: BLE001
@@ -775,6 +835,8 @@ def build_templated(pages: list[Page], template: Path, head: int, base_index: in
 
     notes.extend(sorted(copy_notes))
     layer_notes(pages, used, notes)
+    if fonts is not None:
+        fonts.update(used)
     position = {sl.part: i + 1 for i, sl in enumerate(template_slides)}
     for i in kept_idx:
         for rel in template_slides[i].part.rels.values():
@@ -987,6 +1049,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     notes: list[str] = []
+    fonts: set = set()
     try:
         if args.pictures and args.text_layer is not None:
             raise UsageError("--text-layer is not used with --pictures")
@@ -999,7 +1062,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.template is None:
             if any(v is not None for v in template_opts):
                 raise UsageError("--keep-head, --base-index and --keep-tail need --template")
-            prs, area = build_plain(pages, size, notes), None
+            prs, area = build_plain(pages, size, notes, fonts), None
             head = tail = 0
         else:
             if not args.template.is_file():
@@ -1013,7 +1076,7 @@ def main(argv: list[str] | None = None) -> int:
             head = args.keep_head or 0
             tail = args.keep_tail or 0
             prs, area = build_templated(pages, args.template, head, args.base_index,
-                                        tail, notes)
+                                        tail, notes, fonts)
         save_atomic(prs, args.out)
     except UsageError as exc:
         print(f"export_pptx: {exc}", file=sys.stderr)
@@ -1035,7 +1098,12 @@ def main(argv: list[str] | None = None) -> int:
               if args.template else None,
               "mode": "pictures" if args.pictures else "editable",
               "text_blocks": sum(len(p.blocks) for p in pages),
+              "fonts": sorted(fonts, key=str.lower), "fonts_office_lacks": office_lacks(fonts),
               "notes": notes, "problems": problems}
+    if result["fonts_office_lacks"]:
+        notes.append(office_note(result["fonts_office_lacks"]))
+    elif result["fonts_office_lacks"] is None and fonts:
+        notes.append(f"{OFFICE_FONTS_FILE.name} cannot be read, so the fonts Office lacks are not known")
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:

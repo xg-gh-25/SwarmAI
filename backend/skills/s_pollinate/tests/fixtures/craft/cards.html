@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- Fill calibration (craft_checks fill): a dense card deck that must pass and two
+     slides of half-empty cards that must fail. Made for test_craft_fill_boxes.py. -->
+<html lang="zh"><head><meta charset="utf-8"><style>
+body{margin:0;font-family:sans-serif;color:#1d2433}
+section{width:1920px;height:1080px;position:relative;box-sizing:border-box;padding:100px 150px;overflow:hidden;background:#f6f4ef;display:flex;flex-direction:column}
+section[data-slide-id^="s-"]{padding:96px 140px;display:block;background:#fafafa}
+h2{font-size:66px;margin:0 0 44px}
+p,li{font-size:34px;line-height:1.5;margin:0 0 14px}
+.cards{display:flex;gap:40px;flex:1;padding-bottom:10px}.cards>.card{flex:1;padding:44px;background:#fff;border-radius:18px;box-shadow:0 6px 24px rgba(0,0,0,.08);display:flex;flex-direction:column}
+.card h3{font-size:46px;margin:0 0 22px}.card .num{font-size:30px;color:#c44;letter-spacing:.08em;margin-bottom:18px}
+.card .foot{margin-top:auto;font-size:28px;color:#667;border-top:2px solid #ddd;padding-top:18px}
+.g2{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:1fr;gap:34px;flex:1}.g2>.card{padding:40px;background:#e9eef7;border-radius:14px}
+.tl{position:relative;display:flex;justify-content:space-between;margin-top:60px;flex:1}.tl:before{content:'';position:absolute;left:0;right:0;top:28px;height:6px;background:#c44}
+.tl>div{width:22%;position:relative;padding-top:80px}.tl>div:before{content:'';position:absolute;top:10px;left:0;width:40px;height:40px;border-radius:50%;background:#c44}
+.tl h3{font-size:42px;margin:0 0 16px}
+.media{display:flex;gap:60px;flex:1}.media .pic{flex:1.1;background:linear-gradient(135deg,#345,#89a);border-radius:16px}.media .txt{flex:1}
+.quote{flex:1;background:#1d2433;color:#fff;border-radius:20px;padding:80px 100px;display:flex;flex-direction:column;justify-content:center}
+.quote blockquote{font-size:60px;line-height:1.35;margin:0 0 40px}.quote cite{font-size:34px;color:#cbd}
+.two{display:flex;gap:80px}.two ul{flex:1;margin:0;padding-left:40px}
+.chart{display:flex;gap:60px;flex:1}.chart svg{flex:1.3}.chart .txt{flex:1}
+
+section{width:1920px;height:1080px;position:relative;box-sizing:border-box;padding:96px 140px;overflow:hidden;background:#fafafa}
+h2{font-size:64px;margin:0 0 40px}
+p,li{font-size:34px;line-height:1.5;margin:0 0 16px}
+.row{display:flex;gap:40px;height:700px}.row>.card{flex:1;padding:40px;background:#e8ecf4;border-radius:16px}
+.card h3{font-size:44px;margin:0 0 20px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:32px}.grid>.card{padding:36px;background:#fff;box-shadow:0 4px 20px rgba(0,0,0,.1);border-radius:12px}
+.stat{display:flex;gap:40px}.stat>div{flex:1;background:#123;color:#fff;padding:70px 50px;border-radius:16px;text-align:center}
+.stat .n{font-size:140px;font-weight:700;line-height:1.1}.stat .l{font-size:36px}
+table{width:100%;border-collapse:collapse;font-size:34px}td,th{padding:18px 24px;text-align:left}tr:nth-child(even){background:#eef}
+.rules li{list-style:none;border-bottom:2px solid #ccc;padding:18px 0;font-size:36px}
+.split{display:flex;gap:60px;height:780px}.split .panel{flex:1;background:#203040;color:#fff;padding:60px}.split .txt{flex:1}
+.half{display:flex;gap:40px;height:720px}.half>.card{flex:1;padding:40px;background:#e8ecf4;border-radius:16px}
+</style></head><body>
+<section data-slide-id="d-cards"><h2>三个支柱，一个结果</h2><div class="cards">
+<div class="card"><div class="num">01 · 记忆</div><h3>沉淀而不是存储</h3><p>每次对话里有价值的判断，被抽取成整条知识，下一次从这里出发。</p><p>决策、原则和纠正按项目分区，按需召回，不截断。</p><div class="foot">纠正过的错误不再重犯</div></div>
+<div class="card"><div class="num">02 · 守门</div><h3>脚本决定能否交付</h3><p>每个版本先渲染、再测量、再检查，守卫判断有没有越界修改。</p><p>评审只找问题，最多两轮，剩下的写进交付。</p><div class="foot">人的修改永远保留</div></div>
+<div class="card"><div class="num">03 · 交付</div><h3>一段能直接复制的话</h3><p>输出列表、缩略图和每个平台的文案放在一个块里，一次读完。</p><p>发布永远是人的点击，代理从不替人发送。</p><div class="foot">每轮只改约定的页面</div></div>
+</div></section>
+<section data-slide-id="d-grid"><h2>四个指标，每周复算</h2><div class="g2">
+<div class="card"><h3>纠正率</h3><p>一周里被人纠正的会话占比。下降说明需要人的地方变少，口径固定，任何人都能复算。</p></div>
+<div class="card"><h3>重复率</h3><p>纠正里与以前某条相同的占比。纠正过的错误要保持纠正，目标是零，每条都能追到原始会话。</p></div>
+<div class="card"><h3>错误来源</h3><p>每月审计：缺知识、没送到、送到仍错，或已过期。它告诉我们该拉哪根杠杆，而不是笼统地“加强”。</p></div>
+<div class="card"><h3>知识成本</h3><p>新条目的有用率、确定性检查结果和花费一起报告，不单看条目数量，也不以存得多为进步。</p></div>
+</div></section>
+<section data-slide-id="d-media"><h2>读者看到的，才算内容</h2><div class="media"><div class="pic" role="img"></div><div class="txt">
+<p>文字、图片和图形是读者看到的内容。卡片的背景只是一块底色，卡片里空着的部分就是空白。</p><p>所以检查分两层：整页量一次最大的空白区域，每张卡片再量一次自己内部最大的空带。</p><p>失败的消息会点名是哪一张卡片，并给出它的位置，方便一次修好同一个原因。</p><p>封面、章节页和引语页由作者声明，不靠猜。</p></div></div></section>
+<section data-slide-id="d-quote" data-layout="quote"><div class="quote"><blockquote>“人不应该去处理每一个细节；系统应该把细节守住，只在真正需要判断的时候来问人。”</blockquote><cite>— 一位每天用它做 deck 的产品经理</cite></div></section>
+<section data-slide-id="d-chart"><h2>大小的变化</h2><div class="chart"><svg viewBox="0 0 800 600"><rect x="60" y="40" width="160" height="520" fill="#c44"/><rect x="320" y="480" width="160" height="80" fill="#345"/><rect x="580" y="520" width="160" height="40" fill="#89a"/></svg><div class="txt"><p>整份 deck.html 的大小，三种做法对比。</p><p>红色：每个字体子集整块内嵌。</p><p>深色：只内嵌用到的子集，仍是整块。</p><p>浅色：每个字体只保留用到的字形。</p><p>渲染出来的每一页 PNG 和 PDF 都逐像素相同。</p></div></div></section>
+<section data-slide-id="s-stats"><h2>关键数字</h2><div class="stat"><div><div class="n">42%</div><div class="l">纠正率下降</div></div><div><div class="n">0</div><div class="l">重复纠正</div></div><div><div class="n">3.1×</div><div class="l">交付速度</div></div></div><p style="margin-top:48px">数据来自过去四周的真实会话，口径与北极星指标一致，每周一更新，任何人都可复算；方法写在附录里，不依赖人工统计。</p><p>下一步：把同样的口径用到团队的每个项目，并在月度复盘里逐项对照。</p></section>
+<section data-slide-id="s-table"><h2>对比</h2><table><tr><th>项目</th><th>之前</th><th>之后</th></tr><tr><td>单个版本大小</td><td>11.4 MB</td><td>1.2 MB</td></tr><tr><td>失败证据</td><td>被删除</td><td>保留到下一次失败</td></tr><tr><td>全局修改</td><td>守卫为空</td><td>其余页仍受守护</td></tr><tr><td>字体提示</td><td>没有</td><td>交付时说明</td></tr><tr><td>空卡片</td><td>通过</td><td>失败并点名</td></tr><tr><td>渲染结果</td><td>—</td><td>逐像素不变</td></tr><tr><td>依赖</td><td>无</td><td>fontTools</td></tr></table></section>
+<section data-slide-id="s-rules"><h2>五条规则</h2><ul class="rules" style="padding:0"><li>先声明范围，再改草稿，最后切版本。</li><li>人的修改永远保留，冲突交给人决定。</li><li>检查是脚本，模型只找问题。</li><li>评审最多两轮，剩下的写进交付。</li><li>发布永远是人的点击。</li><li>每个版本都能重新渲染。</li><li>失败的尝试不占版本号。</li><li>字体按用到的字裁剪。</li></ul></section>
+<section data-slide-id="s-split"><h2>左右两栏</h2><div class="split"><div class="panel"><h3 style="font-size:48px">问题</h3><p>卡片有背景就算填满，于是只写两个字的卡片也能通过检查。</p><p>读者看到的是一大片空白。</p><p>评审把它列为第一条问题。</p><p>每一版都可能带着空卡片交出去。</p></div><div class="txt"><h3 style="font-size:48px">做法</h3><p>按读者看到的内容判断：文字、图片和图形。</p><p>盒子自己的空内部算空白。</p><p>每张卡片单独量最大的空带。</p><p>整页也量一次，消息点名是哪张卡片。</p></div></div></section>
+<section data-slide-id="s-probe"><h2>三张卡片</h2><div class="row"><div class="card"><h3>卡片</h3><p>内容</p></div><div class="card"><h3>卡片</h3><p>内容</p></div><div class="card"><h3>卡片</h3><p>内容</p></div></div></section>
+<section data-slide-id="s-half"><h2>半空的卡片</h2><div class="half"><div class="card"><h3>记忆</h3><p>每次对话沉淀成可检索的知识。</p></div><div class="card"><h3>守门</h3><p>每个版本先渲染再检查。</p></div><div class="card"><h3>交付</h3><p>人决定发布。</p></div></div></section>
+</body></html>
