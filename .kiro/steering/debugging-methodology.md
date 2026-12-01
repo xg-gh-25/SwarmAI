@@ -11,7 +11,8 @@ Rules for diagnosing issues in this project. Learned from real incidents.
    - Never duplicate path definitions — find the single source of truth
 
 2. **Single source of truth for paths**
-   - `scripts/daemon-lib.sh` owns: BACKEND_BUNDLE_DIR, BACKEND_BINARY, DAEMON_DIR, DAEMON_BINARY, DAEMON_PORT
+   - `scripts/daemon-lib.sh` owns: BACKEND_BUNDLE_DIR, DAEMON_DIR, DAEMON_PORT, and the executable lookups
+     `_swarm_backend_exe` / `_backend_binary` / `_daemon_binary` (SwarmAI-Agent, or python-backend from an older build)
    - `dev.sh` and `prod.sh` source it — never redefine these variables in them
 
 ## Daemon / launchd Issues
