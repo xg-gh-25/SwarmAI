@@ -152,7 +152,8 @@ def test_i1_dispatch_many_needs_a_title_and_sends_one_batch_with_plan_and_wp(dae
     pid = out["plan"]
     assert sp.valid_id(pid) and sp.load(pid)["title"] == "Two fixes"
     assert [p for m, p in _paths(d)].count("/dispatch/batch") == 1
-    assert [p for m, p in _paths(d)].count("/plans") == 2             # written, then shown
+    # this session's plans asked (it has none: no --plan or --new needed), written, then shown
+    assert _paths(d).count(("GET", "/plans")) == 2 and _paths(d).count(("POST", "/plans")) == 1
     [batch] = [b for m, p, b in d["calls"] if p == "/dispatch/batch"]
     assert [(i["plan"], i["wp"]) for i in batch["items"]] == [(pid, "W1"), (pid, "D9")]
     assert batch["session"] == SID and all(i["revision"] == "rev1" for i in batch["items"])
@@ -163,7 +164,7 @@ def test_i1_dispatch_many_needs_a_title_and_sends_one_batch_with_plan_and_wp(dae
     assert all(r["dispatch_id"].startswith("so_") for r in out["results"])
     assert f"plan {pid} · Two fixes · 2 packages" in text
     # the file's own {"title", "items"} names the work too
-    rc, out, _ = _many(d, {"title": "Third", "items": [_item("more")]}, capsys=capsys)
+    rc, out, _ = _many(d, {"title": "Third", "items": [_item("more")]}, "--new", capsys=capsys)
     assert rc == 0 and sp.load(out["plan"])["title"] == "Third"
 
 
@@ -216,7 +217,7 @@ def test_i3_one_bad_item_refuses_the_whole_plan_by_its_index(daemon, capsys):
     rc, out, _ = _many(d, [_item("parser"), _item("vpn", task="REFUSE: it needs the VPN")], "--title", "Spec",
                        capsys=capsys)
     assert rc == 1 and out["index"] == 1 and "VPN" in out["detail"] and "nothing was sent" in out["detail"]
-    assert {p for _m, p in _paths(d)} == {"/spec"} and d["sent"] == []
+    assert set(_paths(d)) == {("GET", "/plans"), ("POST", "/spec")} and d["sent"] == []
     assert not list((swarm_out._state_dir() / "plans").glob("pl_*.json"))
 
 

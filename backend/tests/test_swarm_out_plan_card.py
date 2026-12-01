@@ -354,3 +354,40 @@ def test_a_not_sure_card_whose_log_read_fails_keeps_its_rows_for_the_next_result
     later = time.time() + 3600
     _ids, _runs, plans = index.claim(SID, later, later)
     assert [(p, pairs) for p, _s, pairs in plans] == [(PID, [("W1", D1)])]
+
+
+# ── a single dispatch that adds to a plan ───────────────────────────────────
+
+def test_v10_a_dispatch_with_plan_or_new_draws_the_plan_card_not_a_dispatch_card():
+    _keep(packages=[_pkg("W1"), _pkg("W2"), _pkg("W3", ["W1", "W2"]), _pkg("W4")])
+    _send(D1, plan=PID, wp="W4")
+    one = f"{CLI} dispatch --title t --brain B --task x --acceptance a --execution native --returns commits --revision r"
+    cmd = f"{one} --plan {PID}"
+    out = _dispatched(PID, [{"wp": "W4", "ok": True, "dispatch_id": D1, "index": 0}])
+    events = _drive([_bash("tu1", cmd), _res("tu1", out)])
+    assert [(b["planId"], [s["dispatchId"] for s in b["sent"]]) for b in _plans(events)] == [(PID, [D1])]
+    assert _dispatch_cards(events) == []
+    assert plan_card.watched(f"{one} --new") and not swarm_out_card.dispatch_watched(f"{one} --new")
+    assert plan_card.watched(f"{one} --plan={PID}")
+    # a plain dispatch stays the dispatch card's; a title that quotes "--new" is no flag
+    for plain in (one, f'{CLI} dispatch --title "fix the --new flag" --brain B'):
+        assert swarm_out_card.dispatch_watched(plain) and not plan_card.watched(plain)
+    # a loose dispatch next to a plan's one keeps its own card, however the two are separated
+    for sep in (" ; ", "; ", "\n", " && ", " | "):
+        both = f"{one}{sep}{cmd}"
+        assert swarm_out_card.dispatch_watched(both) and plan_card.watched(both), repr(sep)
+    # a newline inside a quoted argument is part of the word: the flag after it still counts
+    assert plan_card.watched(f'{CLI} dispatch --task "two\nlines" --plan {PID}')
+
+
+def test_v10_a_loose_dispatch_after_a_plans_one_is_carded_from_its_own_answer():
+    _keep(packages=[_pkg("W1"), _pkg("W2"), _pkg("W3", ["W1", "W2"]), _pkg("W4")])
+    plan_call = (f"{CLI} dispatch --title planned --brain B --task x --acceptance a --execution native "
+                 f"--returns commits --revision r --plan {PID}")
+    loose = f"{CLI} dispatch --title loose --brain Lib --hive h2 --task y --acceptance a --execution native --returns answer --revision r"
+    refused = json.dumps({"ok": False, "detail": "Lib's Project Agent changed"})
+    out = _dispatched(PID, [{"wp": "W4", "ok": True, "dispatch_id": D1, "index": 0}]) + "\n" + refused
+    b = swarm_out_card.card(f"{plan_call} ; {loose}", out, time.time(), None, SID)
+    assert b is not None and (b["title"], b["brain"], b["hive"]) == ("loose", "Lib", "h2") and "changed" in b["error"]
+    # alone, a loose dispatch's card reads its first answer as before
+    assert swarm_out_card.card(loose, refused, time.time(), None, SID)["title"] == "loose"

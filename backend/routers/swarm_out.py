@@ -747,10 +747,15 @@ class PlanBody(BaseModel):
     session: Optional[str] = Field(default=None, max_length=80)
     # an existing plan to rewrite (its owner only); none: a new plan
     plan: Optional[str] = Field(default=None, max_length=40)
+    # with ``plan``: the plan's ``rev`` the writer read; refused when it was written since
+    # (core/swarm_out_plans.write ``expect``: the CLI adding a wave to a plan sends it)
+    expect_rev: Optional[int] = Field(default=None, ge=0)
     title: str = Field(min_length=1, max_length=200)
     # a Brain for the packages that name none
     brain: Optional[str] = Field(default=None, max_length=80)
-    packages: list[dict[str, Any]] = Field(min_length=1, max_length=20)
+    # more than a plan holds (core/dispatch_plan.MAX_PACKAGES) is refused by the plan's own
+    # write, in words that say to start a new plan; this only bounds the body
+    packages: list[dict[str, Any]] = Field(min_length=1, max_length=100)
 
 
 @router.post("/plans")
@@ -766,7 +771,7 @@ async def plan_write(body: PlanBody, request: Request) -> dict[str, Any]:
 
     def write() -> dict[str, Any]:
         person = swarm_out._person_of(session) if body.plan is None else None
-        doc = swarm_out_plans.write(session, raw, body.plan, person=person)
+        doc = swarm_out_plans.write(session, raw, body.plan, person=person, expect=body.expect_rev)
         return swarm_out_plans.view(doc, swarm_out._read_log(), swarm_out.snapshot())
     try:
         return {"ok": True, "plan": await asyncio.to_thread(write)}

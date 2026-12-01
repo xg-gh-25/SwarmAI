@@ -536,6 +536,7 @@ def test_the_cli_sends_brain_mode_execution_and_acceptance(monkeypatch):
     seen = []
     monkeypatch.setenv("SWARM_APP_SESSION_ID", "s-abc123")
     monkeypatch.setattr(cli, "_call", lambda m, p, b=None, timeout=120: seen.append((m, p, b, timeout)) or 0)
+    monkeypatch.setattr(cli, "_json", lambda *a, **k: {"plans": []})       # this session answers for no plan
     assert cli.main(["dispatch", "--hive", "h", "--title", "t", "--brain", "Lib", "--task", "x",
                      "--acceptance", "done", "--mode", "code-change", "--execution", "pipeline:bugfix",
                      "--why", "a defect with a repro", "--returns", "commits", "--revision", "abc"]) == 0

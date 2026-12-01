@@ -53,10 +53,19 @@ export const STAGE_TONE_KIND: Record<SwarmOutStage, Tone> = {
 export const END_REASONS: readonly SwarmOutEndReason[] = ['completed', 'turn_limit', 'stopped_by_agent',
   'stopped_by_person', 'crashed', 'carrier_expired', 'hive_stopped', 'lost'];
 
-/** "Ended: completed" for a run whose end is recorded, else null. */
+/** The run was discarded: closed, and why is ``discarded``. The one predicate every
+ *  surface reads for it. */
+export function isDiscarded(r: SwarmOutRun): boolean {
+  return stageOf(r) === 'closed' && r.why === 'discarded';
+}
+
+/** "Ended: completed" for a run whose end is recorded, else null. Null for a discarded
+ *  run too: how its session ended says nothing once it was thrown away (its stage word,
+ *  "Discarded", says what happened), and "completed" under "Discarded" reads as a
+ *  contradiction. */
 export function endWord(t: T, r: SwarmOutRun): string | null {
   const reason = r.end?.reason;
-  if (!reason) return null;
+  if (!reason || isDiscarded(r)) return null;
   return (END_REASONS as readonly string[]).includes(reason)
     ? word(t, `swarmOut.review.end.${reason}`, reason)
     : word(t, 'swarmOut.review.end.other', reason, { reason });

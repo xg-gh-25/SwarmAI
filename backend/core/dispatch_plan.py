@@ -457,7 +457,8 @@ _WORDS = {
         "again_cmd": "(`swarm_out rerun`, or `swarm_out plan dispatch --again <wp> --note-file F`)",
         "open": "still has an open dispatch: accept or discard it first",
         "self": "do it yourself, or leave it out and tell the person",
-        "total": "packages", "rest": "do the rest yourself, or leave it out and tell the person",
+        "total": "packages", "rest": "do the rest yourself, leave it out and tell the person, or start a new "
+                                     "plan for the rest with --new",
     },
 }
 

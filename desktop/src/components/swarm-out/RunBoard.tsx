@@ -12,9 +12,12 @@
  *    border and pill, the station it waits at, and the question itself to answer there,
  *    or "Open card" for what is decided on the run's big card). A question whose session
  *    is none of the listed runs sits at the top.
- *  - Recently done: the runs that settled (or stopped) in the last 72 hours, the latest
- *    started first (the time each row shows), a done plan as one line; older ones are in
- *    the history.
+ *  - Recently done: the pieces of work that ended in the last 72 hours, as one list, the
+ *    latest to end first (runGroups ``done``): a loose run is its done row; a done plan is
+ *    the piece of work across all its waves: of one package, that run's done row; of two
+ *    or more, one row "✓ <plan> · N runs · <end>" that opens in place to its packages'
+ *    lines (RunGroup.DonePlanRow; which ones are open is kept in memory). Older ones are
+ *    in the history.
  * Every card and row names its Brain · Project Agent, where it ran (EC2 or AgentCore and
  * the Hive's name: where.runWhere), its start time and its minutes, each saying what it
  * measures (where.stamp, where.runTime: running, worked and waited on whom). A card
@@ -56,9 +59,9 @@ import { CHIP_COLOR, DISPATCH_STATIONS, dispatchTrack, type ChipKind } from './t
 import { waitingUnasked } from './useSwarmOutActivity';
 import { carrierLabelKey, minutesText, runTime, runWhere, stamp, waitText } from './where';
 import { outcomeOf, personSteps } from './historyStats';
-import { PlanDoneLine, usePlans } from './PlanView';
+import { usePlans } from './PlanView';
 import { boardPieces, stripWp, type BoardPieces } from './runGroups';
-import { AfterAndMark, RunGroupView, WpChip } from './RunGroup';
+import { AfterAndMark, DonePlanRow, Line, RunGroupView, WpChip } from './RunGroup';
 
 const muted = 'text-[var(--color-text-muted)]';
 const dim = 'text-[var(--color-text-dim)]';
@@ -436,6 +439,14 @@ export function RunBoard({ hidden = false, fleet = null, now, compact = false, s
   // the pieces of work (runGroups.boardPieces), from the same split each render
   const pieces = boardPieces({ live, recent, you: youIds, all: every ?? [], plans, asks });
   const openRun = (id: string, order: string[]) => setOpen({ id, order });
+  // the done plans opened in Recently done (in memory, per plan)
+  const [openPlans, setOpenPlans] = useState<Set<string>>(() => new Set());
+  const togglePlan = (id: string) => setOpenPlans((s) => {
+    const n = new Set(s);
+    if (n.has(id)) n.delete(id); else n.add(id);
+    return n;
+  });
+  const doneOrder = pieces.recent.map((x) => x.dispatch_id);
   return (
     <div data-testid="so-run-board" data-scope={scope}>
       {failed && <div className={`text-small mb-2 ${muted}`}>{t('swarmOut.runsUnreadable')}</div>}
@@ -510,14 +521,22 @@ export function RunBoard({ hidden = false, fleet = null, now, compact = false, s
 
       <section className="mt-8" data-testid="so-recent">
         <SectionHead title={t('swarmOut.board.recent')} count={pieces.counts.recent} right={<span className={dim}>{t('swarmOut.board.recentWindow')}</span>} />
-        {/* a done plan is one line: its runs are not listed one by one */}
-        {pieces.donePlans.map((p) => <PlanDoneLine key={p.plan} plan={p} />)}
+        {/* one list of pieces of work, the latest to end first: a run's row, a one-package
+            plan as its run's row, a plan of more as one row that opens to its packages */}
         {loaded && pieces.counts.recent === 0 ? <div className={`text-body ${muted}`}>{t('swarmOut.board.emptyRecent')}</div> : (
-          <div className="flex flex-col divide-y divide-[var(--color-border)]">
-            {pieces.recent.map((r) => (
-              <DoneRow key={r.dispatch_id} r={r} fleet={fleet} now={at} compact={compact} fresh={freshDone.has(r.dispatch_id)}
-                onOpen={() => openRun(r.dispatch_id, pieces.recent.map((x) => x.dispatch_id))} />
-            ))}
+          <div className="flex flex-col divide-y divide-[var(--color-border)]" data-testid="so-recent-list">
+            {pieces.done.map((p) => (p.kind === 'run' ? (
+              <DoneRow key={p.key} r={p.run} fleet={fleet} now={at} compact={compact} fresh={freshDone.has(p.run.dispatch_id)}
+                onOpen={() => openRun(p.run.dispatch_id, doneOrder)} />
+            ) : p.kind === 'line' ? (
+              <div key={p.key} className="py-0.5" data-testid="so-plan-done" data-plan={p.plan.plan}>
+                <Line x={p.item} now={at} onOpen={(r) => openRun(r.dispatch_id, [r.dispatch_id])} />
+              </div>
+            ) : (
+              <DonePlanRow key={p.key} plan={p.plan} lines={p.lines} endAt={p.endAt} now={at}
+                open={openPlans.has(p.plan.plan)} onToggle={() => togglePlan(p.plan.plan)}
+                onOpenRun={(r) => openRun(r.dispatch_id, p.lines.flatMap((x) => (x.run ? [x.run.dispatch_id] : [])))} />
+            )))}
           </div>
         )}
       </section>

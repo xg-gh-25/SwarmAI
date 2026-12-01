@@ -11,9 +11,9 @@ backend builds from the dispatch log (core/swarm_out_card).
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out hives
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out route --task-file <f> [--brain <B>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits [--mode <m>]
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title <t> --brief <one or two sentences> --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits --revision <r> [--hive <name>] [--mode <m>]
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title <the piece of work> --file <JSON list of tasks, or {"title", "items"}>
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <JSON {"title", "packages": [{"wp", "title", "brain", "task", "acceptance", "execution", "returns", "after", ...}]}> [--plan <pl_…>]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title <t> --brief <one or two sentences> --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits --revision <r> [--hive <name>] [--mode <m>] [--plan <pl_…> | --new]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title <the piece of work> --file <JSON list of tasks, or {"title", "items"}> [--plan <pl_…> | --new]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <JSON {"title", "packages": [{"wp", "title", "brain", "task", "acceptance", "execution", "returns", "after", ...}]}> [--plan <pl_…> | --new]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan show [--plan <pl_…>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan dispatch [--plan <pl_…>] W1 W2 … | --again W --note-file <f>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out runs
@@ -49,6 +49,13 @@ module) and why; the daemon refuses what is the person's (protected paths, a thi
 re-send, a discard that would lose something: core/swarm_out_actor). ``read`` prints the
 run's whole result, the Hive's reply included, framed as data. ``dispatch`` refuses
 without a session id: a run must have a session that follows it.
+
+A plan is one piece of work, and it continues across waves (design
+docs/design/2026-11-30-runs-grouped-by-plan.md §4.1): the next wave of the same piece of
+work goes into its plan (``--plan <pl_…>``), a different piece of work into a new one
+(``--new``). A session that answers for a plan (open, or done within
+core/swarm_out_plans.DONE_SHOWN_DAYS) and names neither is refused before anything is sent,
+with those plans listed (``_which_plan``); a session with none needs neither.
 
 Every task goes under a Brain's Project Agent (``General`` = the Runner Agent, for a
 task that belongs to no Brain); its repositories come from the definition. How it runs
@@ -201,12 +208,22 @@ def _refused(detail: str, **more) -> int:
     return 1
 
 
-def _many_packages(specs: list, brain: object) -> "tuple[list[dict], dict | None]":
+def _last_w(wps) -> int:
+    """The highest ``n`` of the ``W<n>`` package ids among *wps* (0 when none)."""
+    import re
+    return max((int(m.group(1)) for w in wps if isinstance(w, str) for m in [re.fullmatch(r"W(\d+)", w)] if m),
+               default=0)
+
+
+def _many_packages(specs: list, brain: object, existing: "list[str] | None" = None) -> "tuple[list[dict], dict | None]":
     """The file's items as a session plan's packages, in its order: each item's task read
     (``task`` or ``task_file``), its ``wp`` the one it gives or the next free ``W<n>``
-    (``n`` its place in the file, from 1), ``base`` a list. Returns (packages, None) or
+    (``n`` its place in the file, from 1, after the highest ``W<n>`` of *existing*: the
+    packages of the plan they are added to), ``base`` a list. Returns (packages, None) or
     ([], the refusal naming the item by its ``index``)."""
-    given = {sp.get("wp") for sp in specs if isinstance(sp, dict) and isinstance(sp.get("wp"), str)}
+    existing = list(existing or [])
+    given = {sp.get("wp") for sp in specs if isinstance(sp, dict) and isinstance(sp.get("wp"), str)} | set(existing)
+    start = _last_w(existing)
     taken: set[str] = set()
     out = []
     for i, sp in enumerate(specs):
@@ -224,8 +241,12 @@ def _many_packages(specs: list, brain: object) -> "tuple[list[dict], dict | None
         pkg = {k: sp[k] for k in _MANY_KEYS if sp.get(k) is not None}
         if not pkg.get("brain") and isinstance(brain, str) and brain:
             pkg["brain"] = brain
+        if pkg.get("wp") in existing:
+            return [], {"index": i, "title": sp.get("title"), "detail": (
+                f"item {i}: {pkg['wp']} is already a package of the plan (a new attempt at it is "
+                f"`plan dispatch --again {pkg['wp']} --note-file F`; a new package needs a new wp)")}
         if not pkg.get("wp"):
-            n = i + 1
+            n = start + i + 1
             while f"W{n}" in given or f"W{n}" in taken:
                 n += 1
             pkg["wp"] = f"W{n}"
@@ -245,18 +266,91 @@ def _plan_text(session: str, pid: str) -> str:
                  if isinstance(p, dict) and p.get("plan") == pid), "")
 
 
+#: what a session that answers for a plan is told when a command names neither --plan nor --new
+_NAME_THE_PLAN = (
+    "this session already answers for the plan(s) listed in `plans`: say which piece of work this is. "
+    "The next wave of the same piece of work (its implementation after a design, the next round of "
+    "fixes, a follow-up) goes into its plan: {how}. A different piece of work starts a new plan: --new. "
+    "A package done again stays `plan dispatch --again <wp>`. Nothing was sent")
+
+
+def _which_plan(args, session: str, how: str) -> "tuple[dict | None, int | None]":
+    """The plan the command's new tasks join (design docs/design/2026-11-30-runs-grouped-by-
+    plan.md §4.1: a plan is the piece of work, and it continues across waves): ``(its view,
+    None)`` with ``--plan`` (read by its id; refused unless this session answers for it),
+    ``(None, None)`` with ``--new`` or when the session answers for no plan that is open or
+    was done within core/swarm_out_plans.DONE_SHOWN_DAYS (what ``GET /plans?session=``
+    lists), else ``(None, 1)``: refused, printed, with those plans listed, before anything
+    is asked or sent. *how*: what this command's ``--plan`` does, for the refusal."""
+    if getattr(args, "plan", None):
+        got = _json("GET", f"/plans?plan={urllib.parse.quote(str(args.plan))}")
+        if got.get("ok") is False:
+            return None, _refused(f"could not read plan {args.plan}: {got.get('detail')}; nothing was sent")
+        view = next((p for p in got.get("plans") or [] if isinstance(p, dict) and p.get("plan") == args.plan), None)
+        if view is None:
+            return None, _refused(f"there is no plan {args.plan} (`plan show` lists this session's); nothing was sent")
+        if view.get("owner") != session:
+            return None, _refused(
+                f"{args.plan} is another session's plan: only the session that answers for it adds to it. Work "
+                "carried on from another session starts a new plan here (--new); nothing was sent")
+        return view, None
+    if getattr(args, "new", False):
+        return None, None
+    got = _json("GET", f"/plans?session={urllib.parse.quote(session)}")
+    if got.get("ok") is False:
+        return None, _refused(f"could not read this session's plans ({got.get('detail')}): name the plan "
+                              "(--plan <id>) or start a new one (--new); nothing was sent")
+    plans = [p for p in got.get("plans") or [] if isinstance(p, dict) and p.get("plan")]
+    if not plans:
+        return None, None
+    return None, _refused(_NAME_THE_PLAN.format(how=how), plans=[
+        {"plan": p.get("plan"), "title": p.get("title"), "state": "done" if p.get("done") else "open"}
+        for p in plans])
+
+
+def _kept(view: dict) -> list[dict]:
+    """A plan's packages as the plan keeps them (its view's package fields, the format's
+    keys only): what a rewrite that adds packages writes back unchanged."""
+    from core import dispatch_plan
+    return [{k: p[k] for k in dispatch_plan.SESSION_KEYS if p.get(k) is not None}
+            for p in view.get("packages") or [] if isinstance(p, dict) and p.get("wp")]
+
+
+def _adding(view: "dict | None") -> dict:
+    """What a write that adds to the plan *view* names: the plan, and the ``rev`` its
+    packages were read at (the write is refused when the plan was written since, so two
+    waves added at once never overwrite each other); nothing for a new plan."""
+    if view is None:
+        return {}
+    return {"plan": view["plan"], "expect_rev": int(view.get("rev") or 0)}
+
+
+def _full(view: dict, adding: int) -> "str | None":
+    """Why *adding* more packages do not fit in the plan *view* (None when they do)."""
+    from core import dispatch_plan
+    have = len(view.get("packages") or [])
+    if have + adding <= dispatch_plan.MAX_PACKAGES:
+        return None
+    return (f"{view.get('plan')} has {have} packages and a plan holds at most {dispatch_plan.MAX_PACKAGES}: "
+            "start a new plan for the rest with --new; nothing was sent")
+
+
 def _dispatch_many(args) -> int:
     """Several tasks of one piece of work in one go (design
     docs/design/2026-11-30-runs-grouped-by-plan.md §4.1): the file's items become the
     packages of ONE session plan titled ``--title`` (or the file's ``{"title", "items"}``;
-    none: refused, nothing sent), checked whole before anything happens (a bad item, or
-    one whose ``spec`` is refused, refuses the whole file and names it by its ``index``),
-    then the plan is written and every package goes out in one ``POST /dispatch/batch``
+    none: refused, nothing sent), or with ``--plan`` new packages of that plan (its title
+    kept, its ``W<n>`` numbering continued: ``_which_plan``; a done plan is open again
+    until they are done), checked whole before anything happens (a bad item, or one whose
+    ``spec`` is refused, refuses the whole file and names it by its ``index``), then the
+    plan is written (a plan added to through the rewrite route: its packages as they are,
+    then the new ones) and every new package goes out in one ``POST /dispatch/batch``
     (core/dispatch_plan.send_specced: one deadline, one Brain package and bundle per
-    repository), each naming the plan and its ``wp``. A package is retried with ``plan
-    dispatch --again``. Prints ``{"ok", "plan", "results": [{index, wp, title, ok,
-    dispatch_id | detail}]}`` in the file's order, then the plan's text DAG. Exit 1 when
-    any item did not go out."""
+    repository), each naming the plan and its ``wp``. A session that answers for a plan
+    names it (``--plan``) or says this is another piece of work (``--new``). A package is
+    retried with ``plan dispatch --again``. Prints ``{"ok", "plan", "results": [{index,
+    wp, title, ok, dispatch_id | detail}]}`` in the file's order, then the plan's text
+    DAG. Exit 1 when any item did not go out."""
     from core import dispatch_plan
     session = _session()
     if session is None:
@@ -272,22 +366,42 @@ def _dispatch_many(args) -> int:
         brain = raw.get("brain")
         raw = raw.get("items")
     title = " ".join(str(title or "").split())
-    if not title:
+    if not title and not args.plan:
         return _refused('dispatch-many needs a title for the piece of work its tasks are (--title, or '
                         '{"title": "...", "items": [...]} in --file): they go out as one plan; nothing was sent')
     if not isinstance(raw, list) or not raw:
         return _refused("--file holds no list of tasks; nothing was sent")
-    packages, bad = _many_packages(raw, brain)
+    how = "dispatch-many --plan <id> adds these tasks to it"
+    view = None
+    if args.plan:
+        # the plan first: its packages number the new ones
+        view, refused = _which_plan(args, session, how)
+        if refused is not None:
+            return refused
+    kept = _kept(view) if view is not None else []
+    if view is not None:
+        title = " ".join(str(view.get("title") or "").split()) or title     # the piece of work's own name
+        full = _full(view, len(raw))
+        if full:
+            return _refused(full, results=[])
+    packages, bad = _many_packages(raw, brain, existing=[c["wp"] for c in kept])
     if bad is not None:
         return _refused(f"{bad['detail']}; the whole plan was refused and nothing was sent",
                         index=bad["index"], results=[])
     try:
-        packages = dispatch_plan.validate({"packages": packages}, session=True)
+        checked = dispatch_plan.validate({"packages": kept + packages}, session=True)
     except dispatch_plan.PlanError as e:
-        where = {"index": e.index, "wp": packages[e.index].get("wp")} if e.index is not None else {}
+        i = e.index - len(kept) if e.index is not None and e.index >= len(kept) else None
+        where = {"index": i, "wp": packages[i].get("wp")} if i is not None else {}
         return _refused(f"{e}; the whole plan was refused and nothing was sent", **where, results=[])
+    packages = checked[len(kept):]
     if len(title) > 120:
         return _refused("the title is longer than 120 characters; nothing was sent")
+    if view is None:
+        # a new plan (the file is checked first: a bad item is refused before anything is asked)
+        _none, refused = _which_plan(args, session, how)
+        if refused is not None:
+            return refused
     specced = dispatch_plan.spec_all(_json, packages, brain_of=lambda c: str(c.get("brain") or ""))
     failed = [(i, g["failure"]) for i, g in enumerate(specced) if "failure" in g]
     if failed:
@@ -296,13 +410,13 @@ def _dispatch_many(args) -> int:
                         "nothing was sent", index=i, wp=packages[i]["wp"],
                         results=[{"index": k, "wp": packages[k]["wp"], **{x: f[x] for x in ("detail", "refused") if x in f}}
                                  for k, f in failed])
-    wrote = _json("POST", "/plans", {"title": title, "packages": packages, "session": session})
+    wrote = _json("POST", "/plans", {"title": title, "packages": checked, "session": session, **_adding(view)})
     if wrote.get("ok") is False:
         return _refused(f"the plan could not be written: {wrote.get('detail')}; nothing was sent")
     pid = str((wrote.get("plan") or {}).get("plan") or "")
     # said before the batch: a call cut off while it waits leaves the plan to continue
     # (`plan show`, `plan dispatch --plan`), never a reason to write it again
-    print(f"plan {pid} written; sending its {len(packages)} package(s) in one batch "
+    print(f"plan {pid} written; sending its {len(packages)} new package(s) in one batch "
           f"(cut off before the result: `plan show --plan {pid}`, never dispatch-many again)",
           file=sys.stderr, flush=True)
     got = dispatch_plan.send_specced(_json, packages, specced, session=session, link={"plan": pid},
@@ -315,6 +429,53 @@ def _dispatch_many(args) -> int:
     if text:
         print("\n" + text)
     return 0 if ok else 1
+
+
+def _dispatch_in_plan(args, session: str, body: dict, view: "dict | None") -> int:
+    """``dispatch`` with ``--plan`` (*view*: the plan it adds a package to, its numbering
+    continued) or ``--new`` (a new plan of this one package, titled as the task): the plan
+    written through ``POST /plans`` (a plan added to: its packages as they are, then this
+    one), then the package sent in one ``/dispatch/batch`` with the revision ``spec``
+    showed (``--revision``: a definition changed since is refused, as for a loose
+    dispatch). Prints ``{"ok", "plan", "dispatched": [{wp, ok, dispatch_id | detail, ...}]}``
+    (``plan dispatch``'s shape, which the plan card reads) then the plan's text DAG."""
+    from core import dispatch_plan
+    kept = _kept(view) if view is not None else []
+    if view is not None:
+        full = _full(view, 1)
+        if full:
+            return _refused(full)
+    pkg = {"wp": f"W{_last_w([c['wp'] for c in kept]) + 1}", "title": args.title, "brain": body["brain"],
+           "task": body["task"], "acceptance": body["acceptance"], "execution": body["execution"],
+           "returns": body["returns"],
+           **{k: v for k, v in (("brief", args.brief), ("why", body.get("why")), ("mode", body.get("mode")),
+                                ("needs_private", body.get("needs_private")), ("hive", args.hive),
+                                ("base", body.get("base"))) if v}}
+    while pkg["wp"] in {c["wp"] for c in kept}:
+        pkg["wp"] = f"W{int(pkg['wp'][1:]) + 1}"
+    try:
+        checked = dispatch_plan.validate({"packages": kept + [pkg]}, session=True)
+    except dispatch_plan.PlanError as e:
+        return _refused(f"{e}; nothing was sent")
+    pkg = checked[-1]
+    title = " ".join(str((view or {}).get("title") or args.title or "").split())
+    wrote = _json("POST", "/plans", {"title": title, "packages": checked, "session": session, **_adding(view)})
+    if wrote.get("ok") is False:
+        return _refused(f"the plan could not be written: {wrote.get('detail')}; nothing was sent")
+    pid = str((wrote.get("plan") or {}).get("plan") or "")
+    print(f"plan {pid} written; sending {pkg['wp']} (cut off before the result: `plan show --plan {pid}`, "
+          "never dispatch it again)", file=sys.stderr, flush=True)
+    specced = [{"body": dispatch_plan._body(pkg, str(pkg["brain"]), ""), "revision": args.revision}]
+    [got] = dispatch_plan.send_specced(_json, [pkg], specced, session=session, link={"plan": pid},
+                                       timeout=DISPATCH_TIMEOUT_S)
+    got.pop("frozen", None)
+    # plan dispatch's shape: the chat draws the plan card from it (core/swarm_out_plan_card)
+    print(json.dumps({"ok": got.get("ok") is True, "plan": pid, "dispatched": [{**got, "index": 0}]},
+                     ensure_ascii=False, indent=2))
+    text = _plan_text(session, pid)
+    if text:
+        print("\n" + text)
+    return 0 if got.get("ok") is True else 1
 
 
 #: the routes whose call may have sent a task when no answer came
@@ -383,6 +544,13 @@ def _plan(args) -> int:
         if not isinstance(raw, dict):
             print(json.dumps({"ok": False, "detail": '--file holds {"title", "packages": [...]}'}))
             return 1
+        if not args.plan:
+            # a new plan: refused while this session answers for one it did not name
+            _view, refused = _which_plan(args, session, (
+                "plan write --plan <id> with the plan's packages and the new ones in the file "
+                "(it rewrites the plan whole; a package that went out keeps its work)"))
+            if refused is not None:
+                return refused
         body = {**{k: raw[k] for k in ("title", "packages", "brain") if k in raw}, "session": session,
                 **({"plan": args.plan} if args.plan else {})}
 
@@ -531,6 +699,14 @@ def _ship(args) -> int:
     return _call("POST", "/ship/reverted", {**body, "commit": args.commit})
 
 
+def _plan_flags(p: argparse.ArgumentParser, plan_help: str) -> None:
+    """``--plan`` / ``--new``, one of them, on a command that sends new tasks."""
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--plan", default=None, help=plan_help)
+    g.add_argument("--new", action="store_true", help="a new plan for a different piece of work (needed when "
+                                                      "this session already answers for a plan)")
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="swarm_out")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -557,12 +733,19 @@ def _parser() -> argparse.ArgumentParser:
                        help="start from this commit instead of HEAD: <ref>, or <repo>=<ref> (repeat per repository)")
         if name == "dispatch":
             d.add_argument("--revision", required=True, help="the revision `spec` showed")
+            _plan_flags(d, "the plan this task adds a package to (its id, pl_…): the next wave of its piece "
+                           "of work")
     pl = sub.add_parser("plan", help="a dispatch plan: the packages, what each waits for, their state")
     pls = pl.add_subparsers(dest="plan_cmd", required=True)
     pw = pls.add_parser("write", help="check and keep a plan (a new one, or --plan's rewritten)")
     pw.add_argument("--file", required=True, help='JSON {"title", "packages": [{"wp", "title", "brain", "task", '
                                                   '"acceptance", "execution", "returns", "after", ...}]}')
-    pw.add_argument("--plan", default=None, help="the plan to rewrite (its id, pl_…)")
+    pwg = pw.add_mutually_exclusive_group()
+    pwg.add_argument("--plan", default=None, help="the plan to rewrite (its id, pl_…): the next wave of its "
+                                                 "piece of work goes in this way, the file holding its packages "
+                                                 "and the new ones")
+    pwg.add_argument("--new", action="store_true", help="a new plan for a different piece of work (needed "
+                                                        "when this session already answers for a plan)")
     ps = pls.add_parser("show", help="the layered text DAG of this session's plans (for you: the chat shows the plan as a card)")
     ps.add_argument("--plan", default=None)
     pd = pls.add_parser("dispatch", help="dispatch packages of a plan, in one batch")
@@ -592,7 +775,9 @@ def _parser() -> argparse.ArgumentParser:
     srv.add_argument("--why", required=True, help="why you reverted it")
     many = sub.add_parser("dispatch-many", help="several tasks of one piece of work at once, as one plan")
     many.add_argument("--title", default=None, help="what the piece of work is (the plan's title); "
-                                                    "required here or in the file")
+                                                    "required here or in the file, unless --plan")
+    _plan_flags(many, "the plan these tasks add packages to (its id, pl_…): the next wave of its piece of "
+                      "work; its title and W numbering continue")
     many.add_argument("--file", required=True, help=(
         "a JSON list of tasks, or {\"title\", \"items\": [...]}: each with title, brief, brain, task or "
         "task_file, acceptance, execution, why, returns [, wp, after, hive, mode, needs_private, base]"))
@@ -1029,6 +1214,12 @@ def main(argv: list[str] | None = None) -> int:
                 "this command has no session id (SWARM_APP_SESSION_ID); run it as one plain "
                 "command in your Bash tool, not from a script or a sub-shell that drops it")}))
             return 1
+        view, refused = _which_plan(args, session, "dispatch --plan <id> adds this task to it")
+        if refused is not None:
+            return refused
+        if view is not None or args.new:
+            return _dispatch_in_plan(args, session, body, view)
+        # a session with no plan: a loose run, as before
         return _call("POST", "/dispatch", {**body, "hive": args.hive, "title": args.title,
                                            "brief": args.brief, "revision": args.revision,
                                            "session": session},

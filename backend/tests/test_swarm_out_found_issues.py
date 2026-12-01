@@ -380,7 +380,9 @@ def test_update_hive_asks_for_this_hosts_version_unless_told(monkeypatch, capsys
     monkeypatch.setattr(cli, "UPDATE_EVERY_S", 0)
     sent = []
     monkeypatch.setattr(cli, "_call", lambda method, path, body=None, **k: sent.append(body) or 0)
-    monkeypatch.setattr(cli, "_fleet_row", lambda name: {"name": "h1", "open_runs": 0, "capable": True})
+    # the fleet row reports the version the update asked for (what update-hive checks it reached)
+    monkeypatch.setattr(cli, "_fleet_row", lambda name: {"name": "h1", "open_runs": 0, "capable": True,
+                                                         "version": (sent[-1] or {}).get("version") if sent else None})
     monkeypatch.setattr(cli, "_hive_id", lambda name: "i1")
     monkeypatch.setattr(cli, "_status_of", lambda name: "running")
     monkeypatch.setattr(cli, "_host_version", lambda: "2.4.0")

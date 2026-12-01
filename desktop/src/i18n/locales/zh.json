@@ -2510,7 +2510,10 @@
       "acceptance": "验收",
       "notSent": "还没派",
       "unreadable": "画不出这份计划的图：{{why}}",
-      "doneLine": "{{title}} · {{count}} 个包 · {{dur}}",
+      "doneLine_one": "{{title}} · {{count}} 单",
+      "doneLine_other": "{{title}} · {{count}} 单",
+      "doneOpen": "展开各单",
+      "doneClose": "收起各单",
       "state": {
         "done": "完成",
         "closed": "关了",

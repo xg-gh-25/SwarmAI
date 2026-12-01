@@ -4,21 +4,29 @@
  *
  * - A run's group is the id written when it was dispatched: its ``plan`` (a session plan)
  *   or its ``parent_run`` (a Swarm Run); a run with neither is a piece of its own. Never
- *   its title, its session or its time.
+ *   its title, its session or its time. A plan is the piece of work: the dispatching agent
+ *   adds each next wave to it (``swarm_out dispatch-many --plan``), so one group gathers
+ *   every wave's runs, and a done plan given new packages is open again.
  * - Groups are built from the run rows. The plan document (GET /plans) only adds what the
  *   rows do not have: the dependencies, the packages not sent, the plan's title, progress
  *   and longest chain. A plan not read, unreadable or another session's leaves its runs in
  *   a group built from them alone: no run disappears because it belongs to a plan.
  * - A package shows its latest run only; earlier attempts are listed on the big card.
- * - A group goes under Running when one of its runs is live or its plan is open; a done
- *   plan is one line in Recently done; a group with neither a live run nor a document has
- *   its runs listed in Recently done as before (the group is not drawn, so none is hidden).
+ * - A group goes under Running when one of its runs is live or its plan is open; a group
+ *   with neither a live run nor a document has its runs listed in Recently done as before
+ *   (the group is not drawn, so none is hidden).
+ * - Recently done (``done``) is one list of pieces of work, the latest to end first
+ *   (``endOf``: a run's end on its Hive, else its settle, else its start; a plan's, the
+ *   latest of its runs', else of its packages' done times, else when it was written): a
+ *   loose run is its done row; a done plan of one package is that run's done row (a line
+ *   with its end when the row is not on the board); a done plan of two packages or more
+ *   is one row that opens in place to its packages' lines (the group's ``line`` items).
  * - Order: a piece with a run that waits on the person first (in the board's own order of
  *   those runs), then the piece that changed last. Counting is in pieces: a group or a
  *   loose run is one, a piece that waits on the person counted once.
  * - The walk (J / K on the big card) is the live runs in the order the board shows them.
  *
- * @exports groupKey, stripWp, boardPieces, groupLine, compareWp, and their types
+ * @exports groupKey, stripWp, boardPieces, groupLine, compareWp, endOf, and their types
  */
 import type { DispatchPlanAttempt, DispatchPlanPackage, DispatchPlanView, SwarmOutAsk, SwarmOutRun } from '../../services/swarmOut';
 import { waitingSince } from './runReview';
@@ -74,12 +82,23 @@ export type Piece =
   | { kind: 'group'; key: string; group: RunGroup }
   | { kind: 'loose'; key: string; run: SwarmOutRun; you: boolean };
 
+export type LineItem = Extract<GroupItem, { kind: 'line' }>;
+
+/** One piece of work in Recently done (see the header); ``endAt``: when it ended (ms). */
+export type DonePiece =
+  /** a loose run, or the one run of a done plan of one package: its done row */
+  | { kind: 'run'; key: string; run: SwarmOutRun; plan: DispatchPlanView | null; endAt: number }
+  /** a done plan of one package whose run's row is not on the board: one line */
+  | { kind: 'line'; key: string; plan: DispatchPlanView; item: LineItem; endAt: number }
+  /** a done plan of two packages or more: one row, open in place to its packages' lines */
+  | { kind: 'plan'; key: string; plan: DispatchPlanView; lines: LineItem[]; endAt: number };
+
 export interface BoardPieces {
   /** under Running, in the board's order */
   running: Piece[];
-  /** plans whose packages are all done: one line each in Recently done */
-  donePlans: DispatchPlanView[];
-  /** the rows of Recently done, as today */
+  /** Recently done: pieces of work, the latest to end first */
+  done: DonePiece[];
+  /** the runs Recently done shows as done rows, in its order (what their big card walks) */
   recent: SwarmOutRun[];
   /** the live runs in the order shown: what J / K walks */
   walk: string[];
@@ -100,6 +119,12 @@ const ms = (iso: string | null | undefined): number => {
 
 function latestFirst(a: SwarmOutRun, b: SwarmOutRun): number {
   return ms(b.sent_at) - ms(a.sent_at);
+}
+
+/** When a run that is done ended (ms): its end on its Hive, else when its session's end
+ *  was recorded, else when it settled, else when it was sent. */
+export function endOf(r: SwarmOutRun): number {
+  return ms(r.result?.ended_at ?? r.end?.at ?? r.settle?.settled?.at ?? r.sent_at);
 }
 
 /** The packages of a plan in dependency order: layer, then package id. */
@@ -163,16 +188,18 @@ export function boardPieces({ live, recent, you, all, plans, asks = [] }: {
   }
   const keys = [...new Set([...rowsOf.keys(), ...docs.keys()])];
   const groups: RunGroup[] = [];
-  const donePlans: DispatchPlanView[] = [];
-  const looseRecent: SwarmOutRun[] = recent.filter((r) => !groupKey(r));
+  const done: DonePiece[] = [];
+  const loneRow = (r: SwarmOutRun): DonePiece => ({ kind: 'run', key: r.dispatch_id, run: r, plan: null, endAt: endOf(r) });
+  done.push(...recent.filter((r) => !groupKey(r)).map(loneRow));
   for (const k of keys) {
     const rows = rowsOf.get(k) ?? [];
     const doc = docs.get(k) ?? null;
     const hasLive = rows.some((r) => liveIds.has(r.dispatch_id));
     if (hasLive || (doc && !doc.done)) groups.push(buildGroup(k, rows, doc, liveIds, you, all, asks));
-    else if (doc) donePlans.push(doc);
-    else looseRecent.push(...rows);           // not drawn as a group: listed as before
+    else if (doc) done.push(donePlan(k, rows, doc, liveIds, you, all, asks));
+    else done.push(...rows.map(loneRow));     // not drawn as a group: listed as before
   }
+  done.sort((a, b) => (b.endAt - a.endAt) || a.key.localeCompare(b.key));
   // pieces under Running: the groups and the loose live runs
   const pieces: Piece[] = [
     ...groups.map((g) => ({ kind: 'group' as const, key: g.key, group: g })),
@@ -215,11 +242,28 @@ export function boardPieces({ live, recent, you, all, plans, asks = [] }: {
   const runningPieces = running.filter((p) => !isYou(p) && liveRuns(p).length > 0);
   const youN = running.filter(isYou).length;
   const follows = runningPieces.filter((p) => liveRuns(p).every((r) => r.needs_person === false)).length;
-  looseRecent.sort(latestFirst);
   return {
-    running, donePlans, recent: looseRecent, walk, places, attempts,
-    counts: { running: running.length, you: youN, follows, others: runningPieces.length - follows, recent: donePlans.length + looseRecent.length },
+    running, done, recent: done.flatMap((p) => (p.kind === 'run' ? [p.run] : [])), walk, places, attempts,
+    counts: { running: running.length, you: youN, follows, others: runningPieces.length - follows, recent: done.length },
   };
+}
+
+/** A done plan as one piece of Recently done (see the header): its packages' lines from
+ *  the group built as for Running (each package's latest run), its end the latest of its
+ *  runs' ends, else of its packages' done times, else when the plan was last written. */
+function donePlan(key: string, rows: SwarmOutRun[], doc: DispatchPlanView, liveIds: Set<string>, you: Set<string>,
+  all: SwarmOutRun[], asks: SwarmOutAsk[]): DonePiece {
+  const g = buildGroup(key, rows, doc, liveIds, you, all, asks);
+  const lines = g.items.filter((x): x is LineItem => x.kind === 'line');
+  const ends = rows.map(endOf).filter((t) => t > 0);
+  const endAt = ends.length ? Math.max(...ends)
+    : Math.max(0, ...doc.packages.map((p) => ms(p.done_at))) || ms(doc.updated_at);
+  if (doc.packages.length === 1 && lines.length === 1) {
+    const [x] = lines;
+    if (x.run && rows.includes(x.run)) return { kind: 'run', key, run: x.run, plan: doc, endAt };
+    return { kind: 'line', key, plan: doc, item: x, endAt };
+  }
+  return { kind: 'plan', key, plan: doc, lines, endAt };
 }
 
 /** The pieces of a group's one line: only what its rail does not show (a package closed,

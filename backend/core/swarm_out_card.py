@@ -95,18 +95,32 @@ def watched(command: Any) -> bool:
 
 def dispatch_watched(command: Any) -> bool:
     """A literal dispatch call: Swarm Out's, or a Swarm Run's child dispatch (its card
-    is core/swarm_run_card's, made through ``cards``)."""
+    is core/swarm_run_card's, made through ``cards``). A ``dispatch`` that names
+    ``--plan`` / ``--new`` sends a plan's package: its card is the plan card's
+    (core/swarm_out_plan_card), never a dispatch card of its own; each dispatch of the
+    command is judged on its own words, so a loose one next to it keeps its card (``card``
+    reads that one's answer and arguments, in either order)."""
     if not isinstance(command, str):
         return False
-    if bool(_DISPATCH_RE.search(_without_heredoc_bodies(command))):
-        return True
+    text = _without_heredoc_bodies(command)
+    if _DISPATCH_RE.search(text):
+        return _loose_dispatch(text) is not None
     from core import swarm_run_card
     return swarm_run_card.watched(command)
 
 
+def _loose_dispatch(command: str) -> "Optional[re.Match[str]]":
+    """The first ``dispatch`` of *command* that is a loose one (not naming ``--plan`` /
+    ``--new``, whose card is the plan card's: core/swarm_out_plan_card)."""
+    from core import swarm_out_plan_card
+    return next((m for m in _DISPATCH_RE.finditer(command)
+                 if not swarm_out_plan_card.names_plan(command[m.end():])), None)
+
+
 def _args(command: str) -> dict[str, str]:
-    """``--brain`` / ``--title`` / ``--hive`` of the dispatch call (for a failure card)."""
-    m = _DISPATCH_RE.search(command)
+    """``--brain`` / ``--title`` / ``--hive`` of the loose dispatch call (for a failure
+    card)."""
+    m = _loose_dispatch(command)
     tail = command[m.end():] if m else ""
     try:
         words = shlex.split(tail, posix=True)
@@ -159,10 +173,12 @@ def _task_of(a: dict[str, str], cwd: Optional[str]) -> Optional[str]:
     return data[:_TASK_MAX].decode("utf-8", "replace").strip() or None
 
 
-def _json_head(output: str) -> Optional[dict]:
+def _json_head(output: str, skip_plan_calls: bool = False) -> Optional[dict]:
     """The first JSON object that starts a line of the call's output: what the CLI
     printed (one object, ``indent=2`` for a reply). Anything the command prints after
-    it (an ``echo``, a stderr line) neither breaks the parse nor replaces it."""
+    it (an ``echo``, a stderr line) neither breaks the parse nor replaces it.
+    *skip_plan_calls*: pass over what a plan call printed (its ``dispatched`` or
+    ``results`` list: the plan card's), for the loose dispatch of the same command."""
     text = output or ""
     dec = json.JSONDecoder()
     for m in re.finditer(r"(?m)^\{", text):
@@ -171,6 +187,8 @@ def _json_head(output: str) -> Optional[dict]:
         except ValueError:
             continue
         if isinstance(v, dict):
+            if skip_plan_calls and (isinstance(v.get("dispatched"), list) or isinstance(v.get("results"), list)):
+                continue
             return v
     return None
 
@@ -280,8 +298,11 @@ def card(command: str, output: str, since: Optional[float] = None, cwd: Optional
     (``session_id``) dispatched after it started, when exactly one fits (its output went
     to a file); otherwise (the Bash tool stopped it at its timeout, or it was sent to the
     background) it may still have gone out: a "not sure" card. A wrong command line
-    (argparse usage) ran nothing: no card."""
-    got = _json_head(output)
+    (argparse usage) ran nothing: no card. In a command that also holds a plan call (a
+    ``dispatch --plan``, ``dispatch-many``), what that call printed is the plan card's:
+    this card reads the loose dispatch's own answer and arguments."""
+    from core import swarm_out_plan_card
+    got = _json_head(output, skip_plan_calls=swarm_out_plan_card.matches(_without_heredoc_bodies(command)))
     if got is None:
         if _USAGE_RE.search(output or ""):
             return None

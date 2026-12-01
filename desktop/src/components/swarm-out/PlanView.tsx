@@ -154,13 +154,3 @@ export function PlanView({ plan, runs, onOpenRun, title }: {
   );
 }
 
-/** A plan whose packages are all done: one line in Recently done. */
-export function PlanDoneLine({ plan }: { plan: DispatchPlanView }) {
-  const { t } = useTranslation();
-  return (
-    <div className={`py-1.5 text-[12.5px] ${muted}`} data-testid="so-plan-done" data-plan={plan.plan}>
-      <span style={{ color: TONE_VAR.ok }}>✓</span>{' '}
-      {t('swarmOut.plan.doneLine', { title: plan.title, count: plan.packages.length, dur: planDuration(plan.longest.seconds) })}
-    </div>
-  );
-}

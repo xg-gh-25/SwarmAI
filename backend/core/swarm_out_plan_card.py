@@ -10,8 +10,9 @@ graph. The packages a call sent get no dispatch card of their own.
 
 Two paths, as for the dispatch card:
 
-1. A literal ``scripts.swarm_out plan write|dispatch`` or ``dispatch-many`` call
-   (``watched``; text inside a heredoc body is not one), through ``cards``. The plan's
+1. A literal ``scripts.swarm_out plan write|dispatch`` or ``dispatch-many`` call, or a
+   ``dispatch`` with ``--plan`` / ``--new`` (``watched``; text inside a heredoc body is
+   not one), through ``cards``. The plan's
    id comes from what the CLI printed (its JSON's ``plan``, the text DAG's head line,
    the ``plan pl_… written`` line ``dispatch-many`` prints before its batch) or the
    command's ``--plan``. What went out comes from the log, never from the text: an item
@@ -54,6 +55,10 @@ from typing import Any, Optional
 
 BLOCK_TYPE = "swarm_out_plan"
 _PLAN_CMD_RE = re.compile(r"scripts[./]swarm_out(?:\.py)?\s+(?:plan\s+(write|dispatch)|dispatch-many)(?![\w-])")
+#: a single ``dispatch``: a plan call when its own arguments name ``--plan`` or ``--new``
+#: (it adds a package to a plan, or writes a one-package plan: scripts/swarm_out
+#: ``_dispatch_in_plan``)
+_ONE_RE = re.compile(r"scripts[./]swarm_out(?:\.py)?\s+dispatch(?![\w-])")
 _HEAD_RE = re.compile(r"(?m)^plan (pl_[0-9a-f]{8}) · ")
 _WRITTEN_RE = re.compile(r"plan (pl_[0-9a-f]{8}) written")
 _DETAIL_MAX = 600
@@ -62,7 +67,8 @@ _NAMED_MAX = 3
 
 
 def watched(command: Any) -> bool:
-    """A literal ``swarm_out plan write|dispatch`` or ``dispatch-many`` call."""
+    """A literal ``swarm_out plan write|dispatch`` or ``dispatch-many`` call, or a
+    ``dispatch`` that names ``--plan`` / ``--new``."""
     if not isinstance(command, str):
         return False
     from core.swarm_out_card import _without_heredoc_bodies
@@ -71,15 +77,54 @@ def watched(command: Any) -> bool:
 
 def matches(text: str) -> bool:
     """``watched`` on a command whose heredoc bodies are already removed."""
-    return bool(_PLAN_CMD_RE.search(text))
+    return _call_of(text) is not None
+
+
+def _call_of(text: str) -> Optional[tuple[Optional[str], int]]:
+    """The plan call in *text*: ``("write" | "dispatch" | None, where its arguments
+    start)`` (None for ``dispatch-many`` and a single ``dispatch`` with ``--plan`` /
+    ``--new``), or None when there is none. The flags are read as the shell splits the
+    call's own words, so a title that quotes "--new" is not one."""
+    m = _PLAN_CMD_RE.search(text)
+    if m:
+        return m.group(1), m.end()
+    for d in _ONE_RE.finditer(text):
+        if names_plan(text[d.end():]):
+            return None, d.end()
+    return None
+
+
+def names_plan(tail: str) -> bool:
+    """Whether the ``dispatch`` whose arguments start *tail* names ``--plan`` or ``--new``
+    among its own words (core/swarm_out_card leaves such a dispatch to the plan card)."""
+    words = _words(tail)
+    return "--new" in words or any(w == "--plan" or w.startswith("--plan=") for w in words)
+
+
+#: what ends a shell command: ``;``, ``&``, ``|`` (and their doubles), an unquoted newline
+_SEPARATOR_CHARS = frozenset(";&|\n")
+
+
+def _words(tail: str) -> list[str]:
+    """The call's own words: *tail* split as the shell does, up to its first separator
+    (``;`` / ``&&`` / ``||`` / ``|`` / ``&``, written with or without spaces, or an
+    unquoted newline: the next line is another command; a quoted one is part of a word)."""
+    lex = shlex.shlex(tail, posix=True, punctuation_chars="();<>|&\n")
+    lex.whitespace = " \t\r"
+    lex.whitespace_split = True
+    try:
+        words = list(lex)
+    except ValueError:
+        words = tail.split()
+    for i, w in enumerate(words):
+        if w and set(w) <= _SEPARATOR_CHARS:
+            return words[:i]
+    return words
 
 
 def _plan_arg(tail: str) -> Optional[str]:
     """The ``--plan`` the call names, up to the first shell separator."""
-    try:
-        words = shlex.split(tail, posix=True)
-    except ValueError:
-        words = tail.split()
+    words = _words(tail)
     for i, w in enumerate(words):
         if w in ("&&", "||", ";", "|"):
             break
@@ -115,18 +160,19 @@ def cards(command: str, output: str, since: Optional[float], session_id: Optiona
     from core import swarm_out, swarm_out_card, swarm_out_dispatch_index as index, swarm_out_plans
     from core.swarm_out_card import _json_head, _sent_at, _without_heredoc_bodies
     text = _without_heredoc_bodies(command or "")
-    m = _PLAN_CMD_RE.search(text)
-    if not m or not session_id or swarm_out_card._USAGE_RE.search(output or ""):
+    call = _call_of(text)
+    if not call or not session_id or swarm_out_card._USAGE_RE.search(output or ""):
         return []
+    kind, at = call
     got = _json_head(output)
-    pid = _plan_id(got, output, text[m.end():])
+    pid = _plan_id(got, output, text[at:])
     if pid is None:
         return []
     doc = swarm_out_plans.load(pid)
-    if m.group(1) == "write":
+    if kind == "write":
         if (got is not None and got.get("ok") is False) or doc is None or swarm_out_plans.owner(doc) != session_id:
             return []
-        did = "rewrote" if _plan_arg(text[m.end():]) else "wrote"
+        did = "rewrote" if _plan_arg(text[at:]) else "wrote"
         return [_block(doc, did, [], [], swarm_out._read_log())]
     items = None
     if got is not None:

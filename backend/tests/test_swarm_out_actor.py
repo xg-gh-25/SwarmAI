@@ -398,6 +398,7 @@ def test_the_cli_does_not_dispatch_without_a_session(monkeypatch, capsys):
                    "--returns", "answer", "--title", "t", "--revision", "r"])
     assert rc == 1 and calls == [] and "no session id" in capsys.readouterr().out
     monkeypatch.setenv("SWARM_APP_SESSION_ID", "s-abc123")
+    monkeypatch.setattr(cli, "_json", lambda *a, **k: {"plans": []})       # this session answers for no plan
     assert cli.main(["dispatch", "--task", "x", "--brain", "B", "--acceptance", "a", "--execution", "native",
                      "--returns", "answer", "--title", "t", "--revision", "r"]) == 0
     assert calls[-1][2]["session"] == "s-abc123"

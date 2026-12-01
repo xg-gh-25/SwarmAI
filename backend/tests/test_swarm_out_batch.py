@@ -257,7 +257,7 @@ def test_dispatch_many_sends_one_batch_and_exits_1_on_a_failed_item(tmp_path, mo
             {"index": 1, "ok": False, "status": 400, "detail": "Lib's Project Agent changed"}]}).encode())
     monkeypatch.setattr(cli.urllib.request, "urlopen", urlopen)
     monkeypatch.setenv("SWARM_APP_SESSION_ID", SID)
-    rc = cli.main(["dispatch-many", "--title", "t", "--file", str(f)])
+    rc = cli.main(["dispatch-many", "--title", "t", "--new", "--file", str(f)])
     head, _sep, text = capsys.readouterr().out.partition("\n\n")
     out = json.loads(head)
     assert rc == 1
@@ -275,7 +275,7 @@ def test_dispatch_many_sends_one_batch_and_exits_1_on_a_failed_item(tmp_path, mo
     calls.clear()
     f.write_text(json.dumps(specs + [{"title": "c", "brain": "Lib", "task_file": str(tmp_path / "missing.md"),
                                       "acceptance": "ok", "execution": "native", "returns": "answer"}]))
-    assert cli.main(["dispatch-many", "--title", "t", "--file", str(f)]) == 1
+    assert cli.main(["dispatch-many", "--title", "t", "--new", "--file", str(f)]) == 1
     out = json.loads(capsys.readouterr().out)
     assert out["index"] == 2 and "missing.md" in out["detail"] and calls == []
 

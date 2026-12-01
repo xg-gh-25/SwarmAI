@@ -285,12 +285,13 @@ describe('the card, the walk and the sections', () => {
     expect(screen.getByTestId('swarm-out-review-title').textContent).toContain('docs');
   });
 
-  it('has no separate plan section, and a done plan is one line in Recently done', async () => {
+  it('has no separate plan section, and a done plan of one package is its run\'s row in Recently done', async () => {
     plansFn.mockResolvedValue([plan('pl_00000001', [pkg('W1', { state: 'done', dispatch_id: 'd1' })], { done: true })]);
     board([run('d1', 'accepted', { plan: 'pl_00000001', wp: 'W1' })]);
-    expect(await screen.findByTestId('so-plan-done')).toBeTruthy();
+    await waitFor(() => expect(plansFn).toHaveBeenCalled());
+    expect(await screen.findAllByTestId('so-done-row')).toHaveLength(1);
     expect(screen.queryByTestId('so-plans')).toBeNull();
-    expect(screen.queryAllByTestId('so-done-row')).toHaveLength(0);
+    expect(screen.queryByTestId('so-plan-done-row')).toBeNull();
     expect(screen.queryAllByTestId('so-group')).toHaveLength(0);
   });
 

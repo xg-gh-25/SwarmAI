@@ -21,13 +21,15 @@
  *    folded whole (its head, its line and the plan's DAG, PlanGraph: the drawing a chat's
  *    plan card has, design docs/design/2026-11-30-plan-dag-in-chat.md §4.8); the fold is
  *    kept per group.
+ *  - A done plan of two packages or more is not a group: Recently done draws it as one
+ *    row (``DonePlanRow``) that opens in place to the same lines (``Line``).
  */
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { swarmOutService, type SwarmOutRun } from '../../services/swarmOut';
+import { swarmOutService, type DispatchPlanView, type SwarmOutRun } from '../../services/swarmOut';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { planDuration } from './PlanView';
-import { ago, stageLabel, stageOf } from './runReview';
+import { ago, clock, stageLabel, stageOf } from './runReview';
 import { groupLine, type GroupItem, type RunGroup } from './runGroups';
 import { TONE_VAR } from './tone';
 import { minutesText } from './where';
@@ -93,7 +95,9 @@ export function AfterAndMark({ after, early, closedLater }: { after?: string[]; 
   );
 }
 
-function Line({ x, now, onOpen }: { x: Extract<GroupItem, { kind: 'line' }>; now: number; onOpen: (r: SwarmOutRun) => void }) {
+/** A package that went out and is not live: done, closed, or sent with no row here; a
+ *  click opens its big card when its row is in the answer. */
+export function Line({ x, now, onOpen }: { x: Extract<GroupItem, { kind: 'line' }>; now: number; onOpen: (r: SwarmOutRun) => void }) {
   const { t } = useTranslation();
   const r = x.run;
   const right = x.mark === 'ok'
@@ -116,6 +120,35 @@ function Line({ x, now, onOpen }: { x: Extract<GroupItem, { kind: 'line' }>; now
       <span className="truncate text-[var(--color-text-secondary)]" title={x.title}>{x.title}</span>
       <AfterAndMark after={x.pkg?.after} early={x.pkg?.early} closedLater={x.pkg?.closed_later} />
       <span className={`ml-auto pl-2 whitespace-nowrap tabular-nums ${dim}`}>{right}</span>
+    </div>
+  );
+}
+
+/** A done plan of two packages or more in Recently done (runGroups ``done``): one muted
+ *  row, "✓ <title> · N runs · <end>", a button that opens in place to its packages' lines
+ *  (each opens its big card). Whether it is open is the caller's (in memory, per plan). */
+export function DonePlanRow({ plan, lines, endAt, now, open, onToggle, onOpenRun }: {
+  plan: DispatchPlanView; lines: Extract<GroupItem, { kind: 'line' }>[]; endAt: number; now: number;
+  open: boolean; onToggle: () => void; onOpenRun: (r: SwarmOutRun) => void;
+}) {
+  const { t } = useTranslation();
+  const end = endAt > 0 ? clock(new Date(endAt).toISOString(), now) : '';
+  const text = t('swarmOut.plan.doneLine', { title: plan.title, count: plan.packages.length });
+  return (
+    <div data-testid="so-plan-done" data-plan={plan.plan} data-open={open || undefined}>
+      <button type="button" aria-expanded={open} onClick={onToggle} title={t(open ? 'swarmOut.plan.doneClose' : 'swarmOut.plan.doneOpen')}
+        className={`w-full flex items-center gap-2 px-2.5 py-2 -mx-2.5 rounded-lg text-left text-[12.5px] min-w-0 cursor-pointer hover:bg-[var(--color-hover)] ${muted}`}
+        data-testid="so-plan-done-row">
+        <span aria-hidden className="w-2.5 font-bold flex-none" style={{ color: TONE_VAR.ok }}>✓</span>
+        <span className="truncate text-[var(--color-text-secondary)]" data-testid="so-plan-done-text">{text}</span>
+        {end && <span className={`whitespace-nowrap tabular-nums ${dim}`} data-testid="so-plan-done-end">· {end}</span>}
+        <span aria-hidden className={`ml-auto pl-2 flex-none ${dim}`}>{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <div className="pl-5 pb-1" data-testid="so-plan-done-lines">
+          {lines.map((x) => <Line key={x.wp} x={x} now={now} onOpen={onOpenRun} />)}
+        </div>
+      )}
     </div>
   );
 }

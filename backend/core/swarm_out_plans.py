@@ -8,7 +8,8 @@ nothing; its picture (``view``) is computed from the plan, the dispatch log and 
 snapshot every time it is read.
 
 - Files: ``state/swarm-out/plans/<plan>.json`` (the plan: id, title, the session that wrote
-  it, the person it is, its packages, when each package's task last changed) and
+  it, the person it is, its packages, when each package's task last changed, ``rev``: how
+  many times it was written, what a write that adds a wave checks it read) and
   ``<plan>.sent.json`` (the packages a dispatch set out to send: written by the plan check
   before anything is sent, removed only when that dispatch was plainly refused and left
   no row). Only this module writes them, under ``_LOCK``; the CLI calls the routes.
@@ -70,6 +71,13 @@ def _now() -> str:
 def _dir() -> Path:
     from core import swarm_out
     return swarm_out._state_dir() / "plans"
+
+
+def _rev(doc: dict[str, Any]) -> int:
+    """How many times the plan was written (``rev``); 0 for a plan kept before it, or a
+    value that is not a whole number (a file edited by hand reads as never counted)."""
+    v = doc.get("rev")
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
 
 
 def valid_id(plan_id: Any) -> bool:
@@ -136,14 +144,18 @@ def _log() -> list[dict]:
 # ── writing a plan ───────────────────────────────────────────────────────────
 
 def write(session: Optional[str], raw: Any, plan_id: Optional[str] = None, *,
-          log: Callable[[], list[dict]] = _log, person: Optional[str] = None) -> dict[str, Any]:
+          log: Callable[[], list[dict]] = _log, person: Optional[str] = None,
+          expect: Optional[int] = None) -> dict[str, Any]:
     """Check *raw* (``{"title", "packages": [...]}``, an optional top-level ``brain`` for
     packages that name none) whole and keep it: a new plan of *session*, or with
     *plan_id* that plan rewritten, by its owner only. A package that went out (or is going
     out) stays, its work as sent (``dispatch_plan.SESSION_SENT_KEYS``); its title, brief,
     ``why`` and ``after`` may change, and packages not sent may be added, changed or
     removed. *person*: the person *session* is (core/swarm_out._person_of), kept with a
-    new plan. Raises PlanRefused."""
+    new plan. *expect*: with *plan_id*, the plan's ``rev`` the caller read (the CLI adding
+    a wave: its packages plus the new ones); a plan written since is refused, so one wave
+    never overwrites another. ``rev`` counts the plan's writes (a plan kept before it
+    reads 0). Raises PlanRefused."""
     from core.app_session_id import valid_app_session_id
     if not valid_app_session_id(session):
         raise PlanRefused("this command has no session id: run it as one plain command in your Bash tool")
@@ -159,6 +171,9 @@ def write(session: Optional[str], raw: Any, plan_id: Optional[str] = None, *,
     if isinstance(raw.get("brain"), str) and isinstance(items, list):
         items = [{**({"brain": raw["brain"]} if isinstance(p, dict) and not p.get("brain") else {}),
                   **(p if isinstance(p, dict) else {})} if isinstance(p, dict) else p for p in items]
+    if isinstance(items, list) and len(items) > dispatch_plan.MAX_PACKAGES:
+        raise PlanRefused(f"at most {dispatch_plan.MAX_PACKAGES} work packages in one plan: start a new plan "
+                          "for the rest with --new")
     try:
         packages = dispatch_plan.validate({"packages": items}, session=True)
     except dispatch_plan.PlanError as exc:
@@ -172,6 +187,9 @@ def write(session: Optional[str], raw: Any, plan_id: Optional[str] = None, *,
             if owner(doc) != session:
                 raise PlanRefused(f"{plan_id} is another session's plan: only the session that answers for it "
                                   "rewrites it")
+            if expect is not None and _rev(doc) != expect:
+                raise PlanRefused(f"{plan_id} changed since it was read (another write of it ran meanwhile): "
+                                  "run the command again; nothing was written")
             old = {c["wp"]: c for c in doc.get("packages") or [] if isinstance(c, dict) and c.get("wp")}
             new = {c["wp"]: c for c in packages}
             for wp in sorted(_sent(plan_id, log()) & set(old)):
@@ -190,7 +208,8 @@ def write(session: Optional[str], raw: Any, plan_id: Optional[str] = None, *,
                 plan_id = "pl_" + secrets.token_hex(4)
             doc = {"plan": plan_id, "session": session, "person": person or "", "created_at": now}
             task_at = {c["wp"]: now for c in packages}
-        doc = {**doc, "title": title, "packages": packages, "task_at": task_at, "updated_at": now}
+        doc = {**doc, "title": title, "packages": packages, "task_at": task_at, "updated_at": now,
+               "rev": _rev(doc) + 1}
         try:
             _write(_path(plan_id), doc)
         except OSError as exc:
@@ -347,7 +366,8 @@ def view(doc: dict[str, Any], log: Iterable[dict], snapshot: Optional[dict], *, 
     snap = {str(r.get("dispatch_id")): r for r in (snapshot or {}).get("runs") or [] if isinstance(r, dict)}
     facts = facts_of(rows, snap, records=records)
     out = _derived(packages, rows, facts, now)
-    out.update(kind="plan", plan=pid, title=doc.get("title"), owner=owner(doc), updated_at=doc.get("updated_at"))
+    out.update(kind="plan", plan=pid, title=doc.get("title"), owner=owner(doc), updated_at=doc.get("updated_at"),
+               rev=_rev(doc))
     out["notes"] = _notes(packages, out, doc.get("task_at") if isinstance(doc.get("task_at"), dict) else {})
     out["text"] = dispatch_plan.render_text(out)
     return out

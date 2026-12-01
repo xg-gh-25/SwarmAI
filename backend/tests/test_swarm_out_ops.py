@@ -319,11 +319,21 @@ def test_cli_calls_only_owner_agent_ops(monkeypatch, tmp_path):
     # again after the update
     fleet_status = {"now": "stopped"}
     monkeypatch.setattr(cli, "_fetch", lambda path: fetched.append(path) or {
-        "hives": [{"id": "inst1", "name": "h1", "open_runs": 0, "capable": True, "streaming": 0,
+        # ``version``: the Host's (2.4.0), what update-hive checks it reached
+        "hives": [{"id": "inst1", "name": "h1", "open_runs": 0, "capable": True, "streaming": 0, "version": "2.4.0",
                    "status": fleet_status["now"] if path == "/fleet" else "running"}],
         "runs": [{"dispatch_id": "so_0123456789ab", "hive_id": "inst1", "session_id": "s1"}], "asks": []})
     monkeypatch.setattr(cli, "_call", lambda method, path, *a, api="swarm-out", **k:
                         calls.append((method, f"/api/{api}{path}")) or 0)
+    # a dispatch first asks which plans this session answers for (it has none); any
+    # other call through _json would bypass the op-row check below
+    asked: list = []
+
+    def plans_only(method, path, *a, **k):
+        assert (method, path) == ("GET", "/plans?session=s-abc123"), (method, path)
+        asked.append((method, f"/api/swarm-out{path}"))
+        return {"plans": []}
+    monkeypatch.setattr(cli, "_json", plans_only)
     for name, args in _CLI_ARGS.items():
         if name == "dispatch-many":
             continue
@@ -335,6 +345,8 @@ def test_cli_calls_only_owner_agent_ops(monkeypatch, tmp_path):
             op = swarm_out_ops.match(method, path.split("?")[0])
             assert op is not None, (name, method, path)
             assert OWNER in op.callers, (name, op.name)
+    assert asked == [("GET", "/api/swarm-out/plans?session=s-abc123")]
+    assert OWNER in swarm_out_ops.match("GET", "/api/swarm-out/plans").callers
 
 
 def test_ship_commands_call_only_owner_agent_ops(monkeypatch):
@@ -395,7 +407,7 @@ def test_plan_commands_call_only_owner_agent_ops(monkeypatch, tmp_path):
         return {"results": [{"index": k, "ok": True, "dispatch_id": "so_0123456789ab", "hive": "h1"}
                             for k, _i in enumerate(body["items"])]}
     monkeypatch.setattr(cli, "_json", fake)
-    assert cli.main(["plan", "write", "--file", str(plan)]) == 0
+    assert cli.main(["plan", "write", "--new", "--file", str(plan)]) == 0
     # --again on a package that never went out says so, before any spec or dispatch
     note = tmp_path / "note.txt"
     note.write_text("do it better")
@@ -406,7 +418,7 @@ def test_plan_commands_call_only_owner_agent_ops(monkeypatch, tmp_path):
     many = tmp_path / "many.json"
     many.write_text(json.dumps([{"title": "a", "brain": "B", "task": "x", "acceptance": "a",
                                  "execution": "native", "returns": "answer"}]))
-    assert cli.main(["dispatch-many", "--title", "t", "--file", str(many)]) == 0
+    assert cli.main(["dispatch-many", "--title", "t", "--new", "--file", str(many)]) == 0
     assert [m for m, _p in calls].count("POST") == 6          # + /spec, /plans, /dispatch/batch
     for method, path in calls:
         op = swarm_out_ops.match(method, path.split("?")[0])

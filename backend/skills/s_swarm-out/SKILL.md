@@ -24,9 +24,9 @@ Commands (they call the local daemon; Hive addresses and credentials stay inside
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out hives
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out route --task-file <file> [--brain <B>] [--file <path>] [--bound-project <P>]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits [--mode <m>] [--needs-private <why>] [--base <ref>]
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title "<short title>" --brief "<one or two sentences>" --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits --revision <revision from spec> [--needs-private <why>] [--hive <name>] [--mode <m>] [--base <ref>]
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title "<the piece of work>" --file <JSON list of tasks>
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <plan JSON> [--plan <pl_id>]
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title "<short title>" --brief "<one or two sentences>" --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits --revision <revision from spec> [--needs-private <why>] [--hive <name>] [--mode <m>] [--base <ref>] [--plan <pl_id> | --new]
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title "<the piece of work>" --file <JSON list of tasks> [--plan <pl_id> | --new]
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <plan JSON> [--plan <pl_id> | --new]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan show [--plan <pl_id>]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan dispatch [--plan <pl_id>] W1 W2 | --again W1 --note-file <correction>
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out runs
@@ -241,7 +241,7 @@ numbered text options ("reply with a number"). Only this question.
      result names that item by its `index` in the file. Fix it and run the command again.
    - At most 20 packages in one plan, and at most 40 dispatches of one plan in all
      (corrections included); a package goes out at most three times. More than 20 tasks:
-     make two plans.
+     the rest go into a new plan (`--new`).
    - The result lists every item in the file's order (`index`, `wp`, its `dispatch_id`
      or why it did not go out), the plan's id and its graph. The packages that went out
      show on the plan card, not as a dispatch card each; follow every one (step 5;
@@ -250,10 +250,26 @@ numbered text options ("reply with a number"). Only this question.
    - `needs_private` is part of a package's work: once it went out it stays as sent.
      `hive` is not: a new attempt may go to another Hive.
 
+   **A plan is the piece of work, and it continues across waves.** The next wave of the
+   same piece of work goes into its existing plan, never into a new one: the implementation
+   after its design, the next round of fixes, a follow-up the result asked for. Add it with
+   `--plan <pl_id>`: `dispatch-many --plan <pl_id> --file <f>` and `dispatch --plan <pl_id>
+   ...` add the new tasks as new packages of that plan (its title stays, `W` numbering
+   continues after its last package unless an item names its own `wp`), and `plan write
+   --plan <pl_id>` rewrites it with the new packages in the file next to the ones it has.
+   A plan that was done is open again until its new packages are done. `--new` starts a
+   new plan, only for a different piece of work. While this session answers for a plan
+   (open, or done in the last days), `plan write`, `dispatch-many` and `dispatch` without
+   `--plan` or `--new` are refused before anything is sent, and the refusal lists those
+   plans (id, title, open or done): pick the one this wave belongs to, or `--new`. You can
+   add only to a plan this session answers for; work carried on from another session
+   starts a new plan. A plan holds 20 packages and 40 dispatches: past that, `--new` for
+   the rest.
+
    **A package that has to be done again stays in its plan: `plan dispatch --again W
    --note-file <f>`** (what the next attempt must do differently). Never discard it and
-   send a new loose `dispatch` instead: the new one would be a stranger to the plan, its
-   count and its group on the board.
+   send a new loose `dispatch` or a new package instead: the new one would be a stranger to
+   its own attempts, its count and its row on the board.
 
    **Do not paste or redraw the graph** these commands print: it is for you. After
    `plan write`, `plan dispatch` and `dispatch-many` the backend draws the plan as a card

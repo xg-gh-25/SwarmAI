@@ -14,6 +14,9 @@
  *   Raised by 4 KiB on 2026-12-01 for the ship loop's status in the run cards and its
  *   confirm entry in Needs You: their components load on demand, and what is left in this
  *   chunk is the wiring in those always-loaded cards (about 1 KiB over the old cap).
+ *   Raised by 2 KiB more the same day for Swarm Out's Recently done as one list of
+ *   pieces of work (runGroups ``done``, RunGroup.DonePlanRow: about 2.2 KB, drawn by the
+ *   always-loaded run board, so not split out: a lazy row would flash in).
  * - The locales chunk, dist/assets/locales-*.js: en.json + zh.json, which
  *   src/i18n/index.ts imports statically and index.html modulepreloads. Its cap is
  *   its size when it was split out (2026-11-23: 403,897 bytes) plus 25%: the locale
@@ -31,7 +34,7 @@ const CHUNKS = [
   {
     label: 'main',
     pattern: /^index-.*\.js$/,
-    cap: Math.round(3_737_362 * 1.05) + 4096,
+    cap: Math.round(3_737_362 * 1.05) + 4096 + 2048,
     advice: 'Move the new code behind a dynamic import, or raise its cap',
   },
   {

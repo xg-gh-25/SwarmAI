@@ -2510,7 +2510,10 @@
       "acceptance": "Acceptance",
       "notSent": "Not dispatched yet",
       "unreadable": "This plan's graph cannot be drawn: {{why}}",
-      "doneLine": "{{title}} · {{count}} packages · {{dur}}",
+      "doneLine_one": "{{title}} · {{count}} run",
+      "doneLine_other": "{{title}} · {{count}} runs",
+      "doneOpen": "Show its runs",
+      "doneClose": "Hide its runs",
       "state": {
         "done": "done",
         "closed": "closed",
