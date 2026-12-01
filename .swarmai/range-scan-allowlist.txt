@@ -1,0 +1,2 @@
+# Fingerprints of ship_range_scan.py findings the person let through, one per line, # why after it.
+276b83f4fe453267  # ad43ed3e5 scripts/ship_range_scan.py:337: a type comparison read as a keyword, no secret (renamed in b0d49b528)
