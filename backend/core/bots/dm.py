@@ -40,6 +40,7 @@ from typing import Awaitable, Callable, Optional, Sequence
 FIELD_CHARS = 80
 MAX_ITEMS = 10
 LINK = "swarmai://bots/{bot}?thread={thread}"
+REPORT_LINK = "swarmai://bots/{bot}?tab=report"
 
 
 class DMUnavailable(Exception):
@@ -92,6 +93,12 @@ def set_delivery(delivery: Optional[Callable[[OwnerDM], Awaitable[str]]]) -> Non
 def open_link(bot_id: str, thread_id: str) -> str:
     from urllib.parse import quote
     return LINK.format(bot=quote(bot_id, safe=""), thread=quote(thread_id, safe=""))
+
+
+def report_link(bot_id: str) -> str:
+    """The link a weekly-report line carries: the Bot's page, its report tab."""
+    from urllib.parse import quote
+    return REPORT_LINK.format(bot=quote(bot_id, safe=""))
 
 
 def _slack_text(value: str) -> str:

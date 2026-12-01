@@ -9,20 +9,54 @@
 - ``actions``: how many of each action ran (verdict ``allow``), were prepared for the
   person (``hold``) or refused, and ``drafts``: the drafts it prepared;
 - ``messages``: its messages to the person that were delivered, and ``digests`` among them;
-- ``measures``: each measure's first and last reading in the window, and how many.
+- ``measures``: each measure's first and last reading in the window, and how many;
+- ``rows``: the weekly table (design docs/design/2026-12-01-bot-weekly-report.md), one row
+  per measure: its baseline, last week's and this week's reading, and the change.
 
-Public: ``DAYS``, ``weekly_report``.
+**Baseline** (``baseline``): the measures of the Bot's first ``wake`` record. A wake computes
+its measures before any action runs (``core.bots.runner``), over the 7 days before it, so the
+first one is the week before the Bot did anything. When an action record of another wake (or
+of none) precedes the first wake record, that wake is not the Bot's first and there is no
+baseline; the first wake's own actions come before its record (a wake writes it last). The
+ledger is append-only,
+so the baseline never moves.
+
+**This week** is a measure's latest reading; **last week** the reading nearest to 7 days
+before it (a rolling snapshot, not a calendar week), none when no reading is within a day.
+
+``week_due`` says whether a wake carries the report in its message: the first wake of an
+ISO week at or after Monday ``PUSH_AT`` local time, once the Bot's first wake is at least
+``DAYS`` days old, unless a delivered message of a wake in that week already carried it
+(``dm.report_week``) or the definition says ``report: none``.
+
+Public: ``DAYS``, ``PUSH_AT``, ``DIRECTIONS``, ``UNITS``, ``weekly_report``, ``baseline``,
+``rows``, ``week_due``.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import datetime, time, timedelta, timezone
+from typing import Any, Optional
 
 DAYS = 7
+#: Monday's local time from which a wake carries the week's report (the Inbox Bot's timer)
+PUSH_AT = time(8, 30)
+#: which way is better for the measures the product computes (an input's own)
+DIRECTIONS = {"handled_by_hand_share": "down", "misrouted": "down", "stored_p90_s": "down",
+              "draft_ready_p90_s": "down", "sent_unedited_share": "up"}
+UNITS = {"handled_by_hand_share": "share", "sent_unedited_share": "share", "misrouted": "count",
+         "stored_p90_s": "seconds", "draft_ready_p90_s": "seconds"}
+#: ledger records of things a Bot did (core/bots/ledger.KINDS without its wakes)
+_ACTION_KINDS = frozenset({"open", "close", "remind", "escalation", "escalation_closed",
+                           "class_change"})
+#: a change smaller than this is "the same": a share in absolute points, a duration relative
+#: to what it is compared with; a count only when it does not change
+SAME_SHARE = 0.05
+SAME_RELATIVE = 0.05
+_NEAR = timedelta(days=1)
 
 
 def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
-                  now: Optional[datetime] = None) -> dict:
+                  now: Optional[datetime] = None, definition_measures: tuple[str, ...] = ()) -> dict:
     """The report of the last ``DAYS`` days (module docstring). Blocking (a file read)."""
     from core.bots import ledger
     records = ledger.read_ledger(bot_id) if records is None else records
@@ -58,4 +92,109 @@ def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
             m["n"] += 1
     return {"days": DAYS, "since": since, "wakes": outcomes, "threads": len(threads),
             "actions": actions, "drafts": drafts, "messages": messages, "digests": digests,
-            "measures": measures}
+            "measures": measures, "rows": rows(records, tuple(definition_measures))}
+
+
+def _num(value: Any) -> Optional[float]:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _at(record: dict) -> Optional[datetime]:
+    try:
+        at = datetime.fromisoformat(str(record.get("at") or ""))
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
+def baseline(records: list[dict]) -> Optional[dict]:
+    """The measures of the Bot's first wake, or None (module docstring). A wake writes its
+    actions before its own wake record, so actions carrying the first wake's id come before
+    it; any other action before it means the ledger is not the Bot's from its start."""
+    first = next((r for r in records if r.get("kind") == "wake"), None)
+    if first is None:
+        return None
+    for r in records:
+        if r is first:
+            break
+        if r.get("kind") in _ACTION_KINDS and (not first.get("wake") or r.get("wake") != first.get("wake")):
+            return None
+    measures = first.get("measures")
+    return dict(measures) if isinstance(measures, dict) else {}
+
+
+def _readings(records: list[dict]) -> dict[str, list[tuple[datetime, float]]]:
+    out: dict[str, list[tuple[datetime, float]]] = {}
+    for r in records:
+        if r.get("kind") != "wake" or not isinstance(r.get("measures"), dict):
+            continue
+        at = _at(r)
+        if at is None:
+            continue
+        for name, value in r["measures"].items():
+            v = _num(value)
+            if v is not None:
+                out.setdefault(str(name), []).append((at, v))
+    return out
+
+
+def _trend(name: str, delta: float, against: float) -> Optional[str]:
+    direction = DIRECTIONS.get(name)
+    if direction is None:
+        return None
+    unit = UNITS.get(name)
+    if unit == "share":
+        same = abs(delta) < SAME_SHARE
+    elif unit == "seconds" and against:
+        same = abs(delta) / abs(against) < SAME_RELATIVE
+    else:
+        same = delta == 0
+    if same:
+        return "same"
+    return "better" if (delta < 0) == (direction == "down") else "worse"
+
+
+def rows(records: list[dict], measures: tuple[str, ...] = ()) -> list[dict]:
+    """The weekly table: one row per measure (the definition's *measures* first, then every
+    other measure the ledger records, in the order they first appear)."""
+    base = baseline(records) or {}
+    readings = _readings(records)
+    names = list(dict.fromkeys([*measures, *base, *readings]))
+    out = []
+    for name in names:
+        series = readings.get(name) or []
+        this_at, this = series[-1] if series else (None, None)
+        last = None
+        if this_at is not None:
+            target = this_at - timedelta(days=DAYS)
+            near = [(abs(at - target), v) for at, v in series[:-1] if abs(at - target) <= _NEAR]
+            last = min(near, key=lambda p: p[0])[1] if near else None
+        b = _num(base.get(name))
+        compare, against = ("baseline", b) if b is not None else (
+            ("last_week", last) if last is not None else (None, None))
+        delta = this - against if this is not None and against is not None else None
+        out.append({"measure": name, "unit": UNITS.get(name), "direction": DIRECTIONS.get(name),
+                    "baseline": b, "last_week": last, "this_week": this, "compare": compare,
+                    "delta": delta,
+                    "trend": _trend(name, delta, against) if delta is not None else None})
+    return out
+
+
+def week_due(records: list[dict], now: datetime, report: str = "weekly") -> Optional[str]:
+    """The ISO week (``2026-W49``) a wake at *now* (aware, local) reports, or None."""
+    if report == "none":
+        return None
+    monday = now.date() - timedelta(days=now.weekday())
+    if now < datetime.combine(monday, PUSH_AT, tzinfo=now.tzinfo):
+        return None
+    # a Bot younger than a week has no week to report (its baseline is its first wake)
+    first = next((_at(r) for r in records if r.get("kind") == "wake"), None)
+    if first is None or now - first < timedelta(days=DAYS):
+        return None
+    year, week, _ = now.isocalendar()
+    key = f"{year}-W{week:02d}"
+    for r in records:
+        dm = r.get("dm") if r.get("kind") == "wake" else None
+        if isinstance(dm, dict) and dm.get("delivered") and dm.get("report_week") == key:
+            return None
+    return key

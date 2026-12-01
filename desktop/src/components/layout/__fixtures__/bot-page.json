@@ -114,7 +114,20 @@
         "last": 0.2,
         "n": 6
       }
-    }
+    },
+    "rows": [
+      {
+        "measure": "handled_share",
+        "unit": null,
+        "direction": null,
+        "baseline": 0.07,
+        "last_week": null,
+        "this_week": 0.2,
+        "compare": "baseline",
+        "delta": 0.13,
+        "trend": null
+      }
+    ]
   },
   "summary": {
     "last_wakes": [

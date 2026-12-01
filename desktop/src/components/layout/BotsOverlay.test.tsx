@@ -5,8 +5,10 @@
  *
  * Invariants under test:
  *   - the status sentence comes first, with Pause beside it; Pause calls the route;
- *   - the goal is the person's words; each measure shows its latest value, a line and
- *     the change since its first value;
+ *   - the goal is the person's words; the weekly table shows each measure's baseline
+ *     ("No baseline" when there is none), last week, this week and the change (against
+ *     last week, said so, without a baseline), green when better, red when worse, muted
+ *     within the grey band, plain for a measure of unknown direction; its line beside it;
  *   - the last wakes list the wakes that did something (newest first), with what their
  *     actions came to; the quiet ones are only counted;
  *   - what waits for the person (an escalation) is shown;
@@ -191,7 +193,48 @@ describe('BotsOverlay — the Inbox Bot (B3)', () => {
       },
       last_measures: { ...PAGE.summary.last_measures, handled_by_hand_share: 0.6, stored_p90_s: 840, sent_unedited_share: null },
     },
+    report: {
+      ...PAGE.report!,
+      rows: [
+        ...PAGE.report!.rows,
+        { measure: 'handled_by_hand_share', unit: 'share', direction: 'down', baseline: 0.9, last_week: 0.7,
+          this_week: 0.6, compare: 'baseline', delta: -0.3, trend: 'better' },
+        { measure: 'stored_p90_s', unit: 'seconds', direction: 'down', baseline: null, last_week: 780,
+          this_week: 840, compare: 'last_week', delta: 60, trend: 'worse' },
+        { measure: 'sent_unedited_share', unit: 'share', direction: 'up', baseline: 0.5, last_week: null,
+          this_week: 0.52, compare: 'baseline', delta: 0.02, trend: 'same' },
+        { measure: 'misrouted', unit: 'count', direction: 'down', baseline: null, last_week: null,
+          this_week: null, compare: null, delta: null, trend: null },
+      ],
+    },
   };
+
+  it('shows the weekly table: baseline, last week, this week and the change, coloured by direction', async () => {
+    svc.list.mockResolvedValue([card(inbox)]);
+    svc.detail.mockResolvedValue(inbox);
+    renderBots();
+    const page = await screen.findByTestId('bot-page-inbox-bot');
+    const cells = (m: string) => Array.from(within(page).getByTestId(`bot-measure-${m}`).querySelectorAll('td'))
+      .map((td) => td.textContent);
+    // measure | baseline | last week | this week | change
+    expect(cells('handled_by_hand_share')).toEqual(['Handled by hand (no Bot draft)', '90%', '70%', '60%', '-30%']);
+    expect(within(page).getByTestId('bot-measure-change-handled_by_hand_share').className).toContain('--color-status-success');
+    // no baseline: said, and the change is against last week, said too
+    const stored = cells('stored_p90_s');
+    expect(stored[1]).toBe('No baseline');
+    expect(stored.slice(2, 4)).toEqual(['13 min', '14 min']);
+    expect(stored[4]).toBe('+60 s vs last week');
+    expect(within(page).getByTestId('bot-measure-change-stored_p90_s').className).toContain('--color-status-error');
+    // within the grey band: muted, neither colour
+    const same = within(page).getByTestId('bot-measure-change-sent_unedited_share').className;
+    expect(same).not.toContain('--color-status-');
+    expect(cells('sent_unedited_share')[2]).toBe('—');
+    // nothing measured yet
+    expect(cells('misrouted').slice(1)).toEqual(['No baseline', '—', '—', '—']);
+    // a script measure: raw values, no colour, its line beside the name
+    expect(cells('handled_share').slice(1)).toEqual(['0.07', '—', '0.20', '+0.13']);
+    expect(within(page).getByTestId('bot-measure-change-handled_share').className).not.toContain('--color-status-');
+  });
 
   it('shows every recorded measure with its label and the week in one sentence', async () => {
     svc.list.mockResolvedValue([card(inbox)]);
@@ -203,7 +246,7 @@ describe('BotsOverlay — the Inbox Bot (B3)', () => {
     expect(share.textContent).toContain('60%');
     expect(share.textContent).toContain('-30%');
     expect(within(page).getByTestId('bot-measure-stored_p90_s').textContent).toContain('14 min');
-    expect(within(page).getByTestId('bot-measure-sent_unedited_share').textContent).toContain('—');
+    expect(within(page).getByTestId('bot-measure-sent_unedited_share').textContent).toContain('52%');
     // a script measure keeps its raw value
     expect(within(page).getByTestId('bot-measure-handled_share').textContent).toContain('0.20');
     const report = within(page).getByTestId('bot-report');

@@ -241,7 +241,7 @@ def _detail(bot_id: str) -> dict:
                      "inputs": [k for k in defn.inputs if k in have]},
         "paused": store.is_paused(bot_id),
         "watch": store.get_watch(bot_id),
-        "report": weekly_report(bot_id),
+        "report": weekly_report(bot_id, definition_measures=tuple(defn.measures)),
         "summary": {k: summary[k] for k in ("last_wakes", "measures", "last_measures",
                                             "failure_streak", "open_items",
                                             "open_escalations")},

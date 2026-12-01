@@ -5,9 +5,10 @@
  * The page answers, in order (design-judgment: a card answers a decision):
  * 1. Is it working, or does it need me? — the status sentence, the one thing that
  *    stands out, with Pause / Resume beside it.
- * 2. Is it getting there? — its goal in the person's words, each measure's trend against
- *    its first value (the Bot's accepted scripts and its inputs' own measures, e.g. the
- *    Inbox's handled-by-hand share), and the week in one sentence (core/bots/report.py).
+ * 2. Is it getting there? — its goal in the person's words, the weekly table (each
+ *    measure's baseline, last week, this week and the change, green when better and red
+ *    when worse, as core/bots/report.rows built it; its line beside the name), and the
+ *    week in one sentence.
  * 3. What did it do lately? — its last wakes that did something (quiet wakes counted).
  * 4. What waits for me? — the decisions it asked for, the SOPs it proposed and the reply
  *    classes it proposes to send itself (Approve / Not now, beside the proposal).
@@ -36,9 +37,9 @@ import type { AxiosError } from 'axios';
 import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import { OverlayEmpty, OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
-import { SectionLabel, StatusBadge, Hint, type Tone } from '../overlay';
+import { SectionLabel, StatusBadge, Hint, tableHeadClass, type Tone } from '../overlay';
 import { classifyLoadError, parseApiError } from '../../services/api';
-import { botsService, type BotCard, type BotDetail, type WakeRecord } from '../../services/bots';
+import { botsService, type BotCard, type BotDetail, type WakeRecord, type WeeklyRow } from '../../services/bots';
 import { BotOpenLoops } from './BotOpenLoops';
 import { BotReplyClasses } from './BotReplyClasses';
 
@@ -92,16 +93,19 @@ function fmtValue(v: number): string {
   return Number.isInteger(v) ? String(v) : v.toFixed(2);
 }
 
-/** The unit of a measure the product computes (an input's own measures); a measure
- *  script's value has no known unit and is shown as it is. */
-const MEASURE_UNIT: Record<string, 'share' | 'seconds' | 'count'> = {
-  handled_by_hand_share: 'share', sent_unedited_share: 'share', misrouted: 'count',
-  stored_p90_s: 'seconds', draft_ready_p90_s: 'seconds',
+/** A measure's value in its unit (the row's ``unit``, from core/bots/report.UNITS); a
+ *  measure script's value has no known unit and is shown as it is. */
+/** The change cell's colour: better green, worse red, within the grey band muted, a
+ *  measure of unknown direction plain. */
+const TREND_CLASS: Record<NonNullable<WeeklyRow['trend']> | 'none', string> = {
+  better: 'text-[var(--color-status-success)]', worse: 'text-[var(--color-status-error)]',
+  same: muted, none: '',
 };
 
-function fmtMeasure(name: string, v: number, delta = false): string {
+function fmtMeasure(unit: WeeklyRow['unit'], v: number | null, delta = false): string {
+  if (v === null) return '—';
   const sign = delta && v >= 0 ? '+' : '';
-  switch (MEASURE_UNIT[name]) {
+  switch (unit) {
     case 'share': return `${sign}${Math.round(v * 100)}%`;
     case 'seconds': return Math.abs(v) < 120 ? `${sign}${Math.round(v)} s` : `${sign}${Math.round(v / 60)} min`;
     default: return `${sign}${fmtValue(v)}`;
@@ -179,11 +183,11 @@ function BotPage({ bot }: { bot: BotDetail }) {
   const wakes = bot.summary.last_wakes;
   const busyWakes = wakes.filter((w) => w.outcome !== 'quiet').slice(0, LAST_WAKES);
   const quiet = wakes.filter((w) => w.outcome === 'quiet').length;
-  // the accepted scripts first, then every other measure the ledger records (an input's own)
-  const measures = [...new Set([...bot.definition.measures, ...Object.keys(bot.summary.measures),
-    ...Object.keys(bot.summary.last_measures ?? {})])];
   const waiting = bot.summary.open_escalations;
   const report = bot.report;
+  // the weekly table as the backend built it (the definition's measures first, then every
+  // other measure the ledger records); the page computes nothing
+  const rows = report?.rows ?? [];
   const runsAt = bot.home?.accepted ? bot.home.runs_at : null;
   const showRunsAt = !!runsAt && (runsAt !== 'local' || bot.runtime !== 'local');
   const delegated = Object.entries(bot.delegate ?? {});
@@ -228,22 +232,43 @@ function BotPage({ bot }: { bot: BotDetail }) {
 
       <section className="flex flex-col gap-2" data-testid="bot-measures">
         <SectionLabel>{t('ui.BotsOverlay.measures')}</SectionLabel>
-        {measures.length === 0 ? <Hint>{t('ui.BotsOverlay.noMeasures')}</Hint> : measures.map((m) => {
-          const series = (bot.summary.measures[m] ?? []).map((p) => p.value);
-          const last = series.length ? series[series.length - 1] : undefined;
-          const delta = series.length > 1 && last !== undefined ? last - series[0] : null;
-          const known = m in MEASURE_UNIT;
-          return (
-            <div key={m} className="flex items-center gap-4" data-testid={`bot-measure-${m}`}>
-              <span className={`${known ? 'text-small' : 'font-mono text-small'} w-56 truncate`} title={m}>
-                {known ? t(`ui.BotsOverlay.measure_${m}`) : m}
-              </span>
-              <Sparkline values={series} testid={`bot-measure-line-${m}`} />
-              <span className="text-body font-semibold tabular-nums">{last === undefined ? '—' : fmtMeasure(m, last)}</span>
-              {delta !== null && <span className={`text-small tabular-nums ${muted}`}>{t('ui.BotsOverlay.vsFirst', { delta: fmtMeasure(m, delta, true) })}</span>}
-            </div>
-          );
-        })}
+        {rows.length === 0 ? <Hint>{t('ui.BotsOverlay.noMeasures')}</Hint> : (
+          <table className="w-full text-body" data-testid="bot-weekly-table">
+            <thead>
+              <tr>
+                {(['measure', 'baseline', 'lastWeek', 'thisWeek', 'change'] as const).map((h) => (
+                  <th key={h} className={`${tableHeadClass} py-1.5 pr-4`}>{t(`ui.BotsOverlay.col_${h}`)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const m = r.measure;
+                const change = fmtMeasure(r.unit, r.delta, true);
+                return (
+                  <tr key={m} data-testid={`bot-measure-${m}`}>
+                    <td className="py-1.5 pr-4">
+                      <span className="flex items-center gap-3">
+                        <span className={`${r.unit ? 'text-small' : 'font-mono text-small'} w-56 truncate`} title={m}>
+                          {r.unit ? t(`ui.BotsOverlay.measure_${m}`) : m}
+                        </span>
+                        <Sparkline values={(bot.summary.measures[m] ?? []).map((p) => p.value)} testid={`bot-measure-line-${m}`} />
+                      </span>
+                    </td>
+                    <td className={`py-1.5 pr-4 tabular-nums ${r.baseline === null ? muted : ''}`}>
+                      {r.baseline === null ? t('ui.BotsOverlay.noBaseline') : fmtMeasure(r.unit, r.baseline)}
+                    </td>
+                    <td className="py-1.5 pr-4 tabular-nums">{fmtMeasure(r.unit, r.last_week)}</td>
+                    <td className="py-1.5 pr-4 tabular-nums font-semibold">{fmtMeasure(r.unit, r.this_week)}</td>
+                    <td className={`py-1.5 tabular-nums ${TREND_CLASS[r.trend ?? 'none']}`} data-testid={`bot-measure-change-${m}`}>
+                      {r.delta !== null && r.compare === 'last_week' ? t('ui.BotsOverlay.vsLastWeek', { delta: change }) : change}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
         {report && (
           <p className={`text-small ${muted}`} data-testid="bot-report">
             {t('ui.BotsOverlay.reportWeek', {

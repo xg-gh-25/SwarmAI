@@ -154,6 +154,9 @@ class WakeContext:
     #: the permission ladder runs (this machine's own Bot only: its evidence, approved
     #: classes and automatic sends are the Host's Inbox and protected store)
     ladder: bool = True
+    #: the week's report this wake's message carries (``core.bots.report.week_due``):
+    #: ``{"week": "2026-W49", "rows": [...]}``, None when it is not due
+    weekly: Optional[dict] = None
 
     def record(self, kind: str, **fields: Any) -> dict:
         if self.record_fn is not None:
@@ -234,6 +237,54 @@ def _dm_items(ctx: WakeContext, thread_ids: list[str]) -> list:
         items.append(DMItem(who=who, what=what, due=str(facts.get("due") or ""),
                             action="reply" if facts.get("needs_reply") else "look",
                             link=open_link(ctx.bot_id, tid), reply_item=reply_item))
+    return items
+
+
+_MEASURE_EN = {"handled_by_hand_share": "handled by hand", "misrouted": "misrouted",
+               "stored_p90_s": "arrival to Inbox p90", "draft_ready_p90_s": "arrival to draft p90",
+               "sent_unedited_share": "drafts sent unedited"}
+_MEASURE_ZH = {"handled_by_hand_share": "你亲手处理的比例", "misrouted": "分错",
+               "stored_p90_s": "到达到进 Inbox p90", "draft_ready_p90_s": "到达到草稿备好 p90",
+               "sent_unedited_share": "草稿原样发出"}
+_WEEKLY_EN = {"title": "{name} · this week's report", "line": "baseline {b} · this week {t}",
+              "vs_baseline": "{d} vs baseline", "vs_last": "{d} vs last week", "none": "none"}
+_WEEKLY_ZH = {"title": "{name} · 本周周报", "line": "基线 {b} · 本周 {t}",
+              "vs_baseline": "比基线 {d}", "vs_last": "比上周 {d}", "none": "无"}
+
+
+def _fmt_measure(unit: Optional[str], value: Optional[float], signed: bool = False) -> str:
+    if value is None:
+        return "—"
+    sign = "+" if signed and value > 0 else ""
+    if unit == "share":
+        return f"{sign}{round(value * 100)}%"
+    if unit == "seconds":
+        return f"{sign}{round(value)} s" if abs(value) < 120 else f"{sign}{round(value / 60)} min"
+    return f"{sign}{round(value, 2):g}"
+
+
+def _weekly_title(ctx: WakeContext) -> str:
+    from core.ui_language import text
+    return text(_WEEKLY_EN, _WEEKLY_ZH, "title", name=ctx.definition.name)
+
+
+def _weekly_dm_items(ctx: WakeContext, weekly: dict) -> list:
+    """The message's lines for the week's report: each measure's baseline, this week and the
+    change, numbers only (design 2026-12-01-bot-weekly-report §4); every line opens the Bot."""
+    from core.bots.dm import DMItem, report_link
+    from core.ui_language import text
+    items = []
+    for row in weekly.get("rows") or []:
+        name, unit = str(row.get("measure")), row.get("unit")
+        label = text(_MEASURE_EN, _MEASURE_ZH, name) if name in _MEASURE_EN else name
+        base = row.get("baseline")
+        line = text(_WEEKLY_EN, _WEEKLY_ZH, "line",
+                    b=_fmt_measure(unit, base) if base is not None else text(_WEEKLY_EN, _WEEKLY_ZH, "none"),
+                    t=_fmt_measure(unit, row.get("this_week")))
+        if row.get("delta") is not None:
+            key = "vs_baseline" if row.get("compare") == "baseline" else "vs_last"
+            line += " · " + text(_WEEKLY_EN, _WEEKLY_ZH, key, d=_fmt_measure(unit, row["delta"], True))
+        items.append(DMItem(who=label, what=line, due="", action="", link=report_link(ctx.bot_id)))
     return items
 
 
@@ -347,7 +398,8 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
                    "threads": new, "told": {}, "digest": None}
     if auto:
         entry["auto"] = auto
-    if not new and not digest and not auto and not loops_told:
+    weekly = ctx.weekly if (ctx.weekly or {}).get("rows") else None
+    if not new and not digest and not auto and not loops_told and not weekly:
         ctx.dm = None
         return None
     digest_n = len(digest["items"]) if digest else 0
@@ -367,9 +419,19 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
                  + [_loop_dm_item(ctx, loop, getattr(drafts.get(str(loop["item"])), "verdict", None)
                                   == ALLOW) for loop in loops_told]
                  + _auto_dm_items(ctx, auto) + _dm_items(ctx, new))
+        # the week's report goes last: the message's own news first, then the numbers
+        news = len(items)
+        items += _weekly_dm_items(ctx, weekly) if weekly else []
         entry["lines"] = len(items)
-        return build_owner_dm(items, title=_title(ctx, digest_n, len(new) + len(auto),
-                                                  len(loops_told)), bot=ctx.bot_id)
+        # the report counts as told only when all its lines fit (the message holds MAX_ITEMS;
+        # lines past it fold into "+N more"), or when it is alone in the message: longer
+        # than one message, it never fits, and its link opens the whole table
+        entry["weekly_shown"] = bool(weekly) and (len(items) <= MAX_ITEMS or news == 0)
+        if not (digest_n or new or auto or loops_told):
+            title = _weekly_title(ctx)
+        else:
+            title = _title(ctx, digest_n, len(new) + len(auto), len(loops_told))
+        return build_owner_dm(items, title=title, bot=ctx.bot_id)
     try:
         message = await executors.run_in("bots", build)
     except DMUnavailable as exc:
@@ -392,6 +454,11 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
     entry["delivered"] = result.startswith("sent")
     if entry["delivered"]:
         entry["told"] = {tid: shas[tid] for tid in told}
+        if weekly and entry.get("weekly_shown"):
+            # recorded only once delivered and shown whole: a message that did not go out,
+            # or had no room for it, carries the report again at the next wake
+            # (core.bots.report.week_due)
+            entry["report_week"] = weekly["week"]
     else:
         entry["why"] = result
     ctx.dm = entry

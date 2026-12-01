@@ -8,7 +8,7 @@ watch list changes only by the person.
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime
 
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -71,8 +71,8 @@ async def _items():
     return rows
 
 
-async def _wake(ws, trigger):
-    return await runner.wake(ib.BOT, trigger, workspace=ws, today=TODAY)
+async def _wake(ws, trigger, today=TODAY):
+    return await runner.wake(ib.BOT, trigger, workspace=ws, today=today)
 
 
 def _last():
@@ -188,14 +188,17 @@ async def test_digest_after_a_timer_wake_that_sent_nothing(tmp_path, monkeypatch
     await _items()
     await _seen_so_far()
     _no_model(monkeypatch)
+    # the later wake finds the timer wake by the local day of its record's real time, so
+    # this test's day is the real one (a fixed TODAY made it pass only on 2026-11-29)
+    today = datetime.now().astimezone().date()
     fake.post_error = SendFailed("slack down")
-    assert await _wake(ws, {"kind": "timer", "value": "08:30"}) == "done"
+    assert await _wake(ws, {"kind": "timer", "value": "08:30"}, today) == "done"
     assert fake.posts == [] and _last()["dm"]["delivered"] is False
     fake.post_error = None
-    assert await _wake(ws, {"kind": "input", "value": "inbox"}) == "done"
+    assert await _wake(ws, {"kind": "input", "value": "inbox"}, today) == "done"
     (text,) = fake.posts
     assert _last()["dm"]["digest"]["kind"] == "morning" and "1. Priya needs the plan review" in text
-    assert await _wake(ws, {"kind": "input", "value": "inbox"}) == "quiet", "then once only"
+    assert await _wake(ws, {"kind": "input", "value": "inbox"}, today) == "quiet", "then once only"
 
 
 async def test_digest_and_notice_name_a_thread_once(tmp_path, monkeypatch):

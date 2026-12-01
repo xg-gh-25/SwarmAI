@@ -271,6 +271,19 @@ def _input_failure(errors: dict) -> str:
     return "an input could not be read: " + ", ".join(f"{k} ({v})" for k, v in sorted(errors.items()))
 
 
+def _weekly(records: list[dict], measures: dict, defn, now: datetime) -> Optional[dict]:
+    """The week's report this wake's message carries, or None (core.bots.report.week_due):
+    the table as it stands with this wake's own readings, the rows that have a number."""
+    from core.bots import report
+    week = report.week_due(records, now, defn.report)
+    if week is None:
+        return None
+    current = [*records, {"kind": "wake", "at": now.isoformat(), "measures": dict(measures)}]
+    rows = [r for r in report.rows(current, tuple(defn.measures))
+            if r["this_week"] is not None or r["baseline"] is not None]
+    return {"week": week, "rows": rows} if rows else None
+
+
 def _watched(thread, facts: dict, watch: dict) -> bool:
     """Whether a thread is about someone or something the person watches: a participant
     (not the person) whose id or name is on the list, or a Brain of its facts."""
@@ -385,7 +398,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                                threads=by_id, open_items=summary["open_items"],
                                digest=digest, told=dict(summary.get("told") or {}),
                                record_fn=state.record_fn, proposal_fn=state.proposal_fn,
-                               ladder=state.ladder)
+                               ladder=state.ladder, weekly=_weekly(records, measures, defn, now))
     # the permission ladder: the reply-class proposals due now (no model call; this
     # machine's own Bot only)
     ladder_rows = (await executor.review_reply_classes(ctx, records, summary["open_escalations"])
@@ -393,9 +406,10 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     if ladder_rows:
         base["ladder"] = ladder_rows
     if not threads and not due and not activity and not reminders:
-        dm = await executor.send_wake_message(ctx) if digest else None
+        dm = await executor.send_wake_message(ctx) if digest or ctx.weekly else None
         outcome = "done" if changed or dm or events or ladder_rows else "quiet"
-        reason = ("the digest" if dm else "") or ("a reply-class proposal" if ladder_rows else "") \
+        reason = ("the digest" if dm and dm.get("digest") else "") or \
+            ("the week's report" if dm else "") or ("a reply-class proposal" if ladder_rows else "") \
             or ("measures changed" if changed else "") or \
             (f"{len(events)} event(s) new or changed" if events else "nothing new")
         if input_errors:
@@ -439,9 +453,12 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         changes = loops.changed(loop_rows)
         not_done = len(loop_rows) - len(changes)
         told_digest = bool(dm and dm.get("digest"))
-        outcome = "done" if changes or changed or told_digest or ladder_rows else "quiet"
+        told_weekly = bool(dm and dm.get("report_week"))
+        outcome = ("done" if changes or changed or told_digest or told_weekly or ladder_rows
+                   else "quiet")
         reason = (f"{len(changes)} open-loop change(s)" if changes else
                   "the digest" if told_digest else
+                  "the week's report" if told_weekly else
                   "a reply-class proposal" if ladder_rows else
                   "measures changed" if changed else "no open-loop change")
         if not_done:

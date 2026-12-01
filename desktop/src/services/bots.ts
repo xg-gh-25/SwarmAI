@@ -152,6 +152,23 @@ export interface WeeklyReport {
   messages: number;
   digests: number;
   measures: Record<string, { first: number; last: number; n: number }>;
+  /** The weekly table, one row per measure (report.rows): the page shows it, never computes it. */
+  rows: WeeklyRow[];
+}
+
+/** One measure's row: its baseline (the first wake's reading), the reading nearest a week
+ *  before this one, this week's, and the change against the baseline (or last week when
+ *  there is no baseline, ``compare``). ``trend`` is null when the direction is unknown. */
+export interface WeeklyRow {
+  measure: string;
+  unit: 'share' | 'seconds' | 'count' | null;
+  direction: 'up' | 'down' | null;
+  baseline: number | null;
+  last_week: number | null;
+  this_week: number | null;
+  compare: 'baseline' | 'last_week' | null;
+  delta: number | null;
+  trend: 'better' | 'worse' | 'same' | null;
 }
 
 export interface BotDetail extends BotCard {
