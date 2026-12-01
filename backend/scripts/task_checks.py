@@ -60,8 +60,9 @@ through the same two files (design 2026-11-02-hive-task-toolchain).
 in its own directory with what setup collected. An id the order does not have is
 refused and nothing runs. Each check writes two lines to the record: one when it starts
 and one with its exit code when it ends, so a check cut off (the agent's own time limit,
-SIGTERM) reads as started and not ended (a pass reused, below, runs nothing and writes
-its end line only). The exit is 0 when every check exited 0.
+SIGTERM) reads as started and not ended (a pass reused and a check the change cannot
+affect, below, run nothing and write their end line only). The exit is 0 when every check
+exited 0 or was not affected.
 
 Each check's end line also records the code it ran on: ``trees``, the code tree of every
 repository of the order (``_code_tree``: the files on disk as git sees them, untracked
@@ -77,6 +78,23 @@ line from before trees were recorded. Decided from the record and git only. The 
 are read once per call and again after each check that ran. So a check verifies each code tree once: a pipeline run's
 TEST runs it on the run's worktree, and the call after landing, on the order's clone
 holding the landed commit, reuses that pass while the landed tree is the tested one.
+
+A check the task's change cannot affect is not run (``_not_affected``), decided here on
+every call from git, never by the agent, which calls every check: a check declared in a
+directory of its repository (its ``cwd``) is unaffected when that directory's git tree in
+the code tree it would run on (the trees above: committed, staged, unstaged and
+untracked files that are not ignored, without the REPORT) is the very one it has at the
+commit the task started from (the order's ``base`` of that repository, else its ``sha``),
+so a change to another directory or another repository leaves it alone. ``run`` appends
+one end line with ``not_affected`` (``{"dir", "base"}``: the directory and the commit it
+compared against), the trees, ``command_sha`` and ``env_sha``, and no ``exit``, says so,
+and counts it as 0 in its own exit. A check declared at the repository root is always
+affected (a repository that wants a check run on every change declares it there), and
+so is one whose base the order does not name, whose code tree cannot be read, or whose
+directory git cannot resolve on either side (added by the change): it runs. A
+``not_affected`` line is never a pass to reuse. The tested tree and the landed one give
+the same answer, as both are the same code tree. Nothing here knows a path, a file
+pattern or a language: the rule is the directory the order declares.
 
 ``--run <run_id>`` runs the checks on that pipeline run's worktrees instead of the
 order's clones (``_run_roots``): the run must be one of the order's own (core/swarm_out
@@ -1020,6 +1038,46 @@ def _reusable(last: Optional[dict[str, Any]], trees: Optional[dict[str, str]],
             and last.get("env_sha") == code_of["env_sha"])
 
 
+def _subtree(root: Path, rev: str, cwd: str) -> Optional[str]:
+    """The git object id of *cwd* in the commit or tree *rev* of the checkout *root*, or
+    None when git cannot resolve it (no such object, no such directory there)."""
+    from core import hive_workspace
+    p = hive_workspace._git(root, "rev-parse", "--verify", "--quiet", f"{rev}:{cwd}")
+    if not hive_workspace._ok(p):
+        return None
+    oid = p.stdout.decode("utf-8", "replace").strip()
+    return oid if _TREE_RE.fullmatch(oid) else None
+
+
+def _not_affected(ws: Path, order: dict[str, Any], roots: dict[str, Path],
+                  trees: Optional[dict[str, str]], item: dict[str, Any]) -> Optional[dict[str, str]]:
+    """``{"dir", "base"}`` when the task's change cannot affect the check *item*, else
+    None (module doc). Only a check declared in a directory of its repository (``cwd``)
+    can be unaffected: when that directory's git tree in the code tree a check run now
+    would find (*trees*, ``_code_tree``: committed, staged, unstaged and untracked files
+    that are not ignored) is the very one it has at the commit the task started from (the
+    order's ``base`` of the repository, else its ``sha``). A check at the root, a base the
+    order does not name, a code tree that cannot be read, or a directory git cannot
+    resolve on either side: None, the check runs."""
+    from core import hive_workspace
+    cwd, repo = item.get("cwd") or "", item.get("repo")
+    if not cwd or not hive_workspace._plain_rel(cwd) or trees is None or not isinstance(trees.get(repo), str):
+        return None
+    match = [r for r in order.get("repos") or [] if isinstance(r, dict) and r.get("name") == repo]
+    at = (match[0].get("base") or match[0].get("sha")) if match else None
+    if not isinstance(at, str) or not hive_workspace._SHA_RE.fullmatch(at):
+        return None
+    root = roots.get(repo)
+    if root is None:
+        if not isinstance(match[0].get("dir"), str) or not hive_workspace._plain(ws, match[0]["dir"]):
+            return None
+        root = ws / match[0]["dir"]
+    now = _subtree(root, trees[repo], cwd)
+    if now is None or now != _subtree(root, at, cwd):
+        return None
+    return {"dir": cwd, "base": at}
+
+
 def _last_line(ws: Path, work_id: str, cid: str) -> Optional[dict[str, Any]]:
     from core import hive_workspace
     mine = [x for x in hive_workspace.checks_record(ws, work_id) if x.get("id") == cid]
@@ -1067,6 +1125,16 @@ def run(work_id: str, ids: list[str], run_id: Optional[str] = None) -> int:
                 code_of["trees"] = trees
             if run_id is not None:
                 code_of["run_id"] = run_id
+            # decided by the program on every call, never by the agent (module doc)
+            unaffected = _not_affected(ws, order, roots, trees, item)
+            if unaffected is not None:
+                now = _now()
+                _append(record, {"id": cid, "not_affected": unaffected, "started_at": now, "ended_at": now,
+                                 **code_of})
+                print(f"{cid}: not affected: the change touches no file under {item['repo']}/"
+                      f"{unaffected['dir']} (compared with the commit the task started from, "
+                      f"{unaffected['base'][:12]}); not run")
+                continue
             last = _last_line(ws, work_id, cid)
             if last is not None and _reusable(last, trees, code_of):
                 now = _now()

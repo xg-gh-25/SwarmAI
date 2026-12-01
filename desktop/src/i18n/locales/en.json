@@ -1485,6 +1485,7 @@
       "preExisting": "already failing on the base",
       "unknown": "ran with no result",
       "notSeen": "not seen",
+      "notAffected": "not affected by the change",
       "line": "Checks: {{list}}",
       "linePartial": "Checks: {{list}} (only the latest turns were read)"
     },
@@ -1871,6 +1872,7 @@
         "filesOnHive_one": "{{count}} file written on the Hive",
         "filesOnHive_other": "{{count}} files written on the Hive",
         "checks_not_seen": "Not seen: {{list}}",
+        "checks_not_affected": "Not affected by the change: {{list}}",
         "checks_errored": "Errored: {{list}}",
         "checks_pre_existing": "Already failing on the base: {{list}}",
         "checks_unknown": "No result: {{list}}",

@@ -320,7 +320,12 @@ numbered text options ("reply with a number"). Only this question.
      ran it there), so it does not. An exit code cannot show the change added no new
      failure inside that check: run its failing part on this machine's checkout with the
      change and without it, land only when the change adds no failure, and say in the
-     summary which check already failed on the base.
+     summary which check already failed on the base. One that reads `not_affected` was
+     not run because the change touches no file under the directory the check is declared
+     in (decided by the Hive's program, not its agent); it does not refuse either. It did not
+     run anywhere: when the change touches a file such a check reads from outside its
+     directory (a contract test that reads another directory's schema), run that check here
+     before landing.
      When the change is about speed or size, or reads a store whose size differs from
      machine to machine (an index, a database, a corpus), also run the changed path on
      this machine's own data before landing: a Hive's data is smaller, so its timings and

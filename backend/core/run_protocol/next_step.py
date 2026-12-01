@@ -534,7 +534,10 @@ def _note_test_checks(engine, out: dict[str, Any]) -> None:
                        f'`"$SWARM_BACKEND_BIN" py -m scripts.task_checks run {work_id} <id> --run '
                        f"{engine.run_id}` (one id per call, under a wall-clock cap) on this run's "
                        "worktree, not the suites by hand, and give each report row its "
-                       '"validation": "<its id>". Its checks: ' + ", ".join(ids))
+                       '"validation": "<its id>". Call every check: task_checks decides which ones '
+                       "the change can affect and records one it cannot as not affected without "
+                       "running it (it ran nothing: give it no report row); never pick checks "
+                       "yourself. Its checks: " + ", ".join(ids))
     elif brain_checks:
         out["brain_checks"] = brain_checks
         out["why"] += (f". The Brain's checks for {engine.brain_mode()}, run the ones this "

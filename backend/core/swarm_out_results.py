@@ -173,7 +173,10 @@ def _is_turn_start(row: dict) -> bool:
 #: stop an agent landing (core/swarm_out_actor ``land_blocker``) and is shown apart from
 #: ``errored``. An exit code cannot say the change added no new failure inside a check
 #: already failing: the agent that lands it checks that on its own machine (s_swarm-out).
-_CHECK_STATUSES = ("ran", "errored", "pre_existing", "unknown", "not_seen")
+#: ``not_affected``: the Hive's record says task_checks did not run it because the task's
+#: change touches no file under the directory the check is declared in (scripts/task_checks
+#: ``not_affected``, decided from git, never by the agent); it does not stop an agent landing.
+_CHECK_STATUSES = ("ran", "errored", "pre_existing", "unknown", "not_seen", "not_affected")
 
 
 def check_status(v: Any) -> str:
@@ -229,6 +232,8 @@ def _checks(blocks: list[dict], agent: Optional[dict],
     branch), and it failed there too, the same way as far as an exit code says; a
     ``base_exit`` of 0, another code such as a runner's "no such test" or a shell's
     "command not found", or none, stays ``errored``),
+    ``not_affected`` for a line with ``not_affected`` and no exit (task_checks did not
+    run it: the change touches nothing under its directory),
     ``unknown`` for a check started and never ended, ``not_seen`` for a check with no line. The record is written
     by the program that ran the check, so how the session's Bash calls were written and
     what the agent's reply claims no longer decide the status. It is the Hive's record,
@@ -262,6 +267,7 @@ def _checks(blocks: list[dict], agent: Optional[dict],
             code = line.get("exit") if line else None
             base = line.get("base_exit") if line else None
             status = ("not_seen" if line is None
+                      else "not_affected" if code is None and isinstance(line.get("not_affected"), dict)
                       else "unknown" if not isinstance(code, int) or isinstance(code, bool)
                       else "ran" if code == 0
                       else "pre_existing" if isinstance(base, int) and not isinstance(base, bool) and base == code
@@ -988,6 +994,9 @@ def round_end_of(row: dict, kept: Optional[dict]) -> Optional[dict]:
 #: lines of a check record taken from a Hive (a task has at most a few dozen checks,
 #: each run a few times)
 MAX_CHECK_LINES = 500
+#: the longest directory a ``not_affected`` line is kept with (``check_line``)
+MAX_CHECK_DIR = 300
+_COMMIT_RE = re.compile(r"[0-9a-f]{40,64}")
 
 
 def check_line(x: Any) -> Optional[dict]:
@@ -1000,7 +1009,11 @@ def check_line(x: Any) -> Optional[dict]:
     before it existed, so a kept record compares equal to a fresh read of the same one.
     What task_checks records of the code a check ran on (``trees``, ``command_sha``,
     ``run_id``) and of a pass it reused instead of running (``reused_from``) is not kept:
-    a reused pass is an exit 0 like any other, and reads ``ran``."""
+    a reused pass is an exit 0 like any other, and reads ``ran``. ``not_affected`` (a
+    check task_checks did not run because the change touches nothing under its
+    directory: ``{"dir", "base"}``) is kept, as the same two texts, only when the line has
+    it in that shape (a directory of at most ``MAX_CHECK_DIR`` characters, a commit id);
+    a line without it is kept as before."""
     if not isinstance(x, dict) or not isinstance(x.get("id"), str) or len(x["id"]) > 100:
         return None
     code, base = x.get("exit"), x.get("base_exit")
@@ -1010,6 +1023,10 @@ def check_line(x: Any) -> Optional[dict]:
            "ended_at": x.get("ended_at") if isinstance(x.get("ended_at"), str) else None}
     if isinstance(base, int) and not isinstance(base, bool):
         out["base_exit"] = base
+    na = x.get("not_affected")
+    if (isinstance(na, dict) and isinstance(na.get("dir"), str) and 0 < len(na["dir"]) <= MAX_CHECK_DIR
+            and isinstance(na.get("base"), str) and _COMMIT_RE.fullmatch(na["base"])):
+        out["not_affected"] = {"dir": na["dir"], "base": na["base"]}
     return out
 
 

@@ -120,6 +120,28 @@ describe('the review strip names each check by what the Host saw', () => {
     expect(en.swarmOut.review.check.checks_pre_existing).toContain('Already failing on the base');
   });
 
+  it('not_affected reads as its own status', async () => {
+    const { machineChecks } = await import('./runReview');
+    const { checkStatus, checksIncomplete } = await import('./live');
+    expect(checkStatus('not_affected')).toBe('not_affected');
+    const checks = [{ id: 'tests', status: 'ran' as const }, { id: 'build', status: 'not_affected' as const }];
+    // the card's checks line: its own word, neither "ran" nor "not seen"
+    expect(checksLine(res({ checks }))).toBe('校验：tests 跑了 · build 改动不涉及');
+    // decided, not missed: no amber line, the review strip names it and stays ✓
+    expect(checksIncomplete(res({ checks }))).toBe(false);
+    const line = machineChecks({ result: res({ ended: 'completed', checks }) } as never).find((c) => c.key === 'checks');
+    expect(line?.ok).toBe(true);
+    expect(line?.text).toBe('检查都跑了 · 改动不涉及：build');
+    const only = machineChecks({ result: res({ ended: 'completed', checks: [checks[1]] }) } as never).find((c) => c.key === 'checks');
+    expect(only?.ok).toBe(true);
+    expect(only?.text).toBe('改动不涉及：build');
+    const mixed = [checks[1], { id: 'types', status: 'errored' as const }];
+    expect(checksIncomplete(res({ checks: mixed }))).toBe(true);
+    const en = (await import('../../i18n/locales/en.json')).default as Record<string, any>;
+    expect(en.swarmOut.check.notAffected).toBe('not affected by the change');
+    expect(en.swarmOut.review.check.checks_not_affected).toContain('Not affected by the change');
+  });
+
   it('has no "not run" word left in either language', async () => {
     const en = (await import('../../i18n/locales/en.json')).default as Record<string, any>;
     const zh = (await import('../../i18n/locales/zh.json')).default as Record<string, any>;

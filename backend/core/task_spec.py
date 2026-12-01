@@ -486,7 +486,10 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
                             "the landing it holds the landed commit): "
                             if pipeline else "Run each before you finish; when you run one again, ")
                          + "a check whose last run passed on the same code reports that pass and runs "
-                         "nothing, so only changed code is verified again. A check that fails is run once "
+                         "nothing, so only changed code is verified again. Call every check: the program "
+                         "decides which ones the change can affect, and records a check declared in a "
+                         "directory the change touches no file of as not affected, without running it "
+                         "(never pick checks yourself). A check that fails is run once "
                          "more on the commit the task started from (setup first), so its card can say it "
                          "already failed there: give that call a cap of about twice the check's time plus "
                          "the setup's.")

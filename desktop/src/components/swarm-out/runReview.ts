@@ -350,7 +350,11 @@ export function machineChecks(r: SwarmOutRun, full?: SwarmOutResult | null): { k
     const missed = (['not_seen', 'errored', 'pre_existing', 'unknown'] as const)
       .map((st) => [st, of(st)] as const).filter(([, list]) => list)
       .map(([st, list]) => i18n.t(`swarmOut.review.check.checks_${st}`, { list }));
-    out.push({ key: 'checks', ok: missed.length === 0, text: missed.length === 0 ? t('checksRan') : missed.join(' · ') });
+    // a check the change cannot affect was decided on the Hive, not missed: named, never △
+    const skipped = of('not_affected');
+    const parts = missed.length ? missed : of('ran') ? [t('checksRan')] : [];
+    if (skipped) parts.push(t('checks_not_affected', { list: skipped }));
+    out.push({ key: 'checks', ok: missed.length === 0, text: parts.join(' · ') });
   }
   // a file "came back" only when it is here or was sent back (local / not_placed); the
   // rest were written on the Hive and stayed there (an answer that also wrote files)

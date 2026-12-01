@@ -1485,6 +1485,7 @@
       "preExisting": "基线上就已失败",
       "unknown": "跑了但没有结果",
       "notSeen": "没看到",
+      "notAffected": "改动不涉及",
       "line": "校验：{{list}}",
       "linePartial": "校验：{{list}}（只读了最近的轮次）"
     },
@@ -1871,6 +1872,7 @@
         "filesOnHive_one": "Hive 上写了 {{count}} 个文件",
         "filesOnHive_other": "Hive 上写了 {{count}} 个文件",
         "checks_not_seen": "没看到：{{list}}",
+        "checks_not_affected": "改动不涉及：{{list}}",
         "checks_errored": "报错：{{list}}",
         "checks_pre_existing": "基线上就已失败：{{list}}",
         "checks_unknown": "跑了但没有结果：{{list}}",

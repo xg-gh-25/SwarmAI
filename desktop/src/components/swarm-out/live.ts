@@ -48,17 +48,19 @@ export function brainLabel(r: SwarmOutRun): string {
   return b === 'General' ? i18n.t('swarmOut.brain.general') : b;
 }
 
-const CHECK_KEYS: Record<SwarmOutCheckStatus, string> = { ran: 'ran', errored: 'errored', pre_existing: 'preExisting', unknown: 'unknown', not_seen: 'notSeen' };
+const CHECK_KEYS: Record<SwarmOutCheckStatus, string> = { ran: 'ran', errored: 'errored', pre_existing: 'preExisting', unknown: 'unknown', not_seen: 'notSeen', not_affected: 'notAffected' };
 
 /** A check status as it is shown: a value from before `not_seen` (`not_run`) or any value
  *  outside the set reads as not seen. Every reader of a check's status goes through it. */
 export function checkStatus(s: string | null | undefined): SwarmOutCheckStatus {
-  return s === 'ran' || s === 'errored' || s === 'pre_existing' || s === 'unknown' || s === 'not_seen' ? s : 'not_seen';
+  return s === 'ran' || s === 'errored' || s === 'pre_existing' || s === 'unknown' || s === 'not_seen' || s === 'not_affected' ? s : 'not_seen';
 }
 const checkWord = (s: string): string => i18n.t(`swarmOut.check.${CHECK_KEYS[checkStatus(s)]}`);
 
-/** True when a run named checks and one of them did not run cleanly (the amber line). */
-export const checksIncomplete = (res: SwarmOutResult): boolean => (res.checks ?? []).some((c) => checkStatus(c.status) !== 'ran');
+/** True when a run named checks and one of them did not run cleanly (the amber line). A
+ *  check the change cannot affect (not_affected) was decided, not missed: it is not amber. */
+export const checksIncomplete = (res: SwarmOutResult): boolean =>
+  (res.checks ?? []).some((c) => { const st = checkStatus(c.status); return st !== 'ran' && st !== 'not_affected'; });
 
 /** "校验：tests 跑了 · lint 没看到" for a run whose Project Agent named checks, else null. */
 export function checksLine(res: SwarmOutResult): string | null {
