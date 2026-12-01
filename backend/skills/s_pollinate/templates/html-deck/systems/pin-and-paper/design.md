@@ -28,142 +28,117 @@ color-aliases:
 typography:
   display-mega:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 196px
     fontWeight: 700
     lineHeight: 1.08
     letterSpacing: -0.04em
   display-section:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 168px
     fontWeight: 700
     lineHeight: 1.05
     letterSpacing: -0.04em
   display-stat:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 168px
     fontWeight: 700
     lineHeight: 0.85
     letterSpacing: -0.04em
   h1-cta:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 130px
     fontWeight: 700
     lineHeight: 1.05
     letterSpacing: -0.035em
   h1-chart:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 110px
     fontWeight: 700
     lineHeight: 1.05
     letterSpacing: -0.035em
   h2:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 96px
     fontWeight: 700
     lineHeight: 1.05
     letterSpacing: -0.03em
   h2-md:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 84px
     fontWeight: 700
     lineHeight: 1.05
     letterSpacing: -0.03em
   h2-sm:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 50px
     fontWeight: 700
     lineHeight: 1.05
     letterSpacing: -0.02em
   quote-text:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 50px
     fontWeight: 500
     lineHeight: 1.1
     letterSpacing: -0.02em
   card-row:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 44px
     fontWeight: 600
     lineHeight: 1.0
     letterSpacing: -0.02em
   card-h3:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 38px
     fontWeight: 700
     lineHeight: 1.02
     letterSpacing: -0.02em
   card-h3-sm:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 28px
     fontWeight: 700
     lineHeight: 1.05
     letterSpacing: -0.015em
   body:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 22px
     fontWeight: 400
     lineHeight: 1.45
   body-md:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 21px
     fontWeight: 400
     lineHeight: 1.35
   body-sm:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 19px
     fontWeight: 400
     lineHeight: 1.45
   body-list:
     fontFamily: "Space Grotesk, Helvetica Neue, Arial, sans-serif"
-    fontSize: 18px
     fontWeight: 400
     lineHeight: 1.4
   scribble-mega:
     fontFamily: "Caveat, cursive"
-    fontSize: 360px
     fontWeight: 700
     lineHeight: 0.8
   scribble-lg:
     fontFamily: "Caveat, cursive"
-    fontSize: 70px
     fontWeight: 700
     lineHeight: 0.9
   scribble-md:
     fontFamily: "Caveat, cursive"
-    fontSize: 60px
     fontWeight: 700
     lineHeight: 0.9
   scribble-sm:
     fontFamily: "Caveat, cursive"
-    fontSize: 38px
     fontWeight: 600
     lineHeight: 1.05
   scribble-xs:
     fontFamily: "Caveat, cursive"
-    fontSize: 32px
     fontWeight: 600
     lineHeight: 1.05
   label-top:
     fontFamily: "DM Mono, ui-monospace, monospace"
-    fontSize: 18px
     fontWeight: 500
     letterSpacing: 0.12em
     textTransform: uppercase
   label-meta:
     fontFamily: "DM Mono, ui-monospace, monospace"
-    fontSize: 16px
     fontWeight: 500
     letterSpacing: 0.18em
     textTransform: uppercase
   label-footer:
     fontFamily: "DM Mono, ui-monospace, monospace"
-    fontSize: 15px
     fontWeight: 500
     letterSpacing: 0.14em
     textTransform: uppercase
   stamp:
     fontFamily: "DM Mono, monospace"
-    fontSize: 16px
     fontWeight: 500
     letterSpacing: 0.18em
     textTransform: uppercase
@@ -189,11 +164,11 @@ components:
     background: "radial-gradient(120% 90% at 20% 10%, rgba(255,255,255,.18), transparent 60%), radial-gradient(140% 100% at 80% 95%, rgba(0,0,0,.05), transparent 55%), {colors.paper}"
     description: "Default slide surface — yellow paper with a soft upper-left highlight gradient and a soft lower-right shadow gradient layered over the base paper color."
   paper-grain-overlay:
-    selector: ".slide::before"
+    selector: "section.paper-grain-overlay::after"
     background: "fractalNoise SVG via data URI, baseFrequency=1.4, octaves=2"
     opacity: 0.35
     mixBlendMode: multiply
-    description: "Non-optional fractal-noise paper grain overlay on every slide. Lives on the ::before pseudo-element; opacity 0.35, multiply blend. On ink slides, opacity drops to 0.25 with screen blend."
+    description: "Non-optional fractal-noise paper grain overlay on every slide. Lives on the section's ::after pseudo-element (class paper-grain-overlay on the <section>); opacity 0.35, multiply blend. On ink slides, opacity drops to 0.25 with screen blend."
   pinned-card:
     background: "{colors.cream}"
     border: "1.5px solid {colors.ink}"
@@ -223,7 +198,6 @@ components:
     color: "{colors.red}"
     padding: "6px 16px"
     fontFamily: "DM Mono, monospace"
-    fontSize: 16px
     letterSpacing: 0.18em
     textTransform: uppercase
     transform: "rotate(-4deg)"
@@ -231,7 +205,6 @@ components:
   top-chrome:
     position: "absolute; top: 44px; left: 64px; right: 64px"
     fontFamily: "DM Mono, ui-monospace, monospace"
-    fontSize: 18px
     fontWeight: 500
     letterSpacing: 0.12em
     textTransform: uppercase
@@ -239,7 +212,6 @@ components:
   footer-chrome:
     position: "absolute; left: 64px; right: 64px; bottom: 36px"
     fontFamily: "DM Mono, ui-monospace, monospace"
-    fontSize: 15px
     fontWeight: 500
     letterSpacing: 0.14em
     textTransform: uppercase
@@ -261,7 +233,6 @@ components:
     padding: "18px 22px"
     borderBottom: "1.5px solid rgba(31,58,138,.5)"
     borderRight: "1.5px solid rgba(31,58,138,.5)"
-    fontSize: 21px
     lineHeight: 1.35
     description: "Comparison table cell with semi-transparent ink-blue dividers. Sits inside the same cream + ink-border + offset-shadow card pattern."
   pill-yes:
@@ -271,7 +242,6 @@ components:
     borderRadius: 999px
     padding: "4px 14px"
     fontFamily: "Caveat, cursive"
-    fontSize: 28px
     fontWeight: 600
     description: "Affirmative pill — solid ink fill with paper text, rounded 999px, Caveat script face. Unusual treatment: handwritten letterforms inside a UI pill shape."
   pill-no:
@@ -279,7 +249,6 @@ components:
     color: "{colors.red}"
     border: "1.5px solid {colors.red}"
     fontFamily: "DM Mono, monospace"
-    fontSize: 16px
     letterSpacing: 0.14em
     textTransform: uppercase
     description: "Negative pill — red mono uppercase text in a red-bordered transparent pill. The only place red appears in regular use (outside the stamp component)."
@@ -291,7 +260,6 @@ components:
   number-script:
     fontFamily: "Caveat, cursive"
     fontWeight: 700
-    fontSize: "60–70px"
     color: "{colors.ink}"
     description: "Hand-script numeral used as step numbers in process diagrams and ordered CTA steps. The script face makes ordering feel hand-counted, not algorithmic."
 ---
@@ -367,6 +335,17 @@ deck-stage h1, deck-stage h2 { color: var(--accent); }
 deck-stage .scribble { font-family: 'Caveat', 'Long Cang', cursive; font-size: 48px; color: var(--c-ink-line); }
 deck-stage .note { padding: 32px; background-color: var(--c-cream); box-shadow: 2px 4px 0 rgba(14, 20, 48, 0.12); }
 deck-stage .pin { color: var(--c-red); }
+/* on the <section>: class="paper-surface paper-grain-overlay" (every slide) */
+deck-stage > section.paper-surface { background: radial-gradient(120% 90% at 20% 10%, rgba(255, 255, 255, 0.18), transparent 60%), radial-gradient(140% 100% at 80% 95%, rgba(0, 0, 0, 0.05), transparent 55%), var(--c-paper); }
+deck-stage > section.paper-grain-overlay::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.35; mix-blend-mode: multiply; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='320' height='320'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='1.4' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+/* the metadata bands of a slide: <header class="top-chrome"> and <footer class="footer-chrome">, each a left / right pair */
+deck-stage .top-chrome, deck-stage .footer-chrome { position: absolute; left: 64px; right: 64px; display: flex; justify-content: space-between; align-items: center; font-family: var(--font-label); font-size: var(--size-label); font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; line-height: 1; color: var(--accent); }
+deck-stage .top-chrome { top: 44px; }
+deck-stage .footer-chrome { bottom: 36px; font-size: var(--size-caption); letter-spacing: 0.14em; opacity: 0.65; }
+/* the safety-pin SVG (<svg class="pin-illustration">), always off-axis; set its width (110-640 px) per slide */
+deck-stage .pin-illustration { display: block; width: 240px; height: auto; color: var(--c-ink); transform: rotate(-8deg); }
+deck-stage .pin-illustration.tilt-right { transform: rotate(14deg); }
+deck-stage .stamp { align-self: flex-start; padding: 8px 21px; border: 3px solid var(--c-red); border-radius: 0; color: var(--c-red); font-family: var(--font-label); font-size: var(--size-label); font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; line-height: 1.2; transform: rotate(-4deg); }
 ```
 
 
@@ -685,7 +664,7 @@ Long Cang and LXGW WenKai are visually adjacent — both carry handwritten kaish
 
 ## Iteration Guide
 
-1. Every new slide background is the paper-surface (`{components.paper-surface}`) with the grain overlay on `::before`. Don't skip the texture.
+1. Every new slide background is the paper-surface (`{components.paper-surface}`) with the grain overlay (`paper-grain-overlay` on the `<section>`, drawn on its `::after`). Don't skip the texture.
 2. Every new card uses the universal pattern: cream fill, 1.5px ink border, 4px radius, hard ink offset shadow. Don't customize.
 3. Every new headline is Space Grotesk weight 700 mixed case with negative letter-spacing. Don't reach for a different weight.
 4. Every new step numeral or ordered-list marker is Caveat hand-script at 60–70px. Don't substitute a numeric font.

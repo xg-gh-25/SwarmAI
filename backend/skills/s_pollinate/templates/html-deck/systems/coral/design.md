@@ -21,172 +21,137 @@ color-aliases:
 typography:
   hero-title:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "min(120px, 9vw, 13vh)"
     fontWeight: 400
     lineHeight: 0.9
     letterSpacing: 4px
   jumbo-feature:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "clamp(80px, 15vw, 200px)"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 12px
   display-statement:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "clamp(42px, 7vw, 100px)"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 2px
   section-headline:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "clamp(40px, 6vw, 80px)"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 2px
   column-title:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "clamp(36px, 5vw, 72px)"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 2px
   stat-numeral:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "clamp(48px, 7vw, 96px)"
     fontWeight: 400
     lineHeight: 1
   card-stat:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "clamp(36px, 4vw, 56px)"
     fontWeight: 400
     lineHeight: 1
   sidebar-value:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "clamp(28px, 3vw, 48px)"
     fontWeight: 400
     lineHeight: 1
   card-title:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "clamp(24px, 2.5vw, 36px)"
     fontWeight: 400
     lineHeight: 1.1
     letterSpacing: 1px
   bar-title:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "clamp(28px, 4vw, 56px)"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 2px
   meta-figure:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "min(44px, 3.5vw, 5.5vh)"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 2px
   meta-date:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "min(38px, 3vw, 4.8vh)"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 2px
   background-numeral:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "clamp(100px, 15vw, 200px)"
     fontWeight: 400
     lineHeight: 1
     description: "Decorative oversized numeral placed inside a coral region at rgba(0,0,0,0.12) — wallpaper opacity. Sits behind the actual column title at full opacity."
   giant-mark:
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "clamp(140px, 20vw, 280px)"
     fontWeight: 400
     lineHeight: 1
     description: "Oversized quote mark or single character placed inside a coral region at opacity 0.35 — half-decorative, half-content."
   body:
     fontFamily: "Inter, sans-serif"
-    fontSize: "clamp(15px, 1.4vw, 20px)"
     fontWeight: 400
     lineHeight: 1.7
   body-sm:
     fontFamily: "Inter, sans-serif"
-    fontSize: "clamp(13px, 1.1vw, 16px)"
     fontWeight: 400
     lineHeight: 1.6
   body-light:
     fontFamily: "Inter, sans-serif"
-    fontSize: "clamp(20px, 2.5vw, 36px)"
     fontWeight: 300
     lineHeight: 1.5
     description: "Lighter-weight Inter for pull quotes — weight 300 to contrast against the Bebas Neue dominant voice."
   item-text:
     fontFamily: "Inter, sans-serif"
-    fontSize: "clamp(14px, 1.2vw, 18px)"
     fontWeight: 400
     lineHeight: 1.6
   card-text:
     fontFamily: "Inter, sans-serif"
-    fontSize: "clamp(13px, 1.1vw, 16px)"
     fontWeight: 400
     lineHeight: 1.6
   bar-meta:
     fontFamily: "Inter, sans-serif"
-    fontSize: "12px"
     fontWeight: 400
     lineHeight: 1.4
     letterSpacing: 2px
     textTransform: uppercase
   section-label:
     fontFamily: "Inter, sans-serif"
-    fontSize: "12px"
     fontWeight: 700
     lineHeight: 1
     letterSpacing: 4px
     textTransform: uppercase
   item-label:
     fontFamily: "Inter, sans-serif"
-    fontSize: "11px"
     fontWeight: 700
     lineHeight: 1
     letterSpacing: 3px
     textTransform: uppercase
   meta-label:
     fontFamily: "Inter, sans-serif"
-    fontSize: "11px"
     fontWeight: 600
     lineHeight: 1
     letterSpacing: 3px
     textTransform: uppercase
   sidebar-label:
     fontFamily: "Inter, sans-serif"
-    fontSize: "12px"
     fontWeight: 400
     lineHeight: 1.4
     letterSpacing: 1px
   quote-attribution:
     fontFamily: "Inter, sans-serif"
-    fontSize: "14px"
     fontWeight: 600
     lineHeight: 1
     letterSpacing: 3px
     textTransform: uppercase
   quote-role:
     fontFamily: "Inter, sans-serif"
-    fontSize: "12px"
     fontWeight: 400
     lineHeight: 1.4
     letterSpacing: 1px
 
 spacing:
-  pad-y: "clamp(40px, 6vh, 80px)"
-  pad-x: "clamp(40px, 8vw, 100px)"
-  pad-y-tight: "clamp(28px, 4.5vh, 60px)"
-  pad-col: "clamp(32px, 4vw, 60px)"
   gap-grid: "32px"
   gap-md: "40px"
-  card-pad: "clamp(24px, 3vh, 40px)"
-  bar-pad: "clamp(24px, 4vh, 40px)"
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   diagonal-hatch:
@@ -223,7 +188,6 @@ components:
     height: "48px"
     background: "{colors.coral}"
     fontFamily: "Bebas Neue, sans-serif"
-    fontSize: "24px"
     color: "{colors.white}"
     description: "48px solid coral square (no radius) containing a 1-character Bebas Neue glyph in white. Used as a card mark."
   timeline-line:
@@ -667,5 +631,5 @@ ZCOOL XiaoWei is a single-weight display face with limited glyph coverage compar
 - The cover composition uses `min(120px, 9vw, 13vh)` triple-cap sizing to prevent the 3-line title from overflowing on short laptops; new cover variants should follow the same multi-axis cap pattern.
 - The pull-quote layout uses Inter weight 300; Inter weight 300 is loaded explicitly but not used elsewhere — this is the system's only Inter Light deployment.
 - The `cream-dark` and `light-gray` palette tokens are defined but used sparingly across the source; they are available for new compositions that need additional neutral shades.
-- The nav-dot and nav-arrow `.dark` variant must be manually applied on cream-surface slides to maintain visibility — there is no automatic surface detection.
+- The source template's nav-dot and nav-arrow `.dark` variant (for cream surfaces) belongs to its own navigation; on the deck stage the runtime navigates (see On the deck stage), so slides carry no nav chrome.
 - Linear-gradient feature regions (135° coral-dark → coral) are the system's only intentional gradient; all other surfaces are flat colors. Using gradients elsewhere breaks the flat-surface aesthetic.

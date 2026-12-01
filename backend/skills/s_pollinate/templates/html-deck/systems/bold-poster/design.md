@@ -14,196 +14,165 @@ typography:
   hero-title:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(72px, 16vw, 220px)"
     lineHeight: 0.88
     letterSpacing: 1px
     color: "{colors.dark}"
   hero-title-red:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(84px, 18vw, 260px)"
     lineHeight: 0.85
     color: "{colors.red}"
     transform: "rotate(-4deg)"
   hero-title-bottom:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(64px, 14vw, 200px)"
     lineHeight: 0.9
     color: "{colors.dark}"
     transform: "rotate(2deg)"
   close-big:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(80px, 18vw, 260px)"
     lineHeight: 0.88
     color: "{colors.red}"
     transform: "rotate(-5deg)"
   stat-big:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(120px, 26vw, 320px)"
     lineHeight: 0.82
     color: "{colors.red}"
     transform: "rotate(-6deg)"
   red-quote:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(32px, 7vw, 90px)"
     lineHeight: 1.15
     color: "{colors.bg}"
     textShadow: "2px 2px 0 rgba(28,20,16,0.25), 4px 4px 0 rgba(28,20,16,0.2), 6px 6px 0 rgba(28,20,16,0.15)"
   section-header:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(32px, 5vw, 64px)"
     lineHeight: 1
     color: "{colors.dark}"
   section-header-lg:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(36px, 6vw, 72px)"
     lineHeight: 1
     color: "{colors.dark}"
   cell-number-lg:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(28px, 3.5vw, 52px)"
     lineHeight: 1
     color: "{colors.red}"
   cell-number-md:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(28px, 3.5vw, 48px)"
     lineHeight: 1
     color: "{colors.red}"
   card-title:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(22px, 3vw, 36px)"
     lineHeight: 1.1
     color: "{colors.dark}"
   card-title-sm:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(20px, 2.5vw, 32px)"
     lineHeight: 1.1
     color: "{colors.dark}"
   pillar-num:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(36px, 5vw, 64px)"
     lineHeight: 1
     color: "{colors.red}"
   pillar-title:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(18px, 2.2vw, 28px)"
     lineHeight: 1.15
     color: "{colors.dark}"
   stat-item-num:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(28px, 4vw, 56px)"
     lineHeight: 1
     color: "{colors.dark}"
   roadmap-title:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(18px, 2.5vw, 32px)"
     lineHeight: 1.1
   inline-stat:
     fontFamily: "'Shrikhand', cursive"
     fontWeight: 400
-    fontSize: "clamp(18px, 2vw, 28px)"
     lineHeight: 1
     color: "{colors.red}"
   body:
     fontFamily: "'Libre Baskerville', serif"
     fontWeight: 400
-    fontSize: "clamp(13px, 1.2vw, 16px)"
     lineHeight: 1.75
     color: "{colors.dark}"
   body-card:
     fontFamily: "'Libre Baskerville', serif"
     fontWeight: 400
-    fontSize: "clamp(12px, 1.1vw, 14px)"
     lineHeight: 1.6
     color: "{colors.dark}"
   body-cell:
     fontFamily: "'Libre Baskerville', serif"
     fontWeight: 400
-    fontSize: "clamp(11px, 1vw, 13px)"
     lineHeight: 1.55
     color: "{colors.dark}"
   body-small:
     fontFamily: "'Libre Baskerville', serif"
     fontWeight: 400
-    fontSize: "clamp(11px, 1vw, 13px)"
     lineHeight: 1.5
     color: "{colors.dark}"
   hero-meta:
     fontFamily: "'Libre Baskerville', serif"
     fontWeight: 400
-    fontSize: "clamp(11px, 1vw, 14px)"
     lineHeight: 1.5
     color: "{colors.dark}"
   tag-body:
     fontFamily: "'Libre Baskerville', serif"
     fontWeight: 400
-    fontSize: "clamp(13px, 1.2vw, 16px)"
     lineHeight: 1.6
     color: "{colors.dark}"
   red-cite:
     fontFamily: "'Libre Baskerville', serif"
     fontWeight: 400
-    fontSize: "clamp(13px, 1.3vw, 16px)"
     lineHeight: 1.5
     color: "{colors.bg}"
   close-sub:
     fontFamily: "'Libre Baskerville', serif"
     fontWeight: 400
-    fontSize: "clamp(14px, 1.5vw, 18px)"
     lineHeight: 1.6
     color: "{colors.dark}"
   label:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: 10px
     letterSpacing: 2px
     textTransform: uppercase
     color: "{colors.dark}"
   label-red:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: 10px
     letterSpacing: 2px
     textTransform: uppercase
     color: "{colors.red}"
   rm-label:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: 9px
     letterSpacing: 3px
     textTransform: uppercase
     color: "{colors.red}"
   tag-label:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: "clamp(10px, 0.9vw, 12px)"
     letterSpacing: 3px
     textTransform: uppercase
     color: "{colors.red}"
   bullet-body:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 400
-    fontSize: "clamp(10px, 0.9vw, 12px)"
     lineHeight: 1.45
     color: "{colors.dark}"
   counter:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: 11px
     lineHeight: 1
     letterSpacing: 2px
     textTransform: uppercase
@@ -211,14 +180,12 @@ typography:
   link:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: "clamp(10px, 0.9vw, 12px)"
     letterSpacing: 2px
     textTransform: uppercase
     color: "{colors.dark}"
   fc-micro:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 400
-    fontSize: 10px
     lineHeight: 1.4
     color: "{colors.dark}"
 
@@ -238,8 +205,6 @@ spacing:
   max-width-services: 1000px
 
 canvas:
-  width: 100vw
-  height: 100vh
   background: "{colors.bg}"
 
 components:
@@ -253,7 +218,6 @@ components:
     color: "{colors.dark}"
     opacity: 0.5
     fontFamily: "'Space Grotesk', sans-serif"
-    fontSize: 11px
     letterSpacing: 2px
     description: "Persistent slide counter number / total (`<span data-slide-counter><span data-slide-number='2'></span> / <span data-slide-total='2'></span></span>`) at 50% opacity in Space Grotesk uppercase."
   hint-pill:
@@ -261,7 +225,6 @@ components:
     background: "{colors.light}"
     padding: "6px 14px"
     borderRadius: 4px
-    fontSize: 10px
     opacity: 0
     description: "Bottom-center hint pill that fades to 50% opacity on body hover. Subtle wayfinding only."
   section-bordered-grid:
@@ -383,9 +346,16 @@ when the deck is rendered.
 }
 deck-stage h1 { color: var(--accent); }
 :root:lang(zh) { --weight-display: 900; --weight-title: 900; }
-deck-stage > section.red { background-color: var(--accent); color: var(--c-bg); --ink: var(--c-bg); --ink-muted: rgba(255, 255, 255, 0.8); --accent: var(--c-bg); }
+/* on the <section>: class="red-panel" (or "red"), the full-bleed red statement surface */
+deck-stage > section.red, deck-stage > section.red-panel { background-color: var(--accent); color: var(--c-bg); --ink: var(--c-bg); --ink-muted: rgba(255, 255, 255, 0.8); --accent: var(--c-bg); }
+deck-stage > section.red-panel :is(h1, h2, h3, blockquote), deck-stage > section.red :is(h1, h2, h3, blockquote) { text-shadow: 3px 3px 0 rgba(28, 20, 16, 0.25), 5px 5px 0 rgba(28, 20, 16, 0.2), 8px 8px 0 rgba(28, 20, 16, 0.15); }
 deck-stage .cell { padding: 28px; border: 2px solid var(--ink); }
-deck-stage .rule-left { padding-left: 24px; border-left: 4px solid var(--accent); }
+deck-stage .rule-left, deck-stage .red-leftbar-card { padding-left: 24px; border-left: 4px solid var(--accent); }
+/* on the <ul>: class="bullet-em-dash" or class="bullet-bullet" */
+deck-stage .bullet-em-dash, deck-stage .bullet-bullet { list-style: none; padding-left: 0; }
+deck-stage .bullet-em-dash > li, deck-stage .bullet-bullet > li { position: relative; padding-left: 40px; }
+deck-stage .bullet-em-dash > li::before { content: "\2014"; position: absolute; left: 0; color: var(--accent); font-family: var(--font-label); font-weight: 700; }
+deck-stage .bullet-bullet > li::before { content: "\2022"; position: absolute; left: 4px; color: var(--accent); font-family: var(--font-label); font-weight: 700; }
 ```
 
 
@@ -420,7 +390,7 @@ Depth is **structural, not atmospheric**. The system has no drop shadows except 
 - **Bg** (`{colors.bg}` — `#FFFFFF`): Pure white canvas. The default ground for most surfaces. Reads as fresh newsprint paper.
 - **Dark** (`{colors.dark}` — `#1C1410`): A deep brown-black with warm bias — not pure black. Used for every line of body text, every border, every Space Grotesk label, every Libre Baskerville paragraph, and as a full-bleed panel ground on roadmap-class surfaces. The warmth distinguishes it from generic editorial black.
 - **Red** (`{colors.red}` — `#D8000F`): Saturated tomato red. The system's single accent. Used for every numerical figure (Shrikhand red numerals are the most common element), every section eyebrow label, every leftbar rule on editorial cards, every list bullet glyph, every footer link underline, the persistent progress bar, and as a full-bleed panel ground on statement-class surfaces. Never used as body text color, never as a tint, never as a card fill without overlaid text.
-- **Light** (`{colors.light}` — `#F5F2EF`): Warm off-white. Used for alternating panel backgrounds inside pillar layouts (every other pillar swaps to off-white for vertical striping) and as the background of the hint-pill chrome. Subtly warmer than the white canvas — creates surface differentiation without disrupting the printed-paper register.
+- **Light** (`{colors.light}` — `#F5F2EF`): Warm off-white. Used for alternating panel backgrounds inside pillar layouts (every other pillar swaps to off-white for vertical striping). The source template also filled its navigation hint pill with it; the deck stage navigates, so that pill is not drawn (see the preamble). Subtly warmer than the white canvas — creates surface differentiation without disrupting the printed-paper register.
 
 ### Defaults
 

@@ -25,84 +25,60 @@ colors:
 typography:
   display-hero:
     fontFamily: "'Shrikhand', cursive"
-    fontSize: "clamp(2.5rem, 5vw, 4.5rem)"
     fontWeight: 400
     lineHeight: 1.1
     letterSpacing: 0.02em
   statement:
     fontFamily: "'Shrikhand', cursive"
-    fontSize: "clamp(2rem, 4vw, 3.5rem)"
     fontWeight: 400
     lineHeight: 1.1
     letterSpacing: 0.02em
   headline:
     fontFamily: "'Shrikhand', cursive"
-    fontSize: "clamp(1.8rem, 3.5vw, 3rem)"
     fontWeight: 400
     lineHeight: 1.1
     letterSpacing: 0.02em
   title:
     fontFamily: "'Shrikhand', cursive"
-    fontSize: "clamp(1.3rem, 2.5vw, 1.8rem)"
     fontWeight: 400
     lineHeight: 1.1
     letterSpacing: 0.02em
   body:
     fontFamily: "'Zilla Slab', serif"
-    fontSize: "clamp(1rem, 1.5vw, 1.25rem)"
     fontWeight: 400
     lineHeight: 1.7
   list-item:
     fontFamily: "'Zilla Slab', serif"
-    fontSize: "1.1rem"
     fontWeight: 400
     lineHeight: 1.6
   handwritten:
     fontFamily: "'Caveat', cursive"
-    fontSize: "clamp(1.2rem, 2vw, 1.6rem)"
     fontWeight: 400
     lineHeight: 1.4
   handwritten-lg:
     fontFamily: "'Caveat', cursive"
-    fontSize: "clamp(1.4rem, 2.5vw, 2rem)"
     fontWeight: 600
     lineHeight: 1.3
   handwritten-sm:
     fontFamily: "'Caveat', cursive"
-    fontSize: "clamp(1.2rem, 1.5vw, 1.4rem)"
     fontWeight: 500
     lineHeight: 1.3
   label-script:
     fontFamily: "'Caveat', cursive"
-    fontSize: "0.9rem"
     fontWeight: 400
     lineHeight: 1.2
     letterSpacing: 0.15em
     textTransform: uppercase
   stat-value:
     fontFamily: "'Shrikhand', cursive"
-    fontSize: "1.8rem"
     fontWeight: 400
     lineHeight: 1.1
   caption-subtitle:
     fontFamily: "'Zilla Slab', serif"
-    fontSize: "1.3rem"
     fontWeight: 400
     lineHeight: 1.6
 
-spacing:
-  slide-pad: 3rem
-  post-it-pad-lg: "3rem 4rem"
-  post-it-pad-md: "2.5rem"
-  post-it-pad-sm: "1.5rem"
-  post-it-pad-statement: "3.5rem 4rem"
-  gap-lg: "3rem"
-  gap-md: "2.5rem"
-  gap-sm: "2rem"
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   bg-cork:
@@ -120,7 +96,6 @@ components:
     zIndex: 9999
     description: "Fixed full-viewport SVG grain texture above all content at 4% opacity. Reinforces the paper-and-cork tactile register. Always present."
   post-it:
-    padding: "2rem"
     boxShadow: "2px 3px 15px {colors.shadow}, 0 1px 3px {colors.shadow-deep}"
     description: "Generic colored sticky-note base. Soft drop-shadow simulates the note's slight lift off the surface. Always carries a background color from the post-it palette (yellow, blue, pink, green, orange, purple, or white)."
   post-it-yellow:
@@ -172,38 +147,33 @@ components:
     rotation: "±1° to ±15°"
     description: "Every post-it carries a small rotation. Statement and feature cards: ±1° to ±3°. Accent / floating notes: ±5° to ±15° (more dramatic to read as 'casually applied'). Rotations alternate direction across adjacent notes."
   feature-icon:
-    width: 60px
-    height: 60px
+    width: 80px
+    height: 80px
     border: "3px solid {colors.ink}"
     borderRadius: "50%"
     fontFamily: "'Shrikhand', cursive"
-    fontSize: 1.5rem
     description: "Round ink-bordered icon containing a single character (letter, number, or symbol) in Shrikhand display. Used as a category marker at the top of feature post-its."
   versus-circle:
-    width: 60px
-    height: 60px
+    width: 80px
+    height: 80px
     background: "{colors.ink}"
     color: "{colors.paper}"
     borderRadius: "50%"
     fontFamily: "'Shrikhand', cursive"
-    fontSize: 1.2rem
     boxShadow: "0 2px 8px {colors.shadow-deep}"
     description: "Ink-filled circle with cream text used between two compare-cards. Centered between the two cards with absolute positioning; reads as a 'vs' / 'and' connector."
   photo-frame:
     background: "#fff"
-    padding: "1rem"
     boxShadow: "2px 3px 15px {colors.shadow}"
     rotation: "±1° to ±2°"
-    description: "Polaroid-style image frame. White paper with 1rem padding around the inner image area; same drop shadow as post-its; small rotation. The inner image area has a 4:3 aspect ratio."
+    description: "Polaroid-style image frame. White paper with 20px padding around the inner image area; same drop shadow as post-its; small rotation. The inner image area has a 4:3 aspect ratio."
   chart-canvas:
     background: "#fff"
-    padding: "2.5rem"
     boxShadow: "2px 3px 15px {colors.shadow}"
     rotation: "±1°"
     description: "White paper card hosting an inline SVG chart. Same drop shadow as post-its and photo-frames; small rotation. Charts use the post-it color palette for fills."
   stat-row:
     borderBottom: "1px dashed rgba(45, 42, 38, 0.2)"
-    padding: "1rem 0"
     description: "A label-and-value row inside a stat post-it. Label in Zilla Slab body color; value in Shrikhand stat-value. Bottom-divider is a dashed ink-alpha hairline."
   doodle:
     opacity: 0.15
@@ -288,7 +258,30 @@ when the deck is rendered.
     --tracking-title: 0.02em;
     --label-transform: uppercase;
     --label-tracking: 0.12em;
+    /* cork-board tones (bg-cork only) */
+    --c-cork: #c9a26b;
+    --c-cork-deep: #a87c4f;
 }
+/* on the <section>: class="bg-cork", "bg-paper" or "bg-warm" (one per slide) */
+deck-stage > section.bg-cork { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Cpath d='M20 14v12M14 20h12' stroke='%232d2a26' stroke-opacity='0.15' stroke-width='2'/%3E%3C/svg%3E"), radial-gradient(ellipse at 30% 25%, color-mix(in srgb, var(--c-cream) 22%, transparent), transparent 65%), linear-gradient(135deg, var(--c-cork) 0%, var(--c-cork-deep) 100%); }
+deck-stage > section.bg-paper { background: linear-gradient(color-mix(in srgb, var(--c-ink) 8%, transparent) 1px, transparent 1px) 0 0 / 53px 53px, linear-gradient(90deg, color-mix(in srgb, var(--c-ink) 8%, transparent) 1px, transparent 1px) 0 0 / 53px 53px, linear-gradient(180deg, var(--c-cream) 0%, var(--c-paper) 100%); }
+deck-stage > section.bg-warm { background: radial-gradient(ellipse at 15% 20%, color-mix(in srgb, var(--c-yellow) 55%, transparent), transparent 50%), radial-gradient(ellipse at 85% 30%, color-mix(in srgb, var(--c-blue) 45%, transparent), transparent 50%), radial-gradient(ellipse at 55% 90%, color-mix(in srgb, var(--c-pink) 45%, transparent), transparent 50%), linear-gradient(180deg, var(--c-cream) 0%, var(--c-paper) 100%); }
+/* on the <section>: class="grain-overlay" (every slide, with its bg-* class) */
+deck-stage > section.grain-overlay::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 9999; opacity: 0.04; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='256' height='256' filter='url(%23n)'/%3E%3C/svg%3E") 0 0 / 341px 341px; }
+/* every content block: class="post-it post-it-blue" (yellow by default); alternate the rotation on neighbours */
+deck-stage .post-it { position: relative; padding: 53px; background: linear-gradient(135deg, var(--c-yellow) 0%, var(--c-yellow-deep) 100%); color: var(--ink); box-shadow: 3px 4px 20px var(--c-shadow), 0 1px 4px var(--c-shadow-deep); transform: rotate(-2deg); }
+deck-stage .post-it:nth-child(even) { transform: rotate(1.5deg); }
+deck-stage .post-it.post-it-yellow { background: linear-gradient(135deg, var(--c-yellow) 0%, var(--c-yellow-deep) 100%); }
+deck-stage .post-it.post-it-blue { background: linear-gradient(135deg, var(--c-blue) 0%, var(--c-blue-deep) 100%); }
+deck-stage .post-it.post-it-pink { background: linear-gradient(135deg, var(--c-pink) 0%, var(--c-pink-deep) 100%); }
+deck-stage .post-it.post-it-green { background: linear-gradient(135deg, var(--c-green) 0%, var(--c-green-deep) 100%); }
+deck-stage .post-it.post-it-orange { background: var(--c-orange); }
+deck-stage .post-it.post-it-purple { background: var(--c-purple); }
+deck-stage .post-it.post-it-white { background: #fff; border: 3px solid var(--c-ink); }
+deck-stage .photo-frame { padding: 24px; background: #fff; box-shadow: 3px 4px 20px var(--c-shadow), 0 1px 4px var(--c-shadow-deep); transform: rotate(1.5deg); }
+deck-stage .photo-frame img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+deck-stage .feature-icon { display: flex; align-items: center; justify-content: center; width: 80px; height: 80px; border: 4px solid var(--c-ink); border-radius: 50%; font-family: var(--font-display); font-size: var(--size-subtitle); line-height: 1; color: var(--ink); }
+deck-stage .versus-circle { display: flex; align-items: center; justify-content: center; width: 80px; height: 80px; border-radius: 50%; background: var(--c-ink); color: var(--c-paper); font-family: var(--font-display); font-size: var(--size-label); line-height: 1; box-shadow: 0 3px 11px var(--c-shadow-deep); }
 deck-stage .note { padding: 32px; background-color: var(--c-yellow); box-shadow: 4px 6px 0 var(--c-shadow); transform: rotate(-1.5deg); }
 deck-stage .note.blue { background-color: var(--c-blue); transform: rotate(1deg); }
 deck-stage .note.pink { background-color: var(--c-pink); }

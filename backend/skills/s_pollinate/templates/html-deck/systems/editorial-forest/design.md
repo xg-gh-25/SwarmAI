@@ -17,113 +17,93 @@ colors:
 typography:
   display-hero:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 220
     fontWeight: 500
     lineHeight: 0.92
     letterSpacing: -0.02em
   display:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 140
     fontWeight: 500
     lineHeight: 1.02
     letterSpacing: -0.02em
   headline-xl:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 96
     fontWeight: 500
     lineHeight: 0.96
     letterSpacing: -0.02em
   headline:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 84
     fontWeight: 500
     lineHeight: 1.0
     letterSpacing: -0.02em
   headline-sm:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 80
     fontWeight: 500
     lineHeight: 0.98
     letterSpacing: -0.02em
   title-card-lg:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 84
     fontWeight: 500
     lineHeight: 0.98
     letterSpacing: -0.01em
   title-card:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 68
     fontWeight: 500
     lineHeight: 0.96
     letterSpacing: -0.01em
   title-card-sm:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 56
     fontWeight: 500
     lineHeight: 0.98
     letterSpacing: -0.01em
   figure-caption-serif:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 56
     fontWeight: 500
     lineHeight: 1.05
   name:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 44
     fontWeight: 600
     lineHeight: 1.0
   meta-value:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 32
     fontWeight: 500
   body-lg:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 32
     fontWeight: 400
     lineHeight: 1.32
   body:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 30
     fontWeight: 400
     lineHeight: 1.38
   body-card:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 26
     fontWeight: 400
     lineHeight: 1.34
   label:
     fontFamily: "'JetBrains Mono', ui-monospace, Menlo, monospace"
-    fontSize: 26
     fontWeight: 500
     letterSpacing: 0.18em
     textTransform: uppercase
   label-tight:
     fontFamily: "'JetBrains Mono', ui-monospace, Menlo, monospace"
-    fontSize: 26
     fontWeight: 500
     letterSpacing: 0.14em
     textTransform: uppercase
   caption-mono:
     fontFamily: "'JetBrains Mono', ui-monospace, Menlo, monospace"
-    fontSize: 24
     fontWeight: 500
     letterSpacing: 0.14em
     textTransform: uppercase
   axis-mono:
     fontFamily: "'JetBrains Mono', ui-monospace, Menlo, monospace"
-    fontSize: 26
     fontWeight: 500
     letterSpacing: 0.08em
   stat-figure:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 220
     fontWeight: 500
     lineHeight: 0.92
     letterSpacing: -0.03em
   stat-figure-unit:
     fontFamily: "'Source Serif 4', 'Source Serif Pro', Georgia, serif"
-    fontSize: 110
     fontWeight: 500
     lineHeight: 0.92
 
@@ -163,7 +143,6 @@ components:
     borderRadius: "{spacing.radius-mark-circle}"
     border: "2px solid {colors.pink}"
     fontFamily: "JetBrains Mono"
-    fontSize: 28
     letterSpacing: 0.1em
     fontWeight: 500
     description: "Outlined round mark holding a short mono monogram. The system's signature identity stamp."
@@ -265,6 +244,9 @@ deck-stage > section.green { background-color: var(--c-green); color: var(--c-cr
 deck-stage > section.pink { background-color: var(--c-pink); --accent: var(--c-green-deep); }
 deck-stage .hairline { border-top: 2px solid currentColor; }
 deck-stage .figure { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 500; line-height: 0.92; letter-spacing: -0.02em; }
+/* every slide's first child: mono label on one edge, a monogram circle or counter / location on the other */
+deck-stage .topbar { display: flex; justify-content: space-between; align-items: baseline; gap: var(--gap); font-family: var(--font-label); font-size: var(--size-label); font-weight: 500; text-transform: var(--label-transform); letter-spacing: var(--label-tracking); color: var(--accent); }
+deck-stage .monogram-circle { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 130px; height: 130px; border-radius: 50%; border: 2px solid var(--c-pink); font-family: var(--font-label); font-size: var(--size-label); font-weight: 500; letter-spacing: 0.1em; }
 ```
 
 

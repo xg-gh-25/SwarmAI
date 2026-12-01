@@ -22,156 +22,131 @@ color-aliases:
 typography:
   display-wordmark:
     fontFamily: "Bricolage Grotesque, sans-serif"
-    fontSize: 300px
     fontWeight: 800
     lineHeight: 0.82
     letterSpacing: -0.04em
   display-closer:
     fontFamily: "Bricolage Grotesque, sans-serif"
-    fontSize: 320px
     fontWeight: 700
     lineHeight: 0.82
     letterSpacing: -0.05em
   display-stat:
     fontFamily: "Bricolage Grotesque, sans-serif"
-    fontSize: 540px
     fontWeight: 700
     lineHeight: 0.78
     letterSpacing: -0.06em
   display-stat-unit:
     fontFamily: "Instrument Serif, serif"
-    fontSize: 220px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0
   chapter-num:
     fontFamily: "Instrument Serif, serif"
-    fontSize: 240px
     fontWeight: 400
     lineHeight: 0.9
     letterSpacing: 0
   quote-mark:
     fontFamily: "Instrument Serif, serif"
-    fontSize: 200px
     fontWeight: 400
     lineHeight: 0.6
     letterSpacing: 0
   display-xl:
     fontFamily: "Bricolage Grotesque, sans-serif"
-    fontSize: 84px
     fontWeight: 700
     lineHeight: 0.95
     letterSpacing: -0.02em
   display-lg:
     fontFamily: "Bricolage Grotesque, sans-serif"
-    fontSize: 76px
     fontWeight: 700
     lineHeight: 0.95
     letterSpacing: -0.02em
   signature:
     fontFamily: "Instrument Serif, serif"
-    fontSize: 64px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0
   endorsement-num:
     fontFamily: "Instrument Serif, serif"
-    fontSize: 56px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0
     color: pink
   timeline-year:
     fontFamily: "Instrument Serif, serif"
-    fontSize: 56px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0
   subhead-serif:
     fontFamily: "Instrument Serif, serif"
-    fontSize: 48px
     fontWeight: 400
     lineHeight: 1.1
     letterSpacing: 0
   lede:
     fontFamily: "Bricolage Grotesque, sans-serif"
-    fontSize: 56px
     fontWeight: 500
     lineHeight: 1.05
     letterSpacing: -0.02em
   cover-pill:
     fontFamily: "Bricolage Grotesque, sans-serif"
-    fontSize: 44px
     fontWeight: 500
     lineHeight: 1.0
     letterSpacing: 0
   chart-title:
     fontFamily: "Instrument Serif, serif"
-    fontSize: 40px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0
   card-title:
     fontFamily: "Bricolage Grotesque, sans-serif"
-    fontSize: 40px
     fontWeight: 600
     lineHeight: 1.0
     letterSpacing: -0.02em
   quote-heading:
     fontFamily: "Bricolage Grotesque, sans-serif"
-    fontSize: 56px
     fontWeight: 600
     lineHeight: 1.0
     letterSpacing: -0.02em
   body-lg:
     fontFamily: "Bricolage Grotesque, sans-serif"
-    fontSize: 28px
     fontWeight: 400
     lineHeight: 1.45
     letterSpacing: 0
   body-md:
     fontFamily: "Bricolage Grotesque, sans-serif"
-    fontSize: 26px
     fontWeight: 400
     lineHeight: 1.4
     letterSpacing: 0
   body-sm:
     fontFamily: "Bricolage Grotesque, sans-serif"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.45
     letterSpacing: 0
   label:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.15em
     textTransform: uppercase
   label-wide:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.18em
     textTransform: uppercase
   label-mid:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.12em
     textTransform: uppercase
   label-tight:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.10em
     textTransform: uppercase
   footer:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 16px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.12em
@@ -202,12 +177,10 @@ components:
   cover-pill:
     borderRadius: 999px
     padding: 16px 38px
-    fontSize: 44px
     fontWeight: 500
   closer-pill:
     borderRadius: 999px
     padding: 12px 28px
-    fontSize: 22px
   value-card:
     borderRadius: 28px
     padding: 28px 28px 30px
@@ -229,12 +202,10 @@ components:
     borderRadius: 999px
     padding: 24px 44px
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     letterSpacing: 0.15em
     textTransform: uppercase
   timeline-ribbon-accent:
     fontFamily: "Instrument Serif, serif"
-    fontSize: 30px
     fontWeight: 400
     letterSpacing: 0
     textTransform: none
@@ -245,7 +216,6 @@ components:
     right: 64px
     bottom: 36px
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 16px
     letterSpacing: 0.12em
     textTransform: uppercase
     opacity: 0.75

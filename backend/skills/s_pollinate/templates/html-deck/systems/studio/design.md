@@ -32,76 +32,57 @@ color-aliases:
 typography:
   display:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: 12vw
     fontWeight: 900
     lineHeight: 0.9
     letterSpacing: -0.02em
     textTransform: uppercase
   h1:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: 7.5vw
     fontWeight: 900
     lineHeight: 0.92
     letterSpacing: -0.02em
     textTransform: uppercase
   h2:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: 4.8vw
     fontWeight: 900
     lineHeight: 0.95
     letterSpacing: -0.01em
     textTransform: uppercase
   h3:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: 2.8vw
     fontWeight: 700
     lineHeight: 1.1
     textTransform: uppercase
   quote-text:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: 3.8vw
     fontWeight: 900
     lineHeight: 1.05
     letterSpacing: -0.02em
     textTransform: uppercase
   stat-value:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: 5.5vw
     fontWeight: 900
     lineHeight: 0.9
     letterSpacing: -0.03em
     textTransform: uppercase
   lead:
     fontFamily: "Barlow, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 1.6vw
     fontWeight: 500
     lineHeight: 1.45
   body:
     fontFamily: "Barlow, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 1.15vw
     fontWeight: 400
     lineHeight: 1.6
   caption:
     fontFamily: "Barlow, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 0.85vw
     fontWeight: 400
     lineHeight: 1.5
   label:
     fontFamily: "IBM Plex Mono, monospace"
-    fontSize: 0.72vw
     fontWeight: 500
     letterSpacing: 0.06em
 
-spacing:
-  pad-x: 5vw
-  pad-y: 5vh
-  gap-lg: 3.5vh
-  gap-md: 2vh
-  gap-sm: 1vh
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   chrome-bar:
@@ -121,7 +102,7 @@ components:
   stat-card:
     borderTop: "2px solid (acid-yellow on dark, near-black on yellow)"
     padding: "{spacing.gap-md} {spacing.gap-md} {spacing.gap-md} 0"
-    description: "Stat tile with a 2px top rule. Value at 5.5vw weight 900 in the surface's foreground color; label and mono note beneath."
+    description: "Stat tile with a 2px top rule. Value at weight 900 in the surface's foreground color; label and mono note beneath."
   bullet-marker:
     content: "—"
     color: "acid-yellow on dark, near-black on yellow"

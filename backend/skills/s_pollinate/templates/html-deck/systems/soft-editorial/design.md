@@ -26,159 +26,131 @@ color-aliases:
 typography:
   display:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 232px
     fontWeight: 500
     lineHeight: 0.92
     letterSpacing: -0.02em
   title:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 188px
     fontWeight: 500
     lineHeight: 0.95
     letterSpacing: -0.015em
   closer:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 168px
     fontWeight: 500
     lineHeight: 0.95
     letterSpacing: -0.015em
   numeral-hero:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 320px
     fontWeight: 500
     lineHeight: 0.9
     letterSpacing: -0.02em
   numeral-lg:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 200px
     fontWeight: 500
     lineHeight: 0.9
     letterSpacing: -0.02em
   panel-headline:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 124px
     fontWeight: 500
     lineHeight: 0.98
     letterSpacing: -0.01em
   section-headline:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 96px
     fontWeight: 500
     lineHeight: 0.98
     letterSpacing: -0.01em
   page-headline:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 88px
     fontWeight: 500
     lineHeight: 1
     letterSpacing: -0.01em
   quote-text:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 88px
     fontWeight: 500
     lineHeight: 1.05
     letterSpacing: -0.01em
   quote-mark:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 220px
     fontWeight: 500
     lineHeight: 0.7
     fontStyle: italic
   card-headline:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 72px
     fontWeight: 500
     lineHeight: 1
     letterSpacing: -0.01em
   drop-cap:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 132px
     fontWeight: 500
     lineHeight: 0.85
   opener:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 56px
     fontWeight: 500
     fontStyle: italic
     lineHeight: 1.1
   numeral-step:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 92px
     fontWeight: 500
     fontStyle: italic
     lineHeight: 0.9
   numeral-card:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 64px
     fontWeight: 500
     fontStyle: italic
     lineHeight: 1
   subhead-lg:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 56px
     fontWeight: 500
     fontStyle: italic
     lineHeight: 1.1
   subhead-md:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 44px
     fontWeight: 500
     lineHeight: 1.05
   subhead-sm:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 38px
     fontWeight: 500
     lineHeight: 1.05
   kicker:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 38px
     fontWeight: 400
     fontStyle: italic
     lineHeight: 1.2
   marker:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 32px
     fontWeight: 400
     fontStyle: italic
     lineHeight: 1.3
   card-sub:
     fontFamily: "Work Sans, sans-serif"
-    fontSize: 32px
     fontWeight: 500
     lineHeight: 1.1
   eyebrow:
     fontFamily: "Work Sans, sans-serif"
-    fontSize: 28px
     fontWeight: 400
     letterSpacing: -0.005em
   page-marker:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 26px
     fontWeight: 400
     fontStyle: italic
   footer:
     fontFamily: "Cormorant Garamond, Garamond, serif"
-    fontSize: 26px
     fontWeight: 400
     fontStyle: italic
   body:
     fontFamily: "Work Sans, sans-serif"
-    fontSize: 26px
     fontWeight: 400
     lineHeight: 1.5
   body-md:
     fontFamily: "Work Sans, sans-serif"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.5
   attr:
     fontFamily: "Work Sans, sans-serif"
-    fontSize: 24px
     fontWeight: 500
     lineHeight: 1.3
   swatch-label:
     fontFamily: "Work Sans, sans-serif"
-    fontSize: 11px
     fontWeight: 400
     letterSpacing: 0.06em
     textTransform: uppercase

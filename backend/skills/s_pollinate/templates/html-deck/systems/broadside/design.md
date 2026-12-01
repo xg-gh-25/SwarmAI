@@ -2,7 +2,7 @@
 version: alpha
 name: Broadside
 register: expressive
-description: A protest-poster editorial system built on massive Barlow type and a single fire-orange environment color. The aesthetic is "ink on fire" — dark slides for documentation, orange slides for declaration. Display type is enormous (13vw, roughly 187px at 1440 width) in weight 900 lowercase, treating words as graphic elements rather than reading copy. The cultural reference is broadside printing, SPACE10 reports, and Wim Crouwel grids reinterpreted with one loud color and zero decoration.
+description: A protest-poster editorial system built on massive Barlow type and a single fire-orange environment color. The aesthetic is "ink on fire" — dark slides for documentation, orange slides for declaration. Display type is enormous (the Theme CSS --size-hero) in weight 900 lowercase, treating words as graphic elements rather than reading copy. The cultural reference is broadside printing, SPACE10 reports, and Wim Crouwel grids reinterpreted with one loud color and zero decoration.
 
 colors:
   ink-black: "#111111"
@@ -31,89 +31,67 @@ color-aliases:
 typography:
   display:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: "13vw"
     fontWeight: 900
     lineHeight: 0.88
     letterSpacing: -0.04em
   h1:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: "7.5vw"
     fontWeight: 800
     lineHeight: 0.9
     letterSpacing: -0.03em
   h2:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: "4.5vw"
     fontWeight: 700
     lineHeight: 1.1
     letterSpacing: -0.02em
   h3:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: "2.8vw"
     fontWeight: 600
     lineHeight: 1.2
   lead:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: "1.6vw"
     fontWeight: 400
     lineHeight: 1.5
   body:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: "1.2vw"
     fontWeight: 400
     lineHeight: 1.6
   caption:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: "0.9vw"
     fontWeight: 400
     lineHeight: 1.5
   label:
     fontFamily: "IBM Plex Mono, monospace"
-    fontSize: "0.72vw"
     fontWeight: 500
     lineHeight: 1
     letterSpacing: 0.14em
     textTransform: uppercase
   stat-value:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: "5.5vw"
     fontWeight: 900
     lineHeight: 1
     letterSpacing: -0.04em
   quote-mark:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: "10vw"
     fontWeight: 900
     lineHeight: 0.6
   quote-text:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: "3.8vw"
     fontWeight: 700
     lineHeight: 1.15
     letterSpacing: -0.02em
   fadelist-item:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: "7.5vw"
     fontWeight: 900
     lineHeight: 1
     letterSpacing: -0.03em
   fadelist-title:
     fontFamily: "Barlow, Noto Sans SC, sans-serif"
-    fontSize: "10.5vw"
     fontWeight: 900
     lineHeight: 0.9
     letterSpacing: -0.04em
 
-spacing:
-  pad-x: "5.5vw"
-  pad-y: "5.5vh"
-  gap-lg: "3.5vh"
-  gap-md: "2vh"
-  gap-sm: "1vh"
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 motion:
   ease-slide: "cubic-bezier(0.77, 0, 0.175, 1)"
@@ -145,14 +123,12 @@ components:
     background: "{colors.border-dark}"
   kicker:
     fontFamily: "{typography.label.fontFamily}"
-    fontSize: "{typography.label.fontSize}"
     letterSpacing: 0.14em
     textTransform: uppercase
     color: "{colors.fire-orange}"
     description: "Eyebrow above headlines. Orange on dark; dark-ink-at-55%-opacity on orange."
   tag:
     fontFamily: "{typography.label.fontFamily}"
-    fontSize: "{typography.label.fontSize}"
     letterSpacing: 0.14em
     textTransform: uppercase
     color: "{colors.fire-orange}"
@@ -161,7 +137,6 @@ components:
     description: "Bordered mono tag. On orange slides flips to dark ink with 40%-opacity dark border."
   broadside-num:
     fontFamily: "IBM Plex Mono, monospace"
-    fontSize: "1.1vw"
     fontWeight: 500
     letterSpacing: 0.1em
     color: "rgba(17, 17, 17, 0.45)"
@@ -185,7 +160,6 @@ components:
     background: "{colors.fire-orange}"
     description: "Right-half panel filled with fire orange — the 'after' or payoff side in compare layouts."
   bar-track:
-    height: "30vh"
     borderLeft: "1px solid {colors.border-dark}"
     description: "Vertical bar chart container. Bars are cream-hint by default; one bar per chart gets the .accent class for fire orange."
   bar-fill:
@@ -193,12 +167,11 @@ components:
   bar-fill-accent:
     background: "{colors.fire-orange}"
   img-placeholder:
-    height: "55vh"
     background: "rgba(255, 255, 255, 0.04)"
     border: "1px dashed {colors.border-dark}"
     textTransform: uppercase
     letterSpacing: 0.12em
-    description: "Dashed-border placeholder shown when no image is wired. Same 55vh footprint as a real img."
+    description: "Dashed-border placeholder shown when no image is wired. Same footprint as a real img."
   fadelist-stack:
     description: "Vertical stack of three display-weight words, opacities 1.0 / 0.5 / 0.22 top-to-bottom. The SPACE10 'before/during/after' treatment."
 ---
@@ -272,6 +245,8 @@ deck-stage > section.orange { background-color: var(--accent); color: var(--c-in
 deck-stage .stat { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 900; line-height: 1; letter-spacing: -0.04em; color: var(--accent); }
 deck-stage .fade-2 { opacity: 0.5; }
 deck-stage .fade-3 { opacity: 0.22; }
+deck-stage .kicker { font-family: var(--font-label); font-size: var(--size-label); font-weight: 500; line-height: 1.3; letter-spacing: var(--label-tracking); text-transform: var(--label-transform); color: var(--c-fire-orange); }
+deck-stage > section.orange .kicker { color: var(--c-ink-on-orange-hint); }
 ```
 
 

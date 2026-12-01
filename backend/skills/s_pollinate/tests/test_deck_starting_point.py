@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import html.parser
 import re
+import sys
 import urllib.parse
 from pathlib import Path
 
@@ -31,6 +32,7 @@ DECK = SKILL / "templates" / "html-deck"
 SHARED = DECK / "shared"
 SYSTEMS = sorted(p.parent.name for p in (DECK / "systems").glob("*/design.md"))
 KIND = SKILL / "kinds" / "deck.md"
+sys.path.insert(0, str(SKILL / "scripts"))   # work_render, for the counter marker attributes
 
 # The variables viewport-base.css reads and every Theme CSS sets.
 CONTRACT = ("--slide-bg", "--ink", "--ink-muted", "--accent", "--rule",
@@ -200,7 +202,7 @@ def test_viewport_base_is_the_start_of_shared_css():
     code = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     reset = re.search(r"\*\s*,\s*\*::before\s*,\s*\*::after\s*\{([^}]*)\}", code)
     assert reset and re.search(r"margin:\s*0", reset.group(1)), "no margin reset on every element"
-    assert not re.search(r"\.slide\b|\.active\b|visibility:\s*hidden|display:\s*none", code), \
+    assert not re.search(r"\.slide(?![\w-])|\.active(?![\w-])|visibility:\s*hidden|display:\s*none", code), \
         "viewport-base.css shows or hides slides (the deck stage does that)"
     assert not re.search(r"\d(?:vw|vh)\b|clamp\(", code), "stage CSS must use stage px"
     assert "deck-stage > section" in code
@@ -234,7 +236,7 @@ def test_every_system_has_theme_css(slug):
     missing = [k for k in CONTRACT if k not in v]
     assert not missing, f"{slug}: Theme CSS does not set {missing}"
     assert not re.search(r"\d(?:vw|vh)\b|clamp\(|\d\s*rem\b", code), f"{slug}: viewport units in the Theme CSS"
-    assert not re.search(r"visibility:\s*hidden|\.active\b|\.slide\b|display:\s*none", code), \
+    assert not re.search(r"visibility:\s*hidden|\.active(?![\w-])|\.slide(?![\w-])|display:\s*none", code), \
         f"{slug}: the Theme CSS shows or hides slides"
     s = {k: _px(v[f"--size-{k}"]) for k in ("display", "title", "subtitle", "body", "label", "caption")}
     # the craft font floors (craft_checks DEFAULTS font_canvas_ratio / font_anchor_ratio)
@@ -319,3 +321,91 @@ def test_counter_marker_is_the_documented_convention():
     assert "[data-slide-counter]" in _read(SHARED / "viewport-base.css")
     for slug in SYSTEMS:
         assert MARKER in _design(slug), slug
+
+
+# ---------- the template teaches several layouts, each with its CSS in one place ----------
+
+# The content layouts the template teaches (viewport-base.css § 5, kinds/deck.md § Layouts).
+LAYOUTS = ("statement", "split", "steps", "compare", "quote", "metric", "cards")
+SPARSE = ("cover", "section", "closing")
+
+
+def _layout_rules(css: str) -> set:
+    code = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    return set(re.findall(r'\[data-layout="([a-z-]+)"\]', code))
+
+
+def test_template_teaches_layouts():
+    tpl = _template_html()
+    p = _Sections()
+    p.feed(tpl)
+    used = [a.get("data-layout") for _, a in p.sections]
+    assert all(used), f"every template slide names its layout: {used}"
+    content = [u for u in used if u not in SPARSE]
+    assert set(content) == set(LAYOUTS), f"the template shows {sorted(set(content))}, not {LAYOUTS}"
+    assert content.count("cards") == 1, "cards is one layout among several, not the default"
+    # each layout's CSS lives in viewport-base.css and nowhere else
+    base = _read(SHARED / "viewport-base.css")
+    rules = _layout_rules(base)
+    missing = [L for L in LAYOUTS if L not in rules and not (L == "cards" and "deck-stage .cards" in base)]
+    assert not missing, f"viewport-base.css has no rules for {missing}"
+    for slug in SYSTEMS:
+        css = _theme_blocks(_design(slug))[0]
+        assert not _layout_rules(css), f"{slug}: a Theme CSS restyles a layout (data-layout rules belong in viewport-base.css)"
+    slide_css = "\n".join(_fenced(_read(SHARED / "html-template.md"), "css"))
+    assert not _layout_rules(slide_css), "html-template.md's slide CSS redefines a layout"
+    # kinds/deck.md says when each one fits, and sends the agent to the template for them
+    kind = _read(KIND)
+    sec = kind[kind.index("## Layouts"):kind.index("## Slide craft")]
+    for L in LAYOUTS:
+        assert re.search(rf"^- `{L}`: \S", sec, re.M), f"kinds/deck.md § Layouts does not say when `{L}` fits"
+    assert "html-template.md" in sec and "viewport-base.css" in sec
+    # every slide counter in the template is the documented marker (its attribute values are
+    # the digit count, not the slide's position)
+    counters = re.findall(r"<span data-slide-counter>.*?</span></span>", tpl)
+    assert counters and all(c == MARKER for c in counters), set(counters) - {MARKER}
+
+
+def _visible_text(fragment: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", fragment)).strip()
+
+
+def test_template_slides_carry_real_content():
+    """Each content slide of the template is a whole slide of text, not a title over empty
+    boxes: no placeholder wording, and its text outside the title runs to several lines."""
+    tpl = _template_html()
+    slides = re.findall(r'<section [^>]*data-layout="([a-z-]+)"[^>]*>(.*?)</section>', tpl, re.S)
+    assert len(slides) >= len(LAYOUTS) + 2
+    for layout, body in slides:
+        text = _visible_text(body)
+        assert not re.search(r"lorem|ipsum|placeholder|TODO|\.\.\.|…", text, re.I), (layout, text[:80])
+        if layout in SPARSE:
+            continue
+        rest = _visible_text(re.sub(r"<h2.*?</h2>", "", body, flags=re.S))
+        assert len(rest) >= 140, f"the {layout} example has only {len(rest)} characters besides its title"
+
+
+def test_template_lang_line_matches_init():
+    """The template says what work.py init writes into <html lang>, not the old fixed `en`."""
+    work = _read(SKILL / "scripts" / "work.py")
+    assert re.search(r'replace\(\'<html lang="en">\', f\'<html lang="\{lang_of\(args\.title\)\}">\'\)', work), \
+        "work.py init no longer writes lang from the title; update html-template.md's Language line"
+    tpl = _read(SHARED / "html-template.md")
+    lang = tpl[tpl.index("- **Language.**"):]
+    lang = lang[:lang.index("\n- **", 5)]
+    assert "skeleton writes `en`" not in lang
+    assert "init" in lang and "from the title" in lang, lang
+
+
+def test_metric_number_and_breakdown_take_the_spare_height():
+    """The metric grid's free row (1fr) is the one the number and the breakdown sit on, so the
+    slide's spare height spreads them, not the space under the title."""
+    code = re.sub(r"/\*.*?\*/", "", _read(SHARED / "viewport-base.css"), flags=re.S)
+    rules = {sel.strip(): body for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", code)}
+    base = 'deck-stage > section[data-layout="metric"]'
+    rows = re.search(r"grid-template-rows:\s*([^;]+);", rules[base]).group(1).split()
+    for part in (".figure-block", ".breakdown"):
+        row = int(re.search(r"grid-row:\s*(\d+)", rules[f"{base} > {part}"]).group(1))
+        assert rows[row - 1] == "1fr", f"{part} sits on row {row} ({rows[row - 1]}) of {rows}"
+    for part, row in (("h2", 2), (".slide-foot", 4)):
+        assert re.search(rf"grid-row:\s*{row}\b", rules[f"{base} > {part}"]), part

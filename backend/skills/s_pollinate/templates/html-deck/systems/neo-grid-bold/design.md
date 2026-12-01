@@ -20,94 +20,79 @@ color-aliases:
 typography:
   display:
     fontFamily: "Space Grotesk, Helvetica Neue, Helvetica, Arial, sans-serif"
-    fontSize: 132px
     fontWeight: 700
     lineHeight: 0.92
     letterSpacing: -0.02em
     textTransform: uppercase
   title:
     fontFamily: "Space Grotesk, Helvetica Neue, Helvetica, Arial, sans-serif"
-    fontSize: 88px
     fontWeight: 700
     lineHeight: 0.95
     letterSpacing: -0.015em
     textTransform: uppercase
   subtitle:
     fontFamily: "Space Grotesk, Helvetica Neue, Helvetica, Arial, sans-serif"
-    fontSize: 56px
     fontWeight: 700
     lineHeight: 1.0
     letterSpacing: -0.01em
     textTransform: uppercase
   section-num:
     fontFamily: "Space Grotesk, Helvetica Neue, Helvetica, Arial, sans-serif"
-    fontSize: 320px
     fontWeight: 700
     lineHeight: 0.85
     letterSpacing: -0.05em
   stat-num:
     fontFamily: "Space Grotesk, Helvetica Neue, Helvetica, Arial, sans-serif"
-    fontSize: 156px
     fontWeight: 700
     lineHeight: 0.9
     letterSpacing: -0.03em
   stat-num-lg:
     fontFamily: "Space Grotesk, Helvetica Neue, Helvetica, Arial, sans-serif"
-    fontSize: 240px
     fontWeight: 700
     lineHeight: 0.85
     letterSpacing: -0.04em
   stat-num-sm:
     fontFamily: "Space Grotesk, Helvetica Neue, Helvetica, Arial, sans-serif"
-    fontSize: 96px
     fontWeight: 700
     lineHeight: 0.9
     letterSpacing: -0.03em
   card-headline:
     fontFamily: "Space Grotesk, Helvetica Neue, Helvetica, Arial, sans-serif"
-    fontSize: 44px
     fontWeight: 700
     lineHeight: 1.0
     letterSpacing: -0.01em
     textTransform: uppercase
   card-h3:
     fontFamily: "Space Grotesk, Helvetica Neue, Helvetica, Arial, sans-serif"
-    fontSize: 30px
     fontWeight: 700
     lineHeight: 1.05
     letterSpacing: -0.005em
     textTransform: uppercase
   body:
     fontFamily: "Space Grotesk, Helvetica Neue, Helvetica, Arial, sans-serif"
-    fontSize: 28px
     fontWeight: 400
     lineHeight: 1.35
   body-sm:
     fontFamily: "Space Grotesk, Helvetica Neue, Helvetica, Arial, sans-serif"
-    fontSize: 22px
     fontWeight: 400
     lineHeight: 1.45
   label:
     fontFamily: "JetBrains Mono, ui-monospace, monospace"
-    fontSize: 24px
     fontWeight: 400
     letterSpacing: 0.08em
     textTransform: uppercase
   label-sm:
     fontFamily: "JetBrains Mono, ui-monospace, monospace"
-    fontSize: 16px
     fontWeight: 400
     letterSpacing: 0.08em
     textTransform: uppercase
   label-xs:
     fontFamily: "JetBrains Mono, ui-monospace, monospace"
-    fontSize: 14px
     fontWeight: 400
     letterSpacing: 0.12em
     textTransform: uppercase
   pagenum:
     fontFamily: "JetBrains Mono, ui-monospace, monospace"
-    fontSize: 24px
     fontWeight: 400
     letterSpacing: 0.04em
 
@@ -151,7 +136,6 @@ components:
     color: "{colors.ink}"
     padding: "14px 22px"
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     letterSpacing: 0.04em
     description: "Bottom-left page-number tag as the `<span data-slide-counter><span data-slide-number='2'></span> / <span data-slide-total='2'></span></span>` marker (the deck runtime fills in number / total). Three variants: default (paper bg), .invert (ink bg), .lemon (yellow bg)."
   corner-mark:
@@ -176,14 +160,12 @@ components:
     padding: "18px 22px"
     borderBottom: "1.5px solid {colors.ink}"
     borderRight: "1.5px solid {colors.ink}"
-    fontSize: 24px
     lineHeight: 1.35
     description: "Comparison-matrix cell. Solid hairline ink dividers on bottom and right; last column has no right border."
   table-head-row:
     background: "{colors.ink}"
     color: "{colors.paper}"
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 14px
     letterSpacing: 0.12em
     textTransform: uppercase
     description: "Inverted table header — black row with paper mono uppercase text."
@@ -220,7 +202,6 @@ components:
   copyright:
     position: "absolute; left: 22px; bottom: 22px"
     fontFamily: "JetBrains Mono, ui-monospace, monospace"
-    fontSize: 16px
     lineHeight: 1.4
     color: "{colors.ink}"
     opacity: 0.85
@@ -294,6 +275,17 @@ deck-stage .panel { padding: 36px; border: 2px solid var(--ink); }
 deck-stage .panel.ink { background-color: var(--ink); color: var(--c-paper); }
 deck-stage .stat { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 700; line-height: 0.85; letter-spacing: -0.04em; }
 deck-stage [data-slide-counter] { padding: 6px 14px; background-color: var(--c-bg); color: var(--ink); letter-spacing: 0.04em; }
+/* every slide's 12 x 8 composition grid: <div class="frame"> as the section's child; panels span its cells */
+deck-stage .frame { position: absolute; inset: 40px; display: grid; grid-template-columns: repeat(12, 1fr); grid-template-rows: repeat(8, 1fr); gap: 12px; }
+/* bottom-left page tag holding the slide counter; variants .invert (ink) and .lemon */
+deck-stage .pagenum { position: absolute; left: 0; bottom: 0; padding: 14px 22px; background-color: var(--c-paper); color: var(--c-ink); font-family: var(--font-label); font-size: var(--size-caption); letter-spacing: 0.04em; }
+deck-stage .pagenum.invert { background-color: var(--c-ink); color: var(--c-paper); }
+deck-stage .pagenum.lemon { background-color: var(--c-accent-lemon); color: var(--c-ink); }
+deck-stage .pagenum [data-slide-counter] { padding: 0; background-color: transparent; color: inherit; }
+/* photo region: deep-black cell; .ph is the B&W grain placeholder, an <img> replaces it */
+deck-stage .photo { position: relative; overflow: hidden; background-color: var(--c-ink); color: var(--c-paper); }
+deck-stage .photo .ph { position: absolute; inset: 0; background: radial-gradient(ellipse at 40% 35%, rgba(245, 244, 239, 0.28) 0%, transparent 65%), repeating-linear-gradient(45deg, rgba(245, 244, 239, 0.06) 0 2px, transparent 2px 6px); }
+deck-stage .photo img { width: 100%; height: 100%; object-fit: cover; }
 ```
 
 

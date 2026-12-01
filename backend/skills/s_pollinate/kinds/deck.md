@@ -67,16 +67,42 @@ Start from `templates/html-deck/shared/html-template.md`: it has the `src/deck.h
    `dark_on_light` on light ones. A deck for work, a customer or another team carries no
    signature. `cut` does not check it on a deck.
 
+## Layouts
+
+Pick each slide's layout from what the slide has to say, and name it on the `<section>` in
+`data-layout`. `shared/html-template.md` shows each one with real content, and
+`shared/viewport-base.css` § 5 holds its CSS; a design system restyles the parts, not the layout.
+Mix them: a deck where every slide is a grid of cards looks like a template, and a split
+of two boxes with two lines each looks empty.
+
+- `statement`: one claim the room must remember, with the one line that backs it (a finding,
+  a turning point, a decision). Sparse.
+- `split`: a claim and the evidence for it: the claim and its context on the left, three to
+  five facts or figures on the right, each with its source in the caption.
+- `steps`: a sequence (a process, a rollout, a timeline) of three to five steps, each with
+  its number, its name, what happens and what it hands on to the next.
+- `compare`: two or three options judged on the same criteria; the table makes the choice
+  visible, and the recommended column is `.pick`.
+- `quote`: a person's own words that carry the point (a customer, a user, an expert), who
+  said them, and why they matter here. Sparse.
+- `metric`: one number that is the point, what it measures, and the breakdown behind it.
+- `cards`: two to four parallel items of equal weight (asks, options without criteria,
+  pillars), each with its figure, a heading, a sentence and a last line (an owner, a source).
+- `cover`, `section`, `closing`: the deck's first slide, a divider, the last slide. Sparse.
+
+A sparse layout is meant to have space: the fill check skips it. Every other layout fills its
+slide with its own text, not with boxes: a card or panel whose inside is empty is empty space.
+
 ## Slide craft
 
 - One idea per slide. The title says the point, not the topic ("Costs fell 30%", not "Costs").
 - Big text. Body text on a 1920×1080 slide starts around 28 px; captions are not smaller
   than the craft check allows. When a slide is too full, split it; do not shrink the text.
 - Use the space: content should fill the safe area, not float in the middle of it.
-- Mark a slide that is meant to be sparse with `data-layout` on its `<section>`: one of `cover`, `section`,
-  `chapter`, `statement`, `quote`, `stat`, `hero`, `manifesto`, `closing`, `end`, `colophon`
-  (`craft_checks.py` DEFAULTS `sparse_layouts`). The fill check skips only those; an unmarked cover or
-  divider fails it as "too empty".
+- A slide that is meant to be sparse carries one of the sparse layout names in `data-layout`:
+  `cover`, `section`, `chapter`, `statement`, `quote`, `stat`, `hero`, `manifesto`, `closing`,
+  `end`, `colophon` (`craft_checks.py` DEFAULTS `sparse_layouts`). The fill check skips only
+  those; an unmarked cover or divider fails it as "too empty".
 - Mark one-line titles and subtitles with `data-nowrap`; give a block `data-role` when
   the guess from its tag would be wrong.
 - Line up sibling blocks on the same left and top edges.

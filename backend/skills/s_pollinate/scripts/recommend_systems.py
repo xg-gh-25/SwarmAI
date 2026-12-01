@@ -5,10 +5,13 @@ Ranks the 34 systems against a DISCOVER profile (audience / outcome / context /
 tone) using each system's structured preview-card metadata (Mood / Tone /
 Formality / Density / Scheme / Best-for / Avoid-for — all 34 cards carry every
 field) and the `register` its design.md front matter declares (professional,
-editorial, expressive or playful). The register is the request's dominant axis: a
-clean professional request ranks the professional systems first, a literary one the
-editorial systems, before the keyword overlap orders the rest. Deterministic ordering
-so `--offset` paginates a stable "next batch" without repeats or gaps.
+editorial, expressive or playful). The register is the request's dominant axis: when the tone, given or derived from the
+audience and outcome (derive_tone), maps to one (professional, serious, quiet, technical ->
+professional; elegant -> editorial; bold, dramatic -> expressive; playful, creative ->
+playful), every system of that register ranks above every other system (rank()), and the
+score orders each part. With no tone at all, a register leaned from the context or the
+audience only adds to the score. Deterministic ordering so `--offset`
+paginates a stable "next batch" without repeats or gaps.
 
 Usage:
   recommend_systems.py --audience leadership --outcome alignment \\
@@ -50,13 +53,15 @@ OUTCOME_PREF = {
     "alignment":     ["considered", "professional", "clear", "editorial"],
     "action":        ["bold", "confident", "direct", "punchy"],
     "data_decision": ["clean", "functional", "precise", "editorial", "quiet"],
-    "education":     ["clear", "literary", "considered", "patient", "scholarly"],
+    # "literary" is the editorial register's word: it reaches a request through the elegant
+    # tone, never through an outcome or a context, so a professional request never reads it
+    "education":     ["clear", "considered", "patient", "scholarly"],
 }
 CONTEXT_PREF = {
     "meeting":      (["high", "medium-high"], ["professional", "considered", "clean"]),
     "email":        (["medium", "medium-high"], ["clear", "editorial"]),
     "social_media": (["low", "medium-low"], ["bold", "playful", "loud", "expressive"]),
-    "search_learn": (["medium"], ["clear", "literary", "scholarly"]),
+    "search_learn": (["medium"], ["clear", "scholarly"]),
     "commute":      (["low", "medium"], ["bold", "punchy"]),
     "analysis":     (["high", "medium-high"], ["clean", "precise", "functional", "quiet"]),
 }
@@ -211,8 +216,25 @@ def score(card, audience, outcome, context, tone):
         if delta:
             s += delta
             reasons.insert(0, f"register {card['register']} {'fits' if delta > 0 else 'is far from'} {wanted}")
+        elif card["register"] != wanted:
+            reasons.insert(0, f"register {card['register']}, not {wanted}")
 
     return round(s, 3), reasons[:3]
+
+
+def rank(cards, audience, outcome, context, tone):
+    """[(score, card, why)] best first. When the tone (main passes the given tone or the one
+    derive_tone guessed) maps to a register, the systems of that register come first, each
+    part ordered by score; otherwise by score alone. Ties go by slug, so the order is stable
+    for --offset."""
+    wanted, weight = request_register(audience, context, tone)
+    first = wanted if weight >= 1.0 else None
+    ranked = []
+    for c in cards:
+        sc, why = score(c, audience, outcome, context, tone)
+        ranked.append((sc, c, why))
+    ranked.sort(key=lambda x: (0 if first and x[1].get("register") == first else 1, -x[0], x[1]["slug"]))
+    return ranked
 
 
 def main():
@@ -228,14 +250,7 @@ def main():
     # the user didn't pass --tone (explicit --tone always wins).
     effective_tone = a.tone or derive_tone(a.audience, a.outcome)
 
-    cards = load_cards()
-    ranked = []
-    for c in cards:
-        sc, why = score(c, a.audience, a.outcome, a.context, effective_tone)
-        ranked.append((sc, c, why))
-    # DETERMINISTIC order: score desc, then slug asc (stable tiebreak → paginates
-    # cleanly with --offset, no repeats/gaps across "next batch").
-    ranked.sort(key=lambda x: (-x[0], x[1]["slug"]))
+    ranked = rank(load_cards(), a.audience, a.outcome, a.context, effective_tone)
 
     page = ranked[a.offset:a.offset + a.top]
     out, missing = [], []

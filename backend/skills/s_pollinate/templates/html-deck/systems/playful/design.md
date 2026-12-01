@@ -16,107 +16,80 @@ color-aliases:
 typography:
   display-hero:
     fontFamily: "Syne, sans-serif"
-    fontSize: "clamp(4rem, 10vw, 9rem)"
     fontWeight: 800
     lineHeight: 0.9
     letterSpacing: -0.03em
   display:
     fontFamily: "Syne, sans-serif"
-    fontSize: "clamp(3rem, 8vw, 7rem)"
     fontWeight: 800
     lineHeight: 0.9
     letterSpacing: -0.02em
   headline:
     fontFamily: "Syne, sans-serif"
-    fontSize: "clamp(2.5rem, 6vw, 5rem)"
     fontWeight: 700
     lineHeight: 1.0
     letterSpacing: -0.01em
   statement:
     fontFamily: "Syne, sans-serif"
-    fontSize: "clamp(2.5rem, 5vw, 4.5rem)"
     fontWeight: 700
     lineHeight: 1.1
     letterSpacing: -0.01em
   title:
     fontFamily: "Syne, sans-serif"
-    fontSize: "clamp(2rem, 4vw, 3.5rem)"
     fontWeight: 700
     lineHeight: 1.1
     letterSpacing: -0.01em
   title-sm:
     fontFamily: "Syne, sans-serif"
-    fontSize: "1.3rem"
     fontWeight: 700
     lineHeight: 1.2
   number-hero:
     fontFamily: "Syne, sans-serif"
-    fontSize: "clamp(4rem, 8vw, 7rem)"
     fontWeight: 800
     lineHeight: 1.0
   number-md:
     fontFamily: "Syne, sans-serif"
-    fontSize: "2.5rem"
     fontWeight: 800
     lineHeight: 1.0
   number-sm:
     fontFamily: "Syne, sans-serif"
-    fontSize: "2rem"
     fontWeight: 800
     lineHeight: 1.0
   body:
     fontFamily: "Space Grotesk, sans-serif"
-    fontSize: "clamp(1rem, 1.2vw, 1.1rem)"
     fontWeight: 400
     lineHeight: 1.7
   body-md:
     fontFamily: "Space Grotesk, sans-serif"
-    fontSize: "1.2rem"
     fontWeight: 500
     lineHeight: 1.6
   label-eyebrow:
     fontFamily: "Space Grotesk, sans-serif"
-    fontSize: "0.85rem"
     fontWeight: 600
     lineHeight: 1.2
     letterSpacing: 0.15em
     textTransform: uppercase
   caption:
     fontFamily: "Space Grotesk, sans-serif"
-    fontSize: "0.85rem"
     fontWeight: 500
     lineHeight: 1.4
   tag:
     fontFamily: "Space Grotesk, sans-serif"
-    fontSize: "0.75rem"
     fontWeight: 600
     lineHeight: 1.2
 
-spacing:
-  pad-slide-lg: "4rem 5rem"
-  pad-slide-md: "3rem 4rem"
-  pad-card-lg: "2rem 3rem"
-  pad-card-md: "1.5rem"
-  gap-lg: "3rem"
-  gap-md: "2rem"
-  gap-sm: "1.5rem"
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   rough-box:
     border: "3px solid {colors.text}"
     background: "{colors.bg}"
-    padding: "1.5rem"
     offsetShadowOffset: "6px 6px"
     offsetShadowBorder: "2–3px solid {colors.text}"
     description: "Generic content card with a double-stroke effect — the inner box has a 3px solid border, and an absolutely-positioned ::before pseudo-element offsets a second 2–3px border down-and-right by 6–8px to simulate a hand-drawn double outline. No fill on the offset; the canvas shows through."
   filled-block:
     background: "{colors.text}"
     color: "{colors.bg}"
-    padding: "1.5rem"
     description: "Inverted card: dark charcoal background with peach text. Used as the visual counterpoint to outlined cards in a collage of mixed treatments."
   blob-frame-organic:
     border: "3px solid {colors.text}"
@@ -154,7 +127,6 @@ components:
     borderRadius: "50%"
     background: "{colors.bg}"
     fontFamily: "Syne, sans-serif"
-    fontSize: 1.5rem
     fontWeight: 800
     description: "Round outlined node containing a single numeric digit at display weight. Used as a timeline or process marker; alternates between outlined (bg fill) and filled (charcoal fill, bg text)."
   avatar-placeholder:
@@ -166,9 +138,7 @@ components:
   tag-pill:
     background: "{colors.text}"
     color: "{colors.bg}"
-    padding: "0.4rem 0.8rem"
     fontFamily: "Space Grotesk, sans-serif"
-    fontSize: "0.75rem"
     fontWeight: 600
     description: "Small charcoal pill with peach text, anchored to the bottom-left of an image frame as a category label."
   bar-chart:
@@ -250,6 +220,11 @@ deck-stage .eyebrow { font-weight: 600; }
 deck-stage > section.alt { background-color: var(--c-bg-alt); }
 deck-stage .card { padding: 36px; border-radius: 24px; background-color: var(--c-light); }
 deck-stage .number { font-family: var(--font-display); font-size: 140px; font-weight: 800; line-height: 1; }
+/* rough-box: 4px charcoal outline, a 3px ghost outline 10px down-right (::before), the card fill (::after) masking the ghost inside the card */
+deck-stage .rough-box { --rough-fill: var(--c-bg); position: relative; isolation: isolate; padding: 32px; border: 4px solid var(--c-text); background-color: transparent; color: var(--c-text); }
+deck-stage .rough-box::before { content: ""; position: absolute; top: 6px; left: 6px; right: -14px; bottom: -14px; z-index: -1; border: 3px solid var(--c-text); pointer-events: none; }
+deck-stage .rough-box::after { content: ""; position: absolute; inset: 0; z-index: -1; background-color: var(--rough-fill); pointer-events: none; }
+deck-stage .rough-box.filled-block { --rough-fill: var(--c-text); color: var(--c-bg); }
 ```
 
 

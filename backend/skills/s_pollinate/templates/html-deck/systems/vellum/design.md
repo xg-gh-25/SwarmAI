@@ -31,100 +31,77 @@ color-aliases:
 typography:
   display:
     fontFamily: "Cormorant Garamond, Noto Serif SC, Georgia, serif"
-    fontSize: 11vw
     fontWeight: 400
     fontStyle: italic
     lineHeight: 0.92
     letterSpacing: -0.01em
   h1:
     fontFamily: "Cormorant Garamond, Noto Serif SC, Georgia, serif"
-    fontSize: 7vw
     fontWeight: 400
     fontStyle: italic
     lineHeight: 0.95
     letterSpacing: -0.01em
   h2:
     fontFamily: "Cormorant Garamond, Noto Serif SC, Georgia, serif"
-    fontSize: 4vw
     fontWeight: 400
     fontStyle: italic
     lineHeight: 1.05
   h3:
     fontFamily: "Cormorant Garamond, Noto Serif SC, Georgia, serif"
-    fontSize: 2.4vw
     fontWeight: 500
     fontStyle: italic
     lineHeight: 1.15
   quote-text:
     fontFamily: "Cormorant Garamond, Noto Serif SC, Georgia, serif"
-    fontSize: 3.2vw
     fontWeight: 400
     fontStyle: italic
     lineHeight: 1.25
   quote-mark:
     fontFamily: "Cormorant Garamond, Noto Serif SC, Georgia, serif"
-    fontSize: 7vw
     fontWeight: 400
     fontStyle: italic
     lineHeight: 0.6
     color: "{colors.teal}"
   stat-value:
     fontFamily: "Cormorant Garamond, Noto Serif SC, Georgia, serif"
-    fontSize: 5.5vw
     fontWeight: 400
     fontStyle: italic
     lineHeight: 1
     letterSpacing: -0.02em
   lead:
     fontFamily: "DM Sans, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 1.5vw
     fontWeight: 400
     lineHeight: 1.6
   body:
     fontFamily: "DM Sans, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 1.05vw
     fontWeight: 400
     lineHeight: 1.65
   caption:
     fontFamily: "DM Sans, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 0.85vw
     fontWeight: 400
     lineHeight: 1.5
   label:
     fontFamily: "Courier Prime, Courier New, monospace"
-    fontSize: 0.72vw
     fontWeight: 400
     letterSpacing: 0.06em
   pin-note:
     fontFamily: "Courier Prime, Courier New, monospace"
-    fontSize: 1.15vw
     fontWeight: 500
     lineHeight: 1.5
     color: "{colors.teal}"
     letterSpacing: 0.01em
   bar-val:
     fontFamily: "Courier Prime, Courier New, monospace"
-    fontSize: 1.1vw
     fontWeight: 400
     lineHeight: 1
 
-spacing:
-  pad-x: 6vw
-  pad-y: 6vh
-  gap-lg: 5vh
-  gap-md: 3vh
-  gap-sm: 1.5vh
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   pin-annotation:
     position: "absolute bottom-left, padding ~0.9 * pad-y from bottom and 1 * pad-x from left"
     typography: "{typography.pin-note}"
     color: "{colors.teal}"
-    maxWidth: "22vw"
     description: "The system's signature element — a small stack of Courier Prime mono lines in dusty teal, sitting in the bottom-left of every slide. Holds slide counter (the `<span data-slide-counter><span data-slide-number='2'></span> / <span data-slide-total='2'></span></span>` marker), a short pinned label, and an optional second pin note. Functions as the 'tag stuck to the wall.'"
   kicker:
     typography: "{typography.label}"
@@ -159,7 +136,7 @@ components:
   pin-stat-val:
     typography: "{typography.stat-value}"
     color: "{colors.yellow}"
-    description: "Large italic serif stat numeral (5.5vw italic Cormorant Garamond), centered in a pin-stat tile."
+    description: "Large italic serif stat numeral (italic Cormorant Garamond), centered in a pin-stat tile."
   pin-stat-label:
     typography: "{typography.caption}"
     fontFamily: "{typography.label.fontFamily}"
@@ -189,7 +166,7 @@ components:
   quote-mark:
     typography: "{typography.quote-mark}"
     color: "{colors.teal}"
-    description: "A 7vw italic Cormorant Garamond opening quote glyph in dusty teal, sitting centered above a centered pull-quote. The teal color is the system's only large-graphic accent."
+    description: "A large italic Cormorant Garamond opening quote glyph in dusty teal, sitting centered above a centered pull-quote. The teal color is the system's only large-graphic accent."
 ---
 
 ## On the deck stage
@@ -262,6 +239,9 @@ deck-stage :is(h1, h2):lang(zh) { font-style: normal; }
 deck-stage .pin-note { font-family: var(--font-label); font-size: var(--size-label); color: var(--accent); }
 deck-stage [data-slide-counter] { color: var(--accent); }
 deck-stage .stat { font-family: var(--font-display); font-size: var(--size-hero); line-height: 1; letter-spacing: -0.02em; }
+/* the signature tag of every slide: <div class="pin-annotation"> holding the slide counter and 1-2 .pin-note lines, anywhere in the section */
+deck-stage .pin-annotation { position: absolute; left: var(--pad-x); bottom: calc(var(--pad-y) * 0.9); max-width: 422px; display: flex; flex-direction: column; gap: 4px; font-family: var(--font-label); font-size: var(--size-label); font-weight: 400; line-height: 1.5; letter-spacing: 0.01em; color: var(--accent); }
+deck-stage .quote-mark { font-family: var(--font-display); font-style: italic; font-weight: 400; font-size: 134px; line-height: 0.6; color: var(--accent); text-align: center; }
 ```
 
 

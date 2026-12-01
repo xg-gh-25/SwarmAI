@@ -24,165 +24,139 @@ color-aliases:
 typography:
   script-huge:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 540px
     fontWeight: 400
     lineHeight: 1.05
     letterSpacing: -0.01em
     color: "{colors.pink}"
   script-section:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 600px
     fontWeight: 400
     lineHeight: 0.82
     letterSpacing: -0.02em
     color: "{colors.pink}"
   script-giant:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 360px
     fontWeight: 400
     lineHeight: 1.05
     color: "{colors.pink}"
   script-cover:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 280px
     fontWeight: 400
     lineHeight: 1.02
     letterSpacing: -0.015em
     color: "{colors.pink}"
   script-large:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 220px
     fontWeight: 400
     lineHeight: 1.04
     color: "{colors.pink}"
   script-med:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 156px
     fontWeight: 400
     lineHeight: 1.04
     color: "{colors.pink}"
   script-sm:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 132px
     fontWeight: 400
     lineHeight: 1.06
     color: "{colors.pink}"
   serif-cta:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 140px
     fontWeight: 400
     lineHeight: 1.04
     letterSpacing: -0.015em
     color: "{colors.paper-blush}"
   serif-h2:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 132px
     fontWeight: 400
     lineHeight: 1.06
     color: "{colors.paper-blush}"
   serif-quote:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 92px
     fontWeight: 400
     lineHeight: 1.05
     letterSpacing: -0.005em
     color: "{colors.paper-blush}"
   serif-chart-h:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 90px
     fontWeight: 400
     lineHeight: 1.06
     color: "{colors.paper-blush}"
   serif-section-h:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 88px
     fontWeight: 400
     lineHeight: 1.06
     color: "{colors.paper-blush}"
   serif-stat:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 116px
     fontWeight: 400
     lineHeight: 0.9
     color: "{colors.pink}"
   serif-toc-num:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 64px
     fontWeight: 400
     lineHeight: 1.0
     color: "{colors.pink}"
   serif-toc-title:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 56px
     fontWeight: 400
     lineHeight: 1.05
     color: "{colors.paper-blush}"
   serif-quote-attr:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 48px
     fontWeight: 400
     lineHeight: 1.05
     color: "{colors.paper-blush}"
   serif-process-h:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 38px
     fontWeight: 400
     lineHeight: 1.05
     color: "{colors.paper-blush}"
   serif-matrix-label:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 32px
     fontWeight: 400
     lineHeight: 1.2
     color: "{colors.paper-blush}"
   body:
     fontFamily: "Inter, system-ui, sans-serif"
-    fontSize: 24px
     fontWeight: 300
     lineHeight: 1.55
     color: "{colors.paper-blush}"
   body-muted:
     fontFamily: "Inter, system-ui, sans-serif"
-    fontSize: 22px
     fontWeight: 300
     lineHeight: 1.5
     color: "{colors.mute-paper}"
   body-toc-desc:
     fontFamily: "Inter, system-ui, sans-serif"
-    fontSize: 24px
     fontWeight: 300
     lineHeight: 1.4
     color: "{colors.mute-paper}"
   mono-runner:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     fontWeight: 400
     letterSpacing: 0.14em
     textTransform: uppercase
   mono-kicker:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 22px
     fontWeight: 400
     letterSpacing: 0.14em
     textTransform: uppercase
     color: "{colors.pink}"
   mono-label:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 22px
     fontWeight: 400
     letterSpacing: 0.14em
     textTransform: uppercase
     color: "{colors.paper-blush}"
   mono-cover-pre:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 28px
     fontWeight: 400
     letterSpacing: 0.42em
     textTransform: uppercase
     color: "{colors.paper-blush}"
   mono-pill:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 16px
     fontWeight: 400
     letterSpacing: 0.08em
     textTransform: uppercase
@@ -217,14 +191,12 @@ components:
   runner:
     position: "absolute; top: 60px; left: 60px; right: 60px"
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     letterSpacing: 0.14em
     textTransform: uppercase
     description: "Top metadata runner — brand name on left (colored pink), section / chapter tag on right (muted paper-blush)."
   footer:
     position: "absolute; bottom: 60px; left: 60px; right: 60px"
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     letterSpacing: 0.14em
     textTransform: uppercase
     description: "Bottom metadata runner — source / confidentiality on left, page-position (the `<span data-slide-counter><span data-slide-number='2'></span> / <span data-slide-total='2'></span></span>` marker) on right. Page-position has paper-blush base text with a pink ::em for the current number."
@@ -252,7 +224,6 @@ components:
     padding: "16px 24px"
     borderBottom: "1px solid {colors.line-pink}"
     fontFamily: "Inter, sans-serif"
-    fontSize: 22px
     fontWeight: 300
     color: "{colors.paper-blush}"
     description: "Comparison matrix cell. Rows are separated by hairline pink-at-32% rules; columns are gap-separated, no vertical borders."
@@ -264,7 +235,6 @@ components:
     color: "{colors.pink}"
     padding: "6px 14px"
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 16px
     letterSpacing: 0.08em
     textTransform: uppercase
     description: "Hollow pink pill — 1px pink border with pink mono text. The default pill state."
@@ -291,7 +261,6 @@ components:
     description: "Stat row pattern — large pink serif figure on the left (with a paper-blush superscript unit) paired with a mono label and Inter description on the right. Rows are separated by 1px paper hairline."
   callout-num:
     fontFamily: "DM Serif Display, serif"
-    fontSize: 120px
     lineHeight: 0.9
     color: "{colors.pink}"
     description: "Chart callout number — large pink serif numeral with smaller paper-colored unit suffix."
@@ -369,6 +338,13 @@ deck-stage h1 em, deck-stage h2 em { font-style: normal; color: var(--accent); }
 deck-stage > section.paper { background-color: var(--c-paper-blush); color: var(--c-ink-deep); --ink: var(--c-ink-deep); --ink-muted: rgba(6, 5, 7, 0.62); --accent: var(--c-pink-deep); }
 deck-stage .script { font-family: var(--font-display); font-size: var(--size-hero); line-height: 1.02; color: var(--accent); }
 deck-stage [data-slide-counter] { color: var(--ink-muted); letter-spacing: 0.14em; }
+/* on the <section>: class="slide-surface film-grain hairline-frame" (all three on every dark slide) */
+deck-stage > section.slide-surface { background: radial-gradient(ellipse 90% 70% at 30% 30%, #1A1218 0%, #0A0709 55%, #050306 100%); }
+deck-stage > section.film-grain::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.08; mix-blend-mode: screen; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='320' height='320'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+deck-stage > section.hairline-frame::after { content: ""; position: absolute; inset: 48px; pointer-events: none; border: 1px solid var(--c-hair-paper); }
+/* hero script (280px and larger) and section-divider mega numerals */
+deck-stage .pink-glow { text-shadow: 0 0 80px rgba(237, 61, 140, 0.18); }
+deck-stage .pink-glow-mega { text-shadow: 0 0 120px rgba(237, 61, 140, 0.22); }
 ```
 
 

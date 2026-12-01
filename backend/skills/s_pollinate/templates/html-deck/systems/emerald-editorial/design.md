@@ -18,164 +18,135 @@ colors:
 typography:
   numeral-jumbo:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 460
     fontWeight: 900
     lineHeight: 0.9
     letterSpacing: -0.04em
   display-section:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 200
     fontWeight: 900
     lineHeight: 0.9
     letterSpacing: -0.015em
   display-cover:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 184
     fontWeight: 900
     lineHeight: 0.92
     letterSpacing: -0.01em
   display:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 130
     fontWeight: 900
     lineHeight: 0.96
     letterSpacing: -0.015em
   display-md:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 128
     fontWeight: 900
     lineHeight: 0.95
     letterSpacing: -0.015em
   display-sm:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 120
     fontWeight: 900
     lineHeight: 0.95
     letterSpacing: -0.015em
   headline-xl:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 104
     fontWeight: 900
     lineHeight: 0.95
     letterSpacing: -0.015em
   headline:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 92
     fontWeight: 900
     lineHeight: 1
     letterSpacing: -0.02em
   ornament-word-lg:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 84
     fontWeight: 800
     lineHeight: 1
   ornament-word:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 76
     fontWeight: 800
     lineHeight: 1
   ornament-word-sm:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 68
     fontWeight: 800
     lineHeight: 1
   title-card-lg:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 64
     fontWeight: 800
     lineHeight: 1
     letterSpacing: -0.005em
   title-card:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 48
     fontWeight: 800
     lineHeight: 1
     letterSpacing: -0.005em
   title-card-sm:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 44
     fontWeight: 800
     lineHeight: 1.05
     letterSpacing: -0.005em
   step-numeral:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 80
     fontWeight: 900
     lineHeight: 1
   step-title:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 40
     fontWeight: 800
     lineHeight: 1
     letterSpacing: -0.005em
   kpi-figure:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 144
     fontWeight: 900
     lineHeight: 0.9
     letterSpacing: -0.03em
   kpi-figure-unit:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 60
     fontWeight: 800
   stat-figure:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 92
     fontWeight: 900
     lineHeight: 1
     letterSpacing: -0.02em
   stat-figure-unit:
     fontFamily: "'Bodoni Moda', serif"
-    fontSize: 48
     fontWeight: 900
   eyebrow:
     fontFamily: "'Manrope', sans-serif"
-    fontSize: 28
     fontWeight: 800
     letterSpacing: 0.18em
     textTransform: uppercase
   label:
     fontFamily: "'Manrope', sans-serif"
-    fontSize: 26
     fontWeight: 700
     letterSpacing: 0.08em
     textTransform: uppercase
   label-tight:
     fontFamily: "'Manrope', sans-serif"
-    fontSize: 26
     fontWeight: 700
     letterSpacing: 0.05em
     textTransform: uppercase
   tag:
     fontFamily: "'Manrope', sans-serif"
-    fontSize: 24
     fontWeight: 800
     letterSpacing: 0.12em
     textTransform: uppercase
   caption:
     fontFamily: "'Manrope', sans-serif"
-    fontSize: 24
     fontWeight: 700
     letterSpacing: 0.1em
     textTransform: uppercase
   body-lg:
     fontFamily: "'Manrope', sans-serif"
-    fontSize: 28
     fontWeight: 500
     lineHeight: 1.5
   body:
     fontFamily: "'Manrope', sans-serif"
-    fontSize: 26
     fontWeight: 500
     lineHeight: 1.5
   body-sm:
     fontFamily: "'Manrope', sans-serif"
-    fontSize: 24
     fontWeight: 500
     lineHeight: 1.45
   credit:
     fontFamily: "'Manrope', sans-serif"
-    fontSize: 28
     fontWeight: 700
     letterSpacing: 0.18em
     textTransform: uppercase
@@ -241,7 +212,6 @@ components:
     padding: "10px 22px"
     fontWeight: 700
     letterSpacing: 0.1em
-    fontSize: 24
     textTransform: uppercase
     description: "A small ink-on-bg pill used as a category mark or section tag. No border-radius — strict rectangle."
   tag-pill:
@@ -250,7 +220,6 @@ components:
     padding: "8px 20px"
     fontWeight: 700
     letterSpacing: 0.12em
-    fontSize: 24
     textTransform: uppercase
   delta-pill:
     background: "{colors.bg}"
@@ -258,7 +227,6 @@ components:
     padding: "6px 16px"
     fontWeight: 800
     letterSpacing: 0.08em
-    fontSize: 24
     textTransform: uppercase
     description: "A small bg-on-ink delta indicator placed inside an inverse kpi tile to show change direction. Inverted to ink-on-bg when inside a paper-tile."
   bar:
@@ -341,6 +309,11 @@ deck-stage .eyebrow { font-weight: 800; }
 deck-stage .masthead { border-top: 3px solid var(--c-rule-strong); border-bottom: 1px solid var(--c-rule-strong); padding: 12px 0; }
 deck-stage .paper { padding: 40px; background-color: var(--c-paper); }
 deck-stage .numeral { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 900; line-height: 0.9; letter-spacing: -0.04em; }
+/* strict-rectangle pills: tag-pill (ink fill) marks a takeaway; delta-pill (bg fill) sits at a kpi tile's corner, inverted inside a .paper tile */
+deck-stage .tag-pill, deck-stage .delta-pill { display: inline-block; align-self: flex-start; border-radius: 0; font-family: var(--font-label); font-size: var(--size-label); text-transform: var(--label-transform); }
+deck-stage .tag-pill { padding: 8px 20px; background-color: var(--c-ink); color: var(--c-bg); font-weight: 700; letter-spacing: 0.12em; }
+deck-stage .delta-pill { padding: 6px 16px; background-color: var(--c-bg); color: var(--c-ink); font-weight: 800; letter-spacing: 0.08em; }
+deck-stage .paper .delta-pill { background-color: var(--c-ink); color: var(--c-bg); }
 ```
 
 

@@ -48,11 +48,8 @@ def test_derived_tone_ranks_like_explicit_tone():
     top (via derived 'serious'), matching what an explicit tone would do."""
     cards = rec.load_cards()
     tone = rec.derive_tone("leadership", "alignment")
-    ranked = sorted(
-        ((rec.score(c, "leadership", "alignment", "meeting", tone)[0], c["slug"], c["formality"])
-         for c in cards),
-        key=lambda x: (-x[0], x[1]),
-    )
+    ranked = [(sc, c["slug"], c["formality"])
+              for sc, c, _ in rec.rank(cards, "leadership", "alignment", "meeting", tone)]
     top3_formality = [f for _, _, f in ranked[:3]]
     assert all(f in ("high", "medium-high") for f in top3_formality), \
         f"derived-tone ranking surfaced low-formality for leadership: {ranked[:3]}"
@@ -74,11 +71,8 @@ def test_leadership_serious_ranks_professional_top():
     """A leadership+serious profile must surface high-formality professional systems
     (blue-professional / vellum / cobalt-grid class), NOT playful ones."""
     cards = rec.load_cards()
-    ranked = sorted(
-        ((rec.score(c, "leadership", "alignment", "meeting", "serious")[0], c["slug"], c["formality"])
-         for c in cards),
-        key=lambda x: (-x[0], x[1]),
-    )
+    ranked = [(sc, c["slug"], c["formality"])
+              for sc, c, _ in rec.rank(cards, "leadership", "alignment", "meeting", "serious")]
     top3 = [slug for _, slug, _ in ranked[:3]]
     top3_formality = [f for _, _, f in ranked[:3]]
     # every top-3 pick is medium-high or high formality (serious leadership fit)
@@ -95,9 +89,7 @@ def test_MUTATION_tone_changes_top_set():
     scorer is vacuous (ignores its inputs)."""
     cards = rec.load_cards()
     def top3(tone):
-        r = sorted(((rec.score(c, "team", None, None, tone)[0], c["slug"]) for c in cards),
-                   key=lambda x: (-x[0], x[1]))
-        return [s for _, s in r[:3]]
+        return [c["slug"] for _, c, _ in rec.rank(cards, "team", None, None, tone)[:3]]
     serious, playful = top3("serious"), top3("playful")
     assert serious != playful, \
         f"tone had NO effect on ranking (vacuous scorer): both={serious}"
@@ -106,41 +98,40 @@ def test_MUTATION_tone_changes_top_set():
 def test_pagination_deterministic_and_disjoint():
     """'next batch' (offset) must return disjoint, gap-free, reproducible pages."""
     cards = rec.load_cards()
-    ranked = sorted(((rec.score(c, "leadership", None, "meeting", "serious")[0], c["slug"]) for c in cards),
-                    key=lambda x: (-x[0], x[1]))
-    order = [s for _, s in ranked]
+    order = [c["slug"] for _, c, _ in rec.rank(cards, "leadership", None, "meeting", "serious")]
     p0, p3, p6 = order[0:3], order[3:6], order[6:9]
     combined = p0 + p3 + p6
     assert len(combined) == len(set(combined)), f"pages overlap: {combined}"
     # reproducible: recompute, same order
-    ranked2 = sorted(((rec.score(c, "leadership", None, "meeting", "serious")[0], c["slug"]) for c in cards),
-                     key=lambda x: (-x[0], x[1]))
-    assert [s for _, s in ranked2] == order, "ranking not reproducible across runs"
+    assert [c["slug"] for _, c, _ in rec.rank(cards, "leadership", None, "meeting", "serious")] == order, "ranking not reproducible across runs"
 
 
 # ---------- the register axis ----------
 
 def _ranked(audience, outcome, context, tone):
-    cards = rec.load_cards()
     eff = tone or rec.derive_tone(audience, outcome)
-    ranked = sorted(((rec.score(c, audience, outcome, context, eff)[0], c["slug"]) for c in cards),
-                    key=lambda x: (-x[0], x[1]))
-    return [s for _, s in ranked]
+    return [c["slug"] for _, c, _ in rec.rank(rec.load_cards(), audience, outcome, context, eff)]
 
 
 EDITORIAL_LITERARY = {"editorial-forest", "vellum", "soft-editorial", "cobalt-grid", "emerald-editorial",
-                      "editorial-tri-tone"}
+                      "editorial-tri-tone", "cartesian", "signal"}
+# the professional register: a sans display face and a sans Chinese body
+# (test_deck_systems_agree.py::test_professional_register_agrees_with_fonts)
+PROFESSIONAL = {"blue-professional", "monochrome"}
 PLAYFUL = {"scatterbrain", "daisy-days", "playful", "8-bit-orbit", "capsule", "retro-windows"}
 
 # (audience, outcome, context, tone) -> systems that must be in the top 3 (any of `top3_any`
 # at least `n`), systems that must not be in the top 3, systems that must not be in the top 6.
+# The professional register holds two systems, so a professional request's third pick is
+# another register's nearest system; the first two are the professional ones.
 REGISTER_TABLE = [
-    # 「简洁专业」 onboarding deck for new engineers (the clean-room trial's request)
-    (("team", "education", "meeting", "professional"), ({"blue-professional"}, 1), EDITORIAL_LITERARY, PLAYFUL),
-    (("leadership", "alignment", "meeting", "serious"), ({"blue-professional", "signal"}, 2), EDITORIAL_LITERARY, PLAYFUL),
-    (("customer", "data_decision", "analysis", "professional"), ({"blue-professional"}, 1), {"editorial-forest", "vellum"}, PLAYFUL),
-    (("leadership", "alignment", "meeting", None), ({"blue-professional", "signal", "cartesian", "monochrome"}, 2), set(), PLAYFUL),
-    (("developer_community", "education", "meeting", "technical"), ({"blue-professional", "signal", "cartesian", "monochrome"}, 1), set(), set()),
+    # 「简洁专业」 onboarding deck for new engineers (the clean-room trial's request): no
+    # literary serif in the first two (cartesian's Playfair and monochrome were #2 and #3)
+    (("team", "education", "meeting", "professional"), (PROFESSIONAL, 2), {"cartesian", "signal"}, PLAYFUL),
+    (("leadership", "alignment", "meeting", "serious"), (PROFESSIONAL, 2), {"cartesian", "signal"}, PLAYFUL),
+    (("customer", "data_decision", "analysis", "professional"), (PROFESSIONAL, 2), {"editorial-forest", "vellum"}, PLAYFUL),
+    (("leadership", "alignment", "meeting", None), (PROFESSIONAL, 2), set(), PLAYFUL),
+    (("developer_community", "education", "meeting", "technical"), (PROFESSIONAL, 2), set(), set()),
 ]
 
 
@@ -161,6 +152,38 @@ def test_literary_request_ranks_editorial_systems():
     playful_systems = {c["slug"] for c in rec.load_cards() if c["register"] == "playful"}
     assert len(playful_systems & set(playful[:3])) >= 2, playful[:3]
     assert "blue-professional" not in playful[:6], playful[:6]
+
+
+def test_named_register_ranks_first():
+    """Whatever the audience, outcome and context: when the tone names a register, every
+    system of that register ranks above every other, and a professional pick never gives
+    'literary' as a reason."""
+    cards = rec.load_cards()
+    by_reg = {}
+    for c in cards:
+        by_reg.setdefault(c["register"], set()).add(c["slug"])
+    audiences = [None, *rec.AUDIENCE_PREF]
+    outcomes = [None, *rec.OUTCOME_PREF]
+    contexts = [None, *rec.CONTEXT_PREF]
+    for tone, reg in rec.TONE_REGISTER.items():
+        want = by_reg[reg]
+        for a in audiences:
+            for o in outcomes:
+                for ctx in contexts:
+                    ranked = rec.rank(cards, a, o, ctx, tone)
+                    head = {c["slug"] for _, c, _ in ranked[:len(want)]}
+                    assert head == want, (tone, a, o, ctx, [c["slug"] for _, c, _ in ranked[:len(want) + 2]])
+                    if reg == "professional":
+                        for _, c, why in ranked[:len(want)]:
+                            assert not any("literary" in w for w in why), (tone, a, o, ctx, c["slug"], why)
+
+
+def test_register_mismatch_is_named_in_why():
+    """A pick outside the asked register says so, so the gallery never presents it as a fit."""
+    ranked = rec.rank(rec.load_cards(), "team", "education", "meeting", "professional")
+    third = ranked[len(PROFESSIONAL)]
+    assert third[1]["register"] != "professional"
+    assert third[2][0] == f"register {third[1]['register']}, not professional", third[2]
 
 
 def test_every_system_declares_a_register():

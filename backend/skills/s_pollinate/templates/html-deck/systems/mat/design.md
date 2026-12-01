@@ -30,82 +30,61 @@ color-aliases:
 typography:
   display:
     fontFamily: "Bricolage Grotesque, Noto Sans SC, sans-serif"
-    fontSize: 12vw
     fontWeight: 800
     lineHeight: 0.88
     letterSpacing: -0.03em
   h1:
     fontFamily: "Bricolage Grotesque, Noto Sans SC, sans-serif"
-    fontSize: 7vw
     fontWeight: 800
     lineHeight: 0.92
     letterSpacing: -0.025em
   h2:
     fontFamily: "Bricolage Grotesque, Noto Sans SC, sans-serif"
-    fontSize: 4vw
     fontWeight: 700
     lineHeight: 1.0
     letterSpacing: -0.02em
   h3:
     fontFamily: "Bricolage Grotesque, Noto Sans SC, sans-serif"
-    fontSize: 2.4vw
     fontWeight: 600
     lineHeight: 1.1
     letterSpacing: -0.01em
   lead:
     fontFamily: "DM Sans, Noto Sans SC, sans-serif"
-    fontSize: 1.5vw
     fontWeight: 400
     lineHeight: 1.55
   body:
     fontFamily: "DM Sans, Noto Sans SC, sans-serif"
-    fontSize: 1.05vw
     fontWeight: 400
     lineHeight: 1.65
   caption:
     fontFamily: "DM Sans, Noto Sans SC, sans-serif"
-    fontSize: 0.82vw
     fontWeight: 400
     lineHeight: 1.5
   label:
     fontFamily: "DM Mono, monospace"
-    fontSize: 0.7vw
     fontWeight: 400
     letterSpacing: 0.12em
     textTransform: uppercase
   stat-value:
     fontFamily: "Bricolage Grotesque, Noto Sans SC, sans-serif"
-    fontSize: 5.5vw
     fontWeight: 800
     lineHeight: 1.0
     letterSpacing: -0.025em
   quote-text:
     fontFamily: "Bricolage Grotesque, Noto Sans SC, sans-serif"
-    fontSize: 3.4vw
     fontWeight: 600
     lineHeight: 1.2
     letterSpacing: -0.02em
   quote-mark:
     fontFamily: "Bricolage Grotesque, Noto Sans SC, sans-serif"
-    fontSize: 8vw
     fontWeight: 800
     lineHeight: 0.6
 
-spacing:
-  pad-x: 5.5vw
-  pad-y: 5.5vh
-  gap-lg: 4.5vh
-  gap-md: 2.8vh
-  gap-sm: 1.4vh
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   kicker:
     fontFamily: "{typography.label.fontFamily}"
-    fontSize: "{typography.label.fontSize}"
     letterSpacing: 0.12em
     textTransform: uppercase
     color: "{colors.accent-orange}"
@@ -122,7 +101,6 @@ components:
     background: "{colors.bg-cream}"
     color: "{colors.ink-dark}"
     padding: "{spacing.gap-md} calc({spacing.pad-x} * 0.8)"
-    maxWidth: 28vw
     description: "Cream inset box embedded on a dark green field. The signature material-contrast component; carries a heading and a body block, no border, no shadow."
   chrome-band:
     borderBottom: "1px solid {colors.border-on-dark}"
@@ -228,6 +206,13 @@ when the deck is rendered.
 deck-stage > section.cream { background-color: var(--c-bg-cream); color: var(--c-ink-dark); --ink: var(--c-ink-dark); --ink-muted: var(--c-ink-dark-2); --rule: var(--c-border-on-cream); }
 deck-stage .card { padding: 36px; border: 1px solid var(--rule); background-color: var(--c-bg-dark-alt); }
 deck-stage .stat { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 800; line-height: 1; letter-spacing: -0.025em; color: var(--accent); }
+/* on the <section>: class="atmospheric-glow" (every dark slide; the wood-brown glow sits behind the content) */
+deck-stage > section.atmospheric-glow { isolation: isolate; }
+deck-stage > section.atmospheric-glow::before { content: ""; position: absolute; right: 0; bottom: 0; width: 55%; height: 70%; z-index: -1; pointer-events: none; background: radial-gradient(ellipse at 70% 80%, rgba(122, 78, 36, 0.28) 0%, rgba(80, 50, 20, 0.14) 40%, transparent 70%); }
+deck-stage .info-card { display: flex; flex-direction: column; gap: 30px; padding: 30px calc(var(--pad-x) * 0.8); background-color: var(--c-bg-cream); color: var(--c-ink-dark); --ink: var(--c-ink-dark); --ink-muted: var(--c-ink-dark-2); border: 0; border-radius: 0; box-shadow: none; }
+deck-stage .chrome-band, deck-stage .foot-band { display: flex; justify-content: space-between; align-items: baseline; font-family: var(--font-label); font-size: var(--size-label); text-transform: var(--label-transform); letter-spacing: var(--label-tracking); color: var(--ink-muted); }
+deck-stage .chrome-band { padding-bottom: 16px; border-bottom: 1px solid var(--rule); }
+deck-stage .foot-band { padding-top: 16px; border-top: 1px solid var(--rule); }
 ```
 
 

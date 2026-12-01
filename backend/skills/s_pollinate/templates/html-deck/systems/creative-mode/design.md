@@ -19,142 +19,121 @@ colors:
 typography:
   display-jumbo:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 220px
     fontWeight: 400
     lineHeight: 0.92
     letterSpacing: -0.01em
     textTransform: uppercase
   display-hero:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 160px
     fontWeight: 400
     lineHeight: 0.92
     letterSpacing: -0.01em
     textTransform: uppercase
   display-xl:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 140px
     fontWeight: 400
     lineHeight: 0.92
     letterSpacing: -0.01em
     textTransform: uppercase
   display-lg:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 100px
     fontWeight: 400
     lineHeight: 0.92
     letterSpacing: -0.01em
     textTransform: uppercase
   display-md:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 96px
     fontWeight: 400
     lineHeight: 0.92
     letterSpacing: -0.01em
     textTransform: uppercase
   display-sm:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 84px
     fontWeight: 400
     lineHeight: 0.92
     letterSpacing: -0.01em
     textTransform: uppercase
   display-xs:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 72px
     fontWeight: 400
     lineHeight: 0.95
     letterSpacing: -0.01em
     textTransform: uppercase
   stat-num:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 96px
     fontWeight: 400
     lineHeight: 0.9
     letterSpacing: 0
   step-num:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 140px
     fontWeight: 400
     lineHeight: 0.85
     letterSpacing: 0
   step-title:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 34px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0
     textTransform: uppercase
   stamp-num:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 64px
     fontWeight: 400
     lineHeight: 0.9
     letterSpacing: 0
   marker-label:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 46px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0
     textTransform: uppercase
   badge-label:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 28px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0
     textTransform: uppercase
   table-head:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 28px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0
     textTransform: uppercase
   table-label:
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 28px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0
     textTransform: uppercase
   body-lg:
     fontFamily: "Space Grotesk, sans-serif"
-    fontSize: 28px
     fontWeight: 400
     lineHeight: 1.4
     letterSpacing: 0
   body-md:
     fontFamily: "Space Grotesk, sans-serif"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.3
     letterSpacing: 0
   mono-label:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.06em
     textTransform: uppercase
   mono-kicker:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.14em
     textTransform: uppercase
   mono-tag:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.1em
     textTransform: uppercase
   mono-chart:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.08em
@@ -178,7 +157,6 @@ components:
   slide-chrome:
     topbar:
       fontFamily: "JetBrains Mono, monospace"
-      fontSize: 24px
       letterSpacing: 0.08em
       textTransform: uppercase
       position: absolute
@@ -191,7 +169,6 @@ components:
       borderRadius: 999px
     slide-meta:
       fontFamily: "JetBrains Mono, monospace"
-      fontSize: 24px
       letterSpacing: 0.06em
       textTransform: uppercase
       position: absolute
@@ -247,7 +224,6 @@ components:
     background: "{colors.ink}"
     color: "{colors.cream}"
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 28px
     borderColor: "{colors.cream}"
   table-col-pink:
     background: "{colors.pink}"
@@ -262,7 +238,6 @@ components:
     background: "{colors.pink}"
     border: "4px solid {colors.ink}"
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 46px
     hardShadow: "24px 24px 0 {colors.orange}, 24px 24px 0 4px {colors.ink}"
   iso-panel:
     background: "{colors.green}"
@@ -274,7 +249,6 @@ components:
     background: "{colors.yellow}"
     border: "4px solid {colors.ink}"
     fontFamily: "Archivo Black, sans-serif"
-    fontSize: 28px
     textTransform: uppercase
     transform: rotate(-4deg)
   stamp:
@@ -290,7 +264,6 @@ components:
     background: "{colors.ink}"
     color: "{colors.cream}"
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 24px
     letterSpacing: 0.14em
     textTransform: uppercase
     padding: 8px 16px

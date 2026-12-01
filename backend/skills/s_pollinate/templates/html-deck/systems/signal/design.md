@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: Signal
-register: professional
+register: editorial
 description: A literary editorial presentation system in the spirit of a long-form magazine — The Economist's restraint crossed with a private intelligence briefing. Source Serif 4 carries every headline with roman/italic mixing mid-sentence in antique gold, DM Sans steps back for body, and IBM Plex Mono runs all the timestamps, kickers, and chrome. The dual surface system is warm cream paper (#F0ECE3) and deep editorial navy (#1C2644), connected by a single hot accent — antique gold (#C8A870) — used only on rules, italic emphasis, and numerical figures. A near-invisible 80px grid texture overlays every dark slide as a fingerprint. The effect is sober, considered, and a little bit aristocratic.
 
 colors:
@@ -37,86 +37,65 @@ color-aliases:
 typography:
   display:
     fontFamily: "Source Serif 4, Noto Serif SC, Georgia, serif"
-    fontSize: 9.5vw
     fontWeight: 700
     lineHeight: 0.96
     letterSpacing: -0.02em
   h1:
     fontFamily: "Source Serif 4, Noto Serif SC, Georgia, serif"
-    fontSize: 5.2vw
     fontWeight: 600
     lineHeight: 1.08
     letterSpacing: -0.01em
   h2:
     fontFamily: "Source Serif 4, Noto Serif SC, Georgia, serif"
-    fontSize: 3vw
     fontWeight: 600
     lineHeight: 1.18
   h3:
     fontFamily: "Source Serif 4, Noto Serif SC, Georgia, serif"
-    fontSize: 1.9vw
     fontWeight: 500
     lineHeight: 1.3
   lead:
     fontFamily: "DM Sans, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 1.4vw
     fontWeight: 400
     lineHeight: 1.58
   body:
     fontFamily: "DM Sans, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 1.05vw
     fontWeight: 400
     lineHeight: 1.65
   caption:
     fontFamily: "DM Sans, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 0.82vw
     fontWeight: 400
     lineHeight: 1.5
   label:
     fontFamily: "IBM Plex Mono, JetBrains Mono, monospace"
-    fontSize: 0.7vw
     fontWeight: 500
     letterSpacing: 0.14em
     textTransform: uppercase
   stat-value:
     fontFamily: "Source Serif 4, Noto Serif SC, Georgia, serif"
-    fontSize: 5.5vw
     fontWeight: 600
     lineHeight: 1
     letterSpacing: -0.02em
   quote-text:
     fontFamily: "Source Serif 4, Noto Serif SC, Georgia, serif"
-    fontSize: 3.6vw
     fontWeight: 400
     lineHeight: 1.28
     letterSpacing: -0.01em
   quote-mark:
     fontFamily: "Source Serif 4, Noto Serif SC, Georgia, serif"
-    fontSize: 8vw
     fontWeight: 300
     lineHeight: 0.6
   editorial-headline:
     fontFamily: "Source Serif 4, Noto Serif SC, Georgia, serif"
-    fontSize: 2.75vw
     fontWeight: 600
     lineHeight: 1.2
   dense-headline:
     fontFamily: "Source Serif 4, Noto Serif SC, Georgia, serif"
-    fontSize: 2.4vw
     fontWeight: 600
     lineHeight: 1.2
 
 spacing:
-  pad-x: 7.5vw
-  pad-y: 5.5vh
-  gap-lg: 4vh
-  gap-md: 2.5vh
-  gap-sm: 1.2vh
   grid-cell: 80px
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   rule-short:
@@ -182,7 +161,6 @@ components:
     description: "Single vertical hairline separating two comparison panels."
   pyramid-band:
     borderLeft: "3px solid {colors.gold}"
-    padding: "1.3vh 2.5vw"
     fillFunction: "color-mix(in srgb, {colors.gold} N%, {colors.navy})"
     description: "Horizontal band in pyramid layouts; opacity of gold mix decreases from top tier to bottom."
   grid-texture:
@@ -267,6 +245,10 @@ deck-stage > section.light { background-color: var(--c-cream); color: var(--c-in
 deck-stage .rule { height: 1px; background-color: var(--rule); }
 deck-stage .stat { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 600; line-height: 1; letter-spacing: -0.02em; color: var(--accent); }
 deck-stage .card { padding: 36px; border: 1px solid var(--rule); }
+/* lead paragraph under a headline: <p class="lead">...<em>gold serif italic</em>...</p> */
+deck-stage .lead { font-family: var(--font-body); font-size: var(--size-body); font-weight: 400; line-height: var(--leading-body); color: var(--ink); }
+deck-stage .lead em { font-family: var(--font-display); font-style: italic; color: var(--c-gold); }
+deck-stage .lead em:is(:lang(zh), :lang(ja), :lang(ko)) { font-style: normal; }
 ```
 
 

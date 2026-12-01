@@ -28,106 +28,82 @@ color-aliases:
 typography:
   display:
     fontFamily: "'Playfair Display', 'Noto Serif SC', Georgia, serif"
-    fontSize: "10vw"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: -0.01em
   h1:
     fontFamily: "'Playfair Display', 'Noto Serif SC', Georgia, serif"
-    fontSize: "5.5vw"
     fontWeight: 400
     lineHeight: 1.1
   h1-statement:
     fontFamily: "'Playfair Display', 'Noto Serif SC', Georgia, serif"
-    fontSize: "min(4.5vw, 7.5vh, 88px)"
     fontWeight: 400
     lineHeight: 1.15
   h2:
     fontFamily: "'Playfair Display', 'Noto Serif SC', Georgia, serif"
-    fontSize: "3.2vw"
     fontWeight: 400
     lineHeight: 1.2
   h3:
     fontFamily: "'Playfair Display', 'Noto Serif SC', Georgia, serif"
-    fontSize: "2vw"
     fontWeight: 400
     lineHeight: 1.3
   quote-text:
     fontFamily: "'Playfair Display', 'Noto Serif SC', Georgia, serif"
-    fontSize: "3.2vw"
     fontWeight: 400
     lineHeight: 1.35
     letterSpacing: -0.01em
     fontStyle: italic
   quote-mark:
     fontFamily: "'Playfair Display', 'Noto Serif SC', Georgia, serif"
-    fontSize: "8vw"
     fontWeight: 400
     lineHeight: 0.6
   stat-value:
     fontFamily: "'Playfair Display', 'Noto Serif SC', Georgia, serif"
-    fontSize: "4.5vw"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: -0.02em
   grove-num:
     fontFamily: "'Playfair Display', 'Noto Serif SC', Georgia, serif"
-    fontSize: "18vw"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: -0.03em
   lead:
     fontFamily: "'Jost', 'Noto Sans SC', system-ui, sans-serif"
-    fontSize: "1.45vw"
     fontWeight: 300
     lineHeight: 1.65
   body:
     fontFamily: "'Jost', 'Noto Sans SC', system-ui, sans-serif"
-    fontSize: "1.05vw"
     fontWeight: 300
     lineHeight: 1.75
   body-list-emph:
     fontFamily: "'Jost', 'Noto Sans SC', system-ui, sans-serif"
-    fontSize: "max(1.4vw, 17px)"
     fontWeight: 300
     lineHeight: 1.6
   caption:
     fontFamily: "'Jost', 'Noto Sans SC', system-ui, sans-serif"
-    fontSize: "0.82vw"
     fontWeight: 300
     lineHeight: 1.55
   label:
     fontFamily: "'JetBrains Mono', monospace"
-    fontSize: "0.7vw"
     fontWeight: 300
     letterSpacing: 0.12em
   kicker:
     fontFamily: "'JetBrains Mono', monospace"
-    fontSize: "0.7vw"
     fontWeight: 300
     letterSpacing: 0.14em
     textTransform: uppercase
   chapter-num:
     fontFamily: "'JetBrains Mono', monospace"
-    fontSize: "0.7vw"
     fontWeight: 300
     letterSpacing: 0.2em
     textTransform: uppercase
   stat-label:
     fontFamily: "'JetBrains Mono', monospace"
-    fontSize: "0.7vw"
     fontWeight: 300
     letterSpacing: 0.12em
     textTransform: uppercase
 
 spacing:
-  pad-x: "8vw"
-  pad-y: "6.5vh"
-  pad-quote-x: "calc(8vw * 1.1)"
-  pad-quote-y: "calc(6.5vh * 1.2)"
-  gap-lg: "4.5vh"
-  gap-md: "2.8vh"
-  gap-sm: "1.4vh"
   rule-short: "36px"
 
 motion:
@@ -137,9 +113,6 @@ motion:
   dur-enter: "0.7s"
   stagger-delays: "0 / 0.08s / 0.18s / 0.3s / 0.44s / 0.6s / 0.78s"
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   slide-chrome:
@@ -152,12 +125,10 @@ components:
     typography: "{typography.label}"
   grove-num:
     description: "Massive serif digit placed in the background at very low opacity (6%) as compositional texture. Sits absolutely at right: {spacing.pad-x}, bottom: -0.15em, with pointer-events disabled. The system's signature wallpaper element on chapter and section moments."
-    fontSize: "18vw"
     color: "{colors.watermark-dark} on dark / {colors.watermark-light} on light"
   grove-stat:
     description: "Stat card: large Playfair value in {colors.accent}, mono uppercase label beneath, 1px border-bottom hairline. No background fill — the card is defined by the rule and the type ratio alone."
     valueColor: "{colors.accent}"
-    valueSize: "4.5vw"
     labelTypography: "{typography.stat-label}"
     borderBottom: "1px solid {colors.border}"
   bullet-list:
@@ -191,7 +162,6 @@ components:
     background: "{colors.bg-alt} on dark / {colors.border-light} on light"
     color: "{colors.fg-3} on dark / {colors.fg-light-3} on light"
     typography: "{typography.label}"
-    minHeight: "30vh"
     description: "Image-region marker — solid darker-than-background fill with a mono caption stating the placeholder text. Use this in place of <img> until a real image is available."
   nav-dots:
     position: "fixed"
@@ -276,6 +246,18 @@ deck-stage > section.light { background-color: var(--c-bg-light); color: var(--c
 deck-stage .quote { font-family: var(--font-display); font-style: italic; font-size: 64px; line-height: 1.35; }
 deck-stage .stat { font-family: var(--font-display); font-size: 96px; line-height: 1; color: var(--accent); }
 deck-stage .watermark { font-family: var(--font-display); font-size: var(--size-hero); line-height: 1; color: var(--c-watermark-dark); }
+/* the page frame of a content slide: <header class="slide-chrome"> first, <footer class="slide-foot"> last */
+deck-stage .slide-chrome, deck-stage .slide-foot { display: flex; justify-content: space-between; align-items: baseline; font-family: var(--font-label); font-size: var(--size-label); font-weight: 400; letter-spacing: var(--label-tracking); text-transform: uppercase; color: var(--ink-muted); }
+deck-stage .slide-chrome { padding-bottom: 16px; border-bottom: 1px solid var(--rule); }
+deck-stage .slide-foot { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--rule); }
+deck-stage .chapter-num { font-family: var(--font-label); font-size: var(--size-label); font-weight: 400; letter-spacing: 0.2em; text-transform: uppercase; color: var(--accent); margin-bottom: 30px; }
+/* the watermark numeral of a chapter / section opener: <span class="grove-num">02</span> anywhere in the section */
+deck-stage .grove-num { position: absolute; right: var(--pad-x); bottom: 0; font-family: var(--font-display); font-size: 346px; font-weight: 400; line-height: 0.85; color: var(--c-watermark-dark); pointer-events: none; }
+deck-stage > section.light .grove-num { color: var(--c-watermark-light); }
+/* on the <ul>: class="bullet-list" */
+deck-stage .bullet-list { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 16px; }
+deck-stage .bullet-list > li { display: grid; grid-template-columns: 2em 1fr; }
+deck-stage .bullet-list > li::before { content: "\2014"; font-family: var(--font-label); color: var(--accent); }
 ```
 
 

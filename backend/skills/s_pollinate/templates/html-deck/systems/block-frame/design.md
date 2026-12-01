@@ -29,103 +29,86 @@ typography:
   heading-xl:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 900
-    fontSize: "clamp(48px, 6vw, 96px)"
     lineHeight: 0.95
     letterSpacing: -0.03em
     textTransform: uppercase
   heading-lg:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 800
-    fontSize: "clamp(32px, 4vw, 64px)"
     lineHeight: 1
     letterSpacing: -0.02em
     textTransform: uppercase
   heading-md:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 700
-    fontSize: "clamp(24px, 2.5vw, 40px)"
     lineHeight: 1.1
     letterSpacing: -0.01em
   close-title:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 900
-    fontSize: "clamp(40px, 5vw, 80px)"
     lineHeight: 0.95
     letterSpacing: -0.03em
     textTransform: uppercase
   quote-text:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 900
-    fontSize: "clamp(28px, 3.5vw, 52px)"
     lineHeight: 1.15
     letterSpacing: -0.02em
     textTransform: uppercase
   stat-number:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 900
-    fontSize: "clamp(36px, 4vw, 64px)"
     lineHeight: 1
   card-title:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 700
-    fontSize: 22px
     lineHeight: 1.2
     textTransform: uppercase
   step-num:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 900
-    fontSize: 48px
     lineHeight: 1
   body:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 500
-    fontSize: "clamp(16px, 1.2vw, 20px)"
     lineHeight: 1.6
   body-card:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 500
-    fontSize: 15px
     lineHeight: 1.6
   list-body:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 500
-    fontSize: 16px
     lineHeight: 1.5
   label:
     fontFamily: "'Space Grotesk', monospace"
     fontWeight: 600
-    fontSize: 13px
     lineHeight: 1
     letterSpacing: 0.08em
     textTransform: uppercase
   mono-tag:
     fontFamily: "'Space Grotesk', monospace"
     fontWeight: 600
-    fontSize: 14px
     lineHeight: 1
     letterSpacing: 0.05em
     textTransform: uppercase
   mono-meta:
     fontFamily: "'Space Grotesk', monospace"
     fontWeight: 500
-    fontSize: 15px
     letterSpacing: 0.02em
   subtitle-mono:
     fontFamily: "'Space Grotesk', monospace"
     fontWeight: 500
-    fontSize: 18px
     lineHeight: 1.5
   counter:
     fontFamily: "'Space Grotesk', monospace"
     fontWeight: 700
-    fontSize: 14px
     lineHeight: 1
     letterSpacing: 0.1em
     textTransform: uppercase
   legend-item:
     fontFamily: "'Space Grotesk', monospace"
     fontWeight: 600
-    fontSize: 13px
 
 spacing:
   slide-pad: 60px
@@ -140,8 +123,6 @@ spacing:
   pad-bottom-clearance: 110px
 
 canvas:
-  width: 100vw
-  height: 100vh
   default-background: "{colors.offwhite}"
 
 components:
@@ -163,7 +144,6 @@ components:
     border: "3px solid {colors.black}"
     padding: "6px 16px"
     fontFamily: "'Space Grotesk', monospace"
-    fontSize: 13px
     fontWeight: 600
     letterSpacing: 0.08em
     textTransform: uppercase
@@ -177,12 +157,11 @@ components:
     padding: "14px 32px"
     fontFamily: "'Inter', sans-serif"
     fontWeight: 700
-    fontSize: 16px
     boxShadow: "{shadows.small}"
     description: "Primary CTA. Yellow fill with black text, 3px black border, 4px offset shadow. Hover lifts the button -2/-2 and grows shadow to 6px."
   corner-bracket:
-    width: 24px
-    height: 24px
+    width: 32px
+    height: 32px
     border: "3px solid {colors.black}"
     description: "Two L-shaped brackets at opposite corners of a card or frame (tl + br + tr + bl pattern available). Sits inside the card edge as a decorative frame-within-frame."
   icon-square:
@@ -210,7 +189,6 @@ components:
     background: "{colors.pink}"
     fontFamily: "'Inter', sans-serif"
     fontWeight: 900
-    fontSize: 28px
     textTransform: uppercase
     description: "Square avatar with two-letter initials, used in team grids. Fill cycles through the pastel palette."
   list-number:
@@ -220,7 +198,6 @@ components:
     background: "{colors.yellow}"
     fontFamily: "'Space Grotesk', monospace"
     fontWeight: 700
-    fontSize: 14px
     description: "Square numerical bullet pinned to the left of each list item. Black border, yellow fill, mono numeral."
   star-burst:
     clipPath: "polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%)"
@@ -322,6 +299,17 @@ deck-stage .card.blue { background-color: var(--c-blue); }
 deck-stage .card.green { background-color: var(--c-green); }
 deck-stage .card.yellow { background-color: var(--c-yellow); }
 deck-stage [data-slide-counter] { padding: 6px 14px; border: 3px solid var(--ink); background-color: var(--c-white); box-shadow: 4px 4px 0 var(--ink); color: var(--ink); font-weight: 700; }
+deck-stage .label-pill { align-self: flex-start; padding: 8px 20px; border: 3px solid var(--ink); background-color: var(--c-white); box-shadow: 4px 4px 0 var(--ink); font-family: var(--font-label); font-size: var(--size-label); font-weight: 600; letter-spacing: var(--label-tracking); text-transform: var(--label-transform); color: var(--ink); line-height: 1; }
+deck-stage .label-pill.pink { background-color: var(--c-pink); } deck-stage .label-pill.blue { background-color: var(--c-blue); }
+deck-stage .label-pill.green { background-color: var(--c-green); } deck-stage .label-pill.yellow { background-color: var(--c-yellow); } deck-stage .label-pill.cream { background-color: var(--c-cream); }
+deck-stage .button-primary { align-self: flex-start; padding: 18px 42px; border: 3px solid var(--ink); background-color: var(--c-yellow); color: var(--c-black); box-shadow: 4px 4px 0 var(--ink); font-family: var(--font-body); font-size: var(--size-body); font-weight: 700; line-height: 1.2; }
+/* decorations: place inside a card or the section and position them (top/right/...) on the slide */
+deck-stage .card { position: relative; }
+deck-stage .corner-bracket { position: absolute; width: 32px; height: 32px; border: 3px solid var(--ink); }
+deck-stage .corner-bracket.tl { top: 16px; left: 16px; border-right: 0; border-bottom: 0; } deck-stage .corner-bracket.tr { top: 16px; right: 16px; border-left: 0; border-bottom: 0; }
+deck-stage .corner-bracket.bl { bottom: 16px; left: 16px; border-right: 0; border-top: 0; } deck-stage .corner-bracket.br { bottom: 16px; right: 16px; border-left: 0; border-top: 0; }
+deck-stage .star-burst { width: 160px; height: 160px; border: 3px solid var(--ink); background-color: var(--c-pink); clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); transform: rotate(12deg); }
+deck-stage .stripe-block { width: 240px; height: 120px; border: 3px solid var(--ink); background: repeating-linear-gradient(45deg, var(--c-black), var(--c-black) 6px, var(--c-green) 6px, var(--c-green) 16px); transform: rotate(-4deg); }
 ```
 
 

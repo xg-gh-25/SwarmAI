@@ -28,80 +28,59 @@ color-aliases:
 typography:
   display:
     fontFamily: "Jost, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 8.5vw
     fontWeight: 200
     lineHeight: 0.96
     letterSpacing: -0.02em
   h1:
     fontFamily: "Jost, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 5vw
     fontWeight: 200
     lineHeight: 1.1
     letterSpacing: -0.01em
   h2:
     fontFamily: "Jost, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 3.2vw
     fontWeight: 300
     lineHeight: 1.2
   h3:
     fontFamily: "Jost, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 2vw
     fontWeight: 400
     lineHeight: 1.3
   lead:
     fontFamily: "Jost, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 1.5vw
     fontWeight: 300
     lineHeight: 1.65
   body:
     fontFamily: "Jost, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 1.1vw
     fontWeight: 300
     lineHeight: 1.7
   caption:
     fontFamily: "Jost, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 0.85vw
     fontWeight: 300
     lineHeight: 1.55
   label:
     fontFamily: "JetBrains Mono, monospace"
-    fontSize: 0.72vw
     fontWeight: 400
     letterSpacing: 0.12em
     textTransform: uppercase
   quote-serif:
     fontFamily: "Lora, Noto Serif SC, Georgia, serif"
-    fontSize: 3.2vw
     fontWeight: 400
     lineHeight: 1.35
   insight-serif:
     fontFamily: "Lora, Noto Serif SC, Georgia, serif"
-    fontSize: 2.8vw
     fontWeight: 400
     lineHeight: 1.15
   stat-value:
     fontFamily: "Jost, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 5.5vw
     fontWeight: 200
     lineHeight: 1.0
     letterSpacing: -0.03em
   flow-num:
     fontFamily: "Jost, Noto Sans SC, system-ui, sans-serif"
-    fontSize: 3.5vw
     fontWeight: 200
     lineHeight: 1.0
     letterSpacing: -0.02em
 
-spacing:
-  pad-x: 8vw
-  pad-y: 6vh
-  gap-lg: 5vh
-  gap-md: 3vh
-  gap-sm: 1.5vh
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   rule:
@@ -116,7 +95,6 @@ components:
     description: "Full-width 1px hairline rule for chrome bands, foot bands, and section dividers."
   kicker:
     fontFamily: "{typography.label.fontFamily}"
-    fontSize: "{typography.label.fontSize}"
     letterSpacing: 0.14em
     textTransform: uppercase
     color: "{colors.ink-graphite-light}"
@@ -125,7 +103,6 @@ components:
     border: "1px solid {colors.ink-black}"
     padding: "0.3em 0.8em"
     fontFamily: "{typography.label.fontFamily}"
-    fontSize: "{typography.label.fontSize}"
     letterSpacing: 0.12em
     textTransform: uppercase
     description: "Bordered inline tag for version numbers, status labels."
@@ -137,12 +114,11 @@ components:
   insight-card:
     background: "{colors.cream-warm}"
     borderRadius: 16px
-    padding: "3vh 2.5vw"
     description: "Tall rounded-rectangle card in cream tone (one of three near-identical creams). Holds a large Lora serif title and a Jost body block at the bottom."
   stat-cell:
     borderTop: "1px solid {colors.ink-black}"
     padding: "{spacing.gap-md} {spacing.gap-md} {spacing.gap-md} 0"
-    description: "Rule-topped vertical cell with a 5.5vw weight-200 numeral, a Jost label, and a mono source note."
+    description: "Rule-topped vertical cell with a weight-200 numeral, a Jost label, and a mono source note."
   timeline-dot:
     width: 8px
     height: 8px
@@ -155,8 +131,6 @@ components:
     background: "{colors.ink-black}"
     description: "1px vertical rule that anchors a vertical timeline. Carries a 9px solid black dot at the top of each entry."
   pie-donut:
-    width: "min(26vw, 42vh)"
-    height: "min(26vw, 42vh)"
     borderRadius: 50%
     description: "Donut ring rendered by overlaying a same-color circular ::after pseudo on a conic-gradient or similar. Center cutout is the slide background."
   pyramid-bar:
@@ -239,6 +213,9 @@ when the deck is rendered.
 deck-stage .serif { font-family: 'Lora', 'Noto Serif SC', serif; }
 deck-stage .ledger { border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); padding: 20px 0; }
 deck-stage .eyebrow { color: var(--ink-muted); }
+/* insight card: an h3 title (Lora roman) on top, the Jost body block pushed to the bottom */
+deck-stage .insight-card { display: flex; flex-direction: column; justify-content: space-between; gap: 32px; padding: 48px; background-color: var(--c-cream-warm); border-radius: 21px; color: var(--ink); }
+deck-stage .insight-card h3 { font-family: 'Lora', 'Noto Serif SC', serif; font-size: var(--size-subtitle); font-style: normal; font-weight: 400; line-height: 1.2; }
 ```
 
 

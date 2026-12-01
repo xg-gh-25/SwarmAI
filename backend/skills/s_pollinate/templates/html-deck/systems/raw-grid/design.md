@@ -22,89 +22,68 @@ shadows:
 typography:
   display:
     fontFamily: "Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif"
-    fontSize: "clamp(48px, 7vw, 96px)"
     fontWeight: 900
     lineHeight: 1.05
     letterSpacing: -0.02em
     textTransform: uppercase
   headline:
     fontFamily: "Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif"
-    fontSize: "clamp(32px, 4.5vw, 64px)"
     fontWeight: 900
     lineHeight: 1.1
     letterSpacing: -0.01em
     textTransform: uppercase
   title:
     fontFamily: "Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif"
-    fontSize: "clamp(24px, 2.5vw, 36px)"
     fontWeight: 800
     lineHeight: 1.2
     letterSpacing: 0.01em
     textTransform: uppercase
   subtitle:
     fontFamily: "Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif"
-    fontSize: "clamp(16px, 1.4vw, 22px)"
     fontWeight: 700
     lineHeight: 1.3
     letterSpacing: 0.04em
     textTransform: uppercase
   body:
     fontFamily: "Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif"
-    fontSize: "clamp(16px, 1.3vw, 20px)"
     fontWeight: 500
     lineHeight: 1.6
     letterSpacing: 0
   caption:
     fontFamily: "Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif"
-    fontSize: "clamp(11px, 1vw, 13px)"
     fontWeight: 700
     lineHeight: 1.2
     letterSpacing: 0.08em
     textTransform: uppercase
   number:
     fontFamily: "Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif"
-    fontSize: "clamp(64px, 8vw, 120px)"
     fontWeight: 900
     lineHeight: 1.0
     letterSpacing: -0.04em
   number-md:
     fontFamily: "Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif"
-    fontSize: "clamp(36px, 4vw, 56px)"
     fontWeight: 900
     lineHeight: 1.0
     letterSpacing: -0.02em
   number-lg:
     fontFamily: "Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif"
-    fontSize: "clamp(48px, 6vw, 80px)"
     fontWeight: 900
     lineHeight: 1.0
     letterSpacing: -0.02em
   label-text:
     fontFamily: "Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif"
-    fontSize: 11px
     fontWeight: 800
     lineHeight: 1.0
     letterSpacing: 0.08em
     textTransform: uppercase
 
-spacing:
-  pad-lg: "clamp(32px, 4vw, 64px)"
-  pad-md: "clamp(20px, 2.5vw, 40px)"
-  pad-sm: "clamp(12px, 1.5vw, 20px)"
-  gap-lg: "clamp(24px, 3vw, 48px)"
-  gap-md: "clamp(16px, 2vw, 32px)"
-  gap-sm: "clamp(8px, 1vw, 16px)"
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   label:
     background: "{colors.black}"
     color: "{colors.white}"
     padding: "6px 14px"
-    fontSize: 11px
     fontWeight: 800
     letterSpacing: 0.08em
     textTransform: uppercase
@@ -128,7 +107,6 @@ components:
     height: 48px
     border: "3px solid {colors.black}"
     background: "{colors.white}"
-    fontSize: "18px–20px"
     fontWeight: 900
     description: "Square white box with 3px black border, used for logos and feature icons. Contains 1–3 character glyph or Roman numeral."
   bar-track:
@@ -145,20 +123,16 @@ components:
     color: "{colors.white}"
   stat-box:
     border: "3px solid {colors.black}"
-    padding: "clamp(16px, 2vw, 28px)"
     background: "{colors.white}"
   card:
-    padding: "clamp(24px, 3vw, 48px)"
     border: "3px solid {colors.black}"
     description: "Generic content card. Background may be white, pink, green, or gray."
   decorative-numeral:
     fontWeight: 900
-    fontSize: "clamp(40px, 5vw, 72px)"
     lineHeight: 1.0
     opacity: 0.2–0.35
     description: "Oversized numeral placed inside a card at very low opacity as decorative wallpaper behind the actual content."
   decorative-quote-mark:
-    fontSize: "clamp(80px, 12vw, 160px)"
     fontWeight: 900
     opacity: 0.15
     description: "Oversized opening quotation mark placed absolutely at the top-left of a quote region at very low opacity."
@@ -168,7 +142,6 @@ components:
     border: "3px solid {colors.black}"
     background: "{colors.black}"
     color: "{colors.white}"
-    fontSize: 16px
     fontWeight: 900
     description: "Small black square with white arrow glyph, used as a connector between sequential items in a horizontal flow."
   legend-swatch:
@@ -179,7 +152,6 @@ components:
   donut-track-stroke-width: 1.5
   table-cell:
     border: "3px solid {colors.black}"
-    padding: "clamp(12px, 1.5vw, 20px)"
     fontWeight: 600
   table-header:
     background: "{colors.black}"
@@ -259,6 +231,9 @@ deck-stage .eyebrow { font-weight: 800; color: var(--ink); }
 deck-stage .card { padding: 32px; border: 4px solid var(--ink); background-color: var(--c-white); box-shadow: 8px 8px 0 var(--ink); }
 deck-stage .card.pink { background-color: var(--c-pink); }
 deck-stage .card.green { background-color: var(--c-green); }
+deck-stage .label { display: inline-block; align-self: flex-start; padding: 8px 19px; background-color: var(--c-black); color: var(--c-white); font-family: var(--font-label); font-size: var(--size-label); font-weight: 800; line-height: 1.2; letter-spacing: 0.08em; text-transform: uppercase; border-radius: 0; }
+/* on a CTA or action list row: class="arrow-prefix" */
+deck-stage .arrow-prefix::before { content: "\2192\00a0"; font-weight: 900; }
 ```
 
 

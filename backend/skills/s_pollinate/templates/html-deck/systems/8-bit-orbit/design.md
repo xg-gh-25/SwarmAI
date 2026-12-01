@@ -25,93 +25,76 @@ shadows:
 typography:
   pixel-hero:
     fontFamily: "'Tektur', cursive"
-    fontSize: "clamp(48px, 10vw, 128px)"
     fontWeight: 900
     lineHeight: 1.05
     letterSpacing: 0.04em
   display:
     fontFamily: "'Tektur', cursive"
-    fontSize: "clamp(32px, 5vw, 64px)"
     fontWeight: 700
     lineHeight: 1.15
   headline:
     fontFamily: "'Tektur', cursive"
-    fontSize: "clamp(24px, 3.5vw, 45px)"
     fontWeight: 700
     lineHeight: 1.15
   subhead:
     fontFamily: "'Tektur', cursive"
-    fontSize: "clamp(17.6px, 2vw, 24px)"
     fontWeight: 700
     lineHeight: 1.15
   stat-number:
     fontFamily: "'Tektur', cursive"
-    fontSize: "clamp(32px, 4vw, 56px)"
     fontWeight: 900
     lineHeight: 1
   body:
     fontFamily: "'Chakra Petch', sans-serif"
-    fontSize: "clamp(14.4px, 1.2vw, 18.4px)"
     fontWeight: 400
     lineHeight: 1.7
   hero-tagline:
     fontFamily: "'Chakra Petch', sans-serif"
-    fontSize: "clamp(14.4px, 1.5vw, 19.2px)"
     fontWeight: 400
     lineHeight: 1.8
   quote-body:
     fontFamily: "'Chakra Petch', sans-serif"
-    fontSize: "clamp(17.6px, 2.2vw, 25.6px)"
     fontWeight: 500
     lineHeight: 1.8
   label-pill:
     fontFamily: "'Space Mono', monospace"
-    fontSize: 12px
     fontWeight: 700
     lineHeight: 1
     letterSpacing: 0.2em
     textTransform: uppercase
   label-eyebrow:
     fontFamily: "'Space Mono', monospace"
-    fontSize: 13.6px
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 0.3em
     textTransform: uppercase
   badge:
     fontFamily: "'Space Mono', monospace"
-    fontSize: 11.2px
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 0.1em
     textTransform: uppercase
   chart-value:
     fontFamily: "'Space Mono', monospace"
-    fontSize: 12px
     fontWeight: 700
     lineHeight: 1
   chart-label:
     fontFamily: "'Space Mono', monospace"
-    fontSize: 11.2px
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 0.05em
   date-chip:
     fontFamily: "'Space Mono', monospace"
-    fontSize: 11.2px
     fontWeight: 400
     lineHeight: 1
   counter:
     fontFamily: "'Space Mono', monospace"
-    fontSize: 12.8px
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 0.15em
 
 spacing:
   pixel-unit: 4px
-  pad-slide-y: "3vh"
-  pad-slide-x: "4vw"
   pad-card-lg: "32px 40px"
   pad-card-md: "28px"
   pad-card-sm: "16px 20px"
@@ -120,16 +103,12 @@ spacing:
   gap-grid-sm: 16px
   content-max-width: 1200px
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   label-pill:
     background: "{colors.deep-navy}"
     color: "{colors.neon-yellow}"
     padding: "6px 14px"
-    fontSize: 12px
     fontWeight: 700
     letterSpacing: 0.2em
     textTransform: uppercase
@@ -184,14 +163,12 @@ components:
     color: "{colors.neon-cyan}"
     padding: "2px 10px"
     fontFamily: "'Space Mono', monospace"
-    fontSize: 11.2px
     description: "Small inline date marker on timeline events."
   hero-badge:
     border: "2px solid {colors.neon-yellow}"
     color: "{colors.neon-yellow}"
     padding: "8px 16px"
     fontFamily: "'Space Mono', monospace"
-    fontSize: 11.2px
     letterSpacing: 0.1em
     textTransform: uppercase
     description: "Outline-only chip used in clusters under hero headlines."
@@ -292,6 +269,10 @@ deck-stage h1 { color: var(--c-neon-cyan); text-shadow: 0 0 24px rgba(94, 220, 2
 deck-stage .eyebrow { color: var(--c-neon-pink); }
 deck-stage .card { background-color: var(--c-deep-navy); border: 2px solid var(--c-neon-cyan); border-radius: 4px; padding: 32px; }
 deck-stage [data-slide-counter] { color: var(--c-neon-yellow); }
+/* on the <section> of a dark slide: class="crt-glow" (the CRT vignette over the whole slide) */
+deck-stage > section.crt-glow::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 51; background-image: radial-gradient(ellipse at center, transparent 50%, rgba(10, 14, 39, 0.25) 100%); }
+deck-stage .label-pill { display: inline-block; width: fit-content; padding: 8px 20px; background-color: var(--c-deep-navy); color: var(--c-neon-yellow); font-family: var(--font-label); font-size: var(--size-label); font-weight: 700; line-height: 1.2; letter-spacing: var(--label-tracking); text-transform: var(--label-transform); }
+deck-stage .timeline-rail { flex: none; align-self: stretch; width: 4px; background-image: repeating-linear-gradient(to bottom, var(--c-deep-navy) 0px, var(--c-deep-navy) 16px, transparent 16px, transparent 24px); }
 ```
 
 

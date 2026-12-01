@@ -18,115 +18,97 @@ color-aliases:
 typography:
   display-hero:
     fontFamily: "'Bebas Neue', sans-serif"
-    fontSize: "clamp(56px, 10vw, 160px)"
     fontWeight: 400
     lineHeight: 0.85
     letterSpacing: 0.04em
     textTransform: uppercase
   display-cover:
     fontFamily: "'Bebas Neue', sans-serif"
-    fontSize: "clamp(48px, 10vw, 140px)"
     fontWeight: 400
     lineHeight: 0.88
     letterSpacing: 0.04em
     textTransform: uppercase
   display:
     fontFamily: "'Bebas Neue', sans-serif"
-    fontSize: "clamp(48px, 8vw, 120px)"
     fontWeight: 400
     lineHeight: 0.9
     letterSpacing: 0.04em
     textTransform: uppercase
   headline:
     fontFamily: "'Bebas Neue', sans-serif"
-    fontSize: "clamp(42px, 6vw, 90px)"
     fontWeight: 400
     lineHeight: 0.95
     letterSpacing: 0.03em
     textTransform: uppercase
   headline-md:
     fontFamily: "'Bebas Neue', sans-serif"
-    fontSize: "clamp(36px, 5vw, 72px)"
     fontWeight: 400
     lineHeight: 0.95
     letterSpacing: 0.03em
     textTransform: uppercase
   statement:
     fontFamily: "'Bebas Neue', sans-serif"
-    fontSize: "clamp(36px, 6vw, 90px)"
     fontWeight: 400
     lineHeight: 1.1
     letterSpacing: 0.02em
     textTransform: uppercase
   title:
     fontFamily: "'Bebas Neue', sans-serif"
-    fontSize: "clamp(24px, 3vw, 42px)"
     fontWeight: 400
     lineHeight: 1.1
     letterSpacing: 0.04em
     textTransform: uppercase
   number-hero:
     fontFamily: "'Bebas Neue', sans-serif"
-    fontSize: "clamp(80px, 12vw, 160px)"
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.02em
   number-md:
     fontFamily: "'Bebas Neue', sans-serif"
-    fontSize: "clamp(44px, 6vw, 80px)"
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.02em
   drop-cap:
     fontFamily: "'Bebas Neue', sans-serif"
-    fontSize: "clamp(48px, 6vw, 80px)"
     fontWeight: 400
     lineHeight: 0.8
     letterSpacing: 0.02em
   body:
     fontFamily: "'Space Grotesk', sans-serif"
-    fontSize: "clamp(13px, 1.2vw, 16px)"
     fontWeight: 400
     lineHeight: 1.7
   body-md:
     fontFamily: "'Space Grotesk', sans-serif"
-    fontSize: "clamp(14px, 1.3vw, 18px)"
     fontWeight: 400
     lineHeight: 1.6
   label-eyebrow:
     fontFamily: "'Bebas Neue', sans-serif"
-    fontSize: "14–18px"
     fontWeight: 400
     lineHeight: 1.2
     letterSpacing: 0.2em
     textTransform: uppercase
   label-spaced:
     fontFamily: "'Space Grotesk', sans-serif"
-    fontSize: "12–14px"
     fontWeight: 600
     lineHeight: 1.2
     letterSpacing: 0.25em
     textTransform: uppercase
   caption-feature:
     fontFamily: "'Bebas Neue', sans-serif"
-    fontSize: "13–15px"
     fontWeight: 400
     lineHeight: 1.2
     letterSpacing: 0.2em
     textTransform: uppercase
   hand-script:
     fontFamily: "'Caveat', cursive"
-    fontSize: "clamp(22px, 3vw, 36px)"
     fontWeight: 600
     lineHeight: 1.3
   hand-script-sm:
     fontFamily: "'Caveat', cursive"
-    fontSize: "clamp(16px, 2vw, 22px)"
     fontWeight: 400
     lineHeight: 1.3
   hand-script-lg:
     fontFamily: "'Caveat', cursive"
-    fontSize: "clamp(24px, 3vw, 36px)"
     fontWeight: 600
     lineHeight: 1.3
 
@@ -140,9 +122,6 @@ spacing:
   gap-md: 40px
   gap-sm: 24px
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   grain-overlay:
@@ -173,7 +152,6 @@ components:
     padding: "10px 24px"
     border: "2px solid {colors.green}"
     transform: "rotate(-8deg)"
-    fontSize: 18px
     letterSpacing: 0.1em
     description: "Approval / status stamp — black background, green text, green 2px border, rotated -8deg. Used as a 'stamp of authenticity' callout."
   ribbon-bar:
@@ -189,7 +167,6 @@ components:
     description: "Black-on-khaki marker highlight applied inline inside body paragraphs to lift a phrase. The print equivalent of a marker pen swipe."
   drop-cap:
     float: left
-    fontSize: "clamp(48px, 6vw, 80px)"
     fontFamily: "'Bebas Neue', sans-serif"
     color: "{colors.green}"
     lineHeight: 0.8
@@ -232,7 +209,6 @@ components:
   chip:
     padding: "4px 10px"
     fontFamily: "'JetBrains Mono', ui-monospace, monospace"
-    fontSize: "11–12px"
     color: "{colors.white}"
     textTransform: uppercase
     letterSpacing: 0.06em
@@ -303,6 +279,10 @@ when the deck is rendered.
 deck-stage .hand { font-family: 'Caveat', cursive; font-size: 48px; color: var(--accent); }
 deck-stage > section.green { background-color: var(--accent); color: var(--c-white); --ink: var(--c-white); --ink-muted: rgba(244, 239, 230, 0.8); --accent: var(--c-black); }
 deck-stage .stamp { padding: 10px 20px; border: 3px solid var(--ink); transform: rotate(-2deg); align-self: flex-start; }
+/* on the <section>: class="grain-overlay" (every slide; the print grain above all content) */
+deck-stage > section.grain-overlay::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 10; opacity: 0.07; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>"); background-size: 260px 260px; }
+/* <span class="drop-cap"> around the first letter of an editorial column's opening paragraph */
+deck-stage .drop-cap { float: left; margin-right: 16px; font-family: 'Bebas Neue', var(--font-display); font-size: var(--size-title); line-height: 0.8; color: var(--c-green); border-radius: 0; }
 ```
 
 

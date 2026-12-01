@@ -20,197 +20,164 @@ colors:
 typography:
   cover-hero:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 220px
     fontWeight: 700
     lineHeight: 0.82
     letterSpacing: -0.015em
     textTransform: uppercase
   numeral-mega:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 540px
     fontWeight: 700
     lineHeight: 0.8
   numeral-card-xl:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 240px
     fontWeight: 700
     lineHeight: 0.85
     letterSpacing: -0.02em
   numeral-tablet:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 220px
     fontWeight: 700
     lineHeight: 0.9
     letterSpacing: -0.02em
   numeral-stat:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 160px
     fontWeight: 700
     lineHeight: 0.85
     letterSpacing: -0.02em
   section-headline:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 120px
     fontWeight: 700
     lineHeight: 0.92
     letterSpacing: -0.005em
     textTransform: uppercase
   chart-headline:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 110px
     fontWeight: 700
     lineHeight: 0.92
     letterSpacing: -0.01em
     textTransform: uppercase
   page-headline:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 92px
     fontWeight: 700
     lineHeight: 0.92
     letterSpacing: -0.01em
     textTransform: uppercase
   quote-text:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 60px
     fontWeight: 400
     lineHeight: 1.05
     letterSpacing: -0.005em
   quote-mark:
     fontFamily: "Bowlby One, Stardos Stencil, serif"
-    fontSize: 320px
     fontWeight: 700
     lineHeight: 0.8
   numeral-process:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 64px
     fontWeight: 700
     lineHeight: 0.9
   date-mark:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 36px
     fontWeight: 700
     textTransform: uppercase
   card-headline:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 34px
     fontWeight: 700
     lineHeight: 1.15
     textTransform: uppercase
     letterSpacing: -0.005em
   meta-headline:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 32px
     fontWeight: 700
     lineHeight: 1.1
   card-h3:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 30px
     fontWeight: 700
     lineHeight: 1.05
     textTransform: uppercase
     letterSpacing: 0.02em
   matrix-row:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 26px
     fontWeight: 700
     lineHeight: 1.1
     textTransform: uppercase
     letterSpacing: 0.01em
   matrix-head:
     fontFamily: "Stardos Stencil, serif"
-    fontSize: 24px
     fontWeight: 700
     textTransform: uppercase
     letterSpacing: 0.02em
   topbar:
     fontFamily: "Barlow Condensed, sans-serif"
-    fontSize: 32px
     fontWeight: 800
     letterSpacing: 0.04em
     textTransform: uppercase
     lineHeight: 1
   super:
     fontFamily: "Barlow Condensed, sans-serif"
-    fontSize: 28px
     fontWeight: 800
     letterSpacing: 0.12em
     textTransform: uppercase
   who-name:
     fontFamily: "Barlow Condensed, sans-serif"
-    fontSize: 30px
     fontWeight: 700
     letterSpacing: 0.04em
     textTransform: uppercase
   attribution:
     fontFamily: "Barlow Condensed, sans-serif"
-    fontSize: 26px
     fontWeight: 800
     letterSpacing: 0.08em
     textTransform: uppercase
   meta:
     fontFamily: "Barlow Condensed, sans-serif"
-    fontSize: 24px
     fontWeight: 600
     letterSpacing: 0.06em
   section-eyebrow:
     fontFamily: "Barlow Condensed, sans-serif"
-    fontSize: 24px
     fontWeight: 800
     letterSpacing: 0.14em
     textTransform: uppercase
   footer:
     fontFamily: "Barlow Condensed, sans-serif"
-    fontSize: 22px
     fontWeight: 600
     letterSpacing: 0.08em
     textTransform: uppercase
   process-sub:
     fontFamily: "Barlow Condensed, sans-serif"
-    fontSize: 22px
     fontWeight: 600
     letterSpacing: 0.06em
     textTransform: uppercase
   timeline-marker:
     fontFamily: "Barlow Condensed, sans-serif"
-    fontSize: 20px
     fontWeight: 700
     letterSpacing: 0.08em
     textTransform: uppercase
   legend:
     fontFamily: "Barlow Condensed, sans-serif"
-    fontSize: 22px
     fontWeight: 700
     letterSpacing: 0.06em
     textTransform: uppercase
   pill:
     fontFamily: "Barlow Condensed, sans-serif"
-    fontSize: 18px
     fontWeight: 700
     letterSpacing: 0.08em
     textTransform: uppercase
   chart-axis:
     fontFamily: "Barlow Condensed, sans-serif"
-    fontSize: 18px
     fontWeight: 600
     letterSpacing: 0.06em
   body-lg:
     fontFamily: "Inter, sans-serif"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.4
   body:
     fontFamily: "Inter, sans-serif"
-    fontSize: 22px
     fontWeight: 400
     lineHeight: 1.4
   body-sm:
     fontFamily: "Inter, sans-serif"
-    fontSize: 20px
     fontWeight: 400
     lineHeight: 1.45
   body-xs:
     fontFamily: "Inter, sans-serif"
-    fontSize: 18px
     fontWeight: 400
     lineHeight: 1.4
 

@@ -129,6 +129,11 @@ deck-stage h3 {
     line-height: var(--leading-title);
 }
 
+/* a title that wraps breaks into even lines, not a long line and a widow */
+deck-stage :is(h1, h2) {
+    text-wrap: balance;
+}
+
 deck-stage :is(h1, h2, h3):is(:lang(zh), :lang(ja), :lang(ko)) {
     line-height: max(var(--leading-title), 1.25);
 }
@@ -173,9 +178,220 @@ deck-stage [data-slide-counter] {
     font-variant-numeric: tabular-nums;
 }
 
-/* 5. The usual content layout: cards that share the slide's height, so a slide of a few
-      points still reaches the safe area (craft check `fill`). A design's Theme CSS restyles
-      the cards; a slide may set its own column count. */
+/* 5. Layouts. A content slide names its layout on its <section>: data-layout="statement",
+      "split", "steps", "compare", "quote", "metric" or "cards" (kinds/deck.md § Layouts says
+      when each fits; shared/html-template.md shows each one). Each lays its parts out so they
+      reach the safe area with their own text, not with empty boxes (craft check `fill`);
+      a design's Theme CSS restyles the parts (cards, rules, numbers), never the layout.
+      statement, quote (and cover, closing ...) are sparse layouts: the fill check skips them. */
+
+/* the slide's bottom line: a source on the left, the slide counter on the right */
+deck-stage .slide-foot {
+    margin-top: auto;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--gap);
+}
+deck-stage .lead {
+    font-size: var(--size-subtitle);
+    line-height: 1.4;
+    color: var(--ink-muted);
+}
+
+/* statement: one claim, set large, with the line that backs it */
+deck-stage > section[data-layout="statement"] h2 {
+    margin-top: auto;
+    font-size: calc(var(--size-title) * 1.1);
+}
+deck-stage > section[data-layout="statement"] .lead {
+    max-width: 1320px;
+}
+
+/* split: the claim on the left, the evidence that proves it on the right */
+deck-stage > section[data-layout="split"] {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr auto;
+    column-gap: calc(var(--gap) * 3);
+    row-gap: var(--gap);
+}
+deck-stage > section[data-layout="split"] > .claim {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+}
+deck-stage > section[data-layout="split"] > .claim h2 {
+    font-size: calc(var(--size-title) * 0.85);
+}
+deck-stage > section[data-layout="split"] > .claim > :last-child:not(:first-child) {
+    margin-top: auto;
+}
+deck-stage > section[data-layout="split"] > .evidence {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    list-style: none;
+    padding-left: 0;
+}
+deck-stage > section[data-layout="split"] > .evidence > li {
+    padding-top: calc(var(--gap) * 0.75);
+    border-top: 2px solid var(--rule);
+}
+deck-stage > section[data-layout="split"] > .evidence strong {
+    display: block;
+    font-family: var(--font-display);
+    font-size: var(--size-subtitle);
+    line-height: 1.2;
+    color: var(--accent-ink, var(--accent));
+}
+deck-stage > section[data-layout="split"] > .slide-foot {
+    grid-column: 1 / -1;
+}
+
+/* steps: a sequence of 3-5 steps, each with its number, its name, what happens and what
+   it hands on (the last line sits at the foot of its column) */
+deck-stage > section[data-layout="steps"] > ol {
+    flex: 1;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: calc(var(--gap) * 1.5);
+    list-style: none;
+    padding-left: 0;
+}
+deck-stage > section[data-layout="steps"] > ol > li {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--gap) / 2);
+    padding-top: var(--gap);
+    border-top: 4px solid var(--accent);
+}
+deck-stage > section[data-layout="steps"] .step-num {
+    font-family: var(--font-display);
+    font-size: var(--size-display);
+    font-weight: var(--weight-display);
+    line-height: normal;   /* the font's own glyph box: never overlaps the next line */
+    color: var(--accent-ink, var(--accent));
+}
+deck-stage > section[data-layout="steps"] > ol > li > :last-child {
+    margin-top: auto;
+    font-size: var(--size-caption);
+    color: var(--ink-muted);
+}
+
+/* compare: options side by side on the same criteria; the recommended column is .pick */
+deck-stage > section[data-layout="compare"] > table {
+    flex: 1;
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+}
+deck-stage > section[data-layout="compare"] :is(th, td) {
+    padding: 18px 24px 18px 0;
+    border-bottom: 2px solid var(--rule);
+    text-align: left;
+    vertical-align: middle;
+    font-size: var(--size-body);
+    line-height: 1.35;
+}
+deck-stage > section[data-layout="compare"] thead th {
+    font-family: var(--font-display);
+    font-size: var(--size-subtitle);
+    border-bottom-color: var(--ink);
+}
+deck-stage > section[data-layout="compare"] tbody th {
+    width: 26%;
+    font-family: var(--font-label);
+    font-size: var(--size-label);
+    font-weight: 600;
+    color: var(--ink-muted);
+}
+deck-stage > section[data-layout="compare"] .pick {
+    color: var(--accent-ink, var(--accent));
+    font-weight: 600;
+}
+
+/* quote: a person's own words, who said them, and why they matter here */
+deck-stage > section[data-layout="quote"] blockquote {
+    margin-top: auto;
+    max-width: 1560px;
+    font-family: var(--font-display);
+    font-size: calc(var(--size-subtitle) * 1.45);
+    line-height: 1.3;
+}
+deck-stage > section[data-layout="quote"] blockquote p {
+    font-size: inherit;
+    line-height: inherit;
+}
+deck-stage > section[data-layout="quote"] .attribution {
+    font-family: var(--font-label);
+    font-size: var(--size-label);
+    color: var(--accent-ink, var(--accent));
+}
+
+/* metric: one number that carries the point, what it measures, and its breakdown */
+deck-stage > section[data-layout="metric"] {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto 1fr auto;   /* eyebrow, title, number + breakdown, foot */
+    column-gap: calc(var(--gap) * 3);
+    row-gap: var(--gap);
+}
+deck-stage > section[data-layout="metric"] > :is(.eyebrow, .slide-header, header) {
+    grid-column: 1 / -1;
+    grid-row: 1;
+}
+deck-stage > section[data-layout="metric"] > h2 {
+    grid-column: 1 / -1;
+    grid-row: 2;
+}
+deck-stage > section[data-layout="metric"] > .slide-foot {
+    grid-column: 1 / -1;
+    grid-row: 4;
+}
+deck-stage > section[data-layout="metric"] > .figure-block {
+    grid-column: 1;
+    grid-row: 3;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--gap);
+}
+deck-stage > section[data-layout="metric"] .big-number {
+    font-family: var(--font-display);
+    font-size: calc(var(--size-display) * 1.6);
+    font-weight: var(--weight-display);
+    line-height: normal;   /* the font's own glyph box: never overlaps the next line */
+    letter-spacing: var(--tracking-display);
+    color: var(--accent-ink, var(--accent));
+}
+deck-stage > section[data-layout="metric"] > .breakdown {
+    grid-column: 2;
+    grid-row: 3;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    list-style: none;
+    padding-left: 0;
+}
+deck-stage > section[data-layout="metric"] > .breakdown > li {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--gap);
+    padding: calc(var(--gap) * 0.6) 0;
+    border-bottom: 2px solid var(--rule);
+}
+deck-stage > section[data-layout="metric"] > .breakdown b {
+    flex: none;
+    font-family: var(--font-display);
+    font-size: var(--size-subtitle);
+    color: var(--ink);
+}
+
+/* cards: 2-4 parallel items of equal weight: a figure, a heading, a sentence, and a last
+   line at the card's foot (an owner, a source) */
 deck-stage .cards {
     flex: 1;
     display: grid;
@@ -189,6 +405,17 @@ deck-stage .card {
     padding: var(--gap);
     border: 2px solid var(--ink-muted);
     border-radius: 12px;
+}
+deck-stage .card > :last-child:not(:nth-child(-n+2)) {
+    margin-top: auto;
+}
+/* the card's figure: the number or fact the card stands for, first in the card */
+deck-stage .card-figure {
+    font-family: var(--font-display);
+    font-size: var(--size-title);
+    font-weight: var(--weight-display);
+    line-height: normal;
+    color: var(--accent-ink, var(--accent));
 }
 
 /* 6. Keep media inside the slide */

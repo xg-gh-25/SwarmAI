@@ -2,7 +2,7 @@
 version: alpha
 name: Cobalt Grid
 register: editorial
-description: "A Japanese-magazine trend-report system built on warm cream paper, electric cobalt ink, and a graph-paper grid that lives permanently behind every slide. Newsreader serif headlines tower at 18vh while DM Mono carries chrome and ticker text. The signature decoration is a pixel-glitch column — vertical scanlines stair-stepped down the right edge of declarative slides — paired with QR-style 8×8 grid patches. The cultural reference is WIRED Japan, Shift magazine, and architectural trend reports printed in two-color risograph: cream + one cobalt."
+description: "A Japanese-magazine trend-report system built on warm cream paper, electric cobalt ink, and a graph-paper grid that lives permanently behind every slide. Newsreader serif headlines tower over the slide while DM Mono carries chrome and ticker text. The signature decoration is a pixel-glitch column — vertical scanlines stair-stepped down the right edge of declarative slides — paired with QR-style 8×8 grid patches. The cultural reference is WIRED Japan, Shift magazine, and architectural trend reports printed in two-color risograph: cream + one cobalt."
 
 colors:
   paper: "#F0EBDE"
@@ -19,164 +19,127 @@ color-aliases:
 typography:
   display-hero:
     fontFamily: "Newsreader, Georgia, serif"
-    fontSize: "clamp(100px, min(11vw, 18vh), 200px)"
     fontWeight: 400
     lineHeight: 0.92
     letterSpacing: -0.008em
   display-closing:
     fontFamily: "Newsreader, Georgia, serif"
-    fontSize: "clamp(72px, min(8.4vw, 14vh), 180px)"
     fontWeight: 400
     lineHeight: 0.96
     letterSpacing: -0.005em
   display-chapter:
     fontFamily: "Newsreader, Georgia, serif"
-    fontSize: "clamp(56px, min(6vw, 10vh), 130px)"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: -0.005em
   display-quote:
     fontFamily: "Newsreader, Georgia, serif"
-    fontSize: "clamp(50px, min(5.6vw, 9vh), 110px)"
     fontWeight: 400
     lineHeight: 1.05
     letterSpacing: -0.005em
   display-manifesto:
     fontFamily: "Newsreader, Georgia, serif"
-    fontSize: "clamp(56px, min(6.4vw, 11vh), 120px)"
     fontWeight: 400
     lineHeight: 1.05
     letterSpacing: -0.005em
   headline:
     fontFamily: "Newsreader, Georgia, serif"
-    fontSize: "clamp(46px, min(4.8vw, 8.2vh), 92px)"
     fontWeight: 400
     lineHeight: 0.95
   headline-index:
     fontFamily: "Newsreader, Georgia, serif"
-    fontSize: "clamp(48px, min(5vw, 8.5vh), 100px)"
     fontWeight: 400
     lineHeight: 0.95
   vbig-numeral:
     fontFamily: "Newsreader, Georgia, serif"
-    fontSize: "clamp(110px, min(11vw, 18vh), 240px)"
     fontWeight: 400
     lineHeight: 0.92
     letterSpacing: -0.015em
   ed-callout:
     fontFamily: "Newsreader, Georgia, serif"
-    fontSize: "clamp(28px, min(2.8vw, 4.6vh), 50px)"
     fontWeight: 400
     lineHeight: 1.1
   row-headline:
     fontFamily: "Newsreader, Georgia, serif"
-    fontSize: "clamp(26px, 2vw, 40px)"
     fontWeight: 400
     lineHeight: 1.05
   table-name:
     fontFamily: "Newsreader, Georgia, serif"
-    fontSize: "clamp(20px, 1.6vw, 28px)"
     fontWeight: 400
     lineHeight: 1.15
   micro:
     fontFamily: "Hanken Grotesk, sans-serif"
-    fontSize: "clamp(12px, 0.9vw, 14px)"
     fontWeight: 600
     lineHeight: 1
     letterSpacing: 0.16em
     textTransform: uppercase
   micro-strong:
     fontFamily: "Hanken Grotesk, sans-serif"
-    fontSize: "clamp(13px, 1vw, 16px)"
     fontWeight: 600
     lineHeight: 1
     letterSpacing: 0.18em
     textTransform: uppercase
   micro-sm:
     fontFamily: "Hanken Grotesk, sans-serif"
-    fontSize: "clamp(11px, 0.75vw, 12px)"
     fontWeight: 600
     lineHeight: 1
     letterSpacing: 0.18em
     textTransform: uppercase
   body:
     fontFamily: "Hanken Grotesk, sans-serif"
-    fontSize: "clamp(14px, 0.95vw, 15px)"
     fontWeight: 400
     lineHeight: 1.5
   body-lede:
     fontFamily: "Hanken Grotesk, sans-serif"
-    fontSize: "clamp(15px, 1vw, 18px)"
     fontWeight: 400
     lineHeight: 1.5
   body-stat:
     fontFamily: "Hanken Grotesk, sans-serif"
-    fontSize: "clamp(15px, 1vw, 17px)"
     fontWeight: 400
     lineHeight: 1.5
   mono-tag:
     fontFamily: "DM Mono, ui-monospace, monospace"
-    fontSize: "clamp(13px, 0.9vw, 15px)"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 0.04em
   mono-chrome:
     fontFamily: "DM Mono, ui-monospace, monospace"
-    fontSize: "clamp(11px, 0.82vw, 13px)"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 0.06em
   mono-tick:
     fontFamily: "DM Mono, ui-monospace, monospace"
-    fontSize: "clamp(12px, 0.85vw, 14px)"
     fontWeight: 400
     lineHeight: 1
     letterSpacing: 0.04em
 
-spacing:
-  edge: "clamp(36px, 3.6vw, 80px)"
-  edge-inner: "clamp(60px, 8vw, 160px)"
-  pad-top: "clamp(76px, 8vh, 130px)"
-  pad-bottom: "clamp(100px, 10vh, 150px)"
-  gap-lg: "clamp(28px, 3vw, 56px)"
-  gap-md: "clamp(20px, 2.2vh, 36px)"
-  gap-sm: "clamp(14px, 1.6vh, 24px)"
-  gap-xs: "clamp(10px, 1.2vh, 18px)"
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   graph-paper-grid:
     backgroundImage: "linear-gradient(to right, {colors.grid} 1px, transparent 1px), linear-gradient(to bottom, {colors.grid} 1px, transparent 1px)"
-    backgroundSize: "clamp(28px, 2.2vw, 44px) clamp(28px, 2.2vw, 44px)"
     description: "Permanent ::before pseudo on every stage. 28–44px squared graph paper grid in 10%-opacity cobalt that sits behind every slide at z-index 1. Cannot be turned off — it is the canvas tone."
   hairlines:
     height: "1.5px"
     background: "{colors.ink}"
-    description: "Two persistent slim cobalt rules — one at the top of every slide (≈2.6vh from top) and one near the bottom (≈2vh from bottom) — both inset from edges by {spacing.edge}. They frame the slide composition."
+    description: "Two persistent slim cobalt rules — one at the top of every slide (about 28px from the top) and one near the bottom (about 22px from the bottom) — both inset from edges by {spacing.edge}. They frame the slide composition."
   pagenum:
     position: absolute
     right: "{spacing.edge}"
-    bottom: "clamp(48px, 4.8vh, 76px)"
     fontFamily: "DM Mono, ui-monospace, monospace"
-    fontSize: "clamp(11px, 0.82vw, 13px)"
     color: "{colors.ink}"
     letterSpacing: 0.06em
     description: "Mono cobalt page number anchored bottom-right above the bottom hairline. One per slide."
   nav-hint:
     position: fixed
     left: "{spacing.edge}"
-    bottom: "clamp(48px, 4.8vh, 76px)"
     fontFamily: "DM Mono, ui-monospace, monospace"
-    fontSize: "clamp(10px, 0.75vw, 12px)"
     color: "{colors.ink}"
     letterSpacing: 0.08em
     opacity: 0.4
     description: "Mono cobalt navigation hint anchored bottom-left, mirrors pagenum."
   pixel-glitch:
-    description: "Stair-stepped column of vertical scanlines, rendered as inline SVG. Each stepped rectangle contains evenly-spaced cobalt vertical lines on cream. Sits absolutely positioned (typically right edge) at z-index 3, decorative only. Size ranges from 16vw × full-height (compact decoration) to 32vw × full-height (signature cover decoration)."
+    description: "Stair-stepped column of vertical scanlines, rendered as inline SVG. Each stepped rectangle contains evenly-spaced cobalt vertical lines on cream. Sits absolutely positioned (typically right edge) at z-index 3, decorative only. Size ranges from 300px × full height (compact decoration) to 600px × full height (signature cover decoration)."
   qr-block:
     display: grid
     gridTemplateColumns: "repeat(8, 1fr)"
@@ -188,21 +151,18 @@ components:
     description: "8×8 QR-style mosaic of cobalt cells on cream background. Paper-fill ensures it reads as a discrete patch when overlapping the pixel-glitch column. Typical size 58–100px square."
   topbar-rule:
     borderBottom: "1.5px solid {colors.ink}"
-    paddingBottom: "clamp(12px, 1.4vh, 22px)"
     description: "1.5px cobalt rule under the topbar of an index, data, or table layout. Below the rule sits a Newsreader headline (left) and a mono lab-tag (right)."
   row-divider:
     borderBottom: "1px solid {colors.ink-faint}"
     description: "Faint 18%-opacity cobalt rule between rows of an index list, table, or ledger."
   attribution-rule:
     borderTop: "1px solid {colors.ink}"
-    paddingTop: "clamp(10px, 1.2vh, 18px)"
     description: "Solid cobalt rule above a quote attribution or manifesto byline."
   pixel-stack-bars:
     description: "Vertical bar chart rendered as a column of stacked 'cells' — flex column-reverse with 3px gaps, each cell a small horizontal block. Cells default to 10%-opacity cobalt (the grid color); .on cells fill solid cobalt to represent the value. Reads as a pixelated bar made of grid units."
   ledger-row:
     display: grid
     gridTemplateColumns: "76px 0.6fr 1.4fr 0.7fr 0.5fr"
-    gap: "clamp(14px, 1.4vw, 28px)"
     borderBottom: "1px solid {colors.ink-faint}"
     description: "Dense table row carrying a num-tag, name (Newsreader), description (Hanken Grotesk), mood-tag, and delta-tag (mono with up/down arrow prefix). Header row uses 1.5px solid cobalt bottom border."
   vstack-label:
@@ -289,6 +249,15 @@ deck-stage .eyebrow { font-weight: 600; }
 deck-stage .hairline { height: 1px; background-color: var(--accent); }
 deck-stage .numeral { font-family: var(--font-display); font-size: var(--size-hero); line-height: 0.92; letter-spacing: -0.015em; }
 deck-stage [data-slide-counter] { font-family: 'DM Mono', var(--font-label); }
+/* on the <section>: class="hairlines" (the top and bottom 1.5px cobalt frame of every slide) */
+deck-stage > section.hairlines::before, deck-stage > section.hairlines::after { content: ""; position: absolute; left: 72px; right: 72px; height: 1.5px; background-color: var(--c-ink); pointer-events: none; }
+deck-stage > section.hairlines::before { top: 28px; }
+deck-stage > section.hairlines::after { bottom: 22px; }
+/* the slide counter's holder, bottom-right above the bottom hairline */
+deck-stage .pagenum { position: absolute; right: 72px; bottom: 52px; font-family: 'DM Mono', var(--font-label); font-size: var(--size-caption); color: var(--c-ink); letter-spacing: 0.06em; }
+/* stair-stepped scanline column (inline SVG), at the right edge; 400px compact, up to 800px on a cover */
+deck-stage .pixel-glitch { position: absolute; top: 0; bottom: 0; right: 0; width: 400px; z-index: 3; color: var(--c-ink); border-radius: 0; pointer-events: none; }
+deck-stage .pixel-glitch svg { width: 100%; height: 100%; }
 ```
 
 

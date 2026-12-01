@@ -31,57 +31,47 @@ shadows:
 typography:
   display:
     fontFamily: "'Fredoka One', cursive"
-    fontSize: "clamp(3.2rem, 7vw, 6.5rem)"
     fontWeight: 400
     lineHeight: 1.1
     letterSpacing: 0.02em
   headline:
     fontFamily: "'Fredoka One', cursive"
-    fontSize: "clamp(2.5rem, 5vw, 4.5rem)"
     fontWeight: 400
     lineHeight: 1.1
     letterSpacing: 0.02em
   title:
     fontFamily: "'Fredoka One', cursive"
-    fontSize: "clamp(1.8rem, 3.5vw, 3rem)"
     fontWeight: 400
     lineHeight: 1.15
     letterSpacing: 0.02em
   subtitle:
     fontFamily: "'Fredoka One', cursive"
-    fontSize: "clamp(1.3rem, 2vw, 1.8rem)"
     fontWeight: 400
     lineHeight: 1.2
     letterSpacing: 0.02em
   label-display:
     fontFamily: "'Fredoka One', cursive"
-    fontSize: "clamp(1rem, 1.5vw, 1.3rem)"
     fontWeight: 400
     lineHeight: 1.3
     letterSpacing: 0.02em
   quote:
     fontFamily: "'Fredoka One', cursive"
-    fontSize: "clamp(1.3rem, 2.5vw, 2rem)"
     fontWeight: 400
     lineHeight: 1.35
   body:
     fontFamily: "'Quicksand', sans-serif"
-    fontSize: "clamp(0.95rem, 1.3vw, 1.15rem)"
     fontWeight: 500
     lineHeight: 1.6
   body-strong:
     fontFamily: "'Quicksand', sans-serif"
-    fontSize: "clamp(0.95rem, 1.4vw, 1.15rem)"
     fontWeight: 600
     lineHeight: 1.5
   meta:
     fontFamily: "'Quicksand', sans-serif"
-    fontSize: "clamp(0.8rem, 1.1vw, 0.95rem)"
     fontWeight: 600
     lineHeight: 1.45
   badge:
     fontFamily: "'Fredoka One', cursive"
-    fontSize: "0.85rem"
     fontWeight: 400
     letterSpacing: 0.02em
 
@@ -98,9 +88,6 @@ spacing:
   radius-pill: "50px"
   radius-round: "50%"
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   card:
@@ -119,7 +106,6 @@ components:
     borderRadius: "{spacing.radius-pill}"
     border: "3px solid {colors.text-dark}"
     fontFamily: "'Fredoka One', cursive"
-    fontSize: "0.85rem"
     background: "{colors.butter}"
   framed-header:
     description: "A two-part stacked card: a colored header strip (any accent surface) with rounded top corners and no bottom border, sitting flush above a white body with rounded bottom corners. The pair reads as a single unit with a tonal cap."
@@ -163,8 +149,8 @@ components:
     boxShadow: "{shadows.small}"
     overflow: "hidden"
   bullet-dot:
-    width: "20px"
-    height: "20px"
+    width: "26px"
+    height: "26px"
     borderRadius: "{spacing.radius-round}"
     border: "2px solid {colors.text-dark}"
     background: "{colors.butter}"
@@ -276,6 +262,11 @@ deck-stage .card.pink { background-color: var(--c-soft-pink); }
 deck-stage .card.butter { background-color: var(--c-butter); }
 deck-stage .card.mint { background-color: var(--c-mint); }
 deck-stage .badge { align-self: flex-start; padding: 8px 22px; border-radius: 999px; background-color: var(--accent); color: var(--c-white); font-family: var(--font-label); font-size: var(--size-label); }
+/* on a list: <ul class="bullet-dot">; each item gets the outlined butter disc, aligned with the first line's x-height */
+deck-stage ul.bullet-dot { padding-left: 0; list-style: none; }
+deck-stage .bullet-dot > li { position: relative; padding-left: 48px; list-style: none; }
+deck-stage .bullet-dot > li::before { content: ""; position: absolute; left: 0; top: 11px; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--c-text-dark); background-color: var(--c-butter); }
+deck-stage .chart-container { display: flex; flex-direction: column; gap: 24px; padding: 42px 54px; background-color: var(--c-white); border: 3px solid var(--c-text-dark); border-radius: 28px; box-shadow: 6px 6px 0 var(--c-text-dark); }
 ```
 
 

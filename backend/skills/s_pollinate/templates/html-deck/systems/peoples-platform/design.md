@@ -18,191 +18,161 @@ colors:
 typography:
   display-jumbo:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 540px
     fontWeight: 400
     lineHeight: 0.82
     letterSpacing: -0.02em
     textTransform: uppercase
   display-hero:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 260px
     fontWeight: 400
     lineHeight: 0.86
     letterSpacing: 0.005em
     textTransform: uppercase
   display-title:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 240px
     fontWeight: 400
     lineHeight: 0.86
     letterSpacing: 0.005em
     textTransform: uppercase
   display-xl:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 180px
     fontWeight: 400
     lineHeight: 0.88
     letterSpacing: 0.005em
     textTransform: uppercase
   display-lg:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 140px
     fontWeight: 400
     lineHeight: 0.88
     letterSpacing: 0.005em
     textTransform: uppercase
   display-md:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 120px
     fontWeight: 400
     lineHeight: 0.88
     letterSpacing: 0.005em
     textTransform: uppercase
   display-sm:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 108px
     fontWeight: 400
     lineHeight: 1.04
     letterSpacing: 0.005em
     textTransform: uppercase
   stat-unit:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 130px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0
     textTransform: uppercase
   section-num:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 54px
     fontWeight: 400
     lineHeight: 1.0
     textTransform: uppercase
   card-title:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 54px
     fontWeight: 400
     lineHeight: 1.0
     textTransform: uppercase
   kpi-value:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 88px
     fontWeight: 400
     lineHeight: 0.9
     textTransform: uppercase
   quote-mark:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 300px
     fontWeight: 400
     lineHeight: 0.7
     textTransform: uppercase
   quote-body:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 78px
     fontWeight: 400
     lineHeight: 1.08
     textTransform: uppercase
   item-title:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 38px
     fontWeight: 400
     lineHeight: 1.0
     textTransform: uppercase
   item-title-sm:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 30px
     fontWeight: 400
     lineHeight: 1.0
     textTransform: uppercase
   toc-entry:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 36px
     fontWeight: 400
     lineHeight: 1.0
     textTransform: uppercase
   subtitle:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 72px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.01em
     textTransform: uppercase
   cta:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 48px
     fontWeight: 400
     letterSpacing: 0.02em
     textTransform: uppercase
   stamp:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 28px
     fontWeight: 400
     letterSpacing: 0.04em
     textTransform: uppercase
   url:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 46px
     fontWeight: 400
     letterSpacing: 0.02em
     textTransform: uppercase
   script-lg:
     fontFamily: "Caveat Brush, cursive"
-    fontSize: 96px
     fontWeight: 400
     textTransform: lowercase
   script-md:
     fontFamily: "Caveat Brush, cursive"
-    fontSize: 64px
     fontWeight: 400
     textTransform: lowercase
   body-lg:
     fontFamily: "Archivo Narrow, sans-serif"
-    fontSize: 30px
     fontWeight: 500
     lineHeight: 1.4
     letterSpacing: 0
   body-md:
     fontFamily: "Archivo Narrow, sans-serif"
-    fontSize: 28px
     fontWeight: 500
     lineHeight: 1.35
     letterSpacing: 0
   body-sm:
     fontFamily: "Archivo Narrow, sans-serif"
-    fontSize: 26px
     fontWeight: 500
     lineHeight: 1.4
     letterSpacing: 0
   body-xs:
     fontFamily: "Archivo Narrow, sans-serif"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.4
     letterSpacing: 0
   label:
     fontFamily: "DM Mono, monospace"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.18em
     textTransform: uppercase
   label-wide:
     fontFamily: "DM Mono, monospace"
-    fontSize: 24px
     fontWeight: 400
     lineHeight: 1.0
     letterSpacing: 0.22em
     textTransform: uppercase
   label-accent:
     fontFamily: "DM Mono, monospace"
-    fontSize: 32px
     fontWeight: 600
     lineHeight: 1.0
     letterSpacing: 0.16em
     textTransform: uppercase
   signoff:
     fontFamily: "DM Mono, monospace"
-    fontSize: 26px
     fontWeight: 400
     lineHeight: 1.4
     letterSpacing: 0.20em
@@ -237,7 +207,6 @@ components:
     color: "{colors.cream}"
     padding: 0 90px
     fontFamily: "DM Mono, monospace"
-    fontSize: 24px
     letterSpacing: 0.18em
     borderBottom: "6px solid {colors.cream}"
   section-divider:
@@ -251,7 +220,6 @@ components:
     borderBottom: "3px solid {colors.ink}"
   toc-num:
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 54px
     color: "{colors.orange}"
     textShadow: "3px 3px 0 {colors.red}"
   pillar-col:
@@ -263,7 +231,6 @@ components:
     color: "{colors.cream}"
   pillar-tag:
     fontFamily: "DM Mono, monospace"
-    fontSize: 24px
     letterSpacing: 0.18em
     borderTop: "3px solid {colors.ink}"
     paddingTop: 18px
@@ -298,7 +265,6 @@ components:
     padding: "60px 70px"
   compare-label:
     fontFamily: "DM Mono, monospace"
-    fontSize: 24px
     letterSpacing: 0.22em
     paddingBottom: 14px
     borderBottom: "4px solid {colors.ink}"
@@ -325,7 +291,6 @@ components:
     transform: rotate(-3deg)
     border: "5px solid {colors.cream}"
     fontFamily: "Alfa Slab One, serif"
-    fontSize: 28px
     letterSpacing: 0.04em
     boxShadow: "6px 6px 0 {colors.red}"
     textTransform: uppercase
@@ -352,13 +317,11 @@ components:
     color: "{colors.blue}"
     borderTop: "6px solid {colors.ink}"
     fontFamily: "DM Mono, monospace"
-    fontSize: 24px
     letterSpacing: 0.22em
     fontWeight: 600
   lede-block:
     fontFamily: "Archivo Narrow, sans-serif"
     fontWeight: 500
-    fontSize: 28px
     lineHeight: 1.35
     borderLeft: "4px solid {colors.ink}"
     paddingLeft: 50px
@@ -373,7 +336,6 @@ components:
   kicker:
     fontFamily: "DM Mono, monospace"
     letterSpacing: 0.22em
-    fontSize: 26px
     color: "{colors.red}"
     marginBottom: 48px
   grain-overlay:
@@ -461,6 +423,8 @@ deck-stage .script { font-family: 'Caveat Brush', cursive; color: var(--c-red); 
 deck-stage > section.blue { background-color: var(--accent); color: var(--c-cream); --ink: var(--c-cream); --ink-muted: rgba(244, 233, 214, 0.8); --accent: var(--c-orange); }
 deck-stage > section.orange { background-color: var(--c-orange); --accent: var(--c-blue-deep); }
 deck-stage .col + .col { border-left: 6px solid var(--ink); padding-left: 36px; }
+/* on the <section>: class="grain" (every slide), the screen-print halftone texture */
+deck-stage > section.grain::after { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: radial-gradient(rgba(0, 0, 0, 0.06) 1px, transparent 1px), radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px); background-size: 3px 3px, 5px 5px; background-position: 0 0, 1px 2px; mix-blend-mode: multiply; opacity: 0.5; }
 ```
 
 
@@ -613,7 +577,7 @@ The orange display text is the "face" layer; red is the "body"; red-deep is the 
 Interactive and decorative elements (stamps, avatars, CTA buttons, KPI cards) use the same offset logic in box-shadow form: `6px 6px 0 {colors.red}` or `8px 8px 0 {colors.red}`. This unifies the depth system: all elements in the deck cast shadows in the same direction at the same apparent light angle.
 
 ### Grain Texture (Atmospheric Depth)
-Every slide carries a `.grain::before` pseudo-element: two overlapping radial-gradient dot grids at 3px and 5px pitch, with `mix-blend-mode: multiply` and 50% opacity. This simulates screen-print halftone texture, giving the flat digital surfaces a physical, printed quality. It is not elevation but atmosphere — the entire deck reads as produced rather than rendered.
+Every slide carries the `.grain` class on its `<section>`, drawn on its `::after` pseudo-element: two overlapping radial-gradient dot grids at 3px and 5px pitch, with `mix-blend-mode: multiply` and 50% opacity. This simulates screen-print halftone texture, giving the flat digital surfaces a physical, printed quality. It is not elevation but atmosphere — the entire deck reads as produced rather than rendered.
 
 ### Flat Elements
 DM Mono labels, ink section rules, body text, and grid lines are completely flat. No shadows on structural dividers.
@@ -655,12 +619,12 @@ The system is almost entirely square. The only soft shapes are the pill (for met
 
 **Underline rule** — A 14px tall solid ink rectangle, width 30% of its container, used as a full-stop after a manifesto headline. It is heavier than a hairline rule — closer to a redaction bar.
 
-**Grain overlay** — The `.grain` class adds `::before` pseudo-element texture to every slide. It cannot be removed from a slide in this system — it is structural to the aesthetic.
+**Grain overlay** — The `.grain` class on the `<section>` adds `::after` pseudo-element texture to every slide. It cannot be removed from a slide in this system — it is structural to the aesthetic.
 
 ## Do's and Don'ts
 
 ### Do
-- Apply the grain overlay (`.grain::before`) to every slide. It is not decorative — it is the surface that everything else is printed on.
+- Apply the grain overlay (`.grain` on the `<section>`) to every slide. It is not decorative — it is the surface that everything else is printed on.
 - Use the stacked text-shadow on all orange and cream display text. Shadowless Alfa Slab One reads flat and loses the letterpress character.
 - Scale shadow offset proportionally to font size: small offset for small type, jumbo offset for jumbo type.
 - Keep red exclusively as a shadow color. The moment red appears as a text color or background fill, the depth system collapses.

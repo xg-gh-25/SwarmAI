@@ -21,25 +21,21 @@ typography:
   h1:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 700
-    fontSize: "clamp(44.8px, 5vw, 67.2px)"
     lineHeight: 1.1
     letterSpacing: -0.02em
   h2:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: "clamp(28.8px, 3vw, 41.6px)"
     lineHeight: 1.1
     letterSpacing: -0.02em
   h3:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 500
-    fontSize: "clamp(17.6px, 1.8vw, 24px)"
     lineHeight: 1.3
     letterSpacing: -0.02em
   h4-eyebrow:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: "clamp(13.6px, 1.2vw, 16px)"
     lineHeight: 1.1
     letterSpacing: 0.08em
     textTransform: uppercase
@@ -47,153 +43,117 @@ typography:
   body:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 400
-    fontSize: "clamp(13.6px, 1.1vw, 16.8px)"
     lineHeight: 1.6
     color: "{colors.text-muted}"
   metric-value:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 700
-    fontSize: "clamp(35.2px, 3.4vw, 48px)"
     lineHeight: 1
     color: "{colors.primary}"
   metric-label:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 600
-    fontSize: "clamp(15.2px, 1.3vw, 17.6px)"
     lineHeight: 1.3
     color: "{colors.text}"
   metric-desc:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 400
-    fontSize: "clamp(12.5px, 0.95vw, 14.4px)"
     lineHeight: 1.5
     color: "{colors.text-muted}"
   metric-support:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 400
-    fontSize: "clamp(12px, 0.9vw, 13.6px)"
     lineHeight: 1.45
     color: "{colors.text-muted}"
   stat-num:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 700
-    fontSize: "clamp(25.6px, 2.4vw, 33.6px)"
     lineHeight: 1
     color: "{colors.primary}"
   stat-name:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 500
-    fontSize: "clamp(13.6px, 1vw, 15.2px)"
     lineHeight: 1.35
     color: "{colors.text}"
   stat-context:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 400
-    fontSize: 12px
     lineHeight: 1.4
     color: "{colors.text-light}"
   agenda-num:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 700
-    fontSize: 28.8px
     lineHeight: 1
     color: "{colors.primary}"
   insight-num:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: 12.5px
     lineHeight: 1.7
     letterSpacing: 0.05em
     color: "{colors.primary}"
   split-highlight:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 500
-    fontSize: "clamp(18.4px, 1.55vw, 24px)"
     lineHeight: 1.4
     color: "{colors.text}"
   blockquote:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 500
-    fontSize: "clamp(25.6px, 2.8vw, 38.4px)"
     lineHeight: 1.35
     color: "{colors.text}"
   quote-mark:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 700
-    fontSize: "128px"
     lineHeight: 0.5
     color: "{colors.primary}"
     opacity: 0.15
   step-circle-text:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 700
-    fontSize: 20.8px
     lineHeight: 1
   step-title:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: "clamp(15.2px, 1.4vw, 18.4px)"
     lineHeight: 1.2
   bar-label:
     fontFamily: "'Inter', sans-serif"
     fontWeight: 500
-    fontSize: "clamp(12.8px, 1.1vw, 16px)"
     lineHeight: 1.3
     color: "{colors.text}"
   bar-pct:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: 15.2px
     color: "{colors.primary}"
   tag:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 500
-    fontSize: 12px
     lineHeight: 1
     color: "{colors.primary}"
   counter:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 500
-    fontSize: 12.8px
     lineHeight: 1
     letterSpacing: 0.05em
     color: "{colors.text-muted}"
   meta:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 400
-    fontSize: 12.8px
     lineHeight: 1.4
     letterSpacing: 0.05em
     color: "{colors.text-light}"
   cite:
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 500
-    fontSize: 12.5px
     lineHeight: 1.4
     letterSpacing: 0.04em
     textTransform: uppercase
     color: "{colors.text-muted}"
 
 spacing:
-  pad-slide-x: "4vw"
-  pad-slide-y-top: "3.5vw"
-  pad-slide-y-bottom: "8.5vh"
-  pad-card-lg: "1.5rem 1.6rem"
-  pad-card-md: "1.4rem 1.5rem"
-  pad-card-sm: "1rem 1.2rem"
-  pad-mini: "0.9rem 1rem"
-  gap-grid-lg: "3.5rem"
-  gap-grid-md: "2rem 3rem"
-  gap-grid-sm: "1.5rem"
-  gap-cards: "1.2rem"
-  gap-mini: "1rem"
-  header-margin: "2.5vh"
   accent-line-width: "60px"
   accent-line-height: "4px"
 
 canvas:
-  width: 100vw
-  height: 100vh
   background: "{colors.bg}"
 
 radii:
@@ -209,43 +169,35 @@ components:
     background: "{colors.card-bg}"
     border: "1.5px solid {colors.border}"
     borderRadius: 14px
-    padding: "1.5rem 1.6rem"
     description: "Primary content card. Cobalt tinted at 4% with a 20% cobalt 1.5px border. Soft 14px radius. Never solid-colored, never outlined in full primary."
   card-tinted-sm:
     background: "{colors.card-bg}"
     border: "1px solid {colors.border}"
     borderRadius: 12px
-    padding: "1.4rem 1.5rem"
     description: "Compact tinted card with 1px border. Used for stat cells and small data blocks."
   card-tinted-xs:
     background: "{colors.card-bg}"
     border: "1px solid {colors.border}"
     borderRadius: 10px
-    padding: "0.9rem 1rem"
     description: "Mini tinted card used for inline mini-stats."
   detail-block:
     background: "{colors.card-bg}"
     border: "1px solid {colors.border}"
     borderRadius: 10px
-    padding: "1rem 1.2rem"
     description: "Detail block holding a small h3 + a bulleted ul. Used in detail-analysis grids."
   tag-pill:
     background: "{colors.accent-light}"
     color: "{colors.primary}"
-    padding: "0.35rem 0.9rem"
     borderRadius: 100px
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 500
-    fontSize: 12px
     description: "Pill-shaped tag sitting in the top-right of the slide-header. Fully rounded, soft cobalt tint background, cobalt text."
   cta-button:
     background: "{colors.primary}"
     color: "{colors.bg}"
-    padding: "0.9rem 2.2rem"
     borderRadius: 100px
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: 15.2px
     description: "Primary CTA. Fully rounded solid cobalt pill with cream text. Hover lifts -2 with a soft cobalt drop shadow."
   nav-btn:
     width: 44px
@@ -268,7 +220,7 @@ components:
     borderRadius: 50%
     description: "Small inline cobalt dot. Decorative inline marker."
   bar-track:
-    height: 28px
+    height: 36px
     background: "{colors.accent-light}"
     borderRadius: 6px
     description: "Horizontal bar chart track. Soft cobalt tint with 6px rounded corners."
@@ -278,8 +230,8 @@ components:
     borderRadius: 6px
     description: "Solid cobalt fill inside bar-track. Width carries the data value. Animates from 0 to value on slide entry."
   step-circle:
-    width: 56px
-    height: 56px
+    width: 72px
+    height: 72px
     borderRadius: 50%
     background: "{colors.primary}"
     color: "{colors.bg}"
@@ -288,22 +240,18 @@ components:
     color: "{colors.positive}"
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: 12.5px
     description: "Inline positive-change chip with up-arrow glyph and percentage. Green text inline; no border or fill."
   metric-change-negative:
     color: "{colors.negative}"
     fontFamily: "'Space Grotesk', sans-serif"
     fontWeight: 600
-    fontSize: 12.5px
     description: "Inline negative-change chip with up/down-arrow glyph and percentage. Red text inline; no border or fill."
   insight-list-item:
-    paddingLeft: "2.6rem"
     description: "Numbered insight list with a Space Grotesk 600 counter (decimal-leading-zero) at position absolute left. Numbers in cobalt, body in default text color."
   split-highlight-block:
     background: "{colors.accent-light}"
     borderLeft: "4px solid {colors.primary}"
     borderRadius: 12px
-    padding: "1.3rem 1.5rem"
     description: "Highlighted callout block with cobalt left rule and tinted cobalt fill. Used for inline pull-quotes inside split-column layouts."
   progress-bar:
     position: "fixed bottom 0 left 0"
@@ -367,7 +315,7 @@ when the deck is rendered.
     --rule: var(--c-border);
     /* fonts: Latin first, then Simplified Chinese, then generic */
     --font-display: 'Space Grotesk', 'Noto Sans SC', sans-serif;
-    --font-body: 'Inter', 'Noto Serif SC', sans-serif;
+    --font-body: 'Inter', 'Noto Sans SC', sans-serif;
     --font-label: 'Space Grotesk', 'Noto Sans SC', sans-serif;
     /* type scale, stage px */
     --size-display: 120px;
@@ -388,12 +336,23 @@ when the deck is rendered.
     --label-tracking: 0.08em;
 }
 deck-stage .eyebrow { font-weight: 600; }
-deck-stage .tag { align-self: flex-start; padding: 8px 22px; border-radius: 100px; background-color: var(--c-accent-light); color: var(--accent); font-family: var(--font-label); font-size: var(--size-label); font-weight: 500; }
+deck-stage .slide-header { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); }
+deck-stage .tag, deck-stage .tag-pill { align-self: flex-start; padding: 8px 22px; border-radius: 100px; background-color: var(--c-accent-light); color: var(--accent); font-family: var(--font-label); font-size: var(--size-label); font-weight: 500; }
+deck-stage .slide-header .tag-pill { align-self: center; }
 deck-stage .accent-line { width: 60px; height: 4px; border-radius: 2px; background-color: var(--accent); }
 deck-stage .card { padding: 32px 36px; border: 1.5px solid var(--c-border); border-radius: 14px; background-color: var(--c-card-bg); }
 deck-stage .metric { font-family: var(--font-display); font-size: 88px; font-weight: 700; line-height: 1; color: var(--accent); }
 deck-stage .up { color: var(--c-positive); }
 deck-stage .down { color: var(--c-negative); }
+deck-stage .cta-button { align-self: flex-start; padding: 20px 48px; border-radius: 100px; background-color: var(--accent); color: var(--c-bg); font-family: var(--font-label); font-size: var(--size-body); font-weight: 600; }
+deck-stage .step-circle { display: flex; align-items: center; justify-content: center; flex: none; width: 72px; height: 72px; border-radius: 50%; background-color: var(--accent); color: var(--c-bg); font-family: var(--font-display); font-size: var(--size-label); font-weight: 700; line-height: 1; }
+deck-stage :nth-child(2) > .step-circle { opacity: 0.85; }
+deck-stage :nth-child(3) > .step-circle { opacity: 0.7; }
+deck-stage :nth-child(n+4) > .step-circle { opacity: 0.55; }
+/* a bar: <div class="bar-track"><div class="bar-fill" style="width: 62%"></div></div> */
+deck-stage .bar-track { height: 36px; border-radius: 6px; background-color: var(--c-accent-light); overflow: hidden; }
+deck-stage .bar-fill { height: 100%; border-radius: 6px; background-color: var(--accent); }
+deck-stage .split-highlight-block { padding: 28px 32px; border-left: 4px solid var(--accent); border-radius: 12px; background-color: var(--c-accent-light); color: var(--ink); font-family: var(--font-display); font-size: var(--size-subtitle); font-weight: 500; line-height: 1.4; }
 ```
 
 
@@ -709,12 +668,12 @@ When using this template for Chinese (or other CJK) content, swap the Latin type
 | Role | Latin (default) | Chinese counterpart |
 |---|---|---|
 | h1 / h2 / h3 / h4-eyebrow / metric numerals / chart percentages | Space Grotesk 500–700 (negative tracking, uppercase on h4) | 思源黑体 Noto Sans SC 700 (0 tracking, no transform) |
-| Body / metric description / list body | Inter 400 | 思源宋体 Noto Serif SC 400 |
+| Body / metric description / list body | Inter 400 | 思源黑体 Noto Sans SC 400 |
 | Mono / counter / tag pill / cite | Space Grotesk 500–600 (often uppercase) | 思源黑体 Noto Sans SC 500 (no transform) |
 
 ### Mixed-Content Strategy
 
-**Strategy A** — single CJK family per role with Latin glyph coverage built in. Use 思源黑体 Noto Sans SC for every Space Grotesk role (display, eyebrow, numerical, chrome) and 思源宋体 Noto Serif SC for the Inter body role. Both faces ship Latin glyphs that read cleanly alongside Chinese characters. The serif body pairing reinforces the consulting-grade editorial register that this template is built for — investor reports and McKinsey-style briefings often pair sans display with serif body in Chinese.
+**Strategy A** — single CJK family per role with Latin glyph coverage built in. Use 思源黑体 Noto Sans SC for every role: the Space Grotesk roles (display, eyebrow, numerical, chrome) at weights 500–700 and the Inter body role at 400. It ships Latin glyphs that read cleanly alongside Chinese characters. One sans family keeps the system clean and modern in Chinese, as Inter keeps it in Latin; a serif body (思源宋体) would turn it into an editorial, policy-paper register it is not.
 
 ### Loading
 
@@ -725,7 +684,7 @@ Simplified Chinese family the Theme CSS names.
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@400;500;700&family=Space+Grotesk:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Space+Grotesk:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 ```
 
 ### Universal CJK Adjustments
@@ -736,7 +695,7 @@ Simplified Chinese family the Theme CSS names.
 - **Punctuation**: use full-width Chinese punctuation （，。：；！？「」（））.
 - **No period on display headlines**: Chinese typography convention omits trailing 。 on display-scale headlines.
 - **Space between CJK and Latin (盘古之白)**: insert an ASCII space between every Chinese character and adjacent Latin character or digit. Write `2024 Q3 业绩复盘` not `2024Q3业绩复盘`.
-- **One font per sentence**: 思源黑体 / 思源宋体 cover both CJK and Latin glyphs — let one face handle each sentence. Don't let the browser fall back to Space Grotesk or Inter for ASCII characters mid-sentence.
+- **One font per sentence**: 思源黑体 covers both CJK and Latin glyphs — let one face handle each sentence. Don't let the browser fall back to Space Grotesk or Inter for ASCII characters mid-sentence.
 
 ### Aesthetic Notes for This System
 
@@ -748,7 +707,7 @@ The cobalt color discipline (`#1e2bfa` as the only accent, full-opacity on numer
 
 - **No CDN Chinese face matches Space Grotesk's "trustworthy consulting" register exactly.** 思源黑体 reads as more institutional and slightly less contemporary than Space Grotesk. The template will feel slightly more "official report" and slightly less "AI startup" than its Latin original. This is generally desirable for executive-briefing contexts in Chinese.
 - **The h4-eyebrow signal weakens.** The "uppercase Space Grotesk 600 in cobalt with 0.08em tracking" combination is the system's most recognizable small chrome and loses both the uppercase and tracking signals in CJK. Adding the `{components.accent-line}` above or below the eyebrow is the recommended compensation; without it, eyebrows can blend into body weight contrast.
-- **Body in 思源宋体 changes the register.** Inter body reads as neutral-modern; 思源宋体 reads as editorial-serious. The system's "premium consulting" feel becomes slightly more "policy paper" — appropriate for state-owned enterprise or government audiences, slightly heavy for startup-pitch audiences. For startup contexts, swap body to 思源黑体 Noto Sans SC 400 instead.
+- **The body stays a sans.** Inter body reads as neutral-modern, and 思源黑体 Noto Sans SC 400 keeps that in Chinese. Don't swap the body to 思源宋体: a serif body reads as editorial-serious ("policy paper"), which is another register than this system's clean professional one.
 
 ## Iteration Guide
 

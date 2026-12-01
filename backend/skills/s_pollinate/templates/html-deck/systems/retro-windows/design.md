@@ -29,63 +29,51 @@ color-aliases:
 typography:
   body:
     fontFamily: "MS Sans Serif, Segoe UI, Tahoma, Geneva, Verdana, sans-serif"
-    fontSize: 16px
     fontWeight: 400
     lineHeight: 1.5
   text-xl:
     fontFamily: "MS Sans Serif, Segoe UI, Tahoma, Geneva, Verdana, sans-serif"
-    fontSize: 32px
     fontWeight: 700
     lineHeight: 1.2
   text-lg:
     fontFamily: "MS Sans Serif, Segoe UI, Tahoma, Geneva, Verdana, sans-serif"
-    fontSize: 22px
     fontWeight: 700
     lineHeight: 1.3
   text-md:
     fontFamily: "MS Sans Serif, Segoe UI, Tahoma, Geneva, Verdana, sans-serif"
-    fontSize: 18px
     fontWeight: 400
     lineHeight: 1.6
   text-sm:
     fontFamily: "MS Sans Serif, Segoe UI, Tahoma, Geneva, Verdana, sans-serif"
-    fontSize: 14px
     fontWeight: 400
     lineHeight: 1.5
   text-xs:
     fontFamily: "MS Sans Serif, Segoe UI, Tahoma, Geneva, Verdana, sans-serif"
-    fontSize: 12px
     fontWeight: 400
     lineHeight: 1.4
   metric-xl:
     fontFamily: "MS Sans Serif, Segoe UI, Tahoma, Geneva, Verdana, sans-serif"
-    fontSize: 30px
     fontWeight: 700
     lineHeight: 1.1
   title-bar:
     fontFamily: "MS Sans Serif, Segoe UI, Tahoma, Geneva, Verdana, sans-serif"
-    fontSize: 14px
     fontWeight: 700
     lineHeight: 1.0
     letterSpacing: 0.5px
   group-box-title:
     fontFamily: "MS Sans Serif, Segoe UI, Tahoma, Geneva, Verdana, sans-serif"
-    fontSize: 13px
     fontWeight: 700
     lineHeight: 1.0
   pixel-display:
     fontFamily: "'Press Start 2P', cursive"
-    fontSize: "20–24px"
     fontWeight: 400
     lineHeight: 1.8
   terminal:
     fontFamily: "'VT323', monospace"
-    fontSize: 22px
     fontWeight: 400
     lineHeight: 1.2
   nav-hint:
     fontFamily: "'VT323', monospace"
-    fontSize: 16px
     fontWeight: 400
     lineHeight: 1.0
 
@@ -100,9 +88,6 @@ spacing:
   gap-3: 16px
   gap-4: 24px
 
-canvas:
-  width: 100vw
-  height: 100vh
 
 components:
   crt-overlay:
@@ -118,7 +103,6 @@ components:
     background: "linear-gradient(90deg, {colors.blue-navy} 0%, {colors.blue-bright} 100%)"
     color: "{colors.white}"
     padding: "4px 8px"
-    fontSize: 14px
     fontWeight: 700
     description: "Navy-blue gradient bar at the top of every window. Contains a left lockup (icon + filename in caps) and a right cluster of three minimize/maximize/close buttons (_, [], X)."
   win-titlebar-inactive:
@@ -134,7 +118,6 @@ components:
     background: "{colors.bg-light}"
     border: "2px solid {colors.white} (top/left) + 2px solid {colors.black} (right/bottom)"
     padding: "6px 24px"
-    fontSize: 14px
     description: "Standard Win9x command button. Beveled raised; active state inverts the bevel so the button appears pressed in."
   group-box:
     border: "2px solid #404040 (top/left) + 2px solid {colors.white} (right/bottom)"
@@ -147,7 +130,6 @@ components:
     left: 12px
     background: "{colors.bg-light}"
     padding: "0 8px"
-    fontSize: 13px
     fontWeight: 700
     description: "The title label that sits on top of a group-box's upper border, painted with the parent background to mask the border behind it."
   panel-raised:
@@ -162,7 +144,7 @@ components:
     description: "Sunken-bevel panel with a white interior. Used for text input fields, read-only data displays, and status regions. The white interior is the system's signal for 'this is content, not chrome.'"
   progress-bar:
     width: "100%"
-    height: 24px
+    height: 32px
     background: "{colors.white}"
     border: "2px solid #404040 (top/left) + 2px solid {colors.white} (right/bottom)"
     padding: 2px
@@ -179,7 +161,6 @@ components:
     description: "Sunken white square checkbox with a literal lowercase 'x' character as the checked-state marker. Inset-beveled the opposite direction from buttons."
   retro-table:
     borderCollapse: collapse
-    fontSize: 14px
     headerBackground: "{colors.bg-gray}"
     headerBorder: "1px solid #404040"
     cellBackground: "{colors.white}"
@@ -193,16 +174,14 @@ components:
     animation: "marquee 14s linear infinite"
     description: "Scrolling text inside a sunken white well. The animation translates the text from 100% right to -100% left over 14 seconds. The original Win marquee element re-implemented in CSS."
   win-icon:
-    width: 18px
-    height: 18px
+    width: 36px
+    height: 36px
     background: "{colors.white}"
     border: "1px solid {colors.black}"
-    fontSize: 11px
     color: "{colors.blue-navy}"
     fontWeight: 700
     description: "Tiny 18px square icon next to a title-bar filename — a navy-on-white letter glyph that imitates an application icon. The glyph is a 1-character mnemonic of the window's role (P for Presentation, R for README, D for Dataview, etc.)."
   tree-item:
-    fontSize: 14px
     indent: "24px per level"
     folderGlyph: "📁 (U+1F4C1)"
     fileGlyph: "📄 (U+1F4C4)"
@@ -276,6 +255,7 @@ when the deck is rendered.
     --c-yellow-retro: #808000;
     --c-cyan-retro: #008080;
     --c-text-gray: #555555;
+    --c-btn-shadow: #404040;
     /* roles read by viewport-base.css */
     --stage-bg: var(--c-cyan-retro);
     --slide-bg: var(--c-bg-gray);
@@ -309,6 +289,22 @@ deck-stage .window { border: 3px solid; border-color: var(--c-white) var(--c-bg-
 deck-stage .title-bar { padding: 8px 14px; background-image: linear-gradient(90deg, var(--c-blue-navy), var(--c-blue-light)); color: var(--c-white); font-weight: 700; font-size: var(--size-label); }
 deck-stage .pixel { font-family: 'Press Start 2P', monospace; line-height: 1.8; }
 deck-stage .sunken { border: 2px solid; border-color: var(--c-bg-dark) var(--c-white) var(--c-white) var(--c-bg-dark); background-color: var(--c-white); padding: 20px; }
+/* on the <section>: class="crt-overlay" (the 4px-period scanlines over the whole slide) */
+deck-stage > section.crt-overlay::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 10; background-image: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.03) 0px, rgba(0, 0, 0, 0.03) 1px, transparent 1px, transparent 4px); }
+deck-stage .win-window { display: flex; flex-direction: column; background-color: var(--c-bg-light); border: 3px solid; border-color: var(--c-white) var(--c-black) var(--c-black) var(--c-white); box-shadow: inset 2px 2px 0 var(--c-white), inset -2px -2px 0 var(--c-btn-shadow); }
+deck-stage .win-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; background-color: var(--c-white); border: 2px solid var(--c-black); color: var(--c-blue-navy); font-family: var(--font-body); font-size: var(--size-label); font-weight: 700; line-height: 1; }
+deck-stage .btn-retro { display: inline-flex; align-items: center; justify-content: center; padding: 8px 32px; background-color: var(--c-bg-light); color: var(--c-text-dark); border: 3px solid; border-color: var(--c-white) var(--c-black) var(--c-black) var(--c-white); box-shadow: inset 2px 2px 0 var(--c-white), inset -2px -2px 0 var(--c-btn-shadow); font-family: var(--font-body); font-size: var(--size-label); font-weight: 400; line-height: 1.2; }
+deck-stage .panel-raised { padding: 21px; background-color: var(--c-bg-light); border: 3px solid; border-color: var(--c-white) var(--c-black) var(--c-black) var(--c-white); box-shadow: inset 2px 2px 0 var(--c-white), inset -2px -2px 0 var(--c-btn-shadow); }
+deck-stage .panel-sunken { padding: 16px; background-color: var(--c-white); color: var(--c-text-dark); border: 3px solid; border-color: var(--c-btn-shadow) var(--c-white) var(--c-white) var(--c-btn-shadow); }
+deck-stage .group-box { position: relative; padding: 27px 24px 21px 24px; background-color: var(--c-bg-light); border: 3px solid; border-color: var(--c-btn-shadow) var(--c-white) var(--c-white) var(--c-btn-shadow); }
+deck-stage .group-box-title { position: absolute; top: -16px; left: 16px; padding: 0 10px; background-color: var(--c-bg-light); color: var(--c-text-dark); font-family: var(--font-body); font-size: var(--size-label); font-weight: 700; line-height: 1; }
+deck-stage .progress-bar { width: 100%; height: 32px; padding: 3px; background-color: var(--c-white); border: 3px solid; border-color: var(--c-btn-shadow) var(--c-white) var(--c-white) var(--c-btn-shadow); }
+deck-stage .progress-bar > span { display: block; height: 100%; background-color: var(--c-blue-navy); }
+deck-stage .retro-list { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 10px; }
+deck-stage .retro-list > li::before { content: ">"; margin-right: 16px; color: var(--c-blue-navy); font-weight: 700; }
+deck-stage .retro-check { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; background-color: var(--c-white); color: var(--c-text-dark); border: 3px solid; border-color: var(--c-black) var(--c-white) var(--c-white) var(--c-black); font-family: var(--font-body); font-size: var(--size-label); font-weight: 700; line-height: 1; }
+/* a nested row sets its depth inline: style="--tree-level: 2" (32px per level) */
+deck-stage .tree-item { --tree-level: 0; display: flex; align-items: center; gap: 12px; padding-left: calc(var(--tree-level) * 32px); font-size: var(--size-body); line-height: 1.4; color: var(--c-text-dark); }
 ```
 
 
