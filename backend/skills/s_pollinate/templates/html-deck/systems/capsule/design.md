@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Capsule
+register: playful
 description: A playful editorial system built on pill-shaped containers, a sun-bleached cream canvas, and a nine-color candy palette. Bodoni Moda serif headlines pair with Space Grotesk body to suggest a literary magazine that took a holiday at a 1970s ice-cream parlor. Every container that holds text is a pill (border-radius 9999px) outlined with a 2px ink stroke, casting a soft 6–12px offset shadow. The aesthetic is "Memphis-meets-editorial" — confident typography, generous bordered shapes, and decorative floating pills as atmospheric wallpaper.
 
 colors:
@@ -235,15 +236,78 @@ components:
     description: "Soft radial gradient wash anchored to a corner or center of a slide background. Uses one of the candy palette colors at 6–15% opacity, blended into the cream canvas. Provides atmospheric warmth without changing the surface color."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Capsule: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-cream: #F5F5F0;
+    --c-ink: #1A1A1A;
+    --c-outline: #1E1E1E;
+    --c-white: #FFFFFF;
+    --c-coral: #E85D4E;
+    --c-lime: #C4D94E;
+    --c-lavender: #C5B5E0;
+    --c-sky: #8BB4F7;
+    --c-violet: #A06CE8;
+    --c-yellow: #F2D160;
+    --c-peach: #F5B895;
+    --c-mint: #A8E6CF;
+    --c-shadow: rgba(26, 26, 26, 0.08);
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-cream);
+    --slide-bg: var(--c-cream);
+    --ink: var(--c-ink);
+    --ink-muted: rgba(26, 26, 26, 0.68);
+    --accent: var(--c-coral);
+    --rule: var(--c-outline);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Bodoni Moda', 'ZCOOL XiaoWei', serif;
+    --font-body: 'Space Grotesk', 'Noto Sans SC', sans-serif;
+    --font-label: 'Space Grotesk', 'Noto Sans SC', sans-serif;
+    /* type scale, stage px */
+    --size-display: 144px;
+    --size-title: 80px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --weight-display: 800;
+    --weight-title: 700;
+    --weight-body: 400;
+    --leading-display: 0.95;
+    --leading-title: 1.05;
+    --leading-body: 1.6;
+    --tracking-display: -0.02em;
+    --tracking-title: -0.02em;
+    --label-transform: uppercase;
+    --label-tracking: 0.12em;
+}
+deck-stage .pill { align-self: flex-start; padding: 10px 26px; border: 2px solid var(--c-outline); border-radius: 999px; background-color: var(--c-white); box-shadow: 4px 4px 0 var(--c-shadow); }
+deck-stage .card { padding: 36px; border: 2px solid var(--c-outline); border-radius: 32px; background-color: var(--c-white); box-shadow: 8px 8px 0 var(--c-shadow); }
+deck-stage .card.lime { background-color: var(--c-lime); }
+deck-stage .card.lavender { background-color: var(--c-lavender); }
+deck-stage .card.sky { background-color: var(--c-sky); }
+```
 
 
 ## Overview
@@ -505,7 +569,7 @@ Not explicitly handled; opacity-toggling means a naïve print captures only the 
 | Role | Latin font | Recommended Chinese pairing | Source |
 |---|---|---|---|
 | Display / Headline (Bodoni Moda 700–800) | Bodoni Moda | 站酷小薇体 ZCOOL XiaoWei | Google Fonts |
-| Body / Pill text (Space Grotesk 400–600) | Space Grotesk | 悠哉字体 Yozai | cn-fontsource CDN |
+| Body / Pill text (Space Grotesk 400–600) | Space Grotesk | 思源黑体 Noto Sans SC | Google Fonts |
 
 ### Mixed-Content Strategy
 
@@ -513,18 +577,14 @@ Use **Strategy A — single-font-stack with fallback**: declare the CJK font *af
 
 ### Loading
 
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
+
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..900;1,6..96,400..900&family=Space+Grotesk:wght@300..700&family=ZCOOL+XiaoWei&display=swap" rel="stylesheet">
-<link href="https://cdn.jsdelivr.net/npm/cn-fontsource-yozai-regular/font.css" rel="stylesheet">
-```
-
-```css
-:root {
-  --font-display: "Bodoni Moda", "ZCOOL XiaoWei", serif;
-  --font-body: "Space Grotesk", "Yozai", sans-serif;
-}
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..900;1,6..96,400..900&family=Space+Grotesk:wght@300..700&family=ZCOOL+XiaoWei&family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet">
 ```
 
 ### Universal CJK Adjustments
@@ -535,15 +595,15 @@ Use **Strategy A — single-font-stack with fallback**: declare the CJK font *af
 - **Punctuation**: use Chinese full-width punctuation (，。：；「」) for Chinese sentences, half-width (`,.:;""`) for Latin. Never mix half-width punctuation into a Chinese sentence.
 - **No period on headlines**: Chinese headline convention omits the terminal 。 — strip it from display strings.
 - **Pangu spacing**: insert a thin space (or a regular space) between adjacent Hanzi and Latin/digit runs (e.g. `2026 年`, `AI 产品`). Improves readability of mixed runs.
-- **One font per sentence**: don't switch CJK families mid-sentence. Pick ZCOOL XiaoWei *or* Yozai for a given text run based on its role, never both inside one phrase.
+- **One font per sentence**: don't switch CJK families mid-sentence. Pick ZCOOL XiaoWei *or* Noto Sans SC for a given text run based on its role, never both inside one phrase.
 
 ### Aesthetic Notes
 
-ZCOOL XiaoWei is a high-contrast literary serif-leaning Hanzi face whose thin-thick stroke modulation echoes Bodoni Moda's didone register — it gives display headlines the same editorial-glamour weight as the Latin original. Yozai is a friendly rounded Hanzi sans whose open counters and modest stroke contrast mirror Space Grotesk's geometric grotesque, so pill text, labels, and body paragraphs retain the "clean modern sans" feel rather than reverting to a stiff system Hanzi. Both pair cleanly with the candy palette: ZCOOL XiaoWei in `{colors.ink}` keeps the rule "Bodoni headlines are never colored" intact, and Yozai sits inside coral / lime / yellow pills without losing legibility against the 2px ink outline. The decorative floating pill wallpaper still works in Chinese — substitute single-character or two-character atmospheric words (愿景, 未来, 下一步) for the English uppercase confetti.
+ZCOOL XiaoWei is a high-contrast literary serif-leaning Hanzi face whose thin-thick stroke modulation echoes Bodoni Moda's didone register — it gives display headlines the same editorial-glamour weight as the Latin original. Noto Sans SC is a friendly rounded Hanzi sans whose open counters and modest stroke contrast mirror Space Grotesk's geometric grotesque, so pill text, labels, and body paragraphs retain the "clean modern sans" feel rather than reverting to a stiff system Hanzi. Both pair cleanly with the candy palette: ZCOOL XiaoWei in `{colors.ink}` keeps the rule "Bodoni headlines are never colored" intact, and Noto Sans SC sits inside coral / lime / yellow pills without losing legibility against the 2px ink outline. The decorative floating pill wallpaper still works in Chinese — substitute single-character or two-character atmospheric words (愿景, 未来, 下一步) for the English uppercase confetti.
 
 ### Known CJK Gap
 
-ZCOOL XiaoWei is a display face with limited weight axis (single weight) and a smaller glyph set than Noto family — exotic or technical Hanzi (rare surnames, classical characters, simplified-only variants outside GB2312) may fall back to system font. For Traditional Chinese decks, swap Yozai for `LXGW WenKai TC` (Google Fonts) which has fuller TC coverage and a similar friendly humanist register. The ZCOOL XiaoWei italic / heavy moments that Bodoni achieves via the opsz axis have no equivalent in the Chinese face — use scale and color to compensate when Latin would have leaned on italic Bodoni.
+ZCOOL XiaoWei is a display face with limited weight axis (single weight) and a smaller glyph set than Noto family — exotic or technical Hanzi (rare surnames, classical characters, simplified-only variants outside GB2312) may fall back to system font. For a Traditional Chinese deck, swap Noto Sans SC for `Noto Sans TC` (Google Fonts); this document's fonts are chosen for Simplified Chinese. The ZCOOL XiaoWei italic / heavy moments that Bodoni achieves via the opsz axis have no equivalent in the Chinese face — use scale and color to compensate when Latin would have leaned on italic Bodoni.
 
 ## Iteration Guide
 

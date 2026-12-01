@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: BlockFrame
+register: expressive
 description: "A maximalist neobrutalist presentation system built on 4px solid black borders, 8px hard offset shadows, and a high-key candy palette of five saturated pastels plus cream and off-white. Display type runs Inter at weight 800-900 in tight uppercase; secondary chrome uses Space Grotesk as a quasi-monospace label face. Tilted decorative shapes (rotated stars, rectangles, badges) puncture the borders and break the grid intentionally. Pastels are paired loudly: pink + blue + green + yellow + cream cycle through every region with deliberate juxtaposition. The aesthetic borrows from zine layout, 1990s-revival sticker books, and contemporary toy packaging — bold, joyful, slightly chaotic, never timid."
 
 colors:
@@ -249,18 +250,79 @@ components:
     background: "{colors.white}"
     padding: "10px 18px"
     boxShadow: "{shadows.small}"
-    description: "Persistent slide counter pill at bottom-left. Space Grotesk uppercase NN / NN format."
+    description: "Persistent slide counter pill at bottom-left. Space Grotesk uppercase number / total, written as the `<span data-slide-counter></span>` marker."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* BlockFrame: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-black: #000000;
+    --c-white: #FFFFFF;
+    --c-offwhite: #FFFDF5;
+    --c-pink: #FE90E8;
+    --c-blue: #C0F7FE;
+    --c-green: #99E885;
+    --c-yellow: #F7CB46;
+    --c-cream: #FFDC8B;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-offwhite);
+    --slide-bg: var(--c-offwhite);
+    --ink: var(--c-black);
+    --ink-muted: rgba(0, 0, 0, 0.72);
+    --accent: var(--c-pink);
+    --accent-ink: var(--c-black);
+    --rule: #000000;
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Inter', 'Noto Sans SC', sans-serif;
+    --font-body: 'Inter', 'Noto Sans SC', sans-serif;
+    --font-label: 'Space Grotesk', 'Noto Sans SC', sans-serif;
+    /* type scale, stage px */
+    --size-display: 144px;
+    --size-title: 80px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --weight-display: 900;
+    --weight-title: 800;
+    --weight-body: 500;
+    --leading-display: 0.95;
+    --leading-title: 1.0;
+    --leading-body: 1.6;
+    --tracking-display: -0.03em;
+    --tracking-title: -0.02em;
+    --label-transform: uppercase;
+    --label-tracking: 0.08em;
+}
+deck-stage h1, deck-stage h2 { text-transform: uppercase; }
+deck-stage .eyebrow { align-self: flex-start; padding: 6px 16px; border: 3px solid var(--ink); background-color: var(--accent); box-shadow: 4px 4px 0 var(--ink); }
+deck-stage .card { background-color: var(--c-white); border: 3px solid var(--ink); box-shadow: 6px 6px 0 var(--ink); padding: 32px; }
+deck-stage .card.blue { background-color: var(--c-blue); }
+deck-stage .card.green { background-color: var(--c-green); }
+deck-stage .card.yellow { background-color: var(--c-yellow); }
+deck-stage [data-slide-counter] { padding: 6px 14px; border: 3px solid var(--ink); background-color: var(--c-white); box-shadow: 4px 4px 0 var(--ink); color: var(--ink); font-weight: 700; }
+```
 
 
 ## Overview
@@ -344,7 +406,7 @@ Don't introduce a third face. The Inter + Space Grotesk pairing is the entire ty
 | `{typography.mono-tag}` | 14px | Space Grotesk | 600 | Mono tag/badge, slide-counter |
 | `{typography.mono-meta}` | 15px | Space Grotesk | 500 | Inline mono metadata |
 | `{typography.subtitle-mono}` | 18px | Space Grotesk | 500 | Hero subtitle / close subtitle |
-| `{typography.counter}` | 14px | Space Grotesk | 700 | Persistent slide counter (NN / NN) |
+| `{typography.counter}` | 14px | Space Grotesk | 700 | Persistent slide counter (`<span data-slide-counter></span>`) |
 | `{typography.legend-item}` | 13px | Space Grotesk | 600 | Chart legend label |
 
 ### Defaults
@@ -405,7 +467,7 @@ The default slide flex direction is column with `justify-content: center`. For t
 
 ### Persistent Chrome
 Three elements appear on every slide:
-- **Slide counter** at bottom-left — 3px black border, white fill, 4px shadow, Space Grotesk 14px weight 700 uppercase, NN / NN format.
+- **Slide counter** at bottom-left — 3px black border, white fill, 4px shadow, Space Grotesk 14px weight 700 uppercase, number / total, written as the `<span data-slide-counter></span>` marker.
 - **Nav controls** at bottom-right — two 48px square nav buttons with 3px borders, white fills, 4px shadows.
 - The slide-counter and nav-controls are not part of the slide composition — they live outside `.slides-container` and overlap the bottom edge.
 
@@ -553,7 +615,9 @@ When using this template for Chinese (or other CJK) content, swap the Latin type
 
 ### Loading
 
-Add to the template's `<head>`:
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -579,7 +643,7 @@ The label-pill (Space Grotesk 600 uppercase, 0.08em tracking, 3px border + 4px s
 
 ### Known CJK Gap
 
-- **No CDN Chinese monospace face for the "system readout" voice.** Space Grotesk's quasi-mono role (label-pills, counters, mono-tags, slide counter NN / NN) depends on its slightly geometric character plus the wide-tracked uppercase treatment. Neither survives the CJK translation. The slide counter and chart legend can keep Latin digits + Latin labels intact; for purely Chinese chrome, lean on the pill border + shadow + pastel fill to signal "label" rather than the typographic treatment.
+- **No CDN Chinese monospace face for the "system readout" voice.** Space Grotesk's quasi-mono role (label-pills, counters, mono-tags, slide counter number / total (`<span data-slide-counter></span>`)) depends on its slightly geometric character plus the wide-tracked uppercase treatment. Neither survives the CJK translation. The slide counter and chart legend can keep Latin digits + Latin labels intact; for purely Chinese chrome, lean on the pill border + shadow + pastel fill to signal "label" rather than the typographic treatment.
 - **The "uppercase brutalist" identity weakens.** The system's most distinctive typographic decision is "heavy uppercase Inter with negative tracking" — and that signal is irreplaceable in CJK. Compensate by leaning harder on the structural elements: more decorative disruption (extra tilted rectangles, star bursts, stripe blocks), more saturated pastel-ground rotation across slides, and slightly tighter shadow offsets to compensate for the calmer typographic baseline.
 
 ## Iteration Guide

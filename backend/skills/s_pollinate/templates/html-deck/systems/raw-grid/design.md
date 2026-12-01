@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Raw Grid
+register: expressive
 description: A neobrutalist presentation system where 3px solid black borders ARE the layout. Display type runs in the native system sans-serif stack (Segoe UI / system-ui) at weight 900 in strict uppercase — no web fonts loaded. The palette is white canvas + black structure + two muted pastel accents (blush pink #F2D4CF and sage green #E5EDD6) + a neutral gray. Depth comes from hard offset shadows in solid black at 4px and 6px — never blurred, never colored. The aesthetic borrows from brutalist editorial web design and zine layout: borders meet without gaps, contrast is high but warmed by the pastel accents, and large numerals sit at very low opacity behind content as decorative wallpaper. The effect is sharp, system-native, and unmistakably digital — closer to a Notion-meets-protest-poster than a polished pitch deck.
 
 colors:
@@ -193,15 +194,72 @@ components:
     transition: "background 0.15s"
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Raw Grid: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-black: #0A0A0A;
+    --c-white: #FFFFFF;
+    --c-pink: #F2D4CF;
+    --c-green: #E5EDD6;
+    --c-gray: #F5F5F5;
+    --c-darkgray: #333333;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-white);
+    --slide-bg: var(--c-white);
+    --ink: var(--c-black);
+    --ink-muted: var(--c-darkgray);
+    --accent: var(--c-pink);
+    --accent-ink: var(--c-black);
+    --rule: var(--c-black);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Segoe UI', 'Helvetica', 'Arial', 'Noto Sans SC', system-ui, sans-serif;
+    --font-body: 'Segoe UI', 'Helvetica', 'Arial', 'Noto Sans SC', system-ui, sans-serif;
+    --font-label: 'Segoe UI', 'Helvetica', 'Arial', 'Noto Sans SC', system-ui, sans-serif;
+    /* type scale, stage px */
+    --size-display: 132px;
+    --size-title: 80px;
+    --size-subtitle: 40px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --weight-display: 900;
+    --weight-title: 900;
+    --weight-body: 500;
+    --leading-display: 1.05;
+    --leading-title: 1.1;
+    --leading-body: 1.6;
+    --tracking-display: -0.02em;
+    --tracking-title: -0.01em;
+    --label-transform: uppercase;
+    --label-tracking: 0.08em;
+}
+deck-stage h1, deck-stage h2 { text-transform: uppercase; }
+deck-stage .eyebrow { font-weight: 800; color: var(--ink); }
+deck-stage .card { padding: 32px; border: 4px solid var(--ink); background-color: var(--c-white); box-shadow: 8px 8px 0 var(--ink); }
+deck-stage .card.pink { background-color: var(--c-pink); }
+deck-stage .card.green { background-color: var(--c-green); }
+```
 
 
 ## Overview
@@ -431,15 +489,14 @@ The system uniquely has interactive hover states baked into the design — list 
 
 ### Loading
 
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
+
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@500;700;800;900&display=swap" rel="stylesheet">
-```
-
-Then append `'Noto Sans SC'` after the Latin stack in every font-family token:
-```css
-font-family: 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, 'Noto Sans SC', sans-serif;
 ```
 
 ### Universal CJK Adjustments

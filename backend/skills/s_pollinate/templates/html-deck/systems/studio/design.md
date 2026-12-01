@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Studio
+register: expressive
 description: "A \"Boring Studios\" agency presentation system — type-as-graphic-mass in the spirit of contemporary design-studio decks (Pentagram, Anti, Order). The entire system runs on Barlow at weight 900 uppercase, with type so heavy at display scale that it stops being type and starts being a shape. The palette is binary plus one: near-black field (#1C1C1C), acid yellow type (#F5D200), and the same yellow as a full slide background. IBM Plex Mono carries every footer metadata, slide counter, and three-column lockup. No drop shadows, no rounded corners, no accent colors — the headline IS the design, and the only chromatic decision per slide is dark-yellow-on-near-black or near-black-on-acid-yellow."
 
 colors:
@@ -148,15 +149,75 @@ components:
     description: "Warm-toned rectangular placeholder for images, centered mono label inside, no border on dark / hairline border on yellow."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Studio: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-near-black: #1C1C1C;
+    --c-near-black-alt: #242422;
+    --c-acid-yellow: #F5D200;
+    --c-acid-yellow-alt: #F0CC00;
+    --c-text-on-dark-2: rgba(245,210,0,0.58);
+    --c-text-on-dark-3: rgba(245,210,0,0.32);
+    --c-text-on-light-2: rgba(28,28,28,0.62);
+    --c-text-on-light-3: rgba(28,28,28,0.35);
+    --c-border-dark: #2E2E2C;
+    --c-border-light: rgba(28,28,28,0.18);
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-near-black);
+    --slide-bg: var(--c-near-black);
+    --ink: var(--c-acid-yellow);
+    --ink-muted: var(--c-text-on-dark-2);
+    --accent: var(--c-acid-yellow);
+    --rule: var(--c-border-dark);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Barlow', 'Noto Serif SC', sans-serif;
+    --font-body: 'Barlow', 'Noto Serif SC', sans-serif;
+    --font-label: 'IBM Plex Mono', 'Noto Sans SC', monospace;
+    /* type scale, stage px */
+    --size-display: 160px;
+    --size-title: 96px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --size-hero: 220px;
+    --weight-display: 900;
+    --weight-title: 900;
+    --weight-body: 400;
+    --leading-display: 0.9;
+    --leading-title: 0.95;
+    --leading-body: 1.6;
+    --tracking-display: -0.02em;
+    --tracking-title: -0.01em;
+    --label-transform: none;
+    --label-tracking: 0.06em;
+}
+deck-stage h1, deck-stage h2 { text-transform: uppercase; }
+:root:lang(zh) { --weight-display: 700; --weight-title: 700; }
+deck-stage > section.yellow { background-color: var(--c-acid-yellow); color: var(--c-near-black); --ink: var(--c-near-black); --ink-muted: var(--c-text-on-light-2); --accent: var(--c-near-black); --rule: var(--c-border-light); }
+deck-stage .stat { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 900; line-height: 0.9; letter-spacing: -0.03em; }
+```
 
 
 ## Overview
@@ -418,7 +479,7 @@ There is no embedded print stylesheet. The horizontal-strip layout would need to
 | Display / h1 / h2 / quote-text / stat-value | Barlow 900 uppercase | 思源宋体 / Noto Serif SC | 700 | Studio's defining "type-as-graphic-mass" effect depends on a single typeface at maximum weight. NSC 700 is the heaviest Song-style serif on CDN that holds visual mass at 12vw / 7.5vw / 4.8vw display sizes. |
 | h3 | Barlow 700 uppercase | 思源宋体 / Noto Serif SC | 700 | Sub-headline weight matches. |
 | Lead / Body / Caption | Barlow 500 / 400 | 思源宋体 / Noto Serif SC | 400 | Minimal editorial body — NSC 400 reads cleanly in the system's sparse layouts. |
-| Metadata / chrome / label / stat-note | IBM Plex Mono 500 | IBM Plex Mono + Noto Sans Mono CJK fallback | 400–500 | Mono CJK is rarely needed (most metadata stays in Latin: dates, counters, studio names) but if Chinese appears in chrome, use Noto Sans Mono CJK SC. |
+| Metadata / chrome / label / stat-note | IBM Plex Mono 500 | IBM Plex Mono + Noto Sans SC fallback | 400–500 | Mono CJK is rarely needed (most metadata stays in Latin: dates, counters, studio names) but if Chinese appears in chrome, use Noto Sans SC. |
 
 ### Mixed-Content Strategy
 
@@ -427,22 +488,22 @@ This template uses **Strategy A**: replace the Latin face entirely with the CJK 
 ```css
 font-family: 'Noto Serif SC', 'Barlow', sans-serif;  /* display / headlines — CJK first */
 font-family: 'Noto Serif SC', 'Barlow', sans-serif;  /* body — CJK first */
-font-family: 'IBM Plex Mono', 'Noto Sans Mono CJK SC', monospace;  /* mono — Latin first, CJK only if needed */
+font-family: 'IBM Plex Mono', 'Noto Sans SC', monospace;  /* mono — Latin first, CJK only if needed */
 ```
 
 For pure-Chinese decks, the system's "uppercase" identity drops away (Chinese has no case), so Studio's character shifts from "industrial agency manifesto" toward "editorial Chinese newspaper headline." This is a real register change — Chinese Studio reads as serious and severe, but no longer reads as Pentagram/Anti. Accept this trade-off or scope Chinese to specific slides while keeping the cover and section dividers in Latin Barlow.
 
 ### Loading
 
-Add to `<head>` (Google Fonts hosts Noto Serif SC and Noto Sans SC):
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;700;900&family=IBM+Plex+Mono:wght@400;500&family=Noto+Serif+SC:wght@400;500;700;900&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
 ```
-
-The Barlow stack in the original design.md already wires Noto Sans SC as the CJK fallback. We're upgrading to Noto Serif SC for headlines and body because the Song-style serif at 900 weight carries graphic mass equivalent to Barlow 900, where Noto Sans SC at the same weight reads as too smooth/round and loses the "graphic block" character. Keep Noto Sans SC available for body-only decks where the cleaner sans is preferred.
 
 ### Universal CJK Adjustments
 
@@ -462,14 +523,14 @@ Studio's binary palette (acid yellow on near-black, near-black on acid yellow) i
 
 The "type-as-graphic-mass" effect is genuinely altered in CJK, but in an interesting way: where Barlow 900 uppercase blocks read as Western signage / industrial manifesto, NSC 700 at display scale reads as **Chinese woodblock or letterpress poster** — equally severe, equally graphic, but in a different cultural register. For Chinese-language audiences this reads as authoritative and well-designed; for mixed audiences it shifts the perceived tone slightly toward "editorial publication" and away from "design agency."
 
-The em-dash bullet markers translate directly — keep `—` in the surface accent color. The three-column mono cover-meta lockup also translates without modification — write the studio × client / presentation title / studio name in either Chinese or Latin and the IBM Plex Mono renders both cleanly (with CJK falling back to Noto Sans Mono CJK SC if Chinese appears in the lockup).
+The em-dash bullet markers translate directly — keep `—` in the surface accent color. The three-column mono cover-meta lockup also translates without modification — write the studio × client / presentation title / studio name in either Chinese or Latin and the IBM Plex Mono renders both cleanly (with CJK falling back to Noto Sans SC if Chinese appears in the lockup).
 
 Stat cards work well in CJK — the 5.5vw italic-style stat numeral can render in NSC 700 if the value is a Chinese numeral (`三百万`) or stay in Barlow if Arabic (`3M`). The 2px top rule and the stat-note (mono) are unaffected.
 
 ### Known CJK Gap
 
 - The "uppercase + negative tracking + weight 900" formula that defines the system cannot be reproduced in CJK. Chinese gets weight 700 (the heaviest NSC weight), no case transformation, and zero tracking. The system loses ~30% of its Latin character in pure-Chinese mode.
-- IBM Plex Mono is Latin-only at its full feature set. If Chinese characters appear in metadata (rare in Studio decks), they fall back to Noto Sans Mono CJK SC or system monospace, which may have visually different proportions than the Plex Mono around them.
+- IBM Plex Mono is Latin-only at its full feature set. If Chinese characters appear in metadata (rare in Studio decks), they fall back to Noto Sans SC or system monospace, which may have visually different proportions than the Plex Mono around them.
 - NSC 900 weight (which would better match Barlow 900) exists on Google Fonts but is heavy enough at large sizes that counter shapes start to close — at 12vw display, NSC 900 may render some characters as near-solid blocks. NSC 700 is the recommended ceiling; for extreme display moments, test NSC 900 case-by-case.
 - The system's "alternate dark/yellow surfaces" rhythm is unaffected by CJK, but Chinese readers may parse the rhythm differently than Western readers (cultural reading conventions for color affect pacing perception).
 

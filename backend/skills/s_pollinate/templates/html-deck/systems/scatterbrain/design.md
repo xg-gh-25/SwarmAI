@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Scatterbrain
+register: playful
 description: "A Post-it-note-and-cork-board presentation system. Every content block is a colored sticky note on a textured paper or cork surface, layered with red thumbtacks, masking tape, and decorative doodles. Display type runs in Shrikhand (a chunky decorative display serif) on every headline; body type runs in Zilla Slab (a friendly slab serif); handwritten emphasis runs in Caveat. The palette is pastel sticky-note colors (yellow, blue, pink, green, orange, purple) on cream paper / cork / warm gradient backgrounds. The aesthetic borrows from creative-workshop wall art, brainstorming boards, and indie-studio mood boards: scattered slight rotations, multiple background texture variants per slide, pin / tape / drop-shadow combinations. The effect is warmth, play, and tactile creative-process energy."
 
 colors:
@@ -218,15 +219,82 @@ components:
     description: "Browser cursor replaced with a tiny SVG thumbtack circle (red outer, white center) when hovering over any slide. Reinforces the 'pinning ideas to a board' metaphor."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Scatterbrain: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-yellow: #ffe066;
+    --c-yellow-deep: #ffd43b;
+    --c-blue: #a5d8ff;
+    --c-blue-deep: #74c0fc;
+    --c-pink: #ffc9c9;
+    --c-pink-deep: #ff9f9f;
+    --c-green: #b2f2bb;
+    --c-green-deep: #8ce99a;
+    --c-orange: #ffcc80;
+    --c-purple: #d0bfff;
+    --c-cream: #faf8f3;
+    --c-paper: #f7f5f0;
+    --c-ink: #2d2a26;
+    --c-ink-light: #5c5750;
+    --c-shadow: rgba(45, 42, 38, 0.15);
+    --c-shadow-deep: rgba(45, 42, 38, 0.25);
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-paper);
+    --slide-bg: var(--c-paper);
+    --ink: var(--c-ink);
+    --ink-muted: var(--c-ink-light);
+    --accent: var(--c-yellow-deep);
+    --accent-ink: var(--c-ink);
+    --rule: var(--c-shadow);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Shrikhand', 'ZCOOL KuaiLe', serif;
+    --font-body: 'Zilla Slab', 'Noto Sans SC', serif;
+    --font-label: 'Caveat', 'Noto Sans SC', cursive;
+    /* type scale, stage px */
+    --size-display: 132px;
+    --size-title: 80px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 30px;
+    --size-caption: 30px;
+    --weight-display: 400;
+    --weight-title: 400;
+    --weight-body: 400;
+    --leading-display: 1.1;
+    --leading-title: 1.1;
+    --leading-body: 1.7;
+    --tracking-display: 0.02em;
+    --tracking-title: 0.02em;
+    --label-transform: uppercase;
+    --label-tracking: 0.12em;
+}
+deck-stage .note { padding: 32px; background-color: var(--c-yellow); box-shadow: 4px 6px 0 var(--c-shadow); transform: rotate(-1.5deg); }
+deck-stage .note.blue { background-color: var(--c-blue); transform: rotate(1deg); }
+deck-stage .note.pink { background-color: var(--c-pink); }
+deck-stage .note.green { background-color: var(--c-green); }
+deck-stage .hand { font-family: 'Caveat', cursive; font-size: 44px; color: var(--c-ink-light); }
+```
 
 
 ## Overview
@@ -502,27 +570,23 @@ A `@media print` rule sets `page-break-after: always` on each slide with `min-he
 | Role | Latin | Chinese | Weight mapping |
 |---|---|---|---|
 | Display / Headline / Statement / Title / Stat-value / Feature-icon glyph | Shrikhand (400) | **站酷快乐体 ZCOOL KuaiLe** | regular (single weight) |
-| Body / List-item / Caption-subtitle | Zilla Slab (400) | **悠哉字体 Yozai** | regular |
+| Body / List-item / Caption-subtitle | Zilla Slab (400) | **思源黑体 Noto Sans SC** | regular |
 | Hand-script (Caveat) — Latin only | Caveat (400 / 500 / 600) | *(no CJK substitute)* | n/a |
 
 ### Mixed-Content Strategy
 
-**Strategy A — display CJK + body CJK, each with its own personality.** Scatterbrain's whole register is playful-tactile-warmth, and the Chinese pairing should land in the same emotional register. **ZCOOL KuaiLe (站酷快乐体)** is a chunky decorative display face with rounded curves and a hand-drawn marker-pen feel — it is the closest CJK match for Shrikhand's chunky decorative serif voice. Both faces share the "loud and friendly" personality that defines the workshop-board aesthetic. **Yozai (悠哉字体)** is a warm rounded body face derived from M+ Rounded — it carries the same friendly humanist quality as Zilla Slab's slab serif, with soft terminals that feel like written notes rather than typeset text. Together the two CJK faces preserve the playful-chunky-display + warm-friendly-body rhythm that makes Scatterbrain's voice work.
+**Strategy A — display CJK + body CJK, each with its own personality.** Scatterbrain's whole register is playful-tactile-warmth, and the Chinese pairing should land in the same emotional register. **ZCOOL KuaiLe (站酷快乐体)** is a chunky decorative display face with rounded curves and a hand-drawn marker-pen feel — it is the closest CJK match for Shrikhand's chunky decorative serif voice. Both faces share the "loud and friendly" personality that defines the workshop-board aesthetic. **Noto Sans SC (悠哉字体)** is a warm rounded body face derived from M+ Rounded — it carries the same friendly humanist quality as Zilla Slab's slab serif, with soft terminals that feel like written notes rather than typeset text. Together the two CJK faces preserve the playful-chunky-display + warm-friendly-body rhythm that makes Scatterbrain's voice work.
 
 ### Loading
 
-```html
-<link href="https://chinese-fonts-cdn.deno.dev/packages/zcool-kuaile/dist/ZCOOLKuaiLe-Regular/result.css" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Shrikhand&family=Zilla+Slab:wght@400;500;700&family=Caveat:wght@400;500;700&display=swap" rel="stylesheet">
-<link href="https://cdn.jsdelivr.net/npm/cn-fontsource-yozai-regular/font.css" rel="stylesheet">
-```
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
-Then append the CJK families to the appropriate font stacks:
-```css
-/* Display roles */
-font-family: 'Shrikhand', 'ZCOOL KuaiLe', cursive;
-/* Body roles */
-font-family: 'Zilla Slab', 'Yozai', serif;
+```html
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shrikhand&family=Zilla+Slab:wght@400;500;700&family=Caveat:wght@400;500;700&family=ZCOOL+KuaiLe&family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet">
 ```
 
 ### Universal CJK Adjustments
@@ -541,10 +605,10 @@ font-family: 'Zilla Slab', 'Yozai', serif;
 - **Display line-height should open from 1.1 to 1.2–1.3** for ZCOOL KuaiLe — the rounded chunky strokes need more vertical breathing.
 - **Feature-icon round borders work beautifully with a single Chinese character** (新, 巧, 趣) inside the 60px circle at ZCOOL KuaiLe. The chunky display weight makes the single character read as a stamped category mark.
 - **Versus circles work with short Chinese words** (对比, 与) at smaller display weight; the cream-on-ink contrast carries through.
-- **The label-script Caveat eyebrow (uppercase tracked 0.15em) becomes the trickiest translation.** Options: (1) keep eyebrows in Latin (`CHAPTER ONE`, `THE SETUP`) for the hand-script signature; (2) replace with a Yozai eyebrow at 0.9rem, no tracking, no uppercase — which loses the categorical-label affordance. Option (1) preserves the system's most distinctive small voice and works well when the Latin eyebrow sits above a Chinese headline (the deck reads as a Chinese article with an English kicker, which is a common editorial convention).
+- **The label-script Caveat eyebrow (uppercase tracked 0.15em) becomes the trickiest translation.** Options: (1) keep eyebrows in Latin (`CHAPTER ONE`, `THE SETUP`) for the hand-script signature; (2) replace with a Noto Sans SC eyebrow at 0.9rem, no tracking, no uppercase — which loses the categorical-label affordance. Option (1) preserves the system's most distinctive small voice and works well when the Latin eyebrow sits above a Chinese headline (the deck reads as a Chinese article with an English kicker, which is a common editorial convention).
 - **Personal notes / decorative quips in Caveat (`Jot it down before you forget!`, `:)`) should stay Latin** — the casual ballpoint script has no acceptable Chinese substitute. On Chinese-primary slides, treat hand-script moments as Latin margin notes; this can actually deepen the workshop voice (the deck reads as a Chinese brainstorm with English asides, which is plausible for any modern Chinese creative team).
 - **Post-it pins, tape, drop shadows, rotations, custom cursor, doodle SVGs, background textures** are all glyph-agnostic — they carry the playful-tactile system equally well behind Chinese content.
-- **Stat-row label-and-value pattern** works cleanly with Chinese labels (用户数量, 转化率) in Yozai and Latin numerical values in ZCOOL KuaiLe.
+- **Stat-row label-and-value pattern** works cleanly with Chinese labels (用户数量, 转化率) in Noto Sans SC and Latin numerical values in ZCOOL KuaiLe.
 
 ### Known CJK Gap
 

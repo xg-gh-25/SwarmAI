@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Grove
+register: editorial
 description: A quiet, editorial-serif presentation system in the register of a well-bound monograph or boutique brand book. Playfair Display at weight 400 (never bold) carries every headline, italicized in terracotta coral for accent emphasis as the signature move. Jost weight 300 carries every paragraph as the "good paper" body face. JetBrains Mono at weight 300 holds labels, kickers, and the thin chrome bars. The palette pairs a deep forest green canvas (#192b1b) with warm cream text (#d4cfbf) and a single terracotta coral accent (#c8524a). Generous negative space, hairline 1px borders, and a near-invisible serif watermark numeral give it the calm authority of a literary journal.
 
 colors:
@@ -202,15 +203,80 @@ components:
     description: "Small white dots at the bottom of the viewport indicating slide position. The fixed counter (#slide-counter) is intentionally disabled — the slide-foot already shows NN / TT."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Grove: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-bg: #192b1b;
+    --c-bg-alt: #1e3221;
+    --c-bg-light: #e8e4d6;
+    --c-bg-light-alt: #dedad0;
+    --c-fg: #d4cfbf;
+    --c-fg-2: rgba(212, 207, 191, 0.6);
+    --c-fg-3: rgba(212, 207, 191, 0.32);
+    --c-fg-light: #192b1b;
+    --c-fg-light-2: rgba(25, 43, 27, 0.58);
+    --c-fg-light-3: rgba(25, 43, 27, 0.33);
+    --c-accent: #c8524a;
+    --c-border: rgba(212, 207, 191, 0.12);
+    --c-border-light: rgba(25, 43, 27, 0.14);
+    --c-watermark-dark: rgba(212, 207, 191, 0.06);
+    --c-watermark-light: rgba(25, 43, 27, 0.06);
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-bg);
+    --slide-bg: var(--c-bg);
+    --ink: var(--c-fg);
+    --ink-muted: var(--c-fg-2);
+    --accent: var(--c-accent);
+    --rule: var(--c-border);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Playfair Display', 'LXGW WenKai', serif;
+    --font-body: 'Jost', 'Noto Serif SC', sans-serif;
+    --font-label: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    /* type scale, stage px */
+    --size-display: 160px;
+    --size-title: 88px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --size-hero: 280px;
+    --weight-display: 400;
+    --weight-title: 400;
+    --weight-body: 300;
+    --leading-display: 1.0;
+    --leading-title: 1.2;
+    --leading-body: 1.7;
+    --tracking-display: -0.01em;
+    --tracking-title: 0;
+    --label-transform: none;
+    --label-tracking: 0.12em;
+}
+deck-stage > section.light { background-color: var(--c-bg-light); color: var(--c-fg-light); --ink: var(--c-fg-light); --ink-muted: var(--c-fg-light-2); --rule: var(--c-border-light); }
+deck-stage .quote { font-family: var(--font-display); font-style: italic; font-size: 64px; line-height: 1.35; }
+deck-stage .stat { font-family: var(--font-display); font-size: 96px; line-height: 1; color: var(--accent); }
+deck-stage .watermark { font-family: var(--font-display); font-size: var(--size-hero); line-height: 1; color: var(--c-watermark-dark); }
+```
 
 
 ## Overview
@@ -477,7 +543,7 @@ The system has no `@media print` rule. Print export will inherit the horizontal-
 | Stat figure (4.5vw, coral) | 霞鹜文楷 LXGW WenKai | 400 | Keeps stat figures in the Playfair register; the coral color carries the accent |
 | Watermark numeral (18vw) | 霞鹜文楷 LXGW WenKai | 400 | The 6%-opacity watermark works at this scale with LXGW WenKai's open letterforms |
 | Body / lede (Jost roles, 1.05–1.45vw) | 思源宋体 Noto Serif SC | 300–400 | Mincho body voice — calm, literary, sits back like Jost weight 300 |
-| Label / kicker / chapter-num (JetBrains Mono roles) | 思源等宽 Noto Sans Mono CJK SC | 300–400 | Preserves the typewriter-chrome quality for kickers and footlines |
+| Label / kicker / chapter-num (JetBrains Mono roles) | 思源黑体 Noto Sans SC | 300–400 | Preserves the typewriter-chrome quality for kickers and footlines |
 
 ### Mixed-Content Strategy
 
@@ -485,11 +551,11 @@ Use **Strategy C** — keep Playfair Display as the Latin serif and let CJK glyp
 
 ```css
 /* Playfair roles (display, h1, h2, h3, quote, stat, watermark) */
-font-family: 'Playfair Display', 'LXGW WenKai TC', 'Noto Serif SC', Georgia, serif;
+font-family: 'Playfair Display', 'LXGW WenKai', 'Noto Serif SC', Georgia, serif;
 /* Jost roles (lead, body, caption) */
 font-family: 'Jost', 'Noto Serif SC', system-ui, sans-serif;
 /* JetBrains Mono roles (label, kicker, chapter-num, stat-label) */
-font-family: 'JetBrains Mono', 'Noto Sans Mono CJK SC', monospace;
+font-family: 'JetBrains Mono', 'Noto Sans SC', monospace;
 ```
 
 (Note: the system currently lists `'Noto Sans SC'` in the Jost stack — for Grove's literary register, swap to `'Noto Serif SC'` instead. The Mincho body voice is closer to Jost weight 300's "good paper" feel than the Hei sans face.)
@@ -498,15 +564,16 @@ Baseline mismatch at display sizes (5.5–10vw) is mild — LXGW WenKai and Play
 
 ### Loading
 
-Replace the existing Noto-only fallback with an LXGW WenKai + Noto Serif SC + Noto Sans Mono CJK pair:
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC&family=Noto+Serif+SC:wght@300;400;500&family=Noto+Sans+Mono+CJK+SC:wght@300;400&family=Playfair+Display:ital,wght@0,400;0,700;0,900;1,400&family=Jost:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@300;400;500&family=Playfair+Display:ital,wght@0,400;0,700;0,900;1,400&family=Jost:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css" rel="stylesheet">
 ```
-
-LXGW WenKai TC is the version hosted on Google Fonts (covers both traditional and simplified glyphs).
 
 ### Universal CJK Adjustments
 
@@ -524,7 +591,7 @@ These adjustments apply to **every CJK block** in this system, regardless of siz
 
 Grove's whole voice is "literary monograph / boutique brand book" with a single accent of terracotta coral. The Chinese equivalent of that quiet authority is **LXGW WenKai for every serif moment** (its hand-set warmth is the closest Chinese analog to Playfair Display at weight 400) and **Noto Serif SC at weight 300–400 for body** (the Mincho calm that matches Jost weight 300's reticence). Avoid running Chinese body in Noto Sans SC — the geometric sans tips the system from "good paper" to "modern app."
 
-The em-dash bullet glyph in DM Mono coral works in Chinese without modification — the em-dash character itself is the same Unicode glyph (—) and reads as a deliberate mark in front of a Chinese list item. Keep the bullet column in Noto Sans Mono CJK SC at weight 300 coral, exactly mirroring the Latin pattern.
+The em-dash bullet glyph in DM Mono coral works in Chinese without modification — the em-dash character itself is the same Unicode glyph (—) and reads as a deliberate mark in front of a Chinese list item. Keep the bullet column in Noto Sans SC at weight 300 coral, exactly mirroring the Latin pattern.
 
 The watermark numeral (18vw, 6% opacity) is particularly effective in Chinese — render a Chinese ordinal character (e.g., 「三」or 「五」) instead of a Western digit. At 6% opacity it reads as faint compositional texture, and the Han glyph's denser visual weight at that scale balances the slide better than a thin Western numeral would.
 
@@ -537,7 +604,7 @@ To compensate, two options: (1) accept color-only emphasis on Chinese headlines 
 ```css
 .h1 em, .h2 em, .h3 em, .quote-text em {
   color: var(--c-accent);
-  font-family: 'Playfair Display', 'ZCOOL XiaoWei', 'LXGW WenKai TC', serif;
+  font-family: 'Playfair Display', 'ZCOOL XiaoWei', 'LXGW WenKai', serif;
   font-style: italic; /* Latin renders italic; CJK ignores */
 }
 ```

@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Editorial Tri-Tone
+register: editorial
 description: A literary magazine-meets-annual-report presentation system built on a strict three-color palette — blush pink, golden butter, and deep burgundy wine. Despite having eleven CSS variable names, only three hex values exist in the entire system; every alias is a semantic rename of one of those three. Headlines run Bricolage Grotesque (a variable grotesque with an optical-size axis) at extreme weights and negative letter-spacing. Instrument Serif (italic-cut only) appears as the expressive accent face for chapter numerals, pull-quotes, years, and signatures. JetBrains Mono carries all metadata, labels, and section markers at tight uppercase tracking. The aesthetic is "independent arts publication" — the kind with a colophon, hand-numbered editions, and an editorial desk.
 
 colors:
@@ -285,15 +286,69 @@ components:
     background: "{colors.burgundy}"
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Editorial Tri-Tone: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-pink: #F2B6C6;
+    --c-butter: #F2D86A;
+    --c-burgundy: #7A1F35;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-pink);
+    --slide-bg: var(--c-pink);
+    --ink: var(--c-burgundy);
+    --ink-muted: rgba(122, 31, 53, 0.78);
+    --accent: var(--c-butter);
+    --accent-ink: var(--c-burgundy);
+    --rule: rgba(122, 31, 53, 0.35);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Bricolage Grotesque', 'Noto Sans SC', sans-serif;
+    --font-body: 'Bricolage Grotesque', 'Noto Serif SC', sans-serif;
+    --font-label: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    /* type scale, stage px */
+    --size-display: 168px;
+    --size-title: 84px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 26px;
+    --size-caption: 26px;
+    --size-hero: 300px;
+    --weight-display: 800;
+    --weight-title: 700;
+    --weight-body: 400;
+    --leading-display: 0.9;
+    --leading-title: 0.95;
+    --leading-body: 1.45;
+    --tracking-display: -0.04em;
+    --tracking-title: -0.02em;
+    --label-transform: uppercase;
+    --label-tracking: 0.12em;
+}
+deck-stage .serif { font-family: 'Instrument Serif', 'ZCOOL XiaoWei', serif; font-weight: 400; }
+deck-stage > section.butter { background-color: var(--c-butter); }
+deck-stage > section.burgundy { background-color: var(--c-burgundy); color: var(--c-pink); --ink: var(--c-pink); --ink-muted: rgba(242, 182, 198, 0.78); --accent-ink: var(--c-butter); }
+deck-stage .wordmark { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 800; line-height: 0.82; letter-spacing: -0.04em; }
+```
 
 
 ## Overview
@@ -517,7 +572,7 @@ This template is designed **exclusively for 1920x1080 presentation display**. Th
 | Chapter numerals / quote marks / years (200–240px) | 霞鹜文楷 LXGW WenKai | 400 | Hand-set warmth that matches Instrument Serif's expressive accent role |
 | Body paragraph (24–28px) | 思源宋体 Noto Serif SC | 400 | Mincho body voice; literary register |
 | Lede / quote-heading (56px) | 思源黑体 Noto Sans SC | 500–600 | Matches Bricolage Grotesque weight 500/600 |
-| Mono label / section marker / footer | 思源等宽 Noto Sans Mono CJK SC | 400–500 | Preserves the JetBrains Mono chrome quality for `§ NN — Title` markers |
+| Mono label / section marker / footer | 思源黑体 Noto Sans SC | 400–500 | Preserves the JetBrains Mono chrome quality for `§ NN — Title` markers |
 
 ### Mixed-Content Strategy
 
@@ -527,16 +582,16 @@ Use **Strategy C** — keep Bricolage Grotesque (display, body) and Instrument S
 /* Bricolage Grotesque roles (display, body) */
 font-family: 'Bricolage Grotesque', 'Noto Sans SC', sans-serif;
 /* Instrument Serif roles (chapter-num, quote-mark, year, signature) */
-font-family: 'Instrument Serif', 'LXGW WenKai TC', serif;
+font-family: 'Instrument Serif', 'LXGW WenKai', serif;
 /* JetBrains Mono roles (labels, section markers) */
-font-family: 'JetBrains Mono', 'Noto Sans Mono CJK SC', monospace;
+font-family: 'JetBrains Mono', 'Noto Sans SC', monospace;
 ```
 
 The system's signature `<em>` rule (Bricolage Grotesque → Instrument Serif italic inline) is what carries the editorial tone in Latin. The CJK equivalent: an `<em>` inside a 思源黑体 (Noto Sans SC) headline should switch to **站酷小薇体 (ZCOOL XiaoWei)** — a decorative literary serif with the same softness contrast as Instrument Serif italic. Add a CSS rule:
 
 ```css
 h1 em, h2 em, .lede em, .quote-heading em {
-  font-family: 'Instrument Serif', 'ZCOOL XiaoWei', 'LXGW WenKai TC', serif;
+  font-family: 'Instrument Serif', 'ZCOOL XiaoWei', 'LXGW WenKai', serif;
   font-style: italic; /* Latin only — CJK ignores font-style */
 }
 ```
@@ -545,15 +600,15 @@ Watch for baseline mismatch at display sizes (300–540px): Bricolage Grotesque 
 
 ### Loading
 
-Add to the existing Google Fonts `<link>` (or as a second link tag):
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@400;500;700&family=LXGW+WenKai+TC&family=ZCOOL+XiaoWei&family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@400;500;700&family=ZCOOL+XiaoWei&family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 ```
-
-ZCOOL XiaoWei is the decorative-terminal serif used for the em-switch role; it's hosted on Google Fonts at weight 400 only.
 
 ### Universal CJK Adjustments
 
@@ -573,7 +628,7 @@ Editorial Tri-Tone's literary-magazine voice depends on the typographic contrast
 
 For the system's signature display moments — the 300px wordmark, the 540px stat figure, the 240px chapter numeral — Chinese is at its loudest. Reach for **站酷小薇体** when the moment is decorative (a chapter ordinal "第一章" rendered in literary serif) and **思源黑体 weight 700** when the moment is structural (a section headline like "我们的方法"). The 200px quote-mark glyph is harder in Chinese — Chinese quotation marks (「」) don't carry the same decorative weight as Latin 'curly quotes', so consider rendering the entire quote moment in the Latin glyph (using the `Instrument Serif` face on the punctuation character itself) and let the body text below switch to 思源宋体.
 
-The section marker convention `§ NN — Title` works in Chinese: `§ 02 — 我们的承诺`. Keep the section sign and the numeral in JetBrains Mono / Noto Sans Mono CJK SC; the title text can switch to 思源黑体 weight 400 with 0.05em tracking to preserve the chrome quality.
+The section marker convention `§ NN — Title` works in Chinese: `§ 02 — 我们的承诺`. Keep the section sign and the numeral in JetBrains Mono / Noto Sans SC; the title text can switch to 思源黑体 weight 400 with 0.05em tracking to preserve the chrome quality.
 
 ### Known CJK Gap
 

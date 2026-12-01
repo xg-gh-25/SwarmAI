@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Sakura Chroma
+register: playful
 description: "A cassette-package editorial system on warm cream paper with a six-color primary palette and warm-brown ink. Display type runs in Big Shoulders Display (condensed industrial display sans at weight 900); body in Albert Sans; tabular and tag content in JetBrains Mono; occasional Japanese accents in Noto Sans JP. The aesthetic borrows from 1970s consumer cassette packaging, Japanese print catalogues, and lo-fi product zines: petal-cluster blob clusters, diagonal multi-color ribbon bands, 12-point starburst seals, red rectangular stamps, and tracked uppercase micro-labels. The effect is hand-curated industrial editorial — warm but disciplined, playful but tightly typeset, with the cassette as its visual metaphor."
 
 colors:
@@ -272,15 +273,73 @@ components:
     description: "Ink-bordered square checkbox used in spec-checklists and the cover footer. Checked state fills ink and centers a cream multiplication-sign glyph (not a checkmark)."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Sakura Chroma: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-paper: #F1E6CB;
+    --c-paper-dk: #E5D6B0;
+    --c-ink: #3A2516;
+    --c-red: #E5392A;
+    --c-pink: #E54489;
+    --c-orange: #F09131;
+    --c-green: #3D9F47;
+    --c-blue: #3F8BC4;
+    --c-yellow: #F0BC2A;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-paper);
+    --slide-bg: var(--c-paper);
+    --ink: var(--c-ink);
+    --ink-muted: rgba(58, 37, 22, 0.72);
+    --accent: var(--c-red);
+    --rule: rgba(58, 37, 22, 0.3);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Big Shoulders Display', 'ZCOOL XiaoWei', sans-serif;
+    --font-body: 'Albert Sans', 'LXGW WenKai', sans-serif;
+    --font-label: 'JetBrains Mono', 'LXGW WenKai', monospace;
+    /* type scale, stage px */
+    --size-display: 160px;
+    --size-title: 96px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --size-hero: 240px;
+    --weight-display: 900;
+    --weight-title: 900;
+    --weight-body: 400;
+    --leading-display: 0.86;
+    --leading-title: 0.9;
+    --leading-body: 1.5;
+    --tracking-display: -0.025em;
+    --tracking-title: -0.018em;
+    --label-transform: uppercase;
+    --label-tracking: 0.08em;
+}
+deck-stage .ribbon { height: 72px; background-image: linear-gradient(90deg, var(--c-red) 0 16.6%, var(--c-orange) 16.6% 33.3%, var(--c-yellow) 33.3% 50%, var(--c-green) 50% 66.6%, var(--c-blue) 66.6% 83.3%, var(--c-pink) 83.3% 100%); transform: skewY(-6deg); }
+deck-stage .spec { font-family: var(--font-label); font-size: var(--size-label); border-top: 2px solid var(--ink); padding-top: 12px; }
+deck-stage .num { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 900; line-height: 0.86; color: var(--accent); }
+```
 
 
 ## Overview
@@ -563,20 +622,15 @@ No `@media print` rule is defined.
 
 ### Loading
 
-```html
-<link href="https://chinese-fonts-cdn.deno.dev/packages/zcool-xiaowei/dist/ZCOOLXiaoWei-Regular/result.css" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@400;700;900&family=Albert+Sans:wght@400;500;700;900&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-<link href="https://chinese-fonts-cdn.deno.dev/packages/lxgwwenkai/dist/LXGWWenKai-Regular/result.css" rel="stylesheet">
-```
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
-Then append the CJK families to the appropriate font stacks:
-```css
-/* Display roles */
-font-family: 'Big Shoulders Display', 'ZCOOL XiaoWei', sans-serif;
-/* Body / micro roles */
-font-family: 'Albert Sans', 'LXGW WenKai', sans-serif;
-/* Mono roles (if used for CJK content) */
-font-family: 'JetBrains Mono', 'LXGW WenKai', ui-monospace, monospace;
+```html
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@400;700;900&family=Albert+Sans:wght@400;500;700;900&family=JetBrains+Mono:wght@400;500;700&family=ZCOOL+XiaoWei&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css" rel="stylesheet">
 ```
 
 ### Universal CJK Adjustments

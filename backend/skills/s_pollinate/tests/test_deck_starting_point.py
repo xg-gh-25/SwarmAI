@@ -1,0 +1,313 @@
+"""The deck starting point: one consistent path from kinds/deck.md to a design system's CSS.
+
+Reads the real documents and CSS on disk (no network, no browser):
+  - shared/html-template.md and kinds/deck.md describe the same deck: a <deck-stage> with
+    direct <section> slides, shared.css, the inlined deck-stage.js; none of the shared files
+    still carries the retired architecture (SlidePresentation, .slide.active toggling, inline
+    editing, a Phase 1 Q&A, "do not localize" fonts);
+  - viewport-base.css is a usable start of shared.css: a margin reset, the variable contract,
+    no slide show/hide;
+  - every systems/<id>/design.md has one Theme CSS block that sets the contract in stage
+    pixels at or above the craft font floors, and names only Simplified Chinese families its
+    own font links load;
+  - no system or shared document carries a hard-coded slide counter; the marker is
+    <span data-slide-counter></span>.
+The network and browser half (the links answer, the glyphs are Simplified) is
+test_deck_fonts_online.py.
+"""
+from __future__ import annotations
+
+import html.parser
+import re
+import urllib.parse
+from pathlib import Path
+
+import pytest
+import yaml
+
+SKILL = Path(__file__).resolve().parent.parent
+DECK = SKILL / "templates" / "html-deck"
+SHARED = DECK / "shared"
+SYSTEMS = sorted(p.parent.name for p in (DECK / "systems").glob("*/design.md"))
+KIND = SKILL / "kinds" / "deck.md"
+
+# The variables viewport-base.css reads and every Theme CSS sets.
+CONTRACT = ("--slide-bg", "--ink", "--ink-muted", "--accent", "--rule",
+            "--font-display", "--font-body", "--font-label",
+            "--size-display", "--size-title", "--size-subtitle", "--size-body",
+            "--size-label", "--size-caption")
+
+# The Simplified Chinese families a design system may name, and where each is loaded.
+# "google": a family of Google Fonts' chinese-simplified subset, loaded by a css2 link.
+# Otherwise: the one stylesheet URL that serves it. Each one was checked through the
+# product's renderer to draw 真 unlike 眞 (a Traditional cut draws them the same) and to
+# cover common Simplified-only characters; test_deck_fonts_online.py repeats that check.
+SC_FAMILIES = {
+    "Noto Sans SC": "google",
+    "Noto Serif SC": "google",
+    "ZCOOL XiaoWei": "google",
+    "ZCOOL KuaiLe": "google",
+    "ZCOOL QingKe HuangYou": "google",
+    "Ma Shan Zheng": "google",
+    "Long Cang": "google",
+    "Zhi Mang Xing": "google",
+    "Liu Jian Mao Cao": "google",
+    "LXGW WenKai": "https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css",
+    "Smiley Sans Oblique": "https://cdn.jsdelivr.net/npm/cn-fontsource-smiley-sans-oblique-regular@1.0.1/font.css",
+}
+# Fonts some systems name on purpose without loading them (kinds/deck.md § Fonts).
+SYSTEM_FONTS = {"MS Sans Serif", "Segoe UI", "Tahoma", "Geneva", "Verdana", "Helvetica",
+                "Helvetica Neue", "Arial", "Georgia", "Menlo", "Courier New", "Garamond"}
+GENERIC = {"serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui",
+           "ui-monospace", "ui-serif", "ui-sans-serif", "-apple-system"}
+CJK_NAME = re.compile(r"\b(SC|TC|HK|JP|KR|CJK)\b|ZCOOL|LXGW|Ma Shan Zheng|Long Cang|Zhi Mang Xing|"
+                      r"Liu Jian Mao Cao|Smiley|Yozai|WenKai")
+# Fonts that must not be used: a Traditional cut (draws 真 as 眞), a family Google Fonts
+# does not serve, a font with faces that fail to load, and CDN addresses that are gone.
+RETIRED_FONTS = ("LXGW WenKai TC", "LXGW+WenKai+TC", "Noto Sans Mono CJK", "Yozai",
+                 "chinese-fonts-cdn.deno.dev", "cn-fontsource-lxgw-wen-kai-regular",
+                 "cn-fontsource-smiley-sans-oblique/font.min.css")
+COUNTER = re.compile(r"NN ?/ ?NN|\b0\d ?/ ?\d\d\b")
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _fenced(text: str, lang: str) -> list:
+    return re.findall(rf"^```{lang}\n(.*?)\n```", text, re.M | re.S)
+
+
+def _theme_blocks(text: str) -> list:
+    return re.findall(r"^## Theme CSS\s*\n+```css\n(.*?)\n```", text, re.M | re.S)
+
+
+def _root_vars(css: str) -> dict:
+    m = re.search(r":root\s*\{(.*?)\}", css, re.S)
+    return dict(re.findall(r"(--[a-z0-9-]+)\s*:\s*([^;]+);", m.group(1))) if m else {}
+
+
+def _stacks(css: str) -> list:
+    """Every font-family list of a block: the --font-* variables and font-family declarations."""
+    out = []
+    for m in re.finditer(r"(?:--font-[a-z-]+|font-family)\s*:\s*([^;]+);", css):
+        fams = [f.strip().strip("'\"") for f in m.group(1).split(",")]
+        if not any(f.startswith("var(") for f in fams):
+            out.append(fams)
+        else:
+            out.append([f for f in fams if not f.startswith("var(")])
+    return out
+
+
+def _loading_links(text: str) -> list:
+    sec = text[text.index("### Loading"):]
+    block = _fenced(sec, "html")[0]
+    return [u for u in re.findall(r'<link href="(https://[^"]+)" rel="stylesheet">', block)]
+
+
+def _google_families(links: list) -> set:
+    fams = set()
+    for url in links:
+        if url.startswith("https://fonts.googleapis.com/css2?"):
+            for part in urllib.parse.urlsplit(url).query.split("&"):
+                if part.startswith("family="):
+                    fams.add(urllib.parse.unquote_plus(part[len("family="):].split(":")[0]))
+    return fams
+
+
+def _px(value: str) -> float:
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)px\s*", value)
+    assert m, f"not a stage px size: {value!r}"
+    return float(m.group(1))
+
+
+def _design(slug: str) -> str:
+    return _read(DECK / "systems" / slug / "design.md")
+
+
+# ---------- R1: the template and the kind page describe one deck ----------
+
+class _Sections(html.parser.HTMLParser):
+    """Each <section>: its parent tag and attributes; the <deck-stage> attributes."""
+
+    def __init__(self):
+        super().__init__()
+        self.stack, self.sections, self.stages, self.scripts = [], [], [], []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "section":
+            self.sections.append((self.stack[-1] if self.stack else None, a))
+        if tag == "deck-stage":
+            self.stages.append(a)
+        if tag == "script":
+            self.scripts.append(a)
+        if tag not in ("meta", "link", "br", "img"):
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        while self.stack:
+            if self.stack.pop() == tag:
+                break
+
+
+def _template_html() -> str:
+    blocks = _fenced(_read(SHARED / "html-template.md"), "html")
+    assert len(blocks) == 1, "html-template.md must show exactly one deck.html"
+    return blocks[0]
+
+
+def test_template_matches_kind_page():
+    kind = _read(KIND)
+    tpl = _template_html()
+    # the kind page sends the agent to this template and names the same stage element
+    assert "templates/html-deck/shared/html-template.md" in kind
+    stage = re.search(r'<deck-stage width="(\d+)" height="(\d+)">', kind)
+    assert stage, "kinds/deck.md no longer names the deck stage"
+    p = _Sections()
+    p.feed(tpl)
+    assert p.stages == [{"width": stage.group(1), "height": stage.group(2)}], p.stages
+    assert len(p.sections) >= 2
+    for parent, attrs in p.sections:
+        assert parent == "deck-stage", f"a template slide is not a direct child of deck-stage: {attrs}"
+        assert re.fullmatch(r"s-[0-9a-f]{4,8}", attrs.get("data-slide-id", "")), attrs
+        assert attrs.get("data-label"), attrs
+    ids = [a["data-slide-id"] for _, a in p.sections]
+    assert len(ids) == len(set(ids))
+    # shared.css as work.py's skeleton links it; the runtime inlined, not loaded
+    skeleton = re.search(r"<link rel=\"stylesheet\" href=\"shared\.css\">", _read(SKILL / "scripts" / "work.py"))
+    assert skeleton, "work.py's deck skeleton no longer links shared.css"
+    assert skeleton.group(0) in tpl
+    assert p.scripts == [{}], "deck-stage.js must be inlined in one <script> with no src"
+    assert "data-layout=" in tpl and "data-nowrap" in tpl
+
+
+RETIRED_ARCH = ("SlidePresentation", ".slide.active", "slide.visible", 'class="deck-stage"',
+                "Inline Editing", "inline editing", "Phase 1", "Do NOT localize", "localStorage",
+                "IntersectionObserver", "scroll-snap", "classList.toggle('active'")
+
+
+@pytest.mark.parametrize("name", ["html-template.md", "viewport-base.css", "animation-patterns.md"])
+def test_shared_files_carry_no_retired_architecture(name):
+    text = _read(SHARED / name)
+    found = [p for p in RETIRED_ARCH if p in text]
+    assert not found, f"shared/{name} still describes the retired deck architecture: {found}"
+
+
+def test_viewport_base_is_the_start_of_shared_css():
+    css = _read(SHARED / "viewport-base.css")
+    code = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    reset = re.search(r"\*\s*,\s*\*::before\s*,\s*\*::after\s*\{([^}]*)\}", code)
+    assert reset and re.search(r"margin:\s*0", reset.group(1)), "no margin reset on every element"
+    assert not re.search(r"\.slide\b|\.active\b|visibility:\s*hidden|display:\s*none", code), \
+        "viewport-base.css shows or hides slides (the deck stage does that)"
+    assert not re.search(r"\d(?:vw|vh)\b|clamp\(", code), "stage CSS must use stage px"
+    assert "deck-stage > section" in code
+    defined = _root_vars(code)
+    missing = [v for v in CONTRACT if v not in defined]
+    assert not missing, f"viewport-base.css does not define {missing}"
+    for name in ("animation-patterns.md",):
+        assert "data-deck-active" in _read(SHARED / name)
+
+
+def test_kind_page_promises_what_design_md_holds():
+    kind = _read(KIND)
+    para = kind[kind.index("## Pick a design system"):kind.index("1. Map the brief")]
+    assert "Theme CSS" in para and "§ Loading" in para
+    assert "font link, theme CSS and layouts" not in kind
+    for slug in SYSTEMS:
+        text = _design(slug)
+        assert len(_theme_blocks(text)) == 1 and "### Loading" in text, slug
+
+
+# ---------- R2: every system has a usable Theme CSS block ----------
+
+@pytest.mark.parametrize("slug", SYSTEMS)
+def test_every_system_has_theme_css(slug):
+    text = _design(slug)
+    blocks = _theme_blocks(text)
+    assert len(blocks) == 1, f"{slug}: expected one '## Theme CSS' css block, found {len(blocks)}"
+    css = blocks[0]
+    code = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    v = _root_vars(code)
+    missing = [k for k in CONTRACT if k not in v]
+    assert not missing, f"{slug}: Theme CSS does not set {missing}"
+    assert not re.search(r"\d(?:vw|vh)\b|clamp\(|\d\s*rem\b", code), f"{slug}: viewport units in the Theme CSS"
+    assert not re.search(r"visibility:\s*hidden|\.active\b|\.slide\b|display:\s*none", code), \
+        f"{slug}: the Theme CSS shows or hides slides"
+    s = {k: _px(v[f"--size-{k}"]) for k in ("display", "title", "subtitle", "body", "label", "caption")}
+    # the craft font floors (craft_checks DEFAULTS font_canvas_ratio / font_anchor_ratio)
+    assert s["body"] >= 28, f"{slug}: body {s['body']}px"
+    assert s["label"] >= 20 and s["caption"] >= 20, f"{slug}: label/caption {s}"
+    assert s["subtitle"] >= 0.2 * s["display"], f"{slug}: subtitle under 1/5 of the display size"
+    assert min(s["label"], s["caption"]) >= 0.15 * s["display"], f"{slug}: label under 0.15 of the display size"
+    assert s["body"] >= 0.2 * s["title"], f"{slug}: body under 1/5 of the title size"
+    # every variable the block uses is defined (here or in viewport-base.css)
+    base = _root_vars(re.sub(r"/\*.*?\*/", "", _read(SHARED / "viewport-base.css"), flags=re.S))
+    defined = set(v) | set(base) | set(re.findall(r"(--[a-z0-9-]+)\s*:", code))
+    used = set(re.findall(r"var\((--[a-z0-9-]+)", code))
+    assert not (used - defined), f"{slug}: Theme CSS uses undefined variables {sorted(used - defined)}"
+    # the palette tokens are CSS variables
+    fm = yaml.safe_load(text.split("\n---", 1)[0].lstrip("-\n"))
+    for name in (fm.get("colors") or {}):
+        assert f"--c-{name}" in v, f"{slug}: colour token {name} has no --c-{name}"
+
+
+# ---------- R3: Chinese families are Simplified and loaded by the system's own links ----------
+
+@pytest.mark.parametrize("slug", SYSTEMS)
+def test_cjk_families_are_simplified_and_linked(slug):
+    text = _design(slug)
+    css = _theme_blocks(text)[0]
+    links = _loading_links(text)
+    google = _google_families(links)
+    assert any(u.startswith("https://fonts.googleapis.com/css2?") for u in links), slug
+    for fams in _stacks(css):
+        named = [f for f in fams if f not in GENERIC]
+        first_generic = next((i for i, f in enumerate(fams) if f in GENERIC), len(fams))
+        for i, fam in enumerate(fams):
+            if fam in GENERIC:
+                continue
+            if fam in SC_FAMILIES or CJK_NAME.search(fam):
+                assert fam in SC_FAMILIES, f"{slug}: {fam!r} is not a listed Simplified Chinese family"
+                where = SC_FAMILIES[fam]
+                assert (fam in google) if where == "google" else (where in links), \
+                    f"{slug}: {fam!r} is named but its font link is missing from § Loading"
+                assert i < first_generic, f"{slug}: {fam!r} comes after a generic family in {fams}"
+            elif fam not in SYSTEM_FONTS:
+                assert fam in google, f"{slug}: {fam!r} is named but not in the Google Fonts link"
+        if named:
+            assert named[0] in google or named[0] in SYSTEM_FONTS or named[0] in SC_FAMILIES, (slug, fams)
+    # every link is https; a jsDelivr npm package is pinned to an exact version (an
+    # unpinned one can change under the font cache, which is keyed by URL)
+    for url in links:
+        assert url.startswith("https://"), url
+        m = re.match(r"https://cdn\.jsdelivr\.net/npm/([^/]+)/", url)
+        if m:
+            assert re.search(r"@\d+\.\d+\.\d+$", m.group(1)), f"{slug}: unpinned package in {url}"
+
+
+@pytest.mark.parametrize("slug", SYSTEMS)
+def test_no_traditional_or_unserved_cjk_fonts(slug):
+    text = _design(slug)
+    found = [f for f in RETIRED_FONTS if f in text]
+    assert not found, f"{slug}: design.md still names {found}"
+
+
+# ---------- R5: slide numbers are a marker the deck runtime fills ----------
+
+@pytest.mark.parametrize("path", [f"systems/{s}/design.md" for s in SYSTEMS]
+                         + ["shared/html-template.md", "shared/viewport-base.css", "shared/animation-patterns.md"])
+def test_no_hard_coded_counters(path):
+    text = _read(DECK / path)
+    hits = [m.group(0) for m in COUNTER.finditer(text)]
+    assert not hits, f"{path}: hard-coded slide counter {hits}"
+    assert not re.search(r"<span data-slide-counter>[^<]", text), f"{path}: a counter marker holds a number"
+
+
+def test_counter_marker_is_the_documented_convention():
+    tpl = _read(SHARED / "html-template.md")
+    assert "<span data-slide-counter></span>" in tpl
+    assert "[data-slide-counter]" in _read(SHARED / "viewport-base.css")
+    for slug in SYSTEMS:
+        assert "<span data-slide-counter></span>" in _design(slug), slug

@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Neo-Grid Bold
+register: expressive
 description: A heavy editorial poster system built on a strict 12-column × 8-row block grid with neon-yellow accents on putty-ecru. Space Grotesk at weight 700 in strict uppercase carries every display moment; JetBrains Mono carries every label and metadata tag. Each slide reads as a magazine spread divided into colored panels — paper-ecru, ink-black, and electric lemon-yellow trading roles across cells. The aesthetic borrows from contemporary editorial print, brutalist annual reports, and the populist-poster end of design week showcases.
 
 colors:
@@ -152,7 +153,7 @@ components:
     fontFamily: "JetBrains Mono, monospace"
     fontSize: 24px
     letterSpacing: 0.04em
-    description: "Bottom-left page-number tag in the format '01 / 12'. Three variants: default (paper bg), .invert (ink bg), .lemon (yellow bg)."
+    description: "Bottom-left page-number tag as the `<span data-slide-counter></span>` marker (the deck runtime fills in number / total). Three variants: default (paper bg), .invert (ink bg), .lemon (yellow bg)."
   corner-mark:
     position: "absolute; top: 22px; right: 22px"
     width: 36px
@@ -225,15 +226,75 @@ components:
     opacity: 0.85
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Neo-Grid Bold: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-paper: #F5F4EF;
+    --c-bg: #ECECE8;
+    --c-ink: #0A0A0A;
+    --c-accent-lemon: #E6FF3D;
+    --c-muted: #8A8A85;
+    --c-stage-bg: #1A1A1A;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-stage-bg);
+    --slide-bg: var(--c-paper);
+    --ink: var(--c-ink);
+    --ink-muted: var(--c-muted);
+    --accent: var(--c-accent-lemon);
+    --accent-ink: var(--c-ink);
+    --rule: var(--c-ink);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Space Grotesk', 'Noto Sans SC', sans-serif;
+    --font-body: 'Space Grotesk', 'Noto Sans SC', sans-serif;
+    --font-label: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    /* type scale, stage px */
+    --size-display: 132px;
+    --size-title: 88px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --size-hero: 240px;
+    --weight-display: 700;
+    --weight-title: 700;
+    --weight-body: 400;
+    --leading-display: 0.92;
+    --leading-title: 0.95;
+    --leading-body: 1.35;
+    --tracking-display: -0.02em;
+    --tracking-title: -0.015em;
+    --label-transform: uppercase;
+    --label-tracking: 0.08em;
+}
+deck-stage h1, deck-stage h2 { text-transform: uppercase; }
+:root:lang(zh) { --weight-display: 900; --weight-title: 900; }
+deck-stage .eyebrow { align-self: flex-start; padding: 6px 14px; background-color: var(--accent); }
+deck-stage .panel { padding: 36px; border: 2px solid var(--ink); }
+deck-stage .panel.ink { background-color: var(--ink); color: var(--c-paper); }
+deck-stage .stat { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 700; line-height: 0.85; letter-spacing: -0.04em; }
+deck-stage [data-slide-counter] { padding: 6px 14px; background-color: var(--c-bg); color: var(--ink); letter-spacing: 0.04em; }
+```
 
 
 ## Overview
@@ -309,7 +370,7 @@ A second inline mixing rule: **the `<mark>` element wraps words inside a Space G
 | `{typography.body}` | 28px | Space Grotesk | 400 | Body paragraph inside a feature card |
 | `{typography.label}` | 24px | JetBrains Mono | 400 | Standard mono label or kicker |
 | `{typography.body-sm}` | 22px | Space Grotesk | 400 | Compact body inside dense cards |
-| `{typography.pagenum}` | 24px | JetBrains Mono | 400 | Page-number tag (e.g. "01 / 12") |
+| `{typography.pagenum}` | 24px | JetBrains Mono | 400 | Page-number tag (the `<span data-slide-counter></span>` marker) |
 | `{typography.label-sm}` | 16px | JetBrains Mono | 400 | Secondary metadata label, copyright text |
 | `{typography.label-xs}` | 14px | JetBrains Mono | 400 | Axis labels, table header text, fine print |
 
@@ -335,7 +396,7 @@ These treatments are **non-optional whenever the corresponding element type is u
 - **The `<mark>` element inside a headline always uses `{colors.accent-lemon}` background with `{colors.ink}` text and 0 6px padding.** The yellow highlighter swatch is the system's headline emphasis signal.
 - **The `<em>` element inside a headline switches to `{colors.accent-lemon}` color and stays upright (font-style: normal).** Italic letterforms are not used.
 - **Negative letter-spacing scales with size**: smaller headlines use -0.005em to -0.015em; larger displays use -0.02 to -0.05em. The tighter the tracking, the more compressed and brutalist the headline reads — at 320px size, -0.05em is correct.
-- **Page numbers are always JetBrains Mono at 24px with 0.04em tracking** in the format `01 / 12` with a single padded zero and slash separator.
+- **Page numbers are always JetBrains Mono at 24px with 0.04em tracking** as the `<span data-slide-counter></span>` marker (the deck runtime fills in number / total).
 
 ### Typography Principles
 
@@ -369,7 +430,7 @@ These are not rigid tokens — they're a practical scale. Choose the padding tha
 
 ### Persistent Chrome
 
-Every slide carries a `{components.pagenum}` tag bottom-left in the format `01 / 12`. Three variants:
+Every slide carries a `{components.pagenum}` tag bottom-left as the `<span data-slide-counter></span>` marker (the deck runtime fills in number / total). Three variants:
 - Default: paper background, ink text.
 - `.invert`: ink background, paper text.
 - `.lemon`: yellow background, ink text.
@@ -424,7 +485,7 @@ No other border weights exist. There are no muted-color borders, no dashed borde
 
 **Highlight mark (`{components.highlight-mark}`)** — A neon-yellow swatch wrapping one or more words inside a headline via the `<mark>` element. The system's headline emphasis mechanism. Padding is `0 6px` (or `0 8px` at larger sizes).
 
-**Page number (`{components.pagenum}`)** — Bottom-left position-tag in the format `01 / 12` with a colored background. The three background variants (paper, ink, lemon) let the page number adapt to whichever color is most visible against the active slide's dominant panels.
+**Page number (`{components.pagenum}`)** — Bottom-left position-tag as the `<span data-slide-counter></span>` marker (the deck runtime fills in number / total) with a colored background. The three background variants (paper, ink, lemon) let the page number adapt to whichever color is most visible against the active slide's dominant panels.
 
 **Photo region** — A cell classed `.photo` with a deep-black background (#111) containing a `.ph` child that renders a stylized B&W noise texture (radial + diagonal stripes). A small mono tag inside the cell labels the region (e.g., "PORTRAIT / B&W"). Used as a placeholder until real photography arrives.
 
@@ -471,24 +532,18 @@ This means: every typographic and layout decision in the system is made at 1920�
 - Keyboard navigation, touch swipe, and mouse wheel are handled by the stage component, not by inline scripts.
 - The slide canvas is constant 1920×1080 regardless of browser viewport; the stage proportionally scales it.
 
-### Frontend Slides Integration Note
+### Fixed-Stage Note
 
-When using this design system inside the `frontend-slides` skill, preserve the
-fixed 1920×1080 canvas model. Do not translate the 12-column × 8-row grid,
-fixed typography, and fixed spacing into independent viewport-responsive
-`clamp()` values. That breaks the relationship between panel size and type
-scale, especially with CJK text, and can create clipping even when the original
-template would have scaled cleanly.
+On the deck stage, keep the fixed 1920×1080 model. Do not translate the 12-column × 8-row
+grid, fixed typography and fixed spacing into viewport-responsive `clamp()` values: that breaks
+the relationship between panel size and type scale, especially with CJK text, and can clip text
+the original template would have scaled cleanly.
 
-The safe single-file implementation is:
-
-1. Render each slide as a 1920×1080 `.stage`.
-2. Scale that stage proportionally to fit the current viewport.
-3. Keep the internal `.frame` grid at `inset: 40px`, `12` columns, `8` rows,
-   and `12px` gaps.
-4. Fit content at the 1920×1080 design size first, then scale the whole stage.
-5. Verify both text overflow and panel overlap in the rendered browser. A
-   `scrollHeight` check can pass while one grid panel visually covers another.
+1. Each slide is a 1920×1080 `<section>` on the `<deck-stage>`, which scales it to the window.
+2. Keep the internal `.frame` grid at `inset: 40px`, `12` columns, `8` rows, and `12px` gaps.
+3. Fit content at the 1920×1080 design size; the cut's overflow and overlap checks then hold
+   at any window size. A `scrollHeight` check can pass while one grid panel visually covers
+   another, so read the rendered slides too.
 
 ### Print Behavior
 The template uses the deck-stage component for rendering. Print export depends on the component's print handling, which may render slide-per-page or capture the active slide only.
@@ -508,6 +563,10 @@ The template uses the deck-stage component for rendering. Print export depends o
 Strategy A — single `font-family` stack with Latin-first fallback. Update each token's `fontFamily` from `"Space Grotesk, Helvetica Neue, Helvetica, Arial, sans-serif"` to `"Space Grotesk, Noto Sans SC, Helvetica Neue, Helvetica, Arial, sans-serif"`. Latin glyphs render in Space Grotesk 700; CJK characters fall through to Noto Sans SC 900 automatically. Mixed strings like `THE CLAUDE 模型` render correctly inline.
 
 ### Loading
+
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -531,7 +590,7 @@ Neo-Grid Bold is heavy uppercase Space Grotesk 700 with negative letter-spacing 
 
 The `<mark>` neon-yellow swatch highlighting one word inside a headline is a perfect transfer to Chinese — wrap one CJK character or one phrase in `<mark>` and the lemon swatch reads the same. **Keep the highlighter mechanism as the system's primary headline emphasis in CJK.** The `<em>` color switch (yellow inline) also transfers cleanly.
 
-JetBrains Mono uppercase labels (page numbers in `01 / 12` format) are pure Latin / numeric — keep them in JetBrains Mono. Don't try to render Chinese in monospace; CJK glyphs are already monospaced by design and forcing JetBrains Mono produces missing glyphs. For mixed mono labels containing CJK, fall through to Noto Sans SC 400 at the same size.
+JetBrains Mono uppercase labels (page numbers, the `<span data-slide-counter></span>` marker) are pure Latin / numeric — keep them in JetBrains Mono. Don't try to render Chinese in monospace; CJK glyphs are already monospaced by design and forcing JetBrains Mono produces missing glyphs. For mixed mono labels containing CJK, fall through to Noto Sans SC 400 at the same size.
 
 Section numerals (320px Space Grotesk 700) and stat numerals (156–240px) are pure digits — they transfer unchanged. The neon-yellow accent panel system is script-agnostic; the brutalist poster aesthetic survives the script switch as long as the weight stays at 900.
 

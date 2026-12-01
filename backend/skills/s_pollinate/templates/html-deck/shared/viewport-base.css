@@ -1,133 +1,186 @@
-/* ===========================================
-   FIXED 16:9 STAGE: MANDATORY BASE STYLES
-   Include this ENTIRE file in every presentation.
-   Slides are authored at 1920×1080 and scaled as a whole.
-   =========================================== */
+/* ===========================================================================
+   Deck base: the first part of every deck's src/shared.css.
 
-/* 1. Lock the browser viewport */
-html,
-body {
+   src/shared.css = this file, whole
+                  + the picked design system's Theme CSS block (systems/<id>/design.md)
+                  + the deck's own slide CSS.
+
+   The slides are the direct <section> children of <deck-stage width="1920"
+   height="1080">. The deck stage (shared/deck-stage.js) scales them, shows one at
+   a time and prints one per page; nothing here shows or hides a slide. Every size
+   is in stage pixels: the stage is scaled as a whole, so vw, vh and clamp() would
+   follow the browser window, not the slide.
+
+   The variables below are the contract between this file and every Theme CSS
+   block: a theme sets them (and its own --c-* palette tokens); the base styles
+   read them. The values here are only defaults.
+   =========================================================================== */
+
+:root {
+    /* Colours */
+    --stage-bg: #111;           /* around the stage, when the window is not 16:9 */
+    --slide-bg: #fff;           /* the slide surface */
+    --ink: #111;                /* headlines and body text */
+    --ink-muted: #555;          /* secondary text, captions, the slide counter */
+    --accent: #1e2bfa;          /* the system's signature colour */
+                                /* --accent-ink (optional): the accent for text, when
+                                   --accent is too light to read on the slide */
+    --rule: rgba(0, 0, 0, 0.18);/* hairlines and borders */
+
+    /* Fonts: Latin family first, then the Simplified Chinese family, then a
+       generic. Chromium draws Latin with the first family that has the glyph and
+       falls through to the CJK family for Chinese. */
+    --font-display: system-ui, sans-serif;
+    --font-body: system-ui, sans-serif;
+    --font-label: var(--font-body);
+
+    /* Type scale (stage px). Keep body >= 28, labels and captions >= 20, a
+       subtitle >= 1/5 and a label >= 0.15 of the display size: the craft check's
+       font floor measures each text against the slide's largest title. */
+    --size-display: 144px;      /* cover and section titles (h1) */
+    --size-title: 80px;         /* the title of a content slide (h2) */
+    --size-subtitle: 44px;      /* subtitles, card titles (h3) */
+    --size-body: 30px;          /* paragraphs and lists */
+    --size-label: 24px;         /* eyebrows, tags, kickers */
+    --size-caption: 24px;       /* sources, footers, the slide counter */
+
+    --weight-display: 700;
+    --weight-title: 700;
+    --weight-body: 400;
+    --leading-display: 1.0;
+    --leading-title: 1.1;
+    --leading-body: 1.5;
+    --tracking-display: 0;
+    --tracking-title: 0;
+    --label-transform: none;
+    --label-tracking: 0;
+
+    /* Space (stage px) */
+    --pad-x: 120px;
+    --pad-y: 96px;
+    --gap: 32px;
+}
+
+/* Chinese, Japanese and Korean have no case and crowd at Latin tracking and
+   leading: drop case and tracking and open the body leading for a CJK deck
+   (<html lang="zh-CN">). This rule outranks a theme's :root, so it holds after it. */
+:root:lang(zh), :root:lang(ja), :root:lang(ko) {
+    --leading-body: 1.75;
+    --tracking-display: 0;
+    --tracking-title: 0;
+    --label-transform: none;
+    --label-tracking: 0;
+}
+
+/* 1. Reset. Without it the browser's default margins on h1-h3, p and ul spread
+      every block of a slide apart. */
+*, *::before, *::after {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+html, body {
     width: 100%;
     height: 100%;
-    margin: 0;
     overflow: hidden;
-    background: var(--stage-bg, #000);
+    background-color: var(--stage-bg);
 }
 
-/* 2. Full-window deck viewport */
-.deck-viewport {
-    position: fixed;
-    inset: 0;
-    overflow: hidden;
-    background: var(--stage-bg, #000);
+deck-stage {
+    background-color: var(--stage-bg);
 }
 
-/* 3. Fixed 16:9 design canvas.
-   JavaScript sets transform: translate(...) scale(...). */
-.deck-stage {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 1920px;
-    height: 1080px;
-    overflow: hidden;
-    transform-origin: 0 0;
-    background: var(--slide-bg, #fff);
+/* 2. A slide. The deck stage positions it at 0,0 and sizes it 1920x1080. */
+deck-stage > section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+    padding: var(--pad-y) var(--pad-x);
+    background-color: var(--slide-bg);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: var(--size-body);
+    font-weight: var(--weight-body);
+    line-height: var(--leading-body);
 }
 
-/* 4. Slides stack inside the fixed stage.
-   Content must be laid out at 1920×1080, not reflowed per device. */
-.slide {
-    position: absolute;
-    inset: 0;
-    width: 1920px;
-    height: 1080px;
-    overflow: hidden;
-    display: block;
-    visibility: hidden;
-    opacity: 0;
-    pointer-events: none;
-    background: var(--slide-bg, #fff);
+/* 3. Text. A slide's own CSS overrides any of these inside its section. */
+deck-stage h1 {
+    font-family: var(--font-display);
+    font-size: var(--size-display);
+    font-weight: var(--weight-display);
+    line-height: var(--leading-display);
+    letter-spacing: var(--tracking-display);
 }
 
-.slide.active,
-.slide.visible {
-    visibility: visible;
-    opacity: 1;
-    pointer-events: auto;
-    z-index: 1;
+deck-stage h2 {
+    font-family: var(--font-display);
+    font-size: var(--size-title);
+    font-weight: var(--weight-title);
+    line-height: var(--leading-title);
+    letter-spacing: var(--tracking-title);
 }
 
-/* 5. Keep media inside authored slide bounds */
-img,
-video,
-canvas,
-svg {
+deck-stage h3 {
+    font-family: var(--font-display);
+    font-size: var(--size-subtitle);
+    font-weight: var(--weight-title);
+    line-height: var(--leading-title);
+}
+
+deck-stage :is(h1, h2, h3):is(:lang(zh), :lang(ja), :lang(ko)) {
+    line-height: max(var(--leading-title), 1.25);
+}
+
+deck-stage p, deck-stage li {
+    font-size: var(--size-body);
+    line-height: var(--leading-body);
+}
+
+deck-stage ul, deck-stage ol {
+    padding-left: 1.2em;
+}
+
+deck-stage .subtitle {
+    font-size: var(--size-subtitle);
+    color: var(--ink-muted);
+}
+
+deck-stage .label, deck-stage .eyebrow {
+    font-family: var(--font-label);
+    font-size: var(--size-label);
+    text-transform: var(--label-transform);
+    letter-spacing: var(--label-tracking);
+    color: var(--accent-ink, var(--accent));
+}
+
+deck-stage .caption, deck-stage figcaption, deck-stage small {
+    font-family: var(--font-label);
+    font-size: var(--size-caption);
+    color: var(--ink-muted);
+}
+
+/* 4. The slide counter. Write the marker <span data-slide-counter></span> with no
+      number in it; the deck runtime fills in the slide's number and the total when
+      the deck is rendered, so adding a slide never changes another slide's source. */
+deck-stage [data-slide-counter] {
+    font-family: var(--font-label);
+    font-size: var(--size-caption);
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+/* 5. Keep media inside the slide */
+deck-stage img, deck-stage video, deck-stage canvas, deck-stage svg {
     max-width: 100%;
     max-height: 100%;
 }
 
-/* 6. Presentation chrome stays outside the slide design system */
-.deck-controls {
-    position: fixed;
-    left: 50%;
-    bottom: 22px;
-    transform: translateX(-50%);
-    z-index: 1000;
-}
-
-/* 7. Print one fixed-size slide per page */
-@media print {
-    html,
-    body {
-        width: 1920px;
-        height: auto;
-        overflow: visible;
-        background: #fff;
-    }
-
-    .deck-viewport {
-        position: static;
-        overflow: visible;
-        background: #fff;
-    }
-
-    .deck-stage {
-        position: static;
-        width: auto;
-        height: auto;
-        transform: none !important;
-        background: none;
-    }
-
-    .slide {
-        position: relative;
-        display: block !important;
-        visibility: visible !important;
-        opacity: 1 !important;
-        pointer-events: auto !important;
-        width: 1920px;
-        height: 1080px;
-        break-after: page;
-        page-break-after: always;
-    }
-
-    .slide:last-child {
-        break-after: auto;
-        page-break-after: auto;
-    }
-
-    .deck-controls {
-        display: none !important;
-    }
-}
-
-/* 8. Reduced motion */
+/* 6. Reduced motion */
 @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
+    *, *::before, *::after {
         animation-duration: 0.01ms !important;
-        transition-duration: 0.2s !important;
+        transition-duration: 0.01ms !important;
     }
 }

@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Bold Poster
+register: expressive
 description: "A populist editorial poster system that mashes vintage Italian sports-magazine display lettering with classical serif body and tight monospace metadata. The display face is Shrikhand — a heavy slab/script hybrid with playful italic personality — rendered at poster scale (often 200-320px) and routinely tilted off-axis. Body runs Libre Baskerville for a literary editorial register; Space Grotesk handles tiny uppercase labels and chrome. The palette is uncompromising: white canvas, deep brown-black ink (#1C1410), single saturated tomato red (#D8000F), and a warm off-white (#F5F2EF) for alternating panels. Borders are bold 1.5-3px ink rules; the only shadow is a single stacked offset behind red display text. The aesthetic is loud, confident, and unmistakably print-poster — closer to a 1970s European brand annual report or a wine merchant's catalogue than a contemporary slide deck."
 
 colors:
@@ -254,7 +255,7 @@ components:
     fontFamily: "'Space Grotesk', sans-serif"
     fontSize: 11px
     letterSpacing: 2px
-    description: "Persistent slide counter NN / NN at 50% opacity in Space Grotesk uppercase."
+    description: "Persistent slide counter number / total (`<span data-slide-counter></span>`) at 50% opacity in Space Grotesk uppercase."
   hint-pill:
     position: "fixed, bottom 18px center"
     background: "{colors.light}"
@@ -322,15 +323,70 @@ components:
     description: "A three-line stacked title where each line is a Shrikhand display element at a slightly different size. Two of the three lines carry rotation transforms (-4deg, +2deg) and one is set in red. The composition is the system's signature opener."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Bold Poster: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-bg: #FFFFFF;
+    --c-dark: #1C1410;
+    --c-red: #D8000F;
+    --c-light: #F5F2EF;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-bg);
+    --slide-bg: var(--c-bg);
+    --ink: var(--c-dark);
+    --ink-muted: rgba(28, 20, 16, 0.68);
+    --accent: var(--c-red);
+    --rule: var(--c-dark);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Shrikhand', 'Noto Serif SC', serif;
+    --font-body: 'Libre Baskerville', 'Noto Serif SC', serif;
+    --font-label: 'Space Grotesk', 'Noto Sans SC', sans-serif;
+    /* type scale, stage px */
+    --size-display: 160px;
+    --size-title: 88px;
+    --size-subtitle: 40px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --size-hero: 260px;
+    --weight-display: 400;
+    --weight-title: 400;
+    --weight-body: 400;
+    --leading-display: 0.9;
+    --leading-title: 1.05;
+    --leading-body: 1.55;
+    --tracking-display: 0;
+    --tracking-title: 0;
+    --label-transform: uppercase;
+    --label-tracking: 0.12em;
+}
+deck-stage h1 { color: var(--accent); }
+:root:lang(zh) { --weight-display: 900; --weight-title: 900; }
+deck-stage > section.red { background-color: var(--accent); color: var(--c-bg); --ink: var(--c-bg); --ink-muted: rgba(255, 255, 255, 0.8); --accent: var(--c-bg); }
+deck-stage .cell { padding: 28px; border: 2px solid var(--ink); }
+deck-stage .rule-left { padding-left: 24px; border-left: 4px solid var(--accent); }
+```
 
 
 ## Overview
@@ -489,7 +545,7 @@ The system targets `100vw × 100vh` per slide. Slides are absolutely positioned 
 ### Persistent Chrome
 Three elements appear on every slide:
 - **Progress bar** at the bottom edge — a 5px thick `{colors.red}` strip that grows in width with slide index. The thickest, most visible piece of chrome; it functions as both progress indicator and bottom-edge poster trim.
-- **Slide counter** at bottom-right (`bottom: 18px right: 24px`) — Space Grotesk weight 600 uppercase NN / NN at 50% opacity.
+- **Slide counter** at bottom-right (`bottom: 18px right: 24px`) — Space Grotesk weight 600 uppercase number / total (`<span data-slide-counter></span>`) at 50% opacity.
 - **Hint pill** at bottom-center — Space Grotesk uppercase text in an off-white pill, opacity 0 by default, fading to 50% on `body:hover`.
 
 ### Surface Variations
@@ -656,7 +712,9 @@ When using this template for Chinese (or other CJK) content, swap the Latin type
 
 ### Loading
 
-Add to the template's `<head>`:
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">

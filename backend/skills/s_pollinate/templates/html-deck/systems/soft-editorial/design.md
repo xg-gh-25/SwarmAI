@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Soft Editorial
+register: editorial
 description: A warm magazine spread aesthetic — the kind of layout a small print quarterly with field-notes pretensions would commission. Cormorant Garamond carries every headline and ornamental moment with mixed roman and italic; Work Sans recedes into supporting body. The palette is cream paper with a quartet of pastel candy accents (dusty pink, chartreuse lemon, soft peach blush, sage green, lilac) used as colored card backgrounds. Generous rounded cards (24–36px radius) float on translucent white over the cream field. The mood is editorial calm with a sprinkling of riso-print color — closer to a literary research notebook than a corporate deck.
 
 colors:
@@ -267,15 +268,82 @@ components:
     description: "Two-column italic serif footer running across the bottom — date left, publication name right."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Soft Editorial: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-paper: #F2EEDF;
+    --c-paper-2: #ECE6D2;
+    --c-ink: #2A241B;
+    --c-ink-soft: #5C5345;
+    --c-pink: #E1A4C2;
+    --c-lemon: #D6DD63;
+    --c-blush: #E8C9B6;
+    --c-sage: #B7C7A8;
+    --c-lilac: #C9BEDC;
+    --c-card-fill: rgba(255,255,255,0.55);
+    --c-rule-soft: rgba(42,36,27,0.18);
+    --c-rule-medium: rgba(42,36,27,0.35);
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-paper);
+    --slide-bg: var(--c-paper);
+    --ink: var(--c-ink);
+    --ink-muted: var(--c-ink-soft);
+    --accent: var(--c-pink);
+    --accent-ink: var(--c-ink-soft);
+    --rule: var(--c-rule-soft);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Cormorant Garamond', 'LXGW WenKai', serif;
+    --font-body: 'Work Sans', 'Noto Serif SC', sans-serif;
+    --font-label: 'Work Sans', 'Noto Serif SC', sans-serif;
+    /* type scale, stage px */
+    --size-display: 168px;
+    --size-title: 96px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 26px;
+    --size-caption: 26px;
+    --size-hero: 320px;
+    --weight-display: 500;
+    --weight-title: 500;
+    --weight-body: 400;
+    --leading-display: 0.95;
+    --leading-title: 1.0;
+    --leading-body: 1.55;
+    --tracking-display: -0.02em;
+    --tracking-title: -0.01em;
+    --label-transform: uppercase;
+    --label-tracking: 0.14em;
+}
+deck-stage .eyebrow { font-weight: 500; }
+deck-stage .kicker { font-family: var(--font-display); font-style: italic; font-size: 40px; color: var(--c-ink-soft); }
+deck-stage .card { padding: 40px; border-radius: 4px; background-color: var(--c-card-fill); }
+deck-stage .card.sage { background-color: var(--c-sage); }
+deck-stage .card.blush { background-color: var(--c-blush); }
+deck-stage .card.lemon { background-color: var(--c-lemon); }
+deck-stage .card.lilac { background-color: var(--c-lilac); }
+deck-stage .numeral { font-family: var(--font-display); font-size: var(--size-hero); line-height: 0.9; letter-spacing: -0.02em; }
+```
 
 
 ## Overview
@@ -545,7 +613,7 @@ There is no embedded print stylesheet. Static export depends on the deck-stage c
 
 | Role | Latin face (default) | Chinese face | Weight | Notes |
 |---|---|---|---|---|
-| Display / Headline | Cormorant Garamond 500 | 霞鹜文楷 LXGW WenKai (LXGW WenKai TC) | 400 | LXGW WenKai is a hand-written-feel kaiti that mirrors Cormorant's literary register. The single regular weight matches Cormorant's gentle medium. |
+| Display / Headline | Cormorant Garamond 500 | 霞鹜文楷 LXGW WenKai | 400 | LXGW WenKai is a hand-written-feel kaiti that mirrors Cormorant's literary register. The single regular weight matches Cormorant's gentle medium. |
 | Italic emphasis (`<em>`) | Cormorant Garamond italic 400 | 霞鹜文楷 LXGW WenKai | 400 | LXGW WenKai has no true italic — emphasis instead drops to `{colors.ink-soft}` or a faint underline. Do not synthesize italic. |
 | Body | Work Sans 400 | 思源宋体 / Noto Serif SC | 400 | The system body switches from sans to serif in CJK to preserve the literary register; Work Sans loses its editorial calm beside a kaiti headline. |
 | Body — alt sans (optional) | Work Sans 400 | Noto Sans SC | 400 | Only use if the deck has very dense data; default to Noto Serif SC. |
@@ -556,7 +624,7 @@ There is no embedded print stylesheet. Static export depends on the deck-stage c
 This template uses **Strategy C (literary)**: keep the Latin face for English glyphs and let the CJK fallback in only when a Chinese character appears, via a stacked `font-family`. Cormorant Garamond is part of Soft Editorial's brand identity — replacing it with a kaiti for every headline strips the system of its old-style serif personality. Letting Latin stay in Cormorant while Chinese drops into LXGW WenKai preserves both registers.
 
 ```css
-font-family: 'Cormorant Garamond', 'LXGW WenKai TC', 'Noto Serif SC', serif;  /* headlines */
+font-family: 'Cormorant Garamond', 'LXGW WenKai', 'Noto Serif SC', serif;  /* headlines */
 font-family: 'Work Sans', 'Noto Serif SC', sans-serif;                          /* body */
 ```
 
@@ -567,15 +635,16 @@ font-family: 'Work Sans', 'Noto Serif SC', sans-serif;                          
 
 ### Loading
 
-Add to `<head>` (Google Fonts hosts LXGW WenKai TC and Noto Serif SC):
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400;1,500&family=Work+Sans:wght@400;500&family=LXGW+WenKai+TC&family=Noto+Serif+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400;1,500&family=Work+Sans:wght@400;500&family=Noto+Serif+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css" rel="stylesheet">
 ```
-
-LXGW WenKai TC is the Traditional Chinese cut on Google Fonts; it includes the full CJK Unified Ideographs range and renders Simplified Chinese cleanly. Noto Serif SC carries body text in Simplified Chinese with proper hinting.
 
 ### Universal CJK Adjustments
 
@@ -598,7 +667,7 @@ The serif body switch (Work Sans → Noto Serif SC) is the most consequential ch
 ### Known CJK Gap
 
 - LXGW WenKai has only a single weight (regular). The system's signature "weight drop" inside headlines (Cormorant 500 → italic 400) cannot be reproduced in CJK. Substitute with a color shift to `{colors.ink-soft}` for emphasis, or accept that Chinese headlines read as one consistent weight.
-- LXGW WenKai TC's Traditional-cut glyphs may render a small number of characters with Traditional forms (e.g., 設 instead of 设). For pure Simplified Chinese decks, prefer `font-family: 'Noto Serif SC'` as the primary CJK face and reserve LXGW WenKai for accent moments (cover title, chapter titles).
+- 霞鹜文楷 LXGW WenKai here is the Simplified cut, loaded from jsDelivr (`lxgw-wenkai-webfont`, § Loading), so 设 and 真 render in their Simplified forms; the cut Google Fonts serves is Traditional and draws 眞 for 真, so it is not used. For dense body text keep Noto Serif SC as the primary CJK face and reserve LXGW WenKai for accent moments (cover title, chapter titles).
 - The italic ornament moments (kickers, page numerals, footers, sign-offs) lose their italic in CJK because no CJK face carries true italic. Compensate by using `{colors.ink-soft}` and slightly smaller sizes to keep the "ornamental whisper" register.
 - Baseline mismatch at display sizes (see Mixed-Content Strategy) requires per-deck tuning if covers carry mixed-script headlines.
 

@@ -1,0 +1,213 @@
+"""The design systems' fonts through the product's own font path, and a deck from the template.
+
+Needs the network (Google Fonts, jsDelivr) and, for the glyph and render tests, the pinned
+browser runtime; marked slow, and skipped when either is missing unless
+POLLINATE_REQUIRE_NETWORK=1 (then a missing one fails). Run on demand:
+  python -m pytest skills/s_pollinate/tests/test_deck_fonts_online.py -m slow
+  - every font link of every system answers through work_render.http_get (the fetcher the
+    renderer uses), and every family it asks for comes back with @font-face rules; each
+    Simplified Chinese family covers a sample of Simplified-only characters;
+  - each listed Simplified family, loaded through the renderer's Inliner into the pinned
+    Chromium, draws 真 differently from 眞 (a Traditional cut such as LXGW WenKai TC draws
+    them the same: the negative control) and draws the sample itself, with no face failing;
+  - a deck built from shared/html-template.md with a professional system and a Chinese title
+    cuts with work.py with no failed check.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import socket
+import sys
+import tempfile
+import urllib.parse
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_deck_starting_point import (  # noqa: E402
+    DECK, SC_FAMILIES, SHARED, SYSTEMS, _design, _loading_links, _template_html, _theme_blocks,
+)
+from test_work_common import browser_problem, work, work_render  # noqa: E402
+
+pytestmark = pytest.mark.slow
+# Characters whose Simplified form has its own code point (这 vs 這, 们 vs 們 ...).
+SIMPLIFIED_ONLY = "这们说时发会对过为学国个来"
+GOOGLE = "https://fonts.googleapis.com/css2?family="
+
+
+def _require(problem):
+    if problem:
+        if os.environ.get("POLLINATE_REQUIRE_NETWORK") == "1":
+            pytest.fail(problem)
+        pytest.skip(problem)
+
+
+def _network_problem():
+    for host in ("fonts.googleapis.com", "cdn.jsdelivr.net"):
+        try:
+            socket.create_connection((host, 443), timeout=5).close()
+        except OSError as exc:
+            return f"{host} is not reachable: {exc}"
+    return None
+
+
+def _faces(css: str) -> dict:
+    """family -> the code points its @font-face rules cover."""
+    out: dict = {}
+    for face in re.findall(r"@font-face\s*\{(.*?)\}", css, re.S):
+        fam = re.search(r"font-family:\s*['\"]?([^;'\"]+)", face)
+        if not fam:
+            continue
+        cover = out.setdefault(fam.group(1).strip(), set())
+        rng = re.search(r"unicode-range:\s*([^;]+);", face)
+        if not rng:
+            cover.add(None)              # no unicode-range: the face covers everything it has
+            continue
+        for part in rng.group(1).split(","):
+            lo, _, hi = part.strip()[2:].partition("-")
+            lo = lo.replace("?", "0")
+            hi = (hi or part.strip()[2:]).replace("?", "F")
+            cover.add((int(lo, 16), int(hi, 16)))
+    return out
+
+
+def _covers(ranges: set, ch: str) -> bool:
+    cp = ord(ch)
+    return None in ranges or any(r and r[0] <= cp <= r[1] for r in ranges)
+
+
+def _families_of(url: str) -> list:
+    if not url.startswith("https://fonts.googleapis.com/css2?"):
+        return [f for f, where in SC_FAMILIES.items() if where == url]
+    return [urllib.parse.unquote_plus(p[len("family="):].split(":")[0])
+            for p in urllib.parse.urlsplit(url).query.split("&") if p.startswith("family=")]
+
+
+@pytest.mark.parametrize("slug", SYSTEMS)
+def test_system_font_links_load(slug):
+    _require(_network_problem())
+    for url in _loading_links(_design(slug)):
+        css = work_render.http_get(url).decode("utf-8", "replace")
+        faces = _faces(css)
+        for fam in _families_of(url):
+            assert fam in faces, f"{slug}: {url} returns no @font-face for {fam!r}"
+            if fam in SC_FAMILIES:
+                missing = [c for c in SIMPLIFIED_ONLY if not _covers(faces[fam], c)]
+                assert not missing, f"{slug}: {fam} does not cover {''.join(missing)}"
+
+
+GLYPH_JS = r"""
+async (fams) => {
+  const out = {};
+  const draw = (font, ch) => { const c = document.createElement('canvas'); c.width = 96; c.height = 96;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 96, 96); x.fillStyle = '#000';
+    x.font = font; x.textBaseline = 'top'; x.fillText(ch, 8, 8); return x.getImageData(0, 0, 96, 96).data; };
+  const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) > 64) n++;
+    return n / (a.length / 4); };
+  for (const f of fams) {
+    const spec = `64px "${f}"`;
+    try { await document.fonts.load(spec, '真眞' + SAMPLE); } catch (e) {}
+    const own = {};
+    // drawn by the family itself: the same pixels whichever generic it would fall back to
+    for (const ch of '真' + SAMPLE) own[ch] = diff(draw(`${spec}, serif`, ch), draw(`${spec}, monospace`, ch)) < 0.002;
+    out[f] = { own, trad: diff(draw(`${spec}, serif`, '真'), draw(`${spec}, serif`, '眞')) };
+  }
+  return out;
+}
+"""
+
+
+def _glyphs(families: dict) -> tuple:
+    """Load families ({name: stylesheet url}) through the Inliner; measure them in Chromium."""
+    links = "".join(f'<link rel="stylesheet" href="{u}">' for u in dict.fromkeys(families.values()))
+    page = f'<!doctype html><html><head><meta charset="utf-8">{links}</head><body><p>真眞</p></body></html>'
+    d = Path(tempfile.mkdtemp(prefix="pollinate-glyphs-"))
+    findings: list = []
+    page = work_render.Inliner(d, findings).html(page, d)
+    (d / "g.html").write_text(page, encoding="utf-8")
+    b = work_render._Browser()
+    try:
+        url = (d / "g.html").resolve().as_uri()
+        pg = b.open(800, 400, url, {url})
+        failed = pg.evaluate(work_render._SETTLE_JS)
+        res = pg.evaluate(GLYPH_JS.replace("SAMPLE", json.dumps(SIMPLIFIED_ONLY)), list(families))
+        pg.close()
+        b.close()
+    finally:
+        b._stop(kill=True)
+    return findings, failed, res
+
+
+def _url_of(fam: str) -> str:
+    where = SC_FAMILIES[fam]
+    return GOOGLE + fam.replace(" ", "+") + "&display=swap" if where == "google" else where
+
+
+def test_simplified_families_draw_simplified_forms():
+    _require(_network_problem() or browser_problem())
+    used = sorted({f for s in SYSTEMS for f in SC_FAMILIES if f"'{f}'" in _theme_blocks(_design(s))[0]})
+    fams = {f: _url_of(f) for f in used}
+    fams["LXGW WenKai TC"] = GOOGLE + "LXGW+WenKai+TC&display=swap"   # negative control
+    findings, failed, res = _glyphs(fams)
+    assert not findings, findings
+    assert not failed, f"font faces failed to load: {failed}"
+    assert res["LXGW WenKai TC"]["trad"] < 0.01, "control: a Traditional cut should draw 真 as 眞"
+    for fam in used:
+        r = res[fam]
+        assert r["trad"] > 0.02, f"{fam} draws 真 like 眞 (Traditional form)"
+        missing = [c for c, ok in r["own"].items() if not ok]
+        assert not missing, f"{fam} does not draw {''.join(missing)} itself"
+
+
+def _sample_deck(slug: str, title_html: str) -> tuple:
+    """src/deck.html and src/shared.css built as html-template.md says, for one system."""
+    tpl = _template_html()
+    text = _design(slug)
+    links = "\n".join(f'<link rel="stylesheet" href="{u}">' for u in _loading_links(text))
+    tpl = re.sub(r'<link rel="stylesheet" href="https://fonts\.googleapis\.com/css2\?family=\.\.\.&display=swap">',
+                 links, tpl)
+    tpl = re.sub(r"<h1 data-nowrap>.*?</h1>", f"<h1 data-nowrap>{title_html}</h1>", tpl, count=1)
+    tpl = tpl.replace("/* shared/deck-stage.js, pasted here whole (no external src) */",
+                      (SHARED / "deck-stage.js").read_text(encoding="utf-8"))
+    css = (SHARED / "viewport-base.css").read_text(encoding="utf-8") + "\n" + _theme_blocks(text)[0] + """
+.cover { justify-content: center; }
+.slide-foot { margin-top: auto; display: flex; justify-content: space-between; }
+"""
+    return tpl, css
+
+
+@pytest.mark.parametrize("slug,title", [("blue-professional", "AI 辅助编码的正确用法"),
+                                         ("editorial-forest", "真正的工程判断")])
+def test_template_deck_cuts_clean(slug, title, tmp_path, monkeypatch, capsys):
+    _require(_network_problem() or browser_problem())
+    monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path / "ws"))
+    monkeypatch.delenv("SWARM_APP_SESSION_ID", raising=False)
+    monkeypatch.setenv("POLLINATE_BRAND_FILE", str(tmp_path / "brand.yaml"))
+    d = tmp_path / "deck"
+    assert work.main(["init", "--dir", str(d), "--kind", "deck", "--title", "Sample", "--style", slug]) == 0
+    html_text, css = _sample_deck(slug, title)
+    (d / "src" / "deck.html").write_text(html_text, encoding="utf-8")
+    (d / "src" / "shared.css").write_text(css, encoding="utf-8")
+    capsys.readouterr()
+    code = work.main(["cut", "--dir", str(d), "--formats", "html,pdf,png"])
+    out = capsys.readouterr().out
+    findings = [f for f in json.loads(out).get("findings", []) if f.get("level") == "fail"] if out.strip() else []
+    assert code == 0 and not findings, (code, findings or out[-2000:])
+    slides = sorted((d / "out" / "slides").glob("*.png"))
+    assert len(slides) == 3
+    # the deck stage's controls (drawn bottom centre) are not in a captured slide
+    from PIL import Image
+    for png in slides:
+        img = Image.open(png).convert("L")
+        w, h = img.size
+        strip = img.crop((w // 2 - 80, h - 50, w // 2 + 80, h - 20))
+        assert strip.getextrema()[0] > 60, f"{png.name}: the deck-stage controls overlay is in the slide"
+    keep = os.environ.get("POLLINATE_SAMPLE_OUT")
+    if keep:                      # for a person to look at the contact sheet
+        import shutil
+        shutil.copytree(d / "out", Path(keep) / slug, dirs_exist_ok=True)
+        for sheet in (d / "review").glob("sheet.jpg"):
+            shutil.copyfile(sheet, Path(keep) / f"{slug}-sheet.jpg")

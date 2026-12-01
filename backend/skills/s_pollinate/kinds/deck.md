@@ -10,9 +10,11 @@ per slide, and on request a `deck.pptx`.
 
 ## Pick a design system
 
-`templates/html-deck/systems/` holds 34 design systems; `systems/<id>/design.md` has each
-one's font link, theme CSS and layouts. There are too many to list, so recommend three and
-show them as pictures:
+`templates/html-deck/systems/` holds 34 design systems. Each `systems/<id>/design.md` has the
+system's Theme CSS (its palette, font stacks and type scale as CSS variables, plus a few
+signature classes), its font links (§ Loading) and the design itself in prose: palette, type
+roles, layouts, do's and don'ts. It has no ready-made slides; you write those. There are too
+many to list, so recommend three and show them as pictures:
 
 1. Map the brief to the recommender's values and run it:
    ```
@@ -24,30 +26,34 @@ show them as pictures:
    - tone: `serious`, `professional`, `playful`, `bold`, `elegant`, `technical`, `warm`,
      `dramatic`, `quiet`, `creative`
 2. For each result, show `![<slug>](<thumbnail_url>)` (use the `thumbnail_url` field as it
-   is), its tagline and one line on why it fits.
+   is), its tagline and one line on why it fits. A fresh workspace has no thumbnails yet: then
+   the results say `thumbnail_missing: true` with `thumbnail_url: null`, and the output's
+   `make_thumbnails` is the command that draws exactly those. Run it once, then run the
+   recommender again.
 3. "Show more" → the same command with `--offset 3`, then 6, 9 … (the order is stable, so
    batches never repeat). "See all" → batches of 6, and ask after each batch.
 4. When the person picks (by name, or "the orange one"), load only that one `design.md`.
 
-If the person does not want to choose, pick the first result and say so. If the
-thumbnails are missing, `render_style_thumbnails.py` makes them once. A reference deck
+If the person does not want to choose, pick the first result and say so. A reference deck
 the person names overrides the gallery: match it (§ Reference deck).
 
 ## Write the source: `src/deck.html`
 
-Start from `templates/html-deck/shared/html-template.md`. Then:
+Start from `templates/html-deck/shared/html-template.md`: it has the `src/deck.html` and
+`src/shared.css` to copy. Then:
 
 1. **Slides.** Each slide is a direct child `<section>` of
    `<deck-stage width="1920" height="1080">`, with `data-slide-id="s-xxxx"` (4–8 lowercase
    hex, unique, never reused) and `data-label="…"`. Do not add your own show/hide CSS for
    slides; the deck stage does that.
-2. **Styles.** Put the theme and layout CSS in `src/shared.css` (start from
-   `shared/viewport-base.css`, then the design system's CSS, then what you need from
-   `shared/animation-patterns.md`). Style one slide inside its own section. Keep the
+2. **Styles.** Put the theme and layout CSS in `src/shared.css`: `shared/viewport-base.css`
+   whole, then the design system's Theme CSS block whole, then your slide CSS and what you
+   need from `shared/animation-patterns.md`. Use stage pixels and the theme's variables, never
+   `vw`, `vh` or `clamp()`. Style one slide inside its own section. Keep the
    `<head>` small: the font link and the link to `shared.css`. A change in `shared.css`
    touches every slide, so in a revise it needs `--shared` on `open`.
-3. **Fonts.** Keep the design system's own font `<link>` (it carries the real italic and
-   CJK faces); the renderer caches it locally. Check that every Latin family the CSS names
+3. **Fonts.** Keep the design system's own font links (§ Loading; they carry the real italic
+   and Simplified Chinese faces); the renderer caches them locally. Check that every Latin family the CSS names
    is in the link; if one is missing, add `&family=<Name+With+Plus>:wght@<weights>` to it,
    or it silently falls back to a system font. System fonts some systems use on purpose
    (MS Sans Serif, Geneva, Helvetica Neue, Menlo) stay as they are.

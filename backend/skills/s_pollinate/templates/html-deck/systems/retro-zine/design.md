@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Retro Zine
+register: playful
 description: "A risograph-zine editorial system on warm khaki paper with a deep forest-green accent and ink-black structure. Display type runs in Bebas Neue (condensed industrial sans, uppercase, generously tracked); body type runs in Space Grotesk at weight 300–500; handwritten emphasis runs in Caveat. A subtle SVG grain overlay sits over every slide, reinforcing the printed-paper feel. The aesthetic borrows from independent press, mid-century activist posters, and DIY zine culture: slightly rotated stamp marks, masking-tape pieces in collage layouts, drop caps, and offset paper-on-paper shadows. The effect is hand-printed editorial — warm but disciplined, confident but tactile."
 
 colors:
@@ -238,15 +239,71 @@ components:
     description: "Mono-font color chip used inline in tabular ledger rows to tag a row's category. Fill pulls from green / red-stamp / orange / pink / blue as a categorical palette extension."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Retro Zine: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-bg: #C8B99A;
+    --c-bg-dark: #B8A98A;
+    --c-green: #008F4D;
+    --c-green-light: #00A85D;
+    --c-black: #1A1A1A;
+    --c-white: #F4EFE6;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-bg);
+    --slide-bg: var(--c-bg);
+    --ink: var(--c-black);
+    --ink-muted: rgba(26, 26, 26, 0.72);
+    --accent: var(--c-green);
+    --rule: var(--c-black);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Bebas Neue', 'Noto Serif SC', sans-serif;
+    --font-body: 'Space Grotesk', 'Noto Serif SC', sans-serif;
+    --font-label: 'Bebas Neue', 'Noto Serif SC', sans-serif;
+    /* type scale, stage px */
+    --size-display: 160px;
+    --size-title: 96px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 26px;
+    --size-caption: 26px;
+    --size-hero: 200px;
+    --weight-display: 400;
+    --weight-title: 400;
+    --weight-body: 400;
+    --leading-display: 0.9;
+    --leading-title: 0.95;
+    --leading-body: 1.6;
+    --tracking-display: 0.04em;
+    --tracking-title: 0.03em;
+    --label-transform: uppercase;
+    --label-tracking: 0.2em;
+}
+:root:lang(zh) { --weight-display: 900; --weight-title: 900; }
+deck-stage .hand { font-family: 'Caveat', cursive; font-size: 48px; color: var(--accent); }
+deck-stage > section.green { background-color: var(--accent); color: var(--c-white); --ink: var(--c-white); --ink-muted: rgba(244, 239, 230, 0.8); --accent: var(--c-black); }
+deck-stage .stamp { padding: 10px 20px; border: 3px solid var(--ink); transform: rotate(-2deg); align-self: flex-start; }
+```
 
 
 ## Overview
@@ -507,18 +564,14 @@ No `@media print` rule is defined. The deck is web/viewport-first.
 
 ### Loading
 
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
+
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;700;900&family=Bebas+Neue&family=Space+Grotesk:wght@300;400;500;600;700&family=Caveat:wght@400;500;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-```
-
-Then append `'Noto Serif SC'` to the appropriate font stacks:
-```css
-/* Display roles */
-font-family: 'Bebas Neue', 'Noto Serif SC', sans-serif;
-/* Body roles */
-font-family: 'Space Grotesk', 'Noto Serif SC', sans-serif;
 ```
 
 ### Universal CJK Adjustments

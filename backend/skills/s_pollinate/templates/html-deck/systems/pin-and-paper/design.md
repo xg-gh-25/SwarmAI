@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Pin & Paper
+register: editorial
 description: A field-notebook editorial system rendered as yellow legal-pad paper with deep cobalt-blue ink. Every slide carries a fractalnoise paper-grain overlay, hand-drawn safety-pin SVG illustrations that "pin" cards to the page, and a hand-script Caveat face for personal annotations. Space Grotesk at heavy weights carries the printed headlines; DM Mono handles archival labels. The aesthetic borrows from analog field reports, vintage public-notice boards, and the diary pages of scientific notebooks — closer to a lab journal pinned to a corkboard than a polished deck.
 
 colors:
@@ -295,15 +296,78 @@ components:
     description: "Hand-script numeral used as step numbers in process diagrams and ordered CTA steps. The script face makes ordering feel hand-counted, not algorithmic."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Pin & Paper: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-paper: #EFE56A;
+    --c-paper-2: #F5ECA0;
+    --c-paper-3: #E8D85A;
+    --c-paper-extra: #FBE6A4;
+    --c-cream: #F8F1D6;
+    --c-kraft: #C9A66B;
+    --c-ink: #1F3A8A;
+    --c-ink-soft: #2D4FB8;
+    --c-ink-line: #3457C4;
+    --c-ink-deep: #0E1430;
+    --c-red: #C2342B;
+    --c-olive: #6B7A2E;
+    --c-orange: #D8702A;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-paper);
+    --slide-bg: var(--c-paper);
+    --ink: var(--c-ink-deep);
+    --ink-muted: var(--c-ink-soft);
+    --accent: var(--c-ink);
+    --rule: var(--c-ink-line);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Space Grotesk', 'Long Cang', sans-serif;
+    --font-body: 'Space Grotesk', 'LXGW WenKai', sans-serif;
+    --font-label: 'DM Mono', 'LXGW WenKai', monospace;
+    /* type scale, stage px */
+    --size-display: 160px;
+    --size-title: 96px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --size-hero: 168px;
+    --weight-display: 700;
+    --weight-title: 700;
+    --weight-body: 400;
+    --leading-display: 1.05;
+    --leading-title: 1.05;
+    --leading-body: 1.45;
+    --tracking-display: -0.04em;
+    --tracking-title: -0.03em;
+    --label-transform: uppercase;
+    --label-tracking: 0.1em;
+}
+deck-stage h1, deck-stage h2 { color: var(--accent); }
+deck-stage .scribble { font-family: 'Caveat', 'Long Cang', cursive; font-size: 48px; color: var(--c-ink-line); }
+deck-stage .note { padding: 32px; background-color: var(--c-cream); box-shadow: 2px 4px 0 rgba(14, 20, 48, 0.12); }
+deck-stage .pin { color: var(--c-red); }
+```
 
 
 ## Overview
@@ -580,11 +644,15 @@ Strategy A — extend each token's `fontFamily` to include the Chinese face afte
 
 ### Loading
 
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
+
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Caveat:wght@500;600;700&family=DM+Mono:wght@400;500&family=Long+Cang&display=swap" rel="stylesheet">
-<link href="https://cdn.jsdelivr.net/npm/cn-fontsource-lxgw-wen-kai-regular/font.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css" rel="stylesheet">
 ```
 
 ### Universal CJK Adjustments

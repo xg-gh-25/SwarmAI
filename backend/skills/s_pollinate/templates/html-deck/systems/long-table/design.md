@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Long Table
+register: editorial
 description: A warm, single-ink editorial system in the register of a supper-club poster, a small-batch zine, or a Risograph-printed program. The entire system runs in one ink color — a warm rust terracotta (#B53D2A) — on a buttery cream paper ground (#FAF1E2), with a subtle 4px radial-dot texture overlay giving the surface its "printed paper" quality. Display type runs in Bricolage Grotesque at weight 700–800 in uppercase; body and metadata run in Fraunces serif at weight 400–600 with optical-size axis engaged. Pill buttons, outlined edition badges, italic-edition numerals, and dashed/solid 1.5px borders complete the printed-program vocabulary.
 
 colors:
@@ -243,15 +244,76 @@ components:
     borderBottom: "1px solid {colors.ink-32}"
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Long Table: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-paper: #FAF1E2;
+    --c-paper-d: #F2E5CF;
+    --c-paper-vd: #E8D7B6;
+    --c-ink: #B53D2A;
+    --c-ink-dp: #8E2D1F;
+    --c-rule: #B53D2A;
+    --c-ink-32: rgba(181, 61, 42, 0.32);
+    --c-ink-78: rgba(181, 61, 42, 0.78);
+    --c-ink-50: rgba(181, 61, 42, 0.5);
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-paper);
+    --slide-bg: var(--c-paper);
+    --ink: var(--c-ink);
+    --ink-muted: var(--c-ink-78);
+    --accent: var(--c-ink);
+    --rule: var(--c-rule);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Bricolage Grotesque', 'Noto Serif SC', sans-serif;
+    --font-body: 'Fraunces', 'Noto Serif SC', serif;
+    --font-label: 'Bricolage Grotesque', 'Noto Serif SC', sans-serif;
+    /* type scale, stage px */
+    --size-display: 160px;
+    --size-title: 96px;
+    --size-subtitle: 40px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --size-hero: 320px;
+    --weight-display: 800;
+    --weight-title: 800;
+    --weight-body: 400;
+    --leading-display: 0.92;
+    --leading-title: 0.95;
+    --leading-body: 1.45;
+    --tracking-display: -0.012em;
+    --tracking-title: -0.012em;
+    --label-transform: uppercase;
+    --label-tracking: 0.18em;
+}
+deck-stage h1, deck-stage h2 { text-transform: uppercase; }
+:root:lang(zh) { --weight-display: 700; --weight-title: 700; }
+deck-stage p { font-style: italic; }
+deck-stage .eyebrow { font-weight: 700; font-style: normal; }
+deck-stage .pill { align-self: flex-start; padding: 10px 28px; border: 2px solid var(--ink); border-radius: 999px; font-family: var(--font-label); font-size: var(--size-label); font-weight: 700; text-transform: uppercase; }
+deck-stage .numeral { font-family: 'Fraunces', var(--font-body); font-style: italic; font-size: var(--size-hero); line-height: 0.86; }
+```
 
 
 ## Overview
@@ -533,7 +595,9 @@ When the deck content is pure Chinese, override both font stacks to lead with No
 
 ### Loading
 
-Add to the existing Google Fonts `<link>`:
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">

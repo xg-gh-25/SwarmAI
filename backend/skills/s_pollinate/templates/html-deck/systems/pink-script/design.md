@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Pink Script (After Hours)
+register: editorial
 description: A nocturnal couture editorial system rendered in hot fuchsia ink on dim warm-black paper, with a soft film-grain overlay and a hairline interior frame. DM Serif Display carries every script and editorial moment at sizes up to 600px; Inter at weight 300 carries the body voice; JetBrains Mono carries the boutique-catalog metadata. The aesthetic borrows from glossy fashion magazine spreads, late-night perfume advertising, and the editorial pages of high-end zines — closer to a Maison's seasonal lookbook than a startup deck.
 
 colors:
@@ -226,7 +227,7 @@ components:
     fontSize: 24px
     letterSpacing: 0.14em
     textTransform: uppercase
-    description: "Bottom metadata runner — source / confidentiality on left, page-position (e.g. '03 / 09') on right. Page-position has paper-blush base text with a pink ::em for the current number."
+    description: "Bottom metadata runner — source / confidentiality on left, page-position (the `<span data-slide-counter></span>` marker) on right. Page-position has paper-blush base text with a pink ::em for the current number."
   pink-rule:
     height: 1px
     background: "{colors.pink}"
@@ -301,15 +302,74 @@ components:
     description: "Small pink right-arrow SVG used between process steps."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Pink Script (After Hours): Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-ink-deep: #060507;
+    --c-ink-violet: #0F0D11;
+    --c-paper-blush: #F5EDF1;
+    --c-pink: #ED3D8C;
+    --c-pink-light: #FF66A8;
+    --c-pink-deep: #B81D67;
+    --c-line-pink: rgba(237, 61, 140, 0.32);
+    --c-mute-paper: rgba(245, 237, 241, 0.55);
+    --c-hair-paper: rgba(245, 237, 241, 0.14);
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-ink-deep);
+    --slide-bg: var(--c-ink-deep);
+    --ink: var(--c-paper-blush);
+    --ink-muted: var(--c-mute-paper);
+    --accent: var(--c-pink);
+    --rule: var(--c-line-pink);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'DM Serif Display', 'Noto Serif SC', serif;
+    --font-body: 'Inter', 'Noto Serif SC', sans-serif;
+    --font-label: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    /* type scale, stage px */
+    --size-display: 168px;
+    --size-title: 96px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 26px;
+    --size-caption: 26px;
+    --size-hero: 280px;
+    --weight-display: 400;
+    --weight-title: 400;
+    --weight-body: 300;
+    --leading-display: 1.02;
+    --leading-title: 1.06;
+    --leading-body: 1.55;
+    --tracking-display: -0.015em;
+    --tracking-title: 0;
+    --label-transform: uppercase;
+    --label-tracking: 0.14em;
+}
+deck-stage h1 em, deck-stage h2 em { font-style: normal; color: var(--accent); }
+deck-stage > section.paper { background-color: var(--c-paper-blush); color: var(--c-ink-deep); --ink: var(--c-ink-deep); --ink-muted: rgba(6, 5, 7, 0.62); --accent: var(--c-pink-deep); }
+deck-stage .script { font-family: var(--font-display); font-size: var(--size-hero); line-height: 1.02; color: var(--accent); }
+deck-stage [data-slide-counter] { color: var(--ink-muted); letter-spacing: 0.14em; }
+```
 
 
 ## Overview
@@ -439,7 +499,7 @@ These treatments are **non-optional whenever the corresponding element type is u
 - **Body text is always Inter at weight 300.** Inter at any other weight is not body — switching to 400 reads as a different tone.
 - **The kicker is always pink** in `{colors.pink}`. The eyebrow color is non-negotiable.
 - **Runner brand text on the left is always pink; the right-side meta is always muted paper-blush.** The pink brand text is the system's persistent identity signal.
-- **The page-position footer uses paper-blush base text with a pink `<em>` for the current number.** Format: `<span>03 / 09</span>` where `03` is wrapped in `<em>` to render pink.
+- **The page-position footer uses paper-blush base text with a pink `<em>` for the current number.** Write it as the `<span data-slide-counter></span>` marker; the deck runtime fills in the number and the total.
 
 ### Typography Principles
 
@@ -470,7 +530,7 @@ Most slides use **absolute positioning** with edge-anchored elements. The standa
 
 Every slide carries a **top runner** at 60px top / 60px sides — a brand name on the left (always pink) and a section / chapter tag on the right (muted paper-blush). The runner is JetBrains Mono uppercase at 24px with 0.14em tracking.
 
-Every slide also carries a **bottom footer** at 60px bottom / 60px sides — typically a source or confidentiality string on the left and a page-position marker on the right. The page-position uses paper-blush base with a pink `<em>` for the current number (e.g., `01 / 09`).
+Every slide also carries a **bottom footer** at 60px bottom / 60px sides — typically a source or confidentiality string on the left and a page-position marker on the right. The page-position uses paper-blush base with a pink `<em>` for the current number (the `<span data-slide-counter></span>` marker).
 
 The **hairline interior frame** at 1px paper-blush 14% sits at `inset: 36px` on every slide. It is the editorial border of the magazine page and present unconditionally.
 
@@ -606,6 +666,10 @@ Strategy A — extend each token's `fontFamily` to include the Chinese face afte
 
 ### Loading
 
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
+
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -636,7 +700,7 @@ The pink color (`{colors.pink}` — #ED3D8C) as the only chromatic accent works 
 
 **Inter at weight 300 for body** does not transfer directly. Noto Serif SC at weight 400 is the recommended body face — its high-contrast serif stroke matches the couture register of the system's overall feel. Body color stays paper-blush (`{colors.paper-blush}`); the ultra-light register is achieved through size, paper-blush color, and the muted 55%-opacity lead, not through font weight.
 
-JetBrains Mono uppercase tracked labels (runner brand, page numbers, footer chrome) do not transfer to CJK. Pure Latin chrome strings (the brand name itself, edition numbers like `01 / 09`) keep JetBrains Mono. For Chinese chrome text (a section / chapter tag in the upper-right), use Noto Sans SC 400 at the same 24px size with letter-spacing reset to 0 and no uppercase.
+JetBrains Mono uppercase tracked labels (runner brand, page numbers, footer chrome) do not transfer to CJK. Pure Latin chrome strings (the brand name itself, edition numbers) keep JetBrains Mono. For Chinese chrome text (a section / chapter tag in the upper-right), use Noto Sans SC 400 at the same 24px size with letter-spacing reset to 0 and no uppercase.
 
 The radial-gradient surface, the film-grain overlay, the 1px paper-blush interior frame — all script-agnostic. The pink halo, the kicker, the callout rail, the stat-row pattern, the matrix-cell — all transfer unchanged.
 

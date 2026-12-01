@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Creative Mode
+register: expressive
 description: A neo-brutalist editorial presentation system built for 1920x1080 slides. The deck anchors on a warm cream canvas with heavy 4px ink borders, hard offset drop-shadows, and a bold four-color accent palette (forest green, hot pink, burnt orange, sunshine yellow). Display headlines run Archivo Black in pure uppercase — aggressive, loud, zero letter-spacing softness. Monospace labels in JetBrains Mono echo a typesetting rule-sheet. Body copy sits in Space Grotesk. Every slide uses flat color-blocking with no gradients, no rounded cards, and no subtlety. The aesthetic is part Bauhaus grid, part punk zine, part Swiss editorial.
 
 colors:
@@ -307,15 +308,77 @@ components:
     color: "{colors.cream}"
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Creative Mode: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-cream: #EFE9D9;
+    --c-cream-2: #E4DCC4;
+    --c-ink: #0F0F0F;
+    --c-ink-2: #2A2A2A;
+    --c-green: #1F8A4C;
+    --c-green-dark: #136636;
+    --c-pink: #F06CA8;
+    --c-pink-dark: #D14E8B;
+    --c-orange: #E85A1F;
+    --c-yellow: #F5C518;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-cream);
+    --slide-bg: var(--c-cream);
+    --ink: var(--c-ink);
+    --ink-muted: rgba(15, 15, 15, 0.72);
+    --accent: var(--c-green);
+    --rule: var(--c-ink);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Archivo Black', 'Noto Serif SC', sans-serif;
+    --font-body: 'Space Grotesk', 'Noto Serif SC', sans-serif;
+    --font-label: 'JetBrains Mono', 'Noto Serif SC', monospace;
+    /* type scale, stage px */
+    --size-display: 160px;
+    --size-title: 96px;
+    --size-subtitle: 40px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --size-hero: 220px;
+    --weight-display: 400;
+    --weight-title: 400;
+    --weight-body: 400;
+    --leading-display: 0.92;
+    --leading-title: 0.95;
+    --leading-body: 1.5;
+    --tracking-display: -0.01em;
+    --tracking-title: -0.01em;
+    --label-transform: uppercase;
+    --label-tracking: 0.1em;
+}
+deck-stage h1, deck-stage h2 { text-transform: uppercase; }
+:root:lang(zh) { --weight-display: 900; --weight-title: 900; }
+deck-stage .block { padding: 36px; border: 4px solid var(--ink); background-color: var(--c-yellow); box-shadow: 24px 24px 0 var(--ink); }
+deck-stage .block.pink { background-color: var(--c-pink); }
+deck-stage .block.orange { background-color: var(--c-orange); }
+deck-stage .block.green { background-color: var(--c-green); color: var(--c-cream); }
+```
 
 
 ## Overview
@@ -510,19 +573,14 @@ Use **Strategy A — single-font-stack with fallback**: declare Noto Serif SC *a
 
 ### Loading
 
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
+
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Space+Grotesk:wght@300..700&family=JetBrains+Mono:wght@400..500&family=Noto+Serif+SC:wght@400;900&display=swap" rel="stylesheet">
-```
-
-```css
-:root {
-  --font-display: "Archivo Black", "Noto Serif SC", sans-serif;
-  --font-body: "Space Grotesk", "Noto Serif SC", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
-}
-/* Display headlines use Noto Serif SC 900; body uses NSC 400. */
 ```
 
 ### Universal CJK Adjustments
@@ -537,7 +595,7 @@ Use **Strategy A — single-font-stack with fallback**: declare Noto Serif SC *a
 
 ### Aesthetic Notes
 
-Creative Mode's neo-brutalist register depends on Archivo Black's extreme density at 100–220px — there is no Hanzi face that matches this exact mass, so Noto Serif SC at weight 900 is the closest available substitute. NSC 900's modulated serif strokes will read as more literary than the punk-zine Archivo Black voice, but the four-color block palette, 4px ink borders, and hard 24px offset shadows do most of the brutalist work — the typography becomes one component of a louder system rather than the system itself. The "uppercase always" rule for Archivo Black is meaningless for Hanzi (no case), so drop both `text-transform: uppercase` and the -0.01em tracking when content switches to Chinese — NSC 900 stands on size and color alone. JetBrains Mono chrome (topbar pill, slide-meta, axis ticks, kicker block) intentionally stays Latin/digit-only: render `04 / 08` slide counters in mono, but render any Chinese descriptor label in NSC 400 inside the meta footer. The four accents (green / pink / orange / yellow), stat-cell color blocks, table treatment, and decorative geometry (stamp, badge, stacked blocks) are all content-agnostic.
+Creative Mode's neo-brutalist register depends on Archivo Black's extreme density at 100–220px — there is no Hanzi face that matches this exact mass, so Noto Serif SC at weight 900 is the closest available substitute. NSC 900's modulated serif strokes will read as more literary than the punk-zine Archivo Black voice, but the four-color block palette, 4px ink borders, and hard 24px offset shadows do most of the brutalist work — the typography becomes one component of a louder system rather than the system itself. The "uppercase always" rule for Archivo Black is meaningless for Hanzi (no case), so drop both `text-transform: uppercase` and the -0.01em tracking when content switches to Chinese — NSC 900 stands on size and color alone. JetBrains Mono chrome (topbar pill, slide-meta, axis ticks, kicker block) intentionally stays Latin/digit-only: render the `<span data-slide-counter></span>` counter in mono, but render any Chinese descriptor label in NSC 400 inside the meta footer. The four accents (green / pink / orange / yellow), stat-cell color blocks, table treatment, and decorative geometry (stamp, badge, stacked blocks) are all content-agnostic.
 
 ### Known CJK Gap
 

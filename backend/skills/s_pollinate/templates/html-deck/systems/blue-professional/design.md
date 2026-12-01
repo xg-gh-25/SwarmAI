@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Blue Professional
+register: professional
 description: A restrained, consulting-grade presentation system on a warm cream canvas (#fdfae7) with a single saturated cobalt blue (#1e2bfa) as the only accent color. Display type runs Space Grotesk for headlines and numerical callouts; Inter handles body and chrome. Cards are soft-tinted cobalt at 4% opacity with 1.5px translucent borders and 10-14px rounded corners — quiet, never bordered in solid color. The aesthetic borrows from investment-research reports, McKinsey-grade quarterly briefings, and contemporary financial dashboards — measured, data-dense without feeling crowded, and unmistakably professional. The system is built for executive readability at distance, with strong typographic hierarchy and a single accent color carrying every emphasis moment.
 
 colors:
@@ -322,15 +323,78 @@ components:
     description: "Two concentric centered circles (500px outer, 360px inner) as atmospheric decoration on closing-class surfaces. Opacity 0.3-0.4."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Blue Professional: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-bg: #fdfae7;
+    --c-primary: #1e2bfa;
+    --c-text: #111111;
+    --c-text-muted: #6b6b6b;
+    --c-text-light: #9a9a9a;
+    --c-accent-light: rgba(30, 43, 250, 0.08);
+    --c-accent-medium: rgba(30, 43, 250, 0.15);
+    --c-border: rgba(30, 43, 250, 0.2);
+    --c-card-bg: rgba(30, 43, 250, 0.04);
+    --c-positive: #059669;
+    --c-negative: #dc2626;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-bg);
+    --slide-bg: var(--c-bg);
+    --ink: var(--c-text);
+    --ink-muted: var(--c-text-muted);
+    --accent: var(--c-primary);
+    --rule: var(--c-border);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Space Grotesk', 'Noto Sans SC', sans-serif;
+    --font-body: 'Inter', 'Noto Serif SC', sans-serif;
+    --font-label: 'Space Grotesk', 'Noto Sans SC', sans-serif;
+    /* type scale, stage px */
+    --size-display: 120px;
+    --size-title: 72px;
+    --size-subtitle: 40px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --weight-display: 700;
+    --weight-title: 600;
+    --weight-body: 400;
+    --leading-display: 1.1;
+    --leading-title: 1.1;
+    --leading-body: 1.6;
+    --tracking-display: -0.02em;
+    --tracking-title: -0.02em;
+    --label-transform: uppercase;
+    --label-tracking: 0.08em;
+}
+deck-stage .eyebrow { font-weight: 600; }
+deck-stage .tag { align-self: flex-start; padding: 8px 22px; border-radius: 100px; background-color: var(--c-accent-light); color: var(--accent); font-family: var(--font-label); font-size: var(--size-label); font-weight: 500; }
+deck-stage .accent-line { width: 60px; height: 4px; border-radius: 2px; background-color: var(--accent); }
+deck-stage .card { padding: 32px 36px; border: 1.5px solid var(--c-border); border-radius: 14px; background-color: var(--c-card-bg); }
+deck-stage .metric { font-family: var(--font-display); font-size: 88px; font-weight: 700; line-height: 1; color: var(--accent); }
+deck-stage .up { color: var(--c-positive); }
+deck-stage .down { color: var(--c-negative); }
+```
 
 
 ## Overview
@@ -654,7 +718,9 @@ When using this template for Chinese (or other CJK) content, swap the Latin type
 
 ### Loading
 
-Add to the template's `<head>`:
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">

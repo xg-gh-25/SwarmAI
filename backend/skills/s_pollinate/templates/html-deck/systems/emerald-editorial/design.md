@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Emerald Editorial
+register: editorial
 description: "A bold display-serif editorial system in the register of a fashion masthead or vintage magazine cover. Bodoni Moda runs at weight 900 across a wide scale (44–460px), set against a saturated emerald-green canvas with deep navy ink and oat-paper accents. The signature treatment is a stacked double-rule ornament that brackets centered display words like a 19th-century theatrical playbill. The aesthetic borrows from Harper's Bazaar / Vogue / Wallpaper covers: confident, theatrical, paper-and-ink committed, with a tight three-color palette and zero gradients or shadows."
 
 colors:
@@ -273,15 +274,74 @@ components:
     description: "A full-bleed inverse panel (ink background) holding a single oversized Bodoni numeral (~460px weight 900) centered. Used as a section-opener device. Topbar / footline strings sit absolutely positioned in the panel corners."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Emerald Editorial: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-bg: #3CD896;
+    --c-bg-2: #2DC684;
+    --c-bg-3: #25B377;
+    --c-ink: #0F1A5C;
+    --c-ink-2: #1B2774;
+    --c-ink-3: #3A4593;
+    --c-paper: #F1E9D6;
+    --c-rule: rgba(15, 26, 92, 0.22);
+    --c-rule-strong: rgba(15, 26, 92, 0.85);
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-bg);
+    --slide-bg: var(--c-bg);
+    --ink: var(--c-ink);
+    --ink-muted: var(--c-ink-3);
+    --accent: var(--c-ink);
+    --rule: var(--c-rule);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Bodoni Moda', 'LXGW WenKai', 'Noto Serif SC', serif;
+    --font-body: 'Manrope', 'Noto Serif SC', sans-serif;
+    --font-label: 'Manrope', 'Noto Sans SC', sans-serif;
+    /* type scale, stage px */
+    --size-display: 168px;
+    --size-title: 92px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 26px;
+    --size-caption: 26px;
+    --size-hero: 280px;
+    --weight-display: 900;
+    --weight-title: 900;
+    --weight-body: 500;
+    --leading-display: 0.92;
+    --leading-title: 1.0;
+    --leading-body: 1.5;
+    --tracking-display: -0.01em;
+    --tracking-title: -0.02em;
+    --label-transform: uppercase;
+    --label-tracking: 0.12em;
+}
+deck-stage .eyebrow { font-weight: 800; }
+deck-stage .masthead { border-top: 3px solid var(--c-rule-strong); border-bottom: 1px solid var(--c-rule-strong); padding: 12px 0; }
+deck-stage .paper { padding: 40px; background-color: var(--c-paper); }
+deck-stage .numeral { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 900; line-height: 0.9; letter-spacing: -0.04em; }
+```
 
 
 ## Overview
@@ -544,7 +604,7 @@ Use **Strategy C** — keep Bodoni Moda as the Latin display face and let CJK gl
 
 ```css
 /* Bodoni Moda roles (every display moment) */
-font-family: 'Bodoni Moda', 'LXGW WenKai TC', 'Noto Serif SC', Georgia, serif;
+font-family: 'Bodoni Moda', 'LXGW WenKai', 'Noto Serif SC', Georgia, serif;
 /* Manrope roles (every chrome / body moment) */
 font-family: 'Manrope', 'Noto Sans SC', system-ui, sans-serif;
 ```
@@ -553,15 +613,16 @@ The per-glyph fallback strategy lets Latin words render in Bodoni 900 (with the 
 
 ### Loading
 
-Add to the existing Google Fonts `<link>` (or as a second link tag):
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC&family=Noto+Serif+SC:wght@400;700;900&family=Noto+Sans+SC:wght@500;700;800&family=Bodoni+Moda:ital,opsz,wght@0,6..96,400;0,6..96,700;1,6..96,400&family=Manrope:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700;900&family=Noto+Sans+SC:wght@500;700;800&family=Bodoni+Moda:ital,opsz,wght@0,6..96,400;0,6..96,700;1,6..96,400&family=Manrope:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css" rel="stylesheet">
 ```
-
-LXGW WenKai TC is the version on Google Fonts (ships both traditional and simplified glyphs).
 
 ### Universal CJK Adjustments
 

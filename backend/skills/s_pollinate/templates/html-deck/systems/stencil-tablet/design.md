@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Stencil & Tablet
+register: editorial
 description: A West Coast skate-poster meets municipal stencil signage system. Stardos Stencil carries every headline, numeral, and chunky display moment with its characteristic ink-break gaps; Barlow Condensed runs all metadata and uppercase chrome at extra-heavy weights; Inter handles body. The palette is bone (#E2DCC9) and black, energized by a saturated retro-print accent set — sienna, magenta, orange, teal, blue, mustard, olive. Soft rounded "tablet" cards (22–26px radius) tile across slides in colored blocks. Type runs huge and uppercase, numerals dominate at 160–540px, and color blocks act as the layout. The mood is industrial poster, vintage workshop sign, and music festival lineup all at once.
 
 colors:
@@ -307,15 +308,80 @@ components:
     description: "Bottom chrome strip with date left and deck name right. Uppercase Barlow Condensed 600 at 0.75 opacity."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Stencil & Tablet: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-bone: #E2DCC9;
+    --c-black: #000000;
+    --c-ink: #0A0A0A;
+    --c-paper: #F4EFE0;
+    --c-sienna: #A06A3C;
+    --c-magenta: #C73B7A;
+    --c-orange: #EE7A2E;
+    --c-teal: #2D7E73;
+    --c-blue: #3F73B7;
+    --c-mustard: #D8A93B;
+    --c-olive: #6F7A2E;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-bone);
+    --slide-bg: var(--c-bone);
+    --ink: var(--c-ink);
+    --ink-muted: rgba(10, 10, 10, 0.70);
+    --accent: var(--c-sienna);
+    --rule: var(--c-ink);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Stardos Stencil', 'Noto Serif SC', serif;
+    --font-body: 'Inter', 'Noto Serif SC', sans-serif;
+    --font-label: 'Barlow Condensed', 'Noto Sans SC', sans-serif;
+    /* type scale, stage px */
+    --size-display: 168px;
+    --size-title: 92px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 26px;
+    --size-caption: 26px;
+    --size-hero: 240px;
+    --weight-display: 700;
+    --weight-title: 700;
+    --weight-body: 400;
+    --leading-display: 0.85;
+    --leading-title: 0.92;
+    --leading-body: 1.5;
+    --tracking-display: -0.015em;
+    --tracking-title: -0.01em;
+    --label-transform: uppercase;
+    --label-tracking: 0.12em;
+}
+deck-stage h1, deck-stage h2 { text-transform: uppercase; }
+:root:lang(zh) { --weight-display: 900; --weight-title: 900; }
+deck-stage .eyebrow { font-weight: 800; }
+deck-stage .tablet { padding: 36px; background-color: var(--accent); color: var(--c-paper); }
+deck-stage .tablet.magenta { background-color: var(--c-magenta); }
+deck-stage .tablet.teal { background-color: var(--c-teal); }
+deck-stage .tablet.mustard { background-color: var(--c-mustard); color: var(--ink); }
+deck-stage .numeral { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 700; line-height: 0.85; }
+```
 
 
 ## Overview
@@ -616,15 +682,15 @@ Putting NSC first in the stack means Chinese characters render in NSC and any La
 
 ### Loading
 
-Add to `<head>` (Google Fonts hosts Noto Serif SC and Noto Sans SC; both ship with weight 900):
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Stardos+Stencil:wght@400;700&family=Bowlby+One&family=Barlow+Condensed:wght@500;600;700;800;900&family=Inter:wght@400;500;600&family=Noto+Serif+SC:wght@400;500;700;900&family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet">
 ```
-
-Noto Serif SC 900 is critical — it's the only weight that holds visual parity with Stardos Stencil at large scale. Lighter weights (700 or below) render Chinese headlines as "thin" beside Stencil Latin.
 
 ### Universal CJK Adjustments
 

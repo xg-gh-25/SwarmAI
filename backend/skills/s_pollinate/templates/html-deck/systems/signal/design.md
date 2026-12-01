@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Signal
+register: professional
 description: A literary editorial presentation system in the spirit of a long-form magazine — The Economist's restraint crossed with a private intelligence briefing. Source Serif 4 carries every headline with roman/italic mixing mid-sentence in antique gold, DM Sans steps back for body, and IBM Plex Mono runs all the timestamps, kickers, and chrome. The dual surface system is warm cream paper (#F0ECE3) and deep editorial navy (#1C2644), connected by a single hot accent — antique gold (#C8A870) — used only on rules, italic emphasis, and numerical figures. A near-invisible 80px grid texture overlays every dark slide as a fingerprint. The effect is sober, considered, and a little bit aristocratic.
 
 colors:
@@ -194,15 +195,79 @@ components:
     description: "Cycle/process step card with a 2px gold rule at top, gold numeral, serif title, sans body."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Signal: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-navy: #1C2644;
+    --c-navy-alt: #232F55;
+    --c-cream: #F0ECE3;
+    --c-cream-alt: #E6E0D4;
+    --c-text-warm: #E2DCD0;
+    --c-text-muted-dark: #8A96A8;
+    --c-text-hint-dark: #4E5A6E;
+    --c-ink: #1A2030;
+    --c-text-muted-light: #5A6270;
+    --c-text-hint-light: #9AA0A8;
+    --c-gold: #C8A870;
+    --c-border-dark: #2E3D5C;
+    --c-border-light: #CAC4B4;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-navy);
+    --slide-bg: var(--c-navy);
+    --ink: var(--c-text-warm);
+    --ink-muted: var(--c-text-muted-dark);
+    --accent: var(--c-gold);
+    --rule: var(--c-border-dark);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Source Serif 4', 'Noto Sans SC', serif;
+    --font-body: 'DM Sans', 'Noto Sans SC', sans-serif;
+    --font-label: 'IBM Plex Mono', 'Noto Sans SC', monospace;
+    /* type scale, stage px */
+    --size-display: 144px;
+    --size-title: 88px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --size-hero: 200px;
+    --weight-display: 700;
+    --weight-title: 600;
+    --weight-body: 400;
+    --leading-display: 0.98;
+    --leading-title: 1.18;
+    --leading-body: 1.65;
+    --tracking-display: -0.02em;
+    --tracking-title: -0.01em;
+    --label-transform: uppercase;
+    --label-tracking: 0.14em;
+}
+deck-stage .eyebrow { font-weight: 500; }
+deck-stage > section.light { background-color: var(--c-cream); color: var(--c-ink); --ink: var(--c-ink); --ink-muted: var(--c-text-muted-light); --rule: var(--c-border-light); }
+deck-stage .rule { height: 1px; background-color: var(--rule); }
+deck-stage .stat { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 600; line-height: 1; letter-spacing: -0.02em; color: var(--accent); }
+deck-stage .card { padding: 36px; border: 1px solid var(--rule); }
+```
 
 
 ## Overview
@@ -461,22 +526,14 @@ There is no dedicated print stylesheet. Static export should render each slide a
 
 ### Loading
 
-The system already loads Noto Sans SC via the existing font-family stacks. If using a CDN preconnect pattern:
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=DM+Sans:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-```
-
-The existing CSS variables already include Noto Sans SC and Noto Serif SC in every font stack. For a CJK-primary deck, swap the serif stacks to use Noto Sans SC as the active CJK face (rather than Noto Serif SC) so the entire system collapses to one Chinese family:
-```css
-/* Display / headline roles (CJK-primary) */
-font-family: 'Source Serif 4', 'Noto Sans SC', Georgia, serif;
-/* Body roles */
-font-family: 'DM Sans', 'Noto Sans SC', system-ui, sans-serif;
-/* Mono roles */
-font-family: 'IBM Plex Mono', 'Noto Sans SC', monospace;
 ```
 
 ### Universal CJK Adjustments

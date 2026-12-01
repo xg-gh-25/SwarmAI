@@ -1,21 +1,33 @@
 #!/usr/bin/env python3
-"""WS1: generate 34 comparable style thumbnails for the chat gallery.
+"""Draw the style thumbnails of the chat gallery: one 1280x720 PNG per deck design system.
 
-Robust across all 34 idiosyncratic palettes by classifying color ROLES from color
-PROPERTIES (luminance/saturation), not from the systems' inconsistent role NAMES:
-  - bg     = per scheme: dark→darkest color, light→lightest color
-  - text   = the remaining color with highest contrast vs bg
-  - accent = the most-saturated remaining color (the "signature" hue)
-One NEUTRAL placeholder copy across all 34 → a fair style-only comparison.
-Fonts: the display+body family from the card's Typography line, from Google Fonts
-(skip {token} + CJK + generic), downloaded once into the Pollinate font cache and inlined
+Each thumbnail is the system's own Theme CSS (systems/<id>/design.md § Theme CSS) on top of
+shared/viewport-base.css, drawn on the deck stage with one neutral sample cover, so every
+picture shows the system's own colours (--slide-bg, --ink, --accent) and its own display and
+body fonts, and the 34 compare fairly. Fonts: the Latin families of the system's own Google
+Fonts link (its Chinese families are left out: the sample is Latin, and a CJK family is
+hundreds of font files), downloaded once into the Pollinate font cache and inlined
 (work_render.Inliner). Screenshot with the renderer's browser (work_render: the pinned
 Chromium of SwarmAI's browser runtime, every network request blocked)
-→ Knowledge/assets/deck-styles/<slug>.png. Exit 2 when that browser cannot run or a
-browser request fails.
-Idempotent: re-run overwrites the same 34 files deterministically.
+→ Knowledge/assets/deck-styles/<slug>.png.
+
+Usage: render_style_thumbnails.py [--only <slug>,<slug>] [--force]
+  --only   draw just these systems (the recommender's make_thumbnails names the missing ones)
+  --force  redraw even when a system's inputs did not change
+
+Exit 1 when a design.md has no usable Theme CSS block (or --only names an unknown system),
+2 when the browser cannot run or a browser request fails.
+Idempotent: a thumbnail whose inputs (Theme CSS, font link, base files) are unchanged since
+the last run is not redrawn (headless font rendering is not byte-deterministic, so the inputs
+are compared, not the pixels).
 """
-import re, glob, os, sys, colorsys
+import hashlib
+import html as _html
+import json
+import os
+import re
+import sys
+import urllib.parse
 from pathlib import Path
 
 
@@ -29,184 +41,196 @@ def _swarmws() -> Path:
             return Path(os.path.expanduser(value))
     return Path(os.environ.get("SWARM_DATA_DIR") or Path.home() / ".swarm-ai") / "SwarmWS"
 
-CARDS = Path(__file__).resolve().parent.parent.parent / "s_frontend-design" / "data" / "slide_bold_previews"
+
+DECK = Path(__file__).resolve().parent.parent / "templates" / "html-deck"
+SYSTEMS = DECK / "systems"
 OUT = _swarmws() / "Knowledge" / "assets" / "deck-styles"
-GF_KNOWN = {  # families we can load from Google Fonts (Latin display/body)
-    "Barlow","IBM Plex Mono","Cormorant Garamond","DM Sans","Courier Prime","Inter",
-    "Space Grotesk","Playfair Display","Bricolage Grotesque","Fraunces","Jost","DM Mono",
-    "Bodoni Moda","Manrope","Source Serif 4","Source Serif Pro","Bebas Neue","Caveat",
-    "Albert Sans","Big Shoulders Display","Zilla Slab","Instrument Serif","Archivo",
-    "JetBrains Mono","Chakra Petch","Space Mono","Tektur","Press Start 2P","VT323",
-    "Libre Baskerville","Shrikhand","Fredoka One","Fredoka","Quicksand","Lora","Work Sans",
-    "Hanken Grotesk","Manrope","Syne","Alfa Slab One","Bowlby One","Stardos Stencil",
-    "Noto Serif SC","Noto Sans SC",
-}
-CJK = {"noto sans sc","noto serif sc","lxgw wenkai tc","noto sans mono cjk sc","noto sans jp"}
-GENERIC = {"sans-serif","serif","monospace","cursive","system-ui"}
+_GOOGLE_CSS2 = re.compile(r'https://fonts\.googleapis\.com/css2\?[^"\s<>]+')
+_THEME_BLOCK = re.compile(r"^## Theme CSS\s*\n+```css\n(.*?)\n```", re.M | re.S)
+_ROOT_RULE = re.compile(r":root\s*\{(.*?)\}", re.S)
+_DECL = re.compile(r"(--[a-z0-9-]+)\s*:\s*([^;]+);")
+# Families whose name marks them as Chinese, Japanese or Korean: left out of the thumbnail link.
+_CJK_NAME = re.compile(r"\b(SC|TC|HK|JP|KR|CJK)\b|ZCOOL|Ma Shan Zheng|Long Cang|Zhi Mang Xing|"
+                       r"Liu Jian Mao Cao|LXGW|Smiley")
 
-def lum(hx):
-    r,g,b = (int(hx[i:i+2],16)/255 for i in (1,3,5))
-    return 0.2126*r+0.7152*g+0.0722*b
-def sat(hx):
-    r,g,b = (int(hx[i:i+2],16)/255 for i in (1,3,5))
-    return colorsys.rgb_to_hsv(r,g,b)[1]
-def contrast(a,b):
-    la,lb = lum(a)+0.05, lum(b)+0.05
-    return max(la,lb)/min(la,lb)
 
-# Per-system role overrides for the handful whose preview-card Palette can't be
-# auto-derived (playful multi-bright systems have no single neutral field; their
-# real bg/text/accent live in design.md defaults). Verified from each design.md.
-ROLE_OVERRIDES = {
-    "8-bit-orbit":  ("#0A0E27", "#E2D5F2", "#5EDCF4"),  # deep space / lavender / neon cyan
-    "scatterbrain": ("#F7F5F0", "#2D2A26", "#FFD43B"),  # cream paper / ink / sticky-yellow
-    "daisy-days":   ("#FFFFFF", "#2D2D2D", "#7ECDC0"),  # white / charcoal / turquoise
-    "monochrome":   ("#FAFADF", "#1A1A16", "#1A1A16"),  # cream paper / ink (mono → accent=ink)
-}
+class ThemeError(Exception):
+    """A design.md has no usable Theme CSS block."""
 
-def roles(colors, scheme, slug=None):
-    if slug in ROLE_OVERRIDES:
-        return ROLE_OVERRIDES[slug]
-    cs = list(dict.fromkeys(colors))  # dedup, keep order
-    if len(cs) < 2:
-        return ("#111111","#ffffff","#E85D26") if scheme!="light" else ("#ffffff","#111111","#E85D26")
-    # BG: the FIELD color. Must be a low-saturation neutral so bright hues stay
-    # accents (not the field). A palette almost always lists its paper/ink neutrals
-    # first; picking "lightest" alone made mint the bg on scatterbrain. So:
-    #   dark  → darkest LOW-SAT color (fall back to darkest)
-    #   light → lightest LOW-SAT color (fall back to lightest)
-    #   mixed → most-neutral extreme
-    NEUTRAL = 0.28  # sat below this = a neutral (paper/ink/gray)
-    neutrals = [c for c in cs if sat(c) <= NEUTRAL]
-    if scheme == "dark":
-        # A dark FIELD may be a saturated-but-dark hue (deep navy #0A0E27, sat .74)
-        # — do NOT restrict to neutrals here (that wrongly forced white bg). Just
-        # take the darkest color overall.
-        bg = min(cs, key=lum)
-    elif scheme == "light":
-        # A light field should be a neutral PAPER, not a bright — restrict to
-        # low-sat neutrals so a bright (mint/pink) can't become the field.
-        pool = neutrals or cs
-        bg = max(pool, key=lum)
-    else:  # mixed — most-extreme neutral (paper or ink), bright stays accent
-        pool = neutrals or cs
-        bg = max(pool, key=lambda c: abs(lum(c)-0.5))
-    rest = [c for c in cs if c != bg]
-    # TEXT: highest contrast vs bg AND readable (contrast >= 3). Prefer a neutral
-    # ink over a bright so body copy stays legible.
-    readable = [c for c in rest if contrast(c,bg) >= 3.0]
-    text_pool = readable or rest
-    # among readable, prefer the most neutral (true ink) then highest contrast
-    text = max(text_pool, key=lambda c: (contrast(c,bg), 1-sat(c)))
-    # ACCENT: the most-saturated remaining hue (the signature color)
-    accent_pool = [c for c in rest if c != text] or rest
-    accent = max(accent_pool, key=sat)
-    if sat(accent) < 0.12:      # monochrome system — accent = text
-        accent = text
-    return bg, text, accent
 
-def fonts(card_txt):
-    m = re.search(r'- Typography:\s*(.+)', card_txt)
-    fams = []
-    if m:
-        for part in m.group(1).split(';'):
-            f = part.strip()
-            if not f or "{" in f or f.lower() in CJK or f.lower() in GENERIC: continue
-            if f.lower().startswith("see full"): continue
-            if f in GF_KNOWN: fams.append(f)
-    # display = first, body = second (or reuse display)
-    disp = fams[0] if fams else "Inter"
-    body = fams[1] if len(fams) > 1 else disp
-    return disp, body
+def systems() -> list:
+    return sorted(p.parent.name for p in SYSTEMS.glob("*/design.md"))
 
-GF_SPEC = {  # weight specs for the sample (superset-safe)
-    "Barlow":"Barlow:wght@400;900","Cormorant Garamond":"Cormorant+Garamond:ital,wght@0,400;1,400",
-    "Playfair Display":"Playfair+Display:wght@400;900","Bebas Neue":"Bebas+Neue","Shrikhand":"Shrikhand",
-    "Tektur":"Tektur:wght@700;900","Press Start 2P":"Press+Start+2P","VT323":"VT323",
-    "Fraunces":"Fraunces:ital,opsz,wght@0,9..144,400;1,9..144,400","Bodoni Moda":"Bodoni+Moda:wght@400;700",
-    "Bricolage Grotesque":"Bricolage+Grotesque:wght@400;800","Alfa Slab One":"Alfa+Slab+One",
-    "Big Shoulders Display":"Big+Shoulders+Display:wght@400;900","Fredoka One":"Fredoka",
-    "Fredoka":"Fredoka:wght@400;600","Bowlby One":"Bowlby+One","Syne":"Syne:wght@700;800",
-    "Stardos Stencil":"Stardos+Stencil:wght@400;700","Libre Baskerville":"Libre+Baskerville:wght@400;700",
-    "Instrument Serif":"Instrument+Serif","Zilla Slab":"Zilla+Slab:wght@400;700",
-}
-def spec(fam):
-    if fam in GF_SPEC: return GF_SPEC[fam]
-    # default: a family with common weights
-    return fam.replace(" ","+")+":wght@400;700"
 
-def build_html(slug, disp, body, bg, text, accent, deck_js, vp):
-    dspec, bspec = spec(disp), spec(body)
-    link = (f'<link rel="preconnect" href="https://fonts.googleapis.com">'
-            f'<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
-            f'<link href="https://fonts.googleapis.com/css2?family={dspec}&family={bspec}&display=swap" rel="stylesheet">')
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{link}<style>{vp}
-:root{{--stage-bg:{bg};--slide-bg:{bg};}}
-deck-stage>section{{background:{bg};color:{text};width:1920px;height:1080px;
-  display:flex;flex-direction:column;justify-content:center;padding:120px 140px;box-sizing:border-box;
-  font-family:'{body}',sans-serif;}}
-.kick{{font-size:26px;letter-spacing:.22em;text-transform:uppercase;color:{accent};margin-bottom:34px;font-weight:700;}}
-.title{{font-family:'{disp}',serif;font-size:150px;line-height:.95;font-weight:900;margin:0;color:{text};}}
-.sub{{font-size:40px;margin-top:30px;color:{text};opacity:.72;max-width:60ch;}}
-.rule{{width:200px;height:8px;background:{accent};margin:44px 0;}}
-.stat{{font-family:'{disp}',serif;font-size:120px;font-weight:900;color:{accent};line-height:1;}}
-.statlbl{{font-size:28px;color:{text};opacity:.6;letter-spacing:.1em;text-transform:uppercase;}}
-.row{{display:flex;align-items:baseline;gap:40px;margin-top:20px;}}
+def design_text(slug: str) -> str:
+    return (SYSTEMS / slug / "design.md").read_text(encoding="utf-8")
+
+
+def theme_css(slug: str, text: str = None) -> str:
+    """The Theme CSS block of a system's design.md (raises ThemeError when absent)."""
+    m = _THEME_BLOCK.search(text if text is not None else design_text(slug))
+    if not m or not _ROOT_RULE.search(m.group(1)):
+        raise ThemeError(f"{slug}: design.md has no '## Theme CSS' block with a :root rule")
+    return m.group(1) + "\n"
+
+
+def theme_vars(css: str) -> dict:
+    """The custom properties of the block's first :root rule, var(--x) references resolved."""
+    raw = dict(_DECL.findall(_ROOT_RULE.search(css).group(1)))
+
+    def resolve(value, depth=0):
+        m = re.fullmatch(r"\s*var\((--[a-z0-9-]+)\)\s*", value)
+        if m and depth < 8 and m.group(1) in raw:
+            return resolve(raw[m.group(1)], depth + 1)
+        return value.strip()
+
+    return {k: resolve(v) for k, v in raw.items()}
+
+
+def first_family(stack: str) -> str:
+    return stack.split(",")[0].strip().strip("'\"")
+
+
+def theme_inputs(slug: str) -> dict:
+    """What a thumbnail shows of a system: its slide colour, ink, accent and fonts."""
+    v = theme_vars(theme_css(slug))
+    missing = [k for k in ("--slide-bg", "--ink", "--accent", "--font-display", "--font-body") if k not in v]
+    if missing:
+        raise ThemeError(f"{slug}: Theme CSS does not set {', '.join(missing)}")
+    return {"bg": v["--slide-bg"], "ink": v["--ink"], "accent": v["--accent"],
+            "display": first_family(v["--font-display"]), "body": first_family(v["--font-body"])}
+
+
+def latin_link(slug: str, text: str = None) -> str:
+    """The system's Google Fonts link without its CJK families ("" when it has none)."""
+    text = text if text is not None else design_text(slug)
+    loading = text[text.find("### Loading"):] if "### Loading" in text else text
+    m = _GOOGLE_CSS2.search(loading)
+    if not m:
+        return ""
+    url = _html.unescape(m.group(0))
+    keep = [part for part in urllib.parse.urlsplit(url).query.split("&")
+            if part.startswith("family=")
+            and not _CJK_NAME.search(urllib.parse.unquote_plus(part[len("family="):].split(":")[0]))]
+    if not keep:
+        return ""
+    return "https://fonts.googleapis.com/css2?" + "&".join(keep) + "&display=swap"
+
+
+def display_name(slug: str, text: str) -> str:
+    m = re.search(r"^name:\s*(.+)$", text, re.M)
+    return m.group(1).strip().strip("'\"") if m else slug
+
+
+THUMB_CSS = """
+deck-stage > section.thumb { justify-content: center; padding: 120px 140px; gap: 0; }
+.thumb .eyebrow { margin-bottom: 34px; }
+.thumb h1 { font-size: 150px; line-height: 0.95; }
+.thumb .thumb-rule { width: 200px; height: 8px; margin: 44px 0; background-color: var(--accent); }
+.thumb .thumb-row { display: flex; align-items: baseline; gap: 40px; }
+.thumb .thumb-stat { font-family: var(--font-display); font-size: 120px; font-weight: var(--weight-display);
+  line-height: 1; color: var(--accent); }
+.thumb .thumb-stat-label { font-family: var(--font-label); font-size: 28px; color: var(--ink-muted);
+  text-transform: uppercase; letter-spacing: 0.1em; }
+.thumb .subtitle { margin-top: 30px; font-size: 40px; }
+"""
+
+
+def build_html(slug: str, name: str, css: str, link: str, vp: str, deck_js: str) -> str:
+    head_link = f'<link href="{_html.escape(link, quote=True)}" rel="stylesheet">' if link else ""
+    title = _html.escape(name)
+    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">{head_link}<style>
+{vp}
+{css}
+{THUMB_CSS}
 </style></head><body>
-<deck-stage width="1920" height="1080"><section data-label="{slug}">
-<div class="kick">◆ {slug}</div>
-<div class="title">Your message,<br>their attention.</div>
-<div class="rule"></div>
-<div class="row"><span class="stat">1</span><span class="statlbl">builder<br>+ AI = a team</span></div>
-<div class="sub">The right format for the right audience — this is the {slug} design system.</div>
+<deck-stage width="1920" height="1080"><section class="thumb" data-layout="cover" data-label="{title}">
+<p class="eyebrow">◆ {title}</p>
+<h1>Your message,<br>their attention.</h1>
+<div class="thumb-rule"></div>
+<div class="thumb-row"><span class="thumb-stat">1</span><span class="thumb-stat-label">builder<br>+ AI = a team</span></div>
+<p class="subtitle">The right format for the right audience: this is the {title} design system.</p>
 </section></deck-stage><script>{deck_js}</script></body></html>"""
 
-def main():
-    import hashlib, json as _json
+
+SIDECAR = ".thumb-inputs.json"
+
+
+def _base_files() -> tuple:
+    return ((DECK / "shared" / "viewport-base.css").read_text(encoding="utf-8"),
+            (DECK / "shared" / "deck-stage.js").read_text(encoding="utf-8"))
+
+
+def thumb_sig(slug: str, text: str = None, base: tuple = None) -> str:
+    """The fingerprint of everything a system's thumbnail is drawn from: its Theme CSS, font
+    link and name, and the shared base files. A thumbnail recorded with another fingerprint
+    is stale (the recommender treats it as missing)."""
+    text = text if text is not None else design_text(slug)
+    vp, deck_js = base or _base_files()
+    base_sig = hashlib.md5((vp + deck_js + THUMB_CSS).encode(), usedforsecurity=False).hexdigest()
+    css, link, name = theme_css(slug, text), latin_link(slug, text), display_name(slug, text)
+    return hashlib.md5(f"{base_sig}{css}{link}{name}".encode(), usedforsecurity=False).hexdigest()[:12]
+
+
+def recorded_sigs() -> dict:
+    """{slug: fingerprint} of the thumbnails drawn so far ({} when none)."""
+    try:
+        return json.loads((OUT / SIDECAR).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+# The deck stage's own controls (slide count, reset) are not part of a design system.
+_HIDE_CHROME_JS = ("() => document.querySelectorAll('deck-stage').forEach(d => d.shadowRoot && "
+                   "d.shadowRoot.querySelectorAll('.overlay, .tapzones').forEach(e => e.remove()))")
+
+
+def _args(argv: list):
+    force = "--force" in argv
+    only = None
+    if "--only" in argv:
+        i = argv.index("--only")
+        if i + 1 >= len(argv):
+            raise ThemeError("--only needs a comma-separated list of system ids")
+        only = [s.strip() for s in argv[i + 1].split(",") if s.strip()]
+    return force, only
+
+
+def main(argv: list) -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import work_render
-    force = "--force" in sys.argv
-    base = Path(__file__).resolve().parent.parent / "templates" / "html-deck"
-    vp = (base/"shared"/"viewport-base.css").read_text()
-    deck_js = (base/"shared"/"deck-stage.js").read_text()
+    force, only = _args(argv)
+    known = systems()
+    if only is not None:
+        unknown = [s for s in only if s not in known]
+        if unknown:
+            raise ThemeError(f"unknown design system: {', '.join(unknown)}")
+    slugs = only if only is not None else known
+    vp, deck_js = _base_files()
+    jobs = []
+    for slug in slugs:                      # read every input first: a broken block stops the run
+        text = design_text(slug)
+        jobs.append((slug, display_name(slug, text), theme_css(slug, text), latin_link(slug, text),
+                     theme_inputs(slug), thumb_sig(slug, text, (vp, deck_js))))
     OUT.mkdir(parents=True, exist_ok=True)
-    cards = sorted(glob.glob(str(CARDS/"*.md")))
-
-    # Idempotence guard: headless font rendering is NOT byte-deterministic, so we
-    # don't compare pixels — we skip a thumbnail whose INPUTS (derived roles+fonts+
-    # template) are unchanged since last run. Re-run with no input change = no-op
-    # (no PNG rewrites → no git noise). --force overrides.
-    tmpl_sig = hashlib.md5((vp + deck_js).encode(), usedforsecurity=False).hexdigest()[:8]
-    sidecar = OUT / ".thumb-inputs.json"
-    prev = {}
-    if sidecar.exists() and not force:
-        try: prev = _json.loads(sidecar.read_text())
-        except Exception: prev = {}
-
-    manifest, cur_sig, rendered, skipped = [], {}, 0, 0
-    browser = None              # started when the first thumbnail needs drawing
+    sidecar = OUT / SIDECAR
+    prev = recorded_sigs()
+    cur = dict(prev)
+    rendered = skipped = 0
+    browser = None                          # started when the first thumbnail needs drawing
     try:
-        for cf in cards:
-            slug = Path(cf).stem
-            txt = open(cf).read()
-            scheme = (re.search(r'- Scheme:\s*(\w+)', txt) or [None,'light'])[1]
-            pal = re.search(r'- Palette:\s*(.+)', txt)
-            colors = re.findall(r'#[0-9A-Fa-f]{6}', pal.group(1)) if pal else []
-            bg, text, accent = roles(colors, scheme, slug)
-            disp, body = fonts(txt)
-            sig = hashlib.md5(f"{bg}{text}{accent}{disp}{body}{tmpl_sig}".encode(), usedforsecurity=False).hexdigest()[:12]
-            cur_sig[slug] = sig
-            manifest.append((slug, scheme, disp, bg, text, accent))
-            png = OUT/f"{slug}.png"
+        for slug, name, css, link, inputs, sig in jobs:
+            png = OUT / f"{slug}.png"
             if not force and png.exists() and prev.get(slug) == sig:
                 skipped += 1
-                continue  # inputs unchanged → keep existing PNG (idempotent no-op)
-            html = build_html(slug, disp, body, bg, text, accent, deck_js, vp)
+                continue
+            html = build_html(slug, name, css, link, vp, deck_js)
             problems = []
             html = work_render.Inliner(OUT, problems).html(html, OUT)  # fonts from the cache, inlined
             for f in problems:
                 print(f"  {slug}: {f['msg']}", file=sys.stderr)
-            hp = OUT/f"_{slug}.html"; hp.write_text(html, encoding="utf-8")
+            hp = OUT / f"_{slug}.html"
+            hp.write_text(html, encoding="utf-8")
             try:
                 if browser is None:
                     browser = work_render._Browser()
@@ -215,26 +239,32 @@ def main():
                 try:
                     pg.evaluate(work_render._SETTLE_JS)
                     pg.evaluate("() => new Promise(r => setTimeout(r, 300))")  # deck-stage scales
+                    pg.evaluate(_HIDE_CHROME_JS)
                     png.write_bytes(pg.screenshot())
                 finally:
                     pg.close()
             finally:
                 hp.unlink(missing_ok=True)  # keep only PNGs
+            cur[slug] = sig
             rendered += 1
+            print(f"  {slug:20} bg={inputs['bg']} ink={inputs['ink']} accent={inputs['accent']} "
+                  f"display={inputs['display']} body={inputs['body']}")
         if browser is not None:
             browser.close()
     finally:
         if browser is not None:
             browser._stop(kill=True)
-    sidecar.write_text(_json.dumps(cur_sig, indent=2, sort_keys=True))
-    print(f"thumbnails: {rendered} rendered, {skipped} unchanged-skipped (idempotent)")
-    print(f"generated {len(manifest)} thumbnails → {OUT}")
-    for slug,sch,disp,bg,tx,ac in manifest:
-        print(f"  {slug:20} {sch:6} {disp:22} bg={bg} tx={tx} ac={ac}")
+        sidecar.write_text(json.dumps(cur, indent=2, sort_keys=True))
+    print(f"thumbnails: {rendered} rendered, {skipped} unchanged-skipped → {OUT}")
+    return 0
+
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main(sys.argv[1:]))
+    except ThemeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
     except Exception as exc:  # noqa: BLE001
         if type(exc).__name__ not in ("RenderEnvError", "RenderError"):
             raise

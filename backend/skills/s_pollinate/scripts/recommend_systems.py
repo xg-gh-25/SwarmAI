@@ -2,22 +2,33 @@
 """WS1b: recommend html-deck design systems for the chat style-gallery.
 
 Ranks the 34 systems against a DISCOVER profile (audience / outcome / context /
-tone) using ONLY each system's structured preview-card metadata (Mood / Tone /
+tone) using each system's structured preview-card metadata (Mood / Tone /
 Formality / Density / Scheme / Best-for / Avoid-for — all 34 cards carry every
-field). Deterministic ordering so `--offset` paginates a stable "next batch"
-without repeats or gaps.
+field) and the `register` its design.md front matter declares (professional,
+editorial, expressive or playful). The register is the request's dominant axis: a
+clean professional request ranks the professional systems first, a literary one the
+editorial systems, before the keyword overlap orders the rest. Deterministic ordering
+so `--offset` paginates a stable "next batch" without repeats or gaps.
 
 Usage:
   recommend_systems.py --audience leadership --outcome alignment \\
       --context meeting --tone serious --top 3 [--offset 0] [--json]
 
-Output (JSON): ranked list of {slug, score, formality, scheme, tagline, thumbnail,
-why} — `thumbnail` is the workspace-relative PNG path the chat gallery inlines.
+Output (JSON): ranked list of {slug, score, register, formality, scheme, tagline,
+thumbnail, thumbnail_url, thumbnail_missing, why}. `thumbnail` is the
+workspace-relative PNG path, `thumbnail_url` the absolute URL the chat gallery inlines,
+or null when that PNG does not exist yet (a fresh workspace) or was drawn from inputs
+that have changed since (render_style_thumbnails.thumb_sig); then
+`thumbnail_missing` is true and the output's `make_thumbnails` is the command that
+draws the missing ones (render_style_thumbnails.py --only).
 """
 import re, glob, os, json, argparse
 from pathlib import Path
 
+import render_style_thumbnails as thumbs
+
 CARDS = Path(__file__).resolve().parent.parent.parent / "s_frontend-design" / "data" / "slide_bold_previews"
+SYSTEMS = Path(__file__).resolve().parent.parent / "templates" / "html-deck" / "systems"
 THUMB_REL = "Knowledge/assets/deck-styles"   # workspace-relative (served by /api/workspace/file/raw)
 # Chat markdown needs an ABSOLUTE url (ContentBlockRenderer passes no basePath, so a
 # relative ![](Knowledge/...) won't resolve; resolveImageSrc passes http(s):// through).
@@ -83,6 +94,51 @@ _OUTCOME_TONE = {  # last-resort when audience unknown
     "data_decision": "quiet", "education": "elegant",
 }
 
+# The register a request asks for. The tone says it most directly; without a register
+# from the tone, the context (and then the audience) leans it at half weight.
+REGISTERS = ("professional", "editorial", "expressive", "playful")
+TONE_REGISTER = {
+    "professional": "professional", "serious": "professional", "quiet": "professional",
+    "technical": "professional", "elegant": "editorial", "bold": "expressive",
+    "dramatic": "expressive", "playful": "playful", "creative": "playful",
+}  # warm: no register (warm professional and warm playful systems both fit)
+CONTEXT_REGISTER = {"meeting": "professional", "analysis": "professional",
+                    "social_media": "expressive"}
+AUDIENCE_REGISTER = {"leadership": "professional", "social_followers": "playful"}
+REGISTER_WEIGHT = 6.0
+# AFFINITY[wanted][system's register]: share of REGISTER_WEIGHT added (negative: removed)
+AFFINITY = {
+    "professional": {"professional": 1.0, "editorial": 0.0, "expressive": -0.4, "playful": -0.7},
+    "editorial":    {"editorial": 1.0, "professional": 0.2, "expressive": 0.0, "playful": -0.5},
+    "expressive":   {"expressive": 1.0, "playful": 0.35, "editorial": 0.15, "professional": -0.2},
+    "playful":      {"playful": 1.0, "expressive": 0.35, "editorial": -0.2, "professional": -0.5},
+}
+
+
+def request_register(audience, context, tone):
+    """(register, weight) the request asks for: from the tone at full weight, else from
+    the context or audience at half weight; (None, 0) when nothing says one."""
+    if tone and tone.lower() in TONE_REGISTER:
+        return TONE_REGISTER[tone.lower()], 1.0
+    if context in CONTEXT_REGISTER:
+        return CONTEXT_REGISTER[context], 0.5
+    if audience in AUDIENCE_REGISTER:
+        return AUDIENCE_REGISTER[audience], 0.5
+    return None, 0.0
+
+
+def system_register(slug):
+    """The register a system's design.md front matter declares, or None."""
+    path = SYSTEMS / slug / "design.md"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    m = re.search(r"^register:\s*([a-z]+)\s*$", head, re.M)
+    return m.group(1) if m and m.group(1) in REGISTERS else None
+
+
 def derive_tone(audience, outcome):
     """Implicit tone from audience+outcome when the user didn't state one."""
     if audience:
@@ -113,6 +169,7 @@ def load_cards():
             "tagline": field("Tagline"),
             "best_for": field("Best for").lower(),
             "avoid_for": field("Avoid for").lower(),
+            "register": system_register(slug),
         })
     return cards
 
@@ -148,6 +205,12 @@ def score(card, audience, outcome, context, tone):
         # penalize explicit avoid-for match
         if any(k in card["avoid_for"] for k in tone_kws):
             s -= 1.5; reasons.append("(down: avoid-for match)")
+    wanted, weight = request_register(audience, context, tone)
+    if wanted and card.get("register"):
+        delta = REGISTER_WEIGHT * weight * AFFINITY[wanted][card["register"]]
+        if delta:
+            s += delta
+            reasons.insert(0, f"register {card['register']} {'fits' if delta > 0 else 'is far from'} {wanted}")
 
     return round(s, 3), reasons[:3]
 
@@ -175,14 +238,23 @@ def main():
     ranked.sort(key=lambda x: (-x[0], x[1]["slug"]))
 
     page = ranked[a.offset:a.offset + a.top]
-    out = []
+    out, missing = [], []
+    drawn = thumbs.recorded_sigs()
     for sc, c, why in page:
+        # missing: no PNG, or one drawn from inputs that have changed since (a stale picture
+        # would show the person a look the deck will not have)
+        exists = ((thumbs.OUT / f"{c['slug']}.png").is_file()
+                  and drawn.get(c["slug"]) == thumbs.thumb_sig(c["slug"]))
+        if not exists:
+            missing.append(c["slug"])
         out.append({
-            "slug": c["slug"], "score": sc,
+            "slug": c["slug"], "score": sc, "register": c["register"],
             "formality": c["formality"], "scheme": c["scheme"],
             "tagline": c["tagline"],
             "thumbnail": f"{THUMB_REL}/{c['slug']}.png",
-            "thumbnail_url": f"{THUMB_URL_PREFIX}{THUMB_REL}/{c['slug']}.png",  # use THIS in chat markdown
+            # use THIS in chat markdown; null until the PNG exists (see make_thumbnails)
+            "thumbnail_url": f"{THUMB_URL_PREFIX}{THUMB_REL}/{c['slug']}.png" if exists else None,
+            "thumbnail_missing": not exists,
             "why": why,
         })
     result = {
@@ -193,15 +265,19 @@ def main():
         "total": len(ranked), "offset": a.offset, "returned": len(out),
         "has_more": a.offset + a.top < len(ranked),
         "recommendations": out,
+        "make_thumbnails": ('"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/render_style_thumbnails.py" --only '
+                            + ",".join(missing)) if missing else None,
     }
     if a.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(f"Top {len(out)} of {len(ranked)} (offset {a.offset}):")
         for r in out:
-            print(f"  [{r['score']:5}] {r['slug']:20} {r['formality']:12} — {r['tagline'][:60]}")
+            print(f"  [{r['score']:5}] {r['slug']:20} {str(r['register']):12} — {r['tagline'][:60]}")
             for w in r["why"]:
                 print(f"           · {w}")
+        if result["make_thumbnails"]:
+            print(f"thumbnails missing; make them with: {result['make_thumbnails']}")
 
 
 if __name__ == "__main__":

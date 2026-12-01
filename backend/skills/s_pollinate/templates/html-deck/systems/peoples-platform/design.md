@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: People's Platform
+register: expressive
 description: "A WPA-poster-meets-political-campaign presentation system built on three typefaces and a five-color palette that reduces to three functional roles. Alfa Slab One — a compressed slab serif — does all the heavy lifting at extreme sizes in pure uppercase. Caveat Brush drops in as a handwritten human interrupt: lowercase, slightly rotated, emotionally warm. DM Mono carries all metadata at tight uppercase tracking. The palette is electric cobalt blue, amber orange, and hot red — with red functioning exclusively as a shadow/depth color, never as a surface fill. Every slide gets a paper grain overlay that makes the whole deck feel screen-printed. The aesthetic is loud, confident, and populist — the kind of visual language that belongs on a protest placard, a union newsletter, or a campaign bus."
 
 colors:
@@ -391,15 +392,76 @@ components:
     background: "{colors.orange}"
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* People's Platform: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-blue: #2C2CDC;
+    --c-blue-deep: #1B1BB0;
+    --c-orange: #F2A03A;
+    --c-orange-deep: #E89321;
+    --c-red: #E83A2A;
+    --c-red-deep: #B7281C;
+    --c-cream: #F4E9D6;
+    --c-paper: #F5F2EA;
+    --c-ink: #0E0E14;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-cream);
+    --slide-bg: var(--c-cream);
+    --ink: var(--c-ink);
+    --ink-muted: rgba(14, 14, 20, 0.72);
+    --accent: var(--c-blue);
+    --rule: var(--c-ink);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Alfa Slab One', 'Noto Serif SC', serif;
+    --font-body: 'Archivo Narrow', 'Noto Sans SC', sans-serif;
+    --font-label: 'DM Mono', 'Noto Sans SC', monospace;
+    /* type scale, stage px */
+    --size-display: 168px;
+    --size-title: 108px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 26px;
+    --size-caption: 26px;
+    --size-hero: 260px;
+    --weight-display: 400;
+    --weight-title: 400;
+    --weight-body: 500;
+    --leading-display: 0.88;
+    --leading-title: 1.04;
+    --leading-body: 1.45;
+    --tracking-display: 0.005em;
+    --tracking-title: 0.005em;
+    --label-transform: uppercase;
+    --label-tracking: 0.12em;
+}
+deck-stage h1, deck-stage h2 { text-transform: uppercase; }
+:root:lang(zh) { --weight-display: 900; --weight-title: 900; }
+deck-stage .script { font-family: 'Caveat Brush', cursive; color: var(--c-red); transform: rotate(-4deg); }
+deck-stage > section.blue { background-color: var(--accent); color: var(--c-cream); --ink: var(--c-cream); --ink-muted: rgba(244, 233, 214, 0.8); --accent: var(--c-orange); }
+deck-stage > section.orange { background-color: var(--c-orange); --accent: var(--c-blue-deep); }
+deck-stage .col + .col { border-left: 6px solid var(--ink); padding-left: 36px; }
+```
 
 
 ## Overview
@@ -643,6 +705,10 @@ For print and PDF export: at 96dpi, the 1920×1080 canvas maps to a 20×11.25 in
 Strategy A — extend each token's `fontFamily` to include the Chinese face after the Latin face. Alfa Slab tokens become `"Alfa Slab One, Noto Serif SC, serif"`; Archivo Narrow tokens become `"Archivo Narrow, Noto Sans SC, sans-serif"`; DM Mono tokens become `"DM Mono, Noto Sans SC, monospace"`. Latin glyphs render in their original face; CJK falls through to the SC fallback automatically.
 
 ### Loading
+
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">

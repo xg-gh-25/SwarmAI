@@ -10,7 +10,8 @@
  *  (e) auto-scaling — inner canvas is a fixed design size (default 1920×1080)
  *      scaled with `transform: scale()` to fit the viewport, letterboxed.
  *      Set the `noscale` attribute to render at authored size (1:1) — the
- *      PPTX exporter sets this so its DOM capture sees unscaled geometry.
+ *      renderer and the PPTX exporter set it so their capture sees unscaled
+ *      geometry; it also hides the controls overlay, which is not slide content.
  *  (f) print — `@media print` lays every slide out as its own page at the
  *      design size, so the browser's Print → Save as PDF produces a clean
  *      one-page-per-slide PDF with no extra setup.
@@ -102,6 +103,10 @@
       pointer-events: auto;
       visibility: visible;
     }
+
+    /* noscale is the capture mode (the renderer and the PPTX exporter set it): the
+       controls are not part of a slide, so they never show in a PNG, PDF or PPTX. */
+    :host([noscale]) .overlay, :host([noscale]) .tapzones { display: none !important; }
 
     /* Tap zones for mobile — back/forward thirds like Stories.
        Transparent, no visible UI, don't block the overlay. */

@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Broadside
+register: expressive
 description: A protest-poster editorial system built on massive Barlow type and a single fire-orange environment color. The aesthetic is "ink on fire" — dark slides for documentation, orange slides for declaration. Display type is enormous (13vw, roughly 187px at 1440 width) in weight 900 lowercase, treating words as graphic elements rather than reading copy. The cultural reference is broadside printing, SPACE10 reports, and Wim Crouwel grids reinterpreted with one loud color and zero decoration.
 
 colors:
@@ -202,15 +203,76 @@ components:
     description: "Vertical stack of three display-weight words, opacities 1.0 / 0.5 / 0.22 top-to-bottom. The SPACE10 'before/during/after' treatment."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Broadside: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-ink-black: #111111;
+    --c-ink-black-alt: #1A1A18;
+    --c-fire-orange: #E85D26;
+    --c-cream: #F0ECE5;
+    --c-cream-muted: #888880;
+    --c-cream-hint: #505048;
+    --c-border-dark: #282826;
+    --c-ink-on-orange-muted: rgba(17, 17, 17, 0.75);
+    --c-ink-on-orange-hint: rgba(17, 17, 17, 0.55);
+    --c-ink-on-orange-faint: rgba(17, 17, 17, 0.40);
+    --c-ink-on-orange-border: rgba(17, 17, 17, 0.20);
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-ink-black);
+    --slide-bg: var(--c-ink-black);
+    --ink: var(--c-cream);
+    --ink-muted: var(--c-cream-muted);
+    --accent: var(--c-fire-orange);
+    --rule: var(--c-border-dark);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Barlow', 'Noto Serif SC', sans-serif;
+    --font-body: 'Barlow', 'LXGW WenKai', sans-serif;
+    --font-label: 'IBM Plex Mono', 'Noto Sans SC', monospace;
+    /* type scale, stage px */
+    --size-display: 168px;
+    --size-title: 96px;
+    --size-subtitle: 40px;
+    --size-body: 30px;
+    --size-label: 26px;
+    --size-caption: 26px;
+    --size-hero: 240px;
+    --weight-display: 900;
+    --weight-title: 700;
+    --weight-body: 400;
+    --leading-display: 0.9;
+    --leading-title: 1.1;
+    --leading-body: 1.6;
+    --tracking-display: -0.04em;
+    --tracking-title: -0.02em;
+    --label-transform: uppercase;
+    --label-tracking: 0.14em;
+}
+deck-stage > section.orange { background-color: var(--accent); color: var(--c-ink-black); --ink: var(--c-ink-black); --ink-muted: var(--c-ink-on-orange-muted); --accent: var(--c-ink-black); }
+deck-stage .stat { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 900; line-height: 1; letter-spacing: -0.04em; color: var(--accent); }
+deck-stage .fade-2 { opacity: 0.5; }
+deck-stage .fade-3 { opacity: 0.22; }
+```
 
 
 ## Overview
@@ -447,12 +509,15 @@ When using this template for Chinese (or other CJK) content, swap the Latin type
 
 ### Loading
 
-Add to the template's `<head>`:
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700;900&family=Noto+Sans+SC:wght@400;500&family=LXGW+WenKai+TC&family=Barlow:wght@400;500;700;900&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700;900&family=Noto+Sans+SC:wght@400;500&family=Barlow:wght@400;500;700;900&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css" rel="stylesheet">
 ```
 
 ### Universal CJK Adjustments
@@ -477,7 +542,7 @@ Keep the chrome's "stamped metadata" voice by maintaining the small font size (0
 
 - **No CDN Chinese face matches Barlow's monolithic grotesque + lowercase identity.** Barlow's distinctive choice in this system is lowercase-display at heavy weights — and CJK has no equivalent expressive lever. The system's "protest-poster lowercase-shouting" character softens to "heavy-serif declarative." The two-register color system (dark / orange) and the singular fire-orange accent carry the protest-poster identity on their own.
 - **No CDN Chinese monospace face for the chrome voice.** IBM Plex Mono's role (kickers, labels, slide numbers, `/` bullet markers) depends on monospaced rhythm + uppercase + 0.14em tracking. 思源黑体 weight 500 at 0 tracking is the closest match but loses the "catalogue mark" signal. Keep the orange color and the small font size; the color and scale do the chrome-recognition work.
-- **霞鹜文楷 may not load on restricted networks.** The Google Fonts CDN serves the Traditional Chinese variant (LXGW WenKai TC) reliably; the Simplified variant is also available via cn-fontsource. Always include `'Noto Serif SC', serif` in the body stack as fallback.
+- **霞鹜文楷 LXGW WenKai is the Simplified cut, loaded from jsDelivr (`lxgw-wenkai-webfont`, § Loading).** The cut Google Fonts serves is Traditional and draws 眞 for 真, so it is not used. Keep `'Noto Serif SC'` in the body stack as the fallback.
 - **The quote-mark glyph at 10vw with line-height 0.6 is a Latin-quote convention.** Chinese typography uses 「」 or 『』 framing rather than oversized opening-quote glyphs. For Chinese pull-quotes, consider replacing the oversized fire-orange quote-mark with a full-width 「 character at 8vw, or dropping the decorative quote glyph entirely and relying on the orange color + larger size to signal "this is a quoted passage."
 
 ## Iteration Guide

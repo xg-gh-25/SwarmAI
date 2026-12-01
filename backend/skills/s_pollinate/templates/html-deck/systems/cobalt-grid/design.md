@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Cobalt Grid
+register: editorial
 description: "A Japanese-magazine trend-report system built on warm cream paper, electric cobalt ink, and a graph-paper grid that lives permanently behind every slide. Newsreader serif headlines tower at 18vh while DM Mono carries chrome and ticker text. The signature decoration is a pixel-glitch column — vertical scanlines stair-stepped down the right edge of declarative slides — paired with QR-style 8×8 grid patches. The cultural reference is WIRED Japan, Shift magazine, and architectural trend reports printed in two-color risograph: cream + one cobalt."
 
 colors:
@@ -223,15 +224,72 @@ components:
     description: "Em-dash prefix via ::before, dimmed 40% to read as neutral."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Cobalt Grid: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-paper: #F0EBDE;
+    --c-paper-2: #E6E0CE;
+    --c-ink: #1F2BE0;
+    --c-ink-soft: #5560E5;
+    --c-grid: rgba(31, 43, 224, 0.10);
+    --c-ink-faint: rgba(31, 43, 224, 0.18);
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-paper);
+    --slide-bg: var(--c-paper);
+    --ink: var(--c-ink);
+    --ink-muted: var(--c-ink-soft);
+    --accent: var(--c-ink);
+    --rule: var(--c-ink-faint);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Newsreader', 'Noto Serif SC', serif;
+    --font-body: 'Hanken Grotesk', 'Noto Serif SC', sans-serif;
+    --font-label: 'Hanken Grotesk', 'Noto Serif SC', sans-serif;
+    /* type scale, stage px */
+    --size-display: 160px;
+    --size-title: 88px;
+    --size-subtitle: 40px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --size-hero: 220px;
+    --weight-display: 400;
+    --weight-title: 400;
+    --weight-body: 400;
+    --leading-display: 0.92;
+    --leading-title: 0.98;
+    --leading-body: 1.5;
+    --tracking-display: -0.008em;
+    --tracking-title: 0;
+    --label-transform: uppercase;
+    --label-tracking: 0.16em;
+}
+deck-stage > section { background-image: linear-gradient(var(--c-grid) 1px, transparent 1px), linear-gradient(90deg, var(--c-grid) 1px, transparent 1px); background-size: 48px 48px; }
+deck-stage .eyebrow { font-weight: 600; }
+deck-stage .hairline { height: 1px; background-color: var(--accent); }
+deck-stage .numeral { font-family: var(--font-display); font-size: var(--size-hero); line-height: 0.92; letter-spacing: -0.015em; }
+deck-stage [data-slide-counter] { font-family: 'DM Mono', var(--font-label); }
+```
 
 
 ## Overview
@@ -505,19 +563,14 @@ Use **Strategy A — single-font-stack with fallback**: declare Noto Serif SC *a
 
 ### Loading
 
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
+
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..500;1,6..72,400..500&family=Hanken+Grotesk:wght@400..700&family=DM+Mono:wght@400..500&family=Noto+Serif+SC:wght@400;700&display=swap" rel="stylesheet">
-```
-
-```css
-:root {
-  --font-display: "Newsreader", "Noto Serif SC", Georgia, serif;
-  --font-body: "Hanken Grotesk", "Noto Serif SC", sans-serif;
-  --font-mono: "DM Mono", ui-monospace, monospace;
-}
-/* Headlines use Noto Serif SC 700; body uses Noto Serif SC 400. */
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..500;1,6..72,400..500&family=Hanken+Grotesk:wght@400..700&family=DM+Mono:wght@400;500&family=Noto+Serif+SC:wght@400;700&display=swap" rel="stylesheet">
 ```
 
 ### Universal CJK Adjustments

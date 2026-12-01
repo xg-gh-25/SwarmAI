@@ -4,14 +4,23 @@ WS1 foundation:
   - recommend_systems.py: metadata-driven ranking of the 34 design systems against
     a DISCOVER profile — mutation-proven (different tone → different top set),
     deterministic pagination (disjoint 'next batch', reproducible).
-  - render_style_thumbnails.py: role-derivation + idempotence guard (input-hash,
-    not byte-pixel, since headless font rendering isn't byte-deterministic).
+  - the register axis: a table of requests and the systems that must rank high or low
+    (a clean professional request ranks the professional systems first, a literary one
+    the editorial systems).
+  - honest thumbnails: a missing PNG gives thumbnail_url null plus the command that draws it.
+  - render_style_thumbnails.py: each thumbnail is drawn from the system's own Theme CSS,
+    so it shows the system's own accent and display font.
 
 Methodology: drives the REAL recommend_systems.score/load_cards against the REAL
-34 preview cards on disk. No mocks.
+34 preview cards and design.md files on disk. No mocks.
 """
+import json
+import os
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 SKILL = Path(__file__).resolve().parent.parent
 SCRIPTS = SKILL / "scripts"
@@ -109,58 +118,162 @@ def test_pagination_deterministic_and_disjoint():
     assert [s for _, s in ranked2] == order, "ranking not reproducible across runs"
 
 
-def test_thumbnail_url_is_absolute_raw_endpoint():
+# ---------- the register axis ----------
+
+def _ranked(audience, outcome, context, tone):
+    cards = rec.load_cards()
+    eff = tone or rec.derive_tone(audience, outcome)
+    ranked = sorted(((rec.score(c, audience, outcome, context, eff)[0], c["slug"]) for c in cards),
+                    key=lambda x: (-x[0], x[1]))
+    return [s for _, s in ranked]
+
+
+EDITORIAL_LITERARY = {"editorial-forest", "vellum", "soft-editorial", "cobalt-grid", "emerald-editorial",
+                      "editorial-tri-tone"}
+PLAYFUL = {"scatterbrain", "daisy-days", "playful", "8-bit-orbit", "capsule", "retro-windows"}
+
+# (audience, outcome, context, tone) -> systems that must be in the top 3 (any of `top3_any`
+# at least `n`), systems that must not be in the top 3, systems that must not be in the top 6.
+REGISTER_TABLE = [
+    # 「简洁专业」 onboarding deck for new engineers (the clean-room trial's request)
+    (("team", "education", "meeting", "professional"), ({"blue-professional"}, 1), EDITORIAL_LITERARY, PLAYFUL),
+    (("leadership", "alignment", "meeting", "serious"), ({"blue-professional", "signal"}, 2), EDITORIAL_LITERARY, PLAYFUL),
+    (("customer", "data_decision", "analysis", "professional"), ({"blue-professional"}, 1), {"editorial-forest", "vellum"}, PLAYFUL),
+    (("leadership", "alignment", "meeting", None), ({"blue-professional", "signal", "cartesian", "monochrome"}, 2), set(), PLAYFUL),
+    (("developer_community", "education", "meeting", "technical"), ({"blue-professional", "signal", "cartesian", "monochrome"}, 1), set(), set()),
+]
+
+
+@pytest.mark.parametrize("profile,top3,not_top3,not_top6", REGISTER_TABLE)
+def test_register_table(profile, top3, not_top3, not_top6):
+    order = _ranked(*profile)
+    want, n = top3
+    assert len(want & set(order[:3])) >= n, f"{profile}: top 3 {order[:3]} lacks {want}"
+    assert not (not_top3 & set(order[:3])), f"{profile}: top 3 {order[:3]} holds {not_top3 & set(order[:3])}"
+    assert not (not_top6 & set(order[:6])), f"{profile}: top 6 {order[:6]} holds {not_top6 & set(order[:6])}"
+
+
+def test_literary_request_ranks_editorial_systems():
+    order = _ranked("customer", "awareness", "email", "elegant")
+    assert len(EDITORIAL_LITERARY & set(order[:6])) >= 3, order[:6]
+    assert order[0] != "blue-professional"
+    playful = _ranked("social_followers", "awareness", "social_media", "playful")
+    playful_systems = {c["slug"] for c in rec.load_cards() if c["register"] == "playful"}
+    assert len(playful_systems & set(playful[:3])) >= 2, playful[:3]
+    assert "blue-professional" not in playful[:6], playful[:6]
+
+
+def test_every_system_declares_a_register():
+    cards = rec.load_cards()
+    assert all(c["register"] in rec.REGISTERS for c in cards), \
+        [c["slug"] for c in cards if c["register"] not in rec.REGISTERS]
+    regs = {c["register"] for c in cards}
+    assert regs == set(rec.REGISTERS), regs
+
+
+# ---------- honest thumbnails ----------
+
+def _recommend(tmp_path, *args):
+    env = dict(os.environ, SWARM_WORKSPACE=str(tmp_path))
+    out = subprocess.run([sys.executable, str(SCRIPTS / "recommend_systems.py"), *args, "--json"],
+                         capture_output=True, text=True, env=env, timeout=60)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_missing_thumbnails_are_reported(tmp_path):
+    """A fresh workspace has no PNGs: no url to a missing file, and the command that draws them."""
+    res = _recommend(tmp_path, "--audience", "team", "--outcome", "education", "--context", "meeting",
+                     "--tone", "professional", "--top", "3")
+    recs = res["recommendations"]
+    assert recs and all(r["thumbnail_url"] is None and r["thumbnail_missing"] for r in recs), recs
+    cmd = res["make_thumbnails"]
+    assert 'render_style_thumbnails.py" --only ' in cmd
+    assert cmd.split("--only ")[1].split(",") == [r["slug"] for r in recs]
+
+
+def test_thumbnail_url_is_absolute_raw_endpoint(tmp_path):
     """CRITICAL render contract (Gate-2): chat ContentBlockRenderer passes NO basePath,
     so a workspace-RELATIVE markdown image does NOT resolve and shows broken. The
-    gallery MUST emit an ABSOLUTE http:// URL to /api/workspace/file/raw, which
-    MarkdownRenderer.resolveImageSrc passes through unchanged. Assert the recommender
-    emits that absolute form, not the bare relative path."""
-    import json as _json, subprocess
-    out = subprocess.run(
-        ["python3", str(SCRIPTS / "recommend_systems.py"),
-         "--audience", "leadership", "--tone", "serious", "--top", "3", "--json"],
-        capture_output=True, text=True,
-    ).stdout
-    recs = _json.loads(out)["recommendations"]
-    assert recs, "no recommendations returned"
-    for r in recs:
+    gallery MUST emit an ABSOLUTE http:// URL to /api/workspace/file/raw for a PNG that
+    exists, which MarkdownRenderer.resolveImageSrc passes through unchanged."""
+    first = _recommend(tmp_path, "--audience", "leadership", "--tone", "serious", "--top", "3")
+    shots = tmp_path / "Knowledge" / "assets" / "deck-styles"
+    shots.mkdir(parents=True)
+    for r in first["recommendations"]:
+        (shots / f"{r['slug']}.png").write_bytes(b"png")
+    sigs = {r["slug"]: rt.thumb_sig(r["slug"]) for r in first["recommendations"]}
+    (shots / ".thumb-inputs.json").write_text(json.dumps(sigs))
+    res = _recommend(tmp_path, "--audience", "leadership", "--tone", "serious", "--top", "3")
+    assert res["make_thumbnails"] is None
+    for r in res["recommendations"]:
         u = r["thumbnail_url"]
+        assert not r["thumbnail_missing"]
         assert u.startswith("http://") or u.startswith("https://"), \
             f"thumbnail_url must be absolute (chat can't resolve relative): {u}"
         assert "/api/workspace/file/raw?path=" in u, f"must hit the raw endpoint: {u}"
         assert u.endswith(".png")
 
 
-# ---------- thumbnail role derivation ----------
-
-def test_roles_dark_scheme_picks_dark_bg():
-    bg, text, accent = rt.roles(["#0A0E27", "#FFFFFF", "#5EDCF4"], "dark", "some-dark-sys")
-    assert rt.lum(bg) < rt.lum(text), "dark scheme bg must be darker than text"
-
-
-def test_roles_light_scheme_picks_light_bg():
-    bg, text, accent = rt.roles(["#F5F0E6", "#2D2D2D", "#7ECDC0"], "light", "some-light-sys")
-    assert rt.lum(bg) > rt.lum(text), "light scheme bg must be lighter than text"
-
-
-def test_roles_text_readable_contrast():
-    """The derived text color must have real contrast vs bg (>= 3) — guards the
-    low-contrast-pastel bug (scatterbrain mint-on-pink) the override fixes."""
-    cards = rec.load_cards()
-    import re, glob
-    for cf in glob.glob(str(rec.CARDS / "*.md")):
-        txt = open(cf).read()
-        slug = Path(cf).stem
-        scheme = (re.search(r'- Scheme:\s*(\w+)', txt) or [None, "light"])[1]
-        pal = re.search(r'- Palette:\s*(.+)', txt)
-        colors = re.findall(r'#[0-9A-Fa-f]{6}', pal.group(1)) if pal else []
-        bg, text, accent = rt.roles(colors, scheme, slug)
-        assert rt.contrast(text, bg) >= 3.0, \
-            f"{slug}: text {text} on bg {bg} contrast {rt.contrast(text,bg):.1f} < 3 (unreadable)"
+def test_stale_thumbnails_are_reported(tmp_path):
+    """A PNG drawn from older inputs (another fingerprint, or none recorded) counts as missing."""
+    first = _recommend(tmp_path, "--audience", "team", "--tone", "professional", "--top", "2")
+    a, b = [r["slug"] for r in first["recommendations"]]
+    shots = tmp_path / "Knowledge" / "assets" / "deck-styles"
+    shots.mkdir(parents=True)
+    (shots / f"{a}.png").write_bytes(b"png")
+    (shots / f"{b}.png").write_bytes(b"png")
+    (shots / ".thumb-inputs.json").write_text(json.dumps({a: rt.thumb_sig(a), b: "old-inputs"}))
+    res = _recommend(tmp_path, "--audience", "team", "--tone", "professional", "--top", "2")
+    by = {r["slug"]: r for r in res["recommendations"]}
+    assert by[a]["thumbnail_url"] and not by[a]["thumbnail_missing"]
+    assert by[b]["thumbnail_url"] is None and by[b]["thumbnail_missing"]
+    assert res["make_thumbnails"].endswith("--only " + b)
 
 
-def test_override_systems_have_readable_roles():
-    """The 4 hand-overridden systems must be readable (they were the failures)."""
-    for slug in ("8-bit-orbit", "scatterbrain", "daisy-days", "monochrome"):
-        bg, text, accent = rt.ROLE_OVERRIDES[slug]
-        assert rt.contrast(text, bg) >= 4.0, f"{slug} override low contrast"
+# ---------- thumbnails show the system's own colour and font ----------
+
+def test_thumbnail_inputs_come_from_theme_css():
+    blue = rt.theme_inputs("blue-professional")
+    assert blue["accent"].lower() == "#1e2bfa" and blue["display"] == "Space Grotesk", blue
+    forest = rt.theme_inputs("editorial-forest")
+    assert forest["display"] == "Source Serif 4", forest
+    css = rt.theme_css("blue-professional")
+    html = rt.build_html("blue-professional", "Blue Professional", css, rt.latin_link("blue-professional"), "", "")
+    assert css in html and "var(--accent)" in html and "var(--font-display)" in html
+    # the thumbnail link loads the Latin families only (a CJK family is hundreds of files)
+    link = rt.latin_link("editorial-forest")
+    assert "Source+Serif+4" in link and "Noto" not in link and "LXGW" not in link
+
+
+def test_every_system_has_thumbnail_inputs():
+    for slug in rt.systems():
+        i = rt.theme_inputs(slug)
+        assert i["accent"] and i["display"] and i["bg"], slug
+
+
+def _hex_lum(hx):
+    """WCAG relative luminance of a #rrggbb colour."""
+    def lin(c):
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(int(hx[k:k + 2], 16) / 255) for k in (1, 3, 5))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def test_theme_ink_is_readable_on_its_slide():
+    """The ink a theme sets reads on its slide colour (WCAG contrast >= 4.5) wherever both are hex."""
+    for slug in rt.systems():
+        i = rt.theme_inputs(slug)
+        if not (i["ink"].startswith("#") and i["bg"].startswith("#")):
+            continue
+        a, b = _hex_lum(i["ink"]) + 0.05, _hex_lum(i["bg"]) + 0.05
+        assert max(a, b) / min(a, b) >= 4.5, f"{slug}: ink {i['ink']} on {i['bg']}"
+
+
+def test_broken_theme_css_is_an_error(monkeypatch):
+    """A design.md without a usable Theme CSS block stops the thumbnailer with its name."""
+    monkeypatch.setattr(rt, "design_text", lambda slug: "# no theme here\n")
+    with pytest.raises(rt.ThemeError, match="blue-professional"):
+        rt.theme_inputs("blue-professional")
+    with pytest.raises(rt.ThemeError, match="unknown design system"):
+        rt.main(["--only", "no-such-system"])

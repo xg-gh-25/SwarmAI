@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: 8-Bit Orbit
+register: playful
 description: A retro-futuristic pixel-art presentation system that fuses 16-bit arcade nostalgia with editorial discipline. Display type runs in Tektur (a chunky geometric display face built on pixel-grid logic) paired with Chakra Petch for body and Space Mono for code-flavored labels and tabular data. The palette pivots on a deep cosmic navy (`#0F1B3D` / `#0A0E27`) lit by three saturated neons — cyan, hot pink, and a high-key yellow — with a soft lavender pastel for warm reprieves. Depth is built from stacked hard offset shadows in 4px increments (the pixel unit), CRT scanlines, atmospheric grain, vignettes, and animated starfields. The effect sits between an arcade cabinet and a Tron-era boardroom — unmistakably digital, intentionally lo-fi, and engineered to feel as if it just booted up.
 
 colors:
@@ -227,15 +228,71 @@ components:
     description: "Short yellow rule with navy offset shadow, used as a separator under quote bodies."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* 8-Bit Orbit: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-dark-void: #0A0E27;
+    --c-deep-navy: #0F1B3D;
+    --c-neon-cyan: #5EDCF4;
+    --c-neon-pink: #F0A6CA;
+    --c-neon-yellow: #F4D03F;
+    --c-soft-lavender: #E2D5F2;
+    --c-white: #FFFFFF;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-dark-void);
+    --slide-bg: var(--c-dark-void);
+    --ink: var(--c-soft-lavender);
+    --ink-muted: rgba(226, 213, 242, 0.68);
+    --accent: var(--c-neon-cyan);
+    --rule: rgba(94, 220, 244, 0.30);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Tektur', 'Noto Sans SC', sans-serif;
+    --font-body: 'Chakra Petch', 'Noto Sans SC', sans-serif;
+    --font-label: 'Space Mono', 'Noto Sans SC', monospace;
+    /* type scale, stage px */
+    --size-display: 128px;
+    --size-title: 72px;
+    --size-subtitle: 40px;
+    --size-body: 30px;
+    --size-label: 22px;
+    --size-caption: 22px;
+    --weight-display: 900;
+    --weight-title: 700;
+    --weight-body: 400;
+    --leading-display: 1.05;
+    --leading-title: 1.15;
+    --leading-body: 1.7;
+    --tracking-display: 0.04em;
+    --tracking-title: 0;
+    --label-transform: uppercase;
+    --label-tracking: 0.2em;
+}
+deck-stage h1 { color: var(--c-neon-cyan); text-shadow: 0 0 24px rgba(94, 220, 244, 0.45); }
+deck-stage .eyebrow { color: var(--c-neon-pink); }
+deck-stage .card { background-color: var(--c-deep-navy); border: 2px solid var(--c-neon-cyan); border-radius: 4px; padding: 32px; }
+deck-stage [data-slide-counter] { color: var(--c-neon-yellow); }
+```
 
 
 ## Overview
@@ -318,7 +375,7 @@ Never use Tektur for body, never use Chakra Petch for chrome/HUD, never use Spac
 | `{typography.chart-value}` | 12px | Space Mono | 700 | Chart bar value numerals |
 | `{typography.chart-label}` | 11.2px | Space Mono | 400 | Chart axis or category labels |
 | `{typography.date-chip}` | 11.2px | Space Mono | 400 | Date marker on timeline events |
-| `{typography.counter}` | 12.8px | Space Mono | 400 | Persistent slide counter (NN / NN) |
+| `{typography.counter}` | 12.8px | Space Mono | 400 | Persistent slide counter (`<span data-slide-counter></span>`) |
 
 ### Defaults
 
@@ -364,7 +421,7 @@ Every measurement in the system snaps to a **4px grid**. Border widths are 2px o
 ### Persistent Chrome
 Three elements appear on every slide:
 - **Navigation dot rail** — vertical stack of 12×12 cyan-bordered squares, fixed at `right: 24px`, vertically centered. Active state fills the inner 8×8 with cyan.
-- **Slide counter** — Space Mono `01 / 10` format, fixed at `bottom: 24px`, horizontally centered, dark-navy semi-transparent pill background.
+- **Slide counter** — Space Mono `<span data-slide-counter></span>` marker, fixed at `bottom: 24px`, horizontally centered, dark-navy semi-transparent pill background.
 - **Nav hint** — `USE KEYS ↑ ↓`, Space Mono 11px at 50% opacity, fixed at `bottom: 24px right: 24px`.
 
 The cursor across the entire deck is `crosshair` — an additional arcade signal.
@@ -518,7 +575,9 @@ When using this template for Chinese (or other CJK) content, swap the Latin type
 
 ### Loading
 
-Add to the template's `<head>`:
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -569,5 +628,5 @@ The system's Space Mono label-pill (navy fill, neon-yellow text, 0.2em tracking,
 - **The CRT vignette glow uses a fixed dark-navy radial gradient.** Adjusting it requires editing the CSS gradient stops; there is no tokenized vignette intensity.
 - **The cursor is set to `crosshair` deck-wide** for atmospheric reasons. This may conflict with text-selection expectations in contexts where the deck is embedded.
 - **No keyboard navigation hint exists for the wheel/touch fallback.** The nav-hint reads `USE KEYS ↑ ↓` even though wheel and touch are also wired up.
-- **The slide counter format is fixed at `NN / NN` zero-padded.** Decks with more than 99 slides would render with a layout-shifting counter.
+- **The slide counter is the `<span data-slide-counter></span>` marker.** The deck runtime writes the number and the total; give the marker a fixed width (`min-width` in `ch`) so a two-digit count does not shift the layout.
 - **The pixel-corner-bracket sizing is fixed at 24×24 with 4px stroke** and does not scale with viewport. On very large or very small viewports the brackets may feel proportionally off.

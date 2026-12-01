@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Monochrome (Ivory Ledger)
+register: professional
 description: A literary editorial system rendered in black ink on cream paper. Ultra-light geometric sans (Jost at weight 200–300) carries every headline; Lora italic serif handles quote text and insight-card titles; JetBrains Mono provides the structural chrome. There are no chromatic accents — every color in the palette is a graphite or cream tone, and "accent" simply means "darker ink." The aesthetic borrows from independent research reports, scholarly monographs, and the quietest end of contemporary editorial design — closer to a printed journal than a tech presentation.
 
 colors:
@@ -174,15 +175,71 @@ components:
     description: "Hairline-bordered cream void with a centered mono label. Used until photography is dropped in."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Monochrome (Ivory Ledger): Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-cream-paper: #FAFADF;
+    --c-cream-paper-2: #F2F2D2;
+    --c-cream-paper-3: #F0F0D4;
+    --c-cream-warm: #F5F0E4;
+    --c-ink-black: #1A1A16;
+    --c-ink-graphite: #5E5E54;
+    --c-ink-graphite-light: #8A8A80;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-cream-paper);
+    --slide-bg: var(--c-cream-paper);
+    --ink: var(--c-ink-black);
+    --ink-muted: var(--c-ink-graphite);
+    --accent: var(--c-ink-black);
+    --rule: rgba(26, 26, 22, 0.22);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Jost', 'Noto Sans SC', sans-serif;
+    --font-body: 'Jost', 'Noto Sans SC', sans-serif;
+    --font-label: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    /* type scale, stage px */
+    --size-display: 144px;
+    --size-title: 80px;
+    --size-subtitle: 44px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --weight-display: 200;
+    --weight-title: 300;
+    --weight-body: 300;
+    --leading-display: 1.0;
+    --leading-title: 1.2;
+    --leading-body: 1.7;
+    --tracking-display: -0.02em;
+    --tracking-title: -0.01em;
+    --label-transform: uppercase;
+    --label-tracking: 0.12em;
+}
+:root:lang(zh) { --weight-display: 700; --weight-title: 500; --weight-body: 400; }
+deck-stage .serif { font-family: 'Lora', 'Noto Serif SC', serif; }
+deck-stage .ledger { border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); padding: 20px 0; }
+deck-stage .eyebrow { color: var(--ink-muted); }
+```
 
 
 ## Overview
@@ -437,6 +494,10 @@ The template does not declare a `@media print` rule. Browser-driven PDF export w
 Strategy A — same `font-family` stack, Latin-first fallback. Each typographic token already lists `"Jost, Noto Sans SC, system-ui, sans-serif"` (or the Lora equivalent). Latin glyphs render in Jost / Lora; CJK glyphs automatically fall through to Noto Sans SC / Noto Serif SC. No per-language class needed. Mixed sentences like `使用 Claude 思考` render in one logical run with the correct face per script.
 
 ### Loading
+
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">

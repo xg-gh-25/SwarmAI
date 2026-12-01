@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Retro Windows
+register: playful
 description: A Windows 95 / 98 desktop-OS aesthetic rendered as a presentation system. Every slide is a window — beveled chrome, navy gradient title bar, MS Sans Serif body type, with chart areas, group boxes, and panels arranged as if they were software UI from 1995. The palette is the original Win9x system colors (gray button-face, navy title bars, white sunken inputs) with retro accent hues (DOS green, brick red, mustard yellow, teal cyan) reserved for status text and chart data. Pixel-font (Press Start 2P) and terminal-font (VT323) appear sparingly for nostalgic punctuation. The effect is half playful nostalgia, half functional dashboard — a deck that reads as a software product running on a CRT monitor.
 
 colors:
@@ -237,15 +238,78 @@ components:
     description: "Custom webkit scrollbar styled as a beveled-raised gray thumb on a flat gray track. Width is fixed 16px to match Win9x default."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Retro Windows: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-bg-gray: #c0c0c0;
+    --c-bg-light: #d4d0c8;
+    --c-bg-dark: #808080;
+    --c-white: #ffffff;
+    --c-black: #000000;
+    --c-text-dark: #222222;
+    --c-blue-navy: #000080;
+    --c-blue-bright: #0000a0;
+    --c-blue-light: #1084d0;
+    --c-green-retro: #008000;
+    --c-red-retro: #800000;
+    --c-yellow-retro: #808000;
+    --c-cyan-retro: #008080;
+    --c-text-gray: #555555;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-cyan-retro);
+    --slide-bg: var(--c-bg-gray);
+    --ink: var(--c-text-dark);
+    --ink-muted: var(--c-text-gray);
+    --accent: var(--c-blue-navy);
+    --rule: var(--c-bg-dark);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'MS Sans Serif', 'Segoe UI', 'Tahoma', 'Geneva', 'Verdana', 'Noto Sans SC', sans-serif;
+    --font-body: 'MS Sans Serif', 'Segoe UI', 'Tahoma', 'Geneva', 'Verdana', 'Noto Sans SC', sans-serif;
+    --font-label: 'VT323', 'Noto Sans SC', monospace;
+    /* type scale, stage px */
+    --size-display: 120px;
+    --size-title: 72px;
+    --size-subtitle: 40px;
+    --size-body: 30px;
+    --size-label: 28px;
+    --size-caption: 28px;
+    --weight-display: 700;
+    --weight-title: 700;
+    --weight-body: 400;
+    --leading-display: 1.2;
+    --leading-title: 1.2;
+    --leading-body: 1.5;
+    --tracking-display: 0;
+    --tracking-title: 0;
+    --label-transform: none;
+    --label-tracking: 0;
+}
+deck-stage .window { border: 3px solid; border-color: var(--c-white) var(--c-bg-dark) var(--c-bg-dark) var(--c-white); background-color: var(--c-bg-gray); }
+deck-stage .title-bar { padding: 8px 14px; background-image: linear-gradient(90deg, var(--c-blue-navy), var(--c-blue-light)); color: var(--c-white); font-weight: 700; font-size: var(--size-label); }
+deck-stage .pixel { font-family: 'Press Start 2P', monospace; line-height: 1.8; }
+deck-stage .sunken { border: 2px solid; border-color: var(--c-bg-dark) var(--c-white) var(--c-white) var(--c-bg-dark); background-color: var(--c-white); padding: 20px; }
+```
 
 
 ## Overview
@@ -519,15 +583,14 @@ Charts use Chart.js loaded from a CDN. Chart colors map directly to system token
 
 ### Loading
 
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
+
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
-```
-
-Then append `'Noto Sans SC'` to the body font stack:
-```css
-font-family: 'MS Sans Serif', 'Segoe UI', Tahoma, Geneva, Verdana, 'Noto Sans SC', sans-serif;
 ```
 
 ### Universal CJK Adjustments

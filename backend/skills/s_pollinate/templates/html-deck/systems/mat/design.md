@@ -1,6 +1,7 @@
 ---
 version: alpha
 name: Mat
+register: editorial
 description: A warm, material-tactile presentation system inspired by a high-end product landing page. Dark forest green is the dominant environment, warmed by a low atmospheric wood-brown glow from the bottom-right corner of every dark slide. Cream type floats directly on the field; warm orange acts as the single accent. The typeface stack pairs Bricolage Grotesque (a heavy, rounded grotesque) for display with DM Sans for body and DM Mono for labels — the result reads as industrial-design portfolio meets boutique product launch, never tech demo.
 
 colors:
@@ -155,15 +156,79 @@ components:
     description: "The wood-brown atmospheric glow that lives on every dark slide via ::before. Non-optional on dark surfaces; defines the warmth of the system."
 ---
 
-## Frontend Slides Fixed-Stage Policy
+## On the deck stage
 
-When this design system is used by the `frontend-slides` skill, generate the final deck as a **fixed 1920×1080 stage** that scales uniformly to the browser viewport. The deck should preserve a 16:9 slide canvas on every screen, including phones; it may letterbox or pillarbox, but it should not reflow slide content for mobile.
+This system is used on Pollinate's fixed 1920×1080 `<deck-stage>`: start from
+`shared/html-template.md`. The **Theme CSS** below goes into `src/shared.css` right after
+`shared/viewport-base.css`. It sets this system's palette (`--c-*`), the roles the base styles
+read (`--slide-bg`, `--ink`, `--accent` …), its font stacks with their Simplified Chinese
+faces, its type scale in stage pixels, and a few signature classes. Its font links are under
+§ CJK & International Content › Loading.
 
-This policy has higher priority than any source-template responsive behavior described later in this file. If a later section says the original template is viewport-fluid, treat that as source history only, not as the target generation model for `frontend-slides`.
+The rest of this document describes the source template the system was drawn from. Sizes it
+gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled a browser
+window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
+nav buttons and keyboard hints it describes belong to that source template: the deck stage
+navigates, so do not draw them on slides. Where it shows a slide number, write the empty
+marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+when the deck is rendered.
 
-This policy applies even if the source template was originally implemented with viewport-fluid CSS such as `100vw`, `100vh`, `vw`, `vh`, or `clamp()`. Treat those values as design proportions to translate into 1920×1080 stage coordinates, not as live responsive rules in the generated deck.
+## Theme CSS
 
-Use `deck-stage.js` or an equivalent inline stage scaler for final output: render each slide at 1920×1080, scale the whole stage with one transform, and verify rendered screenshots for both text overflow and panel overlap.
+```css
+/* Mat: Theme CSS for the 1920x1080 deck stage. Paste it whole into src/shared.css
+   after shared/viewport-base.css (shared/html-template.md). */
+:root {
+    /* palette */
+    --c-bg-dark: #232E26;
+    --c-bg-dark-alt: #2E3D30;
+    --c-bg-cream: #EDE6D0;
+    --c-bg-cream-alt: #E4DAC4;
+    --c-ink-cream: #F0E8D2;
+    --c-ink-cream-2: rgba(240, 232, 210, 0.58);
+    --c-ink-cream-3: rgba(240, 232, 210, 0.3);
+    --c-ink-dark: #1E2820;
+    --c-ink-dark-2: rgba(30, 40, 32, 0.6);
+    --c-ink-dark-3: rgba(30, 40, 32, 0.3);
+    --c-accent-orange: #C07030;
+    --c-border-on-dark: rgba(240, 232, 210, 0.12);
+    --c-border-on-cream: rgba(30, 40, 32, 0.14);
+    --c-wood-glow: #7A4E24;
+    /* roles read by viewport-base.css */
+    --stage-bg: var(--c-bg-dark);
+    --slide-bg: var(--c-bg-dark);
+    --ink: var(--c-ink-cream);
+    --ink-muted: var(--c-ink-cream-2);
+    --accent: var(--c-accent-orange);
+    --rule: var(--c-border-on-dark);
+    /* fonts: Latin first, then Simplified Chinese, then generic */
+    --font-display: 'Bricolage Grotesque', 'Noto Serif SC', sans-serif;
+    --font-body: 'DM Sans', 'Noto Serif SC', sans-serif;
+    --font-label: 'DM Mono', 'Noto Serif SC', monospace;
+    /* type scale, stage px */
+    --size-display: 160px;
+    --size-title: 88px;
+    --size-subtitle: 40px;
+    --size-body: 30px;
+    --size-label: 24px;
+    --size-caption: 24px;
+    --size-hero: 200px;
+    --weight-display: 800;
+    --weight-title: 700;
+    --weight-body: 400;
+    --leading-display: 0.9;
+    --leading-title: 1.0;
+    --leading-body: 1.65;
+    --tracking-display: -0.03em;
+    --tracking-title: -0.02em;
+    --label-transform: uppercase;
+    --label-tracking: 0.12em;
+}
+:root:lang(zh) { --weight-display: 700; --weight-title: 700; }
+deck-stage > section.cream { background-color: var(--c-bg-cream); color: var(--c-ink-dark); --ink: var(--c-ink-dark); --ink-muted: var(--c-ink-dark-2); --rule: var(--c-border-on-cream); }
+deck-stage .card { padding: 36px; border: 1px solid var(--rule); background-color: var(--c-bg-dark-alt); }
+deck-stage .stat { font-family: var(--font-display); font-size: var(--size-hero); font-weight: 800; line-height: 1; letter-spacing: -0.025em; color: var(--accent); }
+```
 
 
 ## Overview
@@ -297,7 +362,7 @@ Most slide types carry a **chrome band** (`{components.chrome-band}`) at the top
 
 ### Navigation Chrome
 
-A row of nav-dots is fixed center-bottom (5px circles in low-opacity white) and a slide counter sits bottom-right (10px DM Mono in `rgba(255,255,255,0.25)`, format `01 / 09`). These are presentation chrome, not part of the design language proper — they're consistent across all template families in this library.
+A row of nav-dots is fixed center-bottom (5px circles in low-opacity white) and a slide counter sits bottom-right (10px DM Mono in `rgba(255,255,255,0.25)`, the `<span data-slide-counter></span>` marker). These are presentation chrome, not part of the design language proper — they're consistent across all template families in this library.
 
 ## Depth and Elevation
 
@@ -417,7 +482,9 @@ The system's source currently lists `'Noto Sans SC'` as the CJK fallback — for
 
 ### Loading
 
-Replace the existing Noto Sans SC link with Noto Serif SC:
+The font links of this system. Copy them into the deck's `<head>` unchanged
+(`shared/html-template.md`); the renderer caches and inlines them. They load every Latin and
+Simplified Chinese family the Theme CSS names.
 
 ```html
 <link rel="preconnect" href="https://fonts.googleapis.com">
