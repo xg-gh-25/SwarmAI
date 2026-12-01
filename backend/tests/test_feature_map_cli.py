@@ -7,7 +7,7 @@ from pathlib import Path
 from core.feature_map import ledger
 from core.feature_map.replay import contained
 from scripts import feature_map as cli
-from tests.feature_map_fixtures import app_data, make_repo  # noqa: F401 — fixture
+from tests.feature_map_fixtures import app_data, make_repo, unentered_sandbox  # noqa: F401 — fixture
 
 SPEC = "import { test } from '@playwright/test';\ntest('t', async () => {});\n"
 FEATURES = ("schema: 1\nfeatures:\n"
@@ -258,10 +258,9 @@ def test_an_interrupted_playwright_run_takes_its_group_with_it(tmp_path):
     script.write_text("import os, time\nopen(os.environ['PID_FILE'], 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
     pid_file = tmp_path / "pid"
     rt = SimpleNamespace(node=Path(sys.executable), playwright_cli=script, env=lambda: {})
-    sb = SimpleNamespace(env=lambda target: {"PATH": os.environ["PATH"], "PID_FILE": str(pid_file)},
-                         user=None)
-    from core.feature_map.sandbox import Sandbox
-    sb.popen = lambda argv, **kw: Sandbox.popen(sb, argv, **kw)   # the sandbox's own start
+    # the sandbox's own start (Sandbox.popen), as the person, with the test's environment
+    sb = unentered_sandbox(tmp_path, env=lambda target: {"PATH": os.environ["PATH"],
+                                                         "PID_FILE": str(pid_file)})
 
     def interrupt(*_a):
         raise KeyboardInterrupt

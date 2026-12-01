@@ -16,7 +16,7 @@ import pytest
 from core.feature_map import files, ledger
 from core.feature_map.replay import Selection, replay
 from tests.feature_map_fixtures import (  # noqa: F401
-    app_data, cli_as_the_person, git, make_repo, pinned_runtime, runtime_env)
+    app_data, cli_as_the_person, git, make_repo, pinned_runtime, runtime_env, unentered_sandbox)
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the test page server is POSIX")
 
@@ -314,8 +314,8 @@ def test_the_config_holds_no_key_and_proxies_loopback(tmp_path):
         path.write_text(text)
         return path
 
-    sb = SimpleNamespace(write_new=write_new, person_key=key,
-                         browser_proxy=lambda: "http://127.0.0.1:40123")
+    sb = unentered_sandbox(tmp_path, write_new=write_new, person_key=key,
+                           browser_proxy=lambda: "http://127.0.0.1:40123")
     rt = SimpleNamespace(playwright_pkg=pkg)
     path = _config(sb, tmp_path / "specs", rt, "http://127.0.0.1:1/", "en-US",
                    tmp_path / "out", tmp_path / "report.json")

@@ -143,19 +143,52 @@ def test_an_unparsed_review_answer_is_redispatched_once(rig):
     assert r.v1("review-start")["handouts"] == []        # no third dispatch
 
 
+def _review_prompt(started: dict) -> str:
+    return "\n".join(Path(h["path"]).read_text(encoding="utf-8")
+                     for h in started.get("handouts") or [])
+
+
 def test_a_committed_or_new_file_is_in_the_review_diff(rig):
+    """The review diff is the run's change as git was told it (git_tree.write_tree: the
+    worktree's index with ``add -u``), the tree the landing takes: a commit in the worktree
+    and a new file told to git (the Write tool's ``git add -N``, core/run_intent) are in it.
+    A file a command created and nobody added is not part of the change and does not land:
+    its content is not reviewed, and its name is listed as untracked, will not land, since
+    an expert reading the worktree finds it there and could not see that it is left out."""
     from tests.pipeline_v1_rig import _git
     r = rig("trivial")
     r.create()
     r.drive(until="review")
-    (r.worktree / "backend" / "core" / "new_mod.py").write_text("def n():\n    return 2\n")
+    core = r.worktree / "backend" / "core"
+    (core / "new_mod.py").write_text("def n():\n    return 20261201\n")   # a command's file
+    r.edit({"backend/core/told.py": "def t():\n    return 20261202\n"})  # the Write tool's
     _git(r.worktree, "add", "backend/core/mod.py"); _git(r.worktree, "commit", "-qm", "wip")
     started = r.v1("review-start")
-    prompt = "\n".join(__import__("pathlib").Path(h["path"]).read_text(encoding="utf-8") for h in started.get("handouts") or [])
+    prompt = _review_prompt(started)
     roster = [row["id"] for row in started.get("reviewers") or []]
     assert started.get("ok") is True, started
     assert roster, "a new code file always gets a reviewer"
-    assert "new_mod.py" in prompt and "return b + a" in prompt, prompt[-800:]
+    assert "return b + a" in prompt, prompt[-800:]                       # the commit
+    assert "b/backend/core/told.py" in prompt and "20261202" in prompt, prompt[-800:]
+    assert "b/backend/core/new_mod.py" not in prompt and "20261201" not in prompt
+    left_out = prompt[prompt.index("untracked, will not land"):]
+    assert "- backend/core/new_mod.py" in left_out, left_out[:600]
+    assert "backend/core/told.py" not in left_out
+
+
+def test_a_clean_worktree_review_names_no_left_out_files(rig):
+    """Once the command-created file is added to git it is part of the change: it is in
+    the review diff, and with no untracked file left the review input has no left-out
+    section."""
+    from tests.pipeline_v1_rig import _git
+    r = rig("trivial")
+    r.create()
+    r.drive(until="review")
+    (r.worktree / "backend" / "core" / "new_mod.py").write_text("def n():\n    return 20261203\n")
+    _git(r.worktree, "add", "backend/core/new_mod.py")
+    prompt = _review_prompt(r.v1("review-start"))
+    assert "b/backend/core/new_mod.py" in prompt and "20261203" in prompt, prompt[-800:]
+    assert "will not land" not in prompt, prompt[-800:]
 
 
 def test_the_base_follows_the_recorded_branch_not_the_main_checkout(rig):

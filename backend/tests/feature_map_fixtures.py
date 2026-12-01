@@ -43,6 +43,18 @@ def no_metadata_service(monkeypatch) -> None:
     monkeypatch.setattr(replay_user, "_current", None)
 
 
+def unentered_sandbox(root: Path, **overrides):
+    """A real ``Sandbox`` that was never entered (no folder, no ports, no person key, no
+    replay user), with *overrides* set on it: a test that drives one sandbox method
+    (``popen``, ``env``) gets the sandbox's current shape, so an attribute the sandbox
+    gains later is there too instead of missing from a hand-built stand-in."""
+    from core.feature_map.sandbox import Sandbox
+    sb = Sandbox(root)
+    for name, value in overrides.items():
+        setattr(sb, name, value)
+    return sb
+
+
 #: The CLI in a child process, under the same premise as ``no_metadata_service`` (a
 #: monkeypatch reaches only this process): without it, on a machine with the replay user (a
 #: Hive) the child would replay as that user, which cannot run this checkout's Python inside

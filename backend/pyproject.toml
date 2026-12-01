@@ -139,6 +139,15 @@ markers = [
 ]
 
 [dependency-groups]
+# The build backend, locked: [build-system] requires plus the editables package hatchling
+# asks for on every editable build (hatchling.build.get_requires_for_build_editable).
+# hive/install-backend.sh exports this group into the hash-checked set and installs the
+# project with --no-build-isolation --no-index, so a Hive's install fetches no unpinned
+# build tool. Not a default group: `uv sync` does not install it.
+build = [
+    "hatchling",
+    "editables~=0.3",
+]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.24.0,<1.0.0",

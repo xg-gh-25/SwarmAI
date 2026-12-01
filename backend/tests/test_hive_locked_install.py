@@ -8,7 +8,11 @@ Questions:
 - does install_backend use the package's script, and fall back to an older package's own
   install only when the package has no script?
 - does the script install only the locked set (--require-hashes --no-deps -r
-  requirements.lock.txt, then the project with --no-deps), and refuse a backend without it?
+  requirements.lock.txt, then the project with --no-deps --no-build-isolation --no-index),
+  and refuse a backend without it? Can any pip install it runs fetch a package that is not
+  pinned with its hash (the build backend an isolated editable build downloads)?
+- is the build backend in the locked set: the build dependency group names pyproject.toml's
+  [build-system] requires plus hatchling's editables, and the export pins each with hashes?
 - is the exported set uv.lock's: every non-dev package at its locked version, each with
   hashes, no project line, no dev extra; does the release build fail without it, and
   verify_package.sh refuse a package without it?
@@ -20,6 +24,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -161,13 +166,52 @@ def test_install_runs_pip_on_the_locked_set_only(tmp_path):
     assert log.read_text().splitlines() == [
         "-m venv .venv",
         f"{quiet} --require-hashes --no-deps -r requirements.lock.txt",
-        f"{quiet} --no-deps -e .",
+        f"{quiet} --no-deps --no-build-isolation --no-index -e .",
     ]
     # a second install keeps the venv it has
     log.unlink()
     r = subprocess.run(["bash", str(SCRIPT), "install", str(backend), str(fake)],
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 0 and "-m venv .venv" not in log.read_text()
+
+
+def test_no_install_step_can_fetch_an_unpinned_package(tmp_path):
+    """Every pip install the script runs either takes the locked set, each package checked
+    against its hash, or cannot reach a package index at all; the project's own editable
+    build uses the build backend that set installed (no isolated build environment, which
+    pip fills from the index with the newest hatchling)."""
+    backend, fake, log = _backend(tmp_path, locked_set=True)
+    r = subprocess.run(["bash", str(SCRIPT), "install", str(backend), str(fake)],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    installs = [shlex.split(ln) for ln in log.read_text().splitlines()
+                if re.match(r"-m pip install\b", ln)]
+    assert len(installs) == 2, installs
+    for argv in installs:
+        locked = "-r" in argv and argv[argv.index("-r") + 1:][:1] == ["requirements.lock.txt"]
+        hashed = locked and "--require-hashes" in argv and "--no-deps" in argv
+        offline = "--no-index" in argv and "--no-deps" in argv
+        assert hashed or offline, f"this install can fetch an unpinned package: {argv}"
+        if "-e" in argv:
+            assert offline and "--no-build-isolation" in argv, argv
+    assert "-r" in installs[0] and "-e" in installs[1], "the build backend comes first"
+
+
+def _names(specs) -> set[str]:
+    return {re.match(r"[A-Za-z0-9._-]+", s).group(0).lower().replace("_", "-") for s in specs}
+
+
+def test_the_build_backend_is_locked_with_hashes(tmp_path):
+    """The build group holds exactly the build requirements: [build-system] requires and
+    the editables package hatchling's editable build asks for. The exported set pins each
+    with its hashes at uv.lock's version, so the offline project install finds them."""
+    pyproject = tomllib.loads((REPO / "backend" / "pyproject.toml").read_text())
+    group = pyproject["dependency-groups"]["build"]
+    assert _names(group) == _names(pyproject["build-system"]["requires"]) | {"editables"}, group
+    pins, lock = _exported(tmp_path)
+    for name in _names(group):
+        assert name in pins, f"build requirement {name} is not in the locked set"
+        assert pins[name] == lock[name]
 
 
 def test_install_refuses_a_backend_without_the_locked_set(tmp_path):
@@ -187,7 +231,9 @@ def _uv() -> str:
     return found
 
 
-def test_export_is_the_locked_set_of_uv_lock(tmp_path):
+def _exported(tmp_path: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """The export of this repo's backend/uv.lock: (name -> pinned version, every entry
+    exact and hashed; name -> uv.lock's version)."""
     backend = tmp_path / "backend"
     backend.mkdir()
     for name in ("pyproject.toml", "uv.lock", "README.md"):
@@ -208,16 +254,21 @@ def test_export_is_the_locked_set_of_uv_lock(tmp_path):
         assert "--hash=sha256:" in entry, f"{m.group(1)} has no hash"
         pins[m.group(1).lower()] = m.group(2)
     assert pins, text[:500]
+    assert not re.search(r"^-e |^\.\s*$", text, re.M), "the project itself is not exported"
+    return pins, lock
+
+
+def test_export_is_the_locked_set_of_uv_lock(tmp_path):
+    pins, lock = _exported(tmp_path)
     for name, version in pins.items():
         assert lock.get(name) == version, f"{name}=={version}, uv.lock locks {lock.get(name)}"
-    project = tomllib.loads((backend / "pyproject.toml").read_text())["project"]
+    project = tomllib.loads((REPO / "backend" / "pyproject.toml").read_text())["project"]
     # the project's own direct dependencies are all there, at the lock's versions
     for spec in project["dependencies"]:
         name = re.match(r"[A-Za-z0-9._-]+", spec).group(0).lower().replace("_", "-")
         assert name in pins, f"{name} is missing from the locked set"
     assert pins["tree-sitter-language-pack"] == lock["tree-sitter-language-pack"]
-    # no project line and no dev extra (pytest is only there)
-    assert not re.search(r"^-e |^\.\s*$", text, re.M)
+    # no dev extra (pytest is only there), no project line (_exported)
     assert "pytest" not in pins and project["name"] not in pins
 
 

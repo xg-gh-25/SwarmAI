@@ -3251,9 +3251,11 @@ class RunEngine:
                    if e.get("kind") == "answer" and e.get("stage") == "review"}
         knowledge = self._expert_knowledge(changed)
         callers = self._callers_block(per_repo)
+        left_out = self._left_out_block(repos)
         for item in roster:
             instructions = review.expert_prompt(item["id"])
-            review_input = (callers + "\n\n" if callers else "") + "\n\n".join(diffs)
+            review_input = ((callers + "\n\n" if callers else "") + "\n\n".join(diffs)
+                            + ("\n\n" + left_out if left_out else ""))
             items: list[str] = []
             if item["id"] == "correctness":
                 review_input = review.patterns_block(patterns) + "\n\n" + review_input
@@ -3337,6 +3339,24 @@ class RunEngine:
 
     def _callers_dir(self) -> Path:
         return self.store.paths.run / "code_graph_callers"
+
+    def _left_out_block(self, repos: Mapping[str, str]) -> str:
+        """The review input's "untracked, will not land" section (review.left_out_block) for
+        *repos* (name -> worktree): the untracked, non-ignored files the run's change, what
+        git was told (git_tree.write_tree), leaves out, the run's deliverables excluded, as
+        next_step's left_out note and the REPORT name them. A listing that fails gives no
+        section and never stops the review."""
+        reserved = (f".aidlc/deliverables/{self.run_id}/",)
+        left: dict[str, list[str]] = {}
+        for name, root in sorted(repos.items()):
+            try:
+                paths = git_tree.untracked_files(root, reserved)
+            except (git_tree.GitTreeError, OSError) as exc:
+                logger.debug("left-out files of %s not listed for the review: %s", name, exc)
+                continue
+            if paths:
+                left[name] = paths
+        return review.left_out_block(left)
 
     def _callers_block(self, per_repo: Mapping[str, Mapping[str, Any]]) -> str:
         """The callers report of each repo's change, for every expert's handout (design
@@ -3562,6 +3582,7 @@ class RunEngine:
         orchestrator = self._review_orchestrator()
         handouts = []
         knowledge = self._expert_knowledge(changed)
+        left_out = self._left_out_block({name: repos[name] for name in per_repo})
         callers = self._callers_block({name: {"root": item["root"],
                                               "base": item.get("callers_base") or last[name],
                                               "tree": trees[name]}
@@ -3594,7 +3615,8 @@ class RunEngine:
                              + (block + "\n\n" if block else "")
                              + "INCREMENTAL REVIEW: only the change since the last review.\n\n"
                              + (callers + "\n\n" if callers else "")
-                             + "\n\n".join(diffs),
+                             + "\n\n".join(diffs)
+                             + ("\n\n" + left_out if left_out else ""),
                 code_trees=trees, incremental_from={k: last[k] for k in trees if k in last},
                 bases=context.run.get("run_bases"),
                 knowledge_items=knowledge[1] if knowledge[0] and expert == "correctness" else (),
