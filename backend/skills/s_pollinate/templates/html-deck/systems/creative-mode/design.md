@@ -328,7 +328,7 @@ when the deck is rendered.
     --font-label: 'JetBrains Mono', 'Noto Serif SC', monospace;
     /* type scale, stage px */
     --size-display: 160px;
-    --size-title: 96px;
+    --size-title: 80px;      /* not 96: uppercase Archivo Black is wide, and at 96px a content title wrapped to three lines */
     --size-subtitle: 40px;
     --size-body: 30px;
     --size-label: 24px;

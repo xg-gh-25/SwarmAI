@@ -280,7 +280,8 @@ deck-stage .hand { font-family: 'Caveat', cursive; font-size: 48px; color: var(-
 deck-stage > section.green { background-color: var(--accent); color: var(--c-white); --ink: var(--c-white); --ink-muted: rgba(244, 239, 230, 0.8); --accent: var(--c-black); }
 deck-stage .stamp { padding: 10px 20px; border: 3px solid var(--ink); transform: rotate(-2deg); align-self: flex-start; }
 /* on the <section>: class="grain-overlay" (every slide; the print grain above all content) */
-deck-stage > section.grain-overlay::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 10; opacity: 0.07; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>"); background-size: 260px 260px; }
+/* grain: the parentheses of the SVG's own filter reference are written %28 %29 inside the data URI, so the renderer does not read that reference as a file of the work */
+deck-stage > section.grain-overlay::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 10; opacity: 0.07; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url%28%23g%29'/></svg>"); background-size: 260px 260px; }
 /* <span class="drop-cap"> around the first letter of an editorial column's opening paragraph */
 deck-stage .drop-cap { float: left; margin-right: 16px; font-family: 'Bebas Neue', var(--font-display); font-size: var(--size-title); line-height: 0.8; color: var(--c-green); border-radius: 0; }
 ```

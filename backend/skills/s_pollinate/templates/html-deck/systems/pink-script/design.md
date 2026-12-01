@@ -340,7 +340,8 @@ deck-stage .script { font-family: var(--font-display); font-size: var(--size-her
 deck-stage [data-slide-counter] { color: var(--ink-muted); letter-spacing: 0.14em; }
 /* on the <section>: class="slide-surface film-grain hairline-frame" (all three on every dark slide) */
 deck-stage > section.slide-surface { background: radial-gradient(ellipse 90% 70% at 30% 30%, #1A1218 0%, #0A0709 55%, #050306 100%); }
-deck-stage > section.film-grain::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.08; mix-blend-mode: screen; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='320' height='320'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+/* grain: the parentheses of the SVG's own filter reference are written %28 %29 inside the data URI, so the renderer does not read that reference as a file of the work */
+deck-stage > section.film-grain::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.08; mix-blend-mode: screen; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='320' height='320'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url%28%23n%29'/></svg>"); }
 deck-stage > section.hairline-frame::after { content: ""; position: absolute; inset: 48px; pointer-events: none; border: 1px solid var(--c-hair-paper); }
 /* hero script (280px and larger) and section-divider mega numerals */
 deck-stage .pink-glow { text-shadow: 0 0 80px rgba(237, 61, 140, 0.18); }

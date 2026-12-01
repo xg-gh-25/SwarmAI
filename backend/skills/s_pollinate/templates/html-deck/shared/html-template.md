@@ -58,10 +58,10 @@ src/
     <p class="eyebrow">The process</p>
     <h2>Four steps from idea to merged change</h2>
     <ol>
-      <li><p class="step-num">01</p><h3>Write one page</h3><p>Problem, approach and non-goals, before any code.</p><p>Out: a design</p></li>
-      <li><p class="step-num">02</p><h3>Review it</h3><p>A reviewer from another team questions the approach.</p><p>Out: an agreed approach</p></li>
-      <li><p class="step-num">03</p><h3>Build to it</h3><p>Code follows the design; a new approach goes back.</p><p>Out: a pull request</p></li>
-      <li><p class="step-num">04</p><h3>Review the code</h3><p>Correctness and style only, so it stays short.</p><p>Out: a merged change</p></li>
+      <li><p class="step-num">01</p><h3>Write one page</h3><p>Problem, approach and non-goals, before any code.</p><p class="caption">Out: a design</p></li>
+      <li><p class="step-num">02</p><h3>Review it</h3><p>A reviewer from another team questions the approach.</p><p class="caption">Out: an agreed approach</p></li>
+      <li><p class="step-num">03</p><h3>Build to it</h3><p>Code follows the design; a new approach goes back.</p><p class="caption">Out: a pull request</p></li>
+      <li><p class="step-num">04</p><h3>Review the code</h3><p>Correctness and style only, so it stays short.</p><p class="caption">Out: a merged change</p></li>
     </ol>
     <footer class="slide-foot"><span class="caption">Template: the team handbook</span><span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span></footer>
   </section>
@@ -72,10 +72,10 @@ src/
     <table>
       <thead><tr><th></th><th>Review board</th><th class="pick">Reviewer rota</th></tr></thead>
       <tbody>
-        <tr><th>Who reviews</th><td>Five senior engineers</td><td class="pick">One engineer from another team</td></tr>
-        <tr><th>Time to a decision</th><td>3.5 days, at the weekly meeting</td><td class="pick">0.6 days, same or next day</td></tr>
-        <tr><th>Cost per quarter</th><td>240 engineer-hours</td><td class="pick">90 engineer-hours</td></tr>
-        <tr><th>What teams said</th><td>Thorough, but a queue</td><td class="pick">Fast, and it spreads knowledge</td></tr>
+        <tr><th data-role="label">Who reviews</th><td>Five senior engineers</td><td class="pick">One engineer from another team</td></tr>
+        <tr><th data-role="label">Time to a decision</th><td>3.5 days, at the weekly meeting</td><td class="pick">0.6 days, same or next day</td></tr>
+        <tr><th data-role="label">Cost per quarter</th><td>240 engineer-hours</td><td class="pick">90 engineer-hours</td></tr>
+        <tr><th data-role="label">What teams said</th><td>Thorough, but a queue</td><td class="pick">Fast, and it spreads knowledge</td></tr>
       </tbody>
     </table>
     <footer class="slide-foot"><span class="caption">Board: the 2025 pilot. Rota: this quarter's trial</span><span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span></footer>
@@ -83,7 +83,7 @@ src/
 
   <section data-slide-id="s-a1b2" data-label="A reviewer's view" data-layout="quote">
     <blockquote><p>“We used to argue about the approach in code review, when it was too late to change. Now the argument happens on one page, and the code review is ten minutes.”</p></blockquote>
-    <p class="attribution">Priya Raman, staff engineer, Payments</p>
+    <p class="attribution" data-role="label">Priya Raman, staff engineer, Payments</p>
     <p class="lead">Payments ran the longest trial: 41 designs reviewed, none rewritten after merge.</p>
     <footer class="slide-foot"><span class="caption">Interview, 14 October</span><span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span></footer>
   </section>
@@ -139,13 +139,15 @@ src/
   uppercase and wide tracking the Latin design uses and opens the line spacing for Chinese.
 - **Layouts.** Every slide names its layout in `data-layout`; the slides above show each
   one with the markup its CSS in `shared/viewport-base.css` § 5 expects: `statement`, `split`
-  (`.claim` + `ul.evidence`), `steps` (`ol` of `li`: `.step-num`, `h3`, `p`, a last `p` for what
-  the step hands on), `compare` (a `table`, the recommended column `.pick`), `quote`
+  (`.claim` + `ul.evidence`), `steps` (`ol` of `li`: `.step-num`, `h3`, `p`, a last `p.caption`
+  for what the step hands on), `compare` (a `table`, the recommended column `.pick`), `quote`
   (`blockquote` + `.attribution`), `metric` (`.figure-block` with `.big-number` + `ul.breakdown`)
   and `cards` (each `.card`: a `.card-figure`, `h3`, `p` and a last line). kinds/deck.md § Layouts says when each fits. Mix them: a deck of one layout
   reads as a template. `statement`, `quote`, `cover` and `closing` are sparse (the fill check
   skips them); every other layout fills its slide with its own text. One-line titles carry
-  `data-nowrap`.
+  `data-nowrap`. A text set at label or caption size that is neither a `.caption` nor a
+  `.label` names its role, as the compare row headers and the attribution do
+  (`data-role="label"`): the craft check holds an unmarked text to the body text's font floor.
 - **Slide number.** Where a design shows a slide number, write the marker
   `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` with the number elements empty. Never type a number or a total: the
   renderer writes the slide's position and the slide count into them (and deck-stage.js
@@ -171,7 +173,6 @@ In this order:
 
 ```css
 /* 3. slide CSS (after the base and the Theme CSS) */
-.cover { justify-content: center; }
 [data-slide-id="s-8c9d"] tbody th { width: 30%; }
 ```
 

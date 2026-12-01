@@ -400,7 +400,7 @@ when the deck is rendered.
     --font-label: 'DM Mono', 'Noto Sans SC', monospace;
     /* type scale, stage px */
     --size-display: 168px;
-    --size-title: 108px;
+    --size-title: 80px;      /* not 108: uppercase Alfa Slab One is wide, and at 108px a content title wrapped to three lines */
     --size-subtitle: 44px;
     --size-body: 30px;
     --size-label: 26px;

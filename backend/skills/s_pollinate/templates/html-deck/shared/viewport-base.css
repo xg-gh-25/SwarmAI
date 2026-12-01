@@ -185,6 +185,14 @@ deck-stage [data-slide-counter] {
       a design's Theme CSS restyles the parts (cards, rules, numbers), never the layout.
       statement, quote (and cover, closing ...) are sparse layouts: the fill check skips them. */
 
+/* cover, closing: the deck's first and last slide, the title stack in the middle of the slide.
+   A display face set at a tight leading draws its glyphs well past its line box, so the stack is
+   spaced at twice the gap and never starts at the slide's top edge. */
+deck-stage > section:is([data-layout="cover"], [data-layout="closing"]) {
+    justify-content: center;
+    gap: calc(var(--gap) * 2);
+}
+
 /* the slide's bottom line: a source on the left, the slide counter on the right */
 deck-stage .slide-foot {
     margin-top: auto;
@@ -242,7 +250,7 @@ deck-stage > section[data-layout="split"] > .evidence strong {
     display: block;
     font-family: var(--font-display);
     font-size: var(--size-subtitle);
-    line-height: 1.2;
+    line-height: normal;   /* the font's own glyph box: never overlaps the line under it */
     color: var(--accent-ink, var(--accent));
 }
 deck-stage > section[data-layout="split"] > .slide-foot {
@@ -391,11 +399,12 @@ deck-stage > section[data-layout="metric"] > .breakdown b {
 }
 
 /* cards: 2-4 parallel items of equal weight: a figure, a heading, a sentence, and a last
-   line at the card's foot (an owner, a source) */
+   line at the card's foot (an owner, a source), side by side in one row, one column each */
 deck-stage .cards {
     flex: 1;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: var(--gap);
 }
 deck-stage .card {
@@ -408,6 +417,25 @@ deck-stage .card {
 }
 deck-stage .card > :last-child:not(:nth-child(-n+2)) {
     margin-top: auto;
+}
+/* The row of cards is four grid rows and every card spans them. A card of the four parts (a
+   figure first, a heading, a sentence, a last line) lays its parts on those rows: each part
+   lines up across the cards, and a card taller than its text splits the free height above the
+   heading and above the last line instead of leaving one empty band. Any other card stays the
+   flex column above. */
+deck-stage .cards {
+    grid-template-rows: auto 1fr auto 1fr;
+}
+deck-stage .cards > .card {
+    grid-row: span 4;
+}
+deck-stage .cards > .card:has(> .card-figure:first-child):has(> :nth-child(4):last-child) {
+    display: grid;
+    grid-template-rows: subgrid;
+    row-gap: calc(var(--gap) / 2);
+}
+deck-stage .cards > .card:has(> .card-figure:first-child):has(> :nth-child(4):last-child) > :nth-child(2) {
+    align-self: end;
 }
 /* the card's figure: the number or fact the card stands for, first in the card */
 deck-stage .card-figure {
