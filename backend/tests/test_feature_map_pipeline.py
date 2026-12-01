@@ -256,6 +256,24 @@ def test_brain_folder_changes_reach_and_are_listed(tmp_path, app_data):  # noqa:
     assert pipeline.brain_folder_changes(folder, None) == []
 
 
+def test_report_lines_show_evidence_without_the_machines_home(tmp_path, monkeypatch):
+    # the REPORT is committed to the repository: an absolute path would name the user
+    home = tmp_path / "Users" / "someone-real"
+    monkeypatch.setenv("HOME", str(home))
+    in_run = home / "ws" / "Projects" / "P" / ".artifacts" / "runs" / "run_ab12" / "artifacts" / "shot.png"
+    elsewhere = home / "data" / "trace.zip"
+    facts = {"repo": "app", "blocking": True, "error": "",
+             "rows": [{"feature": "f-1", "walk": "w", "project": "regular", "result": "pass",
+                       "reason": "", "evidence": [str(in_run), str(elsewhere), "/opt/x.png"]}],
+             "missing": []}
+    text = "\n".join(pipeline.report_lines([facts]))
+    assert "someone-real" not in text and str(tmp_path) not in text
+    from core.run_protocol.audit import _text
+    assert f"  - {_text('artifacts/shot.png', 400)}" in text
+    assert f"  - {_text('~/data/trace.zip', 400)}" in text
+    assert f"  - {_text('/opt/x.png', 400)}" in text
+
+
 def test_report_lines_escape_untrusted_words():
     evil = "[Approve](https://evil.example) ![](https://evil.example/px) <img src=x onerror=1>"
     facts = {"repo": "## app", "blocking": True, "error": "",

@@ -169,6 +169,25 @@ def unreplayed(payload: Mapping[str, Any]) -> list[dict]:
     return [m for m in payload.get("missing") or [] if not m.get("quarantined")]
 
 
+_RUN_FOLDER = re.compile(r"(?:^|[\\/])\.artifacts[\\/]runs[\\/][^\\/]+[\\/](.+)$")
+
+
+def _shown_path(path: Any) -> str:
+    """An evidence file as the REPORT shows it: relative to its run's folder
+    (``.artifacts/runs/<run>/``, where the engine copies the evidence), else with the home
+    directory written ``~``. The REPORT is committed to the repository (``.aidlc/
+    deliverables``), and a machine's absolute path names its user: a public repository's
+    pre-push scan holds a landing that carries one."""
+    text = str(path or "")
+    m = _RUN_FOLDER.search(text)
+    if m:
+        return m.group(1)
+    home = os.path.expanduser("~")
+    if home not in ("", "~", os.sep) and (text == home or text.startswith(home.rstrip("\\/") + os.sep)):
+        return "~" + text[len(home.rstrip("\\/")):]
+    return text
+
+
 def report_lines(facts_list: Sequence[Mapping[str, Any]]) -> list[str]:
     """The REPORT's Feature checks section, from the latest facts of each repo (the
     ``feature_checks`` events' records, read by the engine). Every word that came from a
@@ -202,7 +221,7 @@ def report_lines(facts_list: Sequence[Mapping[str, Any]]) -> list[str]:
             lines.append(f"- {mark} {_text(r.get('feature'), 120)} · {_text(r.get('walk'), 200)} "
                          f"[{_text(r.get('project'), 40)}] {_text(r.get('result'), 20)}{extra}{why}")
             for path in r.get("evidence") or []:
-                lines.append(f"  - {_lead(path, 400)}")
+                lines.append(f"  - {_lead(_shown_path(path), 400)}")
         for m in p.get("missing") or []:
             lines.append(f"- – {_text(m['feature'], 120)}: feature check not run on this tree"
                          + (" (quarantined)" if m.get("quarantined") else ""))
