@@ -9,9 +9,9 @@
  * via OverlayShell. Each entry is pure data + a content render fn; the host owns all
  * chrome/geometry.
  */
-import { lazy, useMemo } from 'react';
+import { lazy, useEffect, useMemo, useState } from 'react';
 import { OpenSessionContext, overlaySessionOpener } from '../swarm-out/openSession';
-import { registerOverlay } from './overlayRegistry';
+import { registerOverlay, type DispatchPrompt } from './overlayRegistry';
 import WorkspaceOverlay from '../workspace-explorer/WorkspaceOverlay';
 import { continueInSession } from './continueInSession';
 import { OVERLAY_CHUNK } from './overlayChunks';
@@ -53,6 +53,16 @@ const EvalOverlay = lazy(() => OVERLAY_CHUNK.eval());
 function SettingsSurface() {
   const { settingsTab } = useLayout();
   return <SettingsPage initialTab={settingsTab} />;
+}
+
+/** Bots surface content — takes the deep-link Bot and tab from LayoutContext (botsTarget,
+ *  set by the swarm:open-bot event before openOverlay('bots')) once, when it opens, and
+ *  clears it so the next open from the nav starts on the Inbox Bot again. */
+export function BotsSurface(props: { close: () => void; onDispatch: DispatchPrompt }) {
+  const { botsTarget, setBotsTarget } = useLayout();
+  const [target] = useState(botsTarget);
+  useEffect(() => { if (target) setBotsTarget(undefined); }, [target, setBotsTarget]);
+  return <BotsContent {...props} target={target} />;
 }
 
 /** Brain Hub inside the overlay provider: the General Brain's "Open Library" switches to
@@ -211,7 +221,7 @@ registerOverlay({
 registerOverlay({
   id: 'bots',
   render: ({ close, dispatchPrompt }) => (
-    <BotsContent close={close} onDispatch={dispatchPrompt ?? (() => false)} />
+    <BotsSurface close={close} onDispatch={dispatchPrompt ?? (() => false)} />
   ),
 });
 

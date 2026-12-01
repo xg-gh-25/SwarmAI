@@ -13,7 +13,7 @@
  *     are connected there); with no Bot at all it is what opens.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { BotCard, BotDetail } from '../../services/bots';
 import type { InboxCounts, ItemOut } from '../../services/inbox';
@@ -125,6 +125,50 @@ describe('the Inbox is the Inbox Bot’s Work tab', () => {
     expect(within(page).queryByTestId('bot-wakes')).toBeNull();
     fireEvent.click(screen.getByTestId('bot-tab-settings'));
     expect(within(within(page).getByTestId('bot-panel-settings')).getByTestId('bot-wakes')).toBeTruthy();
+  });
+});
+
+describe('opened for one Bot (a Need You row)', () => {
+  it('selects that Bot and tab instead of the Inbox Bot; an unknown Bot falls back', async () => {
+    bots.list.mockResolvedValue([card(INBOX_BOT), card(OTHER)]);
+    bots.detail.mockImplementation(async (id) => (id === 'inbox' ? INBOX_BOT : OTHER));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}>
+      <BotsContent close={vi.fn()} onDispatch={vi.fn(() => true)} target={{ bot: 'mail-bot', tab: 'settings' }} />
+    </QueryClientProvider>);
+    const page = await screen.findByTestId('bot-page-mail-bot');
+    expect(within(page).getByTestId('bot-tab-settings').getAttribute('aria-selected')).toBe('true');
+    expect(within(page).getByTestId('bot-panel-settings')).toBeTruthy();
+    cleanup();
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <BotsContent close={vi.fn()} target={{ bot: 'gone-bot', tab: 'report' }} />
+    </QueryClientProvider>);
+    expect(await screen.findByTestId('bot-page-inbox')).toBeTruthy();
+  });
+});
+
+describe('the Bots surface reads the deep link once', () => {
+  it('opens on the requested Bot, then clears the request so the next open starts on the Inbox Bot', async () => {
+    const { LayoutProvider, useLayout } = await import('../../contexts/LayoutContext');
+    const { BotsSurface } = await import('./overlaySurfaces');
+    bots.list.mockResolvedValue([card(INBOX_BOT), card(OTHER)]);
+    bots.detail.mockImplementation(async (id) => (id === 'inbox' ? INBOX_BOT : OTHER));
+    let layout: ReturnType<typeof useLayout> | null = null;
+    function Probe({ show }: { show: boolean }) {
+      layout = useLayout();
+      return show ? <BotsSurface close={vi.fn()} onDispatch={vi.fn(() => true)} /> : null;
+    }
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (show: boolean) => <QueryClientProvider client={qc}><LayoutProvider><Probe show={show} /></LayoutProvider></QueryClientProvider>;
+    const { rerender } = render(view(false));
+    act(() => layout!.setBotsTarget({ bot: 'mail-bot', tab: 'report' }));
+    rerender(view(true));
+    const page = await screen.findByTestId('bot-page-mail-bot');
+    expect(within(page).getByTestId('bot-tab-report').getAttribute('aria-selected')).toBe('true');
+    await waitFor(() => expect(layout!.botsTarget).toBeUndefined());
+    rerender(view(false));
+    rerender(view(true));
+    expect(await screen.findByTestId('bot-page-inbox')).toBeTruthy();
   });
 });
 

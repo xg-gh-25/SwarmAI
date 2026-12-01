@@ -2,7 +2,7 @@ import { ReactNode, useState, useCallback, useRef, useEffect, type CSSProperties
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { LayoutProvider, useLayout, LAYOUT_CONSTANTS } from '../../contexts/LayoutContext';
+import { LayoutProvider, useLayout, LAYOUT_CONSTANTS, type BotsTarget } from '../../contexts/LayoutContext';
 import { WorkspaceExplorer } from '../workspace-explorer';
 import { BottomBar } from './BottomBar';
 import { TerminalProvider, useTerminal, useTerminalHotkey } from '../../contexts/TerminalContext';
@@ -24,7 +24,7 @@ import { EXPLORER_OPEN_TERMINAL } from '../../constants/explorerEvents';
 // CMBrainOverlay retired (M3): migrated to OverlayHost registry (overlaySurfaces.tsx).
 // LibraryOverlay retired (M3): migrated to OverlayHost registry (overlaySurfaces.tsx).
 import SwarmWorkspaceWarningDialog from '../common/SwarmWorkspaceWarningDialog';
-import { OPEN_SETTINGS_EVENT, TERMINAL_RUN_EVENT } from '../common/settingsEvents';
+import { OPEN_BOT_EVENT, OPEN_SETTINGS_EVENT, TERMINAL_RUN_EVENT } from '../common/settingsEvents';
 import { openExternal } from '../../utils/openExternal';
 import WorkspaceSettingsModal from '../modals/WorkspaceSettingsModal';
 import type { FileTreeItem } from '../workspace-explorer/FileTreeNode';
@@ -805,7 +805,7 @@ function MainChatPanel({ children }: MainChatPanelProps) {
 // hooks/__tests__/useCanvasHost.test.ts.)
 
 function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
-  const { activeModal, closeModal, workspaceSettingsId, setSettingsTab } = useLayout();
+  const { activeModal, closeModal, workspaceSettingsId, setSettingsTab, setBotsTarget } = useLayout();
   const { openOverlay } = useOverlay();
 
   // Components that cannot reach the layout context (the credential banner, Need-You
@@ -822,6 +822,18 @@ function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
     window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings);
     return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpenSettings);
   }, [openOverlay, setSettingsTab]);
+
+  // A Need You row about a Bot (OPEN_BOT_EVENT): Bots on that Bot and tab, the same way
+  useEffect(() => {
+    const onOpenBot = (e: Event) => {
+      const d = (e as CustomEvent<BotsTarget>).detail;
+      if (!d?.bot) return;
+      setBotsTarget({ bot: d.bot, tab: d.tab });
+      openOverlay('bots');
+    };
+    window.addEventListener(OPEN_BOT_EVENT, onOpenBot);
+    return () => window.removeEventListener(OPEN_BOT_EVENT, onOpenBot);
+  }, [openOverlay, setBotsTarget]);
 
   // Integrated terminal: global Ctrl/Cmd-` toggle (AC5). The panel is now always
   // mounted and self-hides on panelOpen, so this scope no longer needs the

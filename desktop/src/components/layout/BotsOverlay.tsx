@@ -39,6 +39,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AxiosError } from 'axios';
 import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import type { DispatchPrompt } from './overlayRegistry';
+import type { BotsTarget } from '../../contexts/LayoutContext';
 import { InboxContent } from './InboxOverlay';
 import { OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
@@ -141,13 +142,15 @@ function wakeSummary(w: WakeRecord, t: T): string {
     .filter(Boolean).join(' · ');
 }
 
-function BotPage({ bot, close, onDispatch }: { bot: BotDetail; close: () => void; onDispatch: DispatchPrompt }) {
+function BotPage({ bot, close, onDispatch, initialTab }: {
+  bot: BotDetail; close: () => void; onDispatch: DispatchPrompt; initialTab?: BotTab;
+}) {
   const isInbox = bot.id === INBOX_BOT;
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<BotTab>('work');
+  const [tab, setTab] = useState<BotTab>(initialTab ?? 'work');
   const [goal, setGoal] = useState('');
   const [policyText, setPolicyText] = useState('');
   const [people, setPeople] = useState('');
@@ -466,13 +469,15 @@ interface BotsContentProps {
   close: () => void;
   /** Puts an Inbox item into chat (the Inbox Bot's Work tab, "拿到聊天里"). */
   onDispatch?: DispatchPrompt;
+  /** Open on this Bot and tab (a Need You row about a Bot); an unknown Bot is ignored. */
+  target?: BotsTarget;
 }
 
-export function BotsContent({ close, onDispatch = () => false }: BotsContentProps) {
+export function BotsContent({ close, onDispatch = () => false, target }: BotsContentProps) {
   const { t } = useTranslation();
   const listQ = useQuery(overlayQuery.botsList());
   const bots = useMemo(() => listQ.data ?? [], [listQ.data]);
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(target?.bot ?? null);
   // no Inbox Bot yet (it is made when the first conversation channel is connected,
   // core/bots/templates.seed_inbox_bot): the Inbox is still here, on its own, so its
   // channels can be connected
@@ -512,7 +517,8 @@ export function BotsContent({ close, onDispatch = () => false }: BotsContentProp
         {standaloneInbox ? <InboxContent close={close} onDispatch={onDispatch} />
           : detailQ.isError && !detailQ.data
             ? <div className="px-6 py-5"><OverlayError testid="bot-load-error" message={classifyLoadError(detailQ.error, 'bot')} onRetry={() => { void detailQ.refetch(); }} /></div>
-            : detailQ.data ? <BotPage bot={detailQ.data} close={close} onDispatch={onDispatch} /> : <OverlayLoading />}
+            : detailQ.data ? <BotPage bot={detailQ.data} close={close} onDispatch={onDispatch}
+                initialTab={target && target.bot === detailQ.data.id ? target.tab : undefined} /> : <OverlayLoading />}
       </div>
     </div>
   );

@@ -2622,12 +2622,14 @@
       "todo": "待办",
       "aws_account": "账号",
       "template_drift": "上下文文件",
-      "inbox": "Inbox 渠道"
+      "inbox": "Inbox 渠道",
+      "bot": "Bot"
     },
     "fillHint": "放进聊天输入框",
     "sendNow": "直接发送",
     "sendNowLabel": "直接发送：{{title}}",
     "openSettings": "打开设置页",
+    "openBot": "在 Bots 里打开这个 Bot",
     "mine": "要你决定",
     "swarm": "Swarm 自己能处理",
     "system": "系统",

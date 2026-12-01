@@ -66,7 +66,14 @@ export interface LayoutContextValue {
   // Settings tab deep-link (e.g., sidebar Skills icon → settings with skills tab)
   settingsTab: string | undefined;
   setSettingsTab: (tab: string | undefined) => void;
+
+  // Bots deep-link (a Need You row about a Bot → that Bot and tab); read once by the
+  // Bots overlay when it opens, then cleared (common/settingsEvents OPEN_BOT_EVENT)
+  botsTarget: BotsTarget | undefined;
+  setBotsTarget: (target: BotsTarget | undefined) => void;
 }
+
+export interface BotsTarget { bot: string; tab?: 'work' | 'report' | 'settings' }
 
 // LocalStorage keys for persistence
 const STORAGE_KEYS = {
@@ -102,6 +109,7 @@ export function LayoutProvider({ children }: LayoutProviderProps) {
 
   // Settings tab deep-link (sidebar → specific settings tab)
   const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
+  const [botsTarget, setBotsTarget] = useState<BotsTarget | undefined>(undefined);
 
   // TopBar session context -- ChatPage writes, TopBar/BottomBar read.
   // Hosted in a SEPARATE context (SessionMetaContext) so high-frequency
@@ -152,6 +160,8 @@ export function LayoutProvider({ children }: LayoutProviderProps) {
     setWorkspaceSettingsId,
     settingsTab,
     setSettingsTab,
+    botsTarget,
+    setBotsTarget,
   }), [
     selectedWorkspaceScope,
     setSelectedWorkspaceScope,
@@ -163,6 +173,8 @@ export function LayoutProvider({ children }: LayoutProviderProps) {
     setWorkspaceSettingsId,
     settingsTab,
     setSettingsTab,
+    botsTarget,
+    setBotsTarget,
   ]);
 
   return (

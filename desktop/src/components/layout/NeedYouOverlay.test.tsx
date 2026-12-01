@@ -259,4 +259,24 @@ describe('NeedYouOverlay — cards that open a page', () => {
     expect(show).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
   });
+
+  it('a Bot card says Open this Bot, asks the shell to open it, and does not close after', async () => {
+    const BOT = { ...ITEM, id: 'bot:inbox:review', source: 'bot', handler: 'person', since: null,
+      title: 'Inbox Bot waits for your decision', dispatch: { message: 'open it', context: { kind: 'bot_review', bot: 'inbox' } } };
+    fetchAttention.mockResolvedValue({ items: [BOT], counts: { blocking: 0, review: 1, person: 1, agent: 0 } });
+    const seen: unknown[] = [];
+    const on = (e: Event) => seen.push((e as CustomEvent).detail);
+    window.addEventListener('swarm:open-bot', on);
+    try {
+      const close = vi.fn();
+      render(<NeedYouContent onDispatch={() => true} close={close} />, { wrapper: wrap(freshQc()) });
+      const open = await screen.findByTestId('needs-you-open');
+      expect(open).toHaveTextContent(en.needYou.openBot);
+      fireEvent.click(open);
+      expect(seen).toEqual([{ bot: 'inbox', tab: 'work' }]);
+      expect(close).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('swarm:open-bot', on);
+    }
+  });
 });

@@ -16,15 +16,18 @@
  * overlay closes over the tab). A SwarmAI account item (`kind` = "aws_account": sign in
  * again) opens its settings page the same way (design 2026-10-31-swarmai-aws-account §7.1);
  * Settings is itself the overlay, so it replaces this one and `onOpened` is not called:
- * closing after it would close Settings in the same tick.
+ * closing after it would close Settings in the same tick. A Bot item (`kind` =
+ * "bot_review" / "bot_failing", with its `bot`) opens that Bot in Bots on its Work tab
+ * (OPEN_BOT_EVENT; design 2026-12-01-bots-entry §5); Bots is an overlay too, so it
+ * replaces this one the same way.
  *
- * @exports NeedsYouRow, needsYouPrompt, itemOpener, runOpener
+ * @exports NeedsYouRow, needsYouPrompt, itemOpener, runOpener, opensBot
  */
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AttentionEntry } from '../../services/attention';
 import { getOverlayCtxBridge } from './overlayRegistry';
-import { OPEN_SETTINGS_EVENT, openSwarmOutSettings } from '../common/settingsEvents';
+import { OPEN_SETTINGS_EVENT, openBot, openSwarmOutSettings } from '../common/settingsEvents';
 
 /** True for an item that opens the Swarm Out tab instead of filling the chat. */
 export function opensSwarmOut(it: AttentionEntry): boolean {
@@ -37,6 +40,16 @@ export function opensSwarmOut(it: AttentionEntry): boolean {
 export function opensSettingsTab(it: AttentionEntry): string | null {
   const ctx = it.dispatch?.context;
   return ctx?.kind === 'aws_account' && typeof ctx.settings_tab === 'string' ? ctx.settings_tab : null;
+}
+
+/** The Bot (and its tab) an item opens in Bots instead of filling the chat: a Bot that
+ *  waits for a decision or stopped working (backend attention_authority `bot_review` /
+ *  `bot_failing`), else null. Both open the Work tab, where what waits and the status are. */
+export function opensBot(it: AttentionEntry): { bot: string; tab: 'work' } | null {
+  const ctx = it.dispatch?.context;
+  const kind = ctx?.kind;
+  if ((kind !== 'bot_review' && kind !== 'bot_failing') || typeof ctx?.bot !== 'string' || !ctx.bot) return null;
+  return { bot: ctx.bot, tab: 'work' };
 }
 
 /** The text a row fills or sends: the backend prompt, else its title. */
@@ -64,9 +77,14 @@ export interface NeedsYouRowProps {
  *  would close Settings in the same tick); the Swarm Out tab is a chat tab under the
  *  overlay, so the caller closes. A Swarm Out item whose tab cannot be reached (no chat
  *  page published it) is an ordinary prompt. */
-export interface ItemOpener { kind: 'settings' | 'swarmOut'; open: () => void; replacesOverlay: boolean }
+export interface ItemOpener { kind: 'settings' | 'swarmOut' | 'bot'; open: () => void; replacesOverlay: boolean }
 
 export function itemOpener(it: AttentionEntry): ItemOpener | null {
+  const bot = opensBot(it);
+  if (bot) {
+    // Bots is an overlay, like Settings: it takes the place of the one the item is in
+    return { kind: 'bot', replacesOverlay: true, open: () => openBot(bot.bot, bot.tab) };
+  }
   const settingsTab = opensSettingsTab(it);
   if (settingsTab) {
     return { kind: 'settings', replacesOverlay: true,
@@ -101,7 +119,8 @@ export function NeedsYouRow({ item, onFill, onSend, lead, divider = false, testi
         type="button"
         data-testid={`${testid}-fill`}
         onClick={() => (swarmOut ? openSwarmOut() : onFill(prompt))}
-        title={settingsTab ? t('needYou.openSettings') : swarmOut ? t('needYou.openSwarmOut') : t('needYou.fillHint')}
+        title={settingsTab ? t('needYou.openSettings') : opener?.kind === 'bot' ? t('needYou.openBot')
+          : swarmOut ? t('needYou.openSwarmOut') : t('needYou.fillHint')}
         className="flex-1 min-w-0 w-full text-left flex items-start gap-2.5 pl-4 pr-2 py-2 hover:bg-[var(--color-hover)] transition-colors cursor-pointer"
       >
         {lead && <span className="mt-[4px] shrink-0">{lead}</span>}

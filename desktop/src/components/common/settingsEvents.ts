@@ -5,6 +5,7 @@
  *
  * - OPEN_SETTINGS_EVENT `{tab?}`: open Settings on that tab.
  * - OPEN_SWARM_OUT_SETTINGS: open the Swarm Out tab on its settings view (Hives, Elastic Workers).
+ * - OPEN_BOT_EVENT `{bot, tab?}`: open Bots on that Bot and tab.
  * - FIX_SIGN_IN_EVENT: a chat error card's "fix the sign-in" button. The chat's sign-in
  *   line (CredentialBanner) takes it: it re-verifies, shows itself and runs its one action,
  *   so the card and the line never disagree about what to do.
@@ -21,6 +22,14 @@ export const OPEN_SWARM_OUT_SETTINGS = 'swarm:open-swarm-out-settings';
 
 export function openSwarmOutSettings(): void {
   window.dispatchEvent(new CustomEvent(OPEN_SWARM_OUT_SETTINGS));
+}
+/** Open Bots on one Bot and tab `{bot, tab?}` (a Need You row about a Bot; design
+ *  docs/design/2026-12-01-bots-entry.md §5). The shell keeps the request until the Bots
+ *  overlay reads it once. */
+export const OPEN_BOT_EVENT = 'swarm:open-bot';
+
+export function openBot(bot: string, tab?: 'work' | 'report' | 'settings'): void {
+  window.dispatchEvent(new CustomEvent(OPEN_BOT_EVENT, { detail: { bot, tab } }));
 }
 export const TERMINAL_RUN_EVENT = 'swarm:terminal-run';
 export const FIX_SIGN_IN_EVENT = 'swarm:fix-sign-in';

@@ -234,7 +234,8 @@ function PersonCard({ it, onFill, onSend, onOpened, onOpenSession }: {
           {opener ? (
             <button type="button" className="btn-sm btn-primary" data-testid="needs-you-open"
               onClick={() => runOpener(opener, onOpened)}>
-              {opener.kind === 'settings' ? t('needYou.openSettings') : t('needYou.openSwarmOut')}
+              {opener.kind === 'settings' ? t('needYou.openSettings')
+                : opener.kind === 'bot' ? t('needYou.openBot') : t('needYou.openSwarmOut')}
             </button>
           ) : (
             <>

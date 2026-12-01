@@ -88,6 +88,35 @@ describe('NeedsYouRow', () => {
     }
   });
 
+  it('a Bot item opens that Bot in Bots on its Work tab and fills nothing (design 2026-12-01-bots-entry §5)', () => {
+    const opened: unknown[] = [];
+    const listen = (e: Event) => opened.push((e as CustomEvent).detail);
+    window.addEventListener('swarm:open-bot', listen);
+    try {
+      for (const kind of ['bot_review', 'bot_failing']) {
+        const onFill = vi.fn(); const onOpened = vi.fn();
+        render(<NeedsYouRow item={item({ id: `bot:inbox:${kind}`, source: 'bot',
+          dispatch: { message: 'Open its page in Bots', context: { kind, bot: 'inbox' } } })}
+          onFill={onFill} onSend={vi.fn()} onOpened={onOpened} />);
+        expect(screen.queryByTestId('needs-you-row-send')).toBeNull();
+        fireEvent.click(screen.getByTestId('needs-you-row-fill'));
+        // Bots is itself the overlay and takes this one's place, like Settings
+        expect(onOpened).not.toHaveBeenCalled();
+        expect(onFill).not.toHaveBeenCalled();
+        cleanup();
+      }
+      expect(opened).toEqual([{ bot: 'inbox', tab: 'work' }, { bot: 'inbox', tab: 'work' }]);
+      // a Bot item without a Bot id is an ordinary prompt
+      const onFill = vi.fn();
+      render(<NeedsYouRow item={item({ id: 'bot:x', source: 'bot',
+        dispatch: { message: 'Look at it', context: { kind: 'bot_review' } } })} onFill={onFill} onSend={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('needs-you-row-fill'));
+      expect(onFill).toHaveBeenCalledWith('Look at it');
+    } finally {
+      window.removeEventListener('swarm:open-bot', listen);
+    }
+  });
+
   it('any other item fills or sends its prompt', () => {
     const show = vi.fn();
     setOverlayCtxBridge({ showSwarmOut: show });
@@ -120,7 +149,7 @@ describe('NeedsYouRow labels follow the interface language', () => {
     const en = (await import('../../i18n/locales/en.json')).default as { needYou: { source: Record<string, string> } };
     const zh = (await import('../../i18n/locales/zh.json')).default as { needYou: { source: Record<string, string> } };
     const sources: AttentionEntry['source'][] = ['escalation', 'paused_run', 'governance', 'job', 'job_digest',
-      'db_recovery', 'ingestion', 'local_root', 'swarm_out', 'todo', 'aws_account', 'template_drift', 'inbox'];
+      'db_recovery', 'ingestion', 'local_root', 'swarm_out', 'todo', 'aws_account', 'template_drift', 'inbox', 'bot'];
     for (const s of sources) {
       expect(en.needYou.source[s]).toBeTruthy();
       expect(zh.needYou.source[s]).toBeTruthy();
