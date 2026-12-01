@@ -101,7 +101,10 @@ _EXTRA_TYPES = {
     ".otf": "font/otf", ".svg": "image/svg+xml", ".webp": "image/webp",
     ".avif": "image/avif", ".css": "text/css", ".js": "text/javascript",
 }
-_CSS_URL_RE = re.compile(r"""url\(\s*(?P<q>['"]?)(?P<u>[^'")]*?)(?P=q)\s*\)""", re.I)
+# A quoted url() runs to its closing quote, so a data URI holding quotes and parentheses (an inline SVG whose
+# filter is url(%23n)) is one reference; an unquoted one stops at a quote, parenthesis or space.
+_CSS_URL_RE = re.compile(
+    r"""url\(\s*(?P<q>["'])?(?P<u>(?(q)(?:(?!(?P=q)).)*|[^'"()\s]*))(?(q)(?P=q))\s*\)""", re.I | re.S)
 _CSS_IMPORT_RE = re.compile(
     r"""@import\s+(?:url\(\s*(?P<q1>['"]?)(?P<u1>[^'")]*?)(?P=q1)\s*\)|(?P<q2>['"])(?P<u2>[^'"]*)(?P=q2))"""
     r"""(?P<rest>[^;]*);""", re.I)

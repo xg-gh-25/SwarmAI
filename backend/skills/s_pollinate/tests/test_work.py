@@ -429,3 +429,18 @@ def test_reference_that_is_not_json_is_a_usage_error(env, capsys):
     capsys.readouterr()
     assert work.main(["cut", "--dir", str(d)]) == 2
     assert "not readable JSON" in capsys.readouterr().err
+
+
+def test_a_url_inside_a_quoted_data_uri_is_not_a_file(tmp_path):
+    """an inline SVG in a quoted data URI may reference its own filter (url(%23n)); the whole data URI is one url()
+    the renderer leaves as it is, never a missing local file"""
+    root = tmp_path / "w"
+    root.mkdir()
+    svg = ("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'><filter id='n'><feTurbulence/>"
+           "</filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>")
+    (root / "x.css").write_text(f'body{{background:url("{svg}")}} .a{{background:url(img.png)}}')
+    (root / "img.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    findings = []
+    out = work_render.Inliner(root, findings).html('<link rel="stylesheet" href="x.css">', root)
+    assert findings == [], findings
+    assert svg in out and "url(img.png)" not in out and 'url("data:image/png' in out
