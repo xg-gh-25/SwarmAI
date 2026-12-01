@@ -77,6 +77,7 @@ test_session_quality_handler.py  # eval-as-product: online scoring over the last
 test_eval_lines.py  # eval-as-product: last / next runs per line from records and the jobs schedule
 test_eval_release.py  # release decision: tiers, five dimensions, the four checks in order, run record shape
 test_hive_package_publish.py  # the Hive package published with a release carries no workspace content
+test_hive_locked_install.py  # every Hive install path installs the backend at exactly the versions uv.lock locks (hive/install-backend.sh)
 test_hive_update.py  # Hive update from the desktop: failures end running with the reason, background update, stale updates released
 test_hive_retry.py  # Retry on an errored Hive: confirmation and disk snapshots before anything holding data is deleted
 test_hive_replay_host.py  # Feature Map replay on a Hive: every setup and update path runs the bounded, warn-only replay host step; the replay user's nft rule and sudoers drop-in

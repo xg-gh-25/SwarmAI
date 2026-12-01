@@ -425,6 +425,27 @@ def _take_lock(wait_s: float) -> None:
             time.sleep(1)
 
 
+def _helper_in_home(user: ReplayUser) -> str:
+    """Why the replay user may not have been able to run its helper at all: the helper or the
+    Python it runs with lies inside the Hive user's home, which that user cannot enter by
+    design (a replay started from a checkout there, such as a task's clone). "" otherwise."""
+    homes = _homes()
+
+    def reached_through_home(path: str) -> bool:
+        # sudo runs the path as given: a venv's python inside the home is a link out of it,
+        # and the replay user cannot pass through the home to follow that link
+        given = os.path.abspath(path)
+        return _inside(path, homes) or any(
+            given == h or given.startswith(h.rstrip(os.sep) + os.sep) for h in homes)
+    inside = [p for p in (user.python, str(HELPER)) if reached_through_home(p)]
+    if not inside:
+        return ""
+    return (f": its helper runs from {', '.join(inside)}, inside the Hive user's home, which "
+            f"{user.name} cannot enter (by design: the home holds the person's data); replay with "
+            "the installed SwarmAI, \"$SWARM_BACKEND_BIN\" py -m scripts.feature_map, whose code "
+            "and Python are outside the home")
+
+
 def resolve(paths: Iterable[Path | str] = (), *, lock_wait_s: float = LOCK_WAIT_S) -> ReplayUser | None:
     """Who the sandbox runs as: None when this machine does not need the replay user (the
     person, as before); else the replay user, once this process holds the machine's
@@ -459,7 +480,8 @@ def resolve(paths: Iterable[Path | str] = (), *, lock_wait_s: float = LOCK_WAIT_
     # user's processes may be left from an earlier one
     left = user.kill_all()
     if left is None:
-        raise Unavailable(f"sudo -n -u {REPLAY_USER} could not stop that user's processes")
+        raise Unavailable(f"sudo -n -u {REPLAY_USER} could not stop that user's processes"
+                          + _helper_in_home(user))
     if left:
         raise Unavailable(f"{left} process(es) of {REPLAY_USER} outlived an earlier replay "
                           "and could not be stopped")

@@ -171,6 +171,55 @@ def test_a_missing_network_rule_is_named_in_the_reason(tmp_path, fresh, monkeypa
     assert "metadata service answers" in why
 
 
+@pytest.mark.parametrize("inside", [True, False])
+def test_a_helper_inside_the_home_is_named_when_the_replay_user_cannot_run_it(tmp_path, fresh, monkeypatch, inside):
+    """A replay started from a checkout inside the Hive user's home (a task's clone): the replay
+    user cannot run its helper there, so stopping that user's processes fails; the reason
+    names the home and the installed SwarmAI to replay with, instead of only the failed stop.
+    A helper outside the home keeps the plain reason."""
+    fake, _log = _fake_sudo(tmp_path)
+    me = pwd.getpwuid(os.getuid())
+    monkeypatch.setattr(replay_user, "needs_replay_user", lambda: True)
+    monkeypatch.setattr(replay_user, "REPLAY_USER", me.pw_name)
+    monkeypatch.setattr(replay_user, "_find_sudo", lambda: str(fake))
+    monkeypatch.setattr(replay_user.ReplayUser, "kill_all", lambda self: None)
+    home = Path(replay_user.HELPER).parents[2] if inside else tmp_path / "elsewhere"
+    monkeypatch.setattr(replay_user, "_homes", lambda: {os.path.realpath(home)})
+    started = tmp_path / "started"
+    root = make_repo(tmp_path / "r", specs={}, target=TARGET.replace(
+        "prepare:\n", f"prepare:\n  - [touch, {started}]\n"), features=WALKS)
+    fmap = files.load_folder(root / ".swarmai/features")
+    results, sbdir = replay(fmap, root, Selection(list(fmap.features)))
+    assert sbdir is None and not started.exists()
+    assert {(r["result"], r["reason"]) for r in results} == {("not_run", "runtime unavailable")}
+    why = results[0]["error"]
+    assert "could not stop that user's processes" in why, why
+    if inside:
+        assert str(replay_user.HELPER) in why and "inside the Hive user's home" in why, why
+        assert '"$SWARM_BACKEND_BIN" py -m scripts.feature_map' in why
+    else:
+        assert "home" not in why, why
+
+
+def test_a_python_linked_from_inside_the_home_is_named_by_the_path_sudo_runs(tmp_path, monkeypatch):
+    """A venv's python inside the home is a link to a Python outside it: sudo runs the path as
+    given, which the replay user cannot pass through the home to follow, so it is named."""
+    home = tmp_path / "home"
+    bin_dir = home / "clone" / ".venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    outside = tmp_path / "usr" / "python3.12"
+    outside.parent.mkdir()
+    outside.write_text("")
+    (bin_dir / "python").symlink_to(outside)
+    monkeypatch.setattr(replay_user, "_homes", lambda: {os.path.realpath(home)})
+    monkeypatch.setattr(replay_user, "HELPER", tmp_path / "opt" / "replay_user_helper.py")
+    user = replay_user.ReplayUser("swarm-replay", 4242, tmp_path, "/usr/bin/sudo", str(bin_dir / "python"))
+    why = replay_user._helper_in_home(user)
+    assert str(bin_dir / "python") in why and "inside the Hive user's home" in why, why
+    user = replay_user.ReplayUser("swarm-replay", 4242, tmp_path, "/usr/bin/sudo", str(outside))
+    assert replay_user._helper_in_home(user) == ""
+
+
 _REAL_RULE_LOADED = replay_user.network_rule_loaded
 
 

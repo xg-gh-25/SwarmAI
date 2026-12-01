@@ -4109,8 +4109,9 @@ class RunEngine:
             if root is None:
                 continue
             if run_worktree._rebase_onto(Path(root)):
-                # a sync stopped on a conflict earlier: resolve it in the worktree, then
-                # land again (sync continues the rebase); the code is mid-rebase till then
+                # a sync stopped earlier with its rebase in progress (a conflict, or a
+                # --continue git stopped for another reason): resolve or fix it, then land
+                # again (sync continues the rebase); the code is mid-rebase till then
                 entry = {**entry, "base": self._fork_base(name, root)}
             else:
                 base, head = self._fork_base(name, root), _git(main, "rev-parse", "HEAD")
@@ -4121,7 +4122,9 @@ class RunEngine:
                 sync = run_worktree.sync(self.run_id, entry, main)
             except run_worktree.WorktreeError as exc:
                 # a conflict left unresolved is the run's own failure; a new one (main
-                # moved into the run's lines) counts with main's moves (N1)
+                # moved into the run's lines) counts with main's moves (N1); any other stop
+                # (rebase_stopped: git's reason, no unmerged path) is a sync failure, never
+                # a merge conflict
                 code = ("conflict_unresolved" if exc.data.get("unresolved") else
                         "merge_conflict") if exc.code == "conflict" else "sync_failed"
                 raise IntegrationRequired(code, f"{name}: base sync failed: {exc.message}") from exc

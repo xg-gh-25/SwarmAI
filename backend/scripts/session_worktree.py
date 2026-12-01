@@ -14,9 +14,10 @@ When another session has uncommitted edits in the same checkout
   declares in ``.swarmai/pipeline.toml`` ``[worktree] link`` are symlinked in
   (core/run_worktree). The other session's uncommitted edits stay in the main checkout.
 - land: the worktree must have no uncommitted changes; its branch is rebased onto the
-  main checkout's current branch, then ``merge --ff-only`` there. A refusal (conflict,
-  or the main checkout has uncommitted edits to the same files) is printed as is and
-  nothing is forced. Before the merge, a branch that puts a file back to where the
+  main checkout's current branch, then ``merge --ff-only`` there. A refusal (a conflict,
+  named with its unmerged files; a rebase git stopped for another reason, with git's
+  reason; or the main checkout has uncommitted edits to the same files) is printed as is
+  and nothing is forced. Before the merge, a branch that puts a file back to where the
   branch began while the base changed it since is refused (scripts/check_no_revert).
   The merge writes the landing's one record, git's own reflog entry of the
   destination branch, stamped ``swarm-land <branch> session=<key> turn=<id>
@@ -154,9 +155,17 @@ def land(path: str) -> dict:
                 "attribution": {"session": key, "turn": turn}}
     p = _git(wt, "rebase", "-q", target)
     if p.returncode != 0:
+        # a conflict only when git left unmerged files; any other stop (no committer
+        # identity, ...) is said with git's reason, so the fix is the right one
+        unmerged = [f for f in _git(wt, "diff", "--name-only", "--diff-filter=U", "-z")
+                    .stdout.split("\0") if f]
         _git(wt, "rebase", "--abort")
-        raise Refused(f"rebase onto {base} stopped (conflict); resolve it in {wt} by hand: "
-                      + (p.stderr or p.stdout).strip()[:400])
+        if unmerged:
+            raise Refused(f"rebase onto {base} stopped (conflict in {', '.join(unmerged[:10])}"
+                          + (" ..." if len(unmerged) > 10 else "")
+                          + f"); resolve it in {wt} by hand: " + (p.stderr or p.stdout).strip()[:400])
+        raise Refused(f"rebase onto {base} stopped without a conflict; nothing merged, fix "
+                      "git's reason and run land again: " + rw._stopped(p))
     # ff-only checks that the branch continues the base, not what it does to files:
     # a squash from an old tree passes it and undoes what others landed meanwhile.
     reverted = check_no_revert.reverted_paths(str(main), branch, target)

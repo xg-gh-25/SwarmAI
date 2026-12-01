@@ -74,6 +74,41 @@ def test_merge_conflict_three_times_ends_land_conflict(rig):
     assert _main(r) == head
 
 
+def test_a_rebase_stopped_without_a_conflict_is_landed_once_its_cause_is_fixed(rig, monkeypatch):
+    """main moves by an unrelated commit and the landing's rebase stops with nothing
+    unmerged (git has no committer identity): LG-4 says git's reason, never
+    merge_conflict, nothing lands, and once the identity is there the run lands on the
+    moved main."""
+    from tests.pipeline_v1_rig import _git
+    for k in ("GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_AUTHOR_NAME",
+              "GIT_AUTHOR_EMAIL", "EMAIL"):
+        monkeypatch.delenv(k, raising=False)
+    r = rig("direct")
+    r.create()
+    r.drive(until="deliver")
+    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
+    moved = r.commit_on_main({"docs/notes.md": "unrelated\n"})
+    # the repository's own empty identity outranks a global or system one
+    _git(r.repo, "config", "user.name", "")
+    _git(r.repo, "config", "user.email", "")
+    first = r.v1("land", "--message", "fix: swap\n\nCo-Authored-By: Swarm <swarm@swarmai.dev>")
+    assert first.get("ok") is False, first
+    lg4 = [c for c in _land_checks(r) if c.get("check_id") == "LG-4" and not c.get("passed")]
+    assert lg4, first
+    detail = str(lg4[-1].get("detail"))
+    assert "stopped without a conflict" in detail and "ident" in detail, lg4[-1]
+    assert not detail.startswith("merge_conflict") and lg4[-1].get("cause") != "merge_conflict", lg4[-1]
+    assert _main(r) == moved
+    _git(r.repo, "config", "user.name", "t")
+    _git(r.repo, "config", "user.email", "t@example.invalid")
+    _landed_clean(r.drive())
+    assert _git(r.repo, "rev-parse", "main~1") == moved
+
+
+def _land_checks(r: Rig) -> list[dict]:
+    return [e["payload"] for e in r.events() if e["kind"] == "check" and e.get("stage") == "land"]
+
+
 # ── B6: the run's base, not the worktree HEAD ───────────────────────────────
 
 

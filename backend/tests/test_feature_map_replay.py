@@ -15,7 +15,8 @@ import pytest
 
 from core.feature_map import files, ledger
 from core.feature_map.replay import Selection, replay
-from tests.feature_map_fixtures import app_data, git, make_repo, pinned_runtime, runtime_env  # noqa: F401
+from tests.feature_map_fixtures import (  # noqa: F401
+    app_data, cli_as_the_person, git, make_repo, pinned_runtime, runtime_env)
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the test page server is POSIX")
 
@@ -34,8 +35,9 @@ test('title', async ({ page }) => {
 
 
 def _cli(root, *args):
-    proc = subprocess.run([sys.executable, "-m", "scripts.feature_map", *args, "--repo-root", str(root),
-                           "--project", "B", "--repo", "app"], capture_output=True, text=True,
+    """The CLI in its own process, as the person, like the in-process replays of this file."""
+    proc = subprocess.run(cli_as_the_person(*args, "--repo-root", str(root), "--project", "B",
+                                            "--repo", "app"), capture_output=True, text=True,
                           cwd=str(__import__("pathlib").Path(__file__).resolve().parents[1]), timeout=600)
     return proc.returncode, json.loads(proc.stdout.strip().splitlines()[-1])
 

@@ -60,12 +60,12 @@ echo "$HIVE_S3_BUCKET" > "$INSTALL_DIR/.hive-bucket"
 # frontend needs does not come up (design 2026-10-31-swarm-out-single-loop-fixes §2.7).
 bash "$INSTALL_DIR/hive/ensure-node.sh"
 
+${backend_install}
+
 # ── 4. Python venv + deps ──
 echo "[4/9] Setting up Python environment..."
 cd "$INSTALL_DIR/backend"
-sudo -u "$SWARM_USER" python3.12 -m venv .venv
-sudo -u "$SWARM_USER" .venv/bin/pip install -q --upgrade pip
-sudo -u "$SWARM_USER" .venv/bin/pip install -q -e . 2>&1 | tail -3
+install_backend "$INSTALL_DIR" "$SWARM_USER" 2>&1 | tail -3
 
 ${tree_sitter_grammars}
 
@@ -1140,6 +1140,24 @@ TREE_SITTER_GRAMMARS_SH = r"""# Code-intel grammars (the backend never downloads
 """.replace("@DEADLINE@", str(TREE_SITTER_SETUP_DEADLINE_S))
 
 
+# The backend's Python dependencies at exactly the versions backend/uv.lock locks (the versions
+# every developer and CI run): hive/install-backend.sh of the install tree $1, run as the Hive
+# user $2 (never as root: the tree is that user's), installs the package's
+# backend/requirements.lock.txt with --require-hashes --no-deps (hive/release.sh exports it
+# from uv.lock). A package older than that script carries no locked set and is installed the
+# way it was built (an update's rollback restores such a version on the first update). The
+# first boot (step 4) and the provisioner's update and its rollback all install with this.
+BACKEND_INSTALL_SH = r"""install_backend() {
+    if [ -f "$1/hive/install-backend.sh" ]; then
+        sudo -u "$2" bash "$1/hive/install-backend.sh" install "$1/backend"
+    else
+        echo "install_backend: $1 predates hive/install-backend.sh; installing it as it was built"
+        (cd "$1/backend" && { [ -x .venv/bin/python ] || sudo -u "$2" python3.12 -m venv .venv; } \
+            && sudo -u "$2" .venv/bin/pip install -q -e .)
+    fi
+}"""
+
+
 # The host side of Feature Map replay (hive/replay-host.sh): the packages the pinned Chromium
 # headless shell needs on AL2023, the replay user, and the firewall rule that keeps that user
 # off the instance metadata service. Run as root by the first boot and by every update, outside
@@ -1180,7 +1198,8 @@ REPLAY_HOST_BIN="${REPLAY_HOST_BIN:-@BIN@}"
 # ⚠️ The prebaked AMI MUST pre-install: python3.12 + a fully-populated
 # /opt/swarmai/backend/.venv (all pyproject deps) + gcc/make/python3.12-devel.
 # gcc/make are required NOT for first boot but because update() (provisioner.py)
-# re-runs `pip install -e .` on tarball updates, which may compile C extensions.
+# re-installs the backend's locked set (install_backend) on tarball updates, and a
+# package without a wheel for this machine compiles its C extensions.
 _DNF_SEGMENT = """# ── 1. System packages ──
 echo "[1/9] Installing system packages..."
 dnf install -y python3.12 python3.12-pip python3.12-devel nodejs20 npm git gcc make 2>&1 | tail -5"""
@@ -1188,12 +1207,11 @@ dnf install -y python3.12 python3.12-pip python3.12-devel nodejs20 npm git gcc m
 _DNF_SEGMENT_PREBAKED = """# ── 1. System packages ── (SKIPPED — pre-baked AMI already has them)
 echo "[1/9] System packages pre-installed in AMI — skipping dnf." """
 
-_VENV_SEGMENT = """# ── 4. Python venv + deps ──
+# (with the install_backend definition the template puts right before it, unused once stripped)
+_VENV_SEGMENT = BACKEND_INSTALL_SH + "\n\n" + """# ── 4. Python venv + deps ──
 echo "[4/9] Setting up Python environment..."
 cd "$INSTALL_DIR/backend"
-sudo -u "$SWARM_USER" python3.12 -m venv .venv
-sudo -u "$SWARM_USER" .venv/bin/pip install -q --upgrade pip
-sudo -u "$SWARM_USER" .venv/bin/pip install -q -e . 2>&1 | tail -3"""
+install_backend "$INSTALL_DIR" "$SWARM_USER" 2>&1 | tail -3"""
 
 _VENV_SEGMENT_PREBAKED = """# ── 4. Python venv + deps ── (SKIPPED — pre-baked AMI already has .venv)
 echo "[4/9] Python venv + deps pre-installed in AMI — skipping."
@@ -1283,6 +1301,7 @@ def render_user_data(
         caddy_install=CADDY_INSTALL_SH,
         tree_sitter_grammars=TREE_SITTER_GRAMMARS_SH,
         replay_host=REPLAY_HOST_SH,
+        backend_install=BACKEND_INSTALL_SH,
         backend_health_wait_s=str(BACKEND_HEALTH_WAIT_S),
     )
     if origin_secret is not None:
@@ -1310,7 +1329,8 @@ def render_user_data(
     _TEMPLATE_VARS = {"s3_bucket", "version", "auth_user", "auth_hash", "auth_hash_b64",
                       "access_b64", "region",
                       "origin_secret", "tmp_on_disk", "package_check", "caddy_install",
-                      "tree_sitter_grammars", "replay_host", "backend_health_wait_s"}
+                      "tree_sitter_grammars", "replay_host", "backend_install",
+                      "backend_health_wait_s"}
     for var in _TEMPLATE_VARS:
         if f"${{{var}}}" in result:
             raise ValueError(f"Unresolved template variable: ${{{var}}}")

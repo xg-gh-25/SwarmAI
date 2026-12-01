@@ -43,6 +43,24 @@ def no_metadata_service(monkeypatch) -> None:
     monkeypatch.setattr(replay_user, "_current", None)
 
 
+#: The CLI in a child process, under the same premise as ``no_metadata_service`` (a
+#: monkeypatch reaches only this process): without it, on a machine with the replay user (a
+#: Hive) the child would replay as that user, which cannot run this checkout's Python inside
+#: the Hive user's 0700 home, and every walk would be not_run.
+_AS_THE_PERSON = (
+    "import runpy, sys\n"
+    "from core.feature_map import replay_user\n"
+    "replay_user.needs_replay_user = lambda: False\n"
+    "sys.argv = ['feature_map', *sys.argv[1:]]\n"
+    "runpy.run_module('scripts.feature_map', run_name='__main__', alter_sys=True)\n")
+
+
+def cli_as_the_person(*args: str) -> list[str]:
+    """The argv that runs ``python -m scripts.feature_map <args>`` as the person."""
+    import sys
+    return [sys.executable, "-c", _AS_THE_PERSON, *args]
+
+
 @pytest.fixture(scope="session")
 def pinned_runtime():
     """The real pinned runtime folder (installed on first use)."""

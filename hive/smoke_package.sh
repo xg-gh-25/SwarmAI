@@ -2,7 +2,8 @@
 # SwarmAI Hive — install-and-boot smoke test for a Hive package
 #
 # Installs the package the way a Hive's first boot does (backend/hive/user_data.py:
-# extract, python3.12 venv, `pip install -e .` in backend/) into a temp dir, starts it
+# extract, then hive/install-backend.sh: a python3.12 venv holding exactly uv.lock's versions)
+# into a temp dir, starts it
 # with hive/swarmai-hive.sh under a temp HOME, and checks that:
 #   - /health answers and reports exactly the package's VERSION (what the update step
 #     checks before it keeps a new version);
@@ -68,9 +69,7 @@ tar xzf "${ARCHIVE}" --strip-components=1 -C "${APP}"
 EXPECTED="$(tr -d '[:space:]' < "${APP}/VERSION")"
 
 echo "[smoke] installing v${EXPECTED} with ${PY}..."
-"${PY}" -m venv "${APP}/backend/.venv"
-"${APP}/backend/.venv/bin/pip" install -q --upgrade pip
-(cd "${APP}/backend" && .venv/bin/pip install -q -e .)
+bash "${APP}/hive/install-backend.sh" install "${APP}/backend" "${PY}"
 
 echo "[smoke] starting the Hive on 127.0.0.1:${PORT}..."
 env -i PATH="${PATH}" TMPDIR="${TMPDIR:-/tmp}" LANG=C.UTF-8 \

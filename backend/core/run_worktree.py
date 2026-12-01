@@ -724,11 +724,28 @@ def _rebase_onto(wt) -> "str | None":
     return None
 
 
+def _stopped(p: subprocess.CompletedProcess) -> str:
+    """git's own reason a rebase stopped: the first line of its message and its fatal: /
+    error: lines (an identity error puts its fatal line after a long hint), at most 300
+    characters."""
+    lines = [ln.strip() for ln in ((p.stderr or "").strip() or (p.stdout or "")).splitlines()
+             if ln.strip()]
+    if not lines:
+        return f"git rebase exited {p.returncode}"
+    picked = [lines[0]] + [ln for ln in lines[1:] if ln.startswith(("fatal:", "error:"))]
+    return " | ".join(picked)[:300]
+
+
 def sync(run_id: str, entry: dict, main: "str | Path") -> dict:
     """Rebase the run's change set onto the integration branch. Mutates *entry*
     (base / pre_sync_tip) on success. Returns {"status": "noop"|"rebased", "base",
     "patch_changed"} or raises WorktreeError: 'conflict' (rebase left in progress,
-    ``unmerged`` listed), 'untracked_collision', 'worktree_invalid'."""
+    ``unmerged`` listed), 'rebase_stopped' (git stopped the rebase with no unmerged path,
+    e.g. no committer identity: git's reason; a first rebase is aborted and the worktree
+    is back at its base, unless the abort fails too, which the message says; a
+    ``--continue`` keeps the rebase and its resolution in progress),
+    'untracked_collision', 'worktree_invalid'. A stop is a conflict only when git left
+    unmerged paths: anything else is reported with git's reason, never as a conflict."""
     wt = validate(run_id, entry, main)
     old_base = entry["base"]
     onto = _rebase_onto(wt)
@@ -741,9 +758,14 @@ def sync(run_id: str, entry: dict, main: "str | Path") -> dict:
         p = git(wt, "rebase", "--continue", timeout=300)
         if p.returncode != 0:
             left = _unmerged(wt)
-            if left or _rebase_onto(wt):
+            if left:
                 raise WorktreeError("conflict", "the next commit of the rebase conflicts",
                                     unmerged=left, worktree=str(wt))
+            if _rebase_onto(wt):
+                # kept in progress: the resolution made so far stays; the next land
+                # continues the rebase once git's reason is fixed
+                raise WorktreeError("rebase_stopped", "the rebase stopped without a conflict "
+                                    f"(it stays in progress): {_stopped(p)}", worktree=str(wt))
             raise WorktreeError("git_failed", (p.stderr or p.stdout).strip()[:300])
         return _finish_rebase(run_id, entry, wt, onto, old_base)
     target = _rev(main, entry["integration_branch"])
@@ -769,8 +791,21 @@ def sync(run_id: str, entry: dict, main: "str | Path") -> dict:
     if p.returncode != 0:
         err = (p.stderr or p.stdout)
         if _rebase_onto(wt):
-            raise WorktreeError("conflict", "rebase onto the latest integration branch "
-                                "conflicts", unmerged=_unmerged(wt), worktree=str(wt))
+            left = _unmerged(wt)
+            if left:
+                raise WorktreeError("conflict", "rebase onto the latest integration branch "
+                                    "conflicts", unmerged=left, worktree=str(wt))
+            # stopped with nothing to resolve (no committer identity, ...): nothing for the
+            # run to do in the worktree, so it goes back to the invariant with git's reason
+            aborted = git(wt, "rebase", "--abort")
+            if aborted.returncode != 0 or _rebase_onto(wt):
+                raise WorktreeError("rebase_stopped", "the rebase onto the latest integration "
+                                    f"branch stopped without a conflict: {_stopped(p)}; and it "
+                                    "could not be aborted (it stays in progress): "
+                                    f"{_stopped(aborted)}", worktree=str(wt))
+            git(wt, "reset", "-q", "--soft", old_base)
+            raise WorktreeError("rebase_stopped", "the rebase onto the latest integration "
+                                f"branch stopped without a conflict: {_stopped(p)}")
         git(wt, "reset", "-q", "--soft", old_base)   # back to the invariant
         if "untracked working tree files would be overwritten" in err:
             raise WorktreeError("untracked_collision", "un-added files collide with files the "

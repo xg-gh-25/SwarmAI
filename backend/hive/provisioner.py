@@ -494,20 +494,24 @@ rollback_update() {
     set +e
     echo "Rolling back to previous version..."
     cd /
-    # The failed update's pip step may have changed the venv: when pyproject.toml changed, the
-    # restored code's dependencies are installed again (compared before the restore).
-    local deps_changed=0
-    if [ "$UPDATE_PIP_STARTED" = 1 ] \
-            && ! cmp -s /opt/swarmai.bak/backend/pyproject.toml /opt/swarmai/backend/pyproject.toml; then
-        deps_changed=1
+    # The failed update's install step may have changed the venv: when pyproject.toml or
+    # uv.lock changed, the restored code's dependencies are installed again, its own locked
+    # set (install_backend; compared before the restore).
+    local deps_changed=0 dep
+    if [ "$UPDATE_PIP_STARTED" = 1 ]; then
+        for dep in pyproject.toml uv.lock; do      # absent from both versions: unchanged
+            if [ -e "/opt/swarmai.bak/backend/$dep" ] || [ -e "/opt/swarmai/backend/$dep" ]; then
+                cmp -s "/opt/swarmai.bak/backend/$dep" "/opt/swarmai/backend/$dep" || deps_changed=1
+            fi
+        done
     fi
     if ! rsync -a --delete --exclude='backend/.venv' /opt/swarmai.bak/ /opt/swarmai/; then
         echo "ERROR: rollback could not restore /opt/swarmai from /opt/swarmai.bak; the backup is kept" | tee /dev/stderr
         return 1
     fi
     if [ "$deps_changed" = 1 ]; then
-        echo "pyproject.toml changed in the failed update: reinstalling the previous version's dependencies"
-        (cd /opt/swarmai/backend && sudo -u swarm .venv/bin/pip install -q -e .) \
+        echo "the dependencies changed in the failed update: reinstalling the previous version's"
+        install_backend /opt/swarmai swarm \
             || echo "ERROR: the previous version's dependencies could not be reinstalled" | tee /dev/stderr
     fi
     # The systemd unit lives outside the tree: put back the one this update replaced, from the
@@ -2146,7 +2150,8 @@ class HiveProvisioner:
                 instance.get("ec2_public_ip"), instance.get("elastic_ip_alloc_id"))
 
             # SSM Run Command
-            from hive.user_data import (PACKAGE_CHECK_SH, REPLAY_HOST_SH, TMP_ON_DISK_SH,
+            from hive.user_data import (BACKEND_INSTALL_SH, PACKAGE_CHECK_SH, REPLAY_HOST_SH,
+                                        TMP_ON_DISK_SH,
                                         TREE_SITTER_GRAMMARS_SH, access_list_fix_sh,
                                         caddy_binary_update_sh, health_exempt_fix_sh)
             health_fix_sh = health_exempt_fix_sh()
@@ -2187,6 +2192,8 @@ verify_hive_package /tmp/hive-update.tar.gz {bucket} {version} {region}
 mkdir -p /tmp/hive-new
 tar xzf /tmp/hive-update.tar.gz --strip-components=1 -C /tmp/hive-new/
 
+{BACKEND_INSTALL_SH}
+
 {_UPDATE_ROLLBACK_SH}
 # From here on every failure rolls back.
 UPDATE_ARMED=1
@@ -2202,9 +2209,11 @@ rsync -a --delete \
   --exclude='backend/generated/tree_sitter_grammars' \
   /tmp/hive-new/ /opt/swarmai/
 
-# Re-install Python package (picks up new deps from pyproject.toml)
+# The new version's dependencies, at exactly the versions its uv.lock locks (install_backend)
+# (a function's own failure does not reach the ERR trap, so it is named here)
 UPDATE_PIP_STARTED=1
-cd /opt/swarmai/backend && sudo -u swarm .venv/bin/pip install -q -e .
+install_backend /opt/swarmai swarm || {{ echo "ERROR: update step failed: install_backend (the new version's dependencies)" | tee /dev/stderr; rollback_update; exit 1; }}
+cd /opt/swarmai/backend
 
 {TREE_SITTER_GRAMMARS_SH}
 

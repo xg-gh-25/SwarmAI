@@ -167,6 +167,16 @@ fi
 rsync -a --files-from="${HIVE_LIST}" "${PROJECT_ROOT}/" "${STAGING}/"
 rm -f "${HIVE_LIST}"
 
+# The backend's dependencies as uv.lock locks them, with their hashes: every Hive installs
+# exactly this set (hive/install-backend.sh install), the versions every developer and CI
+# run. Refused when uv.lock no longer matches pyproject.toml; no package ships without it.
+echo "[release] Exporting the locked dependency set from backend/uv.lock..."
+UV="${UV:-$(command -v uv || echo "${PROJECT_ROOT}/backend/.venv/bin/uv")}"
+if ! UV="${UV}" bash "${STAGING}/hive/install-backend.sh" export "${STAGING}/backend"; then
+    echo "[release] ERROR: the locked dependency set could not be exported (uv.lock stale, or no uv) — aborting" >&2
+    exit 1
+fi
+
 # Write the version this package is built as (the argument, or the VERSION file when
 # none is given). The update step checks that /health reports exactly this string,
 # so copying the repo VERSION file made every package built with an explicit
@@ -354,7 +364,7 @@ fi
 echo "[release]   public context: ${_CTX_COUNT} files"
 
 # pyproject.toml lives inside backend/ — already copied by rsync above.
-# No root-level copy needed (setup.sh runs `pip install -e .` from backend/).
+# No root-level copy needed (hive/install-backend.sh installs from backend/).
 
 # ---------------------------------------------------------------------------
 # Create tar.gz

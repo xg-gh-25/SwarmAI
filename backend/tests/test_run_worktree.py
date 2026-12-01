@@ -185,6 +185,99 @@ def test_sync_conflict_until_unmerged_list_is_empty(env):
     assert rw.changed_paths(wt, c, rw.change_tree(wt, RUN)) == ["a.py"]
 
 
+def _no_identity(main, monkeypatch):
+    """git has no committer identity for the rebase (as on a machine where none is set):
+    the repository's own config names an empty one, which outranks a global or system
+    identity, and no GIT_COMMITTER_* / GIT_AUTHOR_* variable supplies one."""
+    for k in ("GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_AUTHOR_NAME",
+              "GIT_AUTHOR_EMAIL", "EMAIL"):
+        monkeypatch.delenv(k, raising=False)
+    _g(main, "config", "user.name", "")
+    _g(main, "config", "user.email", "")
+
+
+def _identity(main):
+    _g(main, "config", "user.name", "T")
+    _g(main, "config", "user.email", "t@example.com")
+
+
+def test_sync_rebase_stopped_without_a_conflict_reports_gits_reason(env, monkeypatch):
+    """The rebase stops with nothing unmerged (no committer identity): git's reason, never a
+    conflict, and the worktree back at its base with the change intact; once the cause is
+    fixed the next sync rebases."""
+    e = rw.create(RUN, "swarmai", env["main"])
+    wt = rw.wt_path(RUN, "swarmai")
+    (wt / "a.py").write_text("a = 2\n")
+    c = _commit_main(env["main"], "b.py", "b = 2\n")
+    base = e["base"]
+    _no_identity(env["main"], monkeypatch)
+    with pytest.raises(rw.WorktreeError) as ei:
+        rw.sync(RUN, e, env["main"])
+    assert ei.value.code == "rebase_stopped", ei.value.as_dict()
+    assert "without a conflict" in ei.value.message and "ident" in ei.value.message, ei.value.message
+    assert "conflicts" not in ei.value.message and not ei.value.data.get("unmerged")
+    assert rw._rebase_onto(wt) is None, "nothing to resolve: no rebase left in progress"
+    assert e["base"] == base and _g(wt, "rev-parse", "HEAD") == base
+    assert rw.changed_paths(wt, base, rw.change_tree(wt, RUN)) == ["a.py"]
+    assert (wt / "a.py").read_text() == "a = 2\n"
+    _identity(env["main"])
+    res = rw.sync(RUN, e, env["main"])
+    assert res["status"] == "rebased" and e["base"] == c and res["patch_changed"] is False
+
+
+def test_sync_rebase_stopped_whose_abort_fails_says_it_stays_in_progress(env, monkeypatch):
+    """The abort of a rebase that stopped without a conflict fails too: the message says the
+    rebase stays in progress, and nothing is reset under it."""
+    e = rw.create(RUN, "swarmai", env["main"])
+    wt = rw.wt_path(RUN, "swarmai")
+    (wt / "a.py").write_text("a = 2\n")
+    _commit_main(env["main"], "b.py", "b = 2\n")
+    _no_identity(env["main"], monkeypatch)
+    real_git = rw.git
+    rebased = []
+
+    def git(cwd, *args, **kw):
+        if args[:2] == ("rebase", "--abort"):
+            return subprocess.CompletedProcess(["git", *args], 128, "", "fatal: could not abort (test)")
+        if args[:1] == ("reset",) and rebased:
+            raise AssertionError("reset under a rebase still in progress")
+        if args[:2] == ("rebase", "-q"):
+            rebased.append(args)
+        return real_git(cwd, *args, **kw)
+    monkeypatch.setattr(rw, "git", git)
+    with pytest.raises(rw.WorktreeError) as ei:
+        rw.sync(RUN, e, env["main"])
+    assert ei.value.code == "rebase_stopped", ei.value.as_dict()
+    assert "without a conflict" in ei.value.message and "could not be aborted" in ei.value.message
+    assert "could not abort (test)" in ei.value.message and rw._rebase_onto(wt)
+
+
+def test_sync_continue_stopped_without_a_conflict_keeps_the_rebase(env, monkeypatch):
+    """A resolved conflict whose rebase --continue git stops for another reason: git's
+    reason, the rebase and its resolution kept, and the next sync finishes it."""
+    e = rw.create(RUN, "swarmai", env["main"])
+    wt = rw.wt_path(RUN, "swarmai")
+    (wt / "a.py").write_text("a = 'run'\n")
+    c = _commit_main(env["main"], "a.py", "a = 'main'\n")
+    with pytest.raises(rw.WorktreeError) as ei:
+        rw.sync(RUN, e, env["main"])
+    assert ei.value.code == "conflict" and ei.value.data["unmerged"] == ["a.py"]
+    (wt / "a.py").write_text("a = 'both'\n")
+    _g(wt, "add", "a.py")
+    _no_identity(env["main"], monkeypatch)
+    with pytest.raises(rw.WorktreeError) as ei:
+        rw.sync(RUN, e, env["main"])
+    assert ei.value.code == "rebase_stopped", ei.value.as_dict()
+    assert "without a conflict" in ei.value.message and "ident" in ei.value.message
+    assert rw._rebase_onto(wt), "the rebase and its resolution stay in progress"
+    assert (wt / "a.py").read_text() == "a = 'both'\n"
+    _identity(env["main"])
+    res = rw.sync(RUN, e, env["main"])
+    assert res["status"] == "rebased" and e["base"] == c and res["patch_changed"] is True
+    assert (wt / "a.py").read_text() == "a = 'both'\n"
+    assert rw.changed_paths(wt, c, rw.change_tree(wt, RUN)) == ["a.py"]
+
+
 def test_sync_untracked_collision_restores_invariant(env):
     e = rw.create(RUN, "swarmai", env["main"])
     wt = rw.wt_path(RUN, "swarmai")

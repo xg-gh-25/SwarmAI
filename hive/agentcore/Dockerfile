@@ -52,10 +52,9 @@ USER swarm
 ENV HOME=/home/swarm
 WORKDIR /opt/swarmai/backend
 
-# Step 4 of user_data.py, and its code-intel grammars (a failure only warns, as there).
-RUN python3.12 -m venv .venv \
-    && .venv/bin/pip install -q --upgrade pip \
-    && .venv/bin/pip install -q -e . \
+# Step 4 of user_data.py (the dependencies at exactly the versions the package's uv.lock locks,
+# hive/install-backend.sh), and its code-intel grammars (a failure only warns, as there).
+RUN bash /opt/swarmai/hive/install-backend.sh install /opt/swarmai/backend python3.12 \
     && (.venv/bin/python scripts/bundle_tree_sitter_grammars.py generated/tree_sitter_grammars --deadline 120 \
         || echo "WARN: tree-sitter grammars not bundled; code intel uses its regex path") \
     && rm -rf /home/swarm/.cache/pip

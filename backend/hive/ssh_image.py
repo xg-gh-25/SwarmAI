@@ -67,10 +67,9 @@ RUN mkdir -p /opt/swarmai \
 RUN bash /opt/swarmai/hive/replay-host.sh tools \
     || echo "WARN: the Hive's tools (uv, git identity) not set up; the next update tries again"
 
+# The backend's dependencies at exactly the versions its uv.lock locks (hive/install-backend.sh)
 WORKDIR /opt/swarmai/backend
-RUN python3.12 -m venv .venv \
-    && .venv/bin/pip install -q --upgrade pip \
-    && .venv/bin/pip install -q -e . \
+RUN bash /opt/swarmai/hive/install-backend.sh install /opt/swarmai/backend python3.12 \
     && (.venv/bin/python scripts/bundle_tree_sitter_grammars.py generated/tree_sitter_grammars --deadline 120 \
         || echo "WARN: tree-sitter grammars not bundled; code intel uses its regex path") \
     && rm -rf /root/.cache/pip

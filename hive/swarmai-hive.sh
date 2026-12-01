@@ -82,6 +82,6 @@ if [ -x "${VENV_PYTHON}" ]; then
         --log-level info
 else
     echo "[hive] ERROR: No venv found at ${VENV_PYTHON}" >&2
-    echo "[hive] Run: cd ${BACKEND_DIR} && python3 -m venv .venv && .venv/bin/pip install -e '.[all]'" >&2
+    echo "[hive] Run: bash ${SCRIPT_DIR}/install-backend.sh install ${BACKEND_DIR} (the versions uv.lock locks)" >&2
     exit 1
 fi

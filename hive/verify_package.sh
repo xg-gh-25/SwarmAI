@@ -76,6 +76,7 @@ echo ""
 echo "Backend essentials:"
 check "^backend/main.py"               "main.py (entry point)"
 check "^backend/pyproject.toml"        "pyproject.toml (dependencies)"
+check "^backend/requirements.lock.txt$" "requirements.lock.txt (uv.lock's set with hashes, hive/release.sh)"
 check "^backend/core/"                 "core/ module"
 check "^backend/database/"             "database/ module"
 check "^backend/routers/"              "routers/ module"
@@ -96,6 +97,7 @@ check "^hive/swarmai-hive.service"     "swarmai-hive.service (systemd)"
 check "^hive/Caddyfile"                "Caddyfile (reverse proxy)"
 check "^hive/bin/task-tools$"          "task-tools (a task's tools)"
 check "^hive/replay-host.sh$"          "replay-host.sh (Feature Map replay host step)"
+check "^hive/install-backend.sh$"      "install-backend.sh (the locked backend install)"
 
 # ── Exclusion checks (should NOT be in package) ──────────
 
