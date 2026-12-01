@@ -22,7 +22,7 @@ agent the routes refuse what is the person's to decide:
 - a command the panel does not offer the person on the run now (its ``/runs`` row's
   ``actions``): accept only while the run awaits it, on the final result the row shows
   (``ended_at``); stop only while it runs (``row_blocker``);
-- "landed by hand" (``manual_landed``, a person-only route that no app surface offers) at all: it settles the run
+- "landed by hand" (``manual_landed``, the person's "Landed by hand" confirmation on the run card) at all: it settles the run
   and releases its workspace with any commits not landed yet, on the person's word. An
   agent lands commits with ``return_land``; when that answers a conflict it lands them
   itself and records it with ``landed_by_hand``, which git here checks first (the named
