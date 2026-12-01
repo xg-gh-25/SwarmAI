@@ -114,6 +114,7 @@ class FakeControl:
         self.updates: list[dict] = []
         self.deletes: list[str] = []
         self.create_errors: list = []
+        self.update_errors: list = []
 
     def list_agent_runtimes(self, **kw):
         return {"agentRuntimes": [{"agentRuntimeName": r["name"], "agentRuntimeId": rid}
@@ -137,6 +138,8 @@ class FakeControl:
 
     def update_agent_runtime(self, agentRuntimeId, **kw):
         self.updates.append({"agentRuntimeId": agentRuntimeId, **kw})
+        if self.update_errors:
+            raise self.update_errors.pop(0)
         self.runtimes[agentRuntimeId]["spec"] = kw
         return {"agentRuntimeArn": RUNTIME_ARN, "agentRuntimeId": agentRuntimeId, "status": "UPDATING"}
 
@@ -441,6 +444,28 @@ def test_a_new_role_not_yet_assumable_is_waited_for(world):
     world.control.create_errors = [_err("ValidationException", "Role validation failed for roleArn")] * 2
     row = asyncio.run(world.elastic.enable("acct1", REGION))
     assert len(world.control.creates) == 3 and row["status"] == "ready"
+
+
+def test_an_update_waits_for_the_role_policy_it_just_wrote(world):
+    """Moving to a private image adds the ECR pull to the role in the same update; AgentCore
+    checks the image against the role before IAM has the new policy everywhere, and refuses
+    it for seconds after (seen live on the first move to the Host-built image)."""
+    row = asyncio.run(world.elastic.enable("acct1", REGION))
+    world.image = PRIVATE_IMAGE
+    world.control.update_errors = [_err(
+        "ValidationException", "Access denied while validating ECR URI 'x'. The execution role requires "
+        "permissions for ecr:GetAuthorizationToken, ecr:BatchGetImage, and ecr:GetDownloadUrlForLayer "
+        "operations.", "UpdateAgentRuntime")] * 2
+    row = asyncio.run(world.elastic.update(row["id"]))
+    assert len(world.control.updates) == 3 and row["status"] == "ready"
+
+
+def test_an_update_refused_for_another_reason_is_not_retried(world):
+    row = asyncio.run(world.elastic.enable("acct1", REGION))
+    world.control.update_errors = [_err("ValidationException", "minimumMemoryInMiB is too large")]
+    with pytest.raises(ClientError):
+        asyncio.run(world.elastic.update(row["id"], "2.5.6"))
+    assert len(world.control.updates) == 1 and _rows(world.db)[0]["status"] == "failed"
 
 
 def test_a_failed_create_leaves_a_failed_row_that_turns_off(world):

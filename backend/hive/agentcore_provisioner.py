@@ -114,7 +114,7 @@ CREATE_WAIT_S = 20 * 60
 UPDATE_WAIT_S = 15 * 60
 DELETE_WAIT_S = 10 * 60
 POLL_S = 10.0
-#: a role just created is not yet assumable everywhere (IAM is eventually consistent)
+#: a role just created, or just given a new policy, is not usable everywhere yet (IAM is eventually consistent)
 ROLE_RETRIES = 6
 ROLE_RETRY_S = 10.0
 LIST_PAGES_MAX = 20
@@ -488,21 +488,18 @@ def _check_adopted_role(iam, name: str, region: str) -> None:
                              "them, then try again. Elastic Workers' role carries only its own policy.")
 
 
-def _ensure_role(session, account: str, region: str, bucket: str, repo: Optional[str]) -> tuple[str, bool]:
-    """The execution role (created, or adopted, its trust and policy refreshed):
-    ``(arn, created)``."""
+def _ensure_role(session, account: str, region: str, bucket: str, repo: Optional[str]) -> str:
+    """The execution role's ARN (created, or adopted, its trust and policy refreshed)."""
     from hive.provisioner import MANAGED_TAG, _boundary_arn
     iam = session.client("iam")
     name = role_name(region)
     trust = json.dumps(trust_policy(account, region))
-    created = False
     boundary = _boundary_arn(session, iam)
     try:
         kwargs: dict[str, Any] = {"PermissionsBoundary": boundary} if boundary else {}
         iam.create_role(RoleName=name, AssumeRolePolicyDocument=trust,
                         Description=f"SwarmAI Elastic Workers (AgentCore Runtime) in {region}",
                         Tags=[MANAGED_TAG, {"Key": ROLE_TAG, "Value": region}], **kwargs)
-        created = True
     except Exception as exc:  # noqa: BLE001 — classified
         if ac._error_code(exc) != "EntityAlreadyExists":
             raise
@@ -512,7 +509,7 @@ def _ensure_role(session, account: str, region: str, bucket: str, repo: Optional
         iam.update_assume_role_policy(RoleName=name, PolicyDocument=trust)
     iam.put_role_policy(RoleName=name, PolicyName=ROLE_POLICY_NAME,
                         PolicyDocument=json.dumps(ac.execution_role_policy(account, region, bucket, repo)))
-    return f"arn:{_partition(region)}:iam::{account}:role/{name}", created
+    return f"arn:{_partition(region)}:iam::{account}:role/{name}"
 
 
 def _permission_gap(session, account: str, region: str) -> Optional[str]:
@@ -587,10 +584,27 @@ def _checked_arn(arn: Any, account: str, region: str) -> str:
 
 
 def _role_not_ready(exc: BaseException) -> bool:
-    """A just-created role AgentCore cannot assume yet."""
+    """A role AgentCore cannot use yet: just created (not assumable), or its policy just
+    rewritten (an image pull the policy now grants, refused until IAM has it everywhere)."""
     if ac._error_code(exc) not in ("ValidationException", "AccessDeniedException"):
         return False
     return "role" in str(exc).lower()
+
+async def _role_waited(call):
+    """*call* (a CreateAgentRuntime or UpdateAgentRuntime), tried again while AgentCore
+    cannot use the role yet (``_role_not_ready``): every turn-on and update writes the
+    role's policy just before (``_ensure_role``), and a new role or a newly granted image
+    pull is refused for a while after. ROLE_RETRIES tries, ROLE_RETRY_S apart; any other
+    error, or the last try's, is raised."""
+    for attempt in range(ROLE_RETRIES):
+        try:
+            return await asyncio.to_thread(call)
+        except Exception as exc:  # noqa: BLE001 — classified
+            if attempt + 1 >= ROLE_RETRIES or not _role_not_ready(exc):
+                raise
+            logger.info("elastic workers: AgentCore cannot use the role yet; again in %ss", ROLE_RETRY_S)
+            await _sleep(ROLE_RETRY_S)
+    raise AssertionError("unreachable")
 
 
 def _wait_status(ctl, runtime_id: str, wait_s: float, want: str = "READY") -> dict:
@@ -778,11 +792,11 @@ class ElasticHive:
             bucket = await HiveProvisioner(self.db_path)._ensure_s3_bucket(session, region, account)
             if not ac.BUCKET_RE.fullmatch(bucket or ""):
                 raise RuntimeError(f"Unexpected bucket name {bucket!r}.")
-            role_arn, created = await asyncio.to_thread(_ensure_role, session, account, region, bucket, repo)
+            role_arn = await asyncio.to_thread(_ensure_role, session, account, region, bucket, repo)
             await self._set(location_id, s3_bucket=bucket, iam_role_name=role_name(region))
             spec = runtime_spec(uri, role_arn)
             ctl = await asyncio.to_thread(_control, session, region)
-            arn, runtime_id = await self._create_or_reuse(ctl, spec, created, account, region, location_id)
+            arn, runtime_id = await self._create_or_reuse(ctl, spec, account, region, location_id)
             await self._set(location_id, runtime_arn=arn)
             await asyncio.to_thread(_wait_status, ctl, runtime_id, CREATE_WAIT_S)
             await self._set(location_id, status=READY, error_message=None)
@@ -795,7 +809,7 @@ class ElasticHive:
         finally:
             _WORKING.discard(location_id)
 
-    async def _create_or_reuse(self, ctl, spec: dict, role_created: bool, account: str,
+    async def _create_or_reuse(self, ctl, spec: dict, account: str,
                                region: str, location_id: str) -> tuple[str, str]:
         """Create the runtime, or update one of the same name SwarmAI made (an Elastic Workers runtime
         whose row was lost); one of that name SwarmAI did not make is refused."""
@@ -807,23 +821,14 @@ class ElasticHive:
             logger.info("elastic workers: taking over the account's runtime %s", found["agentRuntimeId"])
             await asyncio.to_thread(lambda: ctl.tag_resource(
                 resourceArn=_runtime_arn(account, region, found["agentRuntimeId"]), tags={ROW_TAG: location_id}))
-        tries = ROLE_RETRIES if role_created else 1
-        for attempt in range(tries):
-            try:
-                if found:
-                    r = await asyncio.to_thread(lambda: ctl.update_agent_runtime(
-                        agentRuntimeId=found["agentRuntimeId"], **spec))
-                else:
-                    r = await asyncio.to_thread(lambda: ctl.create_agent_runtime(
-                        agentRuntimeName=RUNTIME_NAME, description="SwarmAI Elastic Workers",
-                        tags={MANAGED_RUNTIME_TAG[0]: MANAGED_RUNTIME_TAG[1], ROW_TAG: location_id}, **spec))
-                return _checked_arn(r.get("agentRuntimeArn"), account, region), str(r["agentRuntimeId"])
-            except Exception as exc:  # noqa: BLE001 — classified
-                if attempt + 1 >= tries or not _role_not_ready(exc):
-                    raise
-                logger.info("elastic workers: the new role is not assumable yet; again in %ss", ROLE_RETRY_S)
-                await _sleep(ROLE_RETRY_S)
-        raise AssertionError("unreachable")
+        if found:
+            r = await _role_waited(lambda: ctl.update_agent_runtime(
+                agentRuntimeId=found["agentRuntimeId"], **spec))
+        else:
+            r = await _role_waited(lambda: ctl.create_agent_runtime(
+                agentRuntimeName=RUNTIME_NAME, description="SwarmAI Elastic Workers",
+                tags={MANAGED_RUNTIME_TAG[0]: MANAGED_RUNTIME_TAG[1], ROW_TAG: location_id}, **spec))
+        return _checked_arn(r.get("agentRuntimeArn"), account, region), str(r["agentRuntimeId"])
 
     async def enable(self, account_ref: str, region: str) -> dict:
         """Turn the account's Elastic Workers on and wait until it is READY."""
@@ -865,10 +870,10 @@ class ElasticHive:
             bucket = row.get("s3_bucket") or ""
             if not ac.BUCKET_RE.fullmatch(bucket):
                 raise RuntimeError("Elastic Workers has no bridge bucket recorded: turn it off and on again.")
-            role_arn, _ = await asyncio.to_thread(_ensure_role, session, arn["account"], arn["region"], bucket, repo)
+            role_arn = await asyncio.to_thread(_ensure_role, session, arn["account"], arn["region"], bucket, repo)
             ctl = await asyncio.to_thread(_control, session, arn["region"])
             spec = runtime_spec(uri, role_arn)
-            await asyncio.to_thread(lambda: ctl.update_agent_runtime(agentRuntimeId=arn["runtime_id"], **spec))
+            await _role_waited(lambda: ctl.update_agent_runtime(agentRuntimeId=arn["runtime_id"], **spec))
             await asyncio.to_thread(_wait_status, ctl, arn["runtime_id"], UPDATE_WAIT_S)
             await self._set(location_id, status=READY, version=version, error_message=None)
             return await self._row(location_id)
