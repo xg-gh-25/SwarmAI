@@ -622,8 +622,8 @@ the end. Pair with the method `game-drama` and the style `live-drama`.
 | Music and SFX | the whole film | high-energy comedic; `thud` hit/merge/defeat, `rise` level-up/doubling, `ding` star-up/correct answer/coins, `pop` stickers, `whoosh` warning bar; within the contract's SFX limits |
 
 **Editing**
-- **Voice first, then durations**: narration per the method (60 s 230-260 zh chars, 75 s
-  270-300), TTS, durations from the measured voice; stickers timed to `words.json`.
+- **Voice first, then durations**: narration per the method (60 s about 230 zh chars, 75 s
+  about 290), TTS, durations from the measured voice; stickers timed to `words.json`.
 - **13 scenes / about 70 s skeleton** (60 s version: merge 03+04 and 10+11):
 
 | # | Segment | Length | Picture |

@@ -17,7 +17,7 @@ tts.py resolves every cue ONCE, with its own spoken/original character alignment
 back to the original text), and writes audio/voice/<id>.cues.json = {cue id: start seconds}. Its key (the
 narration text and each cue's id, at and nth) is recorded in audio/voice/<id>.tts.json as "cues_key", so a
 reader can tell a table written for other cues (load_table). Before any voice exists, a cue's time is estimated
-from its position in the narration at the project-contract reading rate (zh 4.5 chars/s, en about 2.6 words/s).
+from the narration before it with the measured speaking rate of the film's voice (scripts/speech.py).
 
 Standard library only: tts.py must reach its own one-line error messages on any Python.
 """
@@ -25,8 +25,11 @@ import hashlib
 import json
 import os
 import re
+import sys
 
-ZH_CHARS_PER_S, EN_WORDS_PER_S = 4.5, 2.6      # project-contract.md: narration estimate before TTS
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import speech as SPEECH  # noqa: E402  (the speaking-time model before voicing)
+
 CUE_ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,47}\Z")
 CUE_KEYS = ("id", "at", "show", "nth")
 CJK = "⺀-鿿豈-﫿぀-ヿ가-힯"
@@ -176,21 +179,6 @@ def time_at(words, pos):
     return round(float(words[-1]["end"]), 3) if words else 0.0
 
 
-def speech_estimate(text, lang):
-    """seconds to speak text at the contract reading rate (zh 4.5 chars/s; en about 2.6 words/s)"""
-    t = text or ""
-    if str(lang or "").lower().startswith(("zh", "ja", "ko")) or re.search(r"[一-鿿]", t):
-        n = len(re.findall(r"[^\s\W_]", t)) - len(re.findall(r"[A-Za-z0-9]", t))   # CJK chars
-        words = len(re.findall(r"[A-Za-z0-9]+", t))                                 # Latin words inside CJK text
-        return n / ZH_CHARS_PER_S + words / EN_WORDS_PER_S
-    return len(re.findall(r"[\w'’-]+", t)) / EN_WORDS_PER_S
-
-
-def estimate_at(text, pos, lang):
-    """estimated start of the narration at offset `pos`, before any voice exists"""
-    return round(speech_estimate(text[:pos], lang), 3)
-
-
 def cues_key(scene):
     """what a resolved table depends on: the narration text and each cue's id, at and nth (not show)"""
     cues = declared(scene) or []
@@ -207,13 +195,14 @@ def resolve(scene, words):
     return {cid: time_at(words, pos) for cid, pos in offsets.items()}
 
 
-def estimate(scene, lang):
-    """{cue id: estimated start seconds} before any voice exists; CueError listing every problem"""
+def estimate(scene, model):
+    """{cue id: estimated start seconds} before any voice exists, with the film voice's speech.Model;
+    CueError listing every problem"""
     offsets, errors = check_scene(scene)
     if errors:
         raise CueError("; ".join(errors))
     text = strip_markup(str(scene.get("narration") or ""))
-    return {cid: estimate_at(text, pos, lang) for cid, pos in offsets.items()}
+    return {cid: model.at(text, pos) for cid, pos in offsets.items()}
 
 
 def table_paths(project, sid):
@@ -230,8 +219,10 @@ def _read(path):
         return None
 
 
-def load_table(project, scene, lang):
-    """The cue table a scene's page gets. -> (table, estimated, problem):
+def load_table(project, scene, model):
+    """The cue table a scene's page gets (model: the film voice's speech.Model, or a function returning one, for the
+    estimate before voicing; a speech.RatesError there is a problem, like a cue that cannot be resolved).
+    -> (table, estimated, problem):
     no cues declared -> (None, False, None); no voice yet (no words.json) -> the estimate, estimated True;
     a voice with a cues.json written by tts.py for exactly these cues -> that table, estimated False;
     a voice whose cues.json is missing or was written for other cues -> (None, False, "... run tts.py").
@@ -242,8 +233,8 @@ def load_table(project, scene, lang):
     cues_p, meta_p, words_p = table_paths(project, sid)
     if not os.path.isfile(words_p):
         try:
-            return estimate(scene, lang), True, None
-        except CueError as e:
+            return estimate(scene, model() if callable(model) else model), True, None
+        except (CueError, SPEECH.RatesError) as e:
             return None, False, f"{sid}: {e}"
     table, meta = _read(cues_p), _read(meta_p)
     want = cues_key(scene)

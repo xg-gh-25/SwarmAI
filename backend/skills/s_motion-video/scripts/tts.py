@@ -12,7 +12,9 @@ For each scene with narration:
                                   <id>.tts.json) covers the narration and every cue's id, at and nth. A cue edit is
                                   resolved again from the cached voice, never re-voiced. An "at" that is not in the
                                   narration, or occurs more than once without "nth", stops tts.py before any synthesis.
-and writes scene.duration = max(voice + 0.4, 2.0), rounded UP to a whole frame, back into storyboard.json.
+and writes scene.duration = max(voice + 0.4, 2.0), rounded UP to a whole frame, back into storyboard.json. It then
+reports the film's length against target_seconds with scripts/length.py, the computation check.py uses: the line is
+the same in both (outside target +/-10 % warns, over +20 % fails).
 
 Engines (same outputs, same rules):
   edge   edge-tts, the Microsoft Edge read-aloud endpoint (unofficial; see NOTICE.md); word boundaries from the stream.
@@ -37,7 +39,7 @@ captions and words keep the original spelling (boundaries are mapped back to the
 If a voice returns no word boundaries, the script re-synthesizes with sentence boundaries and splits each
 sentence span over its characters proportionally (it says so in the output).
 
-Exit codes: 0 ok, 1 check failed (narration longer than target_seconds by > 20 %), 2 usage / environment
+Exit codes: 0 ok, 1 check failed (the film longer than target_seconds by > 20 %), 2 usage / environment
 error (missing storyboard, a storyboard cue that cannot be resolved, ffmpeg/ffprobe, edge-tts or boto3, credentials,
 network, synthesis failure); every
 environment error is one line that names what is missing and how to get it.
@@ -47,7 +49,6 @@ import asyncio
 import hashlib
 import html
 import json
-import math
 import os
 import re
 import subprocess
@@ -57,11 +58,11 @@ import unicodedata
 sys.dont_write_bytecode = True     # do not leave __pycache__ in the skill
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cues as CUES  # noqa: E402  (stdlib only: the one cue resolver, shared with check.py)
+import length as LEN  # noqa: E402  (stdlib only: the one film-length computation, shared with check.py)
 from cues import CJK, MARKUP, strip_markup  # noqa: E402,F401  (the narration text tts.py speaks and cues match)
 import media as MEDIA  # noqa: E402  (ffmpeg/ffprobe: SwarmAI's media tools, core.media_tools)
 
-PAD_AFTER_VOICE = 0.4
-MIN_SCENE = 2.0
+PAD_AFTER_VOICE, MIN_SCENE = LEN.VOICE_PAD, LEN.MIN_SCENE
 CAPTION_MAX = 16
 CAPTION_MAX_PORTRAIT = 12
 LANES = 4
@@ -122,9 +123,7 @@ def max_caption_width(width, height):
 
 def scene_duration(voice_seconds, fps):
     """max(voice + 0.4, 2.0) rounded up to a whole frame; returned in seconds (3 decimals, round(d*fps) == frames)."""
-    raw = max(float(voice_seconds) + PAD_AFTER_VOICE, MIN_SCENE)
-    frames = math.ceil(raw * fps - 1e-6)
-    return round(frames / fps, 3)
+    return LEN.scene_duration(voice_seconds, fps)
 
 
 def _is_word_char(c):
@@ -362,19 +361,6 @@ def polly_boundaries(marks, speech_end):
         end = words[i + 1][1] if i + 1 < len(words) else max(float(speech_end), st)
         out.append({"text": v, "start": round(st, 3), "end": round(max(end, st), 3)})
     return out
-
-
-def length_check(narration_total, target):
-    """-> (level, message); level in ok / warn / fail."""
-    if not target:
-        return "ok", f"narration {narration_total:.1f} s (no target_seconds in storyboard)"
-    over = narration_total / float(target) - 1
-    msg = f"narration {narration_total:.1f} s vs target {float(target):.1f} s ({over * 100:+.0f} %)"
-    if over > 0.20:
-        return "fail", msg + ": more than +20 %, cut the script"
-    if over > 0.10:
-        return "warn", msg + ": more than +10 %, consider trimming"
-    return "ok", msg
 
 
 # ---------- environment ----------
@@ -766,16 +752,11 @@ async def run(a):
     if failed and all(err == EDGE_MISSING for _, err in failed):
         raise EnvError(EDGE_MISSING + (f" [{why}]" if why.startswith("auto") else ""))
 
-    changed, narration_total = 0, 0.0
+    changed = 0
     for p in plans:
-        if not p["selected"]:
-            if os.path.isfile(p["mp3"]):
-                narration_total += probe_seconds(p["mp3"])
-            continue
-        if "cache" not in p:
+        if not p["selected"] or "cache" not in p:
             continue
         dur = probe_seconds(p["mp3"])
-        narration_total += dur
         words, caps, mapped = build_timings(p["text"], p["spoken"], p["s2o"], p["cache"], dur, max_w)
         dump_json(os.path.join(vdir, p["id"] + ".words.json"), words)
         dump_json(os.path.join(vdir, p["id"] + ".captions.json"), caps)
@@ -821,13 +802,14 @@ async def run(a):
         print(f"{sid}: FAILED: {err}", file=sys.stderr)
     if failed:
         return 2
-    film = sum(float(s.get("duration") or 0) for s in scenes)
-    level, msg = length_check(narration_total, sb.get("target_seconds"))
-    print(f"length: {msg}; film {film:.2f} s ({len(scenes)} scenes)")
-    if level == "warn":
-        print("warning: narration over target by more than 10 %", file=sys.stderr)
-    if level == "fail":
-        print("check failed: narration over target by more than 20 %", file=sys.stderr)
+    # the film's length as render.py joins it (pads, hand-set holds, frame rounding; fades keep it), judged as
+    # check.py judges it: the same scripts/length.py line
+    film = LEN.film(sb, lambda: CUES.SPEECH.model_of(sb))   # the speech model only when a scene is not voiced
+    print(f"length: {film.message}")
+    if film.level == "warn":
+        print("warning: the film is outside its target band (target_seconds +/-10 %)", file=sys.stderr)
+    if film.level == "fail":
+        print("check failed: the film is more than 20 % over target_seconds", file=sys.stderr)
         return 1
     return 0
 
@@ -855,7 +837,7 @@ def main():
     tool("ffmpeg")
     try:
         return asyncio.run(run(a))
-    except (EnvError, UsageError) as e:
+    except (EnvError, UsageError, CUES.SPEECH.RatesError) as e:
         die(str(e))
 
 

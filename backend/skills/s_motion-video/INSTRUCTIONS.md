@@ -9,13 +9,14 @@ at the step named here, and never open a reference whole:
 ```bash
 "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/read.py" --stage choose     # §0: the method, mode and style tables
 "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/read.py" --stage make --seconds 30 --method principle --mode explainer --style exec-brief   # before §2, with your own choices
-"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/read.py" --stage review     # §8
+"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/read.py" --stage review --method principle   # §8: the rubric, the genre's symptoms
 ```
 `--stage make` prints, in reading order, the contract, the director's manual, the genre's playbook, only the chosen
-method, mode and style, the shot types of the genre, the scene contract and the templates (add `--scenes N` for more
-than 6 scenes, `--images` when the film uses AI-generated images, `--list` for the sections and their sizes). What it
-leaves out belongs to another method, mode, style or genre, to a new style, to a revision turn, or to AI images the film
-does not use.
+method, mode and style (its CSS as a digest of tokens and classes), the shot types of the genre, the scene contract and
+the templates (add `--scenes N` for more than 6 scenes, `--images` when the film uses AI-generated images, `--list` for
+the sections and their sizes). What it leaves out belongs to another method, mode, style or genre, to a film of a
+minute or more, to the review (a genre's symptoms and fixes), to a new style, to a revision turn, or to AI images the
+film does not use. Each rule it prints is stated once.
 
 **A film of a minute or more** reads the references below, as the work needs them:
 
@@ -54,15 +55,24 @@ counted limits (stop when used up). *Goal* = intent and named anti-patterns (use
    strategy and evidence beat general knowledge.
 2. **Ask at most once, and only before costly work**, only when: the topic is missing or
    unclear; two very different approaches fit and nothing points to one; or what they want
-   cannot be done and they must pick an alternative. One sentence, 2–4 options, one marked
-   recommended. Never ask about length, style, tone, voice or music: they have defaults.
+   cannot be done and they must pick an alternative. Never invent a topic. One sentence, 2–4 options, one line each,
+   one marked recommended. Never ask about length, style, tone, voice or music: they have defaults. After the answer
+   build the whole film: fill small gaps (selling points, names, examples) with common sense, say in one line of the
+   summary what you filled in, and do not stop again.
 3. Defaults: explainer 60–90 s or ad 15/30 s; 1920×1080, 30 fps (portrait 1080×1920 for
    phone feeds); narration in the person's language; captions on; music `calm` for
    explainers, `bright` for ads (moods: `bgm.py --help`); style picked from `INDEX.md`
    by audience and tone. Say in one line what you chose. A film under a minute picks method, mode and style from
    `read.py --stage choose`, then reads `read.py --stage make` (top of this file) before the brief.
 
-Create the project: `P="${SWARM_WORKSPACE:-$HOME/.swarm-ai/SwarmWS}/Services/motion-video/projects/<yyyy-mm-dd>-<slug>"`.
+Create the project where Pollinate puts a new work (a film is one), with a short slug for the film:
+
+```bash
+P="$("$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/register.py" --new <slug>)"
+```
+Add `--in-project <P>` when the film belongs to one of the person's projects: it then goes to
+`Projects/<P>/assets/<slug>/`, otherwise to `Knowledge/Pollinate/<yyyy-mm-dd>-<slug>/`. A film made earlier under
+`Services/motion-video/projects/` stays where it is and keeps working: every script takes its folder with `--project`.
 
 ## 1. Research (when the film states facts)
 
@@ -101,10 +111,13 @@ skill keeps making and revising it.
   `at` copied exactly from the narration (it must occur once there, or add `"nth": 2`), `show` the text the
   element reveals. The scene page asks for `MV.cue("steps")`; nobody searches the narration for a word.
 - Check it before any voice: `"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/check.py" --project "$P" --storyboard`.
-  It estimates length and each cue's time from the narration (zh 4.5 chars/s, en ~2.6 words/s) and says so. A cue
+  It estimates length and each cue's time from the narration with the measured speaking rate of the storyboard's
+  voice (`voice.name`; pauses, digits and acronyms counted as they are spoken) and names that voice; before voicing
+  the film's length is a range from the estimate's measured error, and a range leaving the target band (target
+  ±10 %) warns, so a storyboard that passes lands in the band once voiced. A cue
   whose `show` text would land too late to stay readable (the key text hold, project-contract.md) needs narration
   after it when nothing else can hold its text; the scene length counts that narration, so the film length it checks
-  against the target is the one the film will have once every cue holds: over target by +10 % → cut, +20 % → must cut
+  against the target is the one the film will have once every cue holds: over the band → cut, +20 % → must cut
   (it also says how long the film gets if every late cue is fixed by adding narration). For each late cue it says, with
   numbers, what is possible: name it earlier (the latest start that holds), shorten its `show` text, reveal it
   before its words, or add narration after it (and what that adds to the film). It also warns on half-width
@@ -119,6 +132,8 @@ skill keeps making and revising it.
 "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/film.py" --project "$P"           # film data for the shared layer: run after EVERY tts.py
 "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/check.py" --project "$P" --storyboard   # again, now with the voice's real cue times
 ```
+`tts.py` ends with the film's length against `target_seconds`: the same line `check.py` prints (the scenes'
+frame-rounded durations, pads and holds included), a warning outside the target band.
 For Chinese, put polyphones, English terms and brand names in `$P/pronounce.json` before running.
 `tts.py` resolves every cue once from the voice and writes `audio/voice/SNN.cues.json`; it stops before
 voicing when a cue's `at` is not in the narration or occurs twice without `nth` (it names the occurrences).
@@ -173,7 +188,7 @@ matches it fails `check.py` with a message naming `film.py`.
 1. `"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/defects.py" --project "$P"` (flashes, jumps, freezes ≥ 2.5 s: nothing
    moving as fast as a viewer sees, project-contract.md;
    move length and settle time are checked exactly by `check.py` from the timeline) and `review_evidence.py` (contact sheets, full frames, seams, strip).
-2. Read the evidence images and score with `craft-rubric.md` (a short film: `read.py --stage review`): first the big defects (at most 6,
+2. Read the evidence images and score with `craft-rubric.md` (a short film: `read.py --stage review --method <id>`): first the big defects (at most 6,
    only ones you caused), then K1–K9 and C1–C3. A score below 1 must cite a sheet cell or a
    measured number. Measured numbers beat what you think you see.
 3. **Budget: at most 2 rounds after the first cut** — a defect round (fix every defect you
@@ -218,7 +233,7 @@ stays as it was; the new one is its own Pollinate work.
    (`title`, `target_seconds`) go in `"storyboard"`.
 3. **Derive** into a new folder (not inside the old one):
    ```bash
-   OLD="<old project>"; P="${SWARM_WORKSPACE:-$HOME/.swarm-ai/SwarmWS}/Services/motion-video/projects/<yyyy-mm-dd>-<slug>"
+   OLD="<old project>"; P="$("$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/register.py" --new <slug>)"   # as §0
    "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/derive.py" --from "$OLD" --to "$P" --plan plan.json
    ```
    Reused pages are copied byte for byte with the files they load; a reused scene with identical narration

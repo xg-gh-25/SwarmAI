@@ -48,30 +48,9 @@ Choosing when the user did not:
 
 A source article is a pile of information. A film walks the viewer through **one** act of
 understanding (explainer) or **one** feeling of "I want that" (ad). The most common failure
-is retelling the source in its paragraph order. Answer six questions in `brief.md` first.
-If you cannot answer one, you have not understood the material yet.
-
-**Explainer**
-
-| Element | Ask yourself | Goes into |
-|---|---|---|
-| Audience | Who watches? What do they already know, what not? | brief: audience |
-| Gap | What puzzles them? Why care now? | the opening hook |
-| Thesis | The one sentence they remember. A judgement, not a topic | brief: thesis |
-| Spine | 3-6 mechanisms, steps or points that carry the thesis | body scenes |
-| Evidence | concrete numbers, examples, contrasts, worked examples | brief: sources |
-| Landing | what they take away: a principle, a way to judge, or an action | last scene |
-
-**Ad**
-
-| Element | Ask yourself |
-|---|---|
-| Audience | Who sees it, and where do they scroll past it? |
-| Pain or desire | What do they already want to fix or to have? |
-| Promise | The one sentence: "use it, and you will ..." (brief: thesis) |
-| Product's role | What does the product do in this story? |
-| Proof | demo, specs, data, reviews, partners. Only from the user or a cited source |
-| Action | The one thing to do after watching |
+is retelling the source in its paragraph order. Answer your genre's six questions in `brief.md` first
+(`explainer-playbook.md` section 1, `ad-playbook.md` section 1). If you cannot answer one, you have not understood
+the material yet.
 
 **Thesis as judgement.** Write "RAG looks things up before it answers", not "About RAG".
 Write "Most of the cost is in the last mile", not "Delivery costs". A topic cannot be
@@ -100,18 +79,7 @@ the user has no right to use never appear in the film.
 
 ## 3. Asking the user: at most once, with a recommended option
 
-- Ask only before costly work (while writing brief, script or storyboard), at most once per
-  turn.
-- Ask only when:
-  - there is no topic, or the topic is unclear ("make me a video"); never invent the topic;
-  - two readings lead to very different films and nothing in the request hints which
-    (who is it for; explainer or promotion);
-  - what the user asked for cannot be done, and they must pick an alternative.
-- Do not ask about things with sane defaults: length, style, tone, voice, music.
-- Form: one sentence, 2-4 options, one line each, one marked **(recommended)**.
-- After the answer, build the whole film. Fill details the answer did not cover (selling
-  points, names, examples) with common sense and the request, and say in one line in the
-  final summary what you filled in. Do not stop again for small gaps.
+The rule is `INSTRUCTIONS.md` section 0, step 2 (when to ask, the form of the question, what to do after the answer).
 
 ---
 
@@ -132,14 +100,11 @@ the user has no right to use never appear in the film.
 
 ### 4.2 Estimating before TTS
 
-Use the contract's speech rates (zh 4.5 chars/s; en about 2.6 words/s) and padding:
+`check.py --storyboard` estimates each scene and the film from the narration with the measured speaking rate of the
+storyboard's voice (contract: narration estimate) and says where the voiced film may land; budget the narration with
+it, never with a reading speed. It is only an estimate; TTS is the truth.
 
-    narration budget ~ rate x (target length - padding x number of scenes)
-
-This is only an estimate; TTS is the truth. For English, a Chinese character count
-converts to words as chars x 0.58 (2.6 / 4.5). Punctuation and spaces do not count.
-
-If the measured total is more than 10% off the target: **rewrite the narration, never
+If the film is outside its target band (contract): **rewrite the narration, never
 speed up the animation or the voice.** Delete adjectives and repetition first; never delete
 facts. Over 20% is a failed storyboard: cut a scene.
 
@@ -162,8 +127,8 @@ Write so the picture has something to align to.
   the element at `MV.cue("bar2")`.
 - **The last clause of a scene introduces no new on-screen text.** It only stresses or sums
   up; otherwise the last text appears too late to be read.
-- Pauses: end a sentence before a key number or conclusion so the voice breathes there. Do
-  not write pause tags or stage directions into `narration`; the captions show it.
+- Pauses: end a sentence before a key number or conclusion so the voice breathes there, at most one or two per
+  scene. Do not write pause tags or stage directions into `narration`; the captions show it.
 
 ### 4.4 Scene lengths and event density
 
@@ -269,9 +234,7 @@ least 1 s, and the scene before it is slower. This is rubric item K9.
 
 **Rhythm.** Alternate fast and slow. Have one clear acceleration or slowdown and one
 breather (a long take or a pause). One action, one sound, one cut point, but do not cut on
-every beat. Ads: set a rhythm pattern before writing, e.g. fast-fast-slow-fast-stop; the
-slowest scene is at least 3x slower than the fastest; the heaviest line of narration is the
-energy peak.
+every beat (an ad's rhythm pattern: `ad-playbook.md` section 5).
 
 **Camera.** Every shot has a reason. Aim for at least four kinds of camera move across the
 film (push, pull, pan, follow, parallax, focus shift, picture-in-picture all count; the
@@ -343,11 +306,8 @@ faster: 15 s = 2-3 scenes, one thing per scene, product or result in the first s
 - Explainer close: return to the opening question or image and answer it; compress the
   thesis to one sentence plus at most three points; no new content. The explainer's
   "call to action" is a usable way to judge ("Next time you see X, first ask Y").
-- Ad close: one end card with one action. Details in `ad-playbook.md` section 8:
-  one action written as verb + object + where; at most 4 elements (logo, slogan, action,
-  optional price or date); built within the first 40% of the last scene, then still to the
-  end (one tiny hint motion allowed); the full end card visible at least 2-2.5 s; the
-  voice says the call to action during the still part.
+- Ad close: one end card with one action, built early in the last scene and then held (`ad-playbook.md`
+  section 8).
 - Either way the closing frame holds at least 1.5 s (K8).
 - Brand films: the last scene holds only the slogan and the brand, still, at least 2 s.
 
@@ -369,15 +329,8 @@ punctuation inside Chinese text: ，。？！：； never `,` `.` `?` `!` `:` `;
 (「API 真的存在？」, not 「API 真的存在?」). Between Latin letters or digits the half-width form stays (3.5, 10:30).
 `check.py` warns on a half-width mark next to a CJK character.
 
-**Benefit over feature.** Translate each feature into what the viewer gets:
-
-| Feature | Benefit |
-|---|---|
-| 65 W fast charging (支持 65W 快充) | 10 minutes of charging, an afternoon of use (充 10 分钟，用一下午) |
-| 200 built-in templates (内置 200 套模板) | a ready layout the moment you open it (一打开就有现成的版式) |
-| AI auto-editing (AI 自动剪辑) | drop the clips in, the film comes out (素材扔进去，成片自己出来) |
-
-"One sentence, one video" beats "an intelligent, efficient video creation solution".
+**Benefit over feature.** Say what the viewer gets, not what the thing has (an ad's table: `ad-playbook.md`
+section 6).
 
 **Numbers rule.**
 - At most one number per sentence. Give a reference before it and the meaning after it:

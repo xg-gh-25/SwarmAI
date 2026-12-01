@@ -179,7 +179,8 @@ def scene_data(project, sb, idx, warn=print):
     }
     # storyboard cues (scripts/cues.py): MV.cue(id) looks the id up in this table. Only a scene that declares cues
     # gets the keys, so a scene without them keeps its data, its fingerprint and MV.cue's keyword search.
-    table, estimated, problem = CUES.load_table(project, sc, sb.get("lang") or "")
+    table, estimated, problem = CUES.load_table(project, sc, lambda: CUES.SPEECH.model_of(sb))   # before voicing:
+    # the cue times are estimated with the film voice's measured rate (scripts/speech.py)
     if problem:
         raise CueTableError(problem)
     if table is not None:

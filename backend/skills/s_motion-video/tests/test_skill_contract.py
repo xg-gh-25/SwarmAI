@@ -43,10 +43,14 @@ def test_skill_md_states_the_runtime_contract():
 
 
 def test_workspace_path_follows_swarm_workspace():
+    """paths name the workspace through SWARM_WORKSPACE; a new film goes where Pollinate puts a new work"""
     for f in (("references", "project-contract.md"), ("references", "stylegen.md")):
         text = read(*f)
-        assert "${SWARM_WORKSPACE:-$HOME/.swarm-ai/SwarmWS}/Services/motion-video/" in text, f
+        assert "${SWARM_WORKSPACE:-$HOME/.swarm-ai/SwarmWS}" in text, f
         assert "~/.swarm-ai/SwarmWS" not in text, f
+    assert "${SWARM_WORKSPACE:-$HOME/.swarm-ai/SwarmWS}/Services/motion-video/stylegen/" in read("references", "stylegen.md")
+    contract = read("references", "project-contract.md")
+    assert "Projects/<P>/assets/<slug>/" in contract and "Knowledge/Pollinate/<yyyy-mm-dd>-<slug>/" in contract
 
 
 def test_licence_and_terms_are_recorded():

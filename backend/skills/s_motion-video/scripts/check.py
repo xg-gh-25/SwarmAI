@@ -15,10 +15,13 @@
     camera at rest: the film layer's push is a whole-frame move, not layout); from the registered timeline itself:
     move length, settle time, and how long each key text block stays readable before the scene ends;
 (c) storyboard: schema (schemas/storyboard.schema.json when jsonschema is installed), ids in order, durations,
-    sfx limits, title length, narration estimate vs duration and vs target_seconds (warn +10 %, fail +20 %), every
-    scene's cues (scripts/cues.py: an `at` missing from the narration or repeated without `nth` fails);
+    sfx limits, title length, the film length against target_seconds (scripts/length.py, the computation tts.py
+    reports too: outside the band target +/-10 % warns, over +20 % fails; before voicing, a scene's length is
+    estimated with the measured speaking rate of the storyboard's voice, scripts/speech.py, and the film's range
+    from that estimate's measured error must lie inside the band), every scene's cues (scripts/cues.py: an `at`
+    missing from the narration or repeated without `nth` fails);
     with --storyboard also every cue with `show` whose text would land too late to stay readable (warning): from
-    the times tts.py resolved, or before any voice from the cue's position in the narration at the reading rate,
+    the times tts.py resolved, or before any voice from the narration before the cue at the voice's measured rate,
     reported as estimated, so the narration can be fixed before it is voiced. Each warning says what is possible,
     with numbers (hold_advice): the latest start that holds, the longest show text that holds, revealing it before
     its words, or the narration to add after it; the target length is checked on the film length that includes
@@ -39,25 +42,30 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True     # do not leave __pycache__ in the skill
 sys.path.insert(0, HERE)
 import cues as CUES  # noqa: E402  (the one cue resolver, shared with tts.py)
+import length as LEN  # noqa: E402  (the one film-length computation, shared with tts.py)
 import render as R  # noqa: E402
+import speech as SPEECH  # noqa: E402  (the speaking-time model before voicing)
 
 SKILL_DIR = os.path.dirname(HERE)
 BLANK_STD = 4.0
-ZH_CHARS_PER_S, EN_WORDS_PER_S = CUES.ZH_CHARS_PER_S, CUES.EN_WORDS_PER_S
-VOICE_PAD, MIN_SCENE = 0.4, 2.0
+VOICE_PAD, MIN_SCENE = LEN.VOICE_PAD, LEN.MIN_SCENE
 SFX_PER_SCENE, SFX_PER_FILM = 2, 8
 TITLE_CJK, TITLE_WORDS = 10, 5
 # Key text hold (project-contract.md, "key text hold"): the one place these numbers live in the scripts.
 # A key text block stays readable at least CJK chars / 4.5 + other chars / 15 + 1.5 s before the scene ends,
 # and no key text block lands in the last 1.2 s of a scene. Before scenes exist (--storyboard), a cue's `show` text is
-# taken to land 0.5 s after its cue starts (0.1 s lead, an entrance of about 0.6 s).
-HOLD_CJK_PER_S = ZH_CHARS_PER_S        # the narration speed
+# taken to land 0.5 s after its cue starts (0.1 s lead, an entrance of about 0.6 s). These are reading speeds: they
+# never take a voice's speaking rate (scripts/speech.py).
+HOLD_CJK_PER_S = 4.5
 HOLD_OTHER_PER_S = 15.0
 HOLD_BASE_S = 1.5
 LAST_LAND_S = 1.2
 CUE_LAND_S = 0.5
 NO_KEY_TEXT_S = 0.4                    # the first 0.4 s of a scene carries no key text (director.md section 5)
 ENTRANCE_S = 0.6                       # the entrance FL.at assumes by default
+# The runtime reports when a block becomes readable to the millisecond (scene-runtime.js, rounded), so a reveal
+# FL.at clamps exactly onto the boundary can read up to 0.5 ms late: the boundary is inclusive within that precision.
+MEASURE_EPS = 0.0005 + 1e-6
 # Half-width punctuation next to a CJK character, and the full-width form it should be (director.md section 12)
 FULL_WIDTH = {",": "，", ".": "。", "?": "？", "!": "！", ":": "：", ";": "；"}
 
@@ -133,20 +141,6 @@ def scan_file(path, rel, is_scene):
 
 
 # ---------------------------------------------------------------- (c) storyboard
-
-def is_cjk_lang(lang):
-    return str(lang or "").lower().startswith(("zh", "ja", "ko"))
-
-
-speech_estimate = CUES.speech_estimate
-
-
-def rate_label(text, lang):
-    """the reading rate an estimate used, for the message"""
-    if is_cjk_lang(lang) or re.search(r"[一-鿿]", text or ""):
-        return f"{ZH_CHARS_PER_S:g} chars/s"
-    return f"{EN_WORDS_PER_S:g} words/s"
-
 
 def title_ok(title):
     t = str(title or "").strip()
@@ -230,8 +224,9 @@ def storyboard_checks(project, sb, only, need_scenes=True, hold_extra=None):
                 add("fail", "storyboard", f"missing field '{k}'")
 
     scenes = sb.get("scenes") if isinstance(sb.get("scenes"), list) else []
-    lang = sb.get("lang")
-    total_est, total_speech, total_sfx, n_estimated = 0.0, 0.0, 0, 0
+    model = SPEECH.model_of(sb)            # the measured speaking rate of the film's voice
+    fps = float(sb.get("fps") or 30) if isinstance(sb.get("fps"), (int, float)) else 30.0
+    total_sfx, spoken = 0, {}
     if only is None and isinstance(sb.get("title"), str):
         for mark, full in halfwidth_marks(sb["title"]):
             add("warn", "storyboard", f"title '{short(sb['title'], 30)}': half-width '{mark}' inside Chinese text: "
@@ -249,14 +244,10 @@ def storyboard_checks(project, sb, only, need_scenes=True, hold_extra=None):
         here = only is None or i == only
         sfx = s.get("sfx") or []
         total_sfx += len(sfx) if isinstance(sfx, list) else 0
-        speech = speech_estimate(CUES.strip_markup(str(s.get("narration") or "")), lang)   # as tts.py speaks it
-        total_speech += speech
+        narration = CUES.strip_markup(str(s.get("narration") or ""))   # as tts.py speaks it
+        spoken[sid] = narration
+        speech = model.seconds(narration)
         d = s.get("duration")
-        if isinstance(d, (int, float)):
-            total_est += float(d)
-        else:
-            total_est += max(speech + VOICE_PAD, MIN_SCENE)
-            n_estimated += 1
         if not here:
             continue
         punctuation_checks(sid, s, add)
@@ -269,8 +260,8 @@ def storyboard_checks(project, sb, only, need_scenes=True, hold_extra=None):
             if need_scenes or not s.get("narration"):
                 add("fail", sid, "duration is not set: run tts.py (or set it by hand for a scene without narration)")
             else:   # --storyboard before voicing: the narration estimate stands in until tts.py measures the voice
-                add("info", sid, f"duration not set yet: estimated {max(speech + VOICE_PAD, MIN_SCENE):.1f}s from the "
-                                 f"narration ({rate_label(s.get('narration'), lang)}) until tts.py measures the voice")
+                add("info", sid, f"duration not set yet: estimated {LEN.scene_duration(speech, fps):.1f}s from the "
+                                 f"narration ({model.label()}) until tts.py measures the voice")
         else:
             if d < MIN_SCENE:
                 add("fail", sid, f"duration {d}s is below the {MIN_SCENE}s minimum")
@@ -302,28 +293,22 @@ def storyboard_checks(project, sb, only, need_scenes=True, hold_extra=None):
     if only is None:
         if total_sfx > SFX_PER_FILM:
             add("fail", "storyboard", f"{total_sfx} sfx in the film; at most {SFX_PER_FILM}")
-        tgt = sb.get("target_seconds")
         extra, maybe = sum(forced.values()), sum(forecast.values())
-        if isinstance(tgt, (int, float)) and tgt > 0:
-            est = (f" (estimated: {n_estimated} scene(s) not voiced yet, from the narration at the reading rate)"
-                   if n_estimated else "")
-            if extra > 0:
-                est += (f" (with {extra:.1f}s of narration that {len(forced)} scene(s) must get after a late cue: nothing "
-                        "else holds its text, see the cue warnings)")
-            if maybe > extra + 1e-6:
-                add("info", "storyboard", f"if every late cue is fixed by adding narration, the film is about "
-                                          f"{total_est + maybe:.1f}s ({(total_est + maybe) / tgt - 1:+.0%} on target_seconds "
-                                          f"{tgt}s); naming cues earlier, revealing text before its words or shortening "
-                                          "it adds nothing")
-            for name, val in (("film length", total_est + extra), ("narration estimate", total_speech + extra)):
-                over = val / tgt - 1
-                note = est if name == "film length" else ""
-                if over > 0.2 and name == "film length":
-                    add("fail", "storyboard", f"{name} {val:.1f}s{note} is {over:.0%} over target_seconds {tgt}s (limit +20 %): cut words, don't speed up")
-                elif over > 0.1:
-                    add("warn", "storyboard", f"{name} {val:.1f}s{note} is {over:.0%} over target_seconds {tgt}s (warn at +10 %)")
-                elif name == "film length":
-                    add("info", "storyboard", f"film length {val:.1f}s{note} vs target_seconds {tgt}s ({over:+.0%})")
+        # the film length tts.py reports too (scripts/length.py); the target is judged on it, or on it plus the
+        # narration a late cue must get when nothing else holds its text
+        plain = LEN.film(sb, model, narrations=spoken)
+        judged = plain
+        if extra > 0:
+            add("info", "storyboard", plain.message)
+            judged = LEN.film(sb, model, extra=extra, narrations=spoken)
+        note = (f" ({len(forced)} scene(s) must get narration after a late cue: nothing else holds its text, see the cue "
+                "warnings)") if extra > 0 else ""
+        add({"fail": "fail", "warn": "warn"}.get(judged.level, "info"), "storyboard", judged.message + note)
+        if maybe > extra + 1e-6 and plain.target:
+            more = plain.seconds + maybe
+            add("info", "storyboard", f"if every late cue is fixed by adding narration, the film is about {more:.1f} s "
+                                      f"({more / plain.target - 1:+.0%} on target_seconds {plain.target:g} s); naming cues "
+                                      "earlier, revealing text before its words or shortening it adds nothing")
     return items
 
 
@@ -358,11 +343,9 @@ def hold_formula(cjk, other):
     return f"{cjk} CJK / {HOLD_CJK_PER_S:g} + {other} other / {HOLD_OTHER_PER_S:g} + {HOLD_BASE_S:g} s"
 
 
-def rate_of(text, lang):
-    """(units per second, unit name) of the narration estimate: zh characters or en words"""
-    if is_cjk_lang(lang) or re.search(r"[一-鿿]", text or ""):
-        return ZH_CHARS_PER_S, "characters"
-    return EN_WORDS_PER_S, "words"
+def floor2(x):
+    """x rounded down to the 0.01 s a message shows, so following the advice never misses by the rounding"""
+    return math.floor(x * 100 + 1e-6) / 100
 
 
 def units(n, unit):
@@ -381,11 +364,12 @@ def longest_show(cjk, other, avail):
 
 
 def hold_advice(*, start, land, duration, need, cjk, other, first=0.0, cue_id=None, show=None, rate=None,
-                speech=None, film=None):
+                speech=None, film=None, pause=0.0, fps=30.0):
     """What is possible for a key text block that lands at `land` (its cue starting at `start`, the first spoken word at
     `first`) and needs `need` s before the scene ends at `duration`, with the numbers: (sentence, narration to add).
     rate = (units per second, unit) of the narration; speech = the narration's seconds now (the scene is
-    max(speech + VOICE_PAD, MIN_SCENE)); film = (film length, target) to say what the added narration makes it.
+    max(speech + VOICE_PAD, MIN_SCENE), frame-rounded at fps); pause = the seconds the narration's final punctuation
+    becomes once more is said after it; film = (film length, target) to say what the added narration makes it.
     The narration to add is a whole number of units after the cue, which moves the scene end and nothing before it.
     -> (sentence, seconds the scene grows by with that narration, True when adding it is the only fix: the cue
     cannot be named earlier, revealed before its words, or given a shorter text that holds)."""
@@ -393,7 +377,7 @@ def hold_advice(*, start, land, duration, need, cjk, other, first=0.0, cue_id=No
     lead = None if start is None else land - start
     latest = None if start is None else duration - need - lead
     if start is None:                                      # scene time: the page decides when it lands
-        latest_land = duration - need
+        latest_land = floor2(duration - need)
         if latest_land >= NO_KEY_TEXT_S - 1e-6:
             out.append(f"reveal it by {latest_land:.2f}s (FL.at(<cue>, <move>, \"<its text>\") clamps it) or name its "
                        "words earlier in the narration")
@@ -402,13 +386,13 @@ def hold_advice(*, start, land, duration, need, cjk, other, first=0.0, cue_id=No
                        f"{duration - NO_KEY_TEXT_S:.2f}s)")
     elif latest >= first + 0.005:
         far = f", about {units(math.ceil((start - latest) * rate[0] - 1e-9), rate[1])} earlier" if rate else ""
-        out.append(f"name it earlier: its words must start by {latest:.2f}s (now {start:.2f}s{far})")
+        out.append(f"name it earlier: its words must start by {floor2(latest):.2f}s (now {start:.2f}s{far})")
         free = True
     else:
         where = "it already starts on the first word" if start <= first + 0.05 else \
             f"even on the first word ({first:.2f}s) it would hold {duration - first - lead:.2f}s"
         out.append(f"naming it earlier cannot help ({where})")
-        latest_land = duration - need
+        latest_land = floor2(duration - need)
         if latest_land >= NO_KEY_TEXT_S - 1e-6 and cue_id and show is not None:
             out.append(f"reveal it before its words: FL.at(\"{cue_id}\", {ENTRANCE_S:g}, \"{short(show)}\") in the "
                        f"page lands it by {latest_land:.2f}s")
@@ -419,8 +403,8 @@ def hold_advice(*, start, land, duration, need, cjk, other, first=0.0, cue_id=No
         free = True
     add_units, add_s = 0, max(0.0, land + need - duration)
     if rate and speech is not None:
-        add_units = math.ceil(max(0.0, land + need - VOICE_PAD - speech) * rate[0] - 1e-9)
-        add_s = round(max(speech + add_units / rate[0] + VOICE_PAD, MIN_SCENE) - duration, 3)
+        add_units = math.ceil(max(0.0, land + need - VOICE_PAD - speech - pause) * rate[0] - 1e-9)
+        add_s = round(LEN.scene_duration(speech + pause + add_units / rate[0], fps) - duration, 3)
         grow = f"the scene grows to {duration + add_s:.2f}s"
         if film:
             grow += f", the film to about {film[0] + add_s:.1f}s" + (f" (target {film[1]:g}s)" if film[1] else "")
@@ -429,7 +413,8 @@ def hold_advice(*, start, land, duration, need, cjk, other, first=0.0, cue_id=No
         out.append(f"{'or ' if out else ''}add about {units(add_units, rate[1])} of narration after it "
                    f"({add_units / rate[0]:.1f}s): {grow}")
     else:
-        out.append(f"or add about {add_s:.1f}s of narration after it (re-voice with tts.py, then film.py)")
+        out.append(f"or add about {math.ceil(add_s * 10 - 1e-9) / 10:.1f}s of narration after it (re-voice with tts.py, "
+                   "then film.py)")
     return "; ".join(out), add_s, not free
 
 
@@ -439,7 +424,8 @@ def text_hold_checks(sid, tweens, duration, add):
     required_hold(text) before the scene ends, and must not land in the last LAST_LAND_S seconds. Captions, text
     that ends dimmed or hidden, and text on screen from frame 0 without a reveal are not reported by the runtime.
     A block revealed piece by piece (words or items in their own elements) is judged per piece: the viewer reads
-    each piece as it lands, so the last piece is the one that must still hold."""
+    each piece as it lands, so the last piece is the one that must still hold. The boundary is inclusive within the
+    runtime's millisecond (MEASURE_EPS): a reveal FL.at clamps exactly onto it passes."""
     if not duration:
         return
     for tw in tweens:
@@ -451,8 +437,8 @@ def text_hold_checks(sid, tweens, duration, add):
             if not cjk + other:
                 continue
             hold = duration - at
-            late = at > duration - LAST_LAND_S + 1e-6
-            if hold + 1e-6 >= need and not late:
+            late = at > duration - LAST_LAND_S + MEASURE_EPS
+            if hold + MEASURE_EPS >= need and not late:
                 continue
             msg = (f"key text '{short(text)}' ({rv.get('el', '?')}) is readable from {at:.2f}s and holds {hold:.2f}s "
                    f"to the scene end ({duration:.2f}s); it needs {need:.2f}s ({hold_formula(cjk, other)})")
@@ -487,8 +473,8 @@ def cue_name_checks(sid, scene, text, rel):
 def cue_hold_checks(project, sb, only):
     """Storyboard time (before scenes exist): warn for each declared cue with `show` whose text, landing CUE_LAND_S
     after the cue starts, would not hold required_hold(show) before the scene ends. The cue's start is the one tts.py
-    resolved (audio/voice/<id>.cues.json); before any voice it is estimated from the cue's position in the narration
-    at the reading rate (scripts/cues.py), and so is the scene length when tts.py has not set it: those warnings say
+    resolved (audio/voice/<id>.cues.json); before any voice it is estimated from the narration before it with the
+    measured rate of the film's voice (scripts/speech.py), and so is the scene length when tts.py has not set it: those warnings say
     they are estimated, so the narration can be fixed before it is voiced. Each warning says what is possible
     (hold_advice). Returns (items, counts, {"forced": {scene id: seconds}, "forecast": {scene id: seconds}}): the
     narration a scene must get because nothing else holds a late cue's text, and the narration it gets if every late
@@ -496,12 +482,11 @@ def cue_hold_checks(project, sb, only):
     items = []
     n = {"checked": 0, "late": 0, "estimated": 0, "no_show": 0, "unresolved": 0}
     forced, forecast = {}, {}
-    lang = sb.get("lang")
-    scenes = [s for s in (sb.get("scenes") if isinstance(sb.get("scenes"), list) else []) if isinstance(s, dict)]
-    film_now = sum(float(s["duration"]) if isinstance(s.get("duration"), (int, float)) else
-                   max(speech_estimate(CUES.strip_markup(str(s.get("narration") or "")), lang) + VOICE_PAD, MIN_SCENE)
-                   for s in scenes)
-    tgt = sb.get("target_seconds") if isinstance(sb.get("target_seconds"), (int, float)) else None
+    model = SPEECH.model_of(sb)            # the measured speaking rate of the film's voice
+    fps = float(sb.get("fps") or 30) if isinstance(sb.get("fps"), (int, float)) else 30.0
+    now = LEN.film(sb, model, narrations={s.get("id"): CUES.strip_markup(str(s.get("narration") or ""))
+                                          for s in (sb.get("scenes") or []) if isinstance(s, dict)})
+    film_now, tgt = now.seconds, now.target
     for i, s in enumerate(sb.get("scenes") if isinstance(sb.get("scenes"), list) else []):
         if not isinstance(s, dict) or (only is not None and i != only):
             continue
@@ -512,7 +497,7 @@ def cue_hold_checks(project, sb, only):
         if CUES.check_scene(s)[1]:          # reported by storyboard_checks as a failure
             n["unresolved"] += len(cues)
             continue
-        table, estimated, problem = CUES.load_table(project, s, lang)
+        table, estimated, problem = CUES.load_table(project, s, model)
         if problem:
             items.append({"level": "warn", "where": sid, "msg": problem})
             n["unresolved"] += len(cues)
@@ -523,8 +508,8 @@ def cue_hold_checks(project, sb, only):
             if not estimated:
                 n["unresolved"] += len(cues)
                 continue
-            d = round(max(speech_estimate(narration, lang) + VOICE_PAD, MIN_SCENE), 2)
-        speech, first = (speech_estimate(narration, lang), 0.0) if estimated else voiced(project, sid, d)
+            d = LEN.scene_duration(model.seconds(narration), fps)
+        speech, first = (model.seconds(narration), model.lead) if estimated else voiced(project, sid, d)
         for c in cues:
             show = c.get("show")
             if not show or not sum(text_counts(show)):
@@ -540,16 +525,16 @@ def cue_hold_checks(project, sb, only):
             if hold + 1e-6 >= need and not late:
                 continue
             n["late"] += 1
-            how = (f" (estimated: no voice yet, {rate_label(narration, lang)} from the start of the narration)"
-                   if estimated else " (resolved by tts.py)")
+            how = (f" (estimated: no voice yet, {model.label()})" if estimated else " (resolved by tts.py)")
             msg = (f"cue '{c['id']}' for '{short(show)}' starts at {st:.2f}s{how}, so its text lands about "
                    f"{land:.2f}s and holds {hold:.2f}s to the scene end ({d:.2f}s{', estimated' if d_est else ''}); "
                    f"it needs {need:.2f}s ({hold_formula(cjk, other)})")
             if late:
                 msg += f" and would land in the last {LAST_LAND_S:g} s"
             advice, add_s, must_add = hold_advice(start=st, land=land, duration=d, need=need, cjk=cjk, other=other,
-                                              first=first, cue_id=c["id"], show=show, rate=rate_of(narration, lang),
-                                              speech=speech, film=(film_now, tgt))
+                                              first=first, cue_id=c["id"], show=show, rate=model.units_per_s(),
+                                              speech=speech, film=(film_now, tgt), fps=fps,
+                                              pause=model.trailing_pause(narration))
             forecast[sid] = max(forecast.get(sid, 0.0), add_s)
             if must_add:
                 forced[sid] = max(forced.get(sid, 0.0), add_s)
@@ -671,6 +656,11 @@ def main(argv=None):
     sbp = os.path.join(proj, "storyboard.json")
     if not os.path.isfile(sbp):
         print(f"error: no storyboard.json in {proj}", file=sys.stderr)
+        return 2
+    try:
+        SPEECH.rates()                      # the measured speaking rates the estimates use: one line when unreadable
+    except SPEECH.RatesError as e:
+        print(f"error: {e}", file=sys.stderr)
         return 2
     report = {"project": proj, "scene": a.scene, "static": [], "storyboard": [], "stills": [], "previews": {}}
     try:

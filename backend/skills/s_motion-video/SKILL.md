@@ -53,6 +53,11 @@ so to the person. edge-tts uses an unofficial endpoint whose terms do not cover 
 which is why Polly, an official service on SwarmAI's AWS account (the one set in Settings, used for every
 SwarmAI feature; the person's own `~/.aws` profiles are never used for it), is the fallback.
 
+**Length before voicing.** `check.py --storyboard` estimates the film with the measured speaking rate of its voice
+(`data/voice-rates.json`, real voicings of `data/rate-corpus.json`); `scripts/calibrate.py --voice <name> --write`
+measures a voice (any edge-tts or Polly voice, on the engine and account `tts.py` uses). A voice not measured is
+estimated with its language's default voice and a wider error, which the check states.
+
 **Fonts.** Every style resolves on every OS: macOS families first, then the open-licence fonts bundled in
 `references/styles/fonts/` (CJK sans, serif and Kai included), which is what Windows and Linux render.
 

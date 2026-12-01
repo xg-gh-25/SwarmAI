@@ -202,3 +202,77 @@ def test_no_script_writes_work_json():
                 assert not re.search(r"""["']w["']|\bdump\(|\.write""", line), f"{name}:{i}: {line.strip()}"
     text = open(REGISTER, encoding="utf-8").read()
     assert '"adopt", f"--dir={project}"' in text and "shell=True" not in text
+
+
+# ---------- where a new film goes: Pollinate's location rule
+
+def documented_new_command():
+    """the command INSTRUCTIONS.md section 0 gives for a new film's folder, as written"""
+    text = open(os.path.join(SKILL, "INSTRUCTIONS.md"), encoding="utf-8").read()
+    sec = re.search(r"^## 0\. Intake.*?$(.*?)(?=^## )", text, re.M | re.S).group(1)
+    blocks = [b.strip() for b in re.findall(r"```[a-z]*\n(.*?)```", sec, re.S) if "--new" in b]
+    assert len(blocks) == 1, blocks
+    return blocks[0]
+
+
+@needs_sh
+@pytest.mark.parametrize("in_project", [None, "Demo"])
+def test_documented_new_film_goes_where_pollinate_puts_a_new_work(tmp_path, in_project):
+    """section 0's command makes the folder Pollinate's rule names (Projects/<P>/assets/<slug>/ for a project's film,
+    Knowledge/Pollinate/<date>-<slug>/ otherwise) in the workspace work.py uses, and section 2's registration lists it"""
+    ws = tmp_path / "ws"
+    (ws / "Projects" / "Demo").mkdir(parents=True)
+    env = clean_env(SWARM_WORKSPACE=ws, HOME=tmp_path, SKILL_DIR=SKILL, SWARM_BACKEND_BIN=fake_backend_bin(tmp_path))
+    cmd = documented_new_command().replace("<slug>", "ai-coding-30s")
+    if in_project:
+        cmd = cmd.replace("--new ai-coding-30s", f"--new ai-coding-30s --in-project {in_project}")
+    r = subprocess.run(["sh", "-c", cmd + '\nprintf "%s" "$P"'], env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    p = r.stdout.strip()
+    import datetime
+    want = (ws / "Projects" / "Demo" / "assets" / "ai-coding-30s") if in_project else \
+        (ws / "Knowledge" / "Pollinate" / f"{datetime.date.today().isoformat()}-ai-coding-30s")
+    assert p == str(want) and want.is_dir() and not list(want.iterdir())
+    (want / "brief.md").write_text(f"# {TITLE}\n", encoding="utf-8")
+    reg = subprocess.run(["sh", "-c", documented_command()], env=dict(env, P=p), capture_output=True, text=True,
+                         timeout=120)
+    assert reg.returncode == 0, reg.stdout + reg.stderr
+    assert [(w["path"], w["kind"], w["title"]) for w in registry(ws)] == [(p, "video", TITLE)]
+
+
+def test_new_refuses_existing_folder_and_unknown_project(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / "Projects" / "Demo").mkdir(parents=True)
+
+    def new(*args):
+        return subprocess.run([sys.executable, REGISTER, "--new", *args], env=clean_env(SWARM_WORKSPACE=ws, HOME=tmp_path),
+                              capture_output=True, text=True, timeout=60)
+    first = new("demo-film", "--date", "2026-12-01")
+    assert first.returncode == 0 and first.stdout.strip() == str(ws / "Knowledge" / "Pollinate" / "2026-12-01-demo-film")
+    assert new("demo-film", "--date", "2026-12-01").returncode == 0          # still empty: the same folder again
+    (ws / "Knowledge" / "Pollinate" / "2026-12-01-demo-film" / "brief.md").write_text("# x\n", encoding="utf-8")
+    taken = new("demo-film", "--date", "2026-12-01")
+    assert taken.returncode == 2 and "already holds files" in taken.stderr
+    for bad in (["../escape"], ["a/b"], [".hidden"], ["ok", "--in-project", "../Demo"], ["ok", "--in-project", "Nope"]):
+        r = new(*bad)
+        assert r.returncode == 2 and r.stdout == "" and len(r.stderr.strip().splitlines()) == 1, (bad, r.stderr)
+    assert sorted(p.name for p in (ws / "Knowledge" / "Pollinate").iterdir()) == ["2026-12-01-demo-film"]
+    assert not (ws / "Projects" / "Nope").exists() and not (tmp_path / "escape").exists()
+
+
+def test_film_made_before_the_rule_stays_and_works(tmp_path, capsys):
+    """a film under Services/motion-video/projects/ (the old home) is registered and checked in place: nothing moves
+    it, and the docs no longer create films there"""
+    ws, p = fresh_project(tmp_path, storyboard={
+        "title": TITLE, "lang": "zh-CN", "width": 1920, "height": 1080, "fps": 30, "style": "exec-brief",
+        "method": "principle", "mode": "explainer", "voice": {"name": "zh-CN-YunxiNeural"}, "bgm": None,
+        "captions": True, "scenes": [{"id": "S01", "title": "测试", "narration": "快，不是目的。", "visual": "v",
+                                      "shot_type": "statement", "transition": "cut"}]})
+    assert "Services" in p.parts
+    r = run_register(tmp_path, p, ws)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert registry(ws)[0]["path"] == str(p) and (p / "work.json").is_file()
+    assert check.main(["--project", str(p), "--storyboard"]) == 0
+    for doc in ("INSTRUCTIONS.md", os.path.join("references", "project-contract.md")):
+        text = open(os.path.join(SKILL, doc), encoding="utf-8").read()
+        assert "Services/motion-video/projects/<" not in text and "--new <slug>" in text, doc

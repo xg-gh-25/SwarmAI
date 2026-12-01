@@ -4,17 +4,24 @@ Shared craft for the explainer methods: `science`, `principle`, `tutorial`, `lis
 `story`, `data`, `meeting-share`. Each method's own structure is in `writing-methods.md`
 and wins over this file. Workflow, captions and self-review follow the director's manual
 and the contract. Layout, rhythm and motion rules written in a style file win over this
-file. English word counts below use chars x 0.58 (contract speech rates 4.5 chars/s vs
-2.6 words/s).
+file. The genre-neutral rules (opening, on-screen text and its hold, progressive reveal, copy, numbers, motion) are
+in `director.md`; this file adds only what explainers need. English word counts below use chars x 0.75 (the
+contract's measured narration rates, about 4 chars/s and 3 words/s with pauses).
 
 ---
 
 ## 1. Find the teaching spine first
 
-Answer the explainer six questions (audience, gap, thesis, spine, evidence, landing) in
-`director.md` section 2. The thesis is a judgement sentence, not a topic. Then reorder,
-merge and cut the source: keep the spine, drop the branches. Retelling the source in its
-paragraph order is the most common failure.
+Answer the six questions in `brief.md` (`director.md` section 2: the thesis is a judgement, the deletion test):
+
+| Element | Ask yourself | Goes into |
+|---|---|---|
+| Audience | Who watches? What do they already know, what not? | brief: audience |
+| Gap | What puzzles them? Why care now? | the opening hook |
+| Thesis | The one sentence they remember. A judgement, not a topic | brief: thesis |
+| Spine | 3-6 mechanisms, steps or points that carry the thesis | body scenes |
+| Evidence | concrete numbers, examples, contrasts, worked examples | brief: sources |
+| Landing | what they take away: a principle, a way to judge, or an action | last scene |
 
 ---
 
@@ -39,9 +46,8 @@ paragraph order is the most common failure.
 
 ## 3. The opening hook (scene 1, catches the viewer in 3 s)
 
-A hook opens a knowledge gap, creates tension, or names the stakes. Never open with a
-definition ("X refers to ..."), a source subheading, or "Hello everyone, today let's talk
-about ..." (大家好，今天聊聊).
+A hook opens a knowledge gap, creates tension, or names the stakes (the opening timetable and banned openings:
+`director.md` section 5).
 
 | Hook type | Use when | Example (Chinese, with gloss) |
 |---|---|---|
@@ -55,14 +61,9 @@ about ..." (大家好，今天聊聊).
 | Thought experiment | one scenario can carry the whole film | 想象一种钱，不花掉就会贬值。(Imagine money that loses value if you don't spend it.) |
 | Stakes | the cost of getting it wrong is concrete | 这一步错了，整锅都得倒掉。(Get this step wrong and the whole pot goes in the bin.) |
 
-- Hook narration: 15-25 Chinese chars (about 9-14 English words).
-- Something is on screen at frame 0. Within 1.5 s the hook keyword is both spoken and on
-  screen. Full opening timetable: `director.md` section 5.
-- **The thesis is stated by scene 2 at the latest.** Every later scene is its evidence.
+- Hook narration: 15-25 Chinese chars (about 11-19 English words).
 - The hook offers the understanding the viewer will get ("oh, that's why"), not the source's
   list of terms.
-- Self-check: delete every evidence scene, the rest still states the thesis; delete the
-  thesis scene, the film falls apart.
 
 ---
 
@@ -125,58 +126,42 @@ conviction) -> the end lands (sudden clarity, satisfaction).
 
 ## 6. Plan scenes by length
 
-Budget: narration ~ rate x (length - 0.4 s x scenes), with the contract's rate and padding.
-The counts below are the upper end; land a little under, then let TTS measure.
+Budget: narration ~ rate x (length - 0.4 s x scenes), with the contract's measured narration rate and padding; the
+counts below are the default voices' (Yunxi, Andrew). Land near them, then `check.py --storyboard` estimates with the
+film's own voice. Scene lengths and event density: `director.md` section 4.4.
+
+### Under a minute
 
 | Length | Scenes | Narration zh chars | en words | Structure |
 |---|---|---|---|---|
-| 15 s | 2-3 | about 62-64 | about 36 | hook (with the thesis) -> one picture explains one point -> one-line conclusion; no multi-step body |
-| 30 s | 3-5 | about 126-130 | about 73-75 | hook -> thesis -> 1 mechanism or 2 points -> summary |
-| 60 s | 5-8 | about 255-260 | about 148-150 | hook -> thesis -> 3-4 body scenes on one stage -> example or data -> summary |
-| 3 min | 18-24 | about 765-780 | about 440-450 | hook plus roadmap ("three things today") -> 2-3 parts of 4-6 scenes, each part opens with a small question and closes with a one-line mini-summary -> recap plus callback |
+| 15 s | 2-3 | about 55 | about 40 | hook (with the thesis) -> one picture explains one point -> one-line conclusion; no multi-step body |
+| 30 s | 3-5 | about 115 | about 85 | hook -> thesis -> 1 mechanism or 2 points -> summary |
 
-- Scene lengths: hook 4-6 s, body 6-10 s, summary 5-8 s. Never over 12 s; split instead.
-- Inside a scene, a new event every 2-4 s: a new step appears, an emphasis, a number lands.
-- After voicing, if the total is more than 10% off the target, rewrite the narration; never
-  speed up the animation.
-- A breather scene every 60-90 s: little content, almost still, one sentence; often right
-  before a turn.
-- Before writing, pick one or two reference works (science channels, title sequences,
-  infographic animations) and note what to learn (structure, rhythm, shot grammar) and what
-  not to take (characters, designs, specific shots).
+### A minute or more
+
+| Length | Scenes | Narration zh chars | en words | Structure |
+|---|---|---|---|---|
+| 60 s | 5-8 | about 230 | about 170 | hook -> thesis -> 3-4 body scenes on one stage -> example or data -> summary |
+| 3 min | 18-24 | about 700 | about 520 | hook plus roadmap ("three things today") -> 2-3 parts of 4-6 scenes, each part opens with a small question and closes with a one-line mini-summary -> recap plus callback |
+
+A breather scene every 60-90 s: little content, almost still, one sentence; often right before a turn.
 
 ---
 
 ## 7. Narration
 
-**Length and rhythm**
-- Per scene 1-3 sentences, 20-50 Chinese chars in total (about 12-29 English words). One
-  sentence at most 25 chars (about 14 words). A caption line breaks at punctuation or the
+Cue points, spoken style, the numbers rule, pauses: `director.md` sections 4.3 and 12. For explainers:
+
+- Per scene 1-3 sentences, 20-50 Chinese chars in total (about 15-38 English words). One
+  sentence at most 25 chars (about 19 words). A caption line breaks at punctuation or the
   contract's line length, so keep each comma-piece within one line: one short clause =
   one caption line.
-- Alternate short and long sentences: short ones judge, long ones explain. One thing per
-  sentence.
-- **Write in cue points**: each clause names one visual element, and it appears when spoken.
-  "先查资料，再写回答，最后标上出处" (first look it up, then write the answer, finally add
-  the sources) = three clauses = three entry times.
-- The last clause of a scene introduces no new on-screen text; it only stresses or sums up.
-
-**Spoken style**
-- Write for the ear: "you", verbs; no long chains of modifiers (Chinese: avoid strings of
-  的); no officialese (进行, 实现, 对……加以; no 之, 其, 该).
-- Important information at the end of the sentence, where the stress falls:
-  "最后决定答案质量的，是检索" (what finally decides the answer's quality is retrieval) is
-  stronger than "检索决定了最后答案的质量" (retrieval decides the final answer's quality).
-  English end-focus works the same way.
-- Avoid homophones that are easy to mishear. A technical word is followed at once by a
-  plain-words line the first time.
-- No empty words: 赋能 (empower), 一站式 (one-stop), 全方位 (all-round), 深度解析 (in-depth
-  analysis), 干货满满 (packed with value).
-- Read it aloud once; fix what is awkward.
+- In Chinese, avoid strings of 的; the stress falls on the end: "最后决定答案质量的，是检索" is stronger than
+  "检索决定了最后答案的质量".
 - Voice: popular science = friendly chat; serious topics and data = formal broadcast;
   stories = storytelling.
 
-**Numbers and symbols** (TTS reads literally, and captions show the same text)
+**Numbers and symbols in Chinese narration** (TTS reads literally, and captions show the same text)
 
 | Source | Write in narration as |
 |---|---|
@@ -187,13 +172,7 @@ The counts below are the upper end; land a little under, then let TTS measure.
 | 12,345 人 | 一万两千多人 (over twelve thousand); the screen shows the exact number |
 | rare English abbreviation | add a plain explanation the first time |
 
-- Years, integers, percentages and decimals may stay as digits.
-- At most one number per sentence. A reference before it, its meaning after it:
-  "5%，也就是每 20 个里有 1 个" (5%, that is 1 in every 20).
-- The screen may show the exact value; the voice says the rounded one.
-
-**Pauses.** Where the viewer needs to digest, end the sentence before the key conclusion or
-number, at most one or two per scene. Never write pause markup into `narration`.
+Years, integers, percentages and decimals may stay as digits.
 
 **Verbatim mode.** If the user wants their text read as is, keep every word; only split it
 into scenes by sentence. The rewriting rules above do not apply.
@@ -202,37 +181,9 @@ into scenes by sentence. The rewriting rules above do not apply.
 
 ## 8. How the picture explains
 
-**Growing the picture**
-- The picture grows with the narration: at first only what is being said; the rest appears
-  when spoken (about 0.1 s before its words: the scene's storyboard cue, `MV.cue(id)`).
-- At least one key reveal in the second half of the scene. Everything on screen in the first
-  25% and then holding still is the typical "slide deck" look.
-- A complex diagram first appears as a ghost (about 20% opacity) so the viewer sees the
-  whole, then each part "inks" to solid colour as it is spoken.
-- Parts already explained step back (fade or grey); the current one stays emphasised. At
-  the end, restore everything and hold the full picture at least 1 s.
-- When an element really turns into another (a node into a bar, a formula into a result),
-  do it inside one scene; never cut.
-
-**Emphasis**
-- One emphasis at a time. The accent colour only for "being said" and "to remember".
-- One or two emphasis devices at once: colour, bold, underline, circle, scale up 5-10%.
-- A key number lands when spoken, then stays unchanged at least 0.5 s.
-
-**On-screen text density**
-- Captions show the whole sentence, so the screen **never repeats a full sentence**: only
-  keywords, terms, numbers and labels.
-- Text to read per screen (captions excluded): about 25 Chinese chars (about 12 words).
-  Labels at most 6 chars (3 words). Picture headline at most 12 chars (6 words). The
-  storyboard `title` at most 10 chars (5 words).
-- Each text block stays visible at least Chinese chars / 4.5 + other chars / 15 + 1.5 s.
-  New text appears no later than about 3 s before the scene ends. To go faster, show less
-  text; never cut it away early.
-- 3-6 main elements per scene; the main graphic 30-50% of frame height.
+Growing the picture, emphasis, on-screen text density and its hold, composition: `director.md` sections 6, 7 and 10.
 
 **Data graphics**
-- A number gets a weighted shape (proportion bar, ring, area, a count of real objects);
-  never a lone number in empty space.
 - No pie charts, no dual axes, no six-panel dashboards. At most 3 metrics side by side. Few
   grid lines and legends; label directly next to the data.
 - Several numbers about one concept live in the same visual space; only the values change.
@@ -244,15 +195,7 @@ into scenes by sentence. The rewriting rules above do not apply.
 
 ## 9. Explainer shot types
 
-Use the explainer family in `shot-types.md` (`question-card`, `big-number`, `term-card`,
-`analogy-map`, `flowchart`, `structure-reveal`, `cause-chain`, `timeline`,
-`compare-columns`, `data-chart`, `formula-breakdown`, `zoom-detail`, `myth-fix`,
-`numbered-list`, `breather-card`, `summary-card`).
-
-- At least three different layouts across the film (centred, left/right split, top/bottom,
-  full-width band, triptych); adjacent scenes never share a layout.
-- Portrait: turn left/right splits and triptychs into vertical stacks; never copy the
-  landscape split.
+Use the explainer family in `shot-types.md` (its layout rule holds for every family).
 
 ---
 
@@ -272,4 +215,4 @@ Use the explainer family in `shot-types.md` (`question-card`, `big-number`, `ter
 | No climax | every scene has the same action strength | make the scene that states the thesis or key mechanism the biggest action of the film (the whole diagram inks, the structure opens, the formula produces the result); slow down the scene before it |
 | Flat rhythm | every scene has the same information load and action | add a breather; concentrate information in the climax scene; slow the scene before it |
 | The end does not land | the last scene still adds new content | the last scene only calls back and states the thesis in one line |
-| Too long | narration estimated by written reading speed | recompute with the contract's rate and padding; cut words, do not speed up |
+| Too long | narration estimated by written reading speed | plan with the contract's measured rate; `check.py --storyboard` estimates with the film's voice; cut words, do not speed up |

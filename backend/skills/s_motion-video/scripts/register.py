@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
-"""register.py: list a video project as a Pollinate work, under its film's title.
+"""register.py: where a new film goes, and list a video project as a Pollinate work, under its film's title.
 
+  register.py --new <slug> [--in-project <P>]   a new film's folder, made and printed (INSTRUCTIONS section 0)
   register.py --project P                       at the brief (INSTRUCTIONS section 2), or at delivery if it was not
   register.py --project P --derived-from OLD    a new cut made from an earlier film (derive.py)
+
+A film is a Pollinate work, so a new one goes where Pollinate puts a new work: under the person's project
+(Projects/<P>/assets/<slug>/) when the film belongs to one, else Knowledge/Pollinate/<yyyy-mm-dd>-<slug>/, in the
+workspace Pollinate's work.py uses (SWARM_WORKSPACE, then SWARMWS, then $SWARM_DATA_DIR/SwarmWS, then
+~/.swarm-ai/SwarmWS). --new makes that folder (refusing an unknown project, a slug that is not one folder name, and a
+folder that already holds files) and prints its path, nothing else, on stdout. A film made before this rule (under
+Services/motion-video/projects/) stays where it is: every script takes its folder with --project, wherever it is.
 
 Pollinate's own work.py writes work.json and the registry (`work.py adopt --kind video`); this script only finds
 work.py and gives it the title, so the film is listed under its title instead of its folder name.
@@ -20,10 +28,11 @@ Where work.py is looked for, in order (the first that exists is run; nothing fro
 None found: exit 2 with one line naming the places.
 
 Running it again on a registered project (one with a work.json) says so and changes nothing (exit 0).
-Exit codes: 0 registered (or already registered), work.py adopt's own when it refuses (2, with its reason), 2 when
-work.py or the title cannot be found.
+Exit codes: 0 registered (or already registered, or --new made the folder), work.py adopt's own when it refuses (2,
+with its reason), 2 when work.py or the title cannot be found, or --new cannot make the folder.
 """
 import argparse
+import datetime
 import json
 import os
 import re
@@ -36,6 +45,48 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(HERE)
 WORK_PY = ("s_pollinate", "scripts", "work.py")
 ADOPT_TIMEOUT_S = 300
+# one folder name: letters (any script), digits, '-' and '_', not starting with '.', '-' or '_'; no separator
+NAME = re.compile(r"[^\W_][\w.-]{0,79}\Z")
+
+
+class NewFolderError(Exception):
+    """--new cannot make the folder"""
+
+
+def workspace():
+    """the SwarmWS root, resolved as Pollinate's work.py resolves it"""
+    for var in ("SWARM_WORKSPACE", "SWARMWS"):
+        value = os.environ.get(var, "").strip()
+        if value:
+            return os.path.expanduser(value)
+    return os.path.join(os.environ.get("SWARM_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".swarm-ai"),
+                        "SwarmWS")
+
+
+def new_folder(slug, project=None, date=None):
+    """make a new film's folder where Pollinate puts a new work, and return its path"""
+    if not NAME.match(slug or "") or ".." in slug:
+        raise NewFolderError(f"--new {slug!r}: a slug is one folder name (letters, digits, - and _), e.g. ai-coding-30s")
+    ws = workspace()
+    if project is not None:
+        if not NAME.match(project) or ".." in project:
+            raise NewFolderError(f"--in-project {project!r} is not a project name")
+        base = os.path.join(ws, "Projects", project)
+        if not os.path.isdir(base):
+            raise NewFolderError(f"no project {project} in {os.path.join(ws, 'Projects')}: name one that exists, or "
+                                 "leave --in-project out for a film that belongs to no project")
+        folder = os.path.join(base, "assets", slug)
+    else:
+        day = date or datetime.date.today().isoformat()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+            raise NewFolderError(f"--date {day!r}: yyyy-mm-dd")
+        folder = os.path.join(ws, "Knowledge", "Pollinate", f"{day}-{slug}")
+    if os.path.isdir(folder) and os.listdir(folder):
+        raise NewFolderError(f"{folder} already holds files: pick another slug (or work on that film with --project)")
+    if os.path.exists(folder) and not os.path.isdir(folder):
+        raise NewFolderError(f"{folder} exists and is not a folder")
+    os.makedirs(folder, exist_ok=True)
+    return folder
 
 
 def _is_backend(d):
@@ -127,12 +178,27 @@ def python_argv():
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Register a video project as a Pollinate work under its film's title "
                                              "(runs Pollinate's work.py adopt --kind video).")
-    ap.add_argument("--project", required=True, help="the video project folder")
+    ap.add_argument("--project", help="the video project folder")
     ap.add_argument("--derived-from", dest="derived_from", help="the earlier film's project this cut was made from")
+    ap.add_argument("--new", metavar="SLUG", help="make a new film's folder where Pollinate puts a new work; print it")
+    ap.add_argument("--in-project", dest="in_project", metavar="P",
+                    help="with --new: the film belongs to the person's project P (Projects/<P>/assets/<slug>/)")
+    ap.add_argument("--date", help="with --new and no project: the folder's date, yyyy-mm-dd (default today)")
     a = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):   # CJK titles must print on any console
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+    if a.new is not None:
+        if a.project:
+            ap.error("--new makes a new film's folder; --project registers an existing one: use one of them")
+        try:
+            print(new_folder(a.new, a.in_project, a.date))
+        except (NewFolderError, OSError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        return 0
+    if not a.project:
+        ap.error("--project (register a film) or --new (a new film's folder) is required")
     project = os.path.abspath(a.project)
     if not os.path.isdir(project):
         print(f"error: project folder not found: {project}", file=sys.stderr)

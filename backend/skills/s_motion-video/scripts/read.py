@@ -8,11 +8,17 @@ is opened. Three stages, at the step INSTRUCTIONS.md names:
   read.py --stage choose                                        intake: the method, mode and style tables
   read.py --stage make --seconds 30 --method principle --mode explainer --style exec-brief [--scenes 7] [--images]
                                                                 brief to scenes: everything the film is made with
-  read.py --stage review                                        review: the craft rubric
+  read.py --stage review [--method principle]                   review: the craft rubric (and, with --method, the
+                                                                genre's symptoms and fixes; without it both genres')
   add --list to print the sections and their sizes instead of their text
 
 --scenes N > 6 adds the brief for parallel scene writers; --images (the film uses AI-generated images) adds the
-image sections. A film of a minute or more reads the full references instead (INSTRUCTIONS.md, the table).
+image sections. The style's CSS is printed as a digest (its tokens and classes): the page links the whole file, and
+the style's .md says how its blocks are used. A film of a minute or more reads the full references instead
+(INSTRUCTIONS.md, the table).
+
+What a short film reads states every rule it needs once: the genre-neutral rules live in director.md, a genre's own
+in its playbook, and the parts only a longer film needs sit in sections of their own ("A minute or more").
 
 READING_MAP below classifies every section of every reference INSTRUCTIONS.md routes to (tests/test_reading_path.py
 fails on a section it does not name): who reads it, or why a short film does not. A section a short film skips is
@@ -36,16 +42,20 @@ SHORT_FILM_S = 60          # a film shorter than this takes this path; a longer 
 #   genre:<explainer|ad> the film's genre (its method's group)    method:*   the chosen method (### `<id>` - ...)
 #   mode:*               the chosen mode (## `<id>` - ...)        style:*    the chosen style's files
 #   review               the review step                          scenes>6   more than 6 scenes (parallel writers)
+#   review:<genre>       the review step of a film of that genre (its symptoms and fixes)
 #   images               the film uses AI-generated images
+#   style:digest         the style's CSS, as a digest of its tokens and classes (css_digest)
 # and why a short film never reads one:
 #   new-style            only to make a new style (stylegen.md, the style-file contract)
 #   revision             only on a revision turn (INSTRUCTIONS.md § Revision turns)
+#   long                 only a film of a minute or more (its section says so: "A minute or more")
 # A heading not named is covered by its nearest named ancestor ("*" = the whole file).
 READING_MAP = {
     "references/project-contract.md": {"*": "all"},
     "references/director.md": {"*": "all", "14. Revisions": "revision"},
-    "references/explainer-playbook.md": {"*": "genre:explainer"},
-    "references/ad-playbook.md": {"*": "genre:ad"},
+    "references/explainer-playbook.md": {"*": "genre:explainer", "A minute or more": "long",
+                                         "10. Symptoms and fixes": "review:explainer"},
+    "references/ad-playbook.md": {"*": "genre:ad", "A minute or more": "long", "10. Symptoms and fixes": "review:ad"},
     "references/writing-methods.md": {"(intro)": "choose", "Explainer methods": "method:*", "Ad methods": "method:*"},
     "references/production-modes.md": {"(intro)": "choose", "Rules shared by all modes": "all",
                                        "Optional AI-generated images (local assets only)": "images", "*": "mode:*"},
@@ -54,7 +64,7 @@ READING_MAP = {
     # unported one is a new style (stylegen.md)
     "references/styles/INDEX.md": {"*": "choose", "Catalog (50)": "new-style", "Style contract": "new-style"},
     "references/styles/<style>.md": {"*": "style:*", "Image-gen guidance": "images"},
-    "references/styles/<style>.css": {"*": "style:*"},
+    "references/styles/<style>.css": {"*": "style:digest"},
     "references/scene-contract.md": {"*": "all"},
     "templates/scene.html": {"*": "all"},
     "templates/film.json": {"*": "all"},
@@ -62,7 +72,7 @@ READING_MAP = {
     "references/craft-rubric.md": {"*": "review"},
     "references/stylegen.md": {"*": "new-style"},
 }
-SKIP_REASONS = {"new-style", "revision"}
+SKIP_REASONS = {"new-style", "revision", "long"}
 # reading order inside each stage
 ORDER = {
     "choose": ["references/writing-methods.md", "references/production-modes.md", "references/styles/INDEX.md"],
@@ -71,7 +81,7 @@ ORDER = {
              "references/shot-types.md", "references/styles/<style>.md", "references/styles/<style>.css",
              "references/scene-contract.md", "templates/scene.html", "templates/film.json",
              "templates/scene-writer-brief.md"],
-    "review": ["references/craft-rubric.md"],
+    "review": ["references/craft-rubric.md", "references/explainer-playbook.md", "references/ad-playbook.md"],
 }
 HEADING = re.compile(r"(#{1,6})\s+(.+?)\s*#*\s*$")
 ID_HEADING = re.compile(r"`([a-z0-9-]+)`")
@@ -143,7 +153,7 @@ def resolve(when, name, choice):
         m = ID_HEADING.search(name)
         return bool(m) and m.group(1) == choice[kind]
     if kind == "style":
-        return True          # the style files are chosen by their name
+        return True          # the style files are chosen by their name (style:digest: printed as a digest)
     if when == "scenes>6":
         return choice["scenes"] > 6
     if when == "images":
@@ -173,6 +183,8 @@ def styles():
 
 def reads(stage, when, name, choice):
     """does this stage read a section classified `when`?"""
+    if stage == "review" and str(when).startswith("review:"):
+        return choice is None or choice.get("genre") == when.split(":", 1)[1]
     if stage in ("choose", "review"):
         return when == stage
     return resolve(when, name, choice)
@@ -188,7 +200,7 @@ def path(stage, choice=None):
     sub-sections, except those the map skips, which are cut out of its text."""
     out = []
     for key in ORDER[stage]:
-        rel = key.replace("<style>", choice["style"]) if choice else key
+        rel = key.replace("<style>", choice["style"]) if choice and "<style>" in key else key
         if "<style>" in rel:
             continue
         text = read(rel)
@@ -204,8 +216,78 @@ def path(stage, choice=None):
                 body += text[at:s[2]]
                 at = s[3]
             body += text[at:sec[3]]
+            if stage == "make" and when_of(key, secs, i) == "style:digest":
+                body = css_digest(body, rel)
             out.append({"file": rel, "section": sec[1], "text": body})
     return out
+
+
+def _block_end(text, i):
+    """index just past the '}' closing the block whose '{' is at text[i]"""
+    depth = 0
+    while i < len(text):
+        if text.startswith("/*", i):
+            i = text.find("*/", i + 2)
+            i = len(text) if i < 0 else i + 2
+            continue
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return len(text)
+
+
+def css_digest(text, rel):
+    """the tokens and classes of a style's CSS, without the rules' bodies: the custom properties of :root with their
+    values, what portrait changes, and every selector grouped under the file's own section comments (with a rule's
+    first comment). The page links the whole file; the digest is what a scene needs to use it."""
+    def squash(s):
+        return " ".join(s.split())
+    out = [f"/* digest of {rel}: its tokens and classes. The page links the whole file; open it only to change or "
+           "extend a class. */"]
+    groups, label, i, n = [], None, 0, len(text)
+    while i < n:
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            note = squash(text[i + 2:j - 2])
+            if len(note) <= 60 and "\n" not in text[i:j].strip():
+                label = note
+            i = j
+            continue
+        if text[i].isspace():
+            i += 1
+            continue
+        brace = text.find("{", i)
+        if brace < 0:
+            break
+        head, end = squash(text[i:brace]), _block_end(text, brace)
+        body = text[brace + 1:end - 1]
+        if head.startswith("@font-face"):
+            pass
+        elif head.startswith(":root"):
+            toks = re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", re.sub(r"/\*.*?\*/", "", body, flags=re.S))
+            out.append("tokens: " + "; ".join(f"{k}: {squash(v)}" for k, v in toks))
+        elif head.startswith("@media"):
+            names = sorted(set(re.findall(r"(--[\w-]+)\s*:", body)))
+            sels = [squash(s) for s in re.findall(r"([^{}]+)\{", re.sub(r"/\*.*?\*/", "", body, flags=re.S))
+                    if not s.strip().startswith(":root")]
+            out.append(f"{head}: changes {', '.join(names + sels)}")
+        else:
+            note = re.match(r"\s*/\*(.*?)\*/", body, re.S)
+            item = head + (f" ({squash(note.group(1))})" if note else "")
+            if groups and groups[-1][0] == label:
+                if item not in groups[-1][1]:
+                    groups[-1][1].append(item)
+            else:
+                groups.append((label, [item]))
+        i = end
+    for lab, items in groups:
+        out.append((f"{lab}: " if lab else "") + ", ".join(items))
+    return "\n".join(out) + "\n"
 
 
 def choice_from(a):
@@ -224,7 +306,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Print the reading path of a film under a minute, section by section.")
     ap.add_argument("--stage", required=True, choices=("choose", "make", "review"))
     ap.add_argument("--seconds", type=float, help="the film's planned length (make stage)")
-    ap.add_argument("--method", help="writing method id (make stage)")
+    ap.add_argument("--method", help="writing method id (make stage; review stage: picks the genre's symptoms)")
     ap.add_argument("--mode", default="explainer", help="production mode id (default explainer)")
     ap.add_argument("--style", help="style id (make stage)")
     ap.add_argument("--scenes", type=int, help="planned number of scenes (more than 6 adds the scene-writer brief)")
@@ -235,6 +317,11 @@ def main(argv=None):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     choice = None
+    if a.stage == "review" and a.method:
+        if a.method not in methods():
+            print(f"error: --method {a.method!r}: one of {', '.join(methods())}", file=sys.stderr)
+            return 2
+        choice = {"genre": methods()[a.method]}
     if a.stage == "make":
         if a.seconds is None or not a.method or not a.style:
             ap.error("--stage make needs --seconds, --method and --style (and --mode unless it is explainer)")

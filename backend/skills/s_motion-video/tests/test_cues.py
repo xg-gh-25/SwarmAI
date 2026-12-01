@@ -223,7 +223,10 @@ def test_scene_data_gets_the_table_only_for_a_scene_with_cues(tmp_path):
 def test_scene_data_estimates_before_any_voice(tmp_path):
     root = cue_project(tmp_path, [{"id": "num", "at": "number"}], voiced=False)
     data = R.scene_data(root, R.load_storyboard(root), 0, warn=lambda m: None)
-    assert data["cues"] == {"num": round(2 / 2.6, 3)} and data["cuesEstimated"] is True   # 2 words at 2.6 words/s
+    sb = R.load_storyboard(root)
+    m = C.SPEECH.model_of(sb)            # the storyboard's voice (not measured: its language's default voice)
+    assert data["cues"] == {"num": m.at("alpha line number 1", len("alpha line "))} and data["cuesEstimated"] is True
+    assert 0.3 < data["cues"]["num"] < 1.2                                   # two words in
 
 
 def test_stale_cue_table_names_tts(tmp_path):

@@ -1,7 +1,9 @@
 # Project contract (the files every script and every doc agree on)
 
-One video = one project directory. Default location:
-`${SWARM_WORKSPACE:-$HOME/.swarm-ai/SwarmWS}/Services/motion-video/projects/<yyyy-mm-dd>-<slug>/`.
+One video = one project directory, a Pollinate work: a new one goes where Pollinate puts a new work, in the workspace
+(`${SWARM_WORKSPACE:-$HOME/.swarm-ai/SwarmWS}`): `Projects/<P>/assets/<slug>/` for a film of the person's project P,
+else `Knowledge/Pollinate/<yyyy-mm-dd>-<slug>/` (`scripts/register.py --new <slug> [--in-project <P>]` makes it and
+prints its path). Films made earlier under `Services/motion-video/projects/` stay there.
 Every script takes `--project <dir>` and reads/writes only inside it.
 
 ```
@@ -43,7 +45,7 @@ Every script takes `--project <dir>` and reads/writes only inside it.
   "voice": {"name": "zh-CN-YunxiNeural", "rate": "+0%"},   // optional "engine": "edge" | "polly" (tts.py writes it)
   "bgm": {"mood": "calm", "volume": 0.32, "seed": 7},            // or null for no music
   "captions": true,
-  "target_seconds": 75,             // optional; planned length (warn +10 %, fail +20 %)
+  "target_seconds": 75,             // optional; planned length: the target band is +/-10 % (fail over +20 %)
   "scenes": [
     {
       "id": "S01",
@@ -55,7 +57,8 @@ Every script takes `--project <dir>` and reads/writes only inside it.
         {"id": "again", "at": "声音", "nth": 2}                     // nth: which occurrence, when it repeats
       ],
       "shot_type": "one of references/shot-types.md",
-      "duration": null,             // seconds; written by tts.py = max(voice + 0.4, 2.0); scenes without narration set it by hand
+      "duration": 5.733,            // seconds; written by tts.py = max(voice + 0.4, 2.0): leave it out before voicing;
+                                    // a scene without narration sets it by hand
       "sfx": [{"name": "whoosh", "at": 1.2}],   // at most 2 per scene, 8 per film
       "transition": "cut",          // cut | fade (fade = 0.4 s crossfade into the NEXT scene, total length unchanged)
       "hero": false                 // optional; the signature scene, music lift snaps to it
@@ -66,7 +69,11 @@ Every script takes `--project <dir>` and reads/writes only inside it.
 
 Rules:
 - Scene ids are `S01`, `S02`, ... in play order; file names follow the id.
-- `duration` is decided by the measured voice, never by the writer. `tts.py` writes it back.
+- `duration` is decided by the measured voice, never by the writer. `tts.py` writes it back; before that it may be
+  absent (or null). From `film.py` on every scene needs one.
+- The film's length is the sum of the scenes' frame-rounded durations (pads and hand-set holds included; a fade
+  changes nothing); `tts.py` and `check.py` report it with the same line (`scripts/length.py`): outside the target
+  band (target_seconds +/-10 %) warns, more than +20 % fails.
 - All times inside a scene are seconds from that scene's start.
 - Cue points are data, in the scene's `cues`, never parsed out of `visual`. Each cue's `at` is resolved ONCE, by
   `tts.py`, from its own alignment of the voice to the narration (scripts/cues.py, the one resolver; `check.py`
@@ -77,7 +84,12 @@ Rules:
   error. A scene without `cues` (a film made before them) keeps `MV.cue("keyword")`, the first spoken match.
 - Fixed numbers (single source; docs must not restate different ones):
   - padding after the voice: 0.4 s; minimum scene: 2.0 s
-  - narration estimate before TTS: zh 4.5 chars/s; en about 2.6 words/s (estimate only; TTS is the truth)
+  - narration estimate before TTS: the measured speaking rate of the storyboard's voice (`scripts/speech.py`, from
+    real voicings in `data/voice-rates.json`, `scripts/calibrate.py` measures a voice): commas and sentence breaks
+    are pauses, digits are read as words, acronyms letter by letter. The default voices speak about 4 Chinese chars
+    or 3 English words per second, pauses included. A voice nobody measured is estimated with its language's default
+    voice and a wider error. Before voicing, the film's length is a range (the estimate's measured error) that must
+    lie inside the target band. Estimate only; TTS is the truth
   - elements appear about 0.1 s before their cue is spoken; last motion settles 0.3 s before scene end
   - every move lasts at least 0.25 s; the whole frame is never fully still for more than 2 s (except end-card hold).
     Still means nothing moves as fast as a viewer sees: `defects.py` flags 2.5 s in which no part of the frame moves
@@ -87,11 +99,11 @@ Rules:
     to the 12 s cap; content near the push origin barely moves, so a sparse centred scene needs its own drift
   - key text hold: every text block the timeline reveals (not captions, not dimmed text) stays readable at least
     `CJK chars / 4.5 + other chars / 15 + 1.5` s before the scene ends (spaces and punctuation do not count), and
-    no new text block lands in the last 1.2 s of a scene (`check.py` fails the scene; `check.py --storyboard` warns
-    on a cue whose `show` text, landing about 0.5 s after the cue starts, would hold too briefly: with the times
-    `tts.py` resolved, or before any voice with the narration estimate above, reported as estimated, so the
-    narration is fixed before it is voiced; the target length is checked on the same estimate, with the narration a late cue must get after it
-    (when nothing else holds its text) counted into its scene, the length the film has once every cue holds)
+    no new text block lands in the last 1.2 s of a scene (`check.py` fails the scene, measured to the millisecond: a
+    reveal `FL.at` clamps onto the boundary passes; `check.py --storyboard` warns on a cue whose `show` text, landing
+    about 0.5 s after the cue starts, would hold too briefly, before any voice from the narration estimate, and
+    counts the narration a late cue must get when nothing else holds its text into the length it checks).
+    These are reading speeds: they never take a voice's speaking rate
   - camera push (film layer, `film.json` `push` or a scene's `FL.setup` option): `true` (the default) grows the
     camera scale at a constant speed, 1.03 over 6 s, the same in every scene; a number is the scale at the scene end
     (slower the longer the scene); either way at most 1.05 at the scene end

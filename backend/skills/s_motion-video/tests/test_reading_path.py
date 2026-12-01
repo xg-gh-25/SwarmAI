@@ -13,9 +13,10 @@ from mv_fixtures import SKILL
 
 import read as RD  # noqa: E402  (mv_fixtures puts scripts/ on the path)
 
-READS = {"all", "choose", "review", "scenes>6", "images", "genre:explainer", "genre:ad", "method:*", "mode:*",
-         "style:*"}
-NEVER_SHORT = RD.SKIP_REASONS          # a new style, a revision turn
+READS = {"all", "choose", "review", "review:explainer", "review:ad", "scenes>6", "images", "genre:explainer",
+         "genre:ad", "method:*", "mode:*", "style:*", "style:digest"}
+NEVER_SHORT = RD.SKIP_REASONS          # a new style, a revision turn, a film of a minute or more
+MAKE_BUDGET_KB = {"explainer": 106.0, "ad": 109.0}    # a ratchet: lower it when the path shrinks, never raise it
 
 
 def text(rel):
@@ -76,6 +77,13 @@ def test_every_reference_section_is_classified():
         assert s in how, f"style {s} is not named in INDEX.md § How to choose"
     # a revision turn reads what the short path skips for it
     assert "director.md` § 14" in section(text("INSTRUCTIONS.md"), "Revision turns")
+    # what only a longer film reads is a section of its own, named so
+    for key, rel in map_files():
+        body = text(rel)
+        secs = [s for s in RD.sections(body, markdown=rel.endswith(".md")) if s[2] < s[3]]
+        for i, sec in enumerate(secs):
+            if RD.when_of(key, secs, i) == "long":
+                assert sec[1] == "A minute or more" or "A minute or more" in RD.ancestors(secs, i), (rel, sec[1])
 
 
 def choice(**kw):
@@ -102,6 +110,18 @@ def test_short_path_for_a_30s_explainer_is_short():
               "references/scene-contract.md", "templates/scene.html", "templates/film.json", "references/craft-rubric.md"]
     before = sum(len(text(r).encode("utf-8")) for r in routed)
     assert size(units) <= 0.6 * before, (size(units), before)
+    for c in (choice(), choice(genre="ad", method="product", mode="feed-ad", style="dark-keynote")):
+        make = size(RD.path("make", c)) / 1000
+        assert make <= MAKE_BUDGET_KB[c["genre"]], (c["method"], make)
+    # the style's CSS is a digest: its tokens and classes, never the rules' bodies
+    css = next(u["text"] for u in RD.path("make", choice()) if u["file"].endswith(".css"))
+    assert "{" not in css and "tokens: --u:" in css and ".eb-statement" in css and "statements:" in css
+    assert len(css) < 0.4 * len(text("references/styles/exec-brief.css"))
+    # a longer film's planning row and an explainer's review table are not on the make path
+    joined_make = "\n".join(u["text"] for u in RD.path("make", choice()))
+    assert "| 3 min |" not in joined_make and "## 10. Symptoms and fixes" not in joined_make
+    review = "\n".join(u["text"] for u in RD.path("review", {"genre": "explainer"}))
+    assert "## 10. Symptoms and fixes" in review and "Logo or company intro opens" not in review
     joined = "\n".join(u["text"] for u in units)
     assert "### `principle` - Mechanism explainer" in joined and "## `explainer` - Code-animation explainer" in joined
     for other in ("### `science`", "### `product`", "## `product-intro`", "## `meeting-share`", "# Ad playbook",
@@ -126,10 +146,27 @@ def test_short_path_reads_the_rules_a_short_film_needs():
                      "every move lasts at least 0.25 s", "never fully still", "safe area", "caption band",
                      "Full-width punctuation in Chinese text", "Approximate numbers stay approximate",
                      "Banned words", "-14 LUFS", "One accent", "The last clause of a scene introduces no new",
-                     "at most 1.05", "fromTo` or `set` only", "Hook", "deletion test".capitalize()):
+                     "at most 1.05", "fromTo` or `set` only", "Hook", "deletion test".capitalize(),
+                     # rules each kept once when the playbooks stopped repeating director.md
+                     "Banned openings", "on mute", "never repeats the full", "Ad line", "Prices: final price biggest",
+                     "At least one key reveal sits in the second half", "ghost (about 20% opacity)",
+                     "A key number lands when it is spoken", "Thesis or promise by scene 2", "Reference works",
+                     "No superlatives", "Offers and guarantees", "At most one number per sentence",
+                     "at most one or two per\n  scene", "Portrait ads run", "New text appears no later than about 3 s",
+                     "measured speaking rate", "target band", "Every clause names one visual element",
+                     "| Audience |", "Benefit over feature"):
             assert rule in joined, (c["method"], rule)
         playbook = "# Explainer playbook" if c["genre"] == "explainer" else "# Ad playbook"
         assert playbook in joined
+        genre_only = (("| Gap |", "| Spine |", "Verbatim mode", "Data graphics", "| Concept |") if c["genre"] == "explainer"
+                      else ("| Promise |", "| Product's role |", "rhythm pattern", "**One action only**",
+                            "支持 65W 快充", "Full-screen impacts"))
+        for rule in genre_only:
+            assert rule in joined, (c["method"], rule)
+        # one copy: a rule stated in director.md is not stated again in the playbook it reads
+        for once in ("hold >= Chinese chars / 4.5", "Hello everyone", "赋能 (empower)", "| 0.1-0.3 s |",
+                     "The picture grows with the narration", "最 (most)"):
+            assert joined.count(once) <= 1, (c["method"], once)
 
 
 def test_instructions_route_short_films_to_read_py():

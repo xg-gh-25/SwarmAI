@@ -15,7 +15,11 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
 
 import check  # noqa: E402
+import length as LEN  # noqa: E402
 import render  # noqa: E402
+
+VOICE = "zh-CN-YunxiNeural"          # the voice base_storyboard names: its measured rate makes the estimates
+M = check.SPEECH.model(VOICE, "zh-CN")
 
 KEY = "达标率 85%"          # 3 CJK + 2 other ('%' is punctuation): 3/4.5 + 2/15 + 1.5 = 2.30 s
 KEY_NEED = 3 / 4.5 + 2 / 15 + 1.5
@@ -124,9 +128,10 @@ VOICED = words([("今天", 0.2), ("我们", 0.8), ("看", 1.4), ("达标", 3.6),
 def test_check_has_no_text_cue_parser():
     """the storyboard cue is data: no regex reads `'label' <- cue` arrows back out of the visual, and check.py does
     not search the narration itself (scripts/cues.py is the one resolver)"""
-    for gone in ("parse_cues", "spoken_start", "CUE_ARROW", "QUOTED", "CUE_STOP", "CUE_NORM", "cue_norm"):
+    for gone in ("parse_cues", "spoken_start", "CUE_ARROW", "QUOTED", "CUE_STOP", "CUE_NORM", "cue_norm",
+                 "speech_estimate", "ZH_CHARS_PER_S"):
         assert not hasattr(check, gone), gone
-    assert check.speech_estimate is check.CUES.speech_estimate
+    assert check.SPEECH is check.CUES.SPEECH        # one speaking-time model, shared with the cue estimates
 
 
 def test_storyboard_late_cue_warns_with_resolved_times(tmp_path, capsys):
@@ -147,9 +152,10 @@ def test_storyboard_late_cue_warns_with_resolved_times(tmp_path, capsys):
 
 
 def test_storyboard_before_voice_estimates_and_says_so(tmp_path, capsys):
-    """no voice yet: the cue's start and the scene length are estimated from the narration at 4.5 chars/s, so the
-    narration can be fixed before anything is voiced; a missing duration is not a failure in this mode"""
-    narration = "今天我们先看一下整体的情况，最后才说达标率"            # 达标 at char 17: 17 / 4.5 = 3.78 s
+    """no voice yet: the cue's start and the scene length are estimated from the narration with the measured rate of
+    the storyboard's voice, so the narration can be fixed before anything is voiced; a missing duration is not a
+    failure in this mode"""
+    narration = "今天我们先看一下整体的情况，最后才说达标率"
     cues = [{"id": "rate", "at": "达标率", "show": "达标率 85%"}, {"id": "head", "at": "今天"}]
     proj = make_storyboard(tmp_path, cues, None, duration=None, narration=narration)
     assert check.main(["--project", str(proj), "--storyboard"]) == 0
@@ -157,9 +163,11 @@ def test_storyboard_before_voice_estimates_and_says_so(tmp_path, capsys):
     assert not [x for x in rep["storyboard"] if x["level"] == "fail"]
     warns = [x for x in rep["storyboard"] if x["level"] == "warn" and "cue 'rate'" in x["msg"]]
     assert len(warns) == 1 and warns[0]["estimated"] is True
-    d = round(max(check.speech_estimate(narration, "zh-CN") + check.VOICE_PAD, check.MIN_SCENE), 2)
+    d = LEN.scene_duration(M.seconds(narration), 30)
+    start = M.at(narration, narration.index("达标率"))
     msg = warns[0]["msg"]
-    assert "starts at 3.78s (estimated: no voice yet, 4.5 chars/s" in msg and f"({d:.2f}s, estimated)" in msg
+    assert f"starts at {start:.2f}s (estimated: no voice yet, {VOICE}'s rate measured" in msg
+    assert f"({d:.2f}s, estimated)" in msg
     assert rep["cues"] == {"checked": 1, "late": 1, "estimated": 1, "no_show": 1, "unresolved": 0}
     assert any(x["level"] == "info" and "duration not set yet: estimated" in x["msg"] for x in rep["storyboard"])
     # the same narration with the key fact said first passes before voicing
@@ -171,14 +179,16 @@ def test_storyboard_before_voice_estimates_and_says_so(tmp_path, capsys):
 
 
 def test_storyboard_target_length_runs_on_the_estimate(tmp_path):
-    proj = make_storyboard(tmp_path, None, None, duration=None, narration="一" * 45)    # 10 s + 0.4 s
+    narration = "一" * 70
+    proj = make_storyboard(tmp_path, None, None, duration=None, narration=narration)
     sb = json.loads((proj / "storyboard.json").read_text(encoding="utf-8"))
     sb["target_seconds"] = 8
     (proj / "storyboard.json").write_text(json.dumps(sb, ensure_ascii=False), encoding="utf-8")
     assert check.main(["--project", str(proj), "--storyboard"]) == 1
     rep = json.load(open(proj / "review" / "check-storyboard.json", encoding="utf-8"))
     fail = [x for x in rep["storyboard"] if x["level"] == "fail"]
-    assert len(fail) == 1 and "film length 10.4s (estimated: 1 scene(s) not voiced yet" in fail[0]["msg"]
+    est = LEN.scene_duration(M.seconds(narration), 30)
+    assert len(fail) == 1 and f"film length about {est:.1f} s (1 of 1 scene(s) estimated before voicing" in fail[0]["msg"]
 
 
 def test_storyboard_estimate_reads_the_narration_as_tts_speaks_it(tmp_path):
@@ -191,7 +201,7 @@ def test_storyboard_estimate_reads_the_narration_as_tts_speaks_it(tmp_path):
         assert check.main(["--project", str(proj), "--storyboard"]) == 0
         rep = json.load(open(proj / "review" / "check-storyboard.json", encoding="utf-8"))
         msgs.append(next(x["msg"] for x in rep["storyboard"] if "duration not set yet" in x["msg"]))
-    assert msgs[0] == msgs[1] and "estimated 4.4s" in msgs[0]
+    assert msgs[0] == msgs[1] and f"estimated {LEN.scene_duration(M.seconds(plain), 30):.1f}s" in msgs[0]
 
 
 def test_storyboard_cue_errors_fail_and_unresolved_are_counted(tmp_path, capsys):
@@ -373,11 +383,11 @@ LATE_CUE = [{"id": "rate", "at": "达标率", "show": KEY}]
 
 
 def plain_length(narration):
-    return max(check.speech_estimate(narration, "zh-CN") + check.VOICE_PAD, check.MIN_SCENE)
+    return LEN.scene_duration(M.seconds(narration), 30)
 
 
-CLOSE = "快不是目的，对才是。"                   # the key line on the first word of a short last scene
-CLOSE_CUE = [{"id": "end", "at": "快不是目的", "show": "对，才是目的"}]
+CLOSE = "快，不是目的。"                         # the key line on the first word of a short last scene
+CLOSE_CUE = [{"id": "end", "at": "快", "show": "对，才是目的"}]
 
 
 def test_storyboard_length_counts_the_hold_late_cues_need(tmp_path):
@@ -388,8 +398,8 @@ def test_storyboard_length_counts_the_hold_late_cues_need(tmp_path):
     rep = storyboard_report(proj)
     warn = [x["msg"] for x in rep["storyboard"] if x["where"] == "storyboard" and x["msg"].startswith("film length")
             and x["level"] in ("warn", "fail")]
-    assert len(warn) == 1 and "narration that 1 scene(s) must get after a late cue" in warn[0], rep["storyboard"]
-    with_holds = float(re.search(r"film length ([\d.]+)s", warn[0]).group(1))
+    assert len(warn) == 1 and "1 scene(s) must get narration after a late cue" in warn[0], rep["storyboard"]
+    with_holds = float(re.search(r"film length (?:about )?([\d.]+) s", warn[0]).group(1))
     assert with_holds > 1.1 * plain * 1.3
 
 
@@ -400,20 +410,19 @@ def test_every_scene_with_a_late_cue_is_checked_and_counted(tmp_path):
     rep = storyboard_report(proj)
     assert sorted(x["where"] for x in rep["storyboard"] if "cue 'end'" in x["msg"]) == ["S01", "S02", "S03"]
     assert rep["cues"]["checked"] == 3 and rep["cues"]["late"] == 3
-    length = next(x["msg"] for x in rep["storyboard"] if x["msg"].startswith("film length"))
-    assert "that 3 scene(s) must get after a late cue" in length
+    length = next(x["msg"] for x in rep["storyboard"] if x["msg"].startswith("film length") and x["level"] != "info")
+    assert "3 scene(s) must get narration after a late cue" in length
 
 
 def test_length_free_fixes_are_not_counted(tmp_path):
     """a late cue that can be named earlier, revealed before its words or shortened adds no length: no failure for a
     film under its target, and the length if it were fixed with narration is only reported"""
-    narration = "云账单这个季度降了四成，我们靠的是三件事"
+    narration = "云账单这个季度降了四成，我们靠的是三件事，每一件都不难做到"
     cues = [{"id": "three", "at": "三件事", "show": "三件事：规格、竞价、分层存储"}]
-    proj = sb_with(tmp_path, [(narration, cues)], target=6)
+    proj = sb_with(tmp_path, [(narration, cues)], target=round(plain_length(narration), 1))
     rep = storyboard_report(proj)
     assert not [x for x in rep["storyboard"] if x["level"] == "fail"], rep["storyboard"]
-    assert not any(x["msg"].startswith(("film length", "narration estimate")) and x["level"] != "info"
-                   for x in rep["storyboard"])
+    assert not any(x["msg"].startswith("film length") and x["level"] != "info" for x in rep["storyboard"])
     assert any(x["level"] == "info" and "if every late cue is fixed by adding narration" in x["msg"]
                for x in rep["storyboard"])
     cue = next(x["msg"] for x in rep["storyboard"] if "cue 'three'" in x["msg"])
@@ -429,12 +438,12 @@ def test_following_the_advice_lands_on_the_estimate(tmp_path):
     cue = next(x["msg"] for x in rep["storyboard"] if "cue 'end'" in x["msg"])
     assert "counted in the film length below" in cue
     n = int(re.search(r"add about (\d+) characters of narration after it", cue).group(1))
-    before = float(re.search(r"film length ([\d.]+)s", next(
-        x["msg"] for x in rep["storyboard"] if x["msg"].startswith("film length"))).group(1))
+    before = float(re.search(r"film length (?:about )?([\d.]+) s", next(
+        x["msg"] for x in rep["storyboard"] if x["msg"].startswith("film length") and x["level"] != "info")).group(1))
     fixed = sb_with(tmp_path, [(CLOSE + "好" * n, CLOSE_CUE)], target=round(plain * 1.3, 1), name="fixed")
     rep2 = storyboard_report(fixed)
     assert not any("cue 'end'" in x["msg"] for x in rep2["storyboard"]), rep2["storyboard"]
-    after = float(re.search(r"film length ([\d.]+)s", next(
+    after = float(re.search(r"film length (?:about )?([\d.]+) s", next(
         x["msg"] for x in rep2["storyboard"] if x["msg"].startswith("film length"))).group(1))
     assert after == before
 
@@ -447,11 +456,13 @@ def test_cue_at_first_word_advice_is_possible(tmp_path):
     rep = storyboard_report(proj)
     msg = next(x["msg"] for x in rep["storyboard"] if "cue 'end'" in x["msg"])
     assert "name it earlier:" not in msg and "naming it earlier cannot help (it already starts on the first word)" in msg
-    speech = check.speech_estimate(narration, "zh-CN")
+    speech, pause, rate = M.seconds(narration), M.trailing_pause(narration), M.units_per_s()[0]
     need = check.required_hold("对，才是目的")[0]
-    n = math.ceil((check.CUE_LAND_S + need - check.VOICE_PAD - speech) * check.ZH_CHARS_PER_S - 1e-9)
-    grown = speech + n / check.ZH_CHARS_PER_S + check.VOICE_PAD
-    assert f"or add about {n} characters of narration after it ({n / 4.5:.1f}s): the scene grows to {grown:.2f}s" in msg
+    land = M.at(narration, 0) + check.CUE_LAND_S          # the first word starts at the voice's measured lead
+    n = math.ceil((land + need - check.VOICE_PAD - speech - pause) * rate - 1e-9)
+    grown = LEN.scene_duration(speech + pause + n / rate, 30)
+    assert f"or add about {check.units(n, 'characters')} of narration after it ({n / rate:.1f}s): the scene grows to " \
+           f"{grown:.2f}s" in msg
     assert "the film to about" in msg and "(target 3s)" in msg
 
 
@@ -461,9 +472,10 @@ def test_movable_cue_names_latest_start(tmp_path):
     msg = next(x["msg"] for x in storyboard_report(proj)["storyboard"] if "cue 'rate'" in x["msg"])
     d = round(plain_length(narration), 2)
     latest = d - KEY_NEED - check.CUE_LAND_S
-    start = check.CUES.estimate({"narration": narration, "cues": LATE_CUE}, "zh-CN")["rate"]
-    k = math.ceil((start - latest) * 4.5 - 1e-9)
-    assert f"name it earlier: its words must start by {latest:.2f}s (now {start:.2f}s, about {k} characters earlier)" in msg
+    start = check.CUES.estimate({"narration": narration, "cues": LATE_CUE}, M)["rate"]
+    k = math.ceil((start - latest) * M.units_per_s()[0] - 1e-9)
+    shown = math.floor(latest * 100 + 1e-6) / 100           # rounded down: starting by it holds
+    assert f"name it earlier: its words must start by {shown:.2f}s (now {start:.2f}s, about {k} characters earlier)" in msg
     assert "cannot help" not in msg and "or add about" in msg
 
 
@@ -497,3 +509,55 @@ def test_halfwidth_punctuation_in_cjk_text_is_flagged(tmp_path):
         {("S01", "narration"), ("S01", "cue 'q' show text"), ("storyboard", "title")}
     assert all("write '？'" in x["msg"] for x in warns if x["where"] == "S01")
     assert any("half-width ':'" in x["msg"] and "write '：'" in x["msg"] for x in warns if x["where"] == "storyboard")
+
+
+# ---------- the hold boundary: FL.at's clamp and check.py agree
+
+def test_reveal_on_the_boundary_passes_within_the_runtimes_millisecond():
+    """the runtime reports when a block is readable rounded to the millisecond, so a reveal FL.at clamps exactly onto
+    the boundary (duration - hold) reads up to 0.5 ms late: it passes; 2 ms late still fails"""
+    need = check.required_hold("ALPHA")[0]                       # 5 other / 15 + 1.5 = 1.8333 s
+    for duration in (3.0, 7.6, 5.2):
+        items, add = collect()
+        on = math.ceil((duration - need) * 1000) / 1000            # what the runtime reports for the clamped reveal
+        check.text_hold_checks("S01", [reveal_tween(on, text="ALPHA")], duration, add)
+        assert items == [], (duration, items)
+        items, add = collect()
+        check.text_hold_checks("S01", [reveal_tween(duration - need + 0.002, text="ALPHA")], duration, add)
+        assert len(items) == 1 and items[0]["level"] == "fail"
+
+
+def test_advised_reveal_time_passes():
+    """'reveal it by X' is rounded down to what it shows, so a reveal at X holds"""
+    for duration, text in ((3.0, "ALPHA"), (7.6, KEY), (5.2, "云账单降了四成")):
+        items, add = collect()
+        check.text_hold_checks("S01", [reveal_tween(duration - 0.5, text=text)], duration, add)
+        x = float(re.search(r"reveal it by ([\d.]+)s", items[0]["msg"]).group(1))
+        items, add = collect()
+        check.text_hold_checks("S01", [reveal_tween(x, text=text)], duration, add)
+        assert items == [], (duration, text, x, items)
+
+
+@pytest.mark.parametrize("duration", [3.0, 7.6])
+def test_browser_reveal_clamped_by_fl_at_passes(pinned_browser, tmp_path, duration, capsys):
+    """a late cue clamped by FL.at(cue, move, text) in a real browser render passes the hold check, with no manual
+    offset: the clamp lands the text exactly on the boundary"""
+    import film
+    from mv_fixtures import PAGE, load_sb, save_sb, write_voice
+    from mv_fixtures import make_project as make_film
+    root = str(tmp_path / "film")
+    make_film(root, n=1, duration=duration)
+    sb = load_sb(root)
+    sb["width"], sb["height"], sb["fps"] = 1920, 1080, 30
+    narration = " ".join(f"w{k}" for k in range(1, 30))           # w20 is spoken at 5.85 s: later than the clamp
+    sb["scenes"][0]["narration"] = narration
+    save_sb(root, sb)
+    write_voice(root, "S01", narration)
+    film.write(root)
+    page = PAGE.format(sid="S01", text="ALPHA", kw="w20").replace('FL.at("w20", 0.5)', 'FL.at("w20", 0.5, "ALPHA")')
+    open(os.path.join(root, "scenes", "S01.html"), "w", encoding="utf-8").write(page)
+    res = render.preview_scenes(root, ["S01"], 1, probe=True, log=lambda m: None)["S01"]
+    at = next(rv["at"] for tw in res["tweens"] for rv in tw.get("reveals", []) if rv["text"] == "ALPHA")
+    assert at == pytest.approx(duration - check.required_hold("ALPHA")[0], abs=0.001)    # clamped onto the boundary
+    assert check.main(["--project", root, "--scene", "S01"]) == 0
+    assert "key text" not in capsys.readouterr().out

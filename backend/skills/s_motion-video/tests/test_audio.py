@@ -153,13 +153,6 @@ def test_sentence_fallback_splits_by_characters():
     assert [x["text"] for x in en] == ["It", "is", "fast"] and en[-1]["end"] == 2.0
 
 
-def test_length_check():
-    assert tts.length_check(21, 20)[0] == "ok"
-    assert tts.length_check(22.5, 20)[0] == "warn"
-    assert tts.length_check(24.5, 20)[0] == "fail"
-    assert tts.length_check(30, None)[0] == "ok"
-
-
 def test_hash_changes_with_voice_rate_and_pronunciation():
     h = tts.tts_hash("a", "a", "v", "+0%")
     assert h == tts.tts_hash("a", "a", "v", "+0%")

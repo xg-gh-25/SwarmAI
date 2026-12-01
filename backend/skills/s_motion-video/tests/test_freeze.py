@@ -117,12 +117,27 @@ CUES = [{"id": "title", "at": "Cloud bill", "show": "Cloud bill -40%"}, {"id": "
         {"id": "stat", "at": "one quarter", "show": "90 days"}]
 
 
-def template_scene(tmp_path, name, seconds, film_json=None):
+SETUP = 'FL.setup(tl, { origin: "50% 45%" });'
+
+
+def push_only_page():
+    """templates/scene.html with every tween of its own taken out: everything is on screen from frame 0, and the only
+    motion is what FL.setup adds (the film layer's camera push)"""
+    html = open(os.path.join(SKILL, "templates", "scene.html"), encoding="utf-8").read()
+    head, rest = html.split(SETUP, 1)
+    page = head + SETUP + "\n  " + rest[rest.index("MV.register(tl);"):]
+    assert "tl.fromTo" not in page and "FL.at" not in page and page.count("FL.setup(") == 1
+    return page
+
+
+def template_scene(tmp_path, name, seconds, film_json=None, page=None):
     """templates/scene.html as the one scene of a 1920x1080 exec-brief film: its reveals land in the first 5 s, the
-    rest of the scene is held by the camera push alone"""
+    rest of the scene is held by the camera push alone (page: another page to render instead)"""
     p = str(tmp_path / name)
     os.makedirs(os.path.join(p, "scenes"))
     shutil.copy(os.path.join(SKILL, "templates", "scene.html"), os.path.join(p, "scenes", "S01.html"))
+    if page is not None:
+        open(os.path.join(p, "scenes", "S01.html"), "w", encoding="utf-8").write(page)
     open(os.path.join(p, "scenes", "shared.css"), "w").write("")
     sb = storyboard([scene("S01", "Cloud bill", NARRATION, seconds)], fps=FPS, width=1920, height=1080)
     sb["scenes"][0]["cues"] = CUES
@@ -146,3 +161,15 @@ def test_browser_template_scene_with_default_push_is_not_frozen(tmp_path):
     for name, cfg in (("off", {"push": False}), ("slow", {"push": 1.005})):
         runs = template_scene(tmp_path, name, 12.0, cfg)["still"]
         assert len(runs) == 1 and runs[0]["from"] < 6.0 and runs[0]["to"] == pytest.approx(12.0, abs=0.25), (name, runs)
+
+
+def test_browser_default_push_alone_is_not_frozen(tmp_path):
+    """the template scene with no motion of its own, only the default push (no film.json: the layer's defaults, push
+    on, no plate drift), at the 12 s cap where the default push is slowest: defects.py finds no freeze; with the push
+    off the same picture is frozen from its first frame to its last"""
+    need_browser()
+    page = push_only_page()
+    assert template_scene(tmp_path, "push", 12.0, page=page)["still"] == []
+    runs = template_scene(tmp_path, "nopush", 12.0, {"push": False}, page=page)["still"]
+    assert len(runs) == 1 and runs[0]["from"] == pytest.approx(0.0, abs=0.1) and \
+        runs[0]["to"] == pytest.approx(12.0, abs=0.25), runs

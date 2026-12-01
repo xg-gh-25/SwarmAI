@@ -125,7 +125,7 @@
   "$defs": {
     "scene": {
       "type": "object",
-      "required": ["id", "title", "narration", "visual", "shot_type", "duration", "transition"],
+      "required": ["id", "title", "narration", "visual", "shot_type", "transition"],
       "additionalProperties": false,
       "patternProperties": {
         "^x-": {}
@@ -198,7 +198,7 @@
         "duration": {
           "type": ["number", "null"],
           "minimum": 2.0,
-          "description": "Seconds. Written by tts.py (measured voice + 0.4, at least 2.0); null until then. Scenes without narration set it by hand."
+          "description": "Seconds. Written by tts.py (measured voice + 0.4, at least 2.0): absent or null before voicing. Scenes without narration set it by hand. Required from film.py on (film.py, check.py without --storyboard, render.py and mix.py stop without it and name tts.py)."
         },
         "sfx": {
           "type": "array",

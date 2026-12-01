@@ -1,0 +1,61 @@
+{
+ "_about": "Films voiced for real with tts.py (edge-tts 7.3.1) on 2026-12-01, never part of data/rate-corpus.json: the held-out check that a storyboard whose pre-voice estimate passes lands in its target band once voiced. Per scene: the narration and the voice seconds tts.py measured (tts.json voice_seconds).",
+ "films": [
+  {
+   "lang": "zh-CN",
+   "voice": "zh-CN-YunxiNeural",
+   "fps": 30,
+   "target_seconds": 30,
+   "scenes": [
+    {
+     "narration": "AI 写代码，比人快了三倍。可上线后的返工，也多了一倍。",
+     "voice_seconds": 5.328
+    },
+    {
+     "narration": "问题出在哪？不在模型，在需求：没人说清楚，要做成什么样。",
+     "voice_seconds": 6.456
+    },
+    {
+     "narration": "所以我们加了一步：先写验收标准，写清楚什么算做完，再让 AI 动手。",
+     "voice_seconds": 6.672
+    },
+    {
+     "narration": "三个月后，返工率从 40% 降到 12%，交付周期缩短一半。",
+     "voice_seconds": 6.288
+    },
+    {
+     "narration": "记住一句话：快不是目的，对才是。",
+     "voice_seconds": 3.552
+    }
+   ]
+  },
+  {
+   "lang": "en-US",
+   "voice": "en-US-AndrewNeural",
+   "fps": 30,
+   "target_seconds": 30,
+   "scenes": [
+    {
+     "narration": "AI now writes our code three times faster. But rework after release doubled.",
+     "voice_seconds": 4.776
+    },
+    {
+     "narration": "The model was not the problem. The request was: nobody said what done looks like.",
+     "voice_seconds": 4.584
+    },
+    {
+     "narration": "So we added one step: write the acceptance test first, then let the AI start.",
+     "voice_seconds": 4.752
+    },
+    {
+     "narration": "Three months later, rework fell from 40% to 12%, and delivery took half the time.",
+     "voice_seconds": 5.688
+    },
+    {
+     "narration": "Fast is not the goal. Right is.",
+     "voice_seconds": 2.448
+    }
+   ]
+  }
+ ]
+}

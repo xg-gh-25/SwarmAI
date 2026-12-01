@@ -3,22 +3,26 @@
 Shared craft for the promotion methods: `product`, `launch`, `feature`, `brand`, `promo`,
 `game-drama`. Each method's own structure is in `writing-methods.md` and wins over this
 file. Workflow, captions and self-review follow the director's manual and the contract.
-Rules written in a style file win over this file. English word counts use chars x 0.58
-(contract speech rates).
+Rules written in a style file win over this file. The genre-neutral rules (the opening timetable, on-screen text and
+its hold, copy, banned words and superlatives, numbers, motion, aspect ratios) are in `director.md`; this file adds
+only what ads need. English word counts use chars x 0.75 (the contract's measured narration rates).
 
 ---
 
 ## 1. Fix one promise first
 
-Answer the ad six questions (audience, pain or desire, promise, product's role, proof,
-action) in `director.md` section 2.
+Answer the six questions in `brief.md` (`director.md` section 2: the promise by scene 2, the deletion test):
 
-- The film is built around the promise, not a feature list. A website is ordered by
-  information; an ad is ordered by emotion. Material may be shuffled, merged or dropped.
-- Value before proof: the promise is said by scene 2 at the latest; features, demos and data
-  after it are its proof.
-- Self-check: delete every proof scene, the rest still says why to buy. Delete the value
-  scenes; if the film still looks complete, it is only a feature tour.
+| Element | Ask yourself |
+|---|---|
+| Audience | Who sees it, and where do they scroll past it? |
+| Pain or desire | What do they already want to fix or to have? |
+| Promise | The one sentence: "use it, and you will ..." (brief: thesis) |
+| Product's role | What does the product do in this story? |
+| Proof | demo, specs, data, reviews, partners. Only from the user or a cited source |
+| Action | The one thing to do after watching |
+
+The film is built around the promise, not a feature list: features, demos and data after it are its proof.
 
 ---
 
@@ -53,26 +57,14 @@ Details are in each method (`writing-methods.md`). An app demo belongs to `produ
   benefit) on one persistent interface; never a single scene.
 - Product UI: prefer the user's screenshots. If you must redraw, draw only the parts
   mentioned, copy the screenshot's layout and colours, and add no feature the product lacks.
-- Music: launches and tech products = tech; consumer goods and promotions = bright; premium
-  brands = calm or none.
-- Voice: launches and tech = formal broadcast or sincere friendly chat; consumer goods and
-  product recommendations = friendly chat; young or funny = comedic; children's products =
-  cartoon.
+- Music and voice by ad type: `director.md` section 13.
 
 ---
 
 ## 4. The first 3 seconds
 
-| Time | Must be true |
-|---|---|
-| Frame 0 | Content is already on screen (background plus one subject); never blank or a flat colour |
-| 0.1-0.3 s | The first motion starts |
-| by 1.5 s | The hook keyword is spoken and appears as big text or in the picture |
-| by 3 s | The viewer knows "what this has to do with me" |
+The opening timetable, banned openings and the muted-feed rule: `director.md` section 5.
 
-- Never open with a logo sting, a company introduction, "Hello everyone" (大家好) or "Today
-  I'd like to introduce" (今天给大家介绍). If the brand must appear early, keep a small logo
-  in a corner.
 - The hook states the result the viewer gets (what they gain, what they skip), not a
   feature name, model number or spec list. Use a number only when it is the stakes
   ("save 40% of your time"), never as a list ("23 upgrades").
@@ -87,32 +79,34 @@ Details are in each method (`writing-methods.md`). An app demo belongs to `produ
   - product spectacle: show the most beautiful shot first
   - offer hook (promotions)
   Do not open every ad with a number.
-- First-scene narration 12-25 Chinese chars (about 7-14 English words). Once the hook
+- First-scene narration 12-25 Chinese chars (about 9-19 English words). Once the hook
   stands, name the product.
-- Feeds are often watched on mute, so the hook must work on screen: the key question or
-  number appears as big text, not only in the captions.
 
 ---
 
 ## 5. Rhythm and density
 
-Budget: narration ~ rate x (length - 0.4 s x scenes), contract rate and padding; land a
-little under the counts below.
+Budget: narration ~ rate x (length - 0.4 s x scenes), with the contract's measured narration rate and padding; the
+counts are the default voices'. Land near them, then `check.py --storyboard` estimates with the film's own voice.
+
+### Under a minute
 
 | Length | Scenes | Narration zh chars | en words | Recommended structure |
 |---|---|---|---|---|
-| 15 s | 2-3 | about 62-64 | about 36 | hook (3-5 s) -> one selling point or hero reveal (6-7 s) -> end card plus action (4-5 s) |
-| 30 s | 3-5 | about 126-130 | about 73-75 | hook -> product reveal -> 1-2 selling points -> proof -> end card |
-| 60 s | 5-8 | about 255-260 | about 148-150 | full storyline: 2-3 selling points, one proof scene, one end card |
+| 15 s | 2-3 | about 55 | about 40 | hook (3-5 s) -> one selling point or hero reveal (6-7 s) -> end card plus action (4-5 s) |
+| 30 s | 3-5 | about 115 | about 85 | hook -> product reveal -> 1-2 selling points -> proof -> end card |
+
+### A minute or more
+
+| Length | Scenes | Narration zh chars | en words | Recommended structure |
+|---|---|---|---|---|
+| 60 s | 5-8 | about 230 | about 170 | full storyline: 2-3 selling points, one proof scene, one end card |
+
+### Every ad
 
 - **15 s carries one selling point.** Hook, three selling points and an action in 15 s is
   only noise.
-- Scene length usually 5-10 s; a short ad's hook may be 3-5 s (unless the style says
-  otherwise). Inside a scene a new event every 1.5-3 s; after an element settles, hold at
-  least 1 s.
-- Before writing, pick one or two reference ads for this category and style; note what to
-  learn (structure, rhythm, shot grammar, colour logic) and what not to take (logos, fonts,
-  specific shots, melodies).
+- Scene lengths and event density: `director.md` section 4.4; reference works: section 2.
 - Set a rhythm pattern for the film before you start, e.g. fast-fast-slow-fast-stop. The
   slowest scene is at least 3x slower than the fastest. The heaviest line of narration is the
   energy peak.
@@ -122,21 +116,19 @@ little under the counts below.
 - **Full-screen impacts** (a full colour block sweeping the frame, a fly-through move, a big
   push) 2-3 per film: one at the hero reveal, one at the end card, at most one more. At
   least 8 s between two of them.
-- Vary the layout between selling points; at least three layouts in the film. The same
-  selling-point structure (push in -> result -> label) may repeat three times to make a
-  rhythm, but with a different subject each time.
+- The same selling-point structure (push in -> result -> label) may repeat three times to make a
+  rhythm, but with a different subject each time (and a different layout: `shot-types.md`).
 
 ---
 
 ## 6. Copy: narration and on-screen text
 
 **Narration**
-- Per scene 15-40 Chinese chars (about 9-23 words); one sentence at most 20 chars (about 12
+- Per scene 15-40 Chinese chars (about 11-30 words); one sentence at most 20 chars (about 15
   words). Between commas keep within one caption line (contract line length).
-- Say "you", start with verbs, say concrete things: "一句话，出一支视频" (one sentence, one
-  video) beats "智能高效的视频创作解决方案" (an intelligent, efficient video creation
-  solution).
-- Translate features into benefits:
+- Say concrete things: "一句话，出一支视频" (one sentence, one video) beats "智能高效的视频创作解决方案" (an
+  intelligent, efficient video creation solution).
+- Translate features into benefits (`director.md` section 12):
 
 | Feature | Benefit |
 |---|---|
@@ -146,26 +138,12 @@ little under the counts below.
 
 - Three selling points in parallel form, rhythm short-short-long; the last one weighs most.
 - Say the brand name at least twice: once at the reveal, once at the end card.
-- No empty words: 赋能 (empower), 一站式 (one-stop), 颠覆 (disrupt), 重新定义 (redefine),
-  极致体验 (ultimate experience), 开启新篇章 (open a new chapter), 无缝衔接 (seamless).
-- No superlatives: 最 (most), 第一 (first), 唯一 (only), 顶级 (top), 首个 (first ever),
-  国家级 (national-level), 100%, unless the user gave a verifiable source. Performance
-  numbers state their test conditions in a small footnote in a corner, never in the caption
-  band.
-- Offers and guarantees ("7 天无理由" 7-day no-reason returns, "限时" limited time) only if
-  the user gave them. Never invent.
+- Banned words, superlatives, invented offers: `director.md` section 12.
 - For more energy, choose a livelier voice; a comedic voice works best with one or two
   interjections per film.
 
-**On-screen text**
-- On-screen text is not the narration. Captions show the whole sentence; the screen shows
-  only selling-point words, numbers, prices and the slogan.
-- At most 8 Chinese chars per line (about 4 English words), at most two lines. Arabic digits;
-  units one size smaller.
-- Appears when spoken (its storyboard cue, `MV.cue(id)`) and stays visible at least Chinese
-  chars / 4.5 + other chars / 15 + 1.5 s.
-- Price: the final price is the biggest text; the original price struck through beside it;
-  the currency sign (¥, $) and decimals one size smaller.
+**On-screen text** shows only selling-point words, numbers, prices and the slogan; its limits (an ad line), hold and
+price layout: `director.md` section 6.
 
 ---
 
@@ -203,17 +181,9 @@ Use the ad family in `shot-types.md`: `hero-reveal`, `detail-push`, `callout`,
 
 ## 9. Aspect ratio and platform
 
-| Ratio | Typical place | Layout |
-|---|---|---|
-| 16:9 | website, video sites, keynote screens, landscape store screens | left/right split allowed (picture 60%, text 40%); caption band at the bottom ~16% |
-| 9:16 | short-video and social feeds | stack vertically; content between 7.5% and 67% of height (top for the platform bar; from ~70% down are captions and platform buttons); like/comment buttons on the lower right, keep ~12% from the right edge; visual centre at 37-40% of height |
-| 1:1 | social feeds, e-commerce main video | side by side only for two small elements, else stack; small usable centre, fewer words |
-| 4:5 | to take a bit more height in a feed | like 1:1 with one more row |
-
-- Design for the chosen ratio from the storyboard on; never build landscape and crop. Size
-  type by the short side; portrait lines hold fewer words, at most 8 chars (4 words).
-- Portrait ads run faster: 15 s = 2-3 scenes, one thing per scene, product or result in the
-  first scene, no warm-up.
+Pick the ratio by where the ad runs: 16:9 for websites, video sites, keynote and landscape store screens; 9:16 for
+short-video and social feeds; 1:1 for social feeds and an e-commerce main video; 4:5 to take a bit more height in a
+feed. The layout of each ratio, and portrait ads running faster: `director.md` section 10.
 
 ---
 

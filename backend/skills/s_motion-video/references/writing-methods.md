@@ -9,7 +9,8 @@ Unsure which to pick: explainer -> `principle` or `science`; ad -> `product`.
 
 Style ids below refer to the skill's style list; if one is not installed, use the closest
 installed style. A user-chosen style always wins; the method's structure stays the same and
-is told with that style's visual means. English word counts use chars x 0.58.
+is told with that style's visual means. English narration word counts use chars x 0.75 (the contract's measured
+narration rates, about 4 Chinese chars or 3 English words per second); on-screen limits count 2 chars as 1 word.
 
 | id | Name | Group | One-line test |
 |---|---|---|---|
@@ -404,8 +405,8 @@ scene.
 - **Flow**: one linking line between sections states the cause or turn; never rely on a
   chapter card alone. Inside a section: phenomenon -> cause -> what it means, or what ->
   who -> when.
-- **Length cap**: narration at most target seconds x rate x 0.9 (zh 2 min about 480 chars,
-  3 min about 720; en about 280 and 420 words). Cut in this order: spoken headings and
+- **Length cap**: narration at most target seconds x rate x 0.9 (the contract's measured rate: zh 2 min about 440
+  chars, 3 min about 660; en about 320 and 490 words). Cut in this order: spoken headings and
   transition words, then the discussion, examples last.
 - Quotes of public figures or public data: verify the original and the source; show source
   and year on screen; if you cannot verify, drop the quote.
@@ -421,7 +422,7 @@ scene.
 
 | Length | Plan | Narration cap |
 |---|---|---|
-| 60 s | title -> 1 scene per section (conclusion only) -> closing line | 240 zh chars / about 140 words |
+| 60 s | title -> 1 scene per section (conclusion only) -> closing line | about 230 zh chars / 170 words |
 | 90 s | title -> 1-2 scenes per section -> closing line | 360 / about 210 |
 | 2 min | title -> 1-3 scenes per section (a section with numbers gets its own scene) -> closing line; about 12-16 scenes | 480 / about 280 |
 | 3 min | as 2 min, one more example sentence per section allowed | 720 / about 420 |
@@ -759,7 +760,7 @@ invented gameplay or rewards. If the material has no numbers, say no numbers.
 
 | Length | Plan | Narration |
 |---|---|---|
-| 15 s | grievance hook -> core loop (merge plus one "doubles" line) -> call to action | about 60 zh chars / 35 words |
+| 15 s | grievance hook -> core loop (merge plus one "doubles" line) -> call to action | about 55 zh chars / 40 words |
 | 30 s | hook -> core loop -> deep challenge (boss plus one set line) -> call to action | about 120 / 70 |
 | 60 s | all 7 segments; differentiator in 2 scenes | 230-260 / 135-150 |
 | 75 s | all 7; differentiator 3 scenes; two paths plus the value line | 270-300 / 155-175 |
