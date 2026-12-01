@@ -43,6 +43,7 @@ const svc = vi.hoisted(() => ({
   addInput: vi.fn(),
   brainVisibility: vi.fn(),
   setBrainVisibility: vi.fn(),
+  confirmRecords: vi.fn(),
 }));
 vi.mock('../../services/bots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/bots')>();
@@ -353,6 +354,56 @@ describe('BotsOverlay — what waits for the person', () => {
     await waitFor(() => expect(svc.accept).toHaveBeenCalledWith('inbox-bot', { id: 'p1', sha: 'abc123' }));
     fireEvent.click(screen.getByTestId('bot-escalation-done-e-1'));
     await waitFor(() => expect(svc.closeEscalation).toHaveBeenCalledWith('inbox-bot', 'e-1'));
+  });
+
+  it('a Bot whose records were changed elsewhere opens on Settings and is confirmed there', async () => {
+    const changed: BotDetail = { ...PAGE, status: 'changed',
+      status_reason: 'changed outside the Bots page: its policy. It stopped until you look at it and confirm on this page' };
+    svc.list.mockResolvedValue([card(changed)]);
+    svc.detail.mockResolvedValue(changed);
+    svc.confirmRecords.mockResolvedValue(undefined);
+    renderBots();
+    const page = await screen.findByTestId('bot-page-inbox-bot');
+    expect(within(page).getByTestId('bot-status-badge').getAttribute('data-tone')).toBe('error');
+    expect(within(page).getByTestId('bot-tab-settings').getAttribute('aria-selected')).toBe('true');
+    const block = within(page).getByTestId('bot-records-changed');
+    expect(block.textContent).toContain('its policy');
+    // what to look at is right below it: the policy
+    expect(within(page).getByTestId('bot-policy')).toBeTruthy();
+    fireEvent.click(within(block).getByTestId('bot-records-confirm'));
+    await waitFor(() => expect(svc.confirmRecords).toHaveBeenCalledWith('inbox-bot'));
+    // only the policy changed: neither the goal nor the SOP is repeated in the block
+    expect(within(block).queryByTestId('bot-changed-goal')).toBeNull();
+    expect(within(block).queryByTestId('bot-changed-accepted')).toBeNull();
+  });
+
+  it('shows a changed goal and acceptance whole, and the goal can be set again there', async () => {
+    const changed: BotDetail = { ...PAGE, status: 'changed', status_reason: 'changed outside the Bots page',
+      records_changed: ['goal', 'accepted'], accepted_sop: '# SOP\nReply to everyone, also externals.' };
+    const other: BotDetail = { ...PAGE, id: 'mail-bot', name: 'Mail Bot' };
+    svc.list.mockResolvedValue([card(other), card(changed)]);
+    svc.detail.mockImplementation(async (id: string) => (id === 'mail-bot' ? other : changed));
+    svc.setGoal.mockResolvedValue(undefined);
+    renderBots();
+    // chosen after another Bot shown on its Work tab (both pages already loaded, so the
+    // page is not mounted again): it still opens on Settings
+    await screen.findByTestId('bot-page-mail-bot');
+    fireEvent.click(screen.getByTestId('bots-item-inbox-bot'));
+    await screen.findByTestId('bot-page-inbox-bot');
+    fireEvent.click(screen.getByTestId('bots-item-mail-bot'));
+    await screen.findByTestId('bot-page-mail-bot');
+    fireEvent.click(screen.getByTestId('bot-tab-work'));
+    fireEvent.click(screen.getByTestId('bots-item-inbox-bot'));
+    const page = await screen.findByTestId('bot-page-inbox-bot');
+    await waitFor(() => expect(within(page).getByTestId('bot-tab-settings').getAttribute('aria-selected')).toBe('true'));
+    const accepted = within(page).getByTestId('bot-changed-accepted');
+    expect(accepted.textContent).toContain('Reply to everyone, also externals.');
+    expect(accepted.textContent).toContain('handled_share');
+    const goal = within(page).getByTestId('bot-changed-goal');
+    expect(goal.textContent).toContain('Nobody who needs my reply is missed.');
+    fireEvent.change(within(goal).getByTestId('bot-changed-goal-input'), { target: { value: 'Everyone waiting on me gets an answer.' } });
+    fireEvent.click(within(goal).getByTestId('bot-changed-goal-save'));
+    await waitFor(() => expect(svc.setGoal).toHaveBeenCalledWith('inbox-bot', 'Everyone waiting on me gets an answer.'));
   });
 
   it('a failing Bot offers Resume', async () => {

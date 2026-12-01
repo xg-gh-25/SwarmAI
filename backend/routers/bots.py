@@ -225,6 +225,11 @@ def _detail(bot_id: str) -> dict:
     from core.bots.inputs import accepted_inputs
     from core.inbox.sources.calendar import has_outlook_source
     have = accepted_inputs(accepted) & set(defn.inputs)
+    from core.bots import record_hashes
+    try:
+        changed = record_hashes.changed(bot_id)
+    except record_hashes.RecordsUnchecked:
+        changed = []
     return {
         **_card(bot_id),
         # an input the page can add with one click (the person's Outlook mail source
@@ -239,6 +244,11 @@ def _detail(bot_id: str) -> dict:
         "accepted": {"sop_sha": (accepted.get("sop") or {}).get("sha"),
                      "at": accepted.get("at"), "scripts": accepted.get("scripts") or {},
                      "inputs": [k for k in defn.inputs if k in have]},
+        # which protected records were changed outside this page (record_hashes), and
+        # the accepted SOP whole when the acceptance is one of them: the person reads
+        # what a confirm would keep
+        "records_changed": changed,
+        "accepted_sop": (accepted.get("sop") or {}).get("text") if "accepted" in changed else None,
         "paused": store.is_paused(bot_id),
         "watch": store.get_watch(bot_id),
         "report": weekly_report(bot_id, definition_measures=tuple(defn.measures)),
@@ -399,6 +409,21 @@ async def add_input_route(bot_id: str, kind: str, request: Request) -> dict:
     except store.AcceptError as exc:
         raise HTTPException(status_code=422, detail={"code": "not_added", "message": str(exc)})
     return {"inputs": record.get("inputs") or []}
+
+
+@router.post("/{bot_id}/records/confirm")
+async def confirm_records(bot_id: str, request: Request) -> dict:
+    """The person looked at a Bot whose records were changed outside this page and keeps
+    them as they are (``core.bots.record_hashes.confirm``): the Bot wakes again."""
+    _the_person(request, "confirming a Bot's records")
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import record_hashes
+    try:
+        kinds = await _nav(record_hashes.confirm, bot_id)
+    except record_hashes.RecordsUnchecked:
+        raise HTTPException(status_code=503, detail={"code": "unchecked",
+                                                     "message": "the records cannot be checked right now"})
+    return {"confirmed": kinds}
 
 
 @router.delete("/{bot_id}/inputs/{kind}")

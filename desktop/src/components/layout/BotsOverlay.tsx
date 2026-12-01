@@ -83,7 +83,7 @@ const muted = 'text-[var(--color-text-muted)]';
 const LAST_WAKES = 8;
 
 const STATE_TONE: Record<BotCard['status'], Tone> = {
-  idle: 'success', paused: 'neutral', failing: 'error', not_started: 'warning',
+  idle: 'success', paused: 'neutral', failing: 'error', not_started: 'warning', changed: 'error',
 };
 
 /** A small line of a measure's values, oldest to newest (no axes: the number beside it
@@ -185,7 +185,12 @@ function BotPage({ bot, close, onDispatch, initialTab, onOpenInputs }: {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<BotTab>(initialTab ?? 'work');
+  // a Bot whose records changed elsewhere opens where they are looked at and confirmed,
+  // also when it is chosen in the list after another Bot (the tab is otherwise kept)
+  const [tab, setTab] = useState<BotTab>(initialTab ?? (bot.status === 'changed' ? 'settings' : 'work'));
+  useEffect(() => {
+    if (bot.status === 'changed') setTab('settings');
+  }, [bot.id, bot.status]);
   const [goal, setGoal] = useState('');
   const [policyText, setPolicyText] = useState('');
   const [people, setPeople] = useState('');
@@ -307,6 +312,7 @@ function BotPage({ bot, close, onDispatch, initialTab, onOpenInputs }: {
   const loopsCount = (bot.open_loops?.promised.length ?? 0) + (bot.open_loops?.waiting.length ?? 0);
   // what a wake reads: the accepted inputs (the page's answer), not what bot.yaml names
   const inputsHere = bot.accepted.inputs ?? bot.definition.inputs;
+  const changedKinds = bot.records_changed ?? [];
   const panelId = `bot-panel-${bot.id}`;
 
   return (
@@ -432,6 +438,37 @@ function BotPage({ bot, close, onDispatch, initialTab, onOpenInputs }: {
       {tab === 'settings' && (
         <div role="tabpanel" id={panelId} className={SCROLL_PANEL} data-testid="bot-panel-settings">
           <div className={PANEL_BODY}>
+          {bot.status === 'changed' && (
+            <section className="flex flex-col gap-2 rounded-lg p-3" data-testid="bot-records-changed"
+              style={{ background: 'color-mix(in srgb, var(--color-status-error) 8%, transparent)' }}>
+              <SectionLabel>{t('ui.BotsOverlay.recordsChanged')}</SectionLabel>
+              <p className="text-body">{bot.status_reason}</p>
+              <p className={`text-small ${muted}`}>{t('ui.BotsOverlay.recordsChangedHint')}</p>
+              {/* what a confirm would keep, shown whole where it is not elsewhere on the page */}
+              {changedKinds.includes('goal') && (
+                <div className="flex flex-col gap-2" data-testid="bot-changed-goal">
+                  <span className="text-small font-semibold">{t('ui.BotsOverlay.goal')}</span>
+                  <p className="text-body border-l-2 border-[var(--color-primary)] pl-3">{bot.goal?.said ?? '—'}</p>
+                  <textarea className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 text-body" rows={2}
+                    value={goal} onChange={(e) => setGoal(e.target.value)} aria-label={t('ui.BotsOverlay.goal')} data-testid="bot-changed-goal-input" />
+                  <button type="button" className="btn-sm btn-ghost self-start" disabled={busy || !goal.trim()} data-testid="bot-changed-goal-save"
+                    onClick={() => run(() => botsService.setGoal(bot.id, goal))}>{t('ui.BotsOverlay.saveGoal')}</button>
+                </div>
+              )}
+              {changedKinds.includes('accepted') && (
+                <div className="flex flex-col gap-1" data-testid="bot-changed-accepted">
+                  <span className="text-small font-semibold">{t('ui.BotsOverlay.sop')}</span>
+                  <pre className="font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto">{bot.accepted_sop ?? '—'}</pre>
+                  <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.changedScripts', {
+                    scripts: Object.keys(bot.accepted.scripts).join(', ') || '—',
+                    inputs: (bot.accepted.inputs ?? []).map((k) => t(`ui.BotsOverlay.input_${k}`, { defaultValue: k })).join(', ') || '—',
+                  })}</span>
+                </div>
+              )}
+              <button type="button" className="btn-sm btn-primary self-start" disabled={busy} data-testid="bot-records-confirm"
+                onClick={() => run(() => botsService.confirmRecords(bot.id))}>{t('ui.BotsOverlay.confirmRecords')}</button>
+            </section>
+          )}
           <BotReplyClasses classes={bot.reply_classes} sends={bot.auto_sends} busy={busy}
             onDemote={(classId, why, send) => { void run(() => botsService.demoteClass(bot.id, classId, why, send)); }} />
           {/* a Bot with its own work area (the Inbox) shows what it did here, by its runtime */}

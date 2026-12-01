@@ -1494,14 +1494,16 @@ def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
       person can decide, an SOP or policy change it proposes): the oldest is named and
       the rest counted;
     - BLOCKING when its last ``ledger.FAILURE_STREAK`` wakes since the person last resumed
-      it failed (the Bot then waits for that resume).
+      it failed (the Bot then waits for that resume);
+    - BLOCKING when its policy, goal or acceptance holds what the Bots page did not write
+      (``core.bots.record_hashes.changed``; the Bot waits for the person's confirm).
 
     The escalation's words were written by the Bot's research step, which saw facts read
     from other people's messages: they are shown in ``detail`` and never put into the
     dispatch message a click injects into a chat. Read-only; fail-soft."""
     items: list[AttentionItem] = []
     try:
-        from core.bots import ledger
+        from core.bots import ledger, record_hashes
         from core.bots.definition import list_bots, load_bot
         for bot_id in list_bots(workspace_root):
             summary = ledger.summary_for(bot_id)
@@ -1520,6 +1522,22 @@ def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
                         f"My Bot {name} waits for a decision only I can make. Open its "
                         "page in Bots and show me what it asks.", [("bot", bot_id)]),
                         "context": {"kind": "bot_review", "bot": bot_id}}))
+            try:
+                changed = record_hashes.changed(bot_id)
+            except record_hashes.RecordsUnchecked:
+                changed = []        # not known to be changed: nothing is said
+            if changed:
+                what = ", ".join(record_hashes.WORDS[k] for k in changed)
+                items.append(AttentionItem(
+                    id=f"bot:{bot_id}:changed", source="bot", tier=TIER_BLOCKING, brain=None,
+                    title=f"{name} stopped: {what} changed outside the Bots page",
+                    summary=f"Bot · {name}",
+                    detail="It does not wake until you look at it on its Bots page and confirm.",
+                    since=None,
+                    dispatch={"message": _prompt(
+                        f"My Bot {name} stopped because its records were changed outside the "
+                        "Bots page. Open its page in Bots so I can look and confirm.", [("bot", bot_id)]),
+                        "context": {"kind": "bot_changed", "bot": bot_id}}))
             if summary["failure_streak"] >= ledger.FAILURE_STREAK:
                 last = (summary["last_wakes"] or [{}])[0]
                 items.append(AttentionItem(

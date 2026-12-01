@@ -1985,7 +1985,22 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 28 — inbox_send_buttons: the Bot DM's single-use Send buttons (2026-11-29)
 # 29 — Bots ladder: inbox_drafts.target + target_sha, what a draft was made for (2026-11-29)
 # 30 — inbox_drafts.shown_at + shown_sha: a draft the desktop UI displayed (2026-11-29)
-CURRENT_SCHEMA_VERSION = 30
+# 31 — bot_record_hashes: what the Bots page wrote into a Bot's protected records (2026-12-01)
+CURRENT_SCHEMA_VERSION = 31
+
+#: core/bots/record_hashes (design 2026-12-01-bots-entry §4A.2 B): one row per write of a
+#: Bot's policy / goal / acceptance through core.bots.store, the latest version per kind
+#: being what the file must hold.
+_BOT_RECORD_HASHES_DDL = (
+    """CREATE TABLE IF NOT EXISTS bot_record_hashes (
+        bot_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        at TEXT NOT NULL,
+        PRIMARY KEY (bot_id, kind, version)
+    )""",
+)
 
 #: Inbox tables (v20, core/inbox/store.py, design docs/design/2026-11-20-inbox.md §5). The
 #: person's own messages: never in a backup (core/backup_manager.L2_TABLES lists what is),
@@ -3898,6 +3913,31 @@ class SQLiteDatabase(BaseDatabase):
                 await conn.rollback()
                 raise
             logger.info("Migration v30: inbox_drafts.shown_at, inbox_drafts.shown_sha")
+
+        if current_version < 31 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 30:
+            # Version 31: bot_record_hashes (core/bots/record_hashes, design
+            # 2026-12-01-bots-entry §4A.2 B). The table, and once, the first row of each
+            # record of the Bots that exist now (record_hashes.baseline: their files as
+            # they are); from then on rows come only from the Bot store's writes, and a
+            # record with no row waits for the person's confirm.
+            from core.bots import record_hashes as _hashes
+            from core.bots.store import bots_root as _bots_root
+            first = _hashes.baseline(_bots_root())
+            await conn.execute("BEGIN")
+            try:
+                for stmt in _BOT_RECORD_HASHES_DDL:
+                    await conn.execute(stmt)
+                for bot_id, kind, sha, at in first:
+                    await conn.execute(
+                        "INSERT OR IGNORE INTO bot_record_hashes (bot_id, kind, version, sha256, at) "
+                        "VALUES (?, ?, 1, ?, ?)", (bot_id, kind, sha, at))
+                await conn.execute("PRAGMA user_version = 31")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v31: bot_record_hashes")
 
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.

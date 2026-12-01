@@ -447,5 +447,7 @@
   "proposals": [],
   "reply_classes": [],
   "auto_sends": [],
-  "auto_evidence": 10
+  "auto_evidence": 10,
+  "records_changed": [],
+  "accepted_sop": null
 }

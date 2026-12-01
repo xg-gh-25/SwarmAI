@@ -106,6 +106,14 @@ describe('NeedsYouRow', () => {
         cleanup();
       }
       expect(opened).toEqual([{ bot: 'inbox', tab: 'work' }, { bot: 'inbox', tab: 'work' }]);
+      // records changed outside the Bots page: where they are looked at and confirmed
+      opened.length = 0;
+      render(<NeedsYouRow item={item({ id: 'bot:inbox:changed', source: 'bot',
+        dispatch: { message: 'Open it', context: { kind: 'bot_changed', bot: 'inbox' } } })}
+        onFill={vi.fn()} onSend={vi.fn()} />);
+      fireEvent.click(screen.getByTestId('needs-you-row-fill'));
+      expect(opened).toEqual([{ bot: 'inbox', tab: 'settings' }]);
+      cleanup();
       // a Bot item without a Bot id is an ordinary prompt
       const onFill = vi.fn();
       render(<NeedsYouRow item={item({ id: 'bot:x', source: 'bot',

@@ -43,14 +43,21 @@ export function opensSettingsTab(it: AttentionEntry): string | null {
 }
 
 /** The Bot (and its tab) an item opens in Bots instead of filling the chat: a Bot that
- *  waits for a decision or stopped working (backend attention_authority `bot_review` /
- *  `bot_failing`), else null. Both open the Work tab, where what waits and the status are. */
-export function opensBot(it: AttentionEntry): { bot: string; tab: 'work' } | null {
+ *  waits for a decision, stopped working, or whose records were changed outside the Bots
+ *  page (backend attention_authority `bot_review` / `bot_failing` / `bot_changed`), else
+ *  null. */
+export function opensBot(it: AttentionEntry): { bot: string; tab: 'work' | 'settings' } | null {
   const ctx = it.dispatch?.context;
-  const kind = ctx?.kind;
-  if ((kind !== 'bot_review' && kind !== 'bot_failing') || typeof ctx?.bot !== 'string' || !ctx.bot) return null;
-  return { bot: ctx.bot, tab: 'work' };
+  const tab = BOT_ITEM_TAB[String(ctx?.kind)];
+  if (!tab || typeof ctx?.bot !== 'string' || !ctx.bot) return null;
+  return { bot: ctx.bot, tab };
 }
+
+/** Which tab a Bot's Needs You item opens: what waits and the status are on Work; records
+ *  changed outside the Bots page are looked at and confirmed on Settings. */
+const BOT_ITEM_TAB: Record<string, 'work' | 'settings'> = {
+  bot_review: 'work', bot_failing: 'work', bot_changed: 'settings',
+};
 
 /** The text a row fills or sends: the backend prompt, else its title. */
 export function needsYouPrompt(it: AttentionEntry): string {

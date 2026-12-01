@@ -5,7 +5,10 @@
 1. **Status** (``bot_status``): a Bot whose definition has problems, that has no
    policy, no goal or no accepted SOP, or whose home cannot meet its needs (or was not
    checked yet: ``core.bots.runtime.home_status``; its page names what is missing) is
-   ``not_started``; one the person paused is ``paused``; one whose last
+   ``not_started``; one whose policy, goal or acceptance holds what the Bots page did not
+   write (``core.bots.record_hashes``) is ``changed`` until the person confirms it (a
+   wake reads those records before they are checked); one the person paused is
+   ``paused``; one whose last
    ``ledger.FAILURE_STREAK`` wakes since the person's last resume failed is ``failing``.
    None of them wakes (a failing Bot would read the same threads again on every
    trigger), and none writes the ledger. A Bot whose home is another machine is not
@@ -81,7 +84,7 @@ the person resumes it, and shows one BLOCKING Needs You item
 (``attention_authority._collect_bots``).
 
 Public: ``Status``, ``WakeState``, ``bot_status``, ``wake``, ``NOT_STARTED``, ``PAUSED``,
-``FAILING``, ``IDLE``, ``ELSEWHERE``.
+``FAILING``, ``IDLE``, ``ELSEWHERE``, ``CHANGED``.
 """
 from __future__ import annotations
 
@@ -101,6 +104,9 @@ NOT_STARTED = "not_started"
 PAUSED = "paused"
 FAILING = "failing"
 IDLE = "idle"
+#: a protected record (policy, goal, acceptance) holds what the Bots page did not write
+#: (core/bots/record_hashes): not woken until the person confirms
+CHANGED = "changed"
 #: what ``wake`` returns for a Bot whose home is another machine
 ELSEWHERE = "elsewhere"
 
@@ -148,11 +154,19 @@ def _workspace() -> Path:
 
 def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition] = None,
                summary: Optional[dict] = None) -> Status:
-    """The Bot's status (module docstring). Blocking (file reads)."""
-    from core.bots import runtime, store
+    """The Bot's status (module docstring). Blocking (file reads, one query)."""
+    from core.bots import record_hashes, runtime, store
     defn = definition or load_bot(workspace, bot_id)
     if defn.problems:
         return Status(NOT_STARTED, "its definition has problems: " + "; ".join(defn.problems))
+    try:
+        kinds = record_hashes.changed(bot_id)
+    except record_hashes.RecordsUnchecked:
+        return Status(NOT_STARTED, "its records cannot be checked right now: it tries again at its next wake")
+    if kinds:
+        return Status(CHANGED, "changed outside the Bots page: "
+                      + ", ".join(record_hashes.WORDS[k] for k in kinds)
+                      + ". It stopped until you look at it and confirm on this page")
     policy = store.get_policy(bot_id)
     if policy is None:
         return Status(NOT_STARTED, "it has no policy yet: set one on this page")
@@ -186,11 +200,14 @@ def _load(workspace: Path, bot_id: str) -> WakeState:
     defn = load_bot(workspace, bot_id)
     records = ledger.read_ledger(bot_id)
     summary = ledger.summary(bot_id, records, since=store.resumed_at(bot_id))
+    # the protected records are read BEFORE their hashes are checked (in bot_status): a
+    # file written between the two is seen by the check, so what this wake uses was
+    # either checked or makes it not wake
+    policy, goal = store.get_policy(bot_id), (store.get_goal(bot_id) or {}).get("said", "")
+    accepted = store.get_accepted(bot_id)
     return WakeState(definition=defn, status=bot_status(workspace, bot_id, defn, summary),
-                     summary=summary, policy=store.get_policy(bot_id),
-                     goal=(store.get_goal(bot_id) or {}).get("said", ""),
-                     accepted=store.get_accepted(bot_id), watch=store.get_watch(bot_id),
-                     records=records)
+                     summary=summary, policy=policy, goal=goal, accepted=accepted,
+                     watch=store.get_watch(bot_id), records=records)
 
 
 #: the most items a digest lists (design §8.2 A: 3 to 5)
@@ -334,7 +351,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     state = await executors.run_in("bots", loader or _load, workspace, bot_id)
     defn, status, summary, policy = state.definition, state.status, state.summary, state.policy
     goal, accepted, watch, records = state.goal, state.accepted, state.watch, state.records
-    if status.state in (NOT_STARTED, PAUSED, FAILING) or policy is None:
+    if status.state in (NOT_STARTED, PAUSED, FAILING, CHANGED) or policy is None:
         logger.info("bots: %s not woken (%s: %s)", bot_id, status.state, status.reason)
         return status.state
     if getattr(status.home, "remote", False):

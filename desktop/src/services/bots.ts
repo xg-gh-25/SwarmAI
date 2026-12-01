@@ -13,7 +13,9 @@
  */
 import api from './api';
 
-export type BotState = 'not_started' | 'paused' | 'failing' | 'idle';
+/** ``changed``: its policy, goal or acceptance holds what the Bots page did not write
+ *  (backend core/bots/record_hashes); it does not wake until the person confirms. */
+export type BotState = 'not_started' | 'paused' | 'failing' | 'idle' | 'changed';
 export type Visibility = 'internal-ok' | 'owner-only';
 
 /** Where a Bot runs (backend core/bots/runtime.HomeCheck.to_dict): its declared home, the
@@ -193,6 +195,10 @@ export interface BotDetail extends BotCard {
   /** Inputs the page can add with one click (the calendar, with an Outlook mail source). */
   offers?: string[];
   paused: boolean;
+  /** The protected records changed outside the Bots page (backend core/bots/record_hashes). */
+  records_changed?: Array<'policy' | 'goal' | 'accepted'>;
+  /** The accepted SOP whole, only when the acceptance is one of those records. */
+  accepted_sop?: string | null;
   watch?: WatchList;
   report?: WeeklyReport | null;
   summary: {
@@ -247,6 +253,10 @@ export const botsService = {
   /** Add an input the page offers (the calendar): the SOP stays as it was accepted. */
   async addInput(id: string, kind: string): Promise<void> {
     await api.post(`/bots/${enc(id)}/inputs/${enc(kind)}`, null);
+  },
+  /** The person keeps a changed Bot's records as they are: it wakes again. */
+  async confirmRecords(id: string): Promise<void> {
+    await api.post(`/bots/${enc(id)}/records/confirm`, null);
   },
   /** Take an input away from a Bot (its triggers go with it; never its last input). */
   async removeInput(id: string, kind: string): Promise<void> {

@@ -52,6 +52,10 @@ And ``brain_visibility.json`` ``{brain: "internal-ok" | "owner-only"}`` for ever
 a Brain with no row is ``owner-only``.
 
 Files are replaced whole (temp file + rename), so a reader never sees half of one.
+Each write of ``policy.json``, ``goal.jsonl`` or ``accepted.json`` here also records the
+file's sha256 (``core.bots.record_hashes.note``): a wake that finds any other content
+does not run until the person confirms it on the Bots page (design 2026-12-01-bots-entry
+§4A.2 B).
 
 Public: ``bots_root``, ``bot_store_dir``, ``get_policy``, ``set_policy``, ``get_goal``,
 ``set_goal``, ``GoalError``, ``brain_visibility``, ``all_visibility``,
@@ -181,8 +185,11 @@ def _class_keys(classes) -> list[str]:
 
 
 def _write_policy(bot_id: str, policy: Policy) -> None:
-    _write_json(bot_store_dir(bot_id) / "policy.json",
-                {"policy": policy_to_dict(policy), "at": _now()})
+    from core.bots import record_hashes
+    with record_hashes.WRITE_LOCK:
+        _write_json(bot_store_dir(bot_id) / "policy.json",
+                    {"policy": policy_to_dict(policy), "at": _now()})
+        record_hashes.note(bot_id, "policy")
 
 
 def set_policy(bot_id: str, raw: Any) -> Policy:
@@ -291,8 +298,11 @@ def set_goal(bot_id: str, said: str, *, session_id: Optional[str] = None) -> dic
            "at": _now()}
     path = bot_store_dir(bot_id) / "goal.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    from core.bots import record_hashes
+    with record_hashes.WRITE_LOCK:
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        record_hashes.note(bot_id, "goal")
     return {"said": said, "source": source, "at": row["at"]}
 
 
@@ -323,6 +333,14 @@ def set_brain_visibility(workspace: Path, brain: str, visibility: str) -> str:
 
 
 # ── accepted SOP and scripts ─────────────────────────────────────────────────
+
+def _write_accepted(bot_id: str, record: dict) -> None:
+    """Write the acceptance and record its hash (``core.bots.record_hashes``)."""
+    from core.bots import record_hashes
+    with record_hashes.WRITE_LOCK:
+        _write_json(bot_store_dir(bot_id) / "accepted.json", record)
+        record_hashes.note(bot_id, "accepted")
+
 
 def get_accepted(bot_id: str) -> dict:
     data = _read_json(bot_store_dir(bot_id) / "accepted.json")
@@ -399,7 +417,7 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
     now = _now()
     record = {"sop": {"sha": _sha(sop), "text": sop, "at": now}, "scripts": scripts,
               "inputs": [k for k in defn.inputs if k in keep], "at": now}
-    _write_json(bot_store_dir(bot_id) / "accepted.json", record)
+    _write_accepted(bot_id, record)
     if proposal_id is not None:
         _mark_proposal(bot_id, proposal_id, now)
     return record
@@ -445,7 +463,7 @@ def add_input(workspace: Path, bot_id: str, kind: str) -> dict:
     accepted = get_accepted(bot_id)
     have = accepted_inputs(accepted) | {kind}
     record = {**accepted, "inputs": [k for k in before.inputs if k in have], "inputs_at": _now()}
-    _write_json(bot_store_dir(bot_id) / "accepted.json", record)
+    _write_accepted(bot_id, record)
     return record
 
 
@@ -504,7 +522,7 @@ def remove_input(workspace: Path, bot_id: str, kind: str) -> dict:
     # edits bot.yaml only)
     record = {**accepted, "inputs": [k for k in before.inputs if k in have and k != kind],
               "inputs_at": _now()}
-    _write_json(bot_store_dir(bot_id) / "accepted.json", record)
+    _write_accepted(bot_id, record)
     if new is not None:
         _replace_text(folder, DEFINITION_FILE, new)
     return record
