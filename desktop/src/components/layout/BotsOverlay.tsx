@@ -2,7 +2,10 @@
  * BotsOverlay — one page per Bot (design docs/design/2026-11-27-bots.md §9): the agents
  * that answer for one outcome. Work-zone card, after ToDo.
  *
- * The page answers, in order (design-judgment: a card answers a decision):
+ * The page answers, in order (design-judgment: a card answers a decision). Above three
+ * tabs (design 2026-12-01-bots-entry §2), the status; then, one tab at a time:
+ * Work = 4, 6, 3 (what waits for me first; the default), Weekly report = 2,
+ * Settings = 5 and the rarely changed setup.
  * 1. Is it working, or does it need me? — the status sentence, the one thing that
  *    stands out, with Pause / Resume beside it.
  * 2. Is it getting there? — its goal in the person's words, the weekly table (each
@@ -15,7 +18,7 @@
  * 5. What may it send itself? — the reply classes, their evidence, which are automatic,
  *    and its automatic replies, each demotable (BotReplyClasses).
  * 6. What is still open? — what you promised and what you wait for (BotOpenLoops).
- * Policy, the watch list, runtime and setup sit behind one disclosure: they change rarely.
+ * Policy, the watch list, runtime and the SOP are in the Settings tab: they change rarely.
  * Where the Bot runs is said once under the status, only when that is not simply this
  * machine; a wake shows where a step ran only when it ran elsewhere or fell back here
  * (core/bots/runtime, core/bots/delegate); a home that cannot run the Bot is the status
@@ -37,7 +40,7 @@ import type { AxiosError } from 'axios';
 import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import { OverlayEmpty, OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
-import { SectionLabel, StatusBadge, Hint, tableHeadClass, type Tone } from '../overlay';
+import { SectionLabel, StatusBadge, Hint, Tabs, tableHeadClass, type Tone } from '../overlay';
 import { classifyLoadError, parseApiError } from '../../services/api';
 import { botsService, type BotCard, type BotDetail, type WakeRecord, type WeeklyRow } from '../../services/bots';
 import { BotOpenLoops } from './BotOpenLoops';
@@ -112,6 +115,10 @@ function fmtMeasure(unit: WeeklyRow['unit'], v: number | null, delta = false): s
   }
 }
 
+/** Every Bot's page has these three tabs (design 2026-12-01-bots-entry §2). */
+const BOT_TABS = ['work', 'report', 'settings'] as const;
+type BotTab = typeof BOT_TABS[number];
+
 const splitNames = (text: string) => text.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
 
 function wakeSummary(w: WakeRecord, t: T): string {
@@ -130,6 +137,7 @@ function BotPage({ bot }: { bot: BotDetail }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<BotTab>('work');
   const [goal, setGoal] = useState('');
   const [policyText, setPolicyText] = useState('');
   const [people, setPeople] = useState('');
@@ -184,6 +192,8 @@ function BotPage({ bot }: { bot: BotDetail }) {
   const busyWakes = wakes.filter((w) => w.outcome !== 'quiet').slice(0, LAST_WAKES);
   const quiet = wakes.filter((w) => w.outcome === 'quiet').length;
   const waiting = bot.summary.open_escalations;
+  // what waits for the person: counted on the work tab's label, shown first in it
+  const waitingCount = waiting.length + bot.proposals.length;
   const report = bot.report;
   // the weekly table as the backend built it (the definition's measures first, then every
   // other measure the ledger records); the page computes nothing
@@ -214,6 +224,12 @@ function BotPage({ bot }: { bot: BotDetail }) {
       </header>
       {error && <div className="text-small text-[var(--color-status-error)]" role="alert" data-testid="bot-error">{error}</div>}
 
+      <Tabs label={t('ui.BotsOverlay.tabsLabel')} value={tab} onChange={setTab} controls={`bot-panel-${bot.id}`}
+        items={BOT_TABS.map((k) => ({ key: k, label: t(`ui.BotsOverlay.tab_${k}`), testid: `bot-tab-${k}`,
+          count: k === 'work' && waitingCount > 0 ? waitingCount : undefined, tone: 'alert' as const }))} />
+
+      {tab === 'report' && (
+      <div role="tabpanel" id={`bot-panel-${bot.id}`} className="flex flex-col gap-7" data-testid="bot-panel-report">
       <section className="flex flex-col gap-2" data-testid="bot-goal">
         <SectionLabel>{t('ui.BotsOverlay.goal')}</SectionLabel>
         {bot.goal ? (
@@ -279,8 +295,12 @@ function BotPage({ bot }: { bot: BotDetail }) {
           </p>
         )}
       </section>
+      </div>
+      )}
 
-      {(waiting.length > 0 || bot.proposals.length > 0) && (
+      {tab === 'work' && (
+      <div role="tabpanel" id={`bot-panel-${bot.id}`} className="flex flex-col gap-7" data-testid="bot-panel-work">
+      {waitingCount > 0 && (
         <section className="flex flex-col gap-2" data-testid="bot-waiting">
           <SectionLabel>{t('ui.BotsOverlay.waiting')}</SectionLabel>
           {waiting.map((e) => (
@@ -311,9 +331,6 @@ function BotPage({ bot }: { bot: BotDetail }) {
         </section>
       )}
 
-      <BotReplyClasses classes={bot.reply_classes} sends={bot.auto_sends} busy={busy}
-        onDemote={(classId, why, send) => { void run(() => botsService.demoteClass(bot.id, classId, why, send)); }} />
-
       <BotOpenLoops loops={bot.open_loops} busy={busy}
         onClose={(item) => { void run(() => botsService.closeLoop(bot.id, item)); }} />
 
@@ -336,9 +353,13 @@ function BotPage({ bot }: { bot: BotDetail }) {
         )}
       </section>
 
-      <details className="flex flex-col gap-3" data-testid="bot-setup">
-        <summary className="cursor-pointer text-small font-semibold">{t('ui.BotsOverlay.setup')}</summary>
-        <div className="flex flex-col gap-4 pt-3">
+      </div>
+      )}
+
+      {tab === 'settings' && (
+        <div role="tabpanel" id={`bot-panel-${bot.id}`} className="flex flex-col gap-7" data-testid="bot-panel-settings">
+          <BotReplyClasses classes={bot.reply_classes} sends={bot.auto_sends} busy={busy}
+            onDemote={(classId, why, send) => { void run(() => botsService.demoteClass(bot.id, classId, why, send)); }} />
           <div className="flex flex-col gap-1" data-testid="bot-runtime">
             <SectionLabel>{t('ui.BotsOverlay.runtime')}</SectionLabel>
             <span className="font-mono text-small">{bot.runtime || '—'}</span>
@@ -399,7 +420,7 @@ function BotPage({ bot }: { bot: BotDetail }) {
               onClick={() => run(() => botsService.accept(bot.id))}>{t('ui.BotsOverlay.accept')}</button>
           </div>
         </div>
-      </details>
+      )}
     </div>
   );
 }

@@ -12,7 +12,10 @@
  *   - the last wakes list the wakes that did something (newest first), with what their
  *     actions came to; the quiet ones are only counted;
  *   - what waits for the person (an escalation) is shown;
- *   - policy and runtime sit behind the setup disclosure;
+ *   - three tabs under the status: work (what waits for the person first, open loops, the
+ *     last wakes; the default), report (goal, weekly table, the week's sentence) and
+ *     settings (reply classes, runtime, policy, watch list, SOP; no disclosure); only the
+ *     open tab's panel is rendered;
  *   - a Bot that does not start (its home cannot meet a need) says why, lists each unmet
  *     need under Runtime and offers no Pause;
  *   - where it runs is said only when that is not simply this machine; a wake says where a
@@ -61,6 +64,11 @@ function renderBots() {
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
+/** Open one of the Bot page's three tabs (work / report / settings). */
+async function openTab(key: 'work' | 'report' | 'settings') {
+  fireEvent.click(await screen.findByTestId(`bot-tab-${key}`));
+}
+
 describe('BotsOverlay', () => {
   it('renders a Bot from the fixture ledger', async () => {
     svc.list.mockResolvedValue([card(PAGE)]);
@@ -76,14 +84,21 @@ describe('BotsOverlay', () => {
     expect(status.textContent).toContain('Working');
     expect(within(page).getByTestId('bot-status-badge').getAttribute('data-tone')).toBe('success');
 
-    // 2. goal and measure trend
-    expect(within(page).getByTestId('bot-goal').textContent).toContain('Nobody who needs my reply is missed.');
-    const measure = within(page).getByTestId('bot-measure-handled_share');
-    expect(measure.textContent).toContain('0.20');
-    expect(measure.textContent).toContain('+0.13');
-    expect(within(page).getByTestId('bot-measure-line-handled_share').querySelector('polyline')).toBeTruthy();
+    // three tabs, the work tab first and open; only the open tab's panel is shown
+    const tabs = within(page).getAllByRole('tab');
+    expect(tabs.map((x) => x.getAttribute('data-testid'))).toEqual(['bot-tab-work', 'bot-tab-report', 'bot-tab-settings']);
+    expect(within(page).getByTestId('bot-tab-work').getAttribute('aria-selected')).toBe('true');
+    expect(within(page).queryByTestId('bot-goal')).toBeNull();
+    expect(within(page).queryByTestId('bot-runtime')).toBeNull();
 
-    // 3. last wakes: the four that did something, newest first; the two quiet ones counted
+    // the work tab: what waits for the person on top, then what it did
+    const work = within(page).getByTestId('bot-panel-work');
+    expect(within(work).getByTestId('bot-waiting').textContent).toContain('Acme asks for a discount');
+    expect(within(work).getByTestId('bot-open-loops')).toBeTruthy();
+    expect(within(work).getByTestId('bot-wakes')).toBeTruthy();
+    expect(work.firstElementChild?.getAttribute('data-testid')).toBe('bot-waiting');
+
+    // last wakes: the four that did something, newest first; the two quiet ones counted
     const wakes = within(page).getByTestId('bot-wakes');
     const rows = within(wakes).getAllByRole('listitem');
     expect(rows.map((r) => r.getAttribute('data-testid'))).toEqual(
@@ -100,16 +115,28 @@ describe('BotsOverlay', () => {
     // a Bot at home on this machine: nothing more to say about where it runs
     expect(within(page).queryByTestId('bot-runs-at')).toBeNull();
 
-    // 4. what waits for the person
-    expect(within(page).getByTestId('bot-waiting').textContent).toContain('Acme asks for a discount');
+    // the report tab: the goal, the weekly table, the week in one sentence
+    await openTab('report');
+    expect(within(page).queryByTestId('bot-panel-work')).toBeNull();
+    const reportTab = within(page).getByTestId('bot-panel-report');
+    expect(within(reportTab).getByTestId('bot-goal').textContent).toContain('Nobody who needs my reply is missed.');
+    const measure = within(reportTab).getByTestId('bot-measure-handled_share');
+    expect(measure.textContent).toContain('0.20');
+    expect(measure.textContent).toContain('+0.13');
+    expect(within(reportTab).getByTestId('bot-measure-line-handled_share').querySelector('polyline')).toBeTruthy();
+    expect(within(reportTab).getByTestId('bot-report')).toBeTruthy();
 
-    // policy and runtime behind the disclosure
-    const setup = within(page).getByTestId('bot-setup');
-    expect(setup.tagName).toBe('DETAILS');
-    expect(within(setup).getByTestId('bot-runtime').textContent).toContain('local');
-    expect(within(setup).getByTestId('bot-policy').textContent).toContain('send_reply');
-    expect(within(setup).getByTestId('bot-policy').textContent).toContain('prepares it for you');
+    // the settings tab: runtime and policy, shown (no disclosure)
+    await openTab('settings');
+    const settings = within(page).getByTestId('bot-panel-settings');
+    expect(within(page).queryByTestId('bot-setup')).toBeNull();
+    expect(within(settings).getByTestId('bot-runtime').textContent).toContain('local');
+    expect(within(settings).getByTestId('bot-policy').textContent).toContain('send_reply');
+    expect(within(settings).getByTestId('bot-policy').textContent).toContain('prepares it for you');
+    expect(within(settings).getByTestId('bot-watch')).toBeTruthy();
+    expect(within(settings).getByTestId('bot-accepted')).toBeTruthy();
 
+    // the status and Pause stay above the tabs
     fireEvent.click(within(page).getByTestId('bot-pause-toggle'));
     await waitFor(() => expect(svc.setPaused).toHaveBeenCalledWith('inbox-bot', true));
   });
@@ -130,6 +157,7 @@ describe('BotsOverlay', () => {
     expect(within(page).getByTestId('bot-status').textContent).toContain('Not started');
     expect(within(page).queryByTestId('bot-pause-toggle')).toBeNull();
     expect(within(page).queryByTestId('bot-runs-at')).toBeNull();
+    await openTab('settings');
     const runtime = within(page).getByTestId('bot-runtime');
     expect(within(runtime).getByTestId('bot-unmet-need').textContent).toBe(need);
   });
@@ -149,6 +177,7 @@ describe('BotsOverlay', () => {
     const page = await screen.findByTestId('bot-page-inbox-bot');
     expect(within(page).getByTestId('bot-runs-at').textContent).toBe('Runs on Cloud Desktop dev-dsk.');
     expect(within(page).getByTestId('bot-wake-where-w-r1').textContent).toBe('ran on Cloud Desktop dev-dsk');
+    await openTab('settings');
     expect(within(page).getByTestId('bot-delegate-research').textContent)
       .toBe('Research may go to: Elastic Workers, Hive h1');
   });
@@ -173,6 +202,7 @@ describe('BotsOverlay', () => {
     svc.detail.mockResolvedValue(noGoal);
     svc.setGoal.mockResolvedValue(undefined);
     renderBots();
+    await openTab('report');
     const input = await screen.findByTestId('bot-goal-input');
     fireEvent.change(input, { target: { value: 'Nobody who needs my reply is missed.' } });
     fireEvent.click(screen.getByTestId('bot-goal-save'));
@@ -214,6 +244,7 @@ describe('BotsOverlay — the Inbox Bot (B3)', () => {
     svc.detail.mockResolvedValue(inbox);
     renderBots();
     const page = await screen.findByTestId('bot-page-inbox-bot');
+    await openTab('report');
     const cells = (m: string) => Array.from(within(page).getByTestId(`bot-measure-${m}`).querySelectorAll('td'))
       .map((td) => td.textContent);
     // measure | baseline | last week | this week | change
@@ -241,6 +272,7 @@ describe('BotsOverlay — the Inbox Bot (B3)', () => {
     svc.detail.mockResolvedValue(inbox);
     renderBots();
     const page = await screen.findByTestId('bot-page-inbox-bot');
+    await openTab('report');
     const share = within(page).getByTestId('bot-measure-handled_by_hand_share');
     expect(share.textContent).toContain('Handled by hand (no Bot draft)');
     expect(share.textContent).toContain('60%');
@@ -259,6 +291,7 @@ describe('BotsOverlay — the Inbox Bot (B3)', () => {
     svc.detail.mockResolvedValue(inbox);
     svc.setWatch.mockResolvedValue(undefined);
     renderBots();
+    await openTab('settings');
     const people = await screen.findByTestId('bot-watch-people') as HTMLInputElement;
     expect(people.value).toBe('Sam');
     fireEvent.change(people, { target: { value: 'Sam, U0LEE0004' } });
@@ -274,6 +307,7 @@ describe('BotsOverlay calendar offer', () => {
     svc.list.mockResolvedValue([card(PAGE)]);
     svc.detail.mockResolvedValue(PAGE);
     renderBots();
+    await openTab('settings');
     await screen.findByTestId('bot-runtime');
     expect(screen.queryByTestId('bot-add-calendar')).toBeNull();
     cleanup();
@@ -282,6 +316,7 @@ describe('BotsOverlay calendar offer', () => {
     svc.detail.mockResolvedValue(offered);
     svc.addInput.mockResolvedValue(undefined);
     renderBots();
+    await openTab('settings');
     fireEvent.click(await screen.findByTestId('bot-add-calendar'));
     await waitFor(() => expect(svc.addInput).toHaveBeenCalledWith('inbox-bot', 'calendar'));
   });
@@ -336,6 +371,7 @@ describe('BotsOverlay — what waits for the person', () => {
     svc.detail.mockImplementation(async () => JSON.parse(JSON.stringify(PAGE)) as BotDetail);
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={qc}><BotsContent close={() => {}} /></QueryClientProvider>);
+    await openTab('settings');
     const input = await screen.findByTestId('bot-policy-input') as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: '{"act": {}}' } });
     await qc.invalidateQueries();

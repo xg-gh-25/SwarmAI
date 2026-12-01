@@ -89,7 +89,9 @@ describe('BotReplyClasses', () => {
     svc.closeEscalation.mockResolvedValue(undefined);
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={qc}><BotsContent close={() => {}} /></QueryClientProvider>);
-    const section = await screen.findByTestId('bot-reply-classes');
+    // the reply classes are in the settings tab, the proposal waiting for you in the work tab
+    fireEvent.click(await screen.findByTestId('bot-tab-settings'));
+    let section = await screen.findByTestId('bot-reply-classes');
 
     const auto = within(section).getByTestId('bot-class-rc-auto');
     expect(auto).toHaveTextContent('Priya');
@@ -103,13 +105,16 @@ describe('BotReplyClasses', () => {
     expect(within(section).getByTestId('bot-class-state-rc-prop')).toHaveTextContent('Waits for your approval');
 
     // the proposal is approved (or put off) where it waits
-    fireEvent.click(screen.getByTestId('bot-class-approve-ac-lei'));
+    fireEvent.click(screen.getByTestId('bot-tab-work'));
+    fireEvent.click(await screen.findByTestId('bot-class-approve-ac-lei'));
     await waitFor(() => expect(svc.approveClass).toHaveBeenCalledWith('inbox-bot', 'ac-lei'));
     fireEvent.click(screen.getByTestId('bot-class-dismiss-ac-lei'));
     await waitFor(() => expect(svc.closeEscalation).toHaveBeenCalledWith('inbox-bot', 'ac-lei', 'dismissed'));
 
     // an automatic class stops at once; a wrong automatic reply stops its class
-    fireEvent.click(within(auto).getByTestId('bot-class-demote-rc-auto'));
+    fireEvent.click(screen.getByTestId('bot-tab-settings'));
+    section = await screen.findByTestId('bot-reply-classes');
+    fireEvent.click(within(section).getByTestId('bot-class-demote-rc-auto'));
     await waitFor(() => expect(svc.demoteClass).toHaveBeenCalledWith('inbox-bot', 'rc-auto', 'not wanted', undefined));
     const sends = within(section).getByTestId('bot-auto-sends');
     expect(within(sends).queryByTestId('bot-auto-send-snd_0')).toBeNull();   // its class is no longer automatic
