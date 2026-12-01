@@ -162,6 +162,8 @@ export interface DraftView {
   draft: { made_by?: string; goal_said?: string; [k: string]: unknown } | null;
   problems: string[];
   definition: string;
+  /** sha256 of the bot.yaml shown; Enable sends it back (a file changed since is refused) */
+  definition_sha: string | null;
   inputs: string[];
   triggers: Array<{ kind: string; value: string }>;
   sop: { text: string; sha: string | null };
@@ -169,6 +171,9 @@ export interface DraftView {
   proposed_policy: BotPolicy | null;
   strictest: BotPolicy;
   loosened: string[];
+  /** a chat draft only: whether its goal_said is whole sentences of the message it names,
+   *  one the person wrote in that chat (drafts.goal_check); null for a template's */
+  goal_check?: { ok: boolean; reason: string | null } | null;
 }
 
 /** The Inputs view (backend core/bots/input_sources.input_map): per input kind the Bots
@@ -295,7 +300,12 @@ export const botsService = {
     return (await api.get<DraftView>(`/bots/${enc(id)}/draft`)).data;
   },
   /** Enable a draft with the policy, goal and the SOP / script hashes the form showed. */
-  async enable(id: string, body: { policy: unknown; goal: string; sop_sha: string; scripts: Record<string, string> }): Promise<void> {
+  /** goal_from 'chat': the goal is the chat draft's goal_said, checked again against its
+   *  message; 'typed': the words the person typed in the form. */
+  async enable(id: string, body: {
+    policy: unknown; goal: string; sop_sha: string; scripts: Record<string, string>; goal_from: 'chat' | 'typed';
+    definition_sha: string;
+  }): Promise<void> {
     await api.post(`/bots/${enc(id)}/enable`, body);
   },
   /** The person keeps a changed Bot's records as they are: it wakes again. */

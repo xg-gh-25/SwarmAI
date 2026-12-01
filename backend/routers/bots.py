@@ -26,6 +26,12 @@ agent CLI, job or script SwarmAI started can change what a Bot may do, and a rou
 records who decided passes the caller's label (``person``) to the executor. What they
 write is the protected store (``core.bots.store``), which no session can write either.
 
+One route is a chat session's, not the person's: ``POST /{id}/draft`` (the skill
+``s_bot-builder`` asks for the draft of the Bot it wrote in the workspace,
+``core.bots.drafts.make_chat_draft``). Only an owner chat session's caller key; it writes
+``Bots/<id>/draft.json`` and nothing protected, and the Bot is not started until the
+person enables it here (``POST /{id}/enable``).
+
 Every file read and write runs on the ``nav`` pool: never on the event loop, never on a
 pool the chat path waits on (the reply-class evidence is the Inbox database's own async
 reads).
@@ -441,11 +447,39 @@ async def get_draft(bot_id: str) -> dict:
     return await _nav(drafts.draft_view, _workspace(), bot_id)
 
 
+class ChatDraftIn(BaseModel):
+    goal_said: str = Field(..., max_length=4000)
+    proposed_policy: dict
+
+
+@router.post("/{bot_id}/draft")
+async def make_chat_draft(bot_id: str, body: ChatDraftIn, request: Request) -> dict:
+    """The chat skill ``s_bot-builder`` asks for the draft of the Bot it wrote
+    (``drafts.make_chat_draft``). Only a chat session's own caller key (an owner's, not a
+    channel peer's): the draft's ``owner_session`` is that session, never one the body
+    names. Writes ``draft.json`` only; nothing protected."""
+    caller = caller_identity.of_request(request)
+    if caller.kind != "agent" or not caller.id or caller.restricted:
+        raise HTTPException(status_code=403, detail={
+            "code": "not_a_chat", "message": "a draft is made from your own chat session"})
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import drafts
+    try:
+        draft = await _nav(drafts.make_chat_draft, _workspace(), bot_id, caller.id,
+                           body.goal_said, body.proposed_policy)
+    except drafts.DraftError as exc:
+        raise HTTPException(status_code=422, detail={"code": "not_a_draft", "message": str(exc)})
+    return {"draft": bot_id, "goal_event": draft["goal_event"]}
+
+
 class EnableIn(BaseModel):
     policy: dict
     goal: str
     sop_sha: str
     scripts: dict[str, str] = {}
+    goal_from: Literal["chat", "typed"] = "typed"
+    #: the hash of the bot.yaml the form showed (``drafts.draft_view``)
+    definition_sha: str
 
 
 @router.post("/{bot_id}/enable")
@@ -456,8 +490,10 @@ async def enable_route(bot_id: str, body: EnableIn, request: Request) -> dict:
     await _nav(_bot_or_404, bot_id)
     from core.bots import drafts
     try:
-        return await _nav(drafts.enable, _workspace(), bot_id, body.policy, body.goal,
-                          body.sop_sha, body.scripts)
+        ws = _workspace()
+        return await _nav(lambda: drafts.enable(
+            ws, bot_id, body.policy, body.goal, body.sop_sha, body.scripts, body.goal_from,
+            definition_sha=body.definition_sha))
     except drafts.DraftError as exc:
         raise HTTPException(status_code=422, detail={"code": "not_enabled", "message": str(exc)})
 

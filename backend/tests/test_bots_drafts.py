@@ -12,7 +12,8 @@ What is tested:
 - GET /api/bots/{id}/draft shows everything the enable form needs;
 - POST /api/bots/{id}/enable (the person only): refused without a goal, with a policy
   that makes send_reply automatic, when SOP.md or a script changed after the form was
-  opened; a step failing half-way puts every record back and the Bot stays a draft; on
+  opened, or bot.yaml did; when the draft has a protected record written around the
+  page; a step failing half-way puts every record back and the Bot stays a draft; on
   success policy, goal and acceptance are set with their hashes, draft.json goes and the
   Bot is no longer a draft;
 - a draft made in chat without its goal message is a draft with problems.
@@ -167,7 +168,8 @@ async def test_the_draft_view_shows_everything(ws):
 
 def _body(view, **over):
     return {"policy": view["proposed_policy"], "goal": GOAL, "sop_sha": view["sop"]["sha"],
-            "scripts": {s["measure"]: s["sha"] for s in view["scripts"]}, **over}
+            "scripts": {s["measure"]: s["sha"] for s in view["scripts"]},
+            "definition_sha": view["definition_sha"], **over}
 
 
 async def test_enable_refuses_and_leaves_a_draft(ws, monkeypatch):
@@ -250,7 +252,8 @@ async def test_a_chat_draft_without_its_goal_message_has_problems(ws):
     view = drafts.draft_view(ws, BOT)
     with pytest.raises(drafts.DraftError, match="problems"):
         drafts.enable(ws, BOT, view["proposed_policy"], GOAL, view["sop"]["sha"],
-                      {s["measure"]: s["sha"] for s in view["scripts"]})
+                      {s["measure"]: s["sha"] for s in view["scripts"]},
+                      definition_sha=view["definition_sha"])
 
 
 async def test_a_draft_file_in_an_enabled_bots_folder_changes_nothing(ws):
@@ -258,9 +261,33 @@ async def test_a_draft_file_in_an_enabled_bots_folder_changes_nothing(ws):
     drafts.add_from_template(ws, BOT)
     view = drafts.draft_view(ws, BOT)
     drafts.enable(ws, BOT, view["proposed_policy"], GOAL, view["sop"]["sha"],
-                  {s["measure"]: s["sha"] for s in view["scripts"]})
+                  {s["measure"]: s["sha"] for s in view["scripts"]},
+                  definition_sha=view["definition_sha"])
     (ws / "Bots" / BOT / "draft.json").write_text(json.dumps({"v": 1, "made_by": "template"}), encoding="utf-8")
     assert not drafts.is_draft(ws, BOT)
     assert runner.bot_status(ws, BOT).reason != runner.DRAFT_REASON
     with pytest.raises(drafts.DraftError, match="not a draft"):
-        drafts.enable(ws, BOT, view["proposed_policy"], GOAL, view["sop"]["sha"], {})
+        drafts.enable(ws, BOT, view["proposed_policy"], GOAL, view["sop"]["sha"], {},
+                      definition_sha=view["definition_sha"])
+
+
+def test_enable_refuses_a_changed_definition_or_records_written_around_the_page(ws):
+    """The form showed bot.yaml (inputs, triggers, runtime): changed since, refused. A
+    draft has no protected record of its own; one written around the page (a policy
+    with reply classes, by a shell) would be kept by enabling, so it is refused."""
+    drafts.add_from_template(ws, BOT)
+    view = drafts.draft_view(ws, BOT)
+    args = (view["proposed_policy"], GOAL, view["sop"]["sha"],
+            {s["measure"]: s["sha"] for s in view["scripts"]})
+    yaml_path = ws / "Bots" / BOT / "bot.yaml"
+    yaml_path.write_text(YAML.replace('"07:45"', '"03:00"'), encoding="utf-8")
+    with pytest.raises(drafts.DraftError, match="bot.yaml changed"):
+        drafts.enable(ws, BOT, *args, definition_sha=view["definition_sha"])
+    yaml_path.write_text(YAML, encoding="utf-8")
+    path = record_hashes.record_path(BOT, "policy")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(POLICY), encoding="utf-8")
+    with pytest.raises(drafts.DraftError, match=r"did not write \(policy\)"):
+        drafts.enable(ws, BOT, *args, definition_sha=view["definition_sha"])
+    assert drafts.is_draft(ws, BOT) and store.get_goal(BOT) is None
+    assert path.read_text(encoding="utf-8") == json.dumps(POLICY)

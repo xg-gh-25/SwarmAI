@@ -123,8 +123,8 @@ related:
   Inbox 模板用 `templates.DEFAULT_POLICY`。"放宽的地方"按最严默认逐行列出（`act.<动作>: auto`、
   `read.brains`、`read.personal`、少了哪个 escalation）。
 - 模板只能是一层：`bot.yaml`、`SOP.md`，加一层 `scripts/`；模板里有链接或更深的目录就拒绝，什么都不留。
-- 启用时目标是你在表单里打的字（`set_goal` 的 typed 路）；聊天草稿按 `goal_event` 核对留给第 7 步，
-  第 6 步里聊天草稿缺 `owner_session` / `goal_event` / `goal_said` 就是"草稿有问题"，不给启用。
+- 启用时目标是你在表单里打的字（`set_goal` 的 typed 路）；聊天草稿按 `goal_event` 核对见 §4A.5，
+  聊天草稿缺 `owner_session` / `goal_event` / `goal_said` 就是"草稿有问题"，不给启用。
 - SOP 和脚本在启用前核对一次 sha，接受之后再核对一次：中间被改，整个启用撤回。
 - 草稿的页面就是启用表单，没有三个 tab；左边列表里显示"草稿 · 待你启用"。
 
@@ -237,6 +237,40 @@ related:
   不硬造，不拿别的输入凑。可以把需求记成一条 ToDo。
 - 要的动作今天没有（比如开修复 run、往外发帖）：同样说明需要先在执行器里加这个动作。
 - 也就是说：**聊天建 Bot 只是把现有的零件组装起来；缺零件的，要先写代码。**
+
+### 4A.5 实现时的调整（第 7 步，2026-12-01）
+
+- **`draft.json` 不由 skill 自己写**，改成 skill 写完 `bot.yaml`、`SOP.md`、脚本之后调
+  `POST /api/bots/{id}/draft`（`"$SWARM_BACKEND_BIN" api`，带它这个聊天会话的 caller key；
+  `core.bots.drafts.make_chat_draft`）。原因：agent 拿不到"你说目标那句话"的消息 id
+  （`SWARM_LAST_USER_EVENT_ID` 在子进程启动时就定了），`owner_session` 也不该由它自己填。
+  这个接口只认聊天会话自己的 key（不是你本人、不是 job、不是频道里别人的会话），
+  `owner_session` 就是那个会话，body 里写别的不算；它在这个会话里你写的消息中（新的在前）
+  找 `goal_said` 是其整句话的那条，作为 `goal_event`。检查都过了才写 `draft.json`：
+  `bot.yaml` 没有问题（输入都在 `INPUT_KINDS` 里）、`SOP.md` 不空、policy 能解析
+  （动作都在 `ACTIONS` 里，`send_reply` 不是自动）、这个 id 在受保护区没有记录、目标找得到。
+  任何一条不过就 422 说明缺什么，`draft.json` 不写（§8 第 17 条）。它只写工作区，不碰受保护区。
+- **核对目标**：`store.check_goal(said, session_id=, event_id=)`：这条事件属于那个会话、
+  类型是 `user_message`（你本人发的，`session_inputs.user_authored_text` 按 hash 读回原文），
+  `said` 是它里面的整句话。草稿接口返回 `goal_check`；核对过了，启用表单把这句话填好并说明
+  "已核对"，改了就算你自己打的；核对不过（比如 `draft.json` 之后被改成别的会话的消息），
+  框是空的、写明原因，你自己打。启用时 `goal_from: "chat"` 在锁里再核对一次，不过就拒绝；
+  `"typed"` 走今天的路。
+- **"草稿 · 去启用"卡片**：skill 在回答末尾写一行 `[<名字>](#swarm-bot=<id>)`，聊天里渲染成卡片
+  （`BotDraftLink`），你点"去启用"才打开 Bots → 这个 Bot（`openBot`）。agent 自己仍然打不开 Bots
+  （§8 第 10 条）。名字是回答里的字，只当数据显示；id 不是 Bot id 的不渲染成卡片；
+  Hive 会话的内容里只显示文字（那个 Bot 不在这台机器上）。
+- **只有建草稿的那个聊天能改它**：已有的 `draft.json` 是模板的、别的聊天的、或读不了，草稿接口拒绝，
+  不覆盖。`draft.json` 经文件夹的描述符写（不跟随链接），`Bots/<id>` 中途被换成链接也写不到别处。
+- **启用时也核对 `bot.yaml`**（审查指出）：草稿接口返回 `definition_sha`，启用时带回来，你打开之后
+  `bot.yaml`（输入、trigger、在哪跑）被改过就拒绝，和 SOP、脚本一样。启用之后 trigger 和 runtime
+  仍然只在 `bot.yaml` 里、会话能改，这是今天就有的情况（§4A.2 只保护 policy、目标、接受记录），不在这一步。
+- **草稿在受保护区不该有任何记录**：启用前发现有（比如有人用 Bash 先写了一份带自动回复类别的
+  `policy.json`），拒绝启用：否则 `set_policy` 会把那些类别保留下来，你在表单上看不到。
+  启用失败撤回后记录回到零，可以再启用。
+- 被拒时 skill 写下的 `Bots/<id>/` 文件夹还在（没有 `draft.json`，所以不是草稿，列表里是
+  "未启动"，一次也不会醒）。skill 说明缺什么，并问你要不要删掉；它在问答第 2、4 步就先检查零件，
+  缺零件的不写任何文件（§4A.4）。
 
 ## 5. 导航和 overlay 的改法
 

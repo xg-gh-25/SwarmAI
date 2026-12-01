@@ -7,6 +7,8 @@
  * `#base=<sha>[^]` fragment: the fragment is stripped before path detection, and a
  * valid sha ref is passed as `baseRef` (with the OUTPUTS-rail `autoDiff:false` shape)
  * so Canvas diffs the file against that baseline. Any other fragment is dropped.
+ * A link `[<name>](#swarm-bot=<id>)` renders as the Bot draft card (BotDraftLink); in a
+ * Hive session's content, as its text.
  *
  * @exports default MarkdownRenderer — the memoized renderer component
  * @exports OPEN_FILE_EVENT — the open-file CustomEvent name
@@ -35,6 +37,7 @@ import { RemoteContentContext } from '../../pages/chat/remoteContentContext';
 import { copyToClipboard } from '../../utils/clipboard';
 import { openExternal } from '../../utils/openExternal';
 import { FileTypeIcon } from './FileTypeIcon';
+import { BotDraftLink, botDraftTarget } from './BotDraftLink';
 import { OFFICE_EXTENSIONS } from '../file-viewer/utils/fileViewTypes';
 
 interface MarkdownRendererProps {
@@ -955,6 +958,9 @@ const baseMarkdownComponents: Record<string, React.ComponentType<any>> = {
   // A `#base=<sha>^` fragment (E3) is stripped BEFORE detection — else the `.py#…` tail
   // fails the extension check and a modified-file link would be treated as external.
   a: ({ href, children }) => {
+    // `[<name>](#swarm-bot=<id>)`: the card that opens a Bot draft (BotDraftLink)
+    const botDraft = botDraftTarget(href);
+    if (botDraft) return <BotDraftLink id={botDraft}>{children}</BotDraftLink>;
     const isExternal = href && !isWorkspaceFilePath(
       parseOpenFileTarget(href.startsWith('file://') ? href.replace('file://', '') : href).path,
     );
@@ -1097,7 +1103,8 @@ const remoteMarkdownComponents: Record<string, React.ComponentType<any>> = {
   a: (props: { href?: string; children?: React.ReactNode }) => {
     const { href, children } = props;
     const filePath = href?.startsWith('file://') ? href.replace('file://', '') : href;
-    if (!href || isWorkspaceFilePath(parseOpenFileTarget(filePath ?? '').path)) {
+    // a Bot draft card names a Bot on the Hive, not here: its text only
+    if (!href || botDraftTarget(href) || isWorkspaceFilePath(parseOpenFileTarget(filePath ?? '').path)) {
       return <span data-testid="remote-path-text">{children}</span>;
     }
     return <BaseLink {...props} />;

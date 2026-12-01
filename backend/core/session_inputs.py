@@ -7,7 +7,9 @@
 - ``third_party_tool`` says from a tool's name and input alone whether its result is
   explicitly third-party; ``tool_result_third_party`` reads it back for ledger rows.
 - ``session_input_ids`` returns the persisted ledger carried into lifecycle hooks.
-- ``user_authored_text`` verifies and returns only a person's authored message text.
+- ``user_authored_text`` verifies and returns only a person's authored message text
+  (optionally only of one session); ``user_message_events`` lists a session's own
+  messages, newest first.
 
 Every tool result is registered the same way whatever its tool (root kind ``tool_text``,
 trust ``external``). Nothing in a result's text is ever a measurement: a field named
@@ -339,8 +341,9 @@ def record_user_input_parts(
     return tuple(event_ids)
 
 
-def user_authored_text(event_id: str) -> str | None:
-    """Read and hash-check the original authored text for one user-message event."""
+def user_authored_text(event_id: str, session_id: str | None = None) -> str | None:
+    """Read and hash-check the original authored text for one user-message event; with
+    *session_id*, only when the event belongs to that session."""
     if not _db_path().exists():
         return None
     try:
@@ -350,6 +353,8 @@ def user_authored_text(event_id: str) -> str | None:
                 "SELECT session_id,kind,content_hash,ref FROM session_inputs WHERE event_id=?",
                 (event_id,),).fetchone()
             if event is None or event[1] != "user_message" or not event[3]:
+                return None
+            if session_id is not None and event[0] != session_id:
                 return None
             row = conn.execute(
                 "SELECT content FROM messages WHERE id=? AND session_id=?",
@@ -361,6 +366,24 @@ def user_authored_text(event_id: str) -> str | None:
         return authored if digest == event[2] else None
     except (OSError, sqlite3.Error, TypeError, ValueError):
         return None
+
+
+def user_message_events(session_id: str, limit: int = 200) -> tuple[str, ...]:
+    """The session's ``user_message`` event ids (the person's own words), newest first, at
+    most *limit*; () when it has none or the ledger cannot be read."""
+    if not session_id or not _db_path().exists():
+        return ()
+    try:
+        uri = f"file:{_db_path().resolve()}?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=1.0) as conn:
+            rows = conn.execute(
+                "SELECT event_id FROM session_inputs WHERE session_id = ? AND kind = 'user_message' "
+                "ORDER BY created_at DESC, event_id DESC LIMIT ?",
+                (session_id, int(limit)),
+            ).fetchall()
+    except sqlite3.Error:
+        return ()
+    return tuple(str(row[0]) for row in rows)
 
 
 def latest_user_event_id(session_id: str) -> str | None:

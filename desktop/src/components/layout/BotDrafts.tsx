@@ -7,7 +7,9 @@
  *   and where its proposed policy allows more than the strictest. Add copies the template
  *   (POST /bots/templates/{id}): the Bot is a draft, nothing runs.
  * - `BotDraftPage`: a draft's page is its enable form, no tabs, everything shown whole (GET
- *   /bots/{id}/draft): the goal to type in your words, the inputs and triggers, the policy
+ *   /bots/{id}/draft): the goal in your words (a chat draft's sentence is offered, said to
+ *   be checked, only when it is whole sentences of a message you wrote in that chat; else
+ *   you type it, and why is shown), the inputs and triggers, the policy
  *   (each line looser than the strictest marked, editable as JSON), the SOP and every
  *   measure script. Enable sends the form's policy and goal with the hashes of the SOP and
  *   scripts shown; the backend refuses when a file changed since. A draft with problems
@@ -102,7 +104,10 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
   const [error, setError] = useState<string | null>(null);
   const view = q.data;
   const storedPolicy = view?.proposed_policy ? JSON.stringify(view.proposed_policy, null, 2) : '';
-  const said = typeof view?.draft?.goal_said === 'string' ? view.draft.goal_said : '';
+  // a chat draft's goal is offered only when it checked against the person's message;
+  // otherwise the box starts empty and the person types the goal
+  const goalCheck = view?.goal_check ?? null;
+  const said = goalCheck?.ok === true && typeof view?.draft?.goal_said === 'string' ? view.draft.goal_said : '';
   useEffect(() => { setPolicyText(storedPolicy); }, [bot.id, storedPolicy]);
   useEffect(() => { setGoal(said); }, [bot.id, said]);
 
@@ -125,6 +130,8 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
       await botsService.enable(bot.id, {
         policy, goal, sop_sha: view.sop.sha ?? '',
         scripts: Object.fromEntries(view.scripts.map((s) => [s.measure, s.sha ?? ''])),
+        goal_from: said && goal.trim() === said.trim() ? 'chat' : 'typed',
+        definition_sha: view.definition_sha ?? '',
       });
       await invalidateOverlay(qc, 'bots');
     } catch (e) {
@@ -164,6 +171,16 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
           <Hint>{t('ui.BotDrafts.goalHint')}</Hint>
           <textarea className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 text-body" rows={2}
             value={goal} onChange={(e) => setGoal(e.target.value)} aria-label={t('ui.BotsOverlay.goal')} data-testid="bot-draft-goal" />
+          {goalCheck?.ok === true && (
+            <span className={`text-small ${muted}`} data-testid="bot-draft-goal-checked">
+              {goal.trim() === said.trim() ? t('ui.BotDrafts.goalChecked') : t('ui.BotDrafts.goalEdited')}
+            </span>
+          )}
+          {goalCheck?.ok === false && (
+            <span className="text-small text-[var(--color-status-warning)]" data-testid="bot-draft-goal-unchecked">
+              {t('ui.BotDrafts.goalUnchecked', { reason: goalCheck.reason ?? '' })}
+            </span>
+          )}
         </section>
         <section className="flex flex-col gap-1" data-testid="bot-draft-inputs">
           <SectionLabel>{t('ui.BotsOverlay.runtime')}</SectionLabel>

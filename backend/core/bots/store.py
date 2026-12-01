@@ -24,7 +24,8 @@ Per Bot (``<bots>/<id>/``):
 - ``goal.jsonl``    one line per goal set: ``{"said", "key", "source", "event", "at"}``.
   The words are verified once, when set (``set_goal``): they must be whole sentences
   (``project_agent_rules.whole_sentences``) of the person's own text — the latest user
-  message of the owner session named, or the text the person typed on the Bot page
+  message of the owner session named, one named message of it (a chat draft's
+  ``goal_event``: a ``user_message`` event of that session), or the text the person typed on the Bot page
   (the caller check proves the desktop UI sent it). ``key`` is
   ``project_agent_rules.quote_key(said)``; a line whose key does not match its words is
   never the goal;
@@ -58,7 +59,7 @@ does not run until the person confirms it on the Bots page (design 2026-12-01-bo
 §4A.2 B).
 
 Public: ``bots_root``, ``bot_store_dir``, ``get_policy``, ``set_policy``, ``get_goal``,
-``set_goal``, ``GoalError``, ``brain_visibility``, ``all_visibility``,
+``set_goal``, ``check_goal``, ``GoalError``, ``brain_visibility``, ``all_visibility``,
 ``set_brain_visibility``, ``VISIBILITIES``, ``get_accepted``, ``accept``, ``add_input``,
 ``remove_input``, ``AcceptError``,
 ``get_watch``, ``set_watch``, ``WatchError``, ``add_auto_class``, ``remove_auto_class``,
@@ -281,16 +282,32 @@ def _session_text(session_id: str) -> tuple[str, str]:
     return event, text
 
 
-def set_goal(bot_id: str, said: str, *, session_id: Optional[str] = None) -> dict:
-    """Set the Bot's goal to the person's words *said* (module docstring). Raises
-    GoalError; then nothing is written."""
-    from core.project_agent_rules import MIN_CHARS, _norm, quote_key, whole_sentences
+def _event_text(session_id: str, event_id: str) -> str:
+    from core import session_inputs
+    text = session_inputs.user_authored_text(event_id, session_id)
+    if not text:
+        raise GoalError("that message is not one you wrote in that chat, or it cannot be "
+                        "read back")
+    return text
+
+
+def check_goal(said: str, *, session_id: Optional[str] = None,
+               event_id: Optional[str] = None) -> tuple[str, str, str]:
+    """``(said, event, source)`` when *said* may be the goal (module docstring): the
+    person's typed words; the latest message of *session_id*; or, with *event_id* too,
+    that message of *session_id* (a ``user_message`` event of that session, the person's
+    own). Writes nothing. Raises GoalError."""
+    from core.project_agent_rules import MIN_CHARS, _norm, whole_sentences
     said = (said or "").strip()
     if len(_norm(said)) < MIN_CHARS:
         raise GoalError(f"a goal needs at least {MIN_CHARS} characters of your words")
     if len(said) > MAX_GOAL_CHARS:
         raise GoalError(f"a goal is at most {MAX_GOAL_CHARS} characters")
-    if session_id:
+    if event_id is not None and not session_id:
+        raise GoalError("a message is checked only within its own chat")
+    if session_id and event_id is not None:
+        event, text, source = event_id, _event_text(session_id, event_id), "session"
+    elif session_id:
         event, text = _session_text(session_id)
         source = "session"
     else:
@@ -298,6 +315,15 @@ def set_goal(bot_id: str, said: str, *, session_id: Optional[str] = None) -> dic
     if not whole_sentences(said, text):
         raise GoalError("these words are not whole sentences of your message; a goal is "
                         "only what you said, whole sentences copied exactly")
+    return said, event, source
+
+
+def set_goal(bot_id: str, said: str, *, session_id: Optional[str] = None,
+             event_id: Optional[str] = None) -> dict:
+    """Set the Bot's goal to the person's words *said* (``check_goal``). Raises
+    GoalError; then nothing is written."""
+    from core.project_agent_rules import quote_key
+    said, event, source = check_goal(said, session_id=session_id, event_id=event_id)
     row = {"said": said, "key": quote_key(said), "source": source, "event": event,
            "at": _now()}
     path = bot_store_dir(bot_id) / "goal.jsonl"

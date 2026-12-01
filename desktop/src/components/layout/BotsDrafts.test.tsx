@@ -10,7 +10,10 @@
  *   - a draft is listed as a draft, and its page is the enable form, no tabs: the goal to
  *     type, the inputs and triggers, the policy with every loosened line marked, the SOP and
  *     each script whole; Enable sends the form's policy, goal and the hashes shown;
- *   - a draft with problems lists them and offers no Enable; an empty goal cannot be sent.
+ *   - a draft with problems lists them and offers no Enable; an empty goal cannot be sent;
+ *   - a chat draft (§8 test 14) offers its goal only when it checked against the person's
+ *     message, says so, and sends it as `goal_from: 'chat'` (edited: 'typed'); one that did
+ *     not check starts empty with the reason, and sends what the person typed.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
@@ -48,7 +51,7 @@ const TEMPLATES: BotTemplate[] = [
 const POLICY = { read: { brains: [], personal: [] }, act: { create_todo: 'auto', send_reply: 'person' },
   escalate: ['only-person-can-decide', 'policy-change-request'] };
 const VIEW: DraftView = {
-  draft: { made_by: 'template' }, problems: [], definition: 'name: Meeting prep\n', inputs: ['calendar'],
+  draft: { made_by: 'template' }, problems: [], definition: 'name: Meeting prep\n', definition_sha: 'def-sha', inputs: ['calendar'],
   triggers: [{ kind: 'timer', value: '07:45' }], sop: { text: '# Meeting prep\nList what you need to know.', sha: 'sop-sha' },
   scripts: [{ measure: 'agenda_ready', code: "print('1')", sha: 'script-sha' }],
   proposed_policy: POLICY as unknown as DraftView['proposed_policy'],
@@ -121,7 +124,50 @@ describe('enabling a draft', () => {
     fireEvent.click(enable);
     await waitFor(() => expect(bots.enable).toHaveBeenCalledWith('meeting-prep', {
       policy: POLICY, goal: 'I walk into every meeting prepared.', sop_sha: 'sop-sha', scripts: { agenda_ready: 'script-sha' },
+      goal_from: 'typed', definition_sha: 'def-sha',
     }));
+  });
+
+  const SAID = 'I walk into every meeting knowing what it is for.';
+  const chatDraft = (ok: boolean): DraftView => ({
+    ...VIEW, draft: { made_by: 's_bot-builder', goal_said: SAID, owner_session: 's1', goal_event: 'ev1' },
+    goal_check: ok ? { ok: true, reason: null } : { ok: false, reason: 'that message is not one you wrote in that chat' },
+  });
+
+  it('a chat draft whose goal checked offers it, said so, and sends it as from the chat', async () => {
+    bots.list.mockResolvedValue([draftCard]);
+    bots.draft.mockResolvedValue(chatDraft(true));
+    bots.enable.mockResolvedValue(undefined);
+    renderBots();
+    const page = await screen.findByTestId('bot-draft-meeting-prep');
+    const box = within(page).getByTestId('bot-draft-goal') as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe(SAID));
+    expect(within(page).getByTestId('bot-draft-goal-checked').textContent).toContain('checked against your message');
+    fireEvent.click(within(page).getByTestId('bot-draft-enable'));
+    await waitFor(() => expect(bots.enable).toHaveBeenCalledWith('meeting-prep',
+      expect.objectContaining({ goal: SAID, goal_from: 'chat' })));
+    // edited: it is the person's typing
+    fireEvent.change(box, { target: { value: 'Every meeting prepared.' } });
+    expect(within(page).getByTestId('bot-draft-goal-checked').textContent).toContain('typed by you');
+    fireEvent.click(within(page).getByTestId('bot-draft-enable'));
+    await waitFor(() => expect(bots.enable).toHaveBeenLastCalledWith('meeting-prep',
+      expect.objectContaining({ goal: 'Every meeting prepared.', goal_from: 'typed' })));
+  });
+
+  it('a chat draft whose goal did not check starts empty, says why, and sends what is typed', async () => {
+    bots.list.mockResolvedValue([draftCard]);
+    bots.draft.mockResolvedValue(chatDraft(false));
+    bots.enable.mockResolvedValue(undefined);
+    renderBots();
+    const page = await screen.findByTestId('bot-draft-meeting-prep');
+    const box = within(page).getByTestId('bot-draft-goal') as HTMLTextAreaElement;
+    expect(box.value).toBe('');
+    expect(within(page).getByTestId('bot-draft-goal-unchecked').textContent).toContain('not one you wrote');
+    expect((within(page).getByTestId('bot-draft-enable') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(box, { target: { value: SAID } });
+    fireEvent.click(within(page).getByTestId('bot-draft-enable'));
+    await waitFor(() => expect(bots.enable).toHaveBeenCalledWith('meeting-prep',
+      expect.objectContaining({ goal: SAID, goal_from: 'typed' })));
   });
 
   it('a draft with problems lists them and cannot be enabled', async () => {

@@ -15,7 +15,11 @@ protected store is written for it, so it never wakes (``runner.bot_status``: not
   is typed in the enable form). A failure leaves nothing it made. The legacy
   ``templates.seed_inbox_bot`` (the Inbox Bot made when the first conversation channel is
   connected) is left as it is;
-- the chat skill ``s_bot-builder`` (step 7).
+- the chat skill ``s_bot-builder`` writes ``bot.yaml``, ``SOP.md`` and the scripts, then
+  asks the daemon for the draft (``make_chat_draft``, ``POST /api/bots/{id}/draft`` with
+  its session's caller key): the definition and the policy are checked, and the goal's
+  message is found among what the person wrote in that session (its ``goal_event``);
+  ``draft.json`` is written only when every check passes (``made_by: "s_bot-builder"``).
 
 ``draft.json``: ``{"v": 1, "made_by": "template" | "s_bot-builder", "at",
 "proposed_policy": {...}}`` and, from chat, ``owner_session``, ``goal_event``,
@@ -27,9 +31,14 @@ that ``core.bots.policy.parse_policy`` takes (so every action is one of ``ACTION
 whole with its sha, each measure script's code and sha, the proposed policy and where it
 is looser than ``STRICTEST`` (``loosened``).
 
-``enable(ws, bot_id, policy, goal, sop_sha, scripts)`` (the person, ``POST
+``goal_check`` (in the view) says whether a chat draft's ``goal_said`` is whole sentences
+of its ``goal_event`` in its ``owner_session``: the form offers it only then, else the
+person types the goal.
+
+``enable(ws, bot_id, policy, goal, sop_sha, scripts, goal_from)`` (the person, ``POST
 /api/bots/{id}/enable``) in order: the policy (the form's, which the person may have
-edited), the goal (the person's words typed in the form), the acceptance of the SOP and
+edited), the goal (the person's words typed in the form, or a chat draft's checked
+again against its message), the acceptance of the SOP and
 scripts the form showed (a file changed since then is refused) and of the definition's
 inputs -- each through ``core.bots.store``, so each records its hash
 (``core.bots.record_hashes``). All of it under ``record_hashes.WRITE_LOCK``; the
@@ -38,9 +47,9 @@ scripts against what the form showed right before writing. Any step failing puts
 record back exactly (its file, and its hash rows: those written since are deleted) and
 the Bot stays a draft. Then ``draft.json`` goes: it is a Bot like any other.
 
-Public: ``DRAFT_FILE``, ``STRICTEST``, ``DraftError``, ``templates_root``,
-``list_templates``, ``add_from_template``, ``read_draft``, ``is_draft``, ``loosened``,
-``draft_view``, ``enable``.
+Public: ``DRAFT_FILE``, ``CHAT``, ``GOAL_FROM``, ``STRICTEST``, ``DraftError``,
+``templates_root``, ``list_templates``, ``add_from_template``, ``make_chat_draft``,
+``read_draft``, ``goal_check``, ``is_draft``, ``loosened``, ``draft_view``, ``enable``.
 """
 from __future__ import annotations
 
@@ -59,7 +68,12 @@ logger = logging.getLogger(__name__)
 
 DRAFT_FILE = "draft.json"
 DRAFT_VERSION = 1
-MADE_BY = ("template", "s_bot-builder")
+#: who made a draft made in chat (the skill's name)
+CHAT = "s_bot-builder"
+MADE_BY = ("template", CHAT)
+#: how the enable form's goal is meant: the chat draft's message (``goal_said``, checked
+#: against ``goal_event``) or words the person typed in the form
+GOAL_FROM = ("chat", "typed")
 #: a template's own suggested policy (not copied into the Bot's folder)
 TEMPLATE_POLICY_FILE = "policy.json"
 MAX_DRAFT_BYTES = 64_000
@@ -305,7 +319,7 @@ def read_draft(workspace: Path, bot_id: str) -> tuple[Optional[dict], list[str]]
         problems.append(f"made_by is one of {', '.join(MADE_BY)}")
     if not _iso(doc.get("at")):
         problems.append("at is an ISO time")
-    if doc.get("made_by") == "s_bot-builder":
+    if doc.get("made_by") == CHAT:
         for key in ("owner_session", "goal_event", "goal_said"):
             if not isinstance(doc.get(key), str) or not doc[key].strip():
                 problems.append(f"{key} is required for a draft made in chat")
@@ -314,6 +328,135 @@ def read_draft(workspace: Path, bot_id: str) -> tuple[Optional[dict], list[str]]
     except PolicyError as exc:
         problems.append(f"proposed_policy: {exc}")
     return doc, problems
+
+
+def goal_check(draft: Any) -> Optional[dict]:
+    """For a draft made in chat: ``{"ok", "reason"}``, whether its ``goal_said`` is whole
+    sentences of its ``goal_event``, a message the person wrote in its ``owner_session``
+    (``store.check_goal``). None for any other draft. Reads, writes nothing."""
+    from core.bots import store
+    if not isinstance(draft, dict) or draft.get("made_by") != CHAT:
+        return None
+    said, session, event = (draft.get(k) for k in ("goal_said", "owner_session", "goal_event"))
+    if not all(isinstance(v, str) and v.strip() for v in (said, session, event)):
+        return {"ok": False, "reason": "the draft does not say which message of yours the goal is from"}
+    try:
+        store.check_goal(said, session_id=session, event_id=event)
+    except store.GoalError as exc:
+        return {"ok": False, "reason": str(exc)}
+    return {"ok": True, "reason": None}
+
+
+def _goal_event(session_id: str, said: str) -> Optional[str]:
+    """The newest message the person wrote in *session_id* of which *said* is whole
+    sentences, or None."""
+    from core import session_inputs
+    from core.bots import store
+    for event in session_inputs.user_message_events(session_id):
+        try:
+            store.check_goal(said, session_id=session_id, event_id=event)
+        except store.GoalError:
+            continue
+        return event
+    return None
+
+
+def make_chat_draft(workspace: Path, bot_id: str, session_id: str, goal_said: str,
+                    proposed_policy: Any) -> dict:
+    """Write ``draft.json`` for the Bot the chat skill ``s_bot-builder`` wrote in
+    ``Bots/<id>/`` (module docstring), for chat *session_id* (the caller's own session,
+    never one it names). Checks first, and writes nothing when any check fails: the
+    definition loads without a problem (every input one of ``INPUT_KINDS``), ``SOP.md``
+    is there, the policy parses (every action one of ``ACTIONS``, ``send_reply`` never
+    automatic), the id has no protected records, and *goal_said* is whole sentences of a
+    message the person wrote in that session (its newest such message is the
+    ``goal_event``). A draft this chat made before is replaced; one made from a template
+    or in another chat, or a ``draft.json`` that cannot be read, is not; an id with any
+    protected record (an enabled Bot) is refused. Returns the draft. Raises DraftError."""
+    from core.bots import record_hashes, store
+    from core.bots.policy import PolicyError, parse_policy, policy_to_dict
+    ws = Path(workspace)
+    if not valid_bot_id(bot_id):
+        raise DraftError("the folder name is not a Bot id (a-z, 0-9 and -)")
+    folder = bot_dir(ws, bot_id)
+    if folder.is_symlink() or not folder.is_dir():
+        raise DraftError(f"write {BOTS_DIR}/{bot_id}/{DEFINITION_FILE} and {SOP_FILE} first")
+    defn = load_bot(ws, bot_id)
+    if defn.problems:
+        raise DraftError(f"{DEFINITION_FILE}: " + "; ".join(defn.problems))
+    sop = folder / SOP_FILE
+    try:
+        if sop.is_symlink() or not sop.read_text(encoding="utf-8").strip():
+            raise OSError
+    except (OSError, UnicodeError):
+        raise DraftError(f"{SOP_FILE} is missing or empty") from None
+    try:
+        policy = policy_to_dict(parse_policy(proposed_policy))
+    except PolicyError as exc:
+        raise DraftError(f"proposed_policy: {exc}") from None
+    said = (goal_said or "").strip()
+    try:
+        store.check_goal(said)
+    except store.GoalError as exc:
+        raise DraftError(f"goal_said: {exc}") from None
+    event = _goal_event(session_id, said)
+    if event is None:
+        raise DraftError("goal_said is not whole sentences of a message you wrote in this "
+                         "chat: copy the person's own sentences exactly")
+    draft = {"v": DRAFT_VERSION, "made_by": CHAT, "at": _now(), "owner_session": session_id,
+             "goal_event": event, "goal_said": said, "proposed_policy": policy}
+    with record_hashes.WRITE_LOCK:
+        held = _records_held(bot_id)
+        if held:                                    # an enabled Bot has records
+            raise DraftError(f"a Bot with this id has records already ({', '.join(held)}): "
+                             "pick another id")
+        prior, _problems = read_draft(ws, bot_id)
+        if prior is not None and not (prior.get("made_by") == CHAT
+                                      and prior.get("owner_session") == session_id):
+            raise DraftError("this Bot is a draft made elsewhere (from a template or in "
+                             "another chat): pick another id")
+        _replace_at(ws, bot_id, DRAFT_FILE,
+                    json.dumps(draft, ensure_ascii=False, indent=1).encode("utf-8"))
+    return draft
+
+
+def _records_held(bot_id: str) -> list[str]:
+    """The protected records *bot_id* has (a file, or a hash row): a draft has none.
+    DraftError when they cannot be read."""
+    try:
+        before = _snapshot(bot_id)
+    except Exception as exc:  # noqa: BLE001 — the records' database or files unreadable
+        raise DraftError("the records cannot be read now: try again") from exc
+    return [kind for kind, (data, version) in before.items() if data is not None or version]
+
+
+def _replace_at(workspace: Path, bot_id: str, name: str, data: bytes) -> None:
+    """Write *name* in ``Bots/<id>/`` whole (a new file renamed over it), through the
+    folders' descriptors: a folder that is a link (or turned into one meanwhile) is never
+    followed. DraftError when the folder cannot be opened so."""
+    import secrets
+    root = Path(workspace) / BOTS_DIR
+    try:
+        root_fd = _open_dir_at(None, str(root))
+        try:
+            folder_fd = _open_dir_at(root_fd, bot_id)
+        finally:
+            os.close(root_fd)
+    except OSError:
+        raise DraftError(f"{BOTS_DIR}/{bot_id} is not a folder") from None
+    try:
+        tmp = f".{name}.{secrets.token_hex(6)}"
+        _write_new_at(folder_fd, tmp, data)
+        try:
+            os.replace(tmp, name, src_dir_fd=folder_fd, dst_dir_fd=folder_fd)
+        except BaseException:
+            try:
+                os.unlink(tmp, dir_fd=folder_fd)
+            except OSError:
+                pass
+            raise
+    finally:
+        os.close(folder_fd)
 
 
 def is_draft(workspace: Path, bot_id: str) -> bool:
@@ -346,7 +489,7 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
             return data.decode("utf-8"), _sha(data)
         except (OSError, UnicodeError):
             return "", None
-    definition, _ = text(folder / DEFINITION_FILE)
+    definition, definition_sha = text(folder / DEFINITION_FILE)
     sop, sop_sha = text(folder / SOP_FILE)
     if sop_sha is None or not sop.strip():
         problems.append(f"{SOP_FILE} cannot be read or is empty")
@@ -363,11 +506,13 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
         except ValueError:
             proposed = None
     return {"draft": draft, "problems": problems, "definition": definition,
+            "definition_sha": definition_sha,
             "inputs": defn.inputs,
             "triggers": [{"kind": t.kind, "value": t.value} for t in defn.triggers],
             "sop": {"text": sop, "sha": sop_sha}, "scripts": scripts,
             "proposed_policy": proposed, "strictest": STRICTEST,
-            "loosened": loosened(proposed) if proposed else []}
+            "loosened": loosened(proposed) if proposed else [],
+            "goal_check": goal_check(draft)}
 
 
 def _snapshot(bot_id: str) -> dict[str, tuple[Optional[bytes], int]]:
@@ -423,9 +568,17 @@ def _put_back(bot_id: str, before: dict[str, tuple[Optional[bytes], int]]) -> No
 
 
 def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
-           scripts: dict[str, str]) -> dict:
+           scripts: dict[str, str], goal_from: str = "typed", *,
+           definition_sha: Optional[str]) -> dict:
     """Enable draft *bot_id* (module docstring). Returns ``{"enabled": bot_id}``. Raises
-    DraftError; then every record is as it was and the Bot is still a draft. Holds
+    DraftError; then every record is as it was and the Bot is still a draft.
+    *definition_sha*, *sop_sha*, *scripts*: the hashes of ``bot.yaml``, ``SOP.md`` and the
+    measure scripts the form showed; a file changed since is refused. A draft that has
+    any protected record already (written around the Bots page) is refused.
+    *goal_from* ``"chat"``: the goal is a chat draft's ``goal_said`` (*goal* must be it),
+    set only when it is whole sentences of its ``goal_event``, a message the person wrote
+    in its ``owner_session`` (refused otherwise: the person types it); ``"typed"``: *goal*
+    is what the person typed in the form. Holds
     ``record_hashes.WRITE_LOCK`` throughout, so no other write of a protected record
     through the store interleaves; the acceptance is written last, after checking the SOP
     and scripts against what the form showed (``store.accept(expect=...)``), so the Bot is
@@ -441,6 +594,24 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
             raise DraftError("the draft has problems: " + "; ".join(view["problems"]))
         if not (goal or "").strip():
             raise DraftError("a Bot needs its goal in your words before it is enabled")
+        if goal_from not in GOAL_FROM:
+            raise DraftError(f"goal_from is one of {', '.join(GOAL_FROM)}")
+        goal_args: dict[str, Any] = {}
+        if goal_from == "chat":
+            draft = view["draft"] or {}
+            if draft.get("made_by") != CHAT:
+                raise DraftError("only a draft made in chat has a goal from the chat")
+            if goal.strip() != str(draft.get("goal_said") or "").strip():
+                raise DraftError("the goal is not the one the draft took from the chat: "
+                                 "type it yourself")
+            goal_args = {"session_id": draft["owner_session"], "event_id": draft["goal_event"]}
+        try:
+            store.check_goal(goal, **goal_args)
+        except store.GoalError as exc:
+            if goal_from == "chat":
+                raise DraftError("the goal could not be checked against your message in the "
+                                 f"chat ({exc}): type it yourself") from None
+            raise DraftError(f"goal: {exc}") from None
         try:
             parse_policy(policy)
         except PolicyError as exc:
@@ -450,13 +621,21 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
             raise DraftError(f"{SOP_FILE} changed after you opened the draft: open it again")
         if dict(scripts or {}) != shown:
             raise DraftError("a measure script changed after you opened the draft: open it again")
+        if definition_sha != view["definition_sha"]:
+            raise DraftError(f"{DEFINITION_FILE} changed after you opened the draft: open it again")
         try:
             before = _snapshot(bot_id)
         except Exception as exc:  # noqa: BLE001 — nothing written yet
             raise DraftError("the records cannot be read now: try again") from exc
+        held = [kind for kind, (data, version) in before.items() if data is not None or version]
+        if held:
+            # written around this page (a draft gets none from it): enabling would keep
+            # them -- a stored policy's reply classes, say -- without the person seeing them
+            raise DraftError(f"this draft has records the Bots page did not write "
+                             f"({', '.join(held)}): it is not enabled")
         try:
             store.set_policy(bot_id, policy)
-            store.set_goal(bot_id, goal)
+            store.set_goal(bot_id, goal, **goal_args)
             store.accept(ws, bot_id, inputs=view["inputs"], expect=(sop_sha, shown))
         except BaseException as exc:
             _put_back(bot_id, before)
