@@ -96,7 +96,8 @@ describe('BotsOverlay', () => {
     expect(within(work).getByTestId('bot-waiting').textContent).toContain('Acme asks for a discount');
     expect(within(work).getByTestId('bot-open-loops')).toBeTruthy();
     expect(within(work).getByTestId('bot-wakes')).toBeTruthy();
-    expect(work.firstElementChild?.getAttribute('data-testid')).toBe('bot-waiting');
+    expect(within(work).getAllByTestId(/^bot-(waiting|open-loops|wakes)$/).map((x) => x.getAttribute('data-testid')))
+      .toEqual(['bot-waiting', 'bot-open-loops', 'bot-wakes']);
 
     // last wakes: the four that did something, newest first; the two quiet ones counted
     const wakes = within(page).getByTestId('bot-wakes');

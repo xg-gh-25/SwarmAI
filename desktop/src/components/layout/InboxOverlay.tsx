@@ -3,7 +3,11 @@
  * lanes, with a draft to send (design docs/design/2026-11-20-inbox.md §7-§8; approved
  * mockup docs/design/2026-11-20-inbox-mockup.html).
  *
- * One lane at a time, through the shared Tabs: 等你回复 (N) · 需要知道 (N) · 趋势 · 已发.
+ * Since 2026-12-01 it is not an overlay of its own: it is the Inbox Bot's Work tab in the
+ * Bots overlay (design docs/design/2026-12-01-bots-entry.md §2.1, §5), which passes the
+ * Bot's open loops as a fifth lane, 没闭环.
+ *
+ * One lane at a time, through the shared Tabs: 等你回复 (N) · 需要知道 (N) · 趋势 · 已发 (· 没闭环).
  * The counts are threads. 已发 carries an alert count when a send needs the person,
  * otherwise the number of drafts waiting on approval (a plain count). The toolbar holds
  * the last update time, refresh and the channel settings (gear); the host header holds
@@ -27,7 +31,7 @@
  * included, which reads the same counts query. Agents do not open this surface: it is
  * not in ALL_SHOW_EVENTS.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Tabs, type TabItem } from '../overlay';
@@ -42,7 +46,7 @@ import { ChannelSettings } from '../inbox/ChannelSettings';
 import { StatusLine, clockTime } from '../inbox/parts';
 import { inboxChatPrompt, inboxLearnPrompt } from '../inbox/chatPrompt';
 
-type TabKey = 'reply' | 'aware' | 'trend' | 'sent';
+type TabKey = 'reply' | 'aware' | 'trend' | 'sent' | 'loops';
 type View = TabKey | 'channels' | 'proposed';
 
 /** Below this content width the reply lane shows one pane at a time. */
@@ -51,6 +55,9 @@ export const INBOX_NARROW_PX = 720;
 interface InboxContentProps {
   close: () => void;
   onDispatch: DispatchPrompt;
+  /** The Inbox Bot's open loops (BotOpenLoops) as a fifth lane, 没闭环, with their count;
+   *  given when the Inbox is the Inbox Bot's Work tab (design 2026-12-01-bots-entry §2.1). */
+  loops?: { count: number; node: ReactNode };
 }
 
 /** The content width, measured; 0 (not laid out yet, or jsdom) counts as wide. */
@@ -69,7 +76,7 @@ function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
   return narrow;
 }
 
-export function InboxContent({ close, onDispatch }: InboxContentProps) {
+export function InboxContent({ close, onDispatch, loops }: InboxContentProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -202,6 +209,8 @@ export function InboxContent({ close, onDispatch }: InboxContentProps) {
       ...(c && c.sends_need_you > 0 ? { count: c.sends_need_you, tone: 'alert' as const }
         : c && c.proposed > 0 ? { count: c.proposed } : {}),
     },
+    ...(loops ? [{ key: 'loops' as const, label: t('ui.InboxOverlay.tabs.loops'), testid: 'inbox-tab-loops',
+      count: loops.count || undefined }] : []),
   ];
 
   const unhealthyLabels = unhealthyIds.map((id) => sourcesQ.data?.find((s) => s.id === id)?.channel_label ?? id);
@@ -256,6 +265,9 @@ export function InboxContent({ close, onDispatch }: InboxContentProps) {
         {view === 'sent' && (
           <SentLane onGotoItem={gotoItem} onFixChannels={() => setView('channels')} notify={notify}
             proposedCount={c?.proposed ?? 0} onApprove={openProposed} narrow={narrow} />
+        )}
+        {view === 'loops' && loops && (
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4" data-testid="inbox-lane-loops">{loops.node}</div>
         )}
         {view === 'channels' && <ChannelSettings onBack={() => setView(lastTab)} notify={notify} />}
       </div>

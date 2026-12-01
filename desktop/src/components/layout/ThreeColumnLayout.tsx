@@ -152,8 +152,8 @@ function TopBar({ onOpenUsage }: { onOpenUsage?: () => void } = {}) {
   );
 }
 
-/** The Inbox nav badge: `reply` from the shared counts query (overlayQueries), so a
- *  send or action in the overlay (which invalidates ['overlay', 'inbox']) updates it at
+/** The Bots nav badge (the Inbox's): `reply` from the shared counts query (overlayQueries),
+ *  so a send or action in the Inbox (which invalidates ['overlay', 'inbox']) updates it at
  *  once; between those, a refetch each minute. The card shows no badge for 0 / none. */
 const INBOX_BADGE_POLL_MS = 60_000;
 function useInboxReplyCount(): number | undefined {
@@ -315,13 +315,12 @@ function LeftSidebar() {
             surface (P1). "Workspace" is the de-jargoned label for the SwarmWS
             workspace (testid nav-swarmws + explorer brand title keep SwarmWS). */}
         <A10Group label={t('ui.ThreeColumnLayout.zoneWork')} tint={ZONE_TINT.work}>
-          {/* Inbox — its badge is the one number the design allows: the items waiting on a
-              reply (GET /inbox/counts .reply, the same query the overlay's tabs read). */}
-          <A10Card navId="inbox" onPrefetch={() => prefetch('inbox')} icon="inbox" badge={inboxReplyCount} isActive={newActiveOverlay === 'inbox'} onClick={() => activateNav('inbox')} data-testid="nav-inbox" />
+          {/* Bots — the agents that act on what comes in; the Inbox Bot's Work tab is the
+              Inbox (design 2026-12-01-bots-entry §5). Its badge is the one number the
+              design allows: the Inbox items waiting on a reply (GET /inbox/counts .reply,
+              the same query the Inbox's tabs read). */}
+          <A10Card navId="bots" onPrefetch={() => prefetch('bots')} icon="bots" badge={inboxReplyCount} isActive={newActiveOverlay === 'bots'} onClick={() => activateNav('bots')} data-testid="nav-bots" />
           <A10Card navId="todo" onPrefetch={() => prefetch('todo')} icon="todo" highlight isActive={newActiveOverlay === 'todo'} onClick={() => activateNav('todo')} data-testid="nav-todo" />
-          {/* Bots — the agents that act on what comes in (design 2026-11-27-bots §9). No
-              badge: what a Bot needs from the person reaches Needs You. */}
-          <A10Card navId="bots" onPrefetch={() => prefetch('bots')} icon="bots" isActive={newActiveOverlay === 'bots'} onClick={() => activateNav('bots')} data-testid="nav-bots" />
           {/* NOTE: no Canvas nav card by design (run_990b0a03). Canvas is
               OUTPUT-TRIGGERED — it auto-surfaces on a `written` event and opens via
               a chat file-chip click or the agent's swarm:open-canvas command; a
@@ -541,14 +540,6 @@ function NavSvgIcon({ name }: { name: string }) {
           <line x1="12" y1="6.5" x2="12" y2="9.5" />
           <line x1="10.3" y1="13.6" x2="6.5" y2="16.4" />
           <line x1="13.7" y1="13.6" x2="17.5" y2="16.4" />
-        </svg>
-      );
-    case 'inbox':
-      // Inbox — a tray with an incoming notch (messages that came in).
-      return (
-        <svg {...svgProps} aria-hidden="true">
-          <path d="M3 13l2.5-7.5A2 2 0 0 1 7.4 4h9.2a2 2 0 0 1 1.9 1.5L21 13" />
-          <path d="M3 13v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5h-5l-1.5 2.5h-5L8 13H3z" />
         </svg>
       );
     case 'bots':

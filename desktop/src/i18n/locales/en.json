@@ -5816,7 +5816,8 @@
         "reply": "Waiting on you",
         "aware": "Good to know",
         "trend": "Trends",
-        "sent": "Sent"
+        "sent": "Sent",
+        "loops": "Still open"
       },
       "time": {
         "justNow": "just now",

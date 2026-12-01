@@ -33,12 +33,14 @@
  *
  * @exports BotsContent
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AxiosError } from 'axios';
 import { overlayQuery, invalidateOverlay } from './overlayQueries';
-import { OverlayEmpty, OverlayError, OverlayLoading } from './OverlayState';
+import type { DispatchPrompt } from './overlayRegistry';
+import { InboxContent } from './InboxOverlay';
+import { OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
 import { SectionLabel, StatusBadge, Hint, Tabs, tableHeadClass, type Tone } from '../overlay';
 import { classifyLoadError, parseApiError } from '../../services/api';
@@ -115,6 +117,13 @@ function fmtMeasure(unit: WeeklyRow['unit'], v: number | null, delta = false): s
   }
 }
 
+/** The Inbox Bot's id (backend core/bots/templates.INBOX_BOT): its Work tab is the Inbox. */
+export const INBOX_BOT = 'inbox';
+
+/** A scrolling tab panel and its column (the Inbox Bot's Work tab fills the pane instead). */
+const SCROLL_PANEL = 'flex-1 min-h-0 overflow-y-auto px-6 pb-6';
+const PANEL_BODY = 'flex flex-col gap-7 max-w-3xl';
+
 /** Every Bot's page has these three tabs (design 2026-12-01-bots-entry §2). */
 const BOT_TABS = ['work', 'report', 'settings'] as const;
 type BotTab = typeof BOT_TABS[number];
@@ -132,7 +141,8 @@ function wakeSummary(w: WakeRecord, t: T): string {
     .filter(Boolean).join(' · ');
 }
 
-function BotPage({ bot }: { bot: BotDetail }) {
+function BotPage({ bot, close, onDispatch }: { bot: BotDetail; close: () => void; onDispatch: DispatchPrompt }) {
+  const isInbox = bot.id === INBOX_BOT;
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -202,8 +212,66 @@ function BotPage({ bot }: { bot: BotDetail }) {
   const showRunsAt = !!runsAt && (runsAt !== 'local' || bot.runtime !== 'local');
   const delegated = Object.entries(bot.delegate ?? {});
 
+  const wakesSection = (
+    <section className="flex flex-col gap-2" data-testid="bot-wakes">
+      <SectionLabel right={quiet ? t('ui.BotsOverlay.quietCount', { count: quiet }) : undefined}>{t('ui.BotsOverlay.lastWakes')}</SectionLabel>
+      {busyWakes.length === 0 ? <Hint>{t('ui.BotsOverlay.noWakes')}</Hint> : (
+        <ul className="flex flex-col gap-1.5">
+          {busyWakes.map((w) => {
+            const where = wakeWhere(w, t);
+            return (
+              <li key={w.wake} className="flex items-baseline gap-3 text-body" data-testid={`bot-wake-${w.wake}`}>
+                <span className={`text-small tabular-nums w-32 shrink-0 ${muted}`}>{fmtTs(w.at)}</span>
+                <StatusBadge tone={w.outcome === 'failed' ? 'error' : 'neutral'}>{t(`ui.BotsOverlay.outcome_${w.outcome}`)}</StatusBadge>
+                <span className="min-w-0 truncate">{wakeSummary(w, t)}</span>
+                {where && <span className={`text-small min-w-0 truncate ${muted}`} data-testid={`bot-wake-where-${w.wake}`}>{where}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+  const openLoops = (
+    <BotOpenLoops loops={bot.open_loops} busy={busy}
+      onClose={(item) => { void run(() => botsService.closeLoop(bot.id, item)); }} />
+  );
+  const waitingSection = (
+    <section className="flex flex-col gap-2" data-testid="bot-waiting">
+      <SectionLabel>{t('ui.BotsOverlay.waiting')}</SectionLabel>
+      {waiting.map((e) => (
+        <div key={e.escalation} className="flex items-baseline gap-3 text-body" data-testid={`bot-escalation-${e.escalation}`}>
+          <span className="flex-1">{e.summary}<span className={`text-small ml-2 ${muted}`}>{fmtTs(e.at)}</span></span>
+          {e.auto_class ? (
+            <>
+              <button type="button" className="btn-sm btn-primary" disabled={busy} data-testid={`bot-class-approve-${e.escalation}`}
+                onClick={() => run(() => botsService.approveClass(bot.id, e.escalation))}>{t('ui.BotReplyClasses.approve')}</button>
+              <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid={`bot-class-dismiss-${e.escalation}`}
+                onClick={() => run(() => botsService.closeEscalation(bot.id, e.escalation, 'dismissed'))}>{t('ui.BotReplyClasses.notNow')}</button>
+            </>
+          ) : (
+            <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid={`bot-escalation-done-${e.escalation}`}
+              onClick={() => run(() => botsService.closeEscalation(bot.id, e.escalation))}>{t('ui.BotsOverlay.escalationDone')}</button>
+          )}
+        </div>
+      ))}
+      {bot.proposals.map((p) => (
+        <div key={p.id} className="flex flex-col gap-2" data-testid={`bot-proposal-${p.id}`}>
+          <span className="text-body">{t('ui.BotsOverlay.sopProposal', { time: fmtTs(p.at) })}</span>
+          {/* the whole text the Bot proposes: what is accepted is what is shown */}
+          <pre className="font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto">{p.text}</pre>
+          <button type="button" className="btn-sm btn-ghost self-start" disabled={busy} data-testid={`bot-accept-proposal-${p.id}`}
+            onClick={() => run(() => botsService.accept(bot.id, { id: p.id, sha: p.sha }))}>{t('ui.BotsOverlay.acceptProposal')}</button>
+        </div>
+      ))}
+    </section>
+  );
+  const loopsCount = (bot.open_loops?.promised.length ?? 0) + (bot.open_loops?.waiting.length ?? 0);
+  const panelId = `bot-panel-${bot.id}`;
+
   return (
-    <div className="flex flex-col gap-7 max-w-3xl" data-testid={`bot-page-${bot.id}`}>
+    <div className="flex-1 min-h-0 flex flex-col" data-testid={`bot-page-${bot.id}`}>
+      <div className="shrink-0 flex flex-col gap-4 px-6 pt-5 pb-4 max-w-3xl">
       <header className="flex items-start gap-4">
         <div className="flex-1 min-w-0 flex flex-col gap-1.5">
           <h3 className="text-title font-semibold truncate">{bot.name}</h3>
@@ -224,12 +292,14 @@ function BotPage({ bot }: { bot: BotDetail }) {
       </header>
       {error && <div className="text-small text-[var(--color-status-error)]" role="alert" data-testid="bot-error">{error}</div>}
 
-      <Tabs label={t('ui.BotsOverlay.tabsLabel')} value={tab} onChange={setTab} controls={`bot-panel-${bot.id}`}
+      <Tabs label={t('ui.BotsOverlay.tabsLabel')} value={tab} onChange={setTab} controls={panelId}
         items={BOT_TABS.map((k) => ({ key: k, label: t(`ui.BotsOverlay.tab_${k}`), testid: `bot-tab-${k}`,
           count: k === 'work' && waitingCount > 0 ? waitingCount : undefined, tone: 'alert' as const }))} />
+      </div>
 
       {tab === 'report' && (
-      <div role="tabpanel" id={`bot-panel-${bot.id}`} className="flex flex-col gap-7" data-testid="bot-panel-report">
+      <div role="tabpanel" id={panelId} className={SCROLL_PANEL} data-testid="bot-panel-report">
+      <div className={PANEL_BODY}>
       <section className="flex flex-col gap-2" data-testid="bot-goal">
         <SectionLabel>{t('ui.BotsOverlay.goal')}</SectionLabel>
         {bot.goal ? (
@@ -296,70 +366,36 @@ function BotPage({ bot }: { bot: BotDetail }) {
         )}
       </section>
       </div>
-      )}
-
-      {tab === 'work' && (
-      <div role="tabpanel" id={`bot-panel-${bot.id}`} className="flex flex-col gap-7" data-testid="bot-panel-work">
-      {waitingCount > 0 && (
-        <section className="flex flex-col gap-2" data-testid="bot-waiting">
-          <SectionLabel>{t('ui.BotsOverlay.waiting')}</SectionLabel>
-          {waiting.map((e) => (
-            <div key={e.escalation} className="flex items-baseline gap-3 text-body" data-testid={`bot-escalation-${e.escalation}`}>
-              <span className="flex-1">{e.summary}<span className={`text-small ml-2 ${muted}`}>{fmtTs(e.at)}</span></span>
-              {e.auto_class ? (
-                <>
-                  <button type="button" className="btn-sm btn-primary" disabled={busy} data-testid={`bot-class-approve-${e.escalation}`}
-                    onClick={() => run(() => botsService.approveClass(bot.id, e.escalation))}>{t('ui.BotReplyClasses.approve')}</button>
-                  <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid={`bot-class-dismiss-${e.escalation}`}
-                    onClick={() => run(() => botsService.closeEscalation(bot.id, e.escalation, 'dismissed'))}>{t('ui.BotReplyClasses.notNow')}</button>
-                </>
-              ) : (
-                <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid={`bot-escalation-done-${e.escalation}`}
-                  onClick={() => run(() => botsService.closeEscalation(bot.id, e.escalation))}>{t('ui.BotsOverlay.escalationDone')}</button>
-              )}
-            </div>
-          ))}
-          {bot.proposals.map((p) => (
-            <div key={p.id} className="flex flex-col gap-2" data-testid={`bot-proposal-${p.id}`}>
-              <span className="text-body">{t('ui.BotsOverlay.sopProposal', { time: fmtTs(p.at) })}</span>
-              {/* the whole text the Bot proposes: what is accepted is what is shown */}
-              <pre className="font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto">{p.text}</pre>
-              <button type="button" className="btn-sm btn-ghost self-start" disabled={busy} data-testid={`bot-accept-proposal-${p.id}`}
-                onClick={() => run(() => botsService.accept(bot.id, { id: p.id, sha: p.sha }))}>{t('ui.BotsOverlay.acceptProposal')}</button>
-            </div>
-          ))}
-        </section>
-      )}
-
-      <BotOpenLoops loops={bot.open_loops} busy={busy}
-        onClose={(item) => { void run(() => botsService.closeLoop(bot.id, item)); }} />
-
-      <section className="flex flex-col gap-2" data-testid="bot-wakes">
-        <SectionLabel right={quiet ? t('ui.BotsOverlay.quietCount', { count: quiet }) : undefined}>{t('ui.BotsOverlay.lastWakes')}</SectionLabel>
-        {busyWakes.length === 0 ? <Hint>{t('ui.BotsOverlay.noWakes')}</Hint> : (
-          <ul className="flex flex-col gap-1.5">
-            {busyWakes.map((w) => {
-              const where = wakeWhere(w, t);
-              return (
-                <li key={w.wake} className="flex items-baseline gap-3 text-body" data-testid={`bot-wake-${w.wake}`}>
-                  <span className={`text-small tabular-nums w-32 shrink-0 ${muted}`}>{fmtTs(w.at)}</span>
-                  <StatusBadge tone={w.outcome === 'failed' ? 'error' : 'neutral'}>{t(`ui.BotsOverlay.outcome_${w.outcome}`)}</StatusBadge>
-                  <span className="min-w-0 truncate">{wakeSummary(w, t)}</span>
-                  {where && <span className={`text-small min-w-0 truncate ${muted}`} data-testid={`bot-wake-where-${w.wake}`}>{where}</span>}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
       </div>
       )}
 
+      {isInbox ? (
+        // the Inbox stays mounted while another tab is open: a draft being edited is kept
+        // and its lanes are not fetched again (design 2026-12-01-bots-entry §5)
+        // only the shown panel carries the id the tabs point at (aria-controls)
+        <div role="tabpanel" id={tab === 'work' ? panelId : undefined} hidden={tab !== 'work'} data-testid="bot-panel-work"
+          className={tab === 'work' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+          {waitingCount > 0 && <div className="shrink-0 max-h-[40%] overflow-y-auto px-6 pb-4 max-w-3xl">{waitingSection}</div>}
+          <InboxContent close={close} onDispatch={onDispatch}
+            loops={{ count: loopsCount, node: loopsCount ? openLoops : <Hint>{t('ui.BotOpenLoops.none')}</Hint> }} />
+        </div>
+      ) : tab === 'work' && (
+        <div role="tabpanel" id={panelId} className={SCROLL_PANEL} data-testid="bot-panel-work">
+          <div className={PANEL_BODY}>
+            {waitingCount > 0 && waitingSection}
+            {openLoops}
+            {wakesSection}
+          </div>
+        </div>
+      )}
+
       {tab === 'settings' && (
-        <div role="tabpanel" id={`bot-panel-${bot.id}`} className="flex flex-col gap-7" data-testid="bot-panel-settings">
+        <div role="tabpanel" id={panelId} className={SCROLL_PANEL} data-testid="bot-panel-settings">
+          <div className={PANEL_BODY}>
           <BotReplyClasses classes={bot.reply_classes} sends={bot.auto_sends} busy={busy}
             onDemote={(classId, why, send) => { void run(() => botsService.demoteClass(bot.id, classId, why, send)); }} />
+          {/* a Bot with its own work area (the Inbox) shows what it did here, by its runtime */}
+          {isInbox && wakesSection}
           <div className="flex flex-col gap-1" data-testid="bot-runtime">
             <SectionLabel>{t('ui.BotsOverlay.runtime')}</SectionLabel>
             <span className="font-mono text-small">{bot.runtime || '—'}</span>
@@ -419,45 +455,64 @@ function BotPage({ bot }: { bot: BotDetail }) {
             <button type="button" className="btn-sm btn-ghost self-start" disabled={busy} data-testid="bot-accept"
               onClick={() => run(() => botsService.accept(bot.id))}>{t('ui.BotsOverlay.accept')}</button>
           </div>
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-export function BotsContent(_: { close: () => void }) {
+interface BotsContentProps {
+  close: () => void;
+  /** Puts an Inbox item into chat (the Inbox Bot's Work tab, "拿到聊天里"). */
+  onDispatch?: DispatchPrompt;
+}
+
+export function BotsContent({ close, onDispatch = () => false }: BotsContentProps) {
   const { t } = useTranslation();
   const listQ = useQuery(overlayQuery.botsList());
   const bots = useMemo(() => listQ.data ?? [], [listQ.data]);
   const [chosen, setChosen] = useState<string | null>(null);
-  const id = chosen && bots.some((b) => b.id === chosen) ? chosen : bots[0]?.id ?? null;
-  const detailQ = useQuery({ ...overlayQuery.botDetail(id ?? ''), enabled: !!id });
+  // no Inbox Bot yet (it is made when the first conversation channel is connected,
+  // core/bots/templates.seed_inbox_bot): the Inbox is still here, on its own, so its
+  // channels can be connected
+  const inboxBot = bots.some((b) => b.id === INBOX_BOT);
+  const known = (x: string | null) => !!x && (bots.some((b) => b.id === x) || (!inboxBot && x === INBOX_BOT));
+  // the Inbox Bot first: opening Bots shows what waits for a reply, as the Inbox did;
+  // else the first Bot; with none, the Inbox on its own
+  const id = known(chosen) ? chosen! : inboxBot ? INBOX_BOT : bots[0]?.id ?? INBOX_BOT;
+  const standaloneInbox = id === INBOX_BOT && !inboxBot;
+  const detailQ = useQuery({ ...overlayQuery.botDetail(id), enabled: !standaloneInbox && !!listQ.data });
 
   if (listQ.isError && !listQ.data) {
     return <OverlayError testid="bots-load-error" message={classifyLoadError(listQ.error, 'bots')}
       onRetry={() => { void listQ.refetch(); }} className="mx-auto my-8 max-w-sm" />;
   }
   if (!listQ.data) return <OverlayLoading />;
-  if (bots.length === 0) return <OverlayEmpty icon="smart_toy" testid="bots-empty">{t('ui.BotsOverlay.empty')}</OverlayEmpty>;
+
+  const item = (key: string, name: string, badge: ReactNode) => (
+    <button key={key} type="button" onClick={() => setChosen(key)} aria-pressed={key === id}
+      data-testid={`bots-item-${key}`}
+      className={`w-full text-left px-4 py-2 flex flex-col gap-0.5 ${key === id ? 'bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)]' : ''}`}>
+      <span className="text-body font-semibold truncate">{name}</span>
+      {badge}
+    </button>
+  );
+  const ordered = [...bots.filter((b) => b.id === INBOX_BOT), ...bots.filter((b) => b.id !== INBOX_BOT)];
 
   return (
     <div className="flex-1 min-h-0 flex relative" data-testid="bots-overlay">
-      {bots.length > 1 && (
-        <nav className="w-56 shrink-0 border-r border-[var(--color-border)] overflow-y-auto py-2" aria-label={t('ui.navTable.bots')}>
-          {bots.map((b) => (
-            <button key={b.id} type="button" onClick={() => setChosen(b.id)} aria-pressed={b.id === id}
-              data-testid={`bots-item-${b.id}`}
-              className={`w-full text-left px-4 py-2 flex flex-col gap-0.5 ${b.id === id ? 'bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)]' : ''}`}>
-              <span className="text-body font-semibold truncate">{b.name}</span>
-              <StatusBadge tone={STATE_TONE[b.status]}>{t(`ui.BotsOverlay.state_${b.status}`)}</StatusBadge>
-            </button>
-          ))}
-        </nav>
-      )}
-      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
-        {detailQ.isError && !detailQ.data
-          ? <OverlayError testid="bot-load-error" message={classifyLoadError(detailQ.error, 'bot')} onRetry={() => { void detailQ.refetch(); }} />
-          : detailQ.data ? <BotPage bot={detailQ.data} /> : <OverlayLoading />}
+      <nav className="w-56 shrink-0 border-r border-[var(--color-border)] overflow-y-auto py-2" aria-label={t('ui.navTable.bots')}>
+        {!inboxBot && item(INBOX_BOT, t('ui.navTable.inbox'), null)}
+        {ordered.map((b) => item(b.id, b.name,
+          <StatusBadge tone={STATE_TONE[b.status]}>{t(`ui.BotsOverlay.state_${b.status}`)}</StatusBadge>))}
+        {bots.length === 0 && <div className="px-4 py-2"><Hint testid="bots-empty">{t('ui.BotsOverlay.empty')}</Hint></div>}
+      </nav>
+      <div className="flex-1 min-h-0 flex flex-col">
+        {standaloneInbox ? <InboxContent close={close} onDispatch={onDispatch} />
+          : detailQ.isError && !detailQ.data
+            ? <div className="px-6 py-5"><OverlayError testid="bot-load-error" message={classifyLoadError(detailQ.error, 'bot')} onRetry={() => { void detailQ.refetch(); }} /></div>
+            : detailQ.data ? <BotPage bot={detailQ.data} close={close} onDispatch={onDispatch} /> : <OverlayLoading />}
       </div>
     </div>
   );

@@ -90,9 +90,9 @@ const ITEMS: Item[] = [
   { id: 'context', nav: 'nav-context', label: 'ui.navTable.cm', zone: 'cognitive', fetches: ['/eval/context-health', '/eval/brain'] },
   { id: 'library', nav: 'nav-library', label: 'ui.navTable.library', zone: 'cognitive', fetches: ['/library'] },
   { id: 'brain-hub', nav: 'nav-brain-hub', label: 'ui.navTable.brainHub', zone: 'cognitive', fetches: ['/ddd/brains'] },
-  { id: 'inbox', nav: 'nav-inbox', label: 'ui.navTable.inbox', zone: 'work', fetches: ['/inbox'] },
+  // Bots opens on the Inbox Bot's Work tab: the list and the Inbox's first lanes
+  { id: 'bots', nav: 'nav-bots', label: 'ui.navTable.bots', zone: 'work', fetches: ['/bots', '/inbox'] },
   { id: 'todo', nav: 'nav-todo', label: 'ui.navTable.todo', zone: 'work', fetches: ['/todos'] },
-  { id: 'bots', nav: 'nav-bots', label: 'ui.navTable.bots', zone: 'work', fetches: ['/bots'] },
   { id: 'pipeline', nav: 'nav-pipeline', label: 'ui.navTable.pipeline', zone: 'work', fetches: ['/pipelines'] },
   { id: 'pollinate', nav: 'nav-pollinate', label: 'ui.navTable.pollinate', zone: 'work', fetches: ['/pollinate'] },
   { id: 'swarmws', nav: 'nav-swarmws', label: 'ui.navTable.workspace', zone: 'work' },

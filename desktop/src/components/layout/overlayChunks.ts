@@ -20,7 +20,6 @@ export const OVERLAY_CHUNK = {
   library: () => import('./LibraryOverlay'),
   'brain-hub': () => import('./BrainHub'),
   'new-brain': () => import('./NewBrainOverlay'),
-  inbox: () => import('./InboxOverlay'),
   bots: () => import('./BotsOverlay'),
   todo: () => import('./ToDoOverlay'),
   pipeline: () => import('./PipelineOverlay'),

@@ -1,13 +1,14 @@
 /**
- * Inbox in the Left Nav and the overlay registry (design docs/design/2026-11-20-inbox.md §7).
+ * The Inbox in the Left Nav and the overlay registry: since 2026-12-01 it is the Inbox Bot's
+ * Work tab inside Bots (design docs/design/2026-12-01-bots-entry.md §5).
  *
  * Invariants:
- *   - the Inbox card is the first card of the Work zone, directly before ToDo, and the
- *     Community card is still there;
+ *   - one card, Bots, is the first card of the Work zone, directly before ToDo; there is
+ *     no Inbox card (and no Community card);
  *   - its badge is `reply` from GET /inbox/counts, shown only when > 0, and absent when
  *     the counts request fails;
- *   - 'inbox' is a registered overlay (Work zone, width xl) that agents cannot open
- *     (not in ALL_SHOW_EVENTS);
+ *   - 'inbox' is no overlay of its own; 'bots' is a registered Work-zone overlay of width
+ *     xl that agents cannot open (not in ALL_SHOW_EVENTS);
  *   - the four channel colour tokens exist once for light and once for dark;
  *   - the CDF diagram's queue stage no longer says INBOX.
  *
@@ -60,21 +61,22 @@ function renderSidebar() {
 afterEach(() => { cleanup(); countsAnswer = async () => ({ data: { reply: 0 } }); });
 
 describe('Inbox nav card', () => {
-  it('Inbox is the first Work card, before ToDo', () => {
+  it('Bots is the first Work card, before ToDo, and there is no Inbox card', () => {
     renderSidebar();
     const nav = screen.getByTestId('nav-icons');
     const ids = Array.from(nav.querySelectorAll('button[data-testid^="nav-"]')).map((b) => b.getAttribute('data-testid'));
     const firstWork = ids.findIndex((id) => NAV[(id ?? '').replace(/^nav-/, '') as keyof typeof NAV]?.zone === 'work');
-    expect(ids[firstWork]).toBe('nav-inbox');
+    expect(ids[firstWork]).toBe('nav-bots');
     expect(ids[firstWork + 1]).toBe('nav-todo');
     expect(ids).not.toContain('nav-community');  // the Inbox replaced the Community page
-    expect(screen.getByTestId('nav-inbox')).toHaveTextContent('Inbox');
+    expect(ids).not.toContain('nav-inbox');      // the Inbox is the Inbox Bot's Work tab
+    expect(screen.getByTestId('nav-bots')).toHaveTextContent('Bots');
   });
 
   it('shows the reply count from /inbox/counts as its badge', async () => {
     countsAnswer = async () => ({ data: { reply: 4, aware: 9, sends_need_you: 2 } });
     renderSidebar();
-    await waitFor(() => expect(screen.getByTestId('nav-inbox-badge')).toHaveTextContent('4'));
+    await waitFor(() => expect(screen.getByTestId('nav-bots-badge')).toHaveTextContent('4'));
   });
 
   it('shows no badge when nothing waits on a reply', async () => {
@@ -83,7 +85,7 @@ describe('Inbox nav card', () => {
     renderSidebar();
     await waitFor(() => expect(asked).toBe(true));
     await new Promise((r) => setTimeout(r, 0));
-    expect(screen.queryByTestId('nav-inbox-badge')).toBeNull();
+    expect(screen.queryByTestId('nav-bots-badge')).toBeNull();
   });
 
   it('no badge when the counts request fails', async () => {
@@ -92,17 +94,20 @@ describe('Inbox nav card', () => {
     renderSidebar();
     await waitFor(() => expect(asked).toBe(true));
     await new Promise((r) => setTimeout(r, 0));
-    expect(screen.queryByTestId('nav-inbox-badge')).toBeNull();
+    expect(screen.queryByTestId('nav-bots-badge')).toBeNull();
   });
 });
 
 describe('Inbox overlay registration', () => {
-  it('is a registered Work-zone overlay of width xl that agents cannot open', async () => {
+  it('is no overlay of its own; Bots is a Work-zone overlay of width xl that agents cannot open', async () => {
     await import('./overlaySurfaces');
-    expect(OVERLAY_IDS).toContain('inbox');
-    expect(registeredOverlayIds()).toContain('inbox');
-    expect(NAV.inbox).toMatchObject({ zone: 'work', navLabelKey: 'ui.navTable.inbox', width: 'xl' });
+    expect(OVERLAY_IDS).not.toContain('inbox');
+    expect(registeredOverlayIds()).not.toContain('inbox');
+    expect(registeredOverlayIds()).toContain('bots');
+    expect((NAV as Record<string, unknown>).inbox).toBeUndefined();
+    expect(NAV.bots).toMatchObject({ zone: 'work', navLabelKey: 'ui.navTable.bots', width: 'xl' });
     expect(ALL_SHOW_EVENTS).not.toContain('swarm:show-inbox');
+    expect(ALL_SHOW_EVENTS).not.toContain('swarm:show-bots');
   });
 });
 

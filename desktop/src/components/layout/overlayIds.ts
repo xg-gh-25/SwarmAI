@@ -35,7 +35,6 @@ export const OVERLAY_IDS = [
   'library',
   'new-brain',
   // WORK region
-  'inbox',
   'bots',
   'history',
   'artifacts',

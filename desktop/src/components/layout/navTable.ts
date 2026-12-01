@@ -63,11 +63,9 @@ export const NAV: Record<OverlayId, NavEntry> = {
   library: { zone: 'cognitive', navLabelKey: 'ui.navTable.library', subtitleKey: 'ui.navTable.subBookshelf', mode: 'LIBRARY', width: 'xl' },
   'brain-hub': { zone: 'cognitive', navLabelKey: 'ui.navTable.brainHub', subtitleKey: 'ui.navTable.subBrainHub', mode: 'BRAIN', width: 'xl', titleGoesHome: true },
   'new-brain': { zone: 'cognitive', navLabelKey: 'ui.navTable.newBrain', subtitleKey: 'ui.navTable.subNewBrain', mode: 'BRAIN', width: 'xl', parent: 'brain-hub' },
-  // Work zone (Inbox first: what comes in, then what to do)
-  inbox: { zone: 'work', navLabelKey: 'ui.navTable.inbox', mode: 'INBOX', width: 'xl' },
-  todo: { zone: 'work', navLabelKey: 'ui.navTable.todo', mode: 'TODO', width: 'xl' },
-  // Bots: the agents that work on what comes in (design 2026-11-27-bots §9), after ToDo
+  // Work zone (Bots first: the Inbox Bot's Work tab is what comes in; then what to do)
   bots: { zone: 'work', navLabelKey: 'ui.navTable.bots', mode: 'BOTS', width: 'xl' },
+  todo: { zone: 'work', navLabelKey: 'ui.navTable.todo', mode: 'TODO', width: 'xl' },
   // width 'm': a file tree fills ~45% of an 'xl' panel and leaves a void
   swarmws: { zone: 'work', navLabelKey: 'ui.navTable.workspace', subtitleKey: 'ui.navTable.subWorkspace', mode: 'WORKSPACE', width: 'm' },
   pipeline: { zone: 'work', navLabelKey: 'ui.navTable.pipeline', mode: 'PIPELINE', width: 'xl' },

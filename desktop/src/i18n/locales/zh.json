@@ -5816,7 +5816,8 @@
         "reply": "等你回复",
         "aware": "需要知道",
         "trend": "趋势",
-        "sent": "已发"
+        "sent": "已发",
+        "loops": "没闭环"
       },
       "time": {
         "justNow": "刚刚",

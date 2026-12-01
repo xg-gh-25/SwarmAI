@@ -270,8 +270,9 @@ export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AnyOp
   jobs: () => [overlayQuery.jobsRoster(), overlayQuery.jobsOverview()],
   capabilities: () => [overlayQuery.capabilitiesApps()],
   'needs-you': () => [overlayQuery.needsYou()],
-  inbox: () => [overlayQuery.inboxCounts(), overlayQuery.inboxItems('reply'), overlayQuery.inboxItems('proposed')],
-  bots: () => [overlayQuery.botsList()],
+  // Bots opens on the Inbox Bot's Work tab: the Inbox's first lanes with the list
+  bots: () => [overlayQuery.botsList(), overlayQuery.inboxCounts(), overlayQuery.inboxItems('reply'),
+    overlayQuery.inboxItems('proposed')],
   // the list + the last-shown location's own summary (its tree loads on open)
   swarmws: () => [overlayQuery.workspaceLocations(), overlayQuery.workspaceSummary(lastWorkspaceLocation)],
 };

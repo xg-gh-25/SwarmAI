@@ -70,12 +70,12 @@ const DOMAIN_ORDER = [
   'nav-context',
   'nav-library',   // cognition zone: the bookshelf, above Brain Hub (XG 2026-08-02)
   'nav-brain-hub',
-  // Work order: Inbox, then (XG 2026-10-23) ToDo, Pipeline, Pollinate, Workspace.
+  // Work order: Bots (the Inbox is its Inbox Bot's Work tab, design 2026-12-01-bots-entry
+  // §5), then (XG 2026-10-23) ToDo, Pipeline, Pollinate, Workspace.
   // NOTE: no 'nav-canvas' — Canvas is output-triggered (auto-surface / chat file-chip
   // / agent command), not a nav card (run_990b0a03).
-  'nav-inbox',     // Work: first, above ToDo (design 2026-11-20-inbox.md §7)
+  'nav-bots',      // Work: first, above ToDo (design 2026-12-01-bots-entry §5)
   'nav-todo',
-  'nav-bots',      // Work: after ToDo (design 2026-11-27-bots §9)
   'nav-pipeline',
   'nav-pollinate',
   'nav-swarmws',  // labelled "Workspace" (de-jargoned; testid keeps nav-swarmws)
