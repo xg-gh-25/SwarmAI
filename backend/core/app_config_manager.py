@@ -139,6 +139,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # (hive/agentcore_provisioner.RELEASED_IMAGE): a build of one's own, set in config.json
     # by hand (PUT /api/settings refuses it: routers/settings._ELASTIC_HIVE_KEYS). Empty = released.
     "hive_agentcore_image": "",
+    # The repository SwarmAI itself set hive_agentcore_image to (hive/host_artifacts: its own
+    # private ECR repository, holding the Elastic image of a Host build nobody published), so
+    # it is told apart from one the person chose and given back to the released one when that
+    # holds the Host's build. Written only by the Host (routers/settings._ELASTIC_HIVE_KEYS).
+    "hive_agentcore_image_managed": "",
     # Elastic Workers is kept on standby by the Host (hive/agentcore_provisioner.reconcile);
     # False once the person turned it off in Swarm Out › settings, True again when they turn it on
     # (only those routes write it: routers/settings._ELASTIC_HIVE_KEYS).

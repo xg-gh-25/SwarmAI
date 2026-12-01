@@ -12,6 +12,13 @@
 # Usage: ./hive/release.sh                       # the package every user installs
 #        ./hive/release.sh v1.8.5                # override version
 #        ./hive/release.sh --with-live-ddd [v]   # also seed this machine's own DDD (never publish)
+#        ./hive/release.sh --no-upload [v]       # package only: no S3 upload with the local aws CLI
+#                                                # (the Host's own build of a Hive package,
+#                                                # backend/hive/host_artifacts.py, uploads it with
+#                                                # the account from Settings itself)
+#        ./hive/release.sh --fresh-frontend [v]  # build desktop/dist again even when it exists
+#                                                # (it is ignored by git, so the build identity
+#                                                # does not cover it: an older one would ship)
 #
 # Two kinds of package:
 #   - default: the package published with each release (CI) and the one every user's
@@ -38,10 +45,14 @@ VERSION_FILE="${PROJECT_ROOT}/VERSION"
 # ---------------------------------------------------------------------------
 
 WITH_LIVE_DDD=0
+NO_UPLOAD=0
+FRESH_FRONTEND=0
 VERSION_ARG=""
 for arg in "$@"; do
     case "${arg}" in
         --with-live-ddd) WITH_LIVE_DDD=1 ;;
+        --no-upload) NO_UPLOAD=1 ;;
+        --fresh-frontend) FRESH_FRONTEND=1 ;;
         -*) echo "[release] ERROR: unknown option ${arg}" >&2; exit 2 ;;
         *) VERSION_ARG="${arg}" ;;
     esac
@@ -74,8 +85,8 @@ echo "============================================="
 # Validate prerequisites
 # ---------------------------------------------------------------------------
 
-if [ ! -f "${PROJECT_ROOT}/desktop/dist/index.html" ]; then
-    echo "[release] Frontend not built — building now..."
+if [ "${FRESH_FRONTEND}" = "1" ] || [ ! -f "${PROJECT_ROOT}/desktop/dist/index.html" ]; then
+    echo "[release] Frontend not built (or --fresh-frontend) — building now..."
     cd "${PROJECT_ROOT}/desktop"
     npm run build
     cd "${PROJECT_ROOT}"
@@ -387,7 +398,9 @@ rm -f "${BUILD_INFO}.in"
 # us-east-1) and PRINTED, so a future multi-region deploy sees the assumption.
 # ---------------------------------------------------------------------------
 UPLOADED_TO=""
-if command -v aws >/dev/null 2>&1; then
+if [ "${NO_UPLOAD}" = "1" ]; then
+    echo "[release] --no-upload: the package stays in dist/ (no S3 upload with the local aws CLI)"
+elif command -v aws >/dev/null 2>&1; then
     S3_REGION="$(aws configure get region 2>/dev/null || true)"
     S3_REGION="${S3_REGION:-${AWS_REGION:-${AWS_DEFAULT_REGION:-us-east-1}}}"
     S3_ACCT="$(aws sts get-caller-identity --query Account --output text 2>/dev/null || true)"

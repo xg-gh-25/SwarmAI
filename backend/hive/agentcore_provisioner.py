@@ -39,7 +39,15 @@ next enable).
 **Where the image comes from** (``image_location``): ``RELEASED_IMAGE``, the public ECR
 repository the release pushes to (``.github/workflows/release.yml`` ``agentcore-image``:
 ``<repo>:<version>`` and ``<repo>:<version>-b<build id>``, its ``AGENTCORE_IMAGE_REPO``), unless the config key
-``hive_agentcore_image`` names another repository (no tag) — a build of one's own. And
+``hive_agentcore_image`` names another repository (no tag) — a build of one's own. When the
+released repository has no image of this Host's build (a Host built from a source checkout),
+the standby round has the Host make one (``_own_image``, hive/host_artifacts.image): pushed to
+the private repository ``swarmai-hive`` of the account from Settings, which the setting is then
+pointed at (``MANAGED_IMAGE_SETTING`` records that SwarmAI set it, so a later released Host
+goes back to the released image once it holds that build). A setting that names a repository
+the person chose is used as it is: nothing is built into it. A Host that cannot make the image
+(no container tool, no checkout, an ECR refusal, a China region) keeps the image the runtime
+has and says why once, on the row. And
 CreateAgentRuntime's ``containerUri`` accepts ``public.ecr.aws/...`` as well as
 ``<account>.dkr.ecr.<region>.amazonaws.com/...`` (the ``RuntimeContainerUri`` pattern of the
 API model, botocore 1.44): a public image is used as it is, and the role gets no ECR
@@ -70,6 +78,9 @@ logger = logging.getLogger(__name__)
 
 #: the config key naming another Elastic Workers image repository (no tag) than the released one
 IMAGE_SETTING = "hive_agentcore_image"
+#: the repository SwarmAI itself pointed IMAGE_SETTING at (its own private one, ``_own_image``);
+#: any other value of IMAGE_SETTING is the person's
+MANAGED_IMAGE_SETTING = "hive_agentcore_image_managed"
 #: where the release pushes Elastic Workers image, ``<repo>:<version>`` (release.yml
 #: ``AGENTCORE_IMAGE_REPO``): what every install uses unless IMAGE_SETTING names another
 RELEASED_IMAGE = "public.ecr.aws/q4o1o9d0/swarmai-hive"
@@ -268,6 +279,23 @@ def configured_image() -> Optional[str]:
         logger.warning("elastic workers: reading %s failed (%s)", IMAGE_SETTING, type(exc).__name__)
         return None
     return value.strip() if isinstance(value, str) and value.strip() else RELEASED_IMAGE
+
+
+def _managed_image() -> Optional[str]:
+    """The repository SwarmAI set IMAGE_SETTING to (``_own_image``), or None."""
+    try:
+        from core.app_config_manager import AppConfigManager
+        value = AppConfigManager.instance().get(MANAGED_IMAGE_SETTING, None)
+    except Exception:  # noqa: BLE001 — unreadable: none of SwarmAI's
+        return None
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _point_image_at(uri: Optional[str]) -> None:
+    """IMAGE_SETTING (and the note that SwarmAI set it) to *uri*, or both back to the released
+    image (None). Blocking (a config write)."""
+    from core.app_config_manager import AppConfigManager
+    AppConfigManager.instance().update({IMAGE_SETTING: uri or "", MANAGED_IMAGE_SETTING: uri or ""})
 
 
 NO_IMAGE = ("SwarmAI's settings could not be read, so Elastic Workers image is not known: "
@@ -983,8 +1011,17 @@ class ElasticHive:
             if reason:
                 return f"refused: {reason}"
             target = await _target(account, region, version, await _read_session(acct, str(region)))
+            why = None
+            if target != version:
+                from hive import host_artifacts
+                try:
+                    why = await self._own_image(acct, account, region, version)
+                except host_artifacts.Building:
+                    why = ""                # on the version's image now, the build's once made
+                if why is None:
+                    target = version
             if target is None:
-                return f"no image for {version}"
+                return f"no image for {version}" + (f": {why}" if why else "")
             if not standby_on():
                 return "off"
             try:
@@ -1022,10 +1059,65 @@ class ElasticHive:
             did.append(row["id"][:8])
         return f"turned off {', '.join(did)}" if did else "off"
 
+    async def _own_image(self, acct: dict, account: Any, region: Any, version: str) -> Optional[str]:
+        """Make the image of this Host's build (*version*: its tag) reachable when nobody
+        published it. None: the configured repository now holds it. A reason: it could not be
+        made (the same one every round: hive/host_artifacts keeps it per target, so nothing
+        is built twice). ``host_artifacts.Building``: the Host is making it in the background
+        (the first ask starts it; a later round takes it). "": nothing is SwarmAI's to build here (the Host knows no build of
+        its own, or IMAGE_SETTING names a repository the person chose, which is used as it
+        is), and the round says what it said before. Builds only into SwarmAI's own
+        repository: with IMAGE_SETTING unset (the released image) or set by SwarmAI
+        (``MANAGED_IMAGE_SETTING``); a setting SwarmAI made goes back to the released image
+        once that holds this build. Every AWS call uses *acct*'s session (the account from
+        Settings)."""
+        from core import build_identity
+        from hive import host_artifacts
+        want = build_identity.current_id()
+        bare = build_identity.display_version(version)
+        if want is None or bare == version:
+            return ""
+        if not ac.ACCOUNT_RE.fullmatch(str(account or "")) or not ac.REGION_RE.fullmatch(str(region or "")):
+            return ""
+        configured, managed = configured_image(), _managed_image()
+        if configured is None or (configured != RELEASED_IMAGE and configured != managed):
+            return ""                       # unreadable, or the person's own repository
+        known = host_artifacts.reason("image", account, region, version)
+        if known:
+            return known
+        if configured != RELEASED_IMAGE:
+            try:
+                released = await asyncio.to_thread(
+                    _public_manifest_digest, RELEASED_IMAGE[len(PUBLIC_REGISTRY) + 1:], version)
+            except Exception:  # noqa: BLE001 — not read now: build into SwarmAI's own
+                released = None
+            if released is not None:
+                logger.info("elastic workers: the released image holds %s: back to it", version)
+                await asyncio.to_thread(_point_image_at, None)
+                return None
+        from hive.accounts import session_for
+        try:
+            session = await asyncio.to_thread(session_for, acct, str(region), "manage")
+        except Exception as exc:  # noqa: BLE001 — named in the reason (tried again next round)
+            return f"the AWS account from Settings could not be used ({type(exc).__name__})"
+        try:
+            uri = await host_artifacts.image(session, str(account), str(region), bare, want)
+        except host_artifacts.Unavailable as exc:
+            return str(exc)                 # host_artifacts.Building goes to the round
+        if configured != uri:
+            await asyncio.to_thread(_point_image_at, uri)
+        return None
+
+    async def _say_once(self, row: dict, why: Optional[str]) -> None:
+        """*why* on the row (its status unchanged), unless it already says so."""
+        if why and row.get("error_message") != why:
+            await self._set(row["id"], error_message=why[:300])
+
     async def _keep(self, row: dict, version: str, retry: bool) -> str:
         """One Elastic Workers kept at *version* (this Host's image tag), or repaired once.
-        With no image of this Host's build published, a runtime already at the Host's version
-        keeps its image, and one at another version moves to the version's image."""
+        With no image of this Host's build published, the Host makes one (``_own_image``) and
+        the runtime moves to it; when it cannot, a runtime already at the Host's version keeps
+        its image, one at another version moves to the version's image, and the row says why."""
         from core import build_identity
         current = (row.get("version") or "").removeprefix("v")
         if row.get("status") == READY and current == version:
@@ -1041,10 +1133,24 @@ class ElasticHive:
             return await _target(account, region, version, await _read_session(acct, str(region)))
         if row.get("status") == READY:
             target = await target_tag()
+            why = None
+            if target != version:
+                from hive import host_artifacts
+                building = None
+                try:
+                    why = await self._own_image(await self._account(row["account_ref"]), account, region, version)
+                except host_artifacts.Building as exc:
+                    why, building = "", str(exc)    # not a failure: a later round takes it
+                if why is None:
+                    target = version
+                else:
+                    await self._say_once(row, why)
+                if building and (target is None or build_identity.display_version(current) == target):
+                    return f"ready at {current}: {building}"
             if target is None:
-                return f"no image for {version}"
+                return f"no image for {version}" + (f": {why}" if why else "")
             if target != version and build_identity.display_version(current) == target:
-                return f"ready at {current}: no image for {version}"
+                return f"ready at {current}: no image for {version}" + (f": {why}" if why else "")
             if not standby_on():
                 return "off"
             await self.update(row["id"], target)

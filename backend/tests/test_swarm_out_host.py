@@ -363,26 +363,32 @@ def test_hives_lists_names_and_status_without_addresses_or_credentials(monkeypat
     db = tmp_path / "d.db"
     with sqlite3.connect(db) as c:
         c.execute("CREATE TABLE hive_instances (id, name, status, region, cloudfront_domain,"
-                  " auth_user, auth_password, account_ref, s3_bucket, carrier)")
-        c.execute("INSERT INTO hive_instances VALUES (?,?,?,?,?,?,?,?,?,'ec2')",
+                  " auth_user, auth_password, account_ref, s3_bucket, carrier, error_message)")
+        c.execute("INSERT INTO hive_instances VALUES (?,?,?,?,?,?,?,?,?,'ec2',NULL)",
                   tuple(INST[k] for k in ("id", "name", "status", "region", "cloudfront_domain",
                                           "auth_user", "auth_password", "account_ref", "s3_bucket")))
         c.execute("INSERT INTO hive_instances VALUES ('h2','alpha','stopped','us-west-2',"
-                  "'x.cloudfront.net','u','p2','a1','b',NULL)")
+                  "'x.cloudfront.net','u','p2','a1','b',NULL,'Update to v2.6.0 failed')")
+        # an SSH machine's error names its host: not listed
+        c.execute("INSERT INTO hive_instances VALUES ('h3','zeta','error','us-east-1',NULL,'u','p3','a1','b',"
+                  "'ssh','preflight: ssh does not know dev-dsk-alice.example.com host key')")
     monkeypatch.setattr(swarm_out, "_db_path", lambda: str(db))
     from hive import agentcore_provisioner as elastic
     monkeypatch.setattr(elastic, "standby_on", lambda: True)
     monkeypatch.setattr(elastic, "LAST_STANDBY", {"at": None, "did": None})
     out = asyncio.run(swarm_out.hives())
     # the id is the row's key, which an agent updates a Hive by (agent-owns-its-runs P4); a
-    # row from before the carrier column was filled is an EC2 Hive
+    # row from before the carrier column was filled is an EC2 Hive; error_message is what its
+    # card says went wrong last (update-hive reports it)
     assert out == {"hives": [{"id": "h2", "name": "alpha", "status": "stopped", "region": "us-west-2",
-                              "carrier": "ec2"},
+                              "carrier": "ec2", "error_message": "Update to v2.6.0 failed"},
                              {"id": INST["id"], "name": "worker-1", "status": "running",
-                              "region": "us-east-1", "carrier": "ec2"}],
+                              "region": "us-east-1", "carrier": "ec2", "error_message": None},
+                             {"id": "h3", "name": "zeta", "status": "error", "region": "us-east-1",
+                              "carrier": "ssh", "error_message": None}],
                    "running": 1, "elastic_standby": {"on": True, "at": None, "did": None}}
     text = json.dumps(out)
-    assert "s3cret-pass" not in text and "cloudfront" not in text
+    assert "s3cret-pass" not in text and "cloudfront" not in text and "dev-dsk-alice" not in text
 
 
 def test_cli_lists_hives():

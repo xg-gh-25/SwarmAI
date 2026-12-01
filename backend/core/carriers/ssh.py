@@ -51,6 +51,8 @@ CERT_EXPIRED, NOT_GENERAL = "cert_expired", "not_general"
 #: the defaults of a machine's settings (``config``)
 REMOTE_PORT = 18321
 _AWS_PROFILE_RE = re.compile(r"^swarmai-hive-[a-z][a-z0-9-]{0,44}$")
+#: a docker image tag (hive/ssh_provisioner._tag writes them)
+_IMAGE_TAG_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$")
 
 
 def config(row: dict[str, Any]) -> dict[str, Any]:
@@ -81,6 +83,10 @@ def config(row: dict[str, Any]) -> dict[str, Any]:
     p = cfg.get("aws_profile")
     out["aws_profile"] = p if isinstance(p, str) and _AWS_PROFILE_RE.fullmatch(p) else None
     out["move_pending"] = cfg.get("move_pending") is True
+    # the tag of the image its container runs (hive/ssh_provisioner._tag), None on a machine
+    # installed before it was recorded (its image has the tag of its version alone)
+    t = cfg.get("image_tag")
+    out["image_tag"] = t if isinstance(t, str) and _IMAGE_TAG_RE.fullmatch(t) else None
     v = cfg.get("not_after")
     out["not_after"] = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
     if not ssh_tunnel.valid_host(out["ssh_host"]):
@@ -468,23 +474,43 @@ class SshCarrier:
             raise swarm_out.SwarmOutError(f"the SSH machine did not release {dispatch_id} (HTTP {resp.status_code})")
 
     async def follow_host(self) -> list[str]:
-        """Update each running SSH machine that is idle and behind the Host's version, once
-        per version (design §5.4): claimed (running → updating), then
-        ``hive.ssh_provisioner.update`` in the background, which ends 'running' (new or old
-        container) or 'error'. Idle is ``hive_idle.busy_reasons`` empty, as for an EC2 Hive.
-        Names of the machines whose update started."""
+        """Update each running SSH machine that is idle and behind the Host's build, once per
+        target (the Host's version and build id; design §5.4): claimed (running → updating),
+        then ``hive.ssh_provisioner.update`` in the background, which ends 'running' (new or
+        old container) or 'error'. Behind is ``hive_idle.follows``, the rule an EC2 Hive is
+        judged by: another version, or at the version another build than the one this Host
+        runs (from the machine's admission state; one that does not answer is judged by its
+        version), unless this Host cannot make that build's package. Idle is
+        ``hive_idle.busy_reasons`` empty, as for an EC2 Hive. Names of the machines whose
+        update started. While this Host is making its build's package (hive/host_artifacts)
+        no machine is updated; an update that ends asking to be tried again
+        (``ssh_provisioner.update`` returns False: the package was still being made, or it
+        could not be made for a reason that runs out, ``host_artifacts.package_expires``) is not
+        counted: ``hive_idle.follows`` holds such a machine until that reason has run out."""
         from core import hive_idle, swarm_out
+        from hive import host_artifacts
         version = hive_idle._host_version()
         if version is None:
             return []
-        machines = [r for r in await _rows() if r.get("status") == "running" and hive_idle._behind(r, version)
-                    and (str(r["id"]), version) not in _TRIED]
+        host_build = await hive_idle._host_build()
+        if host_build is not None and host_artifacts.building("package", version, host_build):
+            return []
+        target = f"{version}+{host_build or ''}"
+        machines = []
+        for r in await _rows():
+            if r.get("status") != "running" or (str(r["id"]), target) in _TRIED:
+                continue
+            at_version = str(r.get("version") or "").removeprefix("v") == version
+            reported = await hive_idle._reported_build(str(r["id"])) \
+                if host_build is not None and at_version else hive_idle._UNREAD
+            if hive_idle.follows(r, version, host_build, reported):
+                machines.append((r, reported))
         if not machines:
             return []
         open_runs = await asyncio.to_thread(swarm_out.open_runs_by_hive, True)
         lessons = await asyncio.to_thread(hive_idle._lessons_by_hive)
         started: list[str] = []
-        for r in machines:
+        for r, reported in machines:
             mid, name = str(r["id"]), str(r["name"])
             try:
                 sessions = await SshLocation(mid, name).sessions()
@@ -504,13 +530,15 @@ class SshCarrier:
             if swarm_out.dispatch_in_flight(mid, name):     # began while the claim was made
                 await ssh_provisioner.release_update_claim(mid)
                 continue
-            _TRIED.add((mid, version))                      # once per version, from here on
-            logger.info("carriers.ssh: SSH machine %s is at v%s: updating it to the Host's v%s", name,
-                        str(r.get("version") or "?").removeprefix("v"), version)
+            _TRIED.add((mid, target))                       # once per target, from here on
+            logger.info("carriers.ssh: SSH machine %s is at v%s (build %s): updating it to the Host's "
+                        "v%s (build %s)", name, str(r.get("version") or "?").removeprefix("v"),
+                        reported[1] or "?", version, host_build or "?")
             task = asyncio.get_running_loop().create_task(ssh_provisioner.update(mid, version),
                                                           name=f"ssh-update-{mid[:8]}")
             _UPDATES.add(task)
             task.add_done_callback(_UPDATES.discard)
+            task.add_done_callback(lambda t, k=(mid, target): _again(t, k))
             started.append(name)
         return started
 
@@ -547,6 +575,12 @@ def probe_soon(location_id: str, name: str) -> None:
     _PROBING[str(location_id)] = asyncio.get_running_loop().create_task(go(), name=f"ssh-probe-{location_id}")
 
 
-#: (machine id, version) whose automatic update was tried (once per version, as hive_idle)
+def _again(task: asyncio.Task, key: tuple[str, str]) -> None:
+    """An update that asked to be tried again (it returned False) is not counted as tried."""
+    if not task.cancelled() and task.exception() is None and task.result() is False:
+        _TRIED.discard(key)
+
+
+#: (machine id, "<version>+<build id>") whose automatic update was tried: once per target
 _TRIED: set[tuple[str, str]] = set()
 _UPDATES: set[asyncio.Task] = set()

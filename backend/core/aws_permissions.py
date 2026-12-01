@@ -56,6 +56,9 @@ ROLE_PREFIX = "SwarmAI-Hive-"
 #: ROLE_PREFIX and RUNTIME_NAME; a test pins that they are the same)
 ELASTIC_ROLE_PREFIX = "SwarmAI-ElasticHive-"
 ELASTIC_RUNTIME_NAME = "swarmai_elastic_hive"
+#: the account's private ECR repository a Host pushes the Elastic image of its own build to
+#: (hive/host_artifacts.MANAGED_REPO; a test pins that they are the same)
+ELASTIC_IMAGE_REPO = "swarmai-hive"
 AGENTCORE_SERVICE = "bedrock-agentcore.amazonaws.com"
 ROLES_ANYWHERE_SERVICE = "rolesanywhere.amazonaws.com"
 #: where AgentCore writes a runtime's logs
@@ -115,6 +118,14 @@ ACTIONS: dict[str, list[str]] = {
                 "iam:UpdateAssumeRolePolicy", "iam:PutRolePermissionsBoundary",
                 "logs:FilterLogEvents", "logs:DescribeLogStreams", "logs:DescribeLogGroups",
                 "ecr:DescribeImages", "servicequotas:ListServiceQuotas"],
+    # the Elastic Workers image of a Host build nobody published (hive/host_artifacts.image): the
+    # Host's own private repository ELASTIC_IMAGE_REPO only, created when missing (tagged at
+    # create: TagResource), and the token its container tool logs in with to push. Not part of
+    # run_elastic_checks: without them Elastic Workers keeps the released image.
+    "elastic_image": ["ecr:DescribeRepositories", "ecr:CreateRepository", "ecr:TagResource",
+                      "ecr:GetAuthorizationToken", "ecr:BatchCheckLayerAvailability",
+                      "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload",
+                      "ecr:PutImage"],
     # an SSH machine's own identity (hive/ssh_identity, design 2026-11-24-ssh-machine-roles-anywhere
     # §9): the Host's trust anchors and each machine's profile, never changed once made;
     # CreateProfile also needs iam:PassRole (to rolesanywhere), the moving role its trust
@@ -328,10 +339,14 @@ def template(account_id: Optional[str] = None) -> dict:
          "Resource": [f"arn:aws:logs:*:{acct}:log-group:{AGENTCORE_LOG_ROOT}*"]},
         {"Sid": "ElasticImageLookup", "Effect": "Allow", "Action": ["ecr:DescribeImages"],
          "Resource": [f"arn:aws:ecr:*:{acct}:repository/*"]},
-        # no resource type to scope these by (they list)
+        # the image of a Host build nobody published, only into SwarmAI's own repository
+        {"Sid": "ElasticImagePush", "Effect": "Allow",
+         "Action": [x for x in ACTIONS["elastic_image"] if x != "ecr:GetAuthorizationToken"],
+         "Resource": [f"arn:aws:ecr:*:{acct}:repository/{ELASTIC_IMAGE_REPO}"]},
+        # no resource type to scope these by (they list; a registry token)
         {"Sid": "ElasticListsCannotBeScoped", "Effect": "Allow", "Resource": "*",
          "Action": ["bedrock-agentcore:ListAgentRuntimes", "logs:DescribeLogGroups",
-                    "servicequotas:ListServiceQuotas"]},
+                    "servicequotas:ListServiceQuotas", "ecr:GetAuthorizationToken"]},
         {"Sid": "CloudFrontCannotBeScoped", "Effect": "Allow", "Action": ACTIONS["hive_cloudfront"],
          "Resource": "*"},
     ]

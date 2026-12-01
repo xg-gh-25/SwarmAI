@@ -34,7 +34,9 @@ DEPLOY_MODULES = (PROVISIONER, PROVISIONER.with_name("bpa_subnet.py"), PROVISION
 _SERVICE = {"cf": "cloudfront"}
 #: every module whose AWS calls Elastic Workers makes with the SwarmAI identity (turning
 #: it on, updating, turning off, starting and stopping a round, reading its bridge and logs)
-ELASTIC_MODULES = (BACKEND / "hive" / "agentcore_provisioner.py", BACKEND / "core" / "carriers" / "agentcore.py")
+ELASTIC_MODULES = (BACKEND / "hive" / "agentcore_provisioner.py", BACKEND / "core" / "carriers" / "agentcore.py",
+                   # the Elastic image of a Host build nobody published (pushed to the account's ECR)
+                   BACKEND / "hive" / "host_artifacts.py")
 #: the name a boto3 client has in the Elastic modules -> its botocore service
 _ELASTIC_CLIENTS = {"iam": "iam", "sts": "sts", "ecr": "ecr", "s3": "s3", "logs": "logs",
                     "sq": "service-quotas", "ctl": "bedrock-agentcore-control",
@@ -109,6 +111,8 @@ def test_every_listed_action_is_in_the_template():
 def test_the_elastic_names_are_the_provisioners():
     from hive import agentcore_provisioner as ep
     assert ap.ELASTIC_ROLE_PREFIX == ep.ROLE_PREFIX and ap.ELASTIC_RUNTIME_NAME == ep.RUNTIME_NAME
+    from hive import host_artifacts
+    assert ap.ELASTIC_IMAGE_REPO == host_artifacts.MANAGED_REPO
 
 
 def _statements(account="123456789012"):

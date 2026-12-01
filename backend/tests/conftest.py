@@ -1373,3 +1373,23 @@ def _no_build_identity():
     _bi._CACHE[:] = [True, None]
     yield
     _bi._CACHE[:] = saved
+
+
+@pytest.fixture(autouse=True)
+def _no_source_checkout(monkeypatch):
+    """Every test starts with no source checkout of this install's build
+    (core/build_identity.source_root) and nothing remembered about what this Host could not
+    build (hive/host_artifacts).
+
+    Without the pin, a test of how a Host follows a build nobody published would compute the
+    identity of, and run hive/release.sh in, whatever checkout runs the tests. A test that
+    needs a checkout gives one itself.
+    """
+    from core import build_identity as _bi
+    from hive import host_artifacts as _ha
+    monkeypatch.setattr(_bi, "source_root", lambda: None)
+    for memo in (_ha._FAILED, _ha._TASKS, _ha._DONE):
+        memo.clear()
+    yield
+    for memo in (_ha._FAILED, _ha._TASKS, _ha._DONE):
+        memo.clear()

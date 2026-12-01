@@ -381,9 +381,13 @@ async def hives() -> dict[str, Any]:
     async with aiosqlite.connect(_db_path()) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
         cur = await conn.execute(
-            "SELECT id, name, status, region, carrier FROM hive_instances ORDER BY name")
-        # the id is the row's key, not a secret: an agent updates a Hive by it (hive.update)
-        rows = [{"id": r[0], "name": r[1], "status": r[2], "region": r[3], "carrier": r[4] or "ec2"}
+            "SELECT id, name, status, region, carrier, error_message FROM hive_instances ORDER BY name")
+        # the id is the row's key, not a secret: an agent updates a Hive by it (hive.update);
+        # error_message is what an EC2 Hive's card shows (why its last update or start did not go
+        # through: update-hive reports it); another carrier's can name its machine's address
+        # (an SSH host), so it is not listed here
+        rows = [{"id": r[0], "name": r[1], "status": r[2], "region": r[3], "carrier": r[4] or "ec2",
+                 "error_message": r[5] if (r[4] or "ec2") == "ec2" else None}
                 for r in await cur.fetchall()]
     # Elastic Workers' standby (hive/agentcore_provisioner.reconcile): whether the Host
     # keeps it on, and what its last round did or why not (e.g. no image for this version)
@@ -3562,7 +3566,11 @@ FLEET_KEYS = ("name", "status", "version", "region", "instance_type",
               "carrier",
               # an SSH machine's latest SSH certificate end (Unix seconds), None otherwise or
               # when it has none (core/carriers/ssh; the panel says "certificate expired")
-              "cert_valid_until")
+              "cert_valid_until",
+              # whether a running Hive reports this Host's build (core/build_identity): True,
+              # False (another build, or none), None when not known (not running, not
+              # answering, or a Host without a build identity); update-hive succeeds on True
+              "on_host_build")
 
 
 def _count(v: Any, low: int) -> Optional[int]:
@@ -3611,6 +3619,7 @@ async def fleet() -> dict[str, Any]:
     probes = dict(zip([h["id"] for h in probed],
                       await asyncio.gather(*(_admission(h["id"]) for h in probed))))
     held = await asyncio.to_thread(open_runs_by_hive, True)
+    host_build = await asyncio.to_thread(build_identity.current_id)
     out = []
     for h in found:
         row = {k: h.get(k) for k in ("name", "status", "version", "region", "instance_type")}
@@ -3624,10 +3633,11 @@ async def fleet() -> dict[str, Any]:
             row.update({"reachable": p is not None, "streaming": p and p["streaming"],
                         "saturated": p and p["saturated"], "memory_percent": p and p["memory_percent"],
                         "capable": p["capable"] if p else None,
-                        "cert_valid_until": p.get("cert_valid_until") if p else None})
+                        "cert_valid_until": p.get("cert_valid_until") if p else None,
+                        "on_host_build": (p.get("build_id") == host_build) if p and host_build else None})
         else:
             row.update({"reachable": None, "streaming": None, "saturated": None, "memory_percent": None,
-                        "capable": None, "cert_valid_until": None})
+                        "capable": None, "cert_valid_until": None, "on_host_build": None})
         out.append({k: row[k] for k in FLEET_KEYS})
     return {"hives": out, "running": len(running)}
 

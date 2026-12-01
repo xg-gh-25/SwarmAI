@@ -102,6 +102,16 @@ cp "$BACKEND_DIR/../VERSION" "$BUILD_DIR/VERSION"
 "$HOST_PYTHON" "$BACKEND_DIR/scripts/build_identity.py" write "$BACKEND_DIR/.." "$BUILD_DIR/BUILD.json" \
     --version "$(tr -d '[:space:]' < "$BACKEND_DIR/../VERSION")" >/dev/null \
     || { echo "Error: the build identity could not be written (backend/scripts/build_identity.py)"; exit 1; }
+# The checkout this build comes from (core/build_identity.source_root): a Host whose Hives must
+# follow a build nobody published builds their package and image from it (hive/host_artifacts).
+# A CI build names none, so a released install never builds anything.
+if [ -n "${CI:-}" ]; then
+    printf '{}\n' > "$BUILD_DIR/BUILD_SOURCE.json"
+else
+    "$HOST_PYTHON" -c 'import json, os, sys; print(json.dumps({"root": os.path.realpath(sys.argv[1])}))' \
+        "$BACKEND_DIR/.." > "$BUILD_DIR/BUILD_SOURCE.json" \
+        || { echo "Error: BUILD_SOURCE.json could not be written"; exit 1; }
+fi
 
 # The entry point is backend/desktop_main.py (copied above with the rest of backend/): the
 # subcommands daemon / pipeline-v1 / py, the same file the dev shim backend/bin/python-backend runs.
@@ -328,6 +338,8 @@ datas += [('required-cli-tools.json', '.')]
 datas += [('VERSION', '.')]
 # BUILD.json — this build's identity (core/build_identity), compared with each Hive's
 datas += [('BUILD.json', '.')]
+# BUILD_SOURCE.json — the checkout this build comes from (core/build_identity.source_root)
+datas += [('BUILD_SOURCE.json', '.')]
 
 # Auto-discover local modules from filesystem instead of hardcoding.
 # This eliminates the class of bugs where new .py files are added to the

@@ -768,6 +768,24 @@ def _status_of(name: str) -> "str | None":
     return next((h.get("status") for h in hives if isinstance(h, dict) and h.get("name") == name), None)
 
 
+def _error_of(name: str) -> "str | None":
+    """What the Hive's card says went wrong last (its row's error_message), or None."""
+    hives = (_fetch("/hives") or {}).get("hives") or []
+    why = next((h.get("error_message") for h in hives if isinstance(h, dict) and h.get("name") == name), None)
+    return why if isinstance(why, str) and why.strip() else None
+
+
+def _on_build(row: "dict | None", version: str, asked_host: bool) -> bool:
+    """Whether the fleet row says the update reached what was asked: this Host's own build
+    (``on_host_build`` True) when it asked for the Host's version, else (a Host without a build
+    identity, or another version asked for) that version."""
+    if row is None or row.get("capable") is not True:
+        return False
+    if asked_host and row.get("on_host_build") is not None:
+        return row.get("on_host_build") is True
+    return str(row.get("version") or "").removeprefix("v") == str(version).removeprefix("v")
+
+
 def _fleet() -> "list | None":
     fleet = (_fetch("/fleet") or {}).get("hives")
     return fleet if isinstance(fleet, list) else None
@@ -811,10 +829,12 @@ def _update_hive(args) -> int:
         return 1
     # the Hive takes this Host's runs when it has what this Host's version needs: the
     # default is that version, not the latest published (a Host can be newer than it)
-    version = args.version or _host_version()
+    host_version = _host_version()
+    version = args.version or host_version
     if not version:
         print(json.dumps({"ok": False, "detail": "cannot read this Host's version; pass --version"}))
         return 1
+    asked_host = host_version is not None and str(version).removeprefix("v") == str(host_version).removeprefix("v")
     body = {"version": version}
     rc = _call("POST", f"/instances/{hid}/update", body, api="hive")
     if rc != 0:
@@ -824,19 +844,22 @@ def _update_hive(args) -> int:
         time.sleep(UPDATE_EVERY_S)
         st = _status_of(args.hive)
         if st == "running":
-            # a failed update also ends running, on the old version: it worked only when
-            # the Hive now has what this Host dispatches to (``capable``)
+            # a failed update also ends running, on the old version or build: it worked only
+            # when the Hive now reports what was asked (this Host's own build: ``on_host_build``)
+            # and has what this Host dispatches to (``capable``)
             now = _fleet_row(args.hive)
-            if now is not None and now.get("capable") is True:
+            if _on_build(now, version, asked_host):
                 print(json.dumps({"ok": True, "hive": args.hive, "status": "running", "updated": True,
-                                  "version": now.get("version")}))
+                                  "version": (now or {}).get("version")}))
                 return 0
+            why = _error_of(args.hive)
             print(json.dumps({"ok": False, "hive": args.hive, "status": "running",
                               "version": (now or {}).get("version"),
-                              "detail": ("the update ended with the Hive running but without what this "
-                                         f"Host needs to dispatch to it (asked for {version}); Swarm Out › settings "
-                                         "shows why. When no package of that version is published, a source "
-                                         f"checkout uploads one with `./hive/release.sh {version}`; then update again")}))
+                              "on_host_build": (now or {}).get("on_host_build"),
+                              "detail": why or ("the update ended with the Hive running, but it does not "
+                                                f"report this Host's build (asked for {version}) or lacks "
+                                                "what this Host needs to dispatch to it; Swarm Out › settings "
+                                                "shows its state")}))
             return 1
         if st not in ("updating", None):
             print(json.dumps({"ok": False, "hive": args.hive, "status": st,

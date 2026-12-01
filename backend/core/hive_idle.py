@@ -53,12 +53,18 @@ it was made. A Hive is tried again whenever it is still behind, after a backoff
 (``swarm_out_settle``'s: RETRY_FIRST_S doubling up to RETRY_MAX_S, counted per Hive and
 target): a refused claim or a failed update (``update`` records why on the row and ends it
 'running') waits for it, and so does an update that ended with the Hive still on another
-build (no package of the Host's build was found: hive/provisioner).
+build. When no package of the Host's build is published, the update has the Host make it
+(hive/host_artifacts, from the checkout its build comes from); a Host that cannot (no
+checkout, Windows, no bash, a failed build) says why once, on the Hive's row, and a Hive
+at its version is then not tried again for that build (``follows``: the one rule the SSH
+carrier's follow uses too, core/carriers/ssh).
 
 - ``idle_after_s(value)``    — the default as seconds, or None (off).
 - ``own_minutes(value)``     — a row's own value as the loop reads it (None: the default).
 - ``own_idle_after_s(own, default_s)`` — one Hive's idle time: its own value, else the default.
 - ``busy_reasons(...)``      — why a Hive is not idle now ([] = idle).
+- ``follows(hive, version, host_build, reported)`` — whether a follow brings this Hive to
+  the Host's build now (behind, and the Host can make what it needs).
 - ``check_once(now)``        — one look at every running Hive: updates the idle ones behind
   the Host's build, stops the others idle long enough; returns the names stopped.
 - ``run_loop()``             — ``check_once`` every CHECK_EVERY_S (main.py, host only).
@@ -282,6 +288,23 @@ def _behind(hive: dict[str, Any], version: str, host_build: Optional[str] = None
     return host_build is not None and answered and build != host_build
 
 
+def follows(hive: dict[str, Any], version: str, host_build: Optional[str] = None,
+            reported: tuple[bool, Optional[str]] = _UNREAD) -> bool:
+    """The one rule every carrier's follow (the EC2 idle loop and wake, the SSH carrier's
+    ``follow_host``) judges a Hive by: True when it is behind the Host (``_behind``: version,
+    and the build it reports) and an update can bring it there. A Hive already at the Host's
+    version on another build is not, once this Host found it cannot make its build's package
+    (hive/host_artifacts.package_reason): the update that met that said why on its row, and
+    trying it again would send nothing."""
+    if not _behind(hive, version, host_build, reported):
+        return False
+    if host_build is not None and str(hive.get("version") or "").removeprefix("v") == version:
+        from hive import host_artifacts
+        if host_artifacts.package_reason(version, host_build):
+            return False
+    return True
+
+
 async def _reported_build(hive_id: str) -> tuple[bool, Optional[str]]:
     """(answered, build id) of a running Hive's admission state (``swarm_out._admission``):
     ``_UNREAD`` when it did not answer properly, ``(True, None)`` when it answered without a
@@ -304,12 +327,12 @@ async def _host_build() -> Optional[str]:
 
 def _to_try(hive: dict[str, Any], host_build: Optional[str] = None,
             reported: tuple[bool, Optional[str]] = _UNREAD, now: Optional[float] = None) -> Optional[str]:
-    """The Host's version when this Hive is behind the Host (``_behind``) and its backoff
+    """The Host's version when this Hive is behind the Host and can follow it (``follows``) and its backoff
     for this target has passed (the try is counted now, and the next wait doubles), else
     None. A Hive no longer behind starts its count again; one whose admission state was not
     read keeps it (it is not judged, not caught up)."""
     version = _host_version()
-    if version is None or not _behind(hive, version, host_build, reported):
+    if version is None or not follows(hive, version, host_build, reported):
         if version is None or reported[0] or host_build is None \
                 or str(hive.get("version") or "").removeprefix("v") != version:
             _TRIES.pop(str(hive.get("id")), None)   # caught up (a Hive not read is not judged)

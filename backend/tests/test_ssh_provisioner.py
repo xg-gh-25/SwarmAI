@@ -117,7 +117,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(sp, "_bucket", bucket)
     roles: list = []
 
-    async def package(acct, region, bucket, version):
+    async def package(acct, region, bucket, version, at_version=False):
         return PACKAGE
     monkeypatch.setattr(sp, "_package", package)
 
@@ -270,7 +270,7 @@ def test_update_rolls_back_on_failed_health(world, monkeypatch):
     assert m.steps()[-3:] == ["update", "identity check", "update"] and "swarmai-hive-old" in m.calls[-1][1]
     # each update() is its own attempt: the second swap is never taken for a repeat of the first
     swaps = [c[1] for c in m.calls if c[0] == "update" and c[2]]
-    ids = [s.split(f" bash {sp._tag('2.5.6')} ", 1)[1].split()[0] for s in swaps]
+    ids = [s.split(f" bash {sp._tag('2.5.6', PACKAGE)} ", 1)[1].split()[0] for s in swaps]
     assert len(ids) == 2 and ids[0] != ids[1], ids
 
     # an idle machine behind the Host's version is updated by itself, once per version

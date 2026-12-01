@@ -578,8 +578,23 @@ DELETING_STALE_S = 60 * 60
 # ── the package of a build (core/build_identity) ────────────────────────────
 
 class BuildPackageMissing(RuntimeError):
-    """No package of the Host's build was found for a Hive already at its version: updating
-    would change nothing, so nothing was sent to the Hive (``_sync_release_to_s3`` strict)."""
+    """No package of the Host's build was found or made for a Hive already at its version:
+    updating would change nothing, so nothing was sent to the Hive (``_sync_release_to_s3``
+    strict). ``final``: the Host cannot make that package (hive/host_artifacts keeps why, and
+    hive_idle.follows leaves the Hive alone for that target while the reason lasts: for good, or
+    until it runs out, ``host_artifacts.package_expires``); otherwise the package is being built,
+    or the GitHub release could not be read, and a later try may find it. The SSH follow tries a
+    machine again after either a non-final one or a final one whose reason runs out
+    (hive/ssh_provisioner.update returns False)."""
+
+    def __init__(self, message: str, final: bool = False):
+        super().__init__(message)
+        self.final = final
+
+
+class _ReleaseUnread(Exception):
+    """The GitHub release could not be read (no answer, a 5xx or a rate limit, a download that
+    broke off): not an answer that no package of the build is published."""
 
 
 #: a build.json is a few hundred bytes; anything bigger is not one
@@ -602,10 +617,11 @@ def _build_json(side: dict) -> bytes:
 
 
 def _local_package_dirs() -> list[Path]:
-    """Where a Host started from its checkout finds the packages hive/release.sh built there
-    (its ``dist/``); nothing else on this machine is looked at."""
-    from config import _PROJECT_ROOT
-    return [Path(_PROJECT_ROOT) / "dist"]
+    """Where this Host finds the packages hive/release.sh built for it: ``dist/`` of the
+    source checkout its build comes from (a Host started from it, or the one a desktop bundle
+    names: hive/host_artifacts.dist_dirs); nothing else on this machine is looked at."""
+    from hive import host_artifacts
+    return host_artifacts.dist_dirs()
 
 
 def _sha256_file(path: Path) -> str:
@@ -651,7 +667,9 @@ async def _release_build_info(client: httpx.AsyncClient, gh_url: str, sha: str) 
 async def _hosts_package(version: str, want: str) -> Optional[tuple[bytes, dict]]:
     """A package of build *want*: beside this Host's checkout, else in the GitHub release of
     *version* (its build.json first, the package only when that names *want*, checked
-    against both its published ``.sha256`` and the build.json)."""
+    against both its published ``.sha256`` and the build.json). None: no package of *want*
+    is published; ``_ReleaseUnread`` when the release could not be read (no answer, a 5xx or
+    a rate limit, a download that broke off), which says nothing about what is published."""
     found = await asyncio.to_thread(_local_package, version, want)
     if found is not None:
         return found
@@ -660,8 +678,10 @@ async def _hosts_package(version: str, want: str) -> Optional[tuple[bytes, dict]
     async with httpx.AsyncClient(follow_redirects=True, timeout=120) as client:
         try:
             r = await client.get(gh_url.removesuffix(".tar.gz") + ".build.json")
-        except httpx.HTTPError:
-            return None
+        except httpx.HTTPError as e:
+            raise _ReleaseUnread(f"the GitHub release v{version} did not answer ({type(e).__name__})") from None
+        if r.status_code >= 500 or r.status_code == 429:
+            raise _ReleaseUnread(f"the GitHub release v{version} answered HTTP {r.status_code}")
         side = _parse_build_info(r.content[:BUILD_INFO_MAX_BYTES + 1]) if r.status_code == 200 else None
         if side is None or side["id"] != want or not side.get("package_sha256"):
             return None
@@ -671,9 +691,11 @@ async def _hosts_package(version: str, want: str) -> Optional[tuple[bytes, dict]
         except httpx.HTTPError as e:
             logger.warning("Hive release v%s of build %s could not be downloaded (%s)", version, want,
                            type(e).__name__)
-            return None
+            raise _ReleaseUnread(f"the package of build {want} in the GitHub release v{version} could "
+                                 f"not be downloaded ({type(e).__name__})") from None
     if resp.status_code != 200:
-        return None
+        raise _ReleaseUnread(f"the package of build {want} in the GitHub release v{version} answered "
+                             f"HTTP {resp.status_code}")
     published = sums.text.split()[0].lower() if sums.status_code == 200 and sums.text.split() else ""
     actual = hashlib.sha256(resp.content).hexdigest()
     if actual != published or actual != side["package_sha256"]:
@@ -762,6 +784,17 @@ class HiveProvisioner:
                 "UPDATE hive_instances SET updated_at = datetime('now') "
                 "WHERE id = ? AND status = 'updating'", (instance_id,))
             await conn.commit()
+
+    async def _beat_updating(self, instance_id: str, every_s: float = 60.0) -> None:
+        """``_touch_updating`` every *every_s* until cancelled: an update waiting on this Host
+        to build its package (hive/host_artifacts) is never taken for an interrupted one
+        (``release_stale_updates``)."""
+        while True:
+            await asyncio.sleep(every_s)
+            try:
+                await self._touch_updating(instance_id)
+            except Exception as e:  # noqa: BLE001 — a missed beat only risks a stale release
+                logger.debug("Hive update heartbeat failed: %s", e)
 
     async def _get_account(self, account_ref: str) -> dict:
         """Fetch account row by id."""
@@ -905,12 +938,15 @@ class HiveProvisioner:
         The bucket's ``v<version>/build.json`` says which build its package is, and counts
         only when its ``package_sha256`` is the checksum beside the package. When it is not
         *build* (or says nothing), a package of *build* is looked for, each checked against
-        the sha256 its own ``.build.json`` names: beside a Host started from its checkout
-        (``_local_package_dirs``: what hive/release.sh built there), then in the GitHub
-        release of *version*; the first found replaces the bucket's package, its checksum
-        and its build.json. When none is found: with *strict* (the Hive already runs
-        *version*, so the version's package would change nothing) a RuntimeError naming the
-        build, before anything reaches the Hive; otherwise the version's package as it is
+        the sha256 its own ``.build.json`` names: in ``dist/`` of the checkout this Host's
+        build comes from (``_local_package_dirs``: what hive/release.sh built there), then in
+        the GitHub release of *version*, then made by this Host from that checkout
+        (hive/host_artifacts.package, only when the release answered that it has none; it is
+        built in the background, so this call meets it on a later try); the first found replaces the bucket's package, its checksum and its build.json, uploaded
+        with *session* (the account from Settings). When none is found: with *strict* (the
+        Hive already runs *version*, so the version's package would change nothing)
+        BuildPackageMissing naming the build and why, before anything reaches the Hive
+        (``final`` when the Host cannot make it); otherwise the version's package as it is
         (``_ensure_version_package``: the Hive still moves to the Host's version). Without
         *build* (a Host with no build identity) only the version decides, as before."""
         from core import build_identity
@@ -946,7 +982,19 @@ class HiveProvisioner:
         if have == want:
             logger.info("Release v%s of build %s already in S3", version, want)
             return want
-        found = await _hosts_package(version, want)
+        why, final = None, False
+        try:
+            found = await _hosts_package(version, want)
+        except _ReleaseUnread as e:
+            found, why = None, str(e)
+        if found is None and why is None:
+            from hive import host_artifacts
+            try:
+                found = await host_artifacts.package(version, want)
+            except host_artifacts.Building as e:      # made in the background: a later try takes it
+                why = f"{e}; a later update takes it"
+            except host_artifacts.Unavailable as e:
+                why, final = f"this Host could not make it: {e}", True
         if found is not None:
             data, side = found
             logger.info("Replacing s3://%s/%s (build %s) with this Host's build %s", bucket, s3_key,
@@ -960,9 +1008,8 @@ class HiveProvisioner:
             raise BuildPackageMissing(
                 f"Hive release v{version}: the bucket's package is build {have or 'unknown'}, not "
                 f"this Host's build {want}, and no package of build {want} was found (beside "
-                f"this Host's checkout or in the GitHub release v{version}), so updating would "
-                f"change nothing. Fix: build it from this Host's source with "
-                f"`./hive/release.sh {version}` (it uploads to {bucket}), then update again.")
+                f"this Host's checkout or in the GitHub release v{version}); {why}. Updating "
+                f"would change nothing, so nothing was sent to the Hive.", final=final)
         await self._ensure_version_package(session, bucket, version, region, account_id)
         return await asyncio.to_thread(_bucket_build)
 
@@ -2065,15 +2112,31 @@ class HiveProvisioner:
             if not VERSION_RE.fullmatch(version):
                 raise ValueError(f"Invalid version string: {version!r}")
 
-            # Ensure the package of this Host's build is in S3 (core/build_identity). The
-            # Hive already at *version* is updated only to that build: without its package
-            # the sync refuses before anything reaches the Hive.
+            # Ensure the package of this Host's build is in S3 (core/build_identity), made by
+            # this Host when nobody published it (hive/host_artifacts: minutes, so the row is
+            # kept fresh meanwhile). The Hive already at *version* is updated only to that
+            # build: without its package the sync refuses before anything reaches the Hive.
             from core import build_identity
             host_build = await asyncio.to_thread(build_identity.current)
+            want = build_identity.reported_id(host_build)
             at_version = str(instance.get("version") or "").removeprefix("v") == version
-            await self._sync_release_to_s3(session, bucket, version, region,
-                                           account.get("account_id", ""),
-                                           build=host_build, strict=at_version)
+            beat = asyncio.ensure_future(self._beat_updating(instance_id))
+            try:
+                got_build = await self._sync_release_to_s3(session, bucket, version, region,
+                                                           account.get("account_id", ""),
+                                                           build=host_build, strict=at_version)
+            finally:
+                beat.cancel()
+            # the Hive moves to the version, on another build than the Host's: said on its card
+            # (and read by update-hive), never raised: a dispatch's wake still lets the task through
+            build_note = None
+            if want is not None and got_build != want:
+                from hive import host_artifacts
+                why_not = (host_artifacts.package_reason(version, want)
+                           or ("this Host is building its package; a later update takes it"
+                               if host_artifacts.building("package", version, want) else "no package of it was found"))
+                build_note = (f"Updated to v{version}, but on build {got_build or 'unknown'}, not this "
+                              f"Host's build {want}: {why_not}.")
 
             # Refresh the role's inline policy so a policy change reaches existing Hives,
             # with the Hive's Elastic IP (stored at deploy step 8; read back from EC2 when
@@ -2341,7 +2404,7 @@ echo "=== Update to v{version} verified ==="
                                            f"it again.")
                     note = origin_note or access_note
                     await self._update_instance(instance_id, version=version, status="running",
-                                                error_message=note)
+                                                error_message=note or build_note)
                     _update_succeeded = True
                     logger.info("Hive %s updated to v%s (health verified)", instance["name"], version)
                     if note:

@@ -14,6 +14,7 @@ such a Host compares versions only, and a Hive that reports none is out of date.
 
 - ``current()`` -> the identity dict or None (blocking the first time: call it off the loop).
 - ``current_id()`` -> its id or None.
+- ``source_root()`` -> the source checkout this build comes from, or None (a released install).
 - ``reported_id(value)`` -> the id of an identity a Hive reported, or None.
 - ``image_tag(version, build_id)`` -> the Elastic Workers image tag of that build
   (``<version>-b<id>``; the version alone without an id); ``display_version(tag)`` undoes it.
@@ -31,6 +32,8 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 FILE = "BUILD.json"
+#: a desktop bundle's note of the checkout it was built from (``source_root``)
+SOURCE_FILE = "BUILD_SOURCE.json"
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
 _ROOT = _BACKEND_DIR.parent
 _TAG_SUFFIX_RE = re.compile(r"-b[0-9a-f]{16}$")
@@ -82,6 +85,30 @@ def current() -> Optional[dict[str, Any]]:
 def current_id() -> Optional[str]:
     got = current()
     return got["id"] if got else None
+
+
+def source_root() -> Optional[Path]:
+    """The source checkout this install's build comes from, or None: the checkout the backend
+    runs from (a Host started from source), else the one a desktop bundle names in its
+    ``BUILD_SOURCE.json`` (desktop/scripts/build-backend.sh writes the checkout's root there;
+    a CI build names none). Only an existing git work tree that holds ``hive/release.sh``
+    counts, so a released install, a source tarball or a bundle whose checkout is gone has
+    none. Whether that checkout still holds this build is the caller's question
+    (hive/host_artifacts compares its identity first). Cheap: no git call."""
+    if (_ROOT / ".git").exists():
+        root: Optional[Path] = _ROOT
+    else:
+        root = None
+        where = Path(getattr(sys, "_MEIPASS", "") or "/nonexistent") / SOURCE_FILE
+        try:
+            named = json.loads(where.read_text(encoding="utf-8")).get("root") if where.is_file() else None
+        except (OSError, ValueError, AttributeError):
+            named = None
+        if isinstance(named, str) and named and Path(named).is_absolute():
+            root = Path(named)
+    if root is None or not (root / ".git").exists() or not (root / "hive" / "release.sh").is_file():
+        return None
+    return root
 
 
 def reported_id(value: Any) -> Optional[str]:

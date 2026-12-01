@@ -17,7 +17,7 @@ Steps of ``add`` / ``retry`` (``_install``):
    checks it against the ``checksums.txt`` beside it (as an EC2 Hive's first boot does), and
    sends it with the Dockerfile (hive/ssh_image) and the IAM Roles Anywhere credential helper
    (hive/ssh_identity.helper_binary, checked against its SHA256) to the machine, which builds
-   ``swarmai-hive-ssh:<version>-h<helper version>`` (``_tag``). The package is root's inside
+   ``swarmai-hive-ssh:<version>-h<helper version>-p<package digest>`` (``_tag``). The package is root's inside
    the image: the Hive's own gate code cannot be changed by a task running as the same uid.
 3. **identity** (hive/ssh_identity): the Host's CA and its trust anchor; the role (D4)
    ``SwarmAI-Hive-<name>`` with the EC2 Hive's policy and its ``HiveName`` tag (it reads
@@ -609,13 +609,21 @@ async def _bucket(acct: dict[str, Any], region: str) -> str:
         await _session(acct, region), region, str(acct.get("account_id") or ""))
 
 
-async def _package(acct: dict[str, Any], region: str, bucket: str, version: str) -> bytes:
-    """The release package of *version*, from the account's bucket (put there first when it is
-    not, as an EC2 deploy does), checked against the ``checksums.txt`` beside it."""
+async def _package(acct: dict[str, Any], region: str, bucket: str, version: str,
+                   at_version: bool = False) -> bytes:
+    """The release package of *version* of this Host's build, from the account's bucket (put
+    there first when it is not, as an EC2 deploy and update do: ``_sync_release_to_s3`` with
+    the Host's build identity, which also makes it when nobody published it,
+    hive/host_artifacts), checked against the ``checksums.txt`` beside it. *at_version*: the
+    machine already runs *version*, so only a package of the Host's build is taken
+    (BuildPackageMissing otherwise, before anything reaches the machine)."""
+    from core import build_identity
     from hive.provisioner import HiveProvisioner, bucket_owner
     prov = HiveProvisioner(Path(_db_path()))
     session = await _session(acct, region)
-    await prov._sync_release_to_s3(session, bucket, version, region, str(acct.get("account_id") or ""))
+    host_build = await asyncio.to_thread(build_identity.current)
+    await prov._sync_release_to_s3(session, bucket, version, region, str(acct.get("account_id") or ""),
+                                   build=host_build, strict=at_version)
     name = f"swarmai-hive-v{version}-linux-arm64.tar.gz"
 
     def get() -> tuple[bytes, str]:
@@ -632,10 +640,15 @@ async def _package(acct: dict[str, Any], region: str, bucket: str, version: str)
     return data
 
 
-def _tag(version: str) -> str:
-    """The image's tag: the Hive's version and the credential helper's, so an image built before
-    the helper was in it (same Hive version) is never taken as it is (BUILD_SH keeps a tag it has)."""
-    return f"{version}-h{ssh_identity.HELPER_VERSION}"
+def _tag(version: str, package: Optional[bytes] = None) -> str:
+    """The image's tag: the Hive's version, the credential helper's version and the digest of the
+    package it is built from (its first 12 hex digits), so an image of another build of the same
+    version, or one built before the helper was in it, is never taken as it is (BUILD_SH keeps a
+    tag it has). Without *package*: the tag an image built before the digest was in it has (a
+    machine whose config records no ``image_tag`` runs one)."""
+    if package is None:
+        return f"{version}-h{ssh_identity.HELPER_VERSION}"
+    return f"{version}-h{ssh_identity.HELPER_VERSION}-p{hashlib.sha256(package).hexdigest()[:12]}"
 
 
 async def _helper(facts: dict[str, str]) -> bytes:
@@ -852,7 +865,7 @@ async def _install(machine_id: str) -> None:
 
     package = await _package(acct_row, region, row["s3_bucket"], version)
     helper = await _helper(facts)
-    tag = _tag(version)
+    tag = _tag(version, package)
     await _run(host, _bash(BUILD_SH, tag, str(uid), str(gid), user, home), _context(package, helper),
                BUILD_TIMEOUT_S, "image")
 
@@ -877,6 +890,7 @@ async def _install(machine_id: str) -> None:
     await _run(host, _bash(START_SH, tag, *cfg["mounts"]), env_file(row, cfg, pass_hash, region),
                timeout=120, step="start")
     await _health(machine_id, version=version)
+    await _merge_config(machine_id, image_tag=tag)          # the image the container runs (renew)
     await _set(machine_id, status="running", version=version, error_message=None)
     logger.info("ssh_provisioner: %s runs the Hive v%s", name, version)
 
@@ -1070,14 +1084,20 @@ async def _heartbeat(machine_id: str, stop: asyncio.Event) -> None:
                 await conn.commit()
 
 
-async def update(machine_id: str, version: str) -> None:
+async def update(machine_id: str, version: str) -> bool:
     """A claimed ('updating') machine to *version*: new image, container swapped, ``/health``
     at that version and the new container's identity the Hive's role; the old container
     restored when the new one does not come up. A machine without its own identity yet
     (installed on a profile of the person's) moves to it here (design §4.5): before the swap
     the role trusts both, the new container uses a new profile ``swarmai-hive-<name>-ra``;
     once the new one is kept, the role trusts only the certificate and the old profile is
-    removed. Ends 'running' (either version) or 'error' with why."""
+    removed. Ends 'running' (either version) or 'error' with why. Returns False when the same
+    target should be tried again (the SSH follow tries it at its next look): the package of
+    the Host's build is still being made by this Host (hive/host_artifacts) or the release
+    could not be read (a BuildPackageMissing that is not final), it could not be made for a
+    reason that runs out (``host_artifacts.package_expires``: ``hive_idle.follows`` holds the
+    machine until then), or the machine moved to its version on another build while the
+    Host's own package is being made; True otherwise."""
     from core.carriers.ssh import config
     stop = asyncio.Event()
     beat = asyncio.get_running_loop().create_task(_heartbeat(machine_id, stop))
@@ -1094,9 +1114,10 @@ async def update(machine_id: str, version: str) -> None:
             cfg["mounts"] = _found_mounts(facts, home)
         acct = await _account(row["account_ref"])
         region = _region(acct)
-        package = await _package(acct, region, row["s3_bucket"], version)
+        package = await _package(acct, region, row["s3_bucket"], version,
+                                 at_version=str(row.get("version") or "").removeprefix("v") == version)
         helper = await _helper(facts)
-        tag = _tag(version)
+        tag = _tag(version, package)
         await _run(host, _bash(BUILD_SH, tag, str(uid), str(gid), user, home), _context(package, helper),
                    BUILD_TIMEOUT_S, "image")
         moving = cfg["identity"] != IDENTITY
@@ -1130,8 +1151,13 @@ async def update(machine_id: str, version: str) -> None:
             await _finish_move(machine_id)
         if cfg["mounts_auto"]:                 # recorded once the container with them is the one running
             await _merge_config(machine_id, mounts=cfg["mounts"])
+        await _merge_config(machine_id, image_tag=tag)      # the image the container runs (renew)
         await _set(machine_id, status="running", version=version, error_message=None)
         logger.info("ssh_provisioner: %s updated to v%s", name, version)
+        from core import build_identity
+        from hive import host_artifacts
+        want = await asyncio.to_thread(build_identity.current_id)
+        return not (want and host_artifacts.building("package", version, want))
     except Exception as e:  # noqa: BLE001 — restore what ran before, say why
         why = str(e)[:400]
         # before the swap the old container never stopped: the machine still runs it; once the
@@ -1152,6 +1178,13 @@ async def update(machine_id: str, version: str) -> None:
                        error_message=f"update to v{version} failed: {why}"[:500], **kept)
         except Exception:  # noqa: BLE001
             pass
+        from hive.provisioner import BuildPackageMissing
+        if not isinstance(e, BuildPackageMissing):
+            return True
+        from core import build_identity
+        from hive import host_artifacts
+        want = build_identity.current_id()       # read already (by _package)
+        return e.final and not host_artifacts.package_expires(version, want)
     finally:
         stop.set()
         await beat
@@ -1254,7 +1287,7 @@ async def renew(machine_id: str) -> float:
             both["Statement"].append(dict(ssh_identity.roles_anywhere_statement(cfg["anchor_arn"], cn),
                                           Sid="RolesAnywherePrevious"))
         await _set_role_trust(acct, region, name, both)
-    tag = _tag(str(row["version"]))
+    tag = cfg["image_tag"] or _tag(str(row["version"]))
     profile = (aws_profile.removeprefix("swarmai-hive-"), anchor, cfg["profile_arn"], role_arn, region) if moved else ()
     not_after = await _new_certificate(host, tag, ca, cn, profile)
     await _check_identity(host, tag, aws_profile, name)
