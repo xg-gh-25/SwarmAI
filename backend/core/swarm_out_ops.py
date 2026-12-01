@@ -134,6 +134,9 @@ _STATIC: "tuple[Op, ...]" = (
     # person's New session in the Swarm Out tab hands that tab's open runs over
     _op("run.adopt", "POST", f"{_SO}/runs/{{dispatch_id}}/adopt", (OWNER,), "change"),
     _op("session.hand_over", "POST", f"{_SO}/sessions/hand-over", _P, "change"),
+    # the open runs a session answers for: what the App asks before it closes a tab or
+    # deletes a session (core/swarm_out_actor.open_runs_of)
+    _op("session.open_runs", "GET", f"{_SO}/sessions/{{session_id}}/open-runs", _P, "read"),
     # the funnel's last gate (design 2026-11-02-hive-run-decision-record §1): the
     # dispatching agent hands a landed result it cannot judge to the person, and reports
     # the revert the person asked for; keeping or reverting is the person's
