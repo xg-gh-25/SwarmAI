@@ -677,11 +677,18 @@ that DDD package.
 
 ## Before You Push — the local quality gate
 
-`main` is the only branch. Push is normal flow (no per-push sign-off), but ONLY when the
-change is fully green on THREE checks — any one unrun or red blocks the push:
+`main` is the only branch. Push is normal flow (no per-push sign-off): landed work is pushed
+once every change in the push is green on the THREE checks below (any one unrun or red blocks
+the push) and the pushed range is clean of secrets and internal terms
+(`python scripts/security_scan.py`, `python scripts/lint_terms.py --diff origin/main`); never
+force. **A change is done only when CI on the pushed commit is green**: a red belongs to whoever
+landed the change — fix forward, rerun the failed jobs once, or revert — until it is green
+(design `docs/design/2026-12-01-ship-loop.md`). Packaging, deploying and seeing the change run
+live is the **release** gate, not the push gate.
 
-1. **Build** — `./prod.sh build` (backend) and/or `cd desktop && npm run build:all`
-   (frontend), per what the change touches.
+1. **Build** — the dev build of what the change touches (below); the production build
+   (`./prod.sh build` backend, `cd desktop && npm run build:all` frontend) belongs to the
+   release gate.
    **What an agent runs itself (dev build):** `cd desktop && npm run build` (tsc + Vite +
    bundle-size check, no backend packaging, no install, no deploy) as ONE foreground Bash
    call with an explicit `timeout: 600000`; the 120s default is too short for it. Never
@@ -721,8 +728,9 @@ change is fully green on THREE checks — any one unrun or red blocks the push:
    matches current eval-relevant code) and GREEN. Never *run* the eval judge inside a coding
    change — it scores the deployed system, not un-built code.
 
-`commit ≠ qualified ≠ deployed`: a build produces a binary; code isn't live until
-rebuild+restart. "Tests green" alone is not "qualified."
+`commit ≠ pushed ≠ shipped ≠ released`: a push is qualified by the checks above, shipped once CI
+is green on it, and released only after a production build that was deployed and seen running
+(`./prod.sh build` / `npm run build:all`, then a restart the person approves).
 
 ## SwarmAI development conventions
 
