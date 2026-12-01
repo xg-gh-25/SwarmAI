@@ -21,9 +21,9 @@ bubblewrap (``bwrap``) on Linux:
   packaged app, which has no separate Python, the app's own binary (``py -``), with its
   bundle mounted read-only.
 
-The macOS profile could not be run on the machine this was written on: the test that
-proves the isolation runs only where the sandbox exists, and a profile too strict for
-the interpreter to start makes the script give no number (the safe side).
+The test that proves the isolation runs only where the sandbox exists (a Mac, or Linux
+with bubblewrap); a profile too strict for the interpreter to start makes the script
+give no number (the safe side), so that test also asserts a script does give one.
 
 ``wrap`` gives the command, or None where there is no sandbox (Windows; Linux without
 bubblewrap; macOS without ``sandbox-exec``): the script then runs as before (an allowlist
@@ -105,10 +105,12 @@ def _sbpl(path: str) -> str:
 
 
 #: what a macOS interpreter reads to start: the system's frameworks, libraries and dyld
-#: cache, its locale data and a few devices
+#: cache, its locale data, a few devices, and the root directory itself (the literal "/",
+#: not what is under it: without it the interpreter aborts at start, SIGABRT, no output,
+#: measured on macOS 26)
 _DARWIN_SYSTEM = ("/System", "/usr/lib", "/usr/share", "/private/var/db/dyld",
                   "/private/var/db/timezone", "/Library/Apple/System")
-_DARWIN_FILES = ("/dev/null", "/dev/urandom", "/dev/random", "/private/etc/localtime",
+_DARWIN_FILES = ("/", "/dev/null", "/dev/urandom", "/dev/random", "/private/etc/localtime",
                  "/etc/localtime", "/dev/dtracehelper")
 
 
