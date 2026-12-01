@@ -598,8 +598,13 @@ def open_facts() -> "list[dict]":
       come from ``hold.facts`` (never from the why text).
 
     Each: ``kind``, ``repo``, ``key``, ``branch``, ``sha``, ``owners``, ``landings``,
-    ``logs``, ``missing``, ``fingerprint`` (and ``origin`` / ``local`` / ``landing``).
+    ``logs``, ``missing``, ``fingerprint`` (and ``origin`` / ``local`` / ``landing``); a
+    scan fact also ``looked``, ``not_run`` (the failing scans that could not run,
+    ``{scan, log}``) and ``found`` (the saved outputs of those that found something,
+    ``ship_engine.scan_found``): ``not_run`` with no ``found`` is a hold whose every failing
+    scan could not run. A hold recorded before ``not_run`` existed has none: a finding.
     Blocking (file reads; ``repo_key`` asks git for the origin URL)."""
+    from core.ship_engine import scan_found
     out: "list[dict]" = []
     for repo, branch in _bound():
         try:
@@ -638,6 +643,13 @@ def open_facts() -> "list[dict]":
                         "logs": [p for p in facts.get("logs") or () if isinstance(p, str)][:MAX_FACT_ITEMS],
                         "missing": [m for m in facts.get("missing") or () if isinstance(m, str)][:MAX_FACT_ITEMS],
                         "looked": [w for w in facts.get("looked") or () if isinstance(w, str)][:MAX_FACT_ITEMS],
+                        # the failing scans that could not run, and the outputs of those that
+                        # found something (decided on the whole lists, before the cut)
+                        "not_run": [{"scan": str(x.get("scan") or ""),
+                                     "log": x["log"] if isinstance(x.get("log"), str) else None}
+                                    for x in facts.get("not_run") or ()
+                                    if isinstance(x, dict)][:MAX_FACT_ITEMS],
+                        "found": scan_found(facts)[:MAX_FACT_ITEMS],
                         "fingerprint": _fact_fp("scan", key, branch, str(lg.get("id")),
                                                 str(hold.get("why") or ""))})
     return out

@@ -724,7 +724,8 @@ def hold(repo: "str | Path", landing_id: str, why: Any, by: str = "owner",
     """The landing is ``held`` (it and what is above it wait, design §5.2) until
     ``release_hold``. *by* is one of ``HOLD_BY``; *session* the session key that asked
     (an owner's hold); *facts* what an engine's hold rests on, as data its readers use
-    instead of the *why* text (a scan hold: ``{origin, tip, missing, looked, logs}``, read by
+    instead of the *why* text (a scan hold: ``{origin, tip, missing, looked, logs, not_run}``,
+    ``not_run`` absent on a hold an older daemon wrote; read by
     core/ship_ci ``open_facts``), kept as ``hold.facts``. An owner's hold is never turned
     into an engine's: a landing the owner holds stays the owner's to release."""
     if by not in HOLD_BY:

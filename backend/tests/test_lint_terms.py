@@ -97,3 +97,11 @@ def test_the_product_no_longer_registers_the_hooks():
 def test_ci_runs_the_lint():
     ci = (REPO / ".github" / "workflows" / "ci.yml").read_text()
     assert "scripts/lint_terms.py" in ci
+
+
+def test_cli_exits_2_when_it_cannot_scan(tmp_path):
+    """The [ship] scans convention (core/ship_engine, Floor 3): 1 is a finding, 2 cannot
+    scan. A base git does not know is no finding: an uncaught error must not exit 1."""
+    r = subprocess.run([sys.executable, str(REPO / "scripts" / "lint_terms.py"), "--diff",
+                        "no-such-base"], capture_output=True, text=True, timeout=30, cwd=tmp_path)
+    assert r.returncode == 2 and "cannot scan" in r.stderr

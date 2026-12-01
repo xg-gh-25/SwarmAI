@@ -630,4 +630,13 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # exit codes: 0 passes, 1 a new finding, 2 cannot scan (_die). An uncaught error would
+    # exit 1 and read as a finding, so it exits 2 too.
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except BaseException as e:  # noqa: BLE001 — anything unexpected: fail closed, exit 2
+        print(f"security_scan: ERROR: cannot scan: {type(e).__name__}: {str(e)[:300]}",
+              file=sys.stderr)
+        sys.exit(2)

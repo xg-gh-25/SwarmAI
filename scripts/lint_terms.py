@@ -11,7 +11,8 @@ Scans only ADDED lines (a diff), so legacy text never fails a change:
     python scripts/lint_terms.py --staged          # pre-commit: what you are about to commit
     python scripts/lint_terms.py --diff <base>     # CI: <base>..HEAD
     python scripts/lint_terms.py FILE...           # whole files
-Exit 1 when anything is found (``--warn`` prints and exits 0). The rules and their
+Exit 1 when anything is found (``--warn`` prints and exits 0), 2 when it cannot scan (a
+base git does not know, a file it cannot read). The rules and their
 false-positive exemptions are unchanged from the product hooks.
 
 - ``scan_inclusive_terms(text)`` -> list of term ids
@@ -168,4 +169,11 @@ def main(argv: "list[str] | None" = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # an uncaught error would exit 1 and read as a finding: it exits 2, cannot scan
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except BaseException as e:  # noqa: BLE001 — anything unexpected: fail closed, exit 2
+        print(f"lint_terms: cannot scan: {type(e).__name__}: {str(e)[:300]}", file=sys.stderr)
+        sys.exit(2)

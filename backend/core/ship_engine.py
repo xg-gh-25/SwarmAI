@@ -66,10 +66,16 @@ a pass applies them (no model decides any of them):
   ``missing``): no landing caused it, so the first push tip is held at once, no clone is
   made, nothing is cached and nothing ships until it can start; ``scanners`` is the same
   check for ``status``. The scan programs are origin's or ones the
-  person confirmed (the guard above), and read the tree as data. A failing scan is a fact
+  person confirmed (the guard above), and read the tree as data. **A scan's exit code**
+  follows the convention of grep and diff: ``0`` passes, ``1`` means the scan found
+  something, and any other exit code, a timeout or no tree means the scan could not run
+  (``_could_not_run``; a scan that cannot scan, such as one handed something it cannot
+  read, exits 2). Either way the range does not pass. A failing scan is a fact
   for the owner, never a push: a binary search finds the first landing whose range fails,
   it is held (``by="scan"``, the exit code and the log file as the why, the log paths as
-  ``hold.facts``, which part C's wake reads) and the passing
+  ``hold.facts``, with the failing scans that could not run as ``not_run``, which part C's
+  wake and the Needs You item read: a hold whose every failing scan could not run asks no
+  one to remove a finding) and the passing
   landings below it may ship. Results are kept in the daemon's memory (``_RESULTS``) by
   repository, tip, origin and scans, so a tip is not scanned again every pass; a result is
   reused for ``RESCAN_S`` and never by ``ship now`` (a scan may read what is not in the
@@ -783,18 +789,27 @@ def _missing_why(missing: "list[str]", scan_path: "tuple[str, ...]",
             "goes on the first pass whose scans pass.")
 
 
+def _could_not_run(e: dict) -> bool:
+    """A failing scan that could not run, by the ``[ship] scans`` exit convention (module
+    doc, Floor 3): any exit but 0 (passes) and 1 (found something), a timeout or no tree
+    (``exit`` None). A program that cannot start is its own case (``missing``)."""
+    return not e.get("missing") and e["exit"] not in (0, 1)
+
+
 def _scan_why(r: dict, origin: str, tip: str, scan_path: "tuple[str, ...]" = (),
               repo: Optional[Path] = None) -> str:
     bad = [e for e in r["exits"] if e["exit"] != 0]
     missing = list(dict.fromkeys(e["missing"] for e in bad if e.get("missing")))
     if missing:
         return _missing_why(missing, scan_path, repo)
-    parts = [f"`{e['scan']}` " + ("could not run (no tree or a timeout)"
-                                  if e["exit"] is None else f"exited {e['exit']}")
+    parts = [f"`{e['scan']}` " + (("could not run (no tree or a timeout)" if e["exit"] is None
+                                   else f"could not run (exited {e['exit']})")
+                                  if _could_not_run(e) else f"exited {e['exit']}")
              + (f" (output: {e['log']})" if e.get("log") else "") for e in bad]
-    if all(e["exit"] is None for e in bad):
+    if all(_could_not_run(e) for e in bad):
         return (f"an exposure scan could not run on {origin[:12]}..{tip[:12]}: " + "; ".join(parts)
-                + ". It runs again on the next pass; this hold goes when the scan passes.")
+                + ". The scan did not run, so nothing in the range is to remove; its output says "
+                "why. It runs again on a later pass; this hold goes when the scan passes.")
     return (f"exposure scan failed on {origin[:12]}..{tip[:12]}: " + "; ".join(parts)
             + ". The scan's output says what it found and how it is cleared (a scan that reads "
             "every commit of the range is not cleared by a later landing); this hold goes "
@@ -805,12 +820,25 @@ def _scan_facts(r: dict, origin: str, tip: str, scan_path: "tuple[str, ...]" = (
                 repo: Optional[Path] = None) -> dict:
     """What a scan hold rests on, as data (``ship_ledger.hold`` facts): the range, the
     programs that are missing (``looked``: each with where it was looked for), and the
-    saved output files of the scans that failed."""
+    saved output files of the scans that failed (``logs``: every failing scan that exited),
+    and the failing scans that could not run (``not_run``: ``{scan, log}``, *log* its saved
+    output file or None; ``_could_not_run``). A hold written before ``not_run`` existed has
+    none, and its readers take it as a finding."""
     bad = [e for e in r["exits"] if e["exit"] != 0]
     missing = list(dict.fromkeys(e["missing"] for e in bad if e.get("missing")))
     return {"origin": origin, "tip": tip, "missing": missing,
             "looked": _looked(missing, scan_path, repo),
-            "logs": [e["log"] for e in bad if e.get("log") and e["exit"] is not None]}
+            "logs": [e["log"] for e in bad if e.get("log") and e["exit"] is not None],
+            "not_run": [{"scan": e["scan"], "log": e.get("log")} for e in bad if _could_not_run(e)]}
+
+
+def scan_found(facts: dict) -> "list[str]":
+    """The saved output files of a scan hold's failing scans that found something: its
+    ``logs`` but those of the scans that could not run (``not_run``). A hold whose
+    ``not_run`` is not empty while this is empty is one whose every failing scan could not
+    run; an older hold has no ``not_run``, and all its logs are findings, as before."""
+    nr = {x.get("log") for x in facts.get("not_run") or () if isinstance(x, dict)}
+    return [p for p in facts.get("logs") or () if isinstance(p, str) and p not in nr]
 
 
 # ── the pass ────────────────────────────────────────────────────────────────
@@ -1032,12 +1060,16 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
         return finish("red")
     # floor 3: the exposure scans on the range
     if settings.scans:
-        prefix, failed, new_scans, missing = _scan(real, led, prefix, origin, settings.scans, tips,
-                                                   settings.scan_path, explicit)
+        prefix, failed, new_scans, held = _scan(real, led, prefix, origin, settings.scans, tips,
+                                                settings.scan_path, explicit)
+        missing = held.get("missing") or []
         if missing:
             facts["missing"] = missing
             stopped("scan_failed", failed, f"landing {failed['id']} waits: a scan program is "
                     "missing here (" + ", ".join(missing) + ")")
+        elif failed is not None and held.get("not_run") and not scan_found(held):
+            stopped("scan_failed", failed, f"landing {failed['id']} waits: an exposure scan "
+                    "could not run")
         elif failed is not None:
             stopped("scan_failed", failed, f"landing {failed['id']} fails an exposure scan")
         if not prefix:
@@ -1079,9 +1111,10 @@ def _release(repo: Path, landings: "list[dict]", by: str) -> None:
 
 def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
           scans: "tuple[str, ...]", tips: "set[str]", scan_path: "tuple[str, ...]" = (),
-          explicit: bool = False) -> "tuple[list[dict], Optional[dict], dict, list[str]]":
+          explicit: bool = False) -> "tuple[list[dict], Optional[dict], dict, dict]":
     """(the part of *prefix* whose range passes every scan, the landing held for a
-    failure or None, the new scan results, the scan programs missing here). A program
+    failure or None, the new scan results, the hold's facts or {} when nothing is held:
+    ``_scan_facts``, whose ``missing`` are the scan programs missing here). A program
     that cannot start is no landing's doing: the first push tip is held for it at once
     (``program missing``), no clone is made and nothing ships. Otherwise a binary search
     over the push tips for the first landing whose range fails; ranges ending at the tips
@@ -1091,10 +1124,11 @@ def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
     missing = _missing_programs(repo, scans, scan_path)
     if missing:
         first = prefix[at[0]]
+        held = {"origin": origin, "tip": first["new"], "missing": missing,
+                "looked": _looked(missing, scan_path, repo), "logs": [], "not_run": []}
         ship_ledger.hold(repo, first["id"], _missing_why(missing, scan_path, repo), by="scan",
-                         facts={"origin": origin, "tip": first["new"], "missing": missing,
-                                "looked": _looked(missing, scan_path, repo), "logs": []})
-        return [], first, {}, missing
+                         facts=held)
+        return [], first, {}, held
     new: dict = {}
     rkey = ship_ledger.repo_key(repo)
 
@@ -1105,14 +1139,14 @@ def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
         if r is None:
             r = _run_scans(repo, tip, origin, scans, key, scan_path)
             if all(e.get("exit") is not None for e in r["exits"]):
-                new[key] = r              # a scan that could not run is not kept
+                new[key] = r              # a scan with no exit (no tree, a timeout) is not kept
                 _remember(rkey, key, r)
         return r
 
     last = len(at) - 1
     if result(last)["ok"]:
         _release(repo, prefix, "scan")
-        return prefix, None, new, []
+        return prefix, None, new, {}
     lo, hi = -1, last
     while hi - lo > 1:
         mid = (lo + hi) // 2
@@ -1127,7 +1161,7 @@ def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
                      facts=facts)
     passed = prefix[:at[lo] + 1] if lo >= 0 else []
     _release(repo, passed, "scan")
-    return passed, failed, new, facts["missing"]
+    return passed, failed, new, facts
 
 
 def _diverged(repo: Path, branch: str, origin: Optional[str], local: str) -> dict:

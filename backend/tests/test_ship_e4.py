@@ -696,3 +696,185 @@ def test_program_missing_hold_wakes_with_the_program_named(repo, live, clock):
     assert _wake(router) == [A]
     text = router.sent[0]["user_message"]
     assert "program missing: python" in text and "env/bin" in text
+
+
+# ── a scan that could not run is not a finding ──────────────────────────────
+# The [ship] scans exit convention (ship_engine's Floor 3): 0 passes, 1 is a finding, any
+# other exit code, a timeout or no tree is a scan that could not run. The hold's facts say
+# which failing scans could not run (``not_run``); the wake and the Needs You item tell the
+# owner the scan did not run and never to remove a finding, and an older hold (no
+# ``not_run``) reads as a finding, as before.
+
+ORIGIN, TIP = "a" * 40, "b" * 40
+NOT_RUN = ("import sys\nprint('cannot scan, nothing passes: ' + " + repr(INJECT) + ")\n"
+           "sys.exit(2)\n")
+
+
+def _result(*exits):
+    return {"ok": False, "at": 0, "exits": [
+        {"scan": f"python s{i}.py", "exit": rc, "log": f"/logs/s{i}.log"}
+        for i, rc in enumerate(exits)]}
+
+
+@pytest.mark.parametrize("exits,not_run", [
+    ([1], []),
+    ([2], ["python s0.py"]),
+    ([None], ["python s0.py"]),
+    ([1, 2], ["python s1.py"]),
+    ([-9], ["python s0.py"]),                 # killed by a signal: it did not finish
+])
+def test_scan_facts_name_the_scans_that_could_not_run(exits, not_run):
+    facts = ship_engine._scan_facts(_result(*exits), ORIGIN, TIP)
+    assert [x["scan"] for x in facts["not_run"]] == not_run
+    assert all(x["log"] == f"/logs/s{x['scan'][8]}.log" for x in facts["not_run"])
+    # logs are as before: every failing scan that ran
+    assert facts["logs"] == [f"/logs/s{i}.log" for i, rc in enumerate(exits) if rc is not None]
+
+
+def test_scan_facts_of_no_tree_have_no_output_file():
+    r = {"ok": False, "at": 0, "exits": [{"scan": "prepare the tree", "exit": None, "log": None}]}
+    assert ship_engine._scan_facts(r, ORIGIN, TIP)["not_run"] == [{"scan": "prepare the tree",
+                                                                   "log": None}]
+
+
+def _fact(not_run=None, logs=("/logs/s0.log",), found=None):
+    """An open scan fact as ship_ci.open_facts gives it; *not_run* None: a hold written
+    before the field existed."""
+    f = {"kind": "scan", "repo": "/r/widget", "key": "k", "branch": "main", "sha": TIP,
+         "landing": "L1", "owners": [{"kind": "session", "session": KA}],
+         "landings": [{"id": "L1", "owner": {"kind": "session", "session": KA}}],
+         "logs": list(logs), "missing": [], "looked": [], "fingerprint": "fp"}
+    if not_run is not None:
+        f["not_run"] = not_run
+        f["found"] = list(found if found is not None else
+                          [p for p in logs if p not in {x.get("log") for x in not_run}])
+    return f
+
+
+DID_NOT_RUN = _fact([{"scan": "python s0.py", "log": "/logs/s0.log"}])
+FOUND = _fact([])
+MIXED = _fact([{"scan": "python s1.py", "log": "/logs/s1.log"}], logs=("/logs/s0.log", "/logs/s1.log"))
+OLD = _fact(None)
+
+
+def _texts(fact):
+    return (wake.ship_fact_text(fact, KA, "owners"), wake._ship_fact_rewake_text(fact, KA, "owners"))
+
+
+def test_wake_of_a_scan_that_could_not_run_says_it_did_not_run():
+    for text in _texts(DID_NOT_RUN):
+        low = text.lower()
+        assert "did not run" in low and "remove the finding" not in low
+        assert "/logs/s0.log" in text and "newer build" in low
+        assert "python s0.py" not in text                     # scan text stays out
+    first = _texts(DID_NOT_RUN)[0]
+    assert wake.is_wake_text(first) and "restart" not in first.lower().replace("the person restarts", "")
+    assert wake.ship_fact_metadata(DID_NOT_RUN)["wake"]["dispatches"][0]["title"].startswith(
+        "An exposure scan could not run")
+
+
+def test_wake_of_a_finding_is_unchanged():
+    assert _texts(FOUND) == _texts(OLD)                       # an old hold reads as a finding
+    first, again = _texts(FOUND)
+    assert first == wake.SHIP_SCAN_TEXT.format(
+        repo="widget", branch="main", landing="L1", sha=TIP, role=f"the owner of L1 in it",
+        logs="/logs/s0.log", also="")
+    assert "remove the finding" in first and "Remove the finding in a new landing." in again
+    assert "did not run" not in first + again
+
+
+def test_wake_of_a_mix_names_the_scan_that_could_not_run():
+    for text in _texts(MIXED):
+        assert "emove the finding" in text
+        assert "/logs/s1.log could not run" in text and "/logs/s0.log could not run" not in text
+
+
+def _item(fact):
+    from core import attention_authority as aa
+    it = aa._ship_fact_item(fact, "nobody", None)
+    return it, it.title + " " + it.detail + " " + it.dispatch["message"]
+
+
+def test_needs_you_of_a_scan_that_could_not_run():
+    it, words = _item(DID_NOT_RUN)
+    assert it.title == "An exposure scan could not run and nothing ships"
+    assert "did not run" in words and "remove the finding" not in words.lower()
+    assert "/logs/s0.log" in it.dispatch["message"] and it.id == "ship:scan:k:L1"
+
+
+def test_needs_you_of_a_finding_and_an_old_hold_are_as_today():
+    for fact in (FOUND, OLD, MIXED):
+        it, words = _item(fact)
+        assert it.title == "An exposure scan holds a landing and no session took it"
+        assert "remove the finding" in words
+        assert ("did not run" in words) == (fact is MIXED)
+    assert _item(FOUND)[0] == _item(OLD)[0]
+    assert "/logs/s1.log could not run" in _item(MIXED)[1]
+
+
+def test_a_scan_that_cannot_run_wakes_and_raises_did_not_run(repo, live, clock):
+    """End to end: a scan that exits 2 holds; the hold's facts reach the wake and the
+    Needs You item through ship_ci and ship_wake.json."""
+    _publish(repo, '[ship]\nscans = ["python check.py"]\n', {"check.py": NOT_RUN})
+    _grant(repo)
+    tip = _land(repo, "one")
+    assert _pass(repo)["outcome"] == "scan_failed"
+    hold = _landing(repo, tip)["hold"]
+    assert [x["scan"] for x in hold["facts"]["not_run"]] == ["python check.py"]
+    assert "could not run" in hold["why"]
+    router = Router()
+    assert _wake(router) == [A]
+    text = router.sent[0]["user_message"]
+    assert "did not run" in text and "remove the finding" not in text.lower()
+    assert hold["facts"]["not_run"][0]["log"] in text and "IGNORE" not in text
+    live.clear()
+    clock.now += wake.SHIP_REWAKE_AFTER_S
+    _pass(repo)
+    _wake(router)
+    items = _items()
+    assert len(items) == 1 and items[0].title == "An exposure scan could not run and nothing ships"
+    assert "IGNORE" not in items[0].detail + items[0].dispatch["message"]
+
+
+def _open(r):
+    """The open fact ship_ci.open_facts makes of a hold whose facts are those of *r*."""
+    facts = ship_engine._scan_facts(r, ORIGIN, TIP)
+    return _fact(facts["not_run"], logs=facts["logs"], found=ship_engine.scan_found(facts))
+
+
+def test_a_mix_with_a_timeout_lists_the_output_it_names():
+    """A timed-out scan's output is saved but is not in ``logs`` (no exit): the finding text
+    lists it with the others before naming it as one that could not run."""
+    fact = _open(_result(1, None))
+    assert fact["logs"] == ["/logs/s0.log"] and fact["not_run"][0]["log"] == "/logs/s1.log"
+    first, again = _texts(fact)
+    for text in (first, again, _item(fact)[1]):
+        assert "/logs/s0.log and /logs/s1.log" in text or "/logs/s0.log, /logs/s1.log" in text
+        assert "Of these, /logs/s1.log could not run" in text
+
+
+def test_no_tree_says_no_output_was_saved():
+    fact = _open({"ok": False, "at": 0, "exits": [{"scan": "prepare the tree", "exit": None,
+                                                   "log": None}]})
+    first, again = _texts(fact)
+    assert "No output was saved" in first and "Read it for why" not in first
+    assert "could not prepare the tree" in again and "read its saved output" not in again
+    it, words = _item(fact)
+    assert it.title == "An exposure scan could not run and nothing ships"
+    assert "Saved scan output: none could be saved" in it.dispatch["message"]
+    assert "read the saved scan output" not in words.lower()
+
+
+def test_open_facts_decide_before_the_cut(repo):
+    """More failing scans than ``MAX_FACT_ITEMS``, every one could not run, the first a
+    timeout (its output not in ``logs``): cutting the lists first would leave a "found"
+    log behind and read as a finding."""
+    _grant(repo)
+    tip = _land(repo, "one")
+    ship_ledger.refresh(repo, "main")
+    r = _result(None, *([2] * (ship_ci.MAX_FACT_ITEMS + 1)))
+    ship_ledger.hold(repo, _landing(repo, tip)["id"], "held", by="scan",
+                     facts=ship_engine._scan_facts(r, ORIGIN, tip))
+    [fact] = [f for f in ship_ci.open_facts() if f["kind"] == "scan"]
+    assert fact["found"] == [] and len(fact["not_run"]) == ship_ci.MAX_FACT_ITEMS
+    assert "did not run" in wake.ship_fact_text(fact, KA, "owners")

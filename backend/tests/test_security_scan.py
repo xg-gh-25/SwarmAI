@@ -700,3 +700,14 @@ def test_a_bandit_file_in_the_scanned_tree_switches_nothing_off(tmp_path):
         "import subprocess\nsubprocess.call(input(), shell=True)\n")
     (tmp_path / "backend" / "sub" / ".bandit").write_text("[bandit]\nskips = B602,B604\n")
     assert "B602" in {r["test_id"] for r in mod._run_bandit(tmp_path)}
+
+
+def test_an_unexpected_error_exits_2_not_1(scan_tree: Path):
+    """The [ship] scans convention (core/ship_engine, Floor 3): 1 is a new finding, 2
+    cannot scan. A baseline of the wrong shape is no finding: the error must not exit 1."""
+    (scan_tree / "backend" / "mod.py").write_text("x = 1\n")
+    _make_baseline(scan_tree)
+    (scan_tree / "bandit-baseline.json").write_text("[]\n")
+    r = _run_scan(scan_tree)
+    assert r.returncode == 2, f"stdout={r.stdout}\nstderr={r.stderr}"
+    assert "cannot scan" in r.stderr

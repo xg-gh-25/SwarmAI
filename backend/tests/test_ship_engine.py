@@ -469,8 +469,8 @@ def test_swarmai_declares_its_own_scans():
     data = tomllib.loads((root / ".swarmai" / "pipeline.toml").read_text())
     scans = ship_settings_of(data)[0].scans
     assert scans == ("python scripts/security_scan.py",
-                     "python scripts/ship_range_scan.py secrets {range}",
-                     "python scripts/ship_range_scan.py terms --require-terms-file {range}",
+                     "python scripts/ship_range_scan.py secrets {origin}..HEAD",
+                     "python scripts/ship_range_scan.py terms --require-terms-file {origin}..HEAD",
                      "python scripts/lint_terms.py --diff {origin}")
     guarded = ship_settings_of(data)[0].guarded
     assert ".swarmai/range-scan-allowlist.txt" in guarded        # a false positive waits for the person
