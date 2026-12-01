@@ -108,6 +108,19 @@ class AcceptError(ValueError):
     """Why an acceptance was not recorded."""
 
 
+class RecordsChanged(AcceptError):
+    """An acceptance refused because protected records of the Bot changed outside the
+    Bots page (``core.bots.record_hashes.changed``): ``kinds`` names them. The person
+    looks at them and confirms them on the Bots page first."""
+
+    def __init__(self, kinds: list[str]):
+        from core.bots.record_hashes import WORDS
+        self.kinds = list(kinds)
+        named = ", ".join(WORDS.get(k, k) for k in self.kinds)
+        super().__init__(f"not accepted: {named} changed outside the Bots page. Look at the "
+                         "change on the Bots page and confirm it first, then accept")
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -429,8 +442,10 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
     page's own click for it. *inputs*: the inputs to accept, for the product template's
     seed only (the definition it wrote itself) and a draft's enable (``core.bots.drafts``).
     *expect*: ``(sop_sha, {measure: sha})`` the person was shown; anything else on disk
-    is refused right before the record is written. Raises AcceptError; then nothing is
-    recorded."""
+    is refused right before the record is written. A protected record of the Bot changed
+    outside the Bots page (``record_hashes.changed``) is refused before anything is
+    written (``RecordsChanged``, naming them): accepting would make a ``bot.yaml`` nobody
+    looked at the protected one. Raises AcceptError; then nothing is recorded."""
     from core.bots import record_hashes
     defn = load_bot(Path(workspace), bot_id)
     if defn.problems:
@@ -459,16 +474,24 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
     keep = set(inputs) if inputs is not None else accepted_inputs(get_accepted(bot_id))
     if expect is not None and (_sha(sop) != expect[0] or scripts != dict(expect[1])):
         raise AcceptError(f"{SOP_FILE} or a script changed after you opened it: open it again")
-    # every check passed: only now is a proposal written into SOP.md, and the file read
-    # back is what is accepted
-    if proposal is not None:
-        _write_sop(folder, proposal["text"])
-        if _read_sop(sop_path) != proposal["text"]:
-            raise AcceptError(f"{SOP_FILE} changed while it was written: open it again")
-    now = _now()
-    record = {"sop": {"sha": _sha(sop), "text": sop, "at": now}, "scripts": scripts,
-              "inputs": [k for k in defn.inputs if k in keep], "at": now}
     with record_hashes.WRITE_LOCK:
+        # a protected record written outside the Bots page (a bot.yaml a session rewrote)
+        # is never made the protected one by an acceptance: the person confirms it first
+        try:
+            changed = record_hashes.changed(bot_id)
+        except record_hashes.RecordsUnchecked:
+            raise AcceptError("the Bot's records cannot be checked now: try again") from None
+        if changed:
+            raise RecordsChanged(changed)
+        # every check passed: only now is a proposal written into SOP.md, and the file
+        # read back is what is accepted
+        if proposal is not None:
+            _write_sop(folder, proposal["text"])
+            if _read_sop(sop_path) != proposal["text"]:
+                raise AcceptError(f"{SOP_FILE} changed while it was written: open it again")
+        now = _now()
+        record = {"sop": {"sha": _sha(sop), "text": sop, "at": now}, "scripts": scripts,
+                  "inputs": [k for k in defn.inputs if k in keep], "at": now}
         _write_accepted(bot_id, record)
         # the person accepted the Bot as its definition is now: its bot.yaml is protected
         # from here on (core.bots.record_hashes, closeout §5.6)

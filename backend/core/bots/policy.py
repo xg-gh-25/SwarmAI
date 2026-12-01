@@ -40,8 +40,9 @@ into research. The product floor no policy can open:
 - an action on a thread that is not in the facts is refused (a proposal cannot reach a
   thread the Bot was not shown);
 - an action on an external or public thread whose research could have carried
-  ``owner-only`` Brain content (a unit, a Brain it could read, a file it read:
-  ``_owner_only_used``) is refused (the recipient rule of §4, checked again here);
+  ``owner-only`` Brain content (a unit, a Brain it could read, a file it read) or the
+  person's own facts (``personal``: ``_owner_only_used``) is refused (the recipient rule of
+  §4, checked again here);
 - the proposals (``escalate``, ``propose_sop_change``, ``propose_policy_change``) change
   nothing: an allowed one is recorded for the person, and only when its kind is in the
   policy's ``escalate`` list.
@@ -218,15 +219,19 @@ UNKNOWN_READ = "unknown"
 BOT_FOLDER = "bot"
 
 
-def _owner_only_used(context_record: Any) -> bool:
+def _owner_only_used(context_record: Any, *, external: bool = False) -> bool:
     """Whether the research a proposal came from could have carried owner-only Brain
     content: a unit it was given, a Brain its session could read (``brains``, each with
     its visibility) or a file it read (``reads``) that is not ``internal-ok`` (a read of
     the Bot's own folder is no Brain's; a read nowhere known counts as owner-only). A
     note citing no known unit keeps its text, and research may read every file of its
-    Brains, so what it could reach bounds what a draft may hold."""
+    Brains, so what it could reach bounds what a draft may hold. When the reply reaches
+    outside (*external*: an external or public thread or class), the person's own facts
+    research was given (``personal``) count too: they never go toward an outsider."""
     if not isinstance(context_record, dict):
         return False
+    if external and any(isinstance(p, dict) for p in context_record.get("personal") or ()):
+        return True
     for key in ("units", "brains"):
         if any(isinstance(u, dict) and u.get("visibility") != INTERNAL_OK
                for u in context_record.get(key) or ()):
@@ -249,9 +254,10 @@ def decide(action: Any, facts: Any, context_record: Any, policy: Policy) -> Deci
         if not isinstance(thread_id, str) or thread_id not in threads:
             return Decision(REFUSE, "the action names no thread the Bot was shown")
         fact = threads[thread_id] if isinstance(threads[thread_id], dict) else {}
-        if (fact.get("external") or fact.get("public")) and _owner_only_used(context_record):
+        if (fact.get("external") or fact.get("public")) and \
+                _owner_only_used(context_record, external=True):
             return Decision(REFUSE, "the thread's recipient is external or public, and the "
-                                    "research held an owner-only Brain")
+                                    "research held an owner-only Brain or your own facts")
     if name in PROPOSALS:
         kind = PROPOSALS[name]
         if kind not in policy.escalate:

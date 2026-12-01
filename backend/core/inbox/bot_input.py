@@ -64,7 +64,23 @@ backend that owns backend.json, never a Hive) registers three things with the Bo
    Brains, design §4) when the source marked them (``meta.external``: on Slack, an author
    whose workspace differs from the person's own, or an externally shared channel), or for mail
    when their domain is none of the person's own, or the person has no address to
-   compare with.
+   compare with. A thread reaches outside (``BotThread.audience_external``) also when a
+   stored mail of it went to such an address (To, Cc or Reply-To: ``meta.recipients``,
+   ``_recipients_external``), or when who it went to is unknown (a mail stored before
+   recipients were kept, none listed, too many to keep, or an address too long to keep
+   whole). A mail thread stored before recipients were kept is therefore external until
+   such rows leave its newest ``THREAD_MESSAGES``, and the drafts made on them count as
+   evidence of the external variant of their class. Slack and GitHub have no
+   per-message recipients: a reply reaches the channel or the repository, decided by the
+   marks above and ``public``. The reply class's ``external`` follows the same rule
+   (``_draft_class``), with the target's recipients too.
+
+   The loop guard of ``auto_send``: an automatic reply is never sent to a message a
+   machine wrote (``is_bot`` or ``automatic`` on the item, or on the newest message by
+   someone else in the thread fetched fresh: a Slack bot, an auto-reply, list mail), nor
+   when an automatic send already went into the thread after the newest message by someone
+   else that a person wrote (``_loop_held``). Not a count of sends: two automatic senders
+   answering each other stop at the first automatic message, and the person decides.
 
 2. **The owner resolver** (``core.bots.dm.set_owner_resolver``), ``owner_slack_id``: the
    Slack user id in the stored identity (``store.identity_from_row``) of the person's own
@@ -162,6 +178,30 @@ def _external(author_id: str, own_domains: set[str], marked: bool = False) -> bo
     return not own_domains or author_id.rsplit("@", 1)[1].lower() not in own_domains
 
 
+def _recipients_external(row: dict, own_domains: set[str]) -> bool:
+    """Whether a stored message of a thread went to someone outside the organisation, or
+    to people nobody can tell: for mail, any To, Cc or Reply-To address outside the
+    person's own domains (``_external``; an address that is not one is unknown), or no
+    recorded list (stored before recipients were kept, or too long to keep), or an empty
+    one. Other sources reach their channel or repository (module docstring): False. A row a
+    producer submitted (``origin`` ``submit:<producer>``: its own draft or recorded reply) is
+    no message anyone received: False."""
+    if str(row.get("source_kind") or "").split(":", 1)[0] != "mail":
+        return False
+    if str(row.get("origin") or "").startswith("submit:"):
+        return False
+    recipients = _meta(row).get("recipients")
+    if not isinstance(recipients, list) or not recipients:
+        return True
+    return any(not isinstance(a, str) or "@" not in a or _external(a, own_domains)
+               for a in recipients)
+
+
+def _automatic(meta: dict) -> bool:
+    """Whether the source marked a message as written by a machine (module docstring)."""
+    return bool(meta.get("is_bot") or meta.get("automatic"))
+
+
 class InboxAdapter:
     """The Inbox's side of the Bot input contract (module docstring)."""
 
@@ -205,7 +245,9 @@ class InboxAdapter:
         owner = _owner_participant(me)
         people: dict[str, Participant] = {}
         messages = []
+        audience_external = False
         for r in rows:
+            audience_external = audience_external or _recipients_external(r, own_domains)
             author = r["author_id"] or r["author"] or ""
             marked = bool(_meta(r).get("external"))
             if author and (author not in people or (marked and not people[author].external)):
@@ -224,7 +266,7 @@ class InboxAdapter:
             messages=tuple(messages), participants=(owner, *people.values()),
             public=newest["source_kind"].split(":", 1)[0] == "github",
             ref={"bot": bot_id, "source_id": sid, "thread_key": tk, "item_id": target["id"]},
-            facts=facts)
+            facts=facts, audience_external=audience_external)
 
     async def personal_facts(self, thread: BotThread, kinds: tuple[str, ...]) -> list[PersonalFact]:
         from database import db
@@ -346,11 +388,20 @@ class InboxAdapter:
         item = await db.inbox_get_item(item_id)
         if item is None:
             return {"held": "the item cannot be read again: kept for you", "result": "", "send": None}
+        # the loop guard (module docstring): never an automatic answer to a machine
+        if _automatic(_meta(item)):
+            return {"held": "the message was written by a machine (a bot or an auto-reply): "
+                            "kept for you", "result": "", "send": None}
+        try:
+            auto_sends = await db.inbox_thread_auto_sends(item["source_id"], item["thread_key"])
+        except Exception as exc:  # noqa: BLE001 — cannot check: held
+            return {"held": f"the thread's automatic sends cannot be read ({type(exc).__name__}): "
+                            "kept for you", "result": "", "send": None}
         # the class answers its counterpart (the item's author): it goes only while they
         # are the newest to write in the thread as it is now -- in a channel thread or a
         # group DM anyone else posting last keeps the draft for the person (a 1:1 DM
         # always passes: nobody else writes there)
-        held = await _newest_other_is(item, str(item.get("author_id") or ""))
+        held = await _newest_other_is(item, str(item.get("author_id") or ""), auto_sends)
         if held:
             return {"held": held, "result": "", "send": None}
         try:
@@ -434,9 +485,11 @@ class InboxAdapter:
         return [it for _, it in ranked[:max(0, int(limit))]]
 
 
-async def _newest_other_is(item: dict, counterpart: str) -> str:
+async def _newest_other_is(item: dict, counterpart: str, auto_sends: list[dict]) -> str:
     """'' when the newest message not by the person in *item*'s thread, fetched fresh
-    from its source, is by *counterpart*; else why the automatic reply is held."""
+    from its source, is by *counterpart*, a person wrote it (not ``is_bot`` nor
+    ``automatic``), and none of *auto_sends* (the thread's automatic sends) went out at or
+    after it; else why the automatic reply is held (the loop guard, module docstring)."""
     from database import db
     source_row = await db.inbox_get_source(item["source_id"])
     if source_row is None or not counterpart:
@@ -460,8 +513,19 @@ async def _newest_other_is(item: dict, counterpart: str) -> str:
     if not others:
         return "nobody but you wrote in the thread: kept for you"
     newest = max(others, key=lambda m: m.received_at)
+    if newest.is_bot or newest.extra.get("automatic"):
+        return "the newest message in the thread was written by a machine: kept for you"
     if newest.author_id != counterpart:
         return "the newest message in the thread is not from the person this class answers: kept for you"
+    newest_at = newest.received_at if newest.received_at.tzinfo else newest.received_at.astimezone()
+    for send in auto_sends:
+        try:
+            at = store.parse_ts(send.get("sent_at") or send.get("created_at"))
+        except ValueError:
+            at = None       # when it went is unknown: as if after
+        if at is None or at >= newest_at:
+            return ("an automatic reply already went into this thread after the newest message "
+                    "a person wrote: kept for you")
     return ""
 
 
@@ -505,7 +569,9 @@ def _draft_class(row: dict, send: Optional[dict], own_domains: set[str]):
     """The reply class of a draft's item (``core.bots.ladder.class_of``): ``public`` and
     the audience from the target the send went to, else the target the draft was made
     for (None without one: an older draft); ``external`` by the same rule as a thread's
-    participant (``_external``), or a public target."""
+    participant (``_external``) and recipients (``_recipients_external``: the item's To,
+    Cc and Reply-To, unknown counting as outside), a mail target's recipient outside the
+    person's domains, or a public target."""
     from core.bots.ladder import audience_of, class_of
     target = _json(send.get("target")) if send else {}
     if not target:
@@ -514,7 +580,12 @@ def _draft_class(row: dict, send: Optional[dict], own_domains: set[str]):
         return None
     public = bool(target.get("public"))
     author = row.get("author_id") or ""
-    external = public or _external(author, own_domains, bool(_meta(row).get("external")))
+    kind = str(row.get("source_kind") or "").split(":", 1)[0]
+    to = target.get("recipients") if isinstance(target.get("recipients"), list) else []
+    external = public or _external(author, own_domains, bool(_meta(row).get("external"))) \
+        or _recipients_external(row, own_domains) \
+        or (kind == "mail" and any(not isinstance(a, str) or _external(a, own_domains) or "@" not in a
+                                   for a in to))
     return class_of(row.get("source_id"), author, bool(_meta(row).get("is_direct")), public,
                     external, audience_of(_audience_ids(target, row.get("source_kind") or "")))
 

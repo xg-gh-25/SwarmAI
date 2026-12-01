@@ -700,10 +700,13 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
             if note.get("thread") in group_ids:
                 ctx.notes.setdefault(note["thread"], []).append(note)
         # what a draft from this group may hold: the units it was given, every Brain its
-        # session could read and every file it read (policy._owner_only_used)
+        # session could read, every file it read and the person's own facts it was given
+        # (kind, ref, thread; never the text) (policy._owner_only_used)
         record = {"units": result.context.get("units") or [],
                   "brains": [{"brain": b, "visibility": visibility(b)} for b in group.brains],
-                  "reads": result.context.get("reads") or []}
+                  "reads": result.context.get("reads") or [],
+                  "personal": [{"kind": p.get("kind"), "ref": p.get("ref"), "thread": p.get("thread")}
+                               for p in result.context.get("personal") or () if isinstance(p, dict)]}
         for action in result.actions:
             if action.get("thread") is not None and action["thread"] not in group_ids:
                 # an action on a thread of another group: decided against no context of

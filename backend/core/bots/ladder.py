@@ -20,8 +20,9 @@ automatic.
 
 **Automatic or not** (``auto_decision``): None when the draft's class is not approved (the
 draft waits for the person, as before); otherwise ``hold`` when the research context the
-draft was made with held any unit of an ``owner-only`` Brain (the ledger's context record),
-the thread reaches outside the organisation (``BotThread.external``) while the class was
+draft was made with could reach ``owner-only`` Brain content (the ledger's context record,
+``policy._owner_only_used``) or, for a thread or class that reaches outside the organisation,
+held the person's own facts, the thread reaches outside the organisation (``BotThread.external``) while the class was
 earned inside it, or the ask_kind is not one the entry covers, else ``allow``. The executor
 asks again with the policy as stored right before it sends (a class demoted while the wake
 ran is not sent), and then sends only through the Inbox send path's checks
@@ -171,8 +172,10 @@ def auto_decision(cls: Optional[ReplyClass], ask_kind: Any, context_record: Any,
     entry = entry_for(policy, cls)
     if entry is None:
         return None
-    if _owner_only_used(context_record):
-        return Decision(HOLD, "its research held an owner-only Brain: kept for you")
+    reaches_out = bool(thread_external or cls.external or cls.public)
+    if _owner_only_used(context_record, external=reaches_out):
+        return Decision(HOLD, "its research held an owner-only Brain"
+                              + (" or your own facts" if reaches_out else "") + ": kept for you")
     if thread_external and not cls.external:
         return Decision(HOLD, "the thread reaches outside your organisation, the class you "
                               "approved does not: kept for you")

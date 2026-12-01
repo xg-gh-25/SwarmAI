@@ -27,7 +27,12 @@ Design: ``docs/design/2026-11-20-inbox.md`` §4. Two backends, picked by ``Sourc
 Per message: ``is_direct`` when one of the person's addresses is in To; ``is_bulk`` when
 it is only in Cc/Bcc (or not listed at all) or the mail has list headers
 (``List-Id``/``List-Unsubscribe``/``Precedence: bulk``); ``is_invite`` for calendar
-invites; ``is_bot`` for automated addresses (``is_automated_address``) and auto-submitted mail.
+invites; ``is_bot`` for automated addresses (``is_automated_address``) and auto-replies
+(``Auto-Submitted`` other than ``no``, ``X-Autoreply``, ``X-Autorespond``, ``Precedence:
+auto_reply``, Outlook's out-of-office item class). ``extra``: the To, Cc and Reply-To
+addresses (stored with the item: a Bot decides from them whether a reply reaches outside the
+organisation) and ``automatic`` (an auto-reply, or list mail: ``List-Id``,
+``List-Unsubscribe``, ``Precedence`` bulk/list/junk).
 
 The reply target resolves ``Reply-To``. ``ReplyTarget.flags`` gets ``reply_to_differs``
 when ``Reply-To`` is not the sender, and ``external_domain`` when a recipient is outside
@@ -242,6 +247,10 @@ def _looks_like_message(d: dict) -> bool:
     return any(k in d for k in _FROM_KEYS) and (any(k in d for k in _MESSAGE_ID_KEYS + _ITEM_ID_KEYS) or any(k in d for k in _DATE_KEYS))
 
 
+#: Outlook item classes of a reply a mailbox rule or out-of-office wrote
+_AUTO_REPLY_CLASSES = ("IPM.Note.Rules.OofTemplate", "IPM.Note.Rules.ReplyTemplate")
+
+
 def _record(d: dict, conversation: str) -> MailRecord:
     from_name, from_addr = parse_address(_get(d, *_FROM_KEYS))
     reply_to = [a for _, a in parse_addresses(_get(d, "replyTo", "ReplyTo", "reply_to"))]
@@ -257,6 +266,9 @@ def _record(d: dict, conversation: str) -> MailRecord:
     if _get(d, "listId", "list_id"):
         headers.setdefault("list-id", str(_get(d, "listId", "list_id")))
     item_class = str(_get(d, "itemClass", "ItemClass", "messageClass", "type") or "")
+    if item_class.startswith(_AUTO_REPLY_CLASSES):
+        # Outlook's out-of-office and rule replies carry no header through the MCP
+        headers.setdefault("auto-submitted", "auto-replied")
     invite = (
         item_class.startswith("IPM.Schedule.Meeting")
         or "meeting" in item_class.lower()
@@ -427,7 +439,13 @@ class _MailSource:
             or "list-unsubscribe" in rec.headers
             or rec.headers.get("precedence", "").strip().lower() in ("bulk", "list", "junk")
         )
-        auto = rec.headers.get("auto-submitted", "no").strip().lower() not in ("", "no")
+        precedence = rec.headers.get("precedence", "").strip().lower()
+        # an auto-responder: RFC 3834's Auto-Submitted, the X-Autoreply / X-Autorespond
+        # headers responders write, Precedence auto_reply (Outlook's out-of-office item
+        # class is turned into Auto-Submitted when the record is read)
+        auto = (rec.headers.get("auto-submitted", "no").strip().lower() not in ("", "no")
+                or "x-autoreply" in rec.headers or "x-autorespond" in rec.headers
+                or precedence == "auto_reply")
         return Message(
             external_id=rec.message_id,
             thread=self._ref_for(rec),
@@ -441,7 +459,10 @@ class _MailSource:
             is_bot=is_automated_address(rec.from_addr or "") or auto,
             is_bulk=listy or not in_to,
             is_invite=rec.is_invite,
-            extra={"to": list(rec.to), "cc": list(rec.cc), "reply_to": list(rec.reply_to), "conversation": rec.conversation},
+            extra={"to": list(rec.to), "cc": list(rec.cc), "reply_to": list(rec.reply_to),
+                   "conversation": rec.conversation,
+                   # written by a machine, not a person (a Bot never answers it on its own)
+                   "automatic": auto or listy},
         )
 
     def _target(self, rec: MailRecord, me: Identity) -> ReplyTarget:

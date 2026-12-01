@@ -701,7 +701,9 @@ def _accept(bot_id: str, body: AcceptIn) -> dict:
 async def accept(bot_id: str, body: AcceptIn, request: Request) -> dict:
     """The person accepts what the page showed: the SOP and scripts with the hashes in
     ``current`` (``sop_sha``, ``scripts``), or a proposal with the hash of its text (and
-    the scripts' hashes). Anything else on disk now is refused (409), nothing recorded."""
+    the scripts' hashes). Anything else on disk now is refused (409), nothing recorded;
+    so is an acceptance while a protected record changed outside the Bots page (409
+    ``records_changed``, ``kinds``: the person confirms them first)."""
     _the_person(request, "accepting a Bot's SOP")
     await _nav(_bot_or_404, bot_id)
     from core.bots import executor, store
@@ -714,6 +716,10 @@ async def accept(bot_id: str, body: AcceptIn, request: Request) -> dict:
         raise HTTPException(status_code=409, detail={"code": "changed", "message": str(exc)})
     except LookupError as exc:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": str(exc)})
+    except store.RecordsChanged as exc:
+        # records written outside the Bots page: the person confirms them first
+        raise HTTPException(status_code=409, detail={"code": "records_changed", "message": str(exc),
+                                                     "kinds": exc.kinds})
     except store.AcceptError as exc:
         if _CHANGED_WORDS in str(exc):
             raise HTTPException(status_code=409, detail={"code": "changed", "message": str(exc)})

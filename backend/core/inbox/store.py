@@ -273,6 +273,32 @@ def _short(value: Any, limit: int = 200) -> str:
     return str(value or "")[:limit]
 
 
+#: the most recipient addresses an item keeps; a longer list is kept as unknown
+MAX_RECIPIENTS = 200
+
+
+def _recipients(extra: dict) -> Optional[list[str]]:
+    """The addresses a message went to (To, Cc, Reply-To), for a source that gives them
+    (mail); None for one that does not. A list longer than ``MAX_RECIPIENTS``, or an
+    address longer than an item keeps, is None too: a reader then knows nothing of who got
+    it (``core.inbox.bot_input`` counts that as outside the organisation), never a cut one."""
+    if not any(k in extra for k in ("to", "cc", "reply_to")):
+        return None
+    out: list[str] = []
+    seen: set[str] = set()
+    for key in ("to", "cc", "reply_to"):
+        for addr in extra.get(key) or ():
+            addr = str(addr or "")
+            if len(addr) > 200:
+                return None
+            if addr and addr not in seen:
+                if len(out) >= MAX_RECIPIENTS:
+                    return None
+                seen.add(addr)
+                out.append(addr)
+    return out
+
+
 def message_to_item_row(source_id: str, msg: Message, lane: Lane, floor: Optional[Lane],
                         *, origin: str = "pull", state: ItemState = ItemState.OPEN,
                         reason: str = "", producer: Optional[str] = None,
@@ -285,6 +311,11 @@ def message_to_item_row(source_id: str, msg: Message, lane: Lane, floor: Optiona
             "where": _short(msg.extra.get("where")), "author_role": _short(msg.extra.get("author_role"))}
     if msg.extra.get("external"):
         meta["external"] = True     # the source says the author is outside the organisation
+    if msg.extra.get("automatic"):
+        meta["automatic"] = True    # written by a machine (a Bot never answers it on its own)
+    recipients = _recipients(msg.extra)
+    if recipients is not None:
+        meta["recipients"] = recipients
     if producer:
         meta["producer"] = producer
     return {

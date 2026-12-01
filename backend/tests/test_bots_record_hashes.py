@@ -23,6 +23,7 @@ import json
 import sqlite3
 from datetime import date
 
+import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
@@ -163,7 +164,12 @@ async def test_a_row_that_cannot_be_written_is_the_safe_side(tmp_path, monkeypat
         def broken():
             raise sqlite3.OperationalError("database is locked")
         m.setattr(record_hashes, "_connect", broken)
-        store.accept(ws, ib.BOT)                            # written; its row is not
+        before = store.get_accepted(ib.BOT)
+        # Accept checks the records first: unchecked, it records nothing
+        with pytest.raises(store.AcceptError, match="cannot be checked"):
+            store.accept(ws, ib.BOT)
+        assert store.get_accepted(ib.BOT) == before
+        store.set_goal(ib.BOT, ib.GOAL)                     # written; its row is not
     monkeypatch.setattr(record_hashes, "_connect", real)
     assert _status(ws).state == runner.CHANGED
 

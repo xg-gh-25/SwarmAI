@@ -5265,6 +5265,16 @@ class SQLiteDatabase(BaseDatabase):
             f"SELECT {', '.join(self.INBOX_SEND_COLS)} FROM inbox_sends WHERE {' AND '.join(where)} "
             "ORDER BY created_at DESC, id ASC LIMIT ?", (*params, limit), self.INBOX_SEND_COLS)
 
+    async def inbox_thread_auto_sends(self, source_id: str, thread_key: str) -> list[dict]:
+        """The automatic sends (``origin`` ``auto:...``) to items of one thread that went
+        out or may have (``sent``, ``unknown``, ``reserved``), newest first: a Bot's loop
+        guard (``core.inbox.bot_input``)."""
+        return await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_SEND_COLS)} FROM inbox_sends WHERE origin LIKE 'auto%' "
+            "AND status IN ('sent', 'unknown', 'reserved') AND item_id IN "
+            "(SELECT id FROM inbox_items WHERE source_id = ? AND thread_key = ?) "
+            "ORDER BY created_at DESC, id ASC", (source_id, thread_key), self.INBOX_SEND_COLS)
+
     async def inbox_send_counts(self, since: str) -> dict[str, int]:
         async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
             need = await (await conn.execute(

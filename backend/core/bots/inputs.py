@@ -107,7 +107,9 @@ class BotMessage:
 class BotThread:
     """One thread an input has something new on. ``public``: anyone can read it (a
     public channel, a public repository): research scope then follows an external
-    recipient (design §4)."""
+    recipient (design §4). ``audience_external``: the input found someone outside the
+    organisation among who the thread's messages went to (a mail's To, Cc or Reply-To),
+    or could not tell who they went to; set by the adapter from its own records."""
     id: str
     input: str
     title: str = ""
@@ -116,12 +118,15 @@ class BotThread:
     public: bool = False
     ref: dict = field(default_factory=dict)     # the adapter's own handle, opaque here
     facts: dict = field(default_factory=dict)   # the input's own facts (module docstring)
+    audience_external: bool = False
 
     @property
     def external(self) -> bool:
-        """Whether research must treat the recipient as external: a public thread, or a
-        participant outside the organisation."""
-        return self.public or any(p.external and not p.is_owner for p in self.participants)
+        """Whether research must treat the recipient as external: a public thread, a
+        participant outside the organisation, or an outside or unknown recipient
+        (``audience_external``)."""
+        return self.public or self.audience_external or \
+            any(p.external and not p.is_owner for p in self.participants)
 
     def people(self) -> list[str]:
         return [p.id for p in self.participants if p.id]
