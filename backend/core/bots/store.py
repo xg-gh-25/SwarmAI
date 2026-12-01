@@ -30,7 +30,10 @@ Per Bot (``<bots>/<id>/``):
   ``project_agent_rules.quote_key(said)``; a line whose key does not match its words is
   never the goal;
 - ``accepted.json`` ``{"sop": {"sha", "text", "at"}, "scripts": {measure: sha}, "inputs":
-  [kind], "at"}`` — the SOP text, measure script hashes and inputs the person accepted; a
+  [kind], "at"}`` — the SOP text, measure script hashes and inputs the person accepted
+  (each acceptance also records the hash of ``bot.yaml`` as it is: from then on the
+  definition is a protected record; a proposal's text is written into ``SOP.md`` only once
+  every check passed); a
   wake uses this SOP text, runs a script only while its hash matches and reads only these
   inputs (a record without ``inputs``: ``inputs.LEGACY_ACCEPTED_INPUTS``). Accepting the
   SOP keeps the inputs accepted before; only ``add_input`` (the Bot page's "add
@@ -39,6 +42,8 @@ Per Bot (``<bots>/<id>/``):
   ``remove_input`` (the person, from the Bot's settings) takes one out of both;
 - ``state.json``    ``{"paused": bool, "at", "resumed_at"}`` — a Bot runs unless the person
   paused it, or it failed ``ledger.FAILURE_STREAK`` wakes in a row since ``resumed_at``;
+  every acceptance writes one when there is none (not paused, no resume), so a removed
+  ``state.json`` is seen as a change;
 - ``watch.json``    ``{"people": [...], "projects": [...], "at"}`` — the people (ids or
   names) and projects (Brain ids) the person wants to hear about (design §8.2 D), set on
   the Bot page;
@@ -53,10 +58,12 @@ And ``brain_visibility.json`` ``{brain: "internal-ok" | "owner-only"}`` for ever
 a Brain with no row is ``owner-only``.
 
 Files are replaced whole (temp file + rename), so a reader never sees half of one.
-Each write of ``policy.json``, ``goal.jsonl`` or ``accepted.json`` here also records the
-file's sha256 (``core.bots.record_hashes.note``): a wake that finds any other content
-does not run until the person confirms it on the Bots page (design 2026-12-01-bots-entry
-§4A.2 B).
+Each write of ``policy.json``, ``goal.jsonl``, ``accepted.json``, ``state.json``,
+``watch.json`` and ``brain_visibility.json`` here also records the file's sha256
+(``core.bots.record_hashes.note``, under its ``WRITE_LOCK``), and so does every acceptance
+and input change for the Bot's ``bot.yaml`` (through ``core.bots.definition_io``): a wake
+that finds any other content does not run until the person confirms it on the Bots page
+(design 2026-12-01-bots-entry §4A.2 B, closeout §5.6).
 
 Public: ``bots_root``, ``bot_store_dir``, ``get_policy``, ``set_policy``, ``get_goal``,
 ``set_goal``, ``check_goal``, ``GoalError``, ``brain_visibility``, ``all_visibility``,
@@ -351,14 +358,19 @@ def brain_visibility(brain: str) -> str:
 
 
 def set_brain_visibility(workspace: Path, brain: str, visibility: str) -> str:
-    """Set a Brain's visibility. Raises ValueError for an unknown Brain or value."""
+    """Set a Brain's visibility: one read-modify-write of the global record under
+    ``record_hashes.WRITE_LOCK``, its hash recorded. Raises ValueError for an unknown
+    Brain or value."""
+    from core.bots import record_hashes
     from core.project_agent_session import brain_dir
     if visibility not in VISIBILITIES:
         raise ValueError(f"visibility is one of {', '.join(VISIBILITIES)}")
     brain_dir(Path(workspace), brain)      # raises PinError (a ValueError) when no such Brain
-    rows = all_visibility()
-    rows[brain] = visibility
-    _write_json(bots_root() / VISIBILITY_FILE, rows)
+    with record_hashes.WRITE_LOCK:
+        rows = all_visibility()
+        rows[brain] = visibility
+        _write_json(bots_root() / VISIBILITY_FILE, rows)
+        record_hashes.note(record_hashes.GLOBAL, "visibility")
     return visibility
 
 
@@ -419,24 +431,22 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
     *expect*: ``(sop_sha, {measure: sha})`` the person was shown; anything else on disk
     is refused right before the record is written. Raises AcceptError; then nothing is
     recorded."""
+    from core.bots import record_hashes
     defn = load_bot(Path(workspace), bot_id)
     if defn.problems:
         raise AcceptError("the definition has problems: " + "; ".join(defn.problems))
     folder = _bot_folder(Path(workspace), bot_id)
     sop_path = folder / SOP_FILE
+    proposal = None
     if proposal_id is not None:
         proposal = _proposal(bot_id, proposal_id)
         if proposal is None:
             raise AcceptError("no such proposal")
         if not proposal_sha or proposal_sha != _sha(proposal["text"]):
             raise AcceptError("this is not the proposal you were shown")
-        _write_sop(folder, proposal["text"])
-    try:
-        if sop_path.is_symlink():
-            raise OSError("a symlink")
-        sop = sop_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        raise AcceptError(f"{SOP_FILE} cannot be read") from None
+        sop = proposal["text"]
+    else:
+        sop = _read_sop(sop_path)
     if not sop.strip():
         raise AcceptError(f"{SOP_FILE} is empty")
     scripts = {}
@@ -449,13 +459,38 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
     keep = set(inputs) if inputs is not None else accepted_inputs(get_accepted(bot_id))
     if expect is not None and (_sha(sop) != expect[0] or scripts != dict(expect[1])):
         raise AcceptError(f"{SOP_FILE} or a script changed after you opened it: open it again")
+    # every check passed: only now is a proposal written into SOP.md, and the file read
+    # back is what is accepted
+    if proposal is not None:
+        _write_sop(folder, proposal["text"])
+        if _read_sop(sop_path) != proposal["text"]:
+            raise AcceptError(f"{SOP_FILE} changed while it was written: open it again")
     now = _now()
     record = {"sop": {"sha": _sha(sop), "text": sop, "at": now}, "scripts": scripts,
               "inputs": [k for k in defn.inputs if k in keep], "at": now}
-    _write_accepted(bot_id, record)
+    with record_hashes.WRITE_LOCK:
+        _write_accepted(bot_id, record)
+        # the person accepted the Bot as its definition is now: its bot.yaml is protected
+        # from here on (core.bots.record_hashes, closeout §5.6)
+        record_hashes.note(bot_id, "definition")
+        state = bot_store_dir(bot_id) / "state.json"
+        if not state.exists():
+            # an accepted Bot always has its state, so a removed one is seen (it would
+            # resume a paused Bot); not paused, and no resume (the streak is as it was)
+            _write_json(state, {"paused": False, "at": now, "resumed_at": None})
+            record_hashes.note(bot_id, "state")
     if proposal_id is not None:
         _mark_proposal(bot_id, proposal_id, now)
     return record
+
+
+def _read_sop(sop_path: Path) -> str:
+    try:
+        if sop_path.is_symlink():
+            raise OSError("a symlink")
+        return sop_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise AcceptError(f"{SOP_FILE} cannot be read") from None
 
 
 def add_input(workspace: Path, bot_id: str, kind: str) -> dict:
@@ -467,6 +502,7 @@ def add_input(workspace: Path, bot_id: str, kind: str) -> dict:
     nothing is changed)."""
     from dataclasses import replace
 
+    from core.bots import definition_io
     from core.bots.definition import DEFINITION_FILE, with_input
     from core.bots.inputs import INPUT_KINDS, accepted_inputs
     ws = Path(workspace)
@@ -481,18 +517,24 @@ def add_input(workspace: Path, bot_id: str, kind: str) -> dict:
         try:
             if path.is_symlink():
                 raise OSError("a symlink")
-            old = path.read_text(encoding="utf-8")
+            raw = path.read_bytes()
+            old = raw.decode("utf-8")            # line endings kept as they are
         except (OSError, UnicodeError):
             raise AcceptError(f"{DEFINITION_FILE} cannot be read") from None
         try:
             new = with_input(old, kind)
         except ValueError as exc:
             raise AcceptError(str(exc)) from None
-        _replace_text(folder, DEFINITION_FILE, new)
+        old_sha = hashlib.sha256(raw).hexdigest()
+        try:
+            definition_io.replace_enabled(ws, bot_id, new, expect_sha=old_sha)
+        except definition_io.DefinitionChanged:
+            raise AcceptError(f"{DEFINITION_FILE} changed meanwhile: try again") from None
         after = load_bot(ws, bot_id)
         if after.problems or replace(after, inputs=before.inputs) != before \
                 or after.inputs != [*before.inputs, kind]:
-            _replace_text(folder, DEFINITION_FILE, old)
+            definition_io.replace_enabled(ws, bot_id, old,
+                                          expect_sha=hashlib.sha256(new.encode("utf-8")).hexdigest())
             raise AcceptError(f"{kind} could not be added to {DEFINITION_FILE} on its own")
         before = after
     accepted = get_accepted(bot_id)
@@ -508,9 +550,13 @@ def remove_input(workspace: Path, bot_id: str, kind: str) -> dict:
     a rename, nothing else in it changes) and the acceptance no longer lists it. The
     accepted SOP and scripts stay; the input's cursor stays in the ledger, so adding it
     back reads on from there. Its last input cannot be taken away (that is pausing it).
-    Returns the acceptance record; raises AcceptError (then nothing is changed)."""
+    Returns the acceptance record; raises AcceptError: nothing is changed, except when
+    ``bot.yaml`` changed between its checks and its write (``definition_io``
+    ``DefinitionChanged``): the acceptance, written first, no longer lists the input
+    (so it is not read) and taking it away again edits ``bot.yaml`` only."""
     from dataclasses import replace
 
+    from core.bots import definition_io
     from core.bots.definition import DEFINITION_FILE, without_input
     from core.bots.inputs import INPUT_KINDS, accepted_inputs
     ws = Path(workspace)
@@ -528,6 +574,7 @@ def remove_input(workspace: Path, bot_id: str, kind: str) -> dict:
     folder = _bot_folder(ws, bot_id)
     path = folder / DEFINITION_FILE
     new = None
+    raw = b""
     if kind in before.inputs:
         try:
             if path.is_symlink():
@@ -559,21 +606,11 @@ def remove_input(workspace: Path, bot_id: str, kind: str) -> dict:
               "inputs_at": _now()}
     _write_accepted(bot_id, record)
     if new is not None:
-        _replace_text(folder, DEFINITION_FILE, new)
+        try:
+            definition_io.replace_enabled(ws, bot_id, new, expect_sha=hashlib.sha256(raw).hexdigest())
+        except definition_io.DefinitionChanged:
+            raise AcceptError(f"{DEFINITION_FILE} changed meanwhile: try again") from None
     return record
-
-
-def _replace_text(folder: Path, name: str, text: str) -> None:
-    """Replace *folder*/*name* with *text* by a rename (a link there is replaced, never
-    followed)."""
-    fd, tmp = tempfile.mkstemp(prefix=f".{name}.", dir=str(folder))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:   # the line endings as given
-            fh.write(text)
-        os.replace(tmp, folder / name)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
 
 
 # ── watch list ───────────────────────────────────────────────────────────────
@@ -609,7 +646,10 @@ def set_watch(bot_id: str, raw: Any) -> dict:
         if any(len(v) > WATCH_CHARS for v in clean):
             raise WatchError(f"a name is at most {WATCH_CHARS} characters")
         out[key] = clean
-    _write_json(bot_store_dir(bot_id) / "watch.json", {**out, "at": _now()})
+    from core.bots import record_hashes
+    with record_hashes.WRITE_LOCK:
+        _write_json(bot_store_dir(bot_id) / "watch.json", {**out, "at": _now()})
+        record_hashes.note(bot_id, "watch")
     return out
 
 
@@ -623,12 +663,15 @@ def is_paused(bot_id: str) -> bool:
 def set_paused(bot_id: str, paused: bool) -> None:
     """Pause the Bot, or resume it: resuming also starts its failure streak again
     (``resumed_at``), so a Bot stopped for failing wakes once more."""
-    prev = _read_json(bot_store_dir(bot_id) / "state.json")
-    prev = prev if isinstance(prev, dict) else {}
-    now = _now()
-    _write_json(bot_store_dir(bot_id) / "state.json",
-                {"paused": bool(paused), "at": now,
-                 "resumed_at": prev.get("resumed_at") if paused else now})
+    from core.bots import record_hashes
+    with record_hashes.WRITE_LOCK:
+        prev = _read_json(bot_store_dir(bot_id) / "state.json")
+        prev = prev if isinstance(prev, dict) else {}
+        now = _now()
+        _write_json(bot_store_dir(bot_id) / "state.json",
+                    {"paused": bool(paused), "at": now,
+                     "resumed_at": prev.get("resumed_at") if paused else now})
+        record_hashes.note(bot_id, "state")
 
 
 def resumed_at(bot_id: str) -> Optional[str]:

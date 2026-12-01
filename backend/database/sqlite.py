@@ -1986,7 +1986,8 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 29 — Bots ladder: inbox_drafts.target + target_sha, what a draft was made for (2026-11-29)
 # 30 — inbox_drafts.shown_at + shown_sha: a draft the desktop UI displayed (2026-11-29)
 # 31 — bot_record_hashes: what the Bots page wrote into a Bot's protected records (2026-12-01)
-CURRENT_SCHEMA_VERSION = 31
+# 32 — bot_record_hashes baseline of state, watch, definition and visibility (2026-12-01)
+CURRENT_SCHEMA_VERSION = 32
 
 #: core/bots/record_hashes (design 2026-12-01-bots-entry §4A.2 B): one row per write of a
 #: Bot's policy / goal / acceptance through core.bots.store, the latest version per kind
@@ -3938,6 +3939,36 @@ class SQLiteDatabase(BaseDatabase):
                 await conn.rollback()
                 raise
             logger.info("Migration v31: bot_record_hashes")
+
+        if current_version < 32 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 31:
+            # Version 32: the protected records the Bots' wakes also read (core/bots/
+            # record_hashes, closeout 2026-12-01 §5.6): each Bot's state.json and
+            # watch.json, the definition (bot.yaml) of each Bot with an acceptance (drafts
+            # get none) and the one brain_visibility.json, their first rows from the files
+            # as they are now (record_hashes.baseline_v32). Rows only: no table changes.
+            from config import get_swarmws as _swarmws
+            from core.bots import record_hashes as _hashes
+            from core.bots.store import bots_root as _bots_root
+            try:
+                _ws = _swarmws()
+            except Exception:  # noqa: BLE001 — no workspace: no definition rows (each waits for a confirm)
+                _ws = None
+            first = _hashes.baseline_v32(_bots_root(), _ws)
+            await conn.execute("BEGIN")
+            try:
+                for stmt in _BOT_RECORD_HASHES_DDL:
+                    await conn.execute(stmt)
+                for bot_id, kind, sha, at in first:
+                    await conn.execute(
+                        "INSERT OR IGNORE INTO bot_record_hashes (bot_id, kind, version, sha256, at) "
+                        "VALUES (?, ?, 1, ?, ?)", (bot_id, kind, sha, at))
+                await conn.execute("PRAGMA user_version = 32")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v32: bot_record_hashes baseline of the Bots' other records")
 
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.

@@ -56,14 +56,30 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   about). A wake's automatic replies are its ``actions`` rows ``auto_send`` ``{thread,
   class, draft, send, who}``.
 
+**Reading is incremental.** The file only grows (one writer, whole lines appended), but
+the Bot page, a wake, the Host's sync and Needs You read it many times, and a year of wakes
+is tens of megabytes. ``read_ledger`` keeps each Bot's parsed records in memory with the
+file's device and inode, the byte offset parsed up to (the end of its last whole line) and
+a digest of the first bytes and of the bytes just before that offset; a read of a file
+that grew parses only the
+new whole lines after it, and anything else (another file, a shorter file, a rewrite the
+digest sees) is parsed whole again. A torn last line waits until it is whole. The records
+are shared between readers: they are read, never changed (a reader that needs another
+shape copies). ``summary`` is cached the same way, per file state and *since*, and
+returns its own copy of every list and mapping in it. Both are thread-safe. Only the
+``MAX_CACHED`` most recently read Bots are kept: a year of busy wakes parses to well over
+a hundred megabytes.
+
 Public: ``VERSION``, ``ledger_path``, ``append_record``, ``read_ledger``, ``summary``,
-``summary_for``, ``FAILURE_STREAK``.
+``snapshot``, ``summary_for``, ``FAILURE_STREAK``.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -100,23 +116,110 @@ def append_record(bot_id: str, kind: str, **fields: Any) -> dict:
     return record
 
 
-def read_ledger(bot_id: str, *, kinds: Optional[tuple[str, ...]] = None) -> list[dict]:
-    """Every readable record, oldest first; *kinds* keeps only those. Never raises."""
+#: bytes before the parsed offset whose digest tells an append from a rewrite
+_TAIL_CHECK = 4096
+
+
+class _Cached:
+    __slots__ = ("dev", "ino", "offset", "check", "records", "generation")
+
+    def __init__(self, dev: int, ino: int, offset: int, check: bytes, records: list,
+                 generation: int) -> None:
+        self.dev, self.ino, self.offset, self.check = dev, ino, offset, check
+        self.records, self.generation = records, generation
+
+
+#: the Bots whose parsed ledger is kept (the most recently read ones); another Bot's is
+#: parsed again when it is read next
+MAX_CACHED = 4
+_CACHE: dict[str, _Cached] = {}
+_SUMMARIES: dict[tuple, dict] = {}
+_LOCK = threading.Lock()
+_generation = 0
+
+
+def _parse_lines(text: str) -> list[dict]:
+    """The readable records of whole lines *text* (module docstring). The lines are
+    parsed as one JSON array when they all parse (the decoder then keeps one copy of each
+    key for every record: a year of records takes about a quarter less memory), else one
+    by one, skipping those that do not."""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
     try:
-        text = ledger_path(bot_id).read_text(encoding="utf-8", errors="replace")
-    except (OSError, ValueError):
-        return []
-    out = []
-    for line in text.splitlines():
+        rows = json.loads("[" + ",".join(lines) + "]")
+    except ValueError:
+        rows = []
+        for line in lines:
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue
+    return [row for row in rows if isinstance(row, dict) and row.get("v") == VERSION
+            and row.get("kind") in KINDS]
+
+
+def _digest(fh, offset: int) -> bytes:
+    """A digest of the first and the last ``_TAIL_CHECK`` bytes before *offset*: what
+    tells a file that only grew from one rewritten (truncated, replaced, edited)."""
+    fh.seek(0)
+    head = fh.read(min(offset, _TAIL_CHECK))
+    start = max(0, offset - _TAIL_CHECK)
+    fh.seek(start)
+    tail = fh.read(offset - start)
+    return hashlib.blake2b(head + b"\0" + tail, digest_size=16).digest()
+
+
+def _records(bot_id: str) -> tuple[list[dict], int]:
+    """(every readable record, the cache generation they are of). Never raises."""
+    global _generation
+    path = ledger_path(bot_id)
+    key = str(path)
+    with _LOCK:
         try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(row, dict) or row.get("v") != VERSION or row.get("kind") not in KINDS:
-            continue
-        if kinds is None or row["kind"] in kinds:
-            out.append(row)
-    return out
+            with open(path, "rb") as fh:
+                st = os.fstat(fh.fileno())
+                cached = _CACHE.get(key)
+                if (cached is not None and (cached.dev, cached.ino) == (st.st_dev, st.st_ino)
+                        and st.st_size >= cached.offset and _digest(fh, cached.offset) == cached.check):
+                    if st.st_size == cached.offset:
+                        _CACHE[key] = _CACHE.pop(key)       # most recently read
+                        return cached.records, cached.generation
+                    fh.seek(cached.offset)
+                    data = fh.read(st.st_size - cached.offset)
+                    base, records = cached.offset, list(cached.records)
+                else:
+                    fh.seek(0)
+                    data = fh.read(st.st_size)
+                    base, records = 0, []
+                end = data.rfind(b"\n") + 1      # whole lines only: a torn last line waits
+                if end == 0 and base and cached is not None:
+                    return cached.records, cached.generation
+                if end:
+                    records.extend(_parse_lines(data[:end].decode("utf-8", errors="replace")))
+                offset = base + end
+                _generation += 1
+                entry = _Cached(st.st_dev, st.st_ino, offset, _digest(fh, offset), records, _generation)
+                _CACHE.pop(key, None)
+                _CACHE[key] = entry             # the newest last: the oldest goes first
+                while len(_CACHE) > MAX_CACHED:
+                    gone = next(iter(_CACHE))
+                    del _CACHE[gone]
+                    for old in [k for k in _SUMMARIES if k[0] == gone]:
+                        del _SUMMARIES[old]
+                for old in [k for k in _SUMMARIES if k[0] == key]:
+                    del _SUMMARIES[old]
+                return entry.records, entry.generation
+        except (OSError, ValueError):
+            _CACHE.pop(key, None)
+            return [], -1
+
+
+def read_ledger(bot_id: str, *, kinds: Optional[tuple[str, ...]] = None) -> list[dict]:
+    """Every readable record, oldest first; *kinds* keeps only those. A new list each
+    call; its records are shared (module docstring). Never raises."""
+    records, _gen = _records(bot_id)
+    if kinds is None:
+        return list(records)
+    return [r for r in records if r["kind"] in kinds]
 
 
 def _open_items(records: list[dict]) -> list[dict]:
@@ -147,7 +250,26 @@ def summary(bot_id: str, records: Optional[list[dict]] = None,
     escalations, the saved input cursors, the last measured values, what the delivered
     messages told (``told``: thread -> facts sha), the last digest delivered and when the
     last timer wake was (``last_timer_at``)."""
-    records = read_ledger(bot_id) if records is None else records
+    if records is None:
+        return snapshot(bot_id, since)[1]
+    return _summary(records, since)
+
+
+def _copy(summary_: dict) -> dict:
+    """A cached summary's own lists and mappings, copied (the records in them, and each
+    series point, stay shared: they are never changed)."""
+    out = dict(summary_)
+    for key in ("last_wakes", "open_items", "open_escalations"):
+        out[key] = list(summary_[key])
+    out["measures"] = {k: list(v) for k, v in summary_["measures"].items()}
+    for key in ("last_measures", "cursors", "told"):
+        out[key] = dict(summary_[key])
+    if summary_["last_digest"] is not None:
+        out["last_digest"] = dict(summary_["last_digest"])
+    return out
+
+
+def _summary(records: list[dict], since: Optional[str]) -> dict:
     wakes = [r for r in records if r["kind"] == "wake"]
     streak = 0
     for r in reversed(wakes):
@@ -190,6 +312,21 @@ def summary(bot_id: str, records: Optional[list[dict]] = None,
                                if (r.get("trigger") or {}).get("kind") == "timer"), None),
         "last_wake_at": wakes[-1].get("at") if wakes else None,
     }
+
+
+def snapshot(bot_id: str, since: Optional[str] = None) -> tuple[list[dict], dict]:
+    """``(read_ledger(bot_id), summary(bot_id, since=since))`` of one and the same read of
+    the file (a wake's pre-check reads both): from the cache when the file did not change."""
+    records, generation = _records(bot_id)
+    key = (str(ledger_path(bot_id)), generation, since)
+    with _LOCK:
+        hit = _SUMMARIES.get(key) if generation >= 0 else None
+    if hit is None:
+        hit = _summary(records, since)
+        if generation >= 0:
+            with _LOCK:
+                _SUMMARIES[key] = hit
+    return list(records), _copy(hit)
 
 
 def summary_for(bot_id: str) -> dict:

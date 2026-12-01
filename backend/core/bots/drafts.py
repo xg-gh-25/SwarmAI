@@ -43,9 +43,13 @@ scripts the form showed (a file changed since then is refused) and of the defini
 inputs -- each through ``core.bots.store``, so each records its hash
 (``core.bots.record_hashes``). All of it under ``record_hashes.WRITE_LOCK``; the
 acceptance, which makes it a Bot that wakes, is written last and checks the SOP and
-scripts against what the form showed right before writing. Any step failing puts every
-record back exactly (its file, and its hash rows: those written since are deleted) and
-the Bot stays a draft. Then ``draft.json`` goes: it is a Bot like any other.
+scripts against what the form showed right before writing, and records the definition's
+hash. Any step failing puts every record back exactly (its file, and its hash rows: those
+written since are deleted) and the Bot stays a draft; a file that cannot be put back
+keeps its rows, and rows that cannot be deleted stay behind files that are gone, so a
+later enable still runs (``_held`` looks only at files that are not what their rows say).
+Then ``draft.json`` goes: it is a Bot like any other. The form also shows whether this
+machine runs the measure scripts in the product's sandbox (``measure_sandbox``).
 
 Public: ``DRAFT_FILE``, ``CHAT``, ``GOAL_FROM``, ``STRICTEST``, ``DraftError``,
 ``templates_root``, ``list_templates``, ``add_from_template``, ``make_chat_draft``,
@@ -98,7 +102,9 @@ STRICTEST = _strictest()
 def loosened(policy: dict) -> list[str]:
     """Where *policy* (a parsed policy's dict) allows more than ``STRICTEST``: one line each,
     ``act.<action>: auto``, ``read.brains: all`` / ``read.brains: <b>``, ``read.personal:
-    <kind>``, ``escalate: without <kind>``."""
+    <kind>``, ``escalate: without <kind>``, and ``auto_evidence: <n>`` when fewer unedited
+    sends than the default make a reply class a proposal."""
+    from core.bots.policy import AUTO_EVIDENCE
     out = [f"act.{a}: auto" for a, mode in (policy.get("act") or {}).items() if mode == "auto"]
     brains = (policy.get("read") or {}).get("brains")
     if brains == "all":
@@ -107,6 +113,9 @@ def loosened(policy: dict) -> list[str]:
         out += [f"read.brains: {b}" for b in brains or []]
     out += [f"read.personal: {k}" for k in (policy.get("read") or {}).get("personal") or []]
     out += [f"escalate: without {e}" for e in STRICTEST["escalate"] if e not in (policy.get("escalate") or [])]
+    evidence = policy.get("auto_evidence", AUTO_EVIDENCE)
+    if isinstance(evidence, int) and not isinstance(evidence, bool) and evidence < AUTO_EVIDENCE:
+        out.append(f"auto_evidence: {evidence}")
     return out
 
 
@@ -262,6 +271,10 @@ def add_from_template(workspace: Path, template_id: str) -> str:
                                 scripts_fd = _open_dir_at(folder_fd, SCRIPTS)
                             made.append((SCRIPTS, parts[1]))
                             _write_new_at(scripts_fd, parts[1], data)
+                        elif rel == DEFINITION_FILE:
+                            made.append((rel,))
+                            from core.bots import definition_io
+                            definition_io.write_new_at(folder_fd, data)
                         else:
                             made.append((rel,))
                             _write_new_at(folder_fd, rel, data)
@@ -430,6 +443,25 @@ def _records_held(bot_id: str) -> list[str]:
     return [kind for kind, (data, version) in before.items() if data is not None or version]
 
 
+def _held(bot_id: str, before: dict[str, tuple[Optional[bytes], int]]) -> list[str]:
+    """The protected records a draft holds that the Bots page did not write: a file whose
+    content is not its latest hash row (a row of a failed enable's own write is not one,
+    and a row alone, with no file, holds nothing)."""
+    import hashlib
+
+    from core.bots import record_hashes
+    held = [kind for kind, (data, _version) in before.items() if data is not None]
+    if not held:
+        return []
+    conn = record_hashes._connect()
+    try:
+        latest = record_hashes._latest(conn, bot_id)
+    finally:
+        conn.close()
+    return [kind for kind in held
+            if latest.get(kind) != hashlib.sha256(before[kind][0]).hexdigest()]
+
+
 def _replace_at(workspace: Path, bot_id: str, name: str, data: bytes) -> None:
     """Write *name* in ``Bots/<id>/`` whole (a new file renamed over it), through the
     folders' descriptors: a folder that is a link (or turned into one meanwhile) is never
@@ -505,8 +537,12 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
             proposed = policy_to_dict(parse_policy(draft.get("proposed_policy")))
         except ValueError:
             proposed = None
+    from core.bots.executor import measure_sandbox
     return {"draft": draft, "problems": problems, "definition": definition,
             "definition_sha": definition_sha,
+            # whether the measure scripts below run in the product's sandbox here; the form
+            # says so when they do not (core.bots.sandbox)
+            "measure_sandbox": measure_sandbox(),
             "inputs": defn.inputs,
             "triggers": [{"kind": t.kind, "value": t.value} for t in defn.triggers],
             "sop": {"text": sop, "sha": sop_sha}, "scripts": scripts,
@@ -516,7 +552,8 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
 
 
 def _snapshot(bot_id: str) -> dict[str, tuple[Optional[bytes], int]]:
-    """Each protected record's bytes (None: no file) and its latest hash version (0: none)."""
+    """Each of the Bot's protected-store records (``record_hashes.STORE_KINDS``): its
+    bytes (None: no file) and its latest hash version (0: none)."""
     from core.bots import record_hashes
     conn = record_hashes._connect()
     try:
@@ -526,7 +563,7 @@ def _snapshot(bot_id: str) -> dict[str, tuple[Optional[bytes], int]]:
     finally:
         conn.close()
     out = {}
-    for kind in record_hashes.KINDS:
+    for kind in record_hashes.STORE_KINDS:
         try:
             data: Optional[bytes] = record_hashes.record_path(bot_id, kind).read_bytes()
         except FileNotFoundError:
@@ -538,10 +575,13 @@ def _snapshot(bot_id: str) -> dict[str, tuple[Optional[bytes], int]]:
 def _put_back(bot_id: str, before: dict[str, tuple[Optional[bytes], int]]) -> None:
     """Every protected record exactly as it was before ``enable`` began: its file, and its
     hash rows (those written since are deleted, none is added). Called under
-    ``record_hashes.WRITE_LOCK``. A row that cannot be deleted leaves the record "changed"
-    (the safe side); a file that cannot be put back is logged."""
+    ``record_hashes.WRITE_LOCK``. A file that cannot be put back keeps its rows (the file is
+    then the one this enable wrote and recorded: a later enable writes over it) and is
+    logged; a row that cannot be deleted stays behind a file that is gone or as it was
+    (``_held`` looks only at files, so the draft can still be enabled)."""
     import tempfile
     from core.bots import record_hashes
+    restored = []
     for kind, (data, version) in before.items():
         path = record_hashes.record_path(bot_id, kind)
         try:
@@ -552,15 +592,16 @@ def _put_back(bot_id: str, before: dict[str, tuple[Optional[bytes], int]]) -> No
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(data)
                 os.replace(tmp, path)
+            restored.append(kind)
         except OSError:
             logger.warning("bots: the %s of %s could not be put back after a failed enable", kind, bot_id)
     try:
         conn = record_hashes._connect()
         try:
             with conn:
-                for kind, (_data, version) in before.items():
+                for kind in restored:
                     conn.execute("DELETE FROM bot_record_hashes WHERE bot_id = ? AND kind = ? AND version > ?",
-                                 (bot_id, kind, version))
+                                 (bot_id, kind, before[kind][1]))
         finally:
             conn.close()
     except Exception:  # noqa: BLE001 — rows newer than the files: the Bot shows "changed"
@@ -625,9 +666,9 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
             raise DraftError(f"{DEFINITION_FILE} changed after you opened the draft: open it again")
         try:
             before = _snapshot(bot_id)
+            held = _held(bot_id, before)
         except Exception as exc:  # noqa: BLE001 — nothing written yet
             raise DraftError("the records cannot be read now: try again") from exc
-        held = [kind for kind, (data, version) in before.items() if data is not None or version]
         if held:
             # written around this page (a draft gets none from it): enabling would keep
             # them -- a stored policy's reply classes, say -- without the person seeing them

@@ -30,7 +30,9 @@ draft) never counts. A redraft is a new row, so it has to be shown again. Its va
 ``inbox_send_buttons`` keeps its sha256 with what the line was built for: the Bot, the item,
 the draft id, the draft text's sha256, the ``target_sha``, the person's Slack id and the
 channel, then the message ts once posted. It expires after ``TOKEN_TTL`` and is used once.
-The button says only ``Send prepared reply to <target label>``; the draft is never in Slack.
+The button says only ``Send the prepared reply``: the target's label is made of names the
+sender chose (a mail's From name), so it never reaches the button; the line above names who,
+escaped, and the token binds the target's sha. The draft is never in Slack.
 
 **The click** (``dispatch_click`` → ``handle_click``), in order:
 
@@ -146,8 +148,8 @@ def interactive_adapter() -> Optional[Any]:
 
 # ── texts ────────────────────────────────────────────────────────────────────
 
-_LABEL_EN = {"send": "Send prepared reply to {who}"}
-_LABEL_ZH = {"send": "发送备好的回复给 {who}"}
+_LABEL_EN = {"send_neutral": "Send the prepared reply"}
+_LABEL_ZH = {"send_neutral": "发送备好的回复"}
 
 _OUTCOME_EN = {
     "sent": "✓ Sent",
@@ -192,14 +194,13 @@ _OUTCOME_ZH = {
 
 
 def _button_text(label: str) -> str:
+    """The button's words: what it does, never who it goes to. The target's label is
+    made of names the sender chose (a mail's From name, a Slack display name), so it never
+    reaches the button; the line above it names who, escaped (``core.bots.dm``), and the
+    target is bound by its sha (*label* is kept on the token row only)."""
     from channels.egress_redactor import redact_text
-    from core.bots.dm import _URL_RE
     from core.ui_language import text
-    who = _URL_RE.sub("[link]", " ".join(str(label or "").split()))
-    full = text(_LABEL_EN, _LABEL_ZH, "send", who=who)
-    if len(full) > LABEL_CHARS:
-        full = full[:LABEL_CHARS - 1] + "…"
-    return redact_text(full)
+    return redact_text(text(_LABEL_EN, _LABEL_ZH, "send_neutral")[:LABEL_CHARS])
 
 
 def _outcome_text(outcome: str, link: str) -> str:

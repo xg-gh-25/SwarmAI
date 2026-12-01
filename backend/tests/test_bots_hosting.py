@@ -21,7 +21,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from core.bots import hosted, hosting, ledger, runner, runtime, store
+from core.bots import hosted, hosting, ledger, record_hashes, runner, runtime, store
 from core.bots.inputs import PersonalFact
 from core.carriers.base import SSH, TIER_WARM, Offer
 from core.caller_identity import HIVE, CallerRefused
@@ -147,23 +147,28 @@ def test_push_wake_pull_roundtrip(machine, monkeypatch):
     #    first, then the package is removed from the machine
     out, _ = _remote_wake(ws, monkeypatch, bf.actions_block(
         [{"action": "track_item", "thread": "t1", "args": {"what": "ask Priya again"}}]))
-    assert out == "done" and [r["seq"] for r in hosted.records_after(BOT, 3)] == [4, 5]
+    # (the item tracked there is due: its one reminder of the day is a record there too)
+    assert out == "done" and [r["seq"] for r in hosted.records_after(BOT, 3)] == [4, 5, 6]
     yaml_path = ws / "Bots" / BOT / "bot.yaml"
     yaml_path.write_text(yaml_path.read_text().replace(f"home: {HOME}", "home: local"))
+    record_hashes.confirm(BOT)          # the person changed its home and confirms it
     asyncio.run(hosting.sync_all(ws))
     assert hosted.get_package(BOT) is None and hosting.read_hosting(BOT) is None
     assert ("DELETE", f"/api/hive/bots/{BOT}") in state["calls"]
-    assert [(r["kind"], r["remote"]["seq"]) for r in ledger.read_ledger(BOT)][3:] == [("open", 4), ("wake", 5)]
+    assert [(r["kind"], r["remote"]["seq"]) for r in ledger.read_ledger(BOT)][3:] == \
+        [("open", 4), ("remind", 5), ("wake", 6)]
 
     # 6. hosted there again: its numbering goes on above what this ledger has, so the
     #    records of its next wake are taken
     yaml_path.write_text(yaml_path.read_text().replace("home: local", f"home: {HOME}"))
+    record_hashes.confirm(BOT)
     asyncio.run(hosting.sync_all(ws))
-    assert hosted.get_package(BOT)["after"] == 5
+    assert hosted.get_package(BOT)["after"] == 6
     out, _ = _remote_wake(ws, monkeypatch, bf.actions_block([]))
-    assert out == "done" and [r["seq"] for r in hosted.records_after(BOT, 5)] == [6]
+    # the due item's reminder is tried again (no message can be built there: not done)
+    assert out == "done" and [r["seq"] for r in hosted.records_after(BOT, 6)] == [7, 8]
     asyncio.run(hosting.sync_all(ws))
-    assert [r["remote"]["seq"] for r in ledger.read_ledger(BOT)][-1] == 6
+    assert [r["remote"]["seq"] for r in ledger.read_ledger(BOT)][-1] == 8
 
 
 def test_a_check_that_cannot_be_made_now_leaves_the_bot_there(machine, monkeypatch):

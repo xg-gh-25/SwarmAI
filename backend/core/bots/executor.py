@@ -22,7 +22,9 @@ The actions:
 - ``track_item`` / ``close_item`` — an ``open`` / ``close`` ledger record;
 - ``escalate`` / ``propose_policy_change`` / ``propose_sop_change`` — an ``escalation``
   ledger record (the SOP text kept as a proposal in the protected store), shown as the
-  Bot's one Needs You REVIEW item; nothing changes until the person acts.
+  Bot's one Needs You REVIEW item; nothing changes until the person acts. Its id is the
+  hash of what it asks (action, thread, summary, the SOP text), never of the wake: a wake
+  run again asks an open one once.
 
 Open loops (``core.bots.loops``) are written here too: ``run_loop_activity`` reads the
 person's own messages with the tool-less reader (``reader.read_own_messages``) and opens
@@ -33,12 +35,16 @@ reminder of the day in two steps around the wake's one message: ``remind_loops``
 its ``notify_self`` by ``policy.decide`` with an empty research context and, when allowed,
 puts the loop on the wake's message (``WakeContext.reminders``, a ``ReminderPlan``); after
 the message, ``settle_reminders`` makes the follow-up ``draft_reply`` of a ``waiting`` loop
-(decided the same way; a thread whose recipient class is unknown counts as external) and
+(decided the same way; a thread whose recipient class is unknown counts as external;
+through the input's ``follow_up_draft`` when it has one: the Inbox's finds the thread's
+newest item in any state, since the person's own message closed the one they answered) and
 writes the loop's ``remind`` record, whose ``notify_self`` is the message's real outcome:
 the delivery's result when the message was delivered with the loop's line in it, else
 ``not done: <why>``. An action that failed (or a message that did not go out) is tried
 again at a later wake that day, one already settled today is not. ``close_loop`` is the
-Bot page's close. ``close_item`` never closes a loop.
+Bot page's close. ``close_item`` never closes a loop. A tracked item that is due gets
+the same once-a-day reminder (``notify_self`` only); ``close_tracked`` is the Bot page's
+close of one.
 **The permission ladder** (``core.bots.ladder``, design §6.3 and §20, B5) runs here too, on
 the Bot's own machine only (``WakeContext.ladder``: a wake hosted for another machine's Bot
 proposes, demotes and sends nothing automatically, since the evidence, the approved classes
@@ -51,7 +57,10 @@ and the send path are the Host's):
   Allowed: the input sends that draft through its own send path (``auto_send``: for the
   Inbox, ``core.inbox.send.send_prepared``, every check of a click, bound to the target the
   draft was made for), origin ``auto:bot:<id>``, after asking again with the policy as
-  stored at that moment (a class demoted, or a Bot paused, while the wake ran is not sent);
+  stored at that moment (a class demoted, a Bot paused, or a protected record changed,
+  while the wake ran is not sent); an input that looks at the thread fresh may still keep
+  it for the person (``held``: the Inbox's, for a thread whose newest message is not the
+  class counterpart's);
   held: nothing is sent, the draft waits for the person. A send whose outcome is unknown
   counts as possibly sent: it is told and can be demoted like a sent one. Either way an ``auto_send`` row records it, and a reply that went out is
   told in the wake's message (``WakeContext.auto_sent``);
@@ -80,12 +89,15 @@ none set up: nothing is sent and the wake's record says why (``dm``); it never c
 input's own state, and a reminder it carried is not done (``settle_reminders``).
 
 It is also the only writer of the Bot's ledger (``record`` → ``ledger.append_record``;
-a wake writes through its context, ``WakeContext.record``, which for a Bot hosted on
-another machine is that machine's outbox, appended here by the Host: core/bots/hosting)
+a wake writes through its context, ``WakeContext.arecord``, on the ``bots`` pool and never
+on the event loop, which for a Bot hosted on another machine is that machine's outbox,
+appended here by the Host: core/bots/hosting)
 and runs the Bot's measures (``run_measures``): a script runs only while its sha256 is
 the one the person accepted, off the event loop, with a time limit and without the
-credential variables (an allowlist of the environment), and the bytes that run are the
-bytes that were hashed; its last line of output is the value (a JSON number). The page's
+credential variables (an allowlist of the environment), in the product's sandbox where
+this machine has one (``core.bots.sandbox``; ``measure_sandbox`` says whether), and the
+bytes that run are the bytes that were hashed; its last line of output is the value (a
+JSON number). The page's
 answers to an escalation (``close_escalation``, ``close_escalations_for_proposal``) are
 ledger records too, so they are written here.
 
@@ -95,7 +107,7 @@ Public: ``WakeContext``, ``execute_actions``, ``send_wake_message``, ``facts_sha
 ``close_loop``, ``review_reply_classes``,
 ``approve_class``, ``proposal_holds``, ``demote_class``, ``demote_on_corrections``,
 ``reply_class_view``,
-``auto_origin``, ``MEASURE_TIMEOUT_S``.
+``auto_origin``, ``measure_sandbox``, ``close_tracked``, ``MEASURE_TIMEOUT_S``.
 """
 from __future__ import annotations
 
@@ -157,11 +169,19 @@ class WakeContext:
     #: the week's report this wake's message carries (``core.bots.report.week_due``):
     #: ``{"week": "2026-W49", "rows": [...]}``, None when it is not due
     weekly: Optional[dict] = None
+    #: the escalations open when the wake began (one already asked is not asked again)
+    open_escalations: list[dict] = field(default_factory=list)
 
     def record(self, kind: str, **fields: Any) -> dict:
+        """Write one record (blocking: a wake calls ``arecord``)."""
         if self.record_fn is not None:
             return self.record_fn(self.bot_id, kind, **fields)
         return record(self.bot_id, kind, **fields)
+
+    async def arecord(self, kind: str, **fields: Any) -> dict:
+        """``record`` on the ``bots`` pool: a wake never writes on the event loop."""
+        from core import executors
+        return await executors.run_in("bots", functools.partial(self.record, kind, **fields))
 
     def add_proposal(self, text: str) -> str:
         if self.proposal_fn is not None:
@@ -474,7 +494,7 @@ async def _track_item(ctx: WakeContext, action: dict) -> str:
     item = hashlib.sha256(f"{action['thread']}\n{what}".encode("utf-8")).hexdigest()[:12]
     if any(i.get("item") == item for i in ctx.open_items):
         return f"already tracked ({item})"
-    ctx.record("open", item=item, thread=action["thread"], what=what, due=due, wake=ctx.wake_id)
+    await ctx.arecord("open", item=item, thread=action["thread"], what=what, due=due, wake=ctx.wake_id)
     return f"tracking {item}"
 
 
@@ -484,26 +504,35 @@ async def _close_item(ctx: WakeContext, action: dict) -> str:
         return "not done: no such open item"
     if any(i.get("item") == item and i.get("loop") for i in ctx.open_items):
         return "not done: an open loop closes from its thread or on the Bot page"
-    ctx.record("close", item=item, wake=ctx.wake_id)
+    await ctx.arecord("close", item=item, wake=ctx.wake_id)
     return f"closed {item}"
 
 
 async def _escalate(ctx: WakeContext, action: dict) -> str:
+    from core import executors
     args = action.get("args") or {}
     summary = " ".join(str(args.get("summary") or "").split())[:SUMMARY_CHARS]
-    proposal = None
+    text = ""
     if action["action"] == "propose_sop_change":
         text = str(args.get("text") or "")
         if not text.strip():
             return "not done: no SOP text"
-        proposal = ctx.add_proposal(text)
         summary = summary or "a new SOP to accept"
     if not summary:
         return "not done: nothing to ask"
-    escalation = hashlib.sha256(f"{ctx.wake_id}\n{action['action']}\n{summary}".encode("utf-8")
-                                ).hexdigest()[:12]
-    ctx.record("escalation", escalation=escalation, asks=PROPOSALS[action["action"]],
-               summary=summary, thread=action.get("thread"), proposal=proposal, wake=ctx.wake_id)
+    # keyed on what is asked, never on the wake: a wake run again (a failed one sees the
+    # same threads) asks the same thing once
+    text_sha = hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
+    escalation = hashlib.sha256(
+        f"{action['action']}\n{action.get('thread') or ''}\n{summary}\n{text_sha}".encode("utf-8")
+    ).hexdigest()[:12]
+    if any(e.get("escalation") == escalation for e in ctx.open_escalations):
+        return f"already waiting for the person ({escalation})"
+    proposal = await executors.run_in("bots", ctx.add_proposal, text) if text else None
+    rec = await ctx.arecord("escalation", escalation=escalation, asks=PROPOSALS[action["action"]],
+                            summary=summary, thread=action.get("thread"), proposal=proposal,
+                            wake=ctx.wake_id)
+    ctx.open_escalations.append(rec)
     return f"waiting for the person ({escalation})"
 
 
@@ -552,8 +581,8 @@ def _dm_text(value: object) -> str:
     return str(value or "").replace("<", "‹").replace(">", "›")
 
 
-def _close_loop_record(ctx: WakeContext, loop: dict, why: str, rows: list[dict]) -> None:
-    ctx.record("close", item=loop["item"], why=why, by="thread", wake=ctx.wake_id)
+async def _close_loop_record(ctx: WakeContext, loop: dict, why: str, rows: list[dict]) -> None:
+    await ctx.arecord("close", item=loop["item"], why=why, by="thread", wake=ctx.wake_id)
     rows.append({"item": loop["item"], "loop": loop.get("loop"), "thread": loop.get("thread"),
                  "change": "closed", "why": why})
 
@@ -568,9 +597,10 @@ async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict]
     from core.bots import loops
     from core.bots.inputs import BotMessage, Participant
     from core.bots.reader import read_own_messages
+    from core import executors
     rows: list[dict] = []
     open_loops = {i["item"]: dict(i) for i in loops.loop_items(ctx.open_items)}
-    known = {str(r.get("item")) for r in records if r.get("kind") == "open"}
+    known = await executors.run_in("bots", _opened_items, records)
     by_thread: dict[tuple[str, str], list] = {}
     for seq, activity in entries:
         by_thread.setdefault((activity.input, activity.thread), []).append((seq, activity))
@@ -585,7 +615,7 @@ async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict]
                 continue
             for loop in on_thread(loops.WAITING):
                 if _answers(loop, activity):
-                    _close_loop_record(ctx, loop, f"{activity.author_name or activity.author_id} replied", rows)
+                    await _close_loop_record(ctx, loop, f"{activity.author_name or activity.author_id} replied", rows)
                     open_loops.pop(loop["item"], None)
         own = [a for _s, a in acts if a.own]
         if own:
@@ -617,7 +647,7 @@ async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict]
                 continue
             for item in facts["done"]:
                 if item in open_loops:
-                    _close_loop_record(ctx, open_loops.pop(item), "done, from your later message", rows)
+                    await _close_loop_record(ctx, open_loops.pop(item), "done, from your later message", rows)
             default_to = next(iter(others)) if len(others) == 1 else ""
             base = {"thread": tid, "input": input_kind, "owner": last.author_id,
                     "since": last.at.isoformat(), "title": last.title[:TITLE_CHARS],
@@ -634,7 +664,7 @@ async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict]
                 known.add(item)
                 row = {**base, "item": item, "loop": loops.PROMISED, "what": c["what"],
                        "due": c["due"], "to": to, "to_name": names.get(to, "") if to else ""}
-                ctx.record("open", **row)
+                await ctx.arecord("open", **row)
                 open_loops[item] = row
                 rows.append({"item": item, "loop": loops.PROMISED, "thread": tid, "change": "opened",
                              "due": c["due"]})
@@ -648,7 +678,7 @@ async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict]
                     row = {**base, "item": item, "loop": loops.WAITING, "what": what, "due": "",
                            "ask_kind": facts["ask_kind"], "to": to or "",
                            "to_name": names.get(to, "") if to else ""}
-                    ctx.record("open", **row)
+                    await ctx.arecord("open", **row)
                     open_loops[item] = row
                     rows.append({"item": item, "loop": loops.WAITING, "thread": tid,
                                  "change": "opened"})
@@ -657,26 +687,32 @@ async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict]
     return rows
 
 
+def _opened_items(records: list[dict]) -> set[str]:
+    return {str(r.get("item")) for r in records if r.get("kind") == "open"}
+
+
 def _loop_dm_item(ctx: WakeContext, loop: dict, drafted: bool = False):
     """A reminder's line in the wake's message: fields and a link, no draft and no
     ``reply_item`` (a waiting loop's follow-up draft is made after the message, so the line
     says one follows only when *drafted*: the policy allows it)."""
     from core.bots.dm import DMItem, open_link
     from core.ui_language import text
-    kind = "waiting" if loop.get("loop") == "waiting" else "promised"
+    kind = loop.get("loop") if loop.get("loop") in ("waiting", "promised") else "tracked"
     action = "drafted_action" if kind == "waiting" and drafted else kind + "_action"
-    who = _dm_text(loop.get("to_name") or loop.get("to") or text(_LOOP_EN, _LOOP_ZH, "someone"))
+    who = _dm_text(loop.get("to_name") or loop.get("to")
+                   or ("" if kind == "tracked" else text(_LOOP_EN, _LOOP_ZH, "someone")))
     return DMItem(who=who, what=text(_LOOP_EN, _LOOP_ZH, kind) + _dm_text(loop.get("what")),
                   due=_dm_text(loop.get("due")), action=text(_LOOP_EN, _LOOP_ZH, action),
                   link=open_link(ctx.bot_id, str(loop.get("thread") or "")))
 
 
 _LOOP_EN = {"waiting": "waiting for an answer: ", "promised": "you promised: ",
+            "tracked": "due: ",
             "waiting_action": "follow up", "drafted_action": "follow up (a draft follows in SwarmAI)",
-            "promised_action": "deliver it", "someone": "someone"}
-_LOOP_ZH = {"waiting": "在等回复：", "promised": "你答应过：",
+            "promised_action": "deliver it", "tracked_action": "look at it", "someone": "someone"}
+_LOOP_ZH = {"waiting": "在等回复：", "promised": "你答应过：", "tracked": "到期：",
             "waiting_action": "跟进", "drafted_action": "跟进（催问草稿随后在 SwarmAI 里备好）",
-            "promised_action": "记得兑现", "someone": "某人"}
+            "promised_action": "记得兑现", "tracked_action": "看一下", "someone": "某人"}
 
 
 async def _follow_up_draft(ctx: WakeContext, loop: dict, now) -> str:
@@ -692,7 +728,14 @@ async def _follow_up_draft(ctx: WakeContext, loop: dict, now) -> str:
     note = ResearchNote(text=(f"A follow-up: on {asked} the person asked {who}: "
                               f"{loop.get('what') or ''}. There has been no answer for {days} "
                               f"working days. Prepare a short, friendly follow-up in this thread."))
-    return await adapter.draft_reply(loops.loop_thread(loop), [note])
+    thread = loops.loop_thread(loop)
+    thread = replace(thread, ref={**thread.ref, "bot": ctx.bot_id})
+    follow_up = getattr(adapter, "follow_up_draft", None)
+    if callable(follow_up):
+        # the input's own path: the thread's newest item in any state (the person's own
+        # reply closed the one they answered), once per loop
+        return await follow_up(thread, [note], str(loop.get("item") or ""))
+    return await adapter.draft_reply(thread, [note])
 
 
 @dataclass
@@ -789,11 +832,23 @@ async def settle_reminders(ctx: WakeContext) -> list[dict]:
                 result = "prepared for the person"
             actions.append({"action": "draft_reply", "verdict": draft.verdict,
                             "reason": draft.reason, "result": result})
-        ctx.record("remind", item=loop["item"], day=day, why=loop.get("why", ""),
-                   actions=actions, wake=ctx.wake_id)
+        await ctx.arecord("remind", item=loop["item"], day=day, why=loop.get("why", ""),
+                          actions=actions, wake=ctx.wake_id)
         rows.append({"item": loop["item"], "loop": loop.get("loop"), "thread": loop.get("thread"),
                      "change": "reminded", "why": loop.get("why", ""), "actions": actions})
     return rows
+
+
+def close_tracked(bot_id: str, item: str, why: str, *, by: str) -> bool:
+    """The person closed tracked item *item* (an open item that is not a loop: what
+    research asked to keep track of) on the Bot page: a ``close`` record with the decider
+    *by* (the route's caller label: ``person``) and *why*. False when no such item is
+    open, or it is an open loop (``close_loop`` closes those). Blocking."""
+    open_items = ledger.summary(bot_id)["open_items"]
+    if not any(i.get("item") == item and not i.get("loop") for i in open_items):
+        return False
+    record(bot_id, "close", item=item, why=str(why)[:300], by=by)
+    return True
 
 
 def close_loop(bot_id: str, item: str, why: str, *, by: str) -> bool:
@@ -863,6 +918,11 @@ async def _auto_send(ctx: WakeContext, action: dict, draft_id: str,
         return row
     try:
         out = await send_fn(thread, draft_id, auto_origin(ctx.bot_id))
+        if out.get("held"):
+            # the input looked at the thread fresh and keeps it for the person (a thread
+            # class whose newest message is not the counterpart's)
+            row.update(verdict=HOLD, reason=str(out["held"])[:300], result="prepared for the person")
+            return row
         row["result"], row["send"] = str(out.get("result") or "")[:300], out.get("send")
     except Exception as exc:  # noqa: BLE001 — recorded; the draft still waits for the person
         logger.warning("bots: %s automatic send failed", ctx.bot_id, exc_info=True)
@@ -879,13 +939,18 @@ async def _still_allowed(ctx: WakeContext, cls, ask_kind, context_record,
     from core.bots.policy import Decision
 
     def read():
-        return store.get_policy(ctx.bot_id), store.is_paused(ctx.bot_id)
+        from core.bots import record_hashes
+        # the records as they are now, checked: one rewritten while the wake ran stops it
+        return (store.get_policy(ctx.bot_id), store.is_paused(ctx.bot_id),
+                record_hashes.changed(ctx.bot_id))
     try:
-        policy, paused = await executors.run_in("bots", read)
-    except Exception:  # noqa: BLE001 — cannot tell: not sent
+        policy, paused, changed = await executors.run_in("bots", read)
+    except Exception:  # noqa: BLE001 — cannot tell (RecordsUnchecked too): not sent
         logger.warning("bots: %s policy unreadable before an automatic send", ctx.bot_id,
                        exc_info=True)
         return Decision(HOLD, "the policy could not be read again: kept for you")
+    if changed:
+        return Decision(HOLD, "its records changed outside the Bots page while it worked: kept for you")
     if paused or policy is None:
         return Decision(HOLD, "the Bot was paused while it worked: kept for you")
     again = ladder.auto_decision(cls, ask_kind, context_record, policy,
@@ -962,27 +1027,33 @@ async def review_reply_classes(ctx: WakeContext, records: list[dict],
     except Exception:  # noqa: BLE001
         logger.warning("bots: %s reply-class evidence unreadable", ctx.bot_id, exc_info=True)
         return []
+    from core import executors
     rows = []
+
+    def judge():
+        # the scans of the whole ledger, off the event loop
+        broken = [(cid, esc) for cid, esc in ladder.open_proposals(open_escalations).items()
+                  if not ladder.streak_holds(evidence, records, ctx.policy, cid)]
+        return broken, ladder.proposals_due(evidence, records, open_escalations, ctx.policy)
+    broken, due_now = await executors.run_in("bots", judge)
     # a proposal whose run of unedited sends broke since it was written (an edit, a failed
     # send) is closed: approving it would rest on evidence that no longer holds
-    for cid, esc in ladder.open_proposals(open_escalations).items():
-        if not ladder.streak_holds(evidence, records, ctx.policy, cid):
-            ctx.record("escalation_closed", escalation=esc["escalation"],
-                   why="evidence changed")
-            rows.append({"class": cid, "change": "withdrawn", "escalation": esc["escalation"]})
-    for due in ladder.proposals_due(evidence, records, open_escalations, ctx.policy):
+    for cid, esc in broken:
+        await ctx.arecord("escalation_closed", escalation=esc["escalation"], why="evidence changed")
+        rows.append({"class": cid, "change": "withdrawn", "escalation": esc["escalation"]})
+    for due in due_now:
         cls, sends = due["class"], due["sends"]
         escalation = "ac-" + hashlib.sha256(
             f"{cls.id}\n{sends[-1].draft}".encode("utf-8")).hexdigest()[:12]
         auto_class = {**cls.to_dict(), "id": cls.id, "who": _dm_text(due["who"])[:100]}
         if due["ask_kinds"]:
             auto_class["ask_kinds"] = due["ask_kinds"]
-        ctx.record("escalation", escalation=escalation,
-               asks=PROPOSALS["propose_policy_change"],
-               summary=_proposal_summary(cls, due["who"], len(sends)), thread=None,
-               proposal=None, auto_class=auto_class,
-               sends=[{"draft": e.draft, "item": e.item, "send": e.send, "sent_at": e.sent_at}
-                      for e in sends], wake=ctx.wake_id)
+        await ctx.arecord("escalation", escalation=escalation,
+                          asks=PROPOSALS["propose_policy_change"],
+                          summary=_proposal_summary(cls, due["who"], len(sends)), thread=None,
+                          proposal=None, auto_class=auto_class,
+                          sends=[{"draft": e.draft, "item": e.item, "send": e.send, "sent_at": e.sent_at}
+                                 for e in sends], wake=ctx.wake_id)
         rows.append({"class": cls.id, "change": "proposed", "escalation": escalation})
     return rows
 
@@ -1068,7 +1139,9 @@ async def demote_on_corrections(ctx: WakeContext, records: list[dict]) -> list[d
     rows = []
     automatic = {ladder.ReplyClass.from_dict(e).id for e in ctx.policy.auto_classes
                  if ladder.ReplyClass.from_dict(e) is not None}
-    for sent in ladder.auto_sends(records):
+    if not automatic:
+        return rows
+    for sent in await executors.run_in("bots", ladder.auto_sends, records):
         tid, cid = sent.get("thread"), sent.get("class")
         facts = ctx.facts.get(tid) if isinstance(tid, str) else None
         if not facts or facts.get("ask_kind") != CORRECTION or cid not in automatic:
@@ -1150,14 +1223,31 @@ def _measure_env() -> dict:
     return {k: v for k, v in os.environ.items() if k in _MEASURE_ENV}
 
 
+def measure_sandbox() -> dict:
+    """Whether this machine runs measure scripts in the product's sandbox
+    (``core.bots.sandbox``): ``{"sandboxed": bool, "why": str}``, what the enable and
+    accept forms show next to the scripts."""
+    from core.bots import sandbox
+    ok, why = sandbox.availability()
+    return {"sandboxed": ok, "why": why}
+
+
 def run_measures(workspace: Path, definition: BotDefinition, accepted: dict) -> tuple[dict, dict]:
     """({measure: value or None}, {measure: why it has no value}). The script's bytes are
     read once, their sha256 checked against the accepted one, and those same bytes are
-    what Python runs (on stdin): a file rewritten after the check never runs. Blocking:
-    run it on the ``bots`` pool."""
+    what Python runs (on stdin): a file rewritten after the check never runs. Where the
+    product's sandbox exists the run is inside it (``core.bots.sandbox``: no network, reads
+    of the Bot's folder and the interpreter only, writes to a fresh temp dir, removed
+    after); elsewhere it runs as before, isolated only by ``python -I`` and an allowlist of
+    the environment (``measure_sandbox`` says so). Blocking: run it on the ``bots`` pool."""
+    import shutil
+    import tempfile
+
+    from core.bots import sandbox
     scripts = (accepted or {}).get("scripts") or {}
     values: dict[str, Optional[float]] = {}
     notes: dict[str, str] = {}
+    folder = bot_dir(Path(workspace), definition.id)
     for measure in definition.measures:
         path = script_path(Path(workspace), definition.id, measure)
         try:
@@ -1167,14 +1257,27 @@ def run_measures(workspace: Path, definition: BotDefinition, accepted: dict) -> 
         if not code or scripts.get(measure) != hashlib.sha256(code).hexdigest():
             values[measure], notes[measure] = None, "not accepted"
             continue
+        tmp = tempfile.mkdtemp(prefix="swarm-measure-")
         try:
-            done = subprocess.run([sys.executable, "-I", "-"], input=code,
-                                  cwd=str(bot_dir(Path(workspace), definition.id)),
-                                  env=_measure_env(), capture_output=True,
-                                  timeout=MEASURE_TIMEOUT_S, check=False)
-        except subprocess.TimeoutExpired:
-            values[measure], notes[measure] = None, f"did not finish in {MEASURE_TIMEOUT_S} s"
-            continue
+            env = _measure_env()
+            argv = sandbox.wrap(sandbox.command(), folder, Path(tmp),
+                                {**env, "HOME": tmp, "TMPDIR": tmp})
+            if argv is not None:
+                env = {**env, "HOME": tmp, "TMPDIR": tmp}
+            else:
+                # no sandbox here: as before (the packaged app runs it through its ``py``)
+                argv = sandbox.command() if getattr(sys, "frozen", False) else [sys.executable, "-I", "-"]
+            try:
+                done = subprocess.run(argv, input=code, cwd=str(folder), env=env,
+                                      capture_output=True, timeout=MEASURE_TIMEOUT_S, check=False)
+            except subprocess.TimeoutExpired:
+                values[measure], notes[measure] = None, f"did not finish in {MEASURE_TIMEOUT_S} s"
+                continue
+            except OSError as exc:
+                values[measure], notes[measure] = None, f"could not start ({type(exc).__name__})"
+                continue
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
         out = (done.stdout or b"").decode("utf-8", errors="replace")
         lines = [ln for ln in out.splitlines() if ln.strip()]
         try:

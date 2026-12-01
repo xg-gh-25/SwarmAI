@@ -162,7 +162,7 @@ async def test_owner_click_fresh_token_sends_once(monkeypatch):
     assert fake.posts == [], "with a connected bot the message goes through the bot, not the self-DM"
     assert bot.opened == [ib.OWNER] and bot.posts[0]["channel"] == BOT_DM
     assert button["action_id"] == slack_button.ACTION_SEND
-    assert button["text"]["text"] == "Send prepared reply to DM · Priya"
+    assert button["text"]["text"] == "Send the prepared reply", "no sender-chosen name on the button"
     button_id, secret = button["value"].split(".", 1)
     row = await db.inbox_get_button(button_id)
     target = await __import__("core.inbox.send", fromlist=["x"]).target_for(item["id"])

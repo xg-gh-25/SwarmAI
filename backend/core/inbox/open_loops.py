@@ -20,7 +20,9 @@ Whether a thread reaches outside the organisation or is public is not known at i
 (``Message`` carries neither): ``external`` / ``public`` stay None, and a Bot's decision
 treats unknown as external.
 
-A loop's thread id is ``thread_id(source_id, thread_key)`` and its handle (``ref``)
+A loop's thread id is ``thread_id(source_id, thread_key)`` (the Inbox input's own id of the
+thread; loops recorded before it used ``<source>:<thread>`` and are read with the new one,
+``InboxAdapter.loop_thread_id``) and its handle (``ref``)
 ``{"source_id", "thread_key", "thread_ref"}`` (``thread_ref``: the JSON ``store.ref_to_json``
 writes, as the ``inbox_items.thread_ref`` column): what the Inbox input adapter's
 ``draft_reply`` needs to fetch the thread fresh for a follow-up draft.
@@ -42,8 +44,11 @@ INPUT = "inbox"
 
 
 def thread_id(source_id: str, thread_key: str) -> str:
-    """The id a Bot knows an Inbox thread by."""
-    return f"{source_id}:{thread_key}"
+    """The id a Bot knows an Inbox thread by: the Inbox input's own
+    (``core.inbox.bot_input.thread_id``), so a loop, its reminder's link and the threads
+    research is given name a thread the same way."""
+    from core.inbox.bot_input import thread_id as input_thread_id
+    return input_thread_id(source_id, thread_key)
 
 
 def thread_handle(source_id: str, msg: Message) -> dict:

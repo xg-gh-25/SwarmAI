@@ -36,7 +36,8 @@ The cursor is ``{"v": 2, "ts": <newest ts>, "dm": {<dm id>: [<ts read up to>, <c
 at>]}}`` as JSON; a bare ts from an older pull is read as ``ts``.
 
 ``reply`` posts into the thread (``thread_ts``); a DM message outside a thread is answered
-in the DM. A post Slack refuses for the token (expired, revoked) raises ``SendFailed`` with
+in the DM. The reply target of a channel (not a DM or group DM) is ``public``: every member
+reads it, and Slack does not say on every backend whether the channel is private. A post Slack refuses for the token (expired, revoked) raises ``SendFailed`` with
 the fix, so the send path marks the source ``auth_failed``.
 
 A message's author is marked outside the organisation (``extra["external"]``, kept in the
@@ -504,13 +505,17 @@ class _SlackSource:
         channel, thread_ts = self._ref_parts(ref)
         others = [m.author_name for m in messages if not me.is_me(m.author_id) and m.author_name]
         channel_name = next((m.extra.get("channel_name") for m in messages if m.extra.get("channel_name")), "")
+        direct = channel.startswith("D") or any(m.is_direct for m in messages)
         if channel.startswith("D"):
             who = others[-1] if others else await self._dm_peer_label(channel, me)
             label = source_text("slack_dm", who=who)
         else:
             label = source_text("slack_thread", channel=channel_name or channel)
         recipient = f"{channel}:{thread_ts}" if thread_ts else channel
-        return ReplyTarget(label=label, recipients=(recipient,))
+        # a reply in a channel reaches every member, and Slack does not say on every
+        # backend whether the channel is private: a channel counts as public (the safe
+        # side, as an unknown recipient counts as outside); a DM or group DM does not
+        return ReplyTarget(label=label, recipients=(recipient,), public=not direct)
 
     async def _dm_peer_label(self, channel: str, me: Identity) -> str:
         """Who a DM whose messages are all the person's own goes to: 自己 for the person's

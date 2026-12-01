@@ -16,7 +16,7 @@ from datetime import date
 
 import pytest
 
-from core.bots import ledger, runner, store
+from core.bots import ledger, record_hashes, runner, store
 from core.bots.inputs import PersonalFact
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT, FakeUnit
@@ -78,6 +78,9 @@ def test_a_home_not_checked_or_not_met_does_not_start(tmp_path, monkeypatch, no_
     status = runner.bot_status(ws, BOT)
     assert status.state == runner.NOT_STARTED and "checking whether Hive h1" in status.reason
     ws = bf.make_workspace(tmp_path / "elastic", monkeypatch, runtime="elastic")
+    # its definition changed (the runtime is protected, design §23 item 3): the person confirms it
+    assert runner.bot_status(ws, BOT).state == runner.CHANGED
+    assert record_hashes.confirm(BOT) == ["definition"]
     assert _wake(ws) == runner.NOT_STARTED
     status = runner.bot_status(ws, BOT)
     assert status.state == runner.NOT_STARTED and "Elastic Workers cannot read your Inbox" in status.reason

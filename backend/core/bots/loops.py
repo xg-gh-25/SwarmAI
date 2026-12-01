@@ -41,6 +41,10 @@ done only when the message was delivered with the loop's line in it, else "not d
 why. An action that is done, held or refused is settled for the day; one that failed (an
 error, "not done") is tried again at the next wake, at most ``REMIND_ATTEMPTS`` attempts a day.
 
+**Tracked items** (open items research asked to keep track of, ``track_item``) whose due
+date is today or earlier get the same once-a-day reminder (``notify_self`` only); they
+never start research on their own.
+
 **For the Inbox Bot's SOP and digest**: ``open_loops(bot_id, now=None)`` returns
 ``{"promised": [...], "waiting": [...]}``, oldest first, each row
 ``{item, loop, thread, input, to, to_name, what, due, since, title}`` and, when *now* is
@@ -57,6 +61,7 @@ adapter (Inbox: ``{source_id, thread_key, thread_ref}``); a follow-up draft call
 Public: ``LOOP_KINDS``, ``ASKING``, ``ThreadActivity``, ``note_activity``, ``pending``,
 ``relevant``, ``mark_done``, ``read_failed``, ``clear``, ``working_seconds``, ``loop_items``,
 ``failed_result``, ``changed``, ``done_today``, ``reminder_actions``, ``reminders_due``, ``open_loops``,
+``normalize_items``,
 ``loop_thread``, ``QUEUE_LIMIT``, ``READ_ATTEMPTS``, ``REMIND_ATTEMPTS``, ``WAIT_WORKING_S``.
 """
 from __future__ import annotations
@@ -249,8 +254,39 @@ def _parse(value: object) -> Optional[datetime]:
 # ── reading the ledger ───────────────────────────────────────────────────────
 
 def loop_items(open_items: Iterable[dict]) -> list[dict]:
-    """The open items that are loops."""
-    return [i for i in open_items if i.get("loop") in LOOP_KINDS]
+    """The open items that are loops, each with its thread id as its input names threads
+    now (``normalize_items``)."""
+    return [i for i in normalize_items(open_items) if i.get("loop") in LOOP_KINDS]
+
+
+def normalize_items(open_items: Iterable[dict]) -> list[dict]:
+    """*open_items* with each loop's ``thread`` as its input names that thread now: an
+    input adapter whose thread ids changed answers the current one from the loop's own
+    handle (an optional ``loop_thread_id(loop)``; the Inbox's: loops recorded before its
+    ids were the Inbox input's own). Another item, or an input without it, is as it was.
+    A loop that changes is a copy; the records themselves are never changed."""
+    from core.bots.inputs import adapter_for
+    out = []
+    for item in open_items:
+        if item.get("loop") in LOOP_KINDS:
+            fn = getattr(adapter_for(str(item.get("input") or "")), "loop_thread_id", None)
+            if callable(fn):
+                try:
+                    tid = fn(item)
+                except Exception:  # noqa: BLE001 — the loop keeps the id it was recorded with
+                    logger.warning("bots: a loop's thread id could not be read again", exc_info=True)
+                    tid = None
+                if tid and tid != item.get("thread"):
+                    item = {**item, "thread": tid}
+        out.append(item)
+    return out
+
+
+def _tracked_due(open_items: Iterable[dict], today: str) -> list[dict]:
+    """The tracked items (open items that are not loops) whose due date is today or
+    earlier."""
+    return [i for i in open_items if not i.get("loop") and isinstance(i.get("item"), str)
+            and isinstance(i.get("due"), str) and i["due"] and i["due"] <= today]
 
 
 def failed_result(result: object) -> bool:
@@ -295,6 +331,8 @@ def _attempts_on(records: Iterable[dict], day: str) -> dict[str, int]:
 
 
 def reminder_actions(loop: dict) -> tuple[str, ...]:
+    """A waiting loop's reminder also prepares a follow-up; a promise's, or a tracked
+    item's, only tells the person."""
     return ("notify_self", "draft_reply") if loop.get("loop") == WAITING else ("notify_self",)
 
 
@@ -313,12 +351,15 @@ def _why_due(loop: dict, now: datetime) -> str:
 def reminders_due(records: list[dict], open_items: Iterable[dict], now: datetime) -> list[dict]:
     """The open loops that get a reminder now: due, or waited on too long, and their
     reminder of today (local) not over: an action of it not settled yet and fewer than
-    ``REMIND_ATTEMPTS`` attempts today. Each is the open record with ``why`` (due /
-    waiting) and ``settled``, the actions already settled today (not done again)."""
+    ``REMIND_ATTEMPTS`` attempts today; and the tracked items that are due, the same way
+    (one reminder a day: a due item never starts research on every wake). Each is the open
+    record with ``why`` (due / waiting) and ``settled``, the actions already settled today
+    (not done again). Blocking (a scan of the records): a wake runs it on the bots pool."""
     day = now.date().isoformat()
     settled, attempts = done_today(records, day), _attempts_on(records, day)
+    items = list(open_items)
     out = []
-    for loop in loop_items(open_items):
+    for loop in [*loop_items(items), *_tracked_due(items, day)]:
         item = str(loop.get("item"))
         why = _why_due(loop, now)
         if not why or attempts.get(item, 0) >= REMIND_ATTEMPTS:

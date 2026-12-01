@@ -352,8 +352,9 @@ async def test_auto_send_goes_through_send_path_marked_automatic(tmp_path, monke
     assert auto["origin"] == "auto:bot:inbox" and auto["item_id"] == item["id"]
     assert auto["draft_id"] == draft["id"] and auto["text"] == draft["text"]
     assert auto["target_sha"] == draft["target_sha"]
-    # the recipients were fetched fresh for the send (after the one fetch drafting made)
-    assert fake.thread_calls - calls_before == 2 and len(fake.replies) == replies_before + 1
+    # the recipients were fetched fresh for the send (after the one fetch drafting made),
+    # and the thread once more to see the counterpart is the newest to write
+    assert fake.thread_calls - calls_before == 3 and len(fake.replies) == replies_before + 1
     out = await inbox_store.send_out(auto)
     assert out["origin"] == "auto" and out["producer"] == "bot:inbox"
     assert (await db.inbox_get_item(item["id"]))["state"] == "replied"

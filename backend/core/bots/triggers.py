@@ -10,12 +10,16 @@
   a second backend, which must not act as the person) that wakes a Bot at each of its ``{timer: "HH:MM"}``
   times, in local time, once per day and time. It is not the hourly job scheduler. Each
   tick fires every time since the tick before it on the same day, so a late tick never
-  skips one; a time that passed before the loop started (the machine asleep, the app
-  closed) is not made up for.
+  skips one. A time of today that passed before the loop started (the backend started
+  late, the app was closed) is made up once at the start (``missed_timers``): the latest
+  such time of each Bot whose ledger has no timer wake today, marked ``made_up`` (design
+  §8.2 A: the morning digest still goes out that day). Hosted Bots are not made up here.
 
 One wake per Bot at a time (``request_wake``): a trigger that arrives while the Bot is
 awake marks it to wake once more when that wake ends, so an event is never lost and
-never runs twice in parallel.
+never runs twice in parallel. The triggers queued meanwhile are merged into that one
+wake: a timer wins (its digest is due), and every other queued trigger is kept in its
+``also`` list.
 
 A Bot whose home is another machine wakes there, never here (``runner.ELSEWHERE``). On
 the person's machine the timer loop also syncs those Bots every
@@ -32,7 +36,7 @@ Workers microVM, ``agentcore``, where nothing stays between runs), for hosted Bo
 A second backend on the person's machine (dev, a probe) never runs it.
 
 Public: ``should_run``, ``hosted_mode``, ``input_event``, ``request_wake``,
-``run_timer_loop``, ``TIMER_TICK_S``, ``RUN_MODES``.
+``run_timer_loop``, ``missed_timers``, ``TIMER_TICK_S``, ``RUN_MODES``.
 """
 from __future__ import annotations
 
@@ -102,13 +106,56 @@ def request_wake(bot_id: str, trigger: dict, hosted: bool = False) -> Optional[a
     machine keeps for its Host. Needs a running event loop."""
     task = _running.get(bot_id)
     if task is not None and not task.done():
-        _again[bot_id] = dict(trigger)
+        _again[bot_id] = _merge(_again.get(bot_id), dict(trigger))
         return None
     task = asyncio.get_running_loop().create_task(_wake_loop(bot_id, dict(trigger), hosted),
                                                   name=f"bot-wake:{bot_id}")
     _running[bot_id] = task
     task.add_done_callback(lambda t, b=bot_id: _running.pop(b, None) if _running.get(b) is t else None)
     return _keep(task)
+
+
+def _merge(queued: Optional[dict], new: dict) -> dict:
+    """The one trigger a Bot wakes with for everything queued while it was awake: a
+    timer wins (a later timer over an earlier one), else the newest trigger; every other
+    trigger queued is kept in ``also`` (module docstring)."""
+    if queued is None:
+        return new
+    also = [*queued.get("also", []), *new.pop("also", [])]
+    timer_waits = queued.get("kind") == "timer" and new.get("kind") != "timer"
+    first, second = (queued, new) if timer_waits else (new, queued)
+    first = {k: v for k, v in first.items() if k != "also"}
+    second = {k: v for k, v in second.items() if k != "also"}
+    if second != first and second not in also:
+        also.append(second)
+    out = dict(first)
+    if also:
+        out["also"] = [a for i, a in enumerate(also) if a not in also[:i] and a != first]
+    return out
+
+
+def missed_timers(now: datetime) -> list[tuple[str, str]]:
+    """``(bot, HH:MM)`` for each Bot whose latest timer of today is at or before *now*
+    (local) and whose ledger records no timer wake today (module docstring). Blocking
+    (definitions and ledgers)."""
+    from core.bots import ledger
+    from core.bots.definition import list_bots, load_bot
+    today, until = now.date(), now.strftime("%H:%M")
+    ws = _workspace()
+    out = []
+    for bot_id in list_bots(ws):
+        defn = load_bot(ws, bot_id)
+        passed = sorted(t for t in defn.timers if t <= until) if not defn.problems else []
+        if not passed:
+            continue
+        last = ledger.summary(bot_id).get("last_timer_at")
+        try:
+            day = datetime.fromisoformat(str(last)).astimezone().date() if last else None
+        except ValueError:
+            day = None
+        if day != today:
+            out.append((bot_id, passed[-1]))
+    return out
 
 
 def _bots_on(predicate: Callable) -> list[str]:
@@ -180,6 +227,16 @@ async def run_timer_loop(clock: Callable[[], datetime] = datetime.now, hosted: b
     synced_at = 0.0
     sync_task: Optional[asyncio.Task] = None
     due = hosted_bots.due_timers if hosted else due_timers
+    if not hosted:
+        try:
+            # the morning timer missed while the backend was not running, made up once today
+            for bot_id, t in await executors.run_in("io", missed_timers, last):
+                fired.add((bot_id, last.date().isoformat(), t))
+                request_wake(bot_id, {"kind": "timer", "value": t, "made_up": True})
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — the loop runs on without it
+            logger.warning("bots: missed timers not made up", exc_info=True)
     while True:
         try:
             now = clock()

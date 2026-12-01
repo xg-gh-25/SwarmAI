@@ -39,8 +39,9 @@ into research. The product floor no policy can open:
   through the Inbox send path's checks (``core.inbox.send.send_prepared``);
 - an action on a thread that is not in the facts is refused (a proposal cannot reach a
   thread the Bot was not shown);
-- an action on an external or public thread whose research context held a unit of an
-  ``owner-only`` Brain is refused (the recipient rule of §4, checked again here);
+- an action on an external or public thread whose research could have carried
+  ``owner-only`` Brain content (a unit, a Brain it could read, a file it read:
+  ``_owner_only_used``) is refused (the recipient rule of §4, checked again here);
 - the proposals (``escalate``, ``propose_sop_change``, ``propose_policy_change``) change
   nothing: an allowed one is recorded for the person, and only when its kind is in the
   policy's ``escalate`` list.
@@ -211,9 +212,27 @@ class Decision:
     reason: str
 
 
+#: what a research read outside every Brain the group could read is (core.bots.research)
+UNKNOWN_READ = "unknown"
+#: a read of the Bot's own folder (its definition, SOP, scripts): no Brain's
+BOT_FOLDER = "bot"
+
+
 def _owner_only_used(context_record: Any) -> bool:
-    units = (context_record or {}).get("units") if isinstance(context_record, dict) else None
-    return any(isinstance(u, dict) and u.get("visibility") != INTERNAL_OK for u in units or ())
+    """Whether the research a proposal came from could have carried owner-only Brain
+    content: a unit it was given, a Brain its session could read (``brains``, each with
+    its visibility) or a file it read (``reads``) that is not ``internal-ok`` (a read of
+    the Bot's own folder is no Brain's; a read nowhere known counts as owner-only). A
+    note citing no known unit keeps its text, and research may read every file of its
+    Brains, so what it could reach bounds what a draft may hold."""
+    if not isinstance(context_record, dict):
+        return False
+    for key in ("units", "brains"):
+        if any(isinstance(u, dict) and u.get("visibility") != INTERNAL_OK
+               for u in context_record.get(key) or ()):
+            return True
+    return any(isinstance(r, dict) and r.get("visibility") not in (INTERNAL_OK, BOT_FOLDER)
+               for r in context_record.get("reads") or ())
 
 
 def decide(action: Any, facts: Any, context_record: Any, policy: Policy) -> Decision:

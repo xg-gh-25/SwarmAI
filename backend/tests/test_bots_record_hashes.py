@@ -74,7 +74,8 @@ async def _wake(ws):
 async def test_store_writes_record_their_hashes(tmp_path, monkeypatch):
     ws = await _bot(tmp_path, monkeypatch)
     kinds = {k for k, _v, _s in _rows()}
-    assert kinds == {"policy", "goal", "accepted"}, "the template seed and the goal, through the store"
+    assert kinds == {"policy", "goal", "accepted", "definition", "state"}, \
+        "the template seed and the goal, through the store (its acceptance: the definition and state)"
     before = _rows("policy")
     store.set_policy(ib.BOT, store.get_policy(ib.BOT) and json.loads(
         (store.bot_store_dir(ib.BOT) / "policy.json").read_text(encoding="utf-8"))["policy"])
@@ -151,7 +152,7 @@ async def test_a_record_with_no_row_waits_for_the_persons_confirm(tmp_path, monk
     status = _status(ws)
     assert status.state == runner.CHANGED and "its policy" in status.reason
     assert await _wake(ws) == runner.CHANGED and _rows() == [], "a wake writes no row"
-    assert record_hashes.confirm(ib.BOT) == ["policy", "goal", "accepted"]
+    assert record_hashes.confirm(ib.BOT) == ["policy", "goal", "accepted", "state", "definition"]
     assert _status(ws).state == runner.IDLE
 
 
@@ -230,7 +231,7 @@ async def test_schema_v31_creates_the_table(tmp_path):
         await SQLiteDatabase(db_path=str(path)).initialize()
         await close_all_pools()
         conn = sqlite3.connect(path)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION == 31
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION == 32
         cols = [r[1] for r in conn.execute("PRAGMA table_info(bot_record_hashes)")]
         assert cols == ["bot_id", "kind", "version", "sha256", "at"]
         conn.close()

@@ -22,7 +22,12 @@ there (``context`` in ``ResearchResult``, written to the ledger by the executor)
   chosen Brain, the query being the thread's subject and latest words) with the ids of
   the units it returned, and each unit with its Brain, path, line and visibility;
 - each personal fact (kind and ref) the executor put in;
-- every file the session read (the scope gate's own record, ``UnattendedRun.reads``);
+- every file the session read (the scope gate's own record, ``UnattendedRun.reads``),
+  each with the Brain whose folder it is in and that Brain's visibility (``bot`` for the
+  Bot's own folder, ``unknown`` elsewhere);
+- every Brain the session could read, with its visibility (``brains``): research can read
+  any file of them and a note citing no known unit keeps its text, so a draft from this
+  group may hold any of them (``policy._owner_only_used``);
 - the session id.
 
 The session reads only inside the chosen Brains' directories and the Bot's own folder,
@@ -284,15 +289,18 @@ def build_message(*, bot_name: str, goal: str, keeps: str, sop: str, group: Grou
     open_text = json.dumps([{**{k: r.get(k) for k in ("item", "thread", "what", "due")},
                              **{k: r.get(k) for k in ("loop", "to") if r.get("loop")}}
                             for r in open_items], ensure_ascii=False)
-    fence = ExternalFence.for_texts([facts_json, unit_text, personal_text, open_text])
+    # the name and what it answers for come from bot.yaml, a workspace file any session
+    # writes: data, like the facts (the goal and the SOP are the person's own, checked)
+    bot_text = json.dumps({"name": bot_name, "keeps": keeps}, ensure_ascii=False)
+    fence = ExternalFence.for_texts([facts_json, unit_text, personal_text, open_text, bot_text])
     actions = "\n".join(f"- {a}: {_ACTION_HELP[a]}" for a in ACTIONS)
     parts = [
-        f"The Bot: {bot_name}. It answers for: {keeps}",
+        fence.preamble(),
+        "The Bot, as its definition names it:\n" + fence.wrap(bot_text),
         f"Its goal, in the person's words: {goal}",
         "Its SOP, accepted by the person:\n" + sop.strip(),
         f"Today (local): {today.isoformat()}",
         "Folders you may read: " + (", ".join(roots) or "(none)"),
-        fence.preamble(),
         "The threads, as facts read from them:\n" + fence.wrap(facts_json),
         ("Knowledge the Brains hold for them:\n" + fence.wrap(unit_text)) if units
         else "No Brain knowledge was recalled for these threads.",
@@ -344,6 +352,30 @@ def parse_actions(text: str, known_units: set[tuple[str, str]]) -> tuple[list[di
 
 # ── one research run ─────────────────────────────────────────────────────────
 
+def _inside(path: str, root: str) -> bool:
+    import os
+    try:
+        real, base = os.path.realpath(path), os.path.realpath(root)
+    except (OSError, ValueError):
+        return False
+    return real == base or real.startswith(base.rstrip(os.sep) + os.sep)
+
+
+def _read_brain(read: dict, brain_roots: dict[str, str], bot_root: str,
+                visibility: Callable[[str], str]) -> dict:
+    """Which Brain a file the session read belongs to, and that Brain's visibility;
+    ``policy.BOT_FOLDER`` for the Bot's own folder, ``policy.UNKNOWN_READ`` for anything
+    else (counted as owner-only)."""
+    from core.bots.policy import BOT_FOLDER, UNKNOWN_READ
+    path = str(read.get("path") or "")
+    for brain, root in brain_roots.items():
+        if path and _inside(path, root):
+            return {"brain": brain, "visibility": visibility(brain)}
+    if path and _inside(path, bot_root):
+        return {"brain": "", "visibility": BOT_FOLDER}
+    return {"brain": "", "visibility": UNKNOWN_READ}
+
+
 async def run_research(*, bot_id: str, bot_name: str, keeps: str, goal: str, sop: str,
                        group: Group, facts: dict[str, dict], personal: list[PersonalFact],
                        personal_threads: list[str], open_items: list[dict], workspace: Path,
@@ -357,18 +389,25 @@ async def run_research(*, bot_id: str, bot_name: str, keeps: str, goal: str, sop
 
     units, calls = await executors.run_in("bots", recall, group.brains, group.threads, visibility)
     roots = []
+    brain_roots: dict[str, str] = {}
     for brain in group.brains:
         try:
             roots.append(str(brain_dir(Path(workspace), brain)))
+            brain_roots[brain] = roots[-1]
         except ValueError:
             logger.warning("bots: Brain %s has no folder; not readable", brain)
-    roots.append(str(bot_dir(Path(workspace), bot_id)))
+    bot_root = str(bot_dir(Path(workspace), bot_id))
+    roots.append(bot_root)
     personal_rows = [{"kind": p.kind, "ref": p.ref, "thread": t, "text": p.text}
                      for p, t in zip(personal, personal_threads)]
     message = build_message(bot_name=bot_name, goal=goal, keeps=keeps, sop=sop, group=group,
                             facts=facts, units=units, personal=personal_rows,
                             open_items=open_items, roots=roots, today=today)
     context = {
+        # every Brain the session could read, with its visibility: a draft may hold any of
+        # them, cited or not (policy._owner_only_used)
+        "brains": [{"brain": b, "visibility": visibility(b), "group": group_index}
+                   for b in group.brains],
         "units": [{k: u[k] for k in ("brain", "unit", "path", "line", "visibility")}
                   | {"group": group_index} for u in units],
         "personal": [{"kind": p["kind"], "ref": p["ref"], "thread": p["thread"],
@@ -386,7 +425,8 @@ async def run_research(*, bot_id: str, bot_name: str, keeps: str, goal: str, sop
         raise ResearchFailed("the research did not finish in 30 minutes", context) from None
     except (UnattendedRefused, LookupError) as exc:
         raise ResearchFailed(str(exc), context) from None
-    context["reads"] = [r | {"group": group_index} for r in run.reads]
+    context["reads"] = [r | {"group": group_index, **_read_brain(r, brain_roots, bot_root, visibility)}
+                        for r in run.reads]
     if run.session_id:
         context["sessions"] = [run.session_id]
     if run.stopped:

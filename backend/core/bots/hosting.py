@@ -10,7 +10,12 @@ each Bot whose home check accepted another machine (core/bots/runtime) a sync
    machine's ledger through the executor (``executor.record``), marked with where it ran
    (``ran_at``) and its number there (``remote``). A record is data from another machine:
    only a ``wake``, ``open``, ``close``, ``remind`` or ``escalation`` record whose number is higher
-   than the last one appended and whose size is bounded is taken (``clean_record``);
+   than the last one appended and whose size is bounded is taken (``clean_record``); a
+   ``close`` only of an item that machine opened (a loop or item opened here, at home, is
+   closed here: by its thread, or by the person; an ``open`` from it that names an item
+   this ledger knows from elsewhere is not taken either), and the text an ``open`` carries
+   (``what``, ``title``, ``to_name``, ``to``) is cleaned as the data it is: control and
+   direction-override characters out, whitespace collapsed, length bounded;
    ``escalation_closed`` never is (only the person closes what a Bot asks), nor anything of
    the permission ladder, which only this machine's own wake runs (design §20): a
    reply-class proposal (an ``escalation`` with ``auto_class``) is not taken, and a
@@ -72,8 +77,10 @@ def _workspace() -> Path:
 
 def package(workspace: Path, bot_id: str, after: int, lease_until: float) -> Optional[dict]:
     """The package for the machine, or None when the Bot cannot be sent (no policy,
-    goal or accepted SOP). Blocking."""
-    from core.bots import ledger, store
+    goal or accepted SOP, or a protected record -- its definition's runtime included --
+    holds what the Bots page did not write, ``record_hashes.changed``: read after the
+    files, so what is sent was checked). Blocking."""
+    from core.bots import ledger, record_hashes, store
     from core.bots.definition import load_bot
     from core.bots.policy import policy_to_dict
     defn = load_bot(workspace, bot_id)
@@ -82,14 +89,19 @@ def package(workspace: Path, bot_id: str, after: int, lease_until: float) -> Opt
     sop = (store.get_accepted(bot_id).get("sop") or {}).get("text")
     if defn.problems or policy is None or goal is None or not sop:
         return None
-    records = ledger.read_ledger(bot_id)
-    summary = ledger.summary(bot_id, records, since=store.resumed_at(bot_id))
+    paused = store.is_paused(bot_id)
+    try:
+        if record_hashes.changed(bot_id):
+            return None
+    except record_hashes.RecordsUnchecked:
+        return None
+    records, summary = ledger.snapshot(bot_id, since=store.resumed_at(bot_id))
     return {
         "v": 1, "bot": bot_id, "lease_until": float(lease_until),
         "definition": {"name": defn.name, "keeps": defn.keeps, "inputs": list(defn.inputs),
                        "triggers": [{"kind": t.kind, "value": t.value} for t in defn.triggers]},
         "policy": policy_to_dict(policy), "goal": goal["said"], "sop": sop,
-        "paused": store.is_paused(bot_id),
+        "paused": paused,
         "failing": summary["failure_streak"] >= ledger.FAILURE_STREAK,
         "state": {"open_items": [_strip(r) for r in summary["open_items"]],
                   "open_escalations": [_strip(r) for r in summary["open_escalations"]],
@@ -157,9 +169,24 @@ def pulled_upto(bot_id: str, location_id: str) -> int:
 
 # ── taking records ───────────────────────────────────────────────────────────
 
-def clean_record(raw: Any, after: int) -> Optional[tuple[int, str, dict, str]]:
+#: the text an ``open`` record carries, and how long each may be
+_TEXT_FIELDS = {"what": 300, "title": 200, "to_name": 100, "to": 200}
+
+
+def _clean_text(value: Any, limit: int) -> str:
+    """Text from another machine, kept as data: no control or direction-override
+    characters, whitespace collapsed, at most *limit* characters."""
+    import unicodedata
+    text = "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c
+                   for c in str(value or ""))
+    return " ".join(text.split())[:limit]
+
+
+def clean_record(raw: Any, after: int, opened_there: Optional[set] = None
+                 ) -> Optional[tuple[int, str, dict, str]]:
     """``(seq, kind, fields, proposal_text)`` of a pulled record that may be appended,
-    or None (module docstring)."""
+    or None (module docstring). *opened_there*: the items that machine opened (a ``close``
+    of any other is not taken; None: no close is taken)."""
     from core.bots.store import MAX_PROPOSAL_CHARS
     if not isinstance(raw, dict):
         return None
@@ -176,6 +203,9 @@ def clean_record(raw: Any, after: int) -> Optional[tuple[int, str, dict, str]]:
         return None
     if kind in ("close", "remind") and not isinstance(raw.get("item"), str):
         return None
+    if kind == "close" and raw["item"] not in (opened_there or ()):
+        # a loop or item opened at home closes at home (its thread, or the person)
+        return None
     if kind == "escalation" and not isinstance(raw.get("escalation"), str):
         return None
     if kind == "escalation" and "auto_class" in raw:
@@ -185,6 +215,10 @@ def clean_record(raw: Any, after: int) -> Optional[tuple[int, str, dict, str]]:
     text = raw.get("proposal_text") if kind == "escalation" else None
     text = text[:MAX_PROPOSAL_CHARS] if isinstance(text, str) and text.strip() else ""
     fields = {k: v for k, v in raw.items() if k not in _OWN and k not in _LADDER_FIELDS}
+    if kind == "open":
+        for key, limit in _TEXT_FIELDS.items():
+            if key in fields:
+                fields[key] = _clean_text(fields[key], limit)
     if kind == "wake" and isinstance(fields.get("actions"), list):
         # nor an automatic reply: the Bot page would list it as one the Host's Bot sent
         fields["actions"] = [a for a in fields["actions"]
@@ -196,18 +230,29 @@ def _append_pulled(workspace: Path, bot_id: str, rows: list, after: int, locatio
                    runs_at: str) -> int:
     """Append the records that may be taken, in order; the highest number taken.
     Blocking (the ledger, the protected store, the measures)."""
-    from core.bots import executor, store
+    from core.bots import executor, ledger, store
     from core.bots.definition import load_bot
     taken = []
     top = after
+    # the items that machine opened: the only ones a close from it may close; an open from
+    # it that names an item this ledger knows from anywhere else (a home loop, whose id the
+    # package carries) is not taken, so it cannot make a home item its own
+    opened = ledger.read_ledger(bot_id, kinds=("open",))
+    opened_there = {str(r.get("item")) for r in opened
+                    if isinstance(r.get("remote"), dict) and r["remote"].get("location") == location_id}
+    known_here = {str(r.get("item")) for r in opened} - opened_there
     for raw in sorted((r for r in rows if isinstance(r, dict) and isinstance(r.get("seq"), int)),
                       key=lambda r: r["seq"]):
-        got = clean_record(raw, top)
+        got = clean_record(raw, top, opened_there)
+        if got is not None and got[1] == "open" and str(got[2].get("item")) in known_here:
+            got = None
         if got is None:
             logger.warning("bots hosting: a record of %s from %s was not taken", bot_id, location_id)
             continue
         taken.append(got)
         top = got[0]
+        if got[1] == "open":
+            opened_there.add(str(got[2].get("item")))
     last_wake = max((i for i, t in enumerate(taken) if t[1] == "wake"), default=None)
     if last_wake is not None:
         defn = load_bot(workspace, bot_id)

@@ -301,8 +301,9 @@ def test_a_cut_never_makes_a_web_address(monkeypatch):
 
 
 async def test_an_input_failure_on_the_full_path_fails_the_wake(tmp_path, monkeypatch):
-    """R2: a wake that goes past the pre-check (an open item is due) with an input it
-    could not read returns and records failed."""
+    """R2: a wake with work past the pre-check (an open item is due: its reminder) and an
+    input it could not read returns and records failed; a due item is reminded, it starts
+    no research (design §23 item 9)."""
     from core.bots.executor import record
     ws, fake = await _setup(monkeypatch, tmp_path)
     research = bf.install_research(monkeypatch, bf.actions_block([]))
@@ -315,7 +316,8 @@ async def test_an_input_failure_on_the_full_path_fails_the_wake(tmp_path, monkey
     monkeypatch.setitem(inputs._ADAPTERS, "inbox", adapter)
     record(ib.BOT, "open", item="i1", thread="t1", what="send the plan", due="2026-11-01")
     assert await _wake(ws, {"kind": "input", "value": "inbox"}) == "failed"
-    assert len(research) == 1, "it went past the pre-check: the due item was looked at"
+    assert len(research) == 0, "a due item is reminded, not researched"
+    assert [r["item"] for r in ledger.read_ledger(ib.BOT, kinds=("remind",))] == ["i1"]
     assert _last()["outcome"] == "failed" and _last()["input_errors"] == {"inbox": "RuntimeError"}
 
 

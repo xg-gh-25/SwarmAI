@@ -43,7 +43,16 @@ backend that owns backend.json, never a Hive) registers three things with the Bo
      None when there is no target) and ``auto_send(thread, draft_id,
      origin)`` (that draft through ``core.inbox.send.send_prepared``: the send path's
      checks, bound to the draft's target sha; an outcome the source left unknown is
-     ``maybe sent``: it is never resent and may have gone out);
+     ``maybe sent``: it is never resent and may have gone out). It is sent only while
+     the newest message by someone else in the thread, fetched fresh, is by the class
+     counterpart (the item's author): in a channel thread or a group DM anyone else
+     posting last holds the draft for the person (``held``);
+   - ``follow_up_draft(thread, notes, loop_item)``: an open loop's follow-up (core.bots.loops):
+     the thread's newest item by ``(source_id, thread_key)`` in any state, opened again
+     when the person's own reply closed it, made by ``bots:<bot>:follow-up:<loop item>``
+     (not the Bot's reply-class evidence), once per loop; ``loop_thread_id(loop)``: a loop's
+     thread id from its handle (``thread_id``: loops recorded with the older
+     ``<source>:<thread>`` id are read with this one);
    - ``must_handle(limit)`` (§8.2 A): the open REPLY items and the AWARE items that need
      an action, one per thread, across sources, ranked by triage priority, then due date
      (dated first, earliest first), then REPLY first, then oldest first (that order is
@@ -332,7 +341,18 @@ class InboxAdapter:
 
     async def auto_send(self, thread: BotThread, draft_id: str, origin: str) -> dict:
         from core.inbox import send as inbox_send
+        from database import db
         item_id = str(thread.ref.get("item_id") or "")
+        item = await db.inbox_get_item(item_id)
+        if item is None:
+            return {"held": "the item cannot be read again: kept for you", "result": "", "send": None}
+        # the class answers its counterpart (the item's author): it goes only while they
+        # are the newest to write in the thread as it is now -- in a channel thread or a
+        # group DM anyone else posting last keeps the draft for the person (a 1:1 DM
+        # always passes: nobody else writes there)
+        held = await _newest_other_is(item, str(item.get("author_id") or ""))
+        if held:
+            return {"held": held, "result": "", "send": None}
         try:
             out = await inbox_send.send_prepared(item_id, draft_id, origin=origin)
         except inbox_send.SendRefused as exc:
@@ -345,6 +365,45 @@ class InboxAdapter:
             return {"result": "maybe sent: the outcome is unknown", "send": out.get("id")}
         return {"result": f"not sent: {status}" + (f" ({out.get('error')})" if out.get("error") else ""),
                 "send": out.get("id")}
+
+    async def follow_up_draft(self, thread: BotThread, notes: list, loop_item: str) -> str:
+        """A follow-up draft for an open loop waiting on someone (``core.bots.loops``):
+        on the thread's newest item, found by ``(source_id, thread_key)`` in any state --
+        the person's own message, the one that waits, closed the item they answered --
+        made by ``bots:<bot>:follow-up:<loop item>``, once per loop. An item that is not
+        open is opened again, so the person can send the follow-up from the app; one they
+        dismissed is not. Never a send."""
+        from database import db
+        sid, tk = str(thread.ref.get("source_id") or ""), str(thread.ref.get("thread_key") or "")
+        if not sid or not tk:
+            return "not done: not an Inbox thread"
+        rows = await db.inbox_thread_rows(sid, tk, 1)
+        if not rows:
+            return "not done: no item of this thread is stored"
+        item = rows[-1]
+        maker = f"{drafting.BOT_MAKER_PREFIX}{thread.ref.get('bot') or 'bot'}:follow-up:{loop_item}"
+        if maker in await db.inbox_item_draft_models(item["id"]):
+            return "already prepared"
+        if item["state"] == "dismissed":
+            return "not done: you dismissed this thread in the Inbox"
+        if item["state"] not in _OPEN:
+            stamp = store.ts(store.now())
+            if not await db.inbox_update_item(item["id"], stamp, expect_state=item["state"],
+                                              state="open", snooze_until=None):
+                return "not done: the item changed meanwhile"
+            item = await db.inbox_get_item(item["id"]) or item
+        try:
+            row = await drafting.prepare_draft(item, notes=notes, by=maker)
+        except drafting.DraftUnavailable as exc:
+            return f"not done: {exc.code} ({exc.message})"[:200]
+        return f"draft prepared ({row['id']})"
+
+    def loop_thread_id(self, loop: dict) -> Optional[str]:
+        """The thread id of an open loop as this input names threads now (``thread_id``),
+        from the loop's own handle; None when the handle names no Inbox thread."""
+        ref = loop.get("ref") if isinstance(loop.get("ref"), dict) else {}
+        sid, tk = ref.get("source_id"), ref.get("thread_key")
+        return thread_id(str(sid), str(tk)) if sid and tk else None
 
     async def must_handle(self, limit: int) -> list[DigestItem]:
         from database import db
@@ -373,6 +432,37 @@ class InboxAdapter:
                                             reply_item=r["id"], rank=rank)))
         ranked.sort(key=lambda x: x[0])
         return [it for _, it in ranked[:max(0, int(limit))]]
+
+
+async def _newest_other_is(item: dict, counterpart: str) -> str:
+    """'' when the newest message not by the person in *item*'s thread, fetched fresh
+    from its source, is by *counterpart*; else why the automatic reply is held."""
+    from database import db
+    source_row = await db.inbox_get_source(item["source_id"])
+    if source_row is None or not counterpart:
+        return "the thread's counterpart cannot be checked: kept for you"
+    try:
+        source = await store.open_source(source_row)
+    except Exception as exc:  # noqa: BLE001 — cannot check: held
+        return f"the thread could not be read again ({type(exc).__name__}): kept for you"
+    try:
+        me = store.identity_from_row(source_row) or await source.whoami()
+        thread = await asyncio.wait_for(source.thread(store.ref_from_json(item["thread_ref"])),
+                                        DELIVERY_TIMEOUT_S)
+        others = [m for m in thread.messages if not me.is_me(m.author_id)]
+    except Exception as exc:  # noqa: BLE001 — cannot check: held
+        return f"the thread could not be read again ({type(exc).__name__}): kept for you"
+    finally:
+        try:
+            await source.close()
+        except Exception:  # noqa: BLE001
+            logger.debug("bots: source close failed", exc_info=True)
+    if not others:
+        return "nobody but you wrote in the thread: kept for you"
+    newest = max(others, key=lambda m: m.received_at)
+    if newest.author_id != counterpart:
+        return "the newest message in the thread is not from the person this class answers: kept for you"
+    return ""
 
 
 def _json(raw: Any) -> dict:

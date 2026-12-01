@@ -239,7 +239,8 @@ async def test_enable_sets_everything_with_its_hashes(ws):
     assert not (ws / "Bots" / BOT / "draft.json").exists()
     assert record_hashes.changed(BOT) == []
     assert {k for k, *_ in record_hashes._connect().execute(
-        "SELECT kind FROM bot_record_hashes WHERE bot_id = ?", (BOT,)).fetchall()} == {"policy", "goal", "accepted"}
+        "SELECT kind FROM bot_record_hashes WHERE bot_id = ?", (BOT,)).fetchall()} == \
+        {"policy", "goal", "accepted", "definition", "state"}
 
 
 async def test_a_chat_draft_without_its_goal_message_has_problems(ws):

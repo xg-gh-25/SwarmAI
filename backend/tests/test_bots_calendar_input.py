@@ -19,7 +19,7 @@ from typing import Optional
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from core.bots import inputs, ledger, runner, store
+from core.bots import inputs, ledger, record_hashes, runner, store
 from core.bots.definition import load_bot
 from core.bots.executor import record
 from core.bots.templates import INBOX_BOT, seed_inbox_bot, template_dir
@@ -375,6 +375,11 @@ async def test_calendar_not_used_until_accepted(tmp_path, monkeypatch):
     cal = FakeCalendar()
     install_calendar(monkeypatch, cal)
     _no_model(monkeypatch)
+    # the definition is protected: the Bot stops until the person looks at it
+    assert await _wake(ws, {"kind": "timer", "value": "08:30"}) == runner.CHANGED
+    assert cal.calls == []
+    # confirming the definition accepts no input: the calendar is still not read
+    assert record_hashes.confirm(INBOX_BOT) == ["definition"]
     assert await _wake(ws, {"kind": "timer", "value": "08:30"}) == "done"
     assert cal.calls == [], "an input the person did not accept is not read"
     assert "Budget sync" not in slack.posts[0]
