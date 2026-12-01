@@ -79,14 +79,22 @@ Rules:
   - padding after the voice: 0.4 s; minimum scene: 2.0 s
   - narration estimate before TTS: zh 4.5 chars/s; en about 2.6 words/s (estimate only; TTS is the truth)
   - elements appear about 0.1 s before their cue is spoken; last motion settles 0.3 s before scene end
-  - every move lasts at least 0.25 s; the whole frame is never fully still for more than 2 s (except end-card hold)
+  - every move lasts at least 0.25 s; the whole frame is never fully still for more than 2 s (except end-card hold).
+    Still means nothing moves as fast as a viewer sees: `defects.py` flags 2.5 s in which no part of the frame moves
+    0.15 % of the frame width per second (about 3 px/s at 1920 px; motion against the still frame edge is seen from
+    about 2 arcmin/s, and a frame 25 degrees wide, a phone held sideways, makes that about 3 px/s). The film layer's
+    default push (`film.json` `"push": true`) moves content at the style margins faster than that in every scene up
+    to the 12 s cap; content near the push origin barely moves, so a sparse centred scene needs its own drift
   - key text hold: every text block the timeline reveals (not captions, not dimmed text) stays readable at least
     `CJK chars / 4.5 + other chars / 15 + 1.5` s before the scene ends (spaces and punctuation do not count), and
     no new text block lands in the last 1.2 s of a scene (`check.py` fails the scene; `check.py --storyboard` warns
     on a cue whose `show` text, landing about 0.5 s after the cue starts, would hold too briefly: with the times
     `tts.py` resolved, or before any voice with the narration estimate above, reported as estimated, so the
-    narration is fixed before it is voiced; the target length is checked on the same estimate)
-  - camera push (film layer, `film.json` `push` or a scene's `FL.setup` option): at most 1.05 at the scene end
+    narration is fixed before it is voiced; the target length is checked on the same estimate, with the narration a late cue must get after it
+    (when nothing else holds its text) counted into its scene, the length the film has once every cue holds)
+  - camera push (film layer, `film.json` `push` or a scene's `FL.setup` option): `true` (the default) grows the
+    camera scale at a constant speed, 1.03 over 6 s, the same in every scene; a number is the scale at the scene end
+    (slower the longer the scene); either way at most 1.05 at the scene end
     (`film.py` refuses more in `film.json`, the layer refuses more in a scene); a larger push can crop text
   - safe area 5 % of each side, caption band the bottom 16 %: `check.py` measures text there with the camera at
     rest (#camera's transform set aside for the measurement), so the push never counts as a layout error. The

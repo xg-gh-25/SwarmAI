@@ -19,11 +19,17 @@
     scene's cues (scripts/cues.py: an `at` missing from the narration or repeated without `nth` fails);
     with --storyboard also every cue with `show` whose text would land too late to stay readable (warning): from
     the times tts.py resolved, or before any voice from the cue's position in the narration at the reading rate,
-    reported as estimated, so the narration can be fixed before it is voiced.
+    reported as estimated, so the narration can be fixed before it is voiced. Each warning says what is possible,
+    with numbers (hold_advice): the latest start that holds, the longest show text that holds, revealing it before
+    its words, or the narration to add after it; the target length is checked on the film length that includes
+    the narration a late cue must get because nothing else holds its text (the length the film has once every cue
+    holds), and the length if every late cue is fixed by adding narration is reported. Also half-width punctuation inside CJK text
+    (narration, titles, cue show text) and a Pollinate title (work.json) that differs from the storyboard's.
 Exit codes: 0 no failure (warnings allowed), 1 at least one failure, 2 usage/env error.
 """
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -50,6 +56,10 @@ HOLD_OTHER_PER_S = 15.0
 HOLD_BASE_S = 1.5
 LAST_LAND_S = 1.2
 CUE_LAND_S = 0.5
+NO_KEY_TEXT_S = 0.4                    # the first 0.4 s of a scene carries no key text (director.md section 5)
+ENTRANCE_S = 0.6                       # the entrance FL.at assumes by default
+# Half-width punctuation next to a CJK character, and the full-width form it should be (director.md section 12)
+FULL_WIDTH = {",": "，", ".": "。", "?": "？", "!": "！", ":": "：", ";": "；"}
 
 # ---------------------------------------------------------------- (a) static scan
 
@@ -145,8 +155,56 @@ def title_ok(title):
     return len(t.split()) <= TITLE_WORDS
 
 
-def storyboard_checks(project, sb, only, need_scenes=True):
-    """need_scenes=False (--storyboard): the scene pages are not written yet, so a missing one is not a failure."""
+def halfwidth_marks(text):
+    """[(mark, full-width form)] for every half-width , . ? ! : ; whose nearest non-space neighbour on either side is
+    a CJK character (inside Chinese text); between Latin letters or digits (3.5, 10:30, "Hello, world") it stays"""
+    t, out, i = str(text or ""), [], 0
+    while i < len(t):
+        ch = t[i]
+        if ch not in FULL_WIDTH:
+            i += 1
+            continue
+        j = i
+        while j < len(t) and t[j] == ch:          # a run ("..." or "??") is one mark
+            j += 1
+        prev = next((c for c in reversed(t[:i]) if not c.isspace()), "")
+        nxt = next((c for c in t[j:] if not c.isspace()), "")
+        if CJK_CHAR.match(prev or " ") or CJK_CHAR.match(nxt or " "):
+            out.append((t[i:j], "……" if ch == "." and j - i > 1 else FULL_WIDTH[ch] * (j - i)))
+        i = j
+    return out
+
+
+def punctuation_checks(sid, s, add):
+    """warn on half-width punctuation inside CJK text: the narration (the captions show it), the title, each cue's
+    show text"""
+    fields = [("narration", CUES.strip_markup(str(s.get("narration") or ""))), ("title", s.get("title"))]
+    fields += [(f"cue '{c.get('id')}' show text", c.get("show")) for c in (CUES.declared(s) or []) if isinstance(c, dict)]
+    for name, text in fields:
+        if not isinstance(text, str):
+            continue
+        for mark, full in halfwidth_marks(text):
+            add("warn", sid, f"{name} '{short(text, 30)}': half-width '{mark}' inside Chinese text: write '{full}' "
+                             "(director.md section 12)")
+
+
+def listed_title(project):
+    """the title the project is listed under in Pollinate (its work.json, written by Pollinate's work.py), or None"""
+    try:
+        meta = json.load(open(os.path.join(project, "work.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    t = meta.get("title") if isinstance(meta, dict) else None
+    return t.strip() if isinstance(t, str) and t.strip() else None
+
+
+def storyboard_checks(project, sb, only, need_scenes=True, hold_extra=None):
+    """need_scenes=False (--storyboard): the scene pages are not written yet, so a missing one is not a failure.
+    hold_extra: cue_hold_checks' {"forced", "forecast"}: the forced narration (nothing else holds a late cue's text)
+    is counted into the film length the target is checked on; the forecast (every late cue fixed by adding narration)
+    is only reported."""
+    forced = (hold_extra or {}).get("forced") or {}
+    forecast = (hold_extra or {}).get("forecast") or {}
     items = []
 
     def add(level, where, msg):
@@ -174,6 +232,15 @@ def storyboard_checks(project, sb, only, need_scenes=True):
     scenes = sb.get("scenes") if isinstance(sb.get("scenes"), list) else []
     lang = sb.get("lang")
     total_est, total_speech, total_sfx, n_estimated = 0.0, 0.0, 0, 0
+    if only is None and isinstance(sb.get("title"), str):
+        for mark, full in halfwidth_marks(sb["title"]):
+            add("warn", "storyboard", f"title '{short(sb['title'], 30)}': half-width '{mark}' inside Chinese text: "
+                                      f"write '{full}' (director.md section 12)")
+        listed = listed_title(project)
+        if listed and listed != sb["title"].strip():
+            add("warn", "storyboard", f"title '{sb['title'].strip()}' is not the title the film is listed under in "
+                                      f"Pollinate ('{listed}', work.json, set from brief.md when it was registered): "
+                                      "give the storyboard the same title")
     for i, s in enumerate(scenes):
         if not isinstance(s, dict):
             continue
@@ -192,6 +259,7 @@ def storyboard_checks(project, sb, only, need_scenes=True):
             n_estimated += 1
         if not here:
             continue
+        punctuation_checks(sid, s, add)
         if sid != want_id:
             add("fail", sid, f"scene {i + 1} must have id {want_id} (ids are S01, S02, ... in play order)")
         for k in ("title", "narration", "visual", "shot_type"):
@@ -235,16 +303,27 @@ def storyboard_checks(project, sb, only, need_scenes=True):
         if total_sfx > SFX_PER_FILM:
             add("fail", "storyboard", f"{total_sfx} sfx in the film; at most {SFX_PER_FILM}")
         tgt = sb.get("target_seconds")
+        extra, maybe = sum(forced.values()), sum(forecast.values())
         if isinstance(tgt, (int, float)) and tgt > 0:
             est = (f" (estimated: {n_estimated} scene(s) not voiced yet, from the narration at the reading rate)"
                    if n_estimated else "")
-            for name, val in (("film length", total_est), ("narration estimate", total_speech)):
+            if extra > 0:
+                est += (f" (with {extra:.1f}s of narration that {len(forced)} scene(s) must get after a late cue: nothing "
+                        "else holds its text, see the cue warnings)")
+            if maybe > extra + 1e-6:
+                add("info", "storyboard", f"if every late cue is fixed by adding narration, the film is about "
+                                          f"{total_est + maybe:.1f}s ({(total_est + maybe) / tgt - 1:+.0%} on target_seconds "
+                                          f"{tgt}s); naming cues earlier, revealing text before its words or shortening "
+                                          "it adds nothing")
+            for name, val in (("film length", total_est + extra), ("narration estimate", total_speech + extra)):
                 over = val / tgt - 1
                 note = est if name == "film length" else ""
                 if over > 0.2 and name == "film length":
                     add("fail", "storyboard", f"{name} {val:.1f}s{note} is {over:.0%} over target_seconds {tgt}s (limit +20 %): cut words, don't speed up")
                 elif over > 0.1:
                     add("warn", "storyboard", f"{name} {val:.1f}s{note} is {over:.0%} over target_seconds {tgt}s (warn at +10 %)")
+                elif name == "film length":
+                    add("info", "storyboard", f"film length {val:.1f}s{note} vs target_seconds {tgt}s ({over:+.0%})")
     return items
 
 
@@ -279,6 +358,81 @@ def hold_formula(cjk, other):
     return f"{cjk} CJK / {HOLD_CJK_PER_S:g} + {other} other / {HOLD_OTHER_PER_S:g} + {HOLD_BASE_S:g} s"
 
 
+def rate_of(text, lang):
+    """(units per second, unit name) of the narration estimate: zh characters or en words"""
+    if is_cjk_lang(lang) or re.search(r"[一-鿿]", text or ""):
+        return ZH_CHARS_PER_S, "characters"
+    return EN_WORDS_PER_S, "words"
+
+
+def units(n, unit):
+    """'1 character', '3 characters'"""
+    return f"{n} {unit[:-1] if n == 1 and unit.endswith('s') else unit}"
+
+
+def longest_show(cjk, other, avail):
+    """the longest show text that holds in `avail` seconds after it lands: (n, kind) keeping the other kind's
+    count, or None when nothing fits"""
+    if cjk:
+        n = math.floor((avail - HOLD_BASE_S - other / HOLD_OTHER_PER_S) * HOLD_CJK_PER_S + 1e-9)
+        return (n, "CJK characters") if n >= 1 else None
+    n = math.floor((avail - HOLD_BASE_S - cjk / HOLD_CJK_PER_S) * HOLD_OTHER_PER_S + 1e-9)
+    return (n, "characters") if n >= 1 else None
+
+
+def hold_advice(*, start, land, duration, need, cjk, other, first=0.0, cue_id=None, show=None, rate=None,
+                speech=None, film=None):
+    """What is possible for a key text block that lands at `land` (its cue starting at `start`, the first spoken word at
+    `first`) and needs `need` s before the scene ends at `duration`, with the numbers: (sentence, narration to add).
+    rate = (units per second, unit) of the narration; speech = the narration's seconds now (the scene is
+    max(speech + VOICE_PAD, MIN_SCENE)); film = (film length, target) to say what the added narration makes it.
+    The narration to add is a whole number of units after the cue, which moves the scene end and nothing before it.
+    -> (sentence, seconds the scene grows by with that narration, True when adding it is the only fix: the cue
+    cannot be named earlier, revealed before its words, or given a shorter text that holds)."""
+    out, free = [], False
+    lead = None if start is None else land - start
+    latest = None if start is None else duration - need - lead
+    if start is None:                                      # scene time: the page decides when it lands
+        latest_land = duration - need
+        if latest_land >= NO_KEY_TEXT_S - 1e-6:
+            out.append(f"reveal it by {latest_land:.2f}s (FL.at(<cue>, <move>, \"<its text>\") clamps it) or name its "
+                       "words earlier in the narration")
+        else:
+            out.append(f"no reveal time in this scene holds it (even at {NO_KEY_TEXT_S:g}s it would hold "
+                       f"{duration - NO_KEY_TEXT_S:.2f}s)")
+    elif latest >= first + 0.005:
+        far = f", about {units(math.ceil((start - latest) * rate[0] - 1e-9), rate[1])} earlier" if rate else ""
+        out.append(f"name it earlier: its words must start by {latest:.2f}s (now {start:.2f}s{far})")
+        free = True
+    else:
+        where = "it already starts on the first word" if start <= first + 0.05 else \
+            f"even on the first word ({first:.2f}s) it would hold {duration - first - lead:.2f}s"
+        out.append(f"naming it earlier cannot help ({where})")
+        latest_land = duration - need
+        if latest_land >= NO_KEY_TEXT_S - 1e-6 and cue_id and show is not None:
+            out.append(f"reveal it before its words: FL.at(\"{cue_id}\", {ENTRANCE_S:g}, \"{short(show)}\") in the "
+                       f"page lands it by {latest_land:.2f}s")
+            free = True
+    fit = longest_show(cjk, other, duration - land)
+    if fit:
+        out.append(f"shorten the text to at most {units(*fit)} (now {cjk if cjk else other})")
+        free = True
+    add_units, add_s = 0, max(0.0, land + need - duration)
+    if rate and speech is not None:
+        add_units = math.ceil(max(0.0, land + need - VOICE_PAD - speech) * rate[0] - 1e-9)
+        add_s = round(max(speech + add_units / rate[0] + VOICE_PAD, MIN_SCENE) - duration, 3)
+        grow = f"the scene grows to {duration + add_s:.2f}s"
+        if film:
+            grow += f", the film to about {film[0] + add_s:.1f}s" + (f" (target {film[1]:g}s)" if film[1] else "")
+        if not free:
+            grow += " (counted in the film length below: nothing else holds this text)"
+        out.append(f"{'or ' if out else ''}add about {units(add_units, rate[1])} of narration after it "
+                   f"({add_units / rate[0]:.1f}s): {grow}")
+    else:
+        out.append(f"or add about {add_s:.1f}s of narration after it (re-voice with tts.py, then film.py)")
+    return "; ".join(out), add_s, not free
+
+
 def text_hold_checks(sid, tweens, duration, add):
     """Each key text block the timeline reveals (runtime: __mvTweens()[i].reveals, measured by seeking the timeline:
     when the block's last revealing tween lands, and its visible text at the scene end) must stay readable for
@@ -304,9 +458,8 @@ def text_hold_checks(sid, tweens, duration, add):
                    f"to the scene end ({duration:.2f}s); it needs {need:.2f}s ({hold_formula(cjk, other)})")
             if late:
                 msg += f" and lands in the last {LAST_LAND_S:g} s"
-            by = duration - max(need, LAST_LAND_S)
-            add("fail", sid, msg + f": it must be readable by {by:.2f}s; name it earlier in the narration, "
-                                   "or say less after it")
+            advice, _, _ = hold_advice(start=None, land=at, duration=duration, need=need, cjk=cjk, other=other)
+            add("fail", sid, msg + ": " + advice)
 
 
 CUE_CALL = re.compile(r"""\b(MV\s*\.\s*cue|FL\s*\.\s*at)\s*\(\s*(["'])((?:(?!\2)[^\\\n])*)\2""")
@@ -336,10 +489,19 @@ def cue_hold_checks(project, sb, only):
     after the cue starts, would not hold required_hold(show) before the scene ends. The cue's start is the one tts.py
     resolved (audio/voice/<id>.cues.json); before any voice it is estimated from the cue's position in the narration
     at the reading rate (scripts/cues.py), and so is the scene length when tts.py has not set it: those warnings say
-    they are estimated, so the narration can be fixed before it is voiced. Returns (items, counts)."""
+    they are estimated, so the narration can be fixed before it is voiced. Each warning says what is possible
+    (hold_advice). Returns (items, counts, {"forced": {scene id: seconds}, "forecast": {scene id: seconds}}): the
+    narration a scene must get because nothing else holds a late cue's text, and the narration it gets if every late
+    cue is fixed by adding narration."""
     items = []
     n = {"checked": 0, "late": 0, "estimated": 0, "no_show": 0, "unresolved": 0}
+    forced, forecast = {}, {}
     lang = sb.get("lang")
+    scenes = [s for s in (sb.get("scenes") if isinstance(sb.get("scenes"), list) else []) if isinstance(s, dict)]
+    film_now = sum(float(s["duration"]) if isinstance(s.get("duration"), (int, float)) else
+                   max(speech_estimate(CUES.strip_markup(str(s.get("narration") or "")), lang) + VOICE_PAD, MIN_SCENE)
+                   for s in scenes)
+    tgt = sb.get("target_seconds") if isinstance(sb.get("target_seconds"), (int, float)) else None
     for i, s in enumerate(sb.get("scenes") if isinstance(sb.get("scenes"), list) else []):
         if not isinstance(s, dict) or (only is not None and i != only):
             continue
@@ -362,6 +524,7 @@ def cue_hold_checks(project, sb, only):
                 n["unresolved"] += len(cues)
                 continue
             d = round(max(speech_estimate(narration, lang) + VOICE_PAD, MIN_SCENE), 2)
+        speech, first = (speech_estimate(narration, lang), 0.0) if estimated else voiced(project, sid, d)
         for c in cues:
             show = c.get("show")
             if not show or not sum(text_counts(show)):
@@ -384,13 +547,40 @@ def cue_hold_checks(project, sb, only):
                    f"it needs {need:.2f}s ({hold_formula(cjk, other)})")
             if late:
                 msg += f" and would land in the last {LAST_LAND_S:g} s"
-            msg += ": name it earlier in the narration" + ("" if estimated else " (then re-run tts.py)")
+            advice, add_s, must_add = hold_advice(start=st, land=land, duration=d, need=need, cjk=cjk, other=other,
+                                              first=first, cue_id=c["id"], show=show, rate=rate_of(narration, lang),
+                                              speech=speech, film=(film_now, tgt))
+            forecast[sid] = max(forecast.get(sid, 0.0), add_s)
+            if must_add:
+                forced[sid] = max(forced.get(sid, 0.0), add_s)
+            msg += ": " + advice + ("" if estimated else " (then re-run tts.py)")
             items.append({"level": "warn", "where": sid, "msg": msg, "estimated": bool(estimated)})
     if n["checked"] or n["no_show"] or n["unresolved"]:
         items.append({"level": "info", "where": "storyboard",
                       "msg": f"cues: {n['checked']} checked ({n['estimated']} estimated before voicing), {n['late']} late; "
                              f"{n['no_show']} without show text, {n['unresolved']} not resolved"})
-    return items, n
+    return items, n, {"forced": {k: v for k, v in forced.items() if v > 0},
+                      "forecast": {k: v for k, v in forecast.items() if v > 0}}
+
+
+def voiced(project, sid, duration):
+    """(seconds of voice, start of its first word) of a voiced scene, from tts.py's files (tts.json's measured
+    voice_seconds and words.json); without them the scene length minus the padding, and 0"""
+    vdir = os.path.join(project, "audio", "voice")
+    speech, first = max(0.0, duration - VOICE_PAD), 0.0
+    try:
+        meta = json.load(open(os.path.join(vdir, f"{sid}.tts.json"), encoding="utf-8"))
+        if isinstance(meta.get("voice_seconds"), (int, float)):
+            speech = float(meta["voice_seconds"])
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        words = json.load(open(os.path.join(vdir, f"{sid}.words.json"), encoding="utf-8"))
+        if words and isinstance(words[0].get("start"), (int, float)):
+            first = float(words[0]["start"])
+    except (OSError, ValueError, AttributeError, IndexError):
+        pass
+    return speech, first
 
 
 # ---------------------------------------------------------------- (b) stills
@@ -496,10 +686,11 @@ def main(argv=None):
                 print(f"error: scene {a.scene} is not in storyboard.json (have: {', '.join(map(str, ids))})", file=sys.stderr)
                 return 2
             only = ids.index(a.scene)
-        report["storyboard"] = storyboard_checks(proj, sb, only, need_scenes=not a.storyboard)
+        cue_items, extra = [], {}
         if a.storyboard:
-            cue_items, report["cues"] = cue_hold_checks(proj, sb, only)
-            report["storyboard"] += cue_items
+            cue_items, report["cues"], extra = cue_hold_checks(proj, sb, only)
+        report["storyboard"] = storyboard_checks(proj, sb, only, need_scenes=not a.storyboard, hold_extra=extra)
+        report["storyboard"] += cue_items
         targets = [] if a.storyboard else [a.scene] if a.scene else [i for i in ids if i]
         # (a) static
         for sid in targets:

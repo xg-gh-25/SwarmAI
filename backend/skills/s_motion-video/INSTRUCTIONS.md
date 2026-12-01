@@ -1,15 +1,31 @@
 # Motion Video — workflow
 
 You are the director. The person gives a description (and maybe references, images, links);
-you deliver `out/<slug>.mp4` plus a short summary. This file is the order of work. The craft is in:
+you deliver `out/<slug>.mp4` plus a short summary. This file is the order of work. The craft is in `references/`.
+
+**What to read: a film under a minute** (a 15, 30 or 45 s ad, a short explainer). Read only what `read.py` prints,
+at the step named here, and never open a reference whole:
+
+```bash
+"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/read.py" --stage choose     # §0: the method, mode and style tables
+"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/read.py" --stage make --seconds 30 --method principle --mode explainer --style exec-brief   # before §2, with your own choices
+"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/read.py" --stage review     # §8
+```
+`--stage make` prints, in reading order, the contract, the director's manual, the genre's playbook, only the chosen
+method, mode and style, the shot types of the genre, the scene contract and the templates (add `--scenes N` for more
+than 6 scenes, `--images` when the film uses AI-generated images, `--list` for the sections and their sizes). What it
+leaves out belongs to another method, mode, style or genre, to a new style, to a revision turn, or to AI images the film
+does not use.
+
+**A film of a minute or more** reads the references below, as the work needs them:
 
 | Need | Read |
 |---|---|
 | Files, storyboard fields, the fixed numbers | `references/project-contract.md` (single source for every number) |
 | How to direct: thesis, hooks, timing, text, reveal, motion, end card, copy | `references/director.md` |
 | Genre playbook | `references/explainer-playbook.md` or `references/ad-playbook.md` |
-| Script structure | `references/writing-methods.md` (pick one method) |
-| How the film is made | `references/production-modes.md` (pick one mode) |
+| Script structure | `references/writing-methods.md` (its table, then only the chosen method's section) |
+| How the film is made | `references/production-modes.md` (its table and shared rules, then only the chosen mode's section) |
 | Shot types and their parameters | `references/shot-types.md` |
 | The look | `references/styles/INDEX.md`, then `references/styles/<id>.md` + `<id>.css` |
 | Writing a scene page | `references/scene-contract.md`, example `templates/scene.html` |
@@ -43,7 +59,8 @@ counted limits (stop when used up). *Goal* = intent and named anti-patterns (use
 3. Defaults: explainer 60–90 s or ad 15/30 s; 1920×1080, 30 fps (portrait 1080×1920 for
    phone feeds); narration in the person's language; captions on; music `calm` for
    explainers, `bright` for ads (moods: `bgm.py --help`); style picked from `INDEX.md`
-   by audience and tone. Say in one line what you chose.
+   by audience and tone. Say in one line what you chose. A film under a minute picks method, mode and style from
+   `read.py --stage choose`, then reads `read.py --stage make` (top of this file) before the brief.
 
 Create the project: `P="${SWARM_WORKSPACE:-$HOME/.swarm-ai/SwarmWS}/Services/motion-video/projects/<yyyy-mm-dd>-<slug>"`.
 
@@ -55,25 +72,28 @@ stays approximate ("上万" never becomes "9,325").
 
 ## 2. Brief — `brief.md`
 
-Answer the six questions in `director.md` (audience, the one thing they must remember, the
-thesis as a judgement not a topic, why now, proof, what they do after). Choose writing method,
+The first line of `brief.md` is the film's title, `# <title>` (the title it is listed under in Pollinate; the
+storyboard's `title` is the same). Answer the six questions in `director.md` (audience, the one thing they must
+remember, the thesis as a judgement not a topic, why now, proof, what they do after). Choose writing method,
 mode, style, length, format, voice, music; mark each as *asked* or *decided by me*.
 
 As soon as `brief.md` is written, register the project folder as a Pollinate work, so the
 person sees the film in the Pollinate overlay while it is being made (its stage, brief →
-storyboard → scenes → film, is read from the project's files; title and size from
-`storyboard.json` once it exists):
+storyboard → scenes → film, is read from the project's files; size from `storyboard.json` once it exists):
 
 ```
-"$SWARM_BACKEND_BIN" py "${SWARM_WORKSPACE:-$HOME/.swarm-ai/SwarmWS}/.claude/skills/s_pollinate/scripts/work.py" adopt --dir <project> --kind video
+"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/register.py" --project "$P"
 ```
 
-A project that already has a `work.json` is registered: skip it (adopt exits 2 and says so).
-Pollinate only lists the film; this skill keeps making and revising it.
+It finds Pollinate's `work.py` wherever SwarmAI keeps it and runs its `adopt --kind video` with the title (from
+`storyboard.json` when it exists, else the brief's first line; no title: it stops and says so). Run again on a
+registered project (one with a `work.json`) it says so and changes nothing. Pollinate only lists the film; this
+skill keeps making and revising it.
 
 ## 3. Script and storyboard — `script.md`, `storyboard.json`
 
-- Read the chosen method in `writing-methods.md` plus its playbook. The method wins over the playbook.
+- Follow the chosen method (`writing-methods.md`, its section; in a short film's `read.py --stage make`) and its
+  playbook. The method wins over the playbook.
 - Write narration as cue points: one clause per visual element, so the picture can show each
   thing when the voice names it. Opening rules and hook types: `director.md`.
 - Write `storyboard.json` per `schemas/storyboard.schema.json`; set `target_seconds`. `visual` is prose;
@@ -81,9 +101,14 @@ Pollinate only lists the film; this skill keeps making and revising it.
   `at` copied exactly from the narration (it must occur once there, or add `"nth": 2`), `show` the text the
   element reveals. The scene page asks for `MV.cue("steps")`; nobody searches the narration for a word.
 - Check it before any voice: `"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/check.py" --project "$P" --storyboard`.
-  It estimates length and each cue's time from the narration (zh 4.5 chars/s, en ~2.6 words/s) and says so;
-  over target by +10 % → cut, +20 % → must cut; a cue whose `show` text would land too late → name it earlier
-  in the narration. Fix the narration now, while it costs nothing to change.
+  It estimates length and each cue's time from the narration (zh 4.5 chars/s, en ~2.6 words/s) and says so. A cue
+  whose `show` text would land too late to stay readable (the key text hold, project-contract.md) needs narration
+  after it when nothing else can hold its text; the scene length counts that narration, so the film length it checks
+  against the target is the one the film will have once every cue holds: over target by +10 % → cut, +20 % → must cut
+  (it also says how long the film gets if every late cue is fixed by adding narration). For each late cue it says, with
+  numbers, what is possible: name it earlier (the latest start that holds), shorten its `show` text, reveal it
+  before its words, or add narration after it (and what that adds to the film). It also warns on half-width
+  punctuation inside Chinese text (`?` for `？`). Fix the narration now, while it costs nothing to change.
 - Confirm the storyboard with the person only if they asked for it or the film is longer
   than 2 minutes; otherwise show a 3-line summary (thesis, scene count, length) and continue.
 
@@ -98,8 +123,8 @@ For Chinese, put polyphones, English terms and brand names in `$P/pronounce.json
 `tts.py` resolves every cue once from the voice and writes `audio/voice/SNN.cues.json`; it stops before
 voicing when a cue's `at` is not in the narration or occurs twice without `nth` (it names the occurrences).
 A `--storyboard` warning names a cue whose `show` text is spoken too late to stay readable (the key text hold,
-project-contract.md): move the words earlier in the narration, re-run `tts.py` and `film.py`, and check again
-before writing scenes. Changing only a cue never re-voices: re-run `tts.py` and it resolves the cue again.
+project-contract.md): fix it as the warning says, re-run `tts.py` and `film.py`, and check again before writing
+scenes. Changing only a cue never re-voices: re-run `tts.py` and it resolves the cue again.
 Scenes without narration get a hand-set `duration`. `film.py` writes `scenes/film-data.js` (film length,
 scene starts, chapter marks, kickers) from the storyboard and `film.json`; a scene whose duration no longer
 matches it fails `check.py` with a message naming `film.py`.
@@ -145,9 +170,10 @@ matches it fails `check.py` with a message naming `film.py`.
 
 ## 8. Review — measure first, then look
 
-1. `"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/defects.py" --project "$P"` (flashes, jumps, freezes ≥ 2.5 s;
+1. `"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/defects.py" --project "$P"` (flashes, jumps, freezes ≥ 2.5 s: nothing
+   moving as fast as a viewer sees, project-contract.md;
    move length and settle time are checked exactly by `check.py` from the timeline) and `review_evidence.py` (contact sheets, full frames, seams, strip).
-2. Read the evidence images and score with `craft-rubric.md`: first the big defects (at most 6,
+2. Read the evidence images and score with `craft-rubric.md` (a short film: `read.py --stage review`): first the big defects (at most 6,
    only ones you caused), then K1–K9 and C1–C3. A score below 1 must cite a sheet cell or a
    measured number. Measured numbers beat what you think you see.
 3. **Budget: at most 2 rounds after the first cut** — a defect round (fix every defect you
@@ -162,10 +188,12 @@ argues, length and format, what you decided for them, what the review found and 
 what is left. Never mention scores, draft counts or rule ids. Versions are theirs to keep.
 
 The project was registered as a Pollinate work at the brief (§2); if it was not (no
-`work.json` in the project), run that `adopt` command now. Once `out/<slug>.mp4` exists the
+`work.json` in the project), run that `register.py` command now. Once `out/<slug>.mp4` exists the
 overlay lists it as done.
 
 ## Revision turns
+
+Read `director.md` § 14 (Revisions) first; a short film's path leaves it out until a revision turn.
 
 - First send a per-scene change plan ("S02: …; S04: …"), then change only those scenes.
 - "Polish" keeps narration and voice fixed and improves only the picture.
@@ -196,9 +224,9 @@ stays as it was; the new one is its own Pollinate work.
    Reused pages are copied byte for byte with the files they load; a reused scene with identical narration
    keeps its voice; changed narration is marked for re-voicing; the output lists new scenes to write and the
    old scenes the cut drops (check that list against what the person agreed to). `derive.json` records it.
-4. **Register** the new project, naming its origin:
+4. **Register** the new project, naming its origin (its title is the new storyboard's):
    ```
-   "$SWARM_BACKEND_BIN" py "${SWARM_WORKSPACE:-$HOME/.swarm-ai/SwarmWS}/.claude/skills/s_pollinate/scripts/work.py" adopt --dir "$P" --kind video --derived-from "$OLD"
+   "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/register.py" --project "$P" --derived-from "$OLD"
    ```
 5. **Voice, film data, carry:** `tts.py` (it re-voices changed and new lines and reuses the copied voices),
    `film.py` (it refuses a camera push above 1.05: an older `film.json` with more is lowered to 1.05), then `derive.py --carry --to "$P"`: a reused scene keeps its finished render when its picture

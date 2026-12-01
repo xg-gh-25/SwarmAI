@@ -303,7 +303,9 @@ These are measured after render; break them and the review will catch it.
   moves can use 60 fps.
 - The whole frame is never fully still for more than 2 s, except the end-card hold. Give
   every scene one thing that always moves: a slow push, a progress line, a counter, a
-  breathing drift.
+  breathing drift. "Moves" means as fast as a viewer sees (project-contract.md, measured by
+  `defects.py`): the film layer's default push does it for content out at the margins; a
+  small subject in the middle of the frame barely moves under a push.
 - Entrances and exits overlap. Never "all in place -> stop -> next batch".
 - The last motion of a scene settles 0.3 s before the scene ends.
 - Default easing: a strong ease-out with no bounce (GSAP `expo.out` / `power3.out`). Use an
@@ -361,6 +363,11 @@ stress falls ("What decides the answer's quality is retrieval" beats "Retrieval 
 quality of the answer"). Avoid words that sound like other words. When a technical term
 first appears, follow it at once with a plain-words line; keep one name for it all film.
 Read the narration aloud once; rewrite where you stumble.
+
+**Punctuation in Chinese text.** Narration (which the captions show), on-screen text and titles use full-width
+punctuation inside Chinese text: ，。？！：； never `,` `.` `?` `!` `:` `;` next to a Chinese character
+(「API 真的存在？」, not 「API 真的存在?」). Between Latin letters or digits the half-width form stays (3.5, 10:30).
+`check.py` warns on a half-width mark next to a CJK character.
 
 **Benefit over feature.** Translate each feature into what the viewer gets:
 

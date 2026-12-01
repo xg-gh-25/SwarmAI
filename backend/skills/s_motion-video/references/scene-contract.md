@@ -98,7 +98,8 @@ constant perceived speed). Every part is optional.
   picture does change when any duration does).
 - **In the scene:** `FL.setup(tl, opts)` right after creating the timeline, before the scene's own tweens.
   Per-scene `opts`: `mask` (another side or `false`), `vignette` (`false`, `true` or extra class names),
-  `plate` (`false` or `{class, drift}`), `push` (`false` or the end scale, default from `film.json`, 1.03),
+  `plate` (`false` or `{class, drift}`), `push` (`false`, `true` = the default slow push at the same speed in every scene, or the end scale; default
+  from `film.json`, `true`),
   `origin` (the push's transform origin, put it on the focus), `kicker: false`, `progress: false`
   (these two are switched on only in `film.json`). An unknown option is a page error.
   It returns the elements it made (`plate`, `mask`, `vignette`, `kicker`, `progress`, `camera`).
@@ -157,8 +158,9 @@ unmuted `<video>`, `.to(` / `.from(` calls, a missing `MV.register(`, missing ru
   the text far ahead of its words, move the words earlier in the narration instead.
 - Every move lasts at least 0.25 s (8 frames at 30 fps), per item in a stagger too.
 - The whole frame is never fully still for more than 2 s (except an end-card hold): keep one shot-long
-  slow push on `#camera` (the film layer's push from `FL.setup`, about 3–5 % over the scene) or another
-  slow drift. `defects.py` flags freezes from 2.5 s.
+  slow push on `#camera` (the film layer's default push from `FL.setup`, 1.03 over 6 s, at the same speed in every
+  scene) or another slow drift. `defects.py` flags 2.5 s in which nothing moves as fast as a viewer sees
+  (project-contract.md): a push moves content at the margins enough; a small subject at the centre needs its own drift.
 - `transition: "fade"` on a scene cross-fades its frozen last frame into the first 0.4 s of the NEXT scene.
   So: never fade a scene in or out yourself, and keep key text out of a scene's first 0.4 s when the
   previous scene fades into it.
@@ -186,6 +188,8 @@ These hold for every film, written by the director alone or by parallel sub-agen
 - **Source wording exact.** Terms, numbers and labels on screen are the ones in the storyboard `visual` and
   the person's material (`85`, `5×`, `≥3×`, `7×24` stay exactly so). Never invent a fact, number or label;
   an approximate number stays approximate. No author or presenter name unless the person asked for it.
+- **Full-width punctuation in Chinese text** (，。？！：；), never the half-width mark next to a Chinese character
+  (director.md § 12; `check.py` warns).
 - **Cue only declared cues.** `MV.cue(id)` / `FL.at(id, ...)` only with an id from the scene's `cues` in
   `storyboard.json`; each cue's `at` was matched once against the narration by `tts.py` (a repeated phrase
   needs `nth`), so the time is the occurrence the storyboard meant, never a first match. A cue you need that is
@@ -235,7 +239,7 @@ Then `render.py --project "$P" --scene S03` makes `build/S03.mp4` (skipped when 
 | `tts.py`: cue ... occurs 2 times / does not occur | `at` is not exactly in the narration, or repeats | copy the words exactly; a longer phrase or `"nth"` |
 | Element visible before its entrance, or missing later | two fromTo on one property without `immediateRender: false` | add it to the later tween |
 | One-frame pop (check: tween shorter than 0.25 s; defects: jumps) | duration < 0.25 s, `set` used as an entrance, CSS state change | fromTo with duration >= 0.25 s and easing |
-| Frozen stretch (defects: still) | everything landed, nothing drifts | the layer's push (`FL.setup`), plate drift, progress line |
+| Frozen stretch (defects: still) | everything landed, nothing drifts as fast as a viewer sees | the layer's default push (`film.json` `"push": true`, not an end scale on a long scene), plate drift, a drift of the subject itself |
 | "FL: scenes/film-data.js is stale" / "no film data" | durations changed (tts.py) or film.py never ran | `"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/film.py" --project "$P"` |
 | Flash on one frame | element hidden for one frame (overlapping tweens, display toggles) | one owner per property; tween opacity, not display |
 | Text jumps lines between frames | auto-wrapped CJK | `white-space: nowrap` + `<br>` |

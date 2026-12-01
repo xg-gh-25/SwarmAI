@@ -45,7 +45,8 @@ def test_docs_describe_layer_rules_brief_and_revision():
 
     ins = text("INSTRUCTIONS.md")
     assert "~/.swarm-ai/SwarmWS" not in ins
-    assert ins.count("${SWARM_WORKSPACE:-$HOME/.swarm-ai/SwarmWS}") >= 3
+    assert ins.count("${SWARM_WORKSPACE:-$HOME/.swarm-ai/SwarmWS}") >= 2
+    assert ".claude/skills" not in ins          # skills are not inside the workspace on every install (register.py)
     assert "film.py" in section(ins, "4. Voice first") and "FL.setup" in section(ins, "5. Sample scene")
     assert "scene-writer-brief.md" in section(ins, "6. All other scenes")
     rev = section(ins, "Revise or extend a film")

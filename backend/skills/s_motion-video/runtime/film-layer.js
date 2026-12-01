@@ -11,11 +11,15 @@
  *   vignette  edge darkening over the plate
  *   kicker    chapter number, chapter name and section title, top left, static
  *   progress  film-wide progress bar on the bottom edge with chapter marks; neighbours meet exactly
- *   push      shot-long camera push of #camera in log space (constant perceived speed)
+ *   push      shot-long camera push of #camera in log space (constant perceived speed); true (the default) pushes at
+ *             PUSH_RATE per second whatever the scene's length, a number is the camera scale at the scene end
  * opts (per scene, all optional): { plate: false | {class, drift}, mask: false | "left" | ..., vignette: false |
- *   true | "classes", kicker: false, progress: false, push: false | 1.02, origin: "50% 40%" }.
+ *   true | "classes", kicker: false, progress: false, push: false | true | 1.02, origin: "50% 40%" }.
  * push is at most PUSH_MAX (1.05, the same cap scripts/film.py enforces for film.json): a larger push can crop text
- * at the frame edge. check.py measures the safe area with the camera at rest, so the push never counts as layout.
+ * at the frame edge. The default (true) grows the scale by PUSH_RATE per second, the old 1.03 over a 6 s scene,
+ * capped at PUSH_MAX: content at the style's margins then moves at least as fast as a viewer sees motion (the speed
+ * scripts/defects.py's freeze check measures, PERCEIVED_SPEED) in every scene up to the 12 s scene cap, where an end
+ * scale would slow down as the scene gets longer (tests/test_freeze.py keeps the numbers agreeing). check.py measures the safe area with the camera at rest, so the push never counts as layout.
  * kicker and progress can only be switched off per scene: they need data that film.py writes only when they
  * are on in film.json.
  *
@@ -33,6 +37,7 @@
   var HOLD_CJK_PER_S = 4.5, HOLD_OTHER_PER_S = 15, HOLD_BASE_S = 1.5;
   // camera push cap (project-contract.md; the same number as film.py PUSH_MAX: tests keep them equal)
   var PUSH_MAX = 1.05, PUSH_MIN = 0.5;
+  var PUSH_RATE = Math.log(1.03) / 6;   // the default push (true): log-scale growth per second
   var CJK = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff66-\uff9f]/;
   function hold(text) {
     var cjk = 0, other = 0;
@@ -163,8 +168,9 @@
       tl.fromTo(fill, { scaleX: s.progress.from }, { scaleX: s.progress.to, duration: T, ease: "none" }, 0);
       H.progressFill = fill;
     }
-    if (opt.push && +opt.push !== 1) {   // log space: the same perceived speed from start to end
-      var z = { v: 0 }, zEnd = Math.log(+opt.push);
+    var pushEnd = opt.push === true ? Math.min(PUSH_MAX, Math.exp(PUSH_RATE * T)) : +opt.push;
+    if (opt.push && pushEnd !== 1) {   // log space: the same perceived speed from start to end
+      var z = { v: 0 }, zEnd = Math.log(pushEnd);
       gsap.set(cam, { scale: 1, transformOrigin: opt.origin || "50% 45%" });
       tl.fromTo(z, { v: 0 }, { v: zEnd, duration: T, ease: "none",
         onUpdate: function () { gsap.set(cam, { scale: Math.exp(z.v) }); } }, 0);

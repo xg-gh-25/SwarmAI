@@ -13,7 +13,8 @@ write the narration, storyboard it, record the voice, write every scene as an HT
 with a paused GSAP timeline, render it frame by frame, mix the sound, then measure and
 look at the cut before delivering it.
 
-Read `INSTRUCTIONS.md` before starting. It is the workflow; the craft lives in `references/`.
+Read `INSTRUCTIONS.md` before starting. It is the workflow; the craft lives in `references/`. A film under a
+minute reads only the sections `scripts/read.py` prints (INSTRUCTIONS.md, top), never the references whole.
 
 ## Requirements
 
@@ -62,4 +63,4 @@ SwarmAI feature; the person's own `~/.aws` profiles are never used for it), is t
 - [ ] `review/loudness.json`: about -14 LUFS, true peak ≤ -1 dBTP, no narration gap > 1.5 s
 - [ ] contact sheets read against `references/craft-rubric.md`; defects fixed; rubric mean ≥ 0.75 with no zero
 - [ ] `out/<slug>.mp4` plays, and its length matches the storyboard within one frame
-- [ ] the project is registered as a Pollinate work (`work.py adopt --kind video`, done at the brief)
+- [ ] the project is registered as a Pollinate work under its title (`scripts/register.py`, done at the brief)

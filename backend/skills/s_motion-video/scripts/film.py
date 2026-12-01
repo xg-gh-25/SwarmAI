@@ -46,7 +46,8 @@ DEFAULTS = {
     "vignette": False,     # false, true, or extra class names (e.g. "center")
     "kicker": False,       # chapter kicker: chapter number, chapter name, section title
     "progress": False,     # film-wide progress bar with chapter marks
-    "push": 1.03,          # camera scale at the scene end (shot-long, log space), at most PUSH_MAX; false = no push
+    "push": True,          # true = the default push (film-layer.js PUSH_RATE per second, at most PUSH_MAX at the
+                           # scene end); a number = the camera scale at the scene end, at most PUSH_MAX; false = none
     "origin": "50% 45%",   # camera transform origin
     "chapters": ["chapter-card"],   # shot types that open a chapter
     "skip": {"kicker": ["title-card", "chapter-card", "logo-endcard"],
@@ -161,9 +162,11 @@ def load_options(project):
     if opts["mask"] is not False and opts["mask"] not in MASKS:
         raise UsageError(f'film.json: "mask" is false or one of {", ".join(MASKS)}')
     push = opts["push"]
-    if push is not False and (not isinstance(push, (int, float)) or isinstance(push, bool) or not 0.5 <= push <= PUSH_MAX):
-        raise UsageError(f'film.json: "push" is false or the camera scale at the scene end (e.g. 1.03), at most {PUSH_MAX}: '
-                         f'a larger push can crop text at the frame edge (got {push!r}; an older film: lower it in film.json)')
+    if push is not False and push is not True and \
+            (not isinstance(push, (int, float)) or isinstance(push, bool) or not 0.5 <= push <= PUSH_MAX):
+        raise UsageError(f'film.json: "push" is true (the default: a slow push at the same speed in every scene), false, '
+                         f'or the camera scale at the scene end (e.g. 1.03), at most {PUSH_MAX}: a larger push can crop '
+                         f'text at the frame edge (got {push!r}; an older film: lower it in film.json)')
     if not isinstance(opts["origin"], str) or not re.fullmatch(r"[\w%. -]+", opts["origin"]):
         raise UsageError('film.json: "origin" is a CSS transform origin such as "50% 45%"')
     if not isinstance(opts["chapters"], list) or not all(isinstance(x, str) for x in opts["chapters"]):

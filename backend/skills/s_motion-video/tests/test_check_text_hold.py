@@ -4,7 +4,9 @@ estimated before any voice).
 Run: python3 -m pytest tests/test_check_text_hold.py -q   (from the skill directory)
 The browser tests need SwarmAI's pinned browser runtime (render.py's driver) and skip without it (MV_REQUIRE_BROWSER=1: fail instead)."""
 import json
+import math
 import os
+import re
 import sys
 
 import pytest
@@ -344,3 +346,154 @@ def test_browser_nested_block_text_is_not_counted_twice(pinned_browser, tmp_path
     got = {rv["el"]: rv for tw in res["tweens"] for rv in tw.get("reveals", [])}
     assert got["#wrap"]["at"] == 0.6 and got["#wrap"]["text"] == "Label"      # the key text is its own block
     assert got["#key"]["at"] == 2.4 and got["#key"]["text"] == KEY
+
+
+# ---------- length and advice that agree with the key text hold
+
+def sb_with(tmp_path, scenes, target=None, name="p"):
+    """a storyboard of (narration, cues) scenes before any voice; returns the project folder"""
+    proj = tmp_path / name
+    (proj / "audio" / "voice").mkdir(parents=True)
+    sb = base_storyboard(None)
+    sb["scenes"] = [{"id": f"S{i + 1:02d}", "title": "测试", "narration": n, "visual": "v", "shot_type": "statement",
+                     "duration": None, "transition": "cut", "cues": cues} for i, (n, cues) in enumerate(scenes)]
+    if target:
+        sb["target_seconds"] = target
+    (proj / "storyboard.json").write_text(json.dumps(sb, ensure_ascii=False), encoding="utf-8")
+    return proj
+
+
+def storyboard_report(proj):
+    check.main(["--project", str(proj), "--storyboard"])
+    return json.load(open(proj / "review" / "check-storyboard.json", encoding="utf-8"))
+
+
+LATE = "今天我们先看一下整体的情况和细节，然后再看每个团队的进展，最后才说达标率"
+LATE_CUE = [{"id": "rate", "at": "达标率", "show": KEY}]
+
+
+def plain_length(narration):
+    return max(check.speech_estimate(narration, "zh-CN") + check.VOICE_PAD, check.MIN_SCENE)
+
+
+CLOSE = "快不是目的，对才是。"                   # the key line on the first word of a short last scene
+CLOSE_CUE = [{"id": "end", "at": "快不是目的", "show": "对，才是目的"}]
+
+
+def test_storyboard_length_counts_the_hold_late_cues_need(tmp_path):
+    """a key line that nothing but more narration can hold: the length checked against the target is the one the
+    film has once it holds, not the narration as written"""
+    plain = plain_length(CLOSE)
+    proj = sb_with(tmp_path, [(CLOSE, CLOSE_CUE)], target=round(plain * 1.3, 1))     # as written: 23 % under
+    rep = storyboard_report(proj)
+    warn = [x["msg"] for x in rep["storyboard"] if x["where"] == "storyboard" and x["msg"].startswith("film length")
+            and x["level"] in ("warn", "fail")]
+    assert len(warn) == 1 and "narration that 1 scene(s) must get after a late cue" in warn[0], rep["storyboard"]
+    with_holds = float(re.search(r"film length ([\d.]+)s", warn[0]).group(1))
+    assert with_holds > 1.1 * plain * 1.3
+
+
+def test_every_scene_with_a_late_cue_is_checked_and_counted(tmp_path):
+    """three scenes, each with a key line only more narration can hold: all three are warned about and counted"""
+    plain = plain_length(CLOSE)
+    proj = sb_with(tmp_path, [(CLOSE, CLOSE_CUE)] * 3, target=round(3 * plain * 1.3, 1))
+    rep = storyboard_report(proj)
+    assert sorted(x["where"] for x in rep["storyboard"] if "cue 'end'" in x["msg"]) == ["S01", "S02", "S03"]
+    assert rep["cues"]["checked"] == 3 and rep["cues"]["late"] == 3
+    length = next(x["msg"] for x in rep["storyboard"] if x["msg"].startswith("film length"))
+    assert "that 3 scene(s) must get after a late cue" in length
+
+
+def test_length_free_fixes_are_not_counted(tmp_path):
+    """a late cue that can be named earlier, revealed before its words or shortened adds no length: no failure for a
+    film under its target, and the length if it were fixed with narration is only reported"""
+    narration = "云账单这个季度降了四成，我们靠的是三件事"
+    cues = [{"id": "three", "at": "三件事", "show": "三件事：规格、竞价、分层存储"}]
+    proj = sb_with(tmp_path, [(narration, cues)], target=6)
+    rep = storyboard_report(proj)
+    assert not [x for x in rep["storyboard"] if x["level"] == "fail"], rep["storyboard"]
+    assert not any(x["msg"].startswith(("film length", "narration estimate")) and x["level"] != "info"
+                   for x in rep["storyboard"])
+    assert any(x["level"] == "info" and "if every late cue is fixed by adding narration" in x["msg"]
+               for x in rep["storyboard"])
+    cue = next(x["msg"] for x in rep["storyboard"] if "cue 'three'" in x["msg"])
+    assert "counted in the film length" not in cue
+
+
+def test_following_the_advice_lands_on_the_estimate(tmp_path):
+    """add the narration the warning names after the cue: the cue then holds, and the film is as long as the
+    estimate said"""
+    plain = plain_length(CLOSE)
+    proj = sb_with(tmp_path, [(CLOSE, CLOSE_CUE)], target=round(plain * 1.3, 1))
+    rep = storyboard_report(proj)
+    cue = next(x["msg"] for x in rep["storyboard"] if "cue 'end'" in x["msg"])
+    assert "counted in the film length below" in cue
+    n = int(re.search(r"add about (\d+) characters of narration after it", cue).group(1))
+    before = float(re.search(r"film length ([\d.]+)s", next(
+        x["msg"] for x in rep["storyboard"] if x["msg"].startswith("film length"))).group(1))
+    fixed = sb_with(tmp_path, [(CLOSE + "好" * n, CLOSE_CUE)], target=round(plain * 1.3, 1), name="fixed")
+    rep2 = storyboard_report(fixed)
+    assert not any("cue 'end'" in x["msg"] for x in rep2["storyboard"]), rep2["storyboard"]
+    after = float(re.search(r"film length ([\d.]+)s", next(
+        x["msg"] for x in rep2["storyboard"] if x["msg"].startswith("film length"))).group(1))
+    assert after == before
+
+
+def test_cue_at_first_word_advice_is_possible(tmp_path):
+    """the cue already starts on the first word: the warning never says to name it earlier, and gives what can be
+    done, with numbers"""
+    narration = "快不是目的，对才是。"
+    proj = sb_with(tmp_path, [(narration, [{"id": "end", "at": "快不是目的", "show": "对，才是目的"}])], target=3)
+    rep = storyboard_report(proj)
+    msg = next(x["msg"] for x in rep["storyboard"] if "cue 'end'" in x["msg"])
+    assert "name it earlier:" not in msg and "naming it earlier cannot help (it already starts on the first word)" in msg
+    speech = check.speech_estimate(narration, "zh-CN")
+    need = check.required_hold("对，才是目的")[0]
+    n = math.ceil((check.CUE_LAND_S + need - check.VOICE_PAD - speech) * check.ZH_CHARS_PER_S - 1e-9)
+    grown = speech + n / check.ZH_CHARS_PER_S + check.VOICE_PAD
+    assert f"or add about {n} characters of narration after it ({n / 4.5:.1f}s): the scene grows to {grown:.2f}s" in msg
+    assert "the film to about" in msg and "(target 3s)" in msg
+
+
+def test_movable_cue_names_latest_start(tmp_path):
+    narration = "今天我们先看一下整体的情况，最后才说达标率"
+    proj = sb_with(tmp_path, [(narration, LATE_CUE)])
+    msg = next(x["msg"] for x in storyboard_report(proj)["storyboard"] if "cue 'rate'" in x["msg"])
+    d = round(plain_length(narration), 2)
+    latest = d - KEY_NEED - check.CUE_LAND_S
+    start = check.CUES.estimate({"narration": narration, "cues": LATE_CUE}, "zh-CN")["rate"]
+    k = math.ceil((start - latest) * 4.5 - 1e-9)
+    assert f"name it earlier: its words must start by {latest:.2f}s (now {start:.2f}s, about {k} characters earlier)" in msg
+    assert "cannot help" not in msg and "or add about" in msg
+
+
+def test_scene_hold_failure_gives_numbers():
+    items, add = collect()
+    check.text_hold_checks("S04", [reveal_tween(6.7)], 7.2, add)
+    msg = items[0]["msg"]
+    assert "say less" not in msg
+    assert f"reveal it by {7.2 - KEY_NEED:.2f}s" in msg and f"or add about {6.7 + KEY_NEED - 7.2:.1f}s of narration" in msg
+    items, add = collect()
+    check.text_hold_checks("S04", [reveal_tween(1.0)], 2.0, add)       # no reveal time holds it in a 2 s scene
+    assert "no reveal time in this scene holds it" in items[0]["msg"]
+
+
+# ---------- half-width punctuation inside Chinese text
+
+def test_halfwidth_punctuation_in_cjk_text_is_flagged(tmp_path):
+    marks = check.halfwidth_marks
+    assert marks("API 真的存在?") == [("?", "？")]
+    assert marks("先配音, 再画面: 然后...") == [(",", "，"), (":", "："), ("...", "……")]
+    assert marks("Claude Code, 再看") == [(",", "，")]
+    for clean in ("3.5 倍", "10:30 开会", "Hello, world.", "v2.0 版本", "真的存在？", "e.g. 例子".replace("e.g. ", "")):
+        assert marks(clean) == [], clean
+    proj = sb_with(tmp_path, [("API 真的存在?我们看 3.5 倍", [{"id": "q", "at": "API", "show": "API 真的存在?"}])])
+    sb = json.loads((proj / "storyboard.json").read_text(encoding="utf-8"))
+    sb["title"] = "AI:快不等于对"
+    (proj / "storyboard.json").write_text(json.dumps(sb, ensure_ascii=False), encoding="utf-8")
+    rep = storyboard_report(proj)
+    warns = [x for x in rep["storyboard"] if x["level"] == "warn" and "half-width" in x["msg"]]
+    assert {(x["where"], x["msg"][:x["msg"].index(": half-width")].rsplit(" '", 1)[0]) for x in warns} == \
+        {("S01", "narration"), ("S01", "cue 'q' show text"), ("storyboard", "title")}
+    assert all("write '？'" in x["msg"] for x in warns if x["where"] == "S01")
+    assert any("half-width ':'" in x["msg"] and "write '：'" in x["msg"] for x in warns if x["where"] == "storyboard")

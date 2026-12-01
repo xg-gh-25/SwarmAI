@@ -24,7 +24,8 @@ CUES = [{"id": "title", "at": "Cloud bill", "show": "Cloud bill -40%"}, {"id": "
 
 
 def template_project(tmp_path, edit=None, film_json=None):
-    """templates/scene.html as S01 of a 1920x1080 exec-brief film with the default push (1.03); `edit` changes the
+    """templates/scene.html as S01 of a 1920x1080 exec-brief film with the default push (true: 1.03 over 6 s, 1.035 at
+    this 7 s scene's end); `edit` changes the
     page text first"""
     p = str(tmp_path / "film")
     os.makedirs(os.path.join(p, "scenes"))
@@ -46,8 +47,8 @@ def outside(res):
 
 
 def test_browser_margin_layout_with_default_push_is_inside_safe_area(pinned_browser, tmp_path, capsys):
-    """the template's text sits at var(--eb-margin) = 120u; pushed to 1.03 at the scene end it would reach
-    960 + (120 - 960) * 1.03 = 94.8 px, left of the 96 px safe area. At rest it is inside: no warning."""
+    """the template's text sits at var(--eb-margin) = 120u; pushed to 1.035 at the scene end it would reach
+    960 + (120 - 960) * 1.035 = 90.6 px, left of the 96 px safe area. At rest it is inside: no warning."""
     p = template_project(tmp_path)
     res = R.preview_scenes(p, ["S01"], 1, probe=True, log=lambda m: None)["S01"]
     assert res["errors"] == [], res["errors"]
