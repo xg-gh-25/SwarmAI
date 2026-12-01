@@ -1,15 +1,20 @@
 /**
  * The run card's zones (design: Knowledge/Designs/2026-11-18-swarm-out-run-card-redesign-mockup.html),
  * drawn by RunOverlay in this order: where the run is (``DispatchHero``: the dispatch
- * track, a pipeline run's stage strip, then the funnel's gates), what its agent is doing
+ * track, a pipeline run's stage strip, then the funnel's gates and, once it landed, where
+ * its change stands after DELIVER: ship/ShipChip), what its agent is doing
  * (``NowLine``), what it was sent to do (``SentAs``) and what done looks like
  * (``DoneWhen``). Presentational: every value comes from the run as the backend gave it.
  *
  * The Hive's words (the now line) are its data: plain text, never markdown or a link.
  */
+import { lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SwarmOutRun } from '../../services/swarmOut';
 import { FunnelLine } from './funnel';
+
+// shown only on a landed run's card: kept out of the startup chunk
+const ShipChip = lazy(() => import('../ship/ShipChip').then((m) => ({ default: m.ShipChip })));
 import { ago, clock } from './runReview';
 import { acceptanceClauses } from './runCardRules';
 import { CHIP_COLOR, DISPATCH_STATIONS, dispatchTrack } from './track';
@@ -32,7 +37,7 @@ export function ZoneLabel({ children, aside }: { children: React.ReactNode; asid
 /** Where the run is: five stations, the passed ones checked, its own one marked in the
  *  colour of what it is (./track; an ended run: every station up to the one it ended at
  *  checked); a pipeline run names its stage in ON HIVE and shows its stages below; the
- *  funnel's gates (who, when, the commit) under it. */
+ *  funnel's gates (who, when, the commit) under it; a landed run's ship chip last. */
 export function DispatchHero({ r, now }: { r: SwarmOutRun; now: number }) {
   const { t } = useTranslation();
   const { at, kind } = dispatchTrack(r);
@@ -102,6 +107,15 @@ export function DispatchHero({ r, now }: { r: SwarmOutRun; now: number }) {
         </div>
       )}
       <FunnelLine r={r} />
+      {/* a landed run: where its change stands after DELIVER (pushed, CI, shipped) */}
+      {r.settle?.code === 'landed' && (
+        <div className="mt-2.5">
+          <Suspense fallback={null}>
+            <ShipChip owner={{ kind: 'dispatch', id: r.dispatch_id }} landed landedAt={r.settle.settled?.at ?? null}
+              repoNames={(r.repos ?? []).map((x) => x.name || x.dir.split(/[\\/]/).filter(Boolean).pop() || x.dir)} testid="swarm-out-card-ship" />
+          </Suspense>
+        </div>
+      )}
     </div>
   );
 }

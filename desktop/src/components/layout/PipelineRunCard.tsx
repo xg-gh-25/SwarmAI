@@ -8,7 +8,8 @@
  *   machine's checks (the run audit's dimensions, ✓ PASS / △ otherwise: they mark, they
  *   never hold a command);
  * - left, tabs (the overlays' shared Tabs): what came back (the REPORT and the landed
- *   commits as the chat's turn-card rows: a click opens the file in the Canvas; the report
+ *   commits as the chat's turn-card rows, with where the landed change stands after DELIVER
+ *   (ship/ShipChip): a click opens the file in the Canvas; the report
  *   rendered as the chat renders an answer), autonomy (each time a person stepped in, and
  *   the audit), process (each stage and its attempts), cost, lessons;
  * - right: the command panel. It renders the run's ``actions`` exactly as the backend
@@ -24,7 +25,7 @@
  *
  * Exports: PipelineRunCard, FeatureChecks (one repo's Feature Map checks)
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import MarkdownRenderer from '../common/MarkdownRenderer';
@@ -36,6 +37,9 @@ import { useDialogLayer } from '../../hooks/useLayer';
 import { typingIn } from '../swarm-out/runReview';
 import { TONE_VAR } from '../swarm-out/tone';
 import { tokenM } from './pipelineRows';
+
+// shown only on a landed run's card: kept out of the startup chunk (as in swarm-out/runCard)
+const ShipChip = lazy(() => import('../ship/ShipChip').then((m) => ({ default: m.ShipChip })));
 
 const muted = 'text-[var(--color-text-muted)]';
 const btn = 'btn-md btn-secondary disabled:opacity-50';
@@ -296,14 +300,24 @@ export function FeatureChecks({ fc }: { fc: FeatureCheckRepo }) {
   );
 }
 
+/** The run's change is on this machine's branch: it landed, or a person said it is. */
+function runLanded(s: PipelineRunView['summary']): boolean {
+  return (s.status === 'completed' && !s.notLanded) || s.landing === 'human_override' || !!s.landedAs;
+}
+
 function Deliverable({ view }: { view: PipelineRunView }) {
   const { t } = useTranslation();
   const d = view.detail;
   const landed = d.landedAs ? Object.entries(d.landedAs) : [];
+  const isLanded = runLanded(view.summary);
+  const repoNames = [...new Set([...d.commits.map((c) => c.repo), ...landed.map(([repo]) => repo)].filter(Boolean))];
   return (
     <div className="flex flex-col gap-4" data-testid="pipeline-card-deliverable">
       {(d.commits.length > 0 || landed.length > 0) && (
-        <ItemBox title={t('ui.PipelineOverlay.landedCommits')} testId="pipeline-card-commits">
+        <ItemBox title={t('ui.PipelineOverlay.landedCommits')} testId="pipeline-card-commits"
+          // where the landed change stands after DELIVER (pushed, CI, shipped)
+          tail={isLanded ? <Suspense fallback={null}><ShipChip owner={{ kind: 'run', id: d.id }} landed landedAt={view.summary.finishedAt}
+            repoNames={repoNames} testid="pipeline-card-ship" /></Suspense> : undefined}>
           {d.commits.map((c) => (
             <ItemRow key={`${c.repo}${c.sha}`} testId="pipeline-card-commit" badge={<span className={muted}>⎇</span>}
               name={c.sha.slice(0, 9)} folder={[c.repo, t('ui.PipelineOverlay.files', { count: c.files.length })].filter(Boolean).join(' · ')} />

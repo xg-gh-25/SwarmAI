@@ -2642,7 +2642,8 @@
       "aws_account": "Account",
       "template_drift": "Context file",
       "inbox": "Inbox",
-      "bot": "Bot"
+      "bot": "Bot",
+      "ship": "Ship"
     },
     "fillHint": "Add to the chat input",
     "sendNow": "Send now",
@@ -2687,7 +2688,8 @@
       "user_race": "Check the change",
       "writer_unknown": "Check the change"
     },
-    "notLanded": "Couldn't reach a chat tab: open one and try again."
+    "notLanded": "Couldn't reach a chat tab: open one and try again.",
+    "openShipConfirm": "Open to read and confirm"
   },
   "cogLevel": {
     "title": "Is Swarm needing you less",
@@ -6444,5 +6446,62 @@
   "swarmOutReturnMapped": {
     "baseMapped": "These commits built on {{from}}, which this machine's {{branch}} rewrote; they were replayed onto {{to}}, the commit that makes the same change. Review and land the replayed commits.",
     "baseDiffers": "The two bases differ in: {{files}}"
+  },
+  "ship": {
+    "question": "Push {{name}} automatically when a change lands?",
+    "yes": "Yes, ship automatically",
+    "notNow": "Not now",
+    "switch": "Ship automatically",
+    "offState": "Off: SwarmAI does not push it",
+    "noPassYet": "No push yet",
+    "lastPass": "{{outcome}} {{ago}}",
+    "notPushed_one": "{{count}} landing not pushed yet",
+    "notPushed_other": "{{count}} landings not pushed yet",
+    "agoNow": "just now",
+    "agoMin": "{{n}}m ago",
+    "agoHour": "{{n}}h ago",
+    "agoDay": "{{n}}d ago",
+    "outcome": {
+      "none": "Checked",
+      "off": "Off",
+      "nothing": "Nothing to push",
+      "up_to_date": "Up to date",
+      "pushed": "Pushed",
+      "held": "Held",
+      "settling": "Waiting for new landings to settle",
+      "ship_change": "Waiting for you to confirm new push rules",
+      "red": "Stopped: CI is red",
+      "scan_failed": "A scan stopped the push",
+      "push_failed": "The push failed",
+      "diverged": "Origin moved: the owners are merging",
+      "fetch_failed": "Could not fetch",
+      "no_remote_branch": "No branch on origin",
+      "no_branch": "No local branch",
+      "settings_invalid": "The [ship] settings are not valid"
+    },
+    "ciDefault": "CI: GitHub Actions",
+    "ciCommand": "CI: {{command}}",
+    "ciTitle": "CI reader command",
+    "ciPlaceholder": "Command that reads CI (empty: GitHub Actions)",
+    "save": "Save",
+    "cancel": "Cancel",
+    "scannersMissing": "SHIP holds every push until these scan programs are available: {{names}}.",
+    "scannersUnknown": "unknown",
+    "chip": {
+      "landed": "Landed",
+      "held": "Held",
+      "heldWhy": "Held: {{why}}",
+      "pushed": "Pushed {{sha}}",
+      "ci_running": "CI running",
+      "shipped": "CI green, shipped",
+      "ci_red": "CI red (owner is on it)"
+    },
+    "confirm": {
+      "title": "New push rules for {{name}}",
+      "openFile": "Open .swarmai/pipeline.toml",
+      "diff": "See the whole change:",
+      "button": "Confirm the new rules",
+      "done": "Confirmed. SHIP pushes it on its next pass."
+    }
   }
 }

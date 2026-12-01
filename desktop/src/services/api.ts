@@ -27,6 +27,14 @@ export function setRateLimitCallback(cb: RateLimitCallback | null): void {
 // 'application/json').
 const api = axios.create();
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** send the person's caller key on this read too (services/callerKey.ts): only for a
+     *  route that answers the person or an agent session and nobody else */
+    callerKeyOnRead?: boolean;
+  }
+}
+
 // Dynamic base URL — resolves via getApiBaseUrl():
 //   Desktop (Tauri):  http://localhost:{port}/api
 //   Hive (browser):   /api  (same-origin, Caddy reverse-proxies)
@@ -38,9 +46,10 @@ function fullUrl(config: InternalAxiosRequestConfig): string {
 
 api.interceptors.request.use((config) => {
   config.baseURL = `${getApiBaseUrl()}/api`;
-  // the person's caller key on writes to the daemon (services/callerKey.ts)
+  // the person's caller key on writes to the daemon, and on a read that asks for it
+  // (services/callerKey.ts)
   const url = fullUrl(config);
-  for (const [name, value] of Object.entries(callerKeyHeader(config.method, url))) {
+  for (const [name, value] of Object.entries(callerKeyHeader(config.method, url, config.callerKeyOnRead === true))) {
     config.headers[name] = value;
   }
   return config;

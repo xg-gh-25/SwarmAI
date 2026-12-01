@@ -10,7 +10,10 @@
  *
  * GETs carry no key: the header is not CORS-safelisted and the webview is cross-origin to
  * the daemon, so a key on a GET would add a preflight to every poll and read. Browser
- * sub-resource loads (`<img>`, `<iframe>`, `<video>`) are GETs too.
+ * sub-resource loads (`<img>`, `<iframe>`, `<video>`) are GETs too. A read whose route
+ * answers only the person or an agent session asks for the key itself: the axios request
+ * option `callerKeyOnRead` (api.ts) passes `read` here. Only the ship loop's two status
+ * reads do (`services/ship.ts`); they are read when a card opens, never polled.
  *
  * The daemon makes a new key each time it starts; the shell claims it again and sends
  * `caller-key-changed`, and this module fetches it again. Off the desktop (a Hive in a
@@ -75,10 +78,11 @@ export function isUnsafeMethod(method: string | undefined): boolean {
   return UNSAFE_METHODS.has((method || 'GET').toUpperCase());
 }
 
-/** ``{X-Swarm-Caller-Key: key}`` for a state-changing request to the daemon, else ``{}``. */
-export function callerKeyHeader(method: string | undefined, url: string): Record<string, string> {
+/** ``{X-Swarm-Caller-Key: key}`` for a state-changing request to the daemon, or for a read
+ *  that asks for it (``read``: a route that answers only the person), else ``{}``. */
+export function callerKeyHeader(method: string | undefined, url: string, read = false): Record<string, string> {
   if (!callerKey) return {};
-  if (!isUnsafeMethod(method)) return {};
+  if (!isUnsafeMethod(method) && !read) return {};
   return isDaemonUrl(url) ? { [CALLER_KEY_HEADER]: callerKey } : {};
 }
 

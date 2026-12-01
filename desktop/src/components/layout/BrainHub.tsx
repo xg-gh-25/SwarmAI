@@ -66,6 +66,7 @@ import { buildResumeSetupPrompt } from '../../utils/newBrainDispatch';
 import { takeOverlayTarget } from '../../utils/overlayTarget';
 import { copyToClipboard } from '../../utils/clipboard';
 import { BackToHubButton } from './BackToHubButton';
+import { RepoShip } from '../ship/RepoShip';
 
 // ── Root — MASTER→DETAIL nav model ──────────────────────────────────────────────
 //
@@ -831,6 +832,9 @@ function BrainBrowse(
 // The decision: "should this Brain keep reading this checkout of mine?" A repository
 // declared on this machine is read at once; this card says which ones, who declared
 // them, and lets the person take one back. Nothing renders when the Brain has none.
+// A repository bound for pushing also carries the person's ship decision under its row
+// (components/ship/RepoShip: the one-time question, then the switch; design
+// 2026-12-01-ship-loop §5.1).
 
 /** Who declared a local repository, as an i18n key. */
 const ROOT_SOURCE: Record<string, string> = {
@@ -893,6 +897,8 @@ function LocalRootsCard({ name }: { name: string }) {
           <div className="text-meta text-[var(--color-text-muted)] mt-0.5">
             {t('ui.BrainHub.rootNote', { source: t(ROOT_SOURCE[r.source ?? ''] ?? 'ui.BrainHub.rootFromMachine') })}
           </div>
+          {/* a repository bound for pushing: the person's ship switch (nothing otherwise) */}
+          <RepoShip path={r.path} />
         </div>
       ))}
       {error && <div className="text-meta text-[var(--color-status-warning)] mt-1">{error}</div>}
