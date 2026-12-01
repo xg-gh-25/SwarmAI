@@ -36,13 +36,20 @@ a pass applies them (no model decides any of them):
   concluded CI record in the ledger is red, a prefix ships only if one of its landings is
   recorded as a fix of that red (``swarm_out ship fixed``, core/ship_ci, which writes
   ``fix_for``) or reverts a commit in the red
-  stretch (git's own ``This reverts commit <sha>`` line). The landings below and above
+  stretch (git's own ``This reverts commit <sha>`` line). That line is text any commit
+  carries, so a revert counts as a fix at most ``ship_ci.MAX_FIX_ROUNDS`` times per reverted
+  landing (its ``revert`` counter, counted once per revert landing, which is then recorded
+  in ``fix_for``); beyond that it does not lift the line. The landings below and above
   the fix ship with it.
 - **Floor 3, exposure scans.** The repo's ``[ship] scans`` (as committed at origin;
-  ``{origin}`` is the origin tip) run in a throwaway ``git clone --shared`` detached at the
+  ``{origin}`` is the origin tip, ``{tip}`` the prefix tip and ``{range}``
+  ``<origin>..<tip>``, so a scan can read every commit of what is pushed, its messages and
+  authors, not only the tip's tree) run in a throwaway ``git clone --shared`` detached at the
   prefix tip (the person's checkout gets no write), with ci_reader's allowlisted
-  environment, ``HOME`` set to the throwaway directory, ``PYTHONSAFEPATH`` (Python never
-  imports a module from the scanned tree) and no shell. **Which program runs**
+  environment, ``HOME`` set to the throwaway directory, ``SWARM_DATA_DIR`` the SwarmAI data
+  directory (where the person keeps what must not be in the repository, such as a list of
+  internal names a scan reads), ``PYTHONSAFEPATH`` (Python never imports a module from the
+  scanned tree) and no shell. **Which program runs**
   (``_scan_program``): a repository whose scans need more than the backend carries
   declares its own environment, ``[ship] scan_path`` (directories of the person's
   checkout, never of the scanned tree, such as ``backend/.venv/bin``): a scan's program is
@@ -63,15 +70,24 @@ a pass applies them (no model decides any of them):
   for the owner, never a push: a binary search finds the first landing whose range fails,
   it is held (``by="scan"``, the exit code and the log file as the why, the log paths as
   ``hold.facts``, which part C's wake reads) and the passing
-  landings below it may ship. Results are cached in the ledger (``ship_scans``) by tip,
-  origin and scans, so a failing tip is not scanned again every pass; a scan that could
-  not run (no tree, a timeout, no program) is not cached and runs again next pass. Known
+  landings below it may ship. Results are kept in the daemon's memory (``_RESULTS``) by
+  repository, tip, origin and scans, so a tip is not scanned again every pass; a result is
+  reused for ``RESCAN_S`` and never by ``ship now`` (a scan may read what is not in the
+  tree: the person's own list, the scan environment); a scan that could not run (no tree,
+  a timeout, no program) is not kept and runs again next pass. The ledger records the results
+  (``ship_scans``) but is never read back to decide: a session can write that file, and a
+  forged passing result must not skip a scan. Known
   limit of ``scan_path``: the environment is the person's checkout's, which a session on
   this machine can also write to (the gate guards against accidents, not a hostile agent). Known
   limits: there is no OS sandbox around a scan, so a repo whose scan executes the tree's
   own code (``make lint``) runs landing code with the daemon's rights, as CI would, unless
-  it lists those files in ``guarded``; and, as for CI, a scan reads the tip's tree and the
-  range's net diff, so a secret added and removed again inside the range is not seen.
+  it lists those files in ``guarded``; and a scan that reads only the tip's tree or the
+  range's net diff (``{origin}``) does not see a secret added and removed again inside the
+  range: a repository checks history with a ``{range}`` scan.
+- **The grant** (``granted``: ``ship_policy.grants_push``) is read before the lock and
+  again right before the push, inside it: a pass that waited for the lock, fetched and
+  scanned for minutes pushes nothing once the person turned the grant off. It covers only
+  the checkout and branch it was given for, never a binding moved elsewhere.
 - **Floor 1, the push.** ``git push origin <sha>:refs/heads/<b>`` (``push_argv``: no
   ``--force``, ``-f``, ``+``, ``--mirror``, ``--delete``), with the person's own git
   config and hooks (no ``core.hooksPath`` override: the ``pre-push`` hook runs), then
@@ -88,7 +104,7 @@ Public: ``ship_pass``, ``granted``, ``ship_now``, ``status``, ``owner_hold``,
 ``owner_release``, ``mark_fix``, ``confirm_settings``, ``set_grant``, ``set_ci_command``,
 ``scanners``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
 ``ship_table_digest``, ``push_rules_digest``, ``guarded_paths``, ``SETTLE_S``,
-``SCANNERS_TTL_S``, ``ShipError``.
+``SCANNERS_TTL_S``, ``RESCAN_S``, ``ShipError``.
 """
 from __future__ import annotations
 
@@ -102,8 +118,10 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unicodedata
+from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Iterator, Optional
@@ -137,9 +155,13 @@ class ShipError(Exception):
     that is not the caller's to release); the message is safe to show."""
 
 
-def granted(repo: "str | Path") -> bool:
-    """The person's grant for *repo* is ``auto`` (core/ship_policy)."""
-    return ship_policy.ship_grant(repo) == "auto"
+def granted(repo: "str | Path", branch: Optional[str] = None) -> bool:
+    """The person's grant for *repo* is ``auto`` (core/ship_policy); with *branch*, it was
+    given for this checkout and this branch (``ship_policy.grants_push``), the check a pass
+    makes before it fetches and again before it pushes."""
+    if branch is None:
+        return ship_policy.ship_grant(repo) == "auto"
+    return ship_policy.grants_push(repo, branch)
 
 
 # ── git ─────────────────────────────────────────────────────────────────────
@@ -370,12 +392,32 @@ def _stretch(repo: Path, red: str, green: Optional[str]) -> "set[str]":
     return set(ship_ledger._git(repo, *args, "--")[1].split())
 
 
-def _is_fix(repo: Path, lg: dict, stretch: "set[str]") -> bool:
+def _is_fix(repo: Path, lg: dict, stretch: "set[str]", red: Optional[str] = None,
+            led: Optional[dict] = None) -> bool:
+    """Whether *lg* is a fix of the red on *red*: recorded as one (``fix_for``), or its
+    message reverts a commit of the *stretch*. That route is text any commit carries, so
+    it is bounded like a fix round: it counts once on each landing of the ledger *led*
+    whose commits it reverts (their ``revert`` counter, at most ``ship_ci.MAX_FIX_ROUNDS``)
+    and is then recorded in ``fix_for``. Beyond the limit, or when no landing holds the
+    reverted commit, it is not a fix. Called under the pass's lock."""
     if any(s in stretch for s in lg.get("fix_for") or ()):
         return True
     rc, out = ship_ledger._git(repo, "log", "--format=%B", f"{lg['onto']}..{lg['new']}", "--",
                                ok=(0, 128))
-    return rc == 0 and any(m in stretch for m in _REVERTS.findall(out))
+    reverted = {m for m in _REVERTS.findall(out) if m in stretch} if rc == 0 else set()
+    if not reverted or red is None or led is None:
+        return False
+    from core.ship_ci import MAX_FIX_ROUNDS
+    targets = [x for x in led.get("landings") or ()
+               if x.get("id") != lg.get("id") and reverted & set(x.get("shas") or ())]
+    if not targets or any(int((x.get("counts") or {}).get("revert") or 0) >= MAX_FIX_ROUNDS
+                          for x in targets):
+        return False
+    for x in targets:
+        x.setdefault("counts", {})["revert"] = ship_ledger.count(repo, x["id"], "revert", 1)
+    ship_ledger.mark_fix(repo, lg["id"], red)
+    lg.setdefault("fix_for", []).append(red)
+    return True
 
 
 # ── floor 3: the scans ──────────────────────────────────────────────────────
@@ -577,13 +619,22 @@ def _missing_programs(repo: Path, scans: "tuple[str, ...]", scan_path: "tuple[st
     return out
 
 
-def _scan_argv(command: str, origin: str, *, repo: Optional[Path] = None,
-               scan_path: "tuple[str, ...]" = ()) -> "list[str]":
-    """The argv of the scan *command* (``{origin}`` replaced), its program resolved as
+def _scan_argv(command: str, origin: str, *, tip: Optional[str] = None,
+               repo: Optional[Path] = None, scan_path: "tuple[str, ...]" = ()) -> "list[str]":
+    """The argv of the scan *command* (``{origin}`` replaced, and with *tip* ``{tip}`` and
+    ``{range}``, which is ``<origin>..<tip>``), its program resolved as
     ``_scan_program`` does: the repository's ``scan_path`` first, ``python`` the backend's
     own interpreter when there is none. A program that cannot be found is left as written
     (the caller checked ``_missing_programs`` first)."""
-    argv = [t.replace("{origin}", origin) for t in shlex.split(command)]
+    fill = {"{origin}": origin}
+    if tip is not None:
+        fill.update({"{tip}": tip, "{range}": f"{origin}..{tip}"})
+
+    def filled(word: str) -> str:
+        for k, v in fill.items():
+            word = word.replace(k, v)
+        return word
+    argv = [filled(t) for t in shlex.split(command)]
     if not argv:
         return argv
     if scan_path and repo is not None and "/" not in argv[0] and os.sep not in argv[0]:
@@ -602,13 +653,15 @@ def _scan_argv(command: str, origin: str, *, repo: Optional[Path] = None,
 def _scan_env(base: Path, *, repo: Optional[Path] = None,
               scan_path: "tuple[str, ...]" = ()) -> dict:
     """ci_reader's allowlisted environment (no token or key of the daemon), with HOME the
-    throwaway directory, Python told never to import from the scanned tree, and the
-    repository's ``scan_path`` directories first on PATH (what the scan itself starts
-    finds the repository's environment, as in its CI)."""
+    throwaway directory, ``SWARM_DATA_DIR`` the SwarmAI data directory (a scan reads the
+    person's own settings there, never from the repository), Python told never to import
+    from the scanned tree, and the repository's ``scan_path`` directories first on PATH
+    (what the scan itself starts finds the repository's environment, as in its CI)."""
+    from config import get_app_data_dir
     from core import ci_reader
     env = ci_reader._command_env()
     env.update(HOME=str(base), PYTHONSAFEPATH="1", PYTHONNOUSERSITE="1",
-               PYTHONDONTWRITEBYTECODE="1")
+               PYTHONDONTWRITEBYTECODE="1", SWARM_DATA_DIR=str(get_app_data_dir()))
     dirs = _scan_dirs(repo, scan_path)
     if dirs:
         env["PATH"] = os.pathsep.join(dirs + ([env["PATH"]] if env.get("PATH") else []))
@@ -643,6 +696,38 @@ def _scan_key(tip: str, origin: str, scans: "tuple[str, ...]") -> str:
     return hashlib.sha256(json.dumps([tip, origin, list(scans)]).encode()).hexdigest()[:32]
 
 
+#: how long a scan result is reused before the scans run again. A scan may read what is
+#: not in the tree (the person's own list under SWARM_DATA_DIR, the scan_path environment),
+#: so a result is not forever: a term the person adds, or a fixed environment, is seen
+#: within this time, and at once by ``ship now``, which never reuses a result.
+RESCAN_S = 600.0
+#: the scan results this process computed: (repo key, scan key) -> (monotonic time, result).
+#: Only this process writes it: no file a session can write decides what a scan said.
+_RESULTS: "OrderedDict[tuple[str, str], tuple[float, dict]]" = OrderedDict()
+_RESULTS_MAX = 500
+_RESULTS_LOCK = threading.Lock()
+
+
+def _known(repo_key: str, key: str, explicit: bool) -> Optional[dict]:
+    """A result this process computed for *key* in the last ``RESCAN_S``; never for an
+    *explicit* ``ship now``."""
+    if explicit:
+        return None
+    with _RESULTS_LOCK:
+        hit = _RESULTS.get((repo_key, key))
+    if hit is None or time.monotonic() - hit[0] >= RESCAN_S:
+        return None
+    return hit[1]
+
+
+def _remember(repo_key: str, key: str, r: dict) -> None:
+    with _RESULTS_LOCK:
+        _RESULTS[(repo_key, key)] = (time.monotonic(), r)
+        _RESULTS.move_to_end((repo_key, key))
+        while len(_RESULTS) > _RESULTS_MAX:
+            _RESULTS.popitem(last=False)
+
+
 def _run_scans(repo: Path, tip: str, origin: str, scans: "tuple[str, ...]", key: str,
                scan_path: "tuple[str, ...]" = ()) -> dict:
     """Run every scan on the range ``origin..tip``; ``{ok, exits: [{scan, exit, log,
@@ -667,7 +752,8 @@ def _run_scans(repo: Path, tip: str, origin: str, scans: "tuple[str, ...]", key:
             rc: Optional[int]
             try:
                 with open(log, "wb") as fh:
-                    p = ci_reader._bounded(_scan_argv(command, origin, repo=repo, scan_path=scan_path),
+                    p = ci_reader._bounded(_scan_argv(command, origin, tip=tip, repo=repo,
+                                                      scan_path=scan_path),
                                            timeout=SCAN_TIMEOUT_S, env=env, cwd=str(tree), stdout=fh)
                     fh.write(p.stderr or b"")
                 rc = p.returncode
@@ -710,7 +796,9 @@ def _scan_why(r: dict, origin: str, tip: str, scan_path: "tuple[str, ...]" = (),
         return (f"an exposure scan could not run on {origin[:12]}..{tip[:12]}: " + "; ".join(parts)
                 + ". It runs again on the next pass; this hold goes when the scan passes.")
     return (f"exposure scan failed on {origin[:12]}..{tip[:12]}: " + "; ".join(parts)
-            + ". Remove the finding in a new landing; this hold goes when the scan passes.")
+            + ". The scan's output says what it found and how it is cleared (a scan that reads "
+            "every commit of the range is not cleared by a later landing); this hold goes "
+            "when the scan passes.")
 
 
 def _scan_facts(r: dict, origin: str, tip: str, scan_path: "tuple[str, ...]" = (),
@@ -803,13 +891,16 @@ def ship_pass(repo: "str | Path", branch: str, *, caller_session: Optional[str] 
     real = Path(os.path.realpath(str(repo)))
     ship_ledger._check_branch(branch)
     now = time.time() if now is None else now
-    if not granted(real):
+    if not granted(real, branch):
         facts = _base(real, branch, now)
-        facts.update(outcome="off", why="pushes are not automatic here: the person's ship "
-                                         "grant for this repository is off")
+        facts.update(outcome="off", why=_OFF_WHY)
         return facts
     with ship_ledger.repo_lock(real):
         return _pass_locked(real, branch, caller_session, now, explicit)
+
+
+_OFF_WHY = ("pushes are not automatic here: the person's ship grant for this repository's "
+            "checkout and branch is off")
 
 
 def _tips(repo: Path, origin: str, local: str) -> "set[str]":
@@ -933,7 +1024,7 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
     stretch = _stretch(real, *line) if line else set()
 
     def carries_fix(lgs: "list[dict]") -> bool:
-        return any(_is_fix(real, lg, stretch) for lg in lgs)
+        return any(_is_fix(real, lg, stretch, line[0], led) for lg in lgs)
 
     if line and not carries_fix(prefix):
         facts["why"] = (f"the line is red on {line[0][:12]}: only a fix or a revert of it "
@@ -942,7 +1033,7 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
     # floor 3: the exposure scans on the range
     if settings.scans:
         prefix, failed, new_scans, missing = _scan(real, led, prefix, origin, settings.scans, tips,
-                                                   settings.scan_path)
+                                                   settings.scan_path, explicit)
         if missing:
             facts["missing"] = missing
             stopped("scan_failed", failed, f"landing {failed['id']} waits: a scan program is "
@@ -964,6 +1055,11 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
                         "changed since; not tried again until the branch or origin moves, or "
                         "`ship now` asks")
         return finish("push_failed")
+    # the grant again, right before the push: the person may have turned it off while this
+    # pass waited for the lock, fetched or scanned
+    if not granted(real, branch):
+        facts.update(attempted=None, why=_OFF_WHY)
+        return finish("off")
     rc, _err = _run(real, push_argv(sha, branch), PUSH_TIMEOUT_S)
     if rc != 0:
         facts["why"] = "git push " + ("timed out" if rc is None else
@@ -982,14 +1078,15 @@ def _release(repo: Path, landings: "list[dict]", by: str) -> None:
 
 
 def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
-          scans: "tuple[str, ...]", tips: "set[str]", scan_path: "tuple[str, ...]" = ()
-          ) -> "tuple[list[dict], Optional[dict], dict, list[str]]":
+          scans: "tuple[str, ...]", tips: "set[str]", scan_path: "tuple[str, ...]" = (),
+          explicit: bool = False) -> "tuple[list[dict], Optional[dict], dict, list[str]]":
     """(the part of *prefix* whose range passes every scan, the landing held for a
     failure or None, the new scan results, the scan programs missing here). A program
     that cannot start is no landing's doing: the first push tip is held for it at once
     (``program missing``), no clone is made and nothing ships. Otherwise a binary search
     over the push tips for the first landing whose range fails; ranges ending at the tips
-    below it passed."""
+    below it passed. Earlier results come from this process only (``_known``), never from
+    the ledger's ``ship_scans``, which a session can write."""
     at = [i for i, lg in enumerate(prefix) if lg["new"] in tips]
     missing = _missing_programs(repo, scans, scan_path)
     if missing:
@@ -998,17 +1095,18 @@ def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
                          facts={"origin": origin, "tip": first["new"], "missing": missing,
                                 "looked": _looked(missing, scan_path, repo), "logs": []})
         return [], first, {}, missing
-    cache = dict(led.get("ship_scans") or {})
     new: dict = {}
+    rkey = ship_ledger.repo_key(repo)
 
     def result(k: int) -> dict:
         tip = prefix[at[k]]["new"]
         key = _scan_key(tip, origin, scans)
-        r = new.get(key) or cache.get(key)
-        if not isinstance(r, dict) or "ok" not in r:
+        r = new.get(key) or _known(rkey, key, explicit)
+        if r is None:
             r = _run_scans(repo, tip, origin, scans, key, scan_path)
             if all(e.get("exit") is not None for e in r["exits"]):
-                new[key] = r              # a scan that could not run is not cached
+                new[key] = r              # a scan that could not run is not kept
+                _remember(rkey, key, r)
         return r
 
     last = len(at) - 1
@@ -1216,6 +1314,7 @@ def status(repo_hint: "str | Path") -> dict:
              "commits": len(lg.get("shas") or ()), "fix_for": lg.get("fix_for") or [],
              "counts": lg.get("counts") or {}}
             for lg in mine if lg.get("new") in held]
-    return {"repo": str(real), "branch": branch, "ship": ship_policy.ship_grant(real),
+    ship = "auto" if granted(real, branch) else "off"   # what a pass would act on
+    return {"repo": str(real), "branch": branch, "ship": ship,
             "ci_command": ship_policy.ci_command(real), "scanners": scanners(real, branch),
             "last_pass": (led.get("ship") or {}).get(branch), "unshipped": rows}

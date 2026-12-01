@@ -73,6 +73,7 @@ def _iso(tmp_path, monkeypatch):
             raise swarm_out.SwarmOutError(f"no dispatch {dispatch_id!r}")
         return rows[dispatch_id]
     monkeypatch.setattr(swarm_out, "_log_row_of", row_of)
+    getattr(ship_engine, "_RESULTS", {}).clear()        # scan results this process computed
 
 
 @pytest.fixture()
@@ -468,7 +469,11 @@ def test_swarmai_declares_its_own_scans():
     data = tomllib.loads((root / ".swarmai" / "pipeline.toml").read_text())
     scans = ship_settings_of(data)[0].scans
     assert scans == ("python scripts/security_scan.py",
+                     "python scripts/ship_range_scan.py secrets {range}",
+                     "python scripts/ship_range_scan.py terms --require-terms-file {range}",
                      "python scripts/lint_terms.py --diff {origin}")
+    guarded = ship_settings_of(data)[0].guarded
+    assert ".swarmai/range-scan-allowlist.txt" in guarded        # a false positive waits for the person
     assert ship_settings_of({})[0].scans == ()                      # every other repo: none
 
 
@@ -914,3 +919,177 @@ def test_status_lists_only_landings_the_branch_still_holds(repo):
     rows = ship_engine.status(repo)["unshipped"]
     assert [r["new"] for r in rows] == [kept]
 
+
+
+# ── the pushed range is clean of secrets and internal terms (review of the ship loop) ──
+
+_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+_AWS_KEY = "AKIA" + "Q3VZ7K2M9P4T6W8X"          # assembled: this file carries no key
+
+
+def test_scan_argv_fills_range_and_tip():
+    o, t = "a" * 40, "b" * 40
+    argv = ship_engine._scan_argv("check --base {origin} {range} --tip {tip}", o, tip=t)
+    assert argv == ["check", "--base", o, f"{o}..{t}", "--tip", t]
+
+
+def test_the_scan_env_carries_the_data_dir(tmp_path):
+    import config
+    env = ship_engine._scan_env(tmp_path)
+    assert env["SWARM_DATA_DIR"] == str(config.get_app_data_dir())
+    assert env["HOME"] == str(tmp_path)
+
+
+def _with_range_scans(repo, scans):
+    (repo / "scripts").mkdir(exist_ok=True)
+    for name in ("ship_range_scan.py", "security_scan.py"):
+        (repo / "scripts" / name).write_text((_SCRIPTS / name).read_text())
+    _publish_settings(repo, "[ship]\nscans = [" + ", ".join(f'"{s}"' for s in scans) + "]\n")
+
+
+def test_a_secret_added_and_removed_inside_the_range_is_held(repo):
+    _with_range_scans(repo, ["python scripts/ship_range_scan.py secrets {range}"])
+    _grant(repo)
+    before = _origin(repo)
+    leak = _land(repo, "leak", files={"desktop/src/k.ts": f'const awsKey = "{_AWS_KEY}";\n'})
+    _land(repo, "unleak", files={"desktop/src/k.ts": None})
+    out = _pass(repo)
+    assert out["outcome"] == "scan_failed" and out["pushed"] is None and _origin(repo) == before
+    held = _landing(repo, leak)
+    assert held["hold"]["by"] == "scan" and "exited 1" in held["hold"]["why"]
+
+
+def test_a_missing_terms_file_holds_the_push(repo):
+    import config
+    _with_range_scans(repo, ["python scripts/ship_range_scan.py terms --require-terms-file {range}"])
+    _grant(repo)
+    before = _origin(repo)
+    tip = _land(repo, "x")
+    out = _pass(repo)
+    assert out["outcome"] == "scan_failed" and _origin(repo) == before
+    assert "exited 2" in _landing(repo, tip)["hold"]["why"]
+    (Path(config.get_app_data_dir()) / "internal-terms.txt").write_text("# none yet\n")
+    assert _pass(repo)["outcome"] == "scan_failed"           # the failure is reused a while
+    out = ship_engine.ship_now(PERSON, repo)                 # ship now scans again
+    assert out["outcome"] == "pushed" and _origin(repo) == tip
+
+
+def test_grant_turned_off_during_the_scans_stops_the_push(repo, monkeypatch):
+    _with_scans(repo)
+    _grant(repo)
+    before = _origin(repo)
+    _land(repo, "clean")
+    real = ship_engine._run_scans
+
+    def scans_then_off(*a, **k):
+        r = real(*a, **k)
+        _grant(repo, "off")                  # the person turns it off while the scan runs
+        return r
+    monkeypatch.setattr(ship_engine, "_run_scans", scans_then_off)
+    out = _pass(repo)
+    assert out["outcome"] == "off" and out["pushed"] is None
+    assert _origin(repo) == before and ship_ledger.load(repo)["pushes"] == []
+
+
+def test_a_forged_passing_cache_entry_does_not_skip_the_scans(repo):
+    import json as _json
+    _with_scans(repo)
+    _grant(repo)
+    before = _origin(repo)
+    tip = _land(repo, "leak", files={"LEAK": "secret\n"})
+    ship_ledger.refresh(repo, "main")
+    settings_scans = ("python check.py",)
+    key = ship_engine._scan_key(tip, before, settings_scans)
+    path = ship_ledger.ledger_path(repo)
+    led = _json.loads(path.read_text())
+    led["ship_scans"] = {key: {"ok": True, "exits": [], "at": int(time.time())}}   # a session's write
+    path.write_text(_json.dumps(led))
+    out = _pass(repo)
+    assert out["outcome"] == "scan_failed" and out["pushed"] is None and _origin(repo) == before
+
+
+def test_a_scan_result_is_reused_within_the_process(repo, monkeypatch):
+    import json as _json
+    _with_scans(repo)
+    _grant(repo)
+    _land(repo, "leak", files={"LEAK": "secret\n"})
+    calls = []
+    real = ship_engine._run_scans
+    monkeypatch.setattr(ship_engine, "_run_scans", lambda *a, **k: (calls.append(a[1]), real(*a, **k))[1])
+    assert _pass(repo)["outcome"] == "scan_failed" and len(calls) == 1
+    path = ship_ledger.ledger_path(repo)
+    led = _json.loads(path.read_text())
+    led.pop("ship_scans", None)                # what the file holds is not what decides
+    path.write_text(_json.dumps(led))
+    assert _pass(repo)["outcome"] == "scan_failed" and len(calls) == 1
+    # ship now never reuses a result, and a result is reused for RESCAN_S only: a scan may
+    # read what is not in the tree (the person's own list)
+    assert ship_engine.ship_now(PERSON, repo)["outcome"] == "scan_failed" and len(calls) == 2
+    monkeypatch.setattr(ship_engine, "RESCAN_S", 0.0)
+    assert _pass(repo)["outcome"] == "scan_failed" and len(calls) == 3
+
+
+def test_a_grant_covers_only_its_branch_and_checkout(repo, tmp_path, monkeypatch):
+    # a URL origin (a local path's key is per checkout): every checkout of it shares the key
+    url = "https://git.example/acme/widget.git"
+    _g(repo, "remote", "set-url", "origin", url)
+    _g(repo, "config", f"url.{tmp_path / 'origin.git'}.insteadOf", url)
+    _grant(repo)                               # given for this checkout's main
+    calls = []
+    real = ship_engine._run
+    monkeypatch.setattr(ship_engine, "_run", lambda *a, **k: (calls.append(a[1]), real(*a, **k))[1])
+    # a binding edited to another branch of the same origin
+    _g(repo, "branch", "-q", "release")
+    assert ship_engine.granted(repo, "release") is False
+    out = ship_engine.ship_pass(repo, "release", now=LATER)
+    assert out["outcome"] == "off" and calls == []
+    # another checkout of the same origin
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(other)], check=True,
+                   capture_output=True)
+    _g(other, "remote", "set-url", "origin", url)
+    _g(other, "config", f"url.{tmp_path / 'origin.git'}.insteadOf", url)
+    assert ship_ledger.repo_key(other) == ship_ledger.repo_key(repo)
+    assert ship_policy.ship_grant(other) == "auto"            # the key alone says auto
+    assert ship_engine.granted(other, "main") is False
+    out = ship_engine.ship_pass(other, "main", now=LATER)
+    assert out["outcome"] == "off" and calls == []
+    assert ship_engine.granted(repo, "main") is True
+    # a grant that does not say which branch it was given for covers none
+    ship_policy.set_grant(PERSON, repo, "auto", None)
+    assert ship_engine.granted(repo, "main") is False
+
+
+def _revert_text_landing(repo, name, red):
+    return _land(repo, name, body=f"\n\nThis reverts commit {red}.")
+
+
+def test_a_revert_beyond_the_round_limit_does_not_lift_the_line(repo, monkeypatch):
+    from core import ship_ci
+    _grant(repo)
+    red = _land(repo, "broken")
+    assert _pass(repo)["pushed"] == red
+    ship_ledger.record_ci(repo, red, [], "red", branch="main")
+    # the first revert's push fails once: it is counted once, however many passes see it
+    real = ship_engine._run
+    fail = {"on": True}
+
+    def run(r, args, *a, **k):
+        if args[0] == "push" and fail["on"]:
+            return 1, "refused"
+        return real(r, args, *a, **k)
+    monkeypatch.setattr(ship_engine, "_run", run)
+    r1 = _revert_text_landing(repo, "r1", red)
+    assert _pass(repo)["outcome"] == "push_failed"
+    fail["on"] = False
+    assert ship_engine.ship_now(PERSON, repo)["pushed"] == r1
+    assert _landing(repo, red)["counts"]["revert"] == 1
+    for i in range(2, ship_ci.MAX_FIX_ROUNDS + 1):            # the rounds left
+        tip = _revert_text_landing(repo, f"r{i}", red)
+        assert _pass(repo)["pushed"] == tip
+    assert _landing(repo, red)["counts"]["revert"] == ship_ci.MAX_FIX_ROUNDS
+    before = _origin(repo)
+    _revert_text_landing(repo, "one-too-many", red)
+    out = _pass(repo)
+    assert out["outcome"] == "red" and out["pushed"] is None and _origin(repo) == before
+    assert _landing(repo, red)["counts"]["revert"] == ship_ci.MAX_FIX_ROUNDS

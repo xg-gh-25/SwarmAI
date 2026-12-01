@@ -419,7 +419,7 @@ def test_update_api(tmp_path, monkeypatch, owners):
     with pytest.raises(ship_ledger.LedgerError):
         ship_ledger.record_ci(repo, _head(repo), [], "maybe")
     final = ship_ledger.load(repo)["landings"][2]
-    assert final["counts"] == {"fix": 2, "rerun": 1} and final["state"] == "shipped"
+    assert final["counts"] == {"fix": 2, "rerun": 1, "revert": 0} and final["state"] == "shipped"
 
 
 def test_set_state_refuses_unknown_state(tmp_path, monkeypatch, owners):

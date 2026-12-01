@@ -91,7 +91,9 @@ SCHEMA_VERSION = 1
 STATES = ("landed", "pushed", "shipped", "red", "infra", "held")
 #: a CI result's states as ``record_ci`` takes them (design §4.2's conclusions table)
 CI_STATES = ("wait", "shipped", "superseded", "red", "infra")
-COUNT_KINDS = ("fix", "rerun")
+#: ``revert``: the times a landing was reverted by a landing SHIP counted as the fix of a
+#: red (core/ship_engine ``_is_fix``, at most ``ship_ci.MAX_FIX_ROUNDS``)
+COUNT_KINDS = ("fix", "rerun", "revert")
 OWNER_KINDS = ("session", "dispatch", "run", "outside")
 
 GIT_TIMEOUT_S = 30.0
@@ -910,7 +912,7 @@ def refresh_all() -> "list[dict]":
         try:
             led = refresh(repo, branch)
             ci = ship_ci.watch(repo, branch)
-            if ship_engine.granted(repo):
+            if ship_engine.granted(repo, branch):
                 # the SHIP pass (design §5): it refreshes the ledger itself, under the lock
                 shipped = ship_engine.ship_pass(repo, branch)
                 led = load(repo)

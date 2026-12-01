@@ -38,12 +38,18 @@ by design (it is the person's file).
 
 **Who reads it.** ``ship_grant(repo)`` is ``auto`` only for an entry that says so in a
 file that parses; anything else (no file, a malformed file, an unknown value, a Hive) is
-``off``: a Hive never pushes (design §4.5).
+``off``: a Hive never pushes (design §4.5). What SHIP pushes is decided by
+``grants_push(repo, branch)``: the grant covers only the checkout (``repo``) and branch it
+was given for. Both are recorded here by the person's route, while the binding that names
+the checkout and branch SHIP passes over (``Projects/*/bindings.yaml``) is a file agents
+edit: a binding moved to another branch or another checkout of the same origin is not
+granted, and an entry that does not record both covers nothing.
 
 Writes are a locked read-modify-write (an flock on the sibling ``.lock``, then a temp
 file and rename). Blocking file I/O: async callers run it off the event loop.
 
-Public: ``policy_path``, ``POLICY_NAME``, ``ship_grant``, ``any_auto``, ``granted_entry``,
+Public: ``policy_path``, ``POLICY_NAME``, ``ship_grant``, ``grants_push``, ``any_auto``,
+``granted_entry``,
 ``set_grant``, ``confirm_ship_table``, ``confirmed_tables``, ``ci_command``,
 ``set_ci_command``, ``MAX_CI_COMMAND``, ``GRANTS``, ``PolicyError``.
 """
@@ -142,6 +148,21 @@ def ship_grant(repo: "str | Path") -> str:
     return "auto" if granted_entry(repo) is not None else "off"
 
 
+def grants_push(repo: "str | Path", branch: str) -> bool:
+    """Whether the person's grant lets SHIP push *repo*'s *branch*: an ``auto`` entry whose
+    recorded checkout is *repo* (both resolved) and whose recorded branch is *branch*. The
+    grant's key is the origin URL, which every checkout of it shares, and the checkout and
+    branch SHIP passes over come from a file agents edit, so they are checked against what
+    the person granted. Anything missing or different: no."""
+    entry = granted_entry(repo)
+    if entry is None or not isinstance(branch, str) or entry.get("branch") != branch:
+        return False
+    recorded = entry.get("repo")
+    if not isinstance(recorded, str) or not recorded:
+        return False
+    return os.path.realpath(recorded) == os.path.realpath(str(repo))
+
+
 def confirmed_tables(repo: "str | Path") -> "set[str]":
     """The digests of the ``[ship]`` tables the person confirmed for *repo*."""
     data = _read()
@@ -193,7 +214,8 @@ def _update() -> Iterator[dict]:
 def set_grant(caller: "caller_identity.Caller", repo: "str | Path", ship: str,
               branch: Optional[str] = None) -> dict:
     """The person grants (``auto``) or withdraws (``off``) automatic pushes for *repo*
-    (its main checkout; *branch* the binding's branch, for the record). Raises
+    (its main checkout; *branch* the binding's branch: ``grants_push`` lets SHIP push only
+    that checkout's that branch). Raises
     ``caller_identity.NotThePerson`` for any other caller, before anything is read or
     written; ``PolicyError`` for a value that is not one of ``GRANTS``."""
     caller_identity.require_person(caller, "granting automatic pushes")

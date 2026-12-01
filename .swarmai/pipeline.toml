@@ -55,8 +55,15 @@ desktop = [
 # SHIP reads this table at origin/main, and a landing that changes it, a scan's own script or
 # a guarded file (the scans' baselines) ships only after the person confirms the new rules
 # (core/ship_engine).
+# security_scan.py and lint_terms.py read the tip's tree and the net diff; ship_range_scan.py
+# reads every commit of the range ({range}): each one's added lines in the whole repository,
+# its message and its author fields, for secrets and for internal names (the person's own
+# list lives outside this repository: SWARM_DATA_DIR/internal-terms.txt, which SHIP sets for
+# every scan; a missing list holds the push, an empty one checks the generic patterns only).
 scans = [
   "python scripts/security_scan.py",
+  "python scripts/ship_range_scan.py secrets {range}",
+  "python scripts/ship_range_scan.py terms --require-terms-file {range}",
   "python scripts/lint_terms.py --diff {origin}",
 ]
 # the scans run with this repository's own dev environment, the one its CI and AGENTS.md use
@@ -64,7 +71,10 @@ scans = [
 # the packaged backend's interpreter, which does not carry them. Looked up in the person's
 # checkout; when it is missing, SHIP holds with "program missing: python" until it is set up.
 scan_path = ["backend/.venv/bin", "backend/.venv/Scripts"]
-guarded = ["bandit-baseline.json", ".secrets.baseline", "cors-baseline.json", "backend/.bandit"]
+# .swarmai/range-scan-allowlist.txt: the false positives of ship_range_scan.py the person let
+# through (a finding already in a commit cannot be removed by a later landing)
+guarded = ["bandit-baseline.json", ".secrets.baseline", "cors-baseline.json", "backend/.bandit",
+           ".swarmai/range-scan-allowlist.txt"]
 # an inline allowlist switches detect-secrets or bandit off for its line (or the next one): a
 # landing adding one, or changing the line under one, waits for the person, like a change to the
 # scanner. Regexes, as wide as the pinned scanners' own (detect-secrets 1.5: pragma: ?(allow|white)
