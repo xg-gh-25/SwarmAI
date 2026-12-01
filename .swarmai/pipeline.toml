@@ -56,14 +56,16 @@ desktop = [
 # a guarded file (the scans' baselines) ships only after the person confirms the new rules
 # (core/ship_engine).
 # security_scan.py and lint_terms.py read the tip's tree and the net diff; ship_range_scan.py
-# reads every commit of the range ({range}): each one's added lines in the whole repository,
+# reads every commit of the range (written {origin}..HEAD, since SHIP runs each scan in a
+# clone detached at the range's tip: the same range as {range}, and every SHIP version fills
+# {origin}): each one's added lines in the whole repository,
 # its message and its author fields, for secrets and for internal names (the person's own
 # list lives outside this repository: SWARM_DATA_DIR/internal-terms.txt, which SHIP sets for
 # every scan; a missing list holds the push, an empty one checks the generic patterns only).
 scans = [
   "python scripts/security_scan.py",
-  "python scripts/ship_range_scan.py secrets {range}",
-  "python scripts/ship_range_scan.py terms --require-terms-file {range}",
+  "python scripts/ship_range_scan.py secrets {origin}..HEAD",
+  "python scripts/ship_range_scan.py terms --require-terms-file {origin}..HEAD",
   "python scripts/lint_terms.py --diff {origin}",
 ]
 # the scans run with this repository's own dev environment, the one its CI and AGENTS.md use
