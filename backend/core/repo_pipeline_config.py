@@ -19,7 +19,17 @@ protected = []       # globs: changes a Hive run made there are marked for the r
 
 [checks.reads]       # per directory a check is declared in: the paths outside it its checks read
 web = ["api/schema.json", "shared/fixtures"]
+
+[ship]               # the ship loop's CI reader (core/ci_reader)
+ci = "github-actions"    # github-actions (default) | a command, run with the sha as last argument
+ci_workflows = ["CI"]    # the GitHub Actions workflows whose conclusions decide
 ```
+
+``[ship]`` is read by ``ship_settings`` (design docs/design/2026-12-01-ship-loop.md
+§5.1). Callers pass ``origin/<branch>`` as the rev, so a local edit takes effect only once
+it is pushed. Unlike ``[landing]`` it returns why it fell back: a bad ``[ship]`` table, an
+invalid file or an unreadable rev gives the defaults plus a ``problems`` list. Unknown
+keys in ``[ship]`` are ignored.
 
 ``[hive_return] protected`` is read by ``hive_return_protected``, and ``[checks.reads]``
 by ``check_reads``; both fail closed (an unreadable file refuses), unlike the fields
@@ -33,7 +43,8 @@ An invalid file is ignored as a whole (defaults apply) and logged: a typo must n
 change who a commit is attributed to in a way nobody asked for.
 
 Public: ``RepoPipelineConfig``, ``parse``, ``load_at``, ``hive_return_protected``,
-``check_reads``, ``checks_reads_of``, ``parse_strict``, ``reads_for``, ``SWARM_IDENTITY``.
+``check_reads``, ``checks_reads_of``, ``parse_strict``, ``reads_for``, ``ShipSettings``,
+``ship_settings_of``, ``ship_settings``, ``SWARM_IDENTITY``.
 """
 from __future__ import annotations
 
@@ -203,6 +214,63 @@ def reads_for(declared: dict[str, tuple[str, ...]], cwd: str) -> tuple[str, ...]
         if PurePosixPath(key).parts == parts[:len(PurePosixPath(key).parts)]:
             out += paths
     return tuple(dict.fromkeys(out))
+
+
+GITHUB_ACTIONS = "github-actions"
+_MAX_SHIP_FIELD = 500
+
+
+@dataclass(frozen=True)
+class ShipSettings:
+    """``[ship]``: which CI reader decides (``ci``) and, for GitHub Actions, which
+    workflows' conclusions decide (``ci_workflows``)."""
+    ci: str = GITHUB_ACTIONS
+    ci_workflows: tuple[str, ...] = ("CI",)
+
+
+def _one_line(value: object) -> bool:
+    return (isinstance(value, str) and bool(value.strip()) and len(value) <= _MAX_SHIP_FIELD
+            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in value))
+
+
+def ship_settings_of(data: dict) -> tuple[ShipSettings, list[str]]:
+    """The ``[ship]`` table of the parsed file *data*, with the problems that made it
+    fall back. A wrong field drops the whole table to the defaults."""
+    import shlex
+    table = data.get("ship", {})
+    if not isinstance(table, dict):
+        return ShipSettings(), [f"{CONFIG_PATH}: [ship] must be a table; defaults used"]
+    ci = table.get("ci", GITHUB_ACTIONS)
+    flows = table.get("ci_workflows", list(ShipSettings.ci_workflows))
+    if not _one_line(ci):
+        return ShipSettings(), [f"{CONFIG_PATH}: ship.ci must be \"{GITHUB_ACTIONS}\" or a "
+                                "one-line command; defaults used"]
+    ci = ci.strip()
+    if ci != GITHUB_ACTIONS:
+        try:
+            argv = shlex.split(ci)
+        except ValueError:
+            argv = []
+        if not argv:
+            return ShipSettings(), [f"{CONFIG_PATH}: ship.ci is not a command line "
+                                    "(unbalanced quotes?); defaults used"]
+    if not isinstance(flows, list) or not flows or not all(_one_line(f) for f in flows):
+        return ShipSettings(), [f"{CONFIG_PATH}: ship.ci_workflows must be a non-empty list of "
+                                "workflow names; defaults used"]
+    names = tuple(dict.fromkeys(f.strip() for f in flows))
+    return ShipSettings(ci=ci, ci_workflows=names), []
+
+
+def ship_settings(repo, rev: str) -> tuple[ShipSettings, list[str]]:
+    """``[ship]`` of the repo at *repo* as committed in *rev* (callers pass
+    ``origin/<branch>``), and the problems that made it fall back to the defaults: a
+    file that is not valid TOML, a bad ``[ship]`` table, or a rev git cannot read. An
+    absent file or table is the defaults with no problem."""
+    try:
+        data = _strict_at(str(repo), rev, proven_absent=True)
+    except ConfigError as exc:
+        return ShipSettings(), [f"{exc}; [ship] defaults used"]
+    return (ShipSettings(), []) if data is None else ship_settings_of(data)
 
 
 def _base_env() -> dict:
