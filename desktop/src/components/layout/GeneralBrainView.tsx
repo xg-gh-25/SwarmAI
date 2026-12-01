@@ -44,7 +44,7 @@ export function GeneralBrainView({ general, onBack, onDispatch, onOpenLibrary }:
             data-testid="general-builtin-tag">{t('ui.GeneralBrainView.builtinTag')}</span>
         </div>
         <div className="mt-0.5 text-small text-[var(--color-text-muted)]">
-          {general?.description || agent?.summary || t('ui.GeneralBrainView.defaultDescription')}
+          {general?.description || agent?.identity || t('ui.GeneralBrainView.defaultDescription')}
         </div>
       </div>
 

@@ -29,9 +29,9 @@ For a ``pipeline_v1.py`` command:
   ``scripts.swarm_out`` gets the export too (it is no landing): the Swarm Out CLI records
   the session that dispatches a run and gives commands on it (design
   2026-10-31-swarm-out-agent-owns-its-runs §2.1). A command that runs
-  ``scripts.project_agent_rule`` or ``scripts.knowledge_withdraw`` gets it too: each checks
-  words against this session's own user message, so the gate refuses one that names the
-  session variables itself or comes from a sub-agent. So is a ``scripts.swarm_out`` or
+  ``scripts.knowledge_withdraw`` gets it too: it checks words against this session's own
+  user message, so the gate refuses one that names the session variables itself or comes
+  from a sub-agent. So is a ``scripts.swarm_out`` or
   ``pipeline-v1`` line that names ``--reviewed`` (a Hive run's person-only files the
   dispatching session lands: core/hive_return ``reviewed_refusal``).
 - **builder**: a sub-agent spawned as a clean-context BUILD builder (its spawn prompt
@@ -605,21 +605,12 @@ _SW_MODULE = "scripts.session_worktree"
 #: agent gives on a run (design 2026-10-31-swarm-out-agent-owns-its-runs §2.1); it gets
 #: the same export, and is no landing (no turn changes are read for it)
 _SO_MODULE = "scripts.swarm_out"
-#: a Brain rule is verified against this session's own user message (design
-#: 2026-11-09-project-agent-contract §4.3): the command needs the session id too
-_RULE_MODULE = "scripts.project_agent_rule"
-# the rule command when the command RUNS it: as a module (-m), as a path an interpreter is
-# given (.py or .pyc), or imported (python -c); a cat, grep or git diff of the script is no
-# run of it, and its tests (project_agent_rules) are not it
 # the backend program under either executable name (utils.backend_bin), in any case
 _BACKEND_PROGRAM_RE = "(?i:" + "|".join(re.escape(n) for n in EXE_NAMES) + ")"
-_RULE_CLI_RE = re.compile(
-    r"-m\s+(?:scripts\.)?project_agent_rule(?!s)"
-    r"|\b(?:python[\d.]*|py|" + _BACKEND_PROGRAM_RE + r")\s+(?:-\S+\s+)*\S*project_agent_rule(?!s)"
-    r"|\b(?:import|from)\s+\S*project_agent_rule(?!s)")
 #: a withdrawal on the person's words is checked against this session's own user message
-#: the same way (``core.ingestion.withdraw_on_words``): the command needs the session id,
-#: and the same refusals
+#: (``core.ingestion.withdraw_on_words``): the command needs the session id. Matched when
+#: the command RUNS it: as a module (-m), as a path an interpreter is given, or imported
+#: (python -c); a cat, grep or git diff of the script is no run of it
 _WITHDRAW_MODULE = "scripts.knowledge_withdraw"
 #: a landing that names a Hive run's person-only files as reviewed (``swarm_out return-land``
 #: / ``landed-by-hand``, ``pipeline-v1 child merge``: their parsers take no abbreviation)
@@ -710,18 +701,8 @@ def create_run_owner_gate(session_context: "dict[str, Any]", phase: str = "check
             or (phase == "approved" and pipeline_command.is_land(command)
                 and any(c in command for c in AFTER_APPROVAL)))
         bare = re.sub(r"[\"'\\]", "", command) if isinstance(command, str) else ""
-        # the rule command by module or by path (its tests, project_agent_rules, are not it)
-        rule_cli = phase == "check" and bool(_RULE_CLI_RE.search(bare))
         withdraw_cli = phase == "check" and bool(_WITHDRAW_CLI_RE.search(bare))
         forged = bool(input_data.get("agent_id")) or _SESSION_ENV in bare or _TURN_ENV in bare
-        if rule_cli and forged:
-            # a rule is checked against this session's own user message: the session is
-            # the gate's, a sub-agent never adds or removes one (design
-            # 2026-11-09-project-agent-contract §4.3). Read from the command text, this
-            # catches a mistake; a command built to hide its session is not seen (S6-3)
-            return _deny("a Brain rule is added or removed only by the main agent of this "
-                         "session, with the session the gate gives it: do not set "
-                         f"{_SESSION_ENV} or {_TURN_ENV}, and do not run it from a sub-agent.")
         if forged and phase == "check" and _REVIEWED_RE.search(bare) and _REVIEWED_CLI_RE.search(bare):
             # landing a Hive run's person-only files is the dispatching session's own call
             # (core/hive_return.reviewed_refusal); the daemon sees one caller key for the
@@ -730,12 +711,15 @@ def create_run_owner_gate(session_context: "dict[str, Any]", phase: str = "check
                          "agent of the session that dispatched it, with the session the gate gives it: "
                          f"do not set {_SESSION_ENV} or {_TURN_ENV}, and do not run it from a sub-agent.")
         if withdraw_cli and forged:
-            # the same for a withdrawal on the person's words (core.ingestion.withdraw_on_words)
+            # a withdrawal is checked against this session's own user message: the session
+            # is the gate's, a sub-agent never withdraws (core.ingestion.withdraw_on_words).
+            # Read from the command text, this catches a mistake; a command built to hide
+            # its session is not seen (S6-3)
             return _deny("an entry is withdrawn on the person's words only by the main agent "
                          "of this session, with the session the gate gives it: do not set "
                          f"{_SESSION_ENV} or {_TURN_ENV}, and do not run it from a sub-agent.")
         swarm_out_cli = phase == "check" and isinstance(command, str) and (
-            _SO_MODULE in command or rule_cli or withdraw_cli)
+            _SO_MODULE in command or withdraw_cli)
         if lands or swarm_out_cli:
             # pure string work, no IO
             sub_agent = bool(input_data.get("agent_id"))

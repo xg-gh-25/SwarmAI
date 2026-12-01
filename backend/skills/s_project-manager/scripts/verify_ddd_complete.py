@@ -543,14 +543,39 @@ except ImportError:
     _project_agent_problems = None
 
 
+def _identity_text(d: Path) -> str:
+    """The Brain's identity as core.project_agent_ddd.identity reads it: the ``What this
+    DDD is`` section of AGENTS.md without comments, one line ("" when there is none)."""
+    try:
+        text = (d / "AGENTS.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return ""
+    m = _re.search(r"^##\s+What this DDD is\s*$", text, _re.M)
+    if not m:
+        return ""
+    rest = text[m.end():]
+    end = _re.search(r"^#{1,2}\s", rest, _re.M)
+    body = " ".join(_re.sub(r"<!--.*?-->", " ", rest[:end.start()] if end else rest, flags=_re.S).split())
+    try:     # the same rule as core.project_agent_ddd: the template's generic paragraph is left out
+        from core.project_agent_ddd import without_template
+        return without_template(body, d.name)
+    except ImportError:   # portable, off a SwarmAI host: every version of it starts and ends so
+        before, sep, after = body.partition(f"{d.name}'s domain **brain / control plane**")
+        if sep:
+            ends = [after.find(m) + len(m) for m in ("(指+治, 不含+不跑).", "spec §3.6.)") if m in after]
+            # the paragraph's own end: one version holds both markers, the second last
+            after = after[max(ends):] if ends else ""
+        return " ".join(f"{before} {after}".split())
+
+
 def _check_project_agent(d: Path) -> tuple[str, str, str]:
     """⑤ PROJECT AGENT: project-agent.yaml, drafted at P3b from the Brain's knowledge.
 
     The rule is ``core.project_agent.dispatch_problems``, the one admission uses for a
     Hive task, so a Brain this check passes is admitted and the reverse: missing,
-    unparsable, any ``validate`` problem, schema 1, not drafted yet (no summary or no
-    typical requests), a command whose source is not there, a code-change mode with no
-    check → FAIL. The agent fixes what it names; nothing is confirmed (design
+    unparsable, any ``validate`` problem, schema 1, not drafted yet (the Brain has no
+    identity, its AGENTS.md "What this DDD is", or no mode has a ``when``), a command
+    whose source is not there, a code-change mode with no check → FAIL. The agent fixes what it names; nothing is confirmed (design
     2026-11-01-project-agent-simple). Off a SwarmAI host the rule is not importable and
     only the shape is checked.
     """
@@ -579,14 +604,13 @@ def _check_project_agent(d: Path) -> tuple[str, str, str]:
                 return (name, STATUS_FAIL, "; ".join(problems[:5]))
             return (name, STATUS_PASS, f"ready · {detail}")
     # portable: the shape only (the same skeleton test as
-    # core.project_agent_standard.is_skeleton)
-    ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
-    intake = doc.get("intake") if isinstance(doc.get("intake"), dict) else {}
-    handles = intake.get("handles") if isinstance(intake.get("handles"), list) else []
-    if doc.get("schema") == 2 and (not str(ident.get("summary") or "").strip()
-                                   or not any(isinstance(h, str) and h.strip() for h in handles)):
-        return (name, STATUS_FAIL, "project-agent.yaml is not drafted yet: it needs a summary "
-                                   "and typical requests (artifact_cli project-agent-draft, "
+    # core.project_agent_standard.is_skeleton: an identity, and a mode with a `when`)
+    whens = [m.get("when") for m in doc.get("modes") or [] if isinstance(m, dict)] \
+        if doc.get("schema") == 2 and isinstance(doc.get("modes"), list) else ["any change"]
+    if not _identity_text(d) or not any(isinstance(w, str) and w.strip() for w in whens):
+        return (name, STATUS_FAIL, "project-agent.yaml is not drafted yet: the Brain needs an "
+                                   "identity (the 'What this DDD is' section of its AGENTS.md) and "
+                                   "a mode with a 'when' (artifact_cli project-agent-draft, "
                                    "s_project-manager P3b)")
     if doc.get("schema") == 2 and not (isinstance(doc.get("modes"), list) and doc["modes"]):
         return (name, STATUS_FAIL, "not a supported value: modes []")

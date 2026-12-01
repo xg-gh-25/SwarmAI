@@ -107,7 +107,7 @@ def _make_ddd(
                 (doc_dir / doc).write_text(_filled_doc(doc, name))
     # ① IDENTITY manifests
     (d / ".project.json").write_text(json.dumps({"name": name, "id": "x", "ddd_spec_version": "1.0"}))
-    (d / "AGENTS.md").write_text(f"# {name} — DDD Agent Guide\n\nreal readme content.\n")
+    (d / "AGENTS.md").write_text(f"# {name} — DDD Agent Guide\n\nreal readme content.\n\n## What this DDD is\nA test brain.\n")
     (d / ".crux_template.md").write_text("template\n")
     if aim is None:
         aim = {"name": name, "ddd_spec_version": "1.0", "plugins": {"native_skills": []}}

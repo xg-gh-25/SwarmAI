@@ -2,8 +2,8 @@
 
 Everything here sits under ``<app data>/state/pipeline_agent_audit/bots/``, inside the
 directory the audit write gate already denies to every agent session's file-tool
-writes (``security_hooks.create_audit_marker_write_gate``; Bash is not parsed), next to the Project
-Agent rule records (``project_agent_rules.rules_dir``). An unattended session cannot
+writes (``security_hooks.create_audit_marker_write_gate``; Bash is not parsed), next to the retired
+Brain rules' verification records (``person_words.rules_dir``). An unattended session cannot
 write it either: it has no file-writing tool, and its Bash runs only the allowlist of
 ``core.unattended_gate``. A scheduled job's sandbox writes only the workspace and the
 temp dir. The only writers are the routes in ``routers.bots``, which refuse any caller
@@ -23,11 +23,11 @@ Per Bot (``<bots>/<id>/``):
   demotion, which records why). One lock orders these read-modify-writes in the process;
 - ``goal.jsonl``    one line per goal set: ``{"said", "key", "source", "event", "at"}``.
   The words are verified once, when set (``set_goal``): they must be whole sentences
-  (``project_agent_rules.whole_sentences``) of the person's own text — the latest user
+  (``person_words.whole_sentences``) of the person's own text — the latest user
   message of the owner session named, one named message of it (a chat draft's
   ``goal_event``: a ``user_message`` event of that session), or the text the person typed on the Bot page
   (the caller check proves the desktop UI sent it). ``key`` is
-  ``project_agent_rules.quote_key(said)``; a line whose key does not match its words is
+  ``person_words.quote_key(said)``; a line whose key does not match its words is
   never the goal;
 - ``accepted.json`` ``{"sop": {"sha", "text", "at"}, "scripts": {measure: sha}, "inputs":
   [kind], "at"}`` — the SOP text, measure script hashes and inputs the person accepted
@@ -262,7 +262,7 @@ def remove_auto_class(bot_id: str, class_id: str) -> Optional[dict]:
 
 def get_goal(bot_id: str) -> Optional[dict]:
     """The Bot's goal ``{said, source, at}``: the last line whose key matches its words."""
-    from core.project_agent_rules import quote_key
+    from core.person_words import quote_key
     try:
         lines = (bot_store_dir(bot_id) / "goal.jsonl").read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -304,7 +304,7 @@ def check_goal(said: str, *, session_id: Optional[str] = None,
     person's typed words; the latest message of *session_id*; or, with *event_id* too,
     that message of *session_id* (a ``user_message`` event of that session, the person's
     own). Writes nothing. Raises GoalError."""
-    from core.project_agent_rules import MIN_CHARS, _norm, whole_sentences
+    from core.person_words import MIN_CHARS, _norm, whole_sentences
     said = (said or "").strip()
     if len(_norm(said)) < MIN_CHARS:
         raise GoalError(f"a goal needs at least {MIN_CHARS} characters of your words")
@@ -329,7 +329,7 @@ def set_goal(bot_id: str, said: str, *, session_id: Optional[str] = None,
              event_id: Optional[str] = None) -> dict:
     """Set the Bot's goal to the person's words *said* (``check_goal``). Raises
     GoalError; then nothing is written."""
-    from core.project_agent_rules import quote_key
+    from core.person_words import quote_key
     said, event, source = check_goal(said, session_id=session_id, event_id=event_id)
     row = {"said": said, "key": quote_key(said), "source": source, "event": event,
            "at": _now()}

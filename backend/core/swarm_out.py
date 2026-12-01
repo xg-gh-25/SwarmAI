@@ -1017,10 +1017,13 @@ def _pin_request(agent: Optional[dict], task: str = "") -> Optional[dict]:
     if not agent:
         return None
     req = {"brain": agent["brain"], "mode": agent["mode"], "revision": agent["revision"]}
-    if agent.get("rules"):
-        # verified on this host; the Hive keeps them in its pin (design
-        # 2026-11-09-project-agent-contract §3.3)
-        req["rules"] = list(agent["rules"])
+    if agent.get("policies"):
+        # rendered on this host from the Brain's DDD; the Hive keeps the text in its pin
+        # (design 2026-12-01-project-agent-from-ddd §4). ``rules`` carries the same text
+        # for a Hive of an older release, which reads only that key (its pin keeps the
+        # items within its old limits); a newer Hive takes ``policies``.
+        req["policies"] = list(agent["policies"])
+        req["rules"] = list(agent["policies"])
     if agent.get("execution") == "native":
         req["execution"] = {"how": "native"}
     elif agent.get("execution") == "pipeline":
@@ -1667,7 +1670,7 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
         return local["digest"], package
     synced = await _sync_brain(deadline, inst, brain, ws, local_of)
     agent = {k: spec[k] for k in ("brain", "mode", "revision", "profile", "acceptance", "gates")}
-    agent["rules"] = list(spec.get("rules") or [])
+    agent["policies"] = list(spec.get("policies") or [])
     run_id = pipeline_run_id(dispatch_id) if spec["execution"]["how"] == "pipeline" else None
     if run_id:
         agent["run_id"] = run_id

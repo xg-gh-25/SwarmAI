@@ -1,21 +1,21 @@
 /**
- * ProjectAgentView — a Brain's Project Agent, read-only (design
- * docs/design/2026-11-01-project-agent-simple.md).
+ * ProjectAgentView — a Brain's Project Agent, read-only (designs
+ * docs/design/2026-11-01-project-agent-simple.md, 2026-12-01-project-agent-from-ddd.md).
  *
  * The decision the page answers: "can a Hive run do this Brain's work, and what will it
- * do?". It shows the person's rules for this Brain first (their words, each marked when it
- * was not verified when added; design 2026-11-09-project-agent-contract §4.4), then only
- * what a Hive run reads: the summary, each mode (when it is used,
- * its repos, setup, checks and skills), the Brain gates, what every review watches, and
- * the actions a run always asks you for (the product's, the same for every Brain).
- * Nothing here is confirmed or edited: the agent keeps the definition current, and a
- * change you want goes to the agent in chat. `brain === null` is the Runner Agent.
+ * do?". It shows what the Brain is (its identity, from its AGENTS.md), then its policies:
+ * the person's standing requirements, read from its DDD, each with the file and line it
+ * comes from (every chat, reviewer and Hive task for the Brain gets them), then each mode
+ * (when it is used, its repos, setup, checks and skills), the Brain gates and the actions a
+ * run always asks you for (the product's, the same for every Brain). Nothing here is
+ * confirmed or edited: the agent keeps the definition current, CDF the DDD, and a change
+ * you want goes to the agent in chat. `brain === null` is the Runner Agent.
  *
  * Exports: ProjectAgentView
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { AgentCommand, ProjectAgent } from '../../services/ddd';
+import type { AgentCommand, AgentPolicy, ProjectAgent } from '../../services/ddd';
 import { StatusBadge } from '../overlay';
 
 function openPath(path: string | undefined) {
@@ -42,6 +42,30 @@ function Commands({ rows }: { rows: AgentCommand[] }) {
   );
 }
 
+/** policies open by default up to this many; more go behind the disclosure */
+const POLICIES_OPEN = 5;
+
+function Policies({ brain, rows }: { brain: string | null; rows: AgentPolicy[] }) {
+  const { t } = useTranslation();
+  if (!rows.length) {
+    return <div className="mt-3 text-meta text-[var(--color-text-muted)]" data-testid="pa-policies-empty">{t('ui.ProjectAgentView.policiesEmpty')}</div>;
+  }
+  const base = brain === null ? 'Knowledge/Library' : `Projects/${brain}`;
+  return (
+    <details className="mt-3" data-testid="pa-policies" open={rows.length <= POLICIES_OPEN}>
+      <summary className="text-small font-medium cursor-pointer">{t('ui.ProjectAgentView.policies', { count: rows.length })}</summary>
+      <ul className="mt-1 space-y-1 text-small">
+        {rows.map((p, i) => (
+          <li key={`${p.path}:${p.line}`} data-testid={`pa-policy-${i}`}>
+            {p.text}
+            <button className="ml-1 text-meta text-[var(--color-text-muted)] hover:underline" data-testid={`pa-policy-source-${i}`}
+              onClick={() => openPath(`${base}/${p.path}`)}>{p.path.split('/').pop()}:{p.line}</button>
+          </li>))}
+      </ul>
+    </details>
+  );
+}
+
 export function ProjectAgentView({ brain, agent, onRevise }: {
   brain: string | null;
   agent: ProjectAgent;
@@ -65,24 +89,10 @@ export function ProjectAgentView({ brain, agent, onRevise }: {
         <button className="btn-sm btn-ghost" data-testid="pa-open-file" onClick={() => openPath(file)}>{t('ui.ProjectAgentView.openYaml')}</button>
       </div>
       {problems.length > 0 && <div className="mt-2 text-meta text-[var(--color-status-error)]" data-testid="bm-agent-problems">{problems.join(' · ')}</div>}
-      {(agent.rules ?? []).length === 0 && (
-        <div className="mt-3 text-meta text-[var(--color-text-muted)]" data-testid="pa-rules-empty">{t('ui.ProjectAgentView.rulesEmpty')}</div>)}
-      {(agent.rules ?? []).length > 0 && (
-        <section className="mt-3" data-testid="pa-rules">
-          <div className="text-small font-medium">{t('ui.ProjectAgentView.rules', { count: (agent.rules ?? []).length })}</div>
-          <ul className="mt-1 space-y-0.5 text-small">
-            {(agent.rules ?? []).map((r, i) => (
-              <li key={i} data-testid={`pa-rule-${i}`}>
-                「{r.said}」<span className="text-meta text-[var(--color-text-muted)]"> · {r.added}</span>
-                {!r.verified && <span className="text-meta text-[var(--color-status-error)]"> · {t('ui.ProjectAgentView.ruleUnverified')}</span>}
-              </li>))}
-          </ul>
-        </section>)}
-      {agent.summary && <p className="mt-3 text-small" data-testid="pa-summary">{agent.summary}</p>}
-      {(agent.handles ?? []).length > 0 && (
-        <div className="mt-2 text-meta" data-testid="pa-handles">
-          <span className="text-[var(--color-text-muted)]">{t('ui.ProjectAgentView.typicalRequests')} </span>{(agent.handles ?? []).join(' · ')}
-        </div>)}
+      {agent.identity
+        ? <p className="mt-3 text-small" data-testid="pa-identity">{agent.identity}</p>
+        : <p className="mt-3 text-meta text-[var(--color-status-error)]" data-testid="pa-identity-missing">{t('ui.ProjectAgentView.identityMissing')}</p>}
+      {agent.policies !== undefined && <Policies brain={brain} rows={agent.policies} />}
 
       <div className="mt-4 space-y-4" data-testid="pa-modes">
         {modes.map((m) => (
@@ -104,13 +114,6 @@ export function ProjectAgentView({ brain, agent, onRevise }: {
         <div>{t('ui.ProjectAgentView.neverOnHive', { actions: reserved.map((a) => (RESERVED_LABEL[a] ? t(RESERVED_LABEL[a]) : a)).join(', ') })}</div>
         {(agent.gates ?? []).length > 0 && <div data-testid="pa-gates">{t('ui.ProjectAgentView.gates', { gates: (agent.gates ?? []).join(', ') })}</div>}
       </div>
-      {(agent.reviewFocus ?? []).length > 0 && (
-        <details className="mt-3 text-meta" data-testid="pa-watches">
-          <summary className="text-[var(--color-text-muted)] cursor-pointer">{t('ui.ProjectAgentView.reviewChecks', { count: (agent.reviewFocus ?? []).length })}</summary>
-          <ul className="mt-1 space-y-0.5">
-            {(agent.reviewFocus ?? []).map((w, i) => <li key={i}><b>{w.area}</b>: {w.why}</li>)}
-          </ul>
-        </details>)}
 
       <div className="mt-5" data-testid="pa-ask">
         <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={4}

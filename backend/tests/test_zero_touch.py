@@ -75,9 +75,13 @@ def test_z1_a_brain_with_no_name_and_no_answers_is_ready(tmp_path):
     proj = tmp_path / "Projects" / "Brain-20261101"        # the desktop's default name
     _loop_run(SwarmWorkspaceManager().create_project(proj.name, str(tmp_path), assets=[], source="user"))
     assert read_setup_state(proj) == "setting-up"
-    # P1: the description; P2d: a gap for every section without evidence, nobody asked
+    # P1: the description, and the same as the Brain's identity in AGENTS.md (the template's
+    # generic paragraph says what a DDD is, not this one); P2d: a gap for every section
+    # without evidence, nobody asked
     aim = json.loads((proj / "aim.json").read_text())
     (proj / "aim.json").write_text(json.dumps({**aim, "description": "Notes on a topic, for its owner."}))
+    from core.project_agent_migrate import carry_identity
+    assert carry_identity(proj, {"identity": {"summary": "Notes on a topic, for its owner."}})
     entries = proj / ap.ENTRIES_FILE
     entries.parent.mkdir(parents=True, exist_ok=True)
     entries.write_text("[]")
@@ -86,9 +90,8 @@ def test_z1_a_brain_with_no_name_and_no_answers_is_ready(tmp_path):
     entries.write_text(json.dumps([{"kind": "gap", "section": "What to Watch For", "title": f"{s}: no evidence yet",
                                     "what": "No material was given."} for s in missing]))
     assert ap.apply_entries(proj)["rejected"] == []
-    # P3b: the agent drafts the summary and typical requests from what it has
-    out = draft_apply(proj, {"identity": {"summary": "Notes on a topic", "source": "AGENTS.md"},
-                             "handles": [{"text": "answer a question about the topic", "source": "AGENTS.md"}]})
+    # P3b: the agent drafts how the work runs (no knowledge goes into the definition)
+    out = draft_apply(proj, {})
     assert out["written"] and out["problems"] == []
     report = p6.verify_project(proj)
     assert report["overall"] == "PASS", [c for c in report["checks"] if c["status"] == "FAIL"]
@@ -167,14 +170,16 @@ def test_a_current_hive_says_it_waits_for_nobody():
 # ── Z5: admission and P6 agree ──────────────────────────────────────────────
 
 def test_z5_admission_and_p6_agree(tmp_path):
+    # not drafted: the Brain has no identity (no "What this DDD is" in its AGENTS.md)
     skeleton = yaml.safe_load(yaml.safe_dump(v2.V2))
-    skeleton.pop("identity")
     no_check = v2._with_mode(validations=[])
     cases = {"valid": v2.V2, "skeleton": skeleton, "schema 1": {"default_profile": "bugfix"},
              "no check": no_check, "no source": v2.V2}
     for name, doc in cases.items():
         d = tmp_path / name.replace(" ", "_")
         b = v2._brain(d, doc)
+        if name == "skeleton":
+            (b / "AGENTS.md").unlink()
         if name != "no source":
             (b / "ci.yml").write_text("on: push\n")
         modes = [m.get("id") for m in pa._modes(pa.normalize(doc))] if doc.get("schema") == 2 else [None]
@@ -226,7 +231,8 @@ modes:
   - {id: research, when: a question, placements: [hive], delivery: bundle}
 default_mode: research
 """
-OLD_AGENTS = ("## Project Agent\n`project-agent.yaml` is the agent: its modes. It is a draft and takes effect "
+OLD_AGENTS = ("## What this DDD is\nNotes.\n\n"
+              "## Project Agent\n`project-agent.yaml` is the agent: its modes. It is a draft and takes effect "
               "only once the\nowner confirms it on the Brain Hub card.\n")
 
 
@@ -246,7 +252,7 @@ def test_z7_migration_backs_up_and_cleans(tmp_path):
     report = migrate(tmp_path)
     assert report == {"Notes": {"definition": "rewritten", "check_file": "deleted", "agents_md": "rewritten"}}
     doc = yaml.safe_load((b / "project-agent.yaml").read_text())
-    assert not set(doc) & {"status", "reviewed_by", "reserved_for_human", "placements"}
+    assert not set(doc) & {"status", "reviewed_by", "reserved_for_human", "placements", "identity", "intake"}
     assert "delivery" not in doc["modes"][0] and "placements" not in doc["modes"][0]
     assert "confirm" not in (b / "project-agent.yaml").read_text().split("schema:")[0].replace("Nothing in it is confirmed", "")
     assert not (b / ".project-agent-check.json").exists()
@@ -277,7 +283,7 @@ def test_a_shipped_definition_rewritten_by_the_old_confirmation_is_replaced(tmp_
         b"default_mode: research\n")
     assert place(shipped, tmp_path) == "updated"
     assert (tmp_path / "project-agent.yaml").read_bytes() == shipped
-    (tmp_path / "project-agent.yaml").write_bytes(shipped.replace(b"General work", b"My own words"))
+    (tmp_path / "project-agent.yaml").write_bytes(shipped.replace(b"when: a question", b"when: my own words"))
     assert place(shipped + b"# new\n", tmp_path) == "kept"            # an edit is never replaced
 
 
@@ -351,7 +357,8 @@ def test_z9_an_updating_hive_does_not_settle_runs(tmp_path, monkeypatch):
 def test_z10_refresh_keeps_agent_fields(tmp_path):
     from core.project_agent_draft import refresh_draft
     doc = v2._with_mode(repos=["lib"], skills=["s_lib-release"], notes_for_the_hive="run the slow suite too")
-    doc["intake"]["repos"] = ["lib", "inner"]          # both known: the agent left inner out on purpose
+    # both known to an older definition: the agent left inner out on purpose
+    doc["intake"] = {"repos": ["lib", "inner"]}
     b = v2._brain(tmp_path, doc)
     (b / "ci.yml").write_text("on: push\n")
     refresh_draft(b)
@@ -446,11 +453,12 @@ def test_spec_and_view_carry_nothing_unused(tmp_path):
     view = pa.load_project_agent(b)
     assert "sourcePaths" not in view and all("reservedForHuman" not in m for m in view["modes"])
     assert view["reservedForHuman"] == sorted(pa.RESERVED_ACTIONS)
-    assert view["handles"] == ["fix a signer bug"]
+    # knowledge is read from the DDD, never drafted into the definition
+    assert not {"handles", "summary", "reviewFocus", "rules"} & set(view)
     standard = (ROOT / "templates" / "project-agents" / "STANDARD.md").read_text()
-    assert "3-8 typical requests" in standard
+    assert "typical requests" not in standard.split("## Fields")[1].split("Keys an older")[0]
     skill = (ROOT / "skills" / "s_project-manager" / "SKILL.md").read_text()
-    assert "3-8" in skill and "the 2 native skills" in skill and "3 native skills" not in skill
+    assert "3-8" not in skill and "the 2 native skills" in skill and "3 native skills" not in skill
     assert "backend/.venv" not in skill
     from core.swarm_out import REQUIRED_CAPS
     assert set(REQUIRED_CAPS) == {"work_orders", "fixed_reserved", "zero_touch"}

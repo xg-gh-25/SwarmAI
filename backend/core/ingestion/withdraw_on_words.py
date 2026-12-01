@@ -4,8 +4,8 @@
 A withdrawal is the person's decision (``governed_edit.withdraw`` refuses status
 ``withdrawn`` for any actor but ``user``). The person makes it on the Brain page, in the
 Flow view, or by saying in the desktop chat which entry to take out; then the agent runs
-this command with the person's words as ``said``. The words are checked exactly as a
-Brain rule's are (``project_agent_rules``, imported, not copied): one whole sentence, or
+this command with the person's words as ``said``. The words are checked by
+``core.person_words`` (shared with the Bot goal, imported, not copied): one whole sentence, or
 several in a row, of the person's latest message of this session, read hash-checked from
 ``session_inputs``, at least ``MIN_CHARS`` characters once normalized. Only what they
 typed counts: a fenced block or a ``>`` quote in the message (a pasted log, mail or page)
@@ -104,7 +104,7 @@ def typed_text(text: str) -> str:
 def _check_words(said: str, session_id: str) -> tuple[str, str]:
     """(event id, normalized key) when *said* is whole sentences of the person's latest
     message of this session. Raises WithdrawError."""
-    from core import project_agent_rules as words
+    from core import person_words as words
     if len(words._norm(said)) < words.MIN_CHARS:
         raise WithdrawError(f"--said needs at least {words.MIN_CHARS} characters of the person's words")
     if len(said) > MAX_SAID_CHARS:

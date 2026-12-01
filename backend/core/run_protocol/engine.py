@@ -577,10 +577,9 @@ class RunEngine:
                         # file, which only a run created before that event existed does
                         "reflect_recorded": True,
                         **({"ddd_stale_since": ddd_stale_since} if ddd_stale_since else {}),
-                        # the Brain's rules and watches every reviewer checks against
-                        **({"project_agent": {"rules": [str(r) for r in project_agent.get("rules") or []],
-                                              "watches": [dict(w) for w in project_agent.get("watches") or []
-                                                          if isinstance(w, Mapping)],
+                        # the Brain's policies every reviewer checks against (design
+                        # 2026-12-01-project-agent-from-ddd §4)
+                        **({"project_agent": {"policies": [str(r) for r in project_agent.get("policies") or []],
                                               # the kind of work and its checks (TEST, REPORT)
                                               **({"mode": str(project_agent["mode"]),
                                                   "checks": [{"id": str(c["id"]), "command": str(c["command"])}
@@ -3300,22 +3299,24 @@ class RunEngine:
         return {"reviewers": roster, "handouts": handouts}
 
     def _brain_contract_block(self) -> str:
-        """The section every expert's review input starts with: the person's rules for this
-        Brain and its watches, as recorded at create (design
-        2026-11-09-project-agent-contract §3.2), each on one line. "" for a run without them."""
-        from core.project_agent import one_line
+        """The section every expert's review input starts with: the Brain's policies as
+        recorded at create (design 2026-12-01-project-agent-from-ddd §4), each on one line.
+        A run created before records ``rules`` (the same kind of text, read as policies)
+        and ``watches`` (still shown to its reviewers). "" for a run without them."""
+        from core.project_agent import POLICIES_INTRO, one_line
+        from core.run_protocol.contract import run_policies
         agent = self.contract.get("project_agent")
         if not isinstance(agent, Mapping):
             return ""
-        rules = [r for r in agent.get("rules") or [] if isinstance(r, str) and r.strip()]
+        policies = [r for r in run_policies(agent) if r.strip()]
         watches = [w for w in agent.get("watches") or [] if isinstance(w, Mapping)]
-        if not rules and not watches:
+        if not policies and not watches:
             return ""
         lines = [f"THE BRAIN'S CONTRACT ({self.project}): what this change must not break. "
                  "Report a change that goes against one of these as a finding."]
-        if rules:
-            lines.append("The person's rules for this Brain, in their words:")
-            lines += [f"- 「{one_line(r)}」" for r in rules]
+        if policies:
+            lines.append(POLICIES_INTRO)
+            lines += [f"- {one_line(r)}" for r in policies]
         if watches:
             lines.append("What every review of work here looks at:")
             lines += [f"- {one_line(w.get('area'))}: {one_line(w.get('why'))}" for w in watches]

@@ -6,8 +6,8 @@ the person asks for it in this turn's message, with their words as the proof.
 
 ``--at`` is the ``path:line`` that ``cognition find`` prints for the entry; ``--anchor``
 its anchor. ``--said`` must be one whole sentence, or several in a row, of the person's
-message of this turn in their own desktop chat, copied exactly (the same check as a Brain
-rule's, ``core.project_agent_rules``): the sentence in which they ask for the withdrawal.
+message of this turn in their own desktop chat, copied exactly (the check of
+``core.person_words``): the sentence in which they ask for the withdrawal.
 Never run it on your own initiative, for an entry the person did not ask to withdraw.
 The withdrawal is recorded as the person's, carried out by the agent, with their words;
 the entry stays restorable from the vault (``core.ingestion.withdraw_on_words``).

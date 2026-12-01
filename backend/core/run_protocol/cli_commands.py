@@ -257,7 +257,7 @@ def parser() -> argparse.ArgumentParser:
 
 def create_run(*, project: str, profile: str, session_id: str, repos: dict[str, str],
                run_id: str | None, transcript_ids: list[str], requirement: str | None,
-               owner_source: str, review_answers: str, brain_rules: list[str] | None = None,
+               owner_source: str, review_answers: str, brain_policies: list[str] | None = None,
                agent_mode: str | None = None):
     """Create a run as ``pipeline-v1 create`` does once its owner is known: resolve the
     project's binding (run-knowledge §3.2), build the run's knowledge (§3.3), create it
@@ -276,10 +276,10 @@ def create_run(*, project: str, profile: str, session_id: str, repos: dict[str, 
     if agent_mode is not None and brain is None:
         raise ValueError(f"--agent-mode {agent_mode}: {binding.project} has no Project Agent definition")
     try:
-        # the Brain's rules and watches its reviewers check against and the kind of
-        # work with its checks, fixed at create (design 2026-11-09-project-agent-contract
-        # §3.2): verified here, or the ones a Hive's dispatch carried (*brain_rules*)
-        agent = contract_for_run(brain, brain_rules, agent_mode) if brain is not None else None
+        # the Brain's policies its reviewers check against and the kind of work with its
+        # checks, fixed at create (design 2026-12-01-project-agent-from-ddd §4): read from
+        # the DDD here, or the text a Hive's dispatch carried (*brain_policies*)
+        agent = contract_for_run(brain, brain_policies, agent_mode) if brain is not None else None
     except ModeError as exc:
         raise ValueError(str(exc)) from None
     from core.run_protocol import run_knowledge                # run-knowledge §3.3

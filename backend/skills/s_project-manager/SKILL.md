@@ -130,10 +130,10 @@ preserving all hand-authored ②/⑤ content. Safe to re-run; done per-project o
 | Phase | Do | Exit-gate (must pass to proceed) |
 |-------|----|----------------------------------|
 | **P0 — DEFINE (资产定形)** ⭐ | Before touching content, write the **governed-asset inventory**: `0..N` assets, each with a `kind` (`code-repo` / `data-source` / `skill-set` / `document-corpus` / `external-service` / `process` / …). From New Brain it is the form's GOVERN items: take them as they are, nobody is asked. This one decision determines the shape of ⑤ and whether ⑥ does anything. | An explicit asset list exists (a 0-asset pure-knowledge brain is a valid, complete answer — write "0 assets"). |
-| **P1 — CREATE** | `create_project` (with the P0 list as `assets`, kept in the setup record so P6 checks each is bound) scaffolds the six-section skeleton (the four docs come from the one skeleton, `backend/templates/ddd-skeleton/`) + copies the native skills. Then replace the placeholder `description` in `aim.json` with one sentence on what this Brain is and for whom: its Brain Hub card and its package show it. | Six-section skeleton present (verified by P6's ① / ③ / ④ checks). |
+| **P1 — CREATE** | `create_project` (with the P0 list as `assets`, kept in the setup record so P6 checks each is bound) scaffolds the six-section skeleton (the four docs come from the one skeleton, `backend/templates/ddd-skeleton/`) + copies the native skills. Then replace the placeholder `description` in `aim.json` with one sentence on what this Brain is and for whom: its Brain Hub card and its package show it. Write the same in AGENTS.md's "What this DDD is" section, in place of the template's generic paragraph: it is the Brain's identity, which choosing a Brain for a task, a Hive task's text and every reviewer read, and a Brain whose section is still the template's is not ready for Hive tasks. | Six-section skeleton present (verified by P6's ① / ③ / ④ checks). |
 | **P2 — KNOWLEDGE (the moat)** | **A repo is bound (P3) before P2:** the survey and `bootstrap-apply` only see repos the brain owns, so entries citing an unbound repo are all rejected and the person gets asked what the README already says. Learn the material, then write typed entries — the model judges, a deterministic tool writes. **P2a** survey the repos (`artifact_cli bind` does it; else `artifact_cli survey`) and read the DISTILL material whole. **P2b** get the format (`artifact_cli entry-contract`), then write `.artifacts/bootstrap/bootstrap-entries.json` section by section (§ "Writing a new brain's first entries" below). **P2c** `artifact_cli bootstrap-apply` checks and writes them; fix what it rejects and re-run. **P2d** every PRODUCT or TECH section it reports in `need_gap` gets its gap ("<Section>: no evidence yet"): nobody is asked, and the person fills a gap whenever they like. Never invent content to fill a section. | P6 ②: every skeleton section present (structure); every PRODUCT and TECH section holds an entry or a gap, and IMPROVEMENT holds a typed entry (content). |
 | **P3 — BIND** *(CONDITIONAL)* | **Only if P0 listed assets. Run it right after P1, before P2** (the bind surveys the repo P2 reads). A `code-repo` URL → `artifact_cli bind --project <P> --url <url>` (clones it into the repository workspace and reads it in place: one checkout the person sees, where code is written and a Hive's commits land); a local checkout → `bind --local <path>`. A `data-source` / `skill-set` → a `governed_assets:` entry in `bindings.yaml`. A **0-asset brain SKIPS this** (no `bindings.yaml`). | Every P0 asset appears in `bindings.yaml` (P6 ⑤ checks the assets create recorded). 0-asset → ⑤ is N/A, which passes. |
-| **P3b — PROJECT AGENT** ⭐ | **Every brain.** Draft `project-agent.yaml` (next to `bindings.yaml`, section ⑤) with `artifact_cli project-agent-draft` from what this brain now knows — see "Generating the Project Agent" below. Creating the Brain already wrote a skeleton (the standard modes and the repos' checks; the reserved actions are fixed by the product and are not in the file); drafting fills in the judged fields. Nothing is confirmed: the agent keeps it current and a dispatch uses the latest. | P6 ⑤ Project Agent check (the same validator the tool uses): valid → PASS; missing, invalid or still a skeleton (no summary, no typical requests) → FAIL. |
+| **P3b — PROJECT AGENT** ⭐ | **Every brain.** Draft `project-agent.yaml` (next to `bindings.yaml`, section ⑤) with `artifact_cli project-agent-draft` from what this brain now knows — see "Generating the Project Agent" below. Creating the Brain already wrote a skeleton (the standard modes and the repos' checks; the reserved actions are fixed by the product and are not in the file); drafting fills in the judged fields. Nothing is confirmed: the agent keeps it current and a dispatch uses the latest. | P6 ⑤ Project Agent check (the same validator the tool uses): valid → PASS; missing, invalid or still a skeleton (the Brain has no identity, the "What this DDD is" of its AGENTS.md, or no mode has a `when`) → FAIL. |
 | **P4 — REFRESHER (code graph)** *(CONDITIONAL)* | **Only for a `kind: code-repo` asset.** `artifact_cli bind <project>` (P3's bind) clones the repo and builds its code graph, or `bind --local` reads a local checkout in place and builds its graph in a child; the reindex job keeps both current on each commit. Nothing else to write. **`data-source` / `skill-set` / `document-corpus` / 0-asset → NO-OP.** | P6 ⑥ check: code-repo asset + a code graph that opens, holds indexed files and was built from the brain's own repo → PASS; not bound yet / empty / foreign → **PENDING (not a failure)**; no code-repo asset → **N/A**. |
 | **P5 — CAPABILITIES** | Add/port the DDD's domain skills into `skills/s_<name>/` and register them in `aim.json` `domain_skills` (served `source_tier=ddd`). | Every `aim.json` domain skill has a dir + `SKILL.md` on disk (P6 ④ check). |
 | **P6 — VERIFY** ⭐ | Run the completeness gate. It is **asset-aware**: it never fails a data-agent / pure-knowledge brain for a missing code-intel. | `"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/verify_ddd_complete.py --project <NAME> --record` exits **0** (no `FAIL`; `PENDING`/`N/A` are fine). |
@@ -161,9 +161,11 @@ You judge; a tool writes:
    every dev command the repos declare (each with an id such as `c12`), the brain's
    documents, and the proposal format (`contract`).
 2. Read PRODUCT / TECH / IMPROVEMENT / PROJECT.md, then write a proposal JSON in that
-   format: `identity` (a one-sentence summary), 3-8 `handles` (typical intents),
-   `watches` (what a reviewer of a change here must look at, and why: a lasting property of this brain's work, never a status, an open question, a to-do, a market or competitor view, or a rule every brain has, since the product's own rules already reach every session) and the `modes`. Every row names its `source`; a row with no source that exists is
-   not written, so leave out what no document supports. A brain with a bound repo
+   format: the `modes` (and, when you narrow them, the `gates` and the `default_mode`).
+   The definition holds no knowledge: what the brain is comes from the "What this DDD is"
+   section of its AGENTS.md (write that section, not a copy), and the person's standing
+   requirements are its policies, read from the DDD. Every row names its `source`; a row
+   with no source that exists is not written, so leave out what no document supports. A brain with a bound repo
    gets a `code-change` mode: pick its `setup` and `validations` by command id from the
    facts (they are copied verbatim; never write a command yourself). Every brain gets
    `research`. Propose another mode only when the work clearly splits (for example a
@@ -191,14 +193,13 @@ repository's ship grant is `auto`, the person where it is `off`). P6 runs the sa
 validator the tool uses. Binding a repo later
 (`artifact_cli bind`) redrafts it, so it gains the repo's code-change mode and checks.
 
-**Rules** are the one part nobody drafts: a standing requirement the person states for
-this brain only, kept in `rules` as their words. When the person says one in the chat,
-record it right away with
-`"$SWARM_BACKEND_BIN" py -m scripts.project_agent_rule add --brain <NAME> --said "<their words, copied exactly>"`
-and tell them it was added. It accepts only words that are in the person's own message
-of this turn; anything else is refused with the reason, so never put a rule you inferred
-or read somewhere into it. `remove` takes one out when the person asks; `list` shows
-them. A row edited into the file by hand stays unverified and is never delivered.
+**Policies** are the one part nobody drafts or writes into the definition: a standing
+requirement the person states for this brain is knowledge, and reaches the brain's DDD
+through CDF like any other (the session review submits it with scope `project:<NAME>` and
+the person's words as its `user_quote`). An entry CDF records as resting on the person's
+words is one of the brain's policies, and every chat, reviewer and Hive task for the brain
+gets it; when a later decision overrides it, or the person withdraws it, it stops being
+one. Never put a requirement you inferred or read somewhere into the definition.
 
 **After P6 passes** (run with `--record`, so Brain Hub stops showing it as being born),
 open this Brain's page for the person with the `show-brain-hub` UI action and

@@ -3,8 +3,8 @@ docs/design/2026-10-28-project-agent-flow.md §7 ①–④, ⑥; core/task_spec,
 dispatch in core/swarm_out, routes and CLI).
 
 Questions: does routing use the deterministic signals first and ask (with "not part
-of any Brain") otherwise; does the spec take the mode, repositories and rules from the
-definition, and how the task runs (native or pipeline:<profile>) from the dispatch, never
+of any Brain") otherwise; does the spec take the mode and repositories from the
+definition and what the Brain is from its DDD, and how the task runs (native or pipeline:<profile>) from the dispatch, never
 from the Project Agent, refusing a choice that does not fit; does admission name each rule
 it refuses on; does the project section tell the Hive how to reach the Brain's
 knowledge and what done is; does a dispatch sync a Hive's out-of-date copy, pin the
@@ -26,9 +26,6 @@ from core import task_spec as ts
 DEF = {
     "schema": 2,
     "status": "reviewed",
-    "identity": {"summary": "Signing library"},
-    "intake": {"handles": ["fix a signer bug"], "repos": ["lib"]},
-    "watches": [{"area": "security", "why": "constant-time compare"}],
     "gates": {"enforce": ["no_git_push"]},
     "reserved_for_human": ["push", "open_pr", "publish_release", "send_external_message"],
     "placements": ["chat-tab", "hive"],
@@ -71,6 +68,8 @@ def _brain(ws: Path, name: str = "Lib", doc: dict | None = None, check: bool = T
     (b / ".project.json").write_text('{"name": "%s"}' % name)
     (b / "ci.yml").write_text("on: push\n")          # the setup / validations source
     (b / "project-agent.yaml").write_text(yaml.safe_dump(doc or DEF, allow_unicode=True))
+    # what the Brain is (core/project_agent_ddd.identity): its AGENTS.md section
+    (b / "AGENTS.md").write_text("# Lib\n\n## What this DDD is\nSigning library.\n")
     return b
 
 
@@ -108,8 +107,9 @@ def test_no_signal_or_several_asks_with_every_brain_and_the_runner(ws):
         r = ts.route(ws, text)
         assert not r["certain"] and r["brain"] is None
         assert [c["brain"] for c in r["choices"]] == ["Lib", "Other", "General"]
-        assert r["choices"][0]["handles"] == ["fix a signer bug"]
-        assert "Runner Agent" in r["choices"][-1]["summary"]
+        assert r["choices"][0]["identity"] == "Signing library."
+        assert [m["id"] for m in r["choices"][0]["modes"]] == ["code-change", "research", "release"]
+        assert "Runner Agent" in r["choices"][-1]["identity"]
     with pytest.raises(ts.SpecError):
         ts.route(ws, "x", brain="Nope")
 
@@ -256,7 +256,7 @@ def test_the_project_section_tells_the_hive_how_to_work(ws):
     piped = ts.segment(_build(ws, "Lib", "x", "the signer test passes", execution="pipeline:bugfix"))
     assert "profile `bugfix`" in piped and "use no other profile" in piped
     for part in ('knowledge find --project Lib', "`uv sync`", "tests: `pytest -q`",
-                 "constant-time compare", "s_lib-release", "do not push", "open_pr, publish_release, push, send_external_message",
+                 "Signing library.", "s_lib-release", "do not push", "open_pr, publish_release, push, send_external_message",
                  "no_git_push", "Done when: the signer test passes"):
         assert part in text, part
     assert "s_lib-desk" not in text and text.endswith("## Task\n")

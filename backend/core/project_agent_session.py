@@ -6,8 +6,10 @@ gates it runs.
 dispatch names the Brain and, optionally, the mode and the revision it was shown),
 ``make_pin`` reads the definition once and fixes what the session's hooks enforce:
 the mode, the definition's revision, the actions reserved for a person and the gates
-to run (the mode's own lists, which only add to the shared ones), and the digest of
-the Brain's ``3-gates/``. The router records it in ``sessions.metadata.project_agent``
+to run (the mode's own lists, which only add to the shared ones), the digest of
+the Brain's ``3-gates/``, and the text of the Brain's policies (``policies``: on the
+host read from its DDD, on a Hive the host's text, design
+2026-12-01-project-agent-from-ddd §4). The router records it in ``sessions.metadata.project_agent``
 as soon as the session row exists, before the turn waits for a slot (a session whose
 pin cannot be recorded does not start). The hooks read it from there on their first
 call (``current_pin``, then cached in the hook context), so a queued first send, a
@@ -43,7 +45,6 @@ import yaml
 
 from core.project_agent import (GENERAL_BRAIN, PROJECT_AGENT_FILE, RESERVED_ACTIONS, _list_of_dicts, _mode_view,
                                 gates_snapshot, general_brain_dir, normalize, revision, validate)
-from core.project_agent_rules import MAX_RULE_CHARS, MAX_RULES
 from core.process_compat import kill_process_group
 
 logger = logging.getLogger(__name__)
@@ -108,32 +109,43 @@ def pin_execution(value: Any, repos: Optional[dict[str, str]] = None) -> Optiona
             "repos": dict(repos or {})}
 
 
-#: the person's rules a dispatch may carry (design 2026-11-09-project-agent-contract §3.3):
-#: the limits a rule is added under (core.project_agent_rules), so a host never sends more
-MAX_PIN_RULES = MAX_RULES
-MAX_PIN_RULE_CHARS = MAX_RULE_CHARS
+def request_policies(request: Any) -> Any:
+    """The policy text a host's pin request carries: ``policies`` (a host since design
+    2026-12-01-project-agent-from-ddd), else ``rules`` (an older host's verified rules, the
+    same kind of text); None when it names neither."""
+    if not isinstance(request, dict):
+        return None
+    return request["policies"] if "policies" in request else request.get("rules")
 
 
-def pin_rules(value: Any) -> list[str]:
-    """The rules a host's pin request carries: each non-empty string of at most
-    ``MAX_PIN_RULE_CHARS``, the first ``MAX_PIN_RULES`` of them (the limits a rule is added
-    under, so a host never sends more). A dropped item is logged; not a list gives []
-    (never an error: the task runs without them)."""
+def pin_policies(value: Any) -> list[str]:
+    """The policies a host's pin request carries: each non-empty string, whole and in
+    order (no count or size limit: the design sets none, R23). Any other item is dropped
+    and logged; not a list gives [] (never an error: the task runs without them)."""
     if not isinstance(value, list):
         return []
-    kept = [r.strip() for r in value if isinstance(r, str) and r.strip() and len(r) <= MAX_PIN_RULE_CHARS]
-    if len(kept) != len(value) or len(kept) > MAX_PIN_RULES:
-        logger.warning("pin request rules: kept %d of %d", min(len(kept), MAX_PIN_RULES), len(value))
-    return kept[:MAX_PIN_RULES]
+    kept = [r.strip() for r in value if isinstance(r, str) and r.strip()]
+    if len(kept) != len(value):
+        logger.warning("pin request policies: kept %d of %d", len(kept), len(value))
+    return kept
+
+
+def stored_policies(pin: Any) -> list[str]:
+    """The policy text of a stored pin: ``policies``, or ``rules`` on a pin made before
+    the policies (a session pinned by an older release)."""
+    if not isinstance(pin, dict):
+        return []
+    return pin_policies(pin["policies"] if "policies" in pin else pin.get("rules"))
 
 
 def make_pin(workspace: Path, brain: str, mode: Optional[str] = None,
              seen_revision: Optional[str] = None, execution: Any = None,
-             repos: Optional[dict[str, str]] = None, rules: Any = None) -> dict[str, Any]:
+             repos: Optional[dict[str, str]] = None, policies: Any = None) -> dict[str, Any]:
     """The values a session under *brain*'s Project Agent enforces. Raises PinError
     when there is no valid definition, the mode does not exist, or the definition
     changed since *seen_revision*. ``execution``: how the task runs, decided by the
-    Host (``pin_execution``); ``repos`` its writable worktrees."""
+    Host (``pin_execution``); ``repos`` its writable worktrees. ``policies``: the policy
+    text of the host's request (``request_policies``), kept only on a Hive."""
     ex = pin_execution(execution, repos)
     d = brain_dir(workspace, brain)
     target = d / PROJECT_AGENT_FILE
@@ -166,14 +178,14 @@ def make_pin(workspace: Path, brain: str, mode: Optional[str] = None,
         pin["execution"] = ex
     from core.app_role import is_worker
     if is_worker():
-        # verified on the host, which holds the records; this Hive has none
-        kept = pin_rules(rules)
+        # rendered on the host from its DDD; a Hive never reads its own copy for them
+        kept = pin_policies(policies)
     else:
-        # the host holds the records: a request's rules are never taken for the person's
-        from core.project_agent_rules import verified_rules
-        kept = [r["said"] for r in verified_rules(d)[0]]
+        # the host reads its own DDD: a request's text is never taken for the person's
+        from core.project_agent_ddd import policy_texts
+        kept = policy_texts(d)
     if kept:
-        pin["rules"] = kept
+        pin["policies"] = kept
     return pin
 
 
@@ -189,7 +201,7 @@ def create_pinned_run(session_id: str, pin: dict[str, Any]) -> Optional[str]:
     engine, _binding, _knowledge, _file = create_run(
         project=pin["brain"], profile=ex["profile"], session_id=session_id, repos=ex.get("repos") or {},
         run_id=ex["run_id"], transcript_ids=[], requirement=ex.get("requirement"),
-        owner_source="host", review_answers="host", brain_rules=list(pin.get("rules") or []),
+        owner_source="host", review_answers="host", brain_policies=stored_policies(pin),
         agent_mode=pin.get("mode") if isinstance(pin.get("mode"), str) else None)
     return engine.run_id
 

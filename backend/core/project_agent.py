@@ -5,10 +5,13 @@ Design: docs/design/2026-10-28-project-agent-flow.md §4.
 The Project Agent tells a Hive run how to do one Brain's work (design
 docs/design/2026-11-01-project-agent-simple.md). A Brain has ONE definition; the kinds
 of work inside it are **modes** (when, repos, tools, setup, validations, skills). Shared:
-``identity.summary``, ``watches``, ``gates.enforce`` (a mode only adds gates),
-``intake.repos``, ``intake.aliases`` (names the person writes that mean this Brain — a
-customer, a system, a person — matched word for word by a Bot next to its reader's
-choice, design 2026-11-27-bots §5; a redraft keeps them), ``default_mode``.
+``gates.enforce`` (a mode only adds gates), ``intake.aliases`` (names the person writes
+that mean this Brain — a customer, a system, a person — matched word for word by a Bot
+next to its reader's choice, design 2026-11-27-bots §5; a redraft keeps them),
+``default_mode``. It holds no knowledge (design 2026-12-01-project-agent-from-ddd): what
+the Brain is and the person's standing requirements for it are read from its DDD when the
+contract is rendered (``core.project_agent_ddd.identity`` / ``policies``), its repos from
+``bindings.yaml``.
 
 It lives next to bindings.yaml as ``project-agent.yaml``. The standard one is written
 when the Brain is created and drafted from its knowledge (core/project_agent_draft);
@@ -35,6 +38,8 @@ Key public symbols:
                            digest a Hive checks before running them
 - ``source_problems``      host only: each command's source must be in the bound repo
 - ``load_project_agent``   parse + validate -> dict for the Brain Hub, or None if absent
+- ``render_contract`` / ``contract_for_run`` the contract a chat / a pipeline run's
+                           reviewers get: identity, policies, modes and checks
 - ``project_agent_status`` ready / invalid / None, for the Hub home
 """
 from __future__ import annotations
@@ -101,16 +106,14 @@ def _rows(v: Any, keys: tuple[str, ...]) -> list[dict[str, str]]:
 
 def normalize(doc: dict[str, Any]) -> dict[str, Any]:
     """The definition in the v2 shape. A v1 document (``schema`` absent or 1) becomes
-    one mode, ``default``, carrying its validations; its top-level
-    ``summary`` / ``review_focus`` become ``identity.summary`` / ``watches``."""
+    one mode, ``default``, carrying its validations (its ``summary`` / ``review_focus``
+    are knowledge, read from the DDD now, and are not carried)."""
     if doc.get("schema") == 2:
         return doc
     mode = {"id": "default", "when": "any change", "validations": doc.get("validations") or []}
     return {
         "schema": 2,
-        "identity": {"summary": doc.get("summary") or ""},
         "intake": {},
-        "watches": doc.get("review_focus") or [],
         "gates": {"enforce": []},
         "modes": [mode],
         "default_mode": "default",
@@ -307,7 +310,6 @@ def validate(doc: Any, project_dir: Optional[Path] = None) -> list[str]:
     if not modes:
         out.append("modes is empty")
     ids: set[str] = set()
-    intake_repos = _str_list((d.get("intake") or {}).get("repos"))
     for i, m in enumerate(modes):
         mid = str(m.get("id") or "")
         where = f"modes[{mid or i}]"
@@ -323,10 +325,6 @@ def validate(doc: Any, project_dir: Optional[Path] = None) -> list[str]:
             if shared_gates - mine_g:
                 out.append(f"{where}.gates.enforce drops {sorted(shared_gates - mine_g)} (a mode only adds)")
         out.extend(_tool_problems(where, m.get("tools")))
-        if intake_repos:
-            outside = [r for r in _str_list(m.get("repos")) if r not in intake_repos]
-            if outside:
-                out.append(f"{where}.repos {outside} are not in intake.repos")
     if d.get("default_mode") not in ids:
         out.append(f"default_mode {d.get('default_mode')!r} is not one of the modes")
     aliases = (d.get("intake") or {}).get("aliases") if isinstance(d.get("intake"), dict) else None
@@ -401,7 +399,6 @@ def _reference_problems(d: dict[str, Any], project_dir: Path) -> list[str]:
     out.extend(_unsynced_gate_files(project_dir))
     bindings = _bindings(project_dir)
     _check_names("gates.enforce", (d.get("gates") or {}).get("enforce"), gates, "gates", out)
-    _check_names("intake.repos", (d.get("intake") or {}).get("repos"), bindings, "repos", out)
     for m in _modes(d):
         where = f"modes[{m.get('id')}]"
         if skills is not None:
@@ -488,14 +485,18 @@ def _mode_view(m: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def load_project_agent(project_dir: Path) -> dict[str, Any] | None:
+def load_project_agent(project_dir: Path, *, policies: bool = False) -> dict[str, Any] | None:
     """The definition as the Brain Hub shows it, or None when the Brain has none.
 
     Never raises: an unreadable or malformed file comes back with ``problems`` so the
-    UI can say so instead of hiding it. The v1 keys the Hub already reads
-    (``reviewFocus``, ``validations``, ``summary``) are filled from the default mode for
-    either schema.
+    UI can say so instead of hiding it. ``identity`` is the Brain's
+    (``core.project_agent_ddd.identity``), ``repos`` its bindings. With *policies*, also
+    the Brain's policies with the file and line each comes from
+    (``core.project_agent_ddd.policies``; the Brain page asks for them, the gallery and
+    the dispatch readers do not). ``validations`` is the default mode's (the v1 key the
+    Hub already reads) for either schema.
     """
+    from core.project_agent_ddd import identity, policies as brain_policies
     project_dir = Path(project_dir)
     p = project_dir / PROJECT_AGENT_FILE
     if not p.is_file() or p.is_symlink():
@@ -512,59 +513,54 @@ def load_project_agent(project_dir: Path) -> dict[str, Any] | None:
     d = normalize(doc)
     modes = [_mode_view(m, d) for m in _modes(d)]
     default = next((m for m in modes if m["id"] == d.get("default_mode")), modes[0] if modes else None)
-    identity = d.get("identity") if isinstance(d.get("identity"), dict) else {}
     intake = d.get("intake") if isinstance(d.get("intake"), dict) else {}
-    return {
+    out = {
         "path": PROJECT_AGENT_FILE,
         "schema": doc.get("schema", 1),
-        "summary": str(identity.get("summary") or ""),
-        "reviewFocus": _rows(d.get("watches"), ("area", "why", "source")),
-        "rules": _rule_view(project_dir),
+        "identity": identity(project_dir),
         "reservedForHuman": sorted(RESERVED_ACTIONS),
         "gates": _str_list((d.get("gates") or {}).get("enforce")),
-        "repos": _str_list(intake.get("repos")),
+        "repos": sorted(_bindings(project_dir)),
         "aliases": _str_list(intake.get("aliases")),
         "modes": modes,
         "defaultMode": d.get("default_mode"),
         "validations": default["validations"] if default else [],
         "revision": revision(project_dir),
         "problems": validate(doc, project_dir),
-        # the typical requests routing compares a task with (core/task_spec.route)
-        "handles": [h for h in _str_list(intake.get("handles"))][:8],
     }
-
-
-def _rule_view(project_dir: Path) -> list[dict[str, Any]]:
-    """The Brain's rules as the Hub lists them: the person's words, the day, and whether
-    the words were verified when added (core.project_agent_rules); file order."""
-    from core.project_agent_rules import rule_rows
-    return rule_rows(project_dir)
+    if policies:
+        out["policies"] = brain_policies(project_dir)
+    return out
 
 
 def one_line(value: Any) -> str:
-    """Definition or rule text as one line, whole: a newline in it cannot start a section
-    of the prompt it is put into."""
+    """Definition, identity or policy text as one line, whole: a newline in it cannot
+    start a section of the prompt it is put into."""
     return " ".join(str(value or "").split())
+
+
+#: the line before a Brain's policies, in every prompt that carries them
+POLICIES_INTRO = ("Policies: the person's standing requirements for this Brain, from its DDD; "
+                  "the product's rules rank above them:")
 
 
 def render_contract(project_dir: Path, brain: str) -> str:
     """The Project Agent block a session working for *brain* reads (design
-    docs/design/2026-11-09-project-agent-contract.md §3.1): the summary, each mode's
-    when, checks (to pick by what the change touches) and skills, the watches, the
-    person's verified rules word for word, the gate names and how to add a rule. No
-    setup: those commands build a fresh machine. Empty when the Brain has no readable
-    definition. Every item whole and on one line (one_line)."""
+    docs/design/2026-12-01-project-agent-from-ddd.md §4): what the Brain is
+    (``identity``), each mode's when, checks (to pick by what the change touches) and
+    skills, the Brain's policies (``policies``) and the gate names. No setup: those
+    commands build a fresh machine. Empty when the Brain has no readable definition.
+    Every item whole and on one line (one_line)."""
+    from core.project_agent_ddd import policy_texts
     view = load_project_agent(Path(project_dir))
     if not view or "modes" not in view:
         return ""
-    from core.project_agent_rules import verified_rules
-    rules, _unverified = verified_rules(Path(project_dir))
     lines = [f"## Project Agent — {brain}",
-             f"You are working for the {brain} Brain. Below is its Project Agent contract: "
-             "the Brain's definition and the person's rules for it; the product's rules (SOUL, "
-             "AGENT, the gates) rank above it."]
-    if view.get("summary"):
-        lines.append(one_line(view["summary"]))
+             f"You are working for the {brain} Brain. Below is its Project Agent contract: what "
+             "the Brain is, how its work runs and the person's standing requirements for it, read "
+             "from its DDD; the product's rules (SOUL, AGENT, the gates) rank above it."]
+    if view.get("identity"):
+        lines.append(one_line(view["identity"]))
     modes = view.get("modes") or []
     if modes:
         lines.append("Kinds of work (pick the one whose 'when' fits and say which):")
@@ -577,17 +573,12 @@ def render_contract(project_dir: Path, brain: str) -> str:
             if m.get("skills"):
                 line += f". Skills: {', '.join(one_line(s) for s in m['skills'])}"
             lines.append(line)
-    if view.get("reviewFocus"):
-        lines.append("What every review of work here looks at:")
-        lines += [f"- {one_line(w['area'])}: {one_line(w['why'])}" for w in view["reviewFocus"]]
-    if rules:
-        lines.append("The person's rules for this Brain, in their words:")
-        lines += [f"- 「{one_line(r['said'])}」" for r in rules]
+    policies = policy_texts(Path(project_dir))
+    if policies:
+        lines.append(POLICIES_INTRO)
+        lines += [f"- {one_line(p)}" for p in policies]
     if view.get("gates"):
         lines.append(f"Brain gates (run in dispatched sessions): {', '.join(one_line(g) for g in view['gates'])}.")
-    lines.append("When the person states a standing requirement for this Brain, record it with "
-                 f"`\"$SWARM_BACKEND_BIN\" py -m scripts.project_agent_rule add --brain {brain} --said "
-                 "\"<their whole sentences, copied exactly>\"` and tell them.")
     return "\n".join(lines)
 
 
@@ -617,31 +608,31 @@ def mode_checks(project_dir: Path, mode: Optional[str] = None) -> Optional[tuple
     return one_line(mode), checks
 
 
-def contract_for_run(project_dir: Path, rules: Optional[list[str]] = None,
+def contract_for_run(project_dir: Path, policies: Optional[list[str]] = None,
                      mode: Optional[str] = None) -> Optional[dict[str, Any]]:
-    """What a pipeline run records at create: ``{"rules": [...], "watches": [{area, why}]}``
-    for its reviewers, and ``mode`` with its ``checks`` (``mode_checks``) when there is a
-    mode; None when there is none of these. *rules* None = the Brain's verified rules on
-    this machine (a Hive passes the ones its dispatch carried). Raises only ModeError for
+    """What a pipeline run records at create: ``{"policies": [...]}`` for its reviewers
+    (design 2026-12-01-project-agent-from-ddd §4), and ``mode`` with its ``checks``
+    (``mode_checks``) when there is a mode; None when there is neither. *policies* None =
+    the Brain's policies on this machine (``project_agent_ddd.policy_texts``; a Hive passes
+    the text its dispatch carried and never reads its own copy). Raises only ModeError for
     a *mode* given and not in the definition; anything else gives what could be read."""
     if mode is not None:
         mode_checks(Path(project_dir), mode)          # a given mode is checked first
     try:
-        if rules is None:
-            from core.project_agent_rules import verified_rules
-            rules = [r["said"] for r in verified_rules(Path(project_dir))[0]]
-        view = load_project_agent(Path(project_dir)) or {}
-        watches = [{"area": w["area"], "why": w["why"]} for w in view.get("reviewFocus") or []
-                   if w.get("area") and w.get("why")]
+        if policies is None:
+            from core.app_role import is_worker
+            from core.project_agent_ddd import policy_texts
+            # a Hive's copy of the DDD is never read for them (its run gets the pin's text)
+            policies = [] if is_worker() else policy_texts(Path(project_dir))
         work = mode_checks(Path(project_dir), mode)
     except Exception:  # noqa: BLE001 — a run is created without it rather than not at all
         logger.debug("contract_for_run failed for %s", project_dir, exc_info=True)
         return None
-    rules = [r for r in rules or [] if isinstance(r, str) and r.strip()]
-    out: dict[str, Any] = {"rules": rules, "watches": watches}
+    policies = [p for p in policies or [] if isinstance(p, str) and p.strip()]
+    out: dict[str, Any] = {"policies": policies}
     if work is not None:
         out["mode"], out["checks"] = work
-    return out if rules or watches or work is not None else None
+    return out if policies or work is not None else None
 
 
 #: the standard mode that changes a bound repo's code: it needs a check to run
@@ -650,8 +641,8 @@ CODE_CHANGE_MODE = "code-change"
 
 def dispatch_problems(project_dir: Path, mode: Optional[str] = None) -> list[str]:
     """Why this Brain's definition cannot run a Hive task (empty: it can): its problems
-    (``validate``), schema 1, a definition not drafted yet (no summary or no typical
-    requests), a ``setup`` / ``validations`` command whose source is not there, a
+    (``validate``), schema 1, a definition not drafted yet (``is_skeleton``: the Brain has
+    no identity, or no mode has a ``when``), a ``setup`` / ``validations`` command whose source is not there, a
     code-change mode with no check command. With *mode*, the source and check rules
     look at that mode only (a dispatch runs one mode). The one rule the P6 gate and
     admission (core/task_spec.admit) both use, so a Brain P6 calls ready is admitted
@@ -671,8 +662,9 @@ def dispatch_problems(project_dir: Path, mode: Optional[str] = None) -> list[str
     if raw.get("schema", 1) != 2:
         out.append("the definition is schema 1: rewrite it with modes (schema 2)")
         return out
-    if is_skeleton(raw):
-        out.append("not drafted yet: it needs a summary and typical requests "
+    if is_skeleton(raw, project_dir):
+        out.append("not drafted yet: write what this Brain is in the 'What this DDD is' section of "
+                   "its AGENTS.md, and give its definition a mode with a 'when' "
                    "(artifact_cli project-agent-draft)")
     out.extend(source_problems(project_dir, mode))
     d = normalize(raw)

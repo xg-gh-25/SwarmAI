@@ -5,7 +5,13 @@ updated: 2026-11-09
 project: SwarmAI
 status: r3 已确认（2026-11-09）；已全部实现：规则写入、三个入口的送达、STEERING 去重（第 1 步），pipeline 记 mode、TEST 列检查、REPORT 标出每条检查（第 2 步，2026-11-10 收窄）
 supersedes: docs/design/2026-11-09-project-rules.md（规则表 r2，方案 D：规则放进 STEERING）
+superseded_by: docs/design/2026-12-01-project-agent-from-ddd.md（§4 规则整节，以及定义里的 identity.summary、intake.handles、watches）
 ---
+
+> **2026-12-01 起部分被取代**：§4（规则）整节，以及本文写进定义的 `identity.summary`、`intake.handles`、
+> `watches`，已被 `docs/design/2026-12-01-project-agent-from-ddd.md` 取代：定义里不再存知识，身份和政策（DDD 里
+> CDF 记录依据为人的原话的现行条目）在渲染时从 DDD 取；`scripts.project_agent_rule` 已删除。§0、§2 的三层约定、
+> §3 的三个入口仍然成立，入口送达的是新设计的身份与政策。
 
 # Project Agent：角色、约定、三个入口
 
@@ -73,6 +79,10 @@ AgentSpaces 的 Project Agent 是每个项目一个常驻的编排者。我们�
 - 结尾那句"以上规则由 Project Agent 记录强制执行"（`task_spec.py:506-507`）改成分开说：保留动作和 gates 是强制执行的；rules 是要遵守的要求。
 
 ## 4. 规则
+
+> **已被取代**（2026-12-01）：本节由 `docs/design/2026-12-01-project-agent-from-ddd.md` §2–§5 取代。Brain
+> 规则不再存在：人对一个 Brain 的长期要求经 CDF 写进它的 DDD，依据为 user 的现行条目就是这个 Brain 的政策；
+> 已有的 `rules` 由启动迁移原样归档到 `<Brain>/.artifacts/project-agent/rules-archive.md` 后退役。下文只作历史。
 
 ### 4.1 是什么
 规则是**人亲口说的、对这个 Brain 的每个任务都成立的要求**。

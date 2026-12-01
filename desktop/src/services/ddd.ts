@@ -159,21 +159,26 @@ export interface AgentMode {
   gates: string[];
 }
 
+/** One of a Brain's policies: a DDD entry CDF recorded as resting on the person's words
+ *  (core/project_agent_ddd.policies). `text` is the whole entry, plain; `path` the file
+ *  relative to the Brain, `line` where the entry starts. */
+export interface AgentPolicy { text: string; path: string; line: number }
+
 /** A Brain's Project Agent as the Brain Hub shows it (core/project_agent.load_project_agent):
- *  what a Hive run reads (design 2026-11-01-project-agent-simple). */
+ *  how a Hive run does the Brain's work (design 2026-11-01-project-agent-simple), with what
+ *  the Brain is and its policies read from its DDD (design 2026-12-01-project-agent-from-ddd). */
 export interface ProjectAgent {
   path: string;
   schema?: number;
-  summary?: string;
-  reviewFocus?: { area: string; why: string; source: string }[];
-  /** the person's standing requirements for this Brain, in their words; only a verified
-   *  one (checked against their own message when added) reaches any task
-   *  (core/project_agent_rules) */
-  rules?: { said: string; added: string; verified: boolean }[];
+  /** what the Brain is: the "What this DDD is" section of its AGENTS.md, one line */
+  identity?: string;
+  /** the person's standing requirements for this Brain, from its DDD; every chat,
+   *  reviewer and Hive task for the Brain gets them (absent where not asked for) */
+  policies?: AgentPolicy[];
   /** the product's, the same for every Brain: what a Hive run never does (the person's) */
   reservedForHuman?: string[];
-  /** typical requests: routing compares a task with them */
-  handles?: string[];
+  /** the person's own names for this Brain */
+  aliases?: string[];
   gates?: string[];
   repos?: string[];
   modes?: AgentMode[];

@@ -125,25 +125,17 @@ class ResearchResult:
 # ── which Brains ─────────────────────────────────────────────────────────────
 
 def brain_catalog(workspace: Path) -> dict[str, str]:
-    """Every Brain id with its one-line summary (``project-agent.yaml`` identity), the
-    General Brain included. Blocking (file reads)."""
-    import yaml
-    from core.project_agent import GENERAL_BRAIN, PROJECT_AGENT_FILE, general_brain_dir
+    """Every Brain id with its identity, one line and whole (``core.project_agent_ddd.
+    identity``: what its DDD says it is; the General Brain's is the product's sentence),
+    the General Brain included. Blocking (file reads)."""
+    from core.project_agent import GENERAL_BRAIN, general_brain_dir
+    from core.project_agent_ddd import identity
     from core.project_registry import list_projects
-    out: dict[str, str] = {}
     dirs = [(p.name, p) for p in list_projects()]
     general = general_brain_dir(Path(workspace))
     if general.is_dir():
         dirs.append((GENERAL_BRAIN, general))
-    for name, d in dirs:
-        summary = ""
-        try:
-            doc = yaml.safe_load((d / PROJECT_AGENT_FILE).read_text(encoding="utf-8"))
-            summary = str(((doc or {}).get("identity") or {}).get("summary") or "")
-        except Exception as exc:  # noqa: BLE001 — a Brain with no readable definition: no summary
-            logger.debug("bots: no summary for Brain %s (%s)", name, type(exc).__name__)
-        out[name] = " ".join(summary.split())[:200]
-    return out
+    return {name: identity(d) for name, d in dirs}
 
 
 MAX_ALIASES = 30

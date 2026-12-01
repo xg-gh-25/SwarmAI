@@ -1,10 +1,13 @@
 """The Project Agent standard: what every Brain's definition holds, and how it is written
-(design docs/design/2026-11-01-project-agent-simple.md).
+(design docs/design/2026-11-01-project-agent-simple.md; knowledge out of it:
+docs/design/2026-12-01-project-agent-from-ddd.md §3).
 
-A definition holds only what a Hive run reads: ``identity.summary``, ``intake`` (the
-repos, and the typical requests routing compares a task with), the modes (``when``,
-``repos``, ``setup``, ``validations``, ``skills``, ``gates``), ``gates.enforce``,
-``watches`` and ``default_mode``. Nothing in it is confirmed.
+A definition holds only how a Hive run does the Brain's work: ``intake.aliases`` (the
+person's own names for the Brain), the modes (``when``, ``repos``, ``tools``, ``setup``,
+``validations``, ``skills``, ``gates``), ``gates.enforce`` and ``default_mode``. No
+knowledge: what the Brain is and the person's standing requirements are read from its DDD
+when the contract is rendered (``core.project_agent_ddd``), and the repos from its
+``bindings.yaml``. Nothing in it is confirmed.
 
 - ``MODES``: the standard modes, for which shape of Brain and their ``when``. A Brain
   "has a repo" when its ``bindings.yaml`` binds one (``project_agent._bindings``).
@@ -12,13 +15,15 @@ repos, and the typical requests routing compares a task with), the modes (``when
 - ``PROPOSAL_KEYS`` / ``MODE_PROPOSAL_KEYS``: what the drafting agent may propose
   (``project_agent_draft.PROPOSAL_CONTRACT``).
 - ``ordered(doc)``: the key order a written definition uses; keys no longer read are
-  dropped (``RETIRED_KEYS``), so an older file loses them on its next write.
+  dropped (``RETIRED_KEYS``), so an older file loses them on its next write (the startup
+  migration archives ``rules`` before it writes, core/project_agent_migrate).
 - ``HEADER``: the comment every definition file starts with.
-- ``is_skeleton(doc)``: a definition code wrote that no one has drafted yet.
+- ``is_skeleton(doc, project_dir)``: a Brain whose definition cannot be routed to yet.
 """
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 from typing import Any
 
 #: the standard modes. ``for``: every Brain, a Brain with a repo, or one without. The
@@ -35,10 +40,6 @@ MODES: dict[str, dict[str, Any]] = {
 
 #: the top-level keys the drafting agent may propose, in the order they are written
 PROPOSAL_KEYS: dict[str, Any] = {
-    "identity": {"summary": "one sentence: what the work in this Brain usually is", "source": "str"},
-    "handles": [{"text": "a typical request, one sentence (routing compares a task with these)",
-                 "source": "str"}],
-    "watches": [{"area": "str", "why": "what every review of work here checks", "source": "str"}],
     "gates": ["names from facts.gates to enforce; omitted = all of them"],
     "default_mode": "a mode id",
 }
@@ -54,18 +55,20 @@ MODE_PROPOSAL_KEYS: dict[str, Any] = {
     "skills": ["names from facts.skills; a skill no mode lists goes to the default mode"],
 }
 
-SHARED_ORDER: tuple[str, ...] = ("schema", "identity", "intake", "modes", "default_mode", "gates", "watches")
-IDENTITY_ORDER: tuple[str, ...] = ("summary", "source")
-INTAKE_ORDER: tuple[str, ...] = ("handles", "repos")
+SHARED_ORDER: tuple[str, ...] = ("schema", "intake", "modes", "default_mode", "gates")
+INTAKE_ORDER: tuple[str, ...] = ("aliases",)
 MODE_ORDER: tuple[str, ...] = ("id", "when", "repos", "tools", "setup", "validations", "skills", "gates", "source")
 
 #: keys a definition no longer has (design 2026-11-01-project-agent-simple §2): nothing
-#: reads them, and every write drops them
+#: reads them, and every write drops them. ``rules``, ``identity`` and ``watches`` are DDD
+#: knowledge (design 2026-12-01-project-agent-from-ddd §3): read from the DDD instead
 RETIRED_KEYS: tuple[str, ...] = (
     "landing", "drafted_at", "status", "reviewed_at", "reviewed_by", "reserved_for_human",
-    "placements", "confidence", "sources")
-_RETIRED_IDENTITY = ("in_scope", "out_of_scope")
-_RETIRED_INTAKE = ("proposed_aliases",)
+    "placements", "confidence", "sources", "rules", "identity", "watches")
+#: intake keys no longer kept: the typical requests (a copy of the DDD; the Brain is chosen
+#: by its identity and its modes' ``when``), and the repos and their placement (read from
+#: bindings.yaml and core.repo_placement)
+_RETIRED_INTAKE = ("proposed_aliases", "handles", "repos", "placement")
 RETIRED_MODE_KEYS: tuple[str, ...] = ("placements", "delivery", "pr_remote", "reserved_for_human",
                                      "profile", "profile_rules")
 
@@ -105,22 +108,23 @@ def ordered(doc: dict[str, Any]) -> dict[str, Any]:
     standard order and retired keys dropped; keys the standard does not name keep their
     order, after the rest."""
     d = _order(copy.deepcopy(doc), SHARED_ORDER, RETIRED_KEYS)
-    if isinstance(d.get("identity"), dict):
-        d["identity"] = _order(d["identity"], IDENTITY_ORDER, _RETIRED_IDENTITY)
     if isinstance(d.get("intake"), dict):
         d["intake"] = _order(d["intake"], INTAKE_ORDER, _RETIRED_INTAKE)
+        if not d["intake"]:
+            del d["intake"]
     if isinstance(d.get("modes"), list):
         d["modes"] = [_order(m, MODE_ORDER, RETIRED_MODE_KEYS) if isinstance(m, dict) else m for m in d["modes"]]
     return d
 
 
-def is_skeleton(doc: dict[str, Any]) -> bool:
-    """A definition not drafted yet: it lacks a summary or typical requests, so a Hive
-    run gets no project line and routing has nothing to compare a task with.
-    ``core.project_agent.dispatch_problems`` reports it (P6 and admission alike)."""
-    ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
-    intake = doc.get("intake") if isinstance(doc.get("intake"), dict) else {}
-    has_summary = isinstance(ident.get("summary"), str) and bool(ident["summary"].strip())
-    handles = intake.get("handles")
-    has_handles = isinstance(handles, list) and any(isinstance(h, str) and h.strip() for h in handles)
-    return not has_summary or not has_handles
+def is_skeleton(doc: dict[str, Any], project_dir: Path) -> bool:
+    """A Brain whose definition cannot be routed to yet: the Brain has no identity
+    (``core.project_agent_ddd.identity``: its AGENTS.md has no ``What this DDD is``), or
+    the definition has no mode with a ``when``. ``core.project_agent.dispatch_problems``
+    reports it (P6 and admission alike), and ``verify_ddd_complete`` checks the same."""
+    from core.project_agent import normalize
+    from core.project_agent_ddd import identity
+    modes = normalize(doc).get("modes") if isinstance(doc, dict) else None
+    has_when = isinstance(modes, list) and any(
+        isinstance(m, dict) and isinstance(m.get("when"), str) and m["when"].strip() for m in modes)
+    return not has_when or not identity(Path(project_dir))

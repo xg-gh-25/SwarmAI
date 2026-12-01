@@ -461,7 +461,7 @@ async def chat_stream(request: Request):
     # enforce the definition from the first tool call.
     project_agent_pin = None
     if chat_request.project_agent and chat_request.session_id is None:
-        from core.project_agent_session import PinError, make_pin
+        from core.project_agent_session import PinError, make_pin, request_policies
         from core.project_registry import get_swarmws
         pa = chat_request.project_agent
         if not isinstance(pa.get("revision"), str) or not pa.get("revision"):
@@ -476,7 +476,7 @@ async def chat_stream(request: Request):
                 make_pin, get_swarmws(), str(pa.get("brain") or ""),
                 pa.get("mode") if isinstance(pa.get("mode"), str) else None,
                 pa.get("revision") if isinstance(pa.get("revision"), str) else None,
-                pa.get("execution"), run_repos, pa.get("rules"))
+                pa.get("execution"), run_repos, request_policies(pa))
         except PinError as e:
             raise ValidationException(message="Invalid Project Agent", detail=str(e))
     elif chat_request.project_agent and chat_request.session_id:

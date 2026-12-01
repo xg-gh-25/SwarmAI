@@ -51,11 +51,20 @@ def integration_branches_path(data_dir: str | Path, run_id: str) -> Path:
     return contract_path(data_dir, run_id).parent / "integration_branches.json"
 
 
+def run_policies(agent: Any) -> list[str]:
+    """The policy texts a run contract's ``project_agent`` records: ``policies``, or
+    ``rules`` on a run created before the policies (the same kind of text)."""
+    if not isinstance(agent, dict):
+        return []
+    raw = agent["policies"] if "policies" in agent else agent.get("rules")
+    return [r for r in raw or [] if isinstance(r, str)]
+
+
 def project_agent_fact(contract: Any) -> dict[str, Any] | None:
     """Which Brain's Project Agent a run was created under, as run.json and REPORT show it:
-    ``{"brain", "mode", "checks", "rules", "watches"}`` (the counts of what the contract
-    recorded at create, cli_commands.create_run -> project_agent.contract_for_run), the
-    Brain being the run's project. None for a run whose contract records none (its Brain
+    ``{"brain", "mode", "checks", "policies"}`` (the counts of what the contract recorded
+    at create, cli_commands.create_run -> project_agent.contract_for_run; a run created
+    before the policies counts its ``rules``), the Brain being the run's project. None for a run whose contract records none (its Brain
     has no definition, or the run predates the contract)."""
     if not isinstance(contract, dict):
         return None
@@ -66,5 +75,4 @@ def project_agent_fact(contract: Any) -> dict[str, Any] | None:
     return {"brain": str(contract.get("project") or ""),
             "mode": mode if isinstance(mode, str) and mode else None,
             "checks": len([c for c in agent.get("checks") or [] if isinstance(c, dict)]),
-            "rules": len([r for r in agent.get("rules") or [] if isinstance(r, str)]),
-            "watches": len([w for w in agent.get("watches") or [] if isinstance(w, dict)])}
+            "policies": len(run_policies(agent))}

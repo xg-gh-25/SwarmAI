@@ -1012,8 +1012,8 @@ def render(audit: Mapping[str, Any], *, fmt: str) -> str:
     if isinstance(agent, Mapping):
         lines += ["", "Project Agent: " + " · ".join(
             [_text(agent.get("brain"), 80)] + ([_text(agent["mode"], 40)] if agent.get("mode") else [])
-            + [f"{int(agent.get('checks') or 0)} checks", f"{int(agent.get('rules') or 0)} rules",
-               f"{int(agent.get('watches') or 0)} watches"])]
+            + [f"{int(agent.get('checks') or 0)} checks",
+               f"{int(agent.get('policies') or agent.get('rules') or 0)} policies"])]
     elif "project_agent" in details:
         lines += ["", "Project Agent: none recorded when the run was created"]
     known = details.get("knowledge")

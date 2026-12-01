@@ -1,56 +1,56 @@
 /**
- * ProjectAgentView — the person's rules on a Brain's Project Agent page (design
- * docs/design/2026-11-09-project-agent-contract.md §4.4).
+ * ProjectAgentView — what a Brain is and the person's requirements for it, read from its
+ * DDD, on its Project Agent page (design docs/design/2026-12-01-project-agent-from-ddd.md §4).
  *
  * Questions, one per test:
- * - are the rules listed first, as the person's words with their date, in file order,
- *   with an unverified one marked as reaching no task?
- * - when the Brain has none, is there no list but a line saying how a rule is added?
+ * - is the identity shown, then the policies in order, each whole with the file and line it
+ *   comes from (a click opens the file), and does a long list start folded?
+ * - when the Brain has none, is there no list but a line saying how a requirement arrives,
+ *   and does a Brain without an identity say what is missing?
  * - does the gates line say the gates run only in sessions sent to a Hive?
  */
-import { render, screen, within } from '@testing-library/react';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import i18n from '../../i18n';
 import type { ProjectAgent } from '../../services/ddd';
 import { ProjectAgentView } from './ProjectAgentView';
 
-const base: ProjectAgent = { path: 'project-agent.yaml', summary: 'A Brain', problems: [], modes: [] };
+const base: ProjectAgent = { path: 'project-agent.yaml', identity: 'The brain of the Demo service.', problems: [], modes: [] };
+const policy = (n: number) => ({ text: `[decision] **Policy ${n}** Policy ${n} holds.`, path: '2-understanding/PROJECT.md', line: 10 + n });
 
-describe('ProjectAgentView rules', () => {
+describe('ProjectAgentView identity and policies', () => {
   beforeEach(async () => { await i18n.changeLanguage('en'); });
 
-  it('lists the rules first, in order, and marks an unverified one', () => {
-    render(<ProjectAgentView brain="SwarmAI" onRevise={() => {}} agent={{
-      ...base,
-      rules: [
-        { said: '发布说明要放仓库里 不要有内部信息', added: '2026-11-09', verified: true },
-        { said: 'written into the file by hand', added: '2026-11-10', verified: false },
-      ],
-    }} />);
-    const list = screen.getByTestId('pa-rules');
-    expect(list).toHaveTextContent('Your rules for this Brain (2)');
-    const first = screen.getByTestId('pa-rule-0');
-    expect(first).toHaveTextContent('发布说明要放仓库里 不要有内部信息');
-    expect(first).toHaveTextContent('2026-11-09');
-    expect(first).not.toHaveTextContent('not verified');
-    expect(within(screen.getByTestId('pa-rule-1')).getByText(/not verified/)).toBeInTheDocument();
-    // first on the page: before the summary
-    expect(list.compareDocumentPosition(screen.getByTestId('pa-summary')) & Node.DOCUMENT_POSITION_FOLLOWING)
-      .toBeTruthy();
+  it('shows the identity, then the policies in order with their source', () => {
+    const opened = vi.fn();
+    document.addEventListener('swarm:open-file', opened);
+    render(<ProjectAgentView brain="SwarmAI" onRevise={() => {}} agent={{ ...base, policies: [policy(1), policy(2)] }} />);
+    expect(screen.getByTestId('pa-identity')).toHaveTextContent('The brain of the Demo service.');
+    const list = screen.getByTestId('pa-policies');
+    expect(list).toHaveTextContent('Your requirements for this Brain, from its DDD (2)');
+    expect(list).toHaveAttribute('open');
+    expect(screen.getByTestId('pa-policy-0')).toHaveTextContent('Policy 1 holds.');
+    expect(screen.getByTestId('pa-policy-source-1')).toHaveTextContent('PROJECT.md:12');
+    // after the identity on the page
+    expect(screen.getByTestId('pa-identity').compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getByTestId('pa-policy-source-0'));
+    expect((opened.mock.calls[0][0] as CustomEvent).detail.path).toBe('Projects/SwarmAI/2-understanding/PROJECT.md');
+    document.removeEventListener('swarm:open-file', opened);
+    render(<ProjectAgentView brain="SwarmAI" onRevise={() => {}}
+      agent={{ ...base, policies: [1, 2, 3, 4, 5, 6].map(policy) }} />);
+    expect(screen.getAllByTestId('pa-policies')[1]).not.toHaveAttribute('open');
   });
 
-  it('says how a rule is added when the Brain has none', () => {
-    render(<ProjectAgentView brain="SwarmAI" onRevise={() => {}} agent={{ ...base, rules: [] }} />);
-    expect(screen.queryByTestId('pa-rules')).toBeNull();
-    expect(screen.getByTestId('pa-rules-empty')).toHaveTextContent('from now on');
+  it('says how a requirement arrives when there is none, and when the identity is missing', () => {
+    render(<ProjectAgentView brain="SwarmAI" onRevise={() => {}} agent={{ ...base, identity: '', policies: [] }} />);
+    expect(screen.queryByTestId('pa-policies')).toBeNull();
+    expect(screen.getByTestId('pa-policies-empty')).toHaveTextContent('from now on');
+    expect(screen.getByTestId('pa-identity-missing')).toHaveTextContent('What this DDD is');
   });
 
-  it('shows no hint once there is a rule, and says gates run only on a Hive', () => {
-    render(<ProjectAgentView brain="SwarmAI" onRevise={() => {}} agent={{
-      ...base, gates: ['no_git_push'],
-      rules: [{ said: 'x', added: '2026-11-10', verified: true }],
-    }} />);
-    expect(screen.queryByTestId('pa-rules-empty')).toBeNull();
+  it('says gates run only on a Hive', () => {
+    render(<ProjectAgentView brain="SwarmAI" onRevise={() => {}} agent={{ ...base, gates: ['no_git_push'], policies: [policy(1)] }} />);
+    expect(screen.queryByTestId('pa-policies-empty')).toBeNull();
     expect(screen.getByTestId('pa-gates')).toHaveTextContent('sent to a Hive');
     expect(screen.getByTestId('pa-gates')).toHaveTextContent('no_git_push');
   });

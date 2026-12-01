@@ -19,7 +19,7 @@ What is tested, one question per test:
 - does the product rule text name the command?
 Methodology: a temp workspace and app data dir with a Brain document and the CDF store;
 the person's message is the session input the command reads (session_inputs is replaced
-by its two lookups, as in test_project_agent_rules); the real command, governed_edit and
+by its two lookups); the real command, governed_edit and
 run owner gate are driven.
 """
 from __future__ import annotations
@@ -125,7 +125,7 @@ def test_the_persons_words_withdraw_the_entry_and_it_can_be_restored(ws, capsys)
     assert [(i["title"], i["carried_by"], i["said"]) for i in items] == [("Build cache pitfall", "agent", SAID)]
 
     from core.ingestion.withdraw_on_words import audit_file
-    from core.project_agent_rules import quote_key
+    from core.person_words import quote_key
     [line] = audit_file().read_text(encoding="utf-8").splitlines()
     row = json.loads(line)
     assert (row["key"], row["event"], row["anchor"], row["said"]) == (quote_key(SAID), "input:e2", ANCHOR, SAID)

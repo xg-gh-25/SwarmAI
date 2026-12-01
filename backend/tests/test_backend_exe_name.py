@@ -146,11 +146,10 @@ def test_run_owner_gate_parses_both_names_the_same(monkeypatch):
 
 @pytest.mark.parametrize("program", ["/a/runtime/active/SwarmAI-Agent", "/a/python-backend",
                                      "/a/SWARMAI-AGENT"])
-def test_run_owner_gate_rule_and_withdraw_clis_seen_under_both_names(program):
+def test_run_owner_gate_withdraw_cli_seen_under_both_names(program):
     from core import run_owner_gate
-    assert run_owner_gate._RULE_CLI_RE.search(f"{program} /x/scripts/project_agent_rule.py add")
     assert run_owner_gate._WITHDRAW_CLI_RE.search(f"{program} /x/scripts/knowledge_withdraw.py k")
-    assert not run_owner_gate._RULE_CLI_RE.search(f"cat {program}/project_agent_rules.py")
+    assert not run_owner_gate._WITHDRAW_CLI_RE.search(f"cat {program}/knowledge_withdraw_notes.md")
 
 
 @pytest.mark.parametrize("program", ["/a/SwarmAI-Agent", "/a/python-backend", "/a/swarmai-agent.exe"])

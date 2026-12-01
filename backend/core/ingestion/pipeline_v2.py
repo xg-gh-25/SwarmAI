@@ -17,7 +17,11 @@ producing agent's declaration; this module only checks facts and routes:
   claim (STEERING / USER / TOOLS: the words state it; MEMORY / EVOLUTION: the claim comes
   from them). A unit that also cites external content (a review's tool output) is admitted
   only when that check confirms: external content reaches an every-turn file through the
-  person's verbatim words and the isolated check, never on the agent's own say-so;
+  person's verbatim words and the isolated check, never on the agent's own say-so. A
+  project unit with the person's words passes the same check as MEMORY / EVOLUTION (design
+  2026-12-01-project-agent-from-ddd §2): an entry resting on the person's words is one of
+  its Brain's policies, delivered to every session, reviewer and Hive task of that Brain
+  (core.project_agent_ddd), so its basis is ``user`` only when the check confirms;
 - where an event goes in TIMELINE: under its month, unless its cited evidence holds
   explicitly third-party content or content whose origin cannot be told
   (``provenance.lineage_third_party``), which goes under "Not injected": the month
@@ -76,6 +80,9 @@ class ReinforcementResult:
 
 AGENT_SELF_STORES = frozenset({"EVOLUTION", "MEMORY"})
 USER_CONTEXT_STORES = frozenset({"STEERING", "USER", "TOOLS"})
+#: a project's DDD: an entry resting on the person's words is a policy of its Brain
+#: (core.project_agent_ddd), so a unit bound there with them passes user_check too
+POLICY_STORES = frozenset({"DDD"})
 
 
 def _user_texts(unit: SourceUnit, row: Any) -> list[str]:
@@ -879,7 +886,7 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         result.version_vector["basis"] = facts.basis
         return result
     user_check = None
-    if destination.store in USER_CONTEXT_STORES | AGENT_SELF_STORES and facts.user_words:
+    if destination.store in USER_CONTEXT_STORES | AGENT_SELF_STORES | POLICY_STORES and facts.user_words:
         # the quote is in the user's message; whether it says what the unit claims is
         # asked of a model that sees only the user's messages and the claim (decision D,
         # user_check): injected text in the session cannot reach it. The user's own files
@@ -888,7 +895,8 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         # words, so the unit goes where its other facts admit it (a measurement), else
         # to the project's DDD like any other. A unit that also cites external content
         # (tool output read in the session) is admitted on the user's words only when
-        # this check confirms them (Facts.words_hold).
+        # this check confirms them (Facts.words_hold). A project unit is asked as MEMORY
+        # is: confirmed, it rests on the person and is one of its Brain's policies.
         from . import user_check as _check
         ask = _check.says if destination.store in USER_CONTEXT_STORES else _check.grounds
         verdict = ask(_check.claim_of(unit), _user_texts(unit, row))
@@ -912,12 +920,6 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
                        if facts.cited_external else False)
         destination = destination.model_copy(update={"injectable": third_party is False})
     done = dict(vectors=vectors, card0=card0, destination=destination)
-    if destination.store == "STEERING" and facts.user_words:
-        # a rule the person gave for one Brain has one home, that Brain's rules
-        # (design 2026-11-09-project-agent-contract §4.3)
-        from core.project_agent_rules import is_brain_rule_quote
-        if is_brain_rule_quote(getattr(unit, "user_quote", None), root):
-            return _decision(unit_id, "reject", "reject", "brain_rule", **done)
 
     event_key = None
     if isinstance(unit, EventUnit):

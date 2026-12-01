@@ -723,6 +723,15 @@ def _load_swarmai_ddd_templates() -> dict[str, str]:
 
 SWARMAI_PROJECT_DDD: dict[str, str] = _load_swarmai_ddd_templates()
 
+#: the default SwarmAI Brain's AGENTS.md, written when it has none: its "What this DDD is"
+#: is the Brain's identity, which every reader of it takes from there
+#: (core/project_agent_ddd.identity; design 2026-12-01-project-agent-from-ddd §3)
+SWARMAI_PROJECT_AGENTS_MD = (
+    "# SwarmAI — DDD Agent Guide\n\n"
+    "The README of the SwarmAI Brain this install starts with. Grow it or replace it.\n\n"
+    "## What this DDD is\n"
+    "SwarmAI itself, the self-evolving Agent OS: how it works and how to use it.\n")
+
 DEPTH_LIMITS = {
     "project_user": 3,
 }
@@ -1197,6 +1206,10 @@ class SwarmWorkspaceManager:
                 if ddd_path(project_dir, filename).exists():
                     continue
                 ddd_write_path(project_dir, filename).write_text(content, encoding="utf-8")
+            # the Brain's identity (only if missing: a Hive's seed or the user's own stays)
+            agents_md = project_dir / "AGENTS.md"
+            if not agents_md.exists() and not agents_md.is_symlink():
+                agents_md.write_text(SWARMAI_PROJECT_AGENTS_MD, encoding="utf-8")
 
             # Ensure .artifacts/ (readers check that it exists)
             (project_dir / ".artifacts").mkdir(exist_ok=True)

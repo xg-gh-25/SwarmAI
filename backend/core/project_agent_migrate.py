@@ -10,6 +10,23 @@ carry its traces, which mislead whoever reads them, the agent included:
 - in ``AGENTS.md``, the sentence that the definition "takes effect only once the owner
   confirms it on the Brain Hub card".
 
+Since design 2026-12-01-project-agent-from-ddd §5 it also retires the knowledge a
+definition used to copy (``identity.summary``, ``intake.handles`` / ``repos`` /
+``placement``, ``watches``: copies of the DDD and bindings, retired as they are) and the
+person's Brain rules (``rules``). The rules are the person's own words, so before a
+definition that holds them is rewritten they are appended, word for word with their dates,
+to ``.artifacts/project-agent/rules-archive.md`` (``archive_rules``), and only when that
+append is read back whole is the definition rewritten; otherwise it is left as it is and
+reported (``no-archive``). The archive is no DDD write (CDF is the DDD's only writer) and
+the migration never decides which kind of knowledge a rule was: the person's requirements
+reach the DDD through CDF. The rules' verification records are kept.
+
+The summary is a copy only where the Brain's AGENTS.md says what the Brain is. Where it
+does not (no AGENTS.md, no "What this DDD is", or still the new-Brain template's generic
+paragraph), the summary was the one place that told this Brain apart, so it is first
+written into that section (``carry_identity``, the AGENTS.md backed up first) and only
+then retired; when that cannot be done the definition is left as it is (``no-identity``).
+
 ``migrate(workspace)`` runs at every workspace start and is a no-op once nothing is left
 to clean, so it needs no marker. Every file it rewrites or deletes is first copied to
 the Brain's ``.artifacts/project-agent/`` and the copy is checked byte for byte; when
@@ -31,6 +48,12 @@ logger = logging.getLogger(__name__)
 PROJECT_AGENT_FILE = "project-agent.yaml"
 CHECK_FILE = ".project-agent-check.json"
 BACKUP_DIR = ".artifacts/project-agent"
+#: where the retired Brain rules go, word for word (``archive_rules``)
+RULES_ARCHIVE = f"{BACKUP_DIR}/rules-archive.md"
+_ARCHIVE_HEAD = ("# Retired Brain rules\n\n"
+                 "The person's rules for this Brain, kept word for word when Brain rules were retired\n"
+                 "(design docs/design/2026-12-01-project-agent-from-ddd.md §5). Nothing reads this file:\n"
+                 "a standing requirement reaches the Brain's policies through CDF, from the person's words.\n")
 # the old headers: "A draft until a person confirms it on the Brain Hub form.",
 # "Confirmed on the Brain Hub review card; ..." (the current HEADER says "Nothing in it is
 # confirmed", which must not match)
@@ -62,6 +85,87 @@ def _backup(project_dir: Path, src: Path, name: str) -> bool:
         return False
 
 
+def _archived_rows(raw: Any) -> list[tuple[str, str]]:
+    """(words, date) of each rule a definition's ``rules`` holds, in order: a mapping's
+    ``said`` and ``added``, or a bare string (written by hand)."""
+    out: list[tuple[str, str]] = []
+    for r in raw if isinstance(raw, list) else [raw] if raw else []:
+        if isinstance(r, dict) and isinstance(r.get("said"), str) and r["said"].strip():
+            out.append((r["said"], str(r.get("added") or "")))
+        elif isinstance(r, str) and r.strip():
+            out.append((r, ""))
+    return out
+
+
+def archive_rules(project_dir: Path, rules: Any) -> bool:
+    """Append *rules* (a definition's ``rules`` value) word for word, each with the day it
+    was added, to the Brain's ``RULES_ARCHIVE`` and read the file back: True when every
+    rule is in it (a rule already archived is not written twice; nothing to archive is
+    True). False when it could not be written or read back: the caller then keeps the
+    definition as it is. Never raises."""
+    rows = _archived_rows(rules)
+    if not rows:
+        return True
+    path = Path(project_dir) / RULES_ARCHIVE
+    try:
+        if path.is_symlink():
+            return False
+        known = path.read_text(encoding="utf-8") if path.is_file() else ""
+        new = [(said, added) for said, added in rows if f"\n{said}\n" not in known]
+        if new:
+            stamp = time.strftime("%Y-%m-%d", time.localtime())
+            block = "".join(f"\n## Rule added {added or 'on an unknown day'} (archived {stamp})\n\n{said}\n"
+                            for said, added in new)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            exists = path.exists()
+            with path.open("a", encoding="utf-8") as f:
+                if not exists:
+                    f.write(_ARCHIVE_HEAD)
+                f.write(block)
+        text = path.read_text(encoding="utf-8")
+        return all(f"\n{said}\n" in text for said, _added in rows)
+    except (OSError, UnicodeError) as exc:
+        logger.warning("project agent migration: rules of %s not archived: %s", project_dir, exc)
+        return False
+
+
+def carry_identity(project_dir: Path, doc: Any) -> bool:
+    """Put a definition's ``identity.summary`` into the Brain's AGENTS.md "What this DDD
+    is" when the Brain has no identity of its own there (module doc). True when the Brain
+    has an identity afterwards, or there is no summary to keep; False when AGENTS.md could
+    not be backed up or written (the caller then keeps the definition). Never raises."""
+    from core.project_agent_ddd import IDENTITY_HEADING, identity, section_text, without_template
+    ident = doc.get("identity") if isinstance(doc, dict) else None
+    summary = " ".join(str(ident.get("summary") or "").split()) if isinstance(ident, dict) else ""
+    project_dir = Path(project_dir)
+    if not summary or identity(project_dir):
+        return True
+    p = project_dir / "AGENTS.md"
+    try:
+        if p.is_symlink():
+            return False
+        if p.is_file():
+            text = p.read_text(encoding="utf-8")
+            if not _backup(project_dir, p, "AGENTS"):
+                return False
+        else:
+            text = f"# {project_dir.name} — DDD Agent Guide\n"
+        head = re.search(rf"^##\s+{re.escape(IDENTITY_HEADING)}\s*$", text, re.M)
+        if head is None:
+            new = text.rstrip("\n") + f"\n\n## {IDENTITY_HEADING}\n{summary}\n"
+        else:
+            rest = text[head.end():]
+            end = re.search(r"^#{1,2}\s", rest, re.M)
+            tail = rest[end.start():] if end else ""
+            new = text[:head.end()] + f"\n{summary}\n" + ("\n" + tail if tail else "")
+        _write(p, new)
+        return identity(project_dir) == summary and \
+            without_template(section_text(new) or "", project_dir.name) == summary
+    except (OSError, UnicodeError) as exc:
+        logger.warning("project agent migration: identity of %s not carried: %s", project_dir, exc)
+        return False
+
+
 def _write(path: Path, text: str) -> None:
     tmp = path.with_name(f".{path.name}.tmp")
     tmp.write_text(text, encoding="utf-8")
@@ -69,7 +173,9 @@ def _write(path: Path, text: str) -> None:
 
 
 def _definition(project_dir: Path) -> str:
-    """``rewritten``, ``clean``, ``absent``, ``unreadable`` or ``no-backup``."""
+    """``rewritten``, ``clean``, ``absent``, ``unreadable``, ``no-backup``, ``no-archive``
+    (its rules could not be archived) or ``no-identity`` (its summary could not be put
+    into AGENTS.md): in the last three the file is left as it is."""
     from core import project_agent_standard as std
     p = project_dir / PROJECT_AGENT_FILE
     if not p.is_file() or p.is_symlink():
@@ -85,6 +191,10 @@ def _definition(project_dir: Path) -> str:
     clean = std.ordered(doc)
     if clean == doc and not _CONFIRM_HEADER.search(header):
         return "clean"
+    if not archive_rules(project_dir, doc.get("rules")):
+        return "no-archive"
+    if not carry_identity(project_dir, doc):
+        return "no-identity"
     if not _backup(project_dir, p, "previous"):
         return "no-backup"
     _write(p, std.HEADER + "# Rewritten in the standard order, retired fields dropped.\n"

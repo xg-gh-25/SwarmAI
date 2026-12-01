@@ -46,7 +46,8 @@ def test_valid_definition_parses(tmp_path):
     (tmp_path / "project-agent.yaml").write_text(GOOD)
     pa = load_project_agent(tmp_path)
     assert pa is not None and pa["problems"] == []
-    assert pa["reviewFocus"][0]["source"] == "TECH.md"
+    # the v1 summary / review_focus are knowledge, read from the DDD now (identity, policies)
+    assert pa["identity"] == "" and "reviewFocus" not in pa and "summary" not in pa
     assert pa["validations"][0]["command"] == "pytest -q"
     for gone in ("status", "placements", "confirmation", "form", "reviewedBy", "sourceCheck"):
         assert gone not in pa
@@ -89,16 +90,20 @@ READY = """\
 schema: 2
 status: draft
 placements: [cloud]
-identity: {summary: Card payments API}
-intake: {handles: [fix a refund bug]}
 modes:
   - {id: research, when: a question}
 default_mode: research
 """
 
 
+def _identity(d: Path) -> None:
+    """What the Brain is: the AGENTS.md section the definition is no longer drafted without."""
+    (d / "AGENTS.md").write_text("# Pay\n\n## What this DDD is\nCard payments API.\n", encoding="utf-8")
+
+
 def test_p6_gate_passes_any_dispatchable_definition(tmp_path):
     mod = _verify_mod()
+    _identity(tmp_path)
     name, status, _ = mod._check_project_agent(tmp_path)
     assert (name, status) == ("⑤ Project Agent", mod.STATUS_FAIL)       # every Brain has one
     (tmp_path / "project-agent.yaml").write_text(READY)
@@ -113,6 +118,7 @@ def test_p6_gate_passes_any_dispatchable_definition(tmp_path):
 def test_status_for_the_hub_home(tmp_path):
     """ready, invalid, or None: nothing waits for a confirmation."""
     from routers import ddd_brain as m
+    _identity(tmp_path)
     assert project_agent_status(tmp_path) is None
     f = tmp_path / "project-agent.yaml"
     f.write_text(READY)

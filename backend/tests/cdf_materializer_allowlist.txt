@@ -187,6 +187,7 @@ core/ddd_setup_state.py:_write_record  # exempt: names ddd_path to read the DDD 
 core/ingestion/health.py:_pass  # exempt: names the context files for its checks; via north_star.refresh it writes only the north-star snapshot JSON in the app data dir
 core/ingestion/untrusted_fence.py:migrate_in_file_markers_once  # exempt: writes its done-marker under the app data dir; reads governed files, never writes them
 core/project_agent_draft.py:_write_draft  # exempt: the Project Agent definition (project-agent.yaml) and its kept previous drafts under .artifacts/project-agent/, not governed knowledge
+core/project_agent_draft.py:apply  # exempt: via project_agent_migrate archive_rules / carry_identity: the retired rules into .artifacts/project-agent/rules-archive.md and an older definition's summary into the identity section of AGENTS.md, before a redraft retires them; neither is governed knowledge
 core/project_agent_session.py:create_pinned_run  # exempt: via run_protocol create_run: the pipeline run's own state dir (marker only in a docstring)
 core/security_hooks.py:_migrate_patterns_file  # exempt: dangerous_commands.json backup copy and rewrite (app data dir)
 core/security_hooks.py:_write_patterns_file  # exempt: dangerous_commands.json (app data dir)

@@ -125,7 +125,8 @@ def test_defaults_are_decided_by_code_and_validate(brain):
     modes = {m["id"]: m for m in doc["modes"]}
     assert list(modes) == ["code-change", "research"] and doc["default_mode"] == "code-change"
     code = modes["code-change"]
-    assert code["repos"] == ["lib"] and doc["intake"]["repos"] == ["lib"]
+    # the repos are the bindings' (read from bindings.yaml), never copied into the definition
+    assert code["repos"] == ["lib"] and "intake" not in doc
     assert [r["command"] for r in code["setup"]] == ["pip install uv\nuv sync"]
     # validations.json wins over the CI checks when the repo has one
     assert [(r["id"], r["command"], r.get("cwd")) for r in code["validations"]] == [
@@ -326,10 +327,9 @@ def test_judged_rows_without_an_existing_source_are_not_written(brain):
     (brain.parent / "outside.md").write_text("not the Brain's\n")
     doc, dropped = pad.build(brain, proposal)
     assert validate(doc, brain) == []
-    assert doc["identity"] == {"summary": "A signing library", "source": "PRODUCT.md"}
-    assert doc["intake"]["handles"] == ["fix a signer bug"] and "proposed_aliases" not in doc["intake"]
-    assert doc["watches"] == [{"area": "security", "why": "constant time", "source": "lib:README.md"}]
-    assert "confidence" not in doc
+    # what the Brain is, its typical requests and what reviews watch are DDD knowledge: a
+    # definition holds none of them (design 2026-12-01-project-agent-from-ddd §3)
+    assert not {"identity", "watches", "intake", "confidence"} & set(doc)
     assert doc["gates"]["enforce"] == ["no_git_push"]
     modes = {m["id"]: m for m in doc["modes"]}
     assert set(modes) == {"code-change", "research", "release"}
@@ -337,7 +337,7 @@ def test_judged_rows_without_an_existing_source_are_not_written(brain):
     assert modes["code-change"]["skills"] == ["s_lib-check"]          # the one release did not take
     # a proposed profile or profile rule is not written: the mode's `when` and the rest are
     assert all("profile" not in m and "profile_rules" not in m for m in doc["modes"])
-    for needle in ("NOPE.md", "handles[2]: no source", "lib:missing.md", "../outside.md", "modes[orphan]",
+    for needle in ("identity: unknown key", "handles: unknown key", "watches: unknown key", "modes[orphan]",
                    "modes[Bad Id]", "s_missing", "modes[code-change].profile_rules: a Project Agent no longer",
                    "not_a_gate", "surprise: unknown key", "confidence: unknown key", "aliases: unknown key"):
         assert any(needle in d for d in dropped), needle
@@ -414,12 +414,10 @@ def test_shipped_definitions_validate_on_a_fresh_install(tmp_path):
     for name, where in SHIPPED.items():
         doc = yaml.safe_load((SHIPPED_DIR / name).read_text())
         brain_dir = where(tmp_path)
-        assert "status" not in doc and validate(doc, brain_dir) == [], name
-        src = (doc.get("identity") or {}).get("source")
-        assert src is None or pad._brain_file(brain_dir, src), (name, src)
+        assert "status" not in doc and "identity" not in doc and validate(doc, brain_dir) == [], name
     runner = yaml.safe_load((SHIPPED_DIR / "runner.yaml").read_text())
     assert [m["id"] for m in runner["modes"]] == ["research", "write"]
-    assert "repos" not in runner["intake"]
+    assert "intake" not in runner
 
 
 def test_a_shipped_definition_updates_only_while_unchanged(tmp_path):
@@ -529,23 +527,22 @@ def test_bun_install_is_setup_and_a_global_install_is_not():
     assert _role({**ci, "command": "npm ci"}) == "setup"
 
 
-def test_the_definition_records_where_each_repository_is_checked_out(brain, tmp_path, monkeypatch):
-    # fixing-spec 2026-11-02-new-brain-setup G1: the placement is derived (never judged)
-    # and a kind, never a path; a reader that predates the key ignores it
+def test_the_definition_copies_no_repository_or_placement(brain, tmp_path, monkeypatch):
+    # the repos and where each is checked out are read from bindings.yaml and
+    # core.repo_placement when a task is dispatched (design 2026-12-01-project-agent-from-ddd
+    # §3): a copy in the definition is what an older one held, and a write drops it
     import yaml
     from core.project_agent import validate
     monkeypatch.setattr("core.repo_placement.repos_dir", lambda: tmp_path / "Repos")
+    target = brain / "project-agent.yaml"
+    target.write_text(yaml.safe_dump({"schema": 2, "intake": {"repos": ["lib"], "placement": {"lib": {}},
+                                                              "aliases": ["signer"]},
+                                      "modes": [{"id": "research", "when": "a question"}],
+                                      "default_mode": "research"}))
     pad.apply(brain, {})
-    doc = yaml.safe_load((brain / "project-agent.yaml").read_text())
-    p = doc["intake"]["placement"]["lib"]
-    assert p["checkout"] == "local" and p["branch"] and str(tmp_path) not in yaml.safe_dump(p)
-    assert doc["intake"]["repos"] == ["lib"]               # the list older readers use, unchanged
-    assert validate(doc, brain) == []
-    # a checkout in the repository workspace is named by its place there
-    monkeypatch.setattr("core.repo_placement.repos_dir", lambda: tmp_path)
-    pad.apply(brain, {})
-    doc = yaml.safe_load((brain / "project-agent.yaml").read_text())
-    assert doc["intake"]["placement"]["lib"]["checkout"].startswith("repos_dir:")
+    doc = yaml.safe_load(target.read_text())
+    assert doc["intake"] == {"aliases": ["signer"]} and validate(doc, brain) == []
+    assert [m["repos"] for m in doc["modes"] if m["id"] == "code-change"] == [["lib"]]
 
 
 def _pkg_repo(tmp: Path, ci_test: str, lock: str | None = None) -> Path:

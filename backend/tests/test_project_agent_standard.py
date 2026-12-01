@@ -30,6 +30,8 @@ def _workspace(tmp: Path) -> Path:
     swarm.mkdir(parents=True)
     for doc in seed.iterdir():
         (swarm / doc.name).write_bytes(doc.read_bytes())
+    from core.swarm_workspace_manager import SWARMAI_PROJECT_AGENTS_MD
+    (swarm.parent / "AGENTS.md").write_text(SWARMAI_PROJECT_AGENTS_MD, encoding="utf-8")
     (tmp / "Knowledge" / "Library").mkdir(parents=True)
     return tmp
 
@@ -51,8 +53,10 @@ def test_a_shipped_definition_is_written_to_the_standard(tmp_path, name):
         [{k: m[k] for k in ("id", "when")} for m in std.standard_modes(False)]
     assert all("profile" not in m and "profile_rules" not in m for m in doc["modes"]), name
     assert doc["default_mode"] == std.default_mode(False)
-    assert 3 <= len(doc["intake"]["handles"]) <= 5
-    assert not set(doc) & set(std.RETIRED_KEYS), name
+    assert "intake" not in doc and not set(doc) & set(std.RETIRED_KEYS), name
+    # what the Brain is comes from its DDD: each shipped Brain has an identity there
+    from core.project_agent_ddd import identity
+    assert identity(brain_dir), name
 
 
 def test_the_standard_modes_of_one_shape_never_share_a_when():
@@ -71,8 +75,7 @@ def _skeleton(doc):
 
 def test_a_draft_without_a_repo_has_the_runner_agents_modes(tmp_path):
     b = _brain(tmp_path, None)
-    doc, _ = pad.build(b, {"identity": {"summary": "x", "source": "PRODUCT.md"},
-                           "handles": [{"text": "a task", "source": "PRODUCT.md"}]})
+    doc, _ = pad.build(b, {})
     runner = yaml.safe_load((SHIPPED_DIR / "runner.yaml").read_text())
     assert _skeleton(doc) == _skeleton(runner) and doc["default_mode"] == runner["default_mode"]
     assert list(doc) == list(std.ordered(doc))
@@ -81,9 +84,7 @@ def test_a_draft_without_a_repo_has_the_runner_agents_modes(tmp_path):
 
 def test_a_draft_with_a_repo_has_code_change_and_research(tmp_path):
     b = _brain(tmp_path, _repo(tmp_path))
-    proposal = {"identity": {"summary": "x", "source": "PRODUCT.md"},
-                "handles": [{"text": "a task", "source": "PRODUCT.md"}],
-                "modes": [{"id": "code-change", "profile": "full", "source": "TECH.md"}]}
+    proposal = {"modes": [{"id": "code-change", "profile": "full", "source": "TECH.md"}]}
     doc, _ = pad.build(b, proposal)
     assert [m["id"] for m in doc["modes"]] == ["code-change", "research"]
     want = {m["id"]: m for m in std.standard_modes(True)}
@@ -104,14 +105,15 @@ def test_an_older_definitions_retired_keys_are_dropped_on_the_next_write():
                       "reserved_for_human": [], "pr_remote": "fork", "profile": "full"}],
            "default_mode": "a"}
     d = std.ordered(old)
-    assert set(d) == {"schema", "identity", "intake", "modes", "default_mode"}
-    assert d["identity"] == {"summary": "s"} and d["intake"] == {"handles": ["h"]}
+    # identity and the typical requests are DDD knowledge now: retired with the rest
+    assert set(d) == {"schema", "modes", "default_mode"}
+    assert std.ordered({**old, "intake": {"handles": ["h"], "aliases": ["acme"]}})["intake"] == {"aliases": ["acme"]}
     assert d["modes"] == [{"id": "a", "when": "w"}]
 
 
 def test_the_written_draft_starts_with_the_standard_header(tmp_path):
     b = _brain(tmp_path, None)
-    rep = pad.apply(b, {"identity": {"summary": "x", "source": "PRODUCT.md"}})
+    rep = pad.apply(b, {})
     assert rep["written"] and (b / "project-agent.yaml").read_text().startswith(std.HEADER)
 
 
@@ -190,7 +192,9 @@ def test_the_hub_list_carries_the_general_brain(tmp_path, monkeypatch):
     g = m._general_summary()
     assert g["name"] == "General" and g["library"] == {"files": 2, "bytes": len("# a\n") + len("# bb\n")}
     runner = yaml.safe_load((SHIPPED_DIR / "runner.yaml").read_text())
-    assert g["projectAgentStatus"] == "ready" and g["description"] == runner["identity"]["summary"]
+    from core.project_agent_ddd import GENERAL_IDENTITY
+    assert "identity" not in runner
+    assert g["projectAgentStatus"] == "ready" and g["description"] == GENERAL_IDENTITY
     assert g["shadowed"] is False
     shadow = ws / "Projects" / "general"
     shadow.mkdir()
@@ -237,7 +241,7 @@ def test_a_shipped_copy_differing_only_by_retired_keys_is_replaced(tmp_path):
     """zero-touch R4.2: the retired confirmation rewrote the shipped Runner with a status
     and a new header; the seeder treats that copy as still the product's."""
     from core.project_agent_seed import place
-    shipped = b"schema: 2\nidentity: {summary: General}\nintake: {handles: [x]}\nmodes:\n- {id: research, when: q}\n"
+    shipped = b"schema: 2\nintake: {aliases: [x]}\nmodes:\n- {id: research, when: q}\n"
     (tmp_path / "project-agent.yaml").write_bytes(b"# Confirmed on the Brain Hub review card\nstatus: reviewed\n" + shipped)
     assert place(shipped, tmp_path) == "updated"
     assert (tmp_path / "project-agent.yaml").read_bytes() == shipped

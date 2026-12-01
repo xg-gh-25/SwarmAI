@@ -11,7 +11,7 @@ What is tested, one question per test:
 - does the REPORT list each check as its result or not run without blocking the
   landing, and show nothing for a run without a mode or a profile without TEST?
 - do run.json, the Pipelines row's summary and the REPORT head name the Brain's Project
-  Agent (kind of work, counts of checks, rules and watches), say "none recorded" for a run
+  Agent (kind of work, counts of checks and policies), say "none recorded" for a run
   without one, and show no line for an audit stored before the line existed?
 - does the design doc say what step 2 is and that the definition-text risk is accepted?
 Methodology: the real CLI through the pipeline rig on a temp repo and workspace; the
@@ -203,7 +203,7 @@ def test_run_json_the_pipelines_row_and_report_name_the_project_agent(tmp_path, 
     r.create()
     run_json = lambda: json.loads((r.engine().run_dir / "run.json").read_text(encoding="utf-8"))
     assert run_json()["project_agent"] == {"brain": PROJECT, "mode": "code-change",
-                                           "checks": 2, "rules": 0, "watches": 0}
+                                           "checks": 2, "policies": 0}
     row = pipelines._summary(pipelines._normalized(run_json(), r.engine().run_id, PROJECT), PROJECT)
     assert row.agent_mode == "code-change"
     r.drive(until="test")
@@ -211,7 +211,7 @@ def test_run_json_the_pipelines_row_and_report_name_the_project_agent(tmp_path, 
     assert out.get("ok") is True, out
     assert r.drive()["status"] == "completed"
     report = (r.engine().run_dir / "REPORT.md").read_text(encoding="utf-8")
-    assert f"Project Agent: {PROJECT} · code-change · 2 checks · 0 rules · 0 watches" in report
+    assert f"Project Agent: {PROJECT} · code-change · 2 checks · 0 policies" in report
 
     # a Brain with no definition: nothing recorded, and the REPORT says so
     r = Rig(tmp_path / "b", monkeypatch, profile="full")

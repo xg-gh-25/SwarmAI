@@ -94,12 +94,14 @@ user 的现行条目，约 21k 字（PROJECT 21 条、IMPROVEMENT 3 条、PRODUC
 | `intake.handles` | 起草器写的"接什么活" | 删除。选 Brain 用身份和各 mode 的 `when` |
 | `intake.aliases` | 人给 Brain 起的别名 | 保留（Bots 的 `research.brain_catalog` 和 `_merge` 都在用） |
 | `intake.repos` | ⑤ 绑定的副本 | 读时从 `bindings.yaml` 取 |
+| `intake.placement` | 每个仓库 checkout 在哪的副本（起草器写，没有读者） | 删除。派单时照旧由 `core.repo_placement` 现算 |
 | `watches` | TECH.md 约束与坑的副本 | 删除。审查专家拿政策（§4）；改动相关的 TECH / IMPROVEMENT 条目照旧由现有召回送给 correctness 专家，其余专家照旧拿 DDD 简图（`engine.py` 经 `addressing.ddd_map(…, "brief")`），本设计不扩召回 |
 | `modes`、`default_mode` | 怎么跑 | 保留，起草器生成；setup / validations 照旧标出处，派单时核对仓库 |
 | `gates.enforce` | 从 ③ 的脚本里选强制哪些 | 保留，名字照旧对 `3-gates/` 核对 |
 
-"还没起草"（`project_agent_standard.is_skeleton`）改为：没有身份（`identity()` 为空）或没有一个带 `when` 的 mode。
-它的三个使用者同步：`project_agent.dispatch_problems`、准入 / P6、`scripts/verify_ddd_complete.py`。
+"还没起草"（`project_agent_standard.is_skeleton(doc, project_dir)`，身份在 DDD 里，所以多一个 Brain 目录参数）改为：
+没有身份（`identity()` 为空）或没有一个带 `when` 的 mode。它的三个使用者同步：`project_agent.dispatch_problems`、准入 / P6、
+`backend/skills/s_project-manager/scripts/verify_ddd_complete.py`（离开 SwarmAI 主机时按同样规则读 AGENTS.md）。
 
 ## 4. 三个入口与每扇门
 
@@ -169,3 +171,42 @@ user 的现行条目，约 21k 字（PROJECT 21 条、IMPROVEMENT 3 条、PRODUC
 | 本设计的实现（§3–§5） | Hive，pipeline full | 本设计合入 main |
 | 本机 7 条的去向检查（§5） | 本机 | 实现上线后 |
 | SwarmAI PRODUCT.md § Non-Goals 里放错的缺陷条目（"Pipeline run result card omits the code-changes display card"） | 会话结束后的回顾，CDF 覆盖声明 | 不等 |
+
+## 9. 实现时与代码核对后的修正（2026-12-01）
+
+实现按 §3–§5 落地；下面是写代码时发现设计与代码不符、就地改正或补全的地方，没有新增机制。
+
+- **默认 SwarmAI Brain 原来没有身份来源。** 桌面新装时 `Projects/SwarmAI/` 只有四个文档，没有 AGENTS.md，原先靠
+  `templates/project-agents/swarmai.yaml` 的 `identity.summary`。现在 `_ensure_default_project` 在缺 AGENTS.md 时写一份，
+  `What this DDD is` 就是原来那句身份（只在没有时写，Hive 的完整种子和用户自己的不动）。否则新装的 SwarmAI Brain
+  会被判为没起草、派不了单。
+- **模板的通用段不算身份。** 新建 Brain 的 AGENTS.md 模板（`SECTION_SCAFFOLD`）在 `What this DDD is` 里写了一段每个
+  Brain 都一样的话（说 DDD 是什么，不说这个 Brain 是什么）。`identity()` 去掉这段（`without_template`）：只剩它时为空，
+  这个 Brain 算没起草，直到写上它是什么；人在旁边加的句子就是身份。`s_project-manager` P1 要求把这一节写成这个 Brain
+  的一句话。已有定义的 `identity.summary` 只在 Brain 自己没有身份时才不是副本：迁移和起草器在退役它之前先写进
+  AGENTS.md 这一节（`project_agent_migrate.carry_identity`，先按字节备份，失败则定义不动，`no-identity`），
+  不丢每个 Brain 自己的那句话。
+- **`intake.placement` 一并退役**（§3 表格补了一行）：起草器写、没有任何读者；Done 条件要求 yaml 只剩 aliases、
+  modes、default_mode、gates.enforce。老 Hive 的 `validate` 只在 `intake.repos` 非空时比对 mode 的 repos，去掉不会报错。
+- **起草器也先归档 rules。** `project_agent_draft.apply` 写文件时 `std.ordered` 会丢掉已退役的 `rules`；对一份启动迁移
+  还没清理的定义重新起草就会丢原话。所以 `apply` 写之前用迁移的同一个函数（`project_agent_migrate.archive_rules`）
+  先归档，归档失败就不写。归档只有这一个写入函数，按原话去重，所以迁移和起草谁先跑都不会写两次。
+- **迁移顺序**：先归档 rules、再把 summary 放进 AGENTS.md（需要时）、再按字节备份、再改写；任何一步失败，定义文件都不动
+  （`no-archive` / `no-identity` / `no-backup`）。
+- **一个标记出现在两条条目上，两条都不算政策**：CDF 每个单元只写一次，第二条带同一标记的是抄过去的。
+- **CDF**：`pipeline_v2.POLICY_STORES = {"DDD"}`，目标是项目 DDD、带已核实原话的单元走 `user_check.grounds`
+  （与 MEMORY / EVOLUTION 同一问法）。General Brain（`COMMON_DDD`）没有四个主文件，不产生政策，不加这次调用。
+- **Hub**：`load_project_agent(project_dir, policies=False)` 默认不算政策；只有 Brain 详情和 Runner Agent 两个接口要。
+  画廊对每个 Brain 都调 `project_agent_status`，冷启动解析 SwarmAI 四个文件实测 0.19 s（之后按文件状态缓存，0.3 ms）。
+  `repos` 改为 bindings 的名字。
+- **Hive 不读自己的 DDD 副本**：`contract_for_run` 在 Hive（`is_worker`）上没拿到 pin 的政策时记空，不去读本机副本。
+- **新老混跑**：Host 的 pin 请求带 `policies`；新 Hive 取 `policies`，没有则取老 Host 的 `rules`
+  （`project_agent_session.request_policies`），会话里早先存下的 pin 若只有 `rules` 也按政策读（`stored_policies`）；
+  老 run 合同里的 `rules` 按政策读、`watches` 照旧给它的审查专家（`run_protocol.contract.run_policies`）。pin 不再有条数和
+  每条 2000 字的上限（那是 `project_agent_rule add` 的限制，本设计不设上限）。
+- **选 Brain**：`task_spec.route` 的 `choices` 每项是 `{brain, identity, modes: [{id, when}]}`，代替 `summary` / `handles`；
+  `s_swarm-out` 技能的说法随之改。`bots.research.brain_catalog` 不再把身份截到 200 字。
+- **未解决、留给人定的风险**（审查记录在本 run 的 REPORT）：政策文字取自 DDD 主文件的当前文本，标记不变时，在原处改写
+  一条依据为 user 的条目的文字，它仍被当作政策送达；要堵住需要在 CDF 写入时为每条记下文字的指纹（`unit_basis` 旁的新字段
+  加一次补记），本设计不加字段。设计前就记为 user 的 DDD 条目没有经过 `user_check`，也算政策（§2 的 26 条即是）；项目单元
+  用 `grounds`（允许概括）而不是 `says`。

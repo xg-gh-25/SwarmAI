@@ -248,9 +248,10 @@ describe('BrainMapView', () => {
 
 describe('BrainMapView · Project Agent', () => {
   const AGENT = {
-    path: 'project-agent.yaml', revision: 'r1234567', summary: 'Small fixes.', defaultMode: 'code-change',
+    path: 'project-agent.yaml', revision: 'r1234567', identity: 'The brain of the lib.', defaultMode: 'code-change',
     reservedForHuman: ['open_pr', 'publish_release', 'push', 'send_external_message'], gates: ['no_git_push'],
-    reviewFocus: [{ area: 'security', why: 'constant-time compare', source: 'TECH.md' }],
+    policies: [{ text: '[decision] **Compare in constant time** Secrets are compared in constant time.',
+                 path: '2-understanding/TECH.md', line: 12 }],
     modes: [{ id: 'code-change', when: 'a fix', repos: ['lib'],
               setup: [{ command: 'uv sync', source: 'ci.yml', repo: 'lib' }],
               validations: [{ id: 'unit', command: 'pytest -q', source: 'ci.yml', repo: 'lib' }],

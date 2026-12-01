@@ -819,7 +819,7 @@ def _brain_detail(project_dir: Path) -> dict:
     state["hasSpecs"] = survey_path(project_dir).is_file()
     # projectAgent = the ⑤ Project Agent definition (project-agent.yaml), parsed and
     # validated; None when the Brain has none yet. One small file read, on open only.
-    state["projectAgent"] = load_project_agent(project_dir)
+    state["projectAgent"] = load_project_agent(project_dir, policies=True)
     return state
 
 
@@ -879,9 +879,9 @@ def _general_summary() -> dict:
             size += (d / r).stat().st_size
         except OSError:
             pass
-    pa = load_project_agent(d)
+    from core.project_agent_ddd import identity
     return {"name": GENERAL_BRAIN,
-            "description": (pa or {}).get("summary") or None,
+            "description": identity(d),
             "library": {"files": len(files), "bytes": size},
             "projectAgentStatus": project_agent_status(d),
             "shadowed": any(is_general_name(p.name) for p in _list_project_dirs())}
@@ -1373,6 +1373,6 @@ async def get_runner_agent() -> dict:
     from core.project_agent import general_brain_dir
 
     def _work() -> dict:
-        return {"projectAgent": load_project_agent(general_brain_dir(_workspace_root()))}
+        return {"projectAgent": load_project_agent(general_brain_dir(_workspace_root()), policies=True)}
 
     return await executors.run_nav(_work)

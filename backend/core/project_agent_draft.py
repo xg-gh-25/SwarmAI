@@ -9,12 +9,15 @@ The model judges, a deterministic tool writes — the same split as
   tox / nox commands, each with an id), the Brain's documents, and the format of the
   proposal the model writes.
 - ``apply(project_dir, proposal)`` builds a ``schema: 2`` definition. Code decides the
-  deterministic fields (``intake.repos``, the standard modes of the Brain's shape from
+  deterministic fields (the standard modes of the Brain's shape from
   core/project_agent_standard — research, plus code-change with a bound repo or write
-  without one — skills, gates) and writes the keys in the standard order. The model's
-  proposal adds the judged fields (identity summary, handles, watches, extra modes,
-  each mode's ``when``); every judged row names a source, and a row whose source does
-  not exist is not written. Every ``setup`` / ``validations`` command must be one the
+  without one — their repos, skills, gates) and writes the keys in the standard order.
+  The model's proposal adds the judged fields (extra modes, each mode's ``when``, tools,
+  setup and checks, the gates and the default mode); every judged row names a source,
+  and a row whose source does not exist is not written. It writes no knowledge: what the
+  Brain is and the person's standing requirements are read from the DDD
+  (core/project_agent_ddd, design 2026-12-01-project-agent-from-ddd), its repos from
+  bindings.yaml. Every ``setup`` / ``validations`` command must be one the
   cited file declares, copied verbatim (a CI ``run:`` block may be cited line by line).
   A CI step whose CI sets a variable from the push or pull request base commit
   (core/brain_bootstrap/commands ``base_vars``) is declared only in its bound form
@@ -686,38 +689,6 @@ def build(project_dir: Path, proposal: Any, now: Optional[str] = None) -> tuple[
 
     doc: dict[str, Any] = {"schema": 2}
 
-    ident = p.get("identity")
-    if ident is not None:
-        if not isinstance(ident, dict) or not _text(ident.get("summary")):
-            b.drop("identity", "a summary is required")
-        elif b.sourced("identity", ident):
-            doc["identity"] = {"summary": _text(ident["summary"]), "source": ident["source"]}
-
-    intake: dict[str, Any] = {}
-    handles = []
-    for i, h in enumerate(p.get("handles") or [] if isinstance(p.get("handles"), list) else []):
-        if b.sourced(f"handles[{i}]", h) and _text(h.get("text")):
-            handles.append(_text(h["text"]))
-    if handles:
-        intake["handles"] = handles
-    if repo_names:
-        intake["repos"] = repo_names
-        # where each repository is checked out and how (core.repo_placement): derived,
-        # never judged, and a kind (repos_dir:<name> / local / mirror), never a path, so
-        # the definition holds on every machine. A key of its own: a reader that predates
-        # it (an older Hive) ignores it, where reshaping intake.repos would break it.
-        from core.repo_placement import placement
-        intake["placement"] = placement(project_dir)
-    if intake:
-        doc["intake"] = intake
-
-    watches = []
-    for i, w in enumerate(p.get("watches") or [] if isinstance(p.get("watches"), list) else []):
-        if b.sourced(f"watches[{i}]", w) and _text(w.get("area")) and _text(w.get("why")):
-            watches.append({"area": _text(w["area"]), "why": _text(w["why"]), "source": w["source"]})
-    if watches:
-        doc["watches"] = watches
-
     gates = facts["gates"]
     if "gates" in p:
         chosen = [g for g in p["gates"] if isinstance(g, str) and g in gates] if isinstance(p["gates"], list) else []
@@ -824,27 +795,23 @@ def build(project_dir: Path, proposal: Any, now: Optional[str] = None) -> tuple[
 def _merge(doc: dict[str, Any], old: dict[str, Any], proposal: dict[str, Any],
            project_dir: Path) -> None:
     """Keep in the new draft *doc* what the earlier draft *old* holds and the proposal
-    does not decide (design 2026-10-29-project-agent-standard-template §6.3): the judged
-    fields and every mode the proposal does not name. A standard mode keeps every key the
-    agent set on it and the rows it left; a repo bound since joins its repos and brings
-    its checks. Gates are not
-    kept (every gate is enforced again), and a skill no mode lists goes to the default
-    mode."""
+    does not decide (design 2026-10-29-project-agent-standard-template §6.3): the
+    person's aliases and every mode the proposal does not name. A standard mode keeps
+    every key the agent set on it and the rows it left; a repo bound since joins its repos
+    and brings its checks. Gates are not kept (every gate is enforced again), and a skill
+    no mode lists goes to the default mode. The knowledge an older definition copied
+    (identity, typical requests, watches, rules) is not kept: it is read from the DDD
+    (design 2026-12-01-project-agent-from-ddd §3)."""
     from core.project_agent import normalize
     old = normalize(old)
-    if "identity" not in proposal and isinstance(old.get("identity"), dict) and old["identity"]:
-        doc["identity"] = old["identity"]
     oi = old.get("intake") if isinstance(old.get("intake"), dict) else {}
-    intake = doc.setdefault("intake", {})
-    if "handles" not in proposal and oi.get("handles"):
-        intake["handles"] = oi["handles"]
     if oi.get("aliases"):
         # the person's own names for this Brain (core.bots.research.brain_aliases): never drafted
-        intake["aliases"] = oi["aliases"]
-    if not intake:
-        doc.pop("intake")
-    if "watches" not in proposal and old.get("watches"):
-        doc["watches"] = old["watches"]
+        doc["intake"] = {"aliases": oi["aliases"]}
+    # the repos the earlier definition knew: its intake.repos (an older file) and every
+    # repo one of its modes names; any other bound repo was bound since
+    known_repos = set(_str_list_of(oi.get("repos"))) | {
+        r for om in old.get("modes") or [] if isinstance(om, dict) for r in _str_list_of(om.get("repos"))}
     # gates are not kept: a redraft enforces every gate of the Brain again (the safe
     # direction; a gate added since the earlier draft is never left out), unless the
     # proposal narrows them
@@ -870,8 +837,7 @@ def _merge(doc: dict[str, Any], old: dict[str, Any], proposal: dict[str, Any],
                 continue
             if k == "repos" and isinstance(v, list):
                 # the repos the agent chose stay chosen; a repo bound since is added
-                known = set(_str_list_of(oi.get("repos")))
-                v = list(v) + [r for r in nm.get("repos") or [] if r not in v and r not in known]
+                v = list(v) + [r for r in nm.get("repos") or [] if r not in v and r not in known_repos]
             nm[k] = v
         for k in ("setup", "validations"):
             if isinstance(om.get(k), list):
@@ -920,8 +886,8 @@ def survey_skills(project_dir: Path) -> list[dict[str, str]]:
 
 def ensure_skeleton(project_dir: Path) -> Optional[dict[str, Any]]:
     """Write the skeleton definition when the Brain has none (design §6.1): what code
-    can decide from the Brain, no summary and no typical requests, so P6 reports it
-    until the drafting step fills them in. Never raises; returns the apply report, or
+    can decide from the Brain (its standard modes, each with its ``when``), until the
+    drafting step adds the checks. Never raises; returns the apply report, or
     None when a definition is already there or it could not run."""
     project_dir = Path(project_dir)
     target = project_dir / PROJECT_AGENT_FILE
@@ -978,16 +944,22 @@ def apply(project_dir: Path, proposal: Any, *, dry_run: bool = False,
     report["problems"] = validate(doc, project_dir)
     if report["problems"] or dry_run:
         return report
-    from core.project_agent_rules import current_rules
+    from core.project_agent_migrate import archive_rules, carry_identity
     from utils.file_lock import md_lock
     with md_lock(target):
-        # the person's rules are never drafted: only scripts.project_agent_rule writes them
-        # (design 2026-11-09-project-agent-contract §4.3), so the draft takes them as the
-        # file holds them now, under the lock the rule command takes (a rule added while
-        # this draft was built is kept)
-        rules = current_rules(target)
-        if rules:
-            doc["rules"] = rules
+        # a definition the startup migration has not cleaned yet may still hold the
+        # person's retired rules and the only identity the Brain has: they go to the
+        # archive and to AGENTS.md first, never lost (design 2026-12-01-project-agent-from-ddd §5)
+        now_doc = _existing(project_dir)
+        if isinstance(now_doc, dict):
+            if now_doc.get("rules") and not archive_rules(project_dir, now_doc["rules"]):
+                report["problems"].append(f"the rules in {PROJECT_AGENT_FILE} could not be archived; "
+                                          "nothing was written")
+                return report
+            if not carry_identity(project_dir, now_doc):
+                report["problems"].append(f"the summary in {PROJECT_AGENT_FILE} could not be put into "
+                                          "AGENTS.md; nothing was written")
+                return report
         return _write_draft(target, project_dir, doc, report)
 
 

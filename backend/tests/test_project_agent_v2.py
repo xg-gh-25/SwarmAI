@@ -21,9 +21,6 @@ from core.project_agent import (RESERVED_ACTIONS, gates_digest, load_project_age
 V2 = {
     "schema": 2,
     "status": "draft",
-    "identity": {"summary": "Signing library", "source": "PRODUCT.md"},
-    "intake": {"handles": ["fix a signer bug"], "repos": ["lib"]},
-    "watches": [{"area": "security", "why": "constant-time compare", "source": "IMPROVEMENT.md"}],
     "gates": {"enforce": ["no_git_push"]},
     "reserved_for_human": ["push", "open_pr", "publish_release", "send_external_message"],
     "placements": ["chat-tab", "hive"],
@@ -61,6 +58,7 @@ def _brain(tmp_path: Path, doc: dict | None = None, skill_platform: str | None =
     (b / "3-gates" / "test_no_git_push.py").write_text("def test(): pass\n")
     (b / "bindings.yaml").write_text(BINDINGS)
     (b / "project-agent.yaml").write_text(yaml.safe_dump(doc or V2, allow_unicode=True))
+    (b / "AGENTS.md").write_text("# Brain\n\n## What this DDD is\nSigning library.\n")
     return b
 
 
@@ -76,7 +74,8 @@ def test_v2_parses_with_v1_keys_from_the_default_mode(tmp_path):
     assert [m["id"] for m in pa["modes"]] == ["code-change", "research"]
     assert "defaultProfile" not in pa and all("profile" not in m for m in pa["modes"])
     assert pa["validations"][0]["command"] == "pytest -q"
-    assert pa["reviewFocus"][0]["area"] == "security"
+    # what the Brain is comes from its DDD, its repos from bindings.yaml
+    assert pa["identity"] == "Signing library." and pa["repos"] == ["inner", "lib"]
     research = pa["modes"][1]
     assert pa["reservedForHuman"] == sorted(RESERVED_ACTIONS)  # the product's, listed once
     assert research["gates"] == ["no_git_push"]                      # inherited
@@ -97,14 +96,13 @@ def test_mode_shape_problems():
     joined = " | ".join(validate(d))
     for needle in ("is used twice", "when is empty", "default_mode 'nope'"):
         assert needle in joined
-    assert "not in intake.repos" in " | ".join(validate(_with_mode(repos=["other"])))
 
 
 def test_names_are_checked_against_the_brain(tmp_path):
     b = _brain(tmp_path, _with_mode(skills=["s_lib-release", "s_missing"], repos=["lib", "ghost"]))
     joined = " | ".join(validate(yaml.safe_load((b / "project-agent.yaml").read_text()), b))
     assert "skills that do not exist: ['s_missing']" in joined
-    assert "repos that do not exist: ['ghost']" in joined or "not in intake.repos" in joined
+    assert "repos that do not exist: ['ghost']" in joined
     d = yaml.safe_load(yaml.safe_dump(V2))
     d["gates"]["enforce"] = ["no_git_push", "test_no_git_push"]   # a test file is not a gate
     assert "gates that do not exist: ['test_no_git_push']" in " | ".join(validate(d, b))

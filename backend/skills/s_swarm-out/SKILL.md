@@ -90,7 +90,7 @@ before asking** (step 4): a task a Hive cannot do is refused at once, not after 
 
 | Situation | What you do |
 |---|---|
-| `route` is not `certain` of the Brain | do not ask: pick from its `choices` the Brain whose `summary` and `handles` fit the task; none clearly fits → `General` (its last choice). After dispatching, say in one line which Brain you chose and why, and that the person can tell you another |
+| `route` is not `certain` of the Brain | do not ask: pick from its `choices` the Brain whose `identity` and modes' `when` fit the task; none clearly fits → `General` (its last choice). After dispatching, say in one line which Brain you chose and why, and that the person can tell you another |
 | the task fits two modes whose results differ (a report vs commits) | do not ask: take the lighter, the one whose result changes no repository (`--returns answer` or `document`) over the one that returns commits. After dispatching, say in one line which you chose and what the other would have produced, and that the person can ask for it |
 | you cannot write a checkable acceptance from what was said | ask what done looks like |
 | which Hive | do not ask: leave out `--hive` (the daemon places it: Elastic Workers first, then the least busy running Hive whose version can take the task, then a stopped one) unless the person named one |
@@ -114,7 +114,7 @@ numbered text options ("reply with a number"). Only this question.
    person named one, `--file` for a file the task is about, `--bound-project` for the
    project this conversation's `[DDD:<P>]` block names). `certain: true` → use its
    `brain`; otherwise pick one from its `choices` (the table above): the Brain whose
-   `summary` and `handles` fit the task, else `General`.
+   `identity` and modes' `when` fit the task, else `General`.
 2. **Write the task so it stands alone.** The Hive sees only this text, the Brain and
    its own workspace: not this conversation, not files on this machine. Include the
    goal, every input it needs (links, pasted content) and where to leave results. The
