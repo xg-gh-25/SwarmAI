@@ -299,3 +299,82 @@ def test_release_endpoint_does_not_delete_messages(monkeypatch):
     resp = client.post("/chat/release/sess-X")
     assert resp.status_code == 200
     delete_spy.assert_not_awaited()
+
+
+# ── a confirmed close of a tab whose background agents still run ──────────────
+
+def _with_running_agent(router: SessionRouter, session_id: str,
+                        state: SessionState = SessionState.IDLE) -> SessionUnit:
+    """A unit with one background agent running; its kill marks the agents the way the
+    real one does: after an await (the process teardown), then _cleanup_internal →
+    lose_all."""
+    import asyncio
+    unit = _add_unit(router, session_id, state)
+    unit.background_agents.launch("toolu_bg1", "review the change")
+
+    async def _kill_like_real():
+        if unit.state not in (SessionState.COLD, SessionState.DEAD):
+            unit._transition(SessionState.DEAD)
+            await asyncio.sleep(0)          # _force_kill awaits the teardown
+            unit.background_agents.lose_all()
+            unit._transition(SessionState.COLD)
+    unit.kill = AsyncMock(side_effect=_kill_like_real)
+    return unit
+
+
+@pytest.mark.asyncio
+async def test_forced_release_of_idle_unit_marks_its_background_agents_stopped():
+    """The person confirmed closing a tab whose background agents run: they chose to stop
+    them, so the agents end "stopped" (as after a user Stop), never "lost"."""
+    router = _make_router()
+    unit = _with_running_agent(router, "sess-bg")
+
+    result = await router.release_session("sess-bg", force=True)
+
+    assert result["status"] == "released"
+    assert [a["status"] for a in unit.background_agents.snapshot()] == ["stopped"]
+    # the Stop framing does not outlive the release
+    assert unit.background_agents._user_stops == 0
+
+
+@pytest.mark.asyncio
+async def test_unforced_release_of_idle_unit_still_reads_its_agents_as_lost():
+    """Without the person's confirmation nothing says the agents were stopped on purpose."""
+    router = _make_router()
+    unit = _with_running_agent(router, "sess-bg2")
+
+    await router.release_session("sess-bg2")
+
+    assert [a["status"] for a in unit.background_agents.snapshot()] == ["lost"]
+
+
+@pytest.mark.asyncio
+async def test_forced_release_of_streaming_unit_marks_its_background_agents_stopped():
+    """A confirmed close of a streaming tab that also has background agents: interrupt,
+    then kill; the agents end "stopped" too."""
+    router = _make_router()
+    unit = _with_running_agent(router, "sess-bg3", SessionState.STREAMING)
+
+    result = await router.release_session("sess-bg3", force=True)
+
+    assert result["status"] == "released"
+    assert unit.interrupt.await_count == 1
+    assert [a["status"] for a in unit.background_agents.snapshot()] == ["stopped"]
+
+
+def test_user_stop_nests_so_one_ending_does_not_clear_another():
+    """Two stops at once on one unit (a user Stop and a confirmed close): the first to end
+    does not turn the second's kill into "lost"."""
+    from core.background_agents import BackgroundAgents
+    bg = BackgroundAgents()
+    bg.launch("toolu_x", "x")
+    bg.user_stop(True)      # the close
+    bg.user_stop(True)      # a Stop meanwhile
+    bg.user_stop(False)     # the Stop ends first
+    bg.lose_all()           # the close's kill
+    assert [a["status"] for a in bg.snapshot()] == ["stopped"]
+    bg.user_stop(False)
+    bg.user_stop(False)     # an extra off never goes below zero
+    bg.launch("toolu_y", "y")
+    bg.lose_all()
+    assert bg.snapshot()[-1]["status"] == "lost"

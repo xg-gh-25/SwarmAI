@@ -64,7 +64,9 @@ class BackgroundAgents:
         self._task_tool: dict[str, str] = {}  # task_id -> tool_use_id
         self._early: dict[str, dict] = {}  # tool_use_id -> a finish seen before launch
         self._unannounced: list[str] = []
-        self._user_stop = False
+        #: how many user Stops (or confirmed closes) are taking the process down now: a
+        #: count, so one ending never clears another still awaiting its kill
+        self._user_stops = 0
 
     # ── input ─────────────────────────────────────────────────────────
 
@@ -136,7 +138,7 @@ class BackgroundAgents:
 
     def lose_all(self) -> None:
         # a user Stop is ending the process: what it ends is "stopped", not "lost"
-        status = "stopped" if self._user_stop else "lost"
+        status = "stopped" if self._user_stops > 0 else "lost"
         for entry in self._agents.values():
             if entry["status"] == "running":
                 entry["status"] = status
@@ -145,8 +147,10 @@ class BackgroundAgents:
                 self._changed(entry)
 
     def user_stop(self, on: bool) -> None:
-        """While on, the process going away is the user's Stop (core/turn_stop)."""
-        self._user_stop = bool(on)
+        """While on, the process going away is the user's Stop (core/turn_stop) or a tab
+        close they confirmed. Calls pair (on, then off in a ``finally``) and nest: two at
+        once on one unit keep it on until both ended."""
+        self._user_stops = self._user_stops + 1 if on else max(0, self._user_stops - 1)
 
     # ── output ────────────────────────────────────────────────────────
 

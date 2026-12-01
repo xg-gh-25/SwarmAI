@@ -73,6 +73,10 @@ import { type ResumeTabInfo } from './chat/resumeTarget';
 import { classifyWorkLanding, type LandingVerdict } from './chat/landPromptInTab';
 import { SWARM_OUT_TAB_ID, hiveTabOf, isHiveTab, isSwarmOutTab, normalChatMax, normalTabs } from './chat/swarmOut';
 import { swarmOutService } from '../services/swarmOut';
+import { backgroundAgentsStore } from '../stores/backgroundAgentsStore';
+import { reloadRuns } from '../components/swarm-out/runsPoll';
+import { confirmClose, evaluateClose, type CloseState } from './chat/closeTabWork';
+import { CloseTabDialog, type CloseAsk } from './chat/components/CloseTabDialog';
 import { isRemoteId, startRelay, stopRelay } from '../services/remoteSession';
 import { RemoteContentContext } from './chat/remoteContentContext';
 import { SwarmOutDashboard } from '../components/swarm-out/SwarmOutDashboard';
@@ -245,7 +249,13 @@ export default function ChatPage() {
   // R6b: pending close-confirmation for a STREAMING tab. Closing an idle tab
   // releases the backend slot silently; closing a streaming tab asks first so a
   // half-finished response isn't silently discarded.
-  const [closeConfirmTab, setCloseConfirmTab] = useState<{ tabId: string; sessionId?: string } | null>(null);
+  // A close the tab's remaining work holds (pages/chat/closeTabWork); busy while it is
+  // judged again and its runs are handed to the Swarm Out tab. One close at a time:
+  // closingRef is held from the click until the close is done or the dialog is dismissed,
+  // and any close click meanwhile (this tab or another) does nothing.
+  const [closeAsk, setCloseAsk] = useState<CloseAsk | null>(null);
+  const [closeBusy, setCloseBusy] = useState(false);
+  const closingRef = useRef(false);
   const [isEditAgentOpen, setIsEditAgentOpen] = useState(false);
 
   // File preview state
@@ -1262,43 +1272,89 @@ export default function ChatPage() {
   }, [closeTab, clearPendingStreamTab, tabMapRef, activeTabIdRef, setMessages, setSessionId, setPendingQuestion, setContextWarning, setPendingPermissionRequestId, setIsExpanded]);
 
   // Handle tab close - removes tab, handles last-tab case (Req 3.3)
-  // R6b: closing a local tab releases its backend slot. Idle tab → release silently.
-  // Streaming tab → confirm first (avoid silently discarding a live response).
+  // R6b: closing a local tab releases its backend slot. A tab that still works holds the
+  // close (pages/chat/closeTabWork): a streaming response or running background agents →
+  // confirm (closing stops them); Hive runs its session answers for that have not landed
+  // → the close hands them to the Swarm Out tab's session first, or is refused (a Swarm
+  // Run's parts, no Swarm Out session to take them). Idle → close silently.
   // The Hive tab is the exception: no confirm and no slot release (its run goes on on
   // the Hive); doCloseTab drops this window's relay hold instead.
+  const tabStreaming = useCallback((tabId: string): boolean => {
+    const tab = tabMapRef.current.get(tabId);
+    return !!(tab?.isStreaming || tab?.localSending || pendingStreamTabs.has(tabId));
+  }, [pendingStreamTabs, tabMapRef]);
+
+  // The tab as it is now, read again at each step of a close (closeTabWork.evaluateClose).
+  const closeState = useCallback((tabId: string): CloseState => {
+    const sid = tabMapRef.current.get(tabId)?.sessionId;
+    return { sessionId: sid, streaming: tabStreaming(tabId), agents: backgroundAgentsStore.get(sid),
+      heir: tabMapRef.current.get(SWARM_OUT_TAB_ID)?.sessionId };
+  }, [tabMapRef, tabStreaming]);
+
   const handleTabClose = useCallback((tabId: string) => {
     if (isSwarmOutTab(tabId)) return; // pinned: cannot be closed
     const tab = tabMapRef.current.get(tabId);
-    const tabSessionId = tab?.sessionId;
     // The Hive tab closes without the streaming confirm: closing it does not stop
     // the run, which goes on on the Hive (design §4).
     if (isHiveTab(tabId)) {
-      doCloseTab(tabId, tabSessionId, false);
+      doCloseTab(tabId, tab?.sessionId, false);
       return;
     }
-    const isStreaming = tab?.isStreaming || tab?.localSending || pendingStreamTabs.has(tabId);
+    if (closingRef.current) return;
+    closingRef.current = true;
+    void (async () => {
+      let asked = false;
+      try {
+        const ev = await evaluateClose(() => closeState(tabId));
+        if (!tabMapRef.current.has(tabId)) return;            // closed meanwhile
+        if (ev.verdict.kind === 'close') {
+          doCloseTab(tabId, ev.sessionId, false);
+          return;
+        }
+        setCloseAsk({ tabId, tabTitle: tabMapRef.current.get(tabId)?.title ?? '', sessionId: ev.sessionId,
+          work: ev.work, verdict: ev.verdict });
+        asked = true;
+      } finally {
+        if (!asked) closingRef.current = false;                 // else held until the dialog ends
+      }
+    })();
+  }, [closeState, doCloseTab, tabMapRef]);
 
-    if (isStreaming) {
-      // Defer close until the user confirms (handled by the ConfirmDialog).
-      setCloseConfirmTab({ tabId, sessionId: tabSessionId });
+  const endCloseAsk = useCallback(() => {
+    setCloseAsk(null);
+    closingRef.current = false;
+  }, []);
+
+  // The person confirmed the close: judged again now (closeTabWork.confirmClose), the runs
+  // handed over first when there are any, and the tab closed only when its session answers
+  // for no open run; otherwise the dialog shows what holds it now.
+  const confirmCloseTab = useCallback(async () => {
+    const ask = closeAsk;
+    if (!ask || closeBusy || ask.verdict.kind === 'block') return;
+    const shown = ask.verdict;
+    setCloseBusy(true);
+    let outcome;
+    try {
+      outcome = await confirmClose(shown, {
+        evaluate: () => evaluateClose(() => closeState(ask.tabId)),
+        handOver: (from, to) => swarmOutService.handOver(from, to, 'tab_closed'),
+        tabOpen: () => tabMapRef.current.has(ask.tabId),
+        stillWorking: (sid) => tabStreaming(ask.tabId)
+          || backgroundAgentsStore.get(sid).some((a) => a.status === 'running'),
+        close: (sid, force) => doCloseTab(ask.tabId, sid, force),
+      });
+    } finally {
+      setCloseBusy(false);
+    }
+    if (ask.verdict.kind === 'handover') reloadRuns();
+    // an 'ask' never carries 'close' (confirmClose closes then); the check narrows the type
+    if (outcome.kind !== 'ask' || outcome.ev.verdict.kind === 'close') {
+      endCloseAsk();
       return;
     }
-
-    doCloseTab(tabId, tabSessionId, false);
-  }, [doCloseTab, pendingStreamTabs, tabMapRef]);
-
-  // R6b: user confirmed closing a streaming tab. Re-read live state — the stream
-  // may have completed while the dialog was open (Gate-1 finding #2c), so only
-  // pass force=true if it's still streaming; the server's interrupt path is
-  // generation-safe either way.
-  const confirmCloseStreamingTab = useCallback(() => {
-    const pending = closeConfirmTab;
-    setCloseConfirmTab(null);
-    if (!pending) return;
-    const tab = tabMapRef.current.get(pending.tabId);
-    const stillStreaming = (tab?.isStreaming || tab?.localSending || pendingStreamTabs.has(pending.tabId)) ?? false;
-    doCloseTab(pending.tabId, pending.sessionId, stillStreaming);
-  }, [closeConfirmTab, doCloseTab, pendingStreamTabs, tabMapRef]);
+    setCloseAsk({ ...ask, sessionId: outcome.ev.sessionId, work: outcome.ev.work, verdict: outcome.ev.verdict,
+      failed: outcome.failed });
+  }, [closeAsk, closeBusy, closeState, doCloseTab, endCloseAsk, tabMapRef, tabStreaming]);
 
   // ToDo Dispatch ①→② (A2, run_5088b841). APPEND-ONLY record of dispatches whose
   // target tab has no session_id yet — backfilled at the tab's first send (the
@@ -2844,19 +2900,13 @@ export default function ChatPage() {
           onClose={() => setDeleteConfirmSession(null)}
         />
 
-        {/* R6b: Close-while-streaming Confirmation Dialog */}
-        <ConfirmDialog
-          isOpen={!!closeConfirmTab}
-          title={t('chat.closeStreamingTab', 'Close tab?')}
-          message={t(
-            'chat.closeStreamingTabConfirm',
-            'This tab is still generating a response. Closing it will stop the response. Close anyway?',
-          )}
-          confirmText={t('chat.closeAnyway', 'Close anyway')}
-          cancelText={t('common.button.cancel')}
-          variant="warning"
-          onConfirm={confirmCloseStreamingTab}
-          onClose={() => setCloseConfirmTab(null)}
+        {/* R6b: the close of a tab that still works (pages/chat/closeTabWork) */}
+        <CloseTabDialog
+          ask={closeAsk}
+          busy={closeBusy}
+          onConfirm={() => { void confirmCloseTab(); }}
+          onOpenSwarmOut={() => { if (!closeBusy) { endCloseAsk(); void handleTabSelect(SWARM_OUT_TAB_ID); } }}
+          onCancel={() => { if (!closeBusy) endCloseAsk(); }}
         />
 
         {/* Swarm Out (pages/chat/swarmOut.ts): when its pinned tab is active, its

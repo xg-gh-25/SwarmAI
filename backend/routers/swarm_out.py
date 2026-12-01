@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
@@ -670,13 +670,17 @@ async def run_adopt(dispatch_id: str, body: ActorBody, request: Request) -> dict
 class HandOverBody(BaseModel):
     from_session: str = Field(min_length=1, max_length=80)
     to_session: str = Field(min_length=1, max_length=80)
+    #: why the runs move (core/swarm_out_actor.HAND_OVER_REASONS): a new session in the
+    #: Swarm Out tab, or the person closing the tab of the session that answered for them
+    reason: Literal["new_session", "tab_closed"] = "new_session"
 
 
 @router.post("/sessions/hand-over")
 async def sessions_hand_over(body: HandOverBody, request: Request) -> dict[str, Any]:
-    """The person started a new session in the Swarm Out tab: the old session's open runs
-    answer to the new one (core/swarm_out_actor.hand_over; the person's only: 403 for any
-    other caller)."""
+    """The person started a new session in the Swarm Out tab, or closed the tab of a
+    session that still answered for runs (``reason``): the old session's open runs answer
+    to the new one (core/swarm_out_actor.hand_over; the person's only: 403 for any other
+    caller)."""
     _require_desktop()
     caller_identity.require_person(caller_identity.of_request(request), "handing a session's runs over")
     import asyncio
@@ -686,7 +690,8 @@ async def sessions_hand_over(body: HandOverBody, request: Request) -> dict[str, 
 
     def move() -> list[str]:
         rows = [swarm_out._with_rounds(r) for r in swarm_out._read_log()]
-        return swarm_out_actor.hand_over(body.from_session, body.to_session, rows, plans=plans)
+        return swarm_out_actor.hand_over(body.from_session, body.to_session, rows, plans=plans,
+                                         why=swarm_out_actor.HAND_OVER_REASONS[body.reason])
     try:
         moved = await asyncio.to_thread(move)
     except swarm_out_actor.ActorError as e:

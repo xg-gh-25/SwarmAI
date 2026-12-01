@@ -292,18 +292,24 @@ def adopt(dispatch_id: str, session: str, previous: Optional[str], by: str, why:
                                                     "from_session": previous})
 
 
-#: the reason a hand-over records on each run it moves
+#: the reason a hand-over records on each run it moves: the person started a new session
+#: in the Swarm Out tab, or closed the tab of the session that answered for the runs
 HAND_OVER_WHY = "the person started a new session in the Swarm Out tab"
+TAB_CLOSED_WHY = "the person closed the tab of the session that answered for it"
+HAND_OVER_REASONS = {"new_session": HAND_OVER_WHY, "tab_closed": TAB_CLOSED_WHY}
 
 
 def hand_over(from_session: Optional[str], to_session: Optional[str],
-              rows: list[dict[str, Any]], plans: Optional[list[str]] = None) -> list[str]:
-    """The person started a new session in the Swarm Out tab: every open run the old
-    session answers for (not settled, not a Swarm Run's child) answers to the new one, of
-    the same person, and so does every open session plan it answers for, whether or not
-    any of its dispatches is still open (a plan whose sent packages are all settled may
-    still have packages to send: core/swarm_out_plans.hand_over). Returns the dispatch
-    ids moved; the plan ids moved are added to *plans*. Raises ActorError on a bad pair."""
+              rows: list[dict[str, Any]], plans: Optional[list[str]] = None,
+              why: str = HAND_OVER_WHY) -> list[str]:
+    """The person started a new session in the Swarm Out tab, or closed the tab of a
+    session that still answered for runs (*why*, one of ``HAND_OVER_REASONS``): every
+    open run the old session answers for (not settled, not a Swarm Run's child) answers
+    to the new one, of the same person, and so does every open session plan it answers
+    for, whether or not any of its dispatches is still open (a plan whose sent packages
+    are all settled may still have packages to send: core/swarm_out_plans.hand_over).
+    Returns the dispatch ids moved; the plan ids moved are added to *plans*. Raises
+    ActorError on a bad pair."""
     from core import attention_authority, swarm_out_settle, swarm_run
     from core.app_session_id import valid_app_session_id
     if not (valid_app_session_id(from_session) and valid_app_session_id(to_session)) \
@@ -328,7 +334,7 @@ def hand_over(from_session: Optional[str], to_session: Optional[str],
         except swarm_out_settle.SettleError:
             continue
         try:
-            adopt(did, str(to_session), str(from_session), "person", HAND_OVER_WHY)
+            adopt(did, str(to_session), str(from_session), "person", why)
         except swarm_run.OwnerChanged:
             continue                         # another session took it over meanwhile
         moved.append(did)

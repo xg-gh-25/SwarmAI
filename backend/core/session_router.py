@@ -6439,8 +6439,6 @@ class SessionRouter:
 
         Returns a status dict; always best-effort (never raises to the caller).
         """
-        from .lifecycle_manager import LifecycleManager
-
         unit = self.get_unit(session_id)
         if unit is None:
             return {"status": "not_found", "alive_count": self.alive_count}
@@ -6461,6 +6459,25 @@ class SessionRouter:
         if (unit.state not in (SessionState.STREAMING, SessionState.WAITING_INPUT)
                 and self.is_busy(session_id)):
             return {"status": "skipped_active", "alive_count": self.alive_count}
+
+        # A forced release is the person confirming the close of a tab whose turn or
+        # background agents still run: they chose to stop them, so the agents the kill
+        # takes down end "stopped", not "lost" (the framing of a user Stop,
+        # interrupt_session). The flag is held across the whole interrupt + kill (kill
+        # awaits the process teardown before its _cleanup_internal marks the agents).
+        bg = getattr(unit, "background_agents", None) if force else None
+        if bg is not None:
+            bg.user_stop(True)
+        try:
+            return await self._release_unit(session_id, unit, force)
+        finally:
+            if bg is not None:
+                bg.user_stop(False)
+
+    async def _release_unit(self, session_id: str, unit: SessionUnit, force: bool) -> dict:
+        """``release_session`` past its skips: interrupt + kill an active unit (force), or
+        kill an idle one, and drop the session's module state."""
+        from .lifecycle_manager import LifecycleManager
 
         # Active states are never raw-killed: the turn is still running.
         if unit.state in (SessionState.STREAMING, SessionState.WAITING_INPUT):

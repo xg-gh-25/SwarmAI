@@ -314,6 +314,17 @@ def test_new_session_hands_the_tabs_open_runs_over(env):
     assert swarm_run.owner_of(mine) == SID2
 
 
+def test_closing_a_tab_hands_its_open_runs_over_with_its_own_reason(env):
+    """A tab closed while its session still answers for runs: the runs move the same way,
+    and their record says the tab was closed, not that a new session was started."""
+    mine = _row()
+    moved = act.hand_over(SID, SID2, [mine], why=act.HAND_OVER_REASONS["tab_closed"])
+    assert moved == [DID] and swarm_run.owner_of(mine) == SID2
+    e = [c for c in rc.entries(st.load(DID)) if c["decision"] == "adopt"]
+    assert e[-1]["by"] == "person" and e[-1]["why"] == act.TAB_CLOSED_WHY
+    assert act.HAND_OVER_REASONS["new_session"] == act.HAND_OVER_WHY
+
+
 # ── 5. a wait bigger than a chat card ────────────────────────────────────────
 
 FIVE = {"kind": "question", "session_id": "hs1", "request_id": "q-5", "phase": "waiting",

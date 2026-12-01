@@ -722,11 +722,13 @@ export const swarmOutService = {
   async stop(dispatchId: string): Promise<void> {
     await api.post(runPath(dispatchId, 'stop'), { by: PERSON });
   },
-  /** New session in the Swarm Out tab: the old session's open runs answer to the new
+  /** New session in the Swarm Out tab, or the person closing the tab of a session that
+   *  still answers for runs (``reason``): the old session's open runs answer to the new
    *  one (the daemon moves only the same person's runs). */
-  async handOver(fromSession: string, toSession: string): Promise<{ moved: string[] }> {
+  async handOver(fromSession: string, toSession: string,
+    reason: 'new_session' | 'tab_closed' = 'new_session'): Promise<{ moved: string[] }> {
     const { data } = await api.post('/swarm-out/sessions/hand-over',
-      { from_session: fromSession, to_session: toSession });
+      { from_session: fromSession, to_session: toSession, reason });
     return data as { moved: string[] };
   },
   /** Discard the run: stopped, closed, its Hive workspace removed. Final. */
