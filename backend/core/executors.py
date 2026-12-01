@@ -169,12 +169,18 @@ _POOL_SPECS: dict[str, int] = {
     "elastic_stop": 2,  # core/carriers/agentcore: StopRuntimeSession (a release, a start it
                       # cannot use); apart from elastic_start so a release never queues
                       # ahead of the starts that pool is sized for.
-    "elastic_s3": 4,  # core/carriers/agentcore: the round-end check (S3 reads) before every
+    "elastic_s3": 6,  # core/carriers/agentcore: the round-end check (S3 reads) before every
                       # request to a run round; apart from elastic_start so a request to an
                       # open round never queues behind another round's start. A Runs refresh
                       # reads each round's state here too (``state``: the end check, then
-                      # state.json; up to swarm_out.ROUND_READS_AT_ONCE at once), and the S3
-                      # clients are made here, so a request's end check can wait behind them.
+                      # state.json; up to swarm_out.ROUND_READS_AT_ONCE at once), the result
+                      # checks read each round's record, check record and usage here
+                      # (``_round_read``: a record pull can take tens of seconds, and at most
+                      # agentcore.ROUND_PULLS_AT_ONCE run at once, whoever starts them), and
+                      # diagnose reads state.json here. 4 + 2: the refresh's state reads and the
+                      # pulls each have a thread, so the state reads never queue behind the
+                      # pulls; the S3 clients are made here, so a request's end check can wait
+                      # behind them.
     "caller_claim": 1,  # routers/caller: the person-key claim's peer lookup (psutil walks
                       # every socket of the machine; on macOS every process), at app start
                       # and after a daemon restart; apart so it never queues chat work.
@@ -192,7 +198,11 @@ _POOL_SPECS: dict[str, int] = {
                       # On the default executor they timed out together whenever it was busy
                       # (the 10 s bound counted the wait for a thread). Its own pool so neither
                       # the chat path nor elastic_s3's round-end checks queue behind them; a
-                      # read that ran out of time stops at its next S3 call (_Deadlined).
+                      # read that ran out of time stops at its next S3 call (``Deadlined``).
+    "elastic_logs": 2,  # core/carriers/agentcore ``log_events``: a person's diagnose reads the
+                      # round's CloudWatch lines (up to LOG_READ_BUDGET_S, a minute). Apart from
+                      # elastic_s3, whose threads the round reads and round-end checks need, and
+                      # from nav_action, which a job's Run now holds for minutes.
     "elastic_session": 2,  # core/carriers/agentcore: the boto3 session of a location (an STS
                       # check, ada for a kept account), cached SESSION_CACHE_S. Apart from
                       # 'aws_account', whose two threads a chat spawn's preflight waits on.
@@ -265,6 +275,27 @@ class RunTimeout(TimeoutError):
     def __init__(self, queued: float, ran: float):
         super().__init__(f"ran {ran:.2f}s after {queued:.2f}s queued")
         self.queued, self.ran = queued, ran
+
+
+class Deadlined:
+    """A client whose calls refuse to start past ``deadline`` (time.monotonic()): a read
+    run with ``run_started`` that ran past its timeout, its answer already dropped, stops at
+    its next call (a ``TimeoutError`` with ``why``) instead of holding a thread of its pool
+    for every call left. Anything that is not a call (``exceptions``) is the client's own."""
+
+    def __init__(self, client: Any, deadline: float, why: str = "the read ran past its time"):
+        self._client, self._deadline, self._why = client, deadline, why
+
+    def __getattr__(self, name: str) -> Any:
+        got = getattr(self._client, name)
+        if not callable(got):
+            return got
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            if time.monotonic() >= self._deadline:
+                raise TimeoutError(self._why)
+            return got(*args, **kwargs)
+        return call
 
 
 async def run_started(name: str, fn: Callable[[], T], timeout: float,

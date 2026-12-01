@@ -923,7 +923,8 @@ async def _from_round(row: dict, rec: dict, prev: dict, car: Any, handle: Any) -
     route give them). There is no other way to read it: a record that cannot give the
     result yet leaves the previous one. The round's usage rows are stored here too (the
     carrier's ``usage``, keyed per dispatch and round: read again, nothing is stored
-    twice). Raises like the HTTP read; ``_fetch`` maps it."""
+    twice). Raises like the HTTP read (a read past the carrier's own bound: TimeoutError);
+    ``_fetch`` maps it."""
     did = rec["dispatch_id"]
     if not DISPATCH_ID_RE.fullmatch(did):
         rec["fetch_error"] = "no session"
@@ -931,14 +932,17 @@ async def _from_round(row: dict, rec: dict, prev: dict, car: Any, handle: Any) -
     # taken before the read: only a read that started once the round could write nothing
     # more can show that a result missing then never comes (``_note_round_end``)
     started = time.time()
-    pulled = await asyncio.wait_for(car.outputs(handle, did, row), PULL_TIMEOUT_S)
+    # the carrier bounds each of its reads from the moment a thread of its own pool starts
+    # it (core/carriers/agentcore ``_round_read``); a bound here would count the wait for
+    # that thread too, and fail a read for time it never ran
+    pulled = await car.outputs(handle, did, row)
     agent = row.get("project_agent") if isinstance(row.get("project_agent"), dict) else {}
     if agent.get("checks_by_id") is True and isinstance(pulled.get("check_records"), list):
         rec["check_records"] = pulled["check_records"]
     usage = getattr(car, "usage", None)
     if usage is not None:
         try:
-            await asyncio.wait_for(usage(handle, did), PULL_TIMEOUT_S)
+            await usage(handle, did)
         except Exception as e:  # noqa: BLE001 — usage is read again with the next result
             logger.warning("swarm_out_results: usage of %s not read (%s)", did, type(e).__name__)
     if not pulled.get("supported"):
@@ -1114,7 +1118,8 @@ async def _keep(rec: dict) -> dict:
 _RECORD_TRANSIENT = ("hive_silent", "hive_unusable")
 
 
-#: one record pull's wall clock: a Hive streaming slowly never holds the run's lock longer
+#: one record pull's wall clock from a Hive (a round that is a machine of its own bounds
+#: its reads itself, ``_from_round``): a Hive streaming slowly never holds the run's lock longer
 PULL_TIMEOUT_S = 120
 
 

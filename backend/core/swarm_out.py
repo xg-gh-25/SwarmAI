@@ -521,7 +521,7 @@ _S3_CLIENTS_LOCK = threading.Lock()
 #: (a profile, the default chain) are picked up again
 S3_CLIENT_TTL_S = 900.0
 #: a read client's own bounds, per S3 call: a read that timed out keeps its thread until
-#: its current call returns (``_Deadlined`` stops it at the next one), so one call must
+#: its current call returns (``executors.Deadlined`` stops it at the next one), so one call must
 #: end within seconds, not botocore's default minutes. No retry: the next refresh is the
 #: retry, and one failed refresh is not shown (``_fold_unread``).
 S3_READ_CONNECT_S = 3.0
@@ -591,25 +591,11 @@ def _make_s3(inst: dict[str, Any], purpose: str):
     return session.client("s3", region_name=inst["region"])
 
 
-class _Deadlined:
-    """An S3 client whose calls refuse to start past ``deadline`` (time.monotonic()):
-    a question read that ran past QUESTIONS_TIMEOUT_S, its answer already dropped, stops
-    at its next S3 call instead of holding a thread of its pool for every call left.
-    Anything that is not a call (``exceptions``) is the client's own."""
-
-    def __init__(self, client: Any, deadline: float):
-        self._client, self._deadline = client, deadline
-
-    def __getattr__(self, name: str) -> Any:
-        got = getattr(self._client, name)
-        if not callable(got):
-            return got
-
-        def call(*args: Any, **kwargs: Any) -> Any:
-            if time.monotonic() >= self._deadline:
-                raise TimeoutError("the question read ran past its time")
-            return got(*args, **kwargs)
-        return call
+def _deadlined(client: Any, deadline: float) -> Any:
+    """``client`` refusing calls past ``deadline`` (executors.Deadlined): a question read
+    that ran past QUESTIONS_TIMEOUT_S stops at its next S3 call."""
+    from core import executors
+    return executors.Deadlined(client, deadline, "the question read ran past its time")
 
 
 def _owner(bucket: str) -> dict:
@@ -2434,7 +2420,7 @@ async def _timed_waits(source: str, read: Callable[[dict[str, float]], Any]) -> 
     from core import executors
     timing: dict[str, float] = {}
     def started() -> Any:
-        timing["deadline"] = time.monotonic() + QUESTIONS_TIMEOUT_S   # see _Deadlined
+        timing["deadline"] = time.monotonic() + QUESTIONS_TIMEOUT_S   # see executors.Deadlined
         return read(timing)
     got, queued, ran = await executors.run_started(
         "swarm_out_waits", started, QUESTIONS_TIMEOUT_S, QUESTIONS_QUEUE_MAX_S)
@@ -2464,7 +2450,7 @@ async def _round_waits(r: dict[str, Any], h: RunHandle, car: Any) -> tuple[list[
     try:
         s3, bucket, name = await car.bridge(h, "read")
         found, decisions_read = await _timed_waits(
-            label, lambda t: _bridge_waits(_Deadlined(s3, t["deadline"]), bucket, name))
+            label, lambda t: _bridge_waits(_deadlined(s3, t["deadline"]), bucket, name))
     except Exception as e:  # noqa: BLE001 — S3 unreachable or slow: show it, keep the list
         logger.warning("swarm_out: listing the questions of %s failed (%s)", label, _failed_line(e))
         return [], [_Unread("questions", label)]
@@ -2497,7 +2483,7 @@ async def _read_hive(hive_id: str) -> tuple[list[dict[str, Any]], Optional[dict[
         t = time.monotonic()
         s3 = _s3(inst, "read")
         timing["client"] = time.monotonic() - t
-        return _bridge_waits(_Deadlined(s3, timing["deadline"]), inst["s3_bucket"], inst["name"])
+        return _bridge_waits(_deadlined(s3, timing["deadline"]), inst["s3_bucket"], inst["name"])
 
     async def questions() -> None:
         try:

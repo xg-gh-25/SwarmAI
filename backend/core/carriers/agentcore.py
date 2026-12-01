@@ -149,6 +149,20 @@ SHIP_TIMEOUT_S = 600.0
 #: an S3 call's connect/read timeout (per socket read, never a total): a slow S3 frees the
 #: worker thread it holds within this
 S3_TIMEOUT_S = 20.0
+#: a round read's bounds (``_round_read``), each counted from the moment an elastic_s3
+#: thread starts it, never the wait for that thread: one record pull (many S3 calls, entry
+#: files streamed to disk), one object (state.json, checks.json, usage.json: one call,
+#: S3_TIMEOUT_S plus its connect), and the wait for a thread, after which a read not
+#: started is dropped. On the default executor under one bound that counted the queue,
+#: these reads waited behind unrelated work and failed for time they never ran.
+RESULTS_READ_S = 120.0
+ROUND_READ_S = 30.0
+ROUND_READ_QUEUE_MAX_S = 20.0
+#: record pulls running at once on this event loop, whoever starts them (the background
+#: checks, a card's refresh, a delegate's answer): each can hold an elastic_s3 thread for
+#: up to RESULTS_READ_S, and the round-end check before every request waits on that pool.
+#: The wait for a turn counts in ROUND_READ_QUEUE_MAX_S, as the wait for a thread does.
+ROUND_PULLS_AT_ONCE = 2
 SMALL_OBJECT_MAX = 64 * 1024          # a manifest entry, state.json
 CHECKS_MAX = 1024 * 1024
 USAGE_MAX = 16 * 1024 * 1024
@@ -167,7 +181,7 @@ LOG_EVENTS_MAX = 2000                 # events kept from one read (the newest)
 LOG_TIMEOUT_S = 20.0
 #: a round's window is read from its end backwards (its end says why it stopped), and one
 #: read stops after LOG_CALLS_MAX calls or LOG_READ_BUDGET_S, whichever comes first: it
-#: holds a worker thread of the default pool, which the chat path waits on too
+#: holds a thread of the elastic_logs pool (a person's diagnose) for that long
 LOG_CALLS_MAX = 60
 LOG_READ_BUDGET_S = 60.0
 #: the shortest piece of the window narrowed to while looking for one a page holds
@@ -623,6 +637,53 @@ def _get_json(s3: Any, bucket: str, key: str, cap: int) -> Any:
         return json.loads(data)
     except ValueError:
         raise ValueError("unexpected_body") from None
+
+
+#: event loop id -> the gate of its record pulls (ROUND_PULLS_AT_ONCE; a semaphore binds
+#: to one loop)
+_pull_gates: dict[int, asyncio.Semaphore] = {}
+
+
+def _pull_gate() -> asyncio.Semaphore:
+    loop_id = id(asyncio.get_running_loop())
+    gate = _pull_gates.get(loop_id)
+    if gate is None:
+        _pull_gates.clear()
+        gate = _pull_gates[loop_id] = asyncio.Semaphore(ROUND_PULLS_AT_ONCE)
+    return gate
+
+
+async def _round_read(what: str, s3: Any, read: Any, timeout: float, pull: bool = False) -> Any:
+    """``read(client)`` on the elastic_s3 pool with ``timeout`` counted from the moment a
+    thread starts it (``executors.run_started``), the wait for that thread bounded by
+    ROUND_READ_QUEUE_MAX_S apart, and *s3* (the location's cached client) refusing calls
+    once past the time (``executors.Deadlined``): a read that timed out stops at its next
+    S3 call instead of holding the thread for every call left. *pull*: a record pull, one
+    of at most ROUND_PULLS_AT_ONCE on this loop; its wait for a turn counts in the same
+    queue bound. One DEBUG line with the seconds it waited and ran. Raises
+    ``executors.StartTimeout`` / ``RunTimeout`` (both TimeoutError), or what *read* raised."""
+    from core import executors
+
+    def started() -> Any:
+        return read(executors.Deadlined(s3, time.monotonic() + timeout, f"the {what} read ran past its time"))
+    if not pull:
+        got, queued, ran = await executors.run_started("elastic_s3", started, timeout, ROUND_READ_QUEUE_MAX_S)
+        logger.debug("agentcore: %s read (queued %.2f s, read %.2f s)", what, queued, ran)
+        return got
+    gate = _pull_gate()
+    at = time.monotonic()
+    try:
+        await asyncio.wait_for(gate.acquire(), ROUND_READ_QUEUE_MAX_S)
+    except asyncio.TimeoutError:
+        raise executors.StartTimeout(time.monotonic() - at) from None
+    try:
+        waited = time.monotonic() - at
+        got, queued, ran = await executors.run_started(
+            "elastic_s3", started, timeout, max(0.0, ROUND_READ_QUEUE_MAX_S - waited))
+    finally:
+        gate.release()
+    logger.debug("agentcore: %s read (queued %.2f s, read %.2f s)", what, waited + queued, ran)
+    return got
 
 
 #: sid -> the last manifest key already read by an end check (manifest objects are
@@ -1244,7 +1305,8 @@ class AgentCoreCarrier:
         "events": [{"at", "stream", "message"}] oldest first, "total", "truncated",
         "access_dropped"}`` (access lines answered 1xx-3xx are dropped and counted); no groups
         when the runtime has none. Read through the location's account session
-        (``read``); AgentCoreError when CloudWatch refuses or fails. Sends nothing to the
+        (``read``) on the elastic_logs pool; AgentCoreError when CloudWatch refuses or fails,
+        or no thread starts the read in ROUND_READ_QUEUE_MAX_S. Sends nothing to the
         session."""
         arn = parse_runtime_arn((handle.extra or {}).get("runtime_arn"))
         if arn is None:
@@ -1253,20 +1315,35 @@ class AgentCoreCarrier:
         if not clean:
             raise ValueError("no session id this read can use")
         session = await self._session(handle, "read")
-        return await asyncio.to_thread(_read_logs, session, _region_of(handle), arn["runtime_id"], clean,
-                                       int(since * 1000), int(until * 1000))
+        # a person's diagnose, up to LOG_READ_BUDGET_S counted from its own start: on its own
+        # pool, never the default one, elastic_s3 (the round reads and the round-end checks)
+        # nor nav_action (a job's Run now holds it for minutes); the wait for a thread is
+        # bounded apart, the bound on the read is only a backstop past its own budget
+        from core import executors
+        region = _region_of(handle)
+        try:
+            got, _queued, _ran = await executors.run_started(
+                "elastic_logs", lambda: _read_logs(session, region, arn["runtime_id"], clean,
+                                                   int(since * 1000), int(until * 1000)),
+                LOG_READ_BUDGET_S + 2 * LOG_TIMEOUT_S, ROUND_READ_QUEUE_MAX_S)
+        except executors.StartTimeout as exc:
+            raise AgentCoreError(f"the log read did not start within {exc.queued:.0f} s") from None
+        except executors.RunTimeout:
+            raise AgentCoreError("the log read ran past its time") from None
+        return got
 
     async def round_state(self, handle: RunHandle) -> Optional[dict]:
         """The round's ``bridge/<sid>/state.json`` as it is (worker text: the caller shows
         it as data), or None when there is none or it is not an object; AgentCoreError
         (its message safe to show: the error code only, never the AWS message with its
-        role ARN) when S3 does not answer or the object does not read. Read for diagnose
-        (core/hive_diagnostics); sends nothing."""
+        role ARN) when S3 does not answer, the object does not read or the read did not finish
+        in time (``_round_read``). Read for diagnose (core/hive_diagnostics); sends nothing."""
         sid, _did, _rnd = _parse_handle(handle)
         try:
             s3 = await self._s3(handle)
-            st = await asyncio.to_thread(_get_json, s3, _bucket_of(handle), f"bridge/{sid}/state.json",
-                                         SMALL_OBJECT_MAX)
+            bucket = _bucket_of(handle)
+            st = await _round_read("state", s3, lambda c: _get_json(c, bucket, f"bridge/{sid}/state.json",
+                                                                    SMALL_OBJECT_MAX), ROUND_READ_S)
         except AgentCoreError:
             raise
         except ValueError as exc:                # too large, or not JSON (_get_json's words)
@@ -1408,7 +1485,10 @@ class AgentCoreCarrier:
     async def outputs(self, handle: RunHandle, dispatch_id: str, row: Optional[dict] = None) -> dict[str, Any]:
         """Take the round's new record entries from S3 into this machine's kept record
         (``hive_records.pull``'s result: ``{supported, seq, closed, last_at, error}``) and
-        its check records (``check_records``, None when it wrote none)."""
+        its check records (``check_records``, None when it wrote none or it did not read).
+        Both reads run on elastic_s3, each bounded from its start (``_round_read``; at most
+        ROUND_PULLS_AT_ONCE pulls at a time); a record pull not finished in RESULTS_READ_S,
+        or not started in ROUND_READ_QUEUE_MAX_S, raises TimeoutError."""
         sid, did, rnd = _parse_handle(handle)
         if did != dispatch_id:
             raise ValueError("the handle is not this dispatch's")
@@ -1426,10 +1506,15 @@ class AgentCoreCarrier:
                 return {**hr._UNSUPPORTED, "check_records": None}
             return {"supported": True, "error": "hive_unusable",
                     **await asyncio.to_thread(hr.state, dispatch_id), "check_records": None}
-        rec = await asyncio.to_thread(_pull_s3, {**row, "dispatch_id": dispatch_id}, dispatch_id, rnd, s3, bucket, sid)
+        pulled_row = {**row, "dispatch_id": dispatch_id}
+        # each read on the carrier's own pool, bounded from its start (``_round_read``): a
+        # pull that does not finish in time raises TimeoutError (the caller's hive_silent)
+        rec = await _round_read("record", s3, lambda c: _pull_s3(pulled_row, dispatch_id, rnd, c, bucket, sid),
+                                RESULTS_READ_S, pull=True)
         try:
-            checks = _check_lines(await asyncio.to_thread(_get_json, s3, bucket, f"bridge/{sid}/checks.json", CHECKS_MAX),
-                                  dispatch_id)
+            checks = _check_lines(await _round_read(
+                "check record", s3, lambda c: _get_json(c, bucket, f"bridge/{sid}/checks.json", CHECKS_MAX),
+                ROUND_READ_S), dispatch_id)
         except Exception as exc:  # noqa: BLE001 — keep what an earlier read kept
             logger.warning("agentcore: check record of %s not read (%s)", dispatch_id, type(exc).__name__)
             checks = None
@@ -1464,13 +1549,17 @@ class AgentCoreCarrier:
         """The round's usage rows (``usage.json``) into this machine's usage ledger, each
         keyed by the dispatch and the row's id (``hive:<dispatch>:<rid>``; a later round
         ``hive:<dispatch>.r<n>:<rid>``: each microVM numbers its rows from 1). Rewritten
-        whole by the round, so reading it again stores nothing twice."""
+        whole by the round, so reading it again stores nothing twice. The read runs on
+        elastic_s3, bounded from its start (``_round_read``); the ledger write after it is
+        local."""
         from core import usage_accounting, usage_hive_sync
         sid, did, rnd = _parse_handle(handle)
         if did != dispatch_id:
             raise ValueError("the handle is not this dispatch's")
         s3 = await self._s3(handle)
-        body = await asyncio.to_thread(_get_json, s3, _bucket_of(handle), f"bridge/{sid}/usage.json", USAGE_MAX)
+        bucket = _bucket_of(handle)
+        body = await _round_read("usage", s3, lambda c: _get_json(c, bucket, f"bridge/{sid}/usage.json", USAGE_MAX),
+                                 ROUND_READ_S)
         raw = body.get("rows") if isinstance(body, dict) else None
         if not isinstance(raw, list):
             return {"rows": 0, "stored": True}
