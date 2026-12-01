@@ -222,7 +222,10 @@ def test_a_slow_question_read_does_not_hold_up_the_poll(monkeypatch):
     out, took = asyncio.run(timed())   # (asyncio.run itself then waits for the worker thread)
     assert took < 0.9
     assert out["runs"][0]["state"] == "running"
-    assert out["errors"] == ["could not read the questions of Hive w-h1"]
+    assert out["errors"] == []                     # one slow refresh is not shown
+    out, took = asyncio.run(timed())
+    assert took < 0.9
+    assert out["errors"] == ["could not read the questions of: Hive w-h1"]   # the second in a row is
 
 
 @pytest.mark.parametrize("value,low,ok", [(3, 0, True), (0, 0, True), (0, 1, False), (True, 0, False),

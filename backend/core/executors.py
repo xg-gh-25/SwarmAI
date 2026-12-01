@@ -55,6 +55,10 @@ another, and MUST never touch the default pool the event loop schedules on):
                 per-call gate nor waits behind auto-commit
   work_writes — core/work_write_record's before/after reads of a file an agent call
                 names in a Pollinate work folder; off 'gate' so no gate queues behind it
+  swarm_out_waits — core/swarm_out's question and decision reads of every Hive and
+                elastic round in a Runs refresh (``run_started``: the timeout counts the
+                read, not the wait for a thread)
+  elastic_session — core/carriers/agentcore's session resolution, off 'aws_account'
 """
 
 from __future__ import annotations
@@ -167,7 +171,10 @@ _POOL_SPECS: dict[str, int] = {
                       # ahead of the starts that pool is sized for.
     "elastic_s3": 4,  # core/carriers/agentcore: the round-end check (S3 reads) before every
                       # request to a run round; apart from elastic_start so a request to an
-                      # open round never queues behind another round's start.
+                      # open round never queues behind another round's start. A Runs refresh
+                      # reads each round's state here too (``state``: the end check, then
+                      # state.json; up to swarm_out.ROUND_READS_AT_ONCE at once), and the S3
+                      # clients are made here, so a request's end check can wait behind them.
     "caller_claim": 1,  # routers/caller: the person-key claim's peer lookup (psutil walks
                       # every socket of the machine; on macOS every process), at app start
                       # and after a daemon restart; apart so it never queues chat work.
@@ -175,6 +182,15 @@ _POOL_SPECS: dict[str, int] = {
                       # repos' reflogs (local git reads; a first build of a long reflog
                       # takes seconds). One thread, one pass at a time, never on a pool
                       # the chat path or /health waits on.
+    "swarm_out_waits": 6,  # core/swarm_out: the question and decision reads (S3) of each running
+                      # Hive and of up to ROUND_READS_AT_ONCE elastic rounds in a Runs refresh.
+                      # On the default executor they timed out together whenever it was busy
+                      # (the 10 s bound counted the wait for a thread). Its own pool so neither
+                      # the chat path nor elastic_s3's round-end checks queue behind them; a
+                      # read that ran out of time stops at its next S3 call (_Deadlined).
+    "elastic_session": 2,  # core/carriers/agentcore: the boto3 session of a location (an STS
+                      # check, ada for a kept account), cached SESSION_CACHE_S. Apart from
+                      # 'aws_account', whose two threads a chat spawn's preflight waits on.
     "hive_auth": 2,   # middleware/hive_auth: the bcrypt check (cost 14, about 1 s) of a
                       # credential not yet in its success cache. A wrong password is never
                       # cached, so a flood of them lands here (the middleware caps how many
@@ -226,6 +242,68 @@ async def run_in(name: str, fn: Callable[..., T], *args: Any) -> T:
     ``functools.partial(contextvars.copy_context().run, fn, *args)`` at that callsite."""
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(get_pool(name), fn, *args)
+
+
+class StartTimeout(TimeoutError):
+    """``run_started``: no thread of the pool started the call within its queue bound
+    (the call was dropped before it ran). ``queued``: the seconds it waited."""
+
+    def __init__(self, queued: float):
+        super().__init__(f"no thread within {queued:.2f}s")
+        self.queued = queued
+
+
+class RunTimeout(TimeoutError):
+    """``run_started``: the call started but ran past its timeout (its thread may finish
+    later; its answer is dropped). ``queued`` / ``ran``: seconds waiting, then running."""
+
+    def __init__(self, queued: float, ran: float):
+        super().__init__(f"ran {ran:.2f}s after {queued:.2f}s queued")
+        self.queued, self.ran = queued, ran
+
+
+async def run_started(name: str, fn: Callable[[], T], timeout: float,
+                      queue_timeout: float) -> tuple[T, float, float]:
+    """``fn()`` on the named pool with ``timeout`` counted from the moment a thread starts
+    it, and the wait for that thread bounded by ``queue_timeout`` on its own (a call not
+    started by then is cancelled: it never runs). Returns (result, seconds queued, seconds
+    run); raises ``StartTimeout`` / ``RunTimeout``, or what ``fn`` raised.
+
+    A deadline taken at submit time would also count the queue, so every call queued
+    behind a busy pool would time out together while the work itself is quick."""
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    at: dict[str, float] = {}
+    submitted = time.monotonic()
+
+    def _run() -> T:
+        at["start"] = time.monotonic()
+        try:
+            loop.call_soon_threadsafe(started.set)
+        except RuntimeError:            # the caller's loop is gone: nobody waits for the stamp
+            pass
+        return fn()
+
+    job = get_pool(name).submit(_run)
+    fut = asyncio.wrap_future(job, loop=loop)
+    waiter = asyncio.ensure_future(started.wait())
+    try:
+        await asyncio.wait({fut, waiter}, timeout=queue_timeout, return_when=asyncio.FIRST_COMPLETED)
+    except BaseException:
+        fut.cancel()
+        raise
+    finally:
+        waiter.cancel()
+    if "start" not in at and job.cancel():   # True only while no thread has taken it
+        fut.cancel()
+        raise StartTimeout(time.monotonic() - submitted)
+    start = at.get("start", time.monotonic())  # taken this instant: its stamp may lag
+    queued = start - submitted
+    try:
+        result = await asyncio.wait_for(fut, max(0.0, timeout - (time.monotonic() - start)))
+    except asyncio.TimeoutError:
+        raise RunTimeout(queued, time.monotonic() - start) from None
+    return result, queued, time.monotonic() - start
 
 
 async def run_nav(fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:

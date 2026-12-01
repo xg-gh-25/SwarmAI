@@ -758,4 +758,4 @@ def test_an_unreadable_decision_list_keeps_the_questions_and_says_so(monkeypatch
     monkeypatch.setattr(swarm_out, "_session_states", no_states)
     asks, _sessions, errors = asyncio.run(swarm_out._read_hive("h1"))
     assert [a["request_id"] for a in asks] == ["r1"]
-    assert errors == [f"could not read the decisions of Hive {INST['name']}"]
+    assert [str(e) for e in errors] == [f"could not read the decisions of Hive {INST['name']}"]

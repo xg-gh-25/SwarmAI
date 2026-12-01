@@ -1535,8 +1535,11 @@
       "failed": "出错"
     },
     "error": {
-      "questions": "读不到 Hive {{hive}} 的问题：「等你」可能不全",
-      "decisions": "读不到 Hive {{hive}} 的 pipeline 决定：「等你」可能不全",
+      "questions": "读不到 {{sources}} 的问题：「等你」可能不全",
+      "decisions": "读不到 {{sources}} 的 pipeline 决定：「等你」可能不全",
+      "sourceHive": "Hive {{hive}}",
+      "sourceRun": "{{hive}} 上的任务 {{run}}",
+      "sourceJoin": "、",
       "hiveList": "读不到 Hive 列表：只显示派发记录里的 Hive",
       "hiveRecord": "有一台 Hive 的记录读不出来",
       "acceptance": "读不出单子的验收状态"

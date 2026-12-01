@@ -140,12 +140,26 @@ export function hiveStatusLabel(status: string): string {
   return HIVE_STATUSES.includes(status) ? i18n.t(`swarmOut.hiveStatus.${status}`) : status;
 }
 
-/** The daemon's English messages about what it could not read, in the panel's words. */
+/** One source the daemon names in a read failure (core/swarm_out ``_Unread``): a Hive
+ *  (``Hive <name>``) or an elastic round (``<location>'s run <dispatch>``). */
+function sourceLabel(s: string): string {
+  const h = /^Hive (.+)$/.exec(s);
+  if (h) return i18n.t('swarmOut.error.sourceHive', { hive: h[1] });
+  const r = /^(.+)'s run (\S+)$/.exec(s);
+  if (r) return i18n.t('swarmOut.error.sourceRun', { hive: r[1], run: r[2] });
+  return s;
+}
+
+/** The daemon's English messages about what it could not read, in the panel's words. A
+ *  read failure comes as one line per kind naming every Hive and run it affects
+ *  (``could not read the questions of: Hive a; elastic's run so_x``), only once the same
+ *  source failed two refreshes in a row (core/swarm_out ``_fold_unread``). */
 export function errorLabel(e: string): string {
-  const q = /^could not read the questions of Hive (.+)$/.exec(e);
-  if (q) return i18n.t('swarmOut.error.questions', { hive: q[1] });
-  const dq = /^could not read the decisions of Hive (.+)$/.exec(e);
-  if (dq) return i18n.t('swarmOut.error.decisions', { hive: dq[1] });
+  const u = /^could not read the (questions|decisions) of: (.+)$/.exec(e);
+  if (u) {
+    const sources = u[2].split('; ').map(sourceLabel).join(i18n.t('swarmOut.error.sourceJoin'));
+    return i18n.t(`swarmOut.error.${u[1]}`, { sources });
+  }
   if (e === 'could not list the running Hives') return i18n.t('swarmOut.error.hiveList');
   if (e === 'could not read a Hive record') return i18n.t('swarmOut.error.hiveRecord');
   if (e === "could not read the runs' acceptance") return i18n.t('swarmOut.error.acceptance');

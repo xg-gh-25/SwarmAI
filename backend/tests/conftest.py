@@ -1335,6 +1335,19 @@ def _reset_dispatch_index():
 
 
 @pytest.fixture(autouse=True)
+def _reset_swarm_out_reads():
+    """Start every test with no read failure counted and no S3 client kept
+    (core/swarm_out ``_UNREAD``, ``_S3_CLIENTS``): kept across tests, one test's failed
+    refresh would make the next test's first failure of the same Hive name shown, and a
+    client made for one test's account would be served to another's."""
+    mod = _sys.modules.get("core.swarm_out")
+    if mod is not None:
+        mod._UNREAD.clear()
+        mod._S3_CLIENTS.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_build_identity():
     """Every test starts with this install's build identity unknown (core/build_identity).
 

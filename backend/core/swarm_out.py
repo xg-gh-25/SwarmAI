@@ -76,8 +76,12 @@ HTTP_TIMEOUT_S = 20
 PROBE_TIMEOUT_S = 5
 # Sanity bound on the counts a Hive reports (Hive-written data is untrusted).
 MAX_REPORTED_SESSIONS = 1000
-# The S3 read of one Hive's questions, bounded for the same reason as the probes.
+# The S3 read of one Hive's questions, bounded for the same reason as the probes. It
+# counts from the moment a thread of the reads' own pool starts it (executors.run_started,
+# pool 'swarm_out_waits'); the wait for that thread is bounded apart, by
+# QUESTIONS_QUEUE_MAX_S, after which a read not yet started is dropped and reported.
 QUESTIONS_TIMEOUT_S = 10
+QUESTIONS_QUEUE_MAX_S = 20
 # A session activity the Hive reports (a word like idle, streaming, preparing).
 _ACTIVITY_RE = re.compile(r"^[a-z_]{1,32}$")
 
@@ -500,14 +504,108 @@ def _base(inst: dict[str, Any]) -> str:
     return f"https://{inst['cloudfront_domain']}"
 
 
+#: one S3 client per account, region and purpose (``_s3``): key -> (made at, client).
+#: A new boto3 session and client per read cost 63 ms idle and 21-33 s with one or two
+#: CPU-bound threads holding the GIL (measured on a 4-core Hive), which made every
+#: question read of a refresh time out together. boto3 clients are thread-safe.
+_S3_CLIENTS: dict[tuple, tuple[float, Any]] = {}
+#: one lock per key, so a slow resolution (ada, an STS check) holds up only its own key
+_S3_KEY_LOCKS: dict[tuple, threading.Lock] = {}
+_S3_CLIENTS_LOCK = threading.Lock()
+#: a cached client is resolved again after this (as the elastic carrier's sessions,
+#: core/carriers/agentcore SESSION_CACHE_S): credentials the account row does not hold
+#: (a profile, the default chain) are picked up again
+S3_CLIENT_TTL_S = 900.0
+#: a read client's own bounds, per S3 call: a read that timed out keeps its thread until
+#: its current call returns (``_Deadlined`` stops it at the next one), so one call must
+#: end within seconds, not botocore's default minutes. No retry: the next refresh is the
+#: retry, and one failed refresh is not shown (``_fold_unread``).
+S3_READ_CONNECT_S = 3.0
+S3_READ_TIMEOUT_S = 5.0
+S3_READ_ATTEMPTS = 1
+
+
+def _s3_key(inst: dict[str, Any], purpose: str) -> tuple:
+    """What a client is reused for: the account row as it is now (its credentials
+    hashed), the SwarmAI account connected now, the region and the purpose. Any change
+    is a new key, so ``hive.accounts.session_for`` decides again (its refusals included)."""
+    import hashlib
+    from hive import accounts
+    acct = inst.get("_account") or {}
+    cfg = acct.get("auth_config") or ""
+    mode = accounts.swarmai_account()
+    return (acct.get("id"), acct.get("auth_method"), acct.get("account_id"),
+            hashlib.sha256(str(cfg).encode()).hexdigest(), (mode or {}).get("account_id"),
+            inst.get("region"), purpose)
+
+
 def _s3(inst: dict[str, Any], purpose: str = "manage"):
     """The Hive's S3 client: ``read`` to show its questions, ``manage`` to answer them
-    (another account's Hive may only be read; hive/accounts.session_for)."""
-    from hive.provisioner import HiveProvisioner
-    from database import db
-    session = HiveProvisioner(Path(db.db_path))._get_session(
-        inst["_account"], inst["region"], purpose)
+    (another account's Hive may only be read; hive/accounts.session_for). One per account,
+    region and purpose (``_s3_key``), made again after S3_CLIENT_TTL_S. Blocking."""
+    from hive import accounts
+    if (inst.get("_account") or {}).get("auth_method") == accounts.RECORD_METHOD:
+        # the previous SwarmAI account's kept credentials: STS-checked on every use and
+        # temporary (aws_account.creds_for_record), so a client made on them is never kept
+        return _make_s3(inst, purpose)
+    key = _s3_key(inst, purpose)
+    got = _S3_CLIENTS.get(key)
+    if got is not None and time.monotonic() - got[0] < S3_CLIENT_TTL_S:
+        return got[1]
+    with _S3_CLIENTS_LOCK:
+        lock = _S3_KEY_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        got = _S3_CLIENTS.get(key)
+        if got is not None and time.monotonic() - got[0] < S3_CLIENT_TTL_S:
+            return got[1]
+        client = _make_s3(inst, purpose)
+        now = time.monotonic()
+        with _S3_CLIENTS_LOCK:
+            # an entry past its time, or one this key supersedes (the same account row,
+            # region and purpose with other credentials or another connected account), is
+            # never served again: drop it, with the credentials its client holds
+            for k in [k for k, (at, _c) in _S3_CLIENTS.items()
+                      if k != key and (now - at >= S3_CLIENT_TTL_S
+                                       or (k[0], k[5], k[6]) == (key[0], key[5], key[6]))]:
+                del _S3_CLIENTS[k]
+                _S3_KEY_LOCKS.pop(k, None)
+            _S3_CLIENTS[key] = (now, client)
+        return client
+
+
+def _make_s3(inst: dict[str, Any], purpose: str):
+    """A new S3 client for the Hive's account and ``purpose`` (hive/accounts.session_for
+    decides, its refusals included); a ``read`` client bounded per call. Blocking."""
+    from hive import accounts
+    session = accounts.session_for(inst["_account"], inst["region"], purpose)
+    if purpose == "read":
+        from core import aws_account
+        config = aws_account.client_config(
+            connect_timeout=S3_READ_CONNECT_S, read_timeout=S3_READ_TIMEOUT_S,
+            retries={"max_attempts": S3_READ_ATTEMPTS, "mode": "standard"})
+        return session.client("s3", region_name=inst["region"], config=config)
     return session.client("s3", region_name=inst["region"])
+
+
+class _Deadlined:
+    """An S3 client whose calls refuse to start past ``deadline`` (time.monotonic()):
+    a question read that ran past QUESTIONS_TIMEOUT_S, its answer already dropped, stops
+    at its next S3 call instead of holding a thread of its pool for every call left.
+    Anything that is not a call (``exceptions``) is the client's own."""
+
+    def __init__(self, client: Any, deadline: float):
+        self._client, self._deadline = client, deadline
+
+    def __getattr__(self, name: str) -> Any:
+        got = getattr(self._client, name)
+        if not callable(got):
+            return got
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            if time.monotonic() >= self._deadline:
+                raise TimeoutError("the question read ran past its time")
+            return got(*args, **kwargs)
+        return call
 
 
 def _owner(bucket: str) -> dict:
@@ -2276,28 +2374,107 @@ def _bridge_waits(s3: Any, bucket: str, name: str) -> tuple[list[dict[str, Any]]
     return found + (decisions or []) + answered, decisions is not None
 
 
-async def _round_waits(r: dict[str, Any], h: RunHandle, car: Any) -> tuple[list[dict[str, Any]], list[str]]:
+class _Unread:
+    """A question or decision read of one source (a Hive, or an elastic round) that
+    failed in this refresh: ``kind`` ``questions`` | ``decisions``, ``source`` as the
+    person reads it (``Hive <name>``, ``<location>'s run <dispatch>``). Its ``str`` is the
+    one-source message. ``_compute_runs`` folds them (``_fold_unread``): one failed refresh
+    is not shown, a source failing two in a row is named in one line per kind."""
+
+    __slots__ = ("kind", "source")
+
+    def __init__(self, kind: str, source: str):
+        self.kind, self.source = kind, source
+
+    def __str__(self) -> str:
+        return f"could not read the {self.kind} of {self.source}"
+
+    def __repr__(self) -> str:
+        return f"_Unread({self.kind!r}, {self.source!r})"
+
+
+#: consecutive refreshes each (kind, source) failed in, up to the last refresh
+_UNREAD: dict[tuple[str, str], int] = {}
+#: a source is shown from this many consecutive failed refreshes on
+UNREAD_SHOWN_FROM = 2
+
+
+def _fold_unread(errors: list) -> list[str]:
+    """``errors`` of one refresh with its read failures (``_Unread``) folded: each failed
+    (kind, source) counted on from the refresh before (a source read well, or not read,
+    starts again from nought), and one line per kind naming every source that failed
+    UNREAD_SHOWN_FROM refreshes in a row or more (``could not read the questions of: Hive
+    a; elastic's run so_x``). Every other error is kept as it is, at once. Call it once per
+    refresh: the runs refresh is one at a time (``refresh_runs``)."""
+    seen: dict[tuple[str, str], int] = {}
+    out: list[str] = []
+    for e in errors:
+        if isinstance(e, _Unread):
+            seen.setdefault((e.kind, e.source), _UNREAD.get((e.kind, e.source), 0) + 1)
+        else:
+            out.append(e)
+    _UNREAD.clear()
+    _UNREAD.update(seen)
+    for kind in ("questions", "decisions"):
+        shown = sorted(src for (k, src), n in seen.items() if k == kind and n >= UNREAD_SHOWN_FROM)
+        if shown:
+            out.append(f"could not read the {kind} of: " + "; ".join(shown))
+    return out
+
+
+async def _timed_waits(source: str, read: Callable[[dict[str, float]], Any]) -> Any:
+    """``read(timing)`` on the reads' own pool with QUESTIONS_TIMEOUT_S counted from its
+    start (``executors.run_started``), one DEBUG line with the seconds it waited for a
+    thread, its client took (``timing["client"]``, set by ``read``) and the read took.
+    Raises as ``run_started`` does; the caller logs a failure with ``_failed_line``."""
+    from core import executors
+    timing: dict[str, float] = {}
+    def started() -> Any:
+        timing["deadline"] = time.monotonic() + QUESTIONS_TIMEOUT_S   # see _Deadlined
+        return read(timing)
+    got, queued, ran = await executors.run_started(
+        "swarm_out_waits", started, QUESTIONS_TIMEOUT_S, QUESTIONS_QUEUE_MAX_S)
+    client = timing.get("client", 0.0)
+    logger.debug("swarm_out: questions of %s read (queued %.2f s, client %.2f s, read %.2f s)",
+                 source, queued, client, ran - client)
+    return got
+
+
+def _failed_line(e: BaseException) -> str:
+    """The cause of a failed read for its warning: the error class, and for a timeout the
+    seconds it waited for a thread and ran."""
+    name = "TimeoutError" if isinstance(e, TimeoutError) else type(e).__name__
+    if hasattr(e, "ran"):
+        return f"{name}; queued {e.queued:.2f} s, read {e.ran:.2f} s"
+    if hasattr(e, "queued"):
+        return f"{name}; queued {e.queued:.2f} s, not started"
+    return name
+
+
+async def _round_waits(r: dict[str, Any], h: RunHandle, car: Any) -> tuple[list[dict[str, Any]], list]:
     """The waits of a round that is a machine of its own (its own bridge,
     ``bridge/<runtime session>/``, through its carrier's ``bridge``; nothing is sent to
-    the session), and what went wrong; each named by the run's location and its name."""
+    the session), and what went wrong (``_Unread``); each named by the run's location and
+    its name."""
     label = f"{r.get('hive') or h.location_id}'s run {r.get('dispatch_id')}"
     try:
         s3, bucket, name = await car.bridge(h, "read")
-        found, decisions_read = await asyncio.wait_for(asyncio.to_thread(_bridge_waits, s3, bucket, name),
-                                                       QUESTIONS_TIMEOUT_S)
+        found, decisions_read = await _timed_waits(
+            label, lambda t: _bridge_waits(_Deadlined(s3, t["deadline"]), bucket, name))
     except Exception as e:  # noqa: BLE001 — S3 unreachable or slow: show it, keep the list
-        logger.warning("swarm_out: listing the questions of %s failed (%s)", label, type(e).__name__)
-        return [], [f"could not read the questions of {label}"]
+        logger.warning("swarm_out: listing the questions of %s failed (%s)", label, _failed_line(e))
+        return [], [_Unread("questions", label)]
     for rec in found:
         rec["hive_id"], rec["hive"] = h.location_id, r.get("hive") or rec.get("hive")
-    return found, ([] if decisions_read else [f"could not read the decisions of {label}"])
+    return found, ([] if decisions_read else [_Unread("decisions", label)])
 
 
-async def _read_hive(hive_id: str) -> tuple[list[dict[str, Any]], Optional[dict[str, dict[str, Any]]], list[str]]:
-    """One running Hive's open questions and session states, and what went wrong. The
+async def _read_hive(hive_id: str) -> tuple[list[dict[str, Any]], Optional[dict[str, dict[str, Any]]], list]:
+    """One running Hive's open questions and session states, and what went wrong (a
+    read failure as ``_Unread``, a record that cannot be used as its message). The
     Hive is a machine of its own (an EC2 Hive or an SSH machine, ``_machine``; the bridge
     is per machine: ``bridge/<hive>/``)."""
-    errors: list[str] = []
+    errors: list = []
     asks: list[dict[str, Any]] = []
     try:
         inst = await (await _machine(hive_id)).hive()
@@ -2306,30 +2483,33 @@ async def _read_hive(hive_id: str) -> tuple[list[dict[str, Any]], Optional[dict[
     except Exception as e:                          # store unreadable: show it, keep the list
         logger.warning("swarm_out: reading the Hive record failed (%s)", type(e).__name__)
         return [], None, ["could not read a Hive record"]
+    label = f"Hive {inst['name']}"
 
-    def read_asks() -> tuple[list[dict[str, Any]], bool]:
+    def read_asks(timing: dict[str, float]) -> tuple[list[dict[str, Any]], bool]:
         """The waits (cleaned), each with its ``phase``: the ones that need the person
         (waiting, refused) and the ones answered from here (sent, taken, gone; split off
         by _compute_runs). A decision list that cannot be read keeps the questions (and
         is reported)."""
-        return _bridge_waits(_s3(inst, "read"), inst["s3_bucket"], inst["name"])
+        t = time.monotonic()
+        s3 = _s3(inst, "read")
+        timing["client"] = time.monotonic() - t
+        return _bridge_waits(_Deadlined(s3, timing["deadline"]), inst["s3_bucket"], inst["name"])
 
     async def questions() -> None:
         try:
-            # bounded like the probes: a slow S3 must not hold up the others' poll (the
-            # worker thread may finish later; its answer is then dropped)
-            found, decisions_read = await asyncio.wait_for(asyncio.to_thread(read_asks),
-                                                           QUESTIONS_TIMEOUT_S)
+            # bounded like the probes, from the read's start: a slow S3 must not hold up
+            # the others' poll (the worker thread may finish later; its answer is dropped)
+            found, decisions_read = await _timed_waits(label, read_asks)
             if not decisions_read:
-                errors.append(f"could not read the decisions of Hive {inst['name']}")
+                errors.append(_Unread("decisions", label))
             for rec in found:
                 rec["hive_id"] = inst["id"]
                 asks.append(rec)
         except SwarmOutError as e:
             errors.append(str(e))
         except Exception as e:                      # S3 unreachable or slow: show it, keep the list
-            logger.warning("swarm_out: listing questions failed (%s)", type(e).__name__)
-            errors.append(f"could not read the questions of Hive {inst['name']}")
+            logger.warning("swarm_out: listing the questions of %s failed (%s)", label, _failed_line(e))
+            errors.append(_Unread("questions", label))
 
     async def states() -> Optional[dict[str, dict[str, Any]]]:
         try:
@@ -2679,7 +2859,7 @@ async def _compute_runs() -> dict[str, Any]:
     bounded by PROBE_TIMEOUT_S."""
     # each row with every round it has (a later round is kept in its settle record)
     rows = list(reversed(await asyncio.to_thread(lambda: _with_owners([_with_rounds(r) for r in _read_log()]))))
-    errors: list[str] = []
+    errors: list = []                               # strings, and _Unread until _fold_unread
     statuses = await _statuses_or_none(errors)
     if statuses is None:                            # store unreadable: ask the log's Hives
         status_of = {r["hive_id"]: None for r in rows}
@@ -2715,6 +2895,9 @@ async def _compute_runs() -> dict[str, Any]:
         for a in round_asks:
             (answered if a.get("phase") in ("sent", "taken", "gone") else asks).append(a)
         errors.extend(errs)
+    # a read that failed once is a slow poll, not something to show: from the second
+    # refresh in a row, one line per kind names every Hive and run it affects
+    errors = _fold_unread(errors)
     await _find_sessions(rows, status_of)
     open_asks = {(a["hive_id"], a.get("session_id")) for a in asks if not a.get("refused")}
     open_decisions = {(a["hive_id"], a.get("session_id")) for a in asks

@@ -1535,8 +1535,11 @@
       "failed": "Error"
     },
     "error": {
-      "questions": "Can't read Hive {{hive}}'s questions: \"Waiting for you\" may be incomplete",
-      "decisions": "Can't read Hive {{hive}}'s pipeline decisions: \"Waiting for you\" may be incomplete",
+      "questions": "Can't read the questions of {{sources}}: \"Waiting for you\" may be incomplete",
+      "decisions": "Can't read the pipeline decisions of {{sources}}: \"Waiting for you\" may be incomplete",
+      "sourceHive": "Hive {{hive}}",
+      "sourceRun": "{{hive}}'s run {{run}}",
+      "sourceJoin": ", ",
       "hiveList": "Can't list the Hives: only the Hives in the dispatch log are shown",
       "hiveRecord": "One Hive's record can't be read",
       "acceptance": "Can't read the tasks' acceptance"

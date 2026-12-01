@@ -19,7 +19,7 @@ import { swarmOutService, type SwarmOutFleet, type SwarmOutResult, type SwarmOut
 import { SwarmOutDashboard } from './SwarmOutDashboard';
 import { HiveGuide } from './HiveGuide';
 import { judgeSummary } from './judge';
-import { ENDINGS, endedLabel, gateLine, HIVE_STATUSES, hiveStatusLabel, lessonsLine, resultErrorLabel, runStats, stateLabel, workLines } from './live';
+import { ENDINGS, endedLabel, errorLabel, gateLine, HIVE_STATUSES, hiveStatusLabel, lessonsLine, resultErrorLabel, runStats, stateLabel, workLines } from './live';
 import { hiveTone, runTone } from './tone';
 import { CLOSED_WHYS, stageLabel } from './runReview';
 import i18n from '../../i18n';
@@ -114,7 +114,8 @@ const RUNS: SwarmOutRuns = {
     { kind: 'approval', hive: 'explorer', hive_id: 'h1', session_id: 's-r', request_id: 'r1', asked_at: ago(1),
       command: 'ls', reason: 'x', tool_name: 'Bash', dispatch_title: 'task refused', refused: true },
   ],
-  errors: ['could not read the questions of Hive demo', 'could not list the running Hives', 'could not read a Hive record'],
+  errors: ["could not read the questions of: Hive demo; elastic's run so_e76103ced4fa", 'could not read the decisions of: Hive demo',
+    'could not list the running Hives', 'could not read a Hive record'],
 };
 
 const hive = (name: string, over: Partial<SwarmOutFleet['hives'][number]> = {}) => ({
@@ -212,6 +213,20 @@ describe('a language switch reaches a panel already on screen', () => {
       expect(screen.getByTestId('so-fleet').getAttribute('aria-label')).toBe('在哪里跑');
       expect(screen.getByTestId('so-running').textContent).toContain('在跑');
       expect(screen.getByTestId('so-session-verdict').textContent).toContain('要你决定');
+    } finally {
+      await act(async () => { await i18n.changeLanguage('en'); });
+    }
+  });
+});
+
+describe('a read failure is one line naming every Hive and run', () => {
+  it('in English and in Chinese', async () => {
+    const line = "could not read the questions of: Hive dev-dsk-a; Hive xg-swarm-remote-demo; elastic's run so_e76103ced4fa";
+    expect(errorLabel(line)).toBe("Can't read the questions of Hive dev-dsk-a, Hive xg-swarm-remote-demo, elastic's run so_e76103ced4fa: \"Waiting for you\" may be incomplete");
+    expect(errorLabel('could not read the decisions of: Hive demo')).toBe("Can't read the pipeline decisions of Hive demo: \"Waiting for you\" may be incomplete");
+    await act(async () => { await i18n.changeLanguage('zh'); });
+    try {
+      expect(errorLabel(line)).toBe('读不到 Hive dev-dsk-a、Hive xg-swarm-remote-demo、elastic 上的任务 so_e76103ced4fa 的问题：「等你」可能不全');
     } finally {
       await act(async () => { await i18n.changeLanguage('en'); });
     }

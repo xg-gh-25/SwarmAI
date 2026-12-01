@@ -203,10 +203,10 @@ describe('the run view', () => {
     expect(screen.getByText('过去 72 小时没有做完的任务。')).toBeTruthy();
   });
 
-  it('says in Chinese which Hive\'s questions could not be read', async () => {
-    vi.mocked(swarmOutService.runs).mockResolvedValue({ ...RUNS, errors: ['could not read the questions of Hive demo'] });
+  it('says in Chinese, in one line, which Hives\' and runs\' questions could not be read', async () => {
+    vi.mocked(swarmOutService.runs).mockResolvedValue({ ...RUNS, errors: ["could not read the questions of: Hive demo; elastic's run so_e76103ced4fa"] });
     render(<SwarmOutDashboard now={NOW} />);
-    expect(await screen.findByText('读不到 Hive demo 的问题：「等你」可能不全')).toBeTruthy();
+    expect(await screen.findByText('读不到 Hive demo、elastic 上的任务 so_e76103ced4fa 的问题：「等你」可能不全')).toBeTruthy();
   });
 
   it('no part says TBD, and no sample is left', async () => {

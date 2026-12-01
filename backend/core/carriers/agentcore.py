@@ -1285,7 +1285,12 @@ class AgentCoreCarrier:
                 raise AgentCoreError("the run's Elastic Workers is no longer known here")
             # resolved again after SESSION_CACHE_S: an account that changed (another
             # account now, disconnected) is noticed (hive/accounts.session_for)
-            got = (time.monotonic(), await asyncio.to_thread(_session_for, rows[0][1], _region_of(handle), purpose))
+            # credential resolution (an STS check, ada): the carrier's own pool, never the
+            # default one a Runs refresh's round reads would queue behind, nor 'aws_account'
+            # a chat spawn's preflight waits on (core/executors)
+            from core import executors
+            got = (time.monotonic(), await executors.run_in(
+                "elastic_session", _session_for, rows[0][1], _region_of(handle), purpose))
             self._sessions[key] = got
         return got[1]
 
@@ -1307,7 +1312,8 @@ class AgentCoreCarrier:
                 client = session.client("s3", region_name=region, config=_boto_config(S3_TIMEOUT_S))
                 self._s3_clients[key] = (session, client)
                 return client
-        return await asyncio.to_thread(make)
+        from core import executors
+        return await executors.run_in("elastic_s3", make)
 
     async def bridge(self, handle: RunHandle, purpose: str = "read") -> tuple[Any, str, str]:
         """(S3 client for *purpose*, bucket, name) of the round's bridge,
@@ -1327,13 +1333,14 @@ class AgentCoreCarrier:
         ended the way S3 says. Sends nothing to the session; raises when S3 does not answer
         and the round is not past its lifetime."""
         sid, _did, _rnd = _parse_handle(handle)
-        why = await asyncio.to_thread(_marked_end, sid)
+        # read before every request to the round, and for each round in a Runs refresh:
+        # its own pool, never the default one
+        from core import executors
+        why = await executors.run_in("elastic_s3", _marked_end, sid)
         if why:
             return why
         try:
             s3 = await self._s3(handle)
-            # read before every request to the round: its own pool, never the default one
-            from core import executors
             why = await executors.run_in("elastic_s3", _ended_in_s3, s3, _bucket_of(handle), sid)
         except Exception:
             if _expired(handle):         # whatever S3 holds, nothing runs past the lifetime
@@ -1442,7 +1449,9 @@ class AgentCoreCarrier:
             return "stopped", _END_REASONS.get(why, "idle")
         try:
             s3 = await self._s3(handle)
-            st = await asyncio.to_thread(_get_json, s3, _bucket_of(handle), f"bridge/{sid}/state.json", SMALL_OBJECT_MAX)
+            from core import executors                    # off the default pool, as ``ended``
+            st = await executors.run_in("elastic_s3", _get_json, s3, _bucket_of(handle),
+                                        f"bridge/{sid}/state.json", SMALL_OBJECT_MAX)
         except Exception as exc:  # noqa: BLE001
             logger.info("agentcore: state of %s not read (%s)", sid, type(exc).__name__)
             return "unknown", "hive_silent"
