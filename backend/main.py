@@ -2093,6 +2093,9 @@ from routers.hive_bots import router as hive_bots_router  # noqa: E402
 app.include_router(hive_bots_router, prefix="/api/hive", tags=["hive"])
 from routers.swarm_out import router as swarm_out_router  # noqa: E402
 app.include_router(swarm_out_router, prefix="/api/swarm-out", tags=["swarm-out"])
+# the ship loop's owner commands on a red CI line (core/ship_ci), under Swarm Out's prefix
+from routers.ship import router as ship_router  # noqa: E402
+app.include_router(ship_router, prefix="/api/swarm-out/ship", tags=["swarm-out"])
 from routers.swarm_out_remote import router as swarm_out_remote_router  # noqa: E402
 # a dispatched Hive session opened in a tab (docs/design/2026-10-29-swarm-out-hive-session-tab.md)
 app.include_router(swarm_out_remote_router, prefix="/api/swarm-out/remote", tags=["swarm-out"])

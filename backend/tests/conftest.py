@@ -950,6 +950,18 @@ def _no_live_bound_repos_for_landings(monkeypatch):
     monkeypatch.setattr(session_landings, "_bound_checkouts", lambda: [])
 
 
+@pytest.fixture(autouse=True)
+def _no_live_bound_repos_for_ship_ci(monkeypatch):
+    """core.ship_ci reads the reds of ship_ledger.bound_repos(), the LIVE SwarmWS's bound
+    repos in a test unless SWARMWS is set: every wake pass in a test would run git in the
+    user's real repos. Pinned to none; a test of the CI watch patches ``_bound`` itself."""
+    try:
+        from core import ship_ci
+    except Exception:  # noqa: BLE001 — module absent in an old checkout
+        return
+    monkeypatch.setattr(ship_ci, "_bound", lambda: [])
+
+
 # Top-level packages swept for frozen app-data paths. A NAME ALLOWLIST was tried and
 # abandoned: `from .paths import CONFIG_FILE` binds a SEPARATE frozen copy into every
 # importing module, so the leaky set is not "modules that call get_app_data_dir()" but

@@ -34,6 +34,10 @@ backend builds from the dispatch log (core/swarm_out_card).
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out rerun <dispatch_id> --text-file <correction> --why <w>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ask-person <dispatch_id> --decide <what the person decides> --judgment <yours> --why <why you cannot decide>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out reverted <dispatch_id> [--commit <sha> ...] --why <what you did>
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship status [--repo <path>]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship rerun --red <sha> [--why <w>]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship fixed --red <sha> --landing <id> --why <w>
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship reverted --red <sha> --commit <sha> --why <w>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out update-hive --hive <name> [--version <v>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out start-hive --hive <name>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out restart-hive --hive <name>
@@ -508,6 +512,25 @@ def _request_id(v: str) -> str:
     return v
 
 
+def _ship(args) -> int:
+    """``ship status|rerun|fixed|reverted`` (routers/ship.py). Who gives them is this
+    session's caller key; the daemon refuses a session that neither owns a landing in the
+    red nor is its steward."""
+    # the daemon compares --repo with the bound checkouts' real paths: a relative path is
+    # this command's, so it is made absolute here, never resolved in the daemon's cwd
+    repo = os.path.abspath(os.path.expanduser(args.repo)) if args.repo else None
+    if args.ship_cmd == "status":
+        q = f"?repo={urllib.parse.quote(repo)}" if repo else ""
+        return _call("GET", f"/ship/status{q}")
+    body = {"red": args.red, "repo": repo, "why": args.why}
+    if args.ship_cmd == "rerun":
+        # gh run rerun per failed run, each bounded at 30 s by the daemon
+        return _call("POST", "/ship/rerun", body, timeout=300)
+    if args.ship_cmd == "fixed":
+        return _call("POST", "/ship/fixed", {**body, "landing": args.landing})
+    return _call("POST", "/ship/reverted", {**body, "commit": args.commit})
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="swarm_out")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -547,6 +570,26 @@ def _parser() -> argparse.ArgumentParser:
     pd.add_argument("--plan", default=None, help="the plan (default: this session's one open plan)")
     pd.add_argument("--again", default="", help="dispatch this package again (a new dispatch, counted)")
     pd.add_argument("--note-file", default="", help="with --again: what the next attempt must do differently")
+    # the ship loop's CI station (core/ship_ci; design 2026-12-01-ship-loop §4.3): a red on a
+    # pushed commit is its landings' owners' (or the steward's) to fix, rerun once or revert
+    sh = sub.add_parser("ship", help="a red CI line you own: status, rerun once, record a fix or a revert")
+    shs = sh.add_subparsers(dest="ship_cmd", required=True)
+    sst = shs.add_parser("status", help="the bound repos' landings, open reds, logs and what you may do")
+    sst.add_argument("--repo", default=None, help="one repository: its bound checkout's path")
+    srr = shs.add_parser("rerun", help="rerun a red's failed jobs (gh run rerun --failed), once per red")
+    srr.add_argument("--red", required=True, help="the red commit's sha")
+    srr.add_argument("--repo", default=None)
+    srr.add_argument("--why", default=None, help="why a rerun (a flaky job, a runner error)")
+    sfx = shs.add_parser("fixed", help="record the landing that fixes a red (at most 2 fix rounds per landing)")
+    sfx.add_argument("--red", required=True, help="the red commit's sha")
+    sfx.add_argument("--landing", required=True, help="the fix's landing id (l_…, from `ship status`)")
+    sfx.add_argument("--repo", default=None)
+    sfx.add_argument("--why", required=True, help="what the fix changes")
+    srv = shs.add_parser("reverted", help="record the commit that reverts your landing of a red")
+    srv.add_argument("--red", required=True, help="the red commit's sha")
+    srv.add_argument("--commit", required=True, help="the revert commit's sha")
+    srv.add_argument("--repo", default=None)
+    srv.add_argument("--why", required=True, help="why you reverted it")
     many = sub.add_parser("dispatch-many", help="several tasks of one piece of work at once, as one plan")
     many.add_argument("--title", default=None, help="what the piece of work is (the plan's title); "
                                                     "required here or in the file")
@@ -939,6 +982,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "reverted":
         return _call("POST", f"/runs/{args.dispatch_id}/reverted",
                      {"session": _session(), "commits": args.commit, "why": args.why})
+    if args.cmd == "ship":
+        return _ship(args)
     if args.cmd == "dispatch-many":
         return _dispatch_many(args)
     if args.cmd == "plan":

@@ -1,0 +1,837 @@
+"""ship_ci — CI on every push, owned by the landing (the ship loop's part C).
+
+Design docs/design/2026-12-01-ship-loop.md §4.2, §4.3, §5.2 (floor 6), §5.3 and §8 row C.
+It builds on ``core/ship_ledger`` (the landings and their owners) and ``core/ci_reader``
+(what CI concluded for one sha), used as they are.
+
+**The watch.** ``ship_ledger.refresh_all`` (the Swarm Out refresh loop's pass, on the
+``ship_ledger`` pool) calls ``watch(repo, branch)`` after each repo's refresh. A **pushed
+sha** is any new ``refs/remotes/origin/<branch>`` tip the pass sees, whoever pushed it (the
+person in a terminal, a session, later SHIP): it is recorded with
+``ship_ledger.record_push`` and is *pending* until its required workflows have a terminal
+result. Each pass reads ``[ship]`` once with ``ship_settings(repo, "origin/<branch>")`` and
+asks ``ci_reader.read`` once per pending sha (newest first, at most
+``MAX_READS_PER_PASS``; one waiting longer than ``WAIT_SLOW_AFTER_S`` only every
+``WAIT_SLOW_EVERY_S``): no loop inside a pass, no timeout beyond the reader's own hang
+guards. The result goes to ``ship_ledger.record_ci``:
+
+- ``success`` → ``shipped``: every landing the sha contains is shipped, earlier ones whose
+  own run was superseded (or red) included; the reds it contains close, and the older
+  pending shas it contains are decided by it;
+- ``superseded`` → recorded, no other effect (a newer push replaced the run);
+- ``red`` → the landings in ``(last green, red]`` on first-parent
+  (``ship_ledger.landings_in_range``) become ``red``; ``infra`` → they become ``infra``.
+  A red record is opened (below) and each failed run's log is saved with
+  ``ci_reader.failed_log`` into ``<ship state dir>/ci-logs/<repo key>/<red sha>/``;
+- ``wait`` → nothing, but the time the sha was first seen waiting is kept (its age).
+
+A reader that raises, or answers ``wait`` with problems, leaves the sha pending; ``watch``
+never raises into the pass.
+
+**The CI record** is ``<ship state dir>/<repo key>.ci.json`` next to the ledger (the ledger's
+schema is part A's contract and is not widened): ``pending`` (sha → branch, first seen,
+problems), ``decided`` (sha → the newer sha that decided it) and ``reds`` (sha → its
+conclusion, round, failed workflows, runs, last green, the range's landings and owners, the
+tip landing, saved logs, ``in_flight``, ``closed`` and what owners did: ``reruns``,
+``fixes``, ``reverts``). Its writers are the watch (on the ledger pool) and the owner
+commands (on the ``ship_io`` pool), each a locked read-modify-write under
+``ship_ledger``'s per-key lock, written with temp file + rename. A red's **round** counts
+how often its sha concluded red or infra: a rerun that fails again is a new round, so a new
+change for the wake (``fingerprint``). A red is **in flight** while a newer pending pushed
+sha contains it (a fix is on CI) or its own sha is pending again (a rerun), for at most
+``WAIT_SLOW_AFTER_S`` of that sha's wait: nobody is woken about it then. An ``infra``
+result leaves landings already red, and their open red, as they are.
+
+A repo whose ``[ship] ci`` is a command is not read by the watch: that command comes from
+whatever was last pushed, so running it unattended would let anyone who can push run code
+here. Its shas wait with ``COMMAND_READER_WAITS`` until the person can pin the command
+(design §8 "Open for D").
+
+**Who takes a red** (``recipients``): the live owner sessions of the range's landings; when
+the range holds only outside landings, no owner of it is live, or the conclusion is infra,
+the steward (``ship_ledger.steward_for`` given only the range's *live* owners, so a dead
+owner falls through to the newest live owner of the repo); with no live session at all,
+nobody (one Needs You item, core/swarm_out_wake ``ship_needs_you``). Live = the session
+table holds the session (``attention_authority.session_confirmed``'s rule).
+
+**The owner's commands** (routers/ship.py, ``swarm_out ship ...``): ``status``, ``rerun``
+(``gh run rerun <id> --failed`` through ``_gh_rerun``, the one seam; at most
+``MAX_RERUNS_PER_RED``, counted with ``ship_ledger.count`` on the red's tip landing),
+``fixed`` (a landing is the fix; at most ``MAX_FIX_ROUNDS`` per red landing, counted on the
+caller's own landings of the range, the steward's on all of them) and ``reverted``. Each
+refuses (``ShipRefused``) a caller that is neither an owner of a landing in the red's range,
+nor its steward, nor the person.
+
+CI-written text never reaches an agent from here: workflow names come from the ``[ship]``
+settings (repo config), a run URL is kept only when it has a plain URL shape, logs are
+files. Blocking throughout; callers run it off the event loop.
+
+Public: ``watch``, ``load_record``, ``record_path``, ``open_reds``, ``fingerprint``,
+``live_sessions``, ``recipients``, ``status``, ``rerun``, ``fixed``, ``reverted``,
+``ShipError``, ``ShipRefused``, ``MAX_RERUNS_PER_RED``, ``MAX_FIX_ROUNDS``.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator, Optional
+
+from core import ci_reader, ship_ledger
+from core.repo_pipeline_config import GITHUB_ACTIONS
+
+logger = logging.getLogger(__name__)
+
+RECORD_VERSION = 1
+#: design §4.3 / §5.2 floor 6: one rerun of the failed jobs per red run
+MAX_RERUNS_PER_RED = 1
+#: design §4.3 / §5.2 floor 6: fix rounds per landing; then the owner reverts it
+MAX_FIX_ROUNDS = 2
+#: pending shas one pass asks CI about (newest first); the rest wait for the next pass
+MAX_READS_PER_PASS = 5
+#: pending shas kept per repo (the oldest go: a newer result decides for them)
+MAX_PENDING = 20
+#: decided shas kept (so a sha a newer result decided is never read again)
+MAX_DECIDED = 200
+#: a pushed sha still waiting after this long (a branch whose CI never runs) is asked about
+#: only every WAIT_SLOW_EVERY_S, so such a repo does not cost a gh call every pass forever
+WAIT_SLOW_AFTER_S = 3600
+WAIT_SLOW_EVERY_S = 600
+#: failed runs whose logs are saved per red, and the passes that try to save them
+MAX_LOGS = 5
+MAX_LOG_TRIES = 3
+#: a closed red (and its saved logs) is kept this long for ``status``, then removed
+RED_KEEP_S = 14 * 86400
+SLOW_MS = 1000
+
+_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_HEX = re.compile(r"[0-9a-fA-F]{7,64}")
+#: a run URL as the wake may name it: scheme, host, port, a plain path; nothing else
+_SAFE_URL = re.compile(r"https?://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?(?:/[A-Za-z0-9._~%/+-]{0,400})?")
+#: why a sha of a repo whose ``[ship] ci`` is a command stays waiting (the watch never runs it)
+COMMAND_READER_WAITS = ("the [ship] ci command is not run by the unattended CI watch: a command "
+                        "read from origin/<branch> is whatever the last push says, and the person "
+                        "has not pinned it")
+_LEDGER_STATE = {"success": "shipped", "superseded": "superseded", "red": "red",
+                 "infra": "infra", "wait": "wait"}
+
+_CMD_LOCK = threading.Lock()
+
+
+class ShipError(Exception):
+    """A ship command could not be done; the message is safe to show (400)."""
+
+
+class ShipRefused(ShipError):
+    """The caller may not give this command now (403)."""
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+# ── the CI record ────────────────────────────────────────────────────────────
+
+def record_path(repo: "str | Path") -> Path:
+    return ship_ledger.state_dir() / f"{ship_ledger.repo_key(repo)}.ci.json"
+
+
+def _logs_dir(key: str, sha: str) -> Path:
+    return ship_ledger.state_dir() / "ci-logs" / key / sha
+
+
+def _empty(repo: Path, key: str) -> dict:
+    return {"version": RECORD_VERSION, "repo": str(repo), "key": key, "pending": {},
+            "decided": {}, "reds": {}}
+
+
+def _parse(path: Path) -> Optional[dict]:
+    """The record at *path*, None when there is none; ValueError when it is not one."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as e:
+        raise ValueError(type(e).__name__) from None
+    if (not isinstance(data, dict) or data.get("version") != RECORD_VERSION
+            or not all(isinstance(data.get(k), dict) for k in ("pending", "decided", "reds"))):
+        raise ValueError("not a CI record")
+    return data
+
+
+def load_record(repo: "str | Path") -> dict:
+    """*repo*'s CI record as written (an absent or unreadable one reads empty)."""
+    real = Path(os.path.realpath(str(repo)))
+    key = ship_ledger.repo_key(real)
+    try:
+        return _parse(ship_ledger.state_dir() / f"{key}.ci.json") or _empty(real, key)
+    except ValueError:
+        return _empty(real, key)
+
+
+@contextmanager
+def _update(repo: "str | Path") -> Iterator[dict]:
+    """Locked read-modify-write of *repo*'s CI record (written when the block changed it).
+    An unreadable file is renamed aside, never deleted; the next passes rebuild what is
+    still pending from the remote."""
+    from core.run_lock import atomic_write_json
+    real = Path(os.path.realpath(str(repo)))
+    key = ship_ledger.repo_key(real)
+    path = ship_ledger.state_dir() / f"{key}.ci.json"
+    with ship_ledger._locked(f"{key}.ci"):
+        try:
+            rec = _parse(path) or _empty(real, key)
+        except ValueError as why:
+            aside = path.with_name(f"{path.name}.corrupt-{time.strftime('%Y%m%dT%H%M%S')}"
+                                   f"-{uuid.uuid4().hex[:6]}")
+            os.replace(path, aside)
+            logger.warning("ship_ci: %s unreadable (%s); set aside as %s", path.name, why, aside.name)
+            rec = _empty(real, key)
+        before = json.dumps(rec, sort_keys=True)
+        yield rec
+        if json.dumps(rec, sort_keys=True) != before:
+            atomic_write_json(path, rec)
+
+
+# ── the watch ────────────────────────────────────────────────────────────────
+
+def watch(repo: "str | Path", branch: str) -> dict:
+    """One pass of the CI watch for *repo*'s *branch* (module doc). Never raises: a
+    failure is logged and returned as ``{"error": <its type>}``."""
+    t0 = time.monotonic()
+    try:
+        out = _watch(Path(os.path.realpath(str(repo))), branch)
+    except Exception as e:  # noqa: BLE001 — logged; the next pass tries again
+        logger.warning("ship_ci: watching CI of %s failed (%s)", Path(str(repo)).name,
+                       type(e).__name__)
+        return {"error": type(e).__name__}
+    ms = int((time.monotonic() - t0) * 1000)
+    if ms >= SLOW_MS:
+        logger.info("ship_ci: watching CI of %s took %d ms", Path(str(repo)).name, ms)
+    return {**out, "ms": ms}
+
+
+def _watch(repo: Path, branch: str) -> dict:
+    from core.repo_pipeline_config import ship_settings
+    ship_ledger._check_branch(branch)
+    led = ship_ledger.load(repo)
+    rec = load_record(repo)
+    tip = ship_ledger._remote_tip(repo, branch)
+    now = _now()
+    if tip and tip not in rec["pending"] and tip not in rec["reds"] \
+            and tip not in rec["decided"] and tip not in led.get("ci", {}):
+        ship_ledger.record_push(repo, tip, now, branch=branch)
+        with _update(repo) as r:
+            r["pending"].setdefault(tip, {"branch": branch, "since": now, "problems": [], "reads": 0})
+    rec = load_record(repo)
+    todo = sorted(((s, p) for s, p in rec["pending"].items() if p.get("branch") == branch
+                   and not (now - int(p.get("since") or now) >= WAIT_SLOW_AFTER_S
+                            and now - int(p.get("read_at") or 0) < WAIT_SLOW_EVERY_S)),
+                  key=lambda sp: sp[1].get("since") or 0, reverse=True)[:MAX_READS_PER_PASS]
+    read = 0
+    if todo:
+        settings, problems = ship_settings(repo, f"origin/{branch}")
+        if problems:
+            logger.info("ship_ci: %s [ship] settings fell back to the defaults: %s", repo.name,
+                        "; ".join(problems)[:300])
+        if settings.ci != GITHUB_ACTIONS:
+            # a command read from origin/<branch> is whatever the last push says: anyone who
+            # can push would run code here as the person. The unattended watch never runs it
+            # (design §8 "Open for D": a person-route pin of [ship] ci comes with SHIP)
+            for sha, _p in todo:
+                _note_wait(repo, branch, sha, [], [COMMAND_READER_WAITS])
+            todo = []
+        for sha, _p in todo:
+            read += 1
+            try:
+                res = ci_reader.read(repo, sha, settings)
+            except Exception as e:  # noqa: BLE001 — the sha stays pending; next pass asks again
+                logger.warning("ship_ci: reading CI of %s in %s failed (%s)", sha[:12], repo.name,
+                               type(e).__name__)
+                _note_wait(repo, branch, sha, [], [f"the CI reader failed ({type(e).__name__})"])
+                continue
+            if res.state not in _LEDGER_STATE:
+                _note_wait(repo, branch, sha, [], [f"the CI reader answered {str(res.state)[:20]!r}"])
+            elif res.state == "wait":
+                _note_wait(repo, branch, sha, _runs(res, settings), list(res.problems))
+            else:
+                _conclude(repo, branch, sha, res, settings)
+    _retry_logs(repo, branch)
+    _update_flight(repo, branch)
+    _prune(repo)
+    return {"read": read, "pending": sum(1 for p in load_record(repo)["pending"].values()
+                                         if p.get("branch") == branch)}
+
+
+def _safe_url(url: Any) -> Optional[str]:
+    return url if isinstance(url, str) and len(url) <= 700 and _SAFE_URL.fullmatch(url) else None
+
+
+def _failed(run: "ci_reader.CiRun") -> bool:
+    return (run.status or "").lower() == "completed" and \
+        (run.conclusion or "").lower() not in ("success", "cancelled")
+
+
+def _runs(res: "ci_reader.CiResult", settings) -> list:
+    """The runs as the record keeps them: a required workflow's name (repo config, never
+    CI text: a run of another workflow is named by nothing), its id, a URL of plain
+    shape, and whether it failed."""
+    required = set(res.required)
+    out = []
+    for r in res.runs:
+        if r.workflow not in required:
+            continue
+        out.append({"id": r.id if isinstance(r.id, int) and not isinstance(r.id, bool) else None,
+                    "workflow": r.workflow, "url": _safe_url(r.url), "failed": _failed(r)})
+    return out
+
+
+def _note_wait(repo: Path, branch: str, sha: str, runs: list, problems: list) -> None:
+    """A pending sha that is still waiting: its first-seen time stays, its problems are
+    the last read's; the ledger shows it as waiting from the first read on."""
+    first = False
+    with _update(repo) as r:
+        p = r["pending"].setdefault(sha, {"branch": branch, "since": _now(), "problems": [], "reads": 0})
+        p["problems"] = [str(x)[:200] for x in problems][:5]
+        p["reads"] = int(p.get("reads") or 0) + 1
+        p["read_at"] = _now()
+        first = p["reads"] == 1
+    if first:
+        ship_ledger.record_ci(repo, sha, runs, "wait", branch=branch)
+
+
+def _last_green(repo: Path, led: dict, red: str) -> Optional[str]:
+    """The newest sha on *red*'s first-parent history (red itself excluded) whose CI
+    shipped, else None."""
+    greens = {s for s, c in (led.get("ci") or {}).items()
+              if isinstance(c, dict) and c.get("state") == "shipped" and s != red}
+    if not greens:
+        return None
+    for s in ship_ledger._git(repo, "rev-list", "--first-parent", red, "--")[1].split()[1:]:
+        if s in greens:
+            return s
+    return None
+
+
+def _conclude(repo: Path, branch: str, sha: str, res: "ci_reader.CiResult", settings) -> None:
+    state = _LEDGER_STATE[res.state]
+    runs = _runs(res, settings)
+    ship_ledger.record_ci(repo, sha, runs, state, branch=branch)
+    rec = load_record(repo)
+    if state == "superseded":
+        with _update(repo) as r:
+            r["pending"].pop(sha, None)
+        return
+    # what this result decides besides itself: older pending shas and open reds it contains
+    others = [s for s, p in rec["pending"].items() if s != sha and p.get("branch") == branch]
+    open_reds = [s for s, x in rec["reds"].items()
+                 if s != sha and x.get("branch") == branch and not x.get("closed")]
+    older = ship_ledger._contained(repo, others, sha) if others else set()
+    covered = ship_ledger._contained(repo, open_reds, sha) if open_reds else set()
+    now = _now()
+    if state == "shipped":
+        with _update(repo) as r:
+            r["pending"].pop(sha, None)
+            for s in older:
+                r["pending"].pop(s, None)
+                r["decided"][s] = sha
+            red = r["reds"].get(sha)
+            if red is not None and not red.get("closed"):
+                red["closed"] = {"by": "green", "sha": sha, "at": now}
+            for s in covered:
+                r["reds"][s]["closed"] = {"by": "green", "sha": sha, "at": now}
+        return
+    led = ship_ledger.load(repo)
+    last_green = _last_green(repo, led, sha)
+    landings = ship_ledger.landings_in_range(led, last_green, sha)
+    # an infra result says nothing about the landings: one already red stays red, and the
+    # red it belongs to stays open (only a red or a green on a newer sha decides it)
+    movable = ("landed", "pushed", "red", "infra") if state == "red" else ("landed", "pushed")
+    for lg in landings:
+        if lg.get("state") in movable and lg.get("state") != state:
+            ship_ledger.set_state(repo, lg["id"], state, f"CI {state} on {sha[:12]}")
+    if state == "infra":
+        covered = {s for s in covered if rec["reds"][s].get("state") == "infra"}
+    failed = sorted({r["workflow"] for r in runs if r["failed"]})
+    with _update(repo) as r:
+        prev = r["reds"].get(sha) or {}
+        r["pending"].pop(sha, None)
+        for s in older:
+            r["pending"].pop(s, None)
+            r["decided"][s] = sha
+        for s in covered:
+            r["reds"][s]["closed"] = {"by": "newer", "sha": sha, "at": now}
+        r["reds"][sha] = {
+            "branch": branch, "state": state, "at": now,
+            "round": int(prev.get("round") or 0) + 1,
+            "reader": settings.ci, "failed": failed, "runs": runs, "last_green": last_green,
+            "landings": [{"id": lg["id"], "owner": lg.get("owner") or {}, "commits": len(lg.get("shas") or ()),
+                          "first": (lg.get("shas") or [""])[0], "last": (lg.get("shas") or [""])[-1]}
+                         for lg in landings],
+            "owners": [lg.get("owner") or {} for lg in landings],
+            "tip_landing": landings[-1]["id"] if landings else None,
+            "logs": [], "log_problems": [], "log_tries": 0, "log_round": 0,
+            "in_flight": None, "closed": None,
+            "reruns": prev.get("reruns") or [], "fixes": prev.get("fixes") or [],
+            "reverts": prev.get("reverts") or [], "last_action": prev.get("last_action"),
+        }
+    _save_logs(repo, sha)
+
+
+def _save_logs(repo: Path, sha: str) -> None:
+    """Save the failed runs' logs of the red on *sha* (its current round) as files."""
+    rec = load_record(repo)
+    red = rec["reds"].get(sha)
+    if not red or red.get("closed") or red.get("log_round") == red.get("round"):
+        return
+    ids = [r["id"] for r in red.get("runs") or () if r.get("failed") and r.get("id")][:MAX_LOGS]
+    dest = _logs_dir(rec["key"], sha)
+    paths, problems = [], []
+    for run_id in ids:
+        try:
+            paths.append(str(ci_reader.failed_log(repo, run_id, dest)))
+        except (ci_reader.CiReadError, ValueError, OSError) as e:
+            problems.append(f"run {run_id}: {str(e)[:200] if isinstance(e, ci_reader.CiReadError) else type(e).__name__}")
+    with _update(repo) as r:
+        red = r["reds"].get(sha)
+        if red is None:
+            return
+        red["logs"] = paths or red.get("logs") or []
+        red["log_problems"] = problems
+        red["log_tries"] = int(red.get("log_tries") or 0) + 1
+        if not problems or red["log_tries"] >= MAX_LOG_TRIES:
+            red["log_round"] = red.get("round")
+
+
+def _retry_logs(repo: Path, branch: str) -> None:
+    rec = load_record(repo)
+    for sha, red in rec["reds"].items():
+        if red.get("branch") == branch and not red.get("closed") \
+                and red.get("log_round") != red.get("round") \
+                and int(red.get("log_tries") or 0) < MAX_LOG_TRIES and red.get("log_tries"):
+            _save_logs(repo, sha)
+
+
+def _update_flight(repo: Path, branch: str) -> None:
+    """Mark each open red of *branch* in flight while a pending pushed sha contains it."""
+    rec = load_record(repo)
+    reds = [s for s, x in rec["reds"].items() if x.get("branch") == branch and not x.get("closed")]
+    if not reds:
+        return
+    now = _now()
+    # a pending sha counts only while it is young: one whose CI never answers (gh signed
+    # out, a push no workflow runs on) must not keep the red quiet for good
+    pending = sorted(((s, p) for s, p in rec["pending"].items() if p.get("branch") == branch
+                      and now - int(p.get("since") or now) < WAIT_SLOW_AFTER_S),
+                     key=lambda sp: sp[1].get("since") or 0, reverse=True)
+    flight: dict[str, Optional[str]] = {s: None for s in reds}
+    for p, _ in pending:
+        if p in flight:
+            flight[p] = flight[p] or p                   # its own sha is on CI again
+        for s in ship_ledger._contained(repo, [s for s in reds if s != p], p):
+            flight[s] = flight[s] or p
+    with _update(repo) as r:
+        for s, p in flight.items():
+            if s in r["reds"]:
+                r["reds"][s]["in_flight"] = p
+
+
+def _prune(repo: Path) -> None:
+    rec = load_record(repo)
+    now = _now()
+    gone = [s for s, x in rec["reds"].items()
+            if (x.get("closed") or {}).get("at") and now - int(x["closed"]["at"]) > RED_KEEP_S]
+    over = len(rec["pending"]) > MAX_PENDING or len(rec["decided"]) > MAX_DECIDED
+    if not gone and not over:
+        return
+    with _update(repo) as r:
+        for s in gone:
+            r["reds"].pop(s, None)
+        if len(r["pending"]) > MAX_PENDING:
+            keep = sorted(r["pending"], key=lambda s: r["pending"][s].get("since") or 0)[-MAX_PENDING:]
+            r["pending"] = {s: r["pending"][s] for s in keep}
+        if len(r["decided"]) > MAX_DECIDED:
+            r["decided"] = dict(list(r["decided"].items())[-MAX_DECIDED:])
+    for s in gone:
+        shutil.rmtree(_logs_dir(rec["key"], s), ignore_errors=True)
+
+
+# ── reds, and who takes them ────────────────────────────────────────────────
+
+def fingerprint(key: str, sha: str, red: dict) -> str:
+    """One change of a red: the repo, the red sha, the failed workflows, the conclusion and
+    the round (a rerun that fails again is a new change)."""
+    raw = json.dumps([key, sha, sorted(red.get("failed") or ()), red.get("state"),
+                      int(red.get("round") or 0)])
+    return hashlib.sha256(raw.encode()).hexdigest()[:24]
+
+
+def _bound() -> "list[tuple[Path, str]]":
+    """The bound repos and branches the reds are read for (ship_ledger.bound_repos; the
+    seam tests pin)."""
+    return ship_ledger.bound_repos()
+
+
+def _records() -> "list[tuple[Path, str, dict]]":
+    out = []
+    for repo, branch in _bound():
+        try:
+            out.append((repo, branch, load_record(repo)))
+        except Exception as e:  # noqa: BLE001 — one repo's record never hides the others
+            logger.warning("ship_ci: the CI record of %s is unreadable (%s)", repo.name, type(e).__name__)
+    return out
+
+
+def open_reds() -> "list[dict]":
+    """Every open red of every bound repo's branch: its record plus ``sha``, ``repo``,
+    ``key`` and ``fingerprint``. Blocking (file reads)."""
+    out = []
+    for repo, branch, rec in _records():
+        for sha, red in rec["reds"].items():
+            if red.get("branch") != branch or red.get("closed"):
+                continue
+            out.append({**red, "sha": sha, "repo": rec.get("repo") or str(repo), "key": rec["key"],
+                        "fingerprint": fingerprint(rec["key"], sha, red)})
+    return out
+
+
+def _session_ids() -> "Optional[list[str]]":
+    """Every session the session table holds (read-only): [] when there is no database
+    (no session exists), None when it cannot be read (not knowing is not "none": the
+    callers decide nothing on it)."""
+    import sqlite3
+    from config import get_app_data_dir
+    db = Path(get_app_data_dir()) / "data.db"
+    if not db.exists():
+        return []
+    try:
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5.0)
+        try:
+            return [str(r[0]) for r in conn.execute("SELECT id FROM sessions") if r and r[0]]
+        finally:
+            conn.close()
+    except (OSError, sqlite3.Error) as e:
+        logger.warning("ship_ci: the session table is unreadable (%s)", type(e).__name__)
+        return None
+
+
+def live_sessions() -> "Optional[dict[str, str]]":
+    """Session key (the 12 hex a landing names) -> app session id, of every live session;
+    None when the session table cannot be read."""
+    from core.app_session_id import session_key, valid_app_session_id
+    ids = _session_ids()
+    if ids is None:
+        return None
+    return {session_key(s): s for s in ids if valid_app_session_id(s)}
+
+
+def recipients(red: dict, live: "dict[str, str]") -> "tuple[str, list[str]]":
+    """(role, app session ids) of who takes *red* now: ``owners`` (the live owners of its
+    range's landings, for a red), ``steward`` (one session) or ``nobody``."""
+    owned = [o for o in red.get("owners") or () if isinstance(o, dict)
+             and o.get("kind") != "outside" and o.get("session") in live]
+    if red.get("state") == "red" and owned:
+        keys = list(dict.fromkeys(o["session"] for o in owned))
+        return "owners", [live[k] for k in keys]
+    try:
+        led = ship_ledger.load(red["repo"])
+    except Exception as e:  # noqa: BLE001 — no ledger: only the range's owners could steward
+        logger.debug("ship_ci: ledger of %s unreadable (%s)", red.get("repo"), type(e).__name__)
+        led = {"landings": []}
+    steward = ship_ledger.steward_for(led, owned, list(live))
+    if steward and steward in live:
+        return "steward", [live[steward]]
+    return "nobody", []
+
+
+def _role(red: dict, session: Optional[str], person: bool, live: "dict[str, str]") -> Optional[str]:
+    """How the caller stands to *red*: ``person``, ``owner`` (owns a landing in its
+    range), ``steward``, or None."""
+    from core.app_session_id import session_key, valid_app_session_id
+    if person:
+        return "person"
+    if not session or not valid_app_session_id(session):
+        return None
+    key = session_key(session)
+    if any(isinstance(o, dict) and o.get("kind") != "outside" and o.get("session") == key
+           for o in red.get("owners") or ()):
+        return "owner"
+    role, ids = recipients(red, live)
+    return "steward" if role == "steward" and session in ids else None
+
+
+def _authorize(red: dict, session: Optional[str], person: bool) -> str:
+    # an unreadable session table confirms no steward; an owner is still known by its key
+    role = _role(red, session, person, live_sessions() or {})
+    if role is None:
+        raise ShipRefused("only a session that owns a landing in this red's range, its steward "
+                          "or the person may act on it (`swarm_out ship status` shows who)")
+    return role
+
+
+def _is_repo(repo: Optional[str], path: Path) -> bool:
+    """Whether the bound checkout *path* is the one *repo* names (its path; None: any).
+    Compared by real path only: a path the caller gives is never run git in."""
+    return repo is None or Path(os.path.realpath(os.path.expanduser(str(repo)))) == Path(path)
+
+
+def _find_red(red_sha: Any, repo: Optional[str]) -> "tuple[Path, str, str, dict]":
+    """(repo, branch, full sha, open red) for *red_sha* (a full sha or a unique prefix of
+    at least 7 hex digits) among the bound repos (only the checkout *repo* when given)."""
+    if not isinstance(red_sha, str) or not _HEX.fullmatch(red_sha):
+        raise ShipError("--red takes a commit sha (7 to 64 hex digits)")
+    want = red_sha.lower()
+    hits = []
+    for path, branch, rec in _records():
+        if not _is_repo(repo, path):
+            continue
+        for sha, red in rec["reds"].items():
+            if red.get("branch") == branch and sha.startswith(want):
+                hits.append((path, branch, sha, {**red, "sha": sha, "repo": rec.get("repo") or str(path),
+                                                 "key": rec["key"]}))
+    if not hits:
+        raise ShipError(f"no red {want[:12]} on a bound repository (`swarm_out ship status` lists them)")
+    if len(hits) > 1:
+        raise ShipError(f"{want[:12]} names more than one red: give more of the sha")
+    path, branch, sha, red = hits[0]
+    if red.get("closed"):
+        how = red["closed"]
+        raise ShipError(f"the red {sha[:12]} is closed ({how.get('by')} on {str(how.get('sha'))[:12]})")
+    return path, branch, sha, red
+
+
+def _why(why: Any, required: bool) -> Optional[str]:
+    text = " ".join(str(why or "").split())[:ship_ledger.MAX_WHY_CHARS] or None
+    if required and not text:
+        raise ShipError("say why (--why): it is recorded with what you did")
+    return text
+
+
+def _key(session: Optional[str]) -> Optional[str]:
+    from core.app_session_id import session_key, valid_app_session_id
+    return session_key(session) if session and valid_app_session_id(session) else None
+
+
+def _reruns_done(repo: Path, red: dict) -> int:
+    tip = red.get("tip_landing")
+    if tip:
+        try:
+            return ship_ledger.count(repo, tip, "rerun", 0)
+        except ship_ledger.LedgerError:
+            pass
+    return len(red.get("reruns") or ())
+
+
+def _fix_targets(red: dict, role: str, session: Optional[str]) -> "list[dict]":
+    """The landings a fix round counts on: the owner's own in the range; for the steward
+    or the person every landing in it."""
+    if role == "owner":
+        key = _key(session)
+        return [lg for lg in red.get("landings") or ()
+                if (lg.get("owner") or {}).get("kind") != "outside"
+                and (lg.get("owner") or {}).get("session") == key]
+    return list(red.get("landings") or ())
+
+
+def _gh_rerun(repo: "str | Path", run_id: int) -> None:
+    """The one seam that reruns CI: ``gh run rerun <id> --failed -R <origin>``, under
+    ci_reader's process-group hang guard. Raises ShipError with gh's own first line."""
+    slug, problem = ci_reader._gh_repo(repo)
+    if slug is None:
+        raise ShipError(problem)
+    try:
+        p = ci_reader._gh(["run", "rerun", str(int(run_id)), "--failed", "-R", slug],
+                          timeout=ci_reader.GH_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise ShipError(f"gh run rerun timed out after {ci_reader.GH_TIMEOUT_S}s") from None
+    except (OSError, subprocess.SubprocessError) as e:
+        raise ShipError(f"gh could not run ({type(e).__name__})") from None
+    if p.returncode != 0:
+        raise ShipError(f"gh run rerun exited {p.returncode}: {ci_reader._first_line(p.stderr)}")
+
+
+def rerun(red_sha: str, *, session: Optional[str], person: bool, why: Any = None,
+          repo: Optional[str] = None) -> dict:
+    """Rerun the failed jobs of a red once (``MAX_RERUNS_PER_RED``); its sha is pending
+    again, so the next pass reads the new result."""
+    text = _why(why, required=False)
+    with _CMD_LOCK:
+        path, branch, sha, red = _find_red(red_sha, repo)
+        role = _authorize(red, session, person)
+        if red.get("in_flight") == sha:
+            raise ShipRefused(f"CI is already running again on {sha[:12]}")
+        if red.get("reader") != GITHUB_ACTIONS:
+            raise ShipError("this repository's CI is read by its [ship] ci command: rerun it in that CI")
+        if _reruns_done(path, red) >= MAX_RERUNS_PER_RED:
+            raise ShipRefused(f"the failed jobs of {sha[:12]} were rerun once already (at most "
+                              f"{MAX_RERUNS_PER_RED} per red run): fix it forward or revert your landing")
+        ids = [r["id"] for r in red.get("runs") or () if r.get("failed") and r.get("id")]
+        if not ids:
+            raise ShipError(f"the red {sha[:12]} names no failed run to rerun")
+        ran, errors = [], []
+        for run_id in ids:
+            try:
+                _gh_rerun(path, run_id)
+                ran.append(run_id)
+            except ShipError as e:
+                errors.append(str(e))
+        if not ran:
+            raise ShipError("; ".join(errors)[:600])
+        if red.get("tip_landing"):
+            ship_ledger.count(path, red["tip_landing"], "rerun", 1)
+        ship_ledger.record_ci(path, sha, red.get("runs") or [], "wait", branch=branch)
+        now = _now()
+        with _update(path) as r:
+            x = r["reds"].get(sha)
+            if x is not None:
+                x.setdefault("reruns", []).append({"at": now, "by": role, "session": _key(session),
+                                                   "why": text, "runs": ran})
+                x["in_flight"] = sha
+                x["last_action"] = now
+            r["pending"][sha] = {"branch": branch, "since": now, "problems": [], "reads": 1}
+        return {"ok": True, "red": sha, "rerun": ran, "errors": errors}
+
+
+def fixed(red_sha: str, landing_id: str, *, session: Optional[str], person: bool, why: Any,
+          repo: Optional[str] = None) -> dict:
+    """Record that *landing_id* (a landing above the red) is its fix: one fix round on each
+    landing it counts on (``_fix_targets``), at most ``MAX_FIX_ROUNDS`` each."""
+    text = _why(why, required=True)
+    with _CMD_LOCK:
+        path, _branch, sha, red = _find_red(red_sha, repo)
+        role = _authorize(red, session, person)
+        led = ship_ledger.load(path)
+        fix = next((lg for lg in led["landings"] if lg.get("id") == landing_id), None)
+        if fix is None:
+            raise ShipError(f"no landing {str(landing_id)[:40]!r} in the ledger yet: it is there "
+                            "from the ledger pass after it lands")
+        if any(lg["id"] == landing_id for lg in red.get("landings") or ()) or \
+                ship_ledger._contained(path, [fix["new"]], sha):
+            raise ShipError(f"landing {landing_id} is part of the red {sha[:12]}, not its fix")
+        if any(f.get("landing") == landing_id for f in red.get("fixes") or ()):
+            raise ShipError(f"landing {landing_id} is already recorded as a fix of {sha[:12]}")
+        targets = _fix_targets(red, role, session)
+        for t in targets:
+            if ship_ledger.count(path, t["id"], "fix", 0) >= MAX_FIX_ROUNDS:
+                raise ShipRefused(f"landing {t['id']} has had its {MAX_FIX_ROUNDS} fix rounds: revert it "
+                                  f"(`swarm_out ship reverted --red {sha[:12]} --commit <sha> --why <w>`)")
+        rounds = {t["id"]: ship_ledger.count(path, t["id"], "fix", 1) for t in targets}
+        now = _now()
+        with _update(path) as r:
+            x = r["reds"].get(sha)
+            if x is not None:
+                x.setdefault("fixes", []).append({"at": now, "by": role, "session": _key(session),
+                                                  "landing": landing_id, "why": text, "rounds": rounds})
+                x["last_action"] = now
+        return {"ok": True, "red": sha, "fix": landing_id, "rounds": rounds}
+
+
+def reverted(red_sha: str, commit: str, *, session: Optional[str], person: bool, why: Any,
+             repo: Optional[str] = None) -> dict:
+    """Record a commit above the red that reverts (part of) it."""
+    text = _why(why, required=True)
+    with _CMD_LOCK:
+        path, _branch, sha, red = _find_red(red_sha, repo)
+        role = _authorize(red, session, person)
+        if not isinstance(commit, str) or not _HEX.fullmatch(commit):
+            raise ShipError("--commit takes a commit sha (7 to 64 hex digits)")
+        rc, out = ship_ledger._git(path, "rev-parse", "--verify", "--quiet", f"{commit.lower()}^{{commit}}",
+                                   ok=(0, 1, 128))
+        full = out.strip()
+        if rc != 0 or not _SHA.fullmatch(full):
+            raise ShipError(f"{commit[:12]} is not a commit of {path.name}")
+        if ship_ledger._contained(path, [full], sha):
+            raise ShipError(f"{full[:12]} is part of the red {sha[:12]}, not a revert of it")
+        now = _now()
+        with _update(path) as r:
+            x = r["reds"].get(sha)
+            if x is not None:
+                x.setdefault("reverts", []).append({"at": now, "by": role, "session": _key(session),
+                                                    "commit": full, "why": text})
+                x["last_action"] = now
+        return {"ok": True, "red": sha, "revert": full}
+
+
+# ── status ───────────────────────────────────────────────────────────────────
+
+def _landing_row(lg: dict) -> dict:
+    shas = lg.get("shas") or [""]
+    owner = lg.get("owner") or {}
+    return {"id": lg.get("id"), "state": lg.get("state"),
+            "owner": {"kind": owner.get("kind"), "id": owner.get("id"), "session": owner.get("session")},
+            "commits": len(lg.get("shas") or ()), "first": shas[0][:12], "last": shas[-1][:12],
+            "on_remote": bool(lg.get("on_remote")), "counts": lg.get("counts") or {}}
+
+
+def status(repo: Optional[str] = None, *, session: Optional[str], person: bool) -> dict:
+    """Each bound repo's ledger (its landings that are not shipped yet, newest first, and
+    a count per state), its open reds with their range, owners, steward, saved logs and
+    what the caller and each owner may still do, and the pushed shas waiting on CI."""
+    from core.app_session_id import session_key as _sk
+    live = live_sessions() or {}
+    now = _now()
+    repos = []
+    for path, branch, rec in _records():
+        if not _is_repo(repo, path):
+            continue
+        led = ship_ledger.load(path)
+        mine = [lg for lg in led.get("landings") or () if lg.get("branch") == branch]
+        counts: dict[str, int] = {}
+        for lg in mine:
+            counts[lg.get("state") or "?"] = counts.get(lg.get("state") or "?", 0) + 1
+        by_id = {lg.get("id"): lg for lg in mine}
+        reds = []
+        for sha, red in rec["reds"].items():
+            if red.get("branch") != branch or red.get("closed"):
+                continue
+            full = {**red, "sha": sha, "repo": rec.get("repo") or str(path), "key": rec["key"]}
+            role, ids = recipients(full, live)
+            you = _role(full, session, person, live)
+            reruns_left = max(0, MAX_RERUNS_PER_RED - _reruns_done(path, full))
+            rows = []
+            for lg in red.get("landings") or ():
+                fix_n = int(((by_id.get(lg["id"]) or {}).get("counts") or {}).get("fix") or 0)
+                owner = lg.get("owner") or {}
+                rows.append({"id": lg["id"], "owner": {"kind": owner.get("kind"), "id": owner.get("id"),
+                                                       "session": owner.get("session"),
+                                                       "live": owner.get("session") in live},
+                             "commits": lg.get("commits"), "first": str(lg.get("first"))[:12],
+                             "last": str(lg.get("last"))[:12],
+                             "state": (by_id.get(lg["id"]) or {}).get("state"),
+                             "fix_rounds_left": max(0, MAX_FIX_ROUNDS - fix_n)})
+            may: list[str] = []
+            if you is not None:
+                if reruns_left and red.get("reader") == GITHUB_ACTIONS and red.get("in_flight") != sha \
+                        and any(r.get("failed") and r.get("id") for r in red.get("runs") or ()):
+                    may.append("rerun")
+                targets = {t["id"] for t in _fix_targets(full, you, session)}
+                if any(r["fix_rounds_left"] for r in rows if r["id"] in targets):
+                    may.append("fixed")
+                may.append("reverted")
+            reds.append({"sha": sha, "state": red.get("state"), "round": red.get("round"),
+                         "failed": red.get("failed"), "runs": red.get("runs"),
+                         "last_green": red.get("last_green"), "landings": rows,
+                         "role": role, "woken": [_sk(i) for i in ids], "you": you, "may": may,
+                         "reruns_left": reruns_left, "in_flight": red.get("in_flight"),
+                         "logs": red.get("logs") or [], "log_problems": red.get("log_problems") or [],
+                         "reruns": red.get("reruns") or [], "fixes": red.get("fixes") or [],
+                         "reverts": red.get("reverts") or [], "at": red.get("at")})
+        pending = [{"sha": s, "since": p.get("since"), "age_s": max(0, now - int(p.get("since") or now)),
+                    "problems": p.get("problems") or []}
+                   for s, p in rec["pending"].items() if p.get("branch") == branch]
+        repos.append({"repo": str(path), "branch": branch, "key": rec["key"],
+                      "remote": ship_ledger._remote_tip(path, branch), "counts": counts,
+                      "landings": [_landing_row(lg) for lg in reversed(mine)
+                                   if lg.get("state") != "shipped"][:30],
+                      "reds": reds, "pending": pending})
+    return {"ok": True, "repos": repos,
+            "limits": {"reruns_per_red": MAX_RERUNS_PER_RED, "fix_rounds_per_landing": MAX_FIX_ROUNDS}}

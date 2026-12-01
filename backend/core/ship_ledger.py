@@ -48,6 +48,8 @@ a recorded landing's owner or commits, and marks a landing ``pushed`` when
 ``refs/remotes/origin/<branch>`` contains it. The Swarm Out refresh loop calls
 ``refresh_bound`` each pass: every bound main checkout's binding branch, on the
 ``ship_ledger`` executor pool (never the event loop or the default pool); it never raises.
+After each repo's refresh the same pass runs ``core.ship_ci.watch``: CI on the branch's
+pushed shas (part C).
 
 Public (parts C and D of the design build on these; the shapes are the contract):
 
@@ -805,8 +807,9 @@ def bound_repos() -> "list[tuple[Path, str]]":
 
 
 def refresh_all() -> "list[dict]":
-    """Refresh every bound repo's ledger; one repo's failure is logged and the others go
-    on. Blocking: ``refresh_bound`` runs it on its own pool."""
+    """Refresh every bound repo's ledger, then watch its pushed shas' CI
+    (``core.ship_ci.watch``, which never raises); one repo's failure is logged and the
+    others go on. Blocking: ``refresh_bound`` runs it on its own pool."""
     out = []
     for repo, branch in bound_repos():
         t0 = time.monotonic()
@@ -819,8 +822,12 @@ def refresh_all() -> "list[dict]":
         ms = int((time.monotonic() - t0) * 1000)
         if ms >= SLOW_MS:
             logger.info("ship_ledger: refreshing %s took %d ms", repo.name, ms)
+        # the CI watch on the pushed shas of this branch (core/ship_ci, part C of the
+        # design): after the refresh, so a push's landings are in the ledger; it never raises
+        from core import ship_ci
         out.append({"repo": str(repo), "branch": branch, "ms": ms,
-                    "landings": sum(1 for lg in led["landings"] if lg.get("branch") == branch)})
+                    "landings": sum(1 for lg in led["landings"] if lg.get("branch") == branch),
+                    "ci": ship_ci.watch(repo, branch)})
     return out
 
 

@@ -181,7 +181,12 @@ _POOL_SPECS: dict[str, int] = {
     "ship_ledger": 1,  # core/ship_ledger: the Swarm Out refresh loop's pass over the bound
                       # repos' reflogs (local git reads; a first build of a long reflog
                       # takes seconds). One thread, one pass at a time, never on a pool
-                      # the chat path or /health waits on.
+                      # the chat path or /health waits on. The same pass runs the CI watch
+                      # (core/ship_ci.watch: gh reads, a failed log saved per red).
+    "ship_io": 2,     # core/ship_ci for the wake pass (core/swarm_out_wake: the red records,
+                      # the session table, the ledger) and the owner's ship commands
+                      # (routers/ship.py; a rerun waits on gh up to 30 s). Apart from
+                      # ship_ledger so a command never queues behind a long log download.
     "swarm_out_waits": 6,  # core/swarm_out: the question and decision reads (S3) of each running
                       # Hive and of up to ROUND_READS_AT_ONCE elastic rounds in a Runs refresh.
                       # On the default executor they timed out together whenever it was busy

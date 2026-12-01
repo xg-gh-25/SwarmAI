@@ -94,6 +94,9 @@ _AGENT_IRREVERSIBLE = {"task.dispatch", "task.dispatch_batch", "run.accept", "ru
                        # the dispatching agent's own answer to a wait it answers for (design
                        # 2026-10-31-hive-approvals): the Hive takes it only for those classes
                        "ask.answer_host", "hive.start",
+                       # the ship loop: rerunning a red's failed jobs once (a counter),
+                       # given by the owner of a landing in the red or its steward
+                       "ship.rerun",
                        # a standby round of the elastic Hive (turn on, update, repair): the
                        # Host's own standby, which never passes the person's turn-off
                        "hive.elastic.standby_round"}
@@ -290,6 +293,8 @@ _CLI_ARGS = {
     "dispatch-many": ["--title", "t", "--file", "<specs>"],
     # one call for show; write and dispatch are driven in test_plan_commands_call_only_owner_agent_ops
     "plan": ["show"],
+    # one call for status; rerun, fixed and reverted are driven in test_ship_commands_call_only_owner_agent_ops
+    "ship": ["status"],
 }
 
 
@@ -330,6 +335,32 @@ def test_cli_calls_only_owner_agent_ops(monkeypatch, tmp_path):
             op = swarm_out_ops.match(method, path.split("?")[0])
             assert op is not None, (name, method, path)
             assert OWNER in op.callers, (name, op.name)
+
+
+def test_ship_commands_call_only_owner_agent_ops(monkeypatch):
+    """Every ``swarm_out ship`` subcommand calls one op the owner agent may call."""
+    from scripts import swarm_out as cli
+    from core.knowledge_cli import RESTRICTED_ENV
+    monkeypatch.delenv(RESTRICTED_ENV, raising=False)
+    calls: list = []
+    monkeypatch.setattr(cli, "_call", lambda method, path, *a, api="swarm-out", **k:
+                        calls.append((method, f"/api/{api}{path}", a[0] if a else k.get("body"))) or 0)
+    red = "a" * 40
+    for argv in (["status", "--repo", "rel/dir"], ["rerun", "--red", red, "--repo", "rel/dir"],
+                 ["fixed", "--red", red, "--landing", "l_0123456789abcdef", "--why", "w"],
+                 ["reverted", "--red", red, "--commit", "b" * 40, "--why", "w"]):
+        before = len(calls)
+        assert cli.main(["ship", *argv]) == 0
+        assert len(calls) == before + 1, argv
+        method, path, _body = calls[-1]
+        op = swarm_out_ops.match(method, path.split("?")[0])
+        assert op is not None and op.name == f"ship.{argv[0]}" and OWNER in op.callers, argv
+    # a relative --repo is this command's: sent absolute (the daemon's cwd is not the caller's)
+    import os
+    import urllib.parse
+    want = os.path.abspath("rel/dir")
+    assert calls[0][1].endswith("?repo=" + urllib.parse.quote(want))
+    assert calls[1][2]["repo"] == want
 
 
 def test_plan_commands_call_only_owner_agent_ops(monkeypatch, tmp_path):

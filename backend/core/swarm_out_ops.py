@@ -152,6 +152,14 @@ _STATIC: "tuple[Op, ...]" = (
         (OWNER,), "off_machine"),
     _op("ask.escalate", "POST", f"{_SO}/runs/{{dispatch_id}}/waits/{{request_id}}/escalate",
         (OWNER,), "change"),
+    # ── the ship loop's commands on a red CI line (routers/ship.py, core/ship_ci; design
+    # 2026-12-01-ship-loop §4.3): the person's and the owner agent's. The route refuses an
+    # agent that neither owns a landing in the red's range nor is its steward; a rerun
+    # starts CI again off this machine, at most once per red (a counter) ──
+    _op("ship.status", "GET", f"{_SO}/ship/status", _PO, "read"),
+    _op("ship.rerun", "POST", f"{_SO}/ship/rerun", _PO, "off_machine"),
+    _op("ship.fixed", "POST", f"{_SO}/ship/fixed", _PO, "change"),
+    _op("ship.reverted", "POST", f"{_SO}/ship/reverted", _PO, "change"),
     # ── the Host proxy to a run's Hive session (routers/swarm_out_remote.py) ──
     _op("remote.relay_open", "POST", f"{_SO}/remote/{{sid}}/relay", _P, "change"),
     _op("remote.relay_close", "DELETE", f"{_SO}/remote/{{sid}}/relay", _P, "change"),
