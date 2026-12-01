@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import subprocess
+from pathlib import Path
 import sys
 import types
 
@@ -160,9 +161,8 @@ def test_tts_main_exits_2_on_a_bad_cue(tmp_path, monkeypatch, capsys):
 
 @pytest.mark.skipif(MEDIA_WHY is not None, reason=f"SwarmAI's media tools: {MEDIA_WHY}")
 def test_tts_writes_the_cue_table_and_resolves_edits_without_revoicing(tmp_path, monkeypatch):
-    audio = tmp_path / "v.mp3"
-    subprocess.run([ff("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-                    "sine=frequency=330:duration=4.8", "-c:a", "libmp3lame", "-b:a", "48k", str(audio)], check=True, timeout=60)
+    # 4.8 s of tone as a real MP3: checked in, since SwarmAI's own ffmpeg has no MP3 encoder
+    audio = Path(__file__).resolve().parent / "fixtures" / "voice" / "tone-4.8s.mp3"
     fake = FakeEdge(audio.read_bytes(), REPRO_TIMED)
     monkeypatch.setitem(sys.modules, "edge_tts", fake.module)
     proj = tts_project(tmp_path, [{"id": "steps", "at": "先配好音", "show": "配音 → 画面"}, {"id": "end", "at": "走"}])

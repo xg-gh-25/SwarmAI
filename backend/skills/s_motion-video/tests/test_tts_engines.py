@@ -12,6 +12,7 @@ import io
 import json
 import os
 import subprocess
+from pathlib import Path
 import sys
 import types
 
@@ -205,11 +206,16 @@ TIMED = {
 }
 
 
-def _mp3(path, speech=1.6, silence=0.9):
-    subprocess.run([ff("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-                    "-i", f"sine=frequency=330:duration={speech}", "-af", f"apad=pad_dur={silence}",
-                    "-c:a", "libmp3lame", "-b:a", "48k", str(path)], check=True, timeout=60)
-    return open(path, "rb").read()
+#: what a voice engine hands back: 1.6 s of tone, then 0.9 s of silence, as a real MP3 (48 kbit/s).
+#: A checked-in file, not encoded here: SwarmAI's own ffmpeg (FFmpeg + x264,
+#: docs/design/2026-11-30-media-tools.md) decodes MP3 but has no MP3 encoder.
+VOICE_MP3 = Path(__file__).resolve().parent / "fixtures" / "voice" / "tone-1.6s-silence-0.9s.mp3"
+
+
+def _mp3(path):
+    data = VOICE_MP3.read_bytes()
+    Path(path).write_bytes(data)
+    return data
 
 
 def _ns(project, engine=None):
