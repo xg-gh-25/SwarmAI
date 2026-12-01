@@ -18,8 +18,8 @@ producing agent's declaration; this module only checks facts and routes:
   from them). A unit that also cites external content (a review's tool output) is admitted
   only when that check confirms: external content reaches an every-turn file through the
   person's verbatim words and the isolated check, never on the agent's own say-so. A
-  project unit with the person's words passes the same check as STEERING (the words state
-  the claim; design 2026-12-01-project-agent-from-ddd §2): an entry resting on the person's words is one of
+  project unit with the person's words passes the same check as MEMORY / EVOLUTION (design
+  2026-12-01-project-agent-from-ddd §2): an entry resting on the person's words is one of
   its Brain's policies, delivered to every session, reviewer and Hive task of that Brain
   (core.project_agent_ddd), so its basis is ``user`` only when the check confirms;
 - where an event goes in TIMELINE: under its month, unless its cited evidence holds
@@ -895,11 +895,10 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         # words, so the unit goes where its other facts admit it (a measurement), else
         # to the project's DDD like any other. A unit that also cites external content
         # (tool output read in the session) is admitted on the user's words only when
-        # this check confirms them (Facts.words_hold). A project unit is asked as STEERING
-        # is (the words state the claim, no generalising): confirmed, it rests on the person
-        # and is one of its Brain's policies, delivered as their requirement.
+        # this check confirms them (Facts.words_hold). A project unit is asked as MEMORY
+        # is: confirmed, it rests on the person and is one of its Brain's policies.
         from . import user_check as _check
-        ask = _check.says if destination.store in USER_CONTEXT_STORES | POLICY_STORES else _check.grounds
+        ask = _check.says if destination.store in USER_CONTEXT_STORES else _check.grounds
         verdict = ask(_check.claim_of(unit), _user_texts(unit, row))
         user_check = {"holds": verdict.holds, "reason": verdict.reason, "version": _check.CHECK_VERSION}
         facts = replace(facts, confirmed=verdict.holds)

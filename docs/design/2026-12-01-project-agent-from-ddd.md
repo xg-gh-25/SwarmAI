@@ -79,8 +79,8 @@ user 的现行条目，约 21k 字（PROJECT 21 条、IMPROVEMENT 3 条、PRODUC
 记为 external 或 inferred，因为 fence 之前写入的条目被整体补记为 external（`untrusted_fence`），且现在 DDD 单元只要
 引用过外部内容，就不跑 `user_check`（`pipeline_v2.run_unit_v2` 只对每轮注入的文件跑）。
 
-所以本设计在 CDF 里改一处：**带 `user_quote` 的项目单元也跑 `user_check`**（与 STEERING 用同一个
-`says` 问法：原话本身说了这条内容，不许概括；政策是以人的要求的身份送出去的）。确认了，依据记为 user；没确认，照旧按其他事实记。这只增加带原话的项目单元的一次模型调用，和
+所以本设计在 CDF 里改一处：**带 `user_quote` 的项目单元也跑 `user_check`**（与 MEMORY / EVOLUTION 用同一个
+`grounds` 问法）。确认了，依据记为 user；没确认，照旧按其他事实记。这只增加带原话的项目单元的一次模型调用，和
 每轮注入的文件同一个标准。政策通道由此成为第四扇"只收人的话"的门，P8 下与 STEERING、MEMORY、EVOLUTION 一致。
 
 政策的大小在渲染时记录，不设上限、不截断（R23）；变大时由 CDF 的覆盖声明保持精简。
@@ -194,8 +194,8 @@ user 的现行条目，约 21k 字（PROJECT 21 条、IMPROVEMENT 3 条、PRODUC
 - **迁移顺序**：先归档 rules、再把 summary 放进 AGENTS.md（需要时）、再按字节备份、再改写；任何一步失败，定义文件都不动
   （`no-archive` / `no-identity` / `no-backup`）。
 - **一个标记出现在两条条目上，两条都不算政策**：CDF 每个单元只写一次，第二条带同一标记的是抄过去的。
-- **CDF**：`pipeline_v2.POLICY_STORES = {"DDD"}`，目标是项目 DDD、带已核实原话的单元走 `user_check.says`
-  （与 STEERING 同一问法；落地时由 `grounds` 改为 `says`，见下面的风险一条）。General Brain（`COMMON_DDD`）没有四个主文件，不产生政策，不加这次调用。
+- **CDF**：`pipeline_v2.POLICY_STORES = {"DDD"}`，目标是项目 DDD、带已核实原话的单元走 `user_check.grounds`
+  （与 MEMORY / EVOLUTION 同一问法）。General Brain（`COMMON_DDD`）没有四个主文件，不产生政策，不加这次调用。
 - **Hub**：`load_project_agent(project_dir, policies=False)` 默认不算政策；只有 Brain 详情和 Runner Agent 两个接口要。
   画廊对每个 Brain 都调 `project_agent_status`，冷启动解析 SwarmAI 四个文件实测 0.19 s（之后按文件状态缓存，0.3 ms）。
   `repos` 改为 bindings 的名字。
@@ -206,11 +206,10 @@ user 的现行条目，约 21k 字（PROJECT 21 条、IMPROVEMENT 3 条、PRODUC
   每条 2000 字的上限（那是 `project_agent_rule add` 的限制，本设计不设上限）。
 - **选 Brain**：`task_spec.route` 的 `choices` 每项是 `{brain, identity, modes: [{id, when}]}`，代替 `summary` / `handles`；
   `s_swarm-out` 技能的说法随之改。`bots.research.brain_catalog` 不再把身份截到 200 字。
-- **实现审查留下的三条风险，落地时的决定**：
-  - 项目单元用 `grounds`（允许概括）：改为 `says`。政策是以人的要求送出去的，和 STEERING 同一标准；没确认的单元照旧进
-    DDD，只是不成为政策。
-  - 设计前就记为 user 的 DDD 条目没有经过 `user_check`：不是缺口。依据记为 user 的前提是原话已核实且没有引用外部内容
-    （`Facts.words_hold`），这正是 STEERING 不跑模型核对时的标准。
-  - 原处改写一条依据为 user 的条目，标记不变，改后的文字仍作政策送达：不在这里加字段。STEERING、MEMORY、EVOLUTION 同样
-    每轮按文件当前文本注入，同样没有文字指纹；只给政策加，四扇门的标准就不一致（P8）。人改自己的 DDD 是正当的；要加指纹，
-    应当对所有每轮注入的存储一起设计。
+- **实现审查留下的三条风险，落地后的决定**：
+  - 项目单元用 `grounds` 而不是 `says`：保持 `grounds`。`says` 问的是人的话是否说出了整条内容，连同抽取器写的 Why、
+    Rejected、Applies when；DDD 条目几乎都带这些，按 `says` 几乎没有条目能成为政策（2026-12-02 曾改为 `says`，随即撤回）。
+    `grounds` 仍然拒绝人从没提过的规则、许可或动作，这正是注入要越过的那一步。
+  - 设计前就记为 user 的 DDD 条目没有经过 `user_check`：由 docs/design/2026-12-02-person-words-provenance.md 按现行规则重判。
+  - 原处改写一条依据为 user 的条目，标记不变，改后的文字仍作政策送达：不加文字指纹。STEERING、MEMORY、EVOLUTION 同样
+    按文件当前文本注入、同样没有指纹；只给政策加，几扇门的标准就不一致（P8）。要加，应对所有每轮注入的存储一起设计。

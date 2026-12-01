@@ -196,12 +196,12 @@ def test_a_project_unit_with_the_persons_words_is_user_basis_only_when_user_chec
     asked: list[str] = []
     verdict = {"holds": True}
 
-    def says(claim, texts, **k):
+    def grounds(claim, texts, **k):
         asked.append(claim)
         return user_check.Verdict(verdict["holds"], "stub")
 
-    def grounds(claim, texts, **k):
-        raise AssertionError("a project unit is asked whether the person's words state its claim")
+    def says(claim, texts, **k):
+        raise AssertionError("a project unit is asked whether its claim comes from the person")
     monkeypatch.setattr(user_check, "grounds", grounds)
     monkeypatch.setattr(user_check, "says", says)
     unit = cognition(type="guideline", scope="project:Widget", title="Widget releases go out on Tuesday",
