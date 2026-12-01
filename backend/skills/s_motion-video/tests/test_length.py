@@ -81,16 +81,24 @@ def test_estimate_uses_the_voice_the_film_will_use():
 
 
 def test_unmeasured_voice_uses_language_default_with_wider_error():
-    """Polly's Zhiyu was never measured here: the estimate is Yunxi's, with the measured spread between Chinese voices
-    added to its error, and says so; a language with no measured voice at all borrows a related one, wider still"""
+    """a Chinese voice never measured (Xiaohan): the estimate is Yunxi's, with the measured spread between Chinese
+    voices added to its error, and says so; a language with no measured voice at all borrows a related one, wider
+    still"""
     yunxi = SP.model("zh-CN-YunxiNeural", "zh-CN")
-    zhiyu = SP.model("Zhiyu", "zh-CN")
-    assert not zhiyu.measured and zhiyu.source == "zh-CN-YunxiNeural"
-    assert zhiyu.error == pytest.approx(yunxi.error + SP.spread("zh")) and SP.spread("zh") > 0
-    assert "Zhiyu not measured" in zhiyu.label() and "spread" in zhiyu.label()
+    other = SP.model("zh-CN-XiaohanNeural", "zh-CN")
+    assert not other.measured and other.source == "zh-CN-YunxiNeural"
+    assert other.error == pytest.approx(yunxi.error + SP.spread("zh")) and SP.spread("zh") > 0
+    assert "zh-CN-XiaohanNeural not measured" in other.label() and "spread" in other.label()
     ja = SP.model("ja-JP-NanamiNeural", "ja-JP")
-    assert ja.source == "zh-CN-YunxiNeural" and ja.error > zhiyu.error - SP.spread("zh")
+    assert ja.source == "zh-CN-YunxiNeural" and ja.error > other.error - SP.spread("zh")
     assert "no ja voice measured" in ja.label()
+
+
+def test_polly_zhiyu_is_measured():
+    """the Polly fallback voice is measured on Polly itself, not borrowed from an edge voice"""
+    zhiyu = SP.model("Zhiyu", "zh-CN")
+    assert zhiyu.measured and zhiyu.source == "Zhiyu"
+    assert SP.rates()["voices"]["Zhiyu"]["engine"] == "polly"
 
 
 def test_voice_rate_scales_the_estimate():
