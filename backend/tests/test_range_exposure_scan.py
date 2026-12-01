@@ -306,10 +306,11 @@ def test_a_marked_binary_text_file_is_read_from_a_subdirectory_and_odd_names_fai
     gone = _commit(repo, {"app.cfg": None})                  # a deleted file adds nothing
     assert _scan(repo, "secrets", f"{gone}~1..{gone}").returncode == 0
     # a name git cannot hand back as text: the scan stops, it never skips the file
-    raw = os.fsencode(str(repo)) + b"/\xff.cfg"
-    with open(raw, "wb") as fh:
-        fh.write(f"key = {AWS_KEY}\n".encode())
-    _g(repo, "add", "-A")
+    # written into git's index directly: a file system such as APFS refuses the name itself
+    blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=str(repo), check=True,
+                          input=f"key = {AWS_KEY}\n".encode(), capture_output=True).stdout.strip()
+    subprocess.run(["git", "update-index", "--add", "--index-info"], cwd=str(repo), check=True,
+                   input=b"100644 " + blob + b"\t\xff.cfg\n", capture_output=True)
     _g(repo, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "odd name")
     tip = _g(repo, "rev-parse", "HEAD")
     p = _scan(repo, "secrets", f"{tip}~1..{tip}")
