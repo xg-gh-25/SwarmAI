@@ -1,12 +1,15 @@
 /**
- * The Inbox inside Bots (design docs/design/2026-12-01-bots-entry.md §2.1, §5, §8 tests 2,
- * 3, 5, 15): the Inbox Bot's Work tab is the Inbox.
+ * The Inbox inside Bots (design docs/design/2026-12-01-bots-entry.md §2.1, §5, §5A, §8
+ * tests 2, 3, 5, 15): the Inbox Bot's pages are its lanes, in the left list.
  *
  * Invariants under test, against mocked Bots and Inbox services:
- *   - opening Bots selects the Inbox Bot (listed first) on its Work tab: what waits for
- *     the person on top, then the Inbox with its lanes and a fifth, 没闭环, holding the
- *     Bot's open loops with their count;
- *   - switching to another tab and back keeps the same Inbox (not mounted again, its
+ *   - opening Bots selects the Inbox Bot (listed first), unfolded in the left list: 等你决定
+ *     (only while something waits, then the default), its lanes with their counts (没闭环:
+ *     the Bot's open loops), 周报 and 设置; other Bots stay folded; the Inbox draws no tabs
+ *     and no gear of its own; a jump inside it (已发 → 去批准) keeps the left list on 已发;
+ *   - the header path (overlayCrumbs) names the Bot and the page; Sources and Add a Bot
+ *     are one level;
+ *   - switching to another page and back keeps the same Inbox (not mounted again, its
  *     lanes not fetched again), so a draft being edited survives;
  *   - the Inbox Bot's last wakes are under Settings (its Work tab is the Inbox);
  *   - with no Inbox Bot yet, the Inbox is still listed and opens on its own (its channels
@@ -61,7 +64,7 @@ const item = (id: string): ItemOut => ({
 
 beforeEach(() => {
   bots.inputs.mockResolvedValue({ kinds: {}, sources: [] });
-  inbox.counts.mockResolvedValue({ reply: 1, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0,
+  inbox.counts.mockResolvedValue({ reply: 1, proposed: 0, aware: 0, trend: 3, sends_need_you: 0, skipped: 0,
     unhealthy_sources: [], updated_at: new Date().toISOString() });
   inbox.items.mockImplementation(async (lane) => (lane === 'reply' ? [item('r1')] : []));
   inbox.target.mockResolvedValue({ label: 'Slack DM', recipients: ['r1'], public: false, flags: [], target_sha: 's', can_send: true });
@@ -81,44 +84,99 @@ function renderBots(onDispatch = vi.fn(() => true), close = vi.fn()) {
   return { onDispatch, close };
 }
 
-describe('the Inbox is the Inbox Bot’s Work tab', () => {
-  it('opens on the Inbox Bot, listed first: what waits on top, then the Inbox with a 5th lane', async () => {
+/** The Bots and the two entries in the left list (not the open Bot's pages). */
+const listed = () => within(screen.getByRole('navigation')).getAllByRole('button')
+  .map((b) => b.getAttribute('data-testid')).filter((x) => x?.startsWith('bots-item-'));
+const pagesOf = (bot: string) => within(screen.getByTestId(`bots-pages-${bot}`)).getAllByRole('button')
+  .map((b) => b.getAttribute('data-testid'));
+const current = (key: string) => screen.getByTestId(`bots-page-${key}`).getAttribute('aria-current');
+
+describe('the Inbox Bot’s pages are its lanes, in the left list (§5A)', () => {
+  it('opens on the Inbox Bot, listed first: 等你决定 while something waits, its lanes, 周报 and 设置', async () => {
     bots.list.mockResolvedValue([card(OTHER), card(INBOX_BOT)]);
     bots.detail.mockImplementation(async (id) => (id === 'inbox' ? INBOX_BOT : OTHER));
     renderBots();
     const page = await screen.findByTestId('bot-page-inbox');
-    const items = within(screen.getByRole('navigation')).getAllByRole('button').map((b) => b.getAttribute('data-testid'));
-    expect(items).toEqual(['bots-item-inbox', 'bots-item-mail-bot', 'bots-item-add', 'bots-item-inputs']);
-    const work = within(page).getByTestId('bot-panel-work');
-    expect(within(work).getByTestId('bot-waiting').textContent).toContain('Acme asks for a discount');
-    const box = within(work).getByTestId('inbox-overlay');
-    expect(within(box).getAllByRole('tab').map((x) => x.getAttribute('data-testid')))
-      .toEqual(['inbox-tab-reply', 'inbox-tab-aware', 'inbox-tab-trend', 'inbox-tab-sent', 'inbox-tab-loops']);
-    expect(within(box).getByTestId('inbox-tab-loops').textContent).toContain('2');
-    fireEvent.click(within(box).getByTestId('inbox-tab-loops'));
+    expect(listed()).toEqual(['bots-item-inbox', 'bots-item-mail-bot', 'bots-item-add', 'bots-item-inputs']);
+    expect(pagesOf('inbox')).toEqual(['bots-page-decide', 'bots-page-reply', 'bots-page-aware', 'bots-page-loops',
+      'bots-page-sent', 'bots-page-trend', 'bots-page-report', 'bots-page-settings']);
+    // the other Bot is folded: its pages are not listed
+    expect(screen.queryByTestId('bots-pages-mail-bot')).toBeNull();
+    expect(current('decide')).toBe('page');
+    expect(within(page).getByTestId('bot-panel-decide').textContent).toContain('Acme asks for a discount');
+    // the counts beside the lanes: the Inbox's counts and the Bot's open loops
+    expect(await screen.findByTestId('bots-page-reply-count')).toHaveProperty('textContent', '1');
+    expect(screen.getByTestId('bots-page-loops-count').textContent).toBe('2');
+    expect(screen.getByTestId('bots-page-trend-count').textContent).toBe('3');
+    // the chosen Bot is unfolded (a disclosure), the other folded
+    expect(screen.getByTestId('bots-item-inbox').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('bots-item-inbox').getAttribute('aria-controls')).toBe('bots-pages-inbox');
+    expect(screen.getByTestId('bots-item-mail-bot').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByTestId('bots-item-inputs').getAttribute('aria-expanded')).toBeNull();
+    // one level of navigation: the Inbox draws no tabs and no gear of its own (hidden
+    // while 等你决定 is shown, so the query includes hidden elements)
+    const box = within(page).getByTestId('inbox-overlay');
+    expect(within(box).queryAllByRole('tab', { hidden: true })).toHaveLength(0);
+    expect(within(box).queryByTestId('inbox-settings')).toBeNull();
+    fireEvent.click(screen.getByTestId('bots-page-loops'));
     expect(within(box).getByTestId('inbox-lane-loops').textContent).toContain('send the launch deck');
-    // open loops are not shown twice
-    expect(within(work).getAllByTestId('bot-open-loops')).toHaveLength(1);
+    expect(within(page).getAllByTestId('bot-open-loops')).toHaveLength(1);
+    expect(current('loops')).toBe('page');
   });
 
-  it('keeps the same Inbox across tabs: not mounted or fetched again', async () => {
+  it('keeps the same Inbox across pages: not mounted or fetched again', async () => {
     bots.list.mockResolvedValue([card(INBOX_BOT)]);
     bots.detail.mockResolvedValue(INBOX_BOT);
     renderBots();
     const page = await screen.findByTestId('bot-page-inbox');
+    fireEvent.click(await screen.findByTestId('bots-page-reply'));
     const box = await within(page).findByTestId('inbox-overlay');
     await waitFor(() => expect(inbox.items).toHaveBeenCalledWith('reply'));
     const fetched = inbox.items.mock.calls.length;
-    fireEvent.click(screen.getByTestId('bot-tab-report'));
+    fireEvent.click(screen.getByTestId('bots-page-report'));
     expect(within(page).getByTestId('bot-panel-work').hidden).toBe(true);
     expect(within(page).getByTestId('bot-panel-report')).toBeTruthy();
-    // one panel carries the id the tabs point at: the shown one
-    expect(document.querySelectorAll('#bot-panel-inbox')).toHaveLength(1);
-    expect(document.getElementById('bot-panel-inbox')?.getAttribute('data-testid')).toBe('bot-panel-report');
-    fireEvent.click(screen.getByTestId('bot-tab-work'));
+    fireEvent.click(screen.getByTestId('bots-page-reply'));
     expect(within(page).getByTestId('bot-panel-work').hidden).toBe(false);
     expect(within(page).getByTestId('inbox-overlay')).toBe(box);
     expect(inbox.items.mock.calls.length).toBe(fetched);
+    // the lane stays as it was left while 设置 is open: 已发 keeps its filter
+    fireEvent.click(screen.getByTestId('bots-page-sent'));
+    fireEvent.click(await screen.findByTestId('inbox-sent-filter-mine'));
+    const mine = () => screen.getByTestId('inbox-sent-filter-mine').getAttribute('aria-pressed');
+    expect(mine()).toBe('true');
+    fireEvent.click(screen.getByTestId('bots-page-settings'));
+    fireEvent.click(screen.getByTestId('bots-page-sent'));
+    expect(mine()).toBe('true');
+  });
+
+  it('the Inbox on its own lists its lanes; 已发 → 去批准 stays on 已发', async () => {
+    inbox.counts.mockResolvedValue({ reply: 0, proposed: 2, aware: 0, trend: 0, sends_need_you: 0, skipped: 0,
+      unhealthy_sources: [], updated_at: new Date().toISOString() });
+    bots.list.mockResolvedValue([card(OTHER)]);
+    bots.detail.mockResolvedValue(OTHER);
+    renderBots();
+    fireEvent.click(await screen.findByTestId('bots-item-inbox'));    // the Inbox on its own
+    expect(pagesOf('inbox')).toEqual(['bots-page-reply', 'bots-page-aware', 'bots-page-sent', 'bots-page-trend']);
+    fireEvent.click(screen.getByTestId('bots-page-sent'));
+    expect(current('sent')).toBe('page');
+    expect(screen.getByTestId('bots-page-sent-count').textContent).toBe('2');
+    // 待你批准 is a page of 已发: the left list stays on 已发, and back returns to the list
+    fireEvent.click(await screen.findByTestId('inbox-sent-approve'));
+    expect(await screen.findByTestId('inbox-proposed-back')).toBeTruthy();
+    expect(current('sent')).toBe('page');
+    // 已发 chosen again in the left list: its list, not 待你批准
+    fireEvent.click(screen.getByTestId('bots-page-sent'));
+    expect(await screen.findByTestId('inbox-sent')).toBeTruthy();
+    expect(screen.queryByTestId('inbox-proposed-back')).toBeNull();
+    // and after another lane too
+    fireEvent.click(await screen.findByTestId('inbox-sent-approve'));
+    expect(await screen.findByTestId('inbox-proposed-back')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('bots-page-reply'));
+    expect(current('reply')).toBe('page');
+    fireEvent.click(screen.getByTestId('bots-page-sent'));
+    expect(await screen.findByTestId('inbox-sent')).toBeTruthy();
+    expect(screen.queryByTestId('inbox-proposed-back')).toBeNull();
   });
 
   it('puts the Inbox Bot’s last wakes under Settings', async () => {
@@ -127,8 +185,41 @@ describe('the Inbox is the Inbox Bot’s Work tab', () => {
     renderBots();
     const page = await screen.findByTestId('bot-page-inbox');
     expect(within(page).queryByTestId('bot-wakes')).toBeNull();
-    fireEvent.click(screen.getByTestId('bot-tab-settings'));
+    fireEvent.click(screen.getByTestId('bots-page-settings'));
     expect(within(within(page).getByTestId('bot-panel-settings')).getByTestId('bot-wakes')).toBeTruthy();
+  });
+
+  it('tells the header where you are: the Bot, then the page; Sources and Add a Bot have one level', async () => {
+    const { OverlayCrumbsContext } = await import('./overlayCrumbs');
+    let crumbs: { label: string; onClick?: () => void }[] | null = null;
+    const set = (c: typeof crumbs) => { crumbs = c; };
+    bots.list.mockResolvedValue([card(INBOX_BOT), card(OTHER)]);
+    bots.detail.mockImplementation(async (id) => (id === 'inbox' ? INBOX_BOT : OTHER));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><OverlayCrumbsContext.Provider value={set}>
+      <BotsContent close={vi.fn()} onDispatch={vi.fn(() => true)} />
+    </OverlayCrumbsContext.Provider></QueryClientProvider>);
+    await screen.findByTestId('bot-page-inbox');
+    const labels = () => crumbs?.map((c) => c.label);
+    await waitFor(() => expect(labels()).toEqual(['Inbox Bot', 'For you to decide']));
+    fireEvent.click(screen.getByTestId('bots-page-report'));
+    await waitFor(() => expect(labels()).toEqual(['Inbox Bot', 'Weekly report']));
+    act(() => crumbs![0].onClick!());                       // the Bot level: its default page
+    await waitFor(() => expect(labels()).toEqual(['Inbox Bot', 'For you to decide']));
+    fireEvent.click(screen.getByTestId('bots-item-inputs'));
+    await waitFor(() => expect(labels()).toEqual(['Sources']));
+    fireEvent.click(screen.getByTestId('bots-item-add'));
+    await waitFor(() => expect(labels()).toEqual(['Add a Bot']));
+  });
+
+  it('with nothing waiting it opens on 等你回复 and lists no 等你决定', async () => {
+    const calm: BotDetail = { ...INBOX_BOT, summary: { ...INBOX_BOT.summary, open_escalations: [] }, proposals: [] };
+    bots.list.mockResolvedValue([card(calm)]);
+    bots.detail.mockResolvedValue(calm);
+    renderBots();
+    await screen.findByTestId('bot-page-inbox');
+    expect(screen.queryByTestId('bots-page-decide')).toBeNull();
+    expect(current('reply')).toBe('page');
   });
 });
 
@@ -141,8 +232,15 @@ describe('opened for one Bot (a Need You row)', () => {
       <BotsContent close={vi.fn()} onDispatch={vi.fn(() => true)} target={{ bot: 'mail-bot', tab: 'settings' }} />
     </QueryClientProvider>);
     const page = await screen.findByTestId('bot-page-mail-bot');
-    expect(within(page).getByTestId('bot-tab-settings').getAttribute('aria-selected')).toBe('true');
+    expect(current('settings')).toBe('page');
     expect(within(page).getByTestId('bot-panel-settings')).toBeTruthy();
+    cleanup();
+    // the Inbox Bot's 工作 is what waits for you: 等你决定
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <BotsContent close={vi.fn()} target={{ bot: 'inbox', tab: 'work' }} />
+    </QueryClientProvider>);
+    await screen.findByTestId('bot-page-inbox');
+    expect(current('decide')).toBe('page');
     cleanup();
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <BotsContent close={vi.fn()} target={{ bot: 'gone-bot', tab: 'report' }} />
@@ -167,8 +265,8 @@ describe('the Bots surface reads the deep link once', () => {
     const { rerender } = render(view(false));
     act(() => layout!.setBotsTarget({ bot: 'mail-bot', tab: 'report' }));
     rerender(view(true));
-    const page = await screen.findByTestId('bot-page-mail-bot');
-    expect(within(page).getByTestId('bot-tab-report').getAttribute('aria-selected')).toBe('true');
+    await screen.findByTestId('bot-page-mail-bot');
+    expect(current('report')).toBe('page');
     await waitFor(() => expect(layout!.botsTarget).toBeUndefined());
     rerender(view(false));
     rerender(view(true));
@@ -189,8 +287,8 @@ describe('the Inputs page (design 2026-12-01-bots-entry §3)', () => {
     inbox.sources.mockResolvedValue([MAIL, SLACK]);
     renderBots();
     await screen.findByTestId('bot-page-inbox');
-    const items = within(screen.getByRole('navigation')).getAllByRole('button').map((b) => b.getAttribute('data-testid'));
-    expect(items).toEqual(['bots-item-inbox', 'bots-item-mail-bot', 'bots-item-add', 'bots-item-inputs']);
+    expect(listed()).toEqual(['bots-item-inbox', 'bots-item-mail-bot', 'bots-item-add', 'bots-item-inputs']);
+    expect(screen.getByTestId('bots-item-inputs').textContent).toContain('Sources');
     fireEvent.click(screen.getByTestId('bots-item-inputs'));
     const pane = await screen.findByTestId('bots-inputs');
     expect(within(pane).queryByTestId('inbox-channels-back')).toBeNull();
@@ -214,12 +312,16 @@ describe('the Inputs page (design 2026-12-01-bots-entry §3)', () => {
     expect(screen.queryByTestId('inbox-source-used-by')).toBeNull();
   });
 
-  it('the Inbox’s channel gear opens the Inputs page', async () => {
+  it('the Inbox’s "fix" for a channel that is not updating opens Sources', async () => {
+    inbox.counts.mockResolvedValue({ reply: 1, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0,
+      unhealthy_sources: ['mail-1'], updated_at: new Date().toISOString() });
+    inbox.sources.mockResolvedValue([MAIL]);
     bots.list.mockResolvedValue([card(INBOX_BOT)]);
     bots.detail.mockResolvedValue(INBOX_BOT);
     bots.inputs.mockResolvedValue({ kinds: { inbox: ['inbox'], calendar: [] }, sources: [] });
     renderBots();
-    fireEvent.click(await screen.findByTestId('inbox-settings'));
+    fireEvent.click(await screen.findByTestId('bots-page-reply'));
+    fireEvent.click(await screen.findByTestId('inbox-banner-fix'));
     expect(await screen.findByTestId('bots-inputs')).toBeTruthy();
     expect(screen.getByTestId('bots-item-inputs').getAttribute('aria-pressed')).toBe('true');
   });
@@ -231,14 +333,14 @@ describe('the Inputs page (design 2026-12-01-bots-entry §3)', () => {
     bots.detail.mockResolvedValue(two);
     bots.removeInput.mockResolvedValue(undefined);
     renderBots();
-    fireEvent.click(await screen.findByTestId('bot-tab-settings'));
+    fireEvent.click(await screen.findByTestId('bots-page-settings'));
     fireEvent.click(await screen.findByTestId('bot-input-remove-calendar'));
     await waitFor(() => expect(bots.removeInput).toHaveBeenCalledWith('inbox', 'calendar'));
     cleanup();
     bots.detail.mockResolvedValue(INBOX_BOT);       // the Inbox only
     bots.list.mockResolvedValue([card(INBOX_BOT)]);
     renderBots();
-    fireEvent.click(await screen.findByTestId('bot-tab-settings'));
+    fireEvent.click(await screen.findByTestId('bots-page-settings'));
     expect((await screen.findByTestId('bot-input-remove-inbox') as HTMLButtonElement).disabled).toBe(true);
   });
 });

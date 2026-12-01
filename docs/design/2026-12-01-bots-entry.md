@@ -3,7 +3,7 @@ title: "Bots 入口：Inbox 并进 Bots，Bot 列表 + 三个 tab + 共享输入
 created: 2026-12-01
 updated: 2026-12-01
 project: SwarmAI
-status: draft r3（r2 经两次零上下文审查后改：受保护记录改为 B、草稿与启用契约、输入两层、导航改动列全；§11 第 1 条 XG 已确认 B）
+status: draft r4（r4：导航改成一层 + 面包屑，§5A；r3：受保护记录改为 B、草稿与启用契约、输入两层、导航改动列全；§11 第 1 条 XG 已确认 B）
 related:
   - docs/design/2026-11-27-bots.md
   - docs/design/2026-11-20-inbox.md
@@ -299,6 +299,33 @@ related:
 - **左边卡片上的指标**：今天 Bot 列表接口只返回 escalation 数（`routers/bots.py` 121-138 行）。
   列表接口加两个字段：等你处理的条数（Inbox Bot 是等你回复的条数），和一个"主指标"相对基线的变化。
   主指标由 `bot.yaml` 新增的可选字段 `headline: <指标名>` 指定；没写就取 `measures` 的第一个；都没有就不显示。
+
+## 5A. 导航改版：一层导航 + 面包屑（r4，2026-12-01）
+
+XG 看过第 1–7 步做出来的样子："双层 tab 体验太差"，"Bots → Bots 不 make sense"。
+定下的版本是 mockup `docs/design/2026-12-01-bots-nav-mockup.html`，它替代 §2 的"三个 tab"和 §5 的
+"工作 tab 里嵌 Inbox"。
+
+- **顶上是面包屑**：`Bots › 选中的 Bot › 当前页`。Bots 页不显示 "BOTS" 徽章（和标题说同一个词两遍）。
+  点 Bot 那一级回到它的默认页。Sources、添加 Bot 不属于某个 Bot：`Bots › Sources`、`Bots › 添加 Bot`；
+  草稿：`Bots › <名字> › 启用`。机制：`OverlayHost` 给内容一个设置面包屑的 context
+  （`overlayCrumbs`），只有 Bots 用；别的 overlay 不设，标题栏和今天一样。面包屑记着是哪个 overlay 设的，
+  换 overlay 时不会带到下一个上（旧的清理在新的画出来之后才跑）。Bots 在 `navTable` 里不再有 mode 徽章，
+  所以冷启动等列表时也不会先闪一下 "BOTS"。
+- **只有一层导航：左边列表**。选中的 Bot 展开它的各项，别的收起成一行；右边没有 tab。
+  - Inbox Bot：`等你决定`（只在有等你决定的事时出现）· 等你回复 · 需要知道 · 没闭环 · 已发 · 趋势，
+    分隔线，周报 · 设置。各项右边是数字（Inbox 的 counts 查询，和导航角标同一个）。
+  - 别的 Bot：工作 · 周报 · 设置。草稿不展开。还没有 Inbox Bot 时的 Inbox：展开 4 个 lane（没有"没闭环"：那是 Bot 的记录）。
+- **状态条**：只在 Bot 不是"在工作"时出现，写状态和原因，带"去设置 →"。暂停 / 恢复、在哪跑挪进"设置"。
+- **Inbox 的 lane 由左边列表决定**（`InboxContent` 的 `lane` / `onLane`），它自己不再画 tab；
+  lane 内部的跳转（"去需要知道"、已发 → 有回复、去批准）照旧，经 `onLane` 改左边的选中项。
+  它的齿轮不显示，"修复"去 Sources。更新时间和刷新留在列表上方那一行。
+  在左边（或面包屑）每选一次都会让 Inbox 回到那个 lane 本身：在"待你批准"里再点"已发"，回到已发列表（`navSeq`）。
+  `InboxContent` 不传 `lane` 时还是今天的样子（它自己的测试照旧）。
+- 切到周报 / 设置时 Inbox 不卸载（§5），草稿编辑和已拉的数据都在。
+- Needs You 打开 Bot 的 tab 映射：`work` → Inbox Bot 的"等你决定"（没有就"等你回复"），别的 Bot 的"工作"；
+  `settings`、`report` 不变。
+- 页面文案"输入"改叫 **Sources**；代码里的 `inputs`（`INPUT_KINDS`、`/api/bots/inputs`）不改名。
 
 ## 6. 不影响聊天
 

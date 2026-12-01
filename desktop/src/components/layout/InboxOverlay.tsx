@@ -7,6 +7,9 @@
  * Bots overlay (design docs/design/2026-12-01-bots-entry.md §2.1, §5), which passes the
  * Bot's open loops as a fifth lane, 没闭环.
  *
+ * In the Bots page the lane is chosen in its left list (`lane` / `onLane`, design
+ * 2026-12-01-bots-entry §5A): no tabs and no gear are drawn here then, only the update
+ * time and refresh. Standing alone (no `lane`):
  * One lane at a time, through the shared Tabs: 等你回复 (N) · 需要知道 (N) · 趋势 · 已发 (· 没闭环).
  * The counts are threads. 已发 carries an alert count when a send needs the person,
  * otherwise the number of drafts waiting on approval (a plain count). The toolbar holds
@@ -61,7 +64,17 @@ interface InboxContentProps {
   /** Open the channels elsewhere (the Bots page's Inputs view, design 2026-12-01-bots-entry
    *  §3) instead of the gear page here. */
   onOpenChannels?: () => void;
+  /** The lane shown, chosen outside (the Bots page's left list, design 2026-12-01-bots-entry
+   *  §5A): given with `onLane`, the Inbox draws no tabs and no gear, and a jump inside it
+   *  (去需要知道, 有回复, 去批准) asks `onLane` for the lane. */
+  lane?: InboxLane;
+  onLane?: (lane: InboxLane) => void;
+  /** Bumped by the caller each time the person chooses a lane there (also the one shown). */
+  navSeq?: number;
 }
+
+/** The Inbox's lanes (its tabs when it stands alone). */
+export type InboxLane = TabKey;
 
 /** The content width, measured; 0 (not laid out yet, or jsdom) counts as wide. */
 function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
@@ -79,13 +92,25 @@ function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
   return narrow;
 }
 
-export function InboxContent({ close, onDispatch, loops, onOpenChannels }: InboxContentProps) {
+export function InboxContent({ close, onDispatch, loops, onOpenChannels, lane, onLane, navSeq }: InboxContentProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const narrow = useNarrow(rootRef);
 
-  const [view, setView] = useState<View>('reply');
+  // the lane is the caller's when it chooses it (lane + onLane); 待你批准 is a page of 已发
+  const controlled = lane !== undefined && onLane !== undefined;
+  const [ownView, setOwnView] = useState<View>('reply');
+  const [proposedOpen, setProposedOpen] = useState(false);
+  // a lane chosen in the left list (each choice bumps navSeq, the same lane again too)
+  // opens on the lane itself: 已发 shows its list, not 待你批准
+  useEffect(() => { setProposedOpen(false); }, [navSeq]);
+  const view: View = controlled ? (lane === 'sent' && proposedOpen ? 'proposed' : lane!) : ownView;
+  const setView = (v: View) => {
+    if (!controlled) { setOwnView(v); return; }
+    setProposedOpen(v === 'proposed');
+    if (v !== 'channels') onLane!(v === 'proposed' ? 'sent' : v);
+  };
   const [lastTab, setLastTab] = useState<TabKey>('reply');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showDetail, setShowDetail] = useState(false);
@@ -229,9 +254,11 @@ export function InboxContent({ close, onDispatch, loops, onOpenChannels }: Inbox
   return (
     <div ref={rootRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-testid="inbox-overlay"
       data-narrow={narrow || undefined}>
-      <div className="flex shrink-0 items-center gap-3 border-b border-[var(--color-border)] px-5 py-2.5">
-        <Tabs label={t('ui.InboxOverlay.title')} value={view === 'channels' ? lastTab : view === 'proposed' ? 'sent' : view}
-          onChange={goTab} items={tabs} testid="inbox-tabs" />
+      <div className={`flex shrink-0 items-center gap-3 border-b border-[var(--color-border)] px-5 ${controlled ? 'py-1.5' : 'py-2.5'}`}>
+        {!controlled && (
+          <Tabs label={t('ui.InboxOverlay.title')} value={view === 'channels' ? lastTab : view === 'proposed' ? 'sent' : view}
+            onChange={goTab} items={tabs} testid="inbox-tabs" />
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {!narrow && updated && <span className="mr-1.5 text-small text-[var(--color-text-dim)]" data-testid="inbox-updated">{updated}</span>}
           <button type="button" className="icon-btn text-[var(--color-text-muted)] hover:bg-[var(--color-hover)] hover:text-[var(--color-text)] disabled:opacity-40"
@@ -239,12 +266,12 @@ export function InboxContent({ close, onDispatch, loops, onOpenChannels }: Inbox
             title={t('ui.InboxOverlay.refresh')} aria-label={t('ui.InboxOverlay.refresh')} data-testid="inbox-refresh">
             <span className="material-symbols-outlined icon-sm">refresh</span>
           </button>
-          <button type="button" aria-pressed={view === 'channels'}
+          {!controlled && <button type="button" aria-pressed={view === 'channels'}
             className={`icon-btn hover:bg-[var(--color-hover)] hover:text-[var(--color-text)] ${view === 'channels' ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-muted)]'}`}
             onClick={() => (onOpenChannels ? onOpenChannels() : setView(view === 'channels' ? lastTab : 'channels'))}
             title={t('ui.InboxOverlay.channelSettings')} aria-label={t('ui.InboxOverlay.channelSettings')} data-testid="inbox-settings">
             <span className="material-symbols-outlined icon-sm">tune</span>
-          </button>
+          </button>}
         </div>
       </div>
 

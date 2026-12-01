@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bots 导航 mockup：一层导航 + 面包屑</title>
+<style>
+:root{--bg:#f6f4f0;--sheet:#fffdf9;--chrome:#f1ede6;--card:#ffffff;--border:#e4ddd2;--text:#2b2620;--muted:#7a7066;--faint:#b0a69a;
+--accent:#b9770e;--accent-bg:#f6ead3;--warn:#b9770e;--warn-bg:#fbf1de;--err:#b4382e;--ok:#3d7a4a;--sel:#efe7da}
+[data-theme=dark]{--bg:#14161b;--sheet:#1b1e25;--chrome:#20242c;--card:#252a33;--border:#323844;--text:#e8e4dc;--muted:#9a948a;--faint:#666;
+--accent:#e0a33a;--accent-bg:#3a2f1c;--warn:#e0a33a;--warn-bg:#3a2f1c;--err:#e5675c;--ok:#71b27f;--sel:#2b303a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif}
+.page{max-width:1240px;margin:16px auto;padding:0 16px}
+.note{color:var(--muted);font-size:12px;margin:0 0 10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.note button{font:inherit;border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:6px;padding:3px 10px;cursor:pointer}
+.sheet{background:var(--sheet);border:1px solid var(--border);border-radius:18px;overflow:hidden;height:760px;display:flex;flex-direction:column}
+.head{height:50px;display:flex;align-items:center;gap:8px;padding:0 20px;background:var(--chrome);border-bottom:1px solid var(--border);flex-shrink:0}
+.crumb{font-size:14px;font-weight:600;color:var(--muted);background:none;border:0;padding:2px 4px;border-radius:4px;cursor:pointer;font-family:inherit}
+.crumb:hover{color:var(--accent)}
+.crumb.here{color:var(--text);cursor:default}
+.sep{color:var(--faint);font-size:14px}
+.head .right{margin-left:auto;display:flex;gap:10px;align-items:center;color:var(--muted);font-size:12px}
+kbd{border:1px solid var(--border);border-radius:4px;padding:0 5px;font:11px ui-monospace,monospace;color:var(--muted)}
+.x{font-size:16px;color:var(--muted);cursor:pointer}
+.body{flex:1;display:flex;min-height:0}
+nav{width:232px;border-right:1px solid var(--border);padding:8px;overflow-y:auto;flex-shrink:0}
+.bot{display:flex;flex-direction:column;border-radius:8px;padding:7px 10px;cursor:pointer}
+.bot:hover{background:var(--sel)}
+.bot .n{font-weight:600;font-size:13px}
+.bot .s{font-size:11px;color:var(--muted);display:flex;gap:4px;align-items:center}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--warn);display:inline-block}
+.dot.ok{background:var(--ok)}
+.bot.open{background:transparent}
+.kids{margin:2px 0 6px 10px;border-left:1px solid var(--border);padding-left:6px}
+.kid{display:flex;align-items:center;justify-content:space-between;padding:5px 8px;border-radius:6px;cursor:pointer;color:var(--muted)}
+.kid:hover{background:var(--sel);color:var(--text)}
+.kid.on{background:var(--accent-bg);color:var(--accent);font-weight:600}
+.count{font-size:11px;min-width:18px;text-align:center;border-radius:9px;padding:0 6px;background:var(--sel);color:var(--muted)}
+.kid.on .count{background:var(--accent);color:var(--sheet)}
+.count.hot{background:var(--accent);color:var(--sheet)}
+.kidsep{height:1px;background:var(--border);margin:5px 8px}
+.navsep{height:1px;background:var(--border);margin:8px 4px}
+.tool{padding:7px 10px;border-radius:8px;cursor:pointer}
+.tool:hover{background:var(--sel)}
+.tool .n{font-weight:600}
+.tool .s{font-size:11px;color:var(--muted)}
+.tool.on{background:var(--sel)}
+main{flex:1;display:flex;flex-direction:column;min-width:0}
+</style>
+<style>
+.status{display:flex;align-items:center;gap:8px;padding:8px 20px;background:var(--warn-bg);color:var(--warn);font-size:12px;border-bottom:1px solid var(--border)}
+.status a{color:var(--accent);font-weight:600;cursor:pointer;text-decoration:none}
+.status .meta{margin-left:auto;color:var(--muted);display:flex;gap:8px;align-items:center}
+.bar{display:flex;align-items:center;gap:8px;padding:8px 16px;color:var(--muted);font-size:12px;border-bottom:1px solid var(--border)}
+.bar .meta{margin-left:auto;display:flex;gap:8px;align-items:center}
+.two{flex:1;display:flex;min-height:0}
+.list{width:380px;border-right:1px solid var(--border);overflow-y:auto;padding:8px;flex-shrink:0}
+.alert{display:flex;justify-content:space-between;background:var(--warn-bg);color:var(--warn);border-radius:8px;padding:8px 10px;margin-bottom:6px;font-size:12px}
+.alert a{color:var(--accent);font-weight:600;cursor:pointer}
+.row{display:flex;gap:10px;padding:10px;border-radius:8px;cursor:pointer}
+.row:hover,.row.on{background:var(--card)}
+.av{width:28px;height:28px;border-radius:50%;background:var(--sel);display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted);flex-shrink:0}
+.row .t{display:flex;gap:6px;align-items:baseline}
+.row .who{font-weight:600}
+.chip{font-size:11px;color:var(--accent);background:var(--accent-bg);border-radius:4px;padding:0 5px}
+.row .when{margin-left:auto;color:var(--faint);font-size:11px;white-space:nowrap}
+.row .p{color:var(--muted);font-size:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.detail{flex:1;overflow-y:auto;padding:18px 28px}
+.detail h3{font-size:20px;line-height:1.3;margin:6px 0 4px}
+.sub{color:var(--muted);font-size:12px}
+.mail{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px 16px;margin:14px 0;max-width:640px}
+.draft{border:1px solid var(--accent);border-radius:10px;padding:10px;min-height:110px;display:flex;flex-direction:column;justify-content:flex-end;max-width:720px}
+.draft .acts{display:flex;justify-content:space-between;align-items:center}
+.btn{font:inherit;font-weight:600;border:0;border-radius:8px;padding:6px 14px;background:var(--accent);color:var(--sheet);cursor:pointer}
+.btn.ghost{background:none;color:var(--muted);font-weight:400;border:1px solid var(--border)}
+.actsline{display:flex;gap:14px;color:var(--muted);font-size:12px;align-items:center}
+.full{flex:1;overflow-y:auto;padding:20px 28px}
+.full h4{font-size:14px;margin:18px 0 8px}
+.full h4:first-child{margin-top:0}
+table{border-collapse:collapse;width:100%;max-width:720px}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--border);font-size:12px}
+th{color:var(--muted);font-weight:600}
+.field{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 10px;max-width:640px;color:var(--muted)}
+.ann{position:relative}
+.callout{font-size:11px;color:var(--sheet);background:#5a6cc8;border-radius:4px;padding:1px 6px;margin-left:6px;font-weight:600}
+[data-ann=off] .callout{display:none}
+.legend{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px 16px;margin-top:14px;font-size:12px}
+.legend li{margin:3px 0}
+.legend b{color:#5a6cc8}
+</style>
+</head>
+<body data-ann="on">
+<div class="page">
+  <p class="note">
+    <span>Bots 导航 mockup（设计 docs/design/2026-12-01-bots-entry.md §2、§5 的改版）。左边点哪儿都能切换。</span>
+    <button onclick="toggleTheme()">亮 / 暗</button>
+    <button onclick="toggleAnn()">标注 开 / 关</button>
+  </p>
+  <div class="sheet">
+    <div class="head" id="head"></div>
+    <div class="body">
+      <nav id="nav"></nav>
+      <main id="main"></main>
+    </div>
+  </div>
+  <div class="legend">
+    <b>改了什么</b>
+    <ul>
+      <li><b>①</b> 顶上是面包屑：<b>Bots › 选中的 Bot › 当前页</b>。去掉了今天的 “BOTS” 徽章 + “Bots” 标题（同一个词说两遍）。点 Bot 那一级回到它的默认页。</li>
+      <li><b>②</b> 只有一层导航：左边列表。选中的 Bot 展开它的各项，别的 Bot 收起成一行。右边不再有 tab。</li>
+      <li><b>③</b> Inbox Bot 的子项就是今天的 5 个 lane（等你回复 · 需要知道 · 没闭环 · 已发 · 趋势），分隔线下是 周报 · 设置。别的 Bot 是 工作 · 周报 · 设置。草稿不展开，点开就是启用表单。</li>
+      <li><b>④</b> 状态条只在 Bot 不在正常工作时出现（未启动、被改过、暂停、连续失败），带一个直接去“设置”的链接；在工作时这一行不占地方。</li>
+      <li><b>⑤</b> 更新时间和刷新放在列表上方那一行；Inbox 自己的齿轮删掉（渠道在左边Sources里），“邮件没在更新 · 修复”直接去Sources。</li>
+      <li>“趋势”排到“已发”后面：它不是要你处理的消息。</li>
+    </ul>
+  </div>
+</div>
+<script>
+const BOTS = [
+  {id:'inbox', name:'Inbox Bot', state:'未启动', ok:false, why:'还没有目标：Bot 不会醒。',
+   kids:[['reply','等你回复',1,true],['aware','需要知道',159],['loops','没闭环'],['sent','已发',19],['trend','趋势'],'-',['report','周报'],['settings','设置']]},
+  {id:'pr', name:'PR review（示意）', state:'在工作', ok:true,
+   kids:[['work','工作'],['report','周报'],['settings','设置']]},
+  {id:'meet', name:'会议准备', state:'草稿 · 待你启用', ok:false, draft:true},
+];
+const TOOLS = [['inputs','Sources','渠道，和用它们的 Bot'],['add','＋ 添加 Bot','从模板选，或在聊天里建']];
+let sel = {bot:'inbox', page:'reply'};
+const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const C = n => `<span class="callout">${n}</span>`;
+function bot(){ return BOTS.find(b => b.id === sel.bot); }
+function pageName(){
+  if (!sel.bot) return TOOLS.find(t => t[0] === sel.page)[1].replace('＋ ','');
+  const b = bot(); if (b.draft) return '启用';
+  return b.kids.find(k => k !== '-' && k[0] === sel.page)[1];
+}
+function go(botId, page){
+  const b = BOTS.find(x => x.id === botId);
+  sel = {bot: botId, page: page || (b && !b.draft ? b.kids[0][0] : 'draft')};
+  render();
+}
+function goTool(page){ sel = {bot:null, page}; render(); }
+</script>
+<script>
+function renderHead(){
+  let h = `<span class="crumb here" style="cursor:default">Bots</span>`;
+  if (sel.bot) {
+    const b = bot();
+    h += `<span class="sep">›</span><button class="crumb" onclick="go('${b.id}')">${esc(b.name)}</button>`;
+  }
+  h += `<span class="sep">›</span><span class="crumb here">${esc(pageName())}</span>${C('①')}`;
+  h += `<span class="right"><kbd>ESC</kbd> 关闭 <span class="x">✕</span></span>`;
+  document.getElementById('head').innerHTML = h;
+}
+function renderNav(){
+  let h = '';
+  for (const b of BOTS) {
+    const open = sel.bot === b.id;
+    h += `<div class="bot ${open ? 'open' : ''}" onclick="go('${b.id}')">
+      <span class="n">${esc(b.name)}${open && b.id === 'inbox' ? C('②') : ''}</span>
+      <span class="s"><span class="dot ${b.ok ? 'ok' : ''}"></span>${esc(b.state)}</span></div>`;
+    if (open && !b.draft) {
+      h += `<div class="kids">`;
+      for (const k of b.kids) {
+        if (k === '-') { h += `<div class="kidsep"></div>`; continue; }
+        const [id, label, n, hot] = k;
+        h += `<div class="kid ${sel.page === id ? 'on' : ''}" onclick="event.stopPropagation();go('${b.id}','${id}')">
+          <span>${label}${id === 'reply' && b.id === 'inbox' ? C('③') : ''}</span>${n != null ? `<span class="count ${hot ? 'hot' : ''}">${n}</span>` : ''}</div>`;
+      }
+      h += `</div>`;
+    }
+  }
+  h += `<div class="navsep"></div>`;
+  for (const [id, label, sub] of TOOLS) {
+    h += `<div class="tool ${!sel.bot && sel.page === id ? 'on' : ''}" onclick="goTool('${id}')"><div class="n">${label}</div><div class="s">${sub}</div></div>`;
+  }
+  document.getElementById('nav').innerHTML = h;
+}
+function statusStrip(){
+  const b = bot();
+  if (!b || b.ok || b.draft) return '';
+  return `<div class="status"><span class="dot"></span><b>${esc(b.state)}</b><span>${esc(b.why)}</span>
+    <a onclick="go('${b.id}','settings')">去设置 →</a>${C('④')}</div>`;
+}
+function bar(text){
+  return `<div class="bar"><span>${text}</span><span class="meta">16:26 更新 <span style="cursor:pointer">⟳</span>${C('⑤')}</span></div>`;
+}
+</script>
+<script>
+const row = (av, who, src, when, p, on) => `<div class="row ${on ? 'on' : ''}"><span class="av">${av}</span><div style="min-width:0;flex:1">
+  <div class="t"><span class="who">${who}</span><span class="chip">${src}</span><span class="when">${when}</span></div><div class="p">${p}</div></div></div>`;
+const mailAlert = `<div class="alert"><span>⚠ 邮件没在更新</span><a onclick="goTool('inputs')">修复 →</a></div>`;
+const PAGES = {
+  reply: () => bar('1 条等你回复') + `<div class="two"><div class="list">${mailAlert}
+      ${row('LJ','Liu, Jinpeng','Mail','4 小时前','Liu Jinpeng has shared the Shadow MCP prototype demo video and architecture materials…', true)}</div>
+    <div class="detail">
+      <div class="actsline"><b style="color:var(--text)">Liu, Jinpeng</b><span class="chip">Mail</span><span>Mail DM</span>
+        <span style="margin-left:auto">交给 Swarm</span><span>稍后 ▾</span><span>不用回复 ▾</span></div>
+      <h3>Liu Jinpeng has shared the Shadow MCP prototype demo video and architecture materials — review them and respond.</h3>
+      <div class="sub">shadow mcp prototype and demo video</div>
+      <div class="mail">Hi Xiaogang,<br><br>Please find the Shadow MCP prototype materials below:<br><br>Demo video: https://broadcast.amazon.com/videos/2236633<br>Architecture (before / after, supporting local MCP): see the attached architecture-before-after.html.<br><br>Thanks,</div>
+      <div class="draft"><div class="acts"><span style="color:var(--muted)">⟳ 重写草稿</span><button class="btn">发送 ⌘↵</button></div></div>
+    </div></div>`,
+  aware: () => bar('159 条需要知道') + `<div class="full">
+    ${row('PR','Priya','Slack','09:12','Standards change next Monday: new review template for launch docs.')}
+    ${row('GH','GitHub','GitHub','昨天','swarmai: 3 dependabot updates merged.')}
+    ${row('AW','AWS News','Feed','昨天','Bedrock adds prompt caching for more models.')}</div>`,
+  loops: () => bar('Bot 跟进中的事') + `<div class="full">
+    ${row('LJ','Liu, Jinpeng','Mail','3 天','你答应周五前看 Shadow MCP 架构，还没回。')}
+    ${row('MK','Mike','Slack','1 周','Hive 账号申请，在等 IT。')}</div>`,
+  sent: () => bar('最近 7 天发出 19 条') + `<div class="full">
+    ${row('PR','Priya','Slack','10:02','Thanks, I will use the new template from Monday.')}
+    ${row('TD','Tom','Mail','昨天','Attached the revised plan; happy to walk through it Thursday.')}</div>`,
+  trend: () => bar('这周的走向') + `<div class="full">
+    ${row('↗','Launch reviews','3 条','本周','三个团队都在问新的 launch review 模板。')}
+    ${row('↘','On-call','2 条','本周','on-call 页数比上周少。')}</div>`,
+  report: () => `<div class="full"><h4>本周 · Inbox Bot</h4><table>
+    <tr><th>指标</th><th>本周</th><th>上周</th><th>基线</th></tr>
+    <tr><td>你亲手回复的占比</td><td>62%</td><td>70%</td><td>75%</td></tr>
+    <tr><td>分错类</td><td>2</td><td>4</td><td>—</td></tr>
+    <tr><td>收到到入库 p90</td><td>48 秒</td><td>51 秒</td><td>—</td></tr></table></div>`,
+};
+</script>
+<script>
+Object.assign(PAGES, {
+  settings: () => `<div class="full"><h4>目标</h4><div class="field">还没有目标。用你自己的话写：Bot 就朝着这句话干活。</div>
+    <h4>权限</h4><table><tr><th>动作</th><th>方式</th></tr>
+    <tr><td>备草稿</td><td>自动</td></tr><tr><td>建 ToDo</td><td>自动</td></tr><tr><td>发出回复</td><td>你来发</td></tr></table>
+    <h4>Sources</h4><div class="field">inbox · 日历（没加）</div>
+    <h4>SOP</h4><div class="field">Read each thread, prepare what is needed…</div></div>`,
+  work: () => `<div class="full"><h4>最近做的事</h4>
+    ${row('✓','#1832 review','GitHub','1 小时前','留了 3 条评论，等作者回复。')}
+    ${row('✓','#1829 review','GitHub','昨天','已批准。')}</div>`,
+  draft: () => `<div class="full"><h4>目标</h4><div class="field" style="color:var(--text)">I walk into every meeting knowing what it is for.</div>
+    <div class="sub" style="margin-top:4px">这是你在聊天里说的原话，已和你的消息核对过。</div>
+    <h4>看什么 · 什么时候醒</h4><div class="field">日历 · 每天 07:45</div>
+    <h4>权限（比最严默认放宽的地方标黄）</h4><table><tr><th>动作</th><th>方式</th></tr>
+    <tr><td>建 ToDo</td><td style="color:var(--warn)">自动</td></tr><tr><td>发私信给你</td><td>问你</td></tr></table>
+    <h4>SOP</h4><div class="field">Before each meeting, list what you need to know.</div>
+    <p><button class="btn">启用</button></p></div>`,
+  inputs: () => `<div class="full"><h4>Sources</h4><table><tr><th>Source</th><th>给</th><th>用它的 Bot</th><th>状态</th></tr>
+    <tr><td>Slack</td><td>inbox</td><td>Inbox Bot</td><td>正常</td></tr>
+    <tr><td>Outlook 邮件</td><td>inbox · 日历</td><td>Inbox Bot</td><td style="color:var(--warn)">没在更新 · 修复</td></tr>
+    <tr><td>GitHub</td><td>inbox</td><td>Inbox Bot</td><td>正常</td></tr></table></div>`,
+  add: () => `<div class="full"><h4>从模板添加</h4><div class="field">Inbox Bot · 已添加</div>
+    <p class="sub">不用模板的新 Bot：在任何一个聊天里说"帮我建个 Bot"。</p></div>`,
+});
+function render(){
+  renderHead(); renderNav();
+  document.getElementById('main').innerHTML = statusStrip() + PAGES[sel.page]();
+}
+function toggleTheme(){ const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? '' : 'dark'; }
+function toggleAnn(){ const b = document.body; b.dataset.ann = b.dataset.ann === 'off' ? 'on' : 'off'; }
+if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.dataset.theme = 'dark';
+render();
+</script>
+</body>
+</html>

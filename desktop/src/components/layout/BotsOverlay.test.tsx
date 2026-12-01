@@ -4,7 +4,8 @@
  * the API's answer by backend/tests/test_bots_routes.py).
  *
  * Invariants under test:
- *   - the status sentence comes first, with Pause beside it; Pause calls the route;
+ *   - a status line only when the Bot is not simply working, leading to 设置; Pause is in
+ *     设置 and calls the route;
  *   - the goal is the person's words; the weekly table shows each measure's baseline
  *     ("No baseline" when there is none), last week, this week and the change (against
  *     last week, said so, without a baseline), green when better, red when worse, muted
@@ -12,10 +13,11 @@
  *   - the last wakes list the wakes that did something (newest first), with what their
  *     actions came to; the quiet ones are only counted;
  *   - what waits for the person (an escalation) is shown;
- *   - three tabs under the status: work (what waits for the person first, open loops, the
- *     last wakes; the default), report (goal, weekly table, the week's sentence) and
- *     settings (reply classes, runtime, policy, watch list, SOP; no disclosure); only the
- *     open tab's panel is rendered;
+ *   - no tabs: the open Bot's pages are in the left list (design 2026-12-01-bots-entry
+ *     §5A): work (what waits for the person first, with its count; open loops, the last
+ *     wakes; the default), report (goal, weekly table, the week's sentence) and settings
+ *     (reply classes, runtime, policy, watch list, SOP; no disclosure); only the open
+ *     page is rendered;
  *   - a Bot that does not start (its home cannot meet a need) says why, lists each unmet
  *     need under Runtime and offers no Pause;
  *   - where it runs is said only when that is not simply this machine; a wake says where a
@@ -65,9 +67,9 @@ function renderBots() {
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-/** Open one of the Bot page's three tabs (work / report / settings). */
+/** Open one of the open Bot's pages in the left list (work / report / settings). */
 async function openTab(key: 'work' | 'report' | 'settings') {
-  fireEvent.click(await screen.findByTestId(`bot-tab-${key}`));
+  fireEvent.click(await screen.findByTestId(`bots-page-${key}`));
 }
 
 describe('BotsOverlay', () => {
@@ -79,16 +81,16 @@ describe('BotsOverlay', () => {
     const page = await screen.findByTestId('bot-page-inbox-bot');
     expect(svc.detail).toHaveBeenCalledWith('inbox-bot');
 
-    // 1. status first, with Pause
-    expect(within(page).getByRole('heading', { name: 'Inbox Bot' })).toBeTruthy();
-    const status = within(page).getByTestId('bot-status');
-    expect(status.textContent).toContain('Working');
-    expect(within(page).getByTestId('bot-status-badge').getAttribute('data-tone')).toBe('success');
+    // a working Bot has no status line (the left list says it works); no tabs on the page
+    expect(within(page).queryByTestId('bot-status')).toBeNull();
+    expect(screen.getByTestId('bots-item-inbox-bot').textContent).toContain('Working');
+    expect(within(page).queryAllByRole('tab')).toHaveLength(0);
 
-    // three tabs, the work tab first and open; only the open tab's panel is shown
-    const tabs = within(page).getAllByRole('tab');
-    expect(tabs.map((x) => x.getAttribute('data-testid'))).toEqual(['bot-tab-work', 'bot-tab-report', 'bot-tab-settings']);
-    expect(within(page).getByTestId('bot-tab-work').getAttribute('aria-selected')).toBe('true');
+    // its pages in the left list, 工作 first and open; only the open page is shown
+    const pages = within(screen.getByTestId('bots-pages-inbox-bot')).getAllByRole('button');
+    expect(pages.map((x) => x.getAttribute('data-testid'))).toEqual(['bots-page-work', 'bots-page-report', 'bots-page-settings']);
+    expect(screen.getByTestId('bots-page-work').getAttribute('aria-current')).toBe('page');
+    expect(screen.getByTestId('bots-page-work-count').textContent).toBe(String(PAGE.summary.open_escalations.length + PAGE.proposals.length));
     expect(within(page).queryByTestId('bot-goal')).toBeNull();
     expect(within(page).queryByTestId('bot-runtime')).toBeNull();
 
@@ -138,8 +140,9 @@ describe('BotsOverlay', () => {
     expect(within(settings).getByTestId('bot-watch')).toBeTruthy();
     expect(within(settings).getByTestId('bot-accepted')).toBeTruthy();
 
-    // the status and Pause stay above the tabs
-    fireEvent.click(within(page).getByTestId('bot-pause-toggle'));
+    // Pause is in the settings, beside what the Bot is doing
+    expect(within(settings).getByTestId('bot-pause').textContent).toContain('Last woke');
+    fireEvent.click(within(settings).getByTestId('bot-pause-toggle'));
     await waitFor(() => expect(svc.setPaused).toHaveBeenCalledWith('inbox-bot', true));
   });
 
@@ -157,9 +160,12 @@ describe('BotsOverlay', () => {
     const page = await screen.findByTestId('bot-page-inbox-bot');
     expect(within(page).getByTestId('bot-status').textContent).toContain(reason);
     expect(within(page).getByTestId('bot-status').textContent).toContain('Not started');
+    // the status line takes you to the settings, where the need is listed
+    fireEvent.click(within(page).getByTestId('bot-status-settings'));
+    expect(screen.getByTestId('bots-page-settings').getAttribute('aria-current')).toBe('page');
+    expect(within(page).queryByTestId('bot-status-settings')).toBeNull();
     expect(within(page).queryByTestId('bot-pause-toggle')).toBeNull();
     expect(within(page).queryByTestId('bot-runs-at')).toBeNull();
-    await openTab('settings');
     const runtime = within(page).getByTestId('bot-runtime');
     expect(within(runtime).getByTestId('bot-unmet-need').textContent).toBe(need);
   });
@@ -177,9 +183,9 @@ describe('BotsOverlay', () => {
     svc.detail.mockResolvedValue(remote);
     renderBots();
     const page = await screen.findByTestId('bot-page-inbox-bot');
-    expect(within(page).getByTestId('bot-runs-at').textContent).toBe('Runs on Cloud Desktop dev-dsk.');
     expect(within(page).getByTestId('bot-wake-where-w-r1').textContent).toBe('ran on Cloud Desktop dev-dsk');
     await openTab('settings');
+    expect(within(page).getByTestId('bot-runs-at').textContent).toBe('Runs on Cloud Desktop dev-dsk.');
     expect(within(page).getByTestId('bot-delegate-research').textContent)
       .toBe('Research may go to: Elastic Workers, Hive h1');
   });
@@ -365,7 +371,7 @@ describe('BotsOverlay — what waits for the person', () => {
     renderBots();
     const page = await screen.findByTestId('bot-page-inbox-bot');
     expect(within(page).getByTestId('bot-status-badge').getAttribute('data-tone')).toBe('error');
-    expect(within(page).getByTestId('bot-tab-settings').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('bots-page-settings').getAttribute('aria-current')).toBe('page');
     const block = within(page).getByTestId('bot-records-changed');
     expect(block.textContent).toContain('its policy');
     // what to look at is right below it: the policy
@@ -392,10 +398,10 @@ describe('BotsOverlay — what waits for the person', () => {
     await screen.findByTestId('bot-page-inbox-bot');
     fireEvent.click(screen.getByTestId('bots-item-mail-bot'));
     await screen.findByTestId('bot-page-mail-bot');
-    fireEvent.click(screen.getByTestId('bot-tab-work'));
+    fireEvent.click(screen.getByTestId('bots-page-work'));
     fireEvent.click(screen.getByTestId('bots-item-inbox-bot'));
     const page = await screen.findByTestId('bot-page-inbox-bot');
-    await waitFor(() => expect(within(page).getByTestId('bot-tab-settings').getAttribute('aria-selected')).toBe('true'));
+    await waitFor(() => expect(screen.getByTestId('bots-page-settings').getAttribute('aria-current')).toBe('page'));
     const accepted = within(page).getByTestId('bot-changed-accepted');
     expect(accepted.textContent).toContain('Reply to everyone, also externals.');
     expect(accepted.textContent).toContain('handled_share');
@@ -412,6 +418,9 @@ describe('BotsOverlay — what waits for the person', () => {
     svc.detail.mockResolvedValue(failing);
     svc.setPaused.mockResolvedValue(card(PAGE));
     renderBots();
+    // the status line says it failed and leads to the settings, where Resume is
+    expect((await screen.findByTestId('bot-status')).textContent).toContain('its last 3 wakes failed');
+    fireEvent.click(screen.getByTestId('bot-status-settings'));
     const toggle = await screen.findByTestId('bot-pause-toggle');
     expect(toggle.textContent).toBe('Resume');
     fireEvent.click(toggle);

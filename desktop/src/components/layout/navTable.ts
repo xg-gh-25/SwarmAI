@@ -40,8 +40,9 @@ export interface NavEntry {
   navLabelKey: string;
   /** i18n key of a second line under the overlay title. */
   subtitleKey?: string;
-  /** Mono badge in the overlay header — each surface's own (XG D5). */
-  mode: string;
+  /** Mono badge in the overlay header — each surface's own (XG D5). None for a surface
+   *  whose header is a breadcrumb starting with its title (Bots: `Bots › Bot › page`). */
+  mode?: string;
   /** Overlay width tier (OverlayHost OVERLAY_WIDTH). */
   width: 's' | 'm' | 'l' | 'xl';
   /** The surface this one is opened from: the header shows it as a breadcrumb before
@@ -64,7 +65,7 @@ export const NAV: Record<OverlayId, NavEntry> = {
   'brain-hub': { zone: 'cognitive', navLabelKey: 'ui.navTable.brainHub', subtitleKey: 'ui.navTable.subBrainHub', mode: 'BRAIN', width: 'xl', titleGoesHome: true },
   'new-brain': { zone: 'cognitive', navLabelKey: 'ui.navTable.newBrain', subtitleKey: 'ui.navTable.subNewBrain', mode: 'BRAIN', width: 'xl', parent: 'brain-hub' },
   // Work zone (Bots first: the Inbox Bot's Work tab is what comes in; then what to do)
-  bots: { zone: 'work', navLabelKey: 'ui.navTable.bots', mode: 'BOTS', width: 'xl' },
+  bots: { zone: 'work', navLabelKey: 'ui.navTable.bots', width: 'xl' },
   todo: { zone: 'work', navLabelKey: 'ui.navTable.todo', mode: 'TODO', width: 'xl' },
   // width 'm': a file tree fills ~45% of an 'xl' panel and leaves a void
   swarmws: { zone: 'work', navLabelKey: 'ui.navTable.workspace', subtitleKey: 'ui.navTable.subWorkspace', mode: 'WORKSPACE', width: 'm' },

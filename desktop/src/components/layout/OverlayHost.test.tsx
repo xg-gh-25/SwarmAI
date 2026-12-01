@@ -9,7 +9,8 @@
  * gate is the DoD, this suite is the structural regression guard.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { lazy, useEffect } from 'react';
+import { lazy, useContext, useEffect, useState } from 'react';
+import { OverlayCrumbsContext, useOverlayCrumbs } from './overlayCrumbs';
 import { render, screen, act, cleanup, fireEvent } from '@testing-library/react';
 import { OverlayProvider, useOverlay } from '../../contexts/OverlayContext';
 import { OverlayHost } from './OverlayHost';
@@ -344,6 +345,65 @@ describe('OverlayHost — the way back to a parent surface and to a surface home
   });
 });
 
+
+describe('OverlayHost — a surface’s breadcrumb (overlayCrumbs, design 2026-12-01-bots-entry §5A)', () => {
+  function Crumbing() {
+    const [page, setPage] = useState('Waiting on you');
+    useOverlayCrumbs([{ label: 'Inbox Bot', onClick: () => setPage('Waiting on you'), testid: 'c-bot' },
+      { label: page, testid: 'c-page' }]);
+    return <button type="button" data-testid="go-report" onClick={() => setPage('Weekly report')}>r</button>;
+  }
+  registerOverlay({ id: 'bots', render: () => <Crumbing /> });
+  function H() {
+    const { openOverlay } = useOverlay();
+    return (
+      <div>
+        <button data-testid="open-bots" onClick={() => openOverlay('bots')}>b</button>
+        <button data-testid="open-todo" onClick={() => openOverlay('todo')}>t</button>
+        <OverlayHost />
+      </div>
+    );
+  }
+
+  it('shows Title › crumb › crumb without the mode badge; follows the surface; another overlay has none', () => {
+    render(<OverlayProvider><H /></OverlayProvider>);
+    act(() => screen.getByTestId('open-bots').click());
+    expect(screen.queryByTestId('overlay-host-mode-badge')).toBeNull();
+    expect(screen.getAllByTestId('overlay-host-crumb').map((c) => c.textContent)).toEqual(['›Inbox Bot', '›Waiting on you']);
+    expect(screen.getByTestId('c-page').getAttribute('aria-current')).toBe('page');
+    act(() => screen.getByTestId('go-report').click());
+    expect(screen.getByTestId('c-page').textContent).toBe('Weekly report');
+    act(() => screen.getByTestId('c-bot').click());          // the Bot level: back to its default
+    expect(screen.getByTestId('c-page').textContent).toBe('Waiting on you');
+    act(() => screen.getByTestId('open-todo').click());
+    expect(screen.queryAllByTestId('overlay-host-crumb')).toHaveLength(0);
+    expect(screen.getByTestId('overlay-host-mode-badge').textContent).toBe('TODO');
+  });
+
+  it('crumbs belong to the surface that set them: the next overlay never shows them', () => {
+    // a surface that sets crumbs and never clears them (its cleanup runs only after the
+    // next surface is painted, so the host cannot rely on it)
+    function Sticky() {
+      const set = useContext(OverlayCrumbsContext);
+      useEffect(() => { set?.([{ label: 'Stale' }]); }, [set]);
+      return null;
+    }
+    registerOverlay({ id: 'needs-you', render: () => <Sticky /> });
+    function H2() {
+      const { openOverlay } = useOverlay();
+      return (<div>
+        <button data-testid="open-history" onClick={() => openOverlay('needs-you')}>h</button>
+        <button data-testid="open-todo" onClick={() => openOverlay('todo')}>t</button>
+        <OverlayHost />
+      </div>);
+    }
+    render(<OverlayProvider><H2 /></OverlayProvider>);
+    act(() => screen.getByTestId('open-history').click());
+    expect(screen.getAllByTestId('overlay-host-crumb').map((c) => c.textContent)).toEqual(['›Stale']);
+    act(() => screen.getByTestId('open-todo').click());
+    expect(screen.queryAllByTestId('overlay-host-crumb')).toHaveLength(0);
+  });
+});
 
 describe('OverlayHost — a surface that throws stays inside its panel', () => {
   function Boom(): never { throw new Error('l.data.recurrence is undefined'); }

@@ -39,7 +39,7 @@
  * ErrorBoundary around the content, below the header): the header's close still
  * works and nothing else in the app is affected.
  */
-import { Suspense, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
@@ -50,6 +50,7 @@ import { navEntry, ZONE_TINT } from './navTable';
 import { overlayTiming, timingOpen, timingMounted, timingClose } from './overlayTiming';
 import { useEscape, useLayerFocus } from '../../hooks/useLayer';
 import { ErrorBoundary } from '../common/ErrorBoundary';
+import { OverlayCrumbsContext, type Crumb } from './overlayCrumbs';
 
 // Responsive width tiers — CSS clamp(min, preferred%, max), resolved by the browser
 // against the panel's containing block (the scrim = MainContentArea). Ported verbatim
@@ -85,6 +86,12 @@ export function OverlayHost() {
   const [spoutCenterY, setSpoutCenterY] = useState<number | null>(null);
   const [spoutY, setSpoutY] = useState<number | null>(null);
   const [tint, setTint] = useState<string | null>(null);
+  // the shown surface's breadcrumb (overlayCrumbs); another overlay starts without one
+  // (kept with the id that set them, shown only while that surface is the rendered one:
+  // the old surface's cleanup clearing them runs after the new one is painted)
+  const [crumbState, setCrumbState] = useState<{ id: OverlayId | null; crumbs: Crumb[] | null }>({ id: null, crumbs: null });
+  const setCrumbs = useCallback((c: Crumb[] | null) => setCrumbState({ id: renderedId, crumbs: c }), [renderedId]);
+  const crumbs = crumbState.id === renderedId ? crumbState.crumbs : null;
 
   const isOpen = activeOverlay != null;
 
@@ -293,8 +300,26 @@ export function OverlayHost() {
               </button>
             </h2>
           ) : (
-            <h2 className="font-semibold text-heading tracking-tight text-[var(--color-text)]">{chrome ? t(chrome.navLabelKey) : renderedId}</h2>
+            <h2 className={`font-semibold text-heading tracking-tight ${crumbs?.length ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text)]'}`}>
+              {chrome ? t(chrome.navLabelKey) : renderedId}
+            </h2>
           )}
+          {/* the surface's breadcrumb after the title (overlayCrumbs): it says where you
+              are (such a surface has no mode badge in navTable: it would repeat the title) */}
+          {crumbs?.map((c, i) => (
+            <span key={`${i}:${c.label}`} className="flex min-w-0 items-center gap-3" data-testid="overlay-host-crumb">
+              <span className="text-heading text-[var(--color-text-faint)]" aria-hidden>›</span>
+              {c.onClick && i < crumbs.length - 1 ? (
+                <button type="button" onClick={c.onClick} data-testid={c.testid}
+                  className="truncate font-semibold text-heading tracking-tight text-[var(--color-text-muted)] hover:text-[var(--panel-accent)] transition-colors">
+                  {c.label}
+                </button>
+              ) : (
+                <span className="truncate font-semibold text-heading tracking-tight text-[var(--color-text)]" data-testid={c.testid}
+                  aria-current={i === crumbs.length - 1 ? 'page' : undefined}>{c.label}</span>
+              )}
+            </span>
+          ))}
           {chrome?.subtitleKey && (
             <span className="text-small text-[var(--color-text-muted)] truncate" data-testid="overlay-host-subtitle">
               {t(chrome.subtitleKey)}
@@ -338,7 +363,9 @@ export function OverlayHost() {
             {/* ctx = host-owned close + reactive agentId (from OverlayContext, so an
                 open surface re-renders on agent switch) + ref-backed dispatch handlers
                 (from the non-reactive module bridge — stable, never stale). */}
-            {renderSpec.render({ close: closeOverlay, agentId, ...getOverlayCtxBridge() })}
+            <OverlayCrumbsContext.Provider value={setCrumbs}>
+              {renderSpec.render({ close: closeOverlay, agentId, ...getOverlayCtxBridge() })}
+            </OverlayCrumbsContext.Provider>
             {overlayTiming.enabled && <ContentMountMark id={renderedId} />}
           </Suspense>
           </ErrorBoundary>

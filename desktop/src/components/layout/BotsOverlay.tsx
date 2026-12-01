@@ -2,12 +2,15 @@
  * BotsOverlay — one page per Bot (design docs/design/2026-11-27-bots.md §9): the agents
  * that answer for one outcome. Work-zone card, after ToDo.
  *
- * The page answers, in order (design-judgment: a card answers a decision). Above three
- * tabs (design 2026-12-01-bots-entry §2), the status; then, one tab at a time:
- * Work = 4, 6, 3 (what waits for me first; the default), Weekly report = 2,
- * Settings = 5 and the rarely changed setup.
- * 1. Is it working, or does it need me? — the status sentence, the one thing that
- *    stands out, with Pause / Resume beside it.
+ * One level of navigation (design 2026-12-01-bots-entry §5A): the left list. The chosen
+ * Bot unfolds its pages there, the others stay one row: 工作 (4, 6, 3: what waits for me
+ * first; the default) · 周报 (2) · 设置 (5 and the rarely changed setup). The Inbox Bot's
+ * pages are its Inbox lanes (等你回复 · 需要知道 · 没闭环 · 已发 · 趋势, InboxContent's
+ * `lane`), after 等你决定 while something waits, then 周报 · 设置; each with its count. The
+ * page has no tabs; the overlay header shows where you are (`Bots › Bot › page`,
+ * overlayCrumbs). Which page a Need You row's tab means: `resolvePage`.
+ * 1. Is it working, or does it need me? — a status line only when it is not simply
+ *    working, leading to 设置; Pause / Resume is in 设置.
  * 2. Is it getting there? — its goal in the person's words, the weekly table (each
  *    measure's baseline, last week, this week and the change, green when better and red
  *    when worse, as core/bots/report.rows built it; its line beside the name), and the
@@ -18,13 +21,13 @@
  * 5. What may it send itself? — the reply classes, their evidence, which are automatic,
  *    and its automatic replies, each demotable (BotReplyClasses).
  * 6. What is still open? — what you promised and what you wait for (BotOpenLoops).
- * Policy, the watch list, runtime and the SOP are in the Settings tab: they change rarely.
+ * Policy, the watch list, runtime and the SOP are in 设置: they change rarely.
  * "＋ Add a Bot" lists the templates (BotTemplatesPane); a draft's page is its enable form
- * (BotDraftPage), no tabs (design 2026-12-01-bots-entry §4, §4A.3).
- * The Settings tab lists the accepted inputs, each removable (never the last). Under the
- * Bots, the Inputs entry opens the channels shared by every Bot (design 2026-12-01-bots-
- * entry §3): the Inbox's channel page, each source with what it feeds and who uses it.
- * Where the Bot runs is said once under the status, only when that is not simply this
+ * (BotDraftPage), not unfolded (design 2026-12-01-bots-entry §4, §4A.3).
+ * 设置 lists the accepted inputs, each removable (never the last). Under the Bots, the
+ * Sources entry opens the channels shared by every Bot (design 2026-12-01-bots-entry §3):
+ * the Inbox's channel page, each source with what it feeds and who uses it.
+ * Where the Bot runs is said in 设置, only when that is not simply this
  * machine; a wake shows where a step ran only when it ran elsewhere or fell back here
  * (core/bots/runtime, core/bots/delegate); a home that cannot run the Bot is the status
  * sentence itself, and each unmet need is listed under Runtime.
@@ -45,13 +48,14 @@ import type { AxiosError } from 'axios';
 import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import type { DispatchPrompt } from './overlayRegistry';
 import type { BotsTarget } from '../../contexts/LayoutContext';
-import { InboxContent } from './InboxOverlay';
+import { InboxContent, type InboxLane } from './InboxOverlay';
+import { useOverlayCrumbs, type Crumb } from './overlayCrumbs';
 import { ChannelSettings, type SourceUse } from '../inbox/ChannelSettings';
 import { StatusLine } from '../inbox/parts';
 import { BotDraftPage, BotTemplatesPane } from './BotDrafts';
 import { OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
-import { SectionLabel, StatusBadge, Hint, Tabs, tableHeadClass, type Tone } from '../overlay';
+import { SectionLabel, StatusBadge, Hint, tableHeadClass, type Tone } from '../overlay';
 import { classifyLoadError, parseApiError } from '../../services/api';
 import { botsService, type BotCard, type BotDetail, type WakeRecord, type WeeklyRow } from '../../services/bots';
 import { BotOpenLoops } from './BotOpenLoops';
@@ -160,12 +164,28 @@ function BotInputsPane({ names }: { names: Record<string, string> }) {
 }
 
 /** A scrolling tab panel and its column (the Inbox Bot's Work tab fills the pane instead). */
-const SCROLL_PANEL = 'flex-1 min-h-0 overflow-y-auto px-6 pb-6';
+const SCROLL_PANEL = 'flex-1 min-h-0 overflow-y-auto px-6 pt-5 pb-6';
 const PANEL_BODY = 'flex flex-col gap-7 max-w-3xl';
 
-/** Every Bot's page has these three tabs (design 2026-12-01-bots-entry §2). */
-const BOT_TABS = ['work', 'report', 'settings'] as const;
-type BotTab = typeof BOT_TABS[number];
+/** A Bot's pages, chosen in the left list (design 2026-12-01-bots-entry §5A): the Inbox
+ *  Bot's are its lanes (and 等你决定 while something waits), every other Bot's is 工作;
+ *  both have 周报 and 设置. */
+export type BotPageKey = 'decide' | InboxLane | 'work' | 'report' | 'settings';
+/** The Inbox's lanes in the order the left list shows them (趋势 last: not messages to
+ *  handle). */
+const INBOX_LANES: InboxLane[] = ['reply', 'aware', 'loops', 'sent', 'trend'];
+const isLane = (p: BotPageKey): p is InboxLane => (INBOX_LANES as string[]).includes(p);
+
+/** The page *page* means for this Bot: 'work' (a Need You row, or a Bot's default) is
+ *  等你决定 on the Inbox Bot while something waits, else 等你回复; a lane on another Bot
+ *  is its 工作; 等你决定 with nothing waiting is 等你回复. */
+export function resolvePage(page: BotPageKey | undefined, isInbox: boolean, waiting: number,
+                            status?: BotCard['status']): BotPageKey {
+  const p = page ?? (status === 'changed' ? 'settings' : 'work');
+  if (!isInbox) return isLane(p) || p === 'decide' ? 'work' : p;
+  if (p === 'work' || p === 'decide') return waiting > 0 ? 'decide' : 'reply';
+  return p;
+}
 
 const splitNames = (text: string) => text.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
 
@@ -180,8 +200,16 @@ function wakeSummary(w: WakeRecord, t: T): string {
     .filter(Boolean).join(' · ');
 }
 
-function BotPage({ bot, close, onDispatch, initialTab, onOpenInputs }: {
-  bot: BotDetail; close: () => void; onDispatch: DispatchPrompt; initialTab?: BotTab;
+/** What waits for the person on a Bot: its decisions and proposed SOPs. */
+const waitingOf = (bot: BotDetail) => bot.summary.open_escalations.length + bot.proposals.length;
+const loopsOf = (bot: BotDetail) => (bot.open_loops?.promised.length ?? 0) + (bot.open_loops?.waiting.length ?? 0);
+
+function BotPage({ bot, close, onDispatch, page, onPage, navSeq, onOpenInputs }: {
+  bot: BotDetail; close: () => void; onDispatch: DispatchPrompt;
+  /** the page chosen in the left list, already resolved (resolvePage) */
+  page: BotPageKey; onPage: (p: BotPageKey) => void;
+  /** bumped on each choice in the left list (InboxContent's navSeq) */
+  navSeq: number;
   onOpenInputs: () => void;
 }) {
   const isInbox = bot.id === INBOX_BOT;
@@ -189,12 +217,10 @@ function BotPage({ bot, close, onDispatch, initialTab, onOpenInputs }: {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // a Bot whose records changed elsewhere opens where they are looked at and confirmed,
-  // also when it is chosen in the list after another Bot (the tab is otherwise kept)
-  const [tab, setTab] = useState<BotTab>(initialTab ?? (bot.status === 'changed' ? 'settings' : 'work'));
-  useEffect(() => {
-    if (bot.status === 'changed') setTab('settings');
-  }, [bot.id, bot.status]);
+  // the Inbox stays mounted on 周报 / 设置 / 等你决定, on the lane it last showed
+  const [lastLane, setLastLane] = useState<InboxLane>('reply');
+  useEffect(() => { if (isLane(page)) setLastLane(page); }, [page]);
+  const tab = isLane(page) ? 'lane' : page;
   const [goal, setGoal] = useState('');
   const [policyText, setPolicyText] = useState('');
   const [people, setPeople] = useState('');
@@ -249,8 +275,8 @@ function BotPage({ bot, close, onDispatch, initialTab, onOpenInputs }: {
   const busyWakes = wakes.filter((w) => w.outcome !== 'quiet').slice(0, LAST_WAKES);
   const quiet = wakes.filter((w) => w.outcome === 'quiet').length;
   const waiting = bot.summary.open_escalations;
-  // what waits for the person: counted on the work tab's label, shown first in it
-  const waitingCount = waiting.length + bot.proposals.length;
+  // what waits for the person: first on the work page (the Inbox Bot: its 等你决定 page)
+  const waitingCount = waitingOf(bot);
   const report = bot.report;
   // the weekly table as the backend built it (the definition's measures first, then every
   // other measure the ledger records); the page computes nothing
@@ -313,42 +339,29 @@ function BotPage({ bot, close, onDispatch, initialTab, onOpenInputs }: {
       ))}
     </section>
   );
-  const loopsCount = (bot.open_loops?.promised.length ?? 0) + (bot.open_loops?.waiting.length ?? 0);
+  const loopsCount = loopsOf(bot);
   // what a wake reads: the accepted inputs (the page's answer), not what bot.yaml names
   const inputsHere = bot.accepted.inputs ?? bot.definition.inputs;
   const changedKinds = bot.records_changed ?? [];
-  const panelId = `bot-panel-${bot.id}`;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col" data-testid={`bot-page-${bot.id}`}>
-      <div className="shrink-0 flex flex-col gap-4 px-6 pt-5 pb-4 max-w-3xl">
-      <header className="flex items-start gap-4">
-        <div className="flex-1 min-w-0 flex flex-col gap-1.5">
-          <h3 className="text-title font-semibold truncate">{bot.name}</h3>
-          <div className="flex items-center gap-2 text-body" data-testid="bot-status">
-            <StatusBadge tone={STATE_TONE[bot.status]} testid="bot-status-badge">{t(`ui.BotsOverlay.state_${bot.status}`)}</StatusBadge>
-            <span className="text-body">{verdict}</span>
-          </div>
-          {showRunsAt && (
-            <span className={`text-small ${muted}`} data-testid="bot-runs-at">{t('ui.BotsOverlay.runsAt', { place: placeLabel(runsAt, t) })}</span>
+    <div className="flex-1 min-h-0 flex flex-col" data-testid={`bot-page-${bot.id}`} data-page={page}>
+      {/* the status, only when the Bot is not simply working (the left list says that) */}
+      {bot.status !== 'idle' && (
+        <div className="shrink-0 flex items-center gap-2 border-b border-[var(--color-border)] px-6 py-2 text-body" data-testid="bot-status"
+          style={{ background: `color-mix(in srgb, var(${STATE_TONE[bot.status] === 'neutral' ? '--color-text' : `--color-status-${STATE_TONE[bot.status]}`}) 8%, transparent)` }}>
+          <StatusBadge tone={STATE_TONE[bot.status]} testid="bot-status-badge">{t(`ui.BotsOverlay.state_${bot.status}`)}</StatusBadge>
+          <span className="min-w-0 truncate">{verdict}</span>
+          {page !== 'settings' && (
+            <button type="button" className="btn-sm btn-ghost ml-auto shrink-0" data-testid="bot-status-settings"
+              onClick={() => onPage('settings')}>{t('ui.BotsOverlay.goSettings')}</button>
           )}
         </div>
-        {bot.status !== 'not_started' && (
-          <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid="bot-pause-toggle"
-            onClick={() => run(() => botsService.setPaused(bot.id, !resumable))}>
-            {resumable ? t('ui.BotsOverlay.resume') : t('ui.BotsOverlay.pause')}
-          </button>
-        )}
-      </header>
-      {error && <div className="text-small text-[var(--color-status-error)]" role="alert" data-testid="bot-error">{error}</div>}
-
-      <Tabs label={t('ui.BotsOverlay.tabsLabel')} value={tab} onChange={setTab} controls={panelId}
-        items={BOT_TABS.map((k) => ({ key: k, label: t(`ui.BotsOverlay.tab_${k}`), testid: `bot-tab-${k}`,
-          count: k === 'work' && waitingCount > 0 ? waitingCount : undefined, tone: 'alert' as const }))} />
-      </div>
+      )}
+      {error && <div className="shrink-0 px-6 pt-2 text-small text-[var(--color-status-error)]" role="alert" data-testid="bot-error">{error}</div>}
 
       {tab === 'report' && (
-      <div role="tabpanel" id={panelId} className={SCROLL_PANEL} data-testid="bot-panel-report">
+      <div className={SCROLL_PANEL} data-testid="bot-panel-report">
       <div className={PANEL_BODY}>
       <section className="flex flex-col gap-2" data-testid="bot-goal">
         <SectionLabel>{t('ui.BotsOverlay.goal')}</SectionLabel>
@@ -419,18 +432,23 @@ function BotPage({ bot, close, onDispatch, initialTab, onOpenInputs }: {
       </div>
       )}
 
+      {tab === 'decide' && (
+        <div className={SCROLL_PANEL} data-testid="bot-panel-decide">
+          <div className={PANEL_BODY}>{waitingSection}</div>
+        </div>
+      )}
+
       {isInbox ? (
-        // the Inbox stays mounted while another tab is open: a draft being edited is kept
-        // and its lanes are not fetched again (design 2026-12-01-bots-entry §5)
-        // only the shown panel carries the id the tabs point at (aria-controls)
-        <div role="tabpanel" id={tab === 'work' ? panelId : undefined} hidden={tab !== 'work'} data-testid="bot-panel-work"
-          className={tab === 'work' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
-          {waitingCount > 0 && <div className="shrink-0 max-h-[40%] overflow-y-auto px-6 pb-4 max-w-3xl">{waitingSection}</div>}
+        // the Inbox stays mounted on the other pages: a draft being edited is kept and its
+        // lanes are not fetched again (design 2026-12-01-bots-entry §5, §5A)
+        <div hidden={tab !== 'lane'} data-testid="bot-panel-work"
+          className={tab === 'lane' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
           <InboxContent close={close} onDispatch={onDispatch} onOpenChannels={onOpenInputs}
+            lane={isLane(page) ? page : lastLane} onLane={onPage} navSeq={navSeq}
             loops={{ count: loopsCount, node: loopsCount ? openLoops : <Hint>{t('ui.BotOpenLoops.none')}</Hint> }} />
         </div>
       ) : tab === 'work' && (
-        <div role="tabpanel" id={panelId} className={SCROLL_PANEL} data-testid="bot-panel-work">
+        <div className={SCROLL_PANEL} data-testid="bot-panel-work">
           <div className={PANEL_BODY}>
             {waitingCount > 0 && waitingSection}
             {openLoops}
@@ -440,8 +458,18 @@ function BotPage({ bot, close, onDispatch, initialTab, onOpenInputs }: {
       )}
 
       {tab === 'settings' && (
-        <div role="tabpanel" id={panelId} className={SCROLL_PANEL} data-testid="bot-panel-settings">
+        <div className={SCROLL_PANEL} data-testid="bot-panel-settings">
           <div className={PANEL_BODY}>
+          {bot.status !== 'not_started' && (
+            // pause / resume: here since the status line shows only when something is off
+            <div className="flex items-center gap-3" data-testid="bot-pause">
+              <span className="text-body flex-1">{verdict}</span>
+              <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid="bot-pause-toggle"
+                onClick={() => run(() => botsService.setPaused(bot.id, !resumable))}>
+                {resumable ? t('ui.BotsOverlay.resume') : t('ui.BotsOverlay.pause')}
+              </button>
+            </div>
+          )}
           {bot.status === 'changed' && (
             <section className="flex flex-col gap-2 rounded-lg p-3" data-testid="bot-records-changed"
               style={{ background: 'color-mix(in srgb, var(--color-status-error) 8%, transparent)' }}>
@@ -480,6 +508,9 @@ function BotPage({ bot, close, onDispatch, initialTab, onOpenInputs }: {
           <div className="flex flex-col gap-1" data-testid="bot-runtime">
             <SectionLabel>{t('ui.BotsOverlay.runtime')}</SectionLabel>
             <span className="font-mono text-small">{bot.runtime || '—'}</span>
+            {showRunsAt && (
+              <span className={`text-small ${muted}`} data-testid="bot-runs-at">{t('ui.BotsOverlay.runsAt', { place: placeLabel(runsAt, t) })}</span>
+            )}
             {(bot.home?.reasons ?? []).map((r) => (
               <span key={r} className="text-small text-[var(--color-status-error)]" data-testid="bot-unmet-need">{r}</span>
             ))}
@@ -557,10 +588,34 @@ function BotPage({ bot, close, onDispatch, initialTab, onOpenInputs }: {
 
 interface BotsContentProps {
   close: () => void;
-  /** Puts an Inbox item into chat (the Inbox Bot's Work tab, "拿到聊天里"). */
+  /** Puts an Inbox item into chat (the Inbox Bot's lanes, "拿到聊天里"). */
   onDispatch?: DispatchPrompt;
-  /** Open on this Bot and tab (a Need You row about a Bot); an unknown Bot is ignored. */
+  /** Open on this Bot and page (a Need You row about a Bot); an unknown Bot is ignored. */
   target?: BotsTarget;
+}
+
+/** One page of the open Bot in the left list, with its count (an alert count: something
+ *  waits on the person). */
+function NavPage({ label, count, alert, on, onClick, testid }: {
+  label: string; count?: number; alert?: boolean; on: boolean; onClick: () => void; testid: string;
+}) {
+  return (
+    <button type="button" onClick={onClick} aria-current={on ? 'page' : undefined} data-testid={testid}
+      className={`w-full flex items-center justify-between gap-2 rounded-md px-2.5 py-1 text-body text-left transition-colors ${on
+        ? 'font-semibold text-[var(--color-primary)]'
+        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)]'}`}
+      style={on ? { background: 'color-mix(in srgb, var(--color-primary) 14%, transparent)' } : undefined}>
+      <span className="truncate">{label}</span>
+      {count != null && count > 0 && (
+        <span className="rounded-full px-1.5 text-meta font-semibold leading-[18px] tabular-nums" data-testid={`${testid}-count`}
+          style={alert
+            ? { background: 'color-mix(in srgb, var(--color-status-error) 18%, transparent)', color: 'var(--color-status-error)' }
+            : { background: 'color-mix(in srgb, var(--color-text) 10%, transparent)' }}>
+          {count}
+        </span>
+      )}
+    </button>
+  );
 }
 
 export function BotsContent({ close, onDispatch = () => false, target }: BotsContentProps) {
@@ -568,6 +623,9 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
   const listQ = useQuery(overlayQuery.botsList());
   const bots = useMemo(() => listQ.data ?? [], [listQ.data]);
   const [chosen, setChosen] = useState<string | null>(target?.bot ?? null);
+  // the page each Bot was last on, kept when another Bot is chosen; a Need You row's first
+  const [pages, setPages] = useState<Record<string, BotPageKey>>(
+    target?.bot && target.tab ? { [target.bot]: target.tab } : {});
   // no Inbox Bot yet (it is made when the first conversation channel is connected,
   // core/bots/templates.seed_inbox_bot): the Inbox is still here, on its own, so its
   // channels can be connected
@@ -580,13 +638,41 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
   const standaloneInbox = id === INBOX_BOT && !inboxBot;
   const inputsPage = id === INPUTS;
   const addPage = id === ADD;
+  const card = bots.find((b) => b.id === id);
   // a draft's page is its enable form (BotDraftPage): no Bot page is read for it
-  const draftCard = bots.find((b) => b.id === id && b.draft);
+  const draftCard = card?.draft ? card : undefined;
   const detailQ = useQuery({ ...overlayQuery.botDetail(id),
     enabled: !standaloneInbox && !inputsPage && !addPage && !draftCard && !!listQ.data });
+  const detail = detailQ.data?.id === id ? detailQ.data : undefined;
+  // the Inbox's counts beside its lanes: the query the nav badge reads, only while shown
+  const countsQ = useQuery({ ...overlayQuery.inboxCounts(), enabled: id === INBOX_BOT });
   const names = useMemo(() => Object.fromEntries(bots.map((b) => [b.id, b.name])), [bots]);
-  // the Inbox's channel gear (and its "fix the channel" links) open the Inputs view
+  const page = resolvePage(pages[id], id === INBOX_BOT, detail ? waitingOf(detail) : 0, detail?.status);
+  const setPage = (p: BotPageKey) => setPages((all) => ({ ...all, [id]: p }));
+  // each choice the person makes in the left list or the header path, the page shown
+  // again included: the Inbox then opens the lane itself (已发, not its 待你批准)
+  const [navSeq, setNavSeq] = useState(0);
+  const choosePage = (p: BotPageKey) => { setPage(p); setNavSeq((n) => n + 1); };
+  const goDefault = (bot: string) => {
+    setPages((all) => { const n = { ...all }; delete n[bot]; return n; });
+    setNavSeq((n) => n + 1);
+  };
+  // a Bot whose records changed elsewhere opens where they are looked at and confirmed
+  useEffect(() => {
+    if (detail?.status === 'changed') setPages((all) => ({ ...all, [detail.id]: 'settings' }));
+  }, [detail?.id, detail?.status]);
+  // the Inbox's "fix the channel" links open Sources
   const openInputs = () => setChosen(INPUTS);
+
+  const pageLabel = (p: BotPageKey) => (isLane(p) ? t(`ui.InboxOverlay.tabs.${p}`)
+    : t(`ui.BotsOverlay.${p === 'decide' ? 'page_decide' : `tab_${p}`}`));
+  const crumbs: Crumb[] | null = !listQ.data ? null
+    : inputsPage ? [{ label: t('ui.BotsOverlay.inputsPage'), testid: 'bots-crumb-page' }]
+    : addPage ? [{ label: t('ui.BotDrafts.addBotTitle'), testid: 'bots-crumb-page' }]
+    : draftCard ? [{ label: draftCard.name, testid: 'bots-crumb-bot' }, { label: t('ui.BotDrafts.enable'), testid: 'bots-crumb-page' }]
+    : [{ label: standaloneInbox ? t('ui.navTable.inbox') : card?.name ?? id, onClick: () => goDefault(id), testid: 'bots-crumb-bot' },
+       { label: pageLabel(page), testid: 'bots-crumb-page' }];
+  useOverlayCrumbs(crumbs);
 
   if (listQ.isError && !listQ.data) {
     return <OverlayError testid="bots-load-error" message={classifyLoadError(listQ.error, 'bots')}
@@ -594,13 +680,57 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
   }
   if (!listQ.data) return <OverlayLoading />;
 
+  // the open Bot's pages (design 2026-12-01-bots-entry §5A)
+  const c = countsQ.data;
+  const laneCount = (lane: InboxLane): { count?: number; alert?: boolean } => {
+    switch (lane) {
+      case 'reply': return { count: c?.reply, alert: true };
+      case 'aware': return { count: c?.aware };
+      case 'loops': return { count: detail ? loopsOf(detail) : undefined };
+      case 'sent': return c && c.sends_need_you > 0 ? { count: c.sends_need_you, alert: true } : { count: c?.proposed };
+      case 'trend': return { count: c?.trend };
+    }
+  };
+  const pageRows = (): { key: BotPageKey; count?: number; alert?: boolean }[] | null => {
+    if (standaloneInbox) return INBOX_LANES.filter((l) => l !== 'loops').map((l) => ({ key: l, ...laneCount(l) }));
+    if (draftCard || !card) return null;
+    const waiting = detail ? waitingOf(detail) : 0;
+    if (id === INBOX_BOT) {
+      return [...(waiting > 0 ? [{ key: 'decide' as const, count: waiting, alert: true }] : []),
+        ...INBOX_LANES.map((l) => ({ key: l, ...laneCount(l) })), { key: 'report' }, { key: 'settings' }];
+    }
+    return [{ key: 'work', count: waiting, alert: true }, { key: 'report' }, { key: 'settings' }];
+  };
+  const pagesOf = (key: string) => {
+    const rows = key === id ? pageRows() : null;
+    if (!rows) return null;
+    return (
+      <div id={`bots-pages-${key}`} className="ml-4 mr-2 mb-1.5 mt-0.5 flex flex-col gap-0.5 border-l border-[var(--color-border)] pl-2" data-testid={`bots-pages-${key}`}>
+        {rows.map((r) => (
+          <div key={r.key}>
+            {/* 周报 · 设置 come after a line: they are about the Bot, not its work */}
+            {r.key === 'report' && id === INBOX_BOT && <div className="mx-2.5 my-1 h-px bg-[var(--color-border)]" aria-hidden />}
+            <NavPage label={pageLabel(r.key)} count={r.count} alert={r.alert} on={page === r.key}
+              onClick={() => choosePage(r.key)} testid={`bots-page-${r.key}`} />
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   const item = (key: string, name: string, badge: ReactNode) => (
-    <button key={key} type="button" onClick={() => setChosen(key)} aria-pressed={key === id}
-      data-testid={key === INPUTS ? 'bots-item-inputs' : key === ADD ? 'bots-item-add' : `bots-item-${key}`}
-      className={`w-full text-left px-4 py-2 flex flex-col gap-0.5 ${key === id ? 'bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)]' : ''}`}>
-      <span className="text-body font-semibold truncate">{name}</span>
-      {badge}
-    </button>
+    <div key={key}>
+      <button type="button" onClick={() => setChosen(key)} aria-pressed={key === id}
+        aria-expanded={key === INPUTS || key === ADD || bots.find((b) => b.id === key)?.draft ? undefined : key === id}
+        aria-controls={key === id && pageRows() ? `bots-pages-${key}` : undefined}
+        data-testid={key === INPUTS ? 'bots-item-inputs' : key === ADD ? 'bots-item-add' : `bots-item-${key}`}
+        className={`w-full text-left px-4 py-2 flex flex-col gap-0.5 ${key === id && (key === INPUTS || key === ADD || draftCard)
+          ? 'bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)]' : ''}`}>
+        <span className="text-body font-semibold truncate">{name}</span>
+        {badge}
+      </button>
+      {pagesOf(key)}
+    </div>
   );
   const ordered = [...bots.filter((b) => b.id === INBOX_BOT), ...bots.filter((b) => b.id !== INBOX_BOT)];
 
@@ -621,11 +751,12 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
         {inputsPage ? <BotInputsPane names={names} />
           : addPage ? <BotTemplatesPane onAdded={(made) => setChosen(made)} />
           : draftCard ? <BotDraftPage bot={draftCard} />
-          : standaloneInbox ? <InboxContent close={close} onDispatch={onDispatch} onOpenChannels={openInputs} />
-          : detailQ.isError && !detailQ.data
+          : standaloneInbox ? <InboxContent close={close} onDispatch={onDispatch} onOpenChannels={openInputs}
+              lane={isLane(page) ? page : 'reply'} onLane={setPage} navSeq={navSeq} />
+          : detailQ.isError && !detail
             ? <div className="px-6 py-5"><OverlayError testid="bot-load-error" message={classifyLoadError(detailQ.error, 'bot')} onRetry={() => { void detailQ.refetch(); }} /></div>
-            : detailQ.data ? <BotPage bot={detailQ.data} close={close} onDispatch={onDispatch} onOpenInputs={openInputs}
-                initialTab={target && target.bot === detailQ.data.id ? target.tab : undefined} /> : <OverlayLoading />}
+            : detail ? <BotPage bot={detail} close={close} onDispatch={onDispatch} onOpenInputs={openInputs}
+                page={page} onPage={setPage} navSeq={navSeq} /> : <OverlayLoading />}
       </div>
     </div>
   );

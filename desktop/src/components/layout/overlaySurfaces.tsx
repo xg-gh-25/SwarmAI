@@ -212,8 +212,8 @@ registerOverlay({
   ),
 });
 
-// ── bots (design docs/design/2026-11-27-bots.md §9, 2026-12-01-bots-entry.md §5) — one
-// page per Bot (Work / Weekly report / Settings); the Inbox Bot's Work tab is the Inbox
+// ── bots (design docs/design/2026-11-27-bots.md §9, 2026-12-01-bots-entry.md §5, §5A) —
+// each Bot's pages in the left list (Work / Weekly report / Settings); the Inbox Bot's are the Inbox lanes
 // (the person's messages from every channel, triaged into lanes, with a draft to send).
 // Work-zone card, first. NOT in ALL_SHOW_EVENTS: an agent has no reason to open it for the
 // person. dispatchPrompt carries an Inbox item into chat as fenced external data

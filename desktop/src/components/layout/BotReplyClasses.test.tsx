@@ -90,7 +90,7 @@ describe('BotReplyClasses', () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={qc}><BotsContent close={() => {}} /></QueryClientProvider>);
     // the reply classes are in the settings tab, the proposal waiting for you in the work tab
-    fireEvent.click(await screen.findByTestId('bot-tab-settings'));
+    fireEvent.click(await screen.findByTestId('bots-page-settings'));
     let section = await screen.findByTestId('bot-reply-classes');
 
     const auto = within(section).getByTestId('bot-class-rc-auto');
@@ -105,14 +105,14 @@ describe('BotReplyClasses', () => {
     expect(within(section).getByTestId('bot-class-state-rc-prop')).toHaveTextContent('Waits for your approval');
 
     // the proposal is approved (or put off) where it waits
-    fireEvent.click(screen.getByTestId('bot-tab-work'));
+    fireEvent.click(screen.getByTestId('bots-page-work'));
     fireEvent.click(await screen.findByTestId('bot-class-approve-ac-lei'));
     await waitFor(() => expect(svc.approveClass).toHaveBeenCalledWith('inbox-bot', 'ac-lei'));
     fireEvent.click(screen.getByTestId('bot-class-dismiss-ac-lei'));
     await waitFor(() => expect(svc.closeEscalation).toHaveBeenCalledWith('inbox-bot', 'ac-lei', 'dismissed'));
 
     // an automatic class stops at once; a wrong automatic reply stops its class
-    fireEvent.click(screen.getByTestId('bot-tab-settings'));
+    fireEvent.click(screen.getByTestId('bots-page-settings'));
     section = await screen.findByTestId('bot-reply-classes');
     fireEvent.click(within(section).getByTestId('bot-class-demote-rc-auto'));
     await waitFor(() => expect(svc.demoteClass).toHaveBeenCalledWith('inbox-bot', 'rc-auto', 'not wanted', undefined));
