@@ -42,7 +42,7 @@ src/
   <section data-slide-id="s-4e5f" data-label="Early review halves rework" data-layout="split">
     <div class="claim">
       <p class="eyebrow">Result</p>
-      <h2>Early review halved rework in every trial team</h2>
+      <h2>Early review halved rework</h2>
       <p class="lead">Four teams reviewed designs before coding for a quarter; eight reviewed code only.</p>
     </div>
     <ul class="evidence">
