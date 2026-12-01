@@ -152,14 +152,17 @@ def test_a_web_derived_unit_stays_out_of_every_turn_files(cdf_env, check):
     assert not (cdf_env["workspace"] / "Knowledge/Library/general-knowledge.md").exists()
 
 
-def test_a_quoted_unit_user_check_never_saw_keeps_its_external_basis(cdf_env, check):
-    """A unit bound for a project DDD is not checked by user_check: its verified quote
-    does not make what it rests on the person's (a unit citing the entry later would
-    otherwise count as resting on the person's words)."""
+def test_a_quoted_project_unit_the_check_does_not_confirm_keeps_its_external_basis(cdf_env, check):
+    """A unit bound for a project DDD with the person's quote is asked by user_check, as
+    STEERING is (design 2026-12-01-project-agent-from-ddd §2: confirmed, it is one of its
+    Brain's policies). When the check does not confirm, its verified quote does not make
+    what it rests on the person's: it still goes to the DDD, on its external basis (a unit
+    citing the entry later would otherwise count as resting on the person's words)."""
     user = _record_person_message(cdf_env, "m1", SAID)[0]
+    check["holds"] = False
     _enqueue(_correction([f"event:{user}", f"event:{_tool_event()}"], scope="project:P", type="pitfall"))
     row = _unit(_drain(cdf_env))
-    assert row["destination"]["store"] == "DDD" and check["asked"] == []
+    assert row["destination"]["store"] == "DDD" and len(check["asked"]) == 1
     assert row["decision"]["version_vector"]["basis"] == "external"
 
 
