@@ -17,11 +17,14 @@ The repo's commands do not decide it:
   session may start still follows the host's real memory); another app ignores it;
 - one random person key per sandbox (made when it is entered): a SwarmAI backend refuses
   a write without a caller key, and nothing in a replay can obtain the person's. It is
-  ``FEATURE_MAP_PERSON_KEY`` and ``SWARM_CALLER_KEY`` (set after the target's ``env``),
-  ``home/.curlrc`` sends it on every ``curl`` (a target's setup line needs no header),
-  the Playwright config sends it on every request (``replay``), and the replay's own
-  backend accepts it as the person (``core.resource_monitor.replay_person_key``). It
-  opens only that throwaway backend: a normal daemon never takes it;
+  ``FEATURE_MAP_PERSON_KEY`` and ``SWARM_CALLER_KEY`` (set after the target's ``env``);
+  a ``curl`` argv the sandbox runs (a target's setup line needs no header) gets it from
+  the header file ``caller-key.header`` (``curl_with_key``: only when every URL of the
+  line is loopback on a port of this sandbox, with no redirect following and no proxy,
+  so the key never reaches another host; never on a command line); the Playwright config
+  sends it on every request (``replay``), and the replay's own backend accepts it as the
+  person (``core.resource_monitor.replay_person_key``). It opens only that throwaway
+  backend: a normal daemon never takes it;
 - free ports chosen here, below the OS's ephemeral range (``PORT_RANGE``); a port
   that already answers is refused;
 - every service in its own session / process group (a new process group on Windows),
@@ -62,8 +65,8 @@ missing``, ``needs <command>``, ``launch failed``, ``not ready``, ``port taken``
 A readiness URL and a base URL must be http(s) to a loopback host (``loopback_url``):
 a target file cannot make the person's machine poll another host.
 
-Exports: CALLER_KEY_HEADER, REPLAY_MAX_TABS, Sandbox, SandboxError, allowed_env, cache_dirs, loopback_url,
-make_env_files.
+Exports: CALLER_KEY_HEADER, REPLAY_MAX_TABS, Sandbox, SandboxError, allowed_env, cache_dirs,
+curl_key_refusal, curl_with_key, header_file, loopback_url, make_env_files.
 """
 from __future__ import annotations
 
@@ -166,12 +169,18 @@ CALLER_KEY_HEADER = "X-Swarm-Caller-Key"
 _KEY_RE = re.compile(r"[A-Za-z0-9_-]{20,256}")
 
 
+def header_file(sandbox: Path) -> Path:
+    """The file ``curl -H @<file>`` reads the sandbox's caller-key header from."""
+    return Path(sandbox) / "caller-key.header"
+
+
 def make_env_files(sandbox: Path, person_key: str | None = None) -> None:
     """The folders and the files ``allowed_env`` points at: ``home``, ``tmp`` and ``empty``
-    in *sandbox*, and with *person_key* ``home/.curlrc``, which makes every ``curl`` there
-    send it as the caller key (``header = "X-Swarm-Caller-Key: <key>"``; mode 0644: the
-    replay user reads it). Made once, before any process runs in it (never written again:
-    by then a process of another user may have replaced them with links)."""
+    in *sandbox*, and with *person_key* the header file (``header_file``:
+    ``X-Swarm-Caller-Key: <key>``; mode 0644: the replay user's curl reads it), which
+    ``curl_with_key`` hands to the curl lines bound for the sandbox's own services. Made
+    once, before any process runs in it (never written again: by then a process of another
+    user may have replaced them with links)."""
     (sandbox / "home").mkdir(exist_ok=True)
     (sandbox / "tmp").mkdir(exist_ok=True)
     fd = os.open(sandbox / "empty", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW, 0o644)
@@ -180,12 +189,12 @@ def make_env_files(sandbox: Path, person_key: str | None = None) -> None:
         return
     if not _KEY_RE.fullmatch(person_key):
         raise ValueError("the person key is not a key")   # never echoed: it may be one
-    fd = os.open(sandbox / "home" / ".curlrc",
+    fd = os.open(header_file(sandbox),
                  os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW | _BINARY, 0o644)
     try:
         if hasattr(os, "fchmod"):
             os.fchmod(fd, 0o644)                       # the umask may have dropped bits
-        os.write(fd, f'header = "{CALLER_KEY_HEADER}: {person_key}"\n'.encode("ascii"))
+        os.write(fd, f"{CALLER_KEY_HEADER}: {person_key}\n".encode("ascii"))
     finally:
         os.close(fd)
 
@@ -222,6 +231,103 @@ def allowed_env(sandbox: Path, real_home: Path, extra: Mapping[str, str] | None 
 
 
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+# The curl options a setup line may use and still get the sandbox key. Anything else
+# (-L/--location: curl sends a -H header to every redirect target; -x/--proxy: to the
+# proxy; -K/--config, --next, --url-query...: a URL or option the sandbox cannot see)
+# leaves the line as written, without the key. A line that gets the key also gets -q
+# first, so curl reads no config file (a .curlrc under HOME, CURL_HOME or
+# XDG_CONFIG_HOME, which the target can write or point at, could turn on `location`).
+_CURL_FLAGS = frozenset("sSfivgkNIG")                        # short, no value
+_CURL_VALUE = frozenset("XHdowmAFbeuT")                      # short, one value
+_CURL_LONG_FLAGS = frozenset({
+    "--silent", "--show-error", "--fail", "--fail-with-body", "--fail-early", "--include",
+    "--verbose", "--globoff", "--insecure", "--no-buffer", "--head", "--compressed", "--get"})
+_CURL_LONG_VALUE = frozenset({
+    "--request", "--header", "--data", "--data-raw", "--data-binary", "--data-urlencode",
+    "--json", "--output", "--write-out", "--max-time", "--connect-timeout", "--retry",
+    "--retry-delay", "--retry-max-time", "--user-agent", "--url", "--form", "--cookie",
+    "--referer", "--user", "--upload-file"})
+
+
+def _sandbox_url(url: str, ports: set[int]) -> bool:
+    """*url* is http(s) to a loopback host on one of *ports*, named explicitly."""
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(url)
+        return (parts.scheme in ("http", "https") and parts.hostname in _LOOPBACK
+                and parts.port is not None and parts.port in ports)
+    except ValueError:
+        return False
+
+
+def curl_key_refusal(argv: list[str], ports: set[int]) -> str | None:
+    """Why the ``curl`` *argv* does not get the sandbox key: ``""`` when it does (every
+    option is one ``_CURL_*`` names, every URL, positional or ``--url``, is the sandbox's
+    own, ``_sandbox_url``, and the line sends no key of its own); None when *argv* is not
+    a curl."""
+    if not argv or os.path.basename(argv[0]).lower() not in ("curl", "curl.exe"):
+        return None
+    urls: list[str] = []
+    headers: list[str] = []
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg.startswith("--"):
+            name, eq, value = arg.partition("=")
+            if name in _CURL_LONG_FLAGS and not eq:
+                pass
+            elif name in _CURL_LONG_VALUE:
+                if not eq:
+                    i += 1
+                    if i >= len(argv):
+                        return f"{name} has no value"
+                    value = argv[i]
+                if name == "--url":
+                    urls.append(value)
+                elif name == "--header":
+                    headers.append(value)
+            else:
+                return f"the sandbox does not know the option {name}"
+        elif arg.startswith("-") and len(arg) > 1:
+            j = 1
+            while j < len(arg):
+                c = arg[j]
+                if c in _CURL_FLAGS:
+                    j += 1
+                    continue
+                if c not in _CURL_VALUE:
+                    return f"the sandbox does not know the option -{c}"
+                value = arg[j + 1:]
+                if not value:
+                    i += 1
+                    if i >= len(argv):
+                        return f"-{c} has no value"
+                    value = argv[i]
+                if c == "H":
+                    headers.append(value)
+                break
+        else:
+            urls.append(arg)
+        i += 1
+    if not urls:
+        return "it names no URL"
+    elsewhere = [u for u in urls if not _sandbox_url(u, ports)]
+    if elsewhere:
+        return f"{elsewhere[0][:120]} is not one of this sandbox's own services"
+    if any(h.split(":", 1)[0].strip().lower() == CALLER_KEY_HEADER.lower() for h in headers):
+        return "it sends a caller key of its own"
+    return ""
+
+
+def curl_with_key(argv: list[str], header: Path | str, ports: set[int]) -> list[str]:
+    """*argv* with ``-q --noproxy * -H @<header>`` after the program when it is a ``curl``
+    that gets the sandbox key (``curl_key_refusal`` is ``""``); otherwise *argv*
+    unchanged. ``-q`` must come first: curl then reads no config file. The key stays in
+    *header*: the argv names only the file."""
+    if curl_key_refusal(argv, ports) != "":
+        return argv
+    return [argv[0], "-q", "--noproxy", "*", "-H", "@" + str(header), *argv[1:]]
 
 
 def loopback_url(url: str, what: str) -> str:
@@ -474,10 +580,13 @@ class Sandbox:
               **kwargs) -> subprocess.Popen:
         """Start *argv* in its own process group (session), as the replay user when there is
         one: through sudo, its environment in a file only the two users read, a spawn tag in
-        it that ``_kill_group`` stops it by. ``FileNotFoundError`` when the program is not
-        on the environment's PATH."""
+        it that ``_kill_group`` stops it by. A ``curl`` bound for this sandbox's own
+        services gets the caller key from the header file (``curl_with_key``).
+        ``FileNotFoundError`` when the program is not on the environment's PATH."""
         group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}  # type: ignore[attr-defined]
                  if sys.platform == "win32" else {"start_new_session": True})
+        if self.person_key is not None and self.dir is not None:
+            argv = curl_with_key(argv, header_file(self.dir), set(self.ports.values()))
         if self.user is None:
             return subprocess.Popen(argv, cwd=str(cwd), env=dict(env), **kwargs, **group)
         program = argv[0]
@@ -519,6 +628,11 @@ class Sandbox:
     def _run(self, argv: Iterable[str], target: Target, reason: str, label: str) -> None:
         argv = [self.expand(a) for a in argv]
         log = f"{target.id}-{label}.log"
+        withheld = curl_key_refusal(argv, set(self.ports.values())) if self.person_key else None
+        if withheld:
+            # its write would be refused for want of a key: say why, not only "exited 22"
+            os.write(self._log(log), f"[feature-map] this curl line runs without the sandbox's "
+                                     f"caller key: {withheld}\n".encode("utf-8", "replace"))
         try:
             proc = self.popen(argv, cwd=self._cwd(target), env=self.env(target),
                               stdout=self._log(log), stderr=subprocess.STDOUT)

@@ -136,6 +136,14 @@ describe('inbox client: send', () => {
     expect([400, 500, 502].map(cfg.validateStatus)).toEqual([false, false, false]);
   });
 
+  it("a refused caller's 403 carries its reason code", async () => {
+    // middleware/error_handler.caller_refused_handler: {detail: <sentence>, code}
+    respond.mockImplementation(() => ({ status: 403, data: { detail: "sending a message is the person's decision (asked by: agent)", code: 'not_the_person' } }));
+    const r = await inboxService.send('i1', { draft_id: null, text: 'x', target_sha: 's' });
+    expect(r).toEqual({ ok: false, refusal: { status: 403, code: 'forbidden', message: "sending a message is the person's decision (asked by: agent)", spans: [], reason: 'not_the_person' } });
+    expect(parseSendRefusal(403, { detail: 'a job may not do this', code: 'caller_refused' }).reason).toBe('caller_refused');
+  });
+
   it('a 403 with a sentence is a forbidden refusal carrying that sentence', async () => {
     respond.mockImplementation(() => ({ status: 403, data: { detail: 'caller is not the desktop UI' } }));
     const r = await inboxService.send('i1', { draft_id: null, text: 'x', target_sha: 's' });
@@ -152,8 +160,9 @@ describe('inbox client: send', () => {
     const target = { label: 'x', recipients: ['a@b'], public: false, flags: [], target_sha: 'n', can_send: true };
     expect(parseSendRefusal(409, { detail: { code: 'target_changed', message: 'm', spans: [], target, reason: '' } }))
       .toEqual({ status: 409, code: 'target_changed', message: 'm', spans: [], target });
-    expect(parseSendRefusal(403, { detail: { code: 'forbidden', message: 'only the desktop UI may send', spans: [], target: null, reason: 'backend_descendant' } }))
-      .toEqual({ status: 403, code: 'forbidden', message: 'only the desktop UI may send', spans: [], reason: 'backend_descendant' });
+    // a refusal of the contract carries no caller reason (SendRefusalOut.reason is unused)
+    expect(parseSendRefusal(409, { detail: { code: 'not_open', message: 'the item is done', spans: [], target: null, reason: 'x' } }))
+      .toEqual({ status: 409, code: 'not_open', message: 'the item is done', spans: [] });
     expect(parseSendRefusal(409, null).code).toBe('conflict');
     // malformed spans are dropped, not trusted
     expect(parseSendRefusal(409, { detail: { code: 'redacted', spans: [{ start: 5, end: 2 }, { start: 'a', end: 3 }, { start: -1, end: 2 }, [0, 3]] } }).spans).toEqual([]);

@@ -437,7 +437,7 @@ pub async fn reap_all_ptys(state: &TerminalState) {
 
 #[cfg(test)]
 mod tests {
-    use super::{pick_unix_shell, resolve_default_cwd, terminal_home, UNIX_FALLBACK_SHELLS};
+    use super::{pick_unix_shell, resolve_default_cwd, terminal_home};
 
     fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
@@ -489,6 +489,8 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn non_macos_fallback_starts_with_bash() {
+        // imported here, not by the module: on macOS no test uses it (an unused import)
+        use super::UNIX_FALLBACK_SHELLS;
         assert_eq!(UNIX_FALLBACK_SHELLS, &["/bin/bash", "/bin/sh"]);
         assert_eq!(pick_unix_shell(None, UNIX_FALLBACK_SHELLS, |_: &str| true), "/bin/bash");
     }

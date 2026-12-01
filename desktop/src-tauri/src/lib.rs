@@ -258,6 +258,17 @@ fn get_fallback_path() -> String {
 
 /// Fixed port for daemon mode.
 const DAEMON_PORT: u16 = 18321;
+/// The port of the dev backend (`./dev.sh`: `python main.py --port 8000`, a source run) that
+/// a debug build's webview talks to (desktop/src/services/tauri.ts `getBackendPort` in dev).
+const DEV_BACKEND_PORT: u16 = 8000;
+
+/// The daemon port this shell claims the person key from: in a debug build (`tauri dev`)
+/// the dev backend the webview talks to, which hands the key to this checkout's debug
+/// shell (backend/core/caller_claim.py rule c, a source run only); otherwise `state_port`.
+/// Chosen at compile time: no setting or environment variable moves it.
+fn person_key_port(state_port: u16, debug: bool) -> u16 {
+    if debug { DEV_BACKEND_PORT } else { state_port }
+}
 const DAEMON_PLIST_RELPATH: &str = "Library/LaunchAgents/com.swarmai.backend.plist";
 
 // Backend state — tracks connection to daemon (macOS) or owned subprocess (Windows).
@@ -363,7 +374,7 @@ fn refresh_person_key(app: &tauri::AppHandle, port: u16) {
 /// The daemon is (again) up: the existing event, plus a fresh person-key claim.
 fn backend_came_back(app: &tauri::AppHandle, event: &str) {
     let _ = app.emit(event, DAEMON_PORT);
-    refresh_person_key(app, DAEMON_PORT);
+    refresh_person_key(app, person_key_port(DAEMON_PORT, cfg!(debug_assertions)));
 }
 
 /// The person key for the webview, which keeps it in memory and sends it on its writes
@@ -379,7 +390,7 @@ async fn get_caller_key(
         return Err("the caller key is for the main window only".into());
     }
     if refresh.unwrap_or(false) || person_key().is_none() {
-        let port = state.lock().await.port;
+        let port = person_key_port(state.lock().await.port, cfg!(debug_assertions));
         let _ = claim_person_key(port).await;
     }
     Ok(person_key())
@@ -1658,8 +1669,10 @@ async fn sync_daemon_version(app: &tauri::AppHandle, app_version: &str) -> Resul
             .map_err(|e| format!("Failed to get resource dir: {}", e))?;
         let runtime_root = runtime_deploy::runtime_root().map_err(|e| e.to_string())?;
         let previous_current = runtime_deploy::current_version(&runtime_root);
-        install_daemon_wrapper(&bundle_base, std::path::Path::new(&home))?;
-        let target_binary = deploy_bundled_runtime(app)?;
+        let target_binary = wrapper_then_switch(
+            || install_daemon_wrapper(&bundle_base, std::path::Path::new(&home)),
+            || deploy_bundled_runtime(app),
+        )?;
         Ok((bundle_base, runtime_root, previous_current, target_binary))
     })();
     let (bundle_base, runtime_root, previous_current, target_binary) = match deployed {
@@ -1734,6 +1747,20 @@ async fn sync_daemon_version(app: &tauri::AppHandle, app_version: &str) -> Resul
     Err("Daemon upgrade failed — daemon not responding after restart. Rolled back to previous version.".to_string())
 }
 
+
+/// Install the new launchd wrapper, then switch the runtime: the old wrapper starts
+/// runtime/<current>/, which the switch into runtime/active/ moves away, so a launchd
+/// restart in between would find no backend. The switch never runs when the wrapper could
+/// not be installed. Both macOS paths that switch the runtime (the cold start,
+/// `auto_install_daemon`, and the upgrade, `sync_daemon_version`) go through it.
+#[cfg(any(target_os = "macos", test))]
+fn wrapper_then_switch<T>(
+    install_wrapper: impl FnOnce() -> Result<(), String>,
+    switch: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    install_wrapper()?;
+    switch()
+}
 
 /// Deploy the installer's bundled backend into the runtime and make it the one the
 /// daemon starts: on macOS renamed into the fixed runtime/active/, elsewhere
@@ -1996,43 +2023,43 @@ fn auto_install_daemon(app: &tauri::AppHandle) -> Result<(), String> {
     let bundle_base = app.path().resource_dir()
         .map_err(|e| format!("Failed to get resource dir: {}", e))?;
 
-    // Step 1: the wrapper launchd runs, before the runtime changes layout
-    install_daemon_wrapper(&bundle_base, home_path)?;
-
-    // Step 2: Deploy the bundled backend into the runtime (~/.swarm-ai/runtime/active/,
-    // `current` names it). A dev app without a bundled backend uses what dev tooling
-    // deployed.
-    if runtime_deploy::backend_exe_in(&bundle_base.join("python-backend")).is_some() {
-        let root = runtime_deploy::runtime_root().map_err(|e| e.to_string())?;
-        let version = app.config().version.clone().unwrap_or_default();
-        // Unknown (launchctl did not answer) counts as alive: never guess "gone" here
-        let maybe_alive = !matches!(daemon_liveness(&current_uid()), DaemonLiveness::Gone);
-        if maybe_alive && runtime_deploy::current_exe(&root).is_some() {
-            println!("[Tauri] A daemon process may be starting — not deploying under it");
-        } else if runtime_deploy::bundle_needs_deploy(&bundle_base, &root, &version) {
-            deploy_bundled_runtime(app)?;
-        } else {
-            println!("[Tauri] The runtime already has this build (or rejected it) — keeping it");
-            // the first start after an update from before the fixed path: no daemon runs
-            // from the runtime now, so its copy moves into runtime/active/. On failure the
-            // wrapper still starts runtime/<current>/.
-            if runtime_deploy::FIXED_PATH {
-                match runtime_deploy::migrate_to_active(&root) {
-                    Ok(true) => println!("[Tauri] Moved the backend runtime into {:?}", root.join("active")),
-                    Ok(false) => {}
-                    Err(e) => println!("[Tauri] Backend runtime not moved into active/ (still starts from runtime/<current>/): {}", e),
+    // Step 1: the wrapper launchd runs, before the runtime changes layout; Step 2: deploy
+    // the bundled backend into the runtime (~/.swarm-ai/runtime/active/, `current` names
+    // it). A dev app without a bundled backend uses what dev tooling deployed.
+    wrapper_then_switch(|| install_daemon_wrapper(&bundle_base, home_path), || {
+        if runtime_deploy::backend_exe_in(&bundle_base.join("python-backend")).is_some() {
+            let root = runtime_deploy::runtime_root().map_err(|e| e.to_string())?;
+            let version = app.config().version.clone().unwrap_or_default();
+            // Unknown (launchctl did not answer) counts as alive: never guess "gone" here
+            let maybe_alive = !matches!(daemon_liveness(&current_uid()), DaemonLiveness::Gone);
+            if maybe_alive && runtime_deploy::current_exe(&root).is_some() {
+                println!("[Tauri] A daemon process may be starting — not deploying under it");
+            } else if runtime_deploy::bundle_needs_deploy(&bundle_base, &root, &version) {
+                deploy_bundled_runtime(app)?;
+            } else {
+                println!("[Tauri] The runtime already has this build (or rejected it) — keeping it");
+                // the first start after an update from before the fixed path: no daemon runs
+                // from the runtime now, so its copy moves into runtime/active/. On failure the
+                // wrapper still starts runtime/<current>/.
+                if runtime_deploy::FIXED_PATH {
+                    match runtime_deploy::migrate_to_active(&root) {
+                        Ok(true) => println!("[Tauri] Moved the backend runtime into {:?}", root.join("active")),
+                        Ok(false) => {}
+                        Err(e) => println!("[Tauri] Backend runtime not moved into active/ (still starts from runtime/<current>/): {}", e),
+                    }
                 }
             }
+        } else if let Some(exe) = deployed_backend_exe() {
+            println!("[Tauri] No bundled backend — using the deployed one at {:?}", exe);
+        } else {
+            return Err(format!(
+                "The app carries no backend ({:?}) and none is deployed. Install a release \
+                 build, or build and deploy one with ./prod.sh build.",
+                bundle_base.join("python-backend")
+            ));
         }
-    } else if let Some(exe) = deployed_backend_exe() {
-        println!("[Tauri] No bundled backend — using the deployed one at {:?}", exe);
-    } else {
-        return Err(format!(
-            "The app carries no backend ({:?}) and none is deployed. Install a release \
-             build, or build and deploy one with ./prod.sh build.",
-            bundle_base.join("python-backend")
-        ));
-    }
+        Ok(())
+    })?;
 
     // Clear quarantine on the runtime (-r: every file of the onedir bundle)
     if let Ok(root) = runtime_deploy::runtime_root() {
@@ -3296,11 +3323,53 @@ pub fn run() {
         });
 }
 
+// The claim port and the upgrade order, through the functions that decide them.
+#[cfg(test)]
+mod caller_key_port_tests {
+    use super::{person_key_port, DAEMON_PORT, DEV_BACKEND_PORT};
+
+    #[test]
+    fn a_debug_shell_claims_from_the_dev_backend() {
+        assert_eq!(DEV_BACKEND_PORT, 8000);                 // desktop/src/services/tauri.ts dev port
+        assert_eq!(person_key_port(DAEMON_PORT, true), DEV_BACKEND_PORT);
+        assert_eq!(person_key_port(DAEMON_PORT, false), DAEMON_PORT);
+        assert_eq!(person_key_port(18999, false), 18999);   // a release build: the state's port
+    }
+}
+
+#[cfg(test)]
+mod upgrade_order_tests {
+    use super::wrapper_then_switch;
+    use std::cell::RefCell;
+
+    #[test]
+    fn the_wrapper_is_installed_before_the_switch() {
+        let steps = RefCell::new(Vec::new());
+        let out = wrapper_then_switch(
+            || { steps.borrow_mut().push("wrapper"); Ok(()) },
+            || { steps.borrow_mut().push("switch"); Ok(7) },
+        );
+        assert_eq!(out, Ok(7));
+        assert_eq!(*steps.borrow(), vec!["wrapper", "switch"]);
+    }
+
+    #[test]
+    fn no_switch_when_the_wrapper_fails() {
+        let switched = RefCell::new(false);
+        let out: Result<u8, String> = wrapper_then_switch(
+            || Err("no wrapper in the bundle".to_string()),
+            || { *switched.borrow_mut() = true; Ok(1) },
+        );
+        assert_eq!(out, Err("no wrapper in the bundle".to_string()));
+        assert!(!*switched.borrow());
+    }
+}
+
 // Owned-backend shutdown (Windows/Linux): wait for the child's own exit, bounded by
 // CHILD_EXIT_CEILING, and kill only a child that is still running.
 #[cfg(test)]
 mod shutdown_tests {
-    use super::{wait_for_exit, CHILD_EXIT_CEILING};
+    use super::wait_for_exit;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -3358,7 +3427,7 @@ mod shutdown_tests {
         let t = Instant::now();
         super::stop_owned_backend(closed_port(), None, Some(child), "test");
         let took = t.elapsed();
-        assert!(took >= CHILD_EXIT_CEILING && took < CHILD_EXIT_CEILING + Duration::from_secs(3), "{:?}", took);
+        assert!(took >= super::CHILD_EXIT_CEILING && took < super::CHILD_EXIT_CEILING + Duration::from_secs(3), "{:?}", took);
         // Killed and reaped: the pid no longer names a process (no zombie either).
         assert!(!std::path::Path::new(&format!("/proc/{}", pid)).exists(), "PID {} still present", pid);
     }

@@ -211,8 +211,6 @@ hiddenimports += collect_submodules('starlette')
 hiddenimports += collect_submodules('pydantic')
 hiddenimports += collect_submodules('pydantic_settings')
 hiddenimports += collect_submodules('anyio')
-hiddenimports += collect_submodules('slowapi')
-hiddenimports += collect_submodules('limits')  # slowapi dependency — imports redis/memcached at class level
 hiddenimports += collect_submodules('claude_agent_sdk')
 # boto3/botocore: only include the services we actually use.
 # collect_submodules('botocore') pulls ALL 424 AWS services into PyInstaller's
@@ -274,7 +272,6 @@ datas += collect_data_files('claude_agent_sdk')
 datas += collect_data_files('certifi')
 datas += collect_data_files('sqlite_vec')  # vec0.dylib native extension for vector search
 datas += collect_data_files('awscrt')  # AWS CRT native libraries (.dylib/.so)
-datas += collect_data_files('limits')  # Lua scripts for redis rate limiting (loaded at import time)
 for _m in SKILL_PY_DEPS:  # e.g. python-pptx's default template, markitdown's resources
     datas += collect_data_files(_m)
 # botocore: include ALL data files (JSON service models loaded at runtime via botocore.loaders).
@@ -372,9 +369,6 @@ a = Analysis(
         # Database
         'aiosqlite',
         'sqlite3',
-        # Rate limiting
-        'slowapi',
-        'slowapi.errors',
         # HTTP/SSL
         'ssl',
         'certifi',

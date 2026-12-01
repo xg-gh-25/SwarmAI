@@ -60,8 +60,10 @@ start_states:
 ```
 
 A SwarmAI backend refuses a write that carries no caller credential; the replay sandbox
-supplies one, so a setup line or spec needs no header: `curl` reads it from the sandbox
-home's `.curlrc` and Playwright sends it on every request.
+supplies one, so a setup line or spec needs no header: a `curl` setup line to the
+sandbox's own `{port.<service>}` on 127.0.0.1, localhost or [::1] gets it from a header
+file (not with `-L`, a proxy or an option the sandbox does not know, and never for
+another host), and Playwright sends it on every request.
 
 ### Which changes replay which walks: `ignore` and `owns` (schema 2)
 

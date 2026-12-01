@@ -204,8 +204,10 @@ locale: en-US
 
 Placeholders: `{port.<service>}` (a free port per service), `{sandbox}`, `{checkout}`. All
 commands are argv lists, never shell strings. A SwarmAI backend refuses a write without a
-caller credential, so the sandbox makes one random key per replay and supplies it: `curl`
-reads it from `<sandbox>/home/.curlrc` (the `home` setup line above needs no header),
+caller credential, so the sandbox makes one random key per replay and supplies it: a `curl`
+argv bound for the sandbox's own loopback ports gets `-H @<sandbox>/caller-key.header`
+(`sandbox.curl_with_key`: never with `-L`, a proxy, an option it does not know or a URL
+elsewhere, so the key reaches no other host; the `home` setup line above needs no header),
 Playwright sends it on every request (`extraHTTPHeaders`, read from
 `FEATURE_MAP_PERSON_KEY` when the config loads), and the sandbox's own backend accepts it as
 the person (`core.resource_monitor.replay_person_key`). The writing standard for features and specs

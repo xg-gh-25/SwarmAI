@@ -6,8 +6,8 @@
  *
  * Two calls return a refusal as a VALUE instead of throwing, because the UI shows the
  * server's reason in place and must never retry by itself:
- *   - `send`: 403 (caller is not the desktop UI) / 409 (target_changed, redacted,
- *     not_open, ...), whose body is `{detail: SendRefusalOut}`;
+ *   - `send`: 403 (the caller is not the person; body `{detail: <sentence>, code}`) /
+ *     409 (target_changed, redacted, not_open, ...), whose body is `{detail: SendRefusalOut}`;
  *   - `addSource`: 400 whoami_failed (with the source's `fix`), 409 already_added, 422,
  *     503 secret_store_unavailable, whose body is `{detail: SourceRefusalOut}`.
  * The shared axios interceptor would flatten FastAPI's `{detail: {...}}` body (the
@@ -272,8 +272,8 @@ export interface FeedsOut {
  *  reason (`target_changed`, `redacted`, `not_open`, `cannot_send`, `source_removed`,
  *  `forbidden` for a 403); `message` its text for the person; `spans` the [start, end)
  *  code-point ranges of the draft redaction would change (only for `redacted`);
- *  `target` the fresh target (only for `target_changed`); `reason` which caller check
- *  refused (403). */
+ *  `target` the fresh target (only for `target_changed`); `reason` the code of the caller
+ *  check that refused (403: `not_the_person`, `caller_refused`). */
 export interface SendRefusal {
   status: number;
   code: string;
@@ -324,18 +324,22 @@ function detailOf(body: unknown): Record<string, unknown> {
   return detail && typeof detail === 'object' && !Array.isArray(detail) ? (detail as Record<string, unknown>) : {};
 }
 
-/** Read a 403/409 body of a sending route: `{detail: SendRefusalOut}`. Malformed spans
- *  are dropped, never trusted. */
+/** Read a 409 body of a sending route (`{detail: SendRefusalOut}`), or the 403 of a caller
+ *  the route refused (`{detail: <sentence>, code: 'not_the_person' | 'caller_refused'}`,
+ *  backend middleware/error_handler.caller_refused_handler): its sentence is the message
+ *  and its code the `reason`. Malformed spans are dropped, never trusted. */
 export function parseSendRefusal(status: number, body: unknown): SendRefusal {
   const d = detailOf(body);
   const target = d.target && typeof d.target === 'object' ? (d.target as TargetOut) : null;
+  const callerCode = status === 403 && body && typeof body === 'object'
+    ? str((body as Record<string, unknown>).code) : '';
   return {
     status,
     code: str(d.code) || (status === 403 ? 'forbidden' : 'conflict'),
     message: str(d.message),
     spans: spansOf(d.spans),
     ...(target ? { target } : {}),
-    ...(str(d.reason) ? { reason: str(d.reason) } : {}),
+    ...(callerCode ? { reason: callerCode } : {}),
   };
 }
 

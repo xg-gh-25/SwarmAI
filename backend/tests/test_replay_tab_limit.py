@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from core.feature_map.sandbox import REPLAY_MAX_TABS, allowed_env, make_env_files
+from core.feature_map.sandbox import REPLAY_MAX_TABS, allowed_env, header_file, make_env_files
 from core.resource_monitor import ResourceMonitor, SystemMemory, replay_max_tabs
 
 _REPLAY_KEYS = ("FEATURE_MAP_SANDBOX", "FEATURE_MAP_MAX_TABS", "HOME", "SWARM_DATA_DIR")
@@ -189,9 +189,9 @@ _KEY = "Sandbox_Person-Key" + "0123456789" + "a" * 15   # 43 characters: every c
 
 def test_the_launcher_writes_a_key_of_every_character_class(tmp_path):
     """The key the launcher makes is drawn from the whole alphabet: one with capitals,
-    digits, ``_`` and ``-`` reaches home/.curlrc whole."""
+    digits, ``_`` and ``-`` reaches the header file whole."""
     make_env_files(tmp_path, _KEY)
-    assert (tmp_path / "home" / ".curlrc").read_text() == f'header = "X-Swarm-Caller-Key: {_KEY}"\n'
+    assert header_file(tmp_path).read_text() == f"X-Swarm-Caller-Key: {_KEY}\n"
 
 
 def test_the_launcher_hands_the_person_key_after_the_target_env(sandbox):

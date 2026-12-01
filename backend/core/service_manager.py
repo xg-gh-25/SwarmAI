@@ -13,6 +13,12 @@ Design:
   lsof scanning; a second backend on the same data dir starts no service and neither
   writes nor removes the port file
 - Services receive SIGTERM on shutdown (graceful) with a 5s fallback to SIGKILL
+- Each started process gets a caller key of its own in ``SWARM_CALLER_KEY`` (the daemon
+  refuses a write without one, ``middleware/caller_identity.py``): a fresh
+  ``job:service:<name>`` key (``caller_identity.issue_job``; a service is unattended user
+  automation, so it has a job's limits), set after the service.json env so it cannot be
+  chosen there, in the environment only (never the command line), revoked when that
+  process is stopped, found exited, fails to start or is started again
 - Health monitor runs every 30s, only restarts if restart_policy == "always"
 - All failures are non-fatal — a broken service never blocks the backend
 
@@ -34,6 +40,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from core import caller_identity
 from jobs.paths import PORT_FILE
 
 logger = logging.getLogger(__name__)
@@ -58,7 +65,7 @@ class ManagedService:
 
     __slots__ = (
         "name", "command", "cwd", "env", "restart_policy",
-        "process", "pgid", "crash_count", "last_start_time", "enabled",
+        "process", "pgid", "crash_count", "last_start_time", "enabled", "caller_key",
     )
 
     def __init__(
@@ -80,6 +87,7 @@ class ManagedService:
         self.pgid: Optional[int] = None  # Process group ID for tree-kill
         self.crash_count = 0
         self.last_start_time: float = 0
+        self.caller_key: Optional[str] = None  # this process's SWARM_CALLER_KEY
 
     @property
     def is_running(self) -> bool:
@@ -290,16 +298,20 @@ class ServiceManager:
             )
             return False
 
+        self._revoke_key(svc)  # a key of a previous process of this service
         try:
             log_dir = Path(svc.cwd) / "logs"
             log_dir.mkdir(parents=True, exist_ok=True)
             stdout_log = open(log_dir / "managed-stdout.log", "a")
             stderr_log = open(log_dir / "managed-stderr.log", "a")
 
+            env = dict(svc.env if svc.env is not None else os.environ)
+            svc.caller_key = caller_identity.issue_job(f"service:{svc.name}")
+            env[caller_identity.ENV] = svc.caller_key
             svc.process = subprocess.Popen(
                 svc.command,
                 cwd=svc.cwd,
-                env=svc.env,
+                env=env,
                 stdout=stdout_log,
                 stderr=stderr_log,
                 # Start in new process group so SIGTERM doesn't propagate
@@ -318,12 +330,22 @@ class ServiceManager:
 
         except Exception as exc:
             logger.error("Failed to start service %s: %s", svc.name, exc)
+            self._revoke_key(svc)
             svc.crash_count += 1
             return False
 
+    @staticmethod
+    def _revoke_key(svc: ManagedService) -> None:
+        """The caller key of *svc*'s last process stops being valid."""
+        if svc.caller_key:
+            caller_identity.revoke(svc.caller_key)
+            svc.caller_key = None
+
     def _stop_service(self, svc: ManagedService) -> None:
-        """Stop a service with SIGTERM to process group, fallback to SIGKILL."""
+        """Stop a service with SIGTERM to process group, fallback to SIGKILL; its caller
+        key is revoked either way."""
         if not svc.process or not svc.is_running:
+            self._revoke_key(svc)
             return
 
         pid = svc.process.pid
@@ -360,6 +382,7 @@ class ServiceManager:
             logger.error("Error stopping service %s: %s", svc.name, exc)
         finally:
             svc.process = None
+            self._revoke_key(svc)
 
     # ------------------------------------------------------------------
     # Health monitor
@@ -374,6 +397,8 @@ class ServiceManager:
                 return
 
             for svc in self._services:
+                if svc.process is not None and not svc.is_running:
+                    self._revoke_key(svc)  # its process has ended, whatever the policy
                 if not svc.enabled or svc.restart_policy != "always":
                     continue
 

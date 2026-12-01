@@ -18,14 +18,10 @@ dependencies = [
     "claude-agent-sdk==0.2.168",
     # SQLite
     "aiosqlite>=0.20.0",
-    # Authentication
-    "PyJWT>=2.8.0",
     # the Host's Hive CA and an SSH machine's own key (hive/ssh_identity); present transitively
     # before, listed so the image's install never loses it
     "cryptography>=42.0.0",
     "bcrypt>=4.0.0",
-    # Rate limiting
-    "slowapi>=0.1.9",
     # AWS SDK (credential validation via STS, credential chain probing)
     # >=1.44.7: CreateAgentRuntime's platformVersion, allowedPorts, resourceConfigurations
     # (the elastic Hive's size, hive/agentcore_provisioner)

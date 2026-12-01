@@ -170,17 +170,13 @@ def _body(text: str, fn: str) -> str:
     return m.group(0)
 
 
-def test_app_copies_the_wrapper_before_it_switches():
-    """Both macOS paths that switch the runtime (the cold start and the upgrade) copy the
-    new wrapper first: the old wrapper starts runtime/<current>/, which the switch into
-    runtime/active/ moves away. And the upgrade never swaps under a daemon it cannot see
-    exit, whatever the version: every switch replaces the files at the running path."""
+def test_the_upgrade_never_swaps_under_a_daemon_it_cannot_see_exit():
+    """The upgrade never swaps under a daemon it cannot see exit, whatever the version:
+    every switch replaces the files at the running path. (That both macOS paths install
+    the new wrapper before they switch the runtime is tested by running the order:
+    lib.rs ``upgrade_order_tests``, through ``wrapper_then_switch``.)"""
     lib = (ROOT / "desktop" / "src-tauri" / "src" / "lib.rs").read_text()
-    cold = _body(lib, "auto_install_daemon")
-    assert cold.index("install_daemon_wrapper(") < cold.index("deploy_bundled_runtime(")
-    assert cold.index("install_daemon_wrapper(") < cold.index("migrate_to_active(")
     up = _body(lib, "sync_daemon_version")
-    assert up.index("install_daemon_wrapper(") < up.index("deploy_bundled_runtime(")
     assert "let replaces_running = runtime_deploy::FIXED_PATH || same_version;" in up
     assert "if replaces_running && daemon_pid.is_none()" in up
     assert "if !reaped && replaces_running" in up

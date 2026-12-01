@@ -21,7 +21,8 @@ Caller kinds:
   ``restricted``: the middleware refuses it the owner's Swarm Out, Hive and AWS-account
   routes.
 - ``job:<id>`` — one key per job run, in the job's environment (``jobs/executor.py``),
-  revoked when the run ends.
+  revoked when the run ends; and ``job:service:<name>`` for each process of a managed
+  service (``core/service_manager.py``), revoked when that process ends.
 - ``hive`` — the Host's dispatch credential on a Hive (the Basic user HiveAuth verified,
   ``middleware/hive_auth.py``); a person's Hive web login is ``person``. On a Hive the Host
   speaks for the person (:func:`speaks_for_person`): it forwards only what its own

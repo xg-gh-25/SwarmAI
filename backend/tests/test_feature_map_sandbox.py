@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from core.feature_map import files
-from core.feature_map.sandbox import Sandbox, SandboxError
+from core.feature_map.sandbox import Sandbox, SandboxError, header_file
 from tests.feature_map_fixtures import git
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
@@ -337,7 +337,8 @@ def test_a_state_name_that_is_not_a_folder_name_is_refused(tmp_path):
 def test_the_sandbox_supplies_its_own_person_key(tmp_path, monkeypatch):
     """A SwarmAI backend refuses a write without a caller key: the sandbox makes one
     random key, hands it to every process after the target's env (a target cannot
-    override it, the caller's own key never leaks in) and to curl through home/.curlrc."""
+    override it, the caller's own key never leaks in) and to its own curl setup lines through
+    a header file (tests/test_sandbox_curl_key.py), never a .curlrc that every curl reads."""
     import stat as _stat
     monkeypatch.setenv("SWARM_CALLER_KEY", "the-callers-own-agent-key-0123456789")
     keep = _free()
@@ -351,13 +352,14 @@ env: {{FEATURE_MAP_PERSON_KEY: "target-chosen-key-0123456789", SWARM_CALLER_KEY:
     with Sandbox(root) as sb:
         key = sb.person_key
         assert key and len(key) >= 40
-        curlrc = sb.dir / "home" / ".curlrc"
-        assert curlrc.read_text() == f'header = "X-Swarm-Caller-Key: {key}"\n'
-        assert _stat.S_IMODE(curlrc.stat().st_mode) == 0o644
+        assert not (sb.dir / "home" / ".curlrc").exists()
+        hdr = header_file(sb.dir)
+        assert hdr.read_text() == f"X-Swarm-Caller-Key: {key}\n"
+        assert _stat.S_IMODE(hdr.stat().st_mode) == 0o644        # the replay user reads it
         sb.start(fmap, fmap.targets["web"])
         env = json.loads(dump.read_text())["env"]
         assert env["FEATURE_MAP_PERSON_KEY"] == key and env["SWARM_CALLER_KEY"] == key
-        assert Path(env["HOME"]) == sb.dir / "home"     # where curl finds the .curlrc
+        assert Path(env["HOME"]) == sb.dir / "home"
     with Sandbox(root) as other:
         assert other.person_key != key                   # one key per sandbox
 
@@ -365,7 +367,8 @@ env: {{FEATURE_MAP_PERSON_KEY: "target-chosen-key-0123456789", SWARM_CALLER_KEY:
 def test_make_env_files_refuses_what_is_not_a_key(tmp_path):
     from core.feature_map.sandbox import make_env_files
     with pytest.raises(ValueError):
-        make_env_files(tmp_path, 'x" \nheader = "Other: 1')
-    assert not (tmp_path / "home" / ".curlrc").exists()
-    make_env_files(tmp_path)                             # no key: no .curlrc
+        make_env_files(tmp_path, 'x\nOther: 1')
+    assert not header_file(tmp_path).exists()
+    make_env_files(tmp_path)                             # no key: no header file
+    assert not header_file(tmp_path).exists()
     assert not (tmp_path / "home" / ".curlrc").exists()
