@@ -2457,11 +2457,13 @@ def cancel_refresh() -> None:
 
 #: the wake pass started after the last refresh (core/swarm_out_wake), while it runs
 _WAKE: Optional[asyncio.Task] = None
+#: the ship ledger pass in flight (core/ship_ledger.refresh_bound), one at a time
+_SHIP: Optional[asyncio.Task] = None
 
 
 async def run_refresh_loop() -> None:
-    """Refresh the runs every REFRESH_EVERY_S while this Host has dispatched anything.
-    Never raises."""
+    """Refresh the runs every REFRESH_EVERY_S while this Host has dispatched anything,
+    and, each pass, the bound repos' ship ledgers (core/ship_ledger). Never raises."""
     while True:
         try:
             if await asyncio.to_thread(lambda: _log_path().exists()):
@@ -2477,6 +2479,13 @@ async def run_refresh_loop() -> None:
         if _WAKE is None or _WAKE.done():
             from core import swarm_out_wake
             _WAKE = asyncio.create_task(swarm_out_wake.wake_sessions(), name="swarm-out-wake")
+        # each bound repo's ship ledger (core/ship_ledger): its landings and their owners,
+        # read from the reflog whether or not anything was dispatched; in a task of its
+        # own on its own pool, one pass at a time, so a long first read never holds this loop
+        global _SHIP
+        if _SHIP is None or _SHIP.done():
+            from core import ship_ledger
+            _SHIP = asyncio.create_task(ship_ledger.refresh_bound(), name="ship-ledger")
         # the children of a Swarm Run that has ended go with it (core/swarm_run_conductor)
         try:
             from core import swarm_run_conductor

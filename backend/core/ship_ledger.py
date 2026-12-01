@@ -1,0 +1,837 @@
+"""ship_ledger — the landings on a repository's branch, and who owns each (design
+docs/design/2026-12-01-ship-loop.md §3, §4.1, §4.5, §5.3).
+
+A **landing** is one forward move of the branch on this machine: one reflog entry whose
+old value is an ancestor of its new one. Its commits are ``git rev-list --first-parent
+onto..new`` (a merge commit is one commit of its landing; what it merged in is not). Its
+**owner** is read from what git already holds, first match wins:
+
+1. the ``swarm-land`` stamp in the reflog message (``core/session_landings.stamp``,
+   parsed by its ``_STAMP``) with a real session key; ``session=none`` does not match;
+2. a ``Hive-Dispatch: <id>`` trailer on the landing's commits (``core/hive_return``) →
+   the session that answers for that dispatch (``swarm_out._log_row_of`` +
+   ``swarm_run.owner_of``);
+3. an ``Agent-Run: <id>`` trailer (``core/run_protocol/landing.run_trailer``) → that
+   pipeline run's owner session (``swarm_run.lead``);
+4. ``swarm-commit session=<key>`` in the reflog message: a commit made under
+   ``session_landings.commit_action``'s ``GIT_REFLOG_ACTION``. The reader is ready; no
+   session sets it yet (the session_landings module doc says why), so a direct commit
+   is an outside landing today;
+5. otherwise ``outside`` (a merge the person made, a terminal commit).
+
+``owner`` is ``{"kind": "session"|"dispatch"|"run"|"outside", "id": str|None,
+"session": str|None}``. A trailer is text any commit author writes (a pulled commit can carry a copied
+``Hive-Dispatch`` line), so 2 and 3 count only on a move this machine's landing code
+made for that same id: its reflog message starts ``swarm-land hive/<id> `` (return-land)
+or ``swarm-land run/<id> `` (a pipeline run's landing). A pull, a merge or a commit
+carrying such a trailer is outside.
+
+``session`` is always the 12-hex session key
+(``core.app_session_id.session_key``), the one form a stamp carries; ``id`` is the
+session key, the dispatch id or the run id (None for outside). A dispatch or run whose
+owner cannot be read keeps its kind with ``session`` None.
+
+**The ledger** is one JSON file per repository, ``state/ship/<repo-key>.json`` under the
+app data dir; the key is the repository's normalized ``origin`` URL (``repo_key``). It
+belongs to one checkout (``repo``): a write through another checkout of the same origin
+is refused, and ``bound_repos`` keeps the first one it meets. The
+daemon is its only writer: every write is a read-modify-write under a per-repo lock (a
+thread lock and an flock on the sibling ``.lock`` file, which ``os.replace`` never swaps)
+and lands with temp file + rename. A file that cannot be read is renamed
+``<name>.corrupt-<ts>`` (never deleted) and the ledger is rebuilt from the reflog; a file
+of a NEWER schema version is left alone and refused. Landing states are ``STATES``.
+
+``refresh`` reads local refs only (no fetch, no network): the branch's reflog (the raw
+lines of the files backend, which name each entry's old id exactly; ``git reflog show``
+chained for reftable), resolves only the entries after the ledger's cursor, never changes
+a recorded landing's owner or commits, and marks a landing ``pushed`` when
+``refs/remotes/origin/<branch>`` contains it. The Swarm Out refresh loop calls
+``refresh_bound`` each pass: every bound main checkout's binding branch, on the
+``ship_ledger`` executor pool (never the event loop or the default pool); it never raises.
+
+Public (parts C and D of the design build on these; the shapes are the contract):
+
+- ``read_landings(repo, branch) -> list[Landing]``
+- ``refresh(repo, branch) -> Ledger``; ``load(repo) -> Ledger``; ``ledger_path(repo)``
+- ``record_push(repo, sha, at, branch=None)``, ``record_ci(repo, sha, runs, state,
+  branch=None)`` (``branch``: only that branch's landings),
+  ``set_state(repo, landing_id, state, why)``, ``hold(repo, landing_id, why)``,
+  ``release_hold(repo, landing_id)`` — each returns the written Ledger;
+  ``count(repo, landing_id, kind, add=1) -> int``
+- ``landings_in_range(ledger, last_green_sha, red_sha)``,
+  ``owners_of_range(ledger, last_green_sha, red_sha) -> list[owner]``,
+  ``steward_for(ledger, red_range_owners, live_sessions) -> str|None``
+- ``repo_key(repo)``, ``state_dir()``, ``bound_repos()``, ``refresh_all()``,
+  ``refresh_bound()``; ``STATES``, ``CI_STATES``, ``COUNT_KINDS``, ``OWNER_KINDS``,
+  ``SCHEMA_VERSION``, ``LedgerError``
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import subprocess
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterable, Iterator, Optional, TypedDict
+
+logger = logging.getLogger(__name__)
+
+SCHEMA_VERSION = 1
+#: a landing's states (design §4.2 / §5.2); the one list every writer checks against
+STATES = ("landed", "pushed", "shipped", "red", "infra", "held")
+#: a CI result's states as ``record_ci`` takes them (design §4.2's conclusions table)
+CI_STATES = ("wait", "shipped", "superseded", "red", "infra")
+COUNT_KINDS = ("fix", "rerun")
+OWNER_KINDS = ("session", "dispatch", "run", "outside")
+
+GIT_TIMEOUT_S = 30.0
+LOCK_TIMEOUT_S = 30.0
+#: a refresh slower than this is logged (it runs on its own pool every pass)
+SLOW_MS = 500
+MAX_REFLOG_CHARS = 300
+MAX_WHY_CHARS = 2000
+
+_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_ZERO = re.compile(r"0+")
+_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
+_KEY = re.compile(r"[0-9a-f]{12}")
+#: a raw reflog line's head (before the TAB): old new ident timestamp tz
+_RAW = re.compile(r"([0-9a-f]{40,64}) ([0-9a-f]{40,64}) .* (\d+) [+-]\d{4}")
+_GIT_ENV = {"GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"}
+_DROP_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+             "GIT_OBJECT_DIRECTORY", "GIT_REFLOG_ACTION")
+_LOG_FORMAT = ("%H%x1f%P%x1f%(trailers:key=Hive-Dispatch,valueonly,separator=%x2C)"
+               "%x1f%(trailers:key=Agent-Run,valueonly,separator=%x2C)%x1e")
+
+
+class LedgerError(Exception):
+    """The ledger or the repository could not be read or written; the message is safe
+    to show."""
+
+
+class Owner(TypedDict):
+    kind: str            # OWNER_KINDS
+    id: Optional[str]    # session key, dispatch id or run id; None for outside
+    session: Optional[str]   # 12-hex session key, or None
+
+
+class Landing(TypedDict, total=False):
+    id: str              # "l_" + 16 hex, stable across refreshes
+    branch: str
+    onto: str            # the branch before the move
+    new: str             # the branch after it
+    shas: list           # first-parent commits onto..new, oldest first
+    owner: Owner
+    at: int              # the reflog entry's time (unix seconds)
+    reflog: str          # the reflog message (capped)
+    # the ledger's own fields (refresh adds them; read_landings does not)
+    state: str           # STATES
+    why: Optional[str]
+    on_remote: bool      # refs/remotes/origin/<branch> was seen to contain ``new``
+    pushes: list         # [{"sha", "at"}]: the record_push calls that carried it
+    ci: list             # [{"sha", "state"}]: the record_ci results on shas containing it
+    counts: dict         # {"fix": int, "rerun": int}
+    hold: Optional[dict]     # {"why", "at", "from"} while held
+    history: list        # [{"at", "state", "why"}]
+
+
+# ── git ─────────────────────────────────────────────────────────────────────
+
+def _git(repo: Path, *args: str, ok=(0,), input_text: Optional[str] = None) -> "tuple[int, str]":
+    env = {k: v for k, v in os.environ.items()
+           if k not in _DROP_ENV and not k.startswith("GIT_CONFIG")}
+    env.update(_GIT_ENV)
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "-c", "core.quotepath=off", *args],
+                           capture_output=True, timeout=GIT_TIMEOUT_S, env=env,
+                           input=input_text.encode() if input_text is not None else None,
+                           stdin=None if input_text is not None else subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise LedgerError(f"git {args[0]} timed out in {repo.name}") from None
+    except OSError as e:
+        raise LedgerError(f"git could not run in {repo.name} ({type(e).__name__})") from None
+    if r.returncode not in ok:
+        raise LedgerError(f"git {args[0]} failed in {repo.name} ({r.returncode})")
+    return r.returncode, r.stdout.decode("utf-8", "replace")
+
+
+def _check_branch(branch: str) -> str:
+    if (not isinstance(branch, str) or not _BRANCH.fullmatch(branch) or ".." in branch
+            or "//" in branch or branch.endswith((".lock", "/", "."))):
+        raise LedgerError(f"not a branch name: {str(branch)[:80]!r}")
+    return branch
+
+
+def _real(repo: "str | Path") -> Path:
+    return Path(os.path.realpath(str(repo)))
+
+
+def _exists(repo: Path, sha: str) -> bool:
+    return _git(repo, "cat-file", "-e", f"{sha}^{{commit}}", ok=(0, 1, 128))[0] == 0
+
+
+# ── the reflog ──────────────────────────────────────────────────────────────
+
+def _entries(repo: Path, branch: str) -> "list[tuple[str, str, int, str]]":
+    """The branch's reflog, oldest first: (old, new, at, message). The raw lines of the
+    files backend name each entry's old id; under reftable the old id is the entry
+    before's new one (an expired entry can make that one wrong; reftable has no raw
+    lines to read instead)."""
+    ref = f"refs/heads/{branch}"
+    if _git(repo, "reflog", "exists", ref, ok=(0, 1))[0] != 0:
+        return []
+    raw = _git(repo, "rev-parse", "--git-path", f"logs/{ref}")[1].strip()
+    path = Path(raw) if os.path.isabs(raw) else repo / raw
+    if path.is_file():
+        out = []
+        for line in path.read_text("utf-8", "replace").splitlines():
+            head, _tab, msg = line.partition("\t")
+            m = _RAW.fullmatch(head)
+            if m:
+                out.append((m.group(1), m.group(2), int(m.group(3)), msg))
+        return out
+    text = _git(repo, "reflog", "show", "--date=unix", "--format=%H%x00%gs%x00%gd", ref, "--")[1]
+    rows = []
+    for line in text.splitlines():
+        parts = line.split("\0")
+        if len(parts) != 3 or not _SHA.fullmatch(parts[0]):
+            continue
+        at = re.search(r"@\{(\d+)\}$", parts[2])
+        rows.append((parts[0], int(at.group(1)) if at else 0, parts[1]))
+    rows.reverse()
+    zero = "0" * 40
+    return [(rows[i - 1][0] if i else zero, new, at, msg) for i, (new, at, msg) in enumerate(rows)]
+
+
+def _commits(repo: Path, old: str, new: str) -> "Optional[list[tuple[str, str, list, list]]]":
+    """The first-parent commits of a forward move old→new, newest first, as (sha, first
+    parent, Hive-Dispatch values, Agent-Run values); None when the move is not forward
+    (backwards, a rewrite, no move) or its commits are gone."""
+    if old == new or _ZERO.fullmatch(old) or not _SHA.fullmatch(old) or not _SHA.fullmatch(new):
+        return None
+    rc, out = _git(repo, "log", "--first-parent", f"--format={_LOG_FORMAT}", f"{old}..{new}", "--",
+                   ok=(0, 128))
+    if rc != 0:
+        if not (_exists(repo, old) and _exists(repo, new)):
+            return None          # pruned: nothing to attribute
+        raise LedgerError(f"git log failed in {repo.name}")
+    recs = []
+    for rec in out.split("\x1e"):
+        fields = rec.strip("\n").split("\x1f")
+        if len(fields) != 4 or not _SHA.fullmatch(fields[0]):
+            continue
+        split = lambda v: [x.strip() for x in v.split(",") if x.strip()]  # noqa: E731
+        parent = (fields[1].split() or [""])[0]
+        recs.append((fields[0], parent, split(fields[2]), split(fields[3])))
+    if not recs:
+        return None              # new is an ancestor of old: a move backwards
+    if recs[-1][1] != old and _git(repo, "merge-base", "--is-ancestor", old, new,
+                                   ok=(0, 1))[0] != 0:
+        return None              # a rewrite: old is not in new's history
+    return recs
+
+
+def _session_owner(key: str) -> Owner:
+    return {"kind": "session", "id": key, "session": key}
+
+
+def _key_of(session_id: Any) -> Optional[str]:
+    from core.app_session_id import session_key, valid_app_session_id
+    return session_key(session_id) if valid_app_session_id(session_id) else None
+
+
+def _dispatch_session(dispatch_id: str) -> Optional[str]:
+    from core import swarm_out, swarm_run
+    try:
+        row = swarm_out._log_row_of(dispatch_id)
+    except Exception as e:  # noqa: BLE001 — no such row: the dispatch answers for nobody
+        logger.debug("ship_ledger: dispatch %s unreadable (%s)", dispatch_id, type(e).__name__)
+        return None
+    return _key_of(swarm_run.owner_of(row))
+
+
+def _run_session(run_id: str) -> Optional[str]:
+    from core import swarm_run
+    try:
+        found = swarm_run.lead(run_id)
+    except Exception as e:  # noqa: BLE001 — an unreadable run answers for nobody
+        logger.debug("ship_ledger: run %s unreadable (%s)", run_id, type(e).__name__)
+        return None
+    return _key_of(found.owner) if found is not None else None
+
+
+def _owner(message: str, commits: "list[tuple[str, str, list, list]]") -> Owner:
+    """The landing's owner (the module doc's order; first match wins). *commits* newest
+    first: the newest commit naming a dispatch or run is the one that counts."""
+    from core.session_landings import _COMMIT, _STAMP
+    from core.swarm_out_results import DISPATCH_ID_RE
+    from core.swarm_run import RUN_ID_RE
+    m = _STAMP.match(message)
+    if m:
+        return _session_owner(m.group(2))
+    # a trailer counts only on the move this machine's landing code made for its id
+    for _sha, _p, dispatches, _runs in commits:
+        for did in dispatches:
+            if DISPATCH_ID_RE.fullmatch(did) and message.startswith(f"swarm-land hive/{did} "):
+                return {"kind": "dispatch", "id": did, "session": _dispatch_session(did)}
+    for _sha, _p, _d, runs in commits:
+        for rid in runs:
+            if RUN_ID_RE.fullmatch(rid) and message.startswith(f"swarm-land run/{rid} "):
+                return {"kind": "run", "id": rid, "session": _run_session(rid)}
+    m = _COMMIT.match(message)
+    if m:
+        return _session_owner(m.group(1))
+    return {"kind": "outside", "id": None, "session": None}
+
+
+def _landing_id(branch: str, old: str, new: str, at: int, message: str) -> str:
+    """Stable across refreshes (a reflog selector shifts as entries are added), one per
+    entry: a reset away and back again within one second is two entries."""
+    raw = f"{branch}\0{old}\0{new}\0{at}\0{message}".encode("utf-8", "replace")
+    return "l_" + hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _landing(repo: Path, branch: str, entry: "tuple[str, str, int, str]") -> Optional[Landing]:
+    old, new, at, msg = entry
+    commits = _commits(repo, old, new)
+    if commits is None:
+        return None
+    return {"id": _landing_id(branch, old, new, at, msg), "branch": branch, "onto": old, "new": new,
+            "shas": [c[0] for c in reversed(commits)], "owner": _owner(msg, commits),
+            "at": at, "reflog": msg[:MAX_REFLOG_CHARS]}
+
+
+def read_landings(repo: "str | Path", branch: str) -> "list[Landing]":
+    """Every landing on *branch* its reflog still holds, oldest first:
+    ``{id, branch, onto, new, shas, owner, at, reflog}``. Local git reads only."""
+    repo = _real(repo)
+    _check_branch(branch)
+    out = []
+    for entry in _entries(repo, branch):
+        lg = _landing(repo, branch, entry)
+        if lg is not None:
+            out.append(lg)
+    return out
+
+
+# ── the ledger file ─────────────────────────────────────────────────────────
+
+def state_dir() -> Path:
+    from config import get_app_data_dir
+    d = Path(get_app_data_dir()) / "state" / "ship"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def repo_key(repo: "str | Path") -> str:
+    """The file name of *repo*'s ledger: its ``origin`` URL normalized as Hive repos are
+    (core/task_repos: host lowercased, ``.git`` and the https / ssh spelling dropped) as a
+    slug plus 8 hex of it; with no usable origin, ``local-<dir>-<8 hex of its real path>``."""
+    from core import task_repos
+    real = _real(repo)
+    rc, url = _git(real, "config", "--get", "remote.origin.url", ok=(0, 1))
+    canon = None
+    if rc == 0 and url.strip():
+        try:
+            host, segs = task_repos._split(task_repos._origin_key(url.strip()))
+            canon = "/".join([host, *segs])
+        except task_repos.TaskRepoError:
+            canon = None
+    if canon:
+        slug = re.sub(r"[^A-Za-z0-9._-]+", "-", canon.replace("/", "-"))[:80]
+        return f"{slug}-{hashlib.sha256(canon.encode()).hexdigest()[:8]}"
+    base = re.sub(r"[^A-Za-z0-9._-]+", "-", real.name).strip(".-")[:40] or "repo"
+    return f"local-{base}-{hashlib.sha256(str(real).encode()).hexdigest()[:8]}"
+
+
+def ledger_path(repo: "str | Path") -> Path:
+    return state_dir() / f"{repo_key(repo)}.json"
+
+
+def _empty(repo: Path) -> dict:
+    return {"version": SCHEMA_VERSION, "repo": str(repo), "key": repo_key(repo),
+            "cursors": {}, "landings": [], "pushes": [], "ci": {}, "updated_at": None}
+
+
+class _Unreadable(Exception):
+    pass
+
+
+def _parse(path: Path) -> Optional[dict]:
+    """The ledger at *path*; None when there is none. ``_Unreadable`` when it is not a
+    ledger; LedgerError when it is one of a newer schema (never touched)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as e:
+        raise _Unreadable(type(e).__name__) from None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise _Unreadable("not JSON") from None
+    if not isinstance(data, dict) or not isinstance(data.get("version"), int):
+        raise _Unreadable("not a ledger")
+    if data["version"] > SCHEMA_VERSION:
+        raise LedgerError(f"{path.name} is ledger version {data['version']}, newer than "
+                          f"{SCHEMA_VERSION}: left as it is")
+    if (data["version"] < 1 or not isinstance(data.get("landings"), list)
+            or not all(isinstance(lg, dict) and isinstance(lg.get("id"), str)
+                       for lg in data["landings"])
+            or not isinstance(data.get("cursors"), dict) or not isinstance(data.get("ci"), dict)
+            or not isinstance(data.get("pushes"), list)):
+        raise _Unreadable("not a ledger")
+    return data
+
+
+def load(repo: "str | Path") -> dict:
+    """The ledger of *repo* as written (no lock: every write is one rename). An absent or
+    unreadable file reads as an empty ledger; the next write sets an unreadable one aside."""
+    real = _real(repo)
+    try:
+        return _parse(ledger_path(real)) or _empty(real)
+    except _Unreadable:
+        return _empty(real)
+
+
+_THREAD_LOCKS: "dict[str, threading.Lock]" = {}
+_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+@contextmanager
+def _locked(key: str) -> Iterator[None]:
+    """The per-repo lock: a thread lock (flock does not order threads of one process on
+    every platform) and an flock on ``<key>.json.lock``, the sibling the rename never
+    swaps. Not re-entrant: no locked section takes it again."""
+    from utils.file_lock import flock_exclusive_nb, flock_unlock
+    with _THREAD_LOCKS_GUARD:
+        tl = _THREAD_LOCKS.setdefault(key, threading.Lock())
+    if not tl.acquire(timeout=LOCK_TIMEOUT_S):
+        raise LedgerError(f"the ledger {key} is busy")
+    try:
+        fd = open(state_dir() / f"{key}.json.lock", "a+")
+        try:
+            end = time.monotonic() + LOCK_TIMEOUT_S
+            while True:
+                try:
+                    flock_exclusive_nb(fd)
+                    break
+                except (BlockingIOError, OSError):
+                    if time.monotonic() > end:
+                        raise LedgerError(f"the ledger {key} is busy") from None
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                flock_unlock(fd)
+        finally:
+            fd.close()
+    finally:
+        tl.release()
+
+
+def _load_locked(repo: Path, path: Path) -> dict:
+    """Under the lock: the ledger, an unreadable file renamed aside first (never deleted:
+    the reflog still holds every landing it had, and the rebuild reads them again)."""
+    try:
+        return _parse(path) or _empty(repo)
+    except _Unreadable as why:
+        aside = path.with_name(f"{path.name}.corrupt-{time.strftime('%Y%m%dT%H%M%S')}"
+                               f"-{uuid.uuid4().hex[:6]}")
+        os.replace(path, aside)
+        logger.warning("ship_ledger: %s unreadable (%s); set aside as %s and rebuilt from the "
+                       "reflog", path.name, why, aside.name)
+        return _empty(repo)
+
+
+def _same_checkout(led: dict, real: Path) -> None:
+    """The ledger is *real*'s: refused when it is another checkout's that still exists;
+    taken over when that checkout is gone (the folder was moved)."""
+    was = led.get("repo")
+    if was and was != str(real):
+        if Path(was).is_dir():
+            raise LedgerError(f"this ledger belongs to the checkout {Path(was).name}, "
+                              f"another checkout of the same origin than {real.name}")
+        led["repo"] = str(real)
+
+
+def _write(path: Path, data: dict) -> None:
+    from core.run_lock import atomic_write_json
+    data["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    atomic_write_json(path, data)
+
+
+@contextmanager
+def _update(repo: "str | Path") -> Iterator[dict]:
+    """Locked read-modify-write of *repo*'s ledger: the dict yielded is written when the
+    block changed it."""
+    real = _real(repo)
+    key = repo_key(real)
+    path = state_dir() / f"{key}.json"
+    with _locked(key):
+        led = _load_locked(real, path)
+        _same_checkout(led, real)
+        before = json.dumps(led, sort_keys=True)
+        yield led
+        if json.dumps(led, sort_keys=True) != before:
+            _write(path, led)
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+def _new_record(lg: Landing) -> Landing:
+    return {**lg, "state": "landed", "why": None, "on_remote": False, "pushes": [], "ci": [],
+            "counts": {k: 0 for k in COUNT_KINDS}, "hold": None, "history": []}
+
+
+def _set(lg: dict, state: str, why: Optional[str]) -> None:
+    lg["state"] = state
+    lg["why"] = why
+    lg.setdefault("history", []).append({"at": _now(), "state": state, "why": why})
+
+
+def _contained(repo: Path, news: Iterable[str], tip: str) -> "set[str]":
+    """The shas among *news* that *tip* contains (one rev-list: what the candidates
+    reach that tip does not; a candidate not listed is in tip's history)."""
+    cands = sorted({n for n in news if _SHA.fullmatch(n)})
+    if not cands or not _SHA.fullmatch(tip) or not _exists(repo, tip):
+        return set()
+    rc, out = _git(repo, "rev-list", "--stdin", ok=(0, 128),
+                   input_text="\n".join([*cands, f"^{tip}"]) + "\n")
+    if rc != 0:      # a candidate is gone: ask one by one
+        return {c for c in cands if _exists(repo, c)
+                and _git(repo, "merge-base", "--is-ancestor", c, tip, ok=(0, 1, 128))[0] == 0}
+    outside = set(out.split())
+    return {c for c in cands if c not in outside}
+
+
+def _remote_tip(repo: Path, branch: str) -> Optional[str]:
+    rc, out = _git(repo, "rev-parse", "--verify", "--quiet",
+                   f"refs/remotes/origin/{branch}^{{commit}}", ok=(0, 1, 128))
+    tip = out.strip()
+    return tip if rc == 0 and _SHA.fullmatch(tip) else None
+
+
+# ── refresh ─────────────────────────────────────────────────────────────────
+
+#: a refresh writes its progress after this many new landings (a first build of a long
+#: reflog keeps what it resolved when a later entry fails)
+CHUNK = 200
+
+
+def refresh(repo: "str | Path", branch: str) -> dict:
+    """Merge *branch*'s new landings into *repo*'s ledger and mark ``pushed`` what
+    ``refs/remotes/origin/<branch>`` contains; returns the ledger. Only entries after
+    the ledger's cursor are resolved (git and the owner readers run outside the lock),
+    and the progress is written every ``CHUNK`` landings and when an entry fails (then
+    the error is raised and the next pass goes on from there); a recorded landing is
+    never changed but by its state. Local refs only."""
+    real = _real(repo)
+    _check_branch(branch)
+    seen = load(real)
+    _same_checkout(seen, real)
+    cursor = (seen.get("cursors") or {}).get(branch)
+    known = {lg["id"] for lg in seen["landings"]}
+    entries = _entries(real, branch)
+    start = 0
+    if isinstance(cursor, dict):
+        for i in range(len(entries) - 1, -1, -1):
+            e = entries[i]
+            if (e[0], e[1], e[2]) == (cursor.get("old"), cursor.get("new"), cursor.get("at")):
+                start = i + 1
+                break
+    tip = _remote_tip(real, branch)
+    # origin unchanged since the last pass: only the new landings can be on it now
+    state = {"recheck": tip != (cursor.get("remote") if isinstance(cursor, dict) else None)}
+    fresh: "list[Landing]" = []
+    last = None
+    try:
+        for entry in entries[start:]:
+            if _landing_id(branch, *entry) not in known:
+                lg = _landing(real, branch, entry)
+                if lg is not None:
+                    fresh.append(lg)
+            last = entry
+            if len(fresh) >= CHUNK:
+                _merge(real, branch, fresh, last, tip, state)
+                fresh, last = [], None
+    finally:
+        led = _merge(real, branch, fresh, last, tip, state)
+    return led
+
+
+def _merge(real: Path, branch: str, fresh: "list[Landing]", last, tip: Optional[str],
+           state: dict) -> dict:
+    """Write *fresh* landings and the cursor at entry *last* (None: the cursor stays),
+    with the remote marks: every unmarked landing of *branch* is checked against *tip*
+    the first time origin moved, the fresh ones every time."""
+    cands = list(fresh)
+    if state["recheck"] and tip:
+        cands += load(real)["landings"]
+    pending = [lg["new"] for lg in cands
+               if lg.get("branch") == branch and not lg.get("on_remote")]
+    on_remote = _contained(real, pending, tip) if tip else set()
+    with _update(real) as led:
+        ids = {lg["id"] for lg in led["landings"]}
+        led["landings"].extend(_new_record(lg) for lg in fresh if lg["id"] not in ids)
+        cur = led["cursors"].get(branch)
+        if last is not None:
+            led["cursors"][branch] = {"old": last[0], "new": last[1], "at": last[2],
+                                      "remote": tip}
+        elif isinstance(cur, dict):
+            cur["remote"] = tip
+        for lg in led["landings"]:
+            if lg.get("branch") == branch and lg["new"] in on_remote and not lg.get("on_remote"):
+                lg["on_remote"] = True
+                if lg.get("state") == "landed":
+                    _set(lg, "pushed", f"refs/remotes/origin/{branch} contains it")
+    state["recheck"] = False
+    return led
+
+
+# ── the update API (parts C and D) ──────────────────────────────────────────
+
+def _find(led: dict, landing_id: str) -> dict:
+    for lg in led["landings"]:
+        if lg.get("id") == landing_id:
+            return lg
+    raise LedgerError(f"no landing {str(landing_id)[:40]!r} in this ledger")
+
+
+def _why(why: Any) -> Optional[str]:
+    return None if why is None else str(why)[:MAX_WHY_CHARS]
+
+
+def record_push(repo: "str | Path", sha: str, at: Any, branch: Optional[str] = None) -> dict:
+    """A push of *sha* to the branch: every landing *sha* contains (of *branch* only, when
+    given) gets the push (``pushes``), ``on_remote``, and ``pushed`` when it was ``landed``."""
+    if not isinstance(sha, str) or not _SHA.fullmatch(sha):
+        raise LedgerError("record_push needs a full commit sha")
+    real = _real(repo)
+    with _update(real) as led:
+        entry = {"sha": sha, "at": at}
+        if entry not in led["pushes"]:
+            led["pushes"].append(entry)
+        mine = [lg for lg in led["landings"] if branch is None or lg.get("branch") == branch]
+        hit = _contained(real, [lg["new"] for lg in mine], sha)
+        for lg in mine:
+            if lg["new"] not in hit:
+                continue
+            if entry not in lg.setdefault("pushes", []):
+                lg["pushes"].append(entry)
+            lg["on_remote"] = True
+            if lg.get("state") == "landed":
+                _set(lg, "pushed", f"pushed in {sha[:12]}")
+        return led
+
+
+def record_ci(repo: "str | Path", sha: str, runs: "list[dict]", state: str,
+              branch: Optional[str] = None) -> dict:
+    """The CI result on *sha* (``CI_STATES``) with its *runs*: kept per sha (``ci``) and on
+    every landing *sha* contains (of *branch* only, when given). ``shipped`` ships every
+    contained landing that is not held: a fact about a sha already on the remote (design
+    §3 "Shipped"; a later success ships the earlier landings it contains), so a landing
+    above a hold that reached it is shipped too. Keeping a hold and what is above it off
+    the remote is the push's floor (design §5.2), not this record's. Any other state
+    changes no landing's state (who owns a red is ``owners_of_range``'s question)."""
+    if state not in CI_STATES:
+        raise LedgerError(f"CI state {str(state)[:20]!r} is not one of {', '.join(CI_STATES)}")
+    if not isinstance(sha, str) or not _SHA.fullmatch(sha):
+        raise LedgerError("record_ci needs a full commit sha")
+    if not isinstance(runs, list) or not all(isinstance(r, dict) for r in runs):
+        raise LedgerError("record_ci needs runs as a list of objects")
+    try:
+        runs = json.loads(json.dumps(runs))
+    except (TypeError, ValueError):
+        raise LedgerError("record_ci runs are not JSON") from None
+    real = _real(repo)
+    with _update(real) as led:
+        led["ci"][sha] = {"state": state, "runs": runs, "at": _now()}
+        mine = [lg for lg in led["landings"] if branch is None or lg.get("branch") == branch]
+        hit = _contained(real, [lg["new"] for lg in mine], sha)
+        for lg in mine:
+            if lg["new"] not in hit:
+                continue
+            lg["ci"] = [c for c in lg.get("ci") or [] if c.get("sha") != sha]
+            lg["ci"].append({"sha": sha, "state": state})
+            if state == "shipped" and lg.get("state") not in ("shipped", "held"):
+                _set(lg, "shipped", f"CI green on {sha[:12]}")
+        return led
+
+
+def set_state(repo: "str | Path", landing_id: str, state: str, why: Any) -> dict:
+    """Set a landing's state (``STATES``). ``held`` is set only by ``hold`` (it records
+    what to go back to); moving a held landing to another state ends its hold."""
+    if state not in STATES:
+        raise LedgerError(f"state {str(state)[:20]!r} is not one of {', '.join(STATES)}")
+    if state == "held":
+        raise LedgerError("a landing is held with hold(), which records what it goes back to")
+    with _update(repo) as led:
+        lg = _find(led, landing_id)
+        lg["hold"] = None
+        _set(lg, state, _why(why))
+        return led
+
+
+def hold(repo: "str | Path", landing_id: str, why: Any) -> dict:
+    """The owner is not sure: the landing is ``held`` (it and what is above it wait,
+    design §5.2) until ``release_hold``."""
+    with _update(repo) as led:
+        lg = _find(led, landing_id)
+        prev = lg.get("hold") or {}
+        lg["hold"] = {"why": _why(why), "at": _now(),
+                      "from": prev.get("from") or lg.get("state") or "landed"}
+        if lg.get("state") != "held":
+            _set(lg, "held", _why(why))
+        else:
+            lg["why"] = _why(why)
+        return led
+
+
+def release_hold(repo: "str | Path", landing_id: str) -> dict:
+    """Back to the state the landing had when it was held."""
+    with _update(repo) as led:
+        lg = _find(led, landing_id)
+        held = lg.get("hold")
+        lg["hold"] = None
+        if lg.get("state") == "held":
+            back = (held or {}).get("from")
+            _set(lg, back if back in STATES and back != "held" else "landed", "hold released")
+        return led
+
+
+def count(repo: "str | Path", landing_id: str, kind: str, add: int = 1) -> int:
+    """Add *add* to the landing's *kind* counter (``COUNT_KINDS``) and return it; 0 reads."""
+    if kind not in COUNT_KINDS:
+        raise LedgerError(f"counter {str(kind)[:20]!r} is not one of {', '.join(COUNT_KINDS)}")
+    if not isinstance(add, int) or add < 0:
+        raise LedgerError("count adds a whole number of zero or more")
+    with _update(repo) as led:
+        counts = _find(led, landing_id).setdefault("counts", {})
+        counts[kind] = int(counts.get(kind) or 0) + add
+        return counts[kind]
+
+
+# ── owners of a red ─────────────────────────────────────────────────────────
+
+def landings_in_range(ledger: dict, last_green_sha: Optional[str], red_sha: str) -> "list[dict]":
+    """The ledger's landings with a commit in ``(last_green, red]`` on --first-parent,
+    oldest first (no green yet: everything up to *red*). Reads the ledger's repo."""
+    for s in (red_sha, last_green_sha):
+        if s is not None and (not isinstance(s, str) or not _SHA.fullmatch(s)):
+            raise LedgerError("a range is given by full commit shas")
+    repo = _real(ledger["repo"])
+    if not _exists(repo, red_sha):
+        raise LedgerError(f"{red_sha[:12]} is not in {repo.name}")
+    args = ["rev-list", "--first-parent", red_sha]
+    if last_green_sha:
+        args.append(f"^{last_green_sha}")
+    rng = set(_git(repo, *args, "--")[1].split())
+    return [lg for lg in ledger["landings"] if any(s in rng for s in lg.get("shas") or ())]
+
+
+def owners_of_range(ledger: dict, last_green_sha: Optional[str], red_sha: str) -> "list[Owner]":
+    """The owner of each landing in ``(last_green, red]``, oldest first (one per landing)."""
+    return [lg["owner"] for lg in landings_in_range(ledger, last_green_sha, red_sha)]
+
+
+def steward_for(ledger: dict, red_range_owners: "list[Owner]",
+                live_sessions: Iterable[str]) -> Optional[str]:
+    """Who takes a red nobody owns (design §5.3), as a session key: the owner of the
+    newest owned landing in the range; else the newest owner of a landing in this ledger
+    that is live; else None. *live_sessions*: app session ids or session keys."""
+    for owner in reversed(list(red_range_owners or ())):
+        if owner.get("kind") != "outside" and owner.get("session"):
+            return owner["session"]
+    from core.app_session_id import session_key
+    live = {s if _KEY.fullmatch(s) else session_key(s)
+            for s in live_sessions or () if isinstance(s, str) and s}
+    for lg in sorted(ledger.get("landings") or (), key=lambda x: x.get("at") or 0, reverse=True):
+        who = (lg.get("owner") or {}).get("session")
+        if who and who in live:
+            return who
+    return None
+
+
+# ── the daemon's pass ───────────────────────────────────────────────────────
+
+def bound_repos() -> "list[tuple[Path, str]]":
+    """(main checkout, binding branch) of every binding with a worktree whose ``.git`` is a
+    directory (a linked worktree or a run's is not one), once per checkout and branch,
+    and one checkout per origin (the ledger is keyed by it)."""
+    from config import get_swarmws
+    from core.ddd_bindings import load_bindings
+    ws = Path(os.path.realpath(str(get_swarmws())))
+    out: "list[tuple[Path, str]]" = []
+    owner_of_key: "dict[str, Path]" = {}
+    projects = ws / "Projects"
+    if not projects.is_dir():
+        return out
+    for project in sorted(projects.iterdir()):
+        f = project / "bindings.yaml"
+        if not f.is_file():
+            continue
+        try:
+            doc = load_bindings(f)
+        except Exception as e:  # noqa: BLE001 — one bad Brain never stops the others
+            logger.debug("ship_ledger: %s unreadable (%s)", f, type(e).__name__)
+            continue
+        for b in doc.bindings:
+            wt = getattr(b, "worktree", None)
+            branch = getattr(getattr(b, "delivery_contract", None), "branch", None)
+            if not wt or not branch:
+                continue
+            p = Path(os.path.realpath(os.path.expanduser(wt)))
+            if p == ws or not (p / ".git").is_dir() or (p, branch) in out:
+                continue
+            try:
+                key = repo_key(p)
+            except LedgerError:
+                continue
+            if owner_of_key.setdefault(key, p) != p:
+                logger.info("ship_ledger: %s is another checkout of %s's origin; its ledger "
+                            "is %s's", p.name, owner_of_key[key].name, owner_of_key[key].name)
+                continue
+            out.append((p, branch))
+    return out
+
+
+def refresh_all() -> "list[dict]":
+    """Refresh every bound repo's ledger; one repo's failure is logged and the others go
+    on. Blocking: ``refresh_bound`` runs it on its own pool."""
+    out = []
+    for repo, branch in bound_repos():
+        t0 = time.monotonic()
+        try:
+            led = refresh(repo, branch)
+        except Exception as e:  # noqa: BLE001 — logged; tried again next pass
+            logger.warning("ship_ledger: refreshing %s failed (%s)", repo.name, type(e).__name__)
+            out.append({"repo": str(repo), "branch": branch, "error": type(e).__name__})
+            continue
+        ms = int((time.monotonic() - t0) * 1000)
+        if ms >= SLOW_MS:
+            logger.info("ship_ledger: refreshing %s took %d ms", repo.name, ms)
+        out.append({"repo": str(repo), "branch": branch, "ms": ms,
+                    "landings": sum(1 for lg in led["landings"] if lg.get("branch") == branch)})
+    return out
+
+
+async def refresh_bound() -> None:
+    """One pass of ``refresh_all`` on the ``ship_ledger`` pool. Never raises (but a
+    cancel)."""
+    import asyncio
+    from core import executors
+    try:
+        await executors.run_in("ship_ledger", refresh_all)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:  # noqa: BLE001 — tried again next pass
+        logger.warning("ship_ledger: the refresh pass failed (%s)", type(e).__name__)

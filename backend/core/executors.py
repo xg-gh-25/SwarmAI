@@ -171,6 +171,10 @@ _POOL_SPECS: dict[str, int] = {
     "caller_claim": 1,  # routers/caller: the person-key claim's peer lookup (psutil walks
                       # every socket of the machine; on macOS every process), at app start
                       # and after a daemon restart; apart so it never queues chat work.
+    "ship_ledger": 1,  # core/ship_ledger: the Swarm Out refresh loop's pass over the bound
+                      # repos' reflogs (local git reads; a first build of a long reflog
+                      # takes seconds). One thread, one pass at a time, never on a pool
+                      # the chat path or /health waits on.
     "hive_auth": 2,   # middleware/hive_auth: the bcrypt check (cost 14, about 1 s) of a
                       # credential not yet in its success cache. A wrong password is never
                       # cached, so a flood of them lands here (the middleware caps how many

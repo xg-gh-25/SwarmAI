@@ -25,8 +25,17 @@ the per-call timeout is what bounds it). Read-only, ``GIT_OPTIONAL_LOCKS=0``.
   search by the turn id, so no entry cap and any destination branch (design
   docs/design/2026-10-26-turn-cards-unified.md §3.3).
 
-Public: ``stamp``, ``Deadline``, ``read_turn``, ``read_repo``, ``read_session``, ``landed_path``,
-``TURN_CAP``, ``CANVAS_CAP``.
+A commit made with ``GIT_REFLOG_ACTION=commit_action(<session>)`` ("swarm-commit
+session=<key>") is written by git as ``swarm-commit session=<key>: <subject>``;
+``_COMMIT`` reads it back (the ship ledger's owner of a direct commit, core/ship_ledger).
+Nothing sets it for a whole session: git uses ``GIT_REFLOG_ACTION`` for every ref it
+moves, so a session-wide value would replace ``checkout: moving from`` (``git checkout
+-`` and ``@{-1}`` stop working), ``fetch`` (core/task_repos reads it) and the
+``commit`` / ``rebase (pick)`` words commit_coverage reads. A landing command sets its
+own value (``stamp``), so its move carries the ``swarm-land`` stamp whatever the shell has.
+
+Public: ``stamp``, ``commit_action``, ``Deadline``, ``read_turn``, ``read_repo``,
+``read_session``, ``landed_path``, ``TURN_CAP``, ``CANVAS_CAP``.
 """
 from __future__ import annotations
 
@@ -46,6 +55,9 @@ MAX_SUBJECTS = 10
 _STAMP = re.compile(
     r"^swarm-land ((?:session|run)/[A-Za-z0-9._/-]+) session=([0-9a-f]{12}) "
     r"turn=([0-9a-f]{32}|none) onto=([0-9a-f]{40}): Fast-forward$")
+#: a branch move git made under ``commit_action``'s ``GIT_REFLOG_ACTION``; git adds
+#: ``: <subject>`` (a commit), ``: Fast-forward`` (a merge) or `` (<step>)`` (a rebase)
+_COMMIT = re.compile(r"^swarm-commit session=([0-9a-f]{12})(?=[ :(]|$)")
 _DIFF = ("diff", "--no-renames", "--no-ext-diff", "--no-textconv")
 
 
@@ -65,6 +77,14 @@ def stamp(branch: str, onto: str) -> str:
     with: the record ``read_turn`` / ``read_session`` read back (``_STAMP``)."""
     key, turn = attribution()
     return f"swarm-land {branch} session={key} turn={turn} onto={onto}"
+
+
+def commit_action(session_id: str) -> str:
+    """The ``GIT_REFLOG_ACTION`` that names session *session_id* in the reflog entry of a
+    commit made under it (``_COMMIT`` reads it back). For one git command, never a whole
+    session's shell (module doc)."""
+    from core.app_session_id import session_key
+    return f"swarm-commit session={session_key(session_id)}"
 
 
 class Deadline:
