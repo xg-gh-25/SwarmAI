@@ -51,7 +51,7 @@ def test_defaults_and_valid_fields():
 @pytest.mark.parametrize("text", [
     "not toml [", '[landing]\nauthor = "me"\n', '[landing]\ntrailer = 3\n',
     '[worktree]\nlink = ["../etc"]\n', '[worktree]\nlink = ["/abs"]\n',
-    '[worktree]\nlink = [".git/hooks"]\n', 'landing = 1\n',
+    '[worktree]\nlink = [".git/hooks"]\n', 'landing = 1\n', '[worktree]\nlink = ["a\\u0000"]\n',
 ])
 def test_any_invalid_field_means_defaults(text):
     assert rpc.parse(text) == rpc.DEFAULT
@@ -123,3 +123,34 @@ def test_the_swarmai_repo_declares_its_own_conventions():
     assert cfg.author == "swarm"
     assert cfg.trailer == "Co-Authored-By: Swarm <swarm@swarmai.dev>"
     assert cfg.links == ("desktop/node_modules", "backend/.venv")
+
+
+def test_check_reads(tmp_path):
+    """[checks.reads] (scripts/task_checks ``_not_affected``): read from the commit, an
+    absent file or table is {}, a directory's paths include those of every directory
+    above it, and any invalid shape or unreadable file raises (never {})."""
+    declared = '[checks.reads]\n"desktop" = ["backend/schemas/", "VERSION"]\n"desktop/src" = ["docs/a.md", "VERSION"]\n'
+    repo = _repo(tmp_path, declared)
+    (repo / ".swarmai" / "pipeline.toml").write_text("not toml [")
+    got = rpc.check_reads(str(repo), "HEAD")                         # the commit, not the working tree
+    assert got == {"desktop": ("backend/schemas", "VERSION"), "desktop/src": ("docs/a.md", "VERSION")}
+    assert rpc.reads_for(got, "desktop") == ("backend/schemas", "VERSION")
+    assert rpc.reads_for(got, "desktop/src/x") == ("backend/schemas", "VERSION", "docs/a.md")
+    assert rpc.reads_for(got, "desktopx") == () and rpc.reads_for(got, "backend") == ()
+    assert rpc.checks_reads_of({}) == {} and rpc.checks_reads_of({"checks": {}}) == {}
+    assert rpc.parse(declared) == rpc.DEFAULT                                    # parse ignores [checks]
+    assert rpc.parse(declared + '[landing]\nauthor = "swarm"\n').author == "swarm"
+    (tmp_path / "plain").mkdir()
+    assert rpc.check_reads(str(_repo(tmp_path / "plain")), "HEAD") == {}          # no file
+    for bad in ("not toml [", "checks = 1\n", "[checks]\nreads = []\n", '[checks.reads]\nd = "x"\n',
+                '[checks.reads]\nd = [1]\n', '[checks.reads]\nd = ["../x"]\n', '[checks.reads]\nd = ["/abs"]\n',
+                '[checks.reads]\nd = [".git/config"]\n', '[checks.reads]\n"../d" = ["x"]\n',
+                '[checks.reads]\n"." = ["x"]\n', '[checks.reads]\nd = [""]\n',
+                '[checks.reads]\nd = ["a\\u0000b"]\n', '[checks.reads]\n"d\\u0001" = ["x"]\n'):
+        with pytest.raises(rpc.ConfigError):
+            rpc.checks_reads_of(rpc.parse_strict(bad.encode()))
+    with pytest.raises(rpc.ConfigError):
+        rpc.parse_strict(b"\xff\xfe")
+    for root, rev in ((tmp_path / "missing-dir", "HEAD"), (repo, "0" * 40), (repo, "nosuchbranch")):
+        with pytest.raises(rpc.ConfigError):                       # git cannot say: never {}
+            rpc.check_reads(str(root), rev)

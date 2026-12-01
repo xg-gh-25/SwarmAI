@@ -16,16 +16,24 @@ link = []            # repo-relative dirs of the main checkout mirrored into a r
 
 [hive_return]
 protected = []       # globs: changes a Hive run made there are marked for the reviewer
+
+[checks.reads]       # per directory a check is declared in: the paths outside it its checks read
+web = ["api/schema.json", "shared/fixtures"]
 ```
 
-``[hive_return] protected`` is read by ``hive_return_protected``, which fails closed
-(an unreadable file refuses), unlike the fields above.
+``[hive_return] protected`` is read by ``hive_return_protected``, and ``[checks.reads]``
+by ``check_reads``; both fail closed (an unreadable file refuses), unlike the fields
+above. ``[checks.reads]`` is what scripts/task_checks ``_not_affected`` compares besides
+a check's own directory: a check declared in a directory (its ``cwd``) also counts as
+affected when the change touches a path declared for that directory or for a directory
+above it (``reads_for``). Keys and paths are literal repo-relative paths (a file or a
+directory, no globs).
 
 An invalid file is ignored as a whole (defaults apply) and logged: a typo must never
 change who a commit is attributed to in a way nobody asked for.
 
 Public: ``RepoPipelineConfig``, ``parse``, ``load_at``, ``hive_return_protected``,
-``SWARM_IDENTITY``.
+``check_reads``, ``checks_reads_of``, ``parse_strict``, ``reads_for``, ``SWARM_IDENTITY``.
 """
 from __future__ import annotations
 
@@ -34,6 +42,7 @@ import subprocess
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +64,8 @@ DEFAULT = RepoPipelineConfig()
 def _valid_link(rel: object) -> bool:
     if not isinstance(rel, str) or not rel or rel.startswith(("/", "\\")) or "\\" in rel:
         return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in rel):
+        return False                         # a NUL is refused by every subprocess argument
     parts = PurePosixPath(rel).parts
     return bool(parts) and all(p not in ("..", ".", "") for p in parts) and parts[0] != ".git"
 
@@ -106,28 +117,92 @@ class ConfigError(ValueError):
     """The file cannot be read for a setting that must not fall back to a default."""
 
 
+def _git(root: str, *args: str) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=10,
+                              env={**_base_env(), "GIT_OPTIONAL_LOCKS": "0"})
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ConfigError(f"{CONFIG_PATH} could not be read ({type(exc).__name__})") from None
+
+
+def _strict_at(root: str, rev: str, *, proven_absent: bool = False) -> Optional[dict]:
+    """The file as committed in *rev*, parsed; None when it is not there. Raises
+    ConfigError when git cannot be run or the file is not valid TOML. *proven_absent*:
+    None only when git lists *rev*'s tree and the file is not in it (a revision or
+    repository git cannot read raises instead)."""
+    p = _git(root, "show", f"{rev}:{CONFIG_PATH}")
+    if p.returncode == 0:
+        return parse_strict(p.stdout)
+    if proven_absent:
+        ls = _git(root, "ls-tree", "--name-only", f"{rev}^{{tree}}", "--", CONFIG_PATH)
+        if ls.returncode != 0 or ls.stdout.strip():
+            raise ConfigError(f"{CONFIG_PATH} could not be read at {rev}")
+    return None
+
+
+def parse_strict(raw: bytes) -> dict:
+    """*raw* (the file's bytes) as TOML; ConfigError when it is not valid UTF-8 TOML."""
+    try:
+        return tomllib.loads(raw.decode("utf-8"))
+    except (UnicodeError, tomllib.TOMLDecodeError):
+        raise ConfigError(f"{CONFIG_PATH} is not valid TOML") from None
+
+
 def hive_return_protected(root: str, rev: str) -> list[str]:
     """The ``[hive_return] protected`` globs as committed in *rev* ([] when the file or
     the table is absent). Raises ConfigError when the file is there but not valid: a
     typo must not quietly drop a protected path (design 2026-10-28-project-agent-flow
     §7 ⑨)."""
-    try:
-        p = subprocess.run(["git", "-C", str(root), "show", f"{rev}:{CONFIG_PATH}"],
-                           capture_output=True, timeout=10,
-                           env={**_base_env(), "GIT_OPTIONAL_LOCKS": "0"})
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise ConfigError(f"{CONFIG_PATH} could not be read ({type(exc).__name__})") from None
-    if p.returncode != 0:
+    data = _strict_at(root, rev)
+    if data is None:
         return []
-    try:
-        data = tomllib.loads(p.stdout.decode("utf-8"))
-    except (UnicodeError, tomllib.TOMLDecodeError):
-        raise ConfigError(f"{CONFIG_PATH} is not valid TOML") from None
     table = data.get("hive_return", {})
     globs = table.get("protected", []) if isinstance(table, dict) else None
     if not isinstance(globs, list) or not all(isinstance(g, str) and g.strip() for g in globs):
         raise ConfigError(f"{CONFIG_PATH}: hive_return.protected must be a list of paths or globs")
     return [g.strip() for g in globs]
+
+
+def checks_reads_of(data: dict) -> dict[str, tuple[str, ...]]:
+    """The ``[checks.reads]`` table of the parsed file *data*: each declared directory
+    with the paths outside it that its checks read ({} when the table is absent).
+    ConfigError when ``[checks]`` or ``reads`` is not a table, or a key or path is not
+    a plain repo-relative path (``_valid_link``) or a value not a list of them."""
+    checks = data.get("checks", {})
+    if not isinstance(checks, dict):
+        raise ConfigError(f"{CONFIG_PATH}: [checks] must be a table")
+    reads = checks.get("reads", {})
+    if not isinstance(reads, dict):
+        raise ConfigError(f"{CONFIG_PATH}: checks.reads must be a table of directory = [paths]")
+    out: dict[str, tuple[str, ...]] = {}
+    for d, paths in reads.items():
+        if not _valid_link(d.rstrip("/")) or not isinstance(paths, list) \
+                or not all(isinstance(x, str) and _valid_link(x.rstrip("/")) for x in paths):
+            raise ConfigError(f"{CONFIG_PATH}: checks.reads.{d} must be a list of repo-relative "
+                              "paths, under a repo-relative directory")
+        key = d.rstrip("/")
+        out[key] = tuple(dict.fromkeys([*out.get(key, ()), *(x.rstrip("/") for x in paths)]))
+    return out
+
+
+def check_reads(root: str, rev: str) -> dict[str, tuple[str, ...]]:
+    """``[checks.reads]`` as committed in *rev* of the repo at *root* ({} when the file
+    or the table is absent; ``checks_reads_of``). Raises ConfigError when the file
+    cannot be read or is not valid: a typo must not quietly drop a declared read, which
+    would leave a check the change affects unrun."""
+    data = _strict_at(root, rev, proven_absent=True)
+    return {} if data is None else checks_reads_of(data)
+
+
+def reads_for(declared: dict[str, tuple[str, ...]], cwd: str) -> tuple[str, ...]:
+    """The paths *declared* (``check_reads``) for a check in directory *cwd*: those of
+    *cwd* itself and of every directory above it, in declaration order, once each."""
+    parts = PurePosixPath(cwd).parts
+    out: list[str] = []
+    for key, paths in declared.items():
+        if PurePosixPath(key).parts == parts[:len(PurePosixPath(key).parts)]:
+            out += paths
+    return tuple(dict.fromkeys(out))
 
 
 def _base_env() -> dict:

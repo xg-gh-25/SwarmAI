@@ -13,7 +13,12 @@ counter file, so a test sees whether its command ran. Questions:
 (4) does it run when the base or the code tree cannot be read, or the directory is new;
 (5) is a ``not_affected`` line never a pass to reuse, and does a failure still run on the base;
 (6) does every Host reader keep ``not_affected`` as its own status, and land_blocker let it land;
-(7) do the task text, TEST's next step and the TEST card say the program decides.
+(7) do the task text, TEST's next step and the TEST card say the program decides;
+(8) does a change to a path the repository declares ``sub``'s checks read
+    (``.swarmai/pipeline.toml`` ``[checks.reads]``) run them, while a change to neither
+    still skips them; is the declaration read from the base, never the change; does a
+    declared path git cannot resolve, or a declaration that is not valid, run them; and
+    does s_swarm-out describe the declaration.
 """
 from __future__ import annotations
 
@@ -30,6 +35,7 @@ from tests.test_hive_workspace import W1, _g, _repo, _ship, world  # noqa: F401 
 from tests.test_task_spec import ws  # noqa: F401 — the fixture
 
 RUN = pipeline_run_id(W1)
+DECLARED = '[checks.reads]\nsub = ["shared/schema.txt", "fixtures/"]\n'
 
 
 @pytest.fixture
@@ -39,9 +45,12 @@ def rig(world, monkeypatch, tmp_path):  # noqa: F811 — the imported fixture
     count = tmp_path / "count"
     monkeypatch.setenv("COUNT_FILE", str(count))
     host = world["host"]
-    for rel in ("sub/a.txt", "subx/b.txt"):
+    # ``sub``'s checks also read shared/schema.txt and everything under fixtures/
+    files = {"sub/a.txt": "a", "subx/b.txt": "b", "shared/schema.txt": "s", "shared/other.txt": "o",
+             "fixtures/f.json": "{}", "other/o.txt": "o", ".swarmai/pipeline.toml": DECLARED}
+    for rel, text in files.items():
         (host / rel).parent.mkdir(parents=True, exist_ok=True)
-        (host / rel).write_text(rel)
+        (host / rel).write_text(text)
     _g(host, "add", "-A")
     _g(host, "commit", "-q", "-m", "two directories")
     sha = _ship(world)
@@ -221,3 +230,107 @@ def test_the_task_text_card_and_next_step_say_the_program_decides(rig, ws):  # n
             / "test.md").read_text(encoding="utf-8")
     assert "Call every check; never pick which: task_checks decides" in card
     assert "Such a check ran nothing: give it no report row" in card
+
+
+def _commit_base(r, wt, toml: str) -> str:
+    """Commit *toml* as the worktree's declaration and make that commit the order's base:
+    the change then has nothing in it, and the declaration is the base's."""
+    (wt / ".swarmai" / "pipeline.toml").write_text(toml)
+    _g(wt, "commit", "-qam", "declaration")
+    base = _g(wt, "rev-parse", "HEAD")
+    _set_order(r, base=base)
+    return base
+
+
+@pytest.mark.parametrize("how", ["declared_file_committed", "declared_file_unstaged", "declared_file_deleted",
+                                 "new_file_under_declared_dir", "declared_dir_file_edited"])
+def test_a_change_to_a_declared_read_runs_it(rig, how):
+    wt = rig.worktree()
+    if how == "declared_file_committed":
+        (wt / "shared" / "schema.txt").write_text("changed")
+        _g(wt, "commit", "-qam", "schema")
+    elif how == "declared_file_unstaged":
+        (wt / "shared" / "schema.txt").write_text("changed")
+    elif how == "declared_file_deleted":
+        (wt / "shared" / "schema.txt").unlink()
+    elif how == "new_file_under_declared_dir":
+        (wt / "fixtures" / "new.json").write_text("[]")
+    else:
+        (wt / "fixtures" / "f.json").write_text('{"x": 1}')
+    assert task_checks.main(["run", W1, "in-sub", "--run", RUN]) == 0
+    assert rig.runs() == ["in-sub"]
+    end = _lines(rig.ws, "in-sub")[-1]
+    assert end["exit"] == 0 and "not_affected" not in end
+
+
+def test_a_change_outside_the_directory_and_its_declared_reads_is_not_run(rig, capsys):
+    wt = rig.worktree()
+    # a sibling of the declared file, a file in an undeclared directory, the declaration's own file
+    (wt / "shared" / "other.txt").write_text("changed")
+    (wt / "other" / "o.txt").write_text("changed")
+    (wt / ".swarmai" / "pipeline.toml").write_text(DECLARED + "# a comment\n")
+    capsys.readouterr()
+    assert task_checks.main(["run", W1, "in-sub", "--run", RUN]) == 0
+    assert rig.runs() == []
+    out = capsys.readouterr().out
+    assert "in-sub: not affected" in out and "shared/schema.txt, fixtures" in out
+    assert _lines(rig.ws, "in-sub")[-1]["not_affected"] == {"dir": "sub", "base": rig.sha}
+
+
+@pytest.mark.parametrize("how", ["removed", "added"])
+def test_a_declaration_the_change_makes_has_no_effect(rig, how):
+    wt = rig.worktree()
+    if how == "removed":
+        # the change drops the declaration and edits what the base declares: it still runs
+        (wt / ".swarmai" / "pipeline.toml").write_text("")
+        (wt / "shared" / "schema.txt").write_text("changed")
+        _g(wt, "commit", "-qam", "drop the declaration")
+        want: list[str] = ["in-sub"]
+    else:
+        # the change declares other/ and edits it: the base does not declare it, so not run
+        (wt / ".swarmai" / "pipeline.toml").write_text('[checks.reads]\nsub = ["other"]\n')
+        (wt / "other" / "o.txt").write_text("changed")
+        _g(wt, "commit", "-qam", "declare other")
+        want = []
+    assert task_checks.main(["run", W1, "in-sub", "--run", RUN]) == 0
+    assert rig.runs() == want
+    assert ("not_affected" in _lines(rig.ws, "in-sub")[-1]) is (not want)
+
+
+@pytest.mark.parametrize("how", ["missing_on_both_sides", "added_by_the_change"])
+def test_an_unresolvable_declared_read_runs_it(rig, how):
+    wt = rig.worktree()
+    _commit_base(rig, wt, '[checks.reads]\nsub = ["shared/schema.txt", "gone/thing.txt"]\n')
+    if how == "added_by_the_change":
+        (wt / "gone").mkdir()
+        (wt / "gone" / "thing.txt").write_text("new")
+    assert task_checks.main(["run", W1, "in-sub", "--run", RUN]) == 0
+    assert rig.runs() == ["in-sub"]
+    assert "not_affected" not in _lines(rig.ws, "in-sub")[-1]
+
+
+@pytest.mark.parametrize("toml", ["[checks.reads\n", "[checks]\nreads = 1\n", "checks = 1\n",
+                                  '[checks.reads]\nsub = "shared"\n', '[checks.reads]\nsub = ["../x"]\n',
+                                  '[checks.reads]\n"../sub" = ["shared"]\n',
+                                  '[checks.reads]\nsub = ["a\\u0000b"]\n',
+                                  # a declared directory the base does not have (a typo)
+                                  '[checks.reads]\nsubb = ["shared/schema.txt"]\n'])
+def test_an_invalid_declaration_runs_it(rig, toml):
+    wt = rig.worktree()
+    _commit_base(rig, wt, toml)
+    assert task_checks.main(["run", W1, "in-sub", "--run", RUN]) == 0
+    assert rig.runs() == ["in-sub"]
+    assert "not_affected" not in _lines(rig.ws, "in-sub")[-1]
+    # the same commit with a valid, empty declaration: nothing changed, not run
+    _commit_base(rig, wt, "")
+    assert task_checks.main(["run", W1, "in-sub", "--run", RUN]) == 0
+    assert rig.runs() == ["in-sub"]
+    assert "not_affected" in _lines(rig.ws, "in-sub")[-1]
+
+
+def test_the_swarm_out_skill_describes_the_declaration():
+    text = (Path(__file__).resolve().parents[1] / "skills" / "s_swarm-out" / "SKILL.md").read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    assert "`[checks.reads]`" in flat and "`.swarmai/pipeline.toml`" in flat
+    assert "when the change touches a file such a check reads from outside its directory" not in flat
+    assert "a file the check reads that the declaration does not list" in flat

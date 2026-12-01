@@ -473,8 +473,8 @@ def land_blocker(dispatch_id: str) -> Optional[str]:
     ``not_seen`` and ``unknown`` do not refuse: the Host found no
     call that runs the check, which is not "it did not run" (a check run through a script
     is not seen). ``not_affected`` does not refuse: task_checks did not run the check
-    because the change touches nothing under the directory it is declared in, decided
-    from git on the Hive (scripts/task_checks ``_not_affected``). A result this host cannot read refuses: the agent does not land what
+    because the change touches nothing under the directory it is declared in nor any
+    path its repository declares that directory's checks read, decided from git on the Hive (scripts/task_checks ``_not_affected``). A result this host cannot read refuses: the agent does not land what
     it cannot see the checks of; it waits for the next refresh, or the person lands it."""
     from core import swarm_out_results
     unknown = ("the run's check results cannot be read on this host now: an agent does not land "

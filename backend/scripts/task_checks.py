@@ -85,16 +85,23 @@ directory of its repository (its ``cwd``) is unaffected when that directory's gi
 the code tree it would run on (the trees above: committed, staged, unstaged and
 untracked files that are not ignored, without the REPORT) is the very one it has at the
 commit the task started from (the order's ``base`` of that repository, else its ``sha``),
-so a change to another directory or another repository leaves it alone. ``run`` appends
-one end line with ``not_affected`` (``{"dir", "base"}``: the directory and the commit it
-compared against), the trees, ``command_sha`` and ``env_sha``, and no ``exit``, says so,
-and counts it as 0 in its own exit. A check declared at the repository root is always
-affected (a repository that wants a check run on every change declares it there), and
-so is one whose base the order does not name, whose code tree cannot be read, or whose
-directory git cannot resolve on either side (added by the change): it runs. A
-``not_affected`` line is never a pass to reuse. The tested tree and the landed one give
-the same answer, as both are the same code tree. Nothing here knows a path, a file
-pattern or a language: the rule is the directory the order declares.
+and so is every path the repository declares that directory's checks read from outside
+it (``.swarmai/pipeline.toml`` ``[checks.reads]``, core/repo_pipeline_config
+``check_reads``: a contract test reading another directory's schema), so a change to
+another directory or another repository leaves it alone. The declaration is read from
+that same commit, never from the change: a change cannot make its own checks skip.
+``run`` appends one end line with ``not_affected`` (``{"dir", "base"}``: the directory and
+the commit it compared against), the trees, ``command_sha`` and ``env_sha``, and no
+``exit``, says so (naming the declared paths it compared), and counts it as 0 in its own
+exit. A check declared at the repository root is always affected (a repository that
+wants a check run on every change declares it there), and so is one whose base the order
+does not name, whose code tree cannot be read, whose declaration cannot be read, is not
+valid or declares a directory the base does not have (a typo: whose reads it meant cannot
+be told), or whose directory or a declared path git cannot resolve on either side (added
+by the change, or a declared path nothing has): it runs. A ``not_affected`` line
+is never a pass to reuse. The tested tree and the landed one give the same answer, as
+both are the same code tree. Nothing here knows a path, a file pattern or a language:
+the rule is the directory the order declares and the paths the repository declares.
 
 ``--run <run_id>`` runs the checks on that pipeline run's worktrees instead of the
 order's clones (``_run_roots``): the run must be one of the order's own (core/swarm_out
@@ -1039,8 +1046,9 @@ def _reusable(last: Optional[dict[str, Any]], trees: Optional[dict[str, str]],
 
 
 def _subtree(root: Path, rev: str, cwd: str) -> Optional[str]:
-    """The git object id of *cwd* in the commit or tree *rev* of the checkout *root*, or
-    None when git cannot resolve it (no such object, no such directory there)."""
+    """The git object id of the path *cwd* (a directory, or a file) in the commit or tree
+    *rev* of the checkout *root*, or None when git cannot resolve it (no such object, no
+    such path there)."""
     from core import hive_workspace
     p = hive_workspace._git(root, "rev-parse", "--verify", "--quiet", f"{rev}:{cwd}")
     if not hive_workspace._ok(p):
@@ -1050,16 +1058,23 @@ def _subtree(root: Path, rev: str, cwd: str) -> Optional[str]:
 
 
 def _not_affected(ws: Path, order: dict[str, Any], roots: dict[str, Path],
-                  trees: Optional[dict[str, str]], item: dict[str, Any]) -> Optional[dict[str, str]]:
-    """``{"dir", "base"}`` when the task's change cannot affect the check *item*, else
-    None (module doc). Only a check declared in a directory of its repository (``cwd``)
-    can be unaffected: when that directory's git tree in the code tree a check run now
+                  trees: Optional[dict[str, str]], item: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """``{"dir", "base", "reads"}`` when the task's change cannot affect the check *item*,
+    else None (module doc). Only a check declared in a directory of its repository (``cwd``)
+    can be unaffected: when that directory's git object in the code tree a check run now
     would find (*trees*, ``_code_tree``: committed, staged, unstaged and untracked files
     that are not ignored) is the very one it has at the commit the task started from (the
-    order's ``base`` of the repository, else its ``sha``). A check at the root, a base the
-    order does not name, a code tree that cannot be read, or a directory git cannot
-    resolve on either side: None, the check runs."""
+    order's ``base`` of the repository, else its ``sha``), and so is the object of every
+    path the repository declares that directory's checks read (core/repo_pipeline_config
+    ``check_reads``, read from that same commit, never from the change, and
+    ``reads_for``). A check at the root, a base the order does not name, a code tree that
+    cannot be read, a declaration that cannot be read or is not valid or declares a
+    directory the base does not have, or a directory or declared path git cannot resolve
+    on either side: None, the check runs. ``reads``
+    lists the declared paths compared: ``run`` prints them and records ``{"dir", "base"}``
+    (the shape every Host reader keeps, core/swarm_out_results ``check_line``)."""
     from core import hive_workspace
+    from core import repo_pipeline_config as rpc
     cwd, repo = item.get("cwd") or "", item.get("repo")
     if not cwd or not hive_workspace._plain_rel(cwd) or trees is None or not isinstance(trees.get(repo), str):
         return None
@@ -1075,7 +1090,21 @@ def _not_affected(ws: Path, order: dict[str, Any], roots: dict[str, Path],
     now = _subtree(root, trees[repo], cwd)
     if now is None or now != _subtree(root, at, cwd):
         return None
-    return {"dir": cwd, "base": at}
+    try:
+        # the commit the task started from: a change cannot make its own checks skip
+        declared = rpc.check_reads(str(root), at)
+    except rpc.ConfigError:
+        return None
+    # a declared directory that names nothing there (a typo) cannot say whose reads it
+    # meant: every check of the repository runs
+    if any(_subtree(root, at, key) is None for key in declared):
+        return None
+    reads = rpc.reads_for(declared, cwd)
+    for path in reads:
+        now = _subtree(root, trees[repo], path)
+        if now is None or now != _subtree(root, at, path):
+            return None
+    return {"dir": cwd, "base": at, "reads": list(reads)}
 
 
 def _last_line(ws: Path, work_id: str, cid: str) -> Optional[dict[str, Any]]:
@@ -1129,10 +1158,13 @@ def run(work_id: str, ids: list[str], run_id: Optional[str] = None) -> int:
             unaffected = _not_affected(ws, order, roots, trees, item)
             if unaffected is not None:
                 now = _now()
+                reads = unaffected.pop("reads")
                 _append(record, {"id": cid, "not_affected": unaffected, "started_at": now, "ended_at": now,
                                  **code_of})
+                also = (f" nor any path its repository declares the directory's checks read "
+                        f"({', '.join(reads)})" if reads else "")
                 print(f"{cid}: not affected: the change touches no file under {item['repo']}/"
-                      f"{unaffected['dir']} (compared with the commit the task started from, "
+                      f"{unaffected['dir']}{also} (compared with the commit the task started from, "
                       f"{unaffected['base'][:12]}); not run")
                 continue
             last = _last_line(ws, work_id, cid)

@@ -323,10 +323,12 @@ numbered text options ("reply with a number"). Only this question.
      change and without it, land only when the change adds no failure, and say in the
      summary which check already failed on the base. One that reads `not_affected` was
      not run because the change touches no file under the directory the check is declared
-     in (decided by the Hive's program, not its agent); it does not refuse either. It did not
-     run anywhere: when the change touches a file such a check reads from outside its
-     directory (a contract test that reads another directory's schema), run that check here
-     before landing.
+     in, nor any path the repository declares that directory's checks read from outside it
+     (`[checks.reads]` in its `.swarmai/pipeline.toml`, as committed where the task started:
+     a contract test that reads another directory's schema), decided by the Hive's program,
+     not its agent; it does not refuse either. It did not run anywhere: when the change
+     touches a file the check reads that the declaration does not list, run that check here
+     before landing, and add the path to the declaration.
      When the change is about speed or size, or reads a store whose size differs from
      machine to machine (an index, a database, a corpus), also run the changed path on
      this machine's own data before landing: a Hive's data is smaller, so its timings and

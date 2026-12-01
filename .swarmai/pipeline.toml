@@ -32,3 +32,17 @@ protected = [
   "**/package.json", "**/conftest.py", "backend/uv.lock", "**/*.lock", ".swarmai/**",
   "**/CLAUDE.md", "**/.claude/**",
 ]
+
+[checks.reads]
+# Per directory a check is declared in (its cwd in CI): the paths outside it that its checks
+# read. A Hive task whose change touches one of them runs that directory's checks instead of
+# reporting them not affected (scripts/task_checks, read from the commit the task started
+# from). Desktop contract tests read these backend files; backend/tests/
+# test_check_reads_declared.py fails when a desktop file reads a path outside desktop/ that
+# is not listed here, or when a listed path no longer exists.
+desktop = [
+  "backend/schemas/inbox.py",                              # src/services/__tests__/inbox.test.ts
+  "backend/schemas/message.py",                            # src/utils/terminalAttachment.test.ts
+  "backend/tests/fixtures/north_star_trend_wording.json",  # src/components/layout/CognitionLevel.test.tsx
+  ".github/workflows/ci.yml",                              # src/services/__tests__/urlContract.test.ts
+]

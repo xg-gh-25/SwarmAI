@@ -174,8 +174,9 @@ def _is_turn_start(row: dict) -> bool:
 #: ``errored``. An exit code cannot say the change added no new failure inside a check
 #: already failing: the agent that lands it checks that on its own machine (s_swarm-out).
 #: ``not_affected``: the Hive's record says task_checks did not run it because the task's
-#: change touches no file under the directory the check is declared in (scripts/task_checks
-#: ``not_affected``, decided from git, never by the agent); it does not stop an agent landing.
+#: change touches no file under the directory the check is declared in, nor any path its
+#: repository declares that directory's checks read (scripts/task_checks ``not_affected``,
+#: decided from git, never by the agent); it does not stop an agent landing.
 _CHECK_STATUSES = ("ran", "errored", "pre_existing", "unknown", "not_seen", "not_affected")
 
 
@@ -233,7 +234,7 @@ def _checks(blocks: list[dict], agent: Optional[dict],
     ``base_exit`` of 0, another code such as a runner's "no such test" or a shell's
     "command not found", or none, stays ``errored``),
     ``not_affected`` for a line with ``not_affected`` and no exit (task_checks did not
-    run it: the change touches nothing under its directory),
+    run it: the change touches nothing under its directory nor its declared reads),
     ``unknown`` for a check started and never ended, ``not_seen`` for a check with no line. The record is written
     by the program that ran the check, so how the session's Bash calls were written and
     what the agent's reply claims no longer decide the status. It is the Hive's record,
@@ -1011,7 +1012,7 @@ def check_line(x: Any) -> Optional[dict]:
     ``run_id``) and of a pass it reused instead of running (``reused_from``) is not kept:
     a reused pass is an exit 0 like any other, and reads ``ran``. ``not_affected`` (a
     check task_checks did not run because the change touches nothing under its
-    directory: ``{"dir", "base"}``) is kept, as the same two texts, only when the line has
+    directory nor its declared reads: ``{"dir", "base"}``) is kept, as the same two texts, only when the line has
     it in that shape (a directory of at most ``MAX_CHECK_DIR`` characters, a commit id);
     a line without it is kept as before."""
     if not isinstance(x, dict) or not isinstance(x.get("id"), str) or len(x["id"]) > 100:
