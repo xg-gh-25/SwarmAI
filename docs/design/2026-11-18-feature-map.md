@@ -208,8 +208,12 @@ caller credential, so the sandbox makes one random key per replay and supplies i
 argv bound for the sandbox's own loopback ports gets `-H @<sandbox>/caller-key.header`
 (`sandbox.curl_with_key`: never with `-L`, a proxy, an option it does not know or a URL
 elsewhere, so the key reaches no other host; the `home` setup line above needs no header),
-Playwright sends it on every request (`extraHTTPHeaders`, read from
-`FEATURE_MAP_PERSON_KEY` when the config loads), and the sandbox's own backend accepts it as
+the browser and the request fixture never hold it: they reach loopback through the
+sandbox's proxy (`sandbox.Sandbox.browser_proxy`, `core/feature_map/key_proxy.py`), which
+adds it only to a request whose URL passes the same predicate as the curl lines
+(`sandbox.sandbox_url`), judged again on every redirect hop (a Playwright route was measured
+and rejected: `route.continue` headers carry onto the redirect hop, `route.fetch` buffers an
+event stream), and the Playwright process gets no key in its environment; the sandbox's own backend accepts it as
 the person (`core.resource_monitor.replay_person_key`). The writing standard for features and specs
 (what a feature is: something a user does and can see the result of, small enough that one
 walk shows it; the product's main paths first; stable handles — role and name where the
@@ -290,9 +294,14 @@ The product builds it; the repo's commands do not decide it (the pattern of
 ### 6.3 What the sandbox contains, and what it does not
 
 It keeps the person's credentials (environment, `HOME`, AWS files) and data folders away from
-the replayed app, and keeps the **browser** off the network: Chromium is launched with a
-proxy that refuses every connection (loopback is never proxied), so a page cannot reach any
-other host, by name or by IP address; a stub is the way to give a page an outside response.
+the replayed app, and keeps the **browser** off the network: Chromium and the request
+fixture use the sandbox's proxy for every request (loopback too), which connects only to
+127.0.0.1, [::1] and a localhost that resolves to loopback, so a page cannot reach any other
+host, by name or by IP address; a stub is the way to give a page an outside response. The
+proxy runs in the replaying process, so on a Hive these loopback connections are the Hive
+user's, not the replay user's: a firewall rule matched on the replay user's uid (today only
+the metadata service's, which the proxy cannot reach) does not see them. An https sandbox
+service gets no key from the browser (its tunnel is TLS); the replay's own backend is http.
 (DNS-only blocking was considered and rejected: a literal IP address bypasses it.) It does **not** contain the app's own
 server-side network calls or the repo's own files (a repo-local `.env` is part of the
 checkout) — exactly like running the repo's tests. This is said in the CLI's help and in the

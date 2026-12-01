@@ -21,10 +21,13 @@ The repo's commands do not decide it:
   a ``curl`` argv the sandbox runs (a target's setup line needs no header) gets it from
   the header file ``caller-key.header`` (``curl_with_key``: only when every URL of the
   line is loopback on a port of this sandbox, with no redirect following and no proxy,
-  so the key never reaches another host; never on a command line); the Playwright config
-  sends it on every request (``replay``), and the replay's own backend accepts it as the
-  person (``core.resource_monitor.replay_person_key``). It opens only that throwaway
-  backend: a normal daemon never takes it;
+  so the key never reaches another host; never on a command line); the replay browser and
+  the Playwright request fixture never hold it: they reach loopback through the sandbox's
+  proxy (``browser_proxy``, ``core.feature_map.key_proxy``), which adds it to a request
+  only when that request's URL passes the same predicate (``sandbox_url``), judged again
+  on every redirect hop. The replay's own backend accepts it as the person
+  (``core.resource_monitor.replay_person_key``). It opens only that throwaway backend: a
+  normal daemon never takes it;
 - free ports chosen here, below the OS's ephemeral range (``PORT_RANGE``); a port
   that already answers is refused;
 - every service in its own session / process group (a new process group on Windows),
@@ -65,8 +68,9 @@ missing``, ``needs <command>``, ``launch failed``, ``not ready``, ``port taken``
 A readiness URL and a base URL must be http(s) to a loopback host (``loopback_url``):
 a target file cannot make the person's machine poll another host.
 
-Exports: CALLER_KEY_HEADER, REPLAY_MAX_TABS, Sandbox, SandboxError, allowed_env, cache_dirs,
-curl_key_refusal, curl_with_key, header_file, loopback_url, make_env_files.
+Exports: CALLER_KEY_HEADER, KEY_ENV, REPLAY_MAX_TABS, Sandbox, SandboxError, allowed_env,
+cache_dirs, curl_key_refusal, curl_with_key, header_file, loopback_url, make_env_files,
+sandbox_url.
 """
 from __future__ import annotations
 
@@ -89,6 +93,7 @@ from pathlib import Path
 from typing import Iterable, Mapping
 
 from core.feature_map.files import FeatureMap, Target
+from core.feature_map.key_proxy import KeyProxy
 from core.feature_map.replay_user import ReplayUser, home_only, replay_path
 
 STEP_TIMEOUT_S = 1200          # a hang guard per prepare/setup command, never a budget
@@ -223,14 +228,18 @@ def allowed_env(sandbox: Path, real_home: Path, extra: Mapping[str, str] | None 
     env["FEATURE_MAP_MAX_TABS"] = str(REPLAY_MAX_TABS)
     if person_key is not None:
         # the sandbox's own person key: its SwarmAI backend accepts it as the person
-        # (core.resource_monitor.replay_person_key), Playwright sends it on every request
-        # (replay._config) and a SwarmAI CLI in the sandbox sends it as its caller key
-        env["FEATURE_MAP_PERSON_KEY"] = person_key
-        env["SWARM_CALLER_KEY"] = person_key
+        # (core.resource_monitor.replay_person_key) and a SwarmAI CLI in the sandbox sends
+        # it as its caller key. Playwright never gets it (replay._pw drops KEY_ENV): the
+        # sandbox's browser proxy adds it to the requests bound for the sandbox's services
+        for name in KEY_ENV:
+            env[name] = person_key
     return env
 
 
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+#: The environment variables that carry the sandbox's person key (``allowed_env``).
+KEY_ENV = ("FEATURE_MAP_PERSON_KEY", "SWARM_CALLER_KEY")
 
 # The curl options a setup line may use and still get the sandbox key. Anything else
 # (-L/--location: curl sends a -H header to every redirect target; -x/--proxy: to the
@@ -250,8 +259,10 @@ _CURL_LONG_VALUE = frozenset({
     "--referer", "--user", "--upload-file"})
 
 
-def _sandbox_url(url: str, ports: set[int]) -> bool:
-    """*url* is http(s) to a loopback host on one of *ports*, named explicitly."""
+def sandbox_url(url: str, ports: set[int]) -> bool:
+    """*url* is http(s) to a loopback host on one of *ports*, named explicitly: the one
+    rule for where the sandbox key goes, for a curl setup line (``curl_key_refusal``) and
+    for a replay browser request (``Sandbox.browser_proxy``)."""
     from urllib.parse import urlsplit
     try:
         parts = urlsplit(url)
@@ -264,7 +275,7 @@ def _sandbox_url(url: str, ports: set[int]) -> bool:
 def curl_key_refusal(argv: list[str], ports: set[int]) -> str | None:
     """Why the ``curl`` *argv* does not get the sandbox key: ``""`` when it does (every
     option is one ``_CURL_*`` names, every URL, positional or ``--url``, is the sandbox's
-    own, ``_sandbox_url``, and the line sends no key of its own); None when *argv* is not
+    own, ``sandbox_url``, and the line sends no key of its own); None when *argv* is not
     a curl."""
     if not argv or os.path.basename(argv[0]).lower() not in ("curl", "curl.exe"):
         return None
@@ -312,7 +323,7 @@ def curl_key_refusal(argv: list[str], ports: set[int]) -> str | None:
         i += 1
     if not urls:
         return "it names no URL"
-    elsewhere = [u for u in urls if not _sandbox_url(u, ports)]
+    elsewhere = [u for u in urls if not sandbox_url(u, ports)]
     if elsewhere:
         return f"{elsewhere[0][:120]} is not one of this sandbox's own services"
     if any(h.split(":", 1)[0].strip().lower() == CALLER_KEY_HEADER.lower() for h in headers):
@@ -447,6 +458,7 @@ class Sandbox:
         self._logs_fd: int | None = None        # logs/, opened before the folder was given away
         self._log_fds: dict[str, int] = {}      # log name -> its file, opened once
         self.person_key: str | None = None      # one random key per sandbox (__enter__)
+        self._proxy: KeyProxy | None = None     # the browser's way to loopback (browser_proxy)
 
     def __enter__(self) -> "Sandbox":
         # the real path: on macOS the temp folder is reached through /var -> /private/var,
@@ -473,9 +485,26 @@ class Sandbox:
             _kill_group(proc)
         self.procs.clear()
         self.stop_user()
+        self.close_proxy()
         self.close_logs()
         if self.dir and not self.keep:
             self._remove(self.dir)
+
+    def browser_proxy(self) -> str:
+        """The URL of the proxy the replay browser and request fixture reach loopback
+        through (started on first use, ``core.feature_map.key_proxy``): it adds the
+        sandbox key to a request only when ``sandbox_url`` holds for its URL over this
+        sandbox's ports as they are then, and reaches no host but loopback."""
+        if self._proxy is None:
+            header = (CALLER_KEY_HEADER, self.person_key) if self.person_key else None
+            self._proxy = KeyProxy(lambda url: sandbox_url(url, set(self.ports.values())), header)
+        return self._proxy.start()
+
+    def close_proxy(self) -> None:
+        """Stop the browser proxy and every connection it relays (nothing when none)."""
+        if self._proxy is not None:
+            self._proxy.close()
+            self._proxy = None
 
     def close_logs(self) -> None:
         """Close the log files and the ``logs`` folder handle (the files stay)."""

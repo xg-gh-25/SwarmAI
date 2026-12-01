@@ -12,9 +12,12 @@ the repo's own config — that sets:
 - ``retries: 1``: Playwright's own ``flaky`` outcome (failed, then passed on the retry) is
   reported as ``flaky``, never as a pass;
 - ``screenshot: 'on'``, ``trace: 'retain-on-failure'``, the JSON reporter, the locale;
-- a proxy that refuses every connection with loopback bypassed: a page reaches no other
-  host, by name or by IP (Playwright proxies loopback too unless it is bypassed — seen in
-  the design's spike, where every page failed until the bypass was set).
+- the sandbox's browser proxy (``Sandbox.browser_proxy``, ``core.feature_map.key_proxy``)
+  for every request, loopback included (no bypass): a page reaches no host but loopback,
+  by name or by IP, and the sandbox's caller key is added there, only to a request bound
+  for one of the sandbox's own services (``sandbox.sandbox_url``, the curl setup lines'
+  rule), judged again on every redirect hop. Neither the browser nor the request fixture
+  holds the key, and the Playwright process has none in its environment (``_pw`` drops it).
 
 The sandbox copy of the feature folder gets ``node_modules/@playwright/test`` linked to
 the pinned package, so a spec's ``import '@playwright/test'`` resolves the product's copy
@@ -46,8 +49,7 @@ from typing import Any
 from core.feature_map.files import Feature, FeatureMap
 from core.feature_map import replay_user
 from core.feature_map.runtime import Runtime, RuntimeUnavailable, ensure, headless_shell
-from core.feature_map.sandbox import (CALLER_KEY_HEADER, Sandbox, SandboxError, _kill_group,
-                                     loopback_url)
+from core.feature_map.sandbox import KEY_ENV, Sandbox, SandboxError, _kill_group, loopback_url
 
 PLAYWRIGHT_TIMEOUT_S = 1800     # a hang guard for one Playwright run, never a budget
 VIEWPORTS = (("regular", 1440, 900), ("compact", 1024, 640))
@@ -98,26 +100,23 @@ def _config(sb: Sandbox, folder_copy: Path, rt: Runtime, base_url: str, locale: 
         "timeout": 60_000, "reporter": [["json", {"outputFile": str(report)}]],
         "use": {"baseURL": base_url, "screenshot": "on", "trace": "retain-on-failure",
                 "locale": locale,
-                "proxy": {"server": "http://127.0.0.1:9", "bypass": "127.0.0.1,localhost,[::1]"}},
+                "proxy": {"server": sb.browser_proxy()}},
         "projects": [{"name": n, "use": {"viewport": {"width": w, "height": h}}}
                      for n, w, h in VIEWPORTS],
     }
-    # The sandbox's person key goes on every request the browser and the request fixture
-    # make (a SwarmAI backend refuses a write without a caller key): read from the
-    # environment when the config loads (Sandbox.env gives it to Playwright), so the key
-    # is never written into this file.
-    key_header = json.dumps(CALLER_KEY_HEADER)
-    # a new file, never one at a name a process of the sandbox could have set up (Sandbox.write_new)
+    # No caller key here (no extraHTTPHeaders): the proxy adds it per request, only to the
+    # sandbox's own services. A new file, never one at a name a process of the sandbox
+    # could have set up (Sandbox.write_new).
     return sb.write_new("playwright.config", ".mjs",
                         f"import {{ defineConfig }} from {json.dumps(url)};\n"
                         f"const config = {json.dumps(cfg)};\n"
-                        "const personKey = process.env.FEATURE_MAP_PERSON_KEY;\n"
-                        f"if (personKey) config.use.extraHTTPHeaders = {{ {key_header}: personKey }};\n"
                         "export default defineConfig(config);\n")
 
 
 def _pw(rt: Runtime, sb: Sandbox, target, args: list[str], cwd: Path) -> subprocess.CompletedProcess:
     env = {**sb.env(target), **rt.env()}
+    for name in KEY_ENV:            # not in the Playwright env: the browser proxy adds it
+        env.pop(name, None)
     env["PATH"] = str(rt.node.parent) + os.pathsep + env.get("PATH", "")
     proc = sb.popen([str(rt.node), str(rt.playwright_cli), "test", *args], cwd=cwd, env=env,
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -400,6 +399,7 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *,
             _kill_group(proc)
         sb.procs.clear()
         clean = sb.stop_user()  # nothing the replay user started outlives the replay
+        sb.close_proxy()
         sb.close_logs()
     if not clean:
         # a process of the replay user may still be changing the sandbox: its files are not

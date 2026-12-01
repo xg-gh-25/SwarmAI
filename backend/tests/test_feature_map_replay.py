@@ -293,10 +293,11 @@ def test_a_state_whose_services_fail_to_start_is_not_run(tmp_path, app_data, run
     assert rows and all(r["result"] == "not_run" and r["reason"] == "launch failed" for r in rows), rows
 
 
-def test_the_config_sends_the_sandbox_key_read_from_env(tmp_path):
-    """Every request of the browser and of the request fixture carries the sandbox's
-    person key (a SwarmAI backend refuses a write without one); the key is read from
-    FEATURE_MAP_PERSON_KEY when the config loads and is never written into the file."""
+def test_the_config_holds_no_key_and_proxies_loopback(tmp_path):
+    """The generated config sends no caller key itself (no extraHTTPHeaders, the key
+    neither written nor read from the environment): the browser and the request fixture
+    reach every host, loopback included, through the sandbox's browser proxy, which
+    adds the key only to requests bound for the sandbox's own services."""
     import os
     from types import SimpleNamespace
     from core.feature_map.replay import _config
@@ -305,32 +306,28 @@ def test_the_config_sends_the_sandbox_key_read_from_env(tmp_path):
     pkg.mkdir()
     (pkg / "index.mjs").write_text("export const defineConfig = (c) => c;\n")
     key = "sandbox-person-key-for-the-config-test-0123"
-    written: list = []
 
     def write_new(stem, suffix, text):
         path = tmp_path / f"{stem}{suffix}"
         path.write_text(text)
-        written.append(path)
         return path
 
-    sb = SimpleNamespace(write_new=write_new, person_key=key)
+    sb = SimpleNamespace(write_new=write_new, person_key=key,
+                         browser_proxy=lambda: "http://127.0.0.1:40123")
     rt = SimpleNamespace(playwright_pkg=pkg)
     path = _config(sb, tmp_path / "specs", rt, "http://127.0.0.1:1/", "en-US",
                    tmp_path / "out", tmp_path / "report.json")
     text = path.read_text()
-    assert key not in text
-    assert "process.env.FEATURE_MAP_PERSON_KEY" in text and "X-Swarm-Caller-Key" in text
+    assert key not in text and "FEATURE_MAP_PERSON_KEY" not in text
+    assert "extraHTTPHeaders" not in text and "X-Swarm-Caller-Key" not in text
     node = shutil.which("node")
     if node is None:
         return
-    probe = ("import(process.argv[1]).then(m => "
-             "console.log(JSON.stringify(m.default.use.extraHTTPHeaders ?? null)))")
+    probe = ("import(process.argv[1]).then(m => console.log(JSON.stringify("
+             "[m.default.use.extraHTTPHeaders ?? null, m.default.use.proxy])))")
     env = {**os.environ, "FEATURE_MAP_PERSON_KEY": key}
     out = subprocess.run([node, "-e", probe, str(path)], env=env, capture_output=True,
                          text=True, timeout=60)
     assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout) == {"X-Swarm-Caller-Key": key}
-    env.pop("FEATURE_MAP_PERSON_KEY")
-    out = subprocess.run([node, "-e", probe, str(path)], env=env, capture_output=True,
-                         text=True, timeout=60)
-    assert json.loads(out.stdout) is None             # no key: no header
+    # no bypass: Playwright then proxies loopback too, so every request meets the proxy
+    assert json.loads(out.stdout) == [None, {"server": "http://127.0.0.1:40123"}]

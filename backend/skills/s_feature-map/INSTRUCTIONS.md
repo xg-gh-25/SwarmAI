@@ -63,7 +63,12 @@ A SwarmAI backend refuses a write that carries no caller credential; the replay 
 supplies one, so a setup line or spec needs no header: a `curl` setup line to the
 sandbox's own `{port.<service>}` on 127.0.0.1, localhost or [::1] gets it from a header
 file (not with `-L`, a proxy or an option the sandbox does not know, and never for
-another host), and Playwright sends it on every request.
+another host), and the browser and the request fixture get it, by the same rule, from the
+sandbox's proxy they reach loopback through (only on requests to the sandbox's own
+services over http, judged again after every redirect; an https service gets no key from the
+browser or the request fixture, only from a curl line, which adds the header itself). The Playwright process has no key
+in its environment; the key is still no secret from code in the sandbox, and it opens only
+the throwaway replay backend.
 
 ### Which changes replay which walks: `ignore` and `owns` (schema 2)
 
