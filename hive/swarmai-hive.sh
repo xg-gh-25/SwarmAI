@@ -66,7 +66,7 @@ if [ -x "${VENV_PYTHON}" ]; then
     echo "[hive] PATH: ${PATH}"
 
     cd "${BACKEND_DIR}"
-    # A Hive started from a source checkout (hive/setup.sh clones the repo) has no App
+    # A Hive started from a source tree (not a release package) has no App
     # index: it is not committed (it hashes every file an App declares), so render it from
     # this tree on every start. A release package carries the one hive/release.sh rendered,
     # and its BUILD.json (core/build_identity) is what tells the two apart. The backend

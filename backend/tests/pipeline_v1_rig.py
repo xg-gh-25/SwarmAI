@@ -12,7 +12,8 @@ A run is driven ONLY through the shipped surfaces:
 Nothing here appends an event directly; ``events()`` only reads the log.
 
 Key symbols: ``Rig`` (``v1``, ``pt``, ``bash``, ``spawn_reviewer``, ``answer_card``,
-``events``, ``state``), ``documents(profile)``, ``BASE_FILES``.
+``events``, ``state``), ``documents(profile)``, ``BASE_FILES``, ``IDENTITY`` (the git
+identity each repo the rig creates holds in its own config).
 """
 from __future__ import annotations
 
@@ -134,11 +135,41 @@ NO_NETWORK = (
     "socket.socket.connect_ex = _refuse\n")
 
 
+#: the git identity every repo the rig creates holds in its own config. A landing reads
+#: the repository's own identity (``git var``) and refuses when git names none, so without
+#: it a landing test passed only on a machine with a global identity.
+IDENTITY = ("t", "t@example.invalid")
+
+#: ``git init`` options that take their value as the next argument
+_INIT_VALUE_OPTIONS = frozenset({"-b", "--initial-branch", "--template", "--separate-git-dir",
+                                 "--object-format", "--ref-format"})
+
+
 def _git(repo: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "-c", "user.name=t",
-         "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args],
+    """git in *repo* with the rig's identity; an ``init`` also writes that identity into
+    the new repository's own config (tests make their extra repos through this too)."""
+    out = subprocess.run(
+        ["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "-c", f"user.name={IDENTITY[0]}",
+         "-c", f"user.email={IDENTITY[1]}", "-c", "commit.gpgsign=false", *args],
         capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+    if args and args[0] == "init":
+        target = _init_target(Path(repo), args[1:])
+        for key, value in (("user.name", IDENTITY[0]), ("user.email", IDENTITY[1])):
+            subprocess.run(["git", "-C", str(target), "config", key, value],
+                           capture_output=True, text=True, timeout=60, check=True)
+    return out
+
+
+def _init_target(repo: Path, args: tuple[str, ...]) -> Path:
+    """The directory ``git -C <repo> init <args>`` made a repository: its directory
+    argument (relative to *repo*), else *repo* itself."""
+    rest = iter(args)
+    for arg in rest:
+        if arg in _INIT_VALUE_OPTIONS:
+            next(rest, None)
+        elif not arg.startswith("-"):
+            return repo / arg
+    return repo
 
 
 def write(root: Path, files: dict[str, str]) -> None:

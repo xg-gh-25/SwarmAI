@@ -167,7 +167,7 @@ interrupted，之后 dispatcher 还要自己 `diagnose` 才知道是怎么回事
   `update_caddyfile`（`provisioner.py:1668`）已经是"SSM 改文件、validate、回滚"的做法，照它来。这个顺序
   任何时刻都不会把自己锁在外面。
 - **回滚**顺序相反：先去掉 Caddy 的 403 规则并重载，再从分发里删掉这个头。
-- `hive/Caddyfile` 不会被部署（`hive/update-hive.sh` 已废弃），只是参考副本；同步改它，免得读的人被误导。
+- `hive/Caddyfile` 不会被部署（部署的是 `backend/hive/user_data.py` 生成的那份），只是参考副本；同步改它，免得读的人被误导。
 - 残留风险（不在本设计里修，写给 XG）：源站这一跳仍是明文，密钥和 basic auth 凭证能被链路上的人
   看到。真正的修法是 CloudFront VPC origin（源站不再有公网地址），这会改变 Hive 的网络拓扑，
   要单独做决定。

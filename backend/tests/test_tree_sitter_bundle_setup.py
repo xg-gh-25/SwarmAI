@@ -6,10 +6,9 @@ download holds the GIL and stops every thread). So the grammars come from
 scripts/bundle_tree_sitter_grammars.py, run by:
 - the developer start scripts (dev.sh, desktop/scripts/dev-with-backend.sh, which
   `npm run tauri:dev` runs), after the Python dependencies and before the server starts;
-- a Hive's first boot (hive/user_data.py, both the full and the prebaked-AMI script,
-  and the manual hive/setup.sh) and every update (the provisioner's SSM update script
-  and the manual hive/update-hive.sh), after the dependencies and before the restart,
-  with the update's file sync keeping the directory it wrote.
+- a Hive's first boot (hive/user_data.py, both the full and the prebaked-AMI script)
+  and every update (the provisioner's SSM update script), after the dependencies and
+  before the restart, with the update's file sync keeping the directory it wrote.
 
 Questions: does each path run the script in that order, does a failure of the script
 only warn (the backend works without grammars: code intel takes its regex path), and do
@@ -53,8 +52,6 @@ def _bundle_line(text: str) -> str:
 _SETUP_PATHS = [
     ("dev.sh", "uv sync --group dev", "python main.py"),
     ("desktop/scripts/dev-with-backend.sh", "source .venv/bin/activate", "python main.py"),
-    ("hive/setup.sh", ".venv/bin/pip install --quiet -e", "systemctl"),
-    ("hive/update-hive.sh", ".venv/bin/pip install -q -e", "systemctl restart swarmai-hive"),
 ]
 
 
@@ -77,14 +74,6 @@ def test_every_setup_path_runs_the_bundle_and_only_warns_on_failure(path, before
         assert text.index(before) < at < text.index(after, at)
     r = subprocess.run(["bash", "-n", str(REPO / path)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-
-
-def test_the_manual_hive_update_never_uploads_this_machines_grammars():
-    # A developer's own directory holds its platform's libraries (a Mac's .dylib):
-    # the Hive builds its own.
-    text = (REPO / "hive/update-hive.sh").read_text()
-    upload = text[text.index('"${PROJECT_ROOT}/backend/"') - 400:text.index('"${PROJECT_ROOT}/backend/"')]
-    assert "--exclude='generated/tree_sitter_grammars*'" in upload   # and a killed build's leftovers
 
 
 def test_the_hive_step_only_warns_when_the_bundle_fails(tmp_path):

@@ -34,7 +34,7 @@ def _git(root: Path, *args: str) -> None:
 
 def _checkout(tmp_path: Path) -> Path:
     root = tmp_path / "src"
-    for rel, text in {"VERSION": "9.9.9\n", "backend/main.py": "print(1)\n", "hive/setup.sh": "echo\n",
+    for rel, text in {"VERSION": "9.9.9\n", "backend/main.py": "print(1)\n", "hive/install-backend.sh": "echo\n",
                       "desktop/src/app.ts": "export {}\n", "desktop/src-tauri/main.rs": "fn main(){}\n",
                       "README.md": "not source\n"}.items():
         p = root / rel

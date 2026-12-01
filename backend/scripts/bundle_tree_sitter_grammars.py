@@ -14,9 +14,8 @@ its own process by:
 - ``desktop/scripts/build-backend.sh``, which packages the directory as
   ``tree_sitter_grammars`` (the packaged app);
 - the developer start scripts ``dev.sh`` and ``desktop/scripts/dev-with-backend.sh``;
-- a Hive's first boot (``hive/user_data.py``, ``hive/setup.sh``) and every update (the
-  provisioner's update script, ``hive/update-hive.sh``), which keep the directory across
-  the update's file sync.
+- a Hive's first boot (``hive/user_data.py``) and every update (the provisioner's update
+  script), which keeps the directory across the update's file sync.
 
 Those callers only warn when it fails (offline): the backend then runs with the
 grammars it has and code intel takes its regex path for the rest.

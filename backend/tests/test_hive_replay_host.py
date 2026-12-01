@@ -92,18 +92,6 @@ def test_every_setup_path_runs_the_step_bounded_and_warn_only(variant):
         < update.index("REPLAY_HOST_TARBALL=/tmp/hive-update.tar.gz\n") < at
     assert update.index("rm -rf /opt/swarmai.bak /tmp/hive-new /tmp/hive-update.tar.gz") > at
 
-    # the manual reference scripts run the same step
-    for path, before, after in (("hive/setup.sh", "bundle_tree_sitter_grammars.py", "[5/10]"),
-                                ("hive/update-hive.sh", "bundle_tree_sitter_grammars.py",
-                                 "systemctl restart swarmai-hive")):
-        text = (REPO / path).read_text()
-        line = _step_line(text)
-        assert re.search(r"timeout \d+ env ", line) and re.search(r"\|\|\s*echo \"", line), line
-        if path == "hive/update-hive.sh":
-            assert "bash /usr/local/libexec/swarmai/replay-host.sh" in line
-        assert text.index(before) < text.index(line.split(" bash ")[0].strip()) < text.index(after)
-        assert subprocess.run(["bash", "-n", str(REPO / path)]).returncode == 0
-
 
 def test_the_step_only_warns_when_the_script_fails(tmp_path):
     """Under the first boot's `set -euo pipefail` the step fails (a replay-host.sh that exits 1,
@@ -825,11 +813,6 @@ def test_the_uv_download_fits_the_steps_deadline_after_dnf():
     main = text[text.index("status=0\n"):]
     assert 'case "${1:-setup}" in image|tools) UV_RETRY="--retry 2" ;; esac' in main
     assert REPLAY_HOST_DNF_DEADLINE_S + int(_pinned_num("UV_DOWNLOAD_DEADLINE_S")) <= REPLAY_HOST_DEADLINE_S - 10
-    # the manual reference scripts use the same deadlines
-    for path in ("hive/setup.sh", "hive/update-hive.sh"):
-        line = _step_line((REPO / path).read_text())
-        assert f"timeout {REPLAY_HOST_DEADLINE_S} env " in line, line
-        assert f"REPLAY_HOST_DNF_DEADLINE_S={REPLAY_HOST_DNF_DEADLINE_S} " in line, line
 
 
 def _pinned_num(name: str) -> str:

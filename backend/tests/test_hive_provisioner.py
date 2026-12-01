@@ -1311,22 +1311,6 @@ class TestUpdateFailLoudOnMissingBucket:
 # ── G-series tests (E2E hardening gaps) ──────────────────────────
 
 
-class TestG1DeprecateUpdateScript:
-    """G1: update-hive.sh must be deprecated."""
-
-    def test_update_script_exits_with_error(self):
-        """Running update-hive.sh must exit immediately with error."""
-        import subprocess
-        result = subprocess.run(
-            ["bash", "hive/update-hive.sh"],
-            capture_output=True, text=True, timeout=5,
-            cwd=Path(__file__).parent.parent.parent,  # repo root
-        )
-        assert result.returncode == 1
-        assert "deprecated" in result.stderr.lower()
-
-
-
 class TestG3CloudFrontStaysEnabled:
     """Stop and start leave the distribution enabled (a distribution with no traffic costs
     nothing); start only enables one an older version disabled."""

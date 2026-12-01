@@ -16,8 +16,7 @@ library per language in ``tree_sitter_languages()`` into
 ``generated/tree_sitter_grammars``. It is run by ``desktop/scripts/build-backend.sh``
 (the packaged app ships the directory), by the developer start scripts (``dev.sh``,
 ``desktop/scripts/dev-with-backend.sh``) and by a Hive's first boot and every update
-(``hive/user_data.py``, the provisioner's update script, ``hive/setup.sh``,
-``hive/update-hive.sh``).
+(``hive/user_data.py`` and the provisioner's update script).
 
 Before a grammar is loaded from that directory, this module points the library at it
 (``PackConfig(cache_dir=…)``: the library's cache_dir IS its directory of grammar

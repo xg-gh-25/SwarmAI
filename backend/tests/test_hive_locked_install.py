@@ -16,9 +16,7 @@ Questions:
 - is the exported set uv.lock's: every non-dev package at its locked version, each with
   hashes, no project line, no dev extra; does the release build fail without it, and
   verify_package.sh refuse a package without it?
-
-hive/setup.sh and hive/update-hive.sh are not install paths: both exit 1 at their top
-(deprecated, kept for reference).
+- does any other file under hive/ install packages itself (only install-backend.sh may)?
 """
 from __future__ import annotations
 
@@ -108,6 +106,57 @@ def test_the_prebaked_first_boot_installs_nothing():
     script = render_user_data(**_RENDER, prebaked=True).replace(BACKEND_INSTALL_SH, "")
     assert "install_backend " not in script
     assert not [ln for ln in _logical_lines(script) if _PIP_INSTALL.search(ln)]
+
+
+#: a language package installer (pip, pipx, uv, npm, pnpm, yarn): what only
+#: install-backend.sh may run in hive/. An OS package manager (dnf in replay-host.sh, the
+#: release smoke and the Elastic image) installs the host's own packages, not the backend's
+#: dependency set, and is not this.
+_PACKAGE_INSTALL = re.compile(
+    r"(\bpip3?(\.\d+)?|\bpipx|-m\s+pip|\buv(\s+pip|\s+tool)?)\s+(install|sync|add)\b"
+    r"|\b(npm|pnpm|yarn)\s+(install|i|ci|add)\b")
+
+
+def test_only_install_backend_installs_packages_in_hive():
+    """A file under hive/ that installed packages itself would be an install path the lock
+    does not hold (the deprecated setup.sh and update-hive.sh kept such a body below their
+    exit 1, and every review of the install paths had to rule them out by hand)."""
+    found = []
+    for path in sorted((REPO / "hive").rglob("*")):
+        rel = path.relative_to(REPO).as_posix()
+        if not path.is_file() or path == SCRIPT or "__pycache__" in rel \
+                or rel.startswith("hive/seed/"):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        found += [f"{rel}: {ln.strip()}" for ln in _logical_lines(text)
+                  if _PACKAGE_INSTALL.search(ln)]
+    assert not found, f"only hive/install-backend.sh may install packages: {found}"
+    # the pattern does see an install in a script, a Dockerfile and a continued line
+    for line in ("sudo -u swarm .venv/bin/pip install -q -e '.[all]'",
+                 "RUN python3.12 -m pip install x", "uv sync --locked", "npm ci --quiet",
+                 "uv tool install ruff", "uv add x", "pipx install x", "pnpm install", "yarn add x"):
+        assert _PACKAGE_INSTALL.search(line), line
+    assert not _PACKAGE_INSTALL.search("dnf install -y python3.12-pip nodejs20 npm git")
+
+
+def test_the_deprecated_install_scripts_are_gone():
+    """hive/setup.sh and hive/update-hive.sh are deleted, and no tracked file names them
+    (the historical run records under .aidlc/ excepted; this test's own text too)."""
+    for rel in ("hive/setup.sh", "hive/update-hive.sh"):
+        assert not (REPO / rel).exists(), rel
+    if shutil.which("git") is None or not (REPO / ".git").exists():
+        pytest.skip("not a git checkout")
+    me = Path(__file__).resolve().relative_to(REPO).as_posix()
+    # [pattern, pathspec]: the two paths anywhere, and a bare setup.sh inside hive/
+    for pattern, where in ((r"hive/setup\.sh|update-hive\.sh", "."), (r"\bsetup\.sh\b", "hive")):
+        r = subprocess.run(["git", "-C", str(REPO), "grep", "-n", "-I", "-E", pattern, "--",
+                            where, ":(exclude).aidlc", f":(exclude){me}"],
+                           capture_output=True, text=True, timeout=60)
+        assert r.returncode in (0, 1), r.stderr
+        assert r.returncode == 1, f"still names a deleted script:\n{r.stdout}"
 
 
 def _fake_tree(tmp_path: Path, with_script: bool) -> tuple[Path, Path]:
