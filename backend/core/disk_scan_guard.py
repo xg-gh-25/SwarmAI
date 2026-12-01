@@ -42,8 +42,9 @@ _FIXED_ROOTS = frozenset({"/", "~", "$HOME", "${HOME}", "/Users", "/Volumes",
                           "/System/Volumes/Data", "/home"})
 # one person's home folder: macOS /Users/<name>, Linux /home/<name>
 _USER_HOME = re.compile(r"^/(?:Users|home)/[^/]+$")
-# a start that is every entry of a folder (`~/*`) or the folder itself (`~/.`)
-_EVERY_ENTRY = re.compile(r"/(?:\*|\.)$")
+# a start that is every entry of a folder (`~/*`, `/*/`), every hidden one (`~/.*`) or the
+# folder itself (`~/.`)
+_EVERY_ENTRY = re.compile(r"/(?:\*|\.\*|\.)/?$")
 
 # Options whose value is the next token (when not glued to the option), per program.
 # A missing entry can only make the guard read a value as a path: an extra deny of an

@@ -217,7 +217,13 @@ implementations in `security_hooks.py`). By category:
 
 1. **Observability** — `pre_tool_logger`: logs every tool invocation; never blocks. `cdf_usage_observer` asynchronously records exact governed units reached by Read/Grep; it injects and denies nothing.
 2. **Hang prevention (Bash)** — `background_command_guard` (default-deny backgrounding),
-   `bash_syntax_guard` (`bash -n` parse check). No gate touches test commands:
+   `bash_syntax_guard` (`bash -n` parse check), `disk_scan_guard` (`core/disk_scan_guard.py`:
+   denies a recursive `find` / `grep -r` / `rg` / `ag` / `ls -R` / `du` / `tree` started at
+   `/`, `~`, `$HOME`, `/Users`, `/Users/<name>`, `/home`, `/home/<name>`, `/Volumes` or
+   `/System/Volumes/Data`, or every entry of one (`~/*`, `~/.*`); such a walk takes minutes
+   and on macOS makes the system ask the person for Photos, Music and other apps' data in the
+   backend's name; deeper paths and `find -maxdepth 1` pass, it fails open,
+   `SWARM_GATE_FORCE=disk_scan_guard`). No gate touches test commands:
    `pytest_command_guard` and the `test_command_gate` group (`pipeline_test_gate`) were
    removed with the pipeline's own test runner (design
    `docs/design/2026-10-24-swarmai-usable-by-anyone.md` §3.3.3, §3.4). A pipeline run's

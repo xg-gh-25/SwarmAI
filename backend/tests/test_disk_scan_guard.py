@@ -22,7 +22,7 @@ ROOTS = ["/", "~", "$HOME", "${HOME}", "/Users", "/Users/alice", "/Volumes",
          "~/", "$HOME/", "${HOME}/", "/Users/", "/Users/alice/", "/Volumes/",
          "/System/Volumes/Data/", '"$HOME"', "'/'",
          # every entry of a root, or the root written with a trailing dot
-         "~/*", "/*", "$HOME/*", "/Users/alice/*", "~/.", "/.",
+         "~/*", "/*", "$HOME/*", "/Users/alice/*", "~/.", "/.", "~/.*", "/*/", "$HOME/.*",
          # Linux homes
          "/home", "/home/bob", "/home/bob/"]
 
