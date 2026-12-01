@@ -640,7 +640,7 @@ def test_the_person_lands_the_person_only_files_by_hand_from_the_run_card(world)
     assert _derived(world)["code"] == "landed"
 
 
-# ── the person's button ─────────────────────────────────────────────────────
+# ── the person-only manual-landed route ─────────────────────────────────────────────────────
 
 def test_the_persons_manual_landed_still_settles_and_refuses_nothing_new(world):
     # not prepared here, nothing landed on main: the person's word is enough, as before

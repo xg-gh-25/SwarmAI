@@ -123,7 +123,7 @@ describe('the funnel on the card', () => {
     } finally {
       await i18n.changeLanguage('en');
     }
-    // the person's button: by you, no commit
+    // the person-only manual-landed route: by you, no commit
     card(run({ funnel: { gates: [
       { key: 'land', state: 'done', by: 'person', at: '2026-11-02T09:55:00Z', ref: null, hand: true },
     ], current: null, ask: null, reruns: 0 } }));

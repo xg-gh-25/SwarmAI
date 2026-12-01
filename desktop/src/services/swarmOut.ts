@@ -217,7 +217,7 @@ export interface SwarmOutGate {
   at: string | null;
   /** land: the commit or the first file placed */
   ref: string | null;
-  /** land: landed by hand (the person's button, or the agent's checked record) */
+  /** land: landed by hand (the person-only manual-landed route, or the agent's checked record) */
   hand?: boolean;
 }
 

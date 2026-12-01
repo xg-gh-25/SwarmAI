@@ -508,7 +508,7 @@ async def run_landed_by_hand(dispatch_id: str, body: LandedByHandBody, request: 
     conflict) and names the commits: git here checks them before anything is written
     (core/swarm_out_settle.set_landed_by_hand), then the run settles accepted, kept as
     one entry of its decision record. The agent's only (the CLI's ``landed-by-hand``);
-    the person's button is manual-landed."""
+    manual-landed is the person-only route."""
     _require_desktop()
     from core import swarm_out_settle
     actor = _actor(request, body)
