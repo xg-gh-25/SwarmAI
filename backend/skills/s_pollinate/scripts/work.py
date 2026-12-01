@@ -44,11 +44,20 @@ Commands (design section 13.2):
           ``current`` moves, and the merge is written to the source, only when
           everything passes. A source change the write record says an agent session
           made is not folded: it is listed in ``agent_writes`` and put back as it was
-          before that write (an in-scope one the draft lacks stops the cut)
-  render  render the source on disk into out/ (no version), or the draft while a
-          revision is open; refused when the source differs from the current version
-          and no revision is open (open first).
+          before that write (an in-scope one the draft lacks stops the cut). A cut that
+          fails is stored as ``<next version>-try<N>``: it takes no version number, and
+          out/ stays the current version's. Before the first good version there is no
+          revision: cut takes src/ as it is, and a failed one is fixed there and cut
+          again. With looks stored on the base (or a shared file changed by the
+          draft), the out-of-scope slides whose picture changed are ``render_changed``
+  render  a preview into review/render/ (no version, out/ untouched) of the source on
+          disk, or of the draft while a revision is open, judged by the checks cut runs
+          (_checks, and the guard while a revision is open); refused when the source
+          differs from the current version and no revision is open (open first).
           ``--version V --out D`` renders an old version into D
+  close   drop the open revision: the draft goes; the agent's edits in the source
+          (those the revision began with, and the agent writes the record names) go
+          back to the base version's; the person's edits stay
   list    print the registry
 
 The guard (design section 13.4) compares the agent's draft with the base version
@@ -61,17 +70,17 @@ opened by an older work.py has no draft: the agent edited the source, and the
 guard compares the source.
 
 Who wrote a change to the source is decided by a record, never guessed from the bytes:
-SwarmAI's hooks (backend/core/work_write_record.py) keep every agent Write / Edit /
-MultiEdit / NotebookEdit, and every Bash command that names a file of the work, with the
-file's content before and after, in ``.pollinate-writes/`` (agent_source_writes reads
-it). The person's edits are no agent tool call and never in it; run by hand or in CI
+SwarmAI's hooks (backend/core/work_write_record.py) compare the source's content around
+every agent Write / Edit / MultiEdit / NotebookEdit / Bash call that may touch the work
+and keep each changed file with its content before and after, in ``.pollinate-writes/``
+(agent_source_writes reads it). The person's edits are no agent tool call and never in it; run by hand or in CI
 there is no record, and open and cut behave as without it.
 
 Every version is a read-only snapshot in ``.versions/<id>/`` (the source,
 checks.json, guard.json, measure.json, and agent-writes/ when cut put back an agent's
-direct write to the source). After a cut, out/ and review/ hold the
-current version's outputs (a failed cut's go to review/failed-<id>/); a plain
-``render`` writes a preview of the source on disk there. Both are ignored by git.
+direct write to the source); so is each failed try. After a cut, out/ and review/ hold
+the current version's outputs (a failed cut's go to review/failed-<id>/); ``render``
+writes its preview to review/render/. Both are ignored by git.
 
 Exit codes: 0 ok, 1 a check or the guard failed, 2 usage or environment error.
 """
@@ -417,10 +426,24 @@ def _taken_ids(meta: dict, wdir) -> set:
     return taken
 
 
+TRY_RE = re.compile(r"-try\d+\Z")
+
+
 def next_version_id(meta: dict, wdir=None) -> str:
-    nums = [int(m.group(1)) for vid in _taken_ids(meta, wdir)
+    """The next version number. A failed cut's try (``v003-try1``) holds no number: the
+    person's versions stay v001, v002, v003 however many cuts failed on the way."""
+    nums = [int(m.group(1)) for vid in _taken_ids(meta, wdir) if not TRY_RE.search(vid)
             for m in [re.match(r"v(\d+)", vid)] if m]
     return f"v{max(nums, default=0) + 1:03d}"
+
+
+def try_version_id(meta: dict, wdir, vid: str) -> str:
+    """The id of a failed cut that would have been ``vid``: ``<vid>-try<N>``, N from 1."""
+    taken = _taken_ids(meta, wdir)
+    n = 1
+    while f"{vid}-try{n}" in taken:
+        n += 1
+    return f"{vid}-try{n}"
 
 
 def user_version_id(meta: dict, wdir=None) -> str:
@@ -459,6 +482,8 @@ def stage_snapshot(wdir: Path, vid: str, files: dict) -> Path:
 
 def seal_snapshot(wdir: Path, stage: Path, vid: str, extra: dict) -> None:
     """Add the json files, make the snapshot read-only and move it to .versions/<vid>."""
+    if (wdir / ".versions" / vid).exists():
+        raise UsageError(f"version {vid} already exists; versions are never written twice")
     for name, data in extra.items():
         write_json(stage / name, data)
     _readonly_tree(stage)
@@ -524,10 +549,25 @@ def load_registry() -> dict:
         return {"schema": 1, "works": []}
 
 
+def _prune(reg: dict) -> list:
+    """Drop the entries whose folder no longer holds a work.json; returns the dropped paths.
+    A work that comes back (a drive mounted again) is registered again by its next command."""
+    keep, gone = [], []
+    for w in reg["works"]:
+        path = w.get("path") if isinstance(w, dict) else None
+        if isinstance(path, str) and (Path(path) / "work.json").is_file():
+            keep.append(w)
+        else:
+            gone.append(path)
+    reg["works"] = keep
+    return gone
+
+
 def register(wdir: Path, meta: dict) -> None:
     lock = _lock(registry_path())
     try:
         reg = load_registry()
+        _prune(reg)
         works = [w for w in reg["works"] if w.get("path") != str(wdir)]
         entry = {"path": str(wdir), "kind": meta["kind"], "title": meta.get("title") or wdir.name,
                  "updated": now_iso()}
@@ -841,7 +881,7 @@ def _build_deck(text: str, order: list, raws: dict, relayout: bool = True):
 
 
 def _merge_revision(meta: dict, rel: str, start: dict, agent: tuple, person: tuple,
-                    override: set) -> dict:
+                    override: set, person_wins: bool = False) -> dict:
     """Fold the person's changes to the source since open into the agent's draft.
 
     Who made a change is known by where it was made, never guessed from its content: the
@@ -852,6 +892,9 @@ def _merge_revision(meta: dict, rel: str, start: dict, agent: tuple, person: tup
     its slides, the slide order): a unit one side changed takes that side's version; both
     changed it the same way is no conflict; both changed it differently is a conflict,
     unless ``override`` names it (the person chose the revision's version).
+
+    ``person_wins`` (close): a unit both changed differently takes the person's version
+    instead of being a conflict.
 
     Returns {"files", "folded", "overrode", "conflicts"}; "files" is None on a conflict.
     """
@@ -869,6 +912,9 @@ def _merge_revision(meta: dict, rel: str, start: dict, agent: tuple, person: tup
         if unit in override:
             overrode.append(unit)
             return "agent"
+        if person_wins:
+            folded.append(unit)
+            return "person"
         conflicts.append({"slide": unit, "detail": what + _conflict_detail(s, a, p)})
         return "agent"
 
@@ -1300,7 +1346,8 @@ def cmd_init(args) -> int:
         raise UsageError(f"{wdir / src_rel} already exists; use adopt for an existing work")
     size = _size(args.size or DEFAULT_SIZE[args.kind])
     (wdir / "src").mkdir(parents=True, exist_ok=True)
-    (wdir / src_rel).write_text(SKELETON[args.kind].replace("{title}", _html_escape(args.title)),
+    (wdir / src_rel).write_text(SKELETON[args.kind].replace("{title}", _html_escape(args.title))
+                                .replace('<html lang="en">', f'<html lang="{lang_of(args.title)}">'),
                                 encoding="utf-8")
     if args.kind == "deck" and not (wdir / "src" / "shared.css").exists():
         (wdir / "src" / "shared.css").write_text("", encoding="utf-8")
@@ -1311,6 +1358,19 @@ def cmd_init(args) -> int:
     register(wdir, meta)
     _print({"work": str(wdir), "kind": args.kind, "src": src_rel})
     return 0
+
+
+def lang_of(text: str) -> str:
+    """The page language a title is written in: ``ja`` with kana, ``ko`` with hangul, ``zh``
+    with Han characters, else ``en`` (the browser picks CJK glyph shapes and line breaking
+    by it)."""
+    if re.search(r"[\u3040-\u30ff\u31f0-\u31ff]", text or ""):
+        return "ja"
+    if re.search(r"[\uac00-\ud7af\u1100-\u11ff]", text or ""):
+        return "ko"
+    if re.search(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", text or ""):
+        return "zh"
+    return "en"
 
 
 def _html_escape(t: str) -> str:
@@ -1658,6 +1718,95 @@ def cmd_open(args) -> int:
     return 0
 
 
+def cmd_close(args) -> int:
+    """Drop the open revision: the draft goes, the person's edits stay.
+
+    What the agent put in src/ for this revision is put back as the base version has it:
+    the edits the revision started from (``--mine``, or an agent's write open kept as the
+    revision's own) and every write SwarmAI's record names during the revision. A unit
+    the person changed since open keeps the person's version. The files close overwrites
+    are copied to ``review/closed-<time>/`` first; the draft is removed."""
+    wdir = work_dir_of(args.dir)
+    meta = load_meta(wdir)
+    _refuse_video(meta)
+    op = meta.get("open")
+    if not op:
+        raise UsageError("no revision is open; nothing to close")
+    root, rel, _ = src_layout(wdir, meta)
+    start = op.get("start") or {}
+    base = version_entry(meta, op.get("base")) if op.get("base") else None
+    put_back, kept = [], []
+    files = person_raw = None
+    if start and base is not None:
+        person_raw = collect_files(wdir, meta, keep=set(base.get("hashes", {}).get(SHARED, {}))
+                                   | set((start.get("hashes") or {}).get(SHARED, {})))
+        person_files = dict(person_raw)
+        idless = {}
+        if meta["kind"] == "deck":
+            before_ids = [norm_hash(x["raw"]) for x in parse_slides(dec(person_files[rel])) if not x["id"]]
+            text, more = add_missing_ids(dec(person_files[rel]), used_ids(meta))
+            person_files[rel] = enc(text)
+            idless = dict(zip(more, before_ids))
+        agents = agent_source_writes(wdir, meta, rel, start, person_files, person_raw,
+                                     _epoch(op.get("at")), idless)
+        if agents["opaque"]:
+            names = "; ".join(f"{o['file']} ({o.get('tool')}, {o.get('at')}: {o['why']})"
+                              for o in agents["opaque"])
+            raise UsageError(f"an agent session wrote {names} directly in the source during this "
+                             f"revision, and it cannot be told apart from the person's edits. Ask the "
+                             f"person what to keep; nothing was changed and the revision stays open.")
+        if agents["units"]:
+            if agents["files"] is None:
+                raise UsageError("an agent session wrote the source during this revision and the deck "
+                                 "cannot be put back together without it (it has content between its "
+                                 "slides); nothing was changed and the revision stays open")
+            person_files = agents["files"]
+            put_back += [u["unit"] for u in agents["units"]]
+        person_state = compute_state(meta, person_files, rel)
+        base_files = _tree_files(wdir / ".versions" / base["id"] / "src")
+        base_state = compute_state(meta, base_files, base.get("source", rel))
+        # the base version stands where the agent's draft would: a unit the revision began
+        # with changed (the agent's) goes back to the base, a unit the person changed since
+        # open stays theirs, also when the agent had changed it too
+        merged = _merge_revision(meta, rel, start, (base_state, base_files),
+                                 (person_state, person_files), set(), person_wins=True)
+        if merged["files"] is None:
+            raise UsageError("the source cannot be put back together (it has content between its "
+                             "slides); nothing was changed and the revision stays open")
+        files = merged["files"]
+        kept = merged["folded"]
+        put_back += [k for k in _changed_keys(start, base) if k not in kept and k not in put_back]
+    if files is not None and files != person_raw:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        keep_dir = wdir / "review" / f"closed-{stamp}"
+        for key, data in person_raw.items():
+            if files.get(key) != data:
+                dest = _safe_join(keep_dir, key)
+                if dest is not None:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(data)
+        _write_source(wdir, meta, root, person_raw, files)
+    draft = draft_root(wdir)
+    if draft.is_dir() and not draft.is_symlink() and (draft / DRAFT_MARK).is_file():
+        shutil.rmtree(draft)
+    meta["open"] = None
+    save_meta(wdir, meta)
+    register(wdir, meta)
+    _print({"closed": True, "current": meta.get("current"), "put_back": put_back,
+            "kept_person": kept})
+    return 0
+
+
+def _changed_keys(start: dict, base: dict) -> list:
+    """The units (slide ids, shared files) the revision began with changed from the base."""
+    sh, bh = start.get("hashes") or {}, base.get("hashes") or {}
+    keys = [k for k in dict.fromkeys(list(start.get("slides") or []) + list(base.get("slides") or []))
+            if sh.get(k) != bh.get(k)]
+    s_sh, b_sh = sh.get(SHARED) or {}, bh.get(SHARED) or {}
+    keys += [k for k in sorted(set(s_sh) | set(b_sh)) if s_sh.get(k) != b_sh.get(k)]
+    return keys
+
+
 def _idless_hashes(meta: dict, source: Path) -> list:
     """Hashes of the deck's sections without an id, in order ([] when none or unreadable)."""
     if meta["kind"] != "deck" or not source.is_file():
@@ -1929,22 +2078,98 @@ def _brand_findings(measures: list, meta: dict, craft) -> list:
                  "msg": f"craft_checks could not judge the brand signature: {exc}", "where": ""}]
 
 
-def _judge_base(wdir: Path, base: dict, meta: dict, craft, reference, formats: list, out: Path) -> dict:
-    """Fail counts of a base version that has no checks.json, by rendering its snapshot.
+class _BaseRender:
+    """The base version's snapshot rendered once, when a check needs it: the fail counts of
+    a base that has no checks.json, or the slide looks of a base that has none stored."""
 
-    Only a version the person made lacks checks (the adopted one, or one that absorbed
-    their hand edits); the first edit of a slide on it is judged against what that slide
-    already had. A base that cannot be rendered counts as clean, so nothing is carried.
-    """
-    src = Path(wdir) / ".versions" / base["id"] / "src"
-    try:
-        res = work_render.render(src, base.get("source", ""), meta["kind"], meta["size"], out, None,
-                                 ["png"] + (["html"] if "html" in formats else []),
-                                 probe_js=craft.PROBE_JS if craft else None,
-                                 extra_sizes=None)
-    except work_render.RenderError:
-        return {}
-    return _fail_counts(_judge(res, meta, craft, reference))
+    def __init__(self, wdir: Path, base, meta: dict, craft, formats: list, out: Path):
+        self.wdir, self.base, self.meta, self.craft, self.formats, self.out = wdir, base, meta, craft, formats, out
+        self._res = None
+        self._tried = False
+
+    def result(self):
+        """The render result, or None when there is no base or it cannot be rendered."""
+        if self._tried:
+            return self._res
+        self._tried = True
+        if not self.base:
+            return None
+        src = Path(self.wdir) / ".versions" / self.base["id"] / "src"
+        try:
+            self._res = work_render.render(src, self.base.get("source", ""), self.meta["kind"],
+                                           self.meta["size"], self.out, None,
+                                           ["png"] + (["html"] if "html" in self.formats else []),
+                                           probe_js=self.craft.PROBE_JS if self.craft else None,
+                                           extra_sizes=None)
+        except work_render.RenderError:
+            self._res = None
+        return self._res
+
+    def fail_counts(self, reference) -> dict:
+        """Fail counts of a base version that has no checks.json, by rendering its snapshot.
+
+        Only a version the person made lacks checks (the adopted one, or one that absorbed
+        their hand edits); the first edit of a slide on it is judged against what that
+        slide already had. A base that cannot be rendered counts as clean, so nothing is
+        carried."""
+        res = self.result()
+        return _fail_counts(_judge(res, self.meta, self.craft, reference)) if res else {}
+
+    def looks(self):
+        """{slide: look} of the base: stored with its version, else rendered now."""
+        stored = ((self.base or {}).get("outputs") or {}).get("looks")
+        if isinstance(stored, dict) and stored:
+            return stored
+        res = self.result()
+        return (res or {}).get("outputs", {}).get("looks") or None
+
+
+def _checks(res: dict, meta: dict, craft, reference, base, state: dict, base_render) -> list:
+    """The findings a version is judged by: the render's own, the craft checks, and a fail
+    the base already had carried over as a warning. ``cut`` and ``render`` both use this,
+    so a draft render reports what a cut of it would fail on."""
+    findings = _judge(res, meta, craft, reference)
+    if base:
+        before = _base_counts(base_render.wdir, base)
+        if before is None and _needs_base_counts(findings, base, state):
+            before = base_render.fail_counts(reference)
+        _carry_over_unchanged(findings, base, state, before or {})
+    return findings
+
+
+def _render_changes(g: dict, base, agent_state: dict, state: dict, open_: dict, outputs: dict,
+                    base_render) -> None:
+    """Name in the guard result the slides outside the scope whose rendering changed.
+
+    Their source is guarded already; a change to a shared file (allowed by ``--shared``)
+    or to the deck around them still changes how they look, and "only the declared scope
+    changed" must stay true. Each slide's look (its picture without the generated slide
+    numbers, work_render) is compared with the base version's. Done when the agent's draft
+    changed a shared file, or when the base has looks stored (then it costs nothing)."""
+    looks = outputs.get("looks") or {}
+    if not base or not looks:
+        return
+    stored = (base.get("outputs") or {}).get("looks")
+    drafted_shared = agent_state["hashes"][SHARED] != base["hashes"].get(SHARED, {})
+    if not stored and not drafted_shared:
+        return
+    before = base_render.looks()
+    if not before:
+        return
+    scope = set(open_.get("scope") or [])
+    order, bh = state["slides"], base["hashes"]
+    # a slide whose own source changed (the person's folded edit) is not a render effect
+    changed = [{"slide": sid, "page": order.index(sid) + 1} for sid in order
+               if sid not in scope and state["hashes"].get(sid) == bh.get(sid)
+               and sid in before and sid in looks and before[sid] != looks[sid]]
+    if changed:
+        g["render_changed"] = changed
+        pages = ", ".join(f"slide {c['page']} ({c['slide']})" for c in changed)
+        why = ("your draft changed a shared file" if drafted_shared else
+               "the person changed a shared file" if state["hashes"][SHARED] != bh.get(SHARED, {}) else
+               "the deck around them changed: an insert, a move or the slide order")
+        g["notes"].append(f"outside the scope, {pages} look different from {base['id']} ({why}); "
+                          f"name them in the delivery")
 
 
 def cmd_cut(args) -> int:
@@ -1952,7 +2177,9 @@ def cmd_cut(args) -> int:
     meta = load_meta(wdir)
     _refuse_video(meta)
     formats = _parse_formats(args.formats, meta["kind"])
-    if meta.get("versions") and not meta.get("open"):
+    if meta.get("current") and not meta.get("open"):
+        # Before the first good version there is nothing to revise and no draft: the agent
+        # writes src/, and a cut that fails is fixed there and cut again (a try, below).
         raise UsageError("no revision is open; run: work.py open --dir D --scope <ids> first")
     _apply_cut_options(wdir, meta, args)
     reference = _reference(wdir, meta)
@@ -2058,22 +2285,18 @@ def cmd_cut(args) -> int:
         except work_render.RenderEnvError:
             shutil.rmtree(stage, ignore_errors=True)
             raise
-        findings = _judge(res, meta, craft, reference)
-        if base:
-            before = _base_counts(wdir, base)
-            if before is None and _needs_base_counts(findings, base, state):
-                before = _judge_base(wdir, base, meta, craft, reference, formats, tmp / "base")
+        base_render = _BaseRender(wdir, base, meta, craft, formats, tmp / "base")
         # A folded slide is judged like any changed one: who wrote src/ is known by protocol
         # (the agent edits its draft) and the write record, and a write neither sees is
         # folded as the person's, so a defect there is never waved through.
-        if base:
-            _carry_over_unchanged(findings, base, state, before or {})
+        findings = _checks(res, meta, craft, reference, base, state, base_render)
         outputs = res["outputs"]
         if meta["kind"] == "deck" and "pptx" in formats:
             _export_pptx(meta, tmp / "out" / "slides", tmp / "out" / "deck.pptx", findings, outputs)
         # The guard judges the agent's own changes: its draft against the base. The person's
         # changes since open are not the agent's, so they are folded in, never violations.
         g = guard(base, _base_raws(wdir, base), agent_state or state, open_)
+        _render_changes(g, base, agent_state or state, state, open_, outputs, base_render)
         folded = overrode = None
         if merged is not None:
             folded, overrode = merged["folded"] or None, merged["overrode"] or None
@@ -2088,6 +2311,10 @@ def cmd_cut(args) -> int:
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(person_raw[key])
         ok = g["ok"] and not any(f.get("level") == "fail" for f in findings)
+        if not ok:
+            # A failed cut is a try of the version it would have been: it is kept (the
+            # overlay and the eval read it) but holds no version number.
+            vid = try_version_id(meta, wdir, vid)
         if ok and merged is not None:
             # The person's file is written only now, by a passing cut, and only if it still
             # holds what was merged (else exit 2, nothing written).
@@ -2107,7 +2334,7 @@ def cmd_cut(args) -> int:
             meta["slides"] = state["slides"]
             _replace_dir(wdir / "out", tmp / "out")
             _replace_dir(wdir / "review", tmp / "review")
-            for old in (wdir / "review").glob("failed-*"):
+            for old in list((wdir / "review").glob("failed-*")) + [wdir / "review" / RENDER_DIR]:
                 shutil.rmtree(old, ignore_errors=True)
         else:
             review = wdir / "review"
@@ -2129,6 +2356,8 @@ def cmd_cut(args) -> int:
            "guard": {"ok": g["ok"], "violations": g["violations"], "notes": g["notes"]},
            "failed_checks": fails,
            "outputs": str(wdir / "out") if ok else str(wdir / "review" / f"failed-{vid}")}
+    if g.get("render_changed"):
+        out["render_changed"] = g["render_changed"]
     if merged is not None:
         out.update({"folded": merged["folded"], "overrode": merged["overrode"]})
     if agents["units"]:
@@ -2188,6 +2417,9 @@ def _agent_write_refusal(agents: dict, open_: dict, start: dict, agent_state: di
 
 
 REFERENCE_COPY = ".reference/measure.json"
+# where ``render`` writes its preview (outputs and contact sheet): never out/, which holds
+# the current version's outputs and is written only by a passing cut
+RENDER_DIR = "render"
 
 
 def _apply_cut_options(wdir: Path, meta: dict, args) -> None:
@@ -2260,7 +2492,6 @@ def cmd_render(args) -> int:
     _refuse_video(meta)
     formats = _parse_formats(args.formats, meta["kind"])
     root, rel, standard = src_layout(wdir, meta)
-    staged = None
     if args.version:
         entry = version_entry(meta, args.version)
         if entry is None:
@@ -2274,46 +2505,73 @@ def cmd_render(args) -> int:
         rel = entry.get("source", rel)
         if _safe_join(src_root, rel) is None:
             raise UsageError(f"version {args.version} names a source outside its snapshot")
-        review = out / "review"
+        return _render_into(meta, src_root, rel, out, out / "review", formats)
+    if args.out:
+        raise UsageError("--out is only for --version")
+    # Edits made with no revision open are never rendered: shown from there, they would skip
+    # the guard, and the next open would store them as the person's version.
+    changed, deleted = _unversioned_changes(wdir, meta)
+    if changed:
+        raise UsageError(
+            f"{', '.join(changed)} changed on disk since {meta['current']} and no revision is open. "
+            f"If you made these edits: {_open_hint(args.dir, changed, deleted)} "
+            f"(cut then checks them against the scope). If the person made them: work.py open "
+            f"--dir {args.dir} --scope <ids you will change> (stores theirs as their version). "
+            f"Then render again.")
+    open_ = meta.get("open") or {}
+    if open_.get("draft"):
+        # While a revision is open the agent's work is its draft; the person's edits to the
+        # source since open reach a version only through cut, which folds them in.
+        if not (draft_root(wdir) / rel).is_file():
+            raise _missing_draft(wdir, draft_root(wdir) / rel)
+        _assign_ids(wdir, meta, draft_root(wdir) / rel)
     else:
-        if args.out:
-            raise UsageError("--out is only for --version")
-        # Edits made with no revision open never reach out/: shown or delivered from there, they
-        # would skip the guard, and the next open would store them as the person's version.
-        changed, deleted = _unversioned_changes(wdir, meta)
-        if changed:
-            raise UsageError(
-                f"{', '.join(changed)} changed on disk since {meta['current']} and no revision is open. "
-                f"If you made these edits: {_open_hint(args.dir, changed, deleted)} "
-                f"(cut then checks them against the scope). If the person made them: work.py open "
-                f"--dir {args.dir} --scope <ids you will change> (stores theirs as their version). "
-                f"Then render again.")
-        src_root, out, review = root, wdir / "out", wdir / "review"
-        if (meta.get("open") or {}).get("draft"):
-            # While a revision is open the agent's work is its draft; the person's edits to
-            # the source since open reach out/ only through cut, which folds them in.
-            src_root = draft_root(wdir)
-            if not (src_root / rel).is_file():
-                raise _missing_draft(wdir, src_root / rel)
-            if not standard:
-                # An adopted folder's draft holds only the files used at open: render what
-                # cut will render (collect_draft, which reads newly used folder files too).
-                files = collect_draft(wdir, meta)
-                staged = Path(tempfile.mkdtemp(prefix=".render-tmp-", dir=wdir))
+        _assign_ids(wdir, meta)
+    # judged against what a cut of it would be judged against: the open revision's base,
+    # else the current version (render then shows the current source)
+    base_id = open_.get("base") if open_ else meta.get("current")
+    base = version_entry(meta, base_id) if base_id else None
+    if open_.get("draft"):
+        files = collect_draft(wdir, meta)
+    else:
+        files = collect_files(wdir, meta, keep=(base or {}).get("hashes", {}).get(SHARED, {}))
+    # The preview goes to review/render/, never out/: out/ holds the current version's
+    # outputs (its PDF, its PPTX), which a preview of a draft must not replace.
+    preview = wdir / "review" / RENDER_DIR
+    tmp = Path(tempfile.mkdtemp(prefix=".render-tmp-", dir=wdir))
     try:
-        if staged is not None:
-            for key, data in files.items():
-                dest = staged / key
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(data)
-            src_root = staged
-        return _render_into(meta, src_root, rel, out, review, formats)
+        for key, data in files.items():
+            dest = _safe_join(tmp / "src", key)
+            if dest is None:
+                raise UsageError(f"source file {key!r} is not inside the work")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        state = compute_state(meta, files, rel)
+        craft = _load_craft()
+        res = work_render.render(tmp / "src", rel, meta["kind"], meta["size"], preview, preview, formats,
+                                 probe_js=craft.PROBE_JS if craft else None, extra_sizes=meta.get("sizes"),
+                                 text_layer=_wants_text_layer(meta, formats))
+        base_render = _BaseRender(wdir, base, meta, craft, formats, tmp / "base")
+        # The same checks cut runs, so a draft that renders clean also cuts clean.
+        findings = _checks(res, meta, craft, _reference(wdir, meta), base, state, base_render)
+        if meta["kind"] == "deck" and "pptx" in formats:
+            _export_pptx(meta, preview / "slides", preview / "deck.pptx", findings, res["outputs"])
+        g = guard(base, _base_raws(wdir, base), state, open_) if open_ else {"ok": True, "violations": [], "notes": []}
+        if open_:
+            _render_changes(g, base, state, state, open_, res["outputs"], base_render)
     finally:
-        if staged is not None:
-            shutil.rmtree(staged, ignore_errors=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+    fails = [f for f in findings if f.get("level") == "fail"]
+    out = {"out": str(preview), "outputs": res["outputs"], "failed_checks": fails,
+           "guard": {"ok": g["ok"], "violations": g["violations"], "notes": g["notes"]}}
+    if g.get("render_changed"):
+        out["render_changed"] = g["render_changed"]
+    _print(out)
+    return 1 if fails or not g["ok"] else 0
 
 
 def _render_into(meta: dict, src_root: Path, rel: str, out: Path, review, formats: list) -> int:
+    """An old version rendered into a folder of the caller's (``render --version``)."""
     craft = _load_craft()
     res = work_render.render(src_root, rel, meta["kind"], meta["size"], out, review, formats,
                              probe_js=craft.PROBE_JS if craft else None, extra_sizes=meta.get("sizes"),
@@ -2326,9 +2584,16 @@ def _render_into(meta: dict, src_root: Path, rel: str, out: Path, review, format
 
 
 def cmd_list(args) -> int:
-    reg = load_registry()
+    lock = _lock(registry_path())
+    try:
+        reg = load_registry()
+        if _prune(reg):
+            write_json(registry_path(), reg)
+    finally:
+        if lock:
+            lock.close()
     for w in reg["works"]:
-        w["exists"] = (Path(w["path"]) / "work.json").is_file()
+        w["exists"] = True
     _print(reg)
     return 0
 
@@ -2381,6 +2646,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--formats")
     p.add_argument("--version", help="render this old version instead of the source on disk")
     p.add_argument("--out", help="output folder for --version")
+    p = sub.add_parser("close", help="drop the open revision: the draft goes, the person's edits stay")
+    p.add_argument("--dir", required=True)
     sub.add_parser("list", help="print the registry")
     return ap
 
@@ -2388,7 +2655,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     handler = {"init": cmd_init, "adopt": cmd_adopt, "open": cmd_open, "cut": cmd_cut,
-               "render": cmd_render, "list": cmd_list}[args.cmd]
+               "render": cmd_render, "close": cmd_close, "list": cmd_list}[args.cmd]
     try:
         return handler(args)
     except (UsageError, work_render.RenderEnvError) as exc:

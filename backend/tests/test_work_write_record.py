@@ -4,7 +4,9 @@ What is tested (real hooks, real files in tmp_path, real shell for Bash):
 - a Write / Edit of a work's source file appends one entry (session, tool, file, before and
   after hashes) and keeps both contents as blobs; the record folder ignores itself in git;
 - a Bash redirect, a ``sed -i`` / ``perl -pi`` naming the file, and a glob naming it are
-  recorded; a command that only names the work folder (work.py cut --dir D) is not;
+  recorded; so is a write the command does not name (a shell variable, a script that
+  builds or holds the path, a move), found by comparing the source's content: the call
+  runs in the work, names a path in it, or the session met the work and it is open;
 - nothing is recorded outside a work folder, for dot paths, out/ and review/, or when the
   content did not change;
 - the hooks never deny or add context, and fail open when the record cannot be written;
@@ -112,13 +114,169 @@ def test_failing_bash_that_wrote_is_recorded(work):
     assert e["file"] == "src/shared.css"
 
 
-def test_bash_naming_only_the_work_folder_is_not_recorded(work, tmp_path):
+def test_a_change_during_a_call_naming_the_work_folder_is_the_calls(work, tmp_path, monkeypatch):
+    """Content is compared, the command is not read: a call that names the work folder
+    (work.py cut --dir D) is snapshotted, and what changed in src/ while it ran is
+    recorded as its write. A person's save in that window cannot be told apart, so a call
+    that ran long marks the entry unsure (work.py then asks instead of putting it back)."""
     f = work / "src" / "deck.html"
-    # the command names the folder, and the file changes while it runs (a person's save
-    # during a render): not the command's write
     call("Bash", {"command": f"python3 work.py cut --dir {work}"}, tmp_path,
-         lambda: f.write_text("person", encoding="utf-8"))
+         lambda: f.write_text("changed", encoding="utf-8"))
+    [e] = entries(work)
+    assert e["file"] == "src/deck.html" and "unsure" not in e
+    monkeypatch.setattr(wwr, "UNSURE_UNNAMED_S", 0.0)     # a render takes seconds
+    call("Bash", {"command": f"python3 work.py render --dir {work}"}, tmp_path,
+         lambda: f.write_text("changed again", encoding="utf-8"))
+    assert entries(work)[-1]["unsure"] is True
+
+
+def test_an_unnamed_write_is_unsure_sooner_than_a_named_one(work, tmp_path, monkeypatch):
+    """A file the command names keeps the long window; one seen by content only is unsure
+    after UNSURE_UNNAMED_S, so cut asks the person instead of putting it back."""
+    monkeypatch.setattr(wwr, "UNSURE_UNNAMED_S", 0.0)
+    sed = "sed -i ''" if sys.platform == "darwin" else "sed -i"
+    bash(f"{sed} 's/one/two/' src/deck.html", work)
+    bash(f"D={work}; {sed} 's/two/three/' $D/src/deck.html", tmp_path)
+    named, unnamed = entries(work)
+    assert "unsure" not in named and unnamed["unsure"] is True
+
+
+def test_an_edit_of_the_draft_does_not_take_a_persons_save(work):
+    """Write and Edit change only the file they name: the person saving src/ while the
+    agent edits its draft is not recorded."""
+    draft = work / ".pollinate-draft" / "deck.html"
+    draft.parent.mkdir()
+    draft.write_text("<section>one</section>\n", encoding="utf-8")
+    src = work / "src" / "deck.html"
+
+    def both():
+        draft.write_text("<section>draft</section>\n", encoding="utf-8")
+        src.write_text("<section>the person</section>\n", encoding="utf-8")
+    call("Edit", {"file_path": str(draft)}, work, both)
     assert entries(work) == []
+
+
+def test_a_walk_stopped_at_a_bound_takes_no_file_as_new(work, tmp_path, monkeypatch):
+    """A file the walk did not reach before the call must not look made by it: here the
+    bound is one file, and removing deck.html brings shared.css into the second walk."""
+    monkeypatch.setattr(wwr, "MAX_TREE_FILES", 1)
+    bash(f"D={work}/src; rm $D/deck.html", tmp_path)
+    [e] = entries(work)
+    assert e["file"] == "src/deck.html" and e["after"] is None
+
+
+def test_a_snapshot_over_its_time_budget_takes_no_file_as_new(work, tmp_path, monkeypatch):
+    monkeypatch.setattr(wwr, "SNAPSHOT_BUDGET_S", -1.0)     # no file read before the call
+    bash("D=src; echo x >> $D/deck.html", work)
+    assert entries(work) == []
+
+
+def test_at_most_max_works_per_call(work, tmp_path, monkeypatch):
+    other = tmp_path / "other"
+    (other / "src").mkdir(parents=True)
+    (other / "work.json").write_text((work / "work.json").read_text(encoding="utf-8"), encoding="utf-8")
+    (other / "src" / "deck.html").write_text("<section>o</section>\n", encoding="utf-8")
+    monkeypatch.setattr(wwr, "MAX_WORKS_PER_CALL", 1)
+    bash(f"A={work}; B={other}; echo x >> $A/src/deck.html; echo y >> $B/src/deck.html", tmp_path)
+    assert [e["file"] for e in entries(work)] == ["src/deck.html"] and entries(other) == []
+
+
+# ── content, not the command (writes the path parser never saw) ────────────
+
+def test_bash_write_through_a_variable_is_recorded(work, tmp_path):
+    """The trial's agent: D=/path; sed -i ... $D/src/deck.html, run from elsewhere."""
+    sed = "sed -i ''" if sys.platform == "darwin" else "sed -i"
+    bash(f"D={work}; {sed} 's/one/two/' $D/src/deck.html", tmp_path)
+    [e] = entries(work)
+    assert e["tool"] == "Bash" and e["file"] == "src/deck.html"
+    blobs = work / wwr.RECORD_DIR / wwr.BLOBS
+    assert (blobs / e["before"]).read_text(encoding="utf-8") == "<section>one</section>\n"
+    assert (blobs / e["after"]).read_text(encoding="utf-8") == "<section>two</section>\n"
+
+
+def test_a_script_run_inside_the_work_is_recorded(work):
+    """A script that builds the path at run time, run from the work folder."""
+    (work / "gen.py").write_text("import pathlib\np = pathlib.Path('s' + 'rc') / ('deck' + '.html')\n"
+                                 "p.write_text('<section>built</section>')\n", encoding="utf-8")
+    bash("python3 gen.py", work)
+    assert [e["file"] for e in entries(work)] == ["src/deck.html"]
+
+
+def test_files_made_and_removed_through_a_variable_are_recorded(work, tmp_path):
+    bash(f"D={work}/src; mv $D/shared.css $D/theme.css", tmp_path)
+    got = {e["file"]: e for e in entries(work)}
+    assert set(got) == {"src/shared.css", "src/theme.css"}
+    assert got["src/shared.css"]["after"] is None and got["src/theme.css"]["before"] is None
+
+
+def _session_hooks():
+    pre, post = wwr.create_work_write_hooks({"sdk_session_id": SID})
+
+    def one(tool, tool_input, cwd, do):
+        _n[0] += 1
+        use_id = f"toolu_{_n[0]}"
+        data = {"tool_name": tool, "tool_input": tool_input, "cwd": str(cwd)}
+
+        async def go():
+            await pre(data, use_id, None)
+            do()
+            await post(data, use_id, None)
+        asyncio.run(go())
+    return one
+
+
+def test_a_work_the_session_met_is_watched_while_its_revision_is_open(work, tmp_path):
+    """A script that holds the path, run far from the work: seen when the session met the
+    work before (here: work.py open --dir W) and the work has a revision open."""
+    one = _session_hooks()
+    script = tmp_path / "edit.py"
+    script.write_text(f"open({str(work / 'src' / 'deck.html')!r}, 'a').write('x')\n", encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    run_script = lambda: subprocess.run([sys.executable, str(script)], check=True)  # noqa: E731
+    one("Bash", {"command": f"python3 work.py list --dir {work}"}, elsewhere, lambda: None)
+    one("Bash", {"command": "python3 ../edit.py"}, elsewhere, run_script)
+    assert entries(work) == []            # no revision open: the call names nothing of it
+    wj = json.loads((work / "work.json").read_text(encoding="utf-8"))
+    (work / "work.json").write_text(json.dumps(dict(wj, open={"scope": []})), encoding="utf-8")
+    one("Bash", {"command": "python3 ../edit.py"}, elsewhere, run_script)
+    assert [e["file"] for e in entries(work)] == ["src/deck.html"]
+
+
+def test_a_call_far_from_any_work_reads_no_file(work, tmp_path, monkeypatch):
+    reads = []
+    real = wwr._read
+    monkeypatch.setattr(wwr, "_read", lambda p, b: reads.append(p) or real(p, b))
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    bash("echo hi > notes.txt", plain)
+    assert reads == [] and entries(work) == []
+
+
+def test_an_unchanged_file_is_not_read_again(work, monkeypatch):
+    """The hashes are kept with the file's stat: a source file the call did not touch is
+    stat-ed, not read, once its last change is old enough to trust the stat."""
+    monkeypatch.setattr(wwr, "RACY_NS", 0)
+    bash("true", work)                    # first sight: read once
+    reads = []
+    real = wwr._read
+    monkeypatch.setattr(wwr, "_read", lambda p, b: reads.append(p) or real(p, b))
+    bash("true", work)
+    assert reads == [] and entries(work) == []
+    bash("echo more >> src/shared.css", work)
+    assert reads == [str(work / "src" / "shared.css")]
+    assert [e["file"] for e in entries(work)] == ["src/shared.css"]
+
+
+def test_a_same_size_rewrite_in_the_same_clock_tick_is_seen(work):
+    """File times come from a coarse clock: a rewrite of the same size right after the
+    snapshot leaves the stat as it was, so a file changed just before is compared by
+    content (the racy window), never trusted by its stat."""
+    f = work / "src" / "deck.html"
+    call("Bash", {"command": "true"}, work,
+         lambda: f.write_text("<section>two</section>\n", encoding="utf-8"))   # same size, at once
+    [e] = entries(work)
+    assert e["file"] == "src/deck.html"
 
 
 def test_hook_records_nothing_outside_a_work(tmp_path, work):

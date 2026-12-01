@@ -38,7 +38,7 @@ yourself and say them in the delivery paragraph. Then:
 1. `work.py init --dir D --kind poster --title T --size 1080x1440` (for a post: `--kind copy`
    and no `--size`).
 2. Write `src/index.html` (poster) or `src/copy.md` (copy), following the kind page.
-3. `work.py cut --dir D`. Fix what fails, cut again, deliver (cards/deliver.md).
+3. `work.py cut --dir D`. Fix what fails in `src/`, cut again, deliver (cards/deliver.md).
 
 The quick path still makes a work, so the next "change the title" is a normal revise.
 
@@ -55,9 +55,12 @@ moves. The registry lives at `<workspace>/.pollinate/works.json` and stores only
   src/              the source: deck.html, or index.html (poster, page), or copy.md
                     plus shared.css and assets/
   .versions/v003/   a full copy of src/ for that version, with checks.json, guard.json, measure.json
+  .versions/v003-try1/  a cut that failed: kept the same way, but it takes no version number
   .pollinate-draft/ while a revision is open: your copy of src/, the only place you edit (gitignored)
-  out/              outputs of the current version only (can be rebuilt; gitignored)
-  review/           review evidence of the current version: contact sheet, full frames (gitignored)
+  out/              outputs of the current version only, written only by a passing cut (gitignored)
+  review/           review evidence of the current version: contact sheet, full frames; also
+                    render/ (render's preview), failed-<id>/ (the last failed cut's outputs) and
+                    closed-<time>/ (what close put back) (gitignored)
 ```
 
 - **Where a new work goes.** Under the current project: `Projects/<P>/assets/<slug>/`.
@@ -73,7 +76,9 @@ moves. The registry lives at `<workspace>/.pollinate/works.json` and stores only
   `main`; files in `src/` other than the main source count as `_shared`.
 - **A version is cut only when you hand it over** (render + checks + guard + delivery), not
   on every save. Old versions keep only their source (small); any old version can be
-  rendered again.
+  rendered again. A cut that fails is kept as a try of the version it would have been
+  (`v003-try1`, `v003-try2`): the person's version numbers stay v001, v002, v003 however
+  many cuts failed on the way.
 - **Never edit `work.json` by hand.** Only `work.py` writes it.
 
 ## 3. Commands
@@ -86,8 +91,9 @@ where `$SKILL_DIR` is this skill's base directory (shown when the skill loads).
 | `work.py init --dir D --kind K --title T [--style S] [--size 1920x1080]` | Creates the folder, `work.json` and an empty source file, and registers the work |
 | `work.py adopt --dir D --kind K [--src <existing html>]` | Registers an existing work in place; adds missing slide ids; makes v001 (`by: user`). A deck with no `<section>` in its source whose script builds the slides (exports of slide tools, shadow DOM) is adopted as a static copy, below |
 | `work.py open --dir D --scope id,id [--add N] [--remove id,id] [--note "…"] [--shared] [--mine]` | Absorbs hand edits first: if the files on disk differ from the current version, saves them as `vNNN-user` (`by: user`) and uses that as the base; records the open scope. Then copies the source into your draft (`.pollinate-draft/`; the file to edit is printed as `edit`). `--mine`: the edits on disk are yours (made before you opened); they stay in this revision, and open refuses if any falls outside the scope. An edit SwarmAI's write record says an agent made is kept out of the person's version the same way, without `--mine` (§5) |
-| `work.py cut --dir D [--formats html,pdf,png,pptx] [--template T.pptx --keep-head N --base-index I --keep-tail M] [--pptx-pictures \| --pptx-editable] [--reference R] [--override id,id]` | Folds the person's edits to the source since open into your draft → render → measure → craft checks → guard (on your draft) → write a new version; updates `current`, writes the result into the source and removes the draft only if all pass; clears the open scope. A slide the person and you both changed is a conflict (exit 1, nothing written); `--override` only after the person chose your version. A source change an agent session wrote is not folded: `agent_writes`, put back (§5) |
-| `work.py render --dir D [--formats …]` | Renders to `out/` only; no new version. While a revision is open it renders your draft. Refused (exit 2) when the source differs from the current version and no revision is open: open first |
+| `work.py cut --dir D [--formats html,pdf,png,pptx] [--template T.pptx --keep-head N --base-index I --keep-tail M] [--pptx-pictures \| --pptx-editable] [--reference R] [--override id,id]` | Folds the person's edits to the source since open into your draft → render → measure → craft checks → guard (on your draft) → write a new version; updates `current`, writes the result into the source and removes the draft only if all pass; clears the open scope. A slide the person and you both changed is a conflict (exit 1, nothing written); `--override` only after the person chose your version. A source change an agent session wrote is not folded: `agent_writes`, put back (§5). A cut that fails is stored as `<version>-try<N>` and leaves out/ as it was. Before the first good version there is nothing to open: you write `src/`, and a failed first cut is fixed there and cut again |
+| `work.py render --dir D [--formats …]` | A preview, no new version: renders into `review/render/` (never `out/`, which keeps the current version's outputs) and reports the same checks `cut` runs (`failed_checks`, and `guard` while a revision is open); exit 1 when they fail, as a cut of the same files would. While a revision is open it renders your draft. Refused (exit 2) when the source differs from the current version and no revision is open: open first |
+| `work.py close --dir D` | Drops the open revision: the draft goes; what you put in `src/` for it (edits open kept as yours, `--mine`, and agent writes the record names) is put back as the base version has it (a copy goes to `review/closed-<time>/`); every edit the person made stays (`kept_person`). Open again to start over |
 | `work.py list` | Prints the registry |
 
 **A deck whose slides a script builds.** When the source has no `<section>` and has a
@@ -116,8 +122,12 @@ The renderer is the Chromium of SwarmAI's pinned browser runtime (the one Featur
 Node, Playwright and Chromium, installed into the app data folder on first use, one time)
 with the viewport set to the work's `size`; no Python Playwright is involved. The first
 time it meets a web font CSS link, it downloads the CSS and font files to
-`~/.swarm-ai/cache/fonts/` and rewrites them to local files; after that it blocks every
-network request while rendering. The font files download several at a time and each is
+the font cache and rewrites them to local files; after that it blocks every network request
+while rendering. The font cache is `$POLLINATE_FONT_CACHE` when that is set, else
+`$SWARM_DATA_DIR/cache/fonts` (`~/.swarm-ai/cache/fonts` when `SWARM_DATA_DIR` is not set).
+`deck.html` inlines only the font faces whose `unicode-range` covers a character the deck
+uses (its source and the stylesheets and scripts it links), so a Chinese deck carries the
+CJK subsets it needs, not all of them. The font files download several at a time and each is
 kept as soon as it is complete, so a first render with many families (CJK needs hundreds of
 files; a line on stderr says how many) that is stopped part way resumes on the next render;
 an error names the file that failed. So keep a design system's font `<link>` in the source.
@@ -131,8 +141,9 @@ a .pptx template are `cut --reference` and `cut --template`, kinds/deck.md); `re
 
 ## 4. The flow
 
-**New work:** brief (cards/brief.md) → `init` → write the source (kind page) → `cut`
-(cards/cut.md) → review (§6) → deliver (cards/deliver.md).
+**New work:** brief (cards/brief.md) → `init` → write the source (kind page) → `render` to
+look (optional; it reports what `cut` would fail) → `cut` (cards/cut.md); a failed cut: fix
+`src/`, cut again → review (§6) → deliver (cards/deliver.md).
 
 **Revise loop** (every round after the first, cards/revise.md):
 
@@ -157,6 +168,8 @@ a .pptx template are `cut --reference` and `cut --template`, kinds/deck.md); `re
    scope to make the guard pass, unless the person asked for that change. If cut reports a
    **conflict**, the person changed a slide your draft changed too: show them both and ask
    which to keep (cards/cut.md); never overwrite theirs on your own.
+4. **Drop it instead** (the person changed their mind, or you opened the wrong scope):
+   `work.py close --dir D`. Your draft and your edits in `src/` go; the person's stay.
 
 ## 5. The guard (why the person's work is never lost)
 
@@ -169,25 +182,46 @@ the text block or the image. Deleting a slide in the scope is fine (declare it w
 violation unless the revision was opened with `--shared` (a word in `--note` does not count). In a PPTX export, the
 template slides (cover, base slides with a footer) also count as outside the scope. A slide
 (or shared file, or the slide order) the person and your draft both changed, differently,
-is a conflict: nothing is written until the person decides.
+is a conflict: nothing is written until the person decides. A conflict is per slide, even
+when the two edits touch different elements of it: there is no merge inside a slide
+(elements carry no ids, so matching them across three versions is a guess, and a merged
+slide would be one neither of you wrote). Slide numbers are made at render time (§6), so
+an insert or a move never touches another slide's source.
+
+With `--shared`, a shared file may change, and it changes how slides outside the scope
+look although their source did not. `cut` compares each slide's picture (without its
+generated slide numbers) with the base version's and lists those that look different in
+`render_changed` (and a note in `guard.json`); name them in the delivery as changed by the
+shared change. Once the base version carries these pictures (every version cut from now
+on), the comparison runs on every cut, so a slide that looks different because the deck
+around it changed (a CSS rule that counts slides) is named too.
 
 Who wrote a change in the source is decided by SwarmAI's write record, not by the bytes:
-every agent Write, Edit, MultiEdit, NotebookEdit, and Bash command that names a file of the
-work (a redirect, `tee`, `cp`/`mv`, `sed -i`, or a path or glob in the command) is kept with
-the file's content before and after, in `D/.pollinate-writes/`. The person's own edits are
-no agent tool call and are never in it; run by hand or in CI there is no record and
-nothing below applies. A source change the record says an agent made during the revision
-is **not** the person's: cut leaves it out of `folded`, lists it in `agent_writes` (slide,
-session, tool, time), and a passing cut puts it back in the source as it was before that
-write (what the agent wrote is kept in `.versions/<id>/agent-writes/`). If that slide is in
-your scope and your draft does not have the change, cut stops (exit 1): make the change in
-your draft. If cut says an agent write cannot be told apart from the person's (too large
-to record, or its call waited long), show the person and do what they say. A slide the
-person changed after the agent wrote it is theirs. At `open`, an
-edit the record says an agent made since the current version stays in the revision as the
-agent's (like `--mine`), and open refuses it outside the scope. Not seen: a Bash command
-that writes the source without naming the file (a script holding the path, a path built at
-run time, a recursive copy into a folder); such a change counts as the person's.
+around every agent Write, Edit, MultiEdit, NotebookEdit and Bash call, SwarmAI compares the
+content of the source of each work the call may touch (the work the call runs in, every
+work a path in the call lies in, `D=/path` and `--dir D` included, and every work the
+session met earlier while it has a revision open), and keeps each file it changed with its
+content before and after, in `D/.pollinate-writes/`. So a write through a shell variable, a
+script or a move is recorded, not only a command that names the file. The person's own
+edits are no agent tool call and are never in it; run by hand or in CI there is no record
+and nothing below applies. A source change the record says an agent made during the
+revision is **not** the person's: cut leaves it out of `folded`, lists it in `agent_writes`
+(slide, session, tool, time), and a passing cut puts it back in the source as it was before
+that write (what the agent wrote is kept in `.versions/<id>/agent-writes/`). If that slide
+is in your scope and your draft does not have the change, cut stops (exit 1): make the
+change in your draft. If cut says an agent write cannot be told apart from the person's
+(too large to record, or its call waited or ran longer than 10 s), show the person and do
+what they say. A slide the person changed after the agent wrote it is theirs. At `open`,
+an edit the record says an agent made since the current version stays in the revision as
+the agent's (like `--mine`), and open refuses it outside the scope. A save the person makes
+while an agent Bash call on the same work runs counts as that call's: a change to a file
+the command does not name is `unsure` once the call ran longer than a second (a render, a
+test run), and then cut asks instead of putting it back. Write and Edit compare only the
+file they name. Not seen: a write that lands after the call returned (a command left
+running in the background), a tool other than these five (an MCP file writer), more than
+four works in one call, more than 256 files in a source, the files the hook did not reach
+within its one-second budget (and then any new file in that call); such a change counts as
+the person's.
 
 The guard answers the complaints that made it: "you reverted my change", "you deleted my
 two slides", "the portraits are gone", "you overwrote what I just fixed".
@@ -200,18 +234,31 @@ complaint:
 | Check | What it measures | The complaint |
 |---|---|---|
 | `font_floor` | the smallest body text is at least a ratio of the canvas size | "the text is too small" |
-| `fill` | how much of the safe area the content covers; too little is "too empty" | "too empty", "cramped" |
+| `fill` | how much of the safe area the content covers, and the largest empty rectangle inside it (at most 30 %: a slide whose bottom third is bare fails) | "too empty", "cramped", a half-empty slide |
 | `align` | left and top edges of sibling blocks line up | "not aligned" |
-| `nowrap` | a title or subtitle marked one-line renders as one line, on every slide | "the subtitle must not wrap; check the other slides too" |
+| `nowrap` | a text marked one-line (`data-nowrap`, `white-space: nowrap`) and a subtitle the markup names (`data-role="subtitle"`, a `subtitle`/`subhead` class) render as one line, on every slide; a title may wrap to two balanced lines (the shorter at least a third of the longer) | "the subtitle must not wrap; check the other slides too" |
 | `density` | words per slide stay under a limit for the canvas | "too much text" |
 | `overflow`, `overlap`, `safe_area` | text leaves its box, elements collide, content leaves the safe area | earlier poster checks |
 | `reference` | distance from a reference deck's type scale, margins and colors | "match the style of our earlier deck" |
 | `image` | every image loaded | a missing picture |
 | `brand` | posters only: each element the person's brand signature sets is on the poster: the watermark and the link text in the visible text, the QR image (by its bytes) loaded and visible | the old poster brand checks |
 
-Mark one-line titles with `data-nowrap` (or `white-space: nowrap`), and set `data-role`
-(title, subtitle, body, label, caption) where the guess from tags and classes would be wrong.
-Fix a failed check at its cause, on every slide with the same cause, in one pass.
+Mark a title that must be one line with `data-nowrap` (or `white-space: nowrap`); a title
+left unmarked may take a second line when the lines are balanced (`text-wrap: balance`).
+Name subtitles in the markup (`data-role="subtitle"` or a `subtitle` class): a short text
+the checks only guess is a subtitle (right after a title, not in a list or a column) is not
+held to one line. Set `data-role` (title, subtitle, body, label, caption) where the guess
+from tags and classes would be wrong. Fix a failed check at its cause, on every slide with
+the same cause, in one pass.
+
+**Slide numbers are made at render time, never written into a slide.** Put an empty element
+where the number goes: `<span data-slide-number="2"></span> / <span data-slide-total="2"></span>`.
+In every output the renderer writes the slide's position (1-based, among the deck's
+top-level `<section>`s, in order) into `data-slide-number` and the number of slides into
+`data-slide-total`; the attribute's value is the least number of digits ("2" gives 02;
+empty, no padding). The element's content is replaced, so give it no child elements. A
+design system that shows "02 / 10" uses these markers; a number typed into a slide
+changes every slide when one is inserted.
 
 **Review: at most 2 rounds after each version.** Round 1 looks for defects. Round 2 is an
 optional craft round: at most 3 changes on at most 3 slides. Then stop and deliver what is

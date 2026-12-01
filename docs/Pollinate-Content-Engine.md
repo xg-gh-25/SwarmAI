@@ -117,9 +117,10 @@ a work, so the next "change the title" is a normal revision.
   src/              the source: deck.html, or index.html (poster, page), or copy.md,
                     plus shared.css and assets/
   .versions/v003/   a full copy of src/ for that version, with checks.json, guard.json,
-                    measure.json (read-only)
-  out/              outputs of the current version only (rebuilt on demand; gitignored)
-  review/           contact sheet and frames of the current version (gitignored)
+                    measure.json (read-only); a failed cut is kept the same way as v003-try1
+  out/              outputs of the current version only, written by a passing cut (gitignored)
+  review/           contact sheet and frames of the current version; render/ holds
+                    render's preview (gitignored)
 ```
 
 - **Where a new work goes:** under the current project (`Projects/<P>/assets/<slug>/`), or
@@ -133,7 +134,8 @@ a work, so the next "change the title" is a normal revision.
 - **Hashes**: each version stores the sha256 of every slide (its `<section>` text with line
   ends normalized), of every shared file, and of the outputs.
 - **A version is cut only when it is handed over**, not on every save. While working,
-  `work.py render` gives outputs to look at without making a version. Old versions keep
+  `work.py render` gives outputs to look at without making a version (in `review/render/`,
+  judged by the checks `cut` runs; `out/` is never touched). Old versions keep
   only their source, so they stay small; `render --version V --out D` renders any of them
   again.
 - **Only `work.py` writes `work.json`.**
@@ -144,8 +146,9 @@ a work, so the next "change the title" is a normal revision.
 | `adopt --dir D --kind K [--src FILE]` | Registers an existing work in place; adds missing slide ids; stores `v001` (`by: user`) |
 | `open --dir D --scope ids [--add N] [--remove ids] [--shared] [--mine] [--note "…"]` | Absorbs hand edits first, then records the declared scope; `--mine` keeps edits the agent made before opening as its own, refused if any falls outside the scope |
 | `cut --dir D [--formats html,pdf,png,pptx] [--template T.pptx …] [--reference R]` | Render → measure → craft checks → (PPTX) → guard → new version |
-| `render --dir D [--formats …] [--version V --out D]` | Renders without making a version; refused while the source differs from the current version and no revision is open |
-| `list` | Prints the registry |
+| `render --dir D [--formats …] [--version V --out D]` | A preview in `review/render/` without making a version, with the checks `cut` runs; refused while the source differs from the current version and no revision is open |
+| `close --dir D` | Drops the open revision: the draft and the agent's edits in the source go, the person's stay |
+| `list` | Prints the registry (works whose folder is gone are dropped) |
 
 `K` is `deck`, `poster`, `page` or `copy` (`adopt` also takes `video`: a video project registered as soon as it has a `brief.md` or `storyboard.json`, so it is listed while it is made; open, cut and render refuse it). Every script uses the same exit codes: **0**
 passed, **1** a check or the guard failed, **2** usage or environment error.
@@ -168,14 +171,19 @@ version, `open` stores them as `vNNN-user` (`by: user`) and uses that as the bas
 never redoes or "cleans up" anything in it.
 
 Who made an edit is decided by a record the product keeps, never by looking at the bytes.
-Every agent tool call that changes a file in a work folder (Write, Edit, MultiEdit,
-NotebookEdit, and a Bash command that names the file: a redirect, `tee`, a `cp`/`mv`
-destination, `sed -i`, or any word or glob of the command that resolves to it) passes a
-SwarmAI hook (`backend/core/work_write_record.py`) that keeps the session, the tool, the
-time and the file's content before and after in `<work>/.pollinate-writes/` (a folder that
-ignores itself in git). A person's edit in the app or an editor is no agent tool call, so
-it is never in the record; with no SwarmAI session (the skill run by hand, CI) there is no
-record. A unit (a slide, a shared file, the deck outside its slides, the slide order) is
+Around every agent Write, Edit, MultiEdit, NotebookEdit and Bash call, a SwarmAI hook
+(`backend/core/work_write_record.py`) compares the content of the source of each work the
+call may touch: the work its working directory lies in, every work a path of the call lies
+in (`D=/path` and `--dir D` included), and every work the session met earlier while it has
+a revision open. Each file the call changed is kept with the session, the tool, the time
+and its content before and after in `<work>/.pollinate-writes/` (a folder that ignores
+itself in git), so a write through a shell variable or a script is recorded like a `sed -i`
+that names the file. Write and Edit compare only the file they name. The hashes are cached
+with each file's stat, so a Bash call costs a directory walk and a stat per source file
+(measured: p50 0.5 ms for a call in a work that changed nothing; the numbers are in
+`create_work_write_hooks`). A person's edit in the app
+or an editor is no agent tool call, so it is never in the record; with no SwarmAI session
+(the skill run by hand, CI) there is no record. A unit (a slide, a shared file, the deck outside its slides, the slide order) is
 the agent's when the last agent write that changed it left exactly what the source holds
 now; a person changing it afterwards makes it theirs again, and what the person had is its
 content before the agent's writes.
@@ -187,11 +195,12 @@ scope. `--mine` remains for edits the record cannot see. With no revision open, 
 refuses a source that differs from the current version, so an edit made before `open` can
 be neither looked at nor delivered.
 
-Not in the record: a Bash command that writes the source without naming the file (a script
-file that holds the path, a path built at run time, a recursive copy into a folder). Such a
-change is the person's, as before the record existed. A person's save that lands while an
-agent command naming the same file runs is recorded as the agent's; `cut` keeps what it
-takes out in the version (below), so nothing is lost.
+A person's save that lands while an agent call on the same work runs is recorded as the
+agent's; an entry is `unsure` when its call waited or ran longer than 10 s, or longer than
+1 s for a file the command did not name, and `cut` then asks instead of taking anything
+apart. Not seen: a write that lands after the call returned (a background command), a tool
+outside the five, more than four works in one call, more than 256 files in a source. `cut` keeps what it takes out in the version
+(below), so nothing is lost.
 
 **3. Edit only the scope, in the draft.** `open` copies the source into the agent's draft
 (`.pollinate-draft/`) and records every slide's hash (`open.start`); from there the agent
@@ -255,7 +264,7 @@ with a footer) are outside the scope too: they are copied unchanged (Section 10)
 | Exit | Meaning | What happens |
 |---|---|---|
 | 0 | passed | `current` moves; `out/` and `review/` are replaced; the open scope is cleared |
-| 1 | a check or the guard failed | the version is kept, marked `failed`; `current` does not move; its outputs go to `review/failed-vNNN/` |
+| 1 | a check or the guard failed | the attempt is kept as `vNNN-tryN`, marked `failed` (it takes no version number); `current` and `out/` do not move; its outputs go to `review/failed-vNNN-tryN/`. Before the first good version the agent fixes `src/` and cuts again (no revision is needed) |
 | 2 | usage or environment error | fix the command or the setup (for example the runtime cannot start); the content is not the problem |
 
 After three failed cuts on the same check, the agent stops, delivers the best passing
@@ -295,9 +304,9 @@ thresholds are in `craft_checks.py` (`DEFAULTS`), each with a comment on why it 
 | Check | What it measures | The complaint |
 |---|---|---|
 | `font_floor` | the smallest text is at least a share of the canvas short side (about 24 px for body, 18 px for labels on 1920×1080) and not tiny next to the slide's title | "the text is too small" |
-| `fill` | the content covers at least 35% of the safe area; slides marked sparse with `data-layout` (cover, quote, stat, closing …) are skipped | "too empty", "cramped" |
+| `fill` | the content covers at least 35% of the safe area, and no empty rectangle inside it takes more than 30% (a bare bottom third fails); slides marked sparse with `data-layout` (cover, quote, stat, closing …) are skipped | "too empty", "cramped", a half-empty slide |
 | `align` | left and top edges of sibling blocks line up; a near miss fails, a clear offset is read as a choice | "not aligned" |
-| `nowrap` | titles, subtitles and text marked `data-nowrap` render on one line, on every slide | "the subtitle must not wrap; check the other slides too" |
+| `nowrap` | text marked `data-nowrap` and subtitles the markup names render on one line, on every slide; a title may wrap to two balanced lines (the shorter at least a third of the longer) | "the subtitle must not wrap; check the other slides too" |
 | `density` | characters per slide stay under a cap that scales with the canvas (a CJK character counts double) | "too much text" |
 | `overflow`, `overlap`, `safe_area` | text leaves its box, elements collide, content leaves the safe area | earlier poster checks |
 | `image` | an image did not load | "the portraits are gone" |

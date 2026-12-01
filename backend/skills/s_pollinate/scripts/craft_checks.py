@@ -44,7 +44,10 @@ additions to the 13.3 shape. They are optional: the palette part of the referenc
 needs colors and is skipped when a measurement has none. ``layout`` is the
 slide's ``data-layout`` attribute: a slide declared with one of the
 ``sparse_layouts`` names (``cover``, ``chapter``, ``statement``, ``quote`` ...)
-is meant to be sparse, and the fill check skips it.
+is meant to be sparse, and the fill check skips it. ``line_widths`` and
+``role_guessed`` and ``container_visible`` (the container is a card the reader
+sees, not only a clipping box) per text are additions too; a measure without them (an old
+measure.json) judges a two-line title as balanced and a subtitle as marked.
 
 How the probe reads the page:
 
@@ -59,8 +62,12 @@ How the probe reads the page:
   ``subtitle``/``subhead`` class is a subtitle; figcaption or a ``caption``
   class is a caption; label or a ``label``/``tag``/``badge``/``eyebrow``/
   ``kicker``/``chip`` class is a label. The first text right after a title
-  that is smaller and at most 90 characters long is the subtitle. Everything
+  that is smaller and at most 90 characters long is the subtitle
+  (``role_guessed``), when its own branch of the markup follows the title and
+  holds no other text, and it is not list, table or quote content. Everything
   else is body.
+* ``line_widths`` is the width of each line box, so a two-line title can be
+  judged for balance.
 * ``nowrap`` is true when ``data-nowrap`` is on the element or an ancestor
   inside the slide (``data-nowrap="false"`` turns it off), or when the
   computed ``white-space`` / ``text-wrap-mode`` is ``nowrap``.
@@ -117,13 +124,23 @@ DEFAULTS: dict[str, Any] = {
     "font_anchor_ratio": {"title": 0.0, "subtitle": 0.2, "body": 0.2,
                           "label": 0.15, "caption": 0.15},
 
-    # fill: the content bounding box (texts and images that are not a
-    # backdrop) must cover at least this share of the safe area. Below it the
-    # slide looks 「太空」 or 「拘谨」. A slide the author declared sparse
-    # (data-layout on the slide, one of sparse_layouts) is not measured; the
-    # layout is never guessed, because a guess would also hide a content
-    # slide that really is too empty. A slide with no content always fails.
+    # fill: two measures of the empty space a reader sees, both over the
+    # safe area, of the content (texts, images that are not a backdrop, and
+    # the cards the texts sit in: a box with a background, border or shadow).
+    # 1) The content bounding box must cover at least fill_min of it. 2) The
+    # largest empty rectangle between the content boxes may take at most
+    # fill_empty_max of it: a bounding box that spans the width from the top bar down to the
+    # middle covers 40 % while the bottom half is bare (a trial deck's slides
+    # ended at 40-64 % of the height and passed 1) alone). 0.30 flags a slide
+    # whose bottom third is bare (31.5 % of the safe area) and passes a slide
+    # with a title, a column of text and a picture (the fixtures' good slide:
+    # 12 %). Below either the slide looks 「太空」 or 「拘谨」. A slide the
+    # author declared sparse (data-layout on the slide, one of
+    # sparse_layouts) is not measured; the layout is never guessed, because a
+    # guess would also hide a content slide that really is too empty. A slide
+    # with no content always fails.
     "fill_min": 0.35,
+    "fill_empty_max": 0.30,
     # The names cover the sparse slide types of the shipped design systems
     # (cover, chapter, statement, quote, end ...); compared without case.
     "sparse_layouts": ["cover", "section", "chapter", "statement", "quote", "stat",
@@ -142,9 +159,21 @@ DEFAULTS: dict[str, Any] = {
     # always checked. Texts of these roles must also render on one line, on
     # every slide, declared or not: the user asked that subtitles never wrap
     # and that every slide be checked for the same problem
-    # (「副标题…不能换行 你看看其他slides 有没有同样的问题都修了」). Set this
-    # to [] to check only the texts declared nowrap.
-    "nowrap_roles": ["title", "subtitle"],
+    # (「副标题…不能换行 你看看其他slides 有没有同样的问题都修了」). A role
+    # counts only when the markup gives it (data-role, a tag or a class): a
+    # subtitle the probe only guessed (the short text after a title) may be a
+    # lead paragraph, so it is not held to one line. Set this to [] to check
+    # only the texts declared nowrap; add "title" to hold titles to one line.
+    "nowrap_roles": ["subtitle"],
+    # A title not held to one line may wrap to a balanced second line (a
+    # statement headline; the design systems' own statement slides do): at
+    # most title_max_lines lines, and the shortest line at least
+    # title_balance_min of the longest. A third keeps a trial deck's
+    # statement headline (its second line 43 % of the first) and fails a
+    # widow (a cover title that left 3 of 17 characters on its second line,
+    # 23 %). CSS text-wrap: balance gives balanced lines.
+    "title_max_lines": 2,
+    "title_balance_min": 0.33,
 
     # density: weighted characters per slide. A wide character (CJK, full
     # width) takes about two Latin widths, so it counts as wide_char_weight.
@@ -353,6 +382,7 @@ PROBE_JS = r"""
   };
 
   const texts = [];
+  const textOwners = [];
   for (const owner of owners) {
     const nodes = owned.get(owner);
     const rects = [];
@@ -378,8 +408,10 @@ PROBE_JS = r"""
     for (const r of rects) {
       const mid = (r.top + r.bottom) / 2;
       const hit = lineBoxes.find((l) => mid >= l.top && mid <= l.bottom);
-      if (hit) { hit.top = Math.min(hit.top, r.top); hit.bottom = Math.max(hit.bottom, r.bottom); }
-      else { lineBoxes.push({top: r.top, bottom: r.bottom}); }
+      if (hit) {
+        hit.top = Math.min(hit.top, r.top); hit.bottom = Math.max(hit.bottom, r.bottom);
+        hit.left = Math.min(hit.left, r.left); hit.right = Math.max(hit.right, r.right);
+      } else { lineBoxes.push({top: r.top, bottom: r.bottom, left: r.left, right: r.right}); }
     }
     let L = Infinity, T = Infinity, R = -Infinity, B = -Infinity;
     for (const r of rects) {
@@ -388,29 +420,54 @@ PROBE_JS = r"""
     let fontPx = 0, best = -1;
     for (const [fs, c] of sizeChars) { if (c > best) { best = c; fontPx = fs; } }
 
-    let cont = root;
+    let cont = root, contVisible = false;
     for (let e = owner; e && e !== root; e = e.parentElement) {
       const cs = style(e);
-      if (clips(cs) || hasVisibleBox(cs)) { cont = e; break; }
+      if (clips(cs) || hasVisibleBox(cs)) { cont = e; contVisible = hasVisibleBox(cs); break; }
     }
     const cs = style(owner);
     const color = parseColor(cs.color);
     addColor(color, 'text', chars);
+    textOwners.push(owner);
     texts.push({
       text: text, role: inferRole(owner, cs, text),
       font_px: r1(fontPx), lines: lineBoxes.length, nowrap: nowrapOf(owner, cs),
+      line_widths: lineBoxes.map((l) => r1((l.right - l.left) / sx)),
       box: rel({left: L, top: T, width: R - L, height: B - T}),
       container: cont === root ? [0, 0, r1(W), r1(H)] : rel(cont.getBoundingClientRect()),
+      container_visible: contVisible,
       chars: chars, color: color,
     });
   }
-  // the smaller, short text right after a title is its subtitle; the rest is body
+  // The smaller, short text right after a title is its subtitle (role_guessed); the rest is
+  // body. "Right after" is in the markup: the text's own branch is the element that follows
+  // the title (or the title's group), and that branch holds no other text, so the first
+  // paragraph of a column block or a list is never taken. List, table and quote content is
+  // never a subtitle.
+  const ownerSet = new Set(textOwners);
+  const ownsOnly = (branch, owner) => {
+    for (const o of ownerSet) { if (o !== owner && branch.contains(o)) { return false; } }
+    return true;
+  };
+  const followsTitle = (owner, titleOwner) => {
+    for (let e = owner; e && e !== root; e = e.parentElement) {
+      const prev = e.previousElementSibling;
+      if (prev) {
+        return (prev === titleOwner || prev.contains(titleOwner)) && ownsOnly(e, owner);
+      }
+    }
+    return false;
+  };
   for (let i = 0; i < texts.length; i++) {
     const t = texts[i];
     if (t.role !== null) { continue; }
     const prev = i > 0 ? texts[i - 1] : null;
-    if (prev && prev.role === 'title' && t.font_px < prev.font_px && t.chars <= SUBTITLE_MAX_CHARS) {
+    const owner = textOwners[i];
+    if (prev && prev.role === 'title' && t.font_px < prev.font_px && t.chars <= SUBTITLE_MAX_CHARS
+        && !closestIn(owner, 'li, dt, dd, td, th, blockquote, ul, ol, dl, table')
+        && followsTitle(owner, textOwners[i - 1])) {
       t.role = 'subtitle';
+      t.role_guessed = true;
     } else {
       t.role = 'body';
     }
@@ -634,11 +691,16 @@ class _Slide:
                 chars = len("".join(text.split()))
             if chars <= 0 or box[2] <= 0 or box[3] <= 0:
                 continue
+            widths = t.get("line_widths")
+            widths = ([float(w) for w in widths if _is_number(w)]
+                      if isinstance(widths, list) else None)
             self.texts.append({
                 "text": text, "role": str(t.get("role") or "body"),
+                "role_guessed": t.get("role_guessed") is True,
                 "font_px": float(t.get("font_px") or 0), "lines": int(t.get("lines") or 1),
                 "nowrap": bool(t.get("nowrap")), "box": box, "container": cont,
-                "chars": chars, "color": t.get("color"),
+                "chars": chars, "color": t.get("color"), "line_widths": widths or None,
+                "card": cont if t.get("container_visible") is True else None,
             })
         self.blocks = []
         for i, b in enumerate(raw.get("blocks") or []):
@@ -679,6 +741,23 @@ class _Slide:
     def content_boxes(self):
         return ([t["box"] for t in self.texts]
                 + [im["box"] for im in self.images if not im["backdrop"]])
+
+    def card_boxes(self):
+        """The visible containers of the texts (a card, a panel: a box with a background,
+        a border or a shadow; the probe's ``container_visible``): a reader sees them as
+        filled space. A box that only clips is not seen, the slide itself and a
+        backdrop-sized box are not cards."""
+        out = []
+        for t in self.texts:
+            c = t["card"]
+            if c is None or c[2] <= 0 or c[3] <= 0:
+                continue
+            ix, iy = _inter(c, (0, 0, self.W, self.H))
+            if ix * iy >= self.cfg["background_area_ratio"] * self.W * self.H:
+                continue
+            if c not in out:
+                out.append(c)
+        return out
 
     def items(self):
         """Texts and content images, each as (label, box, kind)."""
@@ -740,6 +819,43 @@ def _check_font_floor(sl: _Slide) -> list[dict]:
     return out
 
 
+def _largest_empty(boxes, frame):
+    """The largest axis-aligned rectangle inside ``frame`` that no box touches, as
+    ``(area, (x, y, w, h))``. The boxes' edges cut the frame into a grid; a cell is taken
+    when its middle lies in a box; every run of free columns is extended row by row."""
+    fx, fy, fw, fh = frame
+    clipped = []
+    for b in boxes:
+        x0, y0 = max(b[0], fx), max(b[1], fy)
+        x1, y1 = min(b[0] + b[2], fx + fw), min(b[1] + b[3], fy + fh)
+        if x1 > x0 and y1 > y0:
+            clipped.append((x0, y0, x1, y1))
+    xs = sorted({fx, fx + fw} | {v for c in clipped for v in (c[0], c[2])})
+    ys = sorted({fy, fy + fh} | {v for c in clipped for v in (c[1], c[3])})
+    cols, rows = len(xs) - 1, len(ys) - 1
+    free = [[not any(c[0] <= (xs[i] + xs[i + 1]) / 2 <= c[2] and c[1] <= (ys[j] + ys[j + 1]) / 2 <= c[3]
+                     for c in clipped) for i in range(cols)] for j in range(rows)]
+    best = (0.0, (fx, fy, 0.0, 0.0))
+    for a in range(cols):
+        ok = [True] * rows
+        for b in range(a, cols):
+            width = xs[b + 1] - xs[a]
+            run_top, run_h = None, 0.0
+            for j in range(rows):
+                ok[j] = ok[j] and free[j][b]
+                if ok[j]:
+                    if run_top is None:
+                        run_top, run_h = ys[j], 0.0
+                    run_h += ys[j + 1] - ys[j]
+                    if width * run_h > best[0]:
+                        best = (width * run_h, (xs[a], run_top, width, run_h))
+                else:
+                    run_top = None
+            if not any(ok):
+                break
+    return best
+
+
 def _check_fill(sl: _Slide) -> list[dict]:
     boxes = sl.content_boxes()
     safe = sl.safe
@@ -747,6 +863,9 @@ def _check_fill(sl: _Slide) -> list[dict]:
         return [_finding(sl, "fill", "The slide has no content (太空).", _fmt_box(safe))]
     if sl.sparse:
         return []  # the author declared a cover, divider, quote or stat slide
+    hint = ("make the content larger or spread it. If it is a cover or divider, mark the "
+            "slide data-layout=\"cover\".")
+    boxes = boxes + sl.card_boxes()     # a card the text sits in is filled space too
     u = _union(boxes)
     ix, iy = _inter(u, safe)
     ratio = ix * iy / _area(safe)
@@ -754,9 +873,14 @@ def _check_fill(sl: _Slide) -> list[dict]:
         return [_finding(sl, "fill",
                          f"Content covers {ratio:.0%} of the safe area; at least "
                          f"{sl.cfg['fill_min']:.0%} is needed. The slide looks too empty "
-                         f"(太空): make the content larger or spread it. If it is a cover "
-                         f"or divider, mark the slide data-layout=\"cover\".",
-                         _fmt_box(u))]
+                         f"(太空): {hint}", _fmt_box(u))]
+    area, hole = _largest_empty(boxes, safe)
+    share = area / _area(safe)
+    if share > sl.cfg["fill_empty_max"]:
+        return [_finding(sl, "fill",
+                         f"An empty area of {share:.0%} of the safe area has no content (at most "
+                         f"{sl.cfg['fill_empty_max']:.0%}). The slide looks half empty (太空): {hint}",
+                         f"empty {_fmt_box(hole)}")]
     return []
 
 
@@ -801,15 +925,36 @@ def _check_align(sl: _Slide) -> list[dict]:
 
 
 def _check_nowrap(sl: _Slide) -> list[dict]:
-    roles = set(sl.cfg["nowrap_roles"])
+    """One line for a text declared nowrap and for a text whose marked role is in
+    ``nowrap_roles`` (a guessed role does not count); a title otherwise may wrap to a
+    balanced second line (``title_max_lines``, ``title_balance_min``)."""
+    cfg = sl.cfg
+    roles = set(cfg["nowrap_roles"])
     out = []
     for t in sl.texts:
-        if t["lines"] > 1 and (t["nowrap"] or t["role"] in roles):
+        if t["lines"] <= 1:
+            continue
+        marked = t["role"] in roles and not t["role_guessed"]
+        if t["nowrap"] or marked:
             why = "is declared nowrap" if t["nowrap"] else f"is a {t['role']}"
             out.append(_finding(sl, "nowrap",
                                 f"This text {why} but renders on {t['lines']} lines; it must "
                                 f"stay on one line. Shorten it or give it more width.",
                                 _short(t["text"])))
+        elif t["role"] == "title":
+            widths = t["line_widths"]
+            balance = (min(widths) / max(widths)) if widths and len(widths) == t["lines"] and max(widths) > 0 else None
+            if t["lines"] > cfg["title_max_lines"]:
+                out.append(_finding(sl, "nowrap",
+                                    f"This title renders on {t['lines']} lines; at most "
+                                    f"{cfg['title_max_lines']:g} are allowed. Shorten it or give it "
+                                    f"more width.", _short(t["text"])))
+            elif balance is not None and balance < cfg["title_balance_min"]:
+                out.append(_finding(sl, "nowrap",
+                                    f"This title wraps with a short last line ({balance:.0%} of the "
+                                    f"longest; at least {cfg['title_balance_min']:.0%}). Balance the "
+                                    f"lines (text-wrap: balance), shorten it, or give it more width.",
+                                    _short(t["text"])))
     return out
 
 

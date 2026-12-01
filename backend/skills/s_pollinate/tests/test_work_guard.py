@@ -69,8 +69,9 @@ def _assert_failed(d, out, code, sid, kind):
     assert [(v["slide"], v["kind"]) for v in out["guard"]["violations"]] == [(sid, kind)]
     m = meta(d)
     assert m["current"] == "v001" and m["open"] is not None
-    assert version(d, "v002")["status"] == "failed"
-    assert (d / "review" / "failed-v002" / "slides").is_dir()
+    # a failed cut is a try of v002: it holds no version number
+    assert version(d, "v002-try1")["status"] == "failed"
+    assert (d / "review" / "failed-v002-try1" / "slides").is_dir()
     assert not (d / "out" / "slides").exists()
 
 
@@ -113,7 +114,7 @@ def test_fixed_cut_after_failure_passes(deck, capsys):
     assert _cut(d, capsys)[0] == 1
     replace_in_slide(d, ids[2], "Charlie changed", "Charlie")
     code, out = _cut(d, capsys)
-    assert code == 0 and out["version"] == "v003" and out["current"] == "v003"
+    assert code == 0 and out["version"] == "v002" and out["current"] == "v002"
     assert not list((d / "review").glob("failed-*"))
 
 

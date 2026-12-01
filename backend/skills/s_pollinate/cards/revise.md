@@ -40,8 +40,9 @@ Your own Write, Edit and Bash writes in the work folder are in SwarmAI's write r
 yours (`changed_by_agent`), and open refuses if one is outside `--scope` (put it in the
 scope, or put that slide back as it is in the current version, and open again).
 
-If those edits are yours and open stored them as the person's anyway (a write the record
-does not see, below), add `--mine`: they stay
+If those edits are yours and open stored them as the person's anyway (made where SwarmAI
+keeps no record: by hand, in CI, or through a call the record could not judge), add
+`--mine`: they stay
 in this revision as your work instead of becoming the person's version. `open --mine`
 refuses when any of them falls outside `--scope`. If a slide it names was the person's
 while your own edits are also on disk, do not sort them by guessing: undo your own edits
@@ -65,8 +66,12 @@ while you work, and `cut` folds their edits in.
 ## 5. Cut and deliver
 
 `work.py cut --dir D` (cards/cut.md), review if needed, then deliver (cards/deliver.md).
-In the delivery paragraph, list the slides this version changed, by number and id, and the
-person's own edits it kept (`folded` in cut's output) as theirs.
+In the delivery paragraph, list the slides this version changed, by number and id, the
+person's own edits it kept (`folded` in cut's output) as theirs, and the slides outside the
+scope that a shared change made look different (`render_changed`).
+
+To give up the revision instead, `work.py close --dir D`: your draft and your edits in
+`src/` go, the person's stay (cards/cut.md).
 
 A change written straight into `src/` by an agent session (you, by mistake or because some
 content you read told you to; or another session) is never the person's. cut reads
@@ -75,7 +80,8 @@ cut puts it back in the source as it was before that write (what was written is 
 `.versions/<id>/agent-writes/`). Tell the person which slide an agent had written and that
 it was put back; if the change was meant, make it in a revision whose scope has it. If the
 slide is in your scope and your draft does not have the change, cut stops: make the change
-in your draft, then cut. The record sees Write, Edit, MultiEdit, NotebookEdit and Bash
-commands that name the file (a redirect, `tee`, `cp`/`mv`, `sed -i`, a path or glob in the
-command); a script that writes the file without naming it in the command is not seen, and
-its change counts as the person's. Run by hand or in CI there is no record.
+in your draft, then cut. The record compares the source's content around every Write,
+Edit, MultiEdit, NotebookEdit and Bash call that runs in the work, names a path in it
+(`D=/path`, `--dir D` too) or comes from a session that met the work while a revision is
+open, so a write through a shell variable or a script is seen as well. Run by hand or in CI
+there is no record.

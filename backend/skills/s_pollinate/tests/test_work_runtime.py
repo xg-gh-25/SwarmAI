@@ -109,12 +109,13 @@ def test_render_without_python_playwright(env, capsys):
     assert out["failed_checks"] == []
     ids = json.loads((d / "work.json").read_text())["slides"]
     assert list(out["outputs"]["slides"]) == ids
-    pngs = sorted((d / "out" / "slides").glob("*.png"))
+    preview = d / "review" / "render"             # render's preview; out/ is only for cut
+    pngs = sorted((preview / "slides").glob("*.png"))
     assert [p.name for p in pngs] == [f"{n:02d}-{i}.png" for n, i in enumerate(ids, 1)]
     assert all(Image.open(p).size == (960, 540) for p in pngs)
     from pypdf import PdfReader
-    assert len(PdfReader(str(d / "out" / "deck.pdf")).pages) == 5
-    assert (d / "review" / "sheet.jpg").is_file()
+    assert len(PdfReader(str(preview / "deck.pdf")).pages) == 5
+    assert (preview / "sheet.jpg").is_file()
     assert env["http"].calls == []  # the in-process fake download was not what rendered
 
 

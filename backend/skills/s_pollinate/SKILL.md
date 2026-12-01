@@ -23,7 +23,9 @@ Before you say a version is done, show evidence for each line:
 
 - [ ] `work.py cut` exited 0 for this version (render, craft checks and guard all passed),
       or you said which check failed and why it is left.
-- [ ] Only the declared scope changed: `guard.json` has no violations.
+- [ ] Only the declared scope changed: `guard.json` has no violations, and the slides
+      outside the scope that a shared change made look different (`render_changed`) are
+      named in the delivery.
 - [ ] At most 2 review rounds ran, and you said what they found and what you fixed.
 - [ ] Canvas (or the browser, for a work outside the workspace) shows the current version.
 - [ ] The chat has one copy-ready delivery block: one line per output (file, version,

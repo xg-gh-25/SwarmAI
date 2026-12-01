@@ -17,10 +17,17 @@ outputs of design section 13.2:
   ``page.html`` for a page, ``copy.md`` for copy.
 * ``sheet.jpg``: a contact sheet of all slides with page number and id.
 
+Slide numbers: a deck marks where they go (``data-slide-number``,
+``data-slide-total``) and the renderer writes them into the rendered copy
+(``number_slides``), so a slide's source never holds its own number. Each slide's
+"look" (its picture with those numbers hidden) is in ``outputs["looks"]``.
+
 Fonts: the first time a remote stylesheet (a web-font CSS) is linked, the CSS
 and its font files are downloaded into the font cache
-(``~/.swarm-ai/cache/fonts/``, or ``$POLLINATE_FONT_CACHE``) and rewritten to
-local files. Later renders read the cache. The font files are fetched
+(``$POLLINATE_FONT_CACHE``, else ``$SWARM_DATA_DIR/cache/fonts``, else
+``~/.swarm-ai/cache/fonts``) and rewritten to local files. Only the @font-face
+rules whose unicode-range covers a character of the page are inlined
+(``drop_unused_faces``). Later renders read the cache. The font files are fetched
 concurrently, and each is kept as soon as it is complete, so a render that is
 killed part way (a time cap) leaves its finished files and the next render
 fetches only the rest. Only https URLs on public addresses are fetched. During capture the browser may load nothing but the rendered file
@@ -448,11 +455,14 @@ class Inliner:
     source depends on).
     """
 
-    def __init__(self, root: Path, findings: list, fetch: bool = True):
+    def __init__(self, root: Path, findings: list, fetch: bool = True, points=None):
         self.root = root.resolve()
         self.findings = findings
         self.fetch = fetch
         self.used_files: set = set()
+        # the page's code points (used_code_points): a @font-face whose unicode-range covers
+        # none of them is left out; None keeps every face
+        self.points = points
 
     def _local_data(self, ref: str, base_dir: Path, root: Path) -> str:
         """A local file as a data URI, or an empty value with a finding."""
@@ -497,6 +507,8 @@ class Inliner:
             return f"@media {media} {{\n{body}\n}}" if media else body
 
         text = _CSS_IMPORT_RE.sub(imp, text)
+        if self.points is not None:
+            text = drop_unused_faces(text, self.points)
 
         def url(m: re.Match) -> str:
             ref = m.group("u").strip()
@@ -676,6 +688,178 @@ class _TagScanner(html.parser.HTMLParser):
             self._script = None
 
 
+# ── slide numbers, made at render time ─────────────────────────────────────
+#
+# A slide's source never holds its own number: "02 / 10" written into each slide would
+# change every slide when one is inserted, so the guard could prove nothing and a person's
+# edit on any slide would conflict. A deck marks where the numbers go and the renderer
+# writes them into the rendered copy (deck.html, so the PNGs, the PDF, the PPTX text and the
+# page with JavaScript off all show them):
+#
+#   <span data-slide-number="2"></span> / <span data-slide-total="2"></span>
+#
+# ``data-slide-number`` inside a top-level <section> gets that slide's position (1-based,
+# among the deck's top-level sections, in source order); ``data-slide-total`` anywhere gets
+# the number of slides. The attribute's value, when it is a number from 1 to 6, is the
+# least number of digits (zero padded: "2" gives 02); empty or anything else, no padding.
+# The element's content is replaced, so write it empty and give it no child elements.
+# ``data-slide-number`` outside every slide is left as it is.
+
+SLIDE_NUMBER_ATTR = "data-slide-number"
+SLIDE_TOTAL_ATTR = "data-slide-total"
+_VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+                        "meta", "source", "track", "wbr"})
+
+
+class _NumberScanner(html.parser.HTMLParser):
+    """Top-level <section> count and the elements that carry a slide-number marker, with
+    the offsets of their content: [(content start, content end, kind, pad, slide index)]."""
+
+    def __init__(self, text: str):
+        super().__init__(convert_charrefs=False)
+        self._line_starts = [0] + [m.end() for m in re.finditer("\n", text)]
+        self.slides = 0
+        self.marks: list = []
+        self._depth = 0          # <section> nesting
+        self._open: list = []    # [tag, same-tag depth, content start, kind, pad, slide]
+        self.feed(text)
+        self.close()
+
+    def _pos(self) -> int:
+        line, col = self.getpos()
+        return self._line_starts[line - 1] + col
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "section":
+            if self._depth == 0:
+                self.slides += 1
+            self._depth += 1
+        for o in self._open:
+            if o[0] == tag:
+                o[1] += 1
+        if self._open or tag in _VOID_TAGS:
+            return
+        amap = dict(attrs)
+        kind = ("number" if SLIDE_NUMBER_ATTR in amap else
+                "total" if SLIDE_TOTAL_ATTR in amap else None)
+        if kind is None or (kind == "number" and self._depth == 0):
+            return
+        value = (amap.get(SLIDE_NUMBER_ATTR if kind == "number" else SLIDE_TOTAL_ATTR) or "").strip()
+        pad = int(value) if value.isdigit() and 1 <= int(value) <= 6 else 0
+        start = self._pos() + len(self.get_starttag_text() or "")
+        self._open.append([tag, 1, start, kind, pad, self.slides])
+
+    def handle_startendtag(self, tag, attrs):
+        """``<x/>`` has no content to fill, and a self-closed section holds no slide."""
+
+    def handle_endtag(self, tag):
+        if self._open and self._open[-1][0] == tag:
+            o = self._open[-1]
+            o[1] -= 1
+            if o[1] == 0:
+                self._open.pop()
+                self.marks.append((o[2], self._pos(), o[3], o[4], o[5]))
+        if tag == "section" and self._depth:
+            self._depth -= 1
+
+
+def number_slides(text: str) -> str:
+    """``text`` (a deck's HTML) with every slide-number marker filled in (above)."""
+    if SLIDE_NUMBER_ATTR not in text and SLIDE_TOTAL_ATTR not in text:
+        return text
+    scan = _NumberScanner(text)
+    out = text
+    for start, end, kind, pad, slide in sorted(scan.marks, reverse=True):
+        if end < start:
+            continue
+        n = slide if kind == "number" else scan.slides
+        out = out[:start] + str(n).zfill(pad) + out[end:]
+    return out
+
+
+# ── font faces a page uses ─────────────────────────────────────────────────
+#
+# A web-font stylesheet splits a large (CJK) family into many faces, each with the
+# ``unicode-range`` it covers; inlining all of them put every subset of every weight into
+# deck.html (a 12-slide Chinese deck: tens of MB). A face whose range covers no character
+# of the page is never used to draw, so it is left out. A face without a range is kept.
+
+_FONT_FACE_RE = re.compile(r"@font-face\s*\{[^{}]*\}", re.I)
+_UNICODE_RANGE_RE = re.compile(r"unicode-range\s*:\s*([^;}]*)", re.I)
+_RANGE_TOKEN_RE = re.compile(r"U\+([0-9A-Fa-f?]{1,6})(?:-([0-9A-Fa-f]{1,6}))?", re.I)
+_TEXT_SUFFIXES = (".css", ".js", ".mjs", ".html", ".htm", ".svg", ".json", ".txt", ".md")
+
+
+def _ranges(value: str) -> list:
+    out = []
+    for m in _RANGE_TOKEN_RE.finditer(value):
+        lo = m.group(1)
+        if "?" in lo:
+            out.append((int(lo.replace("?", "0"), 16), int(lo.replace("?", "F"), 16)))
+        else:
+            out.append((int(lo, 16), int(m.group(2), 16) if m.group(2) else int(lo, 16)))
+    return out
+
+
+def _covers(ranges: list, points: list) -> bool:
+    import bisect
+    for lo, hi in ranges:
+        i = bisect.bisect_left(points, lo)
+        if i < len(points) and points[i] <= hi:
+            return True
+    return False
+
+
+def drop_unused_faces(css: str, points: list) -> str:
+    """``css`` without the @font-face rules whose unicode-range covers none of ``points``
+    (sorted code points)."""
+    def keep(m: re.Match) -> str:
+        rng = _UNICODE_RANGE_RE.search(m.group(0))
+        if not rng:
+            return m.group(0)
+        ranges = _ranges(rng.group(1))
+        return m.group(0) if not ranges or _covers(ranges, points) else ""
+    return _FONT_FACE_RE.sub(keep, css)
+
+
+_CSS_ESCAPE_RE = re.compile(r"\\([0-9A-Fa-f]{1,6})")
+_JS_ESCAPE_RE = re.compile(r"\\u(?:\{([0-9A-Fa-f]{1,6})\}|([0-9A-Fa-f]{4}))")
+# a character above U+FFFF written as a UTF-16 pair (minified JS, JSON with ASCII output)
+_JS_PAIR_RE = re.compile(r"\\u(d[89ab][0-9a-f]{2})\\u(d[c-f][0-9a-f]{2})", re.I)
+
+
+def _escaped_chars(text: str) -> set:
+    """The characters a text writes as escapes: HTML character references (``&#x4E2D;``,
+    ``&mdash;``), CSS escapes (``\\2192``) and JavaScript escapes (``\\u4e2d``,
+    ``\\u{1F600}``)."""
+    chars = set(html.unescape(text)) if "&" in text else set()
+    codes = [m.group(1) for m in _CSS_ESCAPE_RE.finditer(text)]
+    codes += [m.group(1) or m.group(2) for m in _JS_ESCAPE_RE.finditer(text)]
+    for hexd in codes:
+        cp = int(hexd, 16)
+        if 0 < cp <= 0x10FFFF and not 0xD800 <= cp <= 0xDFFF:
+            chars.add(chr(cp))
+    for m in _JS_PAIR_RE.finditer(text):
+        hi, lo = int(m.group(1), 16), int(m.group(2), 16)
+        chars.add(chr(0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)))
+    return chars
+
+
+def used_code_points(src_root: Path, source: Path, text: str) -> list:
+    """The sorted code points of the page's text: its source and the local text files it
+    uses (stylesheets, scripts, SVG), with the characters they write as escapes, plus the
+    digits and separators the renderer writes (slide numbers)."""
+    chars = set(text) | _escaped_chars(text) | set("0123456789 /")
+    for p in local_files_of(src_root, source):
+        if p.suffix.lower() in _TEXT_SUFFIXES:
+            try:
+                body = read_text(p)
+            except OSError:
+                continue
+            chars |= set(body) | _escaped_chars(body)
+    return sorted(ord(c) for c in chars)
+
+
 # ── capture ────────────────────────────────────────────────────────────────
 
 BUILTIN_PROBE_JS = r"""
@@ -809,6 +993,22 @@ _CAPTURE_CSS = (
 # active-slide attribute of the shipped <deck-stage> runtime, which design-system CSS keys
 # entrance effects on (``section[data-deck-active] .reveal``); and every <deck-stage> gets
 # ``noscale``, its documented switch to render at the authored size for capture.
+# Take the slide-number markers of the captured slide out of the layout and say whether it
+# has any: a second screenshot then is the slide's "look" without its generated numbers,
+# which an insert elsewhere changes (cut compares looks across versions). display:none, not
+# visibility: a hidden "10" is wider than a hidden "9" and would move the text beside it;
+# with the markers gone, every version lays the rest out the same way.
+_HIDE_NUMBERS_JS = (
+    "(sel) => { const s = document.querySelector(sel); if (!s) { return 0; }"
+    " const m = s.querySelectorAll('[data-slide-number], [data-slide-total]');"
+    " m.forEach(e => { e.setAttribute('data-pollinate-display', e.style.display || '');"
+    " e.style.setProperty('display', 'none', 'important'); }); return m.length; }")
+_SHOW_NUMBERS_JS = (
+    "(sel) => { const s = document.querySelector(sel); if (!s) { return; }"
+    " s.querySelectorAll('[data-pollinate-display]').forEach(e => {"
+    " const v = e.getAttribute('data-pollinate-display'); e.removeAttribute('data-pollinate-display');"
+    " if (v) { e.style.display = v; } else { e.style.removeProperty('display'); } }); }")
+
 _MARK_CURRENT_JS = (
     "(i) => { document.querySelectorAll('deck-stage').forEach(d => d.setAttribute('noscale', ''));"
     " document.querySelectorAll('[data-pollinate-index]').forEach(s => {"
@@ -1686,7 +1886,11 @@ def render(src_root: Path, source_rel: str, kind: str, size: dict, out_dir: Path
         outputs["md"] = sha256_file(dest)
         return result
 
-    text = Inliner(src_root, findings).html(read_text(source), source.parent)
+    raw = read_text(source)
+    if kind == "deck":
+        raw = number_slides(raw)
+    points = used_code_points(src_root, source, raw)
+    text = Inliner(src_root, findings, points=points).html(raw, source.parent)
     if kind == "deck":
         text = _insert_head(text, _print_css(w, h) + _NOSCRIPT_CSS)
         doc = out_dir / "deck.html"
@@ -1773,7 +1977,7 @@ def _capture_deck(page, w, h, out_dir, doc, formats, findings, outputs, measures
     layer_dir = out_dir / TEXT_LAYER_DIR
     if text_layer:
         layer_dir.mkdir(parents=True, exist_ok=True)
-    shas = {}
+    shas, looks = {}, {}
     page.evaluate("() => document.body.setAttribute('data-pollinate-capture', '')")
     for i, sid in enumerate(ids):
         page.evaluate(_MARK_CURRENT_JS, i)
@@ -1791,11 +1995,20 @@ def _capture_deck(page, w, h, out_dir, doc, formats, findings, outputs, measures
         if "png" in formats or "pptx" in formats:
             (slides_dir / f"{i + 1:02d}-{sid}.png").write_bytes(png)
         shas[sid] = sha256_bytes(png)
+        looks[sid] = shas[sid]
+        if page.evaluate(_HIDE_NUMBERS_JS, sel):
+            try:
+                looks[sid] = sha256_bytes(page.screenshot(sel))
+            finally:
+                page.evaluate(_SHOW_NUMBERS_JS, sel)
         measures.append(page.evaluate(probe, sid))
         if text_layer:
             _capture_text_layer(page, sel, sid, layer_dir / f"{i + 1:02d}-{sid}", findings)
     page.evaluate("() => document.body.removeAttribute('data-pollinate-capture')")
     outputs["slides"] = shas
+    # each slide's picture without its generated slide numbers (equal to its PNG's hash when
+    # it has none): what a reader sees of the slide itself
+    outputs["looks"] = looks
     if "pdf" in formats:
         pdf = out_dir / "deck.pdf"
         page.emulate_media("print")

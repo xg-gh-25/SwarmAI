@@ -29,7 +29,7 @@ def stub_render(monkeypatch):
     calls = []
 
     def fake(src_root, rel, kind, size, out, review, formats, **kwargs):
-        calls.append((Path(src_root), rel))
+        calls.append((Path(src_root), rel, (Path(src_root) / rel).read_bytes()))
         Path(out).mkdir(parents=True, exist_ok=True)
         if review is not None:
             Path(review).mkdir(parents=True, exist_ok=True)
@@ -213,9 +213,12 @@ def test_render_while_open_renders_the_draft(deck, capsys, stub_render):
     code, opened = run(["open", "--dir", str(d), "--scope", ids[1]], capsys)
     assert code == 0 and opened["edit"]
     capsys.readouterr()
+    Path(opened["edit"]).write_text(Path(opened["edit"]).read_text(encoding="utf-8")
+                                    .replace("Bravo", "Bravo in the draft"), encoding="utf-8")
     assert work.main(["render", "--dir", str(d), "--formats", "png"]) == 0
-    root, rel = stub_render[-1]
-    assert (root / rel).resolve() == Path(opened["edit"]).resolve()
+    _root, _rel, rendered = stub_render[-1]
+    assert rendered == Path(opened["edit"]).read_bytes()      # the draft, not the source
+    assert b"Bravo in the draft" not in (d / "src" / "deck.html").read_bytes()
 
 
 def test_passing_cut_removes_the_draft_and_new_slide_ids_are_assigned(deck, capsys, stub_render):

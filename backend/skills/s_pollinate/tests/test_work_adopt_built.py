@@ -86,10 +86,11 @@ def test_shadow_dom_deck_adopts_into_static_sections(env, capsys):
     code, res = run(["render", "--dir", str(d), "--formats", "html,png"], capsys)
     assert code == 0, res
     assert res["failed_checks"] == []
-    html_out = (d / "out" / "deck.html").read_text(encoding="utf-8")
+    preview = d / "review" / work.RENDER_DIR      # render's preview; out/ is only for cut
+    html_out = (preview / "deck.html").read_text(encoding="utf-8")
     assert html_out.count("data:image/png;base64,") >= 3     # photo twice, texture once
     assert "data:font/ttf;base64," in html_out
-    first = Image.open(sorted((d / "out" / "slides").glob("*.png"))[0]).convert("RGB")
+    first = Image.open(sorted((preview / "slides").glob("*.png"))[0]).convert("RGB")
     assert first.size == (640, 360)
     assert first.getpixel((96, 200)) == (255, 204, 0)            # the photo's yellow disc
     assert env["http"].calls == []

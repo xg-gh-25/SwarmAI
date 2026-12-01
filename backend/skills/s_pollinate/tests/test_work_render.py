@@ -159,7 +159,7 @@ def test_builtin_probe_reports_overflow(env, capsys, monkeypatch):
     p = agent_file(d)               # the edit adds the defect: the adopted slide fit
     p.write_text(p.read_text().replace("left:10px", "left:300px").replace("Fits", "This line runs off the right edge"))
     code, out = run(["cut", "--dir", str(d), "--formats", "png"], capsys)
-    assert json.loads((d / ".versions" / "v002" / "checks.json").read_text())["probe"] == "builtin"
+    assert json.loads((d / ".versions" / "v002-try1" / "checks.json").read_text())["probe"] == "builtin"
     assert code == 1
     assert [f["check"] for f in out["failed_checks"]] == ["overflow"]
 

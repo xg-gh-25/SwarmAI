@@ -15,20 +15,35 @@ Bash command; the turn's changes card (core/turn_changes) covers code repos only
 made when the turn ends, after ``cut`` ran; ``_files_written`` (runtime_hooks.file_tracker)
 is in memory and has no content.
 
-What is recorded: a Write / Edit / MultiEdit / NotebookEdit of a file, and a Bash command
-that names a file (a parsed write target such as ``>``, ``tee``, ``cp``/``mv`` destination
-or ``sed -i`` file, or a word or glob of the command that resolves to it; a parsed target
-that is a folder covers the files directly in it), when the file lies in a work folder
-(an ancestor folder with a schema-1 ``work.json``; dot paths, ``out/`` and ``review/``
-are not the source) and its content differs after the call. Not seen: a Bash command
-that writes the source without naming the file (a script that holds the path, a path
-built at run time, a recursive copy into a folder); such a change is the person's, as
-before this record existed. A person's save that lands while an agent command naming the
-same file runs would look like the agent's write: an entry whose before-read and
-after-read lie more than ``UNSURE_AFTER_S`` apart (the call waited for an approval, which
-comes after PreToolUse, or ran long) is marked ``unsure``, and work.py then refuses to take
-that file apart rather than put anything back. A shorter window is accepted; ``cut`` keeps
-whatever it puts back in the version, so nothing is lost.
+What is recorded: every file of a work's source whose content an agent call changed, found
+by comparing content, never by reading the command. Before each Write / Edit / MultiEdit /
+NotebookEdit / Bash call the hook takes the content hashes of the source of every work the
+call may touch, and after it compares them: a file whose content differs (changed, made or
+removed) gets an entry. A work's source is ``src/`` for the standard layout (work.json's
+``src`` under ``src/``), else the work folder without dot paths, ``out/``, ``review/`` and
+``work.json``; at most ``MAX_TREE_FILES`` files. The works a call may touch: the work its
+working directory lies in; every work a path of the call lies in (a Write/Edit file, or a
+word of a Bash command that resolves to a path, ``D=/w/deck`` included, so a write through a
+shell variable or a script is seen); and every work the same session met in an earlier
+call that has a revision open now. A file the call names outright is snapshotted too when
+it lies in a work outside its source (``brief.md``). The hashes are kept per file with the
+file's stat (inode, size, mtime, ctime), so a file whose stat did not change is not read
+again: the cost of a call is a directory walk and a stat per source file (measured numbers
+in ``create_work_write_hooks``). Write / Edit / MultiEdit / NotebookEdit change only the
+file they name, so for them only that file is compared; the source walk is for Bash. A
+change seen after an agent call is the agent's. A person's save that lands while an agent
+call runs looks the same: an entry whose before-read and after-read lie more than
+``UNSURE_AFTER_S`` apart (the call waited for an approval, which comes after PreToolUse, or
+ran long), or ``UNSURE_UNNAMED_S`` for a file the command did not name, is marked
+``unsure``, and work.py then refuses to take that file apart rather than put anything back.
+A shorter window is accepted; ``cut`` keeps whatever it puts back in the version, so
+nothing is lost.
+
+Not seen: a write that lands after the call returned (a background or delayed command), a
+tool outside these five (an MCP file writer), a work beyond ``MAX_WORKS_PER_CALL`` in one
+call, a file beyond ``MAX_TREE_FILES`` of a source, and a new file when the walk stopped at
+a bound or its time budget (then no file is taken as new). Such a change counts as the
+person's, as before this record compared content.
 
 Store: ``<work>/.pollinate-writes/`` — ``log.jsonl``, one JSON object per write
 (``{"v": 1, "t": epoch, "at": iso, "session", "tool", "file": path relative to the work,
@@ -36,16 +51,17 @@ Store: ``<work>/.pollinate-writes/`` — ``log.jsonl``, one JSON object per writ
 "unsure": true and "waited_s" when the call took long}``; null = the file did not exist), ``blobs/<sha256>`` with the contents (not kept beyond
 ``MAX_BLOB_BYTES``), and a ``.gitignore`` of ``*`` so the folder never enters git. The
 newest ``KEEP_ENTRIES`` are kept; blobs no entry names are removed then. Nothing is
-written through a symlink (the folder, ``blobs/`` and every file in it), and a glob of a
-command is expanded only below a work folder, within ``SNAPSHOT_BUDGET_S``.
+written through a symlink (the folder, ``blobs/`` and every file in it); a source walk
+follows no symlinked folder, and a glob of a command is expanded only below a work folder,
+within ``SNAPSHOT_BUDGET_S``.
 
 The hooks never deny, never change a call and add nothing to its context. Their file
 work runs on the dedicated ``work_writes`` pool, bounded by ``HOOK_TIMEOUT_S``; any error
 or timeout records nothing (fail-open). This defends against a mistaken or injected agent
 edit, not against an agent forging the record (any writer of the folder can).
 
-Public: ``create_work_write_hooks``, ``work_of``, ``bash_paths``, ``snapshot``,
-``record``, ``RECORD_DIR``, ``POOL``.
+Public: ``create_work_write_hooks``, ``work_of``, ``bash_paths``, ``call_works``,
+``source_files``, ``snapshot``, ``record``, ``RECORD_DIR``, ``POOL``.
 """
 from __future__ import annotations
 
@@ -79,6 +95,15 @@ MAX_PENDING_BYTES = 64 * 1024 * 1024
 MAX_PENDING = 64
 PENDING_STALE_S = 3600.0
 MAX_FILES_PER_CALL = 32
+#: files of one work's source snapshotted around a call, and works per call
+MAX_TREE_FILES = 256
+MAX_TREE_DEPTH = 8
+MAX_WORKS_PER_CALL = 4
+#: works a session met, remembered so a later call is snapshotted while they are open
+MAX_REMEMBERED = 16
+#: the per-file hash cache (content kept only for files up to MAX_BLOB_BYTES)
+CACHE_MAX_BYTES = 64 * 1024 * 1024
+CACHE_MAX_ENTRIES = 4096
 MAX_CANDIDATES = 128
 MAX_GLOB = 64
 MAX_ANCESTORS = 32
@@ -93,6 +118,13 @@ SNAPSHOT_BUDGET_S = 1.0
 #: cannot be told from the call's write, so the entry says ``unsure`` and work.py refuses
 #: to take its content apart instead of putting anything back
 UNSURE_AFTER_S = 10.0
+#: the same for a file the Bash command does not name (seen by content only: a variable,
+#: a script): its call was snapshotted because it runs in, names or met the work, so a
+#: person's save while it ran (a render, a test run) is far likelier than for a command
+#: that names the file. Past this the entry is ``unsure`` and work.py asks the person
+#: instead of putting anything back; an agent's own quick write (sed through a variable,
+#: a short script) stays certain.
+UNSURE_UNNAMED_S = 1.0
 TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"})
 #: the hooks' matcher: its own group string, so it is chained with no other hook
 MATCHER = "Edit|Write|MultiEdit|NotebookEdit|Bash"
@@ -106,15 +138,16 @@ _work_cache_lock = threading.Lock()
 
 # ── where a path belongs ───────────────────────────────────────────────────
 
-def _is_work(folder: str) -> bool:
-    """A folder with a schema-1 work.json (cached by the file's mtime and size)."""
+def _work_meta(folder: str) -> Optional[dict]:
+    """``{"open": bool, "src": str}`` for a folder with a schema-1 work.json, else None
+    (cached by the file's mtime and size)."""
     path = os.path.join(folder, "work.json")
     try:
         st = os.stat(path)
     except OSError:
-        return False
+        return None
     if not os.path.isfile(path) or st.st_size > MAX_WORK_JSON:
-        return False
+        return None
     stamp = (st.st_mtime_ns, st.st_size)
     with _work_cache_lock:
         hit = _work_cache.get(folder)
@@ -124,13 +157,19 @@ def _is_work(folder: str) -> bool:
         with open(path, "rb") as fh:
             data = json.loads(fh.read())
         ok = isinstance(data, dict) and data.get("schema") == 1 and isinstance(data.get("kind"), str)
+        meta = {"open": bool(data.get("open")), "src": data.get("src") if isinstance(data.get("src"), str) else ""} if ok else None
     except (OSError, ValueError):
-        ok = False
+        meta = None
     with _work_cache_lock:
-        _work_cache[folder] = (stamp, ok)
+        _work_cache[folder] = (stamp, meta)
         while len(_work_cache) > 256:
             _work_cache.popitem(last=False)
-    return ok
+    return meta
+
+
+def _is_work(folder: str) -> bool:
+    """A folder with a schema-1 work.json."""
+    return _work_meta(folder) is not None
 
 
 def _work_folder(start: str, memo: dict) -> Optional[str]:
@@ -273,25 +312,192 @@ def _read(path: str, budget: int):
         return None, None
 
 
-def snapshot(tool: str, tool_input: dict, cwd: str) -> list:
-    """Before a call: ``[{path, work, file, before, data}]`` for each file of a work the
-    call names (at most ``MAX_FILES_PER_CALL``). Blocking; run it on ``POOL``."""
-    if tool not in TOOLS or not isinstance(tool_input, dict):
-        return []
-    memo, snaps, budget = {}, [], MAX_CALL_BYTES
-    started = time.monotonic()
-    for path in _tool_paths(tool, tool_input, cwd):
-        where = work_of(path, memo)
-        if where is None:
+def call_works(tool: str, tool_input: dict, cwd: str, memo: Optional[dict] = None) -> list:
+    """The work folders a call may touch by its own words: the one its working directory
+    lies in, and every one a path of the call lies in (a Write/Edit file; a word of a Bash
+    command that resolves to a path, which also finds ``D=/w/deck`` and ``--dir /w/deck``).
+    Pure path work, no file is read; at most ``MAX_WORKS_PER_CALL``."""
+    memo = {} if memo is None else memo
+    found: list = []
+
+    def add(folder: Optional[str]) -> None:
+        if folder and folder not in found:
+            found.append(folder)
+
+    if isinstance(cwd, str) and os.path.isabs(cwd):
+        add(_work_folder(os.path.realpath(cwd), memo))
+    if tool == "Bash":
+        command = tool_input.get("command") or ""
+        if isinstance(command, str):
+            deadline = time.monotonic() + SNAPSHOT_BUDGET_S
+            for word in dict.fromkeys(_WORD_RE.findall(command[:65536])).keys():
+                if len(found) >= MAX_WORKS_PER_CALL or time.monotonic() > deadline:
+                    break
+                if len(word) > 1024 or ("/" not in word and "." not in word):
+                    continue
+                g = _GLOB_CHARS.search(word)
+                full = _resolve(word[:g.start()] if g else word, cwd)
+                if full is None:
+                    continue
+                add(_work_folder(full if os.path.isdir(full) else os.path.dirname(full), memo))
+    else:
+        raw = tool_input.get("notebook_path") if tool == "NotebookEdit" else tool_input.get("file_path")
+        full = _resolve(raw, cwd) if isinstance(raw, str) and raw else None
+        if full:
+            add(_work_folder(os.path.dirname(full), memo))
+    return found
+
+
+def source_files(work: str) -> tuple:
+    """``(paths, complete)``: the files of a work's source (module doc), at most
+    ``MAX_TREE_FILES``; ``complete`` is False when the walk stopped at a bound. Dot names
+    are skipped, no symlinked folder is followed, and a symlinked file is kept only when it
+    points inside the work."""
+    meta = _work_meta(work) or {}
+    src = (meta.get("src") or "").replace("\\", "/")
+    standard = src.startswith("src/")
+    root = os.path.join(work, "src") if standard else work
+    real_work = os.path.realpath(work)
+    out: list = []
+    complete = True
+    if not os.path.isdir(root) or os.path.islink(root):
+        return out, complete
+    stack = [(root, 0)]
+    while stack:
+        folder, depth = stack.pop()
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
             continue
-        sha, data = _read(path, budget)
+        for name in names:
+            if name.startswith("."):
+                continue
+            if not standard and folder == root and name in ("out", "review", "work.json"):
+                continue
+            path = os.path.join(folder, name)
+            if os.path.islink(path):
+                target = os.path.realpath(path)
+                if os.path.isdir(target) or not (target == real_work or target.startswith(real_work + os.sep)):
+                    continue
+            if os.path.isdir(path):
+                if depth + 1 < MAX_TREE_DEPTH:
+                    stack.append((path, depth + 1))
+                else:
+                    complete = False
+                continue
+            if len(out) >= MAX_TREE_FILES:
+                return out, False
+            out.append(path)
+    return out, complete
+
+
+_content_cache: "OrderedDict[str, tuple]" = OrderedDict()
+_content_cache_lock = threading.Lock()
+_content_cache_bytes = [0]
+#: a stat signature says "unchanged" only for a file last changed this long before it was
+#: read: file times come from a coarse clock (a few ms; 1-2 s on some file systems), so a
+#: second write in the same tick, of the same size, leaves the stat as it was ("racy git")
+RACY_NS = 2_000_000_000
+
+
+def _trusted(sig, read_ns: int) -> bool:
+    """The stat ``sig`` (taken at ``read_ns``) can stand for the content: the file's last
+    change (mtime or ctime) lies at least RACY_NS before the read."""
+    return sig is not None and read_ns - max(sig[2], sig[3]) >= RACY_NS
+
+
+def _sig(path: str):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    if not os.path.isfile(path):
+        return None
+    return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _cached_read(path: str, budget: int):
+    """(sha256 | None, bytes | None, stat signature | None) of a file, read only when its
+    stat changed since the last read (the cache), and kept when it fits ``budget``."""
+    sig = _sig(path)
+    if sig is None:
+        return None, None, None
+    with _content_cache_lock:
+        hit = _content_cache.get(path)
+        if (hit is not None and hit[0] == sig and _trusted(sig, hit[3])
+                and (hit[2] is not None or sig[1] > min(MAX_BLOB_BYTES, budget))):
+            _content_cache.move_to_end(path)
+            return hit[1], hit[2], sig
+    read_ns = time.time_ns()
+    sha, data = _read(path, budget)
+    if sha is None or _sig(path) != sig:
+        return sha, data, None          # changed while it was read: not cached
+    if not _trusted(sig, read_ns):
+        return sha, data, None          # changed just now: the stat cannot vouch for it
+    with _content_cache_lock:
+        old = _content_cache.pop(path, None)
+        if old is not None and old[2] is not None:
+            _content_cache_bytes[0] -= len(old[2])
+        _content_cache[path] = (sig, sha, data, read_ns)
+        _content_cache_bytes[0] += len(data) if data is not None else 0
+        while _content_cache and (len(_content_cache) > CACHE_MAX_ENTRIES
+                                  or _content_cache_bytes[0] > CACHE_MAX_BYTES):
+            _k, gone = _content_cache.popitem(last=False)
+            if gone[2] is not None:
+                _content_cache_bytes[0] -= len(gone[2])
+    return sha, data, sig
+
+
+def snapshot(tool: str, tool_input: dict, cwd: str, remembered=()) -> dict:
+    """Before a call: ``{"files": [{path, work, file, before, data, sig, read_at}],
+    "works": {work: complete}, "found": [works the call's own words name]}`` for the
+    source of every work the call may touch (module doc) and the files it names in a
+    work. ``remembered``: works the session met earlier, taken while a revision is open.
+    Blocking; run it on ``POOL``."""
+    empty = {"files": [], "works": {}, "found": [], "at": time.monotonic()}
+    if tool not in TOOLS or not isinstance(tool_input, dict):
+        return empty
+    memo: dict = {}
+    started = time.monotonic()
+    found = call_works(tool, tool_input, cwd, memo)
+    named = _tool_paths(tool, tool_input, cwd)[:MAX_FILES_PER_CALL]
+    paths: list = []
+    complete: dict = {}
+    if tool == "Bash":
+        # A command can write anything: the source of every work it may touch is compared.
+        works = list(found)
+        for w in remembered:
+            if w not in works and len(works) < MAX_WORKS_PER_CALL and (_work_meta(w) or {}).get("open"):
+                works.append(w)
+        for w in works:
+            files, done = source_files(w)
+            complete[w] = done
+            if not done:
+                logger.debug("work_write_record: the source walk of %s stopped at a bound", w)
+            paths.extend((p, w) for p in files)
+    # Write / Edit / MultiEdit / NotebookEdit change only the file they name: no walk, so a
+    # person's save elsewhere in the work while an Edit of the draft runs is never taken in.
+    have = {p for p, _w in paths}
+    for p in named:
+        where = work_of(p, memo)
+        if where is not None and p not in have:
+            have.add(p)
+            paths.append((p, where[0]))
+            complete.setdefault(where[0], False)    # a named file only: no new-file search
+    named = set(named)
+    snaps, budget = [], MAX_CALL_BYTES
+    for p, w in paths:
+        if time.monotonic() - started > SNAPSHOT_BUDGET_S:
+            for _p, other in paths:
+                complete[other] = False         # unseen files must not look new afterwards
+            break
+        rel = os.path.relpath(p, w).replace(os.sep, "/")
+        sha, data, sig = _cached_read(p, budget)
         if data is not None:
             budget -= len(data)
-        snaps.append({"path": path, "work": where[0], "file": where[1], "before": sha, "data": data,
-                      "read_at": time.monotonic()})
-        if len(snaps) >= MAX_FILES_PER_CALL or time.monotonic() - started > SNAPSHOT_BUDGET_S:
-            break
-    return snaps
+        snaps.append({"path": p, "work": w, "file": rel, "before": sha, "data": data, "sig": sig,
+                      "read_at": time.monotonic(), "named": p in named})
+    return {"files": snaps, "works": complete, "found": found, "at": started}
 
 
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -388,17 +594,35 @@ def _append(work: str, entries: list, blobs_data: dict) -> None:
             flock_unlock(lock)
 
 
-def record(snaps: list, session: Optional[str], tool: str) -> list:
-    """After a call: append an entry for each snapped file whose content changed; returns
-    the entries. Blocking; run it on ``POOL``."""
+def record(snaps, session: Optional[str], tool: str) -> list:
+    """After a call: append an entry for each source file whose content the call changed
+    (made, changed or removed); returns the entries. ``snaps`` is ``snapshot``'s result.
+    Blocking; run it on ``POOL``."""
+    if isinstance(snaps, list):                 # a list of file snaps (older callers)
+        snaps = {"files": snaps, "works": {}}
+    files = list(snaps.get("files") or [])
+    known = {s["path"] for s in files}
+    oldest = snaps.get("at", time.monotonic())
+    for w, complete in (snaps.get("works") or {}).items():
+        if not complete:
+            continue
+        now_files, _done = source_files(w)
+        for p in now_files:
+            if p not in known:                  # made by the call
+                known.add(p)
+                files.append({"path": p, "work": w, "file": os.path.relpath(p, w).replace(os.sep, "/"),
+                              "before": None, "data": None, "sig": None, "read_at": oldest,
+                              "named": False})
     by_work: dict = {}
-    for s in snaps:
-        after, adata = _read(s["path"], MAX_BLOB_BYTES)
+    for s in files:
+        if s.get("sig") is not None and _sig(s["path"]) == s["sig"]:
+            continue                            # untouched: its stat did not change
+        after, adata, _sig_now = _cached_read(s["path"], MAX_BLOB_BYTES)
         if after == s["before"]:
             continue
         now = time.time()
         waited = time.monotonic() - s.get("read_at", time.monotonic())
-        unsure = waited > UNSURE_AFTER_S
+        unsure = waited > (UNSURE_AFTER_S if s.get("named", True) else UNSURE_UNNAMED_S)
         entry = {"v": 1, "t": now,
                  "at": datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="milliseconds"),
                  "session": session or None, "tool": tool, "file": s["file"],
@@ -429,18 +653,31 @@ def record(snaps: list, session: Optional[str], tool: str) -> list:
 def create_work_write_hooks(session_context: "dict[str, Any]"):
     """``(pre, post)`` async hooks; ``post.for_event("PostToolUseFailure")`` gives the
     failure twin (a Bash command that fails may still have written). Never deny, never
-    change the call, add no context; bounded and fail-open."""
+    change the call, add no context; bounded and fail-open.
+
+    Cost, measured on an 8-core Linux host through the hooks themselves (pre + post, the
+    hop to the ``work_writes`` pool included; 300 calls each, a deck.html of 120 KB, a
+    shared.css and 6 assets of 200 KB, files older than ``RACY_NS``): a Bash call outside
+    every work p50 0.14 ms / p95 0.17 ms; a Bash call in the work that changed nothing
+    p50 0.47 / p95 0.48 ms; ``D=…; sed -i … $D/src/deck.html`` recorded p50 1.52 / p95
+    1.67 ms; an Edit of deck.html p50 0.23 / p95 0.25 ms; the first call that meets a work
+    (its 1.4 MB read once) p50 3.6 / p95 3.8 ms; a Bash call in a source of
+    ``MAX_TREE_FILES`` small files p50 7.0 / p95 7.0 ms. The work runs on the pool, never
+    on the event loop; ``HOOK_TIMEOUT_S`` bounds the wait for it."""
     from core import executors
 
     pending: "OrderedDict[str, tuple]" = OrderedDict()
     lock = threading.Lock()
+    # works this session's calls named or ran in: a later call is snapshotted for them
+    # while they have a revision open, whatever it names (a script holding the path)
+    seen: "OrderedDict[str, None]" = OrderedDict()
 
     def _sid() -> Optional[str]:
         sid = (session_context or {}).get("sdk_session_id")
         return sid if isinstance(sid, str) and sid else None
 
-    def _size(snaps: list) -> int:
-        return sum(len(s["data"]) for s in snaps if s["data"] is not None)
+    def _size(snaps: dict) -> int:
+        return sum(len(s["data"]) for s in snaps["files"] if s["data"] is not None)
 
     async def pre(input_data: Any, tool_use_id: Any, context: Any) -> dict:
         try:
@@ -451,11 +688,19 @@ def create_work_write_hooks(session_context: "dict[str, Any]"):
             if tool not in TOOLS or not isinstance(tool_input, dict):
                 return {}
             cwd = input_data.get("cwd") or ""
+            with lock:
+                remembered = list(seen)
             snaps = await asyncio.wait_for(
-                executors.run_in(POOL, snapshot, tool, tool_input, cwd), timeout=HOOK_TIMEOUT_S)
-            if not snaps:
-                return {}
+                executors.run_in(POOL, snapshot, tool, tool_input, cwd, remembered), timeout=HOOK_TIMEOUT_S)
             now = time.monotonic()
+            with lock:
+                for w in snaps["found"]:
+                    seen[w] = None
+                    seen.move_to_end(w)
+                while len(seen) > MAX_REMEMBERED:
+                    seen.popitem(last=False)
+            if not snaps["files"] and not any(snaps["works"].values()):
+                return {}
             with lock:
                 pending[str(tool_use_id)] = (now, tool, snaps)
                 total = sum(_size(v[2]) for v in pending.values())
