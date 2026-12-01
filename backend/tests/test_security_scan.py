@@ -688,3 +688,15 @@ def test_the_hash_exclusions_match_whole_lines_only():
     assert [x for x in skipped if not rule.search(x)] == []
     assert [x for x in kept if rule.search(x)] == []
 
+
+
+def test_a_bandit_file_in_the_scanned_tree_switches_nothing_off(tmp_path):
+    """The tree being scanned cannot configure bandit: a `.bandit` anywhere under the
+    target (bandit walks it for one) that skips the shell test does not hide the finding
+    (``--ini`` is the empty os.devnull). Real bandit, a throwaway tree."""
+    mod = _load_scan_module()
+    (tmp_path / "backend" / "sub").mkdir(parents=True)
+    (tmp_path / "backend" / "x.py").write_text(
+        "import subprocess\nsubprocess.call(input(), shell=True)\n")
+    (tmp_path / "backend" / "sub" / ".bandit").write_text("[bandit]\nskips = B602,B604\n")
+    assert "B602" in {r["test_id"] for r in mod._run_bandit(tmp_path)}

@@ -2138,6 +2138,9 @@ app.include_router(inbox_router, tags=["inbox"])  # prefix set in router
 # routes that change a Bot's policy, goal, acceptance, pause and Brain visibility.
 from routers.bots import router as bots_router
 app.include_router(bots_router, tags=["bots"])  # prefix set in router
+# SHIP (core/ship_engine): the person's grant to push, an owner's hold / release / fix, ship now
+from routers.ship_push import router as ship_push_router  # noqa: E402
+app.include_router(ship_push_router, tags=["ship"])  # prefix /api/ship set in router
 
 # Register development-only router when DEBUG=true
 if settings.debug:

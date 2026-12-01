@@ -64,13 +64,16 @@ Notes on the fields:
 | `record_push(repo, sha, at, branch=None) -> Ledger` | Appends `{sha, at}` to `pushes`. Every landing that `sha` contains (only that branch's landings when `branch` is given) gets the push, `on_remote`, and `landed`→`pushed`. |
 | `record_ci(repo, sha, runs: list[dict], state: str, branch=None) -> Ledger` | `state` is one of `CI_STATES`. Writes `ci[sha] = {state, runs, at}`, and sets each contained landing's `ci[]` entry for `sha`. `shipped` ships every contained landing except a held one. No other state changes a landing's state. |
 | `set_state(repo, landing_id, state, why) -> Ledger` | `state` is one of `STATES` except `held` (refused: use `hold`). Clears any hold and appends to `history`. |
-| `hold(repo, landing_id, why) -> Ledger` | Sets `state` to `held` and `hold` to `{why, at, from}`. A second hold keeps the original `from`. |
+| `hold(repo, landing_id, why, by="owner", session=None) -> Ledger` | Sets `state` to `held` and `hold` to `{why, at, from, by, session}`. `by` is one of `HOLD_BY`: `owner` (the owner's `ship hold`, kept until released), `scan` or `ship_change` (the SHIP engine's, checked again every pass). A second hold keeps the original `from`; an owner's hold is never turned into an engine's. |
 | `release_hold(repo, landing_id) -> Ledger` | A held landing goes back to `hold.from`, and `hold` is cleared. |
+| `mark_fix(repo, landing_id, red_sha) -> Ledger` | Appends `red_sha` to the landing's `fix_for`: while the line is red, a push carrying such a landing ships (part D, floor 5). |
+| `record_ship(repo, branch, facts, scans=None) -> Ledger` | Writes what the last SHIP pass found to `ship[branch]` (only when more than its time changed) and merges `scans` into `ship_scans`, keeping the newest `MAX_SCAN_RESULTS` (50). |
+| `repo_lock(repo)` | The per-repo lock as a context manager, held across a SHIP pass. The lock is re-entrant in the thread that holds it, so the writers above still work inside it; a nested writer reads the file fresh. |
 | `count(repo, landing_id, kind, add=1) -> int` | `kind` is one of `COUNT_KINDS` (`fix`, `rerun`). Adds `add` (0 only reads) and returns the new value. |
 | `landings_in_range(ledger, last_green_sha, red_sha) -> list[Landing]` | The landings that have a commit in `(last_green, red]` on `--first-parent`, oldest first. With `last_green_sha=None`, everything up to red. Runs git in `ledger["repo"]`. |
 | `owners_of_range(ledger, last_green_sha, red_sha) -> list[Owner]` | One owner per landing of the above, oldest first. Duplicates are kept. |
 | `steward_for(ledger, red_range_owners, live_sessions) -> str\|None` | Returns a session key: that of the newest non-outside owner in the range that has a session. If there is none, the newest landing owner in the ledger whose key is in `live_sessions` (app session ids or keys). Otherwise `None`. |
-| `bound_repos() -> list[(Path, branch)]`; `refresh_all() -> list[dict]`; `async refresh_bound()` | The daemon's pass, started from `swarm_out.run_refresh_loop` on the `ship_ledger` executor pool. It never raises. Each row is `{repo, branch, ms, landings}` or `{repo, branch, error}`. |
+| `bound_repos() -> list[(Path, branch)]`; `refresh_all() -> list[dict]`; `async refresh_bound()` | The daemon's pass, started from `swarm_out.run_refresh_loop` on the `ship_ledger` executor pool. It never raises. For a repo whose ship grant is `auto` (`core/ship_policy`) it runs `ship_engine.ship_pass`, which refreshes under the lock it pushes under. Each row is `{repo, branch, ms, landings}` (plus `ship`, the pass's outcome) or `{repo, branch, error}`. |
 
 Every write is a locked read-modify-write: a thread lock plus an flock on
 `<key>.json.lock`, then a temp file and rename. A write through a second existing checkout of
@@ -109,15 +112,27 @@ The constants are `STATES = ("landed", "pushed", "shipped", "red", "infra", "hel
       "pushes": [{"sha": "<40 hex>", "at": "<as given>"}],
       "ci": [{"sha": "<40 hex>", "state": "<CI_STATES>"}],
       "counts": {"fix": 0, "rerun": 0},
-      "hold": {"why": "...", "at": 1796108047, "from": "landed"},
+      "hold": {"why": "...", "at": 1796108047, "from": "landed", "by": "owner | scan | ship_change", "session": "<12 hex> or null"},
+      "fix_for": ["<40 hex: a red this landing fixes>"],
       "history": [{"at": 1796108047, "state": "held", "why": "..."}]
     }
   ],
   "pushes": [{"sha": "<40 hex>", "at": "<as given>"}],
   "ci": {"<40 hex>": {"state": "<CI_STATES>", "runs": [{"...": "as given"}], "at": 1796108047}},
+  "ship": {"main": {"at": 1796108047, "outcome": "pushed | diverged | held | ...", "origin": "<40 hex>",
+                    "local": "<40 hex>", "pushed": "<40 hex or null>", "attempted": "<40 hex or null>",
+                    "stopped_at": "<landing id or null>", "why": "...",
+                    "diverged": {"origin": "<40 hex>", "local": "<40 hex>", "landings": [{"id": "l_…", "owner": {}}]}}},
+  "ship_scans": {"<32 hex>": {"ok": false, "exits": [{"scan": "<command>", "exit": 1, "log": "<path>"}], "at": 1796108047}},
   "updated_at": "2026-12-01T06:54:07Z"
 }
 ```
+
+`ship`, `ship_scans`, `fix_for` and the hold's `by` / `session` were added by part D
+(core/ship_engine); a file without them reads as before (no schema change). `ship[branch]`
+is what part C's wake reads to tell the owners: `diverged.landings` names the owners of
+the unshipped landings when origin moved elsewhere, and a landing held `by: scan` names in
+its `why` the scan, its exit code and the file with its output.
 
 Field notes:
 

@@ -502,6 +502,22 @@ def test_fix_rounds_are_bounded_per_landing(w):
         ship_ci.fixed(red, red_landing, session=A, person=False, why="itself")
 
 
+def test_a_fix_recorded_here_is_the_one_ship_engine_floor_5_reads(w):
+    """One fix, one record: the CI station's `fixed` writes the landing's ``fix_for``,
+    which SHIP's stop-the-line floor reads (core/ship_engine ``_is_fix``), so an owner who
+    follows the wake text is not left behind a stopped line."""
+    from core import ship_engine
+    red = _red_over(w, [(A, "a1")])
+    fix = w.land(A, "fix0")
+    w.ledger_pass()
+    lg = next(x for x in w.led()["landings"] if x["new"] == fix)
+    assert not ship_engine._is_fix(w.repo, lg, {red})
+    ship_ci.fixed(red, lg["id"], session=A, person=False, why="the fix")
+    lg = next(x for x in w.led()["landings"] if x["new"] == fix)
+    assert red in lg.get("fix_for", [])
+    assert ship_engine._is_fix(w.repo, lg, {red})
+
+
 def test_revert_is_recorded(w):
     red = _red_over(w, [(A, "a1")])
     _g(w.repo, "revert", "--no-edit", red)

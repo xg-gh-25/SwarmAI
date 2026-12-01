@@ -61,6 +61,7 @@ import argparse
 import ast
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -240,8 +241,12 @@ def _run_bandit(root: Path) -> list[dict]:
     # -x takes GLOB patterns, NOT plain directory paths — absolute dir paths are
     # silently inert (MEDIUM-6, verified: backend/tests still scanned). Use */name/*.
     excludes = ",".join(f"*/{e}/*" for e in BANDIT_EXCLUDES.split(","))
+    # --ini os.devnull: bandit otherwise takes its config from a `.bandit` file it finds
+    # anywhere under the target, so the tree being scanned could switch its own tests off
+    # (skips = ...). The empty ini has no [bandit] section: no option comes from the tree.
     cmd = [
         sys.executable, "-m", "bandit", "-r", str(target),
+        "--ini", os.devnull,
         "-x", excludes,
         "--severity-level", BANDIT_SEVERITY,
         "--confidence-level", BANDIT_CONFIDENCE,

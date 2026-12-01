@@ -31,13 +31,17 @@ system Python:
 - ``api <METHOD> <path> [--json J | --json-file F] [--query k=v ...]`` — a skill's or
   job's call to the local daemon's ``/api/`` routes, carrying the session's or job's
   caller credential from ``SWARM_CALLER_KEY`` (``core/daemon_api.py``).
+- ``ship now | hold | release | status [--repo P]`` — an owner's word to SHIP (the
+  daemon's automatic push, core/ship_engine), sent with the session's caller credential
+  (``core/ship_cli.py``).
 - ``py <script.py> [args]`` / ``py -m <module> [args]`` / ``py -c <code> [args]`` — run
   Python with the interpreter and modules this program carries (``runpy``). Product code
   that used to spawn a system ``python`` (MCP scripts, the self-upgrader, scheduled jobs,
   skill scripts) uses this instead.
 
 Public: ``main(argv)``, ``run_py(argv)``, ``run_pipeline_v1(argv)``, ``run_hook(argv)``,
-``run_knowledge(argv)``, ``run_aws_credentials(argv)``, ``run_api(argv)``, ``reroute_hint(...)``,
+``run_knowledge(argv)``, ``run_aws_credentials(argv)``, ``run_api(argv)``, ``run_ship(argv)``,
+``reroute_hint(...)``,
 ``WINDOWS_PIPELINE_MESSAGE``.
 """
 import json
@@ -151,6 +155,13 @@ def run_inbox(argv: "list[str]") -> int:
     one they sent (core/inbox/submit.py). There is no HTTP route for it."""
     from core.inbox.submit import main as inbox_main
     return inbox_main(argv)
+
+
+def run_ship(argv: "list[str]") -> int:
+    """``ship now | hold | release | status``: an owner's word to SHIP, sent to the
+    local daemon with the session's caller credential (core/ship_cli.py)."""
+    from core.ship_cli import main as ship_main
+    return ship_main(argv)
 
 
 def run_api(argv: "list[str]") -> int:
@@ -563,6 +574,8 @@ commands:
   inbox submit [--sent] --json F hand a proposed reply, or a record of a sent one, to the Inbox
   api <METHOD> <path> [--json J | --json-file F] [--query k=v ...]
                                  call the local daemon's API with this session's credential
+  ship now | hold | release | status [--repo P]
+                                 push landed work now, or hold / release a landing
 """
 
 
@@ -589,6 +602,7 @@ _SUBCOMMANDS = {
     "aws-credentials": lambda rest: run_aws_credentials(rest),
     "inbox": lambda rest: run_inbox(rest),
     "api": lambda rest: run_api(rest),
+    "ship": lambda rest: run_ship(rest),
 }
 
 

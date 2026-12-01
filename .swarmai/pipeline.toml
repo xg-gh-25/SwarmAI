@@ -46,3 +46,22 @@ desktop = [
   "backend/tests/fixtures/north_star_trend_wording.json",  # src/components/layout/CognitionLevel.test.tsx
   ".github/workflows/ci.yml",                              # src/services/__tests__/urlContract.test.ts
 ]
+
+[ship]
+# The ship loop (docs/design/2026-12-01-ship-loop.md §5): SHIP runs these exposure scans on a
+# range before it pushes it, in a throwaway clone at the range's tip ({origin} = the origin
+# tip); a scan that exits non-zero holds the first landing whose range fails, for its owner.
+# The repo is public and a leak is irreversible, while CI's scan runs only after the push.
+# SHIP reads this table at origin/main, and a landing that changes it, a scan's own script or
+# a guarded file (the scans' baselines) ships only after the person confirms the new rules
+# (core/ship_engine).
+scans = [
+  "python scripts/security_scan.py",
+  "python scripts/lint_terms.py --diff {origin}",
+]
+guarded = ["bandit-baseline.json", ".secrets.baseline", "cors-baseline.json", "backend/.bandit"]
+# an inline allowlist switches detect-secrets or bandit off for its line (or the next one): a
+# landing adding one, or changing the line under one, waits for the person, like a change to the
+# scanner. Regexes, as wide as the pinned scanners' own (detect-secrets 1.5: pragma: ?(allow|white)
+# list[ -]secret; bandit: #\s*nosec)
+suppressions = ["(?i)pragma:\\s*(allow|white)list", "(?i)#\\s*nosec"]

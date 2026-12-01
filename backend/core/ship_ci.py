@@ -732,6 +732,9 @@ def fixed(red_sha: str, landing_id: str, *, session: Optional[str], person: bool
                 x.setdefault("fixes", []).append({"at": now, "by": role, "session": _key(session),
                                                   "landing": landing_id, "why": text, "rounds": rounds})
                 x["last_action"] = now
+        # the same record SHIP's stop-the-line floor reads (core/ship_engine floor 5): one
+        # fix, one record, whichever station asks
+        ship_ledger.mark_fix(path, landing_id, sha)
         return {"ok": True, "red": sha, "fix": landing_id, "rounds": rounds}
 
 

@@ -20,9 +20,16 @@ protected = []       # globs: changes a Hive run made there are marked for the r
 [checks.reads]       # per directory a check is declared in: the paths outside it its checks read
 web = ["api/schema.json", "shared/fixtures"]
 
-[ship]               # the ship loop's CI reader (core/ci_reader)
+[ship]               # the ship loop's CI reader (core/ci_reader) and SHIP (core/ship_engine)
 ci = "github-actions"    # github-actions (default) | a command, run with the sha as last argument
 ci_workflows = ["CI"]    # the GitHub Actions workflows whose conclusions decide
+scans = []               # exposure scans run on a range before SHIP pushes it (default none):
+                         # one-line commands, {origin} = the origin tip; exit 0 = clean
+guarded = []             # repo paths a landing may not change without the person's confirmation,
+                         # like [ship] itself: what the scans read as rules (their baselines)
+suppressions = []        # regexes of what switches a scan off for a line (an inline allowlist): a
+                         # landing adding a line that matches, or changing the line under one,
+                         # waits for the person's confirmation too
 ```
 
 ``[ship]`` is read by ``ship_settings`` (design docs/design/2026-12-01-ship-loop.md
@@ -223,9 +230,19 @@ _MAX_SHIP_FIELD = 500
 @dataclass(frozen=True)
 class ShipSettings:
     """``[ship]``: which CI reader decides (``ci``) and, for GitHub Actions, which
-    workflows' conclusions decide (``ci_workflows``)."""
+    workflows' conclusions decide (``ci_workflows``); the exposure scans SHIP runs on a
+    range before it pushes it (``scans``: one-line commands, ``{origin}`` standing for
+    the origin tip; core/ship_engine) and the repo paths a landing changes only with the
+    person's confirmation, like ``[ship]`` itself (``guarded``: the files the scans read as
+    rules, such as their baselines; the files a scan command names are guarded anyway), and
+    the regexes of what a scanned line uses to switch a scan off for itself or the line
+    below it (``suppressions``: a landing adding such a line, or changing the line under
+    one, waits for the person too)."""
     ci: str = GITHUB_ACTIONS
     ci_workflows: tuple[str, ...] = ("CI",)
+    scans: tuple[str, ...] = ()
+    guarded: tuple[str, ...] = ()
+    suppressions: tuple[str, ...] = ()
 
 
 def _one_line(value: object) -> bool:
@@ -258,7 +275,38 @@ def ship_settings_of(data: dict) -> tuple[ShipSettings, list[str]]:
         return ShipSettings(), [f"{CONFIG_PATH}: ship.ci_workflows must be a non-empty list of "
                                 "workflow names; defaults used"]
     names = tuple(dict.fromkeys(f.strip() for f in flows))
-    return ShipSettings(ci=ci, ci_workflows=names), []
+    scans = table.get("scans", [])
+    if not isinstance(scans, list) or not all(_one_line(c) for c in scans):
+        return ShipSettings(), [f"{CONFIG_PATH}: ship.scans must be a list of one-line "
+                                "commands; defaults used"]
+    for c in scans:
+        try:
+            argv = shlex.split(c)
+        except ValueError:
+            argv = []
+        if not argv:
+            return ShipSettings(), [f"{CONFIG_PATH}: ship.scans has an entry that is not a "
+                                    "command line (unbalanced quotes?); defaults used"]
+    guarded = table.get("guarded", [])
+    if not isinstance(guarded, list) or not all(
+            isinstance(g, str) and _valid_link(g.rstrip("/")) for g in guarded):
+        return ShipSettings(), [f"{CONFIG_PATH}: ship.guarded must be a list of repo-relative "
+                                "paths; defaults used"]
+    import re
+    marks = table.get("suppressions", [])
+    if not isinstance(marks, list) or not all(_one_line(m) for m in marks):
+        return ShipSettings(), [f"{CONFIG_PATH}: ship.suppressions must be a list of one-line "
+                                "regexes; defaults used"]
+    for m in marks:
+        try:
+            re.compile(m)
+        except re.error:
+            return ShipSettings(), [f"{CONFIG_PATH}: ship.suppressions has an entry that is not "
+                                    "a regex; defaults used"]
+    return ShipSettings(ci=ci, ci_workflows=names,
+                        scans=tuple(dict.fromkeys(c.strip() for c in scans)),
+                        guarded=tuple(dict.fromkeys(g.rstrip("/") for g in guarded)),
+                        suppressions=tuple(dict.fromkeys(m.strip() for m in marks))), []
 
 
 def ship_settings(repo, rev: str) -> tuple[ShipSettings, list[str]]:

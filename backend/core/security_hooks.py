@@ -7158,3 +7158,275 @@ def create_skill_access_checker(
         return {"decision": "approve"}
 
     return skill_access_checker
+
+
+# ---------------------------------------------------------------------------
+# ship_gate (PreToolUse: Bash) — design docs/design/2026-12-01-ship-loop.md §5.4
+# ---------------------------------------------------------------------------
+# A repository whose ship grant is ``auto`` (core/ship_policy) is pushed by SHIP only
+# (core/ship_engine): one way of pushing, so a shell push cannot carry a held landing,
+# a failing scan or an unconfirmed [ship] change past the ledger. A session's git push to
+# origin's bound branch of such a repository is DENIED and pointed at `ship now`, which
+# runs one SHIP pass at once. A push to another branch or another remote, a repository
+# whose grant is off (the default) or one bound to no Brain is unchanged. The target is
+# read from the parsed command (git -C, cd, --repo, the refspecs, --all / --mirror, the
+# push.default of a bare `git push`); an alias or send-pack that may push it is denied
+# too (the target cannot be read). A Bash command naming the grant's file is denied: the
+# grant is the person's (core/ship_policy; its other guards are deny rules). With no
+# repository granted (the default) a push costs one file read and is never refused. Its
+# git reads run on their own pool, bounded. When some repository is granted and the check
+# of a command that runs git push cannot finish (an error, the timeout), the push is
+# denied with a "try again, or ship now" reason: a push cannot be taken back. Anything
+# else that goes wrong approves, as the other Bash gates fail open. Not seen, as for the
+# reserved-action predicate: a push inside a subshell, `bash -c` or an interpreter.
+
+_SHIP_SCREEN_RE = re.compile(r"push|send-pack|alias\.|ship-policy", re.IGNORECASE)
+#: `env -C DIR` / `env --chdir=DIR`: the command runs in another directory
+_ENV_CHDIR_RE = re.compile(r"\benv\b[^\n;|&]*\s(?:-C|--chdir)\b")
+_SHIP_FALLBACK_RE = re.compile(r"\bgit\b[^\n;|&]*\b(?:push|send-pack)\b")
+_PUSH_VALUE_OPTS = frozenset({"--repo", "-o", "--push-option", "--receive-pack", "--exec"})
+_PUSH_EVERY = frozenset({"--all", "--mirror", "--branches"})
+_SHIP_GIT_TIMEOUT_S = 2.0
+_SHIP_GATE_TIMEOUT_S = 4.0
+
+
+class _ShipGitUnread(Exception):
+    """A git read of the ship gate did not finish (timed out, could not start): the
+    command cannot be judged, which the gate treats as its check not finishing."""
+
+
+def _ship_git(d: str, *args: str) -> "str | None":
+    """``git -C d args`` stdout (stripped), or None when git answered with an error (a
+    missing key, not a repository). Raises ``_ShipGitUnread`` when git did not answer."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    try:
+        p = subprocess.run(["git", "-C", d, *args], capture_output=True, text=True,
+                           timeout=_SHIP_GIT_TIMEOUT_S, env=env, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise _ShipGitUnread(type(exc).__name__) from None
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def _push_args(rest: "list[str]") -> "tuple[str | None, list[str], bool, bool]":
+    """(the remote, the refspecs, every branch, tags) of ``git push`` arguments *rest*."""
+    remote: "str | None" = None
+    positional: list[str] = []
+    every = False
+    tags = "--tags" in rest
+    i = 0
+    while i < len(rest):
+        t = rest[i]
+        if t == "--":
+            positional += rest[i + 1:]
+            break
+        if t in _PUSH_EVERY:
+            every = True
+        elif t.startswith("--repo="):
+            remote = t.split("=", 1)[1]
+        elif t in _PUSH_VALUE_OPTS:
+            if t == "--repo" and i + 1 < len(rest):
+                remote = rest[i + 1]
+            i += 1
+        elif not t.startswith("-"):
+            positional.append(t)
+        i += 1
+    if remote is None and positional:
+        remote, positional = positional[0], positional[1:]
+    return remote, positional, every, tags
+
+
+def _refspec_dst(spec: str, current: "str | None") -> str:
+    """The branch a push refspec writes on the remote (``refs/heads/`` dropped)."""
+    s = spec.lstrip("+")
+    src, _colon, dst = s.partition(":")
+    if not _colon or not dst:
+        dst = src
+    if dst in ("HEAD", "@"):
+        dst = current or ""
+    for head in ("refs/heads/", "heads/"):          # git expands heads/X to refs/heads/X
+        if dst.startswith(head):
+            return dst[len(head):]
+    return dst
+
+
+def _same_remote(top: str, a: str, b: str) -> bool:
+    from core import task_repos
+    if a == b:
+        return True
+    try:
+        if task_repos._split(task_repos._origin_key(a)) == task_repos._split(task_repos._origin_key(b)):
+            return True
+    except Exception as exc:  # noqa: BLE001 — not a hosted URL: compare as paths
+        logger.debug("ship_gate: remotes compared as paths (%s)", type(exc).__name__)
+
+    def as_path(u: str) -> str:
+        u = u[len("file://"):] if u.startswith("file://") else u
+        return os.path.realpath(os.path.join(top, os.path.expanduser(u)))
+    return as_path(a) == as_path(b)
+
+
+def _pushes_to_origin(top: str, d: str, remote: "str | None", current: "str | None") -> bool:
+    if remote is None:
+        remote = ((_ship_git(d, "config", "--get", f"branch.{current}.pushRemote") if current else None)
+                  or _ship_git(d, "config", "--get", "remote.pushDefault")
+                  or (_ship_git(d, "config", "--get", f"branch.{current}.remote") if current else None)
+                  or "origin")
+    if remote == "origin":
+        return True
+    origin = _ship_git(top, "remote", "get-url", "--push", "origin")
+    if not origin:
+        return False
+    looks_like_url = "/" in remote or ":" in remote or remote.startswith(".")
+    url = remote if looks_like_url else _ship_git(top, "remote", "get-url", "--push", remote)
+    return bool(url) and _same_remote(top, url, origin)
+
+
+def _ship_deny_text(top: str, branch: str, why: str) -> str:
+    name = os.path.basename(top.rstrip("/")) or top
+    return (f"Not run: {why} {branch} of {name}, whose pushes are automatic (the person's "
+            "ship grant): SwarmAI pushes landed work itself, after its checks (an owner's "
+            "hold, the exposure scans, a red line, a change to [ship]). Run "
+            f"`\"$SWARM_BACKEND_BIN\" ship now --repo {shlex.quote(top)}` to push what is ready "
+            "now; it prints what was pushed, or why not. To keep a landing back: `ship hold "
+            "--landing <id> --why \"...\"` (`ship status` lists the ids). Other branches and "
+            "remotes push as before.")
+
+
+def _ship_push_decision(d: str, rest: "list[str] | None") -> "str | None":
+    """The deny text when a push run in directory *d* with arguments *rest* (None: a
+    command that may push but whose target cannot be read) writes origin's bound branch
+    of a repository whose ship grant is auto; else None."""
+    top = _ship_git(d, "rev-parse", "--show-toplevel") if d else None
+    if not top:
+        return None
+    from core import ship_engine, ship_policy
+    if ship_policy.ship_grant(top) != "auto":
+        return None
+    branch = ship_engine.bound_branch(top)
+    if not branch:
+        return None
+    if rest is None:
+        return _ship_deny_text(top, branch, "this command may push (an alias or send-pack) to")
+    current = _ship_git(d, "symbolic-ref", "--short", "-q", "HEAD")
+    remote, refspecs, every, tags = _push_args(rest)
+    if not _pushes_to_origin(top, d, remote, current):
+        return None
+    if every:
+        hit = True
+    elif tags and not refspecs:
+        hit = False                    # `git push --tags` pushes the tags only
+    elif refspecs:
+        hit = any(_refspec_dst(s, current) == branch
+                  or ("*" in s and fnmatch.fnmatchcase(branch, _refspec_dst(s, current)))
+                  for s in refspecs)
+    else:
+        mode = (_ship_git(d, "config", "--get", "push.default") or "simple").lower()
+        if mode == "matching":
+            hit = True
+        elif mode in ("upstream", "tracking"):
+            merge = _ship_git(d, "config", "--get", f"branch.{current}.merge") if current else None
+            hit = merge == f"refs/heads/{branch}"
+        elif mode == "nothing":
+            hit = False
+        else:
+            hit = current == branch
+    return _ship_deny_text(top, branch, "this git push writes") if hit else None
+
+
+def _ship_gate_verdict(command: str, cwd: str) -> "str | None":
+    """Why the ship gate denies *command* run in *cwd*, or None (blocking: git reads)."""
+    from core.ship_policy import POLICY_NAME, any_auto
+    from core.shell_segments import split_segments
+    if POLICY_NAME in command.lower():
+        return (f"Not run: this command names {POLICY_NAME}, the person's grant to push "
+                "(core/ship_policy). Only the person changes it, from the app; an agent "
+                "neither writes nor needs to read it: `\"$SWARM_BACKEND_BIN\" ship status` "
+                "shows a repository's grant.")
+    if not any_auto():
+        return None                       # nothing is granted: every push is as it was
+    segments = split_segments(command)
+    if segments is None:
+        return _ship_push_decision(cwd, None) if _SHIP_FALLBACK_RE.search(command) else None
+    # git pointed at another repository by the environment (GIT_DIR=…, export, env) or
+    # `env -C DIR`: where the push runs cannot be read from the command
+    retarget = bool(_GIT_RETARGET_RE.search(_normalize_newlines_quote_aware(command))
+                    or _ENV_CHDIR_RE.search(command))
+    cur = cwd
+    for seg in segments:
+        moved = _cd_segment_target(seg, cur)
+        if moved is not None:
+            cur = moved
+            continue
+        if "push" not in _segment_reserved(seg):
+            continue
+        d = _git_dir_of(seg, cur)
+        if not d or retarget:
+            # where it runs cannot be read (`cd "$X"`, `cd -`, --git-dir, GIT_DIR=, env -C,
+            # no cwd) while a repository pushes automatically: not judged, so not run
+            return ("Not run: SwarmAI cannot tell which repository this git push runs in (a "
+                    "variable, `cd -`, --git-dir, GIT_DIR, env -C or no working directory), "
+                    "and a repository on this machine pushes automatically. Run it from the "
+                    "checkout itself with nothing pointing git elsewhere, or run "
+                    "`\"$SWARM_BACKEND_BIN\" ship now --repo <the checkout>`.")
+        sub_rest = _segment_git_subcommand(seg)
+        rest = sub_rest[1] if sub_rest is not None and sub_rest[0] == "push" else None
+        verdict = _ship_push_decision(d, rest)
+        if verdict:
+            return verdict
+    return None
+
+
+def _ship_unchecked(command: str) -> "str | None":
+    """The deny for a command whose check could not finish: only when some repository's
+    pushes are automatic and the command runs git push (else None: approve)."""
+    try:
+        from core.ship_policy import any_auto
+        from core.shell_segments import split_segments
+        if not any_auto():
+            return None
+        segments = split_segments(command)
+        pushes = (bool(_SHIP_FALLBACK_RE.search(command)) if segments is None
+                  else any("push" in _segment_reserved(seg) for seg in segments))
+        if not pushes:
+            return None
+    except Exception as exc:  # noqa: BLE001 — the policy cannot be read: it grants nothing
+        logger.warning("ship_gate: the ship policy could not be read (%s)", type(exc).__name__)
+        return None
+    return ("Not run: this git push could not be checked against SHIP in time (a repository "
+            "here pushes automatically, through `\"$SWARM_BACKEND_BIN\" ship now`). Try "
+            "the command again, or run `ship now --repo <the checkout>` to push what is ready.")
+
+
+def create_ship_gate(session_context: dict[str, Any]):
+    """Factory: PreToolUse (Bash) gate routing a session's push of an auto-shipped
+    repository's bound branch to ``ship now`` (the section comment above). Fail-open."""
+
+    async def ship_gate(
+        input_data: dict[str, Any],
+        tool_use_id: str | None,
+        context: Any,
+    ) -> dict[str, Any]:
+        if input_data.get("tool_name") != "Bash":
+            return {"decision": "approve"}
+        command = (input_data.get("tool_input", {}) or {}).get("command", "") or ""
+        if not command or not _SHIP_SCREEN_RE.search(command):
+            return {"decision": "approve"}
+        cwd = str(input_data.get("cwd") or "")
+        try:
+            reason = await asyncio.wait_for(
+                executors.run_in("ship_gate", _ship_gate_verdict, command, cwd),
+                timeout=_SHIP_GATE_TIMEOUT_S)
+        except Exception:  # noqa: BLE001 — see the section comment
+            reason = _ship_unchecked(command)
+            logger.warning("ship_gate: check failed — %s", "denied" if reason else "approved",
+                           exc_info=True)
+        if not reason:
+            return {"decision": "approve"}
+        logger.warning("[BLOCKED] ship_gate in session %s: %s",
+                       session_context.get("sdk_session_id", "") or "", command[:120])
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                       "permissionDecision": "deny",
+                                       "permissionDecisionReason": reason}}
+
+    return ship_gate

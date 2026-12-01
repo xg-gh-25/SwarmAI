@@ -28,6 +28,7 @@ from .security_hooks import (
     background_command_guard,
     create_active_run_commit_gate,
     create_session_link_gate,
+    create_ship_gate,
     create_audit_marker_write_gate,
     create_run_amend_gate,
     bash_syntax_guard,
@@ -439,6 +440,19 @@ async def build_hooks(
         "PreToolUse", audit_marker_gate, "audit_marker_write_gate",
         matcher="Write|Edit|MultiEdit|NotebookEdit",
     )
+
+    # ── PreToolUse: ship gate (Bash-scoped; design 2026-12-01-ship-loop §5.4) ──
+    # A git push to origin's bound branch of a repository whose ship grant is auto
+    # (core/ship_policy) is DENIED and pointed at `ship now`: SHIP (core/ship_engine) is
+    # the one way that branch is pushed, so a held landing never leaves by a shell push.
+    # Other branches, remotes and repositories are unchanged. A command naming the
+    # grant's file is denied too. Registered before the commit and dangerous-command
+    # gates: nobody is asked to approve a push this gate then refuses. Fail-open.
+    registry.register(
+        "PreToolUse", create_ship_gate(hook_session_context),
+        "ship_gate", matcher="Bash",
+    )
+
     # ── PreToolUse: session-link gate (Bash-scoped) ──
     # ALWAYS (not only during a run): DENY a command that removes or overrides
     # SWARM_APP_SESSION_ID (unset, env -u/-i in front of python, VAR=… prefixes,

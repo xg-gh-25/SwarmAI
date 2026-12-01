@@ -1,0 +1,105 @@
+"""SHIP (core/ship_engine; design docs/design/2026-12-01-ship-loop.md §5): the person's
+grant, and an owner's hold, release and ``ship now``.
+
+    GET  /api/ship/status?repo=<path>   → the grant, the last pass, the unshipped landings
+                                         (person or agent session)
+    PUT  /api/ship/grant                {repo, ship: auto|off}   the person only (403)
+    POST /api/ship/confirm-settings     {repo, landing}          the person only (403)
+    POST /api/ship/now                  {repo}                   person or agent session
+    POST /api/ship/hold                 {repo, landing, why}     the landing's owner or the person
+    POST /api/ship/release              {repo, landing}          the session that holds it or the person
+
+``repo`` is any checkout or worktree of a bound repository (the same origin). The grant
+and the confirmation are the person's decisions (``caller_identity.require_person``,
+checked before anything is read); a job, the system or a non-owner channel session is
+refused the rest. A fix of a red CI line is recorded with ``swarm_out ship fixed``
+(routers/ship.py, core/ship_ci), which writes the ledger field floor 5 reads. Every write runs on the ``ship_ledger`` pool, one at a time with the
+refresh loop's passes, so a hold never lands in the middle of a pass. A ``ship_engine``
+refusal is 409 with its message; an unknown repository or landing is 404.
+
+The CLI is ``SwarmAI-Agent ship ...`` (core/ship_cli.py). Part E of the design draws the
+grant's question and the hold's Needs You card on top of these routes.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Literal, Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from core import caller_identity, executors, ship_engine, ship_ledger, ship_policy
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/ship", tags=["ship"])
+
+
+class RepoBody(BaseModel):
+    repo: str = Field(min_length=1, max_length=4096)
+
+
+class GrantBody(RepoBody):
+    ship: Literal["auto", "off"]
+
+
+class LandingBody(RepoBody):
+    landing: str = Field(min_length=1, max_length=64)
+
+
+class HoldBody(LandingBody):
+    why: str = Field(min_length=1, max_length=ship_ledger.MAX_WHY_CHARS)
+
+
+async def _run(fn, *args, pool: str = "ship_ledger"):
+    try:
+        return await executors.run_in(pool, fn, *args)
+    except caller_identity.CallerRefused:
+        raise
+    except ship_engine.ShipError as exc:
+        msg = str(exc)
+        status = 404 if ("not a repository bound" in msg or msg.startswith("no landing")) else 409
+        raise HTTPException(status_code=status, detail=msg)
+    except (ship_ledger.LedgerError, ship_policy.PolicyError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@router.get("/status")
+async def ship_status(request: Request, repo: Optional[str] = None):
+    # the landings' owners and the hold questions: the person's or an agent session's
+    ship_engine._person_or_agent(caller_identity.of_request(request), "ship status")
+    if not repo:
+        raise HTTPException(status_code=422, detail="repo is required")
+    return await _run(ship_engine.status, repo, pool="nav")
+
+
+@router.put("/grant")
+async def ship_grant(body: GrantBody, request: Request):
+    caller = caller_identity.of_request(request)
+    caller_identity.require_person(caller, "granting automatic pushes")
+    return await _run(ship_engine.set_grant, caller, body.repo, body.ship)
+
+
+@router.post("/confirm-settings")
+async def ship_confirm_settings(body: LandingBody, request: Request):
+    caller = caller_identity.of_request(request)
+    caller_identity.require_person(caller, "confirming a repository's push rules")
+    return await _run(ship_engine.confirm_settings, caller, body.repo, body.landing)
+
+
+@router.post("/now")
+async def ship_now(body: RepoBody, request: Request):
+    return await _run(ship_engine.ship_now, caller_identity.of_request(request), body.repo)
+
+
+@router.post("/hold")
+async def ship_hold(body: HoldBody, request: Request):
+    return await _run(ship_engine.owner_hold, caller_identity.of_request(request), body.repo,
+                      body.landing, body.why)
+
+
+@router.post("/release")
+async def ship_release(body: LandingBody, request: Request):
+    return await _run(ship_engine.owner_release, caller_identity.of_request(request), body.repo,
+                      body.landing)
+

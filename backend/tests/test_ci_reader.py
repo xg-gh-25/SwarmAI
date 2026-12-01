@@ -418,7 +418,8 @@ def test_ship_settings_custom(tmp_path):
     repo = _repo(tmp_path, '[ship]\nci = "scripts/ci-status.sh --quiet"\n'
                            'ci_workflows = ["CI", "Lint", "CI"]\nscans = ["later"]\n')
     settings, problems = rpc.ship_settings(repo, "HEAD")
-    assert settings == rpc.ShipSettings("scripts/ci-status.sh --quiet", ("CI", "Lint"))
+    # scans: SHIP's exposure scans (core/ship_engine), part D
+    assert settings == rpc.ShipSettings("scripts/ci-status.sh --quiet", ("CI", "Lint"), ("later",))
     assert problems == []
 
 
@@ -426,6 +427,7 @@ def test_ship_settings_custom(tmp_path):
     "ship = 1\n", '[ship]\nci_workflows = "CI"\n', "[ship]\nci_workflows = []\n",
     '[ship]\nci_workflows = ["CI", ""]\n', '[ship]\nci = ""\n', "[ship]\nci = 3\n",
     '[ship]\nci = "a\\nb"\n', "not toml [", '[ship]\nci = "\'unclosed"\n',
+    '[ship]\nscans = "python x.py"\n', '[ship]\nscans = ["\'unclosed"]\n', "[ship]\nscans = [1]\n",
 ])
 def test_ship_settings_bad_table_falls_back(tmp_path, text):
     settings, problems = rpc.ship_settings(_repo(tmp_path, text), "HEAD")

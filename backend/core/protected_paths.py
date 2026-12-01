@@ -18,7 +18,7 @@ The lists:
   own secrets). Unattended jobs may neither read nor write them; a non-owner channel
   session adds its own extras (``prompt_builder.restricted_session_policy``).
 - ``control_rules()``: SwarmAI's own control files (its runtime, startup script, config,
-  dangerous-command list, CLI settings). ``startup_rules()``: the startup hooks a shell,
+  dangerous-command list, the person's grant to push (``ship_policy_rule``), CLI settings). ``startup_rules()``: the startup hooks a shell,
   ssh, git or launchd runs on their own. ``protected_write_rules()`` is both: unattended
   jobs and non-owner channel sessions never write them. The owner's own sessions are
   watched by the owner, who may edit their dotfiles: they get ``control_rules()`` only,
@@ -51,7 +51,8 @@ The daemon's own routes read the same list for a job caller (``job_denied``,
 ``core.caller_policy.refuse_job_path``): a job may not write through the daemon what its
 sandbox may not write.
 
-Public: ``rule_path``, ``credential_rules``, ``credential_paths``, ``control_rules``, ``startup_rules``,
+Public: ``rule_path``, ``credential_rules``, ``credential_paths``, ``control_rules``,
+``ship_policy_rule``, ``startup_rules``,
 ``protected_write_rules``, ``runs_later_rules``, ``workspace_settings_rules``,
 ``deny_rules``, ``job_write_denied_rules``, ``job_denied``, ``CREDENTIAL_ENV_VARS``.
 """
@@ -144,7 +145,8 @@ def credential_paths() -> list[Path]:
 
 def control_rules() -> list[str]:
     """Rule paths of SwarmAI's own control files: its runtime, startup script, config,
-    dangerous-command list and the CLI settings it is started with."""
+    dangerous-command list, the person's grant to push and the CLI settings it is
+    started with."""
     home = Path.home()
     data = _data_dir()
     ws = _workspace()
@@ -153,12 +155,21 @@ def control_rules() -> list[str]:
         _dir(data / "daemon"),
         rule_path(data / "swarmai_backend.sh"),
         rule_path(data / "dangerous_commands.json"),
+        ship_policy_rule(),
         rule_path(_config_file()),
         rule_path(ws / ".claude" / "settings.json"),
         rule_path(ws / ".claude" / "settings.local.json"),
         rule_path(home / ".claude" / "settings.json"),
         rule_path(home / ".claude" / "settings.local.json"),
     ]
+
+
+def ship_policy_rule() -> str:
+    """Rule path of the person's grant to push (core/ship_policy): written only by a
+    person-only route, so it is a control file, and every chat session also carries an
+    Edit deny rule for it, sandbox or not (``prompt_builder._chat_cli_settings``)."""
+    from core.ship_policy import policy_path
+    return rule_path(policy_path())
 
 
 def startup_rules() -> list[str]:

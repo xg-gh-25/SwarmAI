@@ -1,0 +1,123 @@
+"""``SwarmAI-Agent ship``: an owner's word to SHIP (core/ship_engine, routers/ship_push.py).
+
+Usage::
+
+    "$SWARM_BACKEND_BIN" ship now     [--repo <path>]
+    "$SWARM_BACKEND_BIN" ship hold    --landing <id> --why "<the question>" [--repo <path>]
+    "$SWARM_BACKEND_BIN" ship release --landing <id> [--repo <path>]
+    "$SWARM_BACKEND_BIN" ship status  [--repo <path>]
+
+- ``now``: one SHIP pass at once, in the daemon (the push always happens there, with the
+  person's git config and hooks). A session's ``git push`` to the branch of a repository
+  whose ship grant is ``auto`` is refused and pointed here (core/security_hooks
+  ``create_ship_gate``). It prints what was pushed, or why nothing was.
+- ``hold``: the owner is not sure: its landing and everything above it wait, and the
+  person gets one Needs You item with the question. ``release`` undoes it.
+- A fix of a red line is recorded with ``swarm_out ship fixed --red <sha> --landing <id>``
+  (core/ship_ci, the CI station's command, which counts the fix round): while the line is
+  red, only a push carrying a fix or a revert ships.
+- ``status``: the grant, the last pass and the landings not on origin yet (ids for the
+  commands above).
+
+``--repo`` defaults to the git checkout of the current directory (a worktree works: the
+repository is matched by its origin). The call carries the session's caller credential
+(``SWARM_CALLER_KEY``, ``core.caller_identity.client_headers``), never on a command line.
+Prints the daemon's JSON answer; exit 0 on success, 1 when the daemon refused (``HTTP
+<status>: <reason>`` on stderr), 2 when it cannot be reached, 64 on a usage error.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Optional
+
+#: ``now`` may scan and push (a pre-push hook included): a hang guard only
+NOW_TIMEOUT_S = 1800
+TIMEOUT_S = 600
+
+
+def _toplevel(path: str) -> Optional[str]:
+    try:
+        p = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
+
+
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="SwarmAI-Agent ship", description="Tell SHIP an owner's word.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("now", "hold", "release", "status"):
+        sp = sub.add_parser(name)
+        sp.add_argument("--repo", default=None, help="a checkout of the repository (default: here)")
+        if name in ("hold", "release"):
+            sp.add_argument("--landing", required=True, help="the landing id (ship status lists them)")
+        if name == "hold":
+            sp.add_argument("--why", required=True, help="the question the person is asked")
+    return ap
+
+
+def _call(method: str, path: str, body: Optional[dict], query: Optional[dict],
+          timeout: float) -> int:
+    from core.caller_identity import client_headers
+    from core.daemon_api import _NoRedirect, _detail, resolve_port
+    port = resolve_port()
+    url = f"http://127.0.0.1:{port}{path}"
+    if query:
+        url += "?" + urllib.parse.urlencode(query)
+    headers = dict(client_headers())
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        try:
+            raw = exc.read() or b""
+        except OSError:
+            raw = b""
+        sys.stderr.write(f"HTTP {exc.code}: {_detail(raw, str(exc.reason))}\n")
+        return 1
+    except (urllib.error.URLError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        if isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError):
+            sys.stderr.write(f"ship: the daemon did not answer within {int(timeout)}s; it may "
+                             "still carry the request out (`ship status` shows it)\n")
+        else:
+            sys.stderr.write(f"ship: cannot reach the daemon on 127.0.0.1:{port} ({reason})\n")
+        return 2
+    sys.stdout.write(raw.decode("utf-8", "replace") + "\n")
+    return 0
+
+
+def main(argv: "list[str]") -> int:
+    ap = _parser()
+    try:
+        args = ap.parse_args(list(argv))
+    except SystemExit as exc:
+        return 0 if exc.code == 0 else 64
+    repo = args.repo or _toplevel(os.getcwd())
+    if not repo:
+        sys.stderr.write("ship: not in a git checkout; pass --repo <path>\n")
+        return 64
+    repo = os.path.realpath(os.path.expanduser(repo))
+    if args.cmd == "status":
+        return _call("GET", "/api/ship/status", None, {"repo": repo}, TIMEOUT_S)
+    body: dict = {"repo": repo}
+    if args.cmd in ("hold", "release"):
+        body["landing"] = args.landing
+    if args.cmd == "hold":
+        body["why"] = args.why
+    return _call("POST", f"/api/ship/{args.cmd}", body, None,
+                 NOW_TIMEOUT_S if args.cmd == "now" else TIMEOUT_S)

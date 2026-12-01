@@ -36,8 +36,8 @@ app data dir; the key is the repository's normalized ``origin`` URL (``repo_key`
 belongs to one checkout (``repo``): a write through another checkout of the same origin
 is refused, and ``bound_repos`` keeps the first one it meets. The
 daemon is its only writer: every write is a read-modify-write under a per-repo lock (a
-thread lock and an flock on the sibling ``.lock`` file, which ``os.replace`` never swaps)
-and lands with temp file + rename. A file that cannot be read is renamed
+thread lock and an flock on the sibling ``.lock`` file, which ``os.replace`` never swaps;
+re-entrant in its thread, ``repo_lock``) and lands with temp file + rename. A file that cannot be read is renamed
 ``<name>.corrupt-<ts>`` (never deleted) and the ledger is rebuilt from the reflog; a file
 of a NEWER schema version is left alone and refused. Landing states are ``STATES``.
 
@@ -57,15 +57,17 @@ Public (parts C and D of the design build on these; the shapes are the contract)
 - ``refresh(repo, branch) -> Ledger``; ``load(repo) -> Ledger``; ``ledger_path(repo)``
 - ``record_push(repo, sha, at, branch=None)``, ``record_ci(repo, sha, runs, state,
   branch=None)`` (``branch``: only that branch's landings),
-  ``set_state(repo, landing_id, state, why)``, ``hold(repo, landing_id, why)``,
-  ``release_hold(repo, landing_id)`` — each returns the written Ledger;
-  ``count(repo, landing_id, kind, add=1) -> int``
+  ``set_state(repo, landing_id, state, why)``, ``hold(repo, landing_id, why, by="owner",
+  session=None)`` (``HOLD_BY``), ``release_hold(repo, landing_id)``,
+  ``mark_fix(repo, landing_id, red_sha)``, ``record_ship(repo, branch, facts,
+  scans=None)`` — each returns the written Ledger; ``count(repo, landing_id, kind,
+  add=1) -> int``; ``repo_lock(repo)`` (the lock across a SHIP pass, re-entrant)
 - ``landings_in_range(ledger, last_green_sha, red_sha)``,
   ``owners_of_range(ledger, last_green_sha, red_sha) -> list[owner]``,
   ``steward_for(ledger, red_range_owners, live_sessions) -> str|None``
 - ``repo_key(repo)``, ``state_dir()``, ``bound_repos()``, ``refresh_all()``,
   ``refresh_bound()``; ``STATES``, ``CI_STATES``, ``COUNT_KINDS``, ``OWNER_KINDS``,
-  ``SCHEMA_VERSION``, ``LedgerError``
+  ``HOLD_BY``, ``SCHEMA_VERSION``, ``LedgerError``
 """
 from __future__ import annotations
 
@@ -404,14 +406,28 @@ def load(repo: "str | Path") -> dict:
 
 _THREAD_LOCKS: "dict[str, threading.Lock]" = {}
 _THREAD_LOCKS_GUARD = threading.Lock()
+#: the keys this thread holds, with how deep (``_locked`` is re-entrant per thread)
+_HELD = threading.local()
 
 
 @contextmanager
 def _locked(key: str) -> Iterator[None]:
     """The per-repo lock: a thread lock (flock does not order threads of one process on
     every platform) and an flock on ``<key>.json.lock``, the sibling the rename never
-    swaps. Not re-entrant: no locked section takes it again."""
+    swaps. Re-entrant in the thread that holds it, so the SHIP pass (core/ship_engine)
+    holds it across its decision and push and still calls the writers below; a nested
+    writer reads the file fresh, so no ``_update`` block may call another writer."""
     from utils.file_lock import flock_exclusive_nb, flock_unlock
+    held = getattr(_HELD, "keys", None)
+    if held is None:
+        held = _HELD.keys = {}
+    if held.get(key):
+        held[key] += 1
+        try:
+            yield
+        finally:
+            held[key] -= 1
+        return
     with _THREAD_LOCKS_GUARD:
         tl = _THREAD_LOCKS.setdefault(key, threading.Lock())
     if not tl.acquire(timeout=LOCK_TIMEOUT_S):
@@ -428,14 +444,25 @@ def _locked(key: str) -> Iterator[None]:
                     if time.monotonic() > end:
                         raise LedgerError(f"the ledger {key} is busy") from None
                     time.sleep(0.05)
+            held[key] = 1
             try:
                 yield
             finally:
+                held.pop(key, None)
                 flock_unlock(fd)
         finally:
             fd.close()
     finally:
         tl.release()
+
+
+@contextmanager
+def repo_lock(repo: "str | Path") -> Iterator[None]:
+    """Hold *repo*'s ledger lock across several reads and writes (the SHIP pass: its
+    decision and push happen with no hold, release or other write in between). Every
+    writer of this module takes it again in the same thread without waiting."""
+    with _locked(repo_key(_real(repo))):
+        yield
 
 
 def _load_locked(repo: Path, path: Path) -> dict:
@@ -683,18 +710,36 @@ def set_state(repo: "str | Path", landing_id: str, state: str, why: Any) -> dict
         return led
 
 
-def hold(repo: "str | Path", landing_id: str, why: Any) -> dict:
-    """The owner is not sure: the landing is ``held`` (it and what is above it wait,
-    design §5.2) until ``release_hold``."""
+#: who holds a landing: its owner (``ship hold``: kept until released), or the SHIP
+#: engine (core/ship_engine) for a fact it found, which it checks again every pass: a
+#: failing exposure scan (``scan``) or a change to ``[ship]`` the person has not
+#: confirmed (``ship_change``)
+HOLD_BY = ("owner", "scan", "ship_change")
+
+
+def hold(repo: "str | Path", landing_id: str, why: Any, by: str = "owner",
+         session: Optional[str] = None) -> dict:
+    """The landing is ``held`` (it and what is above it wait, design §5.2) until
+    ``release_hold``. *by* is one of ``HOLD_BY``; *session* the session key that asked
+    (an owner's hold). An owner's hold is never turned into an engine's: a landing the
+    owner holds stays the owner's to release."""
+    if by not in HOLD_BY:
+        raise LedgerError(f"a hold is by one of {', '.join(HOLD_BY)}")
     with _update(repo) as led:
         lg = _find(led, landing_id)
         prev = lg.get("hold") or {}
-        lg["hold"] = {"why": _why(why), "at": _now(),
-                      "from": prev.get("from") or lg.get("state") or "landed"}
+        if (lg.get("state") == "held" and prev.get("by", "owner") == by
+                and prev.get("why") == _why(why) and prev.get("session") == session):
+            return led               # the same hold again (an engine's, every pass): unchanged
+        keep_owner = prev.get("by", "owner") == "owner" and bool(prev) and by != "owner"
+        lg["hold"] = {"why": prev.get("why") if keep_owner else _why(why), "at": _now(),
+                      "from": prev.get("from") or lg.get("state") or "landed",
+                      "by": "owner" if keep_owner else by,
+                      "session": prev.get("session") if keep_owner else session}
         if lg.get("state") != "held":
-            _set(lg, "held", _why(why))
+            _set(lg, "held", lg["hold"]["why"])
         else:
-            lg["why"] = _why(why)
+            lg["why"] = lg["hold"]["why"]
         return led
 
 
@@ -707,6 +752,45 @@ def release_hold(repo: "str | Path", landing_id: str) -> dict:
         if lg.get("state") == "held":
             back = (held or {}).get("from")
             _set(lg, back if back in STATES and back != "held" else "landed", "hold released")
+        return led
+
+
+def mark_fix(repo: "str | Path", landing_id: str, red_sha: str) -> dict:
+    """Record the landing as a fix (or revert) of the red on *red_sha*: while the line
+    is red, a push whose tip contains such a landing ships (design §5.2 floor 5)."""
+    if not isinstance(red_sha, str) or not _SHA.fullmatch(red_sha):
+        raise LedgerError("a fix names the red commit by its full sha")
+    with _update(repo) as led:
+        lg = _find(led, landing_id)
+        fixes = lg.setdefault("fix_for", [])
+        if red_sha not in fixes:
+            fixes.append(red_sha)
+        return led
+
+
+#: how many scan results the ledger keeps (``record_ship``), newest first
+MAX_SCAN_RESULTS = 50
+
+
+def record_ship(repo: "str | Path", branch: str, facts: dict,
+                scans: Optional[dict] = None) -> dict:
+    """What the last SHIP pass on *branch* found (``ship[branch]``: its outcome, the
+    origin and local tips, a divergence and whose landings it stops) and the scan
+    results it computed (``ship_scans``, by key, at most ``MAX_SCAN_RESULTS``). Written
+    only when something but the time changed."""
+    _check_branch(branch)
+    facts = json.loads(json.dumps(facts))
+    with _update(repo) as led:
+        ship = led.setdefault("ship", {})
+        old = dict(ship.get(branch) or {})
+        if {k: v for k, v in old.items() if k != "at"} != {k: v for k, v in facts.items() if k != "at"}:
+            ship[branch] = facts
+        if scans:
+            cache = led.setdefault("ship_scans", {})
+            cache.update(json.loads(json.dumps(scans)))
+            if len(cache) > MAX_SCAN_RESULTS:
+                keep = sorted(cache, key=lambda k: cache[k].get("at") or 0)[-MAX_SCAN_RESULTS:]
+                led["ship_scans"] = {k: cache[k] for k in keep}
         return led
 
 
@@ -807,14 +891,24 @@ def bound_repos() -> "list[tuple[Path, str]]":
 
 
 def refresh_all() -> "list[dict]":
-    """Refresh every bound repo's ledger, then watch its pushed shas' CI
-    (``core.ship_ci.watch``, which never raises); one repo's failure is logged and the
-    others go on. Blocking: ``refresh_bound`` runs it on its own pool."""
+    """Refresh every bound repo's ledger, watch its pushed shas' CI (``core.ship_ci.watch``,
+    which never raises, so floor 5 sees the newest red before anything is pushed), and for a
+    repo whose ship grant is ``auto`` (core/ship_policy) then run its SHIP pass
+    (core/ship_engine.ship_pass, which refreshes again under the lock it pushes under); one
+    repo's failure is logged and the others go on. Blocking: ``refresh_bound`` runs it on
+    its own pool."""
+    from core import ship_ci, ship_engine
     out = []
     for repo, branch in bound_repos():
         t0 = time.monotonic()
+        shipped = None
         try:
             led = refresh(repo, branch)
+            ci = ship_ci.watch(repo, branch)
+            if ship_engine.granted(repo):
+                # the SHIP pass (design §5): it refreshes the ledger itself, under the lock
+                shipped = ship_engine.ship_pass(repo, branch)
+                led = load(repo)
         except Exception as e:  # noqa: BLE001 — logged; tried again next pass
             logger.warning("ship_ledger: refreshing %s failed (%s)", repo.name, type(e).__name__)
             out.append({"repo": str(repo), "branch": branch, "error": type(e).__name__})
@@ -822,12 +916,12 @@ def refresh_all() -> "list[dict]":
         ms = int((time.monotonic() - t0) * 1000)
         if ms >= SLOW_MS:
             logger.info("ship_ledger: refreshing %s took %d ms", repo.name, ms)
-        # the CI watch on the pushed shas of this branch (core/ship_ci, part C of the
-        # design): after the refresh, so a push's landings are in the ledger; it never raises
-        from core import ship_ci
-        out.append({"repo": str(repo), "branch": branch, "ms": ms,
-                    "landings": sum(1 for lg in led["landings"] if lg.get("branch") == branch),
-                    "ci": ship_ci.watch(repo, branch)})
+        row = {"repo": str(repo), "branch": branch, "ms": ms,
+               "landings": sum(1 for lg in led["landings"] if lg.get("branch") == branch),
+               "ci": ci}
+        if shipped is not None:
+            row["ship"] = shipped.get("outcome")
+        out.append(row)
     return out
 
 

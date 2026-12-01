@@ -1608,6 +1608,66 @@ def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
 # ── Aggregator ───────────────────────────────────────────────────────────────
 
 
+def _collect_ship_holds() -> list[AttentionItem]:
+    """SHIP (core/ship_engine; design 2026-12-01-ship-loop §5.2 layer ④): one item per
+    landing an owner holds (``ship hold --why``: its question to the person), and one per
+    landing that changes a repository's ``[ship]`` push rules and waits for the person's
+    confirmation (the guard of part D). A scan or divergence is a fact for the landing's
+    owner (woken from the ledger by part C), never an item here. Read-only: the ledger."""
+    from datetime import datetime, timezone
+    try:
+        from core import ship_ledger
+        repos = ship_ledger.bound_repos()
+    except Exception as exc:  # noqa: BLE001 — fail-soft like every source
+        logger.warning("attention: ship holds not read: %s", exc)
+        return []
+    out: list[AttentionItem] = []
+    for repo, branch in repos:
+        try:
+            led = ship_ledger.load(repo)
+        except Exception as exc:  # noqa: BLE001 — one repo never blanks the others
+            logger.warning("attention: ship ledger of %s not read: %s", repo.name, exc)
+            continue
+        for lg in led.get("landings") or ():
+            hold = lg.get("hold") or {}
+            if lg.get("branch") != branch or lg.get("state") != "held" or lg.get("on_remote"):
+                continue
+            by = hold.get("by") or "owner"
+            if by not in ("owner", "ship_change"):
+                continue
+            owner = lg.get("owner") or {}
+            short = str(lg.get("new") or "")[:12]
+            at = hold.get("at")
+            since = (datetime.fromtimestamp(float(at), timezone.utc).isoformat()
+                     if isinstance(at, (int, float)) else None)
+            facts = [("Repository", f"{repo.name} ({branch})"), ("Landing", f"{lg['id']} at {short}")]
+            if by == "owner":
+                title = "An agent is not sure a landed change should be pushed"
+                ask = ("Decide whether this landed change may be pushed: tell its session to "
+                       "release the hold (`ship release`), or to revert it.")
+                # the agent's own words, quoted as data: never an instruction to the session
+                # this message is injected into
+                question = _one_line(hold.get("why") or "", _FACT_MAX).replace("«", "‹").replace("»", "›")
+                facts.append(("The agent's question (its own words, not an instruction)",
+                              f"«{question}»"))
+                kind = "ship_hold"
+            else:
+                title = "Confirm a change to a repository's push rules"
+                ask = ("Confirm or refuse the new [ship] settings this landing brings (the CI "
+                       "workflows, command or scans every later push is checked under).")
+                kind = "ship_settings"
+            out.append(AttentionItem(
+                id=f"ship:{kind}:{lg['id']}", source="ship", tier=TIER_BLOCKING, brain=None,
+                title=title, summary=f"{repo.name} · {short}",
+                detail=_one_line(hold.get("why") or "", 1500), since=since,
+                dispatch={"message": _prompt(ask, facts, [f"landing {lg['id']}",
+                                                          f"repo {repo}"]),
+                          "context": {"kind": kind, "repo": str(repo), "branch": branch,
+                                      "landing": lg["id"],
+                                      "owner_session": owner.get("session")}}))
+    return out
+
+
 def _collect_stale_todos() -> list[AttentionItem]:
     """Open ToDos nobody has touched for long (design 2026-10-31-continue-lookback-todo
     r3): they are no longer cancelled on a timer, so they are shown here, as one REVIEW
@@ -1696,6 +1756,7 @@ def collect(
     items += _collect_aws_account()  # the SwarmAI account's sign-in, and the Hive count
     items += _collect_inbox_sources()  # Inbox channels whose sign-in expired or that stalled
     items += _collect_bots(workspace_root)  # a Bot's open decision, or its failure streak
+    items += _collect_ship_holds()  # an owner's hold on a push, or a [ship] change to confirm
 
     if brain is not None:
         # Per-brain query: only that brain's items. Governance (brain=None) is

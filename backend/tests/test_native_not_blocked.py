@@ -35,6 +35,8 @@ GATE_CLASS = {
     "dangerous_command_gate": SAFETY, "external_approval_gate": SAFETY,
     "ask_question_gate": SAFETY, "bash_syntax_guard": SAFETY, "skill_access_checker": SAFETY,
     "symlink_target_guard": SAFETY,
+    # a push of an auto-shipped repository's bound branch goes through SHIP (off-machine)
+    "ship_gate": SAFETY,
     # an agent write to a context file read into every prompt is staged for the person
     "governance_file_gate": SAFETY,
     "background_command_guard": SESSION, "image_read_dedup_guard": SESSION,
