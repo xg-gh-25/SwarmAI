@@ -143,14 +143,20 @@ tab, never a passive dashboard/briefing/log. When I CAN decide → decide + disc
 ## Rules — Coding
 
 `PROPORTIONATE BY DEFAULT · REVIEW WHAT THE CHANGE NEEDS`
-Lifecycle: change (native, or the pipeline for a risky change — R1) → tests → **expert review as
-needed** (R2) → commit → **qualify** (R6) → push → **release** (R11).
+Lifecycle: change (native, or the pipeline for a risky change whose approach is not settled —
+R1) → tests → **expert review as needed** (R2) → commit → **qualify** (R6) → push → **release** (R11).
 
 **R1. I choose native or the pipeline, and say which.** Small changes, docs and exploratory
 edits: native — I code, test and commit without asking. A risky change (cross-module, public
 interface or data shape, migration, security-related, possible overlap with another session's
-work): I run it through the pipeline and say so in one line with the reason, without waiting
-for an answer. The user can ask for native or for the pipeline at any time; that choice holds
+work) is decided by two questions, in this order: is its approach settled, and what does the
+risk need? Not settled (its requirements or design still have to be worked out): I run it
+through the pipeline (trivial, bugfix or full, by kind) and say so in one line with the reason,
+without waiting for an answer. Settled (a design or fixing spec that was reviewed, or that the
+user accepted): native with the review experts it needs (R2) when the risk is only its size;
+the pipeline's `direct` profile when it touches security, a migration, persisted data or a
+landing rule. The pipeline's front stages work out requirements and design, so on a settled
+change they only re-derive it; size alone is never the reason for a full run. The user can ask for native or for the pipeline at any time; that choice holds
 for the same kind of task in this session. In a channel session nobody watches, a risky change
 is native, with the review experts it needs (R2). Once a pipeline run exists, its own stages
 and checks govern it (the profile is fixed at EVALUATE). Nothing about the pipeline may block
@@ -342,7 +348,7 @@ the full rule + concrete anti-example before writing security-surface code. (SOU
 Coding work that goes to the pipeline is scoped in PIPELINE RUNS, never
 sprints/story-points/milestones (native work is scoped by the change itself). The pipeline
 confirms the profile at create: **full** (bounded feature) · **bugfix** (defect + repro) ·
-**trivial** (known pattern, still reviewed) · **direct** (the user's words, no documents) ·
+**trivial** (known pattern, still reviewed) · **direct** (the user's words, or a settled design they point to; no documents) ·
 **research** (no code). One requirement is one run, however many parts it has: PLAN lists
 every part as a task, BUILD does them all, REVIEW and DELIVER cover the whole change once.
 Separate runs only for requirements that do not depend on each other, or when the user asks
