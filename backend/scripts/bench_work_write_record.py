@@ -109,7 +109,9 @@ def main() -> int:
     def sed():
         flip[0] ^= 1
         a_, b_ = ("x", "y") if flip[0] else ("y", "x")
-        subprocess.run(["sed", "-i", f"1s/<section>{a_}/<section>{b_}/", str(deck)], check=True)
+        # BSD sed (macOS) takes the backup suffix as its own argument; GNU sed takes none
+        inplace = ["-i", ""] if sys.platform == "darwin" else ["-i"]
+        subprocess.run(["sed", *inplace, f"1s/<section>{a_}/<section>{b_}/", str(deck)], check=True)
     run("write", "Bash", {"command": f"D={works[1]}; sed -i 's/x/y/' $D/src/deck.html"}, plain, sed)
     f = works[2] / "src" / "deck.html"
     run("edit", "Edit", {"file_path": str(f)}, works[2], lambda: f.write_text(f.read_text() + " "))
