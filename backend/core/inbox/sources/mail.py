@@ -104,6 +104,8 @@ logger = logging.getLogger(__name__)
 
 KIND = "mail"
 _CALL_CAP_S = 60.0
+#: how many of the latest sent conversations say who the person is (Outlook MCP whoami)
+SENT_SAMPLE = 5
 # An automated sender, by its address: a token like "noreply" or "notifications" anywhere in
 # the local part between separators (m365-notifications@, no-reply-aws@), or a subdomain label
 # ending in one (anomalydetection@costalerts.example.com). A sender these miss is still
@@ -610,18 +612,21 @@ class OutlookMcpSource(_MailSource):
         return ThreadRef(KIND, {"conversation_id": rec.conversation, "message_id": rec.message_id})
 
     async def _own_addresses(self) -> list[str]:
-        """The person's address: the sender found in every one of their latest sent
-        conversations. A folder listing names conversations, not senders' addresses, so
-        each is read; a conversation also holds the other side's replies, which is why one
-        is not enough."""
-        listing = await self._call("email_folders", {"folder": "sentitems", "limit": 3})
+        """The person's address: the sender in more than half of their latest
+        ``SENT_SAMPLE`` sent conversations, and in more of them than any other sender. A
+        folder listing names conversations, not senders' addresses, so each is read; a
+        conversation also holds the other side's replies, which is why one is not enough.
+        Not "in every one": a meeting response sits in Sent but Exchange files its
+        conversation under the organiser, and reading it gives only the organiser's
+        messages (2026-12-01). Two senders in as many conversations: not sure who, none."""
+        listing = await self._call("email_folders", {"folder": "sentitems", "limit": SENT_SAMPLE})
         records = split_conversations(listing)          # a server that lists messages directly
         per_conv: list[set[str]] = []
         if records:
             per_conv.append({r.from_addr.lower() for r in records if r.from_addr})
         else:
-            for cid in conversation_ids(listing)[:3]:
-                try:   # one unreadable sent conversation leaves the other two to decide
+            for cid in conversation_ids(listing)[:SENT_SAMPLE]:
+                try:   # one unreadable sent conversation leaves the others to decide
                     read = split_conversations(await self._call("email_read", {"conversationId": cid}), cid)
                 except SourceUnavailable:
                     continue
@@ -630,8 +635,15 @@ class OutlookMcpSource(_MailSource):
                     per_conv.append(senders)
         if not per_conv:
             return []
-        common = set.intersection(*per_conv)
-        return sorted(common) if len(common) == 1 else []   # two candidates left: not sure who
+        counts: dict[str, int] = {}
+        for senders in per_conv:
+            for addr in senders:
+                counts[addr] = counts.get(addr, 0) + 1
+        ranked = sorted(counts.items(), key=lambda kv: -kv[1])
+        top, n = ranked[0]
+        if n * 2 <= len(per_conv) or (len(ranked) > 1 and ranked[1][1] == n):
+            return []
+        return [top]
 
     async def can_send(self) -> bool:
         client = await self._get_client()

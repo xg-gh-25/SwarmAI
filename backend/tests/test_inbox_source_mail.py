@@ -14,7 +14,7 @@ import pytest
 from core.inbox.models import ReplyTarget, Thread, ThreadRef
 from core.inbox.sources.base import SendFailed, SourceAuthError, SourceConfig
 from core.inbox.sources.common import ReadToolRefused, SourceUnavailable
-from core.inbox.sources.mail import ImapSmtpSource, OutlookMcpSource, create, split_conversations
+from core.inbox.sources.mail import SENT_SAMPLE, ImapSmtpSource, OutlookMcpSource, create, split_conversations
 from tests.inbox_source_fakes import FakeImap, FakeMcp, FakeSmtp, mcp_error, rfc822
 
 ME = "me@corp.example"
@@ -74,7 +74,7 @@ async def test_whoami_from_the_sent_mail_plus_aliases():
     mcp = _outlook()
     me = await OutlookMcpSource(_cfg(extra_addresses=["Me.Alias@corp.example"]), client=mcp).whoami()
     assert me.ids == frozenset({ME, "me.alias@corp.example"})
-    assert mcp.calls[0] == ("email_folders", {"folder": "sentitems", "limit": 3})
+    assert mcp.calls[0] == ("email_folders", {"folder": "sentitems", "limit": SENT_SAMPLE})
 
 
 async def test_pull_splits_dedups_and_sets_the_rule_facts():
@@ -611,6 +611,36 @@ async def test_every_conversation_in_an_unknown_shape_fails_the_pull():
         email_read=lambda a: strange if a["conversationId"] == "IN1" else _live_outlook().handlers["email_read"](a)))
     with pytest.raises(SourceUnavailable, match="shape"):
         await src.pull("2026-11-19T00:00:00+00:00")
+
+
+async def test_whoami_when_the_latest_sent_item_is_a_meeting_response():
+    """2026-12-01, live: the newest item in Sent was the person's answer to a meeting invite.
+    Exchange files that conversation under the organiser, and reading it gives the
+    organiser's messages only, so no address was common to every sent conversation and the
+    mail source stopped ("cannot tell your mail address"). The person is the address in
+    most of the sent conversations read."""
+    mcp = _live_outlook()
+    sent = mcp.handlers["email_folders"]({"folder": "sentitems"})
+    meeting = {"conversationId": "M1", "topic": "[Weekly] Tech community", "senders": ["Organiser"], "items": []}
+    sent = {**sent, "content": {"emails": [meeting, *sent["content"]["emails"]]}}
+    listing = mcp.handlers["email_folders"]
+    reads = mcp.handlers["email_read"]
+    mcp.handlers["email_folders"] = lambda a: sent if a.get("folder") == "sentitems" else listing(a)
+    mcp.handlers["email_read"] = lambda a: (_live_read("M1", [("Organiser", "organiser@corp.example")])
+                                            if a["conversationId"] == "M1" else reads(a))
+    me = await OutlookMcpSource(_cfg(), client=mcp).whoami()
+    assert me.ids == frozenset({ME})
+
+
+async def test_whoami_is_unsure_when_two_addresses_are_in_as_many_conversations():
+    """Every sent conversation is a thread with the same colleague: nothing tells the two
+    apart, so the person is not guessed (the configured addresses still say who it is)."""
+    mcp = _live_outlook()
+    mcp.handlers["email_read"] = lambda a: _live_read(a["conversationId"], [("Me", ME), ("Priya", "priya@corp.example")])
+    with pytest.raises(SourceUnavailable, match="cannot tell your mail address"):
+        await OutlookMcpSource(_cfg(), client=mcp).whoami()
+    me = await OutlookMcpSource(_cfg(extra_addresses=[ME]), client=mcp).whoami()
+    assert me.ids == frozenset({ME})
 
 
 async def test_whoami_skips_one_unreadable_sent_conversation():
