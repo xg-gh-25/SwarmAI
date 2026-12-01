@@ -493,7 +493,8 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
                          "(never pick checks yourself). A check that fails is run once "
                          "more on the commit the task started from (setup first), so its card can say it "
                          "already failed there: give that call a cap of about twice the check's time plus "
-                         "the setup's.")
+                         "the setup's. Each check runs with SWARM_TASK_BASE set to the commit the task "
+                         "started from, so a check that diffs against a base needs no base of yours.")
             lines += [f"- {v['id']}: `{v['command']}`" + (f" (in {v['repo']}/{v['cwd']})" if v.get("repo") else "")
                       for v in spec["validations"]]
     elif spec["setup"]:

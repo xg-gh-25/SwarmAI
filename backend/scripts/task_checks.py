@@ -57,7 +57,16 @@ its tools (core/task_spec): it installs them with the package's mise and adds th
 through the same two files (design 2026-11-02-hive-task-toolchain).
 
 ``run`` runs the named checks (all of them without an id), one after the other, each
-in its own directory with what setup collected. An id the order does not have is
+in its own directory with what setup collected, and with ``SWARM_TASK_BASE``
+(``TASK_BASE_ENV``) set to the full commit id the task started from in that check's
+repository (the order's ``base`` of it, else its ``sha``; the base run below gets the same
+one): a check that diffs against a base names it, as a CI step diffs against the push's
+previous tip (core/project_agent_draft ``_map_ci`` drafts such a step bound to it, and
+the bound command skips, exit 0, when it is not set). It wins over the caller's
+environment and over a variable setup collected; an order that names no commit id for
+the repository leaves it unset (removed), and so does a run of the command outside
+task_checks. A check reuses a pass only for the same task base (``task_base`` on its end
+line: a check can read it without naming it, through a script or a make target). An id the order does not have is
 refused and nothing runs. Each check writes two lines to the record: one when it starts
 and one with its exit code when it ends, so a check cut off (the agent's own time limit,
 SIGTERM) reads as started and not ended (a pass reused and a check the change cannot
@@ -207,6 +216,8 @@ SHELL_NEVER_PREFIXES = ("SWARM_", "SWARMAI_", "CLAUDE_", "ANTHROPIC_", "AWS_", "
 PACKAGE_BIN = Path(__file__).resolve().parents[2] / "hive" / "bin"
 #: lines of a check's log printed when it fails (the whole log stays in the file)
 TAIL_LINES = 40
+#: the variable a check finds the commit the task started from in (module doc)
+TASK_BASE_ENV = "SWARM_TASK_BASE"
 
 _child: Optional[subprocess.Popen] = None
 
@@ -291,6 +302,26 @@ def _env_for(state: dict[str, Any], extra: Optional[dict[str, str]] = None) -> d
     env = {**os.environ, **state["env"], **(extra or {})}
     if state["path"]:
         env["PATH"] = os.pathsep.join([*state["path"], env.get("PATH", "")])
+    return env
+
+
+def _task_base(order: dict[str, Any], repo: Any) -> Optional[str]:
+    """The full commit id the task started from in *repo*: the order's ``base`` of it,
+    else its ``sha``; None when the order names no commit id for it."""
+    from core import hive_workspace
+    match = [r for r in order.get("repos") or [] if isinstance(r, dict) and r.get("name") == repo]
+    at = (match[0].get("base") or match[0].get("sha")) if match else None
+    return at if isinstance(at, str) and hive_workspace._SHA_RE.fullmatch(at) else None
+
+
+def _check_env(state: dict[str, Any], order: dict[str, Any], item: dict[str, Any]) -> dict[str, str]:
+    """A check's environment: what setup collected, and ``TASK_BASE_ENV`` set to the
+    task's base of its repository over anything else, or removed when there is none
+    (module doc)."""
+    base = _task_base(order, item.get("repo"))
+    env = _env_for(state, {TASK_BASE_ENV: base} if base else None)
+    if not base:
+        env.pop(TASK_BASE_ENV, None)
     return env
 
 
@@ -886,7 +917,7 @@ class _Base:
             except _BadDir as exc:
                 return {"base_error": str(exc)}       # this check's directory only
             log = self.cdir / f"{cid}.base.log"
-            code = _run_one(item["command"], cwd, _env_for(self.state), log)
+            code = _run_one(item["command"], cwd, _check_env(self.state, self.order, item), log)
             return {"base_exit": code, "base_log": str(log.relative_to(self.ws))}
         except OSError as exc:              # a directory or clone the file system refused
             self.error = f"the base could not be made ({type(exc).__name__})"
@@ -1034,15 +1065,18 @@ def _reusable(last: Optional[dict[str, Any]], trees: Optional[dict[str, str]],
               code_of: dict[str, Any]) -> bool:
     """A check's last record line is a pass on these very trees, with this command and
     what setup collected: an end line whose exit is 0, with the same ``trees``,
-    ``command_sha`` and ``env_sha``. A cut-off run (its start line is last), a failure,
-    a line written before trees were recorded, any repository's code differing, or a
-    ``setup --again`` that collected something else: not reusable."""
+    ``command_sha`` and ``env_sha``, and the same ``task_base`` (``TASK_BASE_ENV``; a
+    line from before it was recorded has none). A cut-off run (its start line is last), a
+    failure, a line written before trees were recorded, any repository's code differing,
+    a ``setup --again`` that collected something else, or another task base: not
+    reusable."""
     if not isinstance(last, dict) or trees is None:
         return False
     code = last.get("exit")
     return (isinstance(code, int) and not isinstance(code, bool) and code == 0
             and last.get("trees") == trees and last.get("command_sha") == code_of["command_sha"]
-            and last.get("env_sha") == code_of["env_sha"])
+            and last.get("env_sha") == code_of["env_sha"]
+            and last.get("task_base") == code_of.get("task_base"))
 
 
 def _subtree(root: Path, rev: str, cwd: str) -> Optional[str]:
@@ -1154,6 +1188,8 @@ def run(work_id: str, ids: list[str], run_id: Optional[str] = None) -> int:
                 code_of["trees"] = trees
             if run_id is not None:
                 code_of["run_id"] = run_id
+            # what the check finds in TASK_BASE_ENV: a check may read it without naming it
+            code_of["task_base"] = _task_base(order, item["repo"])
             # decided by the program on every call, never by the agent (module doc)
             unaffected = _not_affected(ws, order, roots, trees, item)
             if unaffected is not None:
@@ -1179,7 +1215,7 @@ def run(work_id: str, ids: list[str], run_id: Optional[str] = None) -> int:
             started = _now()
             _append(record, {"id": cid, "started_at": started})
             stale = True
-            code = _run_one(item["command"], cwd, _env_for(state), log)
+            code = _run_one(item["command"], cwd, _check_env(state, order, item), log)
             ended = {"id": cid, "exit": code, "started_at": started, "ended_at": _now(),
                      "log": str(log.relative_to(ws)), **code_of}
             # written before the base run: a call stopped during it leaves this line last,

@@ -16,6 +16,12 @@ The model judges, a deterministic tool writes — the same split as
   each mode's ``when``); every judged row names a source, and a row whose source does
   not exist is not written. Every ``setup`` / ``validations`` command must be one the
   cited file declares, copied verbatim (a CI ``run:`` block may be cited line by line).
+  A CI step whose CI sets a variable from the push or pull request base commit
+  (core/brain_bootstrap/commands ``base_vars``) is declared only in its bound form
+  (``_map_ci``): one line that reads that variable from ``SWARM_TASK_BASE``, the commit
+  a Hive task started from (scripts/task_checks), and skips when it is not set. A step
+  that cannot be mapped is not a command of the draft and is listed once in the
+  survey's and apply's ``unmapped``.
   The result is checked with ``project_agent.validate`` before it is written; nothing
   is confirmed (design 2026-11-01-project-agent-simple), and a later run merges with
   what is there.
@@ -34,7 +40,7 @@ from typing import Any, Optional
 import yaml
 
 from core.brain_bootstrap import repo_read as rr
-from core.brain_bootstrap.commands import parse_commands
+from core.brain_bootstrap.commands import _GH_BASE_REF, _uses, parse_commands
 from core import project_agent_standard as std
 from core.project_agent import (PROJECT_AGENT_FILE, _MODE_ID_RE, TOOL_RE, MAX_TOOLS,
                                 _bindings, _skills, gate_files, repo_roots, validate)
@@ -74,7 +80,11 @@ PROPOSAL_CONTRACT: dict[str, Any] = {
     "validations": ("a validation is a check the repo asks for before every change (its "
                     "contributing or agent guide, else the CI step that tests each push); a CI "
                     "step run only for a release, nightly or across a matrix (end-to-end suites, "
-                    "packaging) is not one. One check declared in two spellings is one row"),
+                    "packaging) is not one. One check declared in two spellings is one row. A CI "
+                    "step that diffs against the push or pull request base is listed in "
+                    "facts.commands already bound to the task's base (SWARM_TASK_BASE): cite it "
+                    "by id or copy that command; facts.unmapped names the CI steps no check can "
+                    "run"),
     "defaults": ("the standard modes (templates/project-agents/STANDARD.md): research always; "
                  "code-change when the Brain has a bound repo, its setup / validations default "
                  "to the install steps / the validations.json entries (else the check commands) "
@@ -137,7 +147,215 @@ def _role(c: dict[str, Any]) -> str:
     return "validation" if _CHECK_RE.search(text) else "other"
 
 
+#: the variable a Hive task's checks find the commit the task started from in
+#: (scripts/task_checks ``TASK_BASE_ENV``)
+TASK_BASE_ENV = "SWARM_TASK_BASE"
+#: what a drafted base check prints when it runs with no task base: it ends there, exit 0
+NO_TASK_BASE = f"skipped: {TASK_BASE_ENV} is not set, so there is no task base to diff against"
+_INLINE_BASE_RE = re.compile(r"\$\{\{[^}]*" + _GH_BASE_REF)
+
+
+def _tokens(line: str) -> Optional[list[str]]:
+    """*line* as shell words and operators, or None when it cannot be read as one plain
+    line: unbalanced quotes, a comment (whose end a joined line would swallow) or a
+    heredoc (whose body is on the next lines)."""
+    lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lex.commenters = ""
+    lex.whitespace_split = True
+    try:
+        words = list(lex)
+    except ValueError:
+        return None
+    if any(w.startswith("#") or w.startswith("<<") for w in words):
+        return None
+    return words
+
+
+#: commands that only report or end a script: what a skip guard's body may run
+_SKIP_WORDS = frozenset({"echo", "printf", ":", "true"})
+_SEPARATORS = frozenset({";", "&&", "||", "{", "}", "!"})
+
+
+def _commands(words: list[str]) -> list[list[str]]:
+    """*words* (``_tokens``) cut into simple commands at ``;``, ``&&``, ``||``, ``!``, ``{``, ``}``."""
+    out: list[list[str]] = [[]]
+    for w in words:
+        if w in _SEPARATORS:
+            out.append([])
+        else:
+            out[-1].append(w)
+    return [c for c in out if c]
+
+
+def _inert(words: list[str]) -> bool:
+    """True when *words* (``_tokens``) can run nothing beyond their own simple commands:
+    the only operators are ``;``, ``&&`` and ``||``, and no word runs a command of its own.
+    Anything else is refused, never read past: a pipe or ``&`` (``echo x | lint``), a
+    redirection, a subshell or an unquoted ``$(...)`` / ``<(...)`` / ``>(...)`` (the lexer
+    gives each as an operator token: ``$`` ``(``, ``<(``), and a quoted ``"$(...)"`` or a
+    backtick inside a word."""
+    for w in words:
+        if "$(" in w or "`" in w:
+            return False
+        if w and set(w) <= set("();<>|&") and w not in (";", "&&", "||"):
+            return False
+    return True
+
+
+def _skip_only(words: list[str]) -> bool:
+    """True when every command of *words* only reports or ends the script (``echo``,
+    ``printf``, ``:``, ``true``, ``exit [N]``) and nothing else can run (``_inert``): it
+    can never run a check."""
+    return _inert(words) and all(c[0] in _SKIP_WORDS or (c[0] == "exit" and len(c) <= 2 and all(x.isdigit() for x in c[1:]))
+               for c in _commands(words))
+
+
+def _skip_guard(lines: list[str]) -> bool:
+    """True when the multi-line statement *lines* is a guard and nothing else: ``if`` with
+    only tests (``[``, ``[[``, ``test``) as its condition, nothing run inside them
+    (``_inert``), a body that only reports or ends the script (``_skip_only``), no
+    ``else`` / ``elif``, closed by ``fi``. A block that runs anything else (a loop over the
+    changed files, ``if ! lint ...``, ``if [ -n "$(lint ...)" ]``) is not one."""
+    toks = [_tokens(ln) for ln in lines]
+    if any(t is None for t in toks) or len(toks) < 2:
+        return False
+    first = toks[0]
+    if first[:1] != ["if"] or "then" not in first or toks[-1] != ["fi"]:
+        return False
+    cond, tail = first[1:first.index("then")], first[first.index("then") + 1:]
+    if not _commands(cond) or not _inert(cond) \
+            or any(c[0] not in ("[", "[[", "test") for c in _commands(cond)):
+        return False
+    body = [tail, *toks[1:-1]]
+    return all(_skip_only(t) and not {"if", "then", "else", "elif", "fi"} & set(t) for t in body)
+
+
+_REDIRECTS = frozenset({">", ">>", ">&", "&>", "&>>", "<"})
+
+
+def _without_redirects(words: list[str]) -> Optional[list[str]]:
+    """*words* without their plain file redirections (``2>/dev/null``, ``>out 2>&1``: an
+    optional fd number, the operator, a target word), which run nothing; None when a
+    redirection's target is not a plain word (``> >(lint)``, ``> "$(lint)"``)."""
+    out: list[str] = []
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w in _REDIRECTS:
+            target = words[i + 1] if i + 1 < len(words) else ""
+            if not target or set(target) <= set("();<>|&") or "$(" in target or "`" in target:
+                return None
+            if out and out[-1].isdigit():
+                out.pop()                          # the fd number of ``2>``
+            i += 2
+            continue
+        out.append(w)
+        i += 1
+    return out
+
+
+def _fetch_only(words: list[str]) -> bool:
+    """True when the line *words* is a ``git fetch`` and nothing else: nothing runs
+    inside its arguments (``_inert``; a plain file redirection such as ``2>/dev/null``
+    runs nothing, ``_without_redirects``; ``--upload-pack`` names a program git runs)
+    and no other command runs after it, except a
+    fallback that only reports or ends the script (``git fetch ... || { echo ...; exit 0; }``).
+    ``git fetch origin main && git diff ...`` is not one: it is kept as the check it is."""
+    if words[:2] != ["git", "fetch"]:
+        return False
+    head, _sep, rest = (words[:words.index("||")], "||", words[words.index("||") + 1:]) \
+        if "||" in words else (words, "", [])
+    plain = _without_redirects(head)
+    # git runs the program --upload-pack names (git fetch's -u is --update-head-ok)
+    runs_program = plain is not None and any(w.startswith("--upload-pack") for w in plain[2:])
+    return plain is not None and not runs_program and _inert(plain) \
+        and not {";", "&&", "||"} & set(plain) and _skip_only(rest)
+
+
+def _map_ci(c: dict[str, Any]) -> tuple[Optional[str], Optional[str]]:
+    """``(command, None)``: the command a check runs for the parsed CI command *c*; or
+    ``(None, why)`` when no check can run it.
+
+    A command whose CI sets a variable from another ``${{ }}`` expression (``expr_vars``:
+    a secret, a matrix value), or that names the base commit inline, cannot be mapped. One
+    whose CI sets ``base_vars`` from the push or pull request base is bound: one line
+    (every definition text is put into prompts and pipeline runs on one line) that skips,
+    exit 0, printing ``NO_TASK_BASE`` when ``SWARM_TASK_BASE`` is not set, and else
+    exports each of those variables from it and runs the block's statements in order,
+    joined by ``&&``. Left out: comment lines, a multi-line ``if`` that only skips or
+    stops when the base is missing (``_skip_guard``: moot once it is bound) and a line
+    that only fetches (``_fetch_only``; a fetch line that runs more and skips when it
+    fails cannot be mapped either way: CI fetches a base its shallow checkout lacks; the
+    task's clone holds its base, and a fetch reaching off the machine can only end in a
+    silent skip). Continued lines are joined. Any other multi-line statement (a loop or
+    an ``if`` that runs the check itself), a line that is not plain shell (``_tokens``) or
+    nothing left to run cannot be mapped: leaving part of the check out would draft a check
+    that never fails. Any other command is itself."""
+    command = c["command"]
+    if c.get("expr_vars"):
+        return None, (f"its CI sets {', '.join(c['expr_vars'])} from an expression only the CI "
+                      "can evaluate")
+    base = c.get("base_vars") or []
+    if not base:
+        if _INLINE_BASE_RE.search(command):
+            return None, ("it names the base commit inline in a ${{ }} expression; set it in "
+                          "env: to have it bound to the task's base")
+        return command, None
+    if "${{" in command:
+        return None, "it also uses a ${{ }} expression only the CI can evaluate"
+    lines: list[str] = []
+    carry = ""
+    for raw in command.splitlines():
+        ln = raw.strip()
+        if ln.endswith("\\"):
+            carry += ln[:-1].strip() + " "
+            continue
+        lines.append((carry + ln).strip())
+        carry = ""
+    if carry:
+        return None, "its last line continues onto a line it does not have"
+    kept: list[str] = []
+    stmt: list[str] = []
+    depth = 0
+    for ln in lines:
+        if depth == 0 and (not ln or ln.startswith("#")):
+            continue
+        stmt.append(ln)
+        depth += len(_OPEN_RE.findall(ln)) - len(_CLOSE_RE.findall(ln))
+        if depth < 0:
+            return None, "its shell blocks do not balance"
+        if depth:
+            continue
+        whole, stmt = stmt, []
+        if len(whole) > 1:
+            if _skip_guard(whole):
+                continue                              # a guard on the base
+            return None, "it has a multi-line shell block a one-line check cannot hold"
+        words = _tokens(whole[0])
+        if words is None:
+            return None, "a line of it is not plain shell (quoting, a comment or a heredoc)"
+        if _fetch_only(words):
+            continue
+        if words[:2] == ["git", "fetch"] and "||" in words \
+                and _skip_only(words[words.index("||") + 1:]):
+            # it runs more than the fetch, and skips when the fetch fails: dropped, what it
+            # runs is lost; kept, a fetch failing on the task's machine passes the check
+            return None, "a git fetch line runs more than the fetch and ends in a fallback that skips"
+        operator = any(w and set(w) <= set(";|&") for w in words)
+        kept.append(f"{{ {whole[0]}; }}" if operator else whole[0])
+    if depth:
+        return None, "its shell blocks do not balance"
+    if not kept:
+        return None, "nothing is left to run once its base guard and fetch are left out"
+    exports = " ".join(f'{n}="${TASK_BASE_ENV}"' for n in base)
+    return (f'if [ -z "${{{TASK_BASE_ENV}:-}}" ]; then echo "{NO_TASK_BASE}"; '
+            f'else export {exports} && {" && ".join(kept)}; fi'), None
+
+
 def _repo_commands(repo: str, root: Path) -> list[dict[str, Any]]:
+    """The repo's declared commands. A CI command no check can run (``_map_ci``) has role
+    ``other`` and its reason in ``unmapped``; ``listed`` marks the ones survey lists
+    (a base step, or one that looks like a check)."""
     out = _validations_json(repo, root)
     for c in parse_commands(root, rr.list_files(root)):
         if c.get("kind") in _COMMAND_KINDS:
@@ -145,6 +363,17 @@ def _repo_commands(repo: str, root: Path) -> list[dict[str, Any]]:
             if _cwd(c.get("cwd")):
                 item["cwd"] = _cwd(c.get("cwd"))
             item["role"] = _role(c)
+            if c.get("kind") == "ci_run":
+                mapped, why = _map_ci(c)
+                if why:
+                    item["role"] = "other"
+                    item["unmapped"] = why
+                    if c.get("base_vars") or _CHECK_RE.search(f"{c['command']} {c.get('name', '')}") \
+                            or _INLINE_BASE_RE.search(c["command"]):
+                        item["listed"] = True
+                elif c.get("base_vars"):
+                    item["command"] = mapped
+                    item["base_vars"] = list(c["base_vars"])
             out.append(item)
     return out
 
@@ -189,6 +418,10 @@ def survey(project_dir: Path) -> dict[str, Any]:
     # declared by its file and never reaches a draft)
     from core.brain_bootstrap.survey import _guard_parts
     _guard_parts({"commands": commands})
+    # the CI steps no check can run, once each, from the scanned rows (a step name is repo
+    # text too); the reason is this module's own text
+    unmapped = [f"{c['repo']}:{c['source']}: {c.get('name') or '(name not shown: flagged)'}: {c['unmapped']}"
+                for c in commands if c.pop("listed", False)]
     for n, c in enumerate(commands, 1):
         c["id"] = _command_id(n)
     from core.project_registry import DDD_CANONICAL_DOCS
@@ -206,6 +439,7 @@ def survey(project_dir: Path) -> dict[str, Any]:
         "skills_error": skills_error,
         "gates": sorted(gate_files(project_dir)),
         "commands": commands,
+        "unmapped": unmapped,
         "docs": docs,
         "contract": PROPOSAL_CONTRACT,
     }
@@ -268,6 +502,14 @@ def _declared(root: Path, source: str, command: str, cwd: Optional[str]) -> bool
     for c in parse_commands(root, [source]):
         if _cwd(c.get("cwd")) != cwd or "${{" in (c.get("cwd") or ""):
             continue
+        if c["kind"] == "ci_run":
+            mapped, why = _map_ci(c)
+            if why:
+                continue                  # no check can run it (``_map_ci``)
+            if c.get("base_vars"):
+                if command == mapped:     # only its bound form: the raw block would skip
+                    return True
+                continue
         if c["command"] == command:
             return True
         if c["kind"] == "ci_run" and lines:
@@ -710,10 +952,12 @@ def apply(project_dir: Path, proposal: Any, *, dry_run: bool = False,
           now: Optional[str] = None, merge: bool = True) -> dict[str, Any]:
     """Build the definition and write it unless it does not validate. With *merge* (the
     default) what the definition there holds (its judged fields and other modes) is kept
-    where the proposal does not decide it (``_merge``). Returns ``{written, path, dropped, problems, definition}``."""
+    where the proposal does not decide it (``_merge``). Returns ``{written, path, dropped, unmapped,
+    problems, definition}`` (``unmapped``: the CI steps no check can run, survey's)."""
     project_dir = Path(project_dir)
     target = project_dir / PROJECT_AGENT_FILE
-    report: dict[str, Any] = {"written": False, "path": str(target), "dropped": [], "problems": []}
+    report: dict[str, Any] = {"written": False, "path": str(target), "dropped": [], "unmapped": [],
+                              "problems": []}
     existing = _existing(project_dir)
     if existing is _UNREADABLE:
         report["problems"].append(f"{PROJECT_AGENT_FILE} is there but cannot be read; fix or remove it first")
@@ -729,6 +973,7 @@ def apply(project_dir: Path, proposal: Any, *, dry_run: bool = False,
         _merge(doc, existing, proposal, project_dir)
         doc = std.ordered(doc)
     report["dropped"] = dropped
+    report["unmapped"] = facts["unmapped"]
     report["definition"] = doc
     report["problems"] = validate(doc, project_dir)
     if report["problems"] or dry_run:
