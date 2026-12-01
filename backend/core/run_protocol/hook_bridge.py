@@ -22,7 +22,7 @@ same way (design 2026-10-25-pipeline-standalone §4.3):
 - ``record_usage`` — an expert's own token usage, measured from its transcript.
 - ``parse_binding`` / ``handout_line`` / ``store_for`` — the line, and the run it names.
 - ``on_spawn`` / ``on_subagent_stop`` — what every host's hook calls (a SwarmAI
-  session's in-process hooks and ``python-backend hook``): resolve the run, then bind
+  session's in-process hooks and ``SwarmAI-Agent hook``): resolve the run, then bind
   or record. ``on_subagent_stop`` records an answer only from a sub-agent whose first
   message is the bound spawn text, that read PROMPT-FILE and was told nothing else
   after it was spawned; otherwise an ``answer_rejected`` says why (handout-by-file

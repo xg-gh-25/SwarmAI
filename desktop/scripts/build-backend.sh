@@ -410,7 +410,9 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,  # onedir: binaries go into COLLECT
-    name='python-backend',
+    # the executable: macOS lists a bare executable's privacy grants under this file name.
+    # Never 'swarmai' in any case (backend/core/caller_claim.py treats that as the app).
+    name='SwarmAI-Agent',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -433,7 +435,7 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name='python-backend',
+    name='python-backend',  # the onedir directory: dist/python-backend/ (not shown to users)
 )
 EOF
 
@@ -441,9 +443,11 @@ EOF
 echo "Running PyInstaller..."
 pyinstaller backend.spec --clean --noconfirm
 
-# Copy the built directory to output location (onedir mode)
+# Copy the built directory to output location (onedir mode). The directories keep the
+# name python-backend; the executable inside is SwarmAI-Agent (the EXE name above).
 SOURCE_DIR="dist/python-backend"
 OUTPUT_BINARY_DIR="$OUTPUT_DIR/python-backend-$TARGET"
+BACKEND_EXE="SwarmAI-Agent${BINARY_EXT}"
 
 if [[ ! -d "$SOURCE_DIR" ]]; then
     echo "Error: Built directory not found at $SOURCE_DIR"
@@ -465,15 +469,15 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
     . "$SCRIPT_DIR/macos-signing.sh"
     SIGN_ID="$(swarmai_signing_identity)"
     codesign --force --sign "$SIGN_ID" --identifier "$SWARMAI_BACKEND_IDENTIFIER" \
-        "$SOURCE_DIR/python-backend"
-    codesign --verify --strict "$SOURCE_DIR/python-backend"
-    echo "Signed python-backend as $SWARMAI_BACKEND_IDENTIFIER with: $SIGN_ID"
+        "$SOURCE_DIR/$BACKEND_EXE"
+    codesign --verify --strict "$SOURCE_DIR/$BACKEND_EXE"
+    echo "Signed $BACKEND_EXE as $SWARMAI_BACKEND_IDENTIFIER with: $SIGN_ID"
 fi
 
 # Clean previous output and copy fresh
 rm -rf "$OUTPUT_BINARY_DIR"
 cp -r "$SOURCE_DIR" "$OUTPUT_BINARY_DIR"
-chmod +x "$OUTPUT_BINARY_DIR/python-backend${BINARY_EXT}"
+chmod +x "$OUTPUT_BINARY_DIR/$BACKEND_EXE"
 
 # Stage the bundle where tauri.bundle.conf.json picks it up as resource python-backend/
 # (design 2026-10-24-swarmai-usable-by-anyone §3.1: the installer carries the backend;
@@ -487,7 +491,7 @@ cp -R "$SOURCE_DIR" "$STAGE_DIR/python-backend"
 # scripts/daemon-lib.sh, dev.sh and install_backend_daemon.py deploy, the staged one what the
 # installer carries).
 if [[ "$OSTYPE" == "darwin"* ]]; then
-    for _copy in "$OUTPUT_BINARY_DIR/python-backend" "$STAGE_DIR/python-backend/python-backend"; do
+    for _copy in "$OUTPUT_BINARY_DIR/$BACKEND_EXE" "$STAGE_DIR/python-backend/$BACKEND_EXE"; do
         swarmai_verify_backend_signature "$_copy" "$SIGN_ID" || exit 1
     done
     echo "Both backend copies are signed as $SWARMAI_BACKEND_IDENTIFIER with: $SIGN_ID"
@@ -506,7 +510,7 @@ echo "Backend built successfully (onedir): $OUTPUT_BINARY_DIR"
 echo "Staged for the installer: $STAGE_DIR/python-backend (+ install-manifest.json; full App attestation follows frontend build)"
 echo ""
 echo "Directory size: $(du -sh "$OUTPUT_BINARY_DIR" | cut -f1)"
-echo "Executable: $OUTPUT_BINARY_DIR/python-backend${BINARY_EXT}"
+echo "Executable: $OUTPUT_BINARY_DIR/$BACKEND_EXE"
 
 # NOTE: Daemon deploy (binary + wrapper + plist) is handled exclusively by
 # _deploy_daemon_binary in daemon-lib.sh (called via ./dev.sh deploy or ./prod.sh build).
@@ -515,7 +519,7 @@ echo ""
 echo "To deploy to daemon: ./dev.sh deploy  (or ./prod.sh build)"
 
 # The executable path within the onedir bundle
-OUTPUT_EXECUTABLE="$OUTPUT_BINARY_DIR/python-backend${BINARY_EXT}"
+OUTPUT_EXECUTABLE="$OUTPUT_BINARY_DIR/$BACKEND_EXE"
 
 # ── Post-build verification ──────────────────────────────────────
 # Ensures the binary has all capabilities that can silently degrade.

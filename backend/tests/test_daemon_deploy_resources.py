@@ -96,7 +96,7 @@ def test_ac5_execution_resources_survive_real_rsync(tmp_path):
     src = tmp_path / "bundle"          # binary bundle — NO top-level resources/
     dst = tmp_path / "daemon"          # daemon dir — HAS resources/.version
     (src / "_internal").mkdir(parents=True)
-    (src / "python-backend").write_text("new-binary")
+    (src / "SwarmAI-Agent").write_text("new-binary")
     (src / "_internal" / "lib_new.so").write_text("new")
     # A NESTED 'resources' dir that legitimately ships in the bundle
     # (real example: _internal/limits/resources/redis/lua_scripts). The exclude
@@ -130,7 +130,7 @@ def test_ac5_execution_resources_survive_real_rsync(tmp_path):
         "resources/ was wiped by --delete — the deploy-window race is NOT fixed"
     assert (dst / ".version").is_file(), ".version was wiped by --delete"
     # The deploy must still work:
-    assert (dst / "python-backend").read_text() == "new-binary", "binary not synced"
+    assert (dst / "SwarmAI-Agent").read_text() == "new-binary", "binary not synced"
     assert (dst / "_internal" / "lib_new.so").is_file(), "new _internal not synced"
     # --delete must still prune stale bundle files (exclude is surgical):
     assert not (dst / "_internal" / "lib_stale.so").exists(), \
@@ -181,18 +181,19 @@ def test_python_deploy_lands_in_active_with_resources(tmp_path, monkeypatch):
     monkeypatch.setattr("config.get_app_data_dir", lambda: data)
     old = data / "runtime" / "2.6.0"
     (old / "resources").mkdir(parents=True)
-    (old / "python-backend").write_text("the old build")
+    (old / "python-backend").write_text("the old build")     # a build from before the rename
     (old / "resources" / "default-agent.json").write_text('{"behavior":"x"}')
     (old / ".version").write_text("2.6.0 abc 2026-11-01")
     (data / "runtime" / "current").write_text("2.6.0")
     src = tmp_path / "bundle"
     (src / "_internal").mkdir(parents=True)
-    (src / "python-backend").write_text("the new dev build")
+    (src / "SwarmAI-Agent").write_text("the new dev build")
     (src / "_internal" / "lib.so").write_text("lib")
 
     assert mod._deploy_daemon_binary(sources=[src]) is True
     active = data / "runtime" / "active"
-    assert (active / "python-backend").read_text() == "the new dev build"
+    assert (active / "SwarmAI-Agent").read_text() == "the new dev build"
+    assert not (active / "python-backend").exists()      # cloned from 2.6.0/, dropped by --delete
     assert (active / "_internal" / "lib.so").is_file()
     assert (active / "resources" / "default-agent.json").read_text() == '{"behavior":"x"}'
     assert (active / ".version").is_file()

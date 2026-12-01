@@ -854,7 +854,7 @@ def create_agent_tool_audit_hook(
 
 
 # the expert transcript readers live in core/subagent_transcript.py, where the
-# `python-backend hook` command reads them too (no runtime_hooks import there); tests
+# `SwarmAI-Agent hook` command reads them too (no runtime_hooks import there); tests
 # patch them on this module, so the hook below calls them through these names
 from core.subagent_transcript import (  # noqa: E402
     read_final_text as _read_subagent_final_text,

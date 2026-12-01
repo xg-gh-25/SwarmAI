@@ -1,13 +1,14 @@
 #!/bin/bash
 # SwarmAI Backend Daemon — wrapper script for launchd
 #
-# Runs the backend at the one fixed path ~/.swarm-ai/runtime/active/python-backend
+# Runs the backend at the one fixed path ~/.swarm-ai/runtime/active/SwarmAI-Agent
 # (design 2026-11-30-macos-backend-identity D1: macOS keeps a privacy grant under the
 # executable's path, so the path must not change with each release). The Tauri app
 # deploys it there from the installer (src-tauri/src/runtime_deploy.rs). Fallbacks, in
-# order: ~/.swarm-ai/runtime/<version>/python-backend for the version
-# ~/.swarm-ai/runtime/current names (an install not yet moved into active/), then the
-# legacy ~/.swarm-ai/daemon/.
+# order: ~/.swarm-ai/runtime/<version>/ for the version ~/.swarm-ai/runtime/current names
+# (an install not yet moved into active/), then the legacy ~/.swarm-ai/daemon/. In each
+# dir the executable is SwarmAI-Agent, or python-backend in a copy from a build before
+# the rename (an install not yet updated, the previous/ a rollback swaps back).
 #
 # Port conflict: if 18321 is already bound, exits 0 (launchd won't retry).
 
@@ -18,18 +19,33 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 
 DAEMON_PORT=18321
+# The backend executable in dir $1: SwarmAI-Agent, else python-backend (a build before the
+# rename); prints it, or fails when neither is executable. scripts/daemon-lib.sh and
+# scripts/verify_installer.sh carry the same names in the same order.
+_swarm_backend_exe() {
+    local _n
+    for _n in SwarmAI-Agent python-backend; do
+        if [ -x "$1/${_n}" ] && [ ! -d "$1/${_n}" ]; then printf '%s\n' "$1/${_n}"; return 0; fi
+    done
+    return 1
+}
 RUNTIME_ROOT="${HOME}/.swarm-ai/runtime"
 DAEMON_HOME="${HOME}/.swarm-ai/daemon"
-if [ -x "${RUNTIME_ROOT}/active/python-backend" ]; then
+DAEMON_BINARY=""
+if DAEMON_BINARY="$(_swarm_backend_exe "${RUNTIME_ROOT}/active")"; then
     DAEMON_HOME="${RUNTIME_ROOT}/active"
 elif [ -f "${RUNTIME_ROOT}/current" ]; then
     _current="$(head -n 1 "${RUNTIME_ROOT}/current" | tr -d '[:space:]')"
     case "${_current}" in
         ""|.*|*/*|active|previous|current|failed) ;;   # not versions (runtime_deploy.rs)
-        *) [ -x "${RUNTIME_ROOT}/${_current}/python-backend" ] && DAEMON_HOME="${RUNTIME_ROOT}/${_current}" ;;
+        *) if DAEMON_BINARY="$(_swarm_backend_exe "${RUNTIME_ROOT}/${_current}")"; then
+               DAEMON_HOME="${RUNTIME_ROOT}/${_current}"
+           fi ;;
     esac
 fi
-DAEMON_BINARY="${DAEMON_HOME}/python-backend"
+if [ "${DAEMON_HOME}" = "${HOME}/.swarm-ai/daemon" ]; then
+    DAEMON_BINARY="$(_swarm_backend_exe "${DAEMON_HOME}")" || DAEMON_BINARY="${DAEMON_HOME}/SwarmAI-Agent"
+fi
 LOG_DIR="${HOME}/.swarm-ai/logs"
 
 # ---------------------------------------------------------------------------

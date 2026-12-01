@@ -81,7 +81,7 @@ def _verify(tmp_path, identity, keychain="", **kw):
     sec.write_text("#!/bin/sh\ncat <<'OUT'\n" + keychain + "OUT\n")
     sec.chmod(0o755)
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
-    r = subprocess.run(["bash", "-c", f'. "{PICKER}"; swarmai_verify_backend_signature /x/python-backend "{identity}"'],
+    r = subprocess.run(["bash", "-c", f'. "{PICKER}"; swarmai_verify_backend_signature /x/SwarmAI-Agent "{identity}"'],
                        env=env, capture_output=True, text=True, timeout=30)
     return r.returncode, r.stderr
 
@@ -95,7 +95,7 @@ def test_the_signature_check_wants_the_identifier_and_a_real_requirement(tmp_pat
     code, err = _verify(tmp_path, "SwarmAI Local Signing", req='cdhash H"0123"')
     assert code == 1 and "designated requirement" in err
     # signed under another identifier (codesign's default: the file name)
-    code, err = _verify(tmp_path, "-", ident="python-backend")
+    code, err = _verify(tmp_path, "-", ident="SwarmAI-Agent")
     assert code == 1 and "not com.swarmai.backend" in err
     assert _verify(tmp_path, "-", valid=False)[0] == 1
 
@@ -116,7 +116,7 @@ def test_the_signature_check_wants_the_picked_certificate(tmp_path):
 
 
 def test_both_build_copies_are_checked():
-    """build-backend.sh signs dist/python-backend once, copies it to the onedir output (what
+    """build-backend.sh signs dist/python-backend/SwarmAI-Agent once, copies it to the onedir output (what
     daemon-lib.sh / dev.sh / install_backend_daemon.py deploy) and to the installer's stage,
     then checks each copy."""
     text = BUILD.read_text()
@@ -124,8 +124,20 @@ def test_both_build_copies_are_checked():
     onedir = text.index('cp -r "$SOURCE_DIR" "$OUTPUT_BINARY_DIR"')
     staged = text.index('cp -R "$SOURCE_DIR" "$STAGE_DIR/python-backend"')
     check = text.index('swarmai_verify_backend_signature "$_copy" "$SIGN_ID"')
-    copies = text.index('for _copy in "$OUTPUT_BINARY_DIR/python-backend" "$STAGE_DIR/python-backend/python-backend"')
+    copies = text.index('for _copy in "$OUTPUT_BINARY_DIR/$BACKEND_EXE" "$STAGE_DIR/python-backend/$BACKEND_EXE"')
     assert sign < onedir and sign < staged and onedir < copies and staged < copies < check
     # no other copy of the executable is made between the signing and the check
     between = text[sign:check]
     assert between.count('cp -') == 2, between
+
+
+def test_the_renamed_executable_keeps_the_signing_identifier():
+    """Renaming the executable to SwarmAI-Agent leaves the identifier com.swarmai.backend
+    (codesign's default would be the file name, a new identifier and so a new program to
+    macOS): the build signs the renamed file with the fixed identifier."""
+    assert 'SWARMAI_BACKEND_IDENTIFIER="com.swarmai.backend"' in PICKER.read_text()
+    text = BUILD.read_text()
+    sign = text[text.index('codesign --force --sign "$SIGN_ID"'):]
+    assert sign.startswith('codesign --force --sign "$SIGN_ID" --identifier "$SWARMAI_BACKEND_IDENTIFIER" \\\n'
+                           '        "$SOURCE_DIR/$BACKEND_EXE"')
+    assert 'BACKEND_EXE="SwarmAI-Agent${BINARY_EXT}"' in text

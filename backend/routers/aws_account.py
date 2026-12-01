@@ -6,7 +6,7 @@ router's dependency): reading, re-verifying, the capability checks and the autom
 detection are the person's and the agent's; signing in, connecting or changing the
 account, storing keys, checking a profile that runs another program and raising the Hive
 count are the person's. The one route that hands out credentials answers any caller with
-a credential (the ``python-backend aws-credentials`` subcommand sends its process's
+a credential (the ``SwarmAI-Agent aws-credentials`` subcommand sends its process's
 ``SWARM_CALLER_KEY``), never one without.
 
 Connecting never locks the person out: the candidate is verified first, and a failure

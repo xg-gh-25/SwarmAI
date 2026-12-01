@@ -118,7 +118,7 @@ esac
 
 @pytest.mark.skipif(sys.platform == "win32", reason="bash")
 def test_c6_fails_on_a_bare_cdhash_when_an_identity_was_set(tmp_path):
-    base = {"OS": "macos", "BIN": "/x/python-backend"}
+    base = {"OS": "macos", "BIN": "/x/SwarmAI-Agent"}
     adhoc = _codesign(tmp_path, 'cdhash H"0123"')
     out = _run_section("C6", {**base, "PATH": adhoc, "SWARMAI_SIGNING_IDENTITY": "SwarmAI Release"})
     assert out.startswith("FAIL C6") and "cdhash" in out, out
@@ -137,7 +137,7 @@ def test_c6_fails_on_a_bare_cdhash_when_an_identity_was_set(tmp_path):
 def test_c7_deploys_into_active_on_macos(tmp_path):
     src = tmp_path / "installer" / "python-backend"
     src.mkdir(parents=True)
-    (src / "python-backend").write_text("#!/bin/sh\n")
+    (src / "SwarmAI-Agent").write_text("#!/bin/sh\n")
     (tmp_path / "installer" / "seed.db").write_text("seed")
     home = tmp_path / "home"
     fakes = tmp_path / "fakes"
@@ -145,13 +145,13 @@ def test_c7_deploys_into_active_on_macos(tmp_path):
     for tool, body in (("ditto", 'mkdir -p "$2" && cp -R "$1/." "$2/"'), ("xattr", ":")):
         (fakes / tool).write_text(f"#!/bin/sh\n{body}\n")
         (fakes / tool).chmod(0o755)
-    env = {"OS": "macos", "TEST_HOME": str(home), "VERSION": "2.7.0", "BIN": f"{src}/python-backend",
+    env = {"OS": "macos", "TEST_HOME": str(home), "VERSION": "2.7.0", "BIN": f"{src}/SwarmAI-Agent",
            "BACKEND_SRC": str(src), "RES": str(tmp_path / "installer"), "EXE_SUFFIX": "",
            "PATH": f"{fakes}:/usr/bin:/bin"}
     out = _run_section("C7", env, setup="")
     assert out.startswith("PASS C7") and "runtime/active" in out, out
     rt = home / ".swarm-ai" / "runtime"
-    assert (rt / "active" / "python-backend").is_file()
+    assert (rt / "active" / "SwarmAI-Agent").is_file()
     assert (rt / "active" / "resources" / "seed.db").is_file()
     assert (rt / "current").read_text() == "2.7.0" and not (rt / "2.7.0").exists()
     # every later check starts the backend from $RT, which C7 set to runtime/active
@@ -159,3 +159,59 @@ def test_c7_deploys_into_active_on_macos(tmp_path):
         assert "$RT_ROOT/$VERSION" not in _section(later)
     text = SCRIPT.read_text()
     assert 'RT="$STAGED"; [ "$OS" = macos ] && RT="$RT_ROOT/active"' in text
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bash")
+@pytest.mark.parametrize("name,suffix", [("SwarmAI-Agent", ""), ("python-backend", ""),
+                                         ("SwarmAI-Agent", ".exe")])
+def test_c4_finds_the_backend_under_either_name(tmp_path, name, suffix):
+    """C4 takes the installer's executable under its name (SwarmAI-Agent, or python-backend
+    in a release from before the rename), and every later check starts that file."""
+    res = tmp_path / "Resources"
+    (res / "python-backend").mkdir(parents=True)
+    (res / "python-backend" / f"{name}{suffix}").write_text("exe")
+    text = SCRIPT.read_text()
+    helper = text[text.index("_swarm_backend_exe() {"):text.index("\n}\n", text.index("_swarm_backend_exe() {")) + 3]
+    c4 = text[text.index('BACKEND_SRC=""'):text.index('host_arch="$(uname -m)"')]
+    r = subprocess.run(["bash", "-c", _PRELUDE + helper + c4 + 'echo "BIN=$BIN"\n'],
+                       env={"PATH": "/usr/bin:/bin", "RES": str(res), "EXE_SUFFIX": suffix,
+                            "BACKEND_OVERRIDE": ""},
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith("PASS C4"), r.stdout
+    assert f"BIN={res}/python-backend/{name}{suffix}" in r.stdout
+    (res / "python-backend" / f"{name}{suffix}").unlink()
+    r = subprocess.run(["bash", "-c", _PRELUDE + helper + c4], capture_output=True, text=True,
+                       env={"PATH": "/usr/bin:/bin", "RES": str(res), "EXE_SUFFIX": suffix,
+                            "BACKEND_OVERRIDE": ""}, timeout=30)
+    assert r.stdout.startswith("FAIL C4") and "SwarmAI-Agent" in r.stdout, r.stdout
+    for later in ("C8", "C14", "C15"):
+        assert "python-backend$EXE_SUFFIX" not in _section(later)
+        assert '"$RT/${BIN##*/}"' in _section(later), later
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bash")
+def test_c4_fails_a_backend_dir_override_without_an_executable(tmp_path):
+    """--backend-dir (self-test) naming a dir with neither executable fails C4 instead of
+    letting C5-C7 skip as if there were nothing to check."""
+    text = SCRIPT.read_text()
+    helper = text[text.index("_swarm_backend_exe() {"):text.index("\n}\n", text.index("_swarm_backend_exe() {")) + 3]
+    c4 = text[text.index('BACKEND_SRC=""'):text.index('host_arch="$(uname -m)"')]
+    override = tmp_path / "override"
+    override.mkdir()
+    (override / "_internal").mkdir()
+    env = {"PATH": "/usr/bin:/bin", "RES": "", "EXE_SUFFIX": "", "BACKEND_OVERRIDE": str(override),
+           "WORK": str(tmp_path / "work")}
+    (tmp_path / "work").mkdir()
+    prelude = _PRELUDE + "mark_downloaded() { :; }\n"
+    r = subprocess.run(["bash", "-c", prelude + helper + c4 + 'echo "BIN=$BIN"\n'], env=env,
+                       capture_output=True, text=True, timeout=30)
+    assert r.stdout.startswith("FAIL C4") and "SwarmAI-Agent" in r.stdout, r.stdout
+    assert "BIN=\n" in r.stdout + "\n"
+    (override / "SwarmAI-Agent").write_text("exe")
+    import shutil
+    shutil.rmtree(tmp_path / "work" / "backend-override")
+    r = subprocess.run(["bash", "-c", prelude + helper + c4 + 'echo "BIN=$BIN"\n'], env=env,
+                       capture_output=True, text=True, timeout=30)
+    assert r.stdout.startswith("SKIP C4"), r.stdout
+    assert f"BIN={tmp_path}/work/backend-override/SwarmAI-Agent" in r.stdout

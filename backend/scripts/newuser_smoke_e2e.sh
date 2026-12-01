@@ -3,7 +3,7 @@
 # newuser_smoke_e2e.sh — Isolated fresh-new-user end-to-end smoke test.
 #
 # WHAT
-#   Drives the REAL packaged backend binary (~/.swarm-ai/daemon/python-backend)
+#   Drives the REAL packaged backend binary (~/.swarm-ai/runtime/active/SwarmAI-Agent)
 #   through the exact contract a brand-new user hits on first launch:
 #     Phase 1  cold-start /health → status=healthy   (no false-kill on slow init)
 #     Phase 2  GET  /api/system/status → fresh user (onboarding_complete=false)
@@ -62,7 +62,14 @@ esac
 
 # ── Locate the packaged binary robustly ──────────────────────────────────────
 REAL_HOME="${HOME:?HOME must be set}"
-BIN="$REAL_HOME/.swarm-ai/daemon/python-backend"
+# the dir the daemon runs (runtime/active/, else the legacy daemon/); the executable is
+# SwarmAI-Agent, or python-backend in a build from before the rename
+BIN="$REAL_HOME/.swarm-ai/runtime/active/SwarmAI-Agent"
+for _d in "$REAL_HOME/.swarm-ai/runtime/active" "$REAL_HOME/.swarm-ai/daemon"; do
+  for _n in SwarmAI-Agent python-backend; do
+    if [ -x "$_d/$_n" ]; then BIN="$_d/$_n"; break 2; fi
+  done
+done
 if [ ! -x "$BIN" ]; then
   echo "❌ packaged backend binary not found (or not executable) at:"
   echo "     $BIN"

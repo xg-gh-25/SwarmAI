@@ -58,7 +58,7 @@ def _op(name: str, method: str, path: str, callers: "tuple[str, ...]", weight: s
 _SO = "/api/swarm-out"
 _HV = "/api/hive"
 _AA = "/api/aws-account"
-#: the ``python-backend aws-credentials`` subcommand a ``credential_process`` runs
+#: the ``SwarmAI-Agent aws-credentials`` subcommand a ``credential_process`` runs
 CREDENTIAL_PROCESS = "internal:credential_process"
 _P = (PERSON,)
 _PO = (PERSON, OWNER)

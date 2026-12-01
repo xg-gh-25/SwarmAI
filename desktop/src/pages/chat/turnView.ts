@@ -919,6 +919,13 @@ function resolveBashPath(file: string, cwd: string | undefined): string | undefi
   return `${cwd}/${file.replace(/^\.\//, '')}`;
 }
 
+/** The backend program's executable names, lower case: SwarmAI-Agent, and python-backend from
+ *  a build before the rename (a session whose SWARM_BACKEND_BIN still names it, the dev shim).
+ *  `.exe` optional, any case (macOS and Windows file systems ignore case). */
+const BACKEND_PROGRAMS = new Set(['swarmai-agent', 'python-backend']);
+const isBackendProgram = (base: string): boolean =>
+  BACKEND_PROGRAMS.has(base.toLowerCase().replace(/\.exe$/, ''));
+
 function labelBash(cmd: string): Pick<StepLabel, 'verb' | 'object' | 'path' | 'created'> {
   const rest = stripBashSetup(cmd, true);
   if (SETUP_ONLY_RE.test(rest)) return { verb: 'run', object: '…' };
@@ -957,8 +964,8 @@ function labelBash(cmd: string): Pick<StepLabel, 'verb' | 'object' | 'path' | 'c
     // Something in it may write: never dress it up as a read. Scripts and known
     // tools keep their short name; anything else shows the command itself.
     // The backend program and its subcommand (`"$SWARM_BACKEND_BIN" <subcommand> <verb>`,
-    // `python-backend py x.py`): the subcommand and the word after it say what ran.
-    if (head === '$SWARM_BACKEND_BIN' || head === '${SWARM_BACKEND_BIN}' || head === 'python-backend') {
+    // `SwarmAI-Agent py x.py`): the subcommand and the word after it say what ran.
+    if (head === '$SWARM_BACKEND_BIN' || head === '${SWARM_BACKEND_BIN}' || isBackendProgram(head)) {
       const [sub, next] = args;
       if (sub) {
         const second = next && !next.startsWith('-') ? ` ${looksLikePath(next) ? basename(next) : next}` : '';

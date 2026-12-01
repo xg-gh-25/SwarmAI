@@ -7,13 +7,14 @@ shipped as ``Contents/Resources/install-manifest.json`` (``tauri.bundle.conf.jso
 scripts/verify_installer.sh checks every listed file after a real install.
 
 Lists, with sha256, every file the bundle must carry under Tauri's resource dir:
-- ``python-backend/**`` — the staged PyInstaller onedir (the executable is required);
+- ``python-backend/**`` — the staged PyInstaller onedir (the executable,
+  ``python-backend/SwarmAI-Agent[.exe]``, is required; the directory keeps its name);
 - every desktop/resources file that ``bundle.resources`` maps (tauri.conf.json plus the
   release overlay tauri.bundle.conf.json), at its mapped target (``<name>``, ``daemon/<name>``). A file left in desktop/resources that the
   config does not map (a gitignored local file) is not in the bundle, so it is not listed.
 
 Usage: write_install_manifest.py <stage_dir> <resources_dir> <version> <target>
-  stage_dir/python-backend must exist; writes stage_dir/install-manifest.json.
+  stage_dir/python-backend/SwarmAI-Agent[.exe] must exist; writes stage_dir/install-manifest.json.
 Exit 1 when the backend executable is missing.
 """
 from __future__ import annotations
@@ -35,7 +36,7 @@ def _sha(path: Path) -> str:
 
 def build(stage: Path, resources: Path, version: str, target: str) -> dict:
     backend = stage / "python-backend"
-    exe = "python-backend.exe" if "windows" in target else "python-backend"
+    exe = "SwarmAI-Agent.exe" if "windows" in target else "SwarmAI-Agent"
     if not (backend / exe).is_file():
         raise SystemExit(f"write_install_manifest: {backend / exe} missing")
     files = []

@@ -2,8 +2,9 @@
 command line (design docs/design/2026-10-24-swarmai-usable-by-anyone.md §3.2, r14).
 
 One form, packaged and dev alike: ``"$SWARM_BACKEND_BIN" pipeline-v1 <sub> ...`` — the
-program word is the ``$SWARM_BACKEND_BIN`` reference or a ``python-backend[.exe]`` path,
-the next word is ``pipeline-v1``. (The python-plus-script-path form was
+program word is the ``$SWARM_BACKEND_BIN`` reference or a path to the backend program
+(``SwarmAI-Agent[.exe]``, or ``python-backend[.exe]`` from a build before the rename:
+``utils.backend_bin.is_backend_program``), the next word is ``pipeline-v1``. (The python-plus-script-path form was
 removed in S6-5 together with the script.)
 
 Every other module asks here instead of matching ``pipeline_v1`` / ``pipeline-v1`` text
@@ -21,14 +22,14 @@ Public:
 """
 from __future__ import annotations
 
-import os
 import re
 import shlex
+
+from utils.backend_bin import is_backend_program
 
 SUBCOMMAND = "pipeline-v1"
 ENV_VAR = "SWARM_BACKEND_BIN"
 _ENV_REFS = frozenset({f"${ENV_VAR}", f"${{{ENV_VAR}}}"})
-_PROGRAM_NAMES = frozenset({"python-backend", "python-backend.exe"})
 _TEXT_MARKERS = (SUBCOMMAND,)
 _KEY_OPTS = ("--run-id", "--project", "--stage", "--status", "--session-id")
 _SUBST = ("$(", "`", "<(", ">(")
@@ -41,12 +42,12 @@ def mentions(command: object) -> bool:
 
 
 def _is_program_word(word: str) -> bool:
-    return word in _ENV_REFS or os.path.basename(word) in _PROGRAM_NAMES
+    return word in _ENV_REFS or is_backend_program(word)
 
 
 def program_word(base: str) -> bool:
     """A program word (basename) that runs a pipeline CLI or the backend program."""
-    return base in _PROGRAM_NAMES
+    return is_backend_program(base)
 
 
 def segment_mentions(tokens: "list[str]") -> bool:

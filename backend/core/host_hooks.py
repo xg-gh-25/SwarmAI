@@ -1,4 +1,4 @@
-"""``python-backend hook <event> --host <host>``: a coding agent host's hook calls this
+"""``SwarmAI-Agent hook <event> --host <host>``: a coding agent host's hook calls this
 with its event JSON on stdin (design 2026-10-25-pipeline-standalone §4.1).
 
 The command only maps the host's fields onto the host-neutral functions a SwarmAI

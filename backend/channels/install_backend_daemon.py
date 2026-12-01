@@ -164,6 +164,8 @@ def _deploy_daemon_binary(
     1. Installed app: ``SwarmAI.app/Contents/Resources/python-backend/`` — the
        onedir bundle ``prod.sh release`` injects (``/Applications`` and
        ``~/Applications``); a legacy one-file ``Contents/MacOS/python-backend``.
+       (Each source's executable is ``SwarmAI-Agent``, or ``python-backend`` in a build
+       from before the rename: ``utils.backend_bin.backend_exe_in``.)
     2. Dev build output: ``<repo>/desktop/src-tauri/binaries/python-backend-<target>/``
        — a onedir bundle DIRECTORY (executable + ``_internal/``).
 
@@ -186,12 +188,13 @@ def _deploy_daemon_binary(
     import platform as _platform
     import shutil
 
+    from utils.backend_bin import EXE_NAMES, backend_exe_in
+
     seed = None
     if daemon_dir is None:
         from utils.runtime_paths import current_backend_dir, runtime_root
         daemon_dir = runtime_root() / "active"   # the dir the launchd wrapper runs first
         seed = current_backend_dir()             # the dir it ran until now
-    daemon_binary = daemon_dir / "python-backend"
 
     if sources is not None:
         candidates = list(sources)  # tests inject sources
@@ -208,8 +211,7 @@ def _deploy_daemon_binary(
 
     def _executable_of(path: Path) -> Path | None:
         if path.is_dir():
-            exe = path / "python-backend"
-            return exe if exe.is_file() else None
+            return backend_exe_in(path)
         return path if path.is_file() else None
 
     # The NEWEST available build wins (by executable mtime), not the first path
@@ -224,7 +226,8 @@ def _deploy_daemon_binary(
 
     # Skip if deployed binary is newer than (or same age as) source.
     # Compares mtime directly — catches app updates immediately.
-    if daemon_binary.exists() and daemon_binary.stat().st_mtime >= source_exe.stat().st_mtime:
+    daemon_binary = backend_exe_in(daemon_dir)
+    if daemon_binary is not None and daemon_binary.stat().st_mtime >= source_exe.stat().st_mtime:
         print("  Daemon binary already up-to-date (deployed >= source)")
         return True
 
@@ -232,12 +235,18 @@ def _deploy_daemon_binary(
         _sync_bundle_staged(source, daemon_dir, seed)
     else:
         daemon_dir.mkdir(parents=True, exist_ok=True)
-        # Legacy one-file binary — atomic copy: write to .tmp then rename
-        tmp = daemon_binary.with_suffix(".tmp")
+        # Legacy one-file binary — atomic copy: write to .tmp then rename (under its own
+        # name; a stale copy under the other name would win the lookup, so it goes)
+        target = daemon_dir / source.name
+        tmp = target.with_suffix(".tmp")
         shutil.copy2(str(source), str(tmp))
-        tmp.rename(daemon_binary)
-    if not daemon_binary.is_file():
-        raise DaemonDeployError(f"daemon binary missing after deploy: {daemon_binary}")
+        tmp.rename(target)
+        for other in EXE_NAMES:
+            if other != source.name and (daemon_dir / other).is_file():
+                (daemon_dir / other).unlink()
+    daemon_binary = backend_exe_in(daemon_dir)
+    if daemon_binary is None:
+        raise DaemonDeployError(f"daemon binary missing after deploy: {daemon_dir}")
     daemon_binary.chmod(0o755)
     print(f"  Daemon binary deployed from {source}")
     return True

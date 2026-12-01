@@ -22,7 +22,16 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 
 DAEMON_PORT=18321
-DAEMON_BINARY="${HOME}/.swarm-ai/daemon/python-backend"
+# The backend executable in dir $1: SwarmAI-Agent, else python-backend (a build before the
+# rename); the same names in the same order as desktop/resources/daemon/swarmai_backend.sh.
+_swarm_backend_exe() {
+    local _n
+    for _n in SwarmAI-Agent python-backend; do
+        if [ -x "$1/${_n}" ] && [ ! -d "$1/${_n}" ]; then printf '%s\n' "$1/${_n}"; return 0; fi
+    done
+    return 1
+}
+DAEMON_BINARY="$(_swarm_backend_exe "${HOME}/.swarm-ai/daemon")" || DAEMON_BINARY="${HOME}/.swarm-ai/daemon/SwarmAI-Agent"
 LOG_DIR="${HOME}/.swarm-ai/logs"
 
 # Fallback: source directory (only used if binary not built yet)

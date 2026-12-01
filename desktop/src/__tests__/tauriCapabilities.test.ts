@@ -6,7 +6,7 @@
  * through plugin-opener, the backend is started by Rust with std::process::Command,
  * the terminal uses the App's own pty_* commands), and a grant such as
  * `shell:allow-execute` (python / node, any args) or `shell:allow-spawn` (the
- * python-backend sidecar, whose `py -c <code>` runs any Python) would let one script
+ * SwarmAI-Agent sidecar, whose `py -c <code>` runs any Python) would let one script
  * injection run code outside the agent sandbox, as the App
  * (docs/design/2026-10-31-human-proof-verification.md §8).
  */

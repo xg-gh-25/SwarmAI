@@ -416,7 +416,7 @@ def inject_channel_mcp(
     if mcp_script.exists():
         mcp_servers["channel-tools"] = {
             "type": "stdio",
-            # the bundled Python (`python-backend py <script>`), never a system one
+            # the bundled Python (`SwarmAI-Agent py <script>`), never a system one
             "command": python_argv()[0],
             "args": [*python_argv()[1:], str(mcp_script)],
             "env": env_vars,

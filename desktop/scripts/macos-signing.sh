@@ -38,8 +38,8 @@ swarmai_signing_identity() {
 # when the requirement pins a certificate leaf hash (a self-signed identity's does), the
 # picked identity's certificate: a copy re-signed with another certificate would ask for
 # every grant again.
-# build-backend.sh signs dist/python-backend once and copies it twice (the onedir
-# binaries/python-backend-<target> the dev deploys use, the installer's staged copy); a
+# build-backend.sh signs dist/python-backend/SwarmAI-Agent once and copies it twice (the
+# onedir binaries/python-backend-<target> the dev deploys use, the installer's staged copy); a
 # Mach-O signature lives in the file's bytes, so both copies carry it, and this says so.
 swarmai_verify_backend_signature() {
     local exe="$1" identity="${2:--}" ident req

@@ -174,14 +174,14 @@ def test_resources_resolve_from_the_active_runtime(tmp_path, monkeypatch):
     active = data / "runtime" / "active"
     (active / "resources").mkdir(parents=True)
     (active / "resources" / "default-agent.json").write_text('{"behavior":"active"}')
-    (active / "python-backend").write_text("bin")
+    (active / "SwarmAI-Agent").write_text("bin")
     (data / "runtime" / "current").write_text("2.7.0")
     stale_dev = tmp_path / "src" / "desktop" / "resources"
     monkeypatch.setenv("SWARM_DATA_DIR", str(data))
     monkeypatch.setattr(bundle_paths.sys, "frozen", True, raising=False)
 
-    # the daemon itself: resources/ next to runtime/active/python-backend
-    monkeypatch.setattr(bundle_paths.sys, "executable", str(active / "python-backend"), raising=False)
+    # the daemon itself: resources/ next to runtime/active/SwarmAI-Agent
+    monkeypatch.setattr(bundle_paths.sys, "executable", str(active / "SwarmAI-Agent"), raising=False)
     found = bundle_paths.get_resource_file("default-agent.json", stale_dev)
     assert found == (active / "resources" / "default-agent.json").resolve()
     assert bundle_paths.get_resources_dir(stale_dev) == (active / "resources").resolve()

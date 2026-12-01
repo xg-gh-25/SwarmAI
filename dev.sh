@@ -280,8 +280,7 @@ cmd_quick() {
     cd "$DESKTOP_DIR"
 
     # Check backend bundle exists (onedir, bundled into .app for daemon deployment)
-    local binary="$DESKTOP_DIR/src-tauri/binaries/python-backend-aarch64-apple-darwin/python-backend"
-    if [ ! -f "$binary" ]; then
+    if ! _swarm_backend_exe "$BACKEND_BUNDLE_DIR" >/dev/null; then
         _warn "No backend bundle found — need full build first"
         _log "Running: ./dev.sh deploy"
         cmd_deploy
@@ -370,9 +369,9 @@ cmd_status() {
     fi
 
     # Backend bundle (PyInstaller onedir)
-    local binary="$DESKTOP_DIR/src-tauri/binaries/python-backend-aarch64-apple-darwin/python-backend"
-    if [ -f "$binary" ]; then
-        local bundle_dir="$DESKTOP_DIR/src-tauri/binaries/python-backend-aarch64-apple-darwin"
+    local binary
+    if binary="$(_swarm_backend_exe "$BACKEND_BUNDLE_DIR")"; then
+        local bundle_dir="$BACKEND_BUNDLE_DIR"
         local age=$(( ($(date +%s) - $(stat -f %m "$binary")) / 3600 ))
         _ok "Backend bundle: exists ($(du -sh "$bundle_dir" | cut -f1), ${age}h old)"
     else

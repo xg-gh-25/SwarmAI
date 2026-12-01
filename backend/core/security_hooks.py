@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 from uuid import uuid4
 
 from config import get_app_data_dir
+from utils.backend_bin import EXE_NAMES
 from . import executors
 from .ask_question_manager import (
     TIMEOUT_SENTINEL as ASK_TIMEOUT_SENTINEL,
@@ -5455,7 +5456,7 @@ def create_run_amend_gate(session_context: dict[str, Any]):
 #   • a wholesale env reset (`env -i` / `env -` / `--ignore-environment`, `exec -c`,
 #     `sudo` without -E / --preserve-env, `su -|-l -c`) whose wrapped command is a
 #     link reader (_is_link_reader_program: the PROGRAM is python* / uv /
-#     python-backend or computed at run time, or a word is `pipeline-v1`).
+#     the backend program (SwarmAI-Agent, python-backend) or computed at run time, or a word is `pipeline-v1`).
 #     The link is consumed by Python CLIs only,
 #     so `sudo dnf install python3.11`, `env -i make run` or `env -i node a.js` pass;
 #     a reset in front of a shell is judged by the commands of that shell string;
@@ -5805,7 +5806,7 @@ def _reader_in_text(text: str) -> bool:
 def _is_link_reader_program(tokens: list[str]) -> bool:
     """True iff the simple command *tokens* runs a link reader: its PROGRAM word
     (before and after unwrapping, _skip_leading_wrappers / _unwrap_program) is
-    python* / uv / python-backend or is computed at run time (`$P`,
+    python* / uv / the backend program (either name) or is computed at run time (`$P`,
     `"$(which python3)"`), or one of its words is the `pipeline-v1` subcommand. A word
     merely containing
     "python" (`dnf install python3.11`, `chown … ~/.swarm-ai/python`) is not one."""
@@ -6899,6 +6900,11 @@ def create_governance_file_gate() -> Callable[..., Any]:
 
 
 _KNOWLEDGE_WORD_RE = re.compile(r"knowledge(?:_cli)?|addressing|cognition")
+# what runs the knowledge command: the backend program (either executable name,
+# utils.backend_bin), its entry point, or a Python interpreter
+_KNOWLEDGE_RUNNER_RE = re.compile(
+    r"SWARM_BACKEND_BIN|(?i:" + "|".join(re.escape(n) for n in EXE_NAMES) + r")|desktop_main"
+    r"|(?:^|[;&|(`]|\$\()\s*(?:\S*/)?py(?:thon[\d.]*)?(?=\s)")
 
 
 def knowledge_command_denial(command: str) -> "str | None":
@@ -6917,8 +6923,7 @@ def knowledge_command_denial(command: str) -> "str | None":
     flat = re.sub(r"[\"'\\]", "", command or "")
     if not _KNOWLEDGE_WORD_RE.search(flat):
         return None
-    if re.search(r"SWARM_BACKEND_BIN|python-backend|desktop_main"
-                 r"|(?:^|[;&|(`]|\$\()\s*(?:\S*/)?py(?:thon[\d.]*)?(?=\s)", flat):
+    if _KNOWLEDGE_RUNNER_RE.search(flat):
         return "the knowledge command is not available in this session"
     return None
 

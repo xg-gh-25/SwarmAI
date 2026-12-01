@@ -30,7 +30,7 @@ DAEMON_LIB = REPO / "scripts" / "daemon-lib.sh"
 def _bundle(root: Path, marker: str) -> Path:
     b = root / "bundle"
     (b / "_internal").mkdir(parents=True, exist_ok=True)
-    (b / "python-backend").write_text(f"#!/bin/sh\n# {marker}\n")
+    (b / "SwarmAI-Agent").write_text(f"#!/bin/sh\n# {marker}\n")
     (b / "_internal" / "lib.txt").write_text(marker)
     return b
 
@@ -47,12 +47,12 @@ class TestInstallerOnedir:
         (daemon / "stale.so").write_text("old")  # not in bundle → pruned
 
         assert mod._deploy_daemon_binary(sources=[src], daemon_dir=daemon) is True
-        assert "v2" in (daemon / "python-backend").read_text()
+        assert "v2" in (daemon / "SwarmAI-Agent").read_text()
         assert (daemon / "_internal" / "lib.txt").read_text() == "v2"
         assert (daemon / "resources" / "default-agent.json").exists()
         assert (daemon / ".version").read_text() == "1.0 abc"
         assert not (daemon / "stale.so").exists()
-        assert (daemon / "python-backend").stat().st_mode & 0o111
+        assert (daemon / "SwarmAI-Agent").stat().st_mode & 0o111
 
     def test_up_to_date_skips(self, tmp_path):
         import os
@@ -61,11 +61,11 @@ class TestInstallerOnedir:
         src = _bundle(tmp_path, "v1")
         daemon = tmp_path / "daemon"
         assert mod._deploy_daemon_binary(sources=[src], daemon_dir=daemon) is True
-        (daemon / "python-backend").write_text("deployed-later")
-        st = (src / "python-backend").stat()
-        os.utime(daemon / "python-backend", (st.st_atime + 60, st.st_mtime + 60))
+        (daemon / "SwarmAI-Agent").write_text("deployed-later")
+        st = (src / "SwarmAI-Agent").stat()
+        os.utime(daemon / "SwarmAI-Agent", (st.st_atime + 60, st.st_mtime + 60))
         assert mod._deploy_daemon_binary(sources=[src], daemon_dir=daemon) is True
-        assert (daemon / "python-backend").read_text() == "deployed-later"
+        assert (daemon / "SwarmAI-Agent").read_text() == "deployed-later"
 
     def test_failed_sync_raises_and_install_stops_before_launchctl(self, tmp_path, monkeypatch):
         import pytest
@@ -101,10 +101,10 @@ class TestInstallerOnedir:
 
         old = _bundle(tmp_path / "a", "old")
         new = _bundle(tmp_path / "b", "new")
-        os.utime(old / "python-backend", (1_700_000_000, 1_700_000_000))
+        os.utime(old / "SwarmAI-Agent", (1_700_000_000, 1_700_000_000))
         daemon = tmp_path / "daemon"
         assert mod._deploy_daemon_binary(sources=[old, new], daemon_dir=daemon) is True
-        assert "new" in (daemon / "python-backend").read_text()
+        assert "new" in (daemon / "SwarmAI-Agent").read_text()
 
     def test_failed_bundle_sync_leaves_live_dir_untouched(self, tmp_path):
         import pytest
@@ -146,7 +146,8 @@ class TestInstallerOnedir:
         (tmp_path / "daemon.prev").symlink_to(target)
 
         mod._sync_bundle_staged(src, daemon)
-        assert "v2" in (daemon / "python-backend").read_text()
+        assert "v2" in (daemon / "SwarmAI-Agent").read_text()
+        assert not (daemon / "python-backend").exists()       # the old name is not kept
         assert (tmp_path / "daemon.prev" / "python-backend").read_text() == "LIVE"
         assert (target / "keep.txt").exists()
 
@@ -192,7 +193,7 @@ class TestShellDeployFailures:
     def test_rsync_failure_propagates_with_errexit_suspended(self, tmp_path):
         bundle = tmp_path / "desktop" / "src-tauri" / "binaries" / "python-backend-aarch64-apple-darwin"
         bundle.mkdir(parents=True)
-        (bundle / "python-backend").write_text("x")
+        (bundle / "SwarmAI-Agent").write_text("x")
         # `if !` suspends errexit exactly like prod.sh's `if ! cmd_build`
         live = tmp_path / ".swarm-ai" / "daemon"
         (live / "_internal").mkdir(parents=True)
@@ -210,7 +211,7 @@ class TestShellDeployFailures:
     def test_successful_deploy_swaps_and_keeps_daemon_state(self, tmp_path):
         bundle = tmp_path / "desktop" / "src-tauri" / "binaries" / "python-backend-aarch64-apple-darwin"
         (bundle / "_internal").mkdir(parents=True)
-        (bundle / "python-backend").write_text("NEW")
+        (bundle / "SwarmAI-Agent").write_text("NEW")
         (bundle / "_internal" / "lib.so").write_text("NEW")
         # S2b: dev tooling deploys into the runtime's fixed dir runtime/active/ (design
         # 2026-11-30-macos-backend-identity D1) and points runtime/current at its version
@@ -219,7 +220,7 @@ class TestShellDeployFailures:
         live = runtime / "active"
         (live / "_internal").mkdir(parents=True)
         (live / "resources").mkdir()
-        (live / "python-backend").write_text("OLD")
+        (live / "python-backend").write_text("OLD")       # a build from before the rename
         (live / "_internal" / "stale.so").write_text("x")
         (live / "resources" / "default-agent.json").write_text("{}")
         import os
@@ -227,7 +228,8 @@ class TestShellDeployFailures:
             os.utime(f, (1_700_000_000, 1_700_000_000))
         r = _bash('_deploy_daemon_binary && echo DEPLOY_OK', tmp_path)
         assert "DEPLOY_OK" in r.stdout, r.stdout + r.stderr
-        assert (live / "python-backend").read_text() == "NEW"
+        assert (live / "SwarmAI-Agent").read_text() == "NEW"
+        assert not (live / "python-backend").exists()          # never two executables in one dir
         assert (live / "_internal" / "lib.so").read_text() == "NEW"
         assert not (live / "_internal" / "stale.so").exists()
         assert (live / "resources" / "default-agent.json").exists()
@@ -240,7 +242,7 @@ class TestShellDeployFailures:
     def test_invalid_rendered_plist_never_replaces_the_live_one(self, tmp_path):
         bundle = tmp_path / "desktop" / "src-tauri" / "binaries" / "python-backend-aarch64-apple-darwin"
         bundle.mkdir(parents=True)
-        (bundle / "python-backend").write_text("x")
+        (bundle / "SwarmAI-Agent").write_text("x")
         tpl = tmp_path / "desktop" / "resources" / "daemon" / "com.swarmai.backend.plist.template"
         tpl.parent.mkdir(parents=True)
         tpl.write_text("<plist><dict><key>Label</key>")  # truncated / invalid
@@ -257,8 +259,8 @@ class TestShellDeployFailures:
         src = (REPO / "prod.sh").read_text()
         assert '"$backend_src/" "$backend_dst/"' not in src
         line = next(l for l in src.splitlines()
-                    if "Contents/Resources/python-backend/python-backend" in l)
-        assert line.strip().startswith("if [ -x")
+                    if '_swarm_backend_exe "${app_bundle}/Contents/Resources/python-backend"' in l)
+        assert line.strip().startswith("if _swarm_backend_exe")
         assert "aborting release\"; return 1" in src
 
     def test_prod_and_dev_stop_on_sync_and_deploy_failure(self):

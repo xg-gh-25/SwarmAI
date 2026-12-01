@@ -273,7 +273,7 @@ def test_the_callers_that_start_the_daemon_pass_a_daemon_flag_first():
         "desktop/resources/daemon/swarmai_backend.sh": '"${DAEMON_BINARY}" \\\n        --host',
         "desktop/src-tauri/src/lib.rs": 'cmd.args(["--host", "127.0.0.1", "--port"',
         "backend/scripts/verify_build.py": '[binary_path, "--host", "127.0.0.1", "--port"',
-        "scripts/verify_installer.sh": 'python-backend$EXE_SUFFIX" --host 127.0.0.1 --port',
+        "scripts/verify_installer.sh": '"$RT/${BIN##*/}" --host 127.0.0.1 --port',
         "backend/scripts/newuser_smoke_e2e.sh": '"$BIN" --host 127.0.0.1 --port',
     }
     for rel, needle in sources.items():

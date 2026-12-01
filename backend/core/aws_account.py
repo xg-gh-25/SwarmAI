@@ -14,7 +14,7 @@ What it provides (steps 1-2 of design §9; Hive is step 3):
   in ``core/aws_signin``),
   **pinned**: every new access key is checked with STS against the record's account,
   and a different account raises ``AccountMismatch`` instead of being used;
-- ``cli_settings``: the CLI's ``awsCredentialExport`` = ``python-backend aws-credentials``,
+- ``cli_settings``: the CLI's ``awsCredentialExport`` = ``SwarmAI-Agent aws-credentials``,
   so the CLI's own Bedrock calls use the pinned account while the agent's shell keeps the
   user's own AWS configuration (design §5.3);
 - ``boto_session`` / ``auth_check`` / ``region`` / ``credential_resolver``: what the daemon's

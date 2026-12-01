@@ -67,7 +67,7 @@ reported; nothing in this script's logic compares against a frozen number (R30#4
 RUNBOOK (follow in order — a safety control the operator cannot follow is not a control)
 ---------------------------------------------------------------------------------------
 0. **DEPLOY THE WRITER FIX FIRST.** The daemon runs a PyInstaller binary
-   (``~/.swarm-ai/daemon/python-backend``); a source edit is INERT until it is
+   (``~/.swarm-ai/runtime/active/SwarmAI-Agent``); a source edit is INERT until it is
    rebuilt and restarted. Skip this and new rows keep getting escaped while you
    convert the old ones — the corpus never converges and you must re-run forever.
    Verify it is live: send one Chinese message, then

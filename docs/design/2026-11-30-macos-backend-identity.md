@@ -76,6 +76,14 @@ basename (`pipeline_command.py`, `run_owner_gate.py`, `security_hooks.py`, `turn
 launcher, `runtime_deploy`, the build and verify scripts) and must not be `swarmai`
 (`caller_claim.py` treats that name as the app). Separate change, if wanted.
 
+**Done (2026-12-01):** the executable is `SwarmAI-Agent` (`SwarmAI-Agent.exe` on Windows), the
+signing identifier stays `com.swarmai.backend`, the directories keep their names
+(`python-backend/` resource dir, `binaries/python-backend-<target>`, `runtime/active/`). Every
+reader accepts `python-backend` too (an install not yet updated, a `previous/` a rollback swaps
+back, the legacy `daemon/`), through one lookup per language: `runtime_deploy::backend_exe_in`,
+`utils.backend_bin.backend_exe_in` / `is_backend_program`, `_swarm_backend_exe` in the shell
+scripts. Settings then lists `SwarmAI-Agent`.
+
 ## 5. What changes
 
 | Where | Change |

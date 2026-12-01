@@ -48,7 +48,9 @@ def current_version() -> "str | None":
 
 
 def _has_backend(d: Path) -> bool:
-    return (d / "python-backend").is_file() or (d / "python-backend.exe").is_file()
+    # either executable name (utils.backend_bin: a copy from before the rename still runs)
+    from utils.backend_bin import backend_exe_in
+    return backend_exe_in(d) is not None
 
 
 def current_backend_dir() -> Path:

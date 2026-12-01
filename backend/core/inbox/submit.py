@@ -223,7 +223,7 @@ async def submit_sent(rec: SentRecord) -> dict:
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
-USAGE = """usage: python-backend inbox submit [--sent] --json <file | ->
+USAGE = """usage: SwarmAI-Agent inbox submit [--sent] --json <file | ->
 
 The JSON object (UTF-8):
   source_id     the Inbox source the thread belongs to (GET /api/inbox/sources); empty or
@@ -282,7 +282,7 @@ async def _run(sent: bool, data: dict) -> dict:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="python-backend inbox", add_help=True)
+    parser = argparse.ArgumentParser(prog="SwarmAI-Agent inbox", add_help=True)
     commands = parser.add_subparsers(dest="command")
     sub = commands.add_parser("submit")
     sub.add_argument("--sent", action="store_true")

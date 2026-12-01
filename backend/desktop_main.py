@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The backend program's entry point: the packaged ``python-backend`` binary and the dev
+"""The backend program's entry point: the packaged ``SwarmAI-Agent`` binary and the dev
 shim ``backend/bin/python-backend`` both run this file (design
 docs/design/2026-10-24-swarmai-usable-by-anyone.md §3.2).
 
@@ -93,7 +93,7 @@ def _append_cwd() -> None:
 def _run_py(argv: "list[str]") -> int:
     import runpy
     if not argv:
-        print("usage: python-backend py <script.py> [args] | -m <module> [args] | -c <code> [args]"
+        print("usage: SwarmAI-Agent py <script.py> [args] | -m <module> [args] | -c <code> [args]"
               " | - [args]", file=sys.stderr)
         return 64
     head, rest = argv[0], argv[1:]
@@ -282,7 +282,7 @@ def run_ingest(argv: "list[str]") -> int:
     import argparse
     import time
 
-    parser = argparse.ArgumentParser(prog="python-backend ingest")
+    parser = argparse.ArgumentParser(prog="SwarmAI-Agent ingest")
     commands = parser.add_subparsers(dest="command", required=True)
     submit = commands.add_parser("submit")
     submit.add_argument("--source", choices=("S1",), default="S1")
@@ -549,7 +549,7 @@ def run_daemon(argv: "list[str]") -> int:
 # starts the daemon, as the launchd wrapper, Tauri and the build probes call it.
 DAEMON_FLAGS = ("--host", "--port")
 
-USAGE = """usage: python-backend <command> [args]
+USAGE = """usage: SwarmAI-Agent <command> [args]
 
 commands:
   daemon [--host H] [--port N]   the HTTP backend (also: no argument, or --host/--port first)
@@ -608,7 +608,7 @@ def main(argv: "list[str] | None" = None) -> int:
     if head in ("-h", "--help", "help"):
         print(USAGE, end="")
         return 0
-    print(f"python-backend: unknown command {head!r}\n\n{USAGE}", end="", file=sys.stderr)
+    print(f"SwarmAI-Agent: unknown command {head!r}\n\n{USAGE}", end="", file=sys.stderr)
     return 2
 
 

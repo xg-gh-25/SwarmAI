@@ -33,7 +33,7 @@ def _run_manifest(stage, resources, target="aarch64-apple-darwin"):
 def test_manifest_matches_what_verify_installer_checks(tmp_path):
     stage, res = tmp_path / "stage", tmp_path / "resources"
     (stage / "python-backend" / "_internal" / "lib").mkdir(parents=True)
-    (stage / "python-backend" / "python-backend").write_bytes(b"\x7fELF exe")
+    (stage / "python-backend" / "SwarmAI-Agent").write_bytes(b"\x7fELF exe")
     (stage / "python-backend" / "_internal" / "lib" / "a.so").write_bytes(b"lib")
     (res / "daemon").mkdir(parents=True)
     (res / "seed.db").write_bytes(b"seed")
@@ -49,9 +49,9 @@ def test_manifest_matches_what_verify_installer_checks(tmp_path):
     assert _run_manifest(stage, res).returncode == 0
     m = json.loads((stage / "install-manifest.json").read_text())
     paths = {f["path"] for f in m["files"]}
-    assert paths == {"python-backend/python-backend", "python-backend/_internal/lib/a.so",
+    assert paths == {"python-backend/SwarmAI-Agent", "python-backend/_internal/lib/a.so",
                      "seed.db", "daemon/swarmai_backend.sh"}
-    assert m["executable"] == "python-backend/python-backend" and m["version"] == "9.9.9"
+    assert m["executable"] == "python-backend/SwarmAI-Agent" and m["version"] == "9.9.9"
     # lay the files out the way the installer does and check them the way G2 does
     app_res = tmp_path / "installed" / "Resources"
     shutil.copytree(stage / "python-backend", app_res / "python-backend")
@@ -68,6 +68,32 @@ def test_manifest_refuses_a_stage_without_the_backend(tmp_path):
     (tmp_path / "res").mkdir()
     r = _run_manifest(tmp_path / "stage", tmp_path / "res")
     assert r.returncode != 0 and "missing" in (r.stdout + r.stderr)
+    # a stage whose executable still has the old name is not a build of this version
+    (tmp_path / "stage" / "python-backend" / "python-backend").write_bytes(b"exe")
+    r = _run_manifest(tmp_path / "stage", tmp_path / "res")
+    assert r.returncode != 0 and "SwarmAI-Agent missing" in (r.stdout + r.stderr)
+
+
+def test_the_build_names_the_executable_swarmai_agent_on_every_platform(tmp_path):
+    """The PyInstaller EXE is SwarmAI-Agent (macOS lists a bare executable's privacy grants
+    under its file name); the onedir directory keeps the name python-backend; the Windows
+    manifest names the .exe."""
+    bb = (DESKTOP / "scripts" / "build-backend.sh").read_text()
+    exe_block = bb[bb.index("exe = EXE("):bb.index("coll = COLLECT(")]
+    coll_block = bb[bb.index("coll = COLLECT("):bb.index("EOF", bb.index("coll = COLLECT("))]
+    assert "name='SwarmAI-Agent'," in exe_block and "python-backend" not in exe_block.split("name=")[1].split(",")[0]
+    assert "name='python-backend'," in coll_block
+    assert 'BACKEND_EXE="SwarmAI-Agent${BINARY_EXT}"' in bb
+    for line in ('"$SOURCE_DIR/$BACKEND_EXE"', 'chmod +x "$OUTPUT_BINARY_DIR/$BACKEND_EXE"',
+                 'OUTPUT_EXECUTABLE="$OUTPUT_BINARY_DIR/$BACKEND_EXE"'):
+        assert line in bb, line
+    stage = tmp_path / "stage"
+    (stage / "python-backend").mkdir(parents=True)
+    (stage / "python-backend" / "SwarmAI-Agent.exe").write_bytes(b"MZ")
+    (tmp_path / "res").mkdir()
+    assert _run_manifest(stage, tmp_path / "res", target="x86_64-pc-windows-msvc").returncode == 0
+    m = json.loads((stage / "install-manifest.json").read_text())
+    assert m["executable"] == "python-backend/SwarmAI-Agent.exe"
 
 
 def test_every_build_path_bundles_the_staged_backend():

@@ -7,7 +7,7 @@ capability that can silently degrade in production.
 
 Usage:
     python scripts/verify_build.py                          # verify daemon binary
-    python scripts/verify_build.py /path/to/python-backend  # verify specific binary
+    python scripts/verify_build.py /path/to/SwarmAI-Agent  # verify specific binary
 
 Exit codes:
     0 = all capabilities verified
@@ -564,8 +564,10 @@ def main():
     else:
         # Default: the deployed backend the daemon runs (runtime/active/, runtime/<current>/, else legacy daemon/)
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from utils.backend_bin import EXE_NAME, backend_exe_in
         from utils.runtime_paths import current_backend_dir
-        binary = str(current_backend_dir() / "python-backend")
+        d = current_backend_dir()
+        binary = str(backend_exe_in(d) or d / EXE_NAME)   # either name (before the rename too)
 
     if not Path(binary).exists():
         print(f"❌ Binary not found: {binary}")

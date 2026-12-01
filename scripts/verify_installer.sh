@@ -12,7 +12,8 @@
 #   C2  install it like a user: macOS mount the dmg and copy the app out (quarantining the copy
 #       like Finder), Linux extract the AppImage, Windows run the installer silently
 #   C3  G2 manifest: install-manifest.json lists every required file + sha256, all match
-#   C4  backend bundle present (python-backend/python-backend[.exe])
+#   C4  backend bundle present (python-backend/SwarmAI-Agent[.exe]; python-backend[.exe] in a build
+#       from before the rename)
 #   C5  backend binary architecture matches this host
 #   C6  macOS: backend binary carries at least an ad-hoc code signature; when
 #       $SWARMAI_SIGNING_IDENTITY names a real identity, its designated requirement is not a
@@ -130,6 +131,17 @@ result() {  # result <PASS|FAIL|SKIP|INFO> <id> <message>
     printf '%-4s %-4s %s\n' "$1" "$2" "$3"
     [ "$1" = FAIL ] && FAILS=$((FAILS + 1))
     return 0
+}
+
+# The backend executable in dir $1: SwarmAI-Agent, else python-backend (a build from before
+# the rename); prints it, or fails. The same names, in the same order, as the launchd wrapper
+# and scripts/daemon-lib.sh (this script runs without the repository, so it carries its own).
+_swarm_backend_exe() {
+    local _n
+    for _n in SwarmAI-Agent python-backend; do
+        if [ -f "$1/$_n$EXE_SUFFIX" ]; then printf '%s\n' "$1/$_n$EXE_SUFFIX"; return 0; fi
+    done
+    return 1
 }
 
 cleanup() {
@@ -406,17 +418,26 @@ BACKEND_SRC=""
 if [ -n "$BACKEND_OVERRIDE" ]; then
     BACKEND_SRC="$WORK/backend-override"
     cp -R "$BACKEND_OVERRIDE" "$BACKEND_SRC" && mark_downloaded "$BACKEND_SRC" -r
-    result SKIP C4 "self-test: backend taken from --backend-dir, not from the installer"
-elif [ -n "$RES" ] && [ -f "$RES/python-backend/python-backend$EXE_SUFFIX" ]; then
+    if _swarm_backend_exe "$BACKEND_SRC" >/dev/null; then
+        result SKIP C4 "self-test: backend taken from --backend-dir, not from the installer"
+    else
+        result FAIL C4 "--backend-dir holds no SwarmAI-Agent$EXE_SUFFIX (nor python-backend$EXE_SUFFIX)"
+        BACKEND_SRC=""
+    fi
+elif [ -n "$RES" ] && _swarm_backend_exe "$RES/python-backend" >/dev/null; then
     BACKEND_SRC="$RES/python-backend"
-    result PASS C4 "backend bundle present ($(du -sh "$BACKEND_SRC" | cut -f1))"
+    # a release from before the rename still verifies; the message names which one it is
+    _c4_name="$(basename "$(_swarm_backend_exe "$BACKEND_SRC")")"
+    case "$_c4_name" in python-backend*) _c4_name="$_c4_name (the name before the rename: an older release)" ;; esac
+    result PASS C4 "backend bundle present: $_c4_name ($(du -sh "$BACKEND_SRC" | cut -f1))"
 elif [ -n "$RES" ]; then
-    result FAIL C4 "python-backend/python-backend$EXE_SUFFIX is missing: the installer has no backend"
+    result FAIL C4 "python-backend/SwarmAI-Agent$EXE_SUFFIX is missing: the installer has no backend"
 else
     result SKIP C4 "nothing installed to inspect"
 fi
 
-BIN="${BACKEND_SRC:+$BACKEND_SRC/python-backend$EXE_SUFFIX}"
+BIN=""
+[ -n "$BACKEND_SRC" ] && BIN="$(_swarm_backend_exe "$BACKEND_SRC")"
 host_arch="$(uname -m)"
 if [ -z "$BIN" ]; then
     result SKIP C5 "no backend binary"
@@ -512,7 +533,7 @@ BACKEND_LOG="$WORK/backend.log"
 HEALTHY=0
 how="launchd"; [ "$LAUNCHER" = direct ] && how="a child process"
 if [ "$DEPLOYED" = 1 ]; then
-    if start_job "$LABEL" "$BACKEND_LOG" "$RT/python-backend$EXE_SUFFIX" --host 127.0.0.1 --port "$PORT"; then
+    if start_job "$LABEL" "$BACKEND_LOG" "$RT/${BIN##*/}" --host 127.0.0.1 --port "$PORT"; then
         health=""
         deadline=$((SECONDS + HEALTH_WAIT_SECS))
         while [ "$SECONDS" -lt "$deadline" ]; do
@@ -564,10 +585,10 @@ if [ "$DEPLOYED" = 1 ]; then
     PY_OUT="$WORK/py.out"; PYS_OUT="$WORK/pys.out"
     # the declared list is read from the DEPLOYED skills with the same helper the build uses,
     # imported from the installed backend itself (the verify job has no source checkout)
-    start_job "$PY_LABEL" "$PY_OUT" "$RT/python-backend$EXE_SUFFIX" py -c \
+    start_job "$PY_LABEL" "$PY_OUT" "$RT/${BIN##*/}" py -c \
         "import sys, importlib; from scripts.skill_python_deps import bundled_imports; mods = ['json.tool', 'http.server', 'csv', 'sqlite3', 'xml.dom.minidom', 'email.mime.text'] + bundled_imports(sys.argv[1]); [importlib.import_module(m) for m in mods]; print('py-imports-ok', len(mods))" \
         "$RT/_internal/skills" >/dev/null 2>&1
-    start_job "$PYS_LABEL" "$PYS_OUT" "$RT/python-backend$EXE_SUFFIX" py "$SKILL_SCRIPT" "fintech banking" --domain color >/dev/null 2>&1
+    start_job "$PYS_LABEL" "$PYS_OUT" "$RT/${BIN##*/}" py "$SKILL_SCRIPT" "fintech banking" --domain color >/dev/null 2>&1
     c1=""; c2=""
     for _ in $(seq 1 60); do
         c1="$(job_exit_code "$PY_LABEL")"; c2="$(job_exit_code "$PYS_LABEL")"
@@ -593,7 +614,7 @@ ATTEST="${RES:+$RES/app-execution-releases.json}"
 ATTEST_LABEL="$LABEL.app-attestation"
 if [ "$DEPLOYED" = 1 ] && [ -f "$MANIFEST" ] && [ -f "$ATTEST" ]; then
     ATTEST_OUT="$WORK/app-attestation.out"
-    start_job "$ATTEST_LABEL" "$ATTEST_OUT" "$RT/python-backend$EXE_SUFFIX" py -c \
+    start_job "$ATTEST_LABEL" "$ATTEST_OUT" "$RT/${BIN##*/}" py -c \
         "import json,sys; from scripts.generate_app_execution_releases import verify_attestation; m=json.load(open(sys.argv[1],encoding='utf-8')); a=json.load(open(sys.argv[2],encoding='utf-8')); verify_attestation(m,a); print('app-attestation-ok')" \
         "$MANIFEST" "$ATTEST" >/dev/null 2>&1
     code=""

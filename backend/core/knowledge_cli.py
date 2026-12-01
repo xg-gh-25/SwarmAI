@@ -1,4 +1,4 @@
-"""``python-backend cognition`` (also ``knowledge``) — read the whole brain on demand.
+"""``SwarmAI-Agent cognition`` (also ``knowledge``) — read the whole brain on demand.
 
 Cognition entrance design (docs/design/2026-11-01-cognition-entrance.md): one command
 for every store an agent can read (``core.cognition.STORES``): a Brain (a project's DDD,

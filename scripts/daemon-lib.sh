@@ -16,9 +16,21 @@ DAEMON_PORT=18321
 DAEMON_API="http://127.0.0.1:${DAEMON_PORT}"
 GUI_TARGET="gui/$(id -u)/${DAEMON_LABEL}"
 
-# Build output: onedir bundle (directory containing executable + libs)
+# The backend executable in dir $1: SwarmAI-Agent, else python-backend (a build from before
+# the rename: an old build output, an install not yet updated); prints its path, or fails
+# when neither is there. The one lookup every reader here uses. The launchd wrapper
+# (desktop/resources/daemon/swarmai_backend.sh) and scripts/verify_installer.sh run on their
+# own and carry the same names in the same order.
+_swarm_backend_exe() {
+    local _n
+    for _n in SwarmAI-Agent python-backend; do
+        if [ -f "$1/${_n}" ]; then printf '%s\n' "$1/${_n}"; return 0; fi
+    done
+    return 1
+}
+
+# Build output: onedir bundle (directory containing executable + libs; the dir keeps its name)
 BACKEND_BUNDLE_DIR="${DESKTOP_DIR}/src-tauri/binaries/python-backend-aarch64-apple-darwin"
-BACKEND_BINARY="${BACKEND_BUNDLE_DIR}/python-backend"
 # The runtime the launchd wrapper runs (design 2026-10-24-swarmai-usable-by-anyone §3.1):
 # the fixed dir runtime/active/ the app's own deploy renames each version into (design
 # 2026-11-30-macos-backend-identity D1: macOS keeps a privacy grant under the executable's
@@ -26,8 +38,18 @@ BACKEND_BINARY="${BACKEND_BUNDLE_DIR}/python-backend"
 RUNTIME_ROOT="${HOME}/.swarm-ai/runtime"
 _APP_VERSION="$(grep -m1 '"version"' "${PROJECT_ROOT:-.}/desktop/src-tauri/tauri.conf.json" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo 0.0.0)"
 DAEMON_DIR="${RUNTIME_ROOT}/active"
-DAEMON_BINARY="${DAEMON_DIR}/python-backend"
 DAEMON_VERSION_FILE="${DAEMON_DIR}/.version"
+
+# The built and the deployed executable, either name, looked up when asked (a build or a
+# deploy changes which one is there); the new name when there is none yet.
+_backend_binary() { _swarm_backend_exe "$BACKEND_BUNDLE_DIR" || printf '%s\n' "$BACKEND_BUNDLE_DIR/SwarmAI-Agent"; }
+_daemon_binary() { _swarm_backend_exe "$DAEMON_DIR" || printf '%s\n' "$DAEMON_DIR/SwarmAI-Agent"; }
+
+# Force-kill a backend that still holds the port after launchd let it go: the deployed
+# executable under either name, in the runtime (active/, <version>/) or the legacy daemon/.
+_kill_backend_processes() {
+    pkill -9 -f "$HOME/\.swarm-ai/(daemon|runtime/[^/]+)/(SwarmAI-Agent|python-backend)" 2>/dev/null || true
+}
 
 : "${_DAEMON_CMD:=dev.sh}"
 : "${_DAEMON_VERBOSE:=0}"
@@ -117,8 +139,8 @@ _deploy_daemon_binary() {
         return 1
     fi
 
-    if [ ! -f "$BACKEND_BUNDLE_DIR/python-backend" ]; then
-        _err "No executable in bundle at $BACKEND_BUNDLE_DIR/python-backend"
+    if ! _swarm_backend_exe "$BACKEND_BUNDLE_DIR" >/dev/null; then
+        _err "No executable in bundle at $BACKEND_BUNDLE_DIR (SwarmAI-Agent)"
         return 1
     fi
 
@@ -189,7 +211,10 @@ _deploy_daemon_binary() {
         _err "rsync of the backend bundle FAILED (rc=$_rsync_rc) — staged copy discarded, live daemon bundle untouched"
         return 1
     fi
-    chmod +x "$_stage/python-backend" || { rm -rf "$_stage"; _err "chmod +x on the staged binary failed"; return 1; }
+    # the bundle's executable (rsync --delete dropped a copy under the other name)
+    local _staged_exe
+    _staged_exe="$(_swarm_backend_exe "$_stage")" && chmod +x "$_staged_exe" || \
+        { rm -rf "$_stage"; _err "chmod +x on the staged binary failed"; return 1; }
     if [ -d "$DAEMON_DIR" ]; then
         mv "$DAEMON_DIR" "$_prev" || { rm -rf "$_stage"; _err "Swapping out $DAEMON_DIR failed — live daemon untouched"; return 1; }
     fi
@@ -445,7 +470,7 @@ _daemon_kill_and_bootstrap() {
     # 3. Confirm port is free
     _wait_port_free "$DAEMON_PORT" 10 || {
         _log "Port still held after 10s — force kill..."
-        pkill -9 -f "$HOME/.swarm-ai/daemon/python-backend" 2>/dev/null || true
+        _kill_backend_processes
         sleep 2
     }
 
@@ -693,7 +718,7 @@ cmd_daemon() {
             launchctl bootout "$GUI_TARGET" 2>/dev/null || true
             _wait_port_free "$DAEMON_PORT" 10 || {
                 _log "Port still held — force kill..."
-                pkill -9 -f "$HOME/.swarm-ai/daemon/python-backend" 2>/dev/null || true
+                _kill_backend_processes
                 sleep 2
             }
             local _reload_rc=0

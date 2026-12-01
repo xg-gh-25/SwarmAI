@@ -64,6 +64,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from utils.backend_bin import EXE_NAMES
+
 logger = logging.getLogger(__name__)
 
 _RUN_ID_RE = re.compile(r"^run_[A-Za-z0-9_]{1,64}$")
@@ -607,9 +609,11 @@ _RULE_MODULE = "scripts.project_agent_rule"
 # the rule command when the command RUNS it: as a module (-m), as a path an interpreter is
 # given (.py or .pyc), or imported (python -c); a cat, grep or git diff of the script is no
 # run of it, and its tests (project_agent_rules) are not it
+# the backend program under either executable name (utils.backend_bin), in any case
+_BACKEND_PROGRAM_RE = "(?i:" + "|".join(re.escape(n) for n in EXE_NAMES) + ")"
 _RULE_CLI_RE = re.compile(
     r"-m\s+(?:scripts\.)?project_agent_rule(?!s)"
-    r"|\b(?:python[\d.]*|py|python-backend)\s+(?:-\S+\s+)*\S*project_agent_rule(?!s)"
+    r"|\b(?:python[\d.]*|py|" + _BACKEND_PROGRAM_RE + r")\s+(?:-\S+\s+)*\S*project_agent_rule(?!s)"
     r"|\b(?:import|from)\s+\S*project_agent_rule(?!s)")
 #: a withdrawal on the person's words is checked against this session's own user message
 #: the same way (``core.ingestion.withdraw_on_words``): the command needs the session id,
@@ -617,7 +621,7 @@ _RULE_CLI_RE = re.compile(
 _WITHDRAW_MODULE = "scripts.knowledge_withdraw"
 _WITHDRAW_CLI_RE = re.compile(
     r"-m\s+(?:scripts\.)?knowledge_withdraw\b"
-    r"|\b(?:python[\d.]*|py|python-backend)\s+(?:-\S+\s+)*\S*knowledge_withdraw\b"
+    r"|\b(?:python[\d.]*|py|" + _BACKEND_PROGRAM_RE + r")\s+(?:-\S+\s+)*\S*knowledge_withdraw\b"
     r"|\b(?:import|from)\s+\S*knowledge_withdraw\b")
 
 

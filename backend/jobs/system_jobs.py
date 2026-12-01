@@ -21,7 +21,7 @@ from .models import Job, JobSafety
 
 def _py(*args: str) -> str:
     """A script job's command run by the backend program's own Python
-    (``python-backend py ...``, design 2026-10-24-swarmai-usable-by-anyone §3.2): no
+    (``SwarmAI-Agent py ...``, design 2026-10-24-swarmai-usable-by-anyone §3.2): no
     system Python and no source checkout needed."""
     import shlex
     return shlex.join(py_command(*args))

@@ -1,6 +1,6 @@
 """Read an expert sub-agent's own transcript (Claude-format JSONL): the spawn prompt at
 its head, and its final text. Used by the SwarmAI session's SubagentStop hook
-(``runtime_hooks``) and by ``python-backend hook subagent-stop`` (``core.host_hooks``).
+(``runtime_hooks``) and by ``SwarmAI-Agent hook subagent-stop`` (``core.host_hooks``).
 
 ``spawn_evidence`` is what an answer needs before it is recorded (handout-by-file
 design §3.3): the hashes of the sub-agent's whole first message, whether it read a

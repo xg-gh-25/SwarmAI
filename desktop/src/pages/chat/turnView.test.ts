@@ -542,6 +542,10 @@ describe('stepLabel — a Bash step is relabelled only when ALL of it only reads
     // the backend program: its subcommand and the next word say what ran (design §3.2)
     expect(label('"$SWARM_BACKEND_BIN" pipeline-v1 land --project P --run-id run_1')).toMatchObject({ verb: 'run', object: 'pipeline-v1 land' });
     expect(label('/x/runtime/2.4.0/python-backend py /a/b/tool.py --x')).toMatchObject({ verb: 'run', object: 'py tool.py' });
+    // the executable's name since the rename, and in any case with .exe (Windows)
+    expect(label('/x/runtime/active/SwarmAI-Agent py /a/b/tool.py --x')).toMatchObject({ verb: 'run', object: 'py tool.py' });
+    expect(label('C:/x/SwarmAI-Agent.exe pipeline-v1 status --run-id run_1')).toMatchObject({ verb: 'run', object: 'pipeline-v1 status' });
+    expect(label('/x/swarmai-agent cognition find --query q')).toMatchObject({ verb: 'run', object: 'cognition find' });
   });
 });
 

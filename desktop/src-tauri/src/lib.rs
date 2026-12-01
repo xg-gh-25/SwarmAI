@@ -1808,9 +1808,7 @@ fn deployed_backend_exe() -> Option<std::path::PathBuf> {
     if home.is_empty() {
         return None;
     }
-    let legacy = std::path::PathBuf::from(home).join(".swarm-ai").join("daemon")
-        .join(runtime_deploy::exe_name());
-    legacy.is_file().then_some(legacy)
+    runtime_deploy::backend_exe_in(&std::path::PathBuf::from(home).join(".swarm-ai").join("daemon"))
 }
 
 /// Whether the daemon should get this app's bundled backend: its version differs, or
@@ -2004,7 +2002,7 @@ fn auto_install_daemon(app: &tauri::AppHandle) -> Result<(), String> {
     // Step 2: Deploy the bundled backend into the runtime (~/.swarm-ai/runtime/active/,
     // `current` names it). A dev app without a bundled backend uses what dev tooling
     // deployed.
-    if bundle_base.join("python-backend").join(runtime_deploy::exe_name()).exists() {
+    if runtime_deploy::backend_exe_in(&bundle_base.join("python-backend")).is_some() {
         let root = runtime_deploy::runtime_root().map_err(|e| e.to_string())?;
         let version = app.config().version.clone().unwrap_or_default();
         // Unknown (launchctl did not answer) counts as alive: never guess "gone" here
@@ -2698,7 +2696,7 @@ fn spawn_daemon_health_watchdog(
 //
 // Windows/Linux: subprocess (dies with app)
 //   1. Probe existing backend on port → connect
-//   2. Spawn python-backend as child process → wait for health → connect
+//   2. Spawn the backend (SwarmAI-Agent) as child process → wait for health → connect
 //
 // Dev mode: frontend skips this entirely (isDev = true), connects to localhost:8000.
 #[tauri::command]
@@ -2833,11 +2831,11 @@ fn find_backend_binary(app: &tauri::AppHandle) -> Result<std::path::PathBuf, Str
     // a dev layout: the binary next to the app executable
     let exe_path = std::env::current_exe()
         .map_err(|e| format!("Cannot determine exe path: {}", e))?;
-    let adjacent = exe_path.parent().ok_or("Cannot determine exe directory")?
-        .join(runtime_deploy::exe_name());
-    if adjacent.exists() {
+    let exe_dir = exe_path.parent().ok_or("Cannot determine exe directory")?;
+    if let Some(adjacent) = runtime_deploy::backend_exe_in(exe_dir) {
         return Ok(adjacent);
     }
+    let adjacent = exe_dir.join(runtime_deploy::exe_name());
     Err(format!(
         "Backend '{}' not found: the app carries none, nothing is deployed under the \
          runtime ({:?}), and none is next to the app ({:?}).",

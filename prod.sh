@@ -186,7 +186,7 @@ cmd_build() {
 
     echo ""
     _ok "Build complete in $(_build_time $start)"
-    _ok "Binary: $BACKEND_BINARY ($(du -h "$BACKEND_BINARY" | cut -f1))"
+    _ok "Binary: $(_backend_binary) ($(du -h "$(_backend_binary)" | cut -f1))"
 
     # Restart daemon to pick up new binary.
     # Deploy-first pattern: rsync already completed above, so KeepAlive is SAFE
@@ -335,7 +335,7 @@ cmd_release() {
     # path CI uses (design 2026-10-24-swarmai-usable-by-anyone §3.1 — no post-build
     # injection). Check it is there instead of putting it there.
     local app_bundle="$DESKTOP_DIR/src-tauri/target/release/bundle/macos/SwarmAI.app"
-    if [ -x "${app_bundle}/Contents/Resources/python-backend/python-backend" ]; then
+    if _swarm_backend_exe "${app_bundle}/Contents/Resources/python-backend" >/dev/null; then
         _ok "Backend bundled in the .app ($(du -sh "${app_bundle}/Contents/Resources/python-backend" | cut -f1))"
     else
         _err "The built .app has no Contents/Resources/python-backend — aborting release"; return 1
@@ -467,7 +467,7 @@ cmd_release() {
     echo "  Version:    ${version}"
     echo "  Commit:     $(cd "$PROJECT_ROOT" && git rev-parse --short HEAD)"
     echo "  Built in:   $(_build_time $start)"
-    echo "  Binary:     $(du -h "$BACKEND_BINARY" | cut -f1)"
+    echo "  Binary:     $(du -h "$(_backend_binary)" | cut -f1)"
     if [ -n "$dmg" ]; then
         echo "  DMG:        $(du -h "$dmg" | cut -f1)"
     fi
@@ -696,10 +696,10 @@ cmd_verify() {
     echo ""
     _log "Running post-build verification..."
 
-    local target="${1:-$BACKEND_BINARY}"
+    local target="${1:-$(_backend_binary)}"
     if [ ! -f "$target" ]; then
         # Fallback to daemon binary
-        target="$DAEMON_BINARY"
+        target="$(_daemon_binary)"
     fi
     if [ ! -f "$target" ]; then
         _err "No binary found. Run ./prod.sh build first."
@@ -718,17 +718,19 @@ cmd_status() {
     echo ""
 
     # Backend binary (PyInstaller bundle)
-    if [ -f "$BACKEND_BINARY" ]; then
-        local age=$(( ($(date +%s) - $(stat -f %m "$BACKEND_BINARY")) / 3600 ))
-        _ok "Backend binary: $(du -h "$BACKEND_BINARY" | cut -f1), ${age}h old"
+    local backend_binary daemon_binary
+    backend_binary="$(_backend_binary)"; daemon_binary="$(_daemon_binary)"
+    if [ -f "$backend_binary" ]; then
+        local age=$(( ($(date +%s) - $(stat -f %m "$backend_binary")) / 3600 ))
+        _ok "Backend binary: $(du -h "$backend_binary" | cut -f1), ${age}h old"
     else
         _err "Backend binary: not built"
     fi
 
     # Daemon binary
-    if [ -f "$DAEMON_BINARY" ]; then
-        local age=$(( ($(date +%s) - $(stat -f %m "$DAEMON_BINARY")) / 3600 ))
-        _ok "Daemon binary:  $(du -h "$DAEMON_BINARY" | cut -f1), ${age}h old"
+    if [ -f "$daemon_binary" ]; then
+        local age=$(( ($(date +%s) - $(stat -f %m "$daemon_binary")) / 3600 ))
+        _ok "Daemon binary:  $(du -h "$daemon_binary" | cut -f1), ${age}h old"
         _check_daemon_version || true
     else
         _err "Daemon binary:  not deployed"

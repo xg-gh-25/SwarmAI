@@ -1,4 +1,4 @@
-"""``python-backend api``: a skill's or job's call to the local daemon's HTTP API.
+"""``SwarmAI-Agent api``: a skill's or job's call to the local daemon's HTTP API.
 
 Usage::
 
@@ -38,7 +38,7 @@ DEFAULT_PORT = 18321
 TIMEOUT_S = 120  # hang guard: no daemon route takes minutes to answer
 
 USAGE = (
-    "usage: python-backend api <METHOD> <path> [--json '<json>' | --json-file <file|->] "
+    "usage: SwarmAI-Agent api <METHOD> <path> [--json '<json>' | --json-file <file|->] "
     "[--query k=v ...]\n"
     "  METHOD: GET POST PUT PATCH DELETE; path: /api/... or /health (no scheme or host)\n"
 )

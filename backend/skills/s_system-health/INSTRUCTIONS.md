@@ -156,7 +156,8 @@ Add the following to the psutil collection script above, **after the ORPHAN_CHEC
 # === BACKEND API (dynamic port discovery) ===
 def find_swarmai_backend_port():
     """Find SwarmAI backend port via process name + listening socket.
-    1. 'python-backend*' process = production binary (daemon or subprocess)
+    1. 'SwarmAI-Agent*' process = production binary (daemon or subprocess); an older
+       build's binary is named 'python-backend*'
     2. 'main.py --port' in backend dir = dev.sh mode
     3. Return first TCP LISTEN port on the matched process
     """
@@ -165,7 +166,7 @@ def find_swarmai_backend_port():
             info = p.info
             name = info["name"] or ""
             cmd = " ".join(info["cmdline"] or [])
-            is_production = name.startswith("python-backend")
+            is_production = name.lower().startswith(("swarmai-agent", "python-backend"))
             is_dev = ("main.py" in cmd and "--port" in cmd and "backend" in cmd)
             if is_production or is_dev:
                 for c in p.net_connections(kind="tcp"):
@@ -351,7 +352,7 @@ Apply these thresholds to determine status and generate suggestions:
 3. Never use `ps`, `pgrep`, `top` — they are blocked by Claude SDK sandbox
 
 **What to show:**
-- Backend process (python-backend binary or main.py in dev)
+- Backend process (SwarmAI-Agent binary, python-backend in an older build, or main.py in dev)
 - Each Claude CLI subprocess with session state (COLD/STREAMING/IDLE/WAITING_INPUT/DEAD)
 - Each MCP server process with name
 - Total SwarmAI RSS footprint

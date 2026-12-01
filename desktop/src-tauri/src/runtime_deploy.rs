@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! <root>/                     macOS/Linux ~/.swarm-ai/runtime, Windows %LOCALAPPDATA%\SwarmAI\runtime
-//!   <version>/                python-backend[.exe], _internal/, resources/, .version, .deployed
+//!   <version>/                SwarmAI-Agent[.exe], _internal/, resources/, .version, .deployed
 //!   current                   text file: the version the daemon starts
 //!   failed                    text file: the marker of the last build rolled back from
 //! macOS (`FIXED_PATH`, `switch_current`): the daemon always runs one path
@@ -55,7 +55,14 @@
 //! Pointer files, not symlinks: the same on Windows (no symlink privilege needed) and
 //! readable from the launchd wrapper with one `cat`.
 //!
-//! Public: `FIXED_PATH`, `runtime_root`, `exe_name`, `install`, `deploy`, `switch_current`,
+//! The executable is `SwarmAI-Agent` (`exe_name`): macOS lists a bare executable's privacy
+//! grants under its file name. Builds before it named it `python-backend`
+//! (`legacy_exe_name`), and such a copy can still be in any dir here (an install not yet
+//! updated, the `previous/` a rollback swaps back): every reader goes through
+//! `backend_exe_in` / `has_backend`, which accept both. New copies carry only the new name.
+//!
+//! Public: `FIXED_PATH`, `runtime_root`, `exe_name`, `legacy_exe_name`, `backend_exe_in`,
+//! `install`, `deploy`, `switch_current`,
 //! `switch_pointer`, `migrate_to_active`, `rollback`, `drop_current`, `current_version`,
 //! `current_exe`, `bundled_build_differs`, `bundle_needs_deploy`, `bundle_failed_before`,
 //! `clear_failed`, `RuntimeError`.
@@ -94,8 +101,24 @@ impl From<std::io::Error> for RuntimeError {
 
 type Result<T> = std::result::Result<T, RuntimeError>;
 
+/// The backend executable's file name. Never `swarmai` in any case: the person-key claim
+/// (`backend/core/caller_claim.py`) treats that name as the app.
 pub fn exe_name() -> &'static str {
+    if cfg!(windows) { "SwarmAI-Agent.exe" } else { "SwarmAI-Agent" }
+}
+
+/// The name builds before the rename gave the executable; only ever read.
+pub fn legacy_exe_name() -> &'static str {
     if cfg!(windows) { "python-backend.exe" } else { "python-backend" }
+}
+
+/// The backend executable in `dir`: `exe_name()`, else `legacy_exe_name()`, else None.
+pub fn backend_exe_in(dir: &Path) -> Option<PathBuf> {
+    [exe_name(), legacy_exe_name()].iter().map(|n| dir.join(n)).find(|p| p.is_file())
+}
+
+fn has_backend(dir: &Path) -> bool {
+    backend_exe_in(dir).is_some()
 }
 
 /// The runtime root for this user (see the module docs).
@@ -179,7 +202,7 @@ fn remove_path(p: &Path) -> Result<()> {
     }
 }
 
-/// `(manifest sha256, [(path under python-backend/, sha256)])`, or None for a build
+/// `(manifest sha256, [(path under the python-backend/ resource dir, sha256)])`, or None for a build
 /// without a manifest (a local dev build): then only the executable is required.
 fn manifest(resource_dir: &Path) -> Result<Option<(String, Vec<(String, String)>)>> {
     let path = resource_dir.join("install-manifest.json");
@@ -214,11 +237,11 @@ fn previous_version(root: &Path) -> Option<String> {
 /// `<version>/`.
 fn version_dir(root: &Path, version: &str) -> PathBuf {
     let active = root.join(ACTIVE);
-    if active.join(exe_name()).is_file() && current_version(root).as_deref() == Some(version) {
+    if has_backend(&active) && current_version(root).as_deref() == Some(version) {
         return active;
     }
     let prev = root.join(PREVIOUS);
-    if prev.join(exe_name()).is_file() && previous_version(root).as_deref() == Some(version) {
+    if has_backend(&prev) && previous_version(root).as_deref() == Some(version) {
         return prev;
     }
     root.join(version)
@@ -248,7 +271,7 @@ pub fn deploy(resource_dir: &Path, root: &Path, version: &str) -> Result<PathBuf
         return Err(RuntimeError(format!("invalid version {:?}", version)));
     }
     let src = resource_dir.join("python-backend");
-    if !src.join(exe_name()).is_file() {
+    if !has_backend(&src) {
         return Err(RuntimeError(format!("the installer has no backend: {} missing",
                                         src.join(exe_name()).display())));
     }
@@ -258,7 +281,7 @@ pub fn deploy(resource_dir: &Path, root: &Path, version: &str) -> Result<PathBuf
         None => "no-manifest".to_string(),
     };
     let existing = version_dir(root, version);
-    if man.is_some() && existing.join(exe_name()).is_file()
+    if man.is_some() && has_backend(&existing)
         && fs::read_to_string(existing.join(".deployed")).map(|m| m.trim() == marker).unwrap_or(false)
     {
         return Ok(existing);      // this exact build is already deployed
@@ -299,7 +322,9 @@ pub fn deploy(resource_dir: &Path, root: &Path, version: &str) -> Result<PathBuf
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(staging.join(exe_name()), fs::Permissions::from_mode(0o755))?;
+        if let Some(exe) = backend_exe_in(&staging) {
+            fs::set_permissions(exe, fs::Permissions::from_mode(0o755))?;
+        }
     }
     fs::write(staging.join(".version"), format!("{} release", version))?;
     fs::write(staging.join(".deployed"), &marker)?;
@@ -309,7 +334,7 @@ pub fn deploy(resource_dir: &Path, root: &Path, version: &str) -> Result<PathBuf
     // copy: a broken dir or a dev build is replaced as before, so it never displaces the
     // real `previous`. With the slots the running copy is in active/ and
     // `switch_current` keeps it.
-    let keep = (!root.join(ACTIVE).is_dir() && man.is_some() && dest.join(exe_name()).is_file()
+    let keep = (!root.join(ACTIVE).is_dir() && man.is_some() && has_backend(&dest)
                 && current_version(root).as_deref() == Some(version))
         .then(|| format!("{}.app-prev", version));
     if let Some(k) = &keep {
@@ -414,15 +439,12 @@ pub fn current_version(root: &Path) -> Option<String> {
 }
 
 /// The executable the daemon starts: `active/<exe>` when the slot holds one, else
-/// `<current>/<exe>` (the version layout, or an install not yet moved into the slots).
-/// The launchd wrapper and `utils/runtime_paths.py` follow the same order.
+/// `<current>/<exe>` (the version layout, or an install not yet moved into the slots);
+/// `<exe>` either name (`backend_exe_in`). The launchd wrapper and
+/// `utils/runtime_paths.py` follow the same order.
 pub fn current_exe(root: &Path) -> Option<PathBuf> {
-    let active = root.join(ACTIVE).join(exe_name());
-    if active.is_file() {
-        return Some(active);
-    }
-    let exe = root.join(current_version(root)?).join(exe_name());
-    exe.is_file().then_some(exe)
+    backend_exe_in(&root.join(ACTIVE))
+        .or_else(|| backend_exe_in(&root.join(current_version(root)?)))
 }
 
 /// Remove every dir but `keep`: other versions and dev tooling's `active.prev` (dirs
@@ -519,7 +541,7 @@ pub fn migrate_to_active(root: &Path) -> Result<bool> {
     if prev.is_file() {
         let name = read_pointer(&prev)
             .filter(|p| current_version(root).as_deref() != Some(p.as_str()))
-            .filter(|p| root.join(p).join(exe_name()).is_file());
+            .filter(|p| has_backend(&root.join(p)));
         fs::remove_file(&prev)?;
         if let Some(p) = name {
             let src = root.join(&p);
@@ -535,7 +557,7 @@ pub fn migrate_to_active(root: &Path) -> Result<bool> {
     if !root.join(ACTIVE).is_dir() {
         if let Some(cur) = current_version(root) {
             let src = root.join(&cur);
-            if src.join(exe_name()).is_file() {
+            if has_backend(&src) {
                 fs::rename(&src, root.join(ACTIVE))?;
                 moved = true;
             }
@@ -555,8 +577,8 @@ pub fn switch_current(root: &Path, version: &str) -> Result<()> {
     migrate_to_active(root)?;
     let staged = root.join(version);
     let old = current_version(root);
-    if staged.join(exe_name()).is_file() {
-        let running_ok = root.join(ACTIVE).join(exe_name()).is_file();
+    if has_backend(&staged) {
+        let running_ok = has_backend(&root.join(ACTIVE));
         let same = old.as_deref() == Some(version);
         let manifest_build = fs::read_to_string(staged.join(".deployed"))
             .map(|m| m.trim().starts_with("manifest ")).unwrap_or(false);
@@ -564,10 +586,10 @@ pub fn switch_current(root: &Path, version: &str) -> Result<()> {
         // is replaced: it never displaces the real `previous/`
         let name = if same { format!("{}.app-prev", version) } else { active_name(root) };
         install_slot(root, &staged, (running_ok && (!same || manifest_build)).then_some(name.as_str()))?;
-    } else if old.as_deref() == Some(version) && root.join(ACTIVE).join(exe_name()).is_file() {
+    } else if old.as_deref() == Some(version) && has_backend(&root.join(ACTIVE)) {
         // already running this copy
     } else if previous_version(root).as_deref() == Some(version)
-        && root.join(PREVIOUS).join(exe_name()).is_file()
+        && has_backend(&root.join(PREVIOUS))
     {
         swap_slots(root, &active_name(root))?;
     } else {
@@ -580,7 +602,7 @@ pub fn switch_current(root: &Path, version: &str) -> Result<()> {
 /// The version layout (Windows, Linux): point `current` at `version` (already
 /// deployed), keep the old one as `previous`, and remove every other version dir.
 pub fn switch_pointer(root: &Path, version: &str) -> Result<()> {
-    if !valid_version(version) || !root.join(version).join(exe_name()).is_file() {
+    if !valid_version(version) || !has_backend(&root.join(version)) {
         return Err(RuntimeError(format!("{} is not deployed", version)));
     }
     let old = current_version(root);
@@ -601,7 +623,7 @@ pub fn rollback(root: &Path) -> Result<String> {
         .ok_or_else(|| RuntimeError("no previous runtime to roll back to".into()))?;
     let slots = root.join(PREVIOUS).is_dir() || root.join(ACTIVE).is_dir();
     let prev_dir = if slots { root.join(PREVIOUS) } else { root.join(&prev) };
-    if !prev_dir.join(exe_name()).is_file() {
+    if !has_backend(&prev_dir) {
         return Err(RuntimeError(format!("previous runtime {} is gone", prev)));
     }
     let cur = current_version(root);
@@ -647,15 +669,22 @@ mod tests {
     }
 
     fn bundle(dir: &Path, body: &[u8], with_manifest: bool) {
+        bundle_as(dir, body, with_manifest, exe_name());
+    }
+
+    /// An installer's resource dir whose backend executable is named `exe` (a build from
+    /// before the rename: `legacy_exe_name()`). The resource dir keeps its name.
+    fn bundle_as(dir: &Path, body: &[u8], with_manifest: bool, exe: &str) {
         let be = dir.join("python-backend");
+        let _ = fs::remove_dir_all(&be);
         fs::create_dir_all(be.join("_internal")).unwrap();
-        fs::write(be.join(exe_name()), body).unwrap();
+        fs::write(be.join(exe), body).unwrap();
         fs::write(be.join("_internal").join("lib.so"), b"lib").unwrap();
         fs::write(dir.join("seed.db"), b"seed").unwrap();
         if with_manifest {
             let files = serde_json::json!({"files": [
-                {"path": format!("python-backend/{}", exe_name()),
-                 "sha256": sha256_file(&be.join(exe_name())).unwrap()},
+                {"path": format!("python-backend/{}", exe),
+                 "sha256": sha256_file(&be.join(exe)).unwrap()},
                 {"path": "python-backend/_internal/lib.so",
                  "sha256": sha256_file(&be.join("_internal/lib.so")).unwrap()},
                 {"path": "seed.db", "sha256": sha256_file(&dir.join("seed.db")).unwrap()}]});
@@ -1055,6 +1084,86 @@ mod tests {
         assert_eq!(rollback(&root).unwrap(), "1.0.0");
         assert_eq!(current_exe(&root).unwrap(), root.join("1.0.0").join(exe_name()));
         assert!(!root.join("active").exists() && root.join("previous").is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // ── the executable's name: SwarmAI-Agent, a copy named python-backend still runs ──
+
+    #[test]
+    fn the_executable_is_swarmai_agent_and_never_the_app_name() {
+        assert_eq!(exe_name().trim_end_matches(".exe"), "SwarmAI-Agent");
+        assert_eq!(legacy_exe_name().trim_end_matches(".exe"), "python-backend");
+        // caller_claim normalises a name (lower case, no .exe, no - _ or space) and treats
+        // `swarmai` as the app
+        let norm: String = exe_name().to_ascii_lowercase().trim_end_matches(".exe")
+            .chars().filter(|c| !matches!(c, '-' | '_' | ' ')).collect();
+        assert_ne!(norm, "swarmai");
+    }
+
+    #[test]
+    fn backend_exe_in_finds_either_name_and_prefers_the_new_one() {
+        let d = tmp("names");
+        assert!(backend_exe_in(&d).is_none());
+        fs::write(d.join(legacy_exe_name()), b"old").unwrap();
+        assert_eq!(backend_exe_in(&d).unwrap(), d.join(legacy_exe_name()));
+        fs::write(d.join(exe_name()), b"new").unwrap();
+        assert_eq!(backend_exe_in(&d).unwrap(), d.join(exe_name()));
+        fs::create_dir_all(d.join("dir")).unwrap();
+        fs::create_dir_all(d.join("dir").join(exe_name())).unwrap();   // a dir is no executable
+        assert!(backend_exe_in(&d.join("dir")).is_none());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn rollback_to_a_previous_slot_holding_python_backend_starts() {
+        let base = tmp("legacy-slots");
+        let (res, root) = (base.join("res"), base.join("runtime"));
+        let (active, prev) = (root.join("active"), root.join("previous"));
+        // today's release: its runtime holds python-backend
+        bundle_as(&res, b"v1", true, legacy_exe_name());
+        assert_eq!(install(&res, &root, "1.0.0", true).unwrap(), active.join(legacy_exe_name()));
+        assert!(!bundle_needs_deploy(&res, &root, "1.0.0"));        // the old build is found
+        // the update that renames it
+        bundle(&res, b"v2", true);
+        assert!(bundle_needs_deploy(&res, &root, "2.0.0"));
+        assert_eq!(install(&res, &root, "2.0.0", true).unwrap(), active.join(exe_name()));
+        assert!(!active.join(legacy_exe_name()).exists());
+        assert_eq!(fs::read(prev.join(legacy_exe_name())).unwrap(), b"v1");
+        // the new build fails: rollback swaps the old copy back, and it starts
+        assert_eq!(rollback(&root).unwrap(), "1.0.0");
+        assert_eq!(current_exe(&root).unwrap(), active.join(legacy_exe_name()));
+        assert_eq!(fs::read(prev.join(exe_name())).unwrap(), b"v2");
+        // switching forward again swaps the slots back
+        switch_current(&root, "2.0.0").unwrap();
+        assert_eq!(current_exe(&root).unwrap(), active.join(exe_name()));
+        let _ = fs::remove_dir_all(&base);
+
+        // an install from before the fixed path and the rename: runtime/<v>/python-backend
+        let base = tmp("legacy-migrate");
+        let (res, root) = (base.join("res"), base.join("runtime"));
+        bundle_as(&res, b"v1", true, legacy_exe_name());
+        deploy(&res, &root, "1.0.0").unwrap();
+        switch_pointer(&root, "1.0.0").unwrap();
+        assert_eq!(current_exe(&root).unwrap(), root.join("1.0.0").join(legacy_exe_name()));
+        assert!(migrate_to_active(&root).unwrap());
+        assert_eq!(current_exe(&root).unwrap(), root.join("active").join(legacy_exe_name()));
+        bundle(&res, b"v2", true);
+        install(&res, &root, "2.0.0", true).unwrap();
+        assert_eq!(current_exe(&root).unwrap(), root.join("active").join(exe_name()));
+        assert_eq!(previous_version(&root).as_deref(), Some("1.0.0"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_version_layout_starts_and_rolls_back_to_python_backend() {
+        let base = tmp("legacy-pointer");
+        let (res, root) = (base.join("res"), base.join("runtime"));
+        bundle_as(&res, b"v1", true, legacy_exe_name());
+        install(&res, &root, "1.0.0", false).unwrap();
+        bundle(&res, b"v2", true);
+        assert_eq!(install(&res, &root, "2.0.0", false).unwrap(), root.join("2.0.0").join(exe_name()));
+        assert_eq!(rollback(&root).unwrap(), "1.0.0");
+        assert_eq!(current_exe(&root).unwrap(), root.join("1.0.0").join(legacy_exe_name()));
         let _ = fs::remove_dir_all(&base);
     }
 
