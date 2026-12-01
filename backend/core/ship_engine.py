@@ -1200,16 +1200,22 @@ def set_ci_command(caller: Caller, repo_hint: "str | Path", command: Optional[st
 
 def status(repo_hint: "str | Path") -> dict:
     """The grant, the person's CI reader command, whether the scan programs can start here
-    (``scanners``, cached), the last pass's facts and the landings above origin (read
-    only)."""
+    (``scanners``, cached), the last pass's facts and the landings above origin that the
+    local branch still holds (read only)."""
     real, branch = bound_for(repo_hint)
     led = ship_ledger.load(real)
+    # only the branch's own work waits to ship: a landing whose commits left the branch
+    # (history rewritten by a reset or rebase) stays in the ledger, as the reflog does,
+    # but is not shown as waiting (floor 4 never ships it either)
+    tip = _local_tip(real, branch)
+    mine = [lg for lg in led.get("landings") or ()
+            if lg.get("branch") == branch and not lg.get("on_remote")]
+    held = ship_ledger._contained(real, [lg.get("new") or "" for lg in mine], tip) if tip else set()
     rows = [{"id": lg["id"], "owner": lg.get("owner"), "state": lg.get("state"),
              "hold": lg.get("hold"), "at": lg.get("at"), "new": lg.get("new"),
              "commits": len(lg.get("shas") or ()), "fix_for": lg.get("fix_for") or [],
              "counts": lg.get("counts") or {}}
-            for lg in led.get("landings") or ()
-            if lg.get("branch") == branch and not lg.get("on_remote")]
+            for lg in mine if lg.get("new") in held]
     return {"repo": str(real), "branch": branch, "ship": ship_policy.ship_grant(real),
             "ci_command": ship_policy.ci_command(real), "scanners": scanners(real, branch),
             "last_pass": (led.get("ship") or {}).get(branch), "unshipped": rows}

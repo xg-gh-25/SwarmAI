@@ -899,3 +899,18 @@ def test_swapping_one_suppression_for_a_copy_of_a_confirmed_one_is_held(repo):
     b = _land(repo, "b", files={"a.txt": "head\np\nx  # allow-me\nq\np\nx  # allow-me\n"})
     assert _pass(repo)["pushed"] is None
     assert _landing(repo, b)["hold"]["by"] == "ship_change"
+
+
+def test_status_lists_only_landings_the_branch_still_holds(repo):
+    """A landing whose commits left the branch (its history was rewritten: reset, rebase)
+    is in the reflog, so the ledger keeps it, but it is no longer the branch's work: status
+    does not count it as waiting to ship, so the person is never shown ghost landings."""
+    gone = _land(repo, "gone")
+    _g(repo, "reset", "-q", "--hard", "HEAD~1")         # rewrites the branch below the landing
+    kept = _land(repo, "kept")
+    ship_ledger.refresh(repo, "main")
+    news = {lg["new"] for lg in ship_ledger.load(repo)["landings"]}
+    assert gone in news and kept in news                # the ledger keeps both
+    rows = ship_engine.status(repo)["unshipped"]
+    assert [r["new"] for r in rows] == [kept]
+
