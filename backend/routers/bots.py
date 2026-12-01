@@ -119,7 +119,7 @@ def _bot_or_404(bot_id: str) -> str:
 
 
 def _card(bot_id: str) -> dict:
-    from core.bots import ledger, runtime, store
+    from core.bots import drafts, ledger, runtime, store
     from core.bots.definition import load_bot
     from core.bots.runner import bot_status
     ws = _workspace()
@@ -134,7 +134,9 @@ def _card(bot_id: str) -> dict:
             # where it runs and what its home cannot meet (core/bots/runtime); None while
             # another place has not been checked yet
             "home": home.to_dict() if home is not None else None,
-            "delegate": {k: list(v) for k, v in defn.delegate.items()}}
+            "delegate": {k: list(v) for k, v in defn.delegate.items()},
+            # made from a template or in chat, not enabled yet (core/bots/drafts)
+            "draft": drafts.is_draft(ws, bot_id)}
 
 
 def _to_check(bot_id: str) -> Optional[tuple]:
@@ -294,6 +296,26 @@ async def list_inputs_route() -> dict:
     return await _nav(input_map, rows, await _nav(_inputs_in_use))
 
 
+@router.get("/templates")
+async def list_templates_route() -> list[dict]:
+    """The templates a Bot can be added from (``core.bots.drafts.list_templates``)."""
+    from core.bots.drafts import list_templates
+    return await _nav(list_templates, _workspace())
+
+
+@router.post("/templates/{template_id}")
+async def add_from_template_route(template_id: str, request: Request) -> dict:
+    """The person adds a Bot from a template: its files are copied and it is a draft
+    (``drafts.add_from_template``); nothing protected is written, nothing runs."""
+    _the_person(request, "adding a Bot")
+    from core.bots import drafts
+    try:
+        bot_id = await _nav(drafts.add_from_template, _workspace(), template_id)
+    except drafts.DraftError as exc:
+        raise HTTPException(status_code=422, detail={"code": "not_added", "message": str(exc)})
+    return {"id": bot_id}
+
+
 @router.get("/brain-visibility")
 async def get_brain_visibility() -> dict:
     from core.bots import store
@@ -409,6 +431,35 @@ async def add_input_route(bot_id: str, kind: str, request: Request) -> dict:
     except store.AcceptError as exc:
         raise HTTPException(status_code=422, detail={"code": "not_added", "message": str(exc)})
     return {"inputs": record.get("inputs") or []}
+
+
+@router.get("/{bot_id}/draft")
+async def get_draft(bot_id: str) -> dict:
+    """What a draft's enable form shows, all of it (``drafts.draft_view``). Read only."""
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import drafts
+    return await _nav(drafts.draft_view, _workspace(), bot_id)
+
+
+class EnableIn(BaseModel):
+    policy: dict
+    goal: str
+    sop_sha: str
+    scripts: dict[str, str] = {}
+
+
+@router.post("/{bot_id}/enable")
+async def enable_route(bot_id: str, body: EnableIn, request: Request) -> dict:
+    """The person enables a draft (``drafts.enable``): policy, goal and acceptance in one
+    go, each recorded with its hash; any step failing leaves it a draft."""
+    _the_person(request, "enabling a Bot")
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import drafts
+    try:
+        return await _nav(drafts.enable, _workspace(), bot_id, body.policy, body.goal,
+                          body.sop_sha, body.scripts)
+    except drafts.DraftError as exc:
+        raise HTTPException(status_code=422, detail={"code": "not_enabled", "message": str(exc)})
 
 
 @router.post("/{bot_id}/records/confirm")

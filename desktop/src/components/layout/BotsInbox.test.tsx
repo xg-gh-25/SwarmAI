@@ -88,7 +88,7 @@ describe('the Inbox is the Inbox Bot’s Work tab', () => {
     renderBots();
     const page = await screen.findByTestId('bot-page-inbox');
     const items = within(screen.getByRole('navigation')).getAllByRole('button').map((b) => b.getAttribute('data-testid'));
-    expect(items).toEqual(['bots-item-inbox', 'bots-item-mail-bot', 'bots-item-inputs']);
+    expect(items).toEqual(['bots-item-inbox', 'bots-item-mail-bot', 'bots-item-add', 'bots-item-inputs']);
     const work = within(page).getByTestId('bot-panel-work');
     expect(within(work).getByTestId('bot-waiting').textContent).toContain('Acme asks for a discount');
     const box = within(work).getByTestId('inbox-overlay');
@@ -190,7 +190,7 @@ describe('the Inputs page (design 2026-12-01-bots-entry §3)', () => {
     renderBots();
     await screen.findByTestId('bot-page-inbox');
     const items = within(screen.getByRole('navigation')).getAllByRole('button').map((b) => b.getAttribute('data-testid'));
-    expect(items).toEqual(['bots-item-inbox', 'bots-item-mail-bot', 'bots-item-inputs']);
+    expect(items).toEqual(['bots-item-inbox', 'bots-item-mail-bot', 'bots-item-add', 'bots-item-inputs']);
     fireEvent.click(screen.getByTestId('bots-item-inputs'));
     const pane = await screen.findByTestId('bots-inputs');
     expect(within(pane).queryByTestId('inbox-channels-back')).toBeNull();

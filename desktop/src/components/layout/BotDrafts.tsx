@@ -1,0 +1,212 @@
+/**
+ * BotDrafts — adding a Bot from a template and enabling a draft, in the Bots overlay
+ * (design docs/design/2026-12-01-bots-entry.md §4, §4A.3).
+ *
+ * - `BotTemplatesPane`: the left list's "＋ Add a Bot": each shipped template with what it
+ *   does, its inputs (ready on this machine or not), its measures, whether it is added,
+ *   and where its proposed policy allows more than the strictest. Add copies the template
+ *   (POST /bots/templates/{id}): the Bot is a draft, nothing runs.
+ * - `BotDraftPage`: a draft's page is its enable form, no tabs, everything shown whole (GET
+ *   /bots/{id}/draft): the goal to type in your words, the inputs and triggers, the policy
+ *   (each line looser than the strictest marked, editable as JSON), the SOP and every
+ *   measure script. Enable sends the form's policy and goal with the hashes of the SOP and
+ *   scripts shown; the backend refuses when a file changed since. A draft with problems
+ *   lists them and offers no Enable.
+ *
+ * @exports BotTemplatesPane, BotDraftPage
+ */
+import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { AxiosError } from 'axios';
+import { overlayQuery, invalidateOverlay } from './overlayQueries';
+import { OverlayError, OverlayLoading } from './OverlayState';
+import { SectionLabel, StatusBadge, Hint } from '../overlay';
+import { classifyLoadError, parseApiError } from '../../services/api';
+import { botsService, type BotCard } from '../../services/bots';
+
+const muted = 'text-[var(--color-text-muted)]';
+const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto';
+
+function errorText(e: unknown): string {
+  const axiosLike = (e as { isAxiosError?: boolean })?.isAxiosError;
+  return axiosLike ? parseApiError(e as AxiosError).message : String((e as Error)?.message ?? e);
+}
+
+export function BotTemplatesPane({ onAdded }: { onAdded: (id: string) => void }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const q = useQuery(overlayQuery.botTemplates());
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const add = async (id: string) => {
+    setBusy(id);
+    setError(null);
+    try {
+      const made = await botsService.addFromTemplate(id);
+      await invalidateOverlay(qc, 'bots');
+      onAdded(made);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (q.isError && !q.data) {
+    return <div className="px-6 py-5"><OverlayError testid="bots-templates-error" message={classifyLoadError(q.error, 'bots')}
+      onRetry={() => { void q.refetch(); }} /></div>;
+  }
+  if (!q.data) return <OverlayLoading />;
+  return (
+    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5" data-testid="bots-templates">
+      <div className="flex flex-col gap-4 max-w-3xl">
+        <SectionLabel>{t('ui.BotDrafts.templatesTitle')}</SectionLabel>
+        <Hint>{t('ui.BotDrafts.templatesHint')}</Hint>
+        {error && <div className="text-small text-[var(--color-status-error)]" role="alert">{error}</div>}
+        {q.data.map((tpl) => (
+          <section key={tpl.id} className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] p-4" data-testid={`bot-template-${tpl.id}`}>
+            <div className="flex items-center gap-3">
+              <span className="text-heading font-semibold flex-1 min-w-0 truncate">{tpl.name}</span>
+              {tpl.added ? <StatusBadge tone="neutral">{t('ui.BotDrafts.added')}</StatusBadge> : (
+                <button type="button" className="btn-sm btn-primary" disabled={busy !== null} data-testid={`bot-template-add-${tpl.id}`}
+                  onClick={() => { void add(tpl.id); }}>{t('ui.BotDrafts.add')}</button>
+              )}
+            </div>
+            <p className="text-body">{tpl.keeps}</p>
+            <div className="flex flex-wrap items-center gap-2 text-small">
+              {tpl.inputs.map((i) => (
+                <span key={i.kind} data-testid={`bot-template-input-${i.kind}`} data-ready={i.ready ? 'true' : 'false'}
+                  className={i.ready ? 'text-[var(--color-status-success)]' : 'text-[var(--color-status-error)]'}>
+                  {t(`ui.BotsOverlay.input_${i.kind}`, { defaultValue: i.kind })} {i.ready ? '✓' : t('ui.BotDrafts.notConnected')}
+                </span>
+              ))}
+              {tpl.measures.length > 0 && <span className={muted}>{t('ui.BotDrafts.measures', { measures: tpl.measures.join(', ') })}</span>}
+            </div>
+            {tpl.loosened.length > 0 && (
+              <p className={`text-small ${muted}`}>{t('ui.BotDrafts.looserThanStrictest', { lines: tpl.loosened.join(' · ') })}</p>
+            )}
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function BotDraftPage({ bot }: { bot: BotCard }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const q = useQuery(overlayQuery.botDraft(bot.id));
+  const [goal, setGoal] = useState('');
+  const [policyText, setPolicyText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const view = q.data;
+  const storedPolicy = view?.proposed_policy ? JSON.stringify(view.proposed_policy, null, 2) : '';
+  const said = typeof view?.draft?.goal_said === 'string' ? view.draft.goal_said : '';
+  useEffect(() => { setPolicyText(storedPolicy); }, [bot.id, storedPolicy]);
+  useEffect(() => { setGoal(said); }, [bot.id, said]);
+
+  if (q.isError && !view) {
+    return <div className="px-6 py-5"><OverlayError testid="bot-draft-error" message={classifyLoadError(q.error, 'bot')}
+      onRetry={() => { void q.refetch(); }} /></div>;
+  }
+  if (!view) return <OverlayLoading />;
+
+  const enable = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      let policy: unknown;
+      try {
+        policy = JSON.parse(policyText);
+      } catch {
+        throw new Error(t('ui.BotsOverlay.policyNotJson'));
+      }
+      await botsService.enable(bot.id, {
+        policy, goal, sop_sha: view.sop.sha ?? '',
+        scripts: Object.fromEntries(view.scripts.map((s) => [s.measure, s.sha ?? ''])),
+      });
+      await invalidateOverlay(qc, 'bots');
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // the table shows the policy being edited (the text below), not only the proposal; the
+  // looser-than-strictest lines are the proposal's (the backend's), said so once edited
+  let edited: { act?: Record<string, string> } | null = null;
+  try {
+    edited = JSON.parse(policyText) as { act?: Record<string, string> };
+  } catch {
+    edited = null;
+  }
+  const act = edited?.act ?? {};
+  const changedFromProposal = policyText.trim() !== storedPolicy.trim();
+
+  return (
+    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5" data-testid={`bot-draft-${bot.id}`}>
+      <div className="flex flex-col gap-6 max-w-3xl">
+        <header className="flex flex-col gap-1.5">
+          <h3 className="text-title font-semibold truncate">{bot.name}</h3>
+          <div className="flex items-center gap-2"><StatusBadge tone="warning">{t('ui.BotDrafts.draft')}</StatusBadge>
+            <span className="text-body">{t('ui.BotDrafts.draftHint')}</span></div>
+        </header>
+        {error && <div className="text-small text-[var(--color-status-error)]" role="alert" data-testid="bot-draft-enable-error">{error}</div>}
+        {view.problems.length > 0 && (
+          <section className="flex flex-col gap-1" data-testid="bot-draft-problems">
+            <SectionLabel>{t('ui.BotDrafts.problems')}</SectionLabel>
+            {view.problems.map((p) => <span key={p} className="text-small text-[var(--color-status-error)]">{p}</span>)}
+          </section>
+        )}
+        <section className="flex flex-col gap-2">
+          <SectionLabel>{t('ui.BotsOverlay.goal')}</SectionLabel>
+          <Hint>{t('ui.BotDrafts.goalHint')}</Hint>
+          <textarea className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 text-body" rows={2}
+            value={goal} onChange={(e) => setGoal(e.target.value)} aria-label={t('ui.BotsOverlay.goal')} data-testid="bot-draft-goal" />
+        </section>
+        <section className="flex flex-col gap-1" data-testid="bot-draft-inputs">
+          <SectionLabel>{t('ui.BotsOverlay.runtime')}</SectionLabel>
+          <span className="text-small">{t('ui.BotDrafts.inputs', { inputs: view.inputs.map((k) => t(`ui.BotsOverlay.input_${k}`, { defaultValue: k })).join(', ') })}</span>
+          <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.triggers', {
+            triggers: view.triggers.map((x) => (x.kind === 'timer' ? x.value : `${x.value} ↯`)).join(', '),
+          })}</span>
+        </section>
+        <section className="flex flex-col gap-2" data-testid="bot-draft-policy">
+          <SectionLabel>{t('ui.BotsOverlay.policy')}</SectionLabel>
+          <table className="text-small">
+            <tbody>
+              {Object.entries(act).map(([a, mode]) => (
+                <tr key={a} data-testid={`bot-draft-act-${a}`}><td className="font-mono pr-4">{a}</td>
+                  <td>{t(`ui.BotsOverlay.mode_${mode}`, { defaultValue: String(mode) })}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          {edited === null && <span className="text-small text-[var(--color-status-error)]" data-testid="bot-draft-policy-invalid">{t('ui.BotsOverlay.policyNotJson')}</span>}
+          {view.loosened.length > 0 && (
+            <div className="flex flex-col gap-1 rounded-lg p-2" style={{ background: 'color-mix(in srgb, var(--color-status-warning) 10%, transparent)' }}>
+              <span className="text-small font-semibold">{changedFromProposal ? t('ui.BotDrafts.looserProposed') : t('ui.BotDrafts.looser')}</span>
+              {view.loosened.map((l) => <span key={l} className="font-mono text-small" data-testid="bot-draft-loosened">{l}</span>)}
+            </div>
+          )}
+          <textarea className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 font-mono text-small" rows={8}
+            value={policyText} onChange={(e) => setPolicyText(e.target.value)} aria-label={t('ui.BotsOverlay.policy')} data-testid="bot-draft-policy-input" />
+        </section>
+        <section className="flex flex-col gap-2">
+          <SectionLabel>{t('ui.BotsOverlay.sop')}</SectionLabel>
+          <pre className={pre} data-testid="bot-draft-sop">{view.sop.text}</pre>
+          {view.scripts.map((s) => (
+            <div key={s.measure} className="flex flex-col gap-1">
+              <span className="font-mono text-small">{s.measure}</span>
+              <pre className={pre} data-testid={`bot-draft-script-${s.measure}`}>{s.code}</pre>
+            </div>
+          ))}
+        </section>
+        {view.problems.length === 0 && (
+          <button type="button" className="btn-md btn-primary self-start" disabled={busy || !goal.trim() || edited === null}
+            data-testid="bot-draft-enable" onClick={() => { void enable(); }}>{t('ui.BotDrafts.enable')}</button>
+        )}
+      </div>
+    </div>
+  );
+}

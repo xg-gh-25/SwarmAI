@@ -6279,6 +6279,25 @@
       "age_other": "{{count}} 天",
       "close": "关掉"
     },
+    "BotDrafts": {
+      "addBot": "＋ 添加 Bot",
+      "templatesTitle": "从模板添加 Bot",
+      "templatesHint": "添加后是草稿：你看过、点“启用”之前，什么都不会跑。",
+      "added": "已添加",
+      "add": "添加",
+      "notConnected": "没连上",
+      "measures": "指标：{{measures}}",
+      "looserThanStrictest": "比最严默认放宽的地方：{{lines}}",
+      "draft": "草稿",
+      "draftToEnable": "草稿 · 待你启用",
+      "draftHint": "你启用之前什么都不会跑。它会做的事都在下面。",
+      "problems": "有问题，不能启用",
+      "goalHint": "它负责的结果，用你自己的话写。",
+      "inputs": "看：{{inputs}}",
+      "looserProposed": "建议 policy 里比最严默认放宽的地方（你改过 policy）：",
+      "looser": "比最严默认放宽的地方：",
+      "enable": "启用"
+    },
     "BotsOverlay": {
       "empty": "还没有 Bot。Bot 放在工作区的 Bots/<id>/bot.yaml：在聊天里和 Swarm 一起起草一个。",
       "state_idle": "在工作",

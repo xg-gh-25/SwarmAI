@@ -51,6 +51,8 @@ export const FILES = [
   'components/layout/PipelineOverlay.tsx',
   'components/layout/PollinateOverlay.tsx',
   'components/layout/InboxOverlay.tsx',
+  'components/layout/BotsOverlay.tsx',
+  'components/layout/BotDrafts.tsx',
   'components/inbox/parts.tsx',
   'components/inbox/ReplyLane.tsx',
   'components/inbox/AwareLane.tsx',

@@ -6279,6 +6279,25 @@
       "age_other": "{{count}} days",
       "close": "Close"
     },
+    "BotDrafts": {
+      "addBot": "＋ Add a Bot",
+      "templatesTitle": "Add a Bot from a template",
+      "templatesHint": "An added Bot is a draft: nothing runs until you look at it and enable it.",
+      "added": "Added",
+      "add": "Add",
+      "notConnected": "not connected",
+      "measures": "Measures: {{measures}}",
+      "looserThanStrictest": "Allows more than the strictest: {{lines}}",
+      "draft": "Draft",
+      "draftToEnable": "Draft · to enable",
+      "draftHint": "Nothing runs until you enable it. Everything it would do is below.",
+      "problems": "Problems: it cannot be enabled",
+      "goalHint": "The outcome it answers for, in your own words.",
+      "inputs": "Reads: {{inputs}}",
+      "looserProposed": "Looser than the strictest policy, in the proposed policy (you edited it):",
+      "looser": "Looser than the strictest policy:",
+      "enable": "Enable"
+    },
     "BotsOverlay": {
       "empty": "No Bots yet. A Bot lives in Bots/<id>/bot.yaml in your workspace: draft one with Swarm in a chat.",
       "state_idle": "Working",

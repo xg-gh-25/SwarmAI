@@ -176,7 +176,8 @@ def get_policy(bot_id: str) -> Optional[Policy]:
 
 
 #: orders every read-modify-write of a policy.json in this process (the routes run on the
-#: nav pool, a wake's demotion on the bots pool)
+#: nav pool, a wake's demotion on the bots pool); always taken after
+#: ``record_hashes.WRITE_LOCK`` (a draft's enable holds that one throughout)
 _POLICY_LOCK = threading.Lock()
 
 
@@ -196,8 +197,9 @@ def set_policy(bot_id: str, raw: Any) -> Policy:
     """Replace the Bot's policy, keeping its stored ``auto_classes`` (module docstring).
     Raises PolicyError (nothing written), also when *raw* names an auto class that is not
     stored."""
+    from core.bots import record_hashes
     policy = parse_policy(raw)
-    with _POLICY_LOCK:
+    with record_hashes.WRITE_LOCK, _POLICY_LOCK:
         current = get_policy(bot_id)
         stored = current.auto_classes if current is not None else ()
         if set(_class_keys(policy.auto_classes)) - set(_class_keys(stored)):
@@ -212,8 +214,9 @@ def add_auto_class(bot_id: str, entry: Any) -> Policy:
     """Add one approved reply class to the policy (module docstring: only the approve
     route calls this). Raises PolicyError when the entry is not a class or the Bot has no
     policy; adding one already there changes nothing."""
+    from core.bots import record_hashes
     parsed = parse_auto_class(entry)
-    with _POLICY_LOCK:
+    with record_hashes.WRITE_LOCK, _POLICY_LOCK:
         current = get_policy(bot_id)
         if current is None:
             raise PolicyError("the Bot has no policy")
@@ -228,8 +231,9 @@ def add_auto_class(bot_id: str, entry: Any) -> Policy:
 def remove_auto_class(bot_id: str, class_id: str) -> Optional[dict]:
     """Take reply class *class_id* (``ladder.ReplyClass.id``) out of the policy: the
     removed entry, or None when it is not there (nothing written)."""
+    from core.bots import record_hashes
     from core.bots.ladder import ReplyClass
-    with _POLICY_LOCK:
+    with record_hashes.WRITE_LOCK, _POLICY_LOCK:
         current = get_policy(bot_id)
         if current is None:
             return None
@@ -377,14 +381,17 @@ def _write_sop(folder: Path, text: str) -> None:
 
 
 def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
-           proposal_sha: Optional[str] = None, *, inputs: Optional[list[str]] = None) -> dict:
+           proposal_sha: Optional[str] = None, *, inputs: Optional[list[str]] = None,
+           expect: Optional[tuple[str, dict]] = None) -> dict:
     """The person accepts the Bot as it is: its SOP text and the hash of each measure
     script are recorded. With *proposal_id*, the proposed SOP is first written to
     ``Bots/<id>/SOP.md``, only when *proposal_sha* is the hash of the text the page showed.
     The accepted inputs stay the ones accepted before (those the definition still lists):
     an input a session wrote into ``bot.yaml`` is accepted only by ``add_input``, the
     page's own click for it. *inputs*: the inputs to accept, for the product template's
-    seed only (the definition it wrote itself). Raises AcceptError; then nothing is
+    seed only (the definition it wrote itself) and a draft's enable (``core.bots.drafts``).
+    *expect*: ``(sop_sha, {measure: sha})`` the person was shown; anything else on disk
+    is refused right before the record is written. Raises AcceptError; then nothing is
     recorded."""
     defn = load_bot(Path(workspace), bot_id)
     if defn.problems:
@@ -414,6 +421,8 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
         scripts[measure] = sha
     from core.bots.inputs import accepted_inputs
     keep = set(inputs) if inputs is not None else accepted_inputs(get_accepted(bot_id))
+    if expect is not None and (_sha(sop) != expect[0] or scripts != dict(expect[1])):
+        raise AcceptError(f"{SOP_FILE} or a script changed after you opened it: open it again")
     now = _now()
     record = {"sop": {"sha": _sha(sop), "text": sop, "at": now}, "scripts": scripts,
               "inputs": [k for k in defn.inputs if k in keep], "at": now}

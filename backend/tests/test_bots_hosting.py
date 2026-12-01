@@ -194,6 +194,25 @@ def test_a_home_that_stops_meeting_the_needs_is_removed_there(machine):
     assert runner.bot_status(ws, BOT).state == runner.NOT_STARTED
 
 
+def test_a_bot_whose_records_changed_is_taken_back_from_its_machine(machine):
+    """2026-12-01-bots-entry §4A.2 B: a policy written outside the Bots page stops the Bot
+    wherever it runs: the next sync takes its package back (after pulling what it wrote)."""
+    from core.bots import record_hashes, store
+    ws, _state = machine
+    asyncio.run(hosting.sync_all(ws))
+    assert hosted.get_package(BOT) is not None
+    path = record_hashes.record_path(BOT, "policy")
+    path.write_text(path.read_text(encoding="utf-8") + " ", encoding="utf-8")
+    assert runner.bot_status(ws, BOT).state == runner.CHANGED
+    asyncio.run(hosting.sync_all(ws))
+    assert hosted.get_package(BOT) is None and hosting.read_hosting(BOT) is None
+    # confirmed on the Bots page: it goes back there
+    record_hashes.confirm(BOT)
+    assert store.get_policy(BOT) is not None
+    asyncio.run(hosting.sync_all(ws))
+    assert hosted.get_package(BOT) is not None
+
+
 def test_a_removal_whose_pull_fails_keeps_the_package(machine, monkeypatch):
     ws, state = machine
     asyncio.run(hosting.sync_all(ws))

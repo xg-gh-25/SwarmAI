@@ -2,7 +2,8 @@
 
 ``wake(bot_id, trigger)`` never raises. In order:
 
-1. **Status** (``bot_status``): a Bot whose definition has problems, that has no
+1. **Status** (``bot_status``): a draft the person has not enabled (``core.bots.drafts``),
+   a Bot whose definition has problems, that has no
    policy, no goal or no accepted SOP, or whose home cannot meet its needs (or was not
    checked yet: ``core.bots.runtime.home_status``; its page names what is missing) is
    ``not_started``; one whose policy, goal or acceptance holds what the Bots page did not
@@ -104,6 +105,8 @@ NOT_STARTED = "not_started"
 PAUSED = "paused"
 FAILING = "failing"
 IDLE = "idle"
+#: a Bot made from a template or in chat that the person has not enabled (core/bots/drafts)
+DRAFT_REASON = "a draft: look at it and enable it on this page"
 #: a protected record (policy, goal, acceptance) holds what the Bots page did not write
 #: (core/bots/record_hashes): not woken until the person confirms
 CHANGED = "changed"
@@ -155,7 +158,9 @@ def _workspace() -> Path:
 def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition] = None,
                summary: Optional[dict] = None) -> Status:
     """The Bot's status (module docstring). Blocking (file reads, one query)."""
-    from core.bots import record_hashes, runtime, store
+    from core.bots import drafts, record_hashes, runtime, store
+    if drafts.is_draft(workspace, bot_id):
+        return Status(NOT_STARTED, DRAFT_REASON)
     defn = definition or load_bot(workspace, bot_id)
     if defn.problems:
         return Status(NOT_STARTED, "its definition has problems: " + "; ".join(defn.problems))

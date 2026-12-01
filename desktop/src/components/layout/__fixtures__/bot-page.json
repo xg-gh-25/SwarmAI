@@ -449,5 +449,6 @@
   "auto_sends": [],
   "auto_evidence": 10,
   "records_changed": [],
-  "accepted_sop": null
+  "accepted_sop": null,
+  "draft": false
 }

@@ -115,6 +115,19 @@ related:
   会议准备、PR review、额度花费这些模板，每个都是一个新 Bot 的行为，各自要单独设计，不在这份里。
   mockup 里画的四张模板卡是示意。
 
+**实现时的调整（第 6 步，2026-12-01，`core/bots/drafts.py`）：**
+
+- 草稿 = `Bots/<id>/` 里有 `draft.json` **而且**还没有接受记录。已经启用的 Bot 文件夹里被会话放一份
+  `draft.json`，什么都不变（不会让在跑的 Bot 停下）。启用成功后 `draft.json` 删掉。
+- 模板可以带一份自己的 `policy.json`，作为建议 policy，不抄进 Bot 文件夹；没有就用最严默认；
+  Inbox 模板用 `templates.DEFAULT_POLICY`。"放宽的地方"按最严默认逐行列出（`act.<动作>: auto`、
+  `read.brains`、`read.personal`、少了哪个 escalation）。
+- 模板只能是一层：`bot.yaml`、`SOP.md`，加一层 `scripts/`；模板里有链接或更深的目录就拒绝，什么都不留。
+- 启用时目标是你在表单里打的字（`set_goal` 的 typed 路）；聊天草稿按 `goal_event` 核对留给第 7 步，
+  第 6 步里聊天草稿缺 `owner_session` / `goal_event` / `goal_said` 就是"草稿有问题"，不给启用。
+- SOP 和脚本在启用前核对一次 sha，接受之后再核对一次：中间被改，整个启用撤回。
+- 草稿的页面就是启用表单，没有三个 tab；左边列表里显示"草稿 · 待你启用"。
+
 ## 4A. 在聊天里建 Bot：`s_bot-builder` skill
 
 你在任何一个聊天 tab 里说"帮我建个 Bot，每次开会前给我准备一下"，agent 加载 `s_bot-builder`，

@@ -43,6 +43,8 @@ export interface BotCard {
   home?: BotHome | null;
   /** step -> the places it may be sent to (runtime.delegate) */
   delegate?: Record<string, string[]>;
+  /** made from a template or in chat and not enabled yet (backend core/bots/drafts) */
+  draft?: boolean;
 }
 
 /** Where one group's research of a wake ran: here, a delegated place, or back here
@@ -141,6 +143,32 @@ export interface OpenLoop {
 export interface WatchList {
   people: string[];
   projects: string[];
+}
+
+/** A shipped template a Bot can be added from (backend core/bots/drafts.list_templates). */
+export interface BotTemplate {
+  id: string;
+  name: string;
+  keeps: string;
+  inputs: Array<{ kind: string; ready: boolean }>;
+  measures: string[];
+  added: boolean;
+  /** Where its proposed policy allows more than the strictest. */
+  loosened: string[];
+}
+
+/** What a draft's enable form shows (backend core/bots/drafts.draft_view). */
+export interface DraftView {
+  draft: { made_by?: string; goal_said?: string; [k: string]: unknown } | null;
+  problems: string[];
+  definition: string;
+  inputs: string[];
+  triggers: Array<{ kind: string; value: string }>;
+  sop: { text: string; sha: string | null };
+  scripts: Array<{ measure: string; code: string; sha: string | null }>;
+  proposed_policy: BotPolicy | null;
+  strictest: BotPolicy;
+  loosened: string[];
 }
 
 /** The Inputs view (backend core/bots/input_sources.input_map): per input kind the Bots
@@ -253,6 +281,22 @@ export const botsService = {
   /** Add an input the page offers (the calendar): the SOP stays as it was accepted. */
   async addInput(id: string, kind: string): Promise<void> {
     await api.post(`/bots/${enc(id)}/inputs/${enc(kind)}`, null);
+  },
+  /** The templates a Bot can be added from. */
+  async templates(): Promise<BotTemplate[]> {
+    return (await api.get<BotTemplate[]>('/bots/templates')).data;
+  },
+  /** Add a Bot from a template: a draft, nothing runs until it is enabled. */
+  async addFromTemplate(templateId: string): Promise<string> {
+    return (await api.post<{ id: string }>(`/bots/templates/${enc(templateId)}`, null)).data.id;
+  },
+  /** Everything a draft's enable form shows. */
+  async draft(id: string): Promise<DraftView> {
+    return (await api.get<DraftView>(`/bots/${enc(id)}/draft`)).data;
+  },
+  /** Enable a draft with the policy, goal and the SOP / script hashes the form showed. */
+  async enable(id: string, body: { policy: unknown; goal: string; sop_sha: string; scripts: Record<string, string> }): Promise<void> {
+    await api.post(`/bots/${enc(id)}/enable`, body);
   },
   /** The person keeps a changed Bot's records as they are: it wakes again. */
   async confirmRecords(id: string): Promise<void> {

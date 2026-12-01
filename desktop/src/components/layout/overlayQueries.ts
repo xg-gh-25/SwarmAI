@@ -245,6 +245,19 @@ export const overlayQuery = {
     queryFn: () => botsService.detail(id),
     staleTime: OVERLAY_STALE_MS,
   }),
+  /** The templates a Bot can be added from, and a draft's enable form (design
+   *  2026-12-01-bots-entry §4, §4A.3): read fresh on every open (a file of the draft may
+   *  change while it waits). */
+  botTemplates: () => ({
+    queryKey: ['overlay', 'bots', 'templates'] as const,
+    queryFn: () => botsService.templates(),
+    staleTime: 0,
+  }),
+  botDraft: (id: string) => ({
+    queryKey: ['overlay', 'bots', 'draft', id] as const,
+    queryFn: () => botsService.draft(id),
+    staleTime: 0,
+  }),
   /** The Inputs page's "used by" (design 2026-12-01-bots-entry §3). Under 'inbox': a source
    *  added or removed there refreshes it; read fresh on every open (a Bot's input taken
    *  away from its settings changes it too). */

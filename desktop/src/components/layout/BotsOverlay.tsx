@@ -19,6 +19,8 @@
  *    and its automatic replies, each demotable (BotReplyClasses).
  * 6. What is still open? — what you promised and what you wait for (BotOpenLoops).
  * Policy, the watch list, runtime and the SOP are in the Settings tab: they change rarely.
+ * "＋ Add a Bot" lists the templates (BotTemplatesPane); a draft's page is its enable form
+ * (BotDraftPage), no tabs (design 2026-12-01-bots-entry §4, §4A.3).
  * The Settings tab lists the accepted inputs, each removable (never the last). Under the
  * Bots, the Inputs entry opens the channels shared by every Bot (design 2026-12-01-bots-
  * entry §3): the Inbox's channel page, each source with what it feeds and who uses it.
@@ -46,6 +48,7 @@ import type { BotsTarget } from '../../contexts/LayoutContext';
 import { InboxContent } from './InboxOverlay';
 import { ChannelSettings, type SourceUse } from '../inbox/ChannelSettings';
 import { StatusLine } from '../inbox/parts';
+import { BotDraftPage, BotTemplatesPane } from './BotDrafts';
 import { OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
 import { SectionLabel, StatusBadge, Hint, Tabs, tableHeadClass, type Tone } from '../overlay';
@@ -126,8 +129,9 @@ function fmtMeasure(unit: WeeklyRow['unit'], v: number | null, delta = false): s
 /** The Inbox Bot's id (backend core/bots/templates.INBOX_BOT): its Work tab is the Inbox. */
 export const INBOX_BOT = 'inbox';
 
-/** The left list's Inputs entry: not a Bot id (a Bot id cannot start with ':'). */
+/** The left list's Inputs and Add entries: not Bot ids (a Bot id cannot start with ':'). */
 const INPUTS = ':inputs';
+const ADD = ':add';
 
 /** The Inputs view (design 2026-12-01-bots-entry §3): the Inbox's channel page, each
  *  source with the inputs it feeds and the Bots that accepted them (/bots/inputs). A
@@ -568,14 +572,18 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
   // core/bots/templates.seed_inbox_bot): the Inbox is still here, on its own, so its
   // channels can be connected
   const inboxBot = bots.some((b) => b.id === INBOX_BOT);
-  const known = (x: string | null) => !!x && (x === INPUTS || bots.some((b) => b.id === x)
+  const known = (x: string | null) => !!x && (x === INPUTS || x === ADD || bots.some((b) => b.id === x)
     || (!inboxBot && x === INBOX_BOT));
   // the Inbox Bot first: opening Bots shows what waits for a reply, as the Inbox did;
   // else the first Bot; with none, the Inbox on its own
   const id = known(chosen) ? chosen! : inboxBot ? INBOX_BOT : bots[0]?.id ?? INBOX_BOT;
   const standaloneInbox = id === INBOX_BOT && !inboxBot;
   const inputsPage = id === INPUTS;
-  const detailQ = useQuery({ ...overlayQuery.botDetail(id), enabled: !standaloneInbox && !inputsPage && !!listQ.data });
+  const addPage = id === ADD;
+  // a draft's page is its enable form (BotDraftPage): no Bot page is read for it
+  const draftCard = bots.find((b) => b.id === id && b.draft);
+  const detailQ = useQuery({ ...overlayQuery.botDetail(id),
+    enabled: !standaloneInbox && !inputsPage && !addPage && !draftCard && !!listQ.data });
   const names = useMemo(() => Object.fromEntries(bots.map((b) => [b.id, b.name])), [bots]);
   // the Inbox's channel gear (and its "fix the channel" links) open the Inputs view
   const openInputs = () => setChosen(INPUTS);
@@ -588,7 +596,7 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
 
   const item = (key: string, name: string, badge: ReactNode) => (
     <button key={key} type="button" onClick={() => setChosen(key)} aria-pressed={key === id}
-      data-testid={key === INPUTS ? 'bots-item-inputs' : `bots-item-${key}`}
+      data-testid={key === INPUTS ? 'bots-item-inputs' : key === ADD ? 'bots-item-add' : `bots-item-${key}`}
       className={`w-full text-left px-4 py-2 flex flex-col gap-0.5 ${key === id ? 'bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)]' : ''}`}>
       <span className="text-body font-semibold truncate">{name}</span>
       {badge}
@@ -600,15 +608,19 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
     <div className="flex-1 min-h-0 flex relative" data-testid="bots-overlay">
       <nav className="w-56 shrink-0 border-r border-[var(--color-border)] overflow-y-auto py-2" aria-label={t('ui.navTable.bots')}>
         {!inboxBot && item(INBOX_BOT, t('ui.navTable.inbox'), null)}
-        {ordered.map((b) => item(b.id, b.name,
-          <StatusBadge tone={STATE_TONE[b.status]}>{t(`ui.BotsOverlay.state_${b.status}`)}</StatusBadge>))}
+        {ordered.map((b) => item(b.id, b.name, b.draft
+          ? <StatusBadge tone="warning">{t('ui.BotDrafts.draftToEnable')}</StatusBadge>
+          : <StatusBadge tone={STATE_TONE[b.status]}>{t(`ui.BotsOverlay.state_${b.status}`)}</StatusBadge>))}
         {bots.length === 0 && <div className="px-4 py-2"><Hint testid="bots-empty">{t('ui.BotsOverlay.empty')}</Hint></div>}
+        {item(ADD, t('ui.BotDrafts.addBot'), null)}
         <div className="mt-2 border-t border-[var(--color-border)] pt-2">
           {item(INPUTS, t('ui.BotsOverlay.inputsPage'), <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.inputsPageHint')}</span>)}
         </div>
       </nav>
       <div className="flex-1 min-h-0 flex flex-col">
         {inputsPage ? <BotInputsPane names={names} />
+          : addPage ? <BotTemplatesPane onAdded={(made) => setChosen(made)} />
+          : draftCard ? <BotDraftPage bot={draftCard} />
           : standaloneInbox ? <InboxContent close={close} onDispatch={onDispatch} onOpenChannels={openInputs} />
           : detailQ.isError && !detailQ.data
             ? <div className="px-6 py-5"><OverlayError testid="bot-load-error" message={classifyLoadError(detailQ.error, 'bot')} onRetry={() => { void detailQ.refetch(); }} /></div>
