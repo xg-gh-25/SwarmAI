@@ -385,7 +385,7 @@ def test_image_exposes_both_ports_and_the_backend_binds_all_interfaces(sup):
     for pkg in ("python3.12", "nodejs20", "git", "tar", "gzip", "shadow-utils", "procps-ng", "util-linux"):
         assert f" {pkg} " in text or f" {pkg}\n" in text, pkg
     assert "--strip-components=1 -C /opt/swarmai" in text and "ensure-node.sh" in text
-    assert "pip install -q -e ." in text and "USER swarm" in lines
+    assert "hive/install-backend.sh install /opt/swarmai/backend" in text and "USER swarm" in lines
     assert '/opt/swarmai/hive/agentcore/supervisor.py"]' in text
     cmd = sup.backend_command()
     assert cmd[:4] == ["/opt/swarmai/backend/.venv/bin/python", "-m", "uvicorn", "main:app"]
@@ -418,10 +418,46 @@ def test_build_image_builds_arm64_and_pushes_only_the_version(tmp_path, tool):
     r = subprocess.run(["bash", str(AC / "build_image.sh"), "v9.9.9", "--push", "public.ecr.aws/x/hive"],
                        env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
-    calls = log.read_text().splitlines()
+    calls = [c for c in log.read_text().splitlines() if not c.startswith(f"{tool} pull ")]
     assert calls[0].startswith(f"{tool} build --platform linux/arm64 -f {AC}/Dockerfile")
     assert "-t public.ecr.aws/x/hive:9.9.9" in calls[0] and ":latest" not in calls[0]
     assert calls[1:] == [f"{tool} push public.ecr.aws/x/hive:9.9.9"]        # no moving tag
+
+
+@pytest.mark.parametrize("tool", ["docker", "finch"])
+@pytest.mark.parametrize("pull_ok", [True, False])
+def test_build_image_pulls_the_base_image_anonymously_first(tmp_path, tool, pull_ok):
+    """A stale login the tool holds for the public registry makes it refuse the base image
+    (403): the base image is pulled first with an empty registry configuration of its own,
+    the build and push keep the tool's own one, and a failed anonymous pull does not stop the
+    build."""
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "swarmai-hive-v9.9.9-linux-arm64.tar.gz").write_bytes(b"package")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    p = bin_dir / tool
+    p.write_text(f'#!/bin/sh\necho "$1 config=${{DOCKER_CONFIG:-own}}" >> "{log}"\n'
+                 f'if [ "$1" = pull ]; then cat "$DOCKER_CONFIG/config.json" >> "{log}"; '
+                 f'{"exit 0" if pull_ok else "exit 1"}; fi\n')
+    p.chmod(0o755)
+    for t in ("bash", "mktemp", "cp", "rm", "dirname", "grep", "sha256sum", "shasum", "cat", "sed", "head"):
+        for d in ("/usr/bin", "/bin"):
+            if os.path.exists(f"{d}/{t}"):
+                os.symlink(f"{d}/{t}", bin_dir / t)
+                break
+    env = {"PATH": str(bin_dir), "DIST_DIR": str(dist), "HOME": str(tmp_path)}
+    r = subprocess.run(["bash", str(AC / "build_image.sh"), "9.9.9", "--push", "x.example/hive"],
+                       env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    calls = log.read_text().splitlines()
+    assert calls[0].startswith("pull config=/") and calls[1] == "{}"     # its own, empty
+    assert calls[2:] == ["build config=own", "push config=own"]
+    assert ("pulled anonymously" in r.stdout) is pull_ok
+    assert ("anonymous pull" in r.stderr) is (not pull_ok)
+    leftover = calls[0].split("config=", 1)[1]
+    assert not os.path.exists(leftover)                                 # removed on exit
 
 
 def test_build_image_refuses_a_package_that_does_not_match_its_checksum(tmp_path):
@@ -472,7 +508,8 @@ def test_build_image_accepts_its_own_checksum(tmp_path):
     r = subprocess.run(["bash", str(AC / "build_image.sh"), "9.9.9"], env=env,
                        capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
-    assert log.read_text().startswith("docker build --platform linux/arm64")
+    builds = [c for c in log.read_text().splitlines() if not c.startswith("docker pull ")]
+    assert builds[0].startswith("docker build --platform linux/arm64")
 
 
 def test_release_job_is_skipped_without_its_settings_and_never_holds_the_release():
@@ -563,7 +600,7 @@ def test_build_image_tags_the_packages_build_and_its_context_holds_the_replay_sc
     r = subprocess.run(["bash", str(AC / "build_image.sh"), "9.9.9", "--push", "public.ecr.aws/x/hive"],
                        env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
-    calls = log.read_text().splitlines()
+    calls = [c for c in log.read_text().splitlines() if not c.startswith("docker pull ")]
     assert f"-t public.ecr.aws/x/hive:9.9.9-b{bid}" in calls[0] and "-t public.ecr.aws/x/hive:9.9.9 " in calls[0]
     assert calls[1:] == ["docker push public.ecr.aws/x/hive:9.9.9", f"docker push public.ecr.aws/x/hive:9.9.9-b{bid}"]
     listed = ctx_log.read_text().splitlines()
@@ -576,8 +613,9 @@ def test_build_image_tags_the_packages_build_and_its_context_holds_the_replay_sc
     r = subprocess.run(["bash", str(AC / "build_image.sh"), "9.9.9", "--push", "public.ecr.aws/x/hive"],
                        env={**env, "DIST_DIR": str(dist2)}, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
-    assert "-b" not in log.read_text().split("--platform", 1)[1].split(" -f ")[0]
-    assert log.read_text().splitlines()[1:] == ["docker push public.ecr.aws/x/hive:9.9.9"]
+    calls = [c for c in log.read_text().splitlines() if not c.startswith("docker pull ")]
+    assert calls[0].startswith("docker build ") and "-b" not in calls[0].split(" -f ")[0]
+    assert calls[1:] == ["docker push public.ecr.aws/x/hive:9.9.9"]
     assert "no build identity" in r.stderr
 
 
@@ -661,7 +699,7 @@ def test_the_image_build_fails_when_the_pinned_chromium_cannot_launch(tmp_path, 
     steps = _dockerfile_steps()
     at = next(i for i, s in enumerate(steps) if _LAUNCH in s)
     assert at > next(i for i, s in enumerate(steps) if "replay-host.sh image" in s)
-    assert at > next(i for i, s in enumerate(steps) if "pip install -q -e ." in s)
+    assert at > next(i for i, s in enumerate(steps) if "install-backend.sh install" in s)
     assert at > steps.index("USER swarm") and at < next(i for i, s in enumerate(steps) if s.startswith("CMD "))
     step = steps[at]
     assert step.startswith("RUN ")

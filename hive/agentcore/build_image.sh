@@ -96,6 +96,24 @@ if [ -n "${PUSH}" ]; then
     fi
 fi
 
+# The base image is public. A login to its registry that the tool still holds (a public ECR
+# token runs out after 12 hours) makes the registry refuse the pull with 403, though an
+# anonymous pull works. So it is pulled first with an empty registry configuration of its own
+# (anonymous; the tool's own configuration, with its logins, contexts and plugins, is left
+# alone), and the build then finds it in the tool's image store. When that pull fails (a tool
+# that cannot reach its engine without its own configuration) the build pulls as before.
+BASE="$(sed -n 's/^FROM[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*/\1/p' "${SCRIPT_DIR}/Dockerfile" | head -n 1)" || BASE=""
+if [ -n "${BASE}" ]; then
+    ANON="$(mktemp -d)"
+    trap 'rm -rf "${CTX}" "${ANON}"' EXIT
+    echo '{}' > "${ANON}/config.json"
+    if DOCKER_CONFIG="${ANON}" "${TOOL}" pull --platform linux/arm64 "${BASE}" >/dev/null 2>&1; then
+        echo "[agentcore-image] base image ${BASE} pulled anonymously"
+    else
+        echo "[agentcore-image] WARN: anonymous pull of ${BASE} failed; the build pulls it with ${TOOL}'s own configuration" >&2
+    fi
+fi
+
 echo "[agentcore-image] building ${LOCAL_TAG} (linux/arm64) with ${TOOL}"
 "${TOOL}" build --platform linux/arm64 -f "${SCRIPT_DIR}/Dockerfile" "${TAGS[@]}" "${CTX}"
 
