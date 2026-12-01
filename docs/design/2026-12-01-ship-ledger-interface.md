@@ -1,6 +1,7 @@
 ---
 title: Ship ledger (ship loop part A): interface and JSON schema
 created: 2026-12-01
+updated: 2026-12-01
 status: as built in backend/core/ship_ledger.py
 tags: [ship-loop, ship-ledger, contract]
 ---
