@@ -10,8 +10,11 @@
   holds, shown to the after-session review so a subject keeps one name (only those whose
   document still holds entries).
 - ``corrections`` / ``read_corrections``: every correction the after-session review
-  recorded, with its session, the skill it names and whether it repeats an earlier one —
-  the one source of "the user corrected the agent" (O3, skill health, the repeat rate).
+  recorded, once per (session, title), with its session, the skill it names and whether
+  it falls into a class an earlier correction of another session opened — the one source
+  of "the user corrected the agent" (O3, skill health, the known-class share).
+- ``anchor_unit`` / ``anchor_sessions``: the unit an entry anchor names, and the session
+  CDF wrote it from.
 - ``repeats_of`` / ``candidate_sessions``: the corrections recorded as repeating given
   anchors, and the sessions of given candidates — a GC row's computed count.
 """
@@ -411,13 +414,22 @@ def _review_release(version: str) -> int | None:
 
 
 def corrections(conn: sqlite3.Connection, since: datetime | None = None) -> list[dict[str, Any]]:
-    """Every correction unit the after-session review (S7) recorded, oldest first:
-    ``{at: datetime, session_id, skill, repeats}``. The review is the agent that had the
-    whole session; nothing here judges text (design 2026-10-30-cdf-agent-decides D12).
-    ``repeats`` is true only when the review's declaration named one earlier correction
-    (pipeline_v2 records it only then), so the repeat rate rests on that alone (I9). A
-    unit counts whatever was then done with it: a correction said again (``same``) is
-    still a time the user corrected the agent."""
+    """Every correction the after-session review (S7) recorded, oldest first, each once:
+    ``{at: datetime, id, session_id, title, skill, repeats, anchor}``. The review is the
+    agent that had the whole session; nothing here judges text (design
+    2026-10-30-cdf-agent-decides D12). A unit counts whatever was then done with it: a
+    correction said again (``same``) is still a time the user corrected the agent.
+
+    - **One per (session, title).** A second review of the same session records its
+      corrections again; the first record is kept (design 2026-12-02-correction-loop-gaps
+      § 1.2), also when it lies before *since*: then the re-record is not returned.
+    - ``repeats`` is true only when the review's declaration named one earlier correction
+      (pipeline_v2 records it only then; ``anchor`` is that entry's anchor), so the
+      known-class share rests on that alone (I9). By the review's instruction it says the
+      correction fell into a class that already had one, not that the same incident came
+      back. A repeat whose anchor names an entry written from a unit of the same session
+      is the same occurrence, not a second one (the rule
+      ``governance_miner.computed_count`` uses): ``repeats`` false, ``anchor`` None."""
     if not _table_exists(conn, "ingestion_inbox"):
         return []
     # created_at is an ISO UTC time; a day earlier than *since* bounds the scan in SQL
@@ -425,23 +437,72 @@ def corrections(conn: sqlite3.Connection, since: datetime | None = None) -> list
     floor = (since - timedelta(days=1)).date().isoformat() if since else ""
     rows = conn.execute(
         """SELECT i.created_at, i.source_ref, json_extract(i.payload,'$.skill'),
-                  json_extract(u.decision,'$.version_vector.repeats')
+                  json_extract(u.decision,'$.version_vector.repeats'), i.id,
+                  json_extract(i.payload,'$.title')
              FROM ingestion_inbox i LEFT JOIN ingestion_units u ON u.candidate_id=i.id
             WHERE i.source_v2='S7' AND i.unit_kind='cognition' AND i.created_at >= ?
               AND json_extract(i.payload,'$.type')='correction'
-            ORDER BY i.created_at""", (floor,)).fetchall()
+            ORDER BY i.created_at, i.id""", (floor,)).fetchall()
+    # a (session, title) first recorded before the scanned rows is a re-record, whatever
+    # window the caller reads
+    seen = {(str(ref), str(title or "").strip()) for ref, title in conn.execute(
+        """SELECT DISTINCT source_ref, json_extract(payload,'$.title') FROM ingestion_inbox
+            WHERE source_v2='S7' AND unit_kind='cognition' AND created_at < ?
+              AND json_extract(payload,'$.type')='correction' AND source_ref IS NOT NULL
+              AND source_ref != ''""", (floor,))} if floor else set()
     out = []
-    for created, session_id, skill, repeats in rows:
+    for created, session_id, skill, repeats, cid, title in rows:
         try:
             at = datetime.fromisoformat(str(created).replace("Z", "+00:00"))
         except ValueError:
             continue
         if at.tzinfo is None:
             at = at.replace(tzinfo=timezone.utc)
+        session, title = str(session_id or ""), str(title or "").strip()
+        key = (session or f"unit:{cid}", title)
+        if key in seen:
+            continue
+        seen.add(key)                     # before the cut: an earlier record still counts
         if since is not None and at < since:
             continue
-        out.append({"at": at, "session_id": str(session_id or ""),
-                    "skill": str(skill) if skill else None, "repeats": bool(repeats)})
+        out.append({"at": at, "id": str(cid), "session_id": session, "title": title,
+                    "skill": str(skill) if skill else None,
+                    "repeats": bool(repeats), "anchor": str(repeats) if repeats else None})
+    own = anchor_sessions(conn, [c["anchor"] for c in out if c["anchor"]])
+    for c in out:
+        if c["anchor"] and c["session_id"] and own.get(c["anchor"]) == c["session_id"]:
+            c["repeats"], c["anchor"] = False, None
+    return out
+
+
+def anchor_unit(anchor: str) -> str | None:
+    """The CDF unit id an entry anchor names (``<path>#<section>#cand:<unit id>``), or None
+    for an anchor without one."""
+    identity = str(anchor or "").rsplit("#", 1)[-1]
+    return (identity[len("cand:"):] or None) if identity.startswith("cand:") else None
+
+
+def anchor_sessions(conn: sqlite3.Connection, anchors: Iterable[str]) -> dict[str, str]:
+    """``{anchor: session}`` for the anchors whose entry CDF wrote from a unit with a
+    session; an anchor CDF has no record of is left out."""
+    by_unit: dict[str, list[str]] = {}
+    for a in set(anchors):
+        unit_id = anchor_unit(a)
+        if unit_id:
+            by_unit.setdefault(unit_id, []).append(a)
+    if not by_unit or not _table_exists(conn, "ingestion_units"):
+        return {}
+    out: dict[str, str] = {}
+    ids = sorted(by_unit)
+    for start in range(0, len(ids), 500):
+        part = ids[start:start + 500]
+        marks = ",".join("?" * len(part))
+        for unit_id, ref in conn.execute(
+                f"SELECT u.unit_id, i.source_ref FROM ingestion_units u "
+                f"JOIN ingestion_inbox i ON i.id=u.candidate_id WHERE u.unit_id IN ({marks})", part):
+            if ref:
+                for a in by_unit.get(str(unit_id), []):
+                    out[a] = str(ref)
     return out
 
 

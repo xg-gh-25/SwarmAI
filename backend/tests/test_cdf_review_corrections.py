@@ -88,8 +88,10 @@ def test_skill_health_counts_a_correction_against_the_skill_it_names(store, tmp_
         metrics.record("pdf", f"s{i}", "success", 1.0)
     metrics.close()
     _unit(store, "c1", skill="s_pdf")
-    _unit(store, "c2", skill="s_pdf", at=NOW - timedelta(days=40))   # outside the window
-    _unit(store, "c3")                                               # names no skill
+    # outside the window; another conversation (one (session, title) counts once, its first
+    # record: design 2026-12-02-correction-loop-gaps § 1.2)
+    _unit(store, "c2", skill="s_pdf", session="sess-0", at=NOW - timedelta(days=40))
+    _unit(store, "c3", session="sess-3")                             # names no skill
     store.commit()
     runs, fixes = _load_skill_success_inputs()
     assert runs == {"pdf": 4} and fixes == {"s_pdf": 1}

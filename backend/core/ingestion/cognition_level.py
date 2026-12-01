@@ -14,8 +14,12 @@ It measures outcomes, never how much is stored:
   the difference of the two corrected shares (``trend``); "better" or "worse" only when
   the interval excludes zero, otherwise no visible change within ±the interval. The prompt
   headline (``core.north_star``) and the tab both read this one result.
-- **repeats**: of the corrections the review recorded in a week, how many it declared a
-  repeat of an earlier one (only the review knows the earlier corrections).
+- **repeats**: of the corrections the review recorded in a week (each (session, title)
+  once, ``queries.corrections``), how many it declared a repeat of an earlier one of
+  another session (only the review knows the earlier corrections). By the review's
+  instruction that is a new correction in a class that already had one, so the north
+  star calls it the known-class share, over the trend's four weeks
+  (``known_class_share``).
 - **where mistakes come from**: the newest monthly brain mistake audit
   (``jobs.handlers.brain_mistake_audit``): needed knowledge missing, present but not
   delivered, delivered and still wrong, stale.
@@ -28,8 +32,9 @@ Public: ``level(now=None)`` (what the first Needs You tab shows), ``trend(points
 and ``record_marks(conn, ...)`` (run by ``health.run``).
 
 Storage: the tables ``correction_backfill``, ``backfill_failures`` and ``rule_marks`` in
-``cdf_health.db``; the
-CDF store and ``data.db`` are read only.
+``cdf_health.db``, and beside them ``class_changes`` and ``class_items``, written by
+``core.ingestion.repeat_classes`` (a correction class's recorded changes and its open
+``repeat_class`` item); the CDF store and ``data.db`` are read only.
 """
 from __future__ import annotations
 
@@ -73,6 +78,20 @@ CREATE TABLE IF NOT EXISTS rule_marks (
   kind TEXT NOT NULL,
   subject TEXT NOT NULL,
   digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS class_changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  class_id TEXT NOT NULL,
+  changed_on TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  why TEXT NOT NULL,
+  recorded_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS class_items (
+  class_id TEXT PRIMARY KEY,
+  opened_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  detail TEXT NOT NULL
 );
 """
 MAX_ATTEMPTS = 3              # a session-week whose judge call failed this often is given up
@@ -414,6 +433,19 @@ def series(data: sqlite3.Connection | None, conn: sqlite3.Connection, correction
                     "repeat_rate": round(repeats / len(recs), 4) if len(recs) >= MIN_SESSIONS else None,
                     "record_corrected": sorted(recorded & set(sessions)), "record_clean": sorted(clean)})
     return out
+
+
+def known_class_share(points: list[dict]) -> dict:
+    """The share of new corrections that fell into a class an earlier one opened, over the
+    trend's window (the last ``TREND_WEEKS`` points, the corrected share's four weeks):
+    ``{"weeks", "from", "to", "corrections", "repeats", "rate"}``; ``rate`` None below
+    ``MIN_SESSIONS`` corrections, like a week's repeat rate."""
+    window = list(points or [])[-TREND_WEEKS:]
+    total = sum(int(p.get("corrections") or 0) for p in window)
+    repeats = sum(int(p.get("repeats") or 0) for p in window)
+    return {"weeks": TREND_WEEKS, "from": window[0]["week"] if window else None,
+            "to": window[-1]["week"] if window else None, "corrections": total, "repeats": repeats,
+            "rate": round(repeats / total, 4) if total >= MIN_SESSIONS else None}
 
 
 def agreement(points: list[dict], conn: sqlite3.Connection) -> dict:

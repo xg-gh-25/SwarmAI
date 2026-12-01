@@ -14,10 +14,8 @@ import jobs.bedrock as jb
 from jobs.bedrock import StructuredOutputError
 
 MH_EMPTY = {"stale_memories": [], "resolved_threads": [], "archived_capabilities": [],
-            "stale_decisions": [], "ddd_staleness": [], "capability_gaps": [],
+            "stale_decisions": [], "ddd_staleness": [],
             "stale_corrections": [], "summary": "fine"}
-SP_OK = {"skill_name": "s_x", "skill_md": "---\nname: s_x\n---\nbody", "trigger_patterns": ["x"],
-         "confidence": 8, "reasoning": "r"}
 
 
 def _mh():
@@ -25,23 +23,15 @@ def _mh():
     return m._call_llm("prompt")
 
 
-def _sp():
-    from jobs.handlers import skill_proposer as m
-    return m._generate_skill_proposal({"pattern": "p", "evidence": []}, {})
-
-
 CASES = [
     # ddd_refresh asks no model since CDF stage B: it hands commits to S4 (s4_code).
     ("report", _mh, MH_EMPTY),
-    ("proposal", _sp, SP_OK),
 ]
 
 
 @pytest.fixture
 def converse(monkeypatch):
     seen = []
-    from jobs.handlers import skill_proposer
-    monkeypatch.setattr(skill_proposer, "_build_prompt", lambda g, c: "prompt")
 
     def _set(reply):
         def fake(**kw):

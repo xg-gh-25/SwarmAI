@@ -9,8 +9,11 @@ it (``core.ingestion.health.overview``) and what waits on the person
   the file only; it never reads a database: SwarmAI TECH, system-prompt purity). The CDF
   line ends with the sizes of MEMORY and EVOLUTION, injected whole with no budget, so the
   agent sees a rise and consolidates by declaration (``_every_turn_sizes``);
-- ``detail``: the full picture, printed by ``python -m scripts.north_star``, with
-  each accepted governance rule's repeats before and after its acceptance;
+- ``detail``: the full picture, printed by ``python -m scripts.north_star``: the
+  correction classes that received new corrections per week, each changed class's new
+  corrections before and after its change, the open-tab count
+  (``core.ingestion.repeat_classes``), and each accepted governance rule's repeats before
+  and after its acceptance;
 - ``measures``: the same readings as numbers, for the C&M overlay's rail
   (``measures_for_ui``, served by ``GET /api/eval/context-health/lite``).
 
@@ -84,8 +87,19 @@ def _cognition(level: dict) -> tuple[str, list[str], dict | None]:
     else:
         return "Cognition: no week with enough sessions yet.", detail + ["  no data"], None
     latest = level.get("latest") or {}
-    repeats = (f"repeats {_pct(latest.get('repeat_rate'))} of {latest.get('corrections')} recorded corrections"
-               if latest.get("repeat_rate") is not None else "repeats: not measured yet")
+    from core.ingestion.cognition_level import known_class_share
+    share = known_class_share(level.get("weeks") or [])
+    # "repeats" by the review's instruction is a new correction in a class that already
+    # had one (design 2026-12-02-correction-loop-gaps § 1): said so, over the four weeks
+    # of the corrected share, not the latest week
+    if share["rate"] is not None:
+        repeats = (f"new corrections in a known class: {_pct(share['rate'])} of {share['corrections']} "
+                   f"({share['weeks']} weeks)")
+    elif share["corrections"]:
+        repeats = (f"new corrections in a known class: {share['repeats']} of {share['corrections']}, "
+                   f"too few for a share ({share['weeks']} weeks)")
+    else:
+        repeats = f"new corrections in a known class: none recorded ({share['weeks']} weeks)"
     audit = level.get("audit") or {}
     outcomes = audit.get("outcomes") or {}
     total = audit.get("total") or 0
@@ -97,7 +111,10 @@ def _cognition(level: dict) -> tuple[str, list[str], dict | None]:
         sources = ""
     line = f"{head}; {repeats}{sources}."
     for w in weeks:
-        detail.append(f"  {w['week']}: corrected {_pct(1 - w['not_corrected_rate'])} of {w['sessions']} sessions")
+        known = (f"; {w.get('repeats', 0)} of {w['corrections']} corrections in a known class"
+                 if w.get("corrections") else "")
+        detail.append(f"  {w['week']}: corrected {_pct(1 - w['not_corrected_rate'])} of {w['sessions']} sessions"
+                      + known)
     if now.get("judged") is not None:
         interval = (f"; difference {_points(tr['difference'])} points, 95% interval "
                     f"{_points(tr['low'])} to {_points(tr['high'])}" if tr.get("low") is not None else "")
@@ -105,6 +122,9 @@ def _cognition(level: dict) -> tuple[str, list[str], dict | None]:
                       f"judged, {before['from']}–{before['to']} {_pct(before.get('rate'))} of "
                       f"{before['judged']}{interval}: {verdict}")
     detail.append(f"  {repeats}")
+    if latest.get("corrections"):
+        detail.append(f"  latest week {latest.get('week')}: new corrections in a known class "
+                      f"{_pct(latest.get('repeat_rate'))} of {latest.get('corrections')}")
     if total:
         detail.append(f"  where mistakes come from ({audit.get('month')}, {total}): " +
                       ", ".join(f"{k} {v}" for k, v in outcomes.items()))
@@ -123,7 +143,8 @@ def _cognition(level: dict) -> tuple[str, list[str], dict | None]:
         "before_rate": before.get("rate") if now.get("rate") is not None else None,
         "margin": (tr or {}).get("margin"), "low": (tr or {}).get("low"), "high": (tr or {}).get("high"),
         "direction": (tr or {}).get("direction") if now.get("rate") is not None else None,
-        "repeat_rate": latest.get("repeat_rate"), "corrections": latest.get("corrections"),
+        "known_class_rate": share["rate"], "known_class_corrections": share["corrections"],
+        "known_class_weeks": share["weeks"],
     }
     return line, detail, measures
 
@@ -275,6 +296,10 @@ def compute(now: datetime | None = None) -> dict:
         if name != "needs_you":
             measures[name] = measure
     try:
+        detail += _class_lines(now)
+    except Exception:  # noqa: BLE001 -- the class view is detail only, never fatal
+        logger.warning("north star: correction classes unreadable", exc_info=True)
+    try:
         detail += _governance_lines(_accepted(now))
     except Exception:  # noqa: BLE001 -- the accepted rules are detail only, never fatal
         logger.warning("north star: accepted rules unreadable", exc_info=True)
@@ -294,6 +319,14 @@ def _governance_lines(accepted: list[dict]) -> list[str]:
         else:
             out.append(f"  {a['gc_id']} accepted {a['accepted_on']}: not measured ({a.get('reason')}) — {a['title']}")
     return out + [""]
+
+
+def _class_lines(now: datetime) -> list[str]:
+    """The correction classes that grew, the changed ones before and after, and the
+    open-tab count (``core.ingestion.repeat_classes``; detail only)."""
+    from core.ingestion import repeat_classes
+    lines = repeat_classes.detail_lines(repeat_classes.report(now))
+    return lines + [""] if lines else []
 
 
 def _accepted(now: datetime) -> list[dict]:

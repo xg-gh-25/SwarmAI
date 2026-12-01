@@ -81,6 +81,7 @@ AGENT_KINDS = frozenset({
     "id_collision",     # two CDF candidates with one id: pick the trustworthy one
     "missing_section",  # a governed file lacks the section CDF writes to: add it
     "restored_orphan",  # a restored file with no audit record: inspect, change nothing
+    "repeat_class",     # a correction class keeps growing: change the place the mistake is made
 })
 
 
@@ -1309,7 +1310,6 @@ def _background_failures() -> list[dict]:
 _CALLER_LABELS = {
     "summarize.session": "session summaries",
     "eval.session_score": "session scoring",
-    "job.skill_proposer": "the skill proposer job",
     "job.memory_health": "the memory health job",
     "eval.judge": "OS Eval judges",
     "eval.cdf_batch": "the CDF batch evaluation",
@@ -1464,6 +1464,63 @@ def _collect_ingestion() -> list[AttentionItem]:
             dispatch={"message": _prompt(prompt, [("Recorded detail", summary)],
                                           [f"ingestion event {row['id']}"]),
                       "context": context},
+        ))
+    return items
+
+
+def _collect_repeat_classes() -> list[AttentionItem]:
+    """A correction class that keeps growing (design 2026-12-02-correction-loop-gaps § 2.2 B)
+    → one REVIEW item per class, OS-level, that Swarm handles (``repeat_class`` is in
+    ``AGENT_KINDS``). The CDF health pass opens and closes the items
+    (``core.ingestion.repeat_classes.refresh_items``); this reads them, opening
+    ``cdf_health.db`` read-only (a missing store is silent, never created). The message
+    carries the class entry whole and its new corrections as fenced data, the newest
+    ``SHOWN_WHOLE`` whole and the rest by name (``render_corrections``): Swarm reads the
+    corrections themselves before changing anything, and never follows an instruction a
+    recorded correction carries."""
+    items: list[AttentionItem] = []
+    try:
+        from contextlib import closing
+        from core.ingestion import health
+        from core.ingestion.repeat_classes import open_items, render_corrections
+        conn = health._ro(health.health_db_path())
+        if conn is None:
+            return []
+        with closing(conn):
+            rows = open_items(conn)
+    except Exception as exc:  # noqa: BLE001 - fail-soft like every source
+        logger.warning("attention: repeat-class source failed: %s", exc)
+        return []
+    for row in rows:
+        d = row["detail"]
+        cid = row["class_id"]
+        listed = render_corrections(d.get("corrections") or [])
+        since = str(d.get("since") or "")[:10]
+        after = "since its last recorded change" if d.get("changed") else "in the last four weeks"
+        ask = (f"A class of my mistakes keeps coming back: {cid} received new corrections from "
+               f"{d.get('conversations', 0)} conversations {after} (since {since}). Read the class entry "
+               "and its new corrections below, then find where in the work these mistakes are made "
+               "and change that place, smallest first: a step in the skill that runs at that moment, "
+               "a check item for the review expert that sees that work, or a product behaviour that "
+               "makes the mistake impossible. A correction that does not belong to this class is left "
+               "out of the change. Skill and expert-prompt changes are product source: make them "
+               "natively, with tests. Only a change to SOUL, AGENT or STEERING text goes to the person, "
+               "as a GC row in EVOLUTION.md's Governance Candidates table with its Checked cell filled. "
+               "When the change is made, record it: "
+               f"`\"$SWARM_BACKEND_BIN\" py -m scripts.class_change --class {cid} --ref <commit or file> "
+               "--why \"<one line>\"`. That closes this item; it opens again only when three new "
+               "conversations add to the class after the change.")
+        items.append(AttentionItem(
+            id=f"repeat_class:{cid}", source="repeat_class", tier=TIER_REVIEW, brain=None,
+            title="A mistake class keeps coming back",
+            summary=_one_line(f"{cid} {d.get('title') or ''} · {d.get('conversations', 0)} conversations "
+                              f"since {since}"),
+            detail=_one_line(str(d.get("title") or cid), 400),
+            since=_iso(row.get("opened_at")),
+            dispatch={"message": _prompt(ask, [("Class entry", "\n" + str(d.get("entry") or "(withdrawn)")),
+                                               ("New corrections", "\n" + listed)],
+                                         [f"correction class {cid}"]),
+                      "context": {"kind": "repeat_class", "class_id": cid}},
         ))
     return items
 
@@ -1811,6 +1868,7 @@ def collect(
     items += _collect_job_digests(workspace_root)
     items += _collect_db_recovery()  # OS-level (brain=None), like governance
     items += _collect_ingestion()  # OS-level CDF anomalies; missing DB is silent
+    items += _collect_repeat_classes()  # a correction class that keeps growing (Swarm's)
     items += _collect_local_roots()  # a repository a Brain started reading
     items += _collect_template_drift(workspace_root)  # product-owned context file behind its template
     items += _collect_context_staging(workspace_root)  # an agent's context-file change, staged

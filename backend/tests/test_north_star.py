@@ -14,8 +14,9 @@ from core import north_star as N
 NOW = datetime(2026, 10, 31, 12, 0, tzinfo=timezone.utc)
 
 
-def _week(week, not_corrected, sessions=10):
-    return {"week": week, "sessions": sessions, "not_corrected_rate": not_corrected}
+def _week(week, not_corrected, sessions=10, corrections=0, repeats=0):
+    return {"week": week, "sessions": sessions, "not_corrected_rate": not_corrected,
+            "corrections": corrections, "repeats": repeats}
 
 
 def _trend(now, before, direction, margin=11, low=0.18, high=0.40):
@@ -26,7 +27,8 @@ def _trend(now, before, direction, margin=11, low=0.18, high=0.40):
 
 
 LEVEL = {
-    "weeks": [_week("W41", 0.6), _week("W42", 0.6), _week("W43", 0.6), _week("W44", 0.3, 29)],
+    "weeks": [_week("W41", 0.6, corrections=30, repeats=3), _week("W42", 0.6, corrections=30, repeats=2),
+              _week("W43", 0.6, corrections=30, repeats=3), _week("W44", 0.3, 29, corrections=32, repeats=2)],
     "trend": _trend(0.7, 0.4, "worse"),
     "latest": {"repeat_rate": 0.08, "corrections": 122},
     "audit": {"month": "2026-10-30", "total": 10, "outcomes": {"missing": 6, "not delivered": 3, "stale": 1}},
@@ -65,7 +67,9 @@ def test_the_headline_says_the_state_and_its_direction(parts):
     # the backend's trend: 70% corrected over 4 weeks against 40% before, interval above 0
     assert cognition.startswith("Cognition (4 weeks to W44, 140 sessions judged): you corrected me in 70%")
     assert "40% in the 4 weeks before: worse;" in cognition
-    assert "repeats 8% of 122" in cognition and "missing 60%" in cognition
+    # the known-class share over the trend's four weeks (design 2026-12-02-correction-loop-gaps
+    # § 1.2): 10 of the 122 corrections fell into a class that already had one
+    assert "new corrections in a known class: 8% of 122 (4 weeks)" in cognition and "missing 60%" in cognition
     assert "useful 83% vs target 90%" in cdf and "GENERAL 55%" in cdf and "DDD" not in cdf
     assert "failing: C3 review output valid" in cdf and "checks 1/3 pass" in cdf
     assert needs.startswith("Needs You: 1 for you") and "A run was dropped" in needs
@@ -79,7 +83,8 @@ def test_the_measures_carry_the_same_readings_as_numbers(parts):
     assert cog["week"] == "W44" and cog["sessions"] == 140 and cog["corrected_rate"] == 0.7
     assert cog["window_weeks"] == 4 and cog["before_rate"] == 0.4 and cog["direction"] == "worse"
     assert (cog["margin"], cog["low"], cog["high"]) == (11, 0.18, 0.40)
-    assert cog["repeat_rate"] == 0.08 and cog["corrections"] == 122
+    assert cog["known_class_rate"] == round(10 / 122, 4) and cog["known_class_corrections"] == 122
+    assert cog["known_class_weeks"] == 4
     assert cdf["useful_rate"] == 0.83 and cdf["target"] == 0.9
     assert cdf["below_target"] == ["GENERAL"] and cdf["checks_failing"] == ["C3"]
     assert cdf["checks_total"] == 3 and "needs_you" not in m

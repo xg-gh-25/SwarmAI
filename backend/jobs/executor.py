@@ -10,7 +10,6 @@ Handlers:
   maintenance     — Prune caches, reset counters (lightweight, no LLM)
   ddd_refresh     — Weekly read of bound repos' new commits, handed to CDF (S4)
   memory_health   — LLM-powered memory analysis + stale entry pruning
-  skill_proposer  — Autonomous skill proposals for recurring capability gaps
 """
 
 from __future__ import annotations
@@ -500,30 +499,6 @@ def execute_job(
                 summary=(f"cdf-health: {ch.get('scored', 0)} scored, {ch.get('judge_failed', 0)} "
                          f"left by a failed judge call, {ch.get('checks_failed', 0)} check(s) failing"
                          if ch_status == "success" else f"cdf-health: {ch_status}"),
-                duration_seconds=duration,
-            )
-
-        elif job.type == "skill_proposer":
-            from .handlers.skill_proposer import run_skill_proposer
-            skill_result = run_skill_proposer()
-            duration = (datetime.now(timezone.utc) - start).total_seconds()
-            s_status = skill_result.get("status", "unknown")
-            if s_status == "success":
-                summary = (
-                    f"Proposed skill '{skill_result.get('skill_name', '?')}' "
-                    f"(confidence={skill_result.get('confidence', '?')})"
-                )
-            elif s_status == "low_confidence":
-                summary = (
-                    f"Discarded: confidence {skill_result.get('confidence', 0)} "
-                    f"< 6 for '{skill_result.get('target_gap', '')[:50]}'"
-                )
-            else:
-                summary = skill_result.get("reason", s_status)
-            result = JobResult(
-                job_id=job.id, timestamp=datetime.now(timezone.utc),
-                status="success" if s_status in ("success", "skipped", "low_confidence") else "failed",
-                summary=summary,
                 duration_seconds=duration,
             )
 
@@ -1224,7 +1199,7 @@ def _handle_maintenance(
             JOB_RESULTS_JSONL.write_text("\n".join(lines[-500:]) + "\n")
             actions.append(f"Trimmed job results JSONL: {len(lines)} → 500")
 
-    # NOTE: memory_health, ddd_refresh, and skill_proposer are now
+    # NOTE: memory_health and ddd_refresh are now
     # standalone system jobs with their own schedules. They were extracted
     # from maintenance to allow independent monitoring, scheduling, and
     # failure isolation. See system_jobs.py for their definitions.

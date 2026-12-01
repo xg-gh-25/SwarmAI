@@ -69,13 +69,13 @@ class TestPromptBuilding:
         assert "(no commits)" in prompt
         assert "(no activity)" in prompt
 
-    def test_prompt_includes_gap_analysis_fields(self):
+    def test_prompt_asks_for_stale_corrections_not_capability_gaps(self):
+        """Capability gaps were retired (design 2026-12-02-correction-loop-gaps § 2.4): a
+        growing correction class is read from the record, not guessed from DailyActivity."""
         from jobs.handlers.memory_health import _build_prompt
         prompt = _build_prompt("mem", "evo", "git", "daily")
-        assert "capability_gaps" in prompt
         assert "stale_corrections" in prompt
-        assert "occurrences" in prompt
-        assert "suggested_action" in prompt
+        assert "capability_gaps" not in prompt
 
 
 # ── Report Application ──────────────────────────────────────────────
@@ -192,8 +192,8 @@ class TestFullRun:
         assert "Fresh entry" in content
         assert "auto-resolved" not in content
 
-    def test_full_run_with_capability_gaps(self, tmp_path):
-        """Full run including capability gap detection and health_findings output."""
+    def test_full_run_with_stale_corrections(self, tmp_path):
+        """Full run with a stale correction, and its health_findings output."""
         from jobs.handlers.memory_health import run_memory_health
 
         memory = tmp_path / "MEMORY.md"
@@ -206,19 +206,10 @@ class TestFullRun:
             "resolved_threads": [],
             "archived_capabilities": [],
             "stale_decisions": [],
-            "capability_gaps": [
-                {
-                    "pattern": "pytest OOM crashes",
-                    "evidence": ["3/22: macOS crash", "3/25: memory crash"],
-                    "occurrences": 3,
-                    "suggested_action": "build memory-guard skill",
-                    "priority": "high",
-                },
-            ],
             "stale_corrections": [
                 {"id": "C003", "reason": "MCP conflation code deleted"},
             ],
-            "summary": "1 capability gap detected, 1 stale correction",
+            "summary": "1 stale correction",
         }
 
         daily_dir = tmp_path / "da"
@@ -234,15 +225,13 @@ class TestFullRun:
             result = run_memory_health()
 
         assert result["status"] == "success"
-        assert len(result["capability_gaps"]) == 1
-        assert result["capability_gaps"][0]["pattern"] == "pytest OOM crashes"
+        assert "capability_gaps" not in result
         assert len(result["stale_corrections"]) == 1
 
-        # Verify health_findings.json was written with gap data
+        # Verify health_findings.json was written with the stale correction
         findings = json.loads((jobs_dir / "health_findings.json").read_text())
         mem_health = findings["memory_health"]
-        assert len(mem_health["capability_gaps"]) == 1
-        assert mem_health["capability_gaps"][0]["priority"] == "high"
+        assert "capability_gaps" not in mem_health
         assert len(mem_health["stale_corrections"]) == 1
 class TestExtractSection:
     """_extract_section: slice a `## <name>` section from a MEMORY.md string."""

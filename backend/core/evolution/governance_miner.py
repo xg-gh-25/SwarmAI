@@ -24,7 +24,8 @@ unchecked proposal is worse than none; docs/design/2026-10-26-evolution-loop-adm
 
 ``accepted_outcomes`` reads whether an accepted rule worked: for each ``✔ ACCEPTED
 <date>`` row with anchors, the repeats of its corrections in the time since acceptance
-and in an equally long time before it.
+and in an equally long time before it (``before_after``, which also measures a changed
+correction class).
 
 ``mark_gc_decision`` replaces the Count cell with the human's verdict
 (``✔ ACCEPTED <date>`` / ``✖ REJECTED <date>``); a verdict no longer parses as
@@ -43,7 +44,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 logger = logging.getLogger(__name__)
 
@@ -268,14 +269,25 @@ def accepted_outcomes(evolution_md: Path, now: datetime | None = None,
         elif records is None:
             entry["reason"] = "no correction record"
         else:
-            start = datetime.combine(on, time()).astimezone()
-            span = max(now - start, timedelta(0))
             reps = [r for r in records.repeats if r.get("repeats_of") in set(anchors)]
-            entry.update(measured=True, days=span.days,
-                         before=len({_occurrence(r) for r in reps if start - span <= r["at"] < start}),
-                         after=len({_occurrence(r) for r in reps if start <= r["at"] < now}))
+            entry.update(measured=True, **before_after([(r["at"], _occurrence(r)) for r in reps], on, now))
         out.append(entry)
     return out
+
+
+def before_after(events: Iterable[tuple[datetime, tuple]], on: date, now: datetime) -> dict:
+    """``{days, before, after}`` of a change made on *on*: ``after`` the distinct occurrence
+    keys among *events* ``(at, key)`` from the start of that day (local) to *now*,
+    ``before`` the same over an equally long time just before it, so the two are
+    comparable; ``days`` that length. What an accepted GC row's outcome
+    (``accepted_outcomes``) and a changed correction class's
+    (``core.ingestion.repeat_classes``) are measured by."""
+    start = datetime.combine(on, time()).astimezone()
+    span = max(now - start, timedelta(0))
+    events = list(events)
+    return {"days": span.days,
+            "before": len({key for at, key in events if start - span <= at < start}),
+            "after": len({key for at, key in events if start <= at < now})}
 
 
 class GovernanceWriteRefused(Exception):

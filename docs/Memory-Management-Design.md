@@ -452,7 +452,8 @@ Tracks entry count per section and reports to ContextHealthHook for cap enforcem
     -> Detect superseded decisions -> mark temporal metadata
     -> Archival based on "superseded by", never by age alone
 10. ddd-refresh (LLM) -> DDD staleness detection
-11. skill-proposer (LLM) -> capability gap -> skill proposals
+(skill-proposer retired 2026-12-02: a growing correction class becomes a repeat_class
+ item from the CDF health pass, design 2026-12-02-correction-loop-gaps)
 
 Catch-up: cron_utils 7-day window — auto-runs on next boot if missed
 ```

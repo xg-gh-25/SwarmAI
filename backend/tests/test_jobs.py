@@ -159,14 +159,6 @@ class TestSystemJobs:
         from jobs.system_jobs import SYSTEM_JOBS
         assert all(j.category == "system" for j in SYSTEM_JOBS)
 
-    def test_skill_proposer_runs_independently(self):
-        """skill-proposer has its own cron — decoupled from memory-health
-        so a memory-health failure doesn't block skill proposals."""
-        from jobs.system_jobs import SYSTEM_JOBS
-        proposer = next(j for j in SYSTEM_JOBS if j.id == "skill-proposer")
-        assert not proposer.schedule.startswith("after:")
-        assert "* * 1" in proposer.schedule  # Monday
-
     def test_standalone_jobs_have_weekly_schedule(self):
         """memory-health, ddd-refresh run on their own weekly schedule."""
         from jobs.system_jobs import SYSTEM_JOBS
@@ -181,7 +173,6 @@ class TestSystemJobs:
         from jobs.models import JobType
         assert JobType("memory_health") == JobType.MEMORY_HEALTH
         assert JobType("ddd_refresh") == JobType.DDD_REFRESH
-        assert JobType("skill_proposer") == JobType.SKILL_PROPOSER
 
     def test_get_all_returns_copy(self):
         from jobs.system_jobs import get_all_system_jobs, SYSTEM_JOBS

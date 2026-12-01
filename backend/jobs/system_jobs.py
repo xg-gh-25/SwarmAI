@@ -247,20 +247,10 @@ SYSTEM_JOBS: list[Job] = [
     # (The SwarmAI Monthly Report job was removed: an MBR of SwarmAI's own subsystems
     # is not a product job. Design 2026-10-24-swarmai-usable-by-anyone P7.)
 
-    # --- Skill Proposer (reads health_findings.json, proposes skills for gaps) ---
-    # Decoupled from memory-health: health_findings.json is populated by
-    # ContextHealthHook (every session) AND memory-health (weekly LLM).
-    # Skill proposer works fine with stale/partial data — no reason to block
-    # on memory-health success.
-    Job(
-        id="skill-proposer",
-        name="Skill Proposer",
-        type="skill_proposer",
-        schedule="45 5 * * 1",          # Monday UTC 05:45 = ICT 13:45
-        enabled=True,
-        category="system",
-        config={},
-    ),
+    # (The Skill Proposer job was removed: it turned memory-health's capability gaps into
+    # SKILL.md drafts and produced none. A correction class that keeps growing now becomes
+    # Swarm's own repeat_class work item, core/ingestion/repeat_classes.py; design
+    # 2026-12-02-correction-loop-gaps § 2.4.)
 
     # (Todo Resolution job removed run_50db230a — it auto-resolved/cancelled todos,
     # incl. user manual ones (git-keyword + staleness layers had no source filter).

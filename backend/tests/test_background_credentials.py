@@ -114,7 +114,7 @@ def test_a_reply_clears_the_record(monkeypatch):
         _ask("eval.session_score")
     assert set(_sources()) == {"summarize.session", "eval.session_score"}
     _fake_bedrock(monkeypatch, _REPLY)
-    assert _ask("job.skill_proposer") == {"x": "ok"}
+    assert _ask("job.memory_health") == {"x": "ok"}
     assert bc.failures() == []
 
 
@@ -296,7 +296,7 @@ def test_older_than_cdf_success_is_ignored(store, via, monkeypatch):
     same jobs.bedrock._call); a CDF attempt recorded without a model call (an empty S4
     batch, an S5 window: status no_unit) proves nothing and hides nothing."""
     from core.ingestion.sources import common
-    bc.note_failure("job.skill_proposer", NoCredentialsError())
+    bc.note_failure("job.memory_health", NoCredentialsError())
     _extract_ok()                 # recorded as finished, but no model was called
     assert len(_credential_items()) == 1
     from core.ingestion.sources.extract_llm import TOOL_NAME
@@ -305,7 +305,7 @@ def test_older_than_cdf_success_is_ignored(store, via, monkeypatch):
     common.extract_and_enqueue("S2", "session:s3", "text", (), evidence_range={"from": 2},
                                session_id="s3", allowed_kinds=("cognition",))
     assert _credential_items() == []
-    bc.note_failure("job.skill_proposer", NoCredentialsError())   # a newer failure shows again
+    bc.note_failure("job.memory_health", NoCredentialsError())   # a newer failure shows again
     assert len(_credential_items()) == 1
 
 

@@ -18,8 +18,9 @@ when its input changed.
 
 Public:
 
-- ``run(...)``: one pass (checks, scoring of unscored in-force entries, the reading) and
-  its snapshot; the ``cdf-health`` job and the Health tab's re-check call it.
+- ``run(...)``: one pass (checks, scoring of unscored in-force entries, the rule marks,
+  the repeat_class items of ``repeat_classes``, the reading) and its snapshot; the
+  ``cdf-health`` job and the Health tab's re-check call it.
 - ``overview(window)``: what the Health tab shows (GET /api/ingestion/cognition-health).
 - ``set_user_verdict(unit_id, verdict)``: the person's verdict on a sampled entry.
 - ``is_running()``: whether a pass holds the lease.
@@ -1076,6 +1077,12 @@ def _pass(conn: sqlite3.Connection, workspace: Path, call: Call, model_id: str, 
             cl.record_marks(conn, workspace, now)
         except (OSError, sqlite3.Error):
             logger.warning("CDF health: rule marks not recorded", exc_info=True)
+        try:
+            # a correction class that keeps growing becomes Swarm's work (repeat_class)
+            from . import repeat_classes
+            repeat_classes.refresh_items(conn, workspace=workspace, now=now)
+        except Exception:  # noqa: BLE001 -- the items are a side output; the pass goes on
+            logger.warning("CDF health: repeat-class items not refreshed", exc_info=True)
         filled = cl.judge_sessions(conn, data, call=call, model_id=model_id, now=now, renew=renew)
         since = now - WINDOWS["7d"]
         written = _written_by_dest(ing, since)

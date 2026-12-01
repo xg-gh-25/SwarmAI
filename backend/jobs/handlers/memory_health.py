@@ -16,7 +16,10 @@ Runs weekly (Monday 11am ICT via memory-health job). Two phases:
   - Stale memory entries to prune
   - Open Threads to resolve
   - Evolution entries to archive
-  - Capability gaps detected from error/lesson patterns
+
+  (Capability gaps were RETIRED 2026-12-02: a correction class that keeps growing is
+  read from the record by core/ingestion/repeat_classes.py and becomes Swarm's own
+  repeat_class work item; design 2026-12-02-correction-loop-gaps § 2.4.)
 
 Phase 1 runs every time (even dry_run). Phase 2 only on real runs.
 Integrity failures are logged to health_findings.json (read by the Engine metrics view).
@@ -261,8 +264,7 @@ def run_memory_health(dry_run: bool = False) -> dict:
         f"Would review {len(report.get(name, []))} {name.replace('_', ' ')}"
         for name in (
             "stale_memories", "resolved_threads", "archived_capabilities",
-            "stale_decisions", "ddd_staleness", "capability_gaps",
-            "stale_corrections",
+            "stale_decisions", "ddd_staleness", "stale_corrections",
         )
         if report.get(name)
     ]
@@ -285,7 +287,6 @@ def run_memory_health(dry_run: bool = False) -> dict:
         "stale_memories_removed": report.get("stale_memories", []),
         "resolved_threads": report.get("resolved_threads", []),
         "archived_capabilities": report.get("archived_capabilities", []),
-        "capability_gaps": report.get("capability_gaps", []),
         "stale_corrections": report.get("stale_corrections", []),
     }
 
@@ -407,15 +408,6 @@ The report's fields, with an example:
   "ddd_staleness": [
     {{"project": "name", "doc": "TECH.md", "reason": "code diverged from docs"}}
   ],
-  "capability_gaps": [
-    {{
-      "pattern": "short description of the recurring problem",
-      "evidence": ["session date: what happened", "session date: same class of problem"],
-      "occurrences": 3,
-      "suggested_action": "build skill | add correction | add steering rule",
-      "priority": "high | medium | low"
-    }}
-  ],
   "stale_corrections": [
     {{"id": "C00X", "reason": "code referenced by this correction was deleted or refactored"}}
   ],
@@ -428,7 +420,6 @@ Rules:
 - "archived_capabilities": EVOLUTION.md capabilities with Usage Count == 0 and status "removed" or older than 30 days.
 - "stale_decisions": Key Decisions that contradict recent git activity.
 - "ddd_staleness": Only flag if you see clear evidence of code changes that invalidate docs.
-- "capability_gaps": Look for PATTERNS across DailyActivity — the same CLASS of error, lesson, or workaround appearing 2+ times in different sessions. Evidence must cite specific sessions. Do NOT flag one-off issues. Focus on: (a) repeated errors/crashes with similar root cause, (b) tasks attempted multiple times without a skill to automate them, (c) corrections that keep getting re-triggered because the underlying pattern wasn't addressed.
 - "stale_corrections": Corrections in EVOLUTION.md that reference code/features that no longer exist (check git log for deletions/renames).
 - Empty arrays are fine. Don't invent issues."""
 
@@ -454,14 +445,11 @@ _REPORT_SCHEMA = {
         "archived_capabilities": _items(id=_S, reason=_S),
         "stale_decisions": _items(entry_prefix=_S, reason=_S),
         "ddd_staleness": _items(project=_S, doc=_S, reason=_S),
-        "capability_gaps": _items(pattern=_S, evidence={"type": "array", "items": _S},
-                                  occurrences={"type": "integer"}, suggested_action=_S,
-                                  priority=_S),
         "stale_corrections": _items(id=_S, reason=_S),
         "summary": _S,
     },
     "required": ["stale_memories", "resolved_threads", "archived_capabilities",
-                 "stale_decisions", "ddd_staleness", "capability_gaps",
+                 "stale_decisions", "ddd_staleness",
                  "stale_corrections", "summary"],
 }
 
@@ -641,7 +629,6 @@ def _update_health_findings(
     memory_health_data = {
         "actions": actions,
         "summary": report.get("summary", ""),
-        "capability_gaps": report.get("capability_gaps", []),
         "stale_corrections": report.get("stale_corrections", []),
         "integrity_checks": integrity or [],
         "integrity_failures": len(integrity_failures),

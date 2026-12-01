@@ -285,7 +285,7 @@ Output a **single structured report** with 4 sections. Use this exact format:
 | Job | Status | Runs | Failures | Last Run |
 |-----|--------|------|----------|----------|
 | memory-health | ✅ success | 4 | 0 | 2026-03-23 05:30 |
-| skill-proposer | ✅ success | 4 | 0 | 2026-03-23 05:45 |
+| ddd-refresh | ✅ success | 4 | 0 | 2026-03-23 05:45 |
 | weekly-maintenance | ✅ success | 1 | 0 | 2026-03-22 06:17 |
 | morning-inbox | 🔴 disabled | 0 | 0 | never |
 
