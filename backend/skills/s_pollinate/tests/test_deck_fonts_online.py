@@ -197,7 +197,8 @@ def test_template_deck_cuts_clean(slug, title, tmp_path, monkeypatch, capsys):
     findings = [f for f in json.loads(out).get("findings", []) if f.get("level") == "fail"] if out.strip() else []
     assert code == 0 and not findings, (code, findings or out[-2000:])
     slides = sorted((d / "out" / "slides").glob("*.png"))
-    assert len(slides) == html_text.count("<section ")   # one PNG per template slide
+    # one PNG per template slide (the inlined deck-stage.js shows <section> in a comment)
+    assert len(slides) == html_text.count("<section data-slide-id=")
     # the deck stage's controls (drawn bottom centre) are not in a captured slide
     from PIL import Image
     for png in slides:
