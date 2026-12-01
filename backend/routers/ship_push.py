@@ -1,17 +1,22 @@
 """SHIP (core/ship_engine; design docs/design/2026-12-01-ship-loop.md §5): the person's
 grant, and an owner's hold, release and ``ship now``.
 
-    GET  /api/ship/status?repo=<path>   → the grant, the last pass, the unshipped landings
+    GET  /api/ship/status?repo=<path>   → the grant, the CI reader command, the scanners
+                                         check, the last pass, the unshipped landings
                                          (person or agent session)
     PUT  /api/ship/grant                {repo, ship: auto|off}   the person only (403)
+    PUT  /api/ship/ci-command           {repo, command: str|null} the person only (403)
     POST /api/ship/confirm-settings     {repo, landing}          the person only (403)
     POST /api/ship/now                  {repo}                   person or agent session
     POST /api/ship/hold                 {repo, landing, why}     the landing's owner or the person
     POST /api/ship/release              {repo, landing}          the session that holds it or the person
 
-``repo`` is any checkout or worktree of a bound repository (the same origin). The grant
-and the confirmation are the person's decisions (``caller_identity.require_person``,
-checked before anything is read); a job, the system or a non-owner channel session is
+``repo`` is any checkout or worktree of a bound repository (the same origin). The grant,
+the confirmation and the CI reader command (the command core/ship_ci reads each pushed
+sha with; a ``[ship] ci`` command is never run) are the person's decisions
+(``caller_identity.require_person``, checked before anything is read); status adds
+``ci_command`` (the stored command or null) and ``scanners`` (``{ok, missing: [names]}``:
+whether the programs the repository's scans name can start on this daemon); a job, the system or a non-owner channel session is
 refused the rest. A fix of a red CI line is recorded with ``swarm_out ship fixed``
 (routers/ship.py, core/ship_ci), which writes the ledger field floor 5 reads. Every write runs on the ``ship_ledger`` pool, one at a time with the
 refresh loop's passes, so a hold never lands in the middle of a pass. A ``ship_engine``
@@ -47,6 +52,11 @@ class LandingBody(RepoBody):
     landing: str = Field(min_length=1, max_length=64)
 
 
+class CiCommandBody(RepoBody):
+    # required, and null clears it; blank clears it too (core/ship_policy)
+    command: Optional[str] = Field(max_length=ship_policy.MAX_CI_COMMAND)
+
+
 class HoldBody(LandingBody):
     why: str = Field(min_length=1, max_length=ship_ledger.MAX_WHY_CHARS)
 
@@ -78,6 +88,13 @@ async def ship_grant(body: GrantBody, request: Request):
     caller = caller_identity.of_request(request)
     caller_identity.require_person(caller, "granting automatic pushes")
     return await _run(ship_engine.set_grant, caller, body.repo, body.ship)
+
+
+@router.put("/ci-command")
+async def ship_ci_command(body: CiCommandBody, request: Request):
+    caller = caller_identity.of_request(request)
+    caller_identity.require_person(caller, "setting a repository's CI reader command")
+    return await _run(ship_engine.set_ci_command, caller, body.repo, body.command)
 
 
 @router.post("/confirm-settings")

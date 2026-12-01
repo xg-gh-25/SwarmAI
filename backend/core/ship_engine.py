@@ -42,14 +42,32 @@ a pass applies them (no model decides any of them):
   ``{origin}`` is the origin tip) run in a throwaway ``git clone --shared`` detached at the
   prefix tip (the person's checkout gets no write), with ci_reader's allowlisted
   environment, ``HOME`` set to the throwaway directory, ``PYTHONSAFEPATH`` (Python never
-  imports a module from the scanned tree) and no shell; ``python`` / ``python3`` as the
-  program is the backend's own interpreter. The scan programs are origin's or ones the
+  imports a module from the scanned tree) and no shell. **Which program runs**
+  (``_scan_program``): a repository whose scans need more than the backend carries
+  declares its own environment, ``[ship] scan_path`` (directories of the person's
+  checkout, never of the scanned tree, such as ``backend/.venv/bin``): a scan's program is
+  looked up there first and those directories go first on the scan's PATH, as the
+  repository's CI activates its venv; ``python`` / ``python3`` must then be found there.
+  A ``scan_path`` directory a commit put files in (``_committed``: a landing is in the
+  person's working tree once it lands) is not used at all, so a landing never brings its
+  own scanner, nor anything the scan starts from PATH; the guard below also holds such a
+  landing for the person.
+  Without ``scan_path``, ``python`` / ``python3`` is the backend's own interpreter (on the
+  packaged daemon the frozen program's ``py``, which carries only the backend's own
+  modules) and any other program comes from PATH. A program that cannot start is a hold of
+  its own (``by="scan"``, why ``program missing: <name> (looked for ...)``, facts
+  ``missing``): no landing caused it, so the first push tip is held at once, no clone is
+  made, nothing is cached and nothing ships until it can start; ``scanners`` is the same
+  check for ``status``. The scan programs are origin's or ones the
   person confirmed (the guard above), and read the tree as data. A failing scan is a fact
   for the owner, never a push: a binary search finds the first landing whose range fails,
-  it is held (``by="scan"``, the exit code and the log file as the why) and the passing
+  it is held (``by="scan"``, the exit code and the log file as the why, the log paths as
+  ``hold.facts``, which part C's wake reads) and the passing
   landings below it may ship. Results are cached in the ledger (``ship_scans``) by tip,
   origin and scans, so a failing tip is not scanned again every pass; a scan that could
   not run (no tree, a timeout, no program) is not cached and runs again next pass. Known
+  limit of ``scan_path``: the environment is the person's checkout's, which a session on
+  this machine can also write to (the gate guards against accidents, not a hostile agent). Known
   limits: there is no OS sandbox around a scan, so a repo whose scan executes the tree's
   own code (``make lint``) runs landing code with the daemon's rights, as CI would, unless
   it lists those files in ``guarded``; and, as for CI, a scan reads the tip's tree and the
@@ -67,9 +85,10 @@ call is bounded (a hang guard only). A pass never raises into the refresh loop: 
 ledger (``ship_ledger.record_ship``).
 
 Public: ``ship_pass``, ``granted``, ``ship_now``, ``status``, ``owner_hold``,
-``owner_release``, ``mark_fix``, ``confirm_settings``, ``set_grant``, ``bound_for``,
-``bound_branch``, ``push_argv``, ``fetch_argv``, ``ship_table_digest``,
-``push_rules_digest``, ``guarded_paths``, ``SETTLE_S``, ``ShipError``.
+``owner_release``, ``mark_fix``, ``confirm_settings``, ``set_grant``, ``set_ci_command``,
+``scanners``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
+``ship_table_digest``, ``push_rules_digest``, ``guarded_paths``, ``SETTLE_S``,
+``SCANNERS_TTL_S``, ``ShipError``.
 """
 from __future__ import annotations
 
@@ -84,8 +103,9 @@ import shutil
 import subprocess
 import tempfile
 import time
+import unicodedata
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Iterator, Optional
 
 from core import caller_identity, ship_ledger, ship_policy
@@ -208,9 +228,12 @@ def ship_table_digest(repo: "str | Path", rev: str) -> str:
 
 
 def guarded_paths(repo: "str | Path", origin: str, settings) -> "tuple[str, ...]":
-    """The paths whose content is part of the push rules: ``[ship] guarded`` and every
-    word of a scan command that names a file or directory in origin's tree (the scan's
-    own program: a landing must not rewrite the scanner that checks it)."""
+    """The paths whose content is part of the push rules: ``[ship] guarded``, the
+    ``[ship] scan_path`` directories (the repository's scan environment is untracked: a
+    landing that commits a program there waits for the person; until a later landing
+    removes it, ``_scan_dirs`` does not use that directory, so the program never runs) and
+    every word of a scan command that names a file or directory in origin's tree (the
+    scan's own program: a landing must not rewrite the scanner that checks it)."""
     real = Path(os.path.realpath(str(repo)))
     words = []
     for command in settings.scans:
@@ -226,7 +249,7 @@ def guarded_paths(repo: "str | Path", origin: str, settings) -> "tuple[str, ...]
         rc, _ = ship_ledger._git(real, "cat-file", "-e", f"{origin}:{rel}", ok=(0, 1, 128))
         if rc == 0:
             named.append(rel)
-    return tuple(dict.fromkeys([*settings.guarded, *named]))
+    return tuple(dict.fromkeys([*settings.guarded, *settings.scan_path, *named]))
 
 
 @functools.lru_cache(maxsize=512)
@@ -281,7 +304,7 @@ def _added_marked(repo: str, origin: str, rev: str, markers: "tuple[str, ...]") 
 
 @functools.lru_cache(maxsize=512)
 def _rules_digest(repo: str, rev: str, guarded: "tuple[str, ...]", origin: Optional[str],
-                  markers: "tuple[str, ...]") -> str:
+                  markers: "tuple[str, ...]", env_dirs: "tuple[str, ...]" = ()) -> str:
     real = Path(repo)
     parts = [ship_table_digest(real, rev)]
     if guarded:
@@ -289,18 +312,27 @@ def _rules_digest(repo: str, rev: str, guarded: "tuple[str, ...]", origin: Optio
                                       *guarded)[1])
     if markers and origin:
         parts.append(_added_marked(repo, origin, rev, markers))
+    if env_dirs:
+        sha = _commit_of(real, rev)
+        entries = sorted(e for d in env_dirs for e in _env_entries(repo, sha, d)) if sha else None
+        if entries is None or entries:          # nothing tracked there: the digest as before
+            parts.append("\n".join(entries) if entries else "unreadable")
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
 def push_rules_digest(repo: "str | Path", rev: str, guarded: "tuple[str, ...]",
-                      origin: Optional[str] = None, markers: "tuple[str, ...]" = ()) -> str:
+                      origin: Optional[str] = None, markers: "tuple[str, ...]" = (),
+                      env_dirs: "tuple[str, ...]" = ()) -> str:
     """sha256 of the push rules at *rev*: the ``[ship]`` table (``ship_table_digest``),
-    the content of the *guarded* paths (their blob ids at *rev*) and, with *origin*, the
-    added lines of ``origin..rev`` that hold one of *markers* (``[ship] suppressions``).
-    Equal digests mean the same rules, the same scanner and no new suppression. A pure
-    function of commits: cached."""
+    the content of the *guarded* paths (their blob ids at *rev*), with *origin* the
+    added lines of ``origin..rev`` that hold one of *markers* (``[ship] suppressions``),
+    and what *rev* tracks in the ``[ship] scan_path`` directories *env_dirs* under any
+    spelling (``_env_entries``: a case-insensitive file system writes ``ENV/bin/x`` into
+    ``env/bin``; when *rev* tracks nothing there, nothing is added, so the digest is the
+    one it was before ``scan_path`` was guarded). Equal digests mean the same rules, the same scanner and no new
+    suppression. A pure function of commits: cached."""
     return _rules_digest(os.path.realpath(str(repo)), rev, tuple(guarded), origin,
-                         tuple(markers))
+                         tuple(markers), tuple(env_dirs))
 
 
 def _range_touches(repo: Path, origin: str, tip: str, paths: "list[str]") -> bool:
@@ -367,31 +399,256 @@ def _scan_tree(repo: Path, sha: str) -> Iterator[Optional[Path]]:
         shutil.rmtree(base, ignore_errors=True)
 
 
-def _scan_argv(command: str, origin: str) -> "list[str]":
+_PYTHON_WORDS = ("python", "python3")
+
+
+#: code points HFS+ ignores in a name (git's ``is_hfs_dotgit`` list): ``e\u200cnv`` is ``env``
+_HFS_IGNORED = dict.fromkeys([0x200C, 0x200D, 0x200E, 0x200F, *range(0x202A, 0x202F),
+                              *range(0x206A, 0x2070), 0xFEFF])
+#: a Windows 8.3 short name (``VENV~1`` for ``.venv``): it may alias any long name there
+_SHORT_NAME = re.compile(r"[^/~]{1,8}~[0-9]+(?:\.[^/]{0,3})?")
+
+
+def _fold(path: str) -> str:
+    """A path as a case- and normalization-insensitive file system sees it (macOS,
+    Windows): ``ENV/bin``, ``e\u200cnv/bin`` (HFS+ ignores the joiner), the Kelvin-sign
+    spelling of a ``k`` and ``b\u0131n`` (NTFS compares by simple uppercase, and a dotless
+    i uppercases to ``I``) name the same directory there as their plain spelling. Upper
+    case first, then casefold, so it matches at least what either rule matches (more is
+    fail closed)."""
+    nfc = unicodedata.normalize("NFC", path.translate(_HFS_IGNORED))
+    return unicodedata.normalize("NFC", nfc.upper().casefold())
+
+
+def _aliases(folded: "list[str]", want: "list[str]") -> bool:
+    """Whether the folded components *folded* name the directory *want* (or a leading part
+    of it, component for component): equal, or an 8.3 short name in that place (fail closed:
+    a short name could be any long name)."""
+    return all(q == p or _SHORT_NAME.fullmatch(q) for q, p in zip(folded, want))
+
+
+def _commit_of(repo: Path, rev: str) -> Optional[str]:
+    rc, out = ship_ledger._git(Path(repo), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}",
+                               ok=(0, 1, 128))
+    sha = out.strip()
+    return sha if rc == 0 and _SHA.fullmatch(sha) else None
+
+
+@functools.lru_cache(maxsize=64)
+def _tree_entries(repo: str, sha: str) -> "tuple[tuple[str, str, str], ...]":
+    """(folded path, mode, path) of every entry of commit *sha*'s tree, trees included.
+    Commits never change: cached."""
+    out = ship_ledger._git(Path(repo), "ls-tree", "-r", "-t", "-z", "--full-tree", sha)[1]
+    rows = []
+    for entry in out.split("\0"):
+        meta, _, path = entry.partition("\t")
+        if path:
+            rows.append((_fold(path), meta.split(" ", 1)[0], path))
+    return tuple(rows)
+
+
+def _env_entries(repo: str, sha: str, d: str) -> "list[str]":
+    """What commit *sha* tracks at or under the ``scan_path`` directory *d*, or as a parent
+    of it that is not a directory (a file or a link), compared by meaning, not spelling
+    (``_fold``): ``<mode> <path>`` each."""
+    want = _fold(PurePosixPath(d).as_posix()).split("/")
+    out = []
+    for folded, mode, path in _tree_entries(repo, sha):
+        q = folded.split("/")
+        if not _aliases(q[:len(want)], want):
+            continue
+        # at or under d; or a parent of d that is not a directory (a file or a link)
+        if len(q) >= len(want) or mode != "040000":
+            out.append(f"{mode} {path}")
+    return out
+
+
+def _env_changed(repo: Path, origin: str, tips: "list[str]", env_dirs: "tuple[str, ...]") -> bool:
+    """Whether any of the commits *tips* tracks something in the ``scan_path`` directories
+    *env_dirs* (``_env_entries``: by meaning, not spelling) that *origin* does not: the
+    guard's trigger for them, on the same rule as the run-time check (``_committed``), not
+    on git's ASCII-only pathspec matching."""
+    if not env_dirs:
+        return False
+    real = os.path.realpath(str(repo))
+
+    def sig(rev: str) -> "Optional[tuple[str, ...]]":
+        sha = _commit_of(Path(real), rev)
+        return None if sha is None else tuple(sorted(e for d in env_dirs for e in _env_entries(real, sha, d)))
+    base = sig(origin)
+    return any(sig(t) != base or base is None for t in tips)
+
+
+def _committed(repo: Path, d: str) -> bool:
+    """Whether a commit put something at or under the ``scan_path`` directory *d* in the
+    checkout's HEAD, or made one of its parents a file or a link, under any spelling a
+    case-insensitive file system aliases to it (``ENV/bin`` for ``env/bin``). A landing is
+    in the person's working tree once it lands, so such a directory would run the
+    landing's own program as the scanner (and, first on PATH, as anything the scan
+    starts). Cannot tell (git fails): committed (fail closed)."""
+    try:
+        sha = _commit_of(Path(repo), "HEAD")
+        return sha is None or bool(_env_entries(os.path.realpath(str(repo)), sha, d))
+    except ship_ledger.LedgerError:
+        return True
+
+
+def _scan_dirs(repo: Optional[Path], scan_path: "tuple[str, ...]") -> "list[str]":
+    """The ``[ship] scan_path`` directories in the person's checkout *repo* (never in the
+    scanned tree) that hold the person's own environment: a directory a commit put files
+    in (``_committed``) is left out, so a landing can never bring its own scanner."""
+    if repo is None:
+        return []
+    return [str(Path(repo) / d) for d in scan_path if not _committed(Path(repo), d)]
+
+
+def _executable(path: str) -> bool:
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def _scan_program(repo: Optional[Path], word: str, scan_path: "tuple[str, ...]",
+                  path: Optional[str], tree: Optional[Path] = None) -> "Optional[list[str]]":
+    """The argv prefix a scan whose program is *word* starts with, or None when the program
+    cannot start on this machine (program missing).
+
+    - With ``scan_path``: *word* is looked up in those directories of the person's checkout
+      first, the repository's own environment (as its CI puts its venv first on PATH);
+      ``python`` / ``python3`` must be found there (no fallback: the repository said its
+      scans run in its environment, and the backend's own interpreter does not carry what
+      they import); any other program may also come from *path*.
+    - Without it: ``python`` / ``python3`` is the backend's own interpreter
+      (``utils.backend_bin.python_argv``: the frozen program's ``py`` when packaged), any
+      other program is looked up on *path* (the scan's PATH).
+    - A word with a slash is a path: an absolute one is checked as it is, a relative one is
+      the scanned tree's own file, checked in *tree* (kept as it is when there is no tree
+      yet: the status check)."""
     from utils.backend_bin import python_argv
+    if "/" in word or os.sep in word:
+        if os.path.isabs(word):
+            return [word] if _executable(word) else None
+        if tree is None:
+            return [word]
+        return [word] if _executable(str(tree / word)) else None
+    if scan_path:
+        # declared: its directories (those still the person's) first; python only there
+        dirs = _scan_dirs(repo, scan_path)
+        found = shutil.which(word, path=os.pathsep.join(dirs)) if dirs else None
+        if found:
+            return [found]
+        if word in _PYTHON_WORDS:
+            return None
+    elif word in _PYTHON_WORDS:
+        argv = list(python_argv())
+        return argv if argv and _executable(argv[0]) else None
+    return [word] if shutil.which(word, path=path) else None
+
+
+def _where(word: str, scan_path: "tuple[str, ...]", repo: Optional[Path] = None) -> str:
+    """Where *word* was looked for, for the hold's why and its facts (repo config only)."""
+    if "/" in word or os.sep in word:
+        return "as the path the scan names, in the landing's tree"
+    if scan_path:
+        dirs = ", ".join(scan_path)
+        left = [d for d in scan_path if repo is not None and _committed(Path(repo), d)]
+        note = (f"; not used: {', '.join(left)} holds files a commit added, so it is not the "
+                "person's environment" if left else "")
+        return (f"in the repository's scan_path ({dirs}{note})" if word in _PYTHON_WORDS
+                else f"in the repository's scan_path ({dirs}{note}), then on PATH")
+    return "as the backend's own interpreter" if word in _PYTHON_WORDS else "on PATH"
+
+
+def _program_word(command: str) -> Optional[str]:
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return None
+    return argv[0] if argv else None
+
+
+def _missing_programs(repo: Path, scans: "tuple[str, ...]", scan_path: "tuple[str, ...]",
+                      tree: Optional[Path] = None) -> "list[str]":
+    """The program words of *scans* that cannot start here, in order, once each."""
+    path = _scan_env(Path(tempfile.gettempdir()), repo=repo, scan_path=scan_path).get("PATH")
+    out: "list[str]" = []
+    for command in scans:
+        word = _program_word(command)
+        if word and word not in out and _scan_program(repo, word, scan_path, path, tree) is None:
+            out.append(word)
+    return out
+
+
+def _scan_argv(command: str, origin: str, *, repo: Optional[Path] = None,
+               scan_path: "tuple[str, ...]" = ()) -> "list[str]":
+    """The argv of the scan *command* (``{origin}`` replaced), its program resolved as
+    ``_scan_program`` does: the repository's ``scan_path`` first, ``python`` the backend's
+    own interpreter when there is none. A program that cannot be found is left as written
+    (the caller checked ``_missing_programs`` first)."""
     argv = [t.replace("{origin}", origin) for t in shlex.split(command)]
-    if argv and argv[0] in ("python", "python3"):
+    if not argv:
+        return argv
+    if scan_path and repo is not None and "/" not in argv[0] and os.sep not in argv[0]:
+        dirs = _scan_dirs(repo, scan_path)
+        found = shutil.which(argv[0], path=os.pathsep.join(dirs)) if dirs else None
+        if found:
+            return [found, *argv[1:]]
+        if argv[0] in _PYTHON_WORDS:
+            return argv
+    if argv[0] in _PYTHON_WORDS:
+        from utils.backend_bin import python_argv
         argv = [*python_argv(), *argv[1:]]
     return argv
 
 
-def _scan_env(base: Path) -> dict:
+def _scan_env(base: Path, *, repo: Optional[Path] = None,
+              scan_path: "tuple[str, ...]" = ()) -> dict:
     """ci_reader's allowlisted environment (no token or key of the daemon), with HOME the
-    throwaway directory and Python told never to import from the scanned tree."""
+    throwaway directory, Python told never to import from the scanned tree, and the
+    repository's ``scan_path`` directories first on PATH (what the scan itself starts
+    finds the repository's environment, as in its CI)."""
     from core import ci_reader
     env = ci_reader._command_env()
     env.update(HOME=str(base), PYTHONSAFEPATH="1", PYTHONNOUSERSITE="1",
                PYTHONDONTWRITEBYTECODE="1")
+    dirs = _scan_dirs(repo, scan_path)
+    if dirs:
+        env["PATH"] = os.pathsep.join(dirs + ([env["PATH"]] if env.get("PATH") else []))
     return env
+
+
+#: how long a status read's scanners check is kept (``scanners``)
+SCANNERS_TTL_S = 30.0
+#: (repo, branch) -> (monotonic time, the check's answer)
+_SCANNERS: "dict[tuple[str, str], tuple[float, dict]]" = {}
+
+
+def scanners(repo: Path, branch: str) -> dict:
+    """``{"ok": bool, "missing": [names]}``: whether the programs the repository's scans
+    (``[ship] scans`` at ``origin/<branch>``) name can start on this daemon. Cheap (one
+    ``git show``, a PATH lookup per program, no process started) and cached for
+    ``SCANNERS_TTL_S`` per repository. Settings that cannot be read name no scan."""
+    from core.repo_pipeline_config import ship_settings
+    key = (str(repo), branch)
+    hit = _SCANNERS.get(key)
+    now = time.monotonic()
+    if hit and now - hit[0] < SCANNERS_TTL_S:
+        return dict(hit[1], missing=list(hit[1]["missing"]))
+    settings, _problems = ship_settings(repo, f"origin/{branch}")
+    missing = _missing_programs(repo, settings.scans, settings.scan_path)
+    out = {"ok": not missing, "missing": missing}
+    _SCANNERS[key] = (now, out)
+    return dict(out, missing=list(missing))
 
 
 def _scan_key(tip: str, origin: str, scans: "tuple[str, ...]") -> str:
     return hashlib.sha256(json.dumps([tip, origin, list(scans)]).encode()).hexdigest()[:32]
 
 
-def _run_scans(repo: Path, tip: str, origin: str, scans: "tuple[str, ...]", key: str) -> dict:
-    """Run every scan on the range ``origin..tip``; ``{ok, exits: [{scan, exit, log}], at}``.
-    Each scan's output goes to a file (CI-like text: data, never read back here)."""
+def _run_scans(repo: Path, tip: str, origin: str, scans: "tuple[str, ...]", key: str,
+               scan_path: "tuple[str, ...]" = ()) -> dict:
+    """Run every scan on the range ``origin..tip``; ``{ok, exits: [{scan, exit, log,
+    missing}], at}`` (``missing``: the program word when it cannot start, and then the scan
+    is not started). Each scan's output goes to a file (CI-like text: data, never read
+    back here)."""
     from core import ci_reader
     logs = ship_ledger.state_dir() / "scans"
     logs.mkdir(parents=True, exist_ok=True)
@@ -401,12 +658,17 @@ def _run_scans(repo: Path, tip: str, origin: str, scans: "tuple[str, ...]", key:
         if tree is None:
             exits.append({"scan": "prepare the tree", "exit": None, "log": None})
         for i, command in enumerate(scans if tree is not None else ()):
+            env = _scan_env(tree.parent, repo=repo, scan_path=scan_path)
+            word = _program_word(command)
+            if word is None or _scan_program(repo, word, scan_path, env.get("PATH"), tree) is None:
+                exits.append({"scan": command, "exit": None, "log": None, "missing": word or command})
+                continue
             log = logs / f"{prefix}-{key}-{i}.log"
             rc: Optional[int]
             try:
                 with open(log, "wb") as fh:
-                    p = ci_reader._bounded(_scan_argv(command, origin), timeout=SCAN_TIMEOUT_S,
-                                           env=_scan_env(tree.parent), cwd=str(tree), stdout=fh)
+                    p = ci_reader._bounded(_scan_argv(command, origin, repo=repo, scan_path=scan_path),
+                                           timeout=SCAN_TIMEOUT_S, env=env, cwd=str(tree), stdout=fh)
                     fh.write(p.stderr or b"")
                 rc = p.returncode
             except subprocess.TimeoutExpired:
@@ -418,9 +680,30 @@ def _run_scans(repo: Path, tip: str, origin: str, scans: "tuple[str, ...]", key:
     return {"ok": all(e["exit"] == 0 for e in exits), "exits": exits, "at": int(time.time())}
 
 
-def _scan_why(r: dict, origin: str, tip: str) -> str:
+def _looked(missing: "list[str]", scan_path: "tuple[str, ...]", repo: Optional[Path]) -> "list[str]":
+    """Each missing program with where it was looked for (the hold's why and its facts, so
+    the wake names the same place; repo config and Host facts only)."""
+    return [f"{w} (looked for {_where(w, scan_path, repo)})" for w in missing]
+
+
+def _missing_why(missing: "list[str]", scan_path: "tuple[str, ...]",
+                 repo: Optional[Path] = None) -> str:
+    """The hold's why for scans whose program cannot start: it starts ``program missing:``
+    and names each program and where it was looked for (repo config, never scan text)."""
+    named = "; ".join(_looked(missing, scan_path, repo))
+    return (f"program missing: {named}. The exposure scans cannot start on this machine, so "
+            "nothing is pushed: set up the repository's scan environment the way the "
+            "repository says (its [ship] scan_path names where its programs are); this hold "
+            "goes on the first pass whose scans pass.")
+
+
+def _scan_why(r: dict, origin: str, tip: str, scan_path: "tuple[str, ...]" = (),
+              repo: Optional[Path] = None) -> str:
     bad = [e for e in r["exits"] if e["exit"] != 0]
-    parts = [f"`{e['scan']}` " + ("could not run (no tree, a timeout or no program)"
+    missing = list(dict.fromkeys(e["missing"] for e in bad if e.get("missing")))
+    if missing:
+        return _missing_why(missing, scan_path, repo)
+    parts = [f"`{e['scan']}` " + ("could not run (no tree or a timeout)"
                                   if e["exit"] is None else f"exited {e['exit']}")
              + (f" (output: {e['log']})" if e.get("log") else "") for e in bad]
     if all(e["exit"] is None for e in bad):
@@ -428,6 +711,18 @@ def _scan_why(r: dict, origin: str, tip: str) -> str:
                 + ". It runs again on the next pass; this hold goes when the scan passes.")
     return (f"exposure scan failed on {origin[:12]}..{tip[:12]}: " + "; ".join(parts)
             + ". Remove the finding in a new landing; this hold goes when the scan passes.")
+
+
+def _scan_facts(r: dict, origin: str, tip: str, scan_path: "tuple[str, ...]" = (),
+                repo: Optional[Path] = None) -> dict:
+    """What a scan hold rests on, as data (``ship_ledger.hold`` facts): the range, the
+    programs that are missing (``looked``: each with where it was looked for), and the
+    saved output files of the scans that failed."""
+    bad = [e for e in r["exits"] if e["exit"] != 0]
+    missing = list(dict.fromkeys(e["missing"] for e in bad if e.get("missing")))
+    return {"origin": origin, "tip": tip, "missing": missing,
+            "looked": _looked(missing, scan_path, repo),
+            "logs": [e["log"] for e in bad if e.get("log") and e["exit"] is not None]}
 
 
 # ── the pass ────────────────────────────────────────────────────────────────
@@ -461,7 +756,7 @@ def _above(repo: Path, led: dict, branch: str, origin: str, local: str) -> "list
 def _base(repo: Path, branch: str, now: float) -> dict:
     return {"at": int(now), "repo": str(repo), "branch": branch, "origin": None, "local": None,
             "outcome": None, "pushed": None, "attempted": None, "why": None, "stopped_at": None,
-            "diverged": None}
+            "diverged": None, "missing": None}
 
 
 def _prune_logs(led: dict) -> None:
@@ -599,14 +894,17 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
     # tip the push may end at: its rules are the ones origin would hold)
     guarded = guarded_paths(real, origin, settings)
     marks = settings.suppressions
+    env_dirs = settings.scan_path
     if prefix and (_range_touches(real, origin, prefix[-1]["new"], [PIPELINE_TOML, *guarded])
-                   or _added_marked(str(real), origin, prefix[-1]["new"], marks)):
-        base = push_rules_digest(real, origin, guarded, origin, marks)
+                   or _added_marked(str(real), origin, prefix[-1]["new"], marks)
+                   or _env_changed(real, origin, [lg["new"] for lg in prefix if lg["new"] in tips],
+                                   env_dirs)):
+        base = push_rules_digest(real, origin, guarded, origin, marks, env_dirs)
         confirmed = ship_policy.confirmed_tables(real)
         for i, lg in enumerate(prefix):
             if lg["new"] not in tips:
                 continue
-            digest = push_rules_digest(real, lg["new"], guarded, origin, marks)
+            digest = push_rules_digest(real, lg["new"], guarded, origin, marks, env_dirs)
             if digest != base and digest not in confirmed:
                 ship_ledger.hold(real, lg["id"], (
                     f"this landing changes the push rules: [ship] in {PIPELINE_TOML}, a "
@@ -643,8 +941,13 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
         return finish("red")
     # floor 3: the exposure scans on the range
     if settings.scans:
-        prefix, failed, new_scans = _scan(real, led, prefix, origin, settings.scans, tips)
-        if failed is not None:
+        prefix, failed, new_scans, missing = _scan(real, led, prefix, origin, settings.scans, tips,
+                                                   settings.scan_path)
+        if missing:
+            facts["missing"] = missing
+            stopped("scan_failed", failed, f"landing {failed['id']} waits: a scan program is "
+                    "missing here (" + ", ".join(missing) + ")")
+        elif failed is not None:
             stopped("scan_failed", failed, f"landing {failed['id']} fails an exposure scan")
         if not prefix:
             return finish()
@@ -679,20 +982,31 @@ def _release(repo: Path, landings: "list[dict]", by: str) -> None:
 
 
 def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
-          scans: "tuple[str, ...]", tips: "set[str]") -> "tuple[list[dict], Optional[dict], dict]":
+          scans: "tuple[str, ...]", tips: "set[str]", scan_path: "tuple[str, ...]" = ()
+          ) -> "tuple[list[dict], Optional[dict], dict, list[str]]":
     """(the part of *prefix* whose range passes every scan, the landing held for a
-    failure or None, the new scan results). A binary search over the push tips for the
-    first landing whose range fails; ranges ending at the tips below it passed."""
+    failure or None, the new scan results, the scan programs missing here). A program
+    that cannot start is no landing's doing: the first push tip is held for it at once
+    (``program missing``), no clone is made and nothing ships. Otherwise a binary search
+    over the push tips for the first landing whose range fails; ranges ending at the tips
+    below it passed."""
+    at = [i for i, lg in enumerate(prefix) if lg["new"] in tips]
+    missing = _missing_programs(repo, scans, scan_path)
+    if missing:
+        first = prefix[at[0]]
+        ship_ledger.hold(repo, first["id"], _missing_why(missing, scan_path, repo), by="scan",
+                         facts={"origin": origin, "tip": first["new"], "missing": missing,
+                                "looked": _looked(missing, scan_path, repo), "logs": []})
+        return [], first, {}, missing
     cache = dict(led.get("ship_scans") or {})
     new: dict = {}
-    at = [i for i, lg in enumerate(prefix) if lg["new"] in tips]
 
     def result(k: int) -> dict:
         tip = prefix[at[k]]["new"]
         key = _scan_key(tip, origin, scans)
         r = new.get(key) or cache.get(key)
         if not isinstance(r, dict) or "ok" not in r:
-            r = _run_scans(repo, tip, origin, scans, key)
+            r = _run_scans(repo, tip, origin, scans, key, scan_path)
             if all(e.get("exit") is not None for e in r["exits"]):
                 new[key] = r              # a scan that could not run is not cached
         return r
@@ -700,7 +1014,7 @@ def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
     last = len(at) - 1
     if result(last)["ok"]:
         _release(repo, prefix, "scan")
-        return prefix, None, new
+        return prefix, None, new, []
     lo, hi = -1, last
     while hi - lo > 1:
         mid = (lo + hi) // 2
@@ -709,10 +1023,13 @@ def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
         else:
             hi = mid
     failed = prefix[at[hi]]
-    ship_ledger.hold(repo, failed["id"], _scan_why(result(hi), origin, failed["new"]), by="scan")
+    r = result(hi)
+    facts = _scan_facts(r, origin, failed["new"], scan_path, repo)
+    ship_ledger.hold(repo, failed["id"], _scan_why(r, origin, failed["new"], scan_path, repo), by="scan",
+                     facts=facts)
     passed = prefix[:at[lo] + 1] if lo >= 0 else []
     _release(repo, passed, "scan")
-    return passed, failed, new
+    return passed, failed, new, facts["missing"]
 
 
 def _diverged(repo: Path, branch: str, origin: Optional[str], local: str) -> dict:
@@ -857,7 +1174,7 @@ def confirm_settings(caller: Caller, repo_hint: "str | Path", landing_id: str) -
     if problems:
         raise ShipError(problems[0][:300])
     digest = push_rules_digest(real, lg["new"], guarded_paths(real, origin, settings),
-                               origin, settings.suppressions)
+                               origin, settings.suppressions, settings.scan_path)
     ship_policy.confirm_ship_table(caller, real, digest, landing_id)
     if _held_by(lg) == "ship_change":
         ship_ledger.release_hold(real, landing_id)
@@ -872,8 +1189,19 @@ def set_grant(caller: Caller, repo_hint: "str | Path", ship: str) -> dict:
     return {"repo": str(real), "branch": branch, "ship": entry["ship"]}
 
 
+def set_ci_command(caller: Caller, repo_hint: "str | Path", command: Optional[str]) -> dict:
+    """The person sets (or, with None, clears) the bound repository's CI reader command
+    (``ship_policy.set_ci_command``): core/ship_ci reads each pushed sha with it."""
+    caller_identity.require_person(caller, "setting a repository's CI reader command")
+    real, branch = bound_for(repo_hint)
+    entry = ship_policy.set_ci_command(caller, real, command)
+    return {"repo": str(real), "branch": branch, "ci_command": entry.get("ci_command")}
+
+
 def status(repo_hint: "str | Path") -> dict:
-    """The grant, the last pass's facts and the landings above origin (read only)."""
+    """The grant, the person's CI reader command, whether the scan programs can start here
+    (``scanners``, cached), the last pass's facts and the landings above origin (read
+    only)."""
     real, branch = bound_for(repo_hint)
     led = ship_ledger.load(real)
     rows = [{"id": lg["id"], "owner": lg.get("owner"), "state": lg.get("state"),
@@ -883,4 +1211,5 @@ def status(repo_hint: "str | Path") -> dict:
             for lg in led.get("landings") or ()
             if lg.get("branch") == branch and not lg.get("on_remote")]
     return {"repo": str(real), "branch": branch, "ship": ship_policy.ship_grant(real),
+            "ci_command": ship_policy.ci_command(real), "scanners": scanners(real, branch),
             "last_pass": (led.get("ship") or {}).get(branch), "unshipped": rows}

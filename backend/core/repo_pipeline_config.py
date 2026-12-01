@@ -21,10 +21,14 @@ protected = []       # globs: changes a Hive run made there are marked for the r
 web = ["api/schema.json", "shared/fixtures"]
 
 [ship]               # the ship loop's CI reader (core/ci_reader) and SHIP (core/ship_engine)
-ci = "github-actions"    # github-actions (default) | a command, run with the sha as last argument
+ci = "github-actions"    # github-actions (default) | a command: never run from here; the
+                         # person's own CI reader command (core/ship_policy) is read with
 ci_workflows = ["CI"]    # the GitHub Actions workflows whose conclusions decide
 scans = []               # exposure scans run on a range before SHIP pushes it (default none):
                          # one-line commands, {origin} = the origin tip; exit 0 = clean
+scan_path = []           # the repository's own environment for its scans: dirs of the person's
+                         # checkout (never the scanned tree), searched first for a scan's program
+                         # (python too) and put first on its PATH, as the repo's CI activates it
 guarded = []             # repo paths a landing may not change without the person's confirmation,
                          # like [ship] itself: what the scans read as rules (their baselines)
 suppressions = []        # regexes of what switches a scan off for a line (an inline allowlist): a
@@ -237,12 +241,17 @@ class ShipSettings:
     rules, such as their baselines; the files a scan command names are guarded anyway), and
     the regexes of what a scanned line uses to switch a scan off for itself or the line
     below it (``suppressions``: a landing adding such a line, or changing the line under
-    one, waits for the person too)."""
+    one, waits for the person too), and the directories of the repository's own environment
+    its scans run with (``scan_path``: repo-relative, resolved in the person's checkout,
+    never in the scanned tree; core/ship_engine looks a scan's program up there first, and
+    guards those directories like ``guarded``: a landing committing into them waits for the
+    person)."""
     ci: str = GITHUB_ACTIONS
     ci_workflows: tuple[str, ...] = ("CI",)
     scans: tuple[str, ...] = ()
     guarded: tuple[str, ...] = ()
     suppressions: tuple[str, ...] = ()
+    scan_path: tuple[str, ...] = ()
 
 
 def _one_line(value: object) -> bool:
@@ -303,10 +312,16 @@ def ship_settings_of(data: dict) -> tuple[ShipSettings, list[str]]:
         except re.error:
             return ShipSettings(), [f"{CONFIG_PATH}: ship.suppressions has an entry that is not "
                                     "a regex; defaults used"]
+    scan_path = table.get("scan_path", [])
+    if not isinstance(scan_path, list) or not all(
+            isinstance(d, str) and _valid_link(d.rstrip("/")) for d in scan_path):
+        return ShipSettings(), [f"{CONFIG_PATH}: ship.scan_path must be a list of repo-relative "
+                                "directories; defaults used"]
     return ShipSettings(ci=ci, ci_workflows=names,
                         scans=tuple(dict.fromkeys(c.strip() for c in scans)),
                         guarded=tuple(dict.fromkeys(g.rstrip("/") for g in guarded)),
-                        suppressions=tuple(dict.fromkeys(m.strip() for m in marks))), []
+                        suppressions=tuple(dict.fromkeys(m.strip() for m in marks)),
+                        scan_path=tuple(dict.fromkeys(PurePosixPath(d).as_posix() for d in scan_path))), []
 
 
 def ship_settings(repo, rev: str) -> tuple[ShipSettings, list[str]]:

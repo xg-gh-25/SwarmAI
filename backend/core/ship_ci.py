@@ -42,10 +42,13 @@ sha contains it (a fix is on CI) or its own sha is pending again (a rerun), for 
 ``WAIT_SLOW_AFTER_S`` of that sha's wait: nobody is woken about it then. An ``infra``
 result leaves landings already red, and their open red, as they are.
 
-A repo whose ``[ship] ci`` is a command is not read by the watch: that command comes from
-whatever was last pushed, so running it unattended would let anyone who can push run code
-here. Its shas wait with ``COMMAND_READER_WAITS`` until the person can pin the command
-(design §8 "Open for D").
+**The command reader is the person's.** When the person set the repository's CI reader
+command (``ship_policy.ci_command``, written only by the person-only route ``PUT
+/api/ship/ci-command``), the watch reads each pushed sha with it (core/ci_reader's command
+reader), whatever ``[ship] ci`` says. A command found in ``[ship] ci`` is never run: it
+comes from whatever was last pushed, so running it unattended would let anyone who can
+push run code here. Such a repo's shas wait with ``COMMAND_READER_WAITS`` until the person
+sets the command (design §8 "Open for D").
 
 **Who takes a red** (``recipients``): the live owner sessions of the range's landings; when
 the range holds only outside landings, no owner of it is live, or the conclusion is infra,
@@ -66,12 +69,19 @@ CI-written text never reaches an agent from here: workflow names come from the `
 settings (repo config), a run URL is kept only when it has a plain URL shape, logs are
 files. Blocking throughout; callers run it off the event loop.
 
-Public: ``watch``, ``load_record``, ``record_path``, ``open_reds``, ``fingerprint``,
-``live_sessions``, ``recipients``, ``status``, ``rerun``, ``fixed``, ``reverted``,
-``ShipError``, ``ShipRefused``, ``MAX_RERUNS_PER_RED``, ``MAX_FIX_ROUNDS``.
+**What SHIP recorded for an owner** (``open_facts``, part E): a divergence the last SHIP
+pass found (``ship[<branch>].diverged``) and each landing an exposure scan holds; core/
+swarm_out_wake wakes who takes them (``recipients``: the owners first, else the steward)
+with the red line's rules.
+
+Public: ``watch``, ``load_record``, ``record_path``, ``open_reds``, ``open_facts``,
+``fingerprint``, ``live_sessions``, ``recipients``, ``status``, ``rerun``, ``fixed``,
+``reverted``, ``ShipError``, ``ShipRefused``, ``MAX_RERUNS_PER_RED``, ``MAX_FIX_ROUNDS``,
+``FACT_KINDS``.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import logging
@@ -86,7 +96,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
-from core import ci_reader, ship_ledger
+from core import ci_reader, ship_ledger, ship_policy
 from core.repo_pipeline_config import GITHUB_ACTIONS
 
 logger = logging.getLogger(__name__)
@@ -119,8 +129,8 @@ _HEX = re.compile(r"[0-9a-fA-F]{7,64}")
 _SAFE_URL = re.compile(r"https?://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?(?:/[A-Za-z0-9._~%/+-]{0,400})?")
 #: why a sha of a repo whose ``[ship] ci`` is a command stays waiting (the watch never runs it)
 COMMAND_READER_WAITS = ("the [ship] ci command is not run by the unattended CI watch: a command "
-                        "read from origin/<branch> is whatever the last push says, and the person "
-                        "has not pinned it")
+                        "read from origin/<branch> is whatever the last push says; it waits until "
+                        "the person sets the repository's CI reader command")
 _LEDGER_STATE = {"success": "shipped", "superseded": "superseded", "red": "red",
                  "infra": "infra", "wait": "wait"}
 
@@ -243,10 +253,14 @@ def _watch(repo: Path, branch: str) -> dict:
         if problems:
             logger.info("ship_ci: %s [ship] settings fell back to the defaults: %s", repo.name,
                         "; ".join(problems)[:300])
-        if settings.ci != GITHUB_ACTIONS:
+        pinned = ship_policy.ci_command(repo)
+        if pinned:
+            # the person's own CI reader command (PUT /api/ship/ci-command) is the reader
+            settings = dataclasses.replace(settings, ci=pinned)
+        elif settings.ci != GITHUB_ACTIONS:
             # a command read from origin/<branch> is whatever the last push says: anyone who
-            # can push would run code here as the person. The unattended watch never runs it
-            # (design §8 "Open for D": a person-route pin of [ship] ci comes with SHIP)
+            # can push would run code here as the person. The unattended watch never runs
+            # it; the repo waits until the person sets its command (design §8 "Open for D")
             for sha, _p in todo:
                 _note_wait(repo, branch, sha, [], [COMMAND_READER_WAITS])
             todo = []
@@ -536,10 +550,12 @@ def live_sessions() -> "Optional[dict[str, str]]":
 
 def recipients(red: dict, live: "dict[str, str]") -> "tuple[str, list[str]]":
     """(role, app session ids) of who takes *red* now: ``owners`` (the live owners of its
-    range's landings, for a red), ``steward`` (one session) or ``nobody``."""
+    range's landings, for a red), ``steward`` (one session) or ``nobody``. A fact of
+    ``open_facts`` (a divergence, a scan hold) is taken the same way: its owners first."""
+    owners_first = red.get("state") == "red" or red.get("kind") in FACT_KINDS
     owned = [o for o in red.get("owners") or () if isinstance(o, dict)
              and o.get("kind") != "outside" and o.get("session") in live]
-    if red.get("state") == "red" and owned:
+    if owners_first and owned:
         keys = list(dict.fromkeys(o["session"] for o in owned))
         return "owners", [live[k] for k in keys]
     try:
@@ -551,6 +567,80 @@ def recipients(red: dict, live: "dict[str, str]") -> "tuple[str, list[str]]":
     if steward and steward in live:
         return "steward", [live[steward]]
     return "nobody", []
+
+
+# ── what SHIP recorded for an owner (design §5.2 floors 2 and 3) ─────────────
+
+#: the facts ``open_facts`` lists besides the reds
+FACT_KINDS = ("diverged", "scan")
+#: saved scan outputs and missing programs one fact names at most
+MAX_FACT_ITEMS = 5
+
+
+def _fact_fp(*parts: str) -> str:
+    return hashlib.sha256(json.dumps(["fact", *parts]).encode()).hexdigest()[:24]
+
+
+def _sha_or_none(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) and _SHA.fullmatch(value) else None
+
+
+def open_facts() -> "list[dict]":
+    """The facts SHIP (core/ship_engine) recorded that an owner takes, of every bound repo
+    whose ship grant is ``auto`` (with the grant off nothing ships, and nothing is woken):
+
+    - ``diverged``: the last pass found origin moved elsewhere (``ship[<branch>].diverged``,
+      floor 2). Its owners are those of the landings it keeps on this machine; one change is
+      its origin tip (a rewritten origin: the local tip).
+    - ``scan``: a landing held by an exposure scan (``hold.by == "scan"``, floor 3), a
+      failing scan or a program missing here. Its owner is the landing's; one change is the
+      hold's why (a new range, result or program). Its saved outputs and missing programs
+      come from ``hold.facts`` (never from the why text).
+
+    Each: ``kind``, ``repo``, ``key``, ``branch``, ``sha``, ``owners``, ``landings``,
+    ``logs``, ``missing``, ``fingerprint`` (and ``origin`` / ``local`` / ``landing``).
+    Blocking (file reads; ``repo_key`` asks git for the origin URL)."""
+    out: "list[dict]" = []
+    for repo, branch in _bound():
+        try:
+            if ship_policy.ship_grant(repo) != "auto":
+                continue
+            led = ship_ledger.load(repo)
+            key = ship_ledger.repo_key(repo)
+        except Exception as e:  # noqa: BLE001 — one repo's ledger never hides the others
+            logger.warning("ship_ci: the ship facts of %s are unreadable (%s)", Path(str(repo)).name,
+                           type(e).__name__)
+            continue
+        last = (led.get("ship") or {}).get(branch) or {}
+        div = last.get("diverged")
+        if last.get("outcome") == "diverged" and isinstance(div, dict):
+            rows = [x for x in div.get("landings") or () if isinstance(x, dict) and x.get("id")]
+            origin, local = _sha_or_none(div.get("origin")), _sha_or_none(div.get("local"))
+            out.append({"kind": "diverged", "repo": str(repo), "key": key, "branch": branch,
+                        "sha": origin, "origin": origin, "local": local,
+                        "owners": [x.get("owner") or {} for x in rows],
+                        "landings": [{"id": str(x["id"]), "owner": x.get("owner") or {}} for x in rows],
+                        "logs": [], "missing": [],
+                        "fingerprint": _fact_fp("diverged", key, branch, origin or f"rewritten:{local}")})
+        for lg in led.get("landings") or ():
+            hold = lg.get("hold") or {}
+            if (lg.get("branch") != branch or lg.get("state") != "held" or lg.get("on_remote")
+                    or hold.get("by") != "scan"):
+                continue
+            facts = hold.get("facts") if isinstance(hold.get("facts"), dict) else {}
+            shas = lg.get("shas") or [""]
+            out.append({"kind": "scan", "repo": str(repo), "key": key, "branch": branch,
+                        "sha": _sha_or_none(lg.get("new")), "landing": lg.get("id"),
+                        "owners": [lg.get("owner") or {}],
+                        "landings": [{"id": lg.get("id"), "owner": lg.get("owner") or {},
+                                      "commits": len(lg.get("shas") or ()),
+                                      "first": shas[0], "last": shas[-1]}],
+                        "logs": [p for p in facts.get("logs") or () if isinstance(p, str)][:MAX_FACT_ITEMS],
+                        "missing": [m for m in facts.get("missing") or () if isinstance(m, str)][:MAX_FACT_ITEMS],
+                        "looked": [w for w in facts.get("looked") or () if isinstance(w, str)][:MAX_FACT_ITEMS],
+                        "fingerprint": _fact_fp("scan", key, branch, str(lg.get("id")),
+                                                str(hold.get("why") or ""))})
+    return out
 
 
 def _role(red: dict, session: Optional[str], person: bool, live: "dict[str, str]") -> Optional[str]:
@@ -670,7 +760,8 @@ def rerun(red_sha: str, *, session: Optional[str], person: bool, why: Any = None
         if red.get("in_flight") == sha:
             raise ShipRefused(f"CI is already running again on {sha[:12]}")
         if red.get("reader") != GITHUB_ACTIONS:
-            raise ShipError("this repository's CI is read by its [ship] ci command: rerun it in that CI")
+            raise ShipError("this repository's CI is read by its CI reader command, not GitHub "
+                            "Actions: rerun it in that CI")
         if _reruns_done(path, red) >= MAX_RERUNS_PER_RED:
             raise ShipRefused(f"the failed jobs of {sha[:12]} were rerun once already (at most "
                               f"{MAX_RERUNS_PER_RED} per red run): fix it forward or revert your landing")

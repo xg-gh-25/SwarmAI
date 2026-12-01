@@ -59,6 +59,11 @@ scans = [
   "python scripts/security_scan.py",
   "python scripts/lint_terms.py --diff {origin}",
 ]
+# the scans run with this repository's own dev environment, the one its CI and AGENTS.md use
+# (`uv sync --locked --extra dev` in backend/: bandit and detect-secrets at their pins), never
+# the packaged backend's interpreter, which does not carry them. Looked up in the person's
+# checkout; when it is missing, SHIP holds with "program missing: python" until it is set up.
+scan_path = ["backend/.venv/bin", "backend/.venv/Scripts"]
 guarded = ["bandit-baseline.json", ".secrets.baseline", "cors-baseline.json", "backend/.bandit"]
 # an inline allowlist switches detect-secrets or bandit off for its line (or the next one): a
 # landing adding one, or changing the line under one, waits for the person, like a change to the

@@ -58,7 +58,7 @@ Public (parts C and D of the design build on these; the shapes are the contract)
 - ``record_push(repo, sha, at, branch=None)``, ``record_ci(repo, sha, runs, state,
   branch=None)`` (``branch``: only that branch's landings),
   ``set_state(repo, landing_id, state, why)``, ``hold(repo, landing_id, why, by="owner",
-  session=None)`` (``HOLD_BY``), ``release_hold(repo, landing_id)``,
+  session=None, facts=None)`` (``HOLD_BY``), ``release_hold(repo, landing_id)``,
   ``mark_fix(repo, landing_id, red_sha)``, ``record_ship(repo, branch, facts,
   scans=None)`` — each returns the written Ledger; ``count(repo, landing_id, kind,
   add=1) -> int``; ``repo_lock(repo)`` (the lock across a SHIP pass, re-entrant)
@@ -718,24 +718,29 @@ HOLD_BY = ("owner", "scan", "ship_change")
 
 
 def hold(repo: "str | Path", landing_id: str, why: Any, by: str = "owner",
-         session: Optional[str] = None) -> dict:
+         session: Optional[str] = None, facts: Optional[dict] = None) -> dict:
     """The landing is ``held`` (it and what is above it wait, design §5.2) until
     ``release_hold``. *by* is one of ``HOLD_BY``; *session* the session key that asked
-    (an owner's hold). An owner's hold is never turned into an engine's: a landing the
-    owner holds stays the owner's to release."""
+    (an owner's hold); *facts* what an engine's hold rests on, as data its readers use
+    instead of the *why* text (a scan hold: ``{origin, tip, missing, looked, logs}``, read by
+    core/ship_ci ``open_facts``), kept as ``hold.facts``. An owner's hold is never turned
+    into an engine's: a landing the owner holds stays the owner's to release."""
     if by not in HOLD_BY:
         raise LedgerError(f"a hold is by one of {', '.join(HOLD_BY)}")
+    facts = json.loads(json.dumps(facts)) if facts is not None else None
     with _update(repo) as led:
         lg = _find(led, landing_id)
         prev = lg.get("hold") or {}
         if (lg.get("state") == "held" and prev.get("by", "owner") == by
-                and prev.get("why") == _why(why) and prev.get("session") == session):
+                and prev.get("why") == _why(why) and prev.get("session") == session
+                and prev.get("facts") == facts):
             return led               # the same hold again (an engine's, every pass): unchanged
         keep_owner = prev.get("by", "owner") == "owner" and bool(prev) and by != "owner"
         lg["hold"] = {"why": prev.get("why") if keep_owner else _why(why), "at": _now(),
                       "from": prev.get("from") or lg.get("state") or "landed",
                       "by": "owner" if keep_owner else by,
-                      "session": prev.get("session") if keep_owner else session}
+                      "session": prev.get("session") if keep_owner else session,
+                      "facts": prev.get("facts") if keep_owner else facts}
         if lg.get("state") != "held":
             _set(lg, "held", lg["hold"]["why"])
         else:
