@@ -223,7 +223,11 @@ def test_chromium_start_failure_exits_2(tmp_path):
     env = dict(no_playwright_env(tmp_path), SWARM_FEATURE_MAP_RUNTIME=str(rt))
     r = bundled_py("render.py", "--project", root, "--scene", "S01", "--preview", env=env)
     assert r.returncode == 2, r.stdout + r.stderr
-    assert r.stderr.strip() == "error: cannot launch the pinned Chromium: fake launch failure"
+    # the last stderr line is the one error; asyncio may log "Unknown child process ..." before it under load
+    # (seen about 1 run in 4 on a loaded machine), which is not ours to assert on
+    lines = r.stderr.strip().splitlines()
+    assert lines[-1] == "error: cannot launch the pinned Chromium: fake launch failure", r.stderr
+    assert "Traceback" not in r.stderr and all("Unknown child process" in x for x in lines[:-1]), r.stderr
 
 
 def test_missing_media_tools_is_one_usage_error_line(monkeypatch):
