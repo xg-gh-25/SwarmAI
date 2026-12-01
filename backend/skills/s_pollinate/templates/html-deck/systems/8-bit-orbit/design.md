@@ -242,7 +242,7 @@ gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled 
 window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
 nav buttons and keyboard hints it describes belong to that source template: the deck stage
 navigates, so do not draw them on slides. Where it shows a slide number, write the empty
-marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
 ## Theme CSS
@@ -375,7 +375,7 @@ Never use Tektur for body, never use Chakra Petch for chrome/HUD, never use Spac
 | `{typography.chart-value}` | 12px | Space Mono | 700 | Chart bar value numerals |
 | `{typography.chart-label}` | 11.2px | Space Mono | 400 | Chart axis or category labels |
 | `{typography.date-chip}` | 11.2px | Space Mono | 400 | Date marker on timeline events |
-| `{typography.counter}` | 12.8px | Space Mono | 400 | Persistent slide counter (`<span data-slide-counter></span>`) |
+| `{typography.counter}` | 12.8px | Space Mono | 400 | Persistent slide counter (`<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`) |
 
 ### Defaults
 
@@ -421,7 +421,7 @@ Every measurement in the system snaps to a **4px grid**. Border widths are 2px o
 ### Persistent Chrome
 Three elements appear on every slide:
 - **Navigation dot rail** — vertical stack of 12×12 cyan-bordered squares, fixed at `right: 24px`, vertically centered. Active state fills the inner 8×8 with cyan.
-- **Slide counter** — Space Mono `<span data-slide-counter></span>` marker, fixed at `bottom: 24px`, horizontally centered, dark-navy semi-transparent pill background.
+- **Slide counter** — Space Mono `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker, fixed at `bottom: 24px`, horizontally centered, dark-navy semi-transparent pill background.
 - **Nav hint** — `USE KEYS ↑ ↓`, Space Mono 11px at 50% opacity, fixed at `bottom: 24px right: 24px`.
 
 The cursor across the entire deck is `crosshair` — an additional arcade signal.
@@ -628,5 +628,5 @@ The system's Space Mono label-pill (navy fill, neon-yellow text, 0.2em tracking,
 - **The CRT vignette glow uses a fixed dark-navy radial gradient.** Adjusting it requires editing the CSS gradient stops; there is no tokenized vignette intensity.
 - **The cursor is set to `crosshair` deck-wide** for atmospheric reasons. This may conflict with text-selection expectations in contexts where the deck is embedded.
 - **No keyboard navigation hint exists for the wheel/touch fallback.** The nav-hint reads `USE KEYS ↑ ↓` even though wheel and touch are also wired up.
-- **The slide counter is the `<span data-slide-counter></span>` marker.** The deck runtime writes the number and the total; give the marker a fixed width (`min-width` in `ch`) so a two-digit count does not shift the layout.
+- **The slide counter is the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker.** The deck runtime writes the number and the total; give the marker a fixed width (`min-width` in `ch`) so a two-digit count does not shift the layout.
 - **The pixel-corner-bracket sizing is fixed at 24×24 with 4px stroke** and does not scale with viewport. On very large or very small viewports the brackets may feel proportionally off.

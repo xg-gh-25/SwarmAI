@@ -161,9 +161,11 @@ deck-stage .caption, deck-stage figcaption, deck-stage small {
     color: var(--ink-muted);
 }
 
-/* 4. The slide counter. Write the marker <span data-slide-counter></span> with no
-      number in it; the deck runtime fills in the slide's number and the total when
-      the deck is rendered, so adding a slide never changes another slide's source. */
+/* 4. The slide counter. Write the marker
+      <span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>
+      with the number elements empty; the renderer (and deck-stage.js) writes the slide's
+      number and the total into them, so adding a slide never changes another slide's
+      source. This span only styles the counter. */
 deck-stage [data-slide-counter] {
     font-family: var(--font-label);
     font-size: var(--size-caption);
@@ -171,13 +173,31 @@ deck-stage [data-slide-counter] {
     font-variant-numeric: tabular-nums;
 }
 
-/* 5. Keep media inside the slide */
+/* 5. The usual content layout: cards that share the slide's height, so a slide of a few
+      points still reaches the safe area (craft check `fill`). A design's Theme CSS restyles
+      the cards; a slide may set its own column count. */
+deck-stage .cards {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--gap);
+}
+deck-stage .card {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--gap) / 2);
+    padding: var(--gap);
+    border: 2px solid var(--ink-muted);
+    border-radius: 12px;
+}
+
+/* 6. Keep media inside the slide */
 deck-stage img, deck-stage video, deck-stage canvas, deck-stage svg {
     max-width: 100%;
     max-height: 100%;
 }
 
-/* 6. Reduced motion */
+/* 7. Reduced motion */
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
         animation-duration: 0.01ms !important;

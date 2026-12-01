@@ -227,7 +227,7 @@ components:
     fontSize: 24px
     letterSpacing: 0.14em
     textTransform: uppercase
-    description: "Bottom metadata runner — source / confidentiality on left, page-position (the `<span data-slide-counter></span>` marker) on right. Page-position has paper-blush base text with a pink ::em for the current number."
+    description: "Bottom metadata runner — source / confidentiality on left, page-position (the `<span data-slide-counter><span data-slide-number='2'></span> / <span data-slide-total='2'></span></span>` marker) on right. Page-position has paper-blush base text with a pink ::em for the current number."
   pink-rule:
     height: 1px
     background: "{colors.pink}"
@@ -316,7 +316,7 @@ gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled 
 window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
 nav buttons and keyboard hints it describes belong to that source template: the deck stage
 navigates, so do not draw them on slides. Where it shows a slide number, write the empty
-marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
 ## Theme CSS
@@ -499,7 +499,7 @@ These treatments are **non-optional whenever the corresponding element type is u
 - **Body text is always Inter at weight 300.** Inter at any other weight is not body — switching to 400 reads as a different tone.
 - **The kicker is always pink** in `{colors.pink}`. The eyebrow color is non-negotiable.
 - **Runner brand text on the left is always pink; the right-side meta is always muted paper-blush.** The pink brand text is the system's persistent identity signal.
-- **The page-position footer uses paper-blush base text with a pink `<em>` for the current number.** Write it as the `<span data-slide-counter></span>` marker; the deck runtime fills in the number and the total.
+- **The page-position footer uses paper-blush base text with a pink `<em>` for the current number.** Write it as the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker; the deck runtime fills in the number and the total.
 
 ### Typography Principles
 
@@ -530,7 +530,7 @@ Most slides use **absolute positioning** with edge-anchored elements. The standa
 
 Every slide carries a **top runner** at 60px top / 60px sides — a brand name on the left (always pink) and a section / chapter tag on the right (muted paper-blush). The runner is JetBrains Mono uppercase at 24px with 0.14em tracking.
 
-Every slide also carries a **bottom footer** at 60px bottom / 60px sides — typically a source or confidentiality string on the left and a page-position marker on the right. The page-position uses paper-blush base with a pink `<em>` for the current number (the `<span data-slide-counter></span>` marker).
+Every slide also carries a **bottom footer** at 60px bottom / 60px sides — typically a source or confidentiality string on the left and a page-position marker on the right. The page-position uses paper-blush base with a pink `<em>` for the current number (the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker).
 
 The **hairline interior frame** at 1px paper-blush 14% sits at `inset: 36px` on every slide. It is the editorial border of the magazine page and present unconditionally.
 

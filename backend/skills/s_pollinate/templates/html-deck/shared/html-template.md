@@ -35,11 +35,12 @@ src/
   <section data-slide-id="s-3c4d" data-label="Why it matters">
     <p class="eyebrow">Context</p>
     <h2 data-nowrap>The title says the point, not the topic</h2>
-    <ul>
-      <li>One idea per slide; body text from 28 px up</li>
-      <li>Fill the safe area; split a full slide instead of shrinking it</li>
-    </ul>
-    <footer class="slide-foot"><span class="caption">Source: where the numbers come from</span><span data-slide-counter></span></footer>
+    <div class="cards">
+      <div class="card"><h3>One idea</h3><p>One point per slide, body text from 28 px up.</p></div>
+      <div class="card"><h3>Fill the slide</h3><p>Content reaches the safe area; split a full slide instead of shrinking it.</p></div>
+      <div class="card"><h3>Show the source</h3><p>Every number says where it comes from, in the caption below.</p></div>
+    </div>
+    <footer class="slide-foot"><span class="caption">Source: where the numbers come from</span><span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span></footer>
   </section>
 
   <section data-slide-id="s-5e6f" data-label="Close" data-layout="closing" class="closing">
@@ -63,9 +64,11 @@ src/
   uppercase and wide tracking the Latin design uses and opens the line spacing for Chinese.
 - **Sparse slides** (cover, section, quote, closing …) carry `data-layout` (kinds/deck.md
   § Slide craft); one-line titles carry `data-nowrap`.
-- **Slide number.** Where a design shows a slide number, write the empty marker
-  `<span data-slide-counter></span>`. Never type a number or a total: the deck runtime fills
-  them in when the deck is rendered, so adding a slide changes no other slide.
+- **Slide number.** Where a design shows a slide number, write the marker
+  `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` with the number elements empty. Never type a number or a total: the
+  renderer writes the slide's position and the slide count into them (and deck-stage.js
+  does the same when the source is opened directly), so adding a slide changes no other
+  slide. The outer `data-slide-counter` span is only for styling.
 - **Speaker notes** (optional): `<script type="application/json" id="speaker-notes">["notes
   for slide 1", "…"]</script>` before the deck-stage script.
 

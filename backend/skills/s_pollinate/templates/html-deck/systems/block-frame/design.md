@@ -250,7 +250,7 @@ components:
     background: "{colors.white}"
     padding: "10px 18px"
     boxShadow: "{shadows.small}"
-    description: "Persistent slide counter pill at bottom-left. Space Grotesk uppercase number / total, written as the `<span data-slide-counter></span>` marker."
+    description: "Persistent slide counter pill at bottom-left. Space Grotesk uppercase number / total, written as the `<span data-slide-counter><span data-slide-number='2'></span> / <span data-slide-total='2'></span></span>` marker."
 ---
 
 ## On the deck stage
@@ -267,7 +267,7 @@ gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled 
 window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
 nav buttons and keyboard hints it describes belong to that source template: the deck stage
 navigates, so do not draw them on slides. Where it shows a slide number, write the empty
-marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
 ## Theme CSS
@@ -406,7 +406,7 @@ Don't introduce a third face. The Inter + Space Grotesk pairing is the entire ty
 | `{typography.mono-tag}` | 14px | Space Grotesk | 600 | Mono tag/badge, slide-counter |
 | `{typography.mono-meta}` | 15px | Space Grotesk | 500 | Inline mono metadata |
 | `{typography.subtitle-mono}` | 18px | Space Grotesk | 500 | Hero subtitle / close subtitle |
-| `{typography.counter}` | 14px | Space Grotesk | 700 | Persistent slide counter (`<span data-slide-counter></span>`) |
+| `{typography.counter}` | 14px | Space Grotesk | 700 | Persistent slide counter (`<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`) |
 | `{typography.legend-item}` | 13px | Space Grotesk | 600 | Chart legend label |
 
 ### Defaults
@@ -467,7 +467,7 @@ The default slide flex direction is column with `justify-content: center`. For t
 
 ### Persistent Chrome
 Three elements appear on every slide:
-- **Slide counter** at bottom-left — 3px black border, white fill, 4px shadow, Space Grotesk 14px weight 700 uppercase, number / total, written as the `<span data-slide-counter></span>` marker.
+- **Slide counter** at bottom-left — 3px black border, white fill, 4px shadow, Space Grotesk 14px weight 700 uppercase, number / total, written as the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker.
 - **Nav controls** at bottom-right — two 48px square nav buttons with 3px borders, white fills, 4px shadows.
 - The slide-counter and nav-controls are not part of the slide composition — they live outside `.slides-container` and overlap the bottom edge.
 
@@ -643,7 +643,7 @@ The label-pill (Space Grotesk 600 uppercase, 0.08em tracking, 3px border + 4px s
 
 ### Known CJK Gap
 
-- **No CDN Chinese monospace face for the "system readout" voice.** Space Grotesk's quasi-mono role (label-pills, counters, mono-tags, slide counter number / total (`<span data-slide-counter></span>`)) depends on its slightly geometric character plus the wide-tracked uppercase treatment. Neither survives the CJK translation. The slide counter and chart legend can keep Latin digits + Latin labels intact; for purely Chinese chrome, lean on the pill border + shadow + pastel fill to signal "label" rather than the typographic treatment.
+- **No CDN Chinese monospace face for the "system readout" voice.** Space Grotesk's quasi-mono role (label-pills, counters, mono-tags, slide counter number / total (`<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`)) depends on its slightly geometric character plus the wide-tracked uppercase treatment. Neither survives the CJK translation. The slide counter and chart legend can keep Latin digits + Latin labels intact; for purely Chinese chrome, lean on the pill border + shadow + pastel fill to signal "label" rather than the typographic treatment.
 - **The "uppercase brutalist" identity weakens.** The system's most distinctive typographic decision is "heavy uppercase Inter with negative tracking" — and that signal is irreplaceable in CJK. Compensate by leaning harder on the structural elements: more decorative disruption (extra tilted rectangles, star bursts, stripe blocks), more saturated pastel-ground rotation across slides, and slightly tighter shadow offsets to compensate for the calmer typographic baseline.
 
 ## Iteration Guide

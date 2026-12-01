@@ -153,7 +153,7 @@ components:
     fontFamily: "JetBrains Mono, monospace"
     fontSize: 24px
     letterSpacing: 0.04em
-    description: "Bottom-left page-number tag as the `<span data-slide-counter></span>` marker (the deck runtime fills in number / total). Three variants: default (paper bg), .invert (ink bg), .lemon (yellow bg)."
+    description: "Bottom-left page-number tag as the `<span data-slide-counter><span data-slide-number='2'></span> / <span data-slide-total='2'></span></span>` marker (the deck runtime fills in number / total). Three variants: default (paper bg), .invert (ink bg), .lemon (yellow bg)."
   corner-mark:
     position: "absolute; top: 22px; right: 22px"
     width: 36px
@@ -240,7 +240,7 @@ gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled 
 window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
 nav buttons and keyboard hints it describes belong to that source template: the deck stage
 navigates, so do not draw them on slides. Where it shows a slide number, write the empty
-marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
 ## Theme CSS
@@ -370,7 +370,7 @@ A second inline mixing rule: **the `<mark>` element wraps words inside a Space G
 | `{typography.body}` | 28px | Space Grotesk | 400 | Body paragraph inside a feature card |
 | `{typography.label}` | 24px | JetBrains Mono | 400 | Standard mono label or kicker |
 | `{typography.body-sm}` | 22px | Space Grotesk | 400 | Compact body inside dense cards |
-| `{typography.pagenum}` | 24px | JetBrains Mono | 400 | Page-number tag (the `<span data-slide-counter></span>` marker) |
+| `{typography.pagenum}` | 24px | JetBrains Mono | 400 | Page-number tag (the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker) |
 | `{typography.label-sm}` | 16px | JetBrains Mono | 400 | Secondary metadata label, copyright text |
 | `{typography.label-xs}` | 14px | JetBrains Mono | 400 | Axis labels, table header text, fine print |
 
@@ -396,7 +396,7 @@ These treatments are **non-optional whenever the corresponding element type is u
 - **The `<mark>` element inside a headline always uses `{colors.accent-lemon}` background with `{colors.ink}` text and 0 6px padding.** The yellow highlighter swatch is the system's headline emphasis signal.
 - **The `<em>` element inside a headline switches to `{colors.accent-lemon}` color and stays upright (font-style: normal).** Italic letterforms are not used.
 - **Negative letter-spacing scales with size**: smaller headlines use -0.005em to -0.015em; larger displays use -0.02 to -0.05em. The tighter the tracking, the more compressed and brutalist the headline reads — at 320px size, -0.05em is correct.
-- **Page numbers are always JetBrains Mono at 24px with 0.04em tracking** as the `<span data-slide-counter></span>` marker (the deck runtime fills in number / total).
+- **Page numbers are always JetBrains Mono at 24px with 0.04em tracking** as the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker (the deck runtime fills in number / total).
 
 ### Typography Principles
 
@@ -430,7 +430,7 @@ These are not rigid tokens — they're a practical scale. Choose the padding tha
 
 ### Persistent Chrome
 
-Every slide carries a `{components.pagenum}` tag bottom-left as the `<span data-slide-counter></span>` marker (the deck runtime fills in number / total). Three variants:
+Every slide carries a `{components.pagenum}` tag bottom-left as the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker (the deck runtime fills in number / total). Three variants:
 - Default: paper background, ink text.
 - `.invert`: ink background, paper text.
 - `.lemon`: yellow background, ink text.
@@ -485,7 +485,7 @@ No other border weights exist. There are no muted-color borders, no dashed borde
 
 **Highlight mark (`{components.highlight-mark}`)** — A neon-yellow swatch wrapping one or more words inside a headline via the `<mark>` element. The system's headline emphasis mechanism. Padding is `0 6px` (or `0 8px` at larger sizes).
 
-**Page number (`{components.pagenum}`)** — Bottom-left position-tag as the `<span data-slide-counter></span>` marker (the deck runtime fills in number / total) with a colored background. The three background variants (paper, ink, lemon) let the page number adapt to whichever color is most visible against the active slide's dominant panels.
+**Page number (`{components.pagenum}`)** — Bottom-left position-tag as the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker (the deck runtime fills in number / total) with a colored background. The three background variants (paper, ink, lemon) let the page number adapt to whichever color is most visible against the active slide's dominant panels.
 
 **Photo region** — A cell classed `.photo` with a deep-black background (#111) containing a `.ph` child that renders a stylized B&W noise texture (radial + diagonal stripes). A small mono tag inside the cell labels the region (e.g., "PORTRAIT / B&W"). Used as a placeholder until real photography arrives.
 
@@ -590,7 +590,7 @@ Neo-Grid Bold is heavy uppercase Space Grotesk 700 with negative letter-spacing 
 
 The `<mark>` neon-yellow swatch highlighting one word inside a headline is a perfect transfer to Chinese — wrap one CJK character or one phrase in `<mark>` and the lemon swatch reads the same. **Keep the highlighter mechanism as the system's primary headline emphasis in CJK.** The `<em>` color switch (yellow inline) also transfers cleanly.
 
-JetBrains Mono uppercase labels (page numbers, the `<span data-slide-counter></span>` marker) are pure Latin / numeric — keep them in JetBrains Mono. Don't try to render Chinese in monospace; CJK glyphs are already monospaced by design and forcing JetBrains Mono produces missing glyphs. For mixed mono labels containing CJK, fall through to Noto Sans SC 400 at the same size.
+JetBrains Mono uppercase labels (page numbers, the `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>` marker) are pure Latin / numeric — keep them in JetBrains Mono. Don't try to render Chinese in monospace; CJK glyphs are already monospaced by design and forcing JetBrains Mono produces missing glyphs. For mixed mono labels containing CJK, fall through to Noto Sans SC 400 at the same size.
 
 Section numerals (320px Space Grotesk 700) and stat numerals (156–240px) are pure digits — they transfer unchanged. The neon-yellow accent panel system is script-agnostic; the brutalist poster aesthetic survives the script switch as long as the weight stays at 900.
 

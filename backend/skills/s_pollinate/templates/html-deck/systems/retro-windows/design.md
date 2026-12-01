@@ -252,7 +252,7 @@ gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled 
 window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
 nav buttons and keyboard hints it describes belong to that source template: the deck stage
 navigates, so do not draw them on slides. Where it shows a slide number, write the empty
-marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
 ## Theme CSS

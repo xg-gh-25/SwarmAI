@@ -255,7 +255,7 @@ components:
     fontFamily: "'Space Grotesk', sans-serif"
     fontSize: 11px
     letterSpacing: 2px
-    description: "Persistent slide counter number / total (`<span data-slide-counter></span>`) at 50% opacity in Space Grotesk uppercase."
+    description: "Persistent slide counter number / total (`<span data-slide-counter><span data-slide-number='2'></span> / <span data-slide-total='2'></span></span>`) at 50% opacity in Space Grotesk uppercase."
   hint-pill:
     position: "fixed, bottom 18px center"
     background: "{colors.light}"
@@ -337,7 +337,7 @@ gives in `vw`, `vh`, `rem` or `clamp()` are proportions from a page that filled 
 window; the Theme CSS has the sizes on the stage. Navigation, slide transitions, progress bars,
 nav buttons and keyboard hints it describes belong to that source template: the deck stage
 navigates, so do not draw them on slides. Where it shows a slide number, write the empty
-marker `<span data-slide-counter></span>`; the deck runtime fills in the number and the total
+marker `<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`; the deck runtime fills in the number and the total
 when the deck is rendered.
 
 ## Theme CSS
@@ -545,7 +545,7 @@ The system targets `100vw × 100vh` per slide. Slides are absolutely positioned 
 ### Persistent Chrome
 Three elements appear on every slide:
 - **Progress bar** at the bottom edge — a 5px thick `{colors.red}` strip that grows in width with slide index. The thickest, most visible piece of chrome; it functions as both progress indicator and bottom-edge poster trim.
-- **Slide counter** at bottom-right (`bottom: 18px right: 24px`) — Space Grotesk weight 600 uppercase number / total (`<span data-slide-counter></span>`) at 50% opacity.
+- **Slide counter** at bottom-right (`bottom: 18px right: 24px`) — Space Grotesk weight 600 uppercase number / total (`<span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>`) at 50% opacity.
 - **Hint pill** at bottom-center — Space Grotesk uppercase text in an off-white pill, opacity 0 by default, fading to 50% on `body:hover`.
 
 ### Surface Variations

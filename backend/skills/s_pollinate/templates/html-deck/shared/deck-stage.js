@@ -424,6 +424,25 @@
         return tag !== 'TEMPLATE' && tag !== 'SCRIPT' && tag !== 'STYLE';
       });
 
+      // Slide numbers, by the rule the renderer applies to its copy (work_render
+      // SLIDE_NUMBER_ATTR / SLIDE_TOTAL_ATTR): a slide's position (1-based) into each
+      // [data-slide-number] inside it, the slide count into every [data-slide-total]; an
+      // attribute value 1-6 is the least number of digits. So the source opened directly
+      // shows the same numbers as the rendered copy.
+      const padTo = (value, el, attr) => {
+        const digits = parseInt(el.getAttribute(attr), 10);
+        const text = String(value);
+        return digits >= 1 && digits <= 6 ? text.padStart(digits, '0') : text;
+      };
+      this._slides.forEach((slide, i) => {
+        slide.querySelectorAll('[data-slide-number]').forEach((el) => {
+          el.textContent = padTo(i + 1, el, 'data-slide-number');
+        });
+      });
+      this.querySelectorAll('[data-slide-total]').forEach((el) => {
+        el.textContent = padTo(this._slides.length, el, 'data-slide-total');
+      });
+
       this._slides.forEach((slide, i) => {
         const n = i + 1;
         // Determine a label for comment flow: prefer explicit data-label,

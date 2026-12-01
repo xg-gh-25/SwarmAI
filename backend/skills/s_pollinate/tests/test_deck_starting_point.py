@@ -11,7 +11,8 @@ Reads the real documents and CSS on disk (no network, no browser):
     pixels at or above the craft font floors, and names only Simplified Chinese families its
     own font links load;
   - no system or shared document carries a hard-coded slide counter; the marker is
-    <span data-slide-counter></span>.
+    the renderer's (work_render SLIDE_NUMBER_ATTR / SLIDE_TOTAL_ATTR) inside the styling span:
+    <span data-slide-counter><span data-slide-number="2"></span> / <span data-slide-total="2"></span></span>.
 The network and browser half (the links answer, the glyphs are Simplified) is
 test_deck_fonts_online.py.
 """
@@ -302,12 +303,19 @@ def test_no_hard_coded_counters(path):
     text = _read(DECK / path)
     hits = [m.group(0) for m in COUNTER.finditer(text)]
     assert not hits, f"{path}: hard-coded slide counter {hits}"
-    assert not re.search(r"<span data-slide-counter>[^<]", text), f"{path}: a counter marker holds a number"
+    assert not re.search(r"<span data-slide-(?:counter|number|total)[^>]*>[^<]", text), \
+        f"{path}: a counter marker holds a number"
+
+
+MARKER = ('<span data-slide-counter><span data-slide-number="2"></span> / '
+          '<span data-slide-total="2"></span></span>')
 
 
 def test_counter_marker_is_the_documented_convention():
+    from work_render import SLIDE_NUMBER_ATTR, SLIDE_TOTAL_ATTR
+    assert SLIDE_NUMBER_ATTR in MARKER and SLIDE_TOTAL_ATTR in MARKER   # the renderer fills this
     tpl = _read(SHARED / "html-template.md")
-    assert "<span data-slide-counter></span>" in tpl
+    assert MARKER in tpl
     assert "[data-slide-counter]" in _read(SHARED / "viewport-base.css")
     for slug in SYSTEMS:
-        assert "<span data-slide-counter></span>" in _design(slug), slug
+        assert MARKER in _design(slug), slug
