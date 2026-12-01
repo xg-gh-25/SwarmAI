@@ -27,9 +27,11 @@ on the machine. Why it is shaped this way:
   the Swarm Out state directory. Before a machine's tunnel is built, a pid in that file whose
   command line is still this tunnel's is ended (a Host that was stopped without ending its
   children); the Host ends every tunnel it started when it exits (``stop_all``, atexit).
-* ssh's own output goes to a log file next to the pid file, truncated at each start; its
-  last line is what an error says (``Permission denied (publickey)`` when the Host's own
-  SSH certificate expired, for example).
+* ssh's own output goes to a log file next to the pid file, truncated at each start. What an
+  error says is ssh's own reason picked from it (``error_line``: ``Permission denied
+  (publickey)`` when the Host's own SSH certificate expired, for example), never one of
+  OpenSSH's advisory lines, whatever order ssh wrote them in; while a new build runs and its
+  ssh has not written a reason yet, the previous build's is kept.
 """
 from __future__ import annotations
 
@@ -75,6 +77,33 @@ _CONNECT_PHASE = (
     re.compile(r"^ssh: connect to host \S+ port \d+: "
                r"(?:Connection refused|Operation timed out|Connection timed out|No route to host)$"),
 )
+
+
+#: ssh's own words for why a connection or a login failed: an error line prefers the last of
+#: these. Only ssh's own forms: a command's own "connection refused" or "timed out" (a remote
+#: command's stderr, a proxy's) is not one, and is reported only as the last line
+_FAILURE = _CONNECT_PHASE + (
+    re.compile(r"Permission denied \("),
+    re.compile(r"^Host key verification failed"),
+    re.compile(r"^ssh: Could not resolve hostname "),
+    re.compile(r"^ssh: connect to host "),
+)
+#: OpenSSH's advisories, never an error: its ``** WARNING: ... post-quantum ...`` block and
+#: ``Warning: Permanently added ... to the list of known hosts``
+_ADVISORY = re.compile(r"^(?:\*\*|warning:)", re.IGNORECASE)
+
+
+def error_line(text: str, prefer_failure: bool = True) -> str:
+    """What ssh said went wrong, from its output *text*: the last line in one of ssh's own
+    failure forms (``_FAILURE``), else the last line that is not an advisory (``_ADVISORY``),
+    else ``""``; at most 300 characters. The one picker for every reader of ssh's output (the
+    tunnel's error, the provisioner's): its lines come in no fixed order. *prefer_failure*
+    False: a command ran on the machine, so its own last line is the reason (a "Permission
+    denied (publickey)" it printed is its own, not ssh's login), advisories still skipped."""
+    lines = [ln.strip() for ln in str(text or "").splitlines()]
+    lines = [ln for ln in lines if ln and not _ADVISORY.match(ln)]
+    named = [ln for ln in lines if any(rx.search(ln) for rx in _FAILURE)] if prefer_failure else []
+    return (named or lines or [""])[-1][:300]
 
 
 def connect_failed(returncode: Any, stderr: str) -> bool:
@@ -143,12 +172,14 @@ def _log_text(location_id: str) -> str:
 
 
 def _last_line(location_id: str) -> str:
-    try:
-        lines = [ln.strip() for ln in _log_path(location_id).read_text(errors="replace").splitlines()
-                 if ln.strip()]
-    except OSError:
-        return ""
-    return lines[-1][:300] if lines else ""
+    """What the tunnel's current ssh said went wrong (``error_line`` of its log)."""
+    return error_line(_log_text(location_id))
+
+
+#: location id -> the previous build's error, kept when a new build truncates the log, so the
+#: machine list keeps showing it while that build runs; forgotten once the build ends (up or
+#: failed: its own log then says what happened) and when the tunnel is stopped
+_PREV_ERROR: dict[str, str] = {}
 
 
 # -- the processes this Host started ----------------------------------------------------------
@@ -251,6 +282,7 @@ def stop(location_id: str) -> None:
     """End this Host's tunnel of the machine, if any, and forget it (a failed build too: the
     next build of a reinstalled machine starts as 'starting')."""
     _FAILED.pop(str(location_id), None)
+    _PREV_ERROR.pop(str(location_id), None)
     got = _LIVE.pop(str(location_id), None)
     if got is not None and got[0].poll() is None:
         got[0].terminate()
@@ -278,6 +310,9 @@ atexit.register(stop_all)
 
 def _start(location_id: str, cmd: list[str], local_port: int) -> subprocess.Popen:
     reclaim(location_id)
+    prev = _last_line(location_id)
+    if prev:
+        _PREV_ERROR[str(location_id)] = prev
     if _port_answers(local_port, 0.3):
         raise TunnelError(f"local port {local_port} is already taken by another program; "
                           "free it, or change this machine's local port")
@@ -312,6 +347,9 @@ async def ensure(location_id: str, host: str, local_port: int, remote_port: int,
     except TunnelError:
         _FAILED[str(location_id)] = time.time()
         raise
+    finally:
+        # the build ended: its own log says what happened from now on
+        _PREV_ERROR.pop(str(location_id), None)
     _FAILED.pop(str(location_id), None)
     return base
 
@@ -322,7 +360,8 @@ async def _ensure(location_id: str, host: str, local_port: int, remote_port: int
     new one whose forward answered within *wait_s*. A tunnel whose ssh exits while the
     connection is being set up (``connect_failed``) is started again, up to CONNECT_TRIES
     starts, each with its own wait. One machine has at most one tunnel: concurrent callers
-    wait for the same build. TunnelError, with ssh's last line, when it could not be built."""
+    wait for the same build. TunnelError, with ssh's error (``error_line``), when it could not
+    be built."""
     cmd = command(host, local_port, remote_port)
     base = f"http://127.0.0.1:{local_port}"
     async with _lock(str(location_id)):
@@ -374,8 +413,9 @@ def ensure_soon(location_id: str, host: str, local_port: int, remote_port: int) 
 
 
 def last_error(location_id: str) -> str:
-    """ssh's last line for this machine (what the panel shows when it is unreachable)."""
+    """ssh's error for this machine (what the panel shows when it is unreachable): its current
+    tunnel's, or while that has not said one yet (a build just started), the previous build's."""
     try:
-        return _last_line(location_id)
+        return _last_line(location_id) or _PREV_ERROR.get(str(location_id), "")
     except TunnelError:
         return ""

@@ -298,8 +298,9 @@ async def _run(host: str, remote: str, data: Optional[bytes] = None, timeout: fl
     before the command, so a command whose marker arrived is never run twice whatever ssh
     printed after (the marker can still be lost on a link that stalls just after the command
     began, so a step sent here must be safe to run twice: SWAP_SH's attempt label).
-    SshInstallError with the last line it printed on failure (the command failed, ssh refused
-    the key or the host, or the last attempt could not connect), or when it ran longer than
+    SshInstallError with what it said went wrong on failure (``ssh_tunnel.error_line``: the
+    command failed, ssh refused the key or the host, or the last attempt could not connect),
+    or when it ran longer than
     *timeout* (it is then killed, and not run again)."""
     for attempt in range(1, max(1, tries) + 1):
         proc = await asyncio.create_subprocess_exec(*_ssh_cmd(host, f"printf '{BEGUN}\\n'; {remote}"),
@@ -319,9 +320,8 @@ async def _run(host: str, remote: str, data: Optional[bytes] = None, timeout: fl
         if proc.returncode == 0:
             return out.decode(errors="replace")
         text = (err or out).decode(errors="replace")
-        lines = [ln for ln in text.splitlines() if ln.strip()
-                 and "post-quantum" not in ln and "store now, decrypt later" not in ln and "pq.html" not in ln]
-        why = lines[-1].strip()[:300] if lines else f"exit code {proc.returncode}"
+        # a command that began is its own reason (its last line); before that, ssh's own
+        why = ssh_tunnel.error_line(text, prefer_failure=not began) or f"exit code {proc.returncode}"
         if attempt < tries and not began \
                 and ssh_tunnel.connect_failed(proc.returncode, (err or b"").decode(errors="replace")):
             logger.info("ssh_provisioner: %s could not connect to %s (%s): trying again", step, host, why[:160])
@@ -563,7 +563,7 @@ DOCKER_HINTS = {
 
 def _ssh_hint(error: str, host: str) -> str:
     """What the person can do when this Mac cannot reach the machine over SSH, read from ssh's
-    own last line; '' when it says nothing known."""
+    own error line (``ssh_tunnel.error_line``); '' when it says nothing known."""
     low = error.lower()
     if "permission denied" in low:
         return (f"; this computer cannot sign in to {host} without a password: add your SSH key there "

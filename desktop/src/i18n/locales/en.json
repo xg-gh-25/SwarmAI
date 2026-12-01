@@ -2242,10 +2242,10 @@
       "hostCertEnded": "This computer's SSH certificate ended at {{time}}, so it cannot log in to this machine. Renew it here; the machine reconnects by itself within about half a minute.",
       "hostCertEnds": "This computer's SSH certificate ends at {{time}}; this machine disconnects then until it is renewed.",
       "hostRenewStarted": "The command is typed into the terminal below: press Enter and answer its prompts there. This row turns green by itself once the new certificate is in place.",
-      "loginHintSet": "Set the command that renews it",
       "loginHintChange": "Change the renew command",
       "loginHintLabel": "The command that renews this computer's SSH certificate",
       "loginHintPlaceholder": "the command you run on this computer to renew it",
+      "loginHintNeeded": "Set the command that gets this computer a new SSH certificate; the renew button appears once it is saved.",
       "thisComputer": "This computer",
       "botPrivateContext": "A Bot may keep your private context here (off unless you allow it)"
     },

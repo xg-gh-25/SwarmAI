@@ -200,8 +200,8 @@ const shellWord = (s: string) => (/^[A-Za-z0-9@%_+=:,./-]+$/.test(s) ? s : `'${s
 
 /** The command that renews an SSH machine's certificate from this computer's terminal: ssh to
  *  the machine with a terminal (`-t`: the renewal asks for a PIN or a code) and run the
- *  machine's own renew command (`cert_renew_hint`, the person's setting: `mwinit -o` on an
- *  Amazon Cloud Desktop). With no renew command set, a shell on the machine. It is typed into
+ *  machine's own renew command (`cert_renew_hint`, the person's setting: whatever their
+ *  organisation uses). With no renew command set, a shell on the machine. It is typed into
  *  the terminal and not run: the person reads it and presses Enter. */
 export function renewCommand(host: string, hint: string | null | undefined): string {
   const h = (hint ?? '').trim();
@@ -343,6 +343,10 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
               const hint = (m.config.login_renew_hint ?? '').trim();
               const started = startedHere(loginKey(m.id));
               const tone = ended ? TONE_VAR.error : TONE_VAR.attention;
+              // no renew command: nothing to run yet, so the field to set it is the action
+              // (open, never a button that does nothing); the button comes once one is saved
+              const editing = loginHintFor?.id === m.id || !hint;
+              const typed = loginHintFor?.id === m.id ? loginHintFor.text : '';
               return (
                 <div className={`${detailPad(compact)} pr-[18px] pb-3 -mt-1 text-small flex flex-col gap-2`} data-testid="so-ssh-host-cert">
                   <div style={{ color: tone }} data-testid="so-ssh-host-cert-note">
@@ -361,22 +365,25 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                       <button type="button" className="btn-sm btn-primary" data-testid="so-ssh-host-check" onClick={() => void load()}>
                         {t('swarmOut.ssh.checkAgain')}</button>
                     )}
-                    {loginHintFor?.id !== m.id && (
+                    {hint && !editing && (
                       <button type="button" className={`text-small ${link}`} data-testid="so-ssh-login-hint-set"
                         onClick={() => setLoginHintFor({ id: m.id, text: hint })}>
-                        {hint ? t('swarmOut.ssh.loginHintChange') : t('swarmOut.ssh.loginHintSet')}</button>
+                        {t('swarmOut.ssh.loginHintChange')}</button>
                     )}
                   </div>
                   {started && ended && <div className={muted} data-testid="so-ssh-host-renew-started">{t('swarmOut.ssh.hostRenewStarted')}</div>}
-                  {loginHintFor?.id === m.id && (
-                    <div className="flex flex-wrap items-center gap-2 max-w-[520px]" data-testid="so-ssh-login-hint-form">
-                      <input className={`${input} flex-1 min-w-[180px] font-mono`} value={loginHintFor.text} maxLength={120} autoFocus
-                        placeholder={t('swarmOut.ssh.loginHintPlaceholder')} aria-label={t('swarmOut.ssh.loginHintLabel')} data-testid="so-ssh-login-hint"
-                        onChange={(ev) => setLoginHintFor({ id: m.id, text: ev.target.value })} />
-                      <button type="button" className="btn-sm btn-primary disabled:opacity-50" disabled={busy || !loginHintFor.text.trim()} data-testid="so-ssh-login-hint-save"
-                        onClick={() => void act(async () => { await hiveService.setSshOptions(m.id, { login_renew_hint: loginHintFor.text.trim() }); setLoginHintFor(null); })}>
-                        {t('swarmOut.ssh.hintSave')}</button>
-                      <button type="button" className={link} onClick={() => setLoginHintFor(null)}>{t('swarmOut.setup.cancel')}</button>
+                  {editing && (
+                    <div className="flex flex-col gap-1.5 max-w-[520px]" data-testid="so-ssh-login-hint-form">
+                      {!hint && <div className={muted} data-testid="so-ssh-login-hint-needed">{t('swarmOut.ssh.loginHintNeeded')}</div>}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input className={`${input} flex-1 min-w-[180px] font-mono`} value={typed} maxLength={120} autoFocus={loginHintFor?.id === m.id}
+                          placeholder={t('swarmOut.ssh.loginHintPlaceholder')} aria-label={t('swarmOut.ssh.loginHintLabel')} data-testid="so-ssh-login-hint"
+                          onChange={(ev) => setLoginHintFor({ id: m.id, text: ev.target.value })} />
+                        <button type="button" className="btn-sm btn-primary disabled:opacity-50" disabled={busy || !typed.trim()} data-testid="so-ssh-login-hint-save"
+                          onClick={() => void act(async () => { await hiveService.setSshOptions(m.id, { login_renew_hint: typed.trim() }); setLoginHintFor(null); })}>
+                          {t('swarmOut.ssh.hintSave')}</button>
+                        {hint && <button type="button" className={link} onClick={() => setLoginHintFor(null)}>{t('swarmOut.setup.cancel')}</button>}
+                      </div>
                     </div>
                   )}
                 </div>

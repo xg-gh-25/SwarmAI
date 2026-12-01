@@ -110,15 +110,63 @@ describe('this computer\'s SSH certificate', () => {
     } finally { later.mockRestore(); }
   });
 
-  it('without a renew command, a form to set it; without a terminal, copied', async () => {
-    mocks.list.mockResolvedValue([machine({}, { login_renew_hint: '' })]);
+  it('without a renew command, the editor is open and there is no renew button', async () => {
+    // the rows as read before and after the command is saved
+    mocks.list.mockResolvedValueOnce([machine({}, { login_renew_hint: '' })])
+      .mockResolvedValue([machine({}, { login_renew_hint: 'renew-my-cert --ssh' })]);
     render(<SshMachinesSection onError={vi.fn()} />);
     const row = await screen.findByTestId('so-ssh-row');
+    // no action that does nothing: the field to set the command is shown, already open
     expect(within(row).queryByTestId('so-ssh-host-renew')).toBeNull();
-    fireEvent.click(within(row).getByTestId('so-ssh-login-hint-set'));
-    fireEvent.change(within(row).getByTestId('so-ssh-login-hint'), { target: { value: ' mwinit ' } });
+    expect(within(row).getByTestId('so-ssh-login-hint-form')).toBeInTheDocument();
+    expect(within(row).getByTestId('so-ssh-login-hint-needed')).toHaveTextContent('gets this computer a new SSH certificate');
+    expect(within(row).getByTestId('so-ssh-login-hint-save')).toBeDisabled();
+    fireEvent.change(within(row).getByTestId('so-ssh-login-hint'), { target: { value: ' renew-my-cert --ssh ' } });
     fireEvent.click(within(row).getByTestId('so-ssh-login-hint-save'));
-    await waitFor(() => expect(mocks.options).toHaveBeenCalledWith('m1', { login_renew_hint: 'mwinit' }));
+    await waitFor(() => expect(mocks.options).toHaveBeenCalledWith('m1', { login_renew_hint: 'renew-my-cert --ssh' }));
+    // saved: the button appears and types that command into this computer's terminal
+    const go = await within(row).findByTestId('so-ssh-host-renew');
+    expect(within(row).queryByTestId('so-ssh-login-hint-form')).toBeNull();
+    const typed: { command: string; title: string }[] = [];
+    const on = (e: Event) => typed.push((e as CustomEvent).detail);
+    window.addEventListener(TERMINAL_RUN_EVENT, on);
+    fireEvent.click(go);
+    window.removeEventListener(TERMINAL_RUN_EVENT, on);
+    expect(typed).toEqual([{ command: 'renew-my-cert --ssh', title: 'This computer' }]);
+  });
+
+  it('with a renew command, the editor opens only from its link', async () => {
+    mocks.list.mockResolvedValue([machine()]);
+    render(<SshMachinesSection onError={vi.fn()} />);
+    const row = await screen.findByTestId('so-ssh-row');
+    expect(within(row).queryByTestId('so-ssh-login-hint-form')).toBeNull();
+    fireEvent.click(within(row).getByTestId('so-ssh-login-hint-set'));
+    expect(within(row).getByTestId('so-ssh-login-hint')).toHaveValue('mwinit');
+    expect(within(row).queryByTestId('so-ssh-login-hint-needed')).toBeNull();
+  });
+
+  // the backend's error line (core/carriers/ssh_tunnel.error_line) for ssh's refusal with
+  // OpenSSH 10's post-quantum advisory block before it and after it: the same line both times
+  it.each(['advisory block first', 'advisory block last'])('the row reads the same for the refusal picked from either order (%s)', async () => {
+    mocks.list.mockResolvedValue([machine({ tunnel_error: 'gawan@dev-dsk.example.com: Permission denied (publickey).' })]);
+    render(<SshMachinesSection onError={vi.fn()} />);
+    const row = await screen.findByTestId('so-ssh-row');
+    expect(within(row).getByTestId('so-ssh-state')).toHaveTextContent("this computer's certificate expired");
+  });
+
+  it('an advisory line alone is never blamed on the certificate', async () => {
+    mocks.list.mockResolvedValue([machine({ tunnel_error: '** The server may need to be upgraded. See https://openssh.com/pq.html' })]);
+    render(<SshMachinesSection onError={vi.fn()} />);
+    const row = await screen.findByTestId('so-ssh-row');
+    expect(within(row).getByTestId('so-ssh-state')).toHaveTextContent('Unreachable');
+  });
+
+  it('the renew texts name no vendor login tool', () => {
+    for (const lng of ['en', 'zh']) {
+      const ssh = JSON.stringify(i18n.getResourceBundle(lng, 'translation')?.swarmOut?.ssh ?? {});
+      expect(ssh.length).toBeGreaterThan(100);
+      expect(ssh).not.toMatch(/mwinit|midway|amazon|isengard/i);
+    }
   });
 
   it('where there is no terminal, the command is copied', async () => {
