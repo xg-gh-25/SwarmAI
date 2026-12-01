@@ -409,7 +409,7 @@ def test_build_image_builds_arm64_and_pushes_only_the_version(tmp_path, tool):
     bin_dir.mkdir()
     log = tmp_path / "calls.log"
     _fake_tool(bin_dir, tool, log)
-    for t in ("bash", "mktemp", "cp", "rm", "dirname", "grep", "sha256sum", "shasum", "cat"):
+    for t in ("bash", "mktemp", "cp", "rm", "dirname", "grep", "sha256sum", "shasum", "cat", "tee"):
         for d in ("/usr/bin", "/bin"):
             if os.path.exists(f"{d}/{t}"):
                 os.symlink(f"{d}/{t}", bin_dir / t)
@@ -442,7 +442,7 @@ def test_build_image_pulls_the_base_image_anonymously_first(tmp_path, tool, pull
                  f'if [ "$1" = pull ]; then cat "$DOCKER_CONFIG/config.json" >> "{log}"; '
                  f'{"exit 0" if pull_ok else "exit 1"}; fi\n')
     p.chmod(0o755)
-    for t in ("bash", "mktemp", "cp", "rm", "dirname", "grep", "sha256sum", "shasum", "cat", "sed", "head"):
+    for t in ("bash", "mktemp", "cp", "rm", "dirname", "grep", "sha256sum", "shasum", "cat", "sed", "head", "tee"):
         for d in ("/usr/bin", "/bin"):
             if os.path.exists(f"{d}/{t}"):
                 os.symlink(f"{d}/{t}", bin_dir / t)
@@ -458,6 +458,39 @@ def test_build_image_pulls_the_base_image_anonymously_first(tmp_path, tool, pull
     assert ("anonymous pull" in r.stderr) is (not pull_ok)
     leftover = calls[0].split("config=", 1)[1]
     assert not os.path.exists(leftover)                                 # removed on exit
+
+
+@pytest.mark.parametrize("tool", ["docker", "finch"])
+@pytest.mark.parametrize("refused", [True, False])
+def test_build_image_names_an_expired_login_to_the_base_registry(tmp_path, tool, refused):
+    """finch's build ignores DOCKER_CONFIG (the anonymous pull above cannot help it), so a
+    stale login it holds for the public base image's registry fails the build with 403. The
+    script then says so, names the fix (``<tool> logout <host>``) and exits 3, which the
+    Host retries soon; any other build failure stays exit 1."""
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "swarmai-hive-v9.9.9-linux-arm64.tar.gz").write_bytes(b"package")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    msg = ("#4 ERROR: unexpected status from HEAD request to https://public.ecr.aws/v2/amazonlinux/"
+           "amazonlinux/manifests/2023: 403 Forbidden" if refused else "#9 ERROR: process did not complete")
+    p = bin_dir / tool
+    p.write_text(f'#!/bin/sh\nif [ "$1" = build ]; then echo "{msg}"; exit 1; fi\nexit 0\n')
+    p.chmod(0o755)
+    for t in ("bash", "mktemp", "cp", "rm", "dirname", "grep", "sha256sum", "shasum", "cat", "sed", "head", "tee"):
+        for d in ("/usr/bin", "/bin"):
+            if os.path.exists(f"{d}/{t}"):
+                os.symlink(f"{d}/{t}", bin_dir / t)
+                break
+    env = {"PATH": str(bin_dir), "DIST_DIR": str(dist), "HOME": str(tmp_path)}
+    r = subprocess.run(["bash", str(AC / "build_image.sh"), "9.9.9", "--push", "x.example/hive"],
+                       env=env, capture_output=True, text=True, timeout=30)
+    if refused:
+        assert r.returncode == 3, (r.stdout, r.stderr)
+        assert f"{tool} logout public.ecr.aws" in r.stderr and "expired" in r.stderr
+    else:
+        assert r.returncode == 1, (r.stdout, r.stderr)
+        assert "logout" not in r.stderr
 
 
 def test_build_image_refuses_a_package_that_does_not_match_its_checksum(tmp_path):

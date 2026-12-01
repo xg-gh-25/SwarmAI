@@ -36,7 +36,9 @@ the standby round at their next look).
 **Once per target.** A target that could not be made keeps its reason (``_FAILED``): for the
 life of the process when it is a fact of this Host that no retry changes (Windows, no bash,
 no checkout, a checkout at another build, a China region), else for ``RETRY_AFTER_S`` (a
-failed build, an ECR refusal the person may fix, a tool installed later). Meanwhile nothing
+failed build, an ECR refusal the person may fix, a tool installed later), or
+``EXPIRED_LOGIN_RETRY_S`` when build_image.sh named an expired login to the base image's
+registry (the person's one logout command fixes it). Meanwhile nothing
 is tried again: the follows read ``package_reason`` and leave a Hive at the Host's version
 alone, its row saying why (written by the update that met it). A new Host build is another
 target.
@@ -76,6 +78,11 @@ LOGIN_TIMEOUT_S = 120
 GIT_TIMEOUT_S = 60
 #: how long a reason that a retry may change is kept before the target is tried again
 RETRY_AFTER_S = 6 * 3600
+#: build_image.sh's exit code for a login to the public base image's registry that the
+#: registry refuses (an expired token): the person fixes it with one logout command, so the
+#: image is tried again after EXPIRED_LOGIN_RETRY_S instead of RETRY_AFTER_S
+EXPIRED_LOGIN_EXIT = 3
+EXPIRED_LOGIN_RETRY_S = 5 * 60
 #: the files of hive/agentcore build_image.sh needs, taken from the package itself
 AGENTCORE_FILES = ("build_image.sh", "Dockerfile", "supervisor.py")
 #: the directories hive/release.sh packages from the checkout (and the build identity covers)
@@ -141,8 +148,14 @@ def building(kind: str, *key: Any) -> bool:
     return task is not None and not task.done()
 
 
-def _fail(key: tuple, why: str, permanent: bool = False) -> Unavailable:
-    _FAILED[key] = (why, None if permanent else _now() + RETRY_AFTER_S)
+class _ExpiredLogin(str):
+    """A build failure build_image.sh named as an expired login to the base image's
+    registry (``EXPIRED_LOGIN_EXIT``): its text carries the fix."""
+
+
+def _fail(key: tuple, why: str, permanent: bool = False,
+          retry_after: float = RETRY_AFTER_S) -> Unavailable:
+    _FAILED[key] = (why, None if permanent else _now() + retry_after)
     logger.warning("host_artifacts: %s %s cannot be made: %s", key[0], " ".join(key[1:]), why)
     return Unavailable(why)
 
@@ -423,7 +436,8 @@ def _unpack_agentcore(data: bytes, dest: Path) -> Optional[str]:
 def _build_and_push(session: Any, region: str, uri: str, version: str, data: bytes,
                     side: dict, tool: str) -> Optional[str]:
     """Build the image of the package *data* with its own build_image.sh and push it to
-    *uri*; None when it went through, else why. The tool keeps its own configuration (its
+    *uri*; None when it went through, else why (an ``_ExpiredLogin`` when the script named
+    an expired login to the base image's registry, ``EXPIRED_LOGIN_EXIT``). The tool keeps its own configuration (its
     context and plugins: Docker Desktop's builder); the login it is given is logged out again
     in any case. Blocking."""
     name = f"swarmai-hive-v{version}-linux-arm64.tar.gz"
@@ -455,7 +469,8 @@ def _build_and_push(session: Any, region: str, uri: str, version: str, data: byt
         except OSError as e:
             return f"{tool} could not be started ({type(e).__name__})"
         if r.returncode != 0:
-            return f"hive/agentcore/build_image.sh failed (exit {r.returncode}): {_tail(r.stderr or r.stdout)}"
+            why = f"hive/agentcore/build_image.sh failed (exit {r.returncode}): {_tail(r.stderr or r.stdout)}"
+            return _ExpiredLogin(why) if r.returncode == EXPIRED_LOGIN_EXIT else why
         return None
     except Unavailable as e:
         return str(e)
@@ -488,7 +503,8 @@ async def _build_image(key: tuple, session: Any, account: str, region: str, vers
             if why is None and not await asyncio.to_thread(_has_tag, session, region, tag):
                 why = f"the push ended, but {uri} holds no image {tag}"
             if why:
-                raise _fail(key, why)
+                raise _fail(key, why, retry_after=(EXPIRED_LOGIN_RETRY_S if isinstance(why, _ExpiredLogin)
+                                                   else RETRY_AFTER_S))
             logger.info("host_artifacts: pushed the Elastic image %s:%s", uri, tag)
         _DONE[key] = uri
 

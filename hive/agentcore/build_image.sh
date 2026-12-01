@@ -102,6 +102,9 @@ fi
 # (anonymous; the tool's own configuration, with its logins, contexts and plugins, is left
 # alone), and the build then finds it in the tool's image store. When that pull fails (a tool
 # that cannot reach its engine without its own configuration) the build pulls as before.
+# docker reads DOCKER_CONFIG; finch (checked on 1.19) does not: its build resolves the base
+# image with its own stored login whatever the pull did. A refusal of that login is then named
+# below, with its one-command fix, and exits 3 (the Host tries again soon, core host_artifacts).
 BASE="$(sed -n 's/^FROM[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*/\1/p' "${SCRIPT_DIR}/Dockerfile" | head -n 1)" || BASE=""
 if [ -n "${BASE}" ]; then
     ANON="$(mktemp -d)"
@@ -115,7 +118,20 @@ if [ -n "${BASE}" ]; then
 fi
 
 echo "[agentcore-image] building ${LOCAL_TAG} (linux/arm64) with ${TOOL}"
-"${TOOL}" build --platform linux/arm64 -f "${SCRIPT_DIR}/Dockerfile" "${TAGS[@]}" "${CTX}"
+BUILD_LOG="$(mktemp)"
+trap 'rm -rf "${CTX}" "${ANON:-}" "${BUILD_LOG}"' EXIT
+if ! "${TOOL}" build --platform linux/arm64 -f "${SCRIPT_DIR}/Dockerfile" "${TAGS[@]}" "${CTX}" 2>&1 \
+        | tee "${BUILD_LOG}"; then
+    # the public base image's registry refused the login the tool holds for it (an expired
+    # token: a public image needs none, and an anonymous pull is allowed)
+    BASE_HOST="${BASE%%/*}"
+    if [ -n "${BASE_HOST}" ] && grep -F "${BASE_HOST}" "${BUILD_LOG}" | grep -Eq '(^|[^0-9])40[13]([^0-9]|$)'; then
+        # the fix first: the Host shows the first 300 characters of this line
+        echo "[agentcore-image] ERROR: run '${TOOL} logout ${BASE_HOST}': ${BASE_HOST} refused ${TOOL}'s stored login for the public base image (HTTP 403/401); a public image needs none, so it has expired, and the next build pulls the image anonymously" >&2
+        exit 3
+    fi
+    exit 1
+fi
 
 for ref in ${PUSHED[@]+"${PUSHED[@]}"}; do
     echo "[agentcore-image] pushing ${ref}"

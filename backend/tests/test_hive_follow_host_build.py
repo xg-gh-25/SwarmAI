@@ -702,6 +702,33 @@ def test_elastic_builds_and_pushes_to_private_ecr(monkeypatch, tmp_path, host_bu
     assert w.sessions == [("acct1", REGION, "manage")]                   # the Settings account's session
 
 
+def test_an_expired_login_to_the_base_registry_is_retried_soon(monkeypatch, tmp_path, host_build):
+    """build_image.sh exit 3 is a stored login the base image's registry refuses: the person
+    fixes it with one command, so the image is tried again after EXPIRED_LOGIN_RETRY_S, not
+    RETRY_AFTER_S, and the reason carries the script's own words (the fix)."""
+    _tools(tmp_path, monkeypatch)
+    script = ("#!/bin/bash\necho \"[agentcore-image] ERROR: public.ecr.aws refused finch's stored login "
+              "(expired). Run 'finch logout public.ecr.aws'\" >&2\nexit 3\n")
+    data = _package_tar({"hive/agentcore/build_image.sh": script, "hive/agentcore/Dockerfile": "FROM x\n",
+                         "hive/agentcore/supervisor.py": "print()\n"})
+    side = {**HOST, "package_sha256": hashlib.sha256(data).hexdigest()}
+    monkeypatch.setattr(ha, "_local", lambda v, w: (data, side))
+    ecr = _Ecr()
+
+    async def ask():
+        with pytest.raises(ha.Building):
+            await ha.image(_Session(ecr=ecr), ACCOUNT, REGION, VERSION, HOST["id"])
+        await ha.settle()
+        with pytest.raises(ha.Unavailable) as e:
+            await ha.image(_Session(ecr=ecr), ACCOUNT, REGION, VERSION, HOST["id"])
+        return str(e.value)
+    why = asyncio.run(ask())
+    assert "finch logout public.ecr.aws" in why
+    key = next(k for k in ha._FAILED if k[0] == "image")
+    until = ha._FAILED[key][1]
+    assert until is not None and until - ha._now() <= ha.EXPIRED_LOGIN_RETRY_S < ha.RETRY_AFTER_S
+
+
 @pytest.mark.parametrize("case", ["no tool", "china", "ecr denied", "no package"])
 def test_elastic_keeps_its_image_when_it_cannot_build(monkeypatch, tmp_path, host_build, case):
     region = "cn-north-1" if case == "china" else REGION
