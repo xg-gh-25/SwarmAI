@@ -266,11 +266,17 @@ def funnel(row: dict, rec: dict, d: dict) -> dict[str, Any]:
     ``land`` (``ref``: the commit or the first file placed; ``hand``: landed by hand),
     ``judge``; ``state`` is
     ``done``, ``now`` or ``person`` (only an open ask); a discarded or expired run has
-    no gate ``now``. ``d`` is derive's verdict."""
+    no gate ``now``; a task that delivers commits with none come back has no gate at all
+    (never a land or judge gate: nothing landed). ``d`` is derive's verdict."""
     es = entries(rec)
     res = row.get("result") if isinstance(row.get("result"), dict) else None
     final = bool(res) and d.get("result_final", True)
     commits = d.get("code") not in (None, "none")
+    if not commits and (row.get("project_agent") or {}).get("returns") == "commits":
+        # a task that delivers commits with none come back (nor landed by hand): no gate
+        # was reached, nothing is reviewed, landed or judged (core/swarm_out_settle
+        # ``nothing_to_land``), whether it is still open or settled (discarded, expired)
+        return {"gates": [], "current": None, "ask": ask(rec), "reruns": _reruns(es)}
     landed_facts = _landed(row["dispatch_id"]) if commits else []
     placed = []
     if not commits:

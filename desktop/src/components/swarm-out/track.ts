@@ -49,15 +49,23 @@ export function dispatchTrack(r: SwarmOutRun): DispatchTrack {
   return you && t.kind !== 'you' ? { at: t.at, kind: 'you' } : t;
 }
 
+/** A task that delivers commits came back with none (nor were any landed by hand): the
+ *  backend's ``nothing_to_land`` (settle code ``none``). It stands at RETURN: nothing
+ *  reached LAND, so LAND is never shown passed. */
+export function nothingLanded(r: SwarmOutRun): boolean {
+  return r.project_agent?.returns === 'commits' && (r.settle?.code ?? 'none') === 'none' && !!r.result;
+}
+
 function stationOf(r: SwarmOutRun): DispatchTrack {
   const stage = stageOf(r);
   const f = r.funnel;
   const gate = f?.current ? f.gates.find((g) => g.key === f.current) : undefined;
   const youNow = r.needs_person === true || gate?.state === 'person' || f?.ask?.state === 'open';
   if (DONE_STAGES.includes(stage)) {
-    // an ended run stands at the last gate it reached (JUDGE once it was judged)
+    // an ended run stands at the last gate it reached (JUDGE once it was judged); one
+    // whose commits never came back at RETURN
     const last = f?.gates.length ? f.gates[f.gates.length - 1].key : null;
-    return { at: last ? GATE_STATION[last] : 'judge', kind: 'done' };
+    return { at: last ? GATE_STATION[last] : nothingLanded(r) ? 'return' : 'judge', kind: 'done' };
   }
   if (f?.current) {
     return { at: GATE_STATION[f.current], kind: youNow ? 'you' : 'judge' };
@@ -65,8 +73,10 @@ function stationOf(r: SwarmOutRun): DispatchTrack {
   if (r.session_unknown || (!r.session_id && r.state === 'unknown')) return { at: 'sent', kind: youNow ? 'you' : 'run' };
   if (youNow || (stage === 'needs_answer' && r.needs_person !== false)) return { at: 'on_hive', kind: 'you' };
   if (stage === 'stopped' || stage === 'awaiting') {
-    // stopped (or come back, not reviewed yet) with the agent on it: the agent's; else stopped
-    return { at: stage === 'awaiting' ? 'return' : 'on_hive', kind: r.needs_person === false ? 'judge' : stage === 'awaiting' ? 'you' : 'stop' };
+    // stopped (or come back, not reviewed yet) with the agent on it: the agent's; else
+    // stopped. Come back with nothing to land: stopped at RETURN
+    const back = stage === 'awaiting' || r.why === 'nothing_to_land';
+    return { at: back ? 'return' : 'on_hive', kind: r.needs_person === false ? 'judge' : stage === 'awaiting' ? 'you' : 'stop' };
   }
   return { at: 'on_hive', kind: 'run' };
 }

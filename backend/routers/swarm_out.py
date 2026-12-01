@@ -275,6 +275,9 @@ async def _allowed(actor, command: str, dispatch_id: str,
     if why is None and actor.agent and command == "discard":
         why = await asyncio.to_thread(swarm_out_actor.discard_blocker, row)
     if why is None and actor.agent and command in ("return_land", "landed_by_hand"):
+        # also for a landing recorded from an earlier round's commits: a round whose check
+        # errored is re-run (it starts from those commits and brings them back with checks
+        # of their own), never recorded past the check
         why = await asyncio.to_thread(swarm_out_actor.land_blocker, dispatch_id)
     if why:
         who = "an agent" if actor.agent else "you"
@@ -500,15 +503,20 @@ class LandedByHandBody(ActorBody):
     # (``<path>``, or ``<url>::<path>`` when several repositories returned it)
     commits: list[str] = Field(default_factory=list, max_length=60)
     dropped: list[str] = Field(default_factory=list, max_length=1000)
+    # a run whose current result brought no commits back: the round whose kept bundle the
+    # commits landed (None: the newest kept bundle across its rounds)
+    round: Optional[int] = Field(default=None, ge=1, le=1000)
 
 
 @router.post("/runs/{dispatch_id}/landed-by-hand")
 async def run_landed_by_hand(dispatch_id: str, body: LandedByHandBody, request: Request) -> dict[str, Any]:
     """The dispatching agent landed the run's commits by hand (return-land answered a
-    conflict) and names the commits: git here checks them before anything is written
-    (core/swarm_out_settle.set_landed_by_hand), then the run settles accepted, kept as
-    one entry of its decision record. The agent's only (the CLI's ``landed-by-hand``);
-    manual-landed is the person-only route."""
+    conflict, or the commits came back in an earlier round whose result never offered
+    them: ``round``) and names the commits: git here checks them before anything is
+    written (core/swarm_out_settle.set_landed_by_hand), then the run settles accepted,
+    kept as one entry of its decision record. The agent's only (the CLI's
+    ``landed-by-hand``); the person's own is manual-landed (the run card's "Landed by hand"
+    confirmation)."""
     _require_desktop()
     from core import swarm_out_settle
     actor = _actor(request, body)
@@ -519,7 +527,7 @@ async def run_landed_by_hand(dispatch_id: str, body: LandedByHandBody, request: 
         raise HTTPException(status_code=400, detail="a commit id or a path is too long")
     await _allowed(actor, "landed_by_hand", dispatch_id)
     return await _settle(swarm_out_settle.set_landed_by_hand, dispatch_id, list(body.commits),
-                         list(body.dropped), actor.why, actor.session)
+                         list(body.dropped), actor.why, actor.session, body.round)
 
 
 class RerunBody(ActorBody):
@@ -914,6 +922,19 @@ async def run_result(dispatch_id: str) -> dict[str, Any]:
     """One run's whole kept result, with the Hive's reply (the panel's card)."""
     _require_desktop()
     return await _call(swarm_out.run_result(dispatch_id))
+
+
+@router.get("/runs/{dispatch_id}/sending")
+async def run_sending(dispatch_id: str) -> dict[str, Any]:
+    """The correction being sent on the run now, or its last failure while recent
+    (core/swarm_out.sending_of: the step it is in, the steps done, the error), from
+    memory: no disk, git or network call. The run card polls it while a re-run's
+    request is out, so the person sees the step it is in."""
+    _require_desktop()
+    from core import swarm_out_results
+    if not swarm_out_results.DISPATCH_ID_RE.fullmatch(dispatch_id or ""):
+        raise HTTPException(status_code=400, detail="not a dispatch id")
+    return {"sending": swarm_out.sending_of(dispatch_id)}
 
 
 @router.get("/runs/{dispatch_id}/diagnostics")

@@ -55,14 +55,19 @@ branch). Those globs only widen what is marked: no setting removes a person-only
 file says so). The repository's globs land with the rest; the landed commit names every
 protected file.
 
-``import_unrecorded(dispatch_id, row, declared)``: for a re-run on Elastic Workers
-(core/carriers/agentcore ``_returned_starts``): when the newest bundle of a declared
-repository in the run's kept record is named by no turn outcome (its turn was cut off
-before its record was sealed), fetch it into ``refs/hive/<dispatch>/<key>`` with the same
-checks ``prepare`` makes (the bytes against the record's sha256 and size, verify, one
-ref, prerequisites in the main branch or with their one equivalent there, fsck; a mapped
-one is replayed as ``prepare`` replays it), so the next round starts from it. Nothing
-is shown or landed from it: the person reviews what the next round returns.
+``take_kept_bundle(dispatch_id, row, declared, round)``: the newest bundle of a declared
+repository the run's records keep here, across its rounds (an Elastic Workers round's
+record is moved under ``rounds/<n>/`` when the next one starts), fetched into
+``refs/hive/<dispatch>/<key>`` with the same checks ``prepare`` makes (the bytes against
+the record's sha256 and size, verify, one ref, prerequisites in the main branch or with
+their one equivalent there, fsck; a mapped one is replayed as ``prepare`` replays it),
+whether or not a turn record names it: a round whose result never came, or that nobody
+took back, left it here all the same. ``import_newest`` is that for a re-run on Elastic
+Workers (core/carriers/agentcore ``_returned_starts``), so the next round starts from it,
+unless a take-back state already holds its commit (that state's ref is the start then);
+core/swarm_out_settle ``set_landed_by_hand`` checks a hand landing against it when the
+run's current result brought no commits back. Nothing is shown or landed from it: the
+person reviews what the next round returns.
 
 ``land(dispatch_id, key, tip, allow_git_exec)``: only for the tip prepared and shown, and
 only while it is of the commits the run's result names now (``of_result``: a later turn
@@ -250,6 +255,13 @@ def _from_record(dispatch_id: str, b: dict, dest: Path) -> bool:
     src = hive_records.bundle_path(dispatch_id, b["seq"], b["key"])
     if src is None:
         return False
+    return _copy_checked(src, b, dest)
+
+
+def _copy_checked(src: Path, b: dict, dest: Path) -> bool:
+    """Copy *src* to *dest* when its bytes are exactly ``b["size"]`` long and hash to
+    ``b["sha256"]`` (read once, never past the size); False, with *dest* untouched,
+    otherwise."""
     tmp = dest.with_name(f".{dest.name}.{secrets.token_hex(4)}.tmp")
     h = hashlib.sha256()
     n = 0
@@ -830,52 +842,83 @@ async def prepare(dispatch_id: str, url: str) -> dict[str, Any]:
     return await asyncio.to_thread(_work)
 
 
-def import_unrecorded(dispatch_id: str, row: dict, declared: dict) -> Optional[dict[str, Any]]:
-    """The newest kept bundle of *declared* that no turn outcome names, fetched into
-    ``refs/hive/<dispatch>/<key>`` of the Brain's checkout: ``{repo, branch, ref, tip,
-    seq}``; None when the repository has no bundle in the kept record or the newest one is
-    named by the newest outcome with repos (``prepare`` takes that one). ReturnError when
-    a check refuses it. Blocking."""
+def _held(dispatch_id: str, key: str, repo: Path, local_ref: str, tip: str) -> bool:
+    """A take-back state here (``prepare``'s, or ``land``'s after it) already holds the
+    commit *tip*: it took that bundle (its ``hive_tip`` when its base was mapped, else its
+    ``tip``, is *tip*), or a later one that builds on it. The state names no bundle, so the
+    commit it took is what is compared."""
+    state = load(dispatch_id, key)
+    if not isinstance(state, dict) or state.get("ref") != local_ref:
+        return False
+    took = state.get("hive_tip") or state.get("tip")
+    if not isinstance(took, str) or not _SHA_RE.fullmatch(took):
+        return False
+    return took == tip or _git(repo, "merge-base", "--is-ancestor", tip, took).returncode == 0
+
+
+def take_kept_bundle(dispatch_id: str, row: dict, declared: dict, round: Optional[int] = None,
+                     *, unless_held: bool = False) -> Optional[dict[str, Any]]:
+    """The newest bundle of *declared* the run's records here keep, across its rounds
+    (core/hive_records ``kept_bundles``: the current round's record, then each earlier
+    round's; *round*: only that round's), fetched into ``refs/hive/<dispatch>/<key>`` of
+    the Brain's checkout with the checks ``prepare`` makes on a bundle (its bytes against
+    the record's sha256 and size, ``git bundle verify``, one ref, every prerequisite on the
+    main branch or with its one equivalent there, fsck; a mapped one is replayed as
+    ``prepare`` replays it, and the ref then names the replayed tip). Whether a turn record
+    names it does not matter: a round whose result never came (or nobody took back) left
+    it here all the same. ``{repo, branch, ref, tip, key, url, round, seq}``; None when no
+    record keeps a bundle of it, or (*unless_held*) a take-back state already holds that
+    bundle's commit (``_held``: it is at the state's ref, nothing is fetched). ReturnError
+    when a check refuses. Nothing is shown or landed here. Blocking."""
     from core import hive_bundle, hive_records
     url, rdir = declared.get("url"), declared.get("dir")
     if not isinstance(url, str) or not isinstance(rdir, str) or not rdir:
         return None
     k = hive_bundle.key(rdir)
     try:
-        d = hive_records.local_dir(dispatch_id)
-        es = hive_records.local_entries(dispatch_id)
+        kept = hive_records.kept_bundles(dispatch_id, k)
     except ValueError:
         return None
-    mine = [e for e in es if e.get("kind") == "bundle" and e.get("key") == k and type(e.get("seq")) is int]
-    if not mine:
+    if round is not None:
+        kept = [b for b in kept if b["round"] == round]
+    if not kept:
         return None
-    newest = mine[-1]
-    named = hive_records._referenced(d, es)
-    if named is not None and newest["seq"] in named[1]:
-        return None
+    newest = kept[0]
     agent = row.get("project_agent") if isinstance(row.get("project_agent"), dict) else {}
     if not isinstance(agent.get("brain"), str):
         raise ReturnError("the run names no Brain to take its commits back into")
-    if not isinstance(newest.get("sha256"), str) or type(newest.get("size")) is not int:
-        raise ReturnError("the run's record names its newest bundle without its size and sha256")
     repo = _checkout(agent["brain"], url)
-    dest = _state_dir(dispatch_id) / f"{k}.unrecorded.bundle"
+    dest = _state_dir(dispatch_id) / f"{k}.kept.bundle"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    b = {"seq": newest["seq"], "key": k, "sha256": newest["sha256"], "size": newest["size"]}
     local_ref = f"refs/hive/{dispatch_id}/{k}"
     try:
-        if not _from_record(dispatch_id, b, dest):
+        if not _copy_checked(newest["path"], newest, dest):
             raise ReturnError("the run's record here does not hold its newest bundle whole")
         branch = _target_branch(repo, declared.get("ref"))
+        if unless_held:
+            _prereq, refs = _bundle_header(dest)
+            if len(refs) == 1 and _held(dispatch_id, k, repo, local_ref, refs[0][0]):
+                return None
         tip, _base, mapped = _verify_and_fetch(repo, branch, dest, local_ref, _lead_refs(repo, row))
         if mapped:
             # the next round starts from the ref: never from the history the branch rewrote
             tip, _done, _mapping = _take_replayed(repo, branch, local_ref, tip, mapped)
     finally:
         dest.unlink(missing_ok=True)
-    logger.info("hive_return: %s's newest bundle of %s (seq %d) had no turn record; imported at %s",
-                dispatch_id, k, newest["seq"], local_ref)
-    return {"repo": str(repo), "branch": branch, "ref": local_ref, "tip": tip, "seq": newest["seq"]}
+    logger.info("hive_return: %s's kept bundle of %s (round %d, seq %d) taken into %s",
+                dispatch_id, k, newest["round"], newest["seq"], local_ref)
+    return {"repo": str(repo), "branch": branch, "ref": local_ref, "tip": tip, "key": k, "url": url,
+            "round": newest["round"], "seq": newest["seq"]}
+
+
+def import_newest(dispatch_id: str, row: dict, declared: dict) -> Optional[dict[str, Any]]:
+    """Where a re-run on Elastic Workers starts *declared* (core/carriers/agentcore
+    ``_returned_starts``): the newest bundle of it the run's records keep, across its
+    rounds, taken into ``refs/hive/<dispatch>/<key>`` (``take_kept_bundle``), unless a
+    take-back state already holds it (the caller then starts from that state's ref). None
+    in both of those cases and when no record keeps a bundle of it. ReturnError when a
+    check refuses. Blocking."""
+    return take_kept_bundle(dispatch_id, row, declared, unless_held=True)
 
 
 #: a Swarm Run child's start snapshot (``refs/swarm/snapshots/<run>/b<n>-<repo>``,

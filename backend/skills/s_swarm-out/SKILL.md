@@ -38,7 +38,7 @@ Commands (they call the local daemon; Hive addresses and credentials stay inside
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out accept <dispatch_id> --ended-at <result ended_at> --why "<one sentence>"
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out return-prepare <dispatch_id> --url <repository url> --why "<w>"
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out return-land <dispatch_id> --key <key> --tip <sha> --summary-file <file> --why "<w>"
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out landed-by-hand <dispatch_id> --commit <sha> [--commit <sha> ...] [--dropped <path> ...] --why "<w>"
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out landed-by-hand <dispatch_id> --commit <sha> [--commit <sha> ...] [--dropped <path> ...] [--round <n>] --why "<w>"
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out rerun <dispatch_id> --text-file <correction> --why "<w>"
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out stop|discard <dispatch_id> --why "<w>"
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ask-person <dispatch_id> --decide "<what the person decides>" --judgment "<yours>" --why "<why you cannot decide>"
@@ -288,6 +288,7 @@ numbered text options ("reply with a number"). Only this question.
    | `stopped` · `idle` or `not_held`, result fetched | Check it, below |
    | `stopped` · result `ended` `daemon_stopped` | The Hive's daemon stopped (killed, restarted) while the turn ran; its commits up to then came back. Run `diagnose`, then decide whether to `rerun` |
    | `stopped` · `not_started` | The Hive never started the task: `discard` it saying so, and dispatch it again |
+   | stage `stopped` · why `nothing_to_land` | A task that delivers commits came back with none: there is nothing to accept (no `accept` in its `actions`, `settle.why_not` says `nothing_back`). `read` what it reported. Its work is not lost when an earlier round sealed commits on this machine: `rerun` it with a correction (the next round starts from the newest commits its rounds left here), or, when you already landed those commits by hand, record it with `landed-by-hand` (below). Otherwise `discard` it, saying why |
    | `stopped` · `hive_stopped` / `hive_gone` | `start-hive` a stopped Hive and keep watching; a Hive that is gone: dispatch the task again to another one |
    | `unknown` · `hive_updating` | The Hive is updating: keep watching |
    | `unknown` · `no_session_id` | The Hive has not named the session yet: keep watching; the daemon asks the Hive, and the run then follows its session or reads `not_started` |
@@ -372,7 +373,16 @@ numbered text options ("reply with a number"). Only this question.
      or whose lines main already had, you name with `--dropped <path>` (`<url>::<path>`
      when several repositories returned it). Name the commit after which a file holds the
      change (the last one, when it landed over several), never main's own commits. The run then settles as accepted, with your commits on its card;
-     never `discard` a run whose code is on main. When the commits were rewritten, or the
+     never `discard` a run whose code is on main. A run whose current result brought no
+     commits back (stage `stopped`, why `nothing_to_land`) whose earlier round sealed its
+     commits here: `rerun` it (it starts from them), or land them yourself from that
+     round's bundle (`return-prepare` cannot: the result names none; the bundle is kept with
+     the run's records in the daemon's state, `swarm-out/records/<dispatch_id>/`, an earlier
+     round's under `rounds/<n>/`: `git bundle verify` it, fetch its one ref into a session
+     worktree), then record it the same way; the daemon takes the newest bundle the run's
+     rounds left on this machine into `refs/hive/...` and checks your commits against it
+     (`--round <n>` names an earlier round when you landed that one's change), and the run
+     settles as accepted. When the commits were rewritten, or the
      change no longer makes sense on the current code, `rerun` it there or take it over
      and `discard` it saying so (its commits stay in `refs/hive/...` here once prepared,
      so nothing is lost). Never hand an unlanded change to the person.

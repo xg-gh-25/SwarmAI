@@ -29,7 +29,11 @@ agent the routes refuse what is the person's to decide:
   commits on the prepared branch, after the base, carrying the run's change to the
   returned files, none of them a person-only path:
   core/swarm_out_settle.set_landed_by_hand), only where the run offers landing and never
-  over a check that errored (``land_blocker``), as for ``return_land``;
+  over a check that errored (``land_blocker``), as for ``return_land``; or on a stopped
+  run whose current result brought no commits back (``nothing_back``), checked against
+  the newest bundle its rounds left on this host, and still never over an errored check of
+  the run's current result (a re-run starts from those commits and brings them back with
+  checks of their own);
 - re-sending with a correction more than ``MAX_AGENT_RERUNS`` times (``reserve_rerun``
   counts it under the run's lock before it is sent): after that the agent takes the
   task over or discards it;
@@ -176,6 +180,10 @@ def row_blocker(a: Actor, command: str, row: Optional[dict[str, Any]],
                 "`swarm_out landed-by-hand` (git checks the commits); manual-landed is not an agent command")
     if command == "settle_without_files":
         return files_blocker(row)
+    if command == "landed_by_hand" and nothing_back(row):
+        # nothing came back to land this round: what an earlier round left here is checked
+        # by git instead (core/swarm_out_settle.set_landed_by_hand)
+        return None
     key, variant = _NEEDS[command]
     listed = row.get("actions")
     if swarm_run.is_child(row):
@@ -195,6 +203,17 @@ def row_blocker(a: Actor, command: str, row: Optional[dict[str, Any]],
         if not _final(res) or not ended_at or res.get("ended_at") != ended_at:
             return "accept the run's final result as `runs` shows it now (its result's ended_at)"
     return None
+
+
+def nothing_back(row: Optional[dict[str, Any]]) -> bool:
+    """The run delivers commits and its current result brought none back (``/runs``:
+    stage ``stopped``, its settle's code ``none``, not settled; core/swarm_out_settle
+    ``nothing_to_land`` or another stop): ``landed_by_hand`` is offered on it, checked
+    against the bundles its earlier rounds left here (``land_blocker`` still applies)."""
+    if not isinstance(row, dict) or (row.get("project_agent") or {}).get("returns") != "commits":
+        return False
+    settle = row.get("settle") if isinstance(row.get("settle"), dict) else {}
+    return row.get("stage") == "stopped" and settle.get("code") == "none" and not settle.get("settled")
 
 
 def files_blocker(row: Optional[dict[str, Any]]) -> Optional[str]:

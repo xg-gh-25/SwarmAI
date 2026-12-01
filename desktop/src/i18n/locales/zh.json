@@ -1788,7 +1788,8 @@
         "revert": "你要求撤回：agent 正在撤回",
         "ask_person": "agent 交给你定",
         "reverted": "已撤回",
-        "hive_stopped": "Hive 已停，结果还没取回"
+        "hive_stopped": "Hive 已停，结果还没取回",
+        "nothing_to_land": "没有可落地的提交回来：修正重跑，或丢弃"
       },
       "end": {
         "completed": "结束：正常完成",
@@ -1804,6 +1805,7 @@
       "whyNot": {
         "line": "还没结清：{{list}}",
         "verdict": "等 agent 判定",
+        "nothing_back": "没有可落地的提交回来",
         "code": "代码还没落地",
         "files": "文件还没进 Brain",
         "lessons": "lessons 还没到"
@@ -1878,6 +1880,12 @@
         "checks_unknown": "跑了但没有结果：{{list}}",
         "inferred": "按命令文本推断",
         "fromRecord": "Hive 自己的记录"
+      },
+      "sending": {
+        "title": "正在发送修正",
+        "starting": "准备中…",
+        "failed": "修正没有发出：{{error}}",
+        "kept": "你写的内容已保留：再点修正重跑即可重发。"
       },
       "rerunBox": {
         "title": "修正重跑",

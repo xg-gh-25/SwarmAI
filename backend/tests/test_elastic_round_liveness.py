@@ -1,6 +1,6 @@
 """How the Host learns an Elastic Workers round ended, and where a re-run starts
 (core/hive_agentcore heartbeat, core/carriers/agentcore ``ended`` / ``state`` /
-``writes_end_at`` / ``_returned_starts``, core/hive_return ``import_unrecorded``; design
+``writes_end_at`` / ``_returned_starts``, core/hive_return ``import_newest``; design
 docs/design/2026-11-20-swarm-out-multi-carrier.md §6.5, §6.6).
 
 Each test answers one question:
@@ -13,8 +13,9 @@ Each test answers one question:
 - is a round older than the lifetime whose result is in S3 read as closed, not carrier_expired?
 - do the supervisor's words (expired; crashed, final or restarting) read as they should?
 - may the execution role write the heartbeat?
-- does a re-run import the newest returned bundle no turn record names, with prepare's checks,
-  and start there; and stay as before when the turn record names it?
+- does a re-run import the newest returned bundle, with prepare's checks, and start there,
+  whether or not a turn record names it and whichever earlier round kept it; and start at a
+  take-back state's ref, fetching nothing, when that state already holds it?
 """
 from __future__ import annotations
 
@@ -372,12 +373,71 @@ async def test_a_later_rounds_unrecorded_bundle_built_on_the_earlier_rounds_tip_
     assert _git(host, "rev-parse", "main") == one                     # no branch here moved
 
 
-async def test_a_recorded_bundle_leaves_the_start_as_before(world, monkeypatch):  # noqa: F811
-    host, one, _two, key, row = await _returned(world, monkeypatch, outcome_names_bundle=True)
+async def test_a_recorded_bundle_nobody_took_back_is_where_the_rerun_starts(world, monkeypatch):  # noqa: F811
+    """The round's turn record names its bundle, but its result never came (or nobody
+    took the commits back): the next round still starts from that bundle, never from the
+    dispatch's start, where it would redo the round's work."""
+    host, one, two, key, row = await _returned(world, monkeypatch, outcome_names_bundle=True)
+    assert hive_return.load(DID, key) is None                            # nobody took it back
     starts = car._returned_starts(DID, row)
-    assert starts == [{"url": URL, "ref": "main", "sha": one, "name": "demo"}]   # not prepared: the dispatch's start
-    assert subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/hive/{DID}/{key}"], cwd=host,
-                          capture_output=True).returncode != 0
+    assert starts == [{"url": URL, "ref": "main", "sha": two, "checkout": str(host), "name": "demo",
+                       "from": f"refs/hive/{DID}/{key}", "base": one}]
+    assert _git(host, "rev-parse", f"refs/hive/{DID}/{key}") == two
+    assert _git(host, "rev-parse", "main") == one                     # no branch here moved
+
+
+async def test_a_rerun_starts_from_an_earlier_rounds_bundle(world, monkeypatch):  # noqa: F811
+    """Round 1 sealed its bundle; round 2 started (its record moved round 1's aside under
+    rounds/1/) and sealed none: round 3 starts from round 1's bundle."""
+    host, one, two, key, row = await _returned(world, monkeypatch, outcome_names_bundle=True)
+    d = car._record_dir_for_round(DID, 2)                               # round 2's record now
+    assert not [e for e in hive_records.local_entries(DID) if e.get("kind") == "bundle"]
+    assert (d / car.ROUNDS_DIR / "1").is_dir()
+    starts = car._returned_starts(DID, row)
+    assert (starts[0]["sha"], starts[0]["base"], starts[0]["from"]) == (two, one, f"refs/hive/{DID}/{key}")
+    assert _git(host, "rev-parse", f"refs/hive/{DID}/{key}") == two
+
+
+async def test_a_bundle_already_taken_back_keeps_its_ref(world, monkeypatch):  # noqa: F811
+    """A take-back state that holds the newest bundle's commit (return-prepare took it):
+    the next round starts at that state's ref, and the bundle is not fetched again."""
+    host, one, two, key, row = await _returned(world, monkeypatch, outcome_names_bundle=True)
+    car._returned_starts(DID, row)                                       # the commits at the ref
+    ref = f"refs/hive/{DID}/{key}"
+    hive_return._save(DID, key, {"dispatch_id": DID, "url": URL, "key": key, "repo": str(host),
+                                 "branch": "main", "ref": ref, "tip": two, "base": one, "status": "prepared"})
+
+    def no_fetch(*a, **k):
+        raise AssertionError("fetched again")
+    monkeypatch.setattr(hive_return, "_verify_and_fetch", no_fetch)
+    starts = car._returned_starts(DID, row)
+    assert (starts[0]["sha"], starts[0]["from"], starts[0]["base"]) == (two, ref, one)
+
+
+async def test_a_newer_bundle_than_an_earlier_turns_take_back_is_where_the_rerun_starts(world, monkeypatch):  # noqa: F811
+    """An earlier turn's commits were taken back (and landed, say); a later turn sealed
+    more, its record names them, nobody took them back: the next round starts from the
+    later bundle, not from the earlier take-back's ref."""
+    host, one, two, key, row = await _returned(world, monkeypatch, outcome_names_bundle=True)
+    car._returned_starts(DID, row)
+    ref = f"refs/hive/{DID}/{key}"
+    hive_return._save(DID, key, {"dispatch_id": DID, "url": URL, "key": key, "repo": str(host),
+                                 "branch": "main", "ref": ref, "tip": two, "base": one, "status": "landed"})
+    hive = world.tmp / "hive-clone"
+    (hive / "a.txt").write_text("3")
+    _git(hive, "commit", "-qam", "a later turn's commit")
+    three = _git(hive, "rev-parse", "HEAD")
+    bundle = world.tmp / "b3.bundle"
+    _git(hive, "bundle", "create", "-q", str(bundle), "main", f"^{one}")
+    ws, h = world.tmp / "hive-ws", world.round_handle
+    tmp = hive_records.tmp_path(ws, h.run_ref, key)
+    tmp.write_bytes(bundle.read_bytes())
+    hive_records.append(ws, h.run_ref, "bundle", src=tmp, key=key)
+    _to_s3(world, ws, h.run_ref)
+    await world.carrier.outputs(h, DID, row)
+    starts = car._returned_starts(DID, row)
+    assert (starts[0]["sha"], starts[0]["base"]) == (three, one)
+    assert _git(host, "rev-parse", ref) == three
 
 
 async def test_an_unrecorded_bundle_that_fails_its_checks_stops_the_rerun(world, monkeypatch):  # noqa: F811

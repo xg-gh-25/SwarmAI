@@ -16,11 +16,21 @@ repositories:
 - is a run whose returned files hold a person-only path (CI, git hooks, agent configuration)
   refused to the agent's hand landing as return-land refuses it, whether the agent names the
   path dropped, lands it in a commit it does not name, or the capped review does not show
-  it, while the person-only manual-landed route still settles it;
-- does the person-only manual-landed route still settle what it settled before.
+  it, while the person's manual-landed route still settles it;
+- does the person's manual-landed route still settle what it settled before;
+- on a run whose current result brought no commits back (an Elastic Workers round that
+  found nothing, after an earlier round sealed its commits here), is a hand landing of
+  that earlier round's commits recorded from the bundle its record keeps (taken into
+  refs/hive), and the run settles accepted; and refused, with nothing recorded, for commits
+  git does not accept, an errored check of the current result, a person-only path, a run
+  none of whose rounds left a bundle, or --round on a run whose current result has commits
+  of its own (a refusal after the take leaves the run's refs/hive ref at the bundle's tip,
+  where a re-run starts from too: the test of commits git does not accept asserts it).
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -124,9 +134,11 @@ def world(tmp_path, monkeypatch):
         "result": {**w["row"]["result"], "checks": w["checks"]}})
 
     async def run_row(dispatch_id):
-        # the row as /runs has it: its stage and the actions it offers now
+        # the row as /runs has it: its stage, the actions it offers now, its settle
         r = dict(w["row"])
-        r.update(st.derive(r, swarm_out_results.load(DID)))
+        d = st.derive(r, swarm_out_results.load(DID))
+        r.update(d)
+        r["settle"] = {"code": d["code"], "why_not": d["why_not"], "settled": d["settled"]}
         return r
     monkeypatch.setattr(swarm_out, "run_row", run_row)
     from routers.swarm_out import router
@@ -673,3 +685,126 @@ def test_the_skill_says_to_record_a_hand_landing_never_to_discard_it():
     para = text[i:i + 1500]
     assert "session_worktree" in para and "landed-by-hand" in para
     assert "never `discard` a run whose code is on main" in para
+
+
+# ── a landing from an earlier round's commits ───────────────────────────────
+
+def _earlier_round(w, monkeypatch, rnd: int = 1, current: int = 2) -> dict:
+    """Round *rnd* sealed the run's commits into a bundle that its record keeps here
+    (moved under rounds/<rnd>/ when round *current* started), its result never offered
+    them and nobody took them back; round *current*'s result brought no commits."""
+    lib, repo = w["lib"], w["lib"]["repo"]
+    git(repo, "update-ref", "refs/heads/hive-round", lib["tip"])
+    b = w["tmp"] / "round.bundle"
+    git(repo, "bundle", "create", "-q", str(b), "refs/heads/hive-round", f"^{lib['base']}")
+    git(repo, "update-ref", "-d", "refs/heads/hive-round")
+    git(repo, "update-ref", "-d", lib["ref"])                       # nothing taken back
+    (w["state"] / "returns" / DID / f"{lib['key']}.json").unlink()
+    d = w["state"] / "records" / DID
+    aside = d / "rounds" / str(rnd)
+    aside.mkdir(parents=True)
+    data = b.read_bytes()
+    (aside / f"{1:06d}-bundle-{lib['key']}.bundle").write_bytes(data)
+    (aside / "manifest.jsonl").write_text(json.dumps({"seq": 1, "kind": "bundle", "key": lib["key"],
+                                                      "sha256": hashlib.sha256(data).hexdigest(),
+                                                      "size": len(data)}) + "\n")
+    (d / ".round.json").write_text(json.dumps({"round": current}))
+    w["row"]["result"]["work"]["repos"] = [{"dir": DIR, "url": URL, "commits_total": 0, "head": None}]
+    w["row"]["repos"][0]["sha"] = lib["base"]                       # where the run started
+    monkeypatch.setattr(hive_return, "_checkout", lambda brain, url: repo)
+    return lib
+
+
+def test_a_landing_from_an_earlier_rounds_bundle_is_recorded_and_the_run_settles(world, monkeypatch):
+    lib = _earlier_round(world, monkeypatch)
+    d = _derived(world)
+    assert (d["stage"], d["why"], d["code"]) == ("stopped", "nothing_to_land", "none")
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"})
+    r = _post(world, [sha[:12]], body={**AGENT, "why": "recovered round 1's commit from its bundle and landed it"})
+    assert r.status_code == 200, r.text
+    rec = st.load(DID)
+    assert rec["manual_landed_by"] == "agent"
+    assert rec["manual_landed"]["repos"] == [{"url": URL, "key": lib["key"], "commits": [sha], "dropped": [],
+                                              "round": 1}]
+    assert git(lib["repo"], "rev-parse", lib["ref"]) == lib["tip"]   # taken into refs/hive
+    hand = [e for e in rc.entries(rec) if e.get("command") == "landed_by_hand"]
+    assert len(hand) == 1 and hand[0]["commits"] == [sha]
+    d = _derived(world)
+    assert (d["code"], d["verdict"], d["stage"]) == ("landed", "pass", "accepted")
+    assert d["settles"] and d["why_not"] == []
+    land = next(g for g in d["funnel"]["gates"] if g["key"] == "land")
+    assert (land["state"], land["ref"], land.get("hand")) == ("done", sha, True)
+
+
+def test_a_landing_from_an_earlier_round_is_refused_for_commits_git_does_not_accept(world, monkeypatch):
+    lib = _earlier_round(world, monkeypatch)
+    repo = lib["repo"]
+    git(repo, "checkout", "-q", "-b", "side")
+    off = _commit(repo, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"}, "not on main")
+    git(repo, "checkout", "-q", "main")
+    r = _post(world, [off])
+    assert r.status_code == 400 and "not on main" in r.json()["detail"], r.text
+    r = _post(world, [lib["base"]])
+    assert r.status_code == 400 and "older than the run's base" in r.json()["detail"], r.text
+    unrelated = _hand_land(world, {"docs/notes.md": "unrelated\n"})
+    r = _post(world, [unrelated])
+    assert r.status_code == 400 and "none of the files" in r.json()["detail"], r.text
+    _nothing_recorded()
+    assert _derived(world)["stage"] == "stopped"
+    # the take stays: the run's ref is at the kept bundle's tip, where a re-run starts too
+    assert git(repo, "rev-parse", lib["ref"]) == lib["tip"]
+
+
+def test_a_landing_from_rounds_with_no_kept_bundle_is_refused(world, monkeypatch):
+    # --round while the current result has commits of its own: those are what land
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"})
+    r = _post(world, [sha], body={**AGENT, "round": 1})
+    assert r.status_code in (400, 403) and "commits of its own" in r.json()["detail"], r.text
+    _nothing_recorded()
+    _earlier_round(world, monkeypatch)
+    r = _post(world, [sha], body={**AGENT, "round": 3})              # no such round kept
+    assert r.status_code == 400 and "round 3" in r.json()["detail"], r.text
+    _nothing_recorded()
+    # no round left a bundle here at all
+    import shutil
+    shutil.rmtree(world["state"] / "records" / DID / "rounds")
+    r = _post(world, [sha])
+    assert r.status_code == 400 and "any of its rounds" in r.json()["detail"], r.text
+    _nothing_recorded()
+
+
+def test_a_landing_from_an_earlier_round_is_refused_over_an_errored_check(world, monkeypatch):
+    """An errored check of the run's current result still refuses the agent's record, on
+    this path too: the agent re-runs the run (the next round starts from the earlier
+    round's commits and brings them back with checks of their own), never records past
+    the check."""
+    _earlier_round(world, monkeypatch)
+    world["checks"] = [{"id": "tests", "status": "errored"}]
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"})
+    r = _post(world, [sha])
+    assert r.status_code == 403 and "errored" in r.json()["detail"], r.text
+    _nothing_recorded()
+
+
+def test_a_person_only_file_in_an_earlier_rounds_bundle_is_refused(world, monkeypatch):
+    """The kept-bundle path refuses a run that returned a person-only path, as
+    return-land and the other hand-landing path do."""
+    lib = _earlier_round(world, monkeypatch)
+    repo = lib["repo"]
+    git(repo, "checkout", "-q", "--detach", lib["tip"])
+    tip = _commit(repo, {CI: "on: push\n"}, "the run's CI change")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "update-ref", "refs/heads/hive-round", tip)
+    b = world["tmp"] / "round-ci.bundle"
+    git(repo, "bundle", "create", "-q", str(b), "refs/heads/hive-round", f"^{lib['base']}")
+    git(repo, "update-ref", "-d", "refs/heads/hive-round")
+    aside = world["state"] / "records" / DID / "rounds" / "1"
+    data = b.read_bytes()
+    (aside / f"{2:06d}-bundle-{lib['key']}.bundle").write_bytes(data)
+    with open(aside / "manifest.jsonl", "a") as f:
+        f.write(json.dumps({"seq": 2, "kind": "bundle", "key": lib["key"],
+                            "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}) + "\n")
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n", CI: "on: push\n"})
+    r = _post(world, [sha], dropped=[CI])
+    assert r.status_code == 400 and CI in r.json()["detail"], r.text
+    _nothing_recorded()

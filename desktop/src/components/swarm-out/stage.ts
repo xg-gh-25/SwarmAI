@@ -63,7 +63,7 @@ export function endWord(t: T, r: SwarmOutRun): string | null {
 }
 
 /** What can keep a run from settling (``settle.why_not``), in their order. */
-export const WHY_NOT: readonly SwarmOutWhyNot[] = ['verdict', 'code', 'files', 'lessons'];
+export const WHY_NOT: readonly SwarmOutWhyNot[] = ['verdict', 'nothing_back', 'code', 'files', 'lessons'];
 
 /** What still keeps an unsettled run from settling, one phrase each; empty while it runs
  *  or waits on an answer (everything is still to come then), once it settled, or when

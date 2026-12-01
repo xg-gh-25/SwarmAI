@@ -654,6 +654,40 @@ async def test_open_next_round_never_calls_the_old_session(world):
     assert world.data.stops == []
 
 
+async def test_a_corrections_deadline_records_the_new_rounds_steps_without_shortening_its_start(world, monkeypatch):
+    """A correction passes its deadline (core/swarm_out ``_Deadline``, published to the run
+    card while the request is out): the take-back, packing, the start and sending each
+    repository are its named steps, and the start keeps its own START_TIMEOUT_S however
+    much of the correction's deadline is used (``fork``)."""
+    import time as _time
+
+    from core import swarm_out
+    prev = await _open(world)
+    repo, url, returned = _returned_repo(world, DID)
+    row = {"dispatch_id": DID, "repos": [{"url": url, "ref": "main", "name": "demo"}], "rounds": [prev.to_row()]}
+    _close_in_s3(world, prev.run_ref)
+    world.handler = lambda request: httpx.Response(200, json={
+        "bundle": hive_repo_inbox.bundle_rel(request.url.params["sha"]), "bytes": len(request.content)})
+    progress: dict = {}
+    d = swarm_out._Deadline(swarm_out.DISPATCH_DEADLINE_S, progress)
+    d._at = _time.monotonic() + ac.MIN_START_S / 2            # almost all of it used already
+    given = {}
+    real = ac.AgentCoreLocation._invoke
+
+    def spy(self, session, runtime_arn, region, sid, payload, timeout):
+        given["t"] = timeout
+        return real(self, session, runtime_arn, region, sid, payload, timeout)
+    monkeypatch.setattr(ac.AgentCoreLocation, "_invoke", spy)
+    h = await world.carrier.open_next_round(row, "fix the typo", deadline=d)
+    assert h.round == 2
+    assert ac.START_TIMEOUT_S - 5 < given["t"] <= ac.START_TIMEOUT_S      # the start's own window
+    steps = [x["step"] for x in d.timings]
+    assert steps[0] == "taking back the earlier rounds' commits" and "packing demo" in steps
+    assert any(x.startswith("opening a round on Elastic Workers") for x in steps)
+    assert any(x.startswith("sending demo to Elastic Workers") for x in steps)
+    assert progress["steps"] == d.timings and progress["now"] is None
+
+
 async def test_the_next_round_names_the_runs_own_start_as_its_base(world, monkeypatch):
     """The next round starts at the returned commit; the run's own start (the row's sha,
     where round 1 started) goes with it as ``base``, where a failed check is run again

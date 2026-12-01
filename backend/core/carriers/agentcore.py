@@ -54,8 +54,11 @@ and its ``runtime_arn`` (one per account, §6.8). A run round is one runtime ses
 - **Correction** (``next_round``, the carrier interface ``core.swarm_out.rerun`` calls,
   D7): while the round's session is open the correction goes into it (the same handle);
   after it ended, a new session as the next round (``open_next_round``), its repositories
-  starting at the previous round's returned commits (``refs/hive/<dispatch>/<key>``,
-  shipped with ``repo_ship.pack(..., pinned=True)``). Nothing is sent to the old session.
+  starting at the newest commits the earlier rounds sealed here (``refs/hive/<dispatch>/<key>``,
+  shipped with ``repo_ship.pack(..., pinned=True)``: ``_returned_starts``). Nothing is sent
+  to the old session. Each step (taking those commits back, packing, opening the round,
+  sending the repositories) is one step of the correction's deadline, published while it
+  runs (core/swarm_out ``sending_of``).
 - **Reached by the callers** (``connect``): a record ``{id, name, carrier, _handle}``
   that ``registry.client_for`` turns into the round's client; the dispatch steps after
   ``open_run`` (Brain sync, repositories, work order, session) all go through it.
@@ -103,6 +106,8 @@ import httpx
 from core.carriers.base import (AGENTCORE, DIAGNOSTICS, TIER_ELASTIC, LocationUnavailable,
                                 Needs, Offer, RunHandle, current_handle, rounds_of)
 from core.swarm_out import SwarmOutError
+# the kept record's layout of rounds (re-exported: tests and readers name them here)
+from core.hive_records import ROUND_MARK, ROUNDS_DIR  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -743,10 +748,6 @@ def _get_entry_file(s3: Any, bucket: str, key: str, cap: int, dest: Path) -> tup
     return h.hexdigest(), size
 
 
-ROUND_MARK = ".round.json"
-ROUNDS_DIR = "rounds"
-
-
 def _record_dir_for_round(dispatch_id: str, round: int) -> Optional[Path]:
     """The dispatch's kept record directory for ``round`` (core/hive_records.local_dir).
     A later round's record starts again at seq 1 (a new session), so the earlier round's
@@ -1045,6 +1046,8 @@ class AgentCoreLocation:
         from core import executors
         started = time.monotonic()
         start_ends = min(ends_at, started + START_TIMEOUT_S)
+        if hasattr(deadline, "begin"):
+            deadline.begin(f"opening a round on Elastic Workers {self.name}")
 
         def start() -> tuple[Any, Optional[str]]:
             # its time is what is left once a thread of the pool is free: a wait behind
@@ -1550,7 +1553,8 @@ class AgentCoreCarrier:
         start releases the new round."""
         from core import repo_ship
         did = str(row.get("dispatch_id") or "")
-        starts = await asyncio.to_thread(_returned_starts, did, row)
+        starts = await _step(deadline, "taking back the earlier rounds' commits",
+                             asyncio.to_thread(_returned_starts, did, row))
         packs: list[tuple[dict, Optional[Path], int]] = []
         handle: Optional[RunHandle] = None
         try:
@@ -1558,16 +1562,23 @@ class AgentCoreCarrier:
                 if not s.get("checkout"):
                     packs.append((s, None, 0))
                     continue
+                name = s.get("name") or s["url"]
                 try:
-                    path, _base, size = await asyncio.to_thread(
-                        repo_ship.pack, Path(s["checkout"]), s["url"], s["ref"], s["sha"], pinned=True)
+                    path, _base, size = await _step(deadline, f"packing {name}", asyncio.to_thread(
+                        repo_ship.pack, Path(s["checkout"]), s["url"], s["ref"], s["sha"], pinned=True))
                 except repo_ship.ShipError as e:
-                    raise AgentCoreError(f"{s.get('name') or s['url']} could not be packed: {e}; nothing was sent") from None
+                    raise AgentCoreError(f"{name} could not be packed: {e}; nothing was sent") from None
                 packs.append((s, path, size))
-            handle = await self.location(prev.location_id).open_run(did, prev.round + 1, deadline or START_TIMEOUT_S)
+            loc = self.location(prev.location_id)
+            # the start has its own START_TIMEOUT_S, as without a deadline; a correction's
+            # deadline only records and publishes it (core/swarm_out ``_Deadline.fork``)
+            opening = deadline.fork(START_TIMEOUT_S) if hasattr(deadline, "fork") else (deadline or START_TIMEOUT_S)
+            handle = await loc.open_run(did, prev.round + 1, opening)
+            where = getattr(loc, "name", None) or prev.location_id
             for s, path, size in packs:
                 if path is not None:
-                    await self._put_repo(handle, s, path, size)
+                    await _step(deadline, f"sending {s.get('name') or s['url']} to Elastic Workers {where}",
+                                self._put_repo(handle, s, path, size))
         except BaseException:
             if handle is not None:
                 try:
@@ -1753,13 +1764,29 @@ def _read_logs(session: Any, region: str, runtime_id: str, terms: list[str],
             "truncated": truncated or total > LOG_EVENTS_MAX, "access_dropped": len(dropped)}
 
 
+async def _step(deadline: Any, step: str, work: Any) -> Any:
+    """``await work`` as one named step of *deadline* (core/swarm_out ``_Deadline``: its
+    ``timings``, and a correction's published progress); a plain number or None as
+    the deadline: just ``await work``."""
+    if not hasattr(deadline, "took"):
+        return await work
+    started = time.monotonic()
+    deadline.begin(step)
+    try:
+        return await work
+    finally:
+        deadline.took(step, started)
+
+
 def _returned_starts(dispatch_id: str, row: dict) -> list[dict]:
     """Where each of the dispatch's repositories starts in the next round: the commit at
-    ``refs/hive/<dispatch>/<key>`` in its checkout, imported there now when the round's
-    newest bundle of it is named by no turn record (``hive_return.import_unrecorded``: a
-    turn its backend's death or the lifetime cut off), else when the previous round's
-    commits were taken back (core/hive_return), else the dispatch's own start (``{url, ref,
-    sha}``; no checkout: nothing to ship, the remote has it). A start at returned commits
+    ``refs/hive/<dispatch>/<key>`` in its checkout, imported there now from the newest
+    bundle of it the run's records keep across its rounds (``hive_return.import_newest``:
+    whether or not a turn record names it, so a round whose result never came, or that
+    nobody took back, is never redone from the dispatch's start), else, when a take-back
+    state already holds that bundle (core/hive_return ``prepare``, landed or not), at that
+    state's ref, else the dispatch's own start (``{url, ref, sha}``; no checkout: nothing
+    to ship, the remote has it). A start at returned commits
     also names ``base``, the commit the run's commits count from (``hive_return.run_start``:
     where round 1 started), when it is not the start itself: the next round counts and
     bundles its commits from there (core/task_repos), so they hold every earlier round's
@@ -1784,9 +1811,9 @@ def _returned_starts(dispatch_id: str, row: dict) -> list[dict]:
         if not isinstance(r, dict) or not isinstance(r.get("url"), str):
             continue
         try:
-            got = hive_return.import_unrecorded(dispatch_id, row, r)
+            got = hive_return.import_newest(dispatch_id, row, r)
         except hive_return.ReturnError as e:
-            raise AgentCoreError(f"{r.get('name') or r['url']}: the last round's newest commits could not "
+            raise AgentCoreError(f"{r.get('name') or r['url']}: the earlier rounds' newest commits could not "
                                  f"be taken back ({e}); nothing was sent") from None
         if got is not None:
             out.append({"url": r["url"], "ref": got["branch"].removeprefix("refs/heads/"), "sha": got["tip"],

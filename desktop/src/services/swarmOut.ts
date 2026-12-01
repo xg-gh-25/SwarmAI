@@ -49,10 +49,14 @@ export interface SwarmOutRun {
    *  decides nothing itself. Absent for a dispatch from before Project Agents. */
   stage?: SwarmOutStage;
   actions?: SwarmOutAction[];
-  /** why a run is stopped (no_session, no_result, hive_gone, or how its result ended),
-   *  or why it is closed (discarded, reverted, expired, hive_gone) */
+  /** why a run is stopped (no_session, no_result, hive_gone, nothing_to_land: a task
+   *  that delivers commits came back with none, or how its result ended), or why it is
+   *  closed (discarded, reverted, expired, hive_gone) */
   why?: string | null;
   settle?: SwarmOutSettle;
+  /** A correction being sent on the run now, or its last failure while recent (backend
+   *  core/swarm_out ``sending_of``, as of this answer); absent otherwise. */
+  sending?: SwarmOutSending | null;
   /** How the run's session ended, written once by the first look that proved it (its own
    *  final result, or proof that no result will come: backend core/swarm_out_settle
    *  ``end_of``); a later machine state never changes it. Null or absent while that is
@@ -286,8 +290,20 @@ export type SwarmOutEndReason = 'completed' | 'turn_limit' | 'stopped_by_agent' 
  *  result could come any more). */
 export interface SwarmOutEnd { reason: SwarmOutEndReason; at: string }
 
-/** What still holds a run back from settling (``settle.why_not``). */
-export type SwarmOutWhyNot = 'verdict' | 'code' | 'files' | 'lessons';
+/** What still holds a run back from settling (``settle.why_not``); ``nothing_back``: a
+ *  task that delivers commits came back with none (re-run or discard it). */
+export type SwarmOutWhyNot = 'verdict' | 'nothing_back' | 'code' | 'files' | 'lessons';
+
+/** A correction being sent (backend core/swarm_out ``sending_of``): the step it is in
+ *  (``now``), the steps done with their seconds (the names "How it was sent" lists), and
+ *  once it failed, the error. */
+export interface SwarmOutSending {
+  started_at: string;
+  now: string | null;
+  steps: { step: string; seconds: number }[];
+  error: string | null;
+  ended_at: string | null;
+}
 
 export interface SwarmOutSettle {
   /** unsealed: commits the Hive could not seal into a bundle (they exist only in its
@@ -685,9 +701,15 @@ export const swarmOutService = {
   async manualLanded(dispatchId: string): Promise<void> {
     await api.post(runPath(dispatchId, 'manual-landed'), { by: PERSON });
   },
-  /** Re-run with a correction: the text goes into the run's own Hive session. */
+  /** Re-run with a correction: the text goes into the run's own Hive session (or a new
+   *  round). Resolves once the Hive took it: about a minute for a new round. */
   async rerun(dispatchId: string, text: string): Promise<void> {
     await api.post(runPath(dispatchId, 'rerun'), { text, by: PERSON });
+  },
+  /** The correction being sent on the run now (its step), or its last failure; null. */
+  async rerunSending(dispatchId: string): Promise<SwarmOutSending | null> {
+    const { data } = await api.get(runPath(dispatchId, 'sending'));
+    return ((data as { sending?: SwarmOutSending | null })?.sending) ?? null;
   },
   /** The person's answer to a landed result the agent handed over: keep it, or have
    *  the agent revert it. */

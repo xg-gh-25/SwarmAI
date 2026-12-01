@@ -26,7 +26,9 @@ that holds what was decided, by the person or by the agent that dispatched the r
   told, with ``tries`` and ``next_try_at`` for the backoff / None: no Hive to tell).
 
 ``derive(row, kept)`` gives the run's ``stage`` (running, needs_answer, awaiting,
-stopped, accepted, closed: with ``why`` discarded / reverted / expired / hive_gone) and
+stopped, accepted, closed: with ``why`` discarded / reverted / expired / hive_gone; a task
+that delivers commits whose result brought none back is ``stopped`` / ``nothing_to_land``,
+never awaiting: nothing can be accepted, it is re-run or discarded) and
 the ``actions`` the person can take in it
 (at most one primary; "open session" while it can open; "discard" last), and whether it
 settles:
@@ -252,7 +254,7 @@ def set_manual_landed(dispatch_id: str) -> dict[str, Any]:
 
 
 def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str], why: str,
-                       session: Optional[str]) -> dict[str, Any]:
+                       session: Optional[str], round: Optional[int] = None) -> dict[str, Any]:
     """The dispatching agent landed the run's commits by hand (``return-land`` answered a
     conflict): checked from git here before anything is written. Every repository that
     brought commits back is prepared here (``return-prepare``: its state is what the
@@ -265,7 +267,18 @@ def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str],
     kind ``by_hand`` in the decision record: the run is landed by hand and passes, like
     the person's ``set_manual_landed``, with no judgment after it (the agent landed and
     tested it itself); a return-land of another repository of the run still waits for
-    the agent's accept (core/swarm_out_record.judgment_pending). The check refuses the
+    the agent's accept (core/swarm_out_record.judgment_pending).
+
+    A run whose current result brought no commits back (an Elastic Workers round that
+    found nothing to do, or whose result never came, after an earlier round sealed its
+    commits here) is checked against what its rounds left on this host instead: for each
+    declared repository, the newest bundle the run's records keep across its rounds (or
+    of the round *round* names), taken into ``refs/hive`` (core/hive_return
+    ``take_kept_bundle``, prepare's checks), with the run's own start as the base
+    (``hive_return.run_start``); each repository entry then names its ``round``. *round*
+    is refused while the current result has commits of its own: those are what land. A
+    record refused after that take leaves the run's ``refs/hive`` ref at the bundle's tip,
+    where a re-run starts from too (``import_newest``); nothing else is written. The check refuses the
     person-only paths (core/hive_return ``PERSON_ONLY``: CI pipelines, git hooks and
     filters, coding-agent configuration) as the agent's ``return-land`` does: a run that
     returned one is refused with nothing written, whatever the agent names ``dropped``, and
@@ -309,14 +322,21 @@ def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str],
             raise SettleError(f"the commits of {name} were not prepared on this machine: "
                               f"`swarm_out return-prepare {dispatch_id} --url {name}` first")
         waiting.append(state)
+    if brought and round is not None:
+        raise SettleError("the run's current result names commits of its own: land those (return-prepare, "
+                          "return-land), or record their hand landing without --round")
     if not brought:
-        raise SettleError("this run brought no commits back: there is nothing landed by hand to record")
+        waiting = _kept_round_states(dispatch_id, row, round)
     if not waiting:
         raise SettleError("every repository of this run is landed already")
     try:
         landed = hive_return.verify_hand_landing(waiting, commits, dropped)
     except hive_return.ReturnError as e:
         raise SettleError(str(e)) from None
+    rounds = {x.get("key"): x["round"] for x in waiting if isinstance(x.get("round"), int)}
+    for x in landed:
+        if x.get("key") in rounds:
+            x["round"] = rounds[x["key"]]          # the round whose kept bundle it landed
     shas = [c for x in landed for c in x["commits"]]
     e = swarm_out_record.entry("agent", "land", why, session, "landed_by_hand",
                                {"commits": shas, "kind": "by_hand"}, swarm_out_record.observed(dispatch_id))
@@ -335,6 +355,36 @@ def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str],
         rec["commands"] = cmds
     _update(dispatch_id, change)
     return {"landed_by_hand": True, "repos": landed}
+
+
+def _kept_round_states(dispatch_id: str, row: dict, round: Optional[int]) -> list[dict]:
+    """The take-back of each declared repository from what the run's rounds left here
+    (``set_landed_by_hand`` for a run whose current result brought no commits back): its
+    newest kept bundle across the rounds, or of *round*, in ``refs/hive``
+    (core/hive_return ``take_kept_bundle``), as ``verify_hand_landing`` reads a prepared
+    state (``url, key, repo, branch, base, tip``, and the ``round``). Raises SettleError
+    when a check refuses a bundle, the run's start cannot be found, or no round left one."""
+    from core import hive_return
+    out = []
+    for d in row.get("repos") or []:
+        if not isinstance(d, dict) or not isinstance(d.get("url"), str):
+            continue
+        name = d.get("name") or d["url"]
+        try:
+            got = hive_return.take_kept_bundle(dispatch_id, row, d, round)
+        except hive_return.ReturnError as e:
+            raise SettleError(f"the commits of {name} its rounds left here could not be taken back: {e}") from None
+        if got is None:
+            continue
+        base = hive_return.run_start(Path(got["repo"]), d.get("sha"), got["tip"], got["branch"])
+        if not base:
+            raise SettleError(f"where the run started in {name} cannot be found in this machine's checkout")
+        out.append({"url": d["url"], "key": got["key"], "repo": got["repo"], "branch": got["branch"],
+                    "base": base, "tip": got["tip"], "round": got["round"]})
+    if not out:
+        which = f"round {round}" if round is not None else "any of its rounds"
+        raise SettleError(f"this run brought no commits back in {which}: there is nothing landed by hand to record")
+    return out
 
 
 def discard(dispatch_id: str, note: str = "") -> dict[str, Any]:
@@ -667,7 +717,9 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
     ``stage`` and ``actions`` are what the panel shows and offers (design
     2026-10-31-swarm-out-run-review §1.2, §3.2); ``why`` says why a run stopped
     (``no_session`` / ``no_result`` / ``hive_stopped``: its Hive is stopped and its result
-    was not fetched / how its result ended) or how a ``closed`` run ended
+    was not fetched / ``nothing_to_land``: a task that delivers commits came back with
+    none, and ``why_not`` then says ``nothing_back`` where it would say ``verdict`` / how
+    its result ended) or how a ``closed`` run ended
     (``discarded`` / ``reverted`` / ``expired`` / ``hive_gone``). The rest decides whether
     it settles: the verdict is decided (accepted, discarded, the Hive gone), the code is
     handled, the files the release would remove are here, the lessons are in, and its
@@ -690,9 +742,15 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
     gone = row.get("state_reason") == "hive_gone"
     abandoned = bool(rec.get("abandoned_at"))
     returns = (row.get("project_agent") or {}).get("returns")
-    code = _code(row, res or {}, rec) if res else "none"
+    # with no result read yet the code is ``none`` unless the run was landed by hand (a
+    # landing recorded from an earlier round's commits: ``set_landed_by_hand``)
+    code = _code(row, res or {}, rec)
     # a row dispatched before ``returns`` existed: commits if any came back, else an answer
     kind = returns or ("commits" if code != "none" else "answer")
+    # a task that delivers commits whose result brought none back (nor did an earlier
+    # round's landing count): nothing here can be accepted, so it is no verdict that holds
+    # it; re-running it (or discarding it) is the way on
+    nothing_back = kind == "commits" and code == "none"
     # the funnel (core/swarm_out_record): an open ask waits on the person, a revert on
     # the dispatching agent; the agent's own landing waits on its judgment
     ask_rec = swarm_out_record.ask(rec)
@@ -782,6 +840,8 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
         stage = "accepted"                                 # files or lessons still coming
     elif res.get("ended") not in _DELIVERED:
         stage, why = "stopped", str(res.get("ended") or "")[:30] or None
+    elif nothing_back:
+        stage, why = "stopped", "nothing_to_land"           # re-run it, or discard it
     else:
         stage = "awaiting"
     # how accept works: land the commits that came back (by hand when they cannot be
@@ -800,8 +860,10 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
         accept = None
     else:
         accept = "verdict"
-    why_not = [w for w, ok in (("verdict", decided), ("code", code_done), ("files", files_done),
-                               ("lessons", lessons_done)) if not ok]
+    # ``nothing_back`` in place of ``verdict``: no verdict can come (nothing to land), the
+    # run waits on a re-run or a discard
+    why_not = [w for w, ok in (("nothing_back" if nothing_back else "verdict", decided), ("code", code_done),
+                               ("files", files_done), ("lessons", lessons_done)) if not ok]
     actions = _actions(stage, alive, accept, row.get("state_reason"),
                        ask or ("judge" if why == "judge" else None))
     out = {"stage": stage, "actions": _person_actions(actions) if child else actions,

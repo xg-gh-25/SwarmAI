@@ -331,7 +331,7 @@ class _Reopening:
     def location(self, location_id):
         raise AssertionError("not used")
 
-    async def next_round(self, handle, dispatch_id):
+    async def next_round(self, handle, dispatch_id, deadline=None):
         return RunHandle(carrier="fake", location_id="rt", round=handle.round + 1, run_ref=None)
 
     async def connect(self, handle):

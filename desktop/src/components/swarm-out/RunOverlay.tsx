@@ -19,7 +19,10 @@
  * (core/swarm_out_settle.derive): the primary one solid, the others under "Also", discard
  * last and apart. Each command is its name, one line of what it does and its key. A
  * command that needs words (re-run with a correction, discard) turns the panel into a
- * big box in place, never a dialog: the deliverable stays in view. Landing commits shows
+ * big box in place, never a dialog: the deliverable stays in view. Sending a correction
+ * closes its box at once: the panel then says it is being sent and the step it is in (read
+ * from the backend every SENDING_POLL_MS while the request is out: a new round takes about
+ * a minute), and why when it was not sent (what was typed is kept). Landing commits shows
  * the review of each repository in the panel (protected paths listed apart).
  *
  * The card is a dialog layer (hooks/useLayer): focus moves in and back, Tab stays
@@ -45,7 +48,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import MarkdownRenderer from '../common/MarkdownRenderer';
-import { swarmOutService, type DispatchPlanAttempt, type SwarmOutAction, type SwarmOutAsk, type SwarmOutDecision, type SwarmOutFileVersions, type SwarmOutHostAnswer, type SwarmOutResult, type SwarmOutRun, type SwarmOutStage } from '../../services/swarmOut';
+import { swarmOutService, type DispatchPlanAttempt, type SwarmOutAction, type SwarmOutAsk, type SwarmOutDecision, type SwarmOutFileVersions, type SwarmOutHostAnswer, type SwarmOutResult, type SwarmOutRun, type SwarmOutSending, type SwarmOutStage } from '../../services/swarmOut';
 import { OPEN_FILE_VERSIONS_EVENT, openFileVersions } from '../file-viewer/utils/fileVersions';
 import { AskPersonCard, DecisionsList } from './funnel';
 import { Stats } from './LiveDispatches';
@@ -73,6 +76,39 @@ const btn = 'btn-md btn-secondary disabled:opacity-50';
 type Tab = CardTab;
 /** what the command panel shows: the commands, or one of them taking words or a confirmation */
 export type PanelMode = 'list' | 'rerun' | 'discard' | 'land' | 'manual' | 'keep' | 'revert';
+
+/** How often the card asks which step a correction being sent is in. */
+export const SENDING_POLL_MS = 1000;
+
+/** A correction being sent, in the command panel (the box has closed): the steps done
+ *  with their seconds (the names "How it was sent" lists), the one it is in now, or why
+ *  it was not sent (what was typed is kept for the next try). */
+function SendingBlock({ view, error }: { view: SwarmOutSending | null; error: string | null }) {
+  const { t } = useTranslation();
+  const failed = error ?? view?.error ?? null;
+  const color = failed ? TONE_VAR.error : TONE_VAR.busy;
+  return (
+    <div className="rounded-lg px-3 py-2.5 text-[12.5px] flex flex-col gap-1" data-testid="swarm-out-review-sending"
+      data-state={failed ? 'failed' : 'sending'} role={failed ? 'alert' : 'status'}
+      style={{ background: `color-mix(in srgb, ${color} 9%, transparent)` }}>
+      <div className="font-semibold break-words" style={{ color }}>
+        {failed ? t('swarmOut.review.sending.failed', { error: failed }) : t('swarmOut.review.sending.title')}</div>
+      {(view?.steps ?? []).map((x, i) => (
+        <div key={`${i}:${x.step}`} className={`flex gap-2 ${muted}`} data-testid="swarm-out-review-sending-step">
+          <span className="truncate">✓ {x.step}</span>
+          <span className="ml-auto tabular-nums">{typeof x.seconds === 'number' ? `${x.seconds.toFixed(1)} s` : ''}</span>
+        </div>
+      ))}
+      {!failed && (
+        <div className="flex items-center gap-2" data-testid="swarm-out-review-sending-now">
+          <span aria-hidden className="w-[7px] h-[7px] rounded-full swarm-out-icon--busy" style={{ background: TONE_VAR.busy }} />
+          <span className="truncate">{view?.now ?? t('swarmOut.review.sending.starting')}</span>
+        </div>
+      )}
+      {failed && <div className={muted}>{t('swarmOut.review.sending.kept')}</div>}
+    </div>
+  );
+}
 
 /** HTTP status of a failed api call (the api interceptor's ApiError, or axios's shape). */
 function statusOf(e: unknown): number | undefined {
@@ -369,7 +405,35 @@ export function CommandPanel({ r, full, fullRead = false, fullFailed = false, on
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const id = r.dispatch_id;
   const stage = stageOf(r);
-  useEffect(() => { setText(''); setError(null); setLanded([]); }, [id]);
+  // a correction being sent: the box closes at once and the panel shows the step it is
+  // in, read from the backend while the request is out (it blocks for the whole new
+  // round); ``progress`` undefined: not read yet. A failure stays until the next try.
+  const [sending, setSending] = useState(false);
+  const [progress, setProgress] = useState<SwarmOutSending | null | undefined>(undefined);
+  const [sendError, setSendError] = useState<string | null>(null);
+  // the run the panel shows now: a correction's answer that comes back after the panel
+  // moved to another run is not that run's (its own row shows it, from the backend)
+  const idRef = useRef(id);
+  idRef.current = id;
+  useEffect(() => {
+    setText(''); setError(null); setLanded([]); setSending(false); setProgress(undefined); setSendError(null);
+    setBusy(false);
+  }, [id]);
+  // also a correction this card did not send (it was closed meanwhile): the runs row says so
+  const backendSending = r.sending ?? null;
+  const polling = sending || (!!backendSending && !backendSending.error);
+  useEffect(() => {
+    if (!polling) return;
+    let alive = true;
+    const timer = window.setInterval(() => {
+      // a progress read that fails shows the last one read; the send itself decides
+      Promise.resolve().then(() => swarmOutService.rerunSending(id))
+        .then((v) => { if (alive) setProgress(v); }).catch(() => {});
+    }, SENDING_POLL_MS);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [id, polling]);
+  const sendingView: SwarmOutSending | null = progress !== undefined ? progress
+    : sending ? null : backendSending;
   useEffect(() => { if (mode === 'rerun' || mode === 'discard' || mode === 'keep' || mode === 'revert') boxRef.current?.focus(); }, [mode]);
   // landing ends when the backend says the run is no longer waiting for acceptance
   useEffect(() => {
@@ -422,9 +486,30 @@ export function CommandPanel({ r, full, fullRead = false, fullFailed = false, on
     return () => window.removeEventListener('keydown', onKey);
   }, [actions, give, mode, scope]);
 
+  // the correction is accepted: the box closes now and the panel says it is being sent;
+  // the request blocks until the Hive took it (a new round: about a minute)
+  const sendCorrection = () => {
+    const typed = text;
+    const sentFor = id;
+    setBusy(true); setError(null); setSendError(null); setProgress(undefined); setSending(true);
+    setMode('list');
+    void (async () => {
+      try {
+        await swarmOutService.rerun(sentFor, typed);
+        if (idRef.current !== sentFor) return;
+        setText(''); setProgress(undefined);
+        onDone(false);
+      } catch (e) {
+        // what was typed is kept: the box opens with it again
+        if (idRef.current === sentFor) setSendError(detailOf(e, t('swarmOut.live.submitFailed')));
+      } finally {
+        if (idRef.current === sentFor) { setSending(false); setBusy(false); }
+      }
+    })();
+  };
   const submitBox = () => {
     if (busy) return;
-    if (mode === 'rerun' && text.trim()) void run(() => swarmOutService.rerun(id, text), false);
+    if (mode === 'rerun' && text.trim()) sendCorrection();
     if (mode === 'discard') void run(() => swarmOutService.discard(id, text), true);
   };
   const reasonLabel = r.state_reason === 'answer_sent' || r.state_reason === 'answer_refused'
@@ -577,6 +662,7 @@ export function CommandPanel({ r, full, fullRead = false, fullFailed = false, on
   return (
     <div className="flex flex-col gap-5 h-full" data-testid="swarm-out-command-panel">
       {header}
+      {(sending || sendingView || sendError) && <SendingBlock view={sendingView} error={sendError} />}
       {r.parent_run && (
         // a Swarm Run's child: its lead run takes or corrects it (design 2026-10-31-swarm-run §5.9)
         <div className={`text-[12px] ${muted}`} data-testid="swarm-out-child-of">

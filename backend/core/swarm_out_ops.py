@@ -73,6 +73,8 @@ _STATIC: "tuple[Op, ...]" = (
     _op("hive.fleet", "GET", f"{_SO}/fleet", _PO, "read"),
     _op("run.list", "GET", f"{_SO}/runs", _PO, "read"),
     _op("run.result", "GET", f"{_SO}/runs/{{dispatch_id}}/result", _PO, "read"),
+    # the correction being sent on a run now (its step), or its last failure: memory only
+    _op("run.sending", "GET", f"{_SO}/runs/{{dispatch_id}}/sending", _PO, "read"),
     _op("run.refresh", "POST", f"{_SO}/runs/{{dispatch_id}}/refresh", _PO, "read"),
     # why its Hive session stopped, read over SSM with a fixed script (core/hive_diagnostics)
     _op("run.diagnostics", "GET", f"{_SO}/runs/{{dispatch_id}}/diagnostics", _PO, "read"),

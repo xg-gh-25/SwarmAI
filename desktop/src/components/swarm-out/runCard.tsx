@@ -30,8 +30,9 @@ export function ZoneLabel({ children, aside }: { children: React.ReactNode; asid
 }
 
 /** Where the run is: five stations, the passed ones checked, its own one marked in the
- *  colour of what it is (./track); a pipeline run names its stage in ON HIVE and shows
- *  its stages below; the funnel's gates (who, when, the commit) under it. */
+ *  colour of what it is (./track; an ended run: every station up to the one it ended at
+ *  checked); a pipeline run names its stage in ON HIVE and shows its stages below; the
+ *  funnel's gates (who, when, the commit) under it. */
 export function DispatchHero({ r, now }: { r: SwarmOutRun; now: number }) {
   const { t } = useTranslation();
   const { at, kind } = dispatchTrack(r);
@@ -60,7 +61,9 @@ export function DispatchHero({ r, now }: { r: SwarmOutRun; now: number }) {
     <div data-testid="swarm-out-card-track" data-at={at} data-kind={kind}>
       <div className="grid grid-cols-5">
         {DISPATCH_STATIONS.map((s, i) => {
-          const passed = i < idx || kind === 'done';
+          // an ended run has passed the station it stands at too, never one after it (a
+          // run whose commits never came back ends at RETURN: LAND is not passed)
+          const passed = i < idx || (kind === 'done' && i === idx);
           const here = i === idx && kind !== 'done';
           const v = value(s);
           return (

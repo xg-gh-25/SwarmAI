@@ -30,7 +30,7 @@ backend builds from the dispatch log (core/swarm_out_card).
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out accept <dispatch_id> --ended-at <the result's ended_at> --why <w>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out return-prepare <dispatch_id> --url <repository url> --why <w>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out return-land <dispatch_id> --key <k> --tip <sha> --summary-file <f> --why <w>
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out landed-by-hand <dispatch_id> --commit <sha> [--commit <sha> ...] [--dropped <path> ...] --why <w>
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out landed-by-hand <dispatch_id> --commit <sha> [--commit <sha> ...] [--dropped <path> ...] [--round <n>] --why <w>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out rerun <dispatch_id> --text-file <correction> --why <w>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ask-person <dispatch_id> --decide <what the person decides> --judgment <yours> --why <why you cannot decide>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out reverted <dispatch_id> [--commit <sha> ...] --why <what you did>
@@ -616,6 +616,9 @@ def _parser() -> argparse.ArgumentParser:
     lh.add_argument("--dropped", action="append", default=[],
                     help="a file the run returned that you left out on purpose (repeat; "
                          "<url>::<path> when several repositories returned it)")
+    lh.add_argument("--round", type=int, default=None,
+                    help="when the run's current result brought no commits back: the round whose commits "
+                         "you landed (default: the newest bundle its rounds left on this machine)")
     lh.add_argument("--why", required=True, help="one sentence the person sees: how you landed it")
     rv = sub.add_parser("reverted", help="report the revert the person asked for, once done")
     rv.add_argument("dispatch_id", type=_dispatch_id)
@@ -919,7 +922,8 @@ def main(argv: list[str] | None = None) -> int:
                      {"session": _session(), "decide": args.decide, "judgment": args.judgment, "why": args.why})
     if args.cmd == "landed-by-hand":
         return _call("POST", f"/runs/{args.dispatch_id}/landed-by-hand",
-                     {**_actor(args), "commits": args.commit, "dropped": args.dropped}, timeout=300)
+                     {**_actor(args), "commits": args.commit, "dropped": args.dropped,
+                      **({"round": args.round} if args.round is not None else {})}, timeout=300)
     if args.cmd == "reverted":
         return _call("POST", f"/runs/{args.dispatch_id}/reverted",
                      {"session": _session(), "commits": args.commit, "why": args.why})

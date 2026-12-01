@@ -1788,7 +1788,8 @@
         "revert": "you asked to revert: the agent is undoing it",
         "ask_person": "the agent handed it to you",
         "reverted": "reverted",
-        "hive_stopped": "its Hive is stopped and its result was not fetched"
+        "hive_stopped": "its Hive is stopped and its result was not fetched",
+        "nothing_to_land": "nothing came back to land: re-run it with a correction, or discard it"
       },
       "end": {
         "completed": "Ended: completed",
@@ -1804,6 +1805,7 @@
       "whyNot": {
         "line": "Not settled yet: {{list}}",
         "verdict": "waiting for the agent's verdict",
+        "nothing_back": "nothing came back to land",
         "code": "the code has not landed yet",
         "files": "files not in the Brain yet",
         "lessons": "lessons not in yet"
@@ -1878,6 +1880,12 @@
         "checks_unknown": "No result: {{list}}",
         "inferred": "inferred from command text",
         "fromRecord": "as recorded on the Hive"
+      },
+      "sending": {
+        "title": "Sending the correction",
+        "starting": "starting…",
+        "failed": "The correction was not sent: {{error}}",
+        "kept": "What you wrote is kept: Re-run with correction sends it again."
       },
       "rerunBox": {
         "title": "Re-run with correction",

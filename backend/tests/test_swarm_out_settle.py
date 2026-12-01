@@ -208,7 +208,8 @@ def test_commits_asked_for_and_never_came_cannot_be_accepted(env):
     rows, _ = env
     rows[DID] = _row("commits")
     d = st.derive(rows[DID], K(True))
-    assert d["stage"] == "awaiting" and A(d) == ["*rerun", "open_session", "discard"]
+    # nothing came back to land: not awaiting a verdict nobody can give (re-run or discard)
+    assert (d["stage"], d["why"]) == ("stopped", "nothing_to_land") and A(d) == ["*rerun", "open_session", "discard"]
 
 
 def test_landed_by_hand_is_a_pass(env):

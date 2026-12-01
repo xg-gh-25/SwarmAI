@@ -175,11 +175,15 @@ _MIN_STEP_S = 1.0
 class _Deadline:
     """What is left of one dispatch's DISPATCH_DEADLINE_S, on the monotonic clock, and
     how long each step took (``timings``: ``{step, seconds}`` in order, kept on the
-    dispatch's row so a slow dispatch says which step was slow)."""
+    dispatch's row so a slow dispatch says which step was slow). With *progress* (a
+    correction being sent: ``_SENDING``'s entry), each step is published there as it
+    starts (``begin``: ``now``) and ends (``took``: ``steps``), so the run card shows the
+    step a re-run is in while its request still waits."""
 
-    def __init__(self, seconds: float):
+    def __init__(self, seconds: float, progress: Optional[dict[str, Any]] = None):
         self._at = time.monotonic() + seconds
         self.timings: list[dict[str, Any]] = []
+        self.progress = progress
         #: the round placement opened for this dispatch (``_dispatch_spec``): ``dispatch``
         #: writes it into the row with the session, and leaves the in-flight mark to it
         self.opened: Optional[RunHandle] = None
@@ -187,9 +191,27 @@ class _Deadline:
         #: sent"): from then on the run is recorded, and a failure never releases its round
         self.recorded = False
 
+    def fork(self, seconds: float) -> "_Deadline":
+        """A deadline of its own *seconds* from now that records into the same
+        ``timings`` and publishes to the same ``progress``: a correction's later part keeps
+        the budget it had on its own (a new round's steps after the round opened), while
+        the card still sees every step in order."""
+        d = _Deadline(seconds, self.progress)
+        d.timings = self.timings
+        return d
+
+    def begin(self, step: str) -> None:
+        """*step* starts now (published to ``progress`` only; ``took`` records it)."""
+        if self.progress is not None:
+            self.progress["now"] = step
+
     def took(self, step: str, since: float) -> None:
         """Record *step*, started at monotonic *since*, as ended now."""
         self.timings.append({"step": step, "seconds": round(time.monotonic() - since, 2)})
+        if self.progress is not None:
+            self.progress["steps"] = list(self.timings)
+            if self.progress.get("now") == step:
+                self.progress["now"] = None
 
     def left(self) -> float:
         return self._at - time.monotonic()
@@ -215,6 +237,7 @@ async def _within(deadline: _Deadline, step: str, cap: float, make, keep: Option
     whether it ended well or not."""
     t = deadline.budget(step, cap, SESSION_ID_WAIT_S if keep is None else keep)
     started = time.monotonic()
+    deadline.begin(step)
     try:
         return await asyncio.wait_for(make(), t)
     except asyncio.TimeoutError:
@@ -2631,9 +2654,11 @@ async def list_runs(max_age_s: float = 0) -> dict[str, Any]:
     """The runs answer: the snapshot when it is younger than ``max_age_s`` (GET /runs
     passes SNAPSHOT_FRESH_S), else a fresh one (refresh_runs)."""
     at, data = _SNAPSHOT["at"], _SNAPSHOT["data"]
-    if max_age_s > 0 and at is not None and data is not None and time.monotonic() - at < max_age_s:
-        return data
-    return await refresh_runs()
+    if not (max_age_s > 0 and at is not None and data is not None and time.monotonic() - at < max_age_s):
+        data = await refresh_runs()
+    # a correction being sent (``sending_of``): as of this answer, never the snapshot's
+    _with_sending((data or {}).get("runs") or [])
+    return data
 
 
 async def _compute_runs() -> dict[str, Any]:
@@ -2858,6 +2883,82 @@ async def rerun(dispatch_id: str, text: str, origin: Optional[str] = None) -> di
         raise SwarmOutError("say what to change")
     if len(text) > MAX_TASK_CHARS:
         raise SwarmOutError(f"the correction is longer than {MAX_TASK_CHARS} characters")
+    progress = _sending_begin(dispatch_id)
+    try:
+        out = await _rerun(dispatch_id, text, origin, _Deadline(DISPATCH_DEADLINE_S, progress))
+    except BaseException as e:
+        _sending_end(dispatch_id, progress, e)
+        raise
+    _sending_end(dispatch_id, progress, None)
+    return out
+
+
+#: dispatch id -> the correction being sent now (``rerun``: ``started_at``, the step it is
+#: in ``now``, the ``steps`` done with their seconds, the names the dispatch's ``timings``
+#: use), or the last one that failed (``error``, ``ended_at``), kept SENDING_KEEP_S. In
+#: memory only: the run card reads it (``sending_of``, GET /runs and
+#: /runs/{id}/sending) with no disk, git or network call; a restart forgets it, as it
+#: ends every request that was sending.
+_SENDING: dict[str, dict[str, Any]] = {}
+SENDING_KEEP_S = 600
+#: a failure's text as the card shows it
+SENDING_ERROR_MAX = 400
+
+
+def _sending_begin(dispatch_id: str) -> dict[str, Any]:
+    """A new entry for a correction now being sent (it replaces an older failure)."""
+    p: dict[str, Any] = {"started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "now": None,
+                         "steps": [], "error": None, "ended_at": None, "_ended": None}
+    _SENDING[dispatch_id] = p
+    return p
+
+
+def _sending_end(dispatch_id: str, p: dict[str, Any], e: Optional[BaseException]) -> None:
+    """The correction was sent (its entry goes) or failed (the entry keeps the error and
+    the steps it took). An entry a later correction replaced is left alone."""
+    if _SENDING.get(dispatch_id) is not p:
+        return
+    if e is None:
+        _SENDING.pop(dispatch_id, None)
+        return
+    if isinstance(e, asyncio.CancelledError):
+        why = "the request was cancelled before the correction was confirmed sent"
+    elif isinstance(e, SwarmOutError):            # its message is safe to show (a carrier's too)
+        why = str(e)
+    else:
+        why = f"the correction could not be sent ({type(e).__name__})"
+    p["error"] = " ".join(why.split())[:SENDING_ERROR_MAX] or "the correction could not be sent"
+    p["now"] = None
+    p["ended_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    p["_ended"] = time.time()
+
+
+def sending_of(dispatch_id: str) -> Optional[dict[str, Any]]:
+    """The correction being sent now on the run, or its last failure while it is recent:
+    ``{started_at, now, steps, error, ended_at}``, a copy; None otherwise. Memory only."""
+    p = _SENDING.get(dispatch_id)
+    if p is None:
+        return None
+    if p.get("_ended") is not None and time.time() - p["_ended"] > SENDING_KEEP_S:
+        _SENDING.pop(dispatch_id, None)
+        return None
+    return {k: (list(v) if isinstance(v, list) else v) for k, v in p.items() if not k.startswith("_")}
+
+
+def _with_sending(rows: list) -> None:
+    """Each row's ``sending`` (``sending_of``) as of now; a row with none has no key."""
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        got = sending_of(str(r.get("dispatch_id") or "")) if _SENDING else None
+        if got is None:
+            r.pop("sending", None)
+        else:
+            r["sending"] = got
+
+
+async def _rerun(dispatch_id: str, text: str, origin: Optional[str], deadline: _Deadline) -> dict[str, Any]:
+    """``rerun``'s work, each step on *deadline* (published while it runs)."""
     from core import swarm_out_settle
     row = await _session_row(dispatch_id)
     await _not_closed(dispatch_id)
@@ -2878,11 +2979,13 @@ async def rerun(dispatch_id: str, text: str, origin: Optional[str] = None) -> di
         # one correction of a run at a time decides where it goes and, for a new round,
         # opens and keeps it: a second waits, and then finds the round it named superseded
         async with _round_lock(dispatch_id):
-            target = await reopen(handle, dispatch_id)
+            target = await reopen(handle, dispatch_id, deadline)
             if target != handle:
                 took: dict[str, bool] = {"kept": False}
                 try:
-                    return await _rerun_on_new_round(row, dispatch_id, target, text, kept, origin, took)
+                    # the new round's own DISPATCH_DEADLINE_S from when it opened, as before
+                    return await _rerun_on_new_round(row, dispatch_id, target, text, kept, origin, took,
+                                                     deadline.fork(DISPATCH_DEADLINE_S))
                 except BaseException:
                     # released only while no row names it yet (``_add_round``): once kept, it
                     # is the run's current round, whatever fails after
@@ -2901,9 +3004,15 @@ async def rerun(dispatch_id: str, text: str, origin: Optional[str] = None) -> di
     message = text if pin is None else _rerun_how(pin, str(pin.get("brain") or "")) + "\n\n" + text
     # the round's chat session (an elastic round's run_ref is its runtime session)
     session = handle.session or row.get("session_id")
-    async with registry.client_for(conn) as client:
-        sid = await _start_session(client, message, project_agent=pin, session_id=session,
-                                   **({"origin": origin} if origin else {}))
+    step = f"sending the correction to Hive {row.get('hive') or conn.get('name') or ''}".rstrip()
+    started = time.monotonic()
+    deadline.begin(step)
+    try:
+        async with registry.client_for(conn) as client:
+            sid = await _start_session(client, message, project_agent=pin, session_id=session,
+                                       **({"origin": origin} if origin else {}))
+    finally:
+        deadline.took(step, started)
     if sid != session:
         raise SwarmOutError("the Hive did not take the correction into the run's session")
     await asyncio.to_thread(swarm_out_results.turn_started, dispatch_id)
@@ -2990,7 +3099,7 @@ def _new_round_work(row: dict[str, Any], starts: list) -> list[dict[str, Any]]:
 
 async def _rerun_on_new_round(row: dict[str, Any], dispatch_id: str, target: RunHandle, text: str,
                               kept: dict[str, Any], origin: Optional[str],
-                              took: dict[str, bool]) -> dict[str, Any]:
+                              took: dict[str, bool], deadline: Optional[_Deadline] = None) -> dict[str, Any]:
     """Send a correction into a new round its carrier opened (an Elastic Workers' run whose
     session ended, design D7): a fresh machine, so it gets the Brain (the dispatch's
     frozen one for a Swarm Run's child, else this machine's), a work order at the
@@ -3003,7 +3112,7 @@ async def _rerun_on_new_round(row: dict[str, Any], dispatch_id: str, target: Run
     from core import swarm_out_results
     from core.carriers import registry
     from core.project_registry import get_swarmws
-    deadline = _Deadline(DISPATCH_DEADLINE_S)
+    deadline = deadline or _Deadline(DISPATCH_DEADLINE_S)
     conn = await registry.carrier(target.carrier).connect(target)
     agent = row.get("project_agent") if isinstance(row.get("project_agent"), dict) else None
     starts = (target.extra or {}).get("repos")
@@ -3043,13 +3152,19 @@ async def _rerun_on_new_round(row: dict[str, Any], dispatch_id: str, target: Run
             order = await _within(deadline, f"preparing the workspace on Hive {conn['name']}", PREPARE_TIMEOUT_S,
                                   lambda: _prepare_work(client, conn, dispatch_id, work, checks))
             message = task_message(message, order)
+        session_step = f"starting the session on Hive {conn['name']}"
+        started = time.monotonic()
         try:
+            wait = deadline.budget(session_step, SESSION_ID_WAIT_S)
+            deadline.begin(session_step)
             sid = await asyncio.wait_for(
                 _start_session(client, message, dispatch_id if fresh else None, pin,
                                on_accepted=lambda: taken.append(True),
                                **({"origin": origin} if origin else {})),
-                deadline.budget(f"starting the session on Hive {conn['name']}", SESSION_ID_WAIT_S))
+                wait)
+            deadline.took(session_step, started)
         except BaseException as e:
+            deadline.took(session_step, started)
             if not (taken or isinstance(e, _MAYBE_TAKEN)) or not isinstance(e, Exception):
                 raise
             # it may be running the correction: kept as the current round, unnamed

@@ -49,7 +49,8 @@ export function FunnelTrack({ r }: { r: SwarmOutRun }) {
       <div className="flex items-center gap-[3px]" aria-hidden>
         {DISPATCH_STATIONS.map((s, i) => (
           <span key={s} className="h-[4px] flex-1 rounded-full"
-            style={{ background: i < idx || kind === 'done' ? `color-mix(in srgb, ${color} 45%, transparent)` : i === idx ? color : 'var(--color-border)',
+            // an ended run fills up to the station it ended at, never past it (./runCard)
+            style={{ background: i < idx || (kind === 'done' && i === idx) ? `color-mix(in srgb, ${color} 45%, transparent)` : i === idx ? color : 'var(--color-border)',
               borderStyle: i === idx && kind === 'stop' ? 'dashed' : undefined }} />
         ))}
       </div>

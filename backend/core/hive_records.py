@@ -59,7 +59,10 @@ lost. A session's lessons are sealed in as many entries as they need. The time k
 this machine's. After a pull every reader
 reads the local copy only, within its own read cap: ``turn_rows`` (the result summary;
 ``complete`` only when the record starts at the session's first turn), ``bundle_path``
-(core/hive_return), ``lesson_units`` (core/hive_lessons). ``sweep_host`` removes kept
+(core/hive_return), ``lesson_units`` (core/hive_lessons). An Elastic Workers dispatch keeps
+one round's record here and each earlier round's under ``rounds/<n>/``
+(``round_dirs``); ``kept_bundles`` lists a repository's bundles across all of them, for a
+re-run's start and a landing recorded from an earlier round (core/hive_return). ``sweep_host`` removes kept
 records untouched for ``RETENTION_DAYS``.
 """
 from __future__ import annotations
@@ -722,6 +725,57 @@ def local_dir(dispatch_id: str) -> Path:
 
 def local_entries(dispatch_id: str) -> list[dict]:
     return _read_manifest(local_dir(dispatch_id))
+
+
+#: an Elastic Workers dispatch's kept record holds one round at a time: the round it is
+#: of (``{"round": n}``; none: round 1), and each earlier round's record moved, whole,
+#: under ``rounds/<n>/`` (core/carriers/agentcore ``_record_dir_for_round``)
+ROUND_MARK = ".round.json"
+ROUNDS_DIR = "rounds"
+
+
+def round_dirs(dispatch_id: str) -> list[tuple[int, Path]]:
+    """``(round, dir)`` of every kept record of the dispatch, the newest round first: the
+    current record (its ``ROUND_MARK``'s round, 1 without one), then each earlier round
+    moved aside under ``ROUNDS_DIR``. Only directories that exist; a name under
+    ``ROUNDS_DIR`` that is not a round number, or not older than the current round, is
+    passed over. ValueError for a string that is not a dispatch id. Blocking (a few
+    stats)."""
+    d = local_dir(dispatch_id)
+    current = 1
+    try:
+        body = json.loads((d / ROUND_MARK).read_text(encoding="utf-8"))
+        if isinstance(body, dict) and type(body.get("round")) is int and body["round"] >= 1:
+            current = body["round"]
+    except (OSError, ValueError):
+        pass
+    out: list[tuple[int, Path]] = [(current, d)] if d.is_dir() else []
+    aside = d / ROUNDS_DIR
+    earlier = []
+    try:
+        names = [p for p in aside.iterdir() if p.is_dir() and not p.is_symlink()] if aside.is_dir() else []
+    except OSError:
+        names = []
+    for p in names:
+        if p.name.isdigit() and 1 <= int(p.name) < current:
+            earlier.append((int(p.name), p))
+    return out + sorted(earlier, reverse=True)
+
+
+def kept_bundles(dispatch_id: str, key: str) -> list[dict]:
+    """Every kept bundle of repository *key* across the dispatch's rounds (``round_dirs``),
+    the newest first (the newest round, then the highest seq): ``{round, seq, sha256,
+    size, path}`` for each whose manifest line names its size and sha256 and whose file
+    is a regular file. Blocking (manifest reads)."""
+    out = []
+    for rnd, d in round_dirs(dispatch_id):
+        es = [e for e in _read_manifest(d) if e.get("kind") == "bundle" and e.get("key") == key
+              and type(e.get("seq")) is int and isinstance(e.get("sha256"), str) and type(e.get("size")) is int]
+        for e in reversed(es):
+            p = _entry_path(d, e)
+            if p is not None and p.is_file() and not p.is_symlink():
+                out.append({"round": rnd, "seq": e["seq"], "sha256": e["sha256"], "size": e["size"], "path": p})
+    return out
 
 
 def _read_local(dispatch_id: str, e: dict) -> Any:
