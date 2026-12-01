@@ -2,7 +2,7 @@
 title: The correction loop — what the repeat number measures, and what to fix
 created: 2026-12-02
 updated: 2026-12-02
-status: r2 (draft for XG; r1's premise corrected by a zero-context review)
+status: r3 (XG 2026-12-02: settled; P1 dispatched, P2 waits for the person-words run)
 tags: [cdf, evolution, north-star, governance]
 ---
 
@@ -174,6 +174,22 @@ point gets the change.
 | Project DDD / General Brain | unchanged; the old entries stay |
 | TIMELINE, USER, TOOLS, STEERING | not affected |
 
+### 3.4 Overlap with the person-words design
+
+`docs/design/2026-12-02-person-words-provenance.md` (being implemented in parallel) re-judges,
+in place, the basis of DDD entries that carry the person's quote (its G1), and changes the `same`
+and override branches of `pipeline_v2` (G2, G3). Most of the 96 corrections here are among its
+SwarmAI entries. Two consequences:
+
+- **Order.** P2 touches `pipeline_v2.py` and the same rows, so it starts only after that
+  implementation has landed on main, and reads the landed code first.
+- **One home.** These 96 were declared `scope: agent`: lessons about how the agent works, not
+  the SwarmAI Brain's requirements. If G1 raises their DDD copies to basis `user`, they become
+  SwarmAI policies, sent to every session of that Brain, while P2b also writes them to
+  EVOLUTION. P2 decides, from the landed code, how a re-admitted correction leaves the DDD's
+  policy set (for example: an entry whose unit was rerouted from EVOLUTION is not a policy), so
+  each lesson has one home that every session reads.
+
 ## 4. Open tabs and new corrections: deferred
 
 The mechanism is real. The system prompt reaches the CLI once, at `SessionUnit._spawn`, and an
@@ -222,11 +238,12 @@ unit is cut; nothing is deleted from any store; the system prompt is unchanged.
 | Part | Files | Waits for | Runs as |
 |---|---|---|---|
 | P1: measure, class view, `repeat_class`, change record, retire `capability_gaps`/`skill_proposer`, the § 4 measure | `core/ingestion/queries.py`, `cognition_level.py`, `core/north_star.py`, `core/attention_authority.py`, `core/evolution/governance_miner.py`, `jobs/handlers/memory_health.py`, `jobs/handlers/skill_proposer.py`, `jobs/system_jobs.py` | nothing | a Hive run, `pipeline:full` |
-| P2: delete `_repeat_opens`; the re-admission script (dry run on the Hive's fixtures) | `core/ingestion/pipeline_v2.py`, a new `scripts/readmit_rerouted_corrections.py` | nothing | a Hive run, `pipeline:full` |
+| P2: delete `_repeat_opens`; the re-admission script (dry run on the Hive's fixtures); one home for the 96 (§ 3.4) | `core/ingestion/pipeline_v2.py`, a new `scripts/readmit_rerouted_corrections.py` | the person-words implementation landed on main (§ 3.4) | a Hive run, `pipeline:full` |
 | P2b: run the re-admission on this machine | — | P2 landed | here: it reads this machine's stores; dry run first, then the run |
 
-P1 and P2 share no file, so they go out together as one plan. P2b runs here because only this
-machine has the 96 corrections.
+P1 and P2 share no file, but P2 shares `pipeline_v2.py` and its data with the person-words run, so
+P1 goes out now and P2 when that run has landed. P2b runs here because only this machine has the
+96 corrections.
 
 ## 7. Attempts to break it
 
@@ -242,6 +259,9 @@ machine has the 96 corrections.
   `repeat_class` work reads the corrections themselves before changing anything.
 
 ## Changelog
+
+- r3 (2026-12-02): settled by XG. Adds § 3.4, the overlap with the person-words design; P2 waits
+  for that implementation.
 
 - r2 (2026-12-02): premise corrected after a zero-context review checked against the data.
   "Repeats" is a class measure and double-counts; gap 2's cause was fixed on 11-24, leaving 96
