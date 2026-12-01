@@ -63,6 +63,7 @@ def _get_router():
 
 from core.exceptions import (
     AgentNotFoundException,
+    ConflictException,
     SessionNotFoundException,
     ValidationException,
     ResourceExhaustedException,
@@ -1592,7 +1593,28 @@ async def delete_session(session_id: str):
     Fires post-session-close hooks BEFORE deleting data so hooks can
     read the conversation log.  Also kills the SessionUnit subprocess
     and cleans up session registry metadata.
+
+    Refused (409 SESSION_HAS_OPEN_RUNS, nothing deleted) while the session answers for
+    Hive runs that have not landed (core/swarm_out_actor.open_runs_of): whoever sent a
+    run lands it, and a deleted session can land nothing. The desktop hands them to the
+    Swarm Out tab's session first (POST /api/swarm-out/sessions/hand-over); the run log
+    unreadable does not hold the delete (logged), the person asked for it.
     """
+    from core import swarm_out, swarm_out_actor
+
+    def _open_runs() -> list[dict]:
+        return swarm_out_actor.open_runs_of(session_id, swarm_out._read_log())
+    try:
+        open_runs = await asyncio.to_thread(_open_runs)
+    except Exception:  # noqa: BLE001 — the person's delete goes on (logged)
+        logger.warning("delete_session: the runs of %s could not be read", session_id, exc_info=True)
+        open_runs = []
+    if open_runs:
+        raise ConflictException(
+            code="SESSION_HAS_OPEN_RUNS",
+            message=f"This session sent {len(open_runs)} Hive run(s) that have not landed",
+            suggested_action="Hand them to the Swarm Out tab, or wait until they land, then delete the session",
+        )
     # 1. Fire lifecycle hooks BEFORE data deletion (fire-and-forget).
     try:
         session = await session_manager.get_session(session_id)

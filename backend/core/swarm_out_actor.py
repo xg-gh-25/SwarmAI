@@ -296,7 +296,35 @@ def adopt(dispatch_id: str, session: str, previous: Optional[str], by: str, why:
 #: in the Swarm Out tab, or closed the tab of the session that answered for the runs
 HAND_OVER_WHY = "the person started a new session in the Swarm Out tab"
 TAB_CLOSED_WHY = "the person closed the tab of the session that answered for it"
-HAND_OVER_REASONS = {"new_session": HAND_OVER_WHY, "tab_closed": TAB_CLOSED_WHY}
+SESSION_DELETED_WHY = "the person deleted the session that answered for it"
+HAND_OVER_REASONS = {"new_session": HAND_OVER_WHY, "tab_closed": TAB_CLOSED_WHY,
+                     "session_deleted": SESSION_DELETED_WHY}
+
+
+def open_runs_of(session: Optional[str], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The dispatched runs *session* answers for now (``swarm_run.owner_of``: a Swarm
+    Run's child answers to its lead run's owner) that have not settled: what deleting the
+    session would leave with no session to land them. A run the person discarded is not
+    counted (``abandoned_at``: nothing is left to land; it settles at the next look, which
+    a run whose Hive is gone may never get). A run whose settle record cannot be read is
+    not counted, as ``hand_over`` cannot move it either (counting it would leave the
+    session undeletable for good)."""
+    from core import swarm_out_settle, swarm_run
+    if not session:
+        return []
+    out = []
+    for r in rows:
+        did = r.get("dispatch_id") if isinstance(r, dict) else None
+        if not isinstance(did, str) or swarm_run.owner_of(r) != session:
+            continue
+        try:
+            rec = swarm_out_settle.load(did)
+        except swarm_out_settle.SettleError:
+            continue
+        if rec.get("settled") or rec.get("abandoned_at"):
+            continue
+        out.append(r)
+    return out
 
 
 def hand_over(from_session: Optional[str], to_session: Optional[str],

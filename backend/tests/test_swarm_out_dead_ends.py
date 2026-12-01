@@ -325,6 +325,24 @@ def test_closing_a_tab_hands_its_open_runs_over_with_its_own_reason(env):
     assert act.HAND_OVER_REASONS["new_session"] == act.HAND_OVER_WHY
 
 
+def test_open_runs_of_a_session_are_what_deleting_it_would_orphan(env, monkeypatch):
+    """Its unsettled runs, a Swarm Run's child included (it answers to the lead run's
+    owner); never a settled run or another session's."""
+    mine = _row()
+    other = _row(dispatch_id="so_bbbbbbbbbbbb", dispatched_from="s-zzz999")
+    settled = _row(dispatch_id="so_cccccccccccc")
+    st._update("so_cccccccccccc", lambda rec: rec.update(settled={"outcome": "passed"}))
+    child = _row(dispatch_id="so_dddddddddddd", dispatched_from="s-yyy888", parent_run="run_0123456789ab")
+    lead = swarm_run.Lead(run_id="run_0123456789ab", project="P", owner=SID, status="running", stage="build")
+    monkeypatch.setattr(swarm_run, "lead", lambda run_id: lead if run_id == lead.run_id else None)
+    discarded = _row(dispatch_id="so_eeeeeeeeeeee")
+    st._update("so_eeeeeeeeeeee", lambda rec: rec.update(abandoned_at="2026-12-01T10:00:00Z"))
+    got = [r["dispatch_id"] for r in act.open_runs_of(SID, [mine, other, settled, child, discarded])]
+    assert got == [DID, "so_dddddddddddd"]       # a discarded run has nothing left to land
+    assert act.open_runs_of(None, [mine]) == []
+    assert act.HAND_OVER_REASONS["session_deleted"] == act.SESSION_DELETED_WHY
+
+
 # ── 5. a wait bigger than a chat card ────────────────────────────────────────
 
 FIVE = {"kind": "question", "session_id": "hs1", "request_id": "q-5", "phase": "waiting",

@@ -487,7 +487,17 @@
       "untitled": "Untitled",
       "more": "and {{count}} more",
       "handoverFailed": "The runs could not be handed to the Swarm Out tab, so this tab is still open. Try again, or cancel.",
-      "handoverLeft": "Some runs could not be handed to the Swarm Out tab, so this tab is still open."
+      "handoverLeft": "Some runs could not be handed to the Swarm Out tab, so this tab is still open.",
+      "thisSession": "This session",
+      "titleDelete": "{{name}} still has runs out",
+      "blockedTitleDelete": "{{name}} cannot be deleted yet",
+      "runsHandoverDelete": "Hive runs sent from this session have not landed: {{count}}. Before the delete they are handed to the Swarm Out tab, which follows them and lands them.",
+      "leadDelete": "This session runs a pipeline. Parts of it still work on Hives: {{count}}. This session brings their results back, so delete it after the pipeline ends.",
+      "handoverDelete": "Hand to Swarm Out and delete",
+      "handoverFailedDelete": "The runs could not be handed to the Swarm Out tab, so the session was not deleted. Try again, or cancel.",
+      "handoverLeftDelete": "Some runs could not be handed to the Swarm Out tab, so the session was not deleted.",
+      "refused": "This session still has Hive runs that have not landed, but they cannot be listed right now. Delete it after they land, or handle them in the Swarm Out tab.",
+      "actionFailed": "That did not work. The tab or session is unchanged; try again."
     },
     "disconnectedPlaceholder": "Backend offline...",
     "reconnecting": "Reconnecting...",

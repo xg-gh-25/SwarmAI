@@ -170,12 +170,6 @@ export function useSharedFleet(enabled = true): Shared<SwarmOutFleet> {
   return useSyncExternalStore(enabled ? fleetStore.subscribe : noSubscribe, fleetStore.get);
 }
 
-/** The last runs answer the shared poll holds (null: none yet), read without
- *  subscribing: the fallback of a read that did not answer (closing a tab). */
-export function cachedRuns(): SwarmOutRuns | null {
-  return runsStore.get().data;
-}
-
 /** Ask the shared runs poll again now (after a command on a run). */
 export function reloadRuns(): void {
   runsStore.reload();

@@ -34,6 +34,19 @@ async function stubRuns(page: Page, sid: () => string | null) {
   await page.route((url) => url.pathname.endsWith('/api/swarm-out/fleet'), (route) => json(route, { hives: [] }));
 }
 
+// The scripted call leaves two real dispatch rows that no Hive will ever finish: discard
+// them, so the tab that sent them can be closed by the next walk (a session's open runs
+// hold its tab's close, pages/chat/closeTabWork; a discarded run holds nothing).
+test.afterEach(async ({ request }) => {
+  for (const id of Object.values(IDS)) {
+    const r = await request.post(`${process.env.VITE_API_URL}/api/swarm-out/runs/${id}/discard`,
+      { data: { note: 'walk cleanup', by: 'person' } });
+    // already discarded by the walk's other viewport (one backend for both): closed is done
+    const text = await r.text();
+    expect(r.ok() || (r.status() === 400 && text.includes('closed')), `discard ${id}: ${r.status()} ${text}`).toBeTruthy();
+  }
+});
+
 test('a dispatch-many of two packages is one plan card in the chat, its nodes open their big cards', { tag: '@start:chat' }, async ({ page, request }) => {
   test.setTimeout(150_000);
   let sid: string | null = null;

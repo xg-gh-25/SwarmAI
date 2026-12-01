@@ -307,6 +307,14 @@ export interface SwarmOutSending {
   ended_at: string | null;
 }
 
+/** One open run of a session (backend GET /swarm-out/sessions/{id}/open-runs). */
+export interface OpenRun {
+  dispatch_id: string;
+  title: string;
+  /** a Swarm Run's part: it answers to the lead run's owner, never handed over */
+  part_of_pipeline: boolean;
+}
+
 export interface SwarmOutSettle {
   /** unsealed: commits the Hive could not seal into a bundle (they exist only in its
    *  workspace: land them by hand, or discarding removes them); rejected: an older
@@ -722,14 +730,21 @@ export const swarmOutService = {
   async stop(dispatchId: string): Promise<void> {
     await api.post(runPath(dispatchId, 'stop'), { by: PERSON });
   },
-  /** New session in the Swarm Out tab, or the person closing the tab of a session that
+  /** New session in the Swarm Out tab, or the person closing the tab of (or deleting) a session that
    *  still answers for runs (``reason``): the old session's open runs answer to the new
    *  one (the daemon moves only the same person's runs). */
   async handOver(fromSession: string, toSession: string,
-    reason: 'new_session' | 'tab_closed' = 'new_session'): Promise<{ moved: string[] }> {
+    reason: 'new_session' | 'tab_closed' | 'session_deleted' = 'new_session'): Promise<{ moved: string[] }> {
     const { data } = await api.post('/swarm-out/sessions/hand-over',
       { from_session: fromSession, to_session: toSession, reason });
     return data as { moved: string[] };
+  },
+  /** The Hive runs *sessionId* answers for that have not settled (backend
+   *  core/swarm_out_actor.open_runs_of): what a tab close or a session delete is judged
+   *  by, and what the delete route refuses on. */
+  async openRuns(sessionId: string): Promise<{ runs: OpenRun[] }> {
+    const { data } = await api.get(`/swarm-out/sessions/${encodeURIComponent(sessionId)}/open-runs`);
+    return data as { runs: OpenRun[] };
   },
   /** Discard the run: stopped, closed, its Hive workspace removed. Final. */
   async discard(dispatchId: string, note: string): Promise<{ discarded: boolean; stopped: boolean | null }> {

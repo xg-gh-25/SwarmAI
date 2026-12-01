@@ -78,6 +78,7 @@ import { reloadRuns } from '../components/swarm-out/runsPoll';
 import type { CloseState } from './chat/closeTabWork';
 // The close judgment loads on the first close click: off the startup bundle.
 const loadCloseWork = () => import('./chat/closeTabWork');
+
 import type { CloseAsk } from './chat/components/CloseTabDialog';
 // Shown only when a close is held: its own chunk, off the startup bundle.
 const CloseTabDialog = lazy(() => import('./chat/components/CloseTabDialog').then((m) => ({ default: m.CloseTabDialog })));
@@ -1316,7 +1317,7 @@ export default function ChatPage() {
           doCloseTab(tabId, ev.sessionId, false);
           return;
         }
-        setCloseAsk({ tabId, tabTitle: tabMapRef.current.get(tabId)?.title ?? '', sessionId: ev.sessionId,
+        setCloseAsk({ action: 'close', tabId, tabTitle: tabMapRef.current.get(tabId)?.title ?? '', sessionId: ev.sessionId,
           work: ev.work, verdict: ev.verdict });
         asked = true;
       } finally {
@@ -1330,6 +1331,45 @@ export default function ChatPage() {
     closingRef.current = false;
   }, []);
 
+  // A session deleted from the history is judged by its runs only (the delete confirm
+  // covers the rest), with the Swarm Out tab's session as their heir.
+  const deleteState = useCallback((sid: string | undefined): CloseState => ({
+    sessionId: sid, streaming: false, agents: [], heir: tabMapRef.current.get(SWARM_OUT_TAB_ID)?.sessionId,
+  }), [tabMapRef]);
+  // The delete itself (set below, where its helpers are): rejects on a refusal.
+  const deleteSessionNowRef = useRef<(sid: string) => Promise<void>>(async () => {});
+
+  /** Delete from the history: open runs of the session → the same dialog as a close
+   *  (hand them to Swarm Out, then delete; or refused); none → the plain delete confirm.
+   *  *refused*: the backend just refused this delete for open runs, so a read that sees
+   *  none holds it with that said (closeTabWork.heldByRefusal), never the same confirm
+   *  again. A judgment that fails falls back to the plain confirm: the backend still
+   *  refuses a delete with open runs. One close or delete at a time (closingRef). */
+  const startDeleteSession = useCallback((s: ChatSession, refused = false) => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    void (async () => {
+      let asked = false;
+      try {
+        const { evaluateClose, heldByRefusal } = await loadCloseWork();
+        const judged = await evaluateClose(() => deleteState(s.id));
+        const ev = refused ? heldByRefusal(judged) : judged;
+        if (ev.verdict.kind === 'close' || ev.verdict.kind === 'confirm') {
+          setDeleteConfirmSession(s);
+          return;
+        }
+        setCloseAsk({ action: 'delete', tabId: '', tabTitle: s.title ?? '', sessionId: s.id,
+          work: ev.work, verdict: ev.verdict });
+        asked = true;
+      } catch (error) {
+        console.error('Failed to judge the delete:', error);
+        if (!refused) setDeleteConfirmSession(s);
+      } finally {
+        if (!asked) closingRef.current = false;
+      }
+    })();
+  }, [deleteState]);
+
   // The person confirmed the close: judged again now (closeTabWork.confirmClose), the runs
   // handed over first when there are any, and the tab closed only when its session answers
   // for no open run; otherwise the dialog shows what holds it now.
@@ -1340,15 +1380,20 @@ export default function ChatPage() {
     setCloseBusy(true);
     let outcome;
     try {
-      const { confirmClose, evaluateClose } = await loadCloseWork();
-      outcome = await confirmClose(shown, {
-        evaluate: () => evaluateClose(() => closeState(ask.tabId)),
-        handOver: (from, to) => swarmOutService.handOver(from, to, 'tab_closed'),
-        tabOpen: () => tabMapRef.current.has(ask.tabId),
-        stillWorking: (sid) => tabStreaming(ask.tabId)
-          || backgroundAgentsStore.get(sid).some((a) => a.status === 'running'),
-        close: (sid, force) => doCloseTab(ask.tabId, sid, force),
+      const { confirmAsk } = await loadCloseWork();
+      outcome = await confirmAsk(ask, shown, {
+        closeState, deleteState,
+        tabOpen: (id) => tabMapRef.current.has(id),
+        stillWorking: (id, sid) => tabStreaming(id) || backgroundAgentsStore.get(sid).some((a) => a.status === 'running'),
+        closeTab: doCloseTab,
+        deleteSession: (sid) => deleteSessionNowRef.current(sid),
       });
+    } catch (error) {
+      console.error('Failed to close or delete:', error);
+      endCloseAsk();
+      document.dispatchEvent(new CustomEvent('swarm:toast', { detail: { message: t('chat.closeTab.actionFailed',
+        'That did not work. The tab or session is unchanged; try again.') } }));
+      return;
     } finally {
       setCloseBusy(false);
     }
@@ -1360,7 +1405,7 @@ export default function ChatPage() {
     }
     setCloseAsk({ ...ask, sessionId: outcome.ev.sessionId, work: outcome.ev.work, verdict: outcome.ev.verdict,
       failed: outcome.failed });
-  }, [closeAsk, closeBusy, closeState, doCloseTab, endCloseAsk, tabMapRef, tabStreaming]);
+  }, [closeAsk, closeBusy, closeState, deleteState, doCloseTab, endCloseAsk, t, tabMapRef, tabStreaming]);
 
   // ToDo Dispatch ①→② (A2, run_5088b841). APPEND-ONLY record of dispatches whose
   // target tab has no session_id yet — backfilled at the tab's first send (the
@@ -1732,11 +1777,11 @@ export default function ChatPage() {
       dispatchPrompt: handleDispatchJobPrompt,
       dispatchTodo: (todo) => handleDispatchTodo(todo as ToDo),
       resumeSession: (s) => handleResumeSession(s as ChatSession),
-      deleteSession: (s) => setDeleteConfirmSession(s as ChatSession),
+      deleteSession: (s) => startDeleteSession(s as ChatSession),
       openHiveSession,
       showSwarmOut: () => { void handleTabSelect(SWARM_OUT_TAB_ID); },
     });
-  }, [handleDispatchJobPrompt, handleDispatchTodo, handleResumeSession, openHiveSession, handleTabSelect]);
+  }, [handleDispatchJobPrompt, handleDispatchTodo, handleResumeSession, openHiveSession, handleTabSelect, startDeleteSession]);
 
   // agentId is published REACTIVELY through OverlayContext (not the non-reactive ref
   // bridge): an OPEN History overlay must re-render its ['chatSessions', agentId] query
@@ -1747,18 +1792,32 @@ export default function ChatPage() {
     setOverlayAgentId(selectedAgentId);
   }, [selectedAgentId, setOverlayAgentId]);
 
-  // Handle delete session
-  const handleDeleteSession = async (session: ChatSession) => {
-    try {
-      await chatService.deleteSession(session.id);
-      refetchSessions();
-      if (sessionId === session.id) {
-        handleNewChat();
-      }
-    } catch (error) {
-      console.error('Failed to delete session:', error);
+  // Handle delete session. The delete itself (deleteSessionNowRef, also the last step of a
+  // delete whose runs were handed over) rejects when it fails, a refusal for open runs
+  // included; the plain confirm then brings the runs dialog (a run sent meanwhile).
+  deleteSessionNowRef.current = async (id: string) => {
+    await chatService.deleteSession(id);
+    refetchSessions();
+    if (sessionId === id) {
+      handleNewChat();
     }
+  };
+  const handleDeleteSession = async (session: ChatSession) => {
     setDeleteConfirmSession(null);
+    try {
+      await deleteSessionNowRef.current(session.id);
+    } catch (error) {
+      // a run sent meanwhile: the backend refused; the runs dialog shows it (or says it
+      // cannot list them)
+      const refusal = await loadCloseWork().then((m) => m.isOpenRunsRefusal(error), () => false);
+      if (refusal) {
+        startDeleteSession(session, true);
+        return;
+      }
+      console.error('Failed to delete session:', error);
+      document.dispatchEvent(new CustomEvent('swarm:toast', { detail: { message: t('chat.closeTab.actionFailed',
+        'That did not work. The tab or session is unchanged; try again.') } }));
+    }
   };
 
   // Scrolling lives in each tab's own TabView (pages/chat/scrollFocus.ts):

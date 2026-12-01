@@ -10,35 +10,30 @@
  * - a runs read that does not answer never makes every tab unclosable.
  */
 import { describe, it, expect, vi } from 'vitest';
-import type { SwarmOutRun, SwarmOutRuns } from '../../../services/swarmOut';
+import type { OpenRun } from '../../../services/swarmOut';
 import type { BackgroundAgent } from '../../../stores/backgroundAgentsStore';
-import { closeVerdict, confirmClose, evaluateClose, readRunsForClose, tabWork, type CloseEvaluation, type CloseState, type CloseWork } from '../closeTabWork';
+import { swarmOutService } from '../../../services/swarmOut';
+import { closeVerdict, confirmAsk, confirmClose, evaluateClose, heldByRefusal, readRunsForClose, tabWork, type CloseEvaluation, type CloseState, type CloseWork } from '../closeTabWork';
 
-vi.mock('../../../services/swarmOut', () => ({ swarmOutService: { runs: vi.fn() } }));
+vi.mock('../../../services/swarmOut', () => ({ swarmOutService: { openRuns: vi.fn(), handOver: vi.fn(async () => ({ moved: [] })) } }));
 
 const SID = 's-aaa111';
 const HEIR = 's-swarmout';
 
-function run(id: string, over: Partial<SwarmOutRun> = {}): SwarmOutRun {
-  return {
-    dispatch_id: id, title: `task ${id}`, owner_session: SID, dispatched_from: SID,
-    settle: { code: 'none', why_not: ['nothing_back'], settled: null },
-    ...over,
-  } as unknown as SwarmOutRun;
+/** one open run of the session, as the backend lists it (open_runs_of) */
+function run(id: string, over: Partial<OpenRun> = {}): OpenRun {
+  return { dispatch_id: id, title: `task ${id}`, part_of_pipeline: false, ...over };
 }
-const runs = (...rs: SwarmOutRun[]): SwarmOutRuns => ({ runs: rs, asks: [], errors: [] } as unknown as SwarmOutRuns);
+const runs = (...rs: OpenRun[]): OpenRun[] => rs;
 const agent = (status: BackgroundAgent['status'], description = 'review X'): BackgroundAgent =>
   ({ toolUseId: `t-${Math.random()}`, description, status });
 const idle: CloseWork = { streaming: false, agents: [], runs: [], leadRuns: [], runsUnknown: false };
 
 describe('tabWork', () => {
-  it('lists only the open runs this session answers for, parts of a Swarm Run apart', () => {
+  it("takes the backend's open runs as they are, parts of a Swarm Run apart", () => {
     const w = tabWork({ sessionId: SID, streaming: false, agents: [], runs: runs(
       run('so_open'),
-      run('so_landed', { settle: { code: 'landed', why_not: [], settled: { at: 'x' } } as SwarmOutRun['settle'] }),
-      run('so_other', { owner_session: 's-other', dispatched_from: 's-other' }),
-      run('so_handed', { owner_session: 's-new', dispatched_from: SID }),   // handed over already
-      run('so_part', { parent_run: 'run_0123456789ab' }),
+      run('so_part', { part_of_pipeline: true }),
     ) });
     expect(w.runs.map((r) => r.dispatchId)).toEqual(['so_open']);
     expect(w.leadRuns.map((r) => r.dispatchId)).toEqual(['so_part']);
@@ -86,16 +81,28 @@ describe('closeVerdict', () => {
 
 describe('readRunsForClose', () => {
   const fresh = runs(run('so_fresh'));
-  const cached = runs(run('so_cached'));
-  it('reads fresh', async () => {
-    expect(await readRunsForClose(async () => fresh, () => cached, 50)).toBe(fresh);
+  it("reads the session's open runs from the backend", async () => {
+    const asked: string[] = [];
+    expect(await readRunsForClose(SID, async (sid) => { asked.push(sid); return { runs: fresh }; }, 50)).toBe(fresh);
+    expect(asked).toEqual([SID]);
   });
-  it('a failed read falls back to the cached answer, else null', async () => {
-    expect(await readRunsForClose(async () => { throw new Error('down'); }, () => cached, 50)).toBe(cached);
-    expect(await readRunsForClose(async () => { throw new Error('down'); }, () => null, 50)).toBeNull();
+  it('a failed read is not known', async () => {
+    expect(await readRunsForClose(SID, async () => { throw new Error('down'); }, 50)).toBeNull();
   });
-  it('a read that hangs falls back after the hang guard', async () => {
-    expect(await readRunsForClose(() => new Promise<SwarmOutRuns>(() => {}), () => cached, 20)).toBe(cached);
+  it('a read that hangs is not known after the hang guard', async () => {
+    expect(await readRunsForClose(SID, () => new Promise(() => {}), 20)).toBeNull();
+  });
+});
+
+describe('heldByRefusal', () => {
+  it('a refused delete whose runs this read cannot see stays refused, said', () => {
+    const work = { ...idle, runsUnknown: true };
+    expect(heldByRefusal({ sessionId: SID, work, verdict: { kind: 'confirm' } }).verdict)
+      .toEqual({ kind: 'block', reason: 'refused' });
+    expect(heldByRefusal({ sessionId: SID, work: idle, verdict: { kind: 'close' } }).verdict)
+      .toEqual({ kind: 'block', reason: 'refused' });
+    const shown = { sessionId: SID, work: idle, verdict: { kind: 'handover' as const, to: HEIR } };
+    expect(heldByRefusal(shown)).toBe(shown);
   });
 });
 
@@ -209,9 +216,56 @@ describe('confirmClose', () => {
     expect(b.order).toEqual(['close:false']);
   });
 
+  it('a delete the backend refuses for runs brings the dialog back with the runs of now', async () => {
+    const refusal = new Error('409');
+    const { d } = deps([evOf({}), withRuns], {
+      close: vi.fn(async () => { throw refusal; }),
+      refusedForRuns: (e) => e === refusal,
+    });
+    expect(await confirmClose({ kind: 'confirm' }, d)).toMatchObject({ kind: 'ask', failed: 'left',
+      ev: { verdict: { kind: 'handover' } } });
+  });
+
+  it('a refused delete whose runs this read cannot see is held, not offered again', async () => {
+    const refusal = new Error('409');
+    const { d } = deps([evOf({}), evOf({ runsUnknown: true })], {
+      close: vi.fn(async () => { throw refusal; }),
+      refusedForRuns: (e) => e === refusal,
+    });
+    expect(await confirmClose({ kind: 'confirm' }, d)).toMatchObject({ kind: 'ask',
+      ev: { verdict: { kind: 'block', reason: 'refused' } } });
+  });
+
+  it('a final step that fails for another reason is not taken for a refusal', async () => {
+    const { d } = deps([evOf({})], { close: vi.fn(async () => { throw new Error('500'); }), refusedForRuns: () => false });
+    await expect(confirmClose({ kind: 'confirm' }, d)).rejects.toThrow('500');
+  });
+
   it('a tab closed meanwhile is not closed again', async () => {
     const { d } = deps([evOf({})], { tabOpen: () => false });
     expect(await confirmClose({ kind: 'confirm' }, d)).toEqual({ kind: 'gone' });
     expect(d.close).not.toHaveBeenCalled();
+  });
+});
+
+describe('confirmAsk', () => {
+  it('a delete hands the runs over as a delete, reads only the runs, and ends with the delete', async () => {
+    const runsNow = [runs(run('so_1')), runs()];
+    let n = 0;
+    vi.mocked(swarmOutService.openRuns).mockImplementation(async () => ({ runs: runsNow[Math.min(n++, 1)] }));
+    const deleteSession = vi.fn(async () => {});
+    const closeTab = vi.fn();
+    const out = await confirmAsk({ action: 'delete', tabId: '', sessionId: SID }, { kind: 'handover', to: HEIR }, {
+      closeState: () => { throw new Error('a delete reads no tab'); },
+      deleteState: (sid) => ({ sessionId: sid, streaming: false, agents: [], heir: HEIR }),
+      tabOpen: () => false,
+      stillWorking: () => true,
+      closeTab,
+      deleteSession,
+    });
+    expect(out).toEqual({ kind: 'closed' });
+    expect(swarmOutService.handOver).toHaveBeenCalledWith(SID, HEIR, 'session_deleted');
+    expect(deleteSession).toHaveBeenCalledWith(SID);
+    expect(closeTab).not.toHaveBeenCalled();
   });
 });

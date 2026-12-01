@@ -487,7 +487,17 @@
       "untitled": "未命名",
       "more": "还有 {{count}} 个",
       "handoverFailed": "没能把 Run 转交给 Swarm Out 标签页，这个标签页没有关闭。可以再试一次，或取消。",
-      "handoverLeft": "有的 Run 没能转交给 Swarm Out 标签页，这个标签页没有关闭。"
+      "handoverLeft": "有的 Run 没能转交给 Swarm Out 标签页，这个标签页没有关闭。",
+      "thisSession": "这个会话",
+      "titleDelete": "「{{name}}」还有 Run 在外面",
+      "blockedTitleDelete": "「{{name}}」现在不能删除",
+      "runsHandoverDelete": "这个会话派出的 Hive Run 还有 {{count}} 个没落地。删除前会先转交给 Swarm Out 标签页，由它跟进并落地。",
+      "leadDelete": "这个会话在跑一条 pipeline，其中 {{count}} 个部分还在 Hive 上运行。结果要由这个会话收回来，请等 pipeline 结束再删。",
+      "handoverDelete": "转交 Swarm Out 后删除",
+      "handoverFailedDelete": "没能把 Run 转交给 Swarm Out 标签页，会话没有删除。可以再试一次，或取消。",
+      "handoverLeftDelete": "有的 Run 没能转交给 Swarm Out 标签页，会话没有删除。",
+      "refused": "这个会话还有没落地的 Hive Run，但现在列不出来。等它们落地，或在 Swarm Out 标签页里处理后再删。",
+      "actionFailed": "操作没有成功，标签页和会话都没变，可以再试一次。"
     },
     "disconnectedPlaceholder": "后端离线...",
     "reconnecting": "重新连接中...",

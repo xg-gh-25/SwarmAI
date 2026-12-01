@@ -29,7 +29,9 @@ steps:
               for w, t in titles.items():
                   f.write(json.dumps({"dispatch_id": ids[w], "hive_id": "h1", "hive": "explorer", "session_id": None,
                                       "title": f"{w} · {t}", "origin": "swarm-out", "sent_at": now,
-                                      "dispatched_from": sid, "plan": pid, "wp": w, "repos": [], "repo_notes": []}) + "\n")
+                                      "dispatched_from": sid, "plan": pid, "wp": w, "repos": [], "repo_notes": [],
+                                      "project_agent": {"brain": "SwarmAI", "mode": "code-change", "revision": "r1",
+                                                        "profile": None, "acceptance": "tests pass", "returns": "commits"}}) + "\n")
           print(json.dumps({"ok": True, "plan": pid, "results": [
               {"index": i, "wp": w, "title": t, "ok": True, "dispatch_id": ids[w], "hive": "explorer"}
               for i, (w, t) in enumerate(titles.items())]}, indent=2))

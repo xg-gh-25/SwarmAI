@@ -671,8 +671,9 @@ class HandOverBody(BaseModel):
     from_session: str = Field(min_length=1, max_length=80)
     to_session: str = Field(min_length=1, max_length=80)
     #: why the runs move (core/swarm_out_actor.HAND_OVER_REASONS): a new session in the
-    #: Swarm Out tab, or the person closing the tab of the session that answered for them
-    reason: Literal["new_session", "tab_closed"] = "new_session"
+    #: Swarm Out tab, or the person closing the tab of (or deleting) the session that
+    #: answered for them
+    reason: Literal["new_session", "tab_closed", "session_deleted"] = "new_session"
 
 
 @router.post("/sessions/hand-over")
@@ -771,6 +772,26 @@ async def plan_write(body: PlanBody, request: Request) -> dict[str, Any]:
         return {"ok": True, "plan": await asyncio.to_thread(write)}
     except swarm_out_plans.PlanRefused as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/sessions/{session_id}/open-runs")
+async def session_open_runs(session_id: str) -> dict[str, Any]:
+    """The Hive runs *session_id* answers for that have not settled
+    (core/swarm_out_actor.open_runs_of, the one rule a tab close and a session delete are
+    judged by; the delete route refuses on it too): each one's dispatch id, title, and
+    whether it is part of a Swarm Run (never handed over; it answers to the lead run)."""
+    _require_desktop()
+    import asyncio
+    from core import swarm_out_actor, swarm_run
+    from core.app_session_id import valid_app_session_id
+    if not valid_app_session_id(session_id):
+        raise HTTPException(status_code=400, detail="not a session id")
+
+    def read() -> list[dict[str, Any]]:
+        return [{"dispatch_id": r.get("dispatch_id"), "title": str(r.get("title") or ""),
+                 "part_of_pipeline": swarm_run.is_child(r)}
+                for r in swarm_out_actor.open_runs_of(session_id, swarm_out._read_log())]
+    return {"runs": await asyncio.to_thread(read)}
 
 
 @router.get("/plans")
