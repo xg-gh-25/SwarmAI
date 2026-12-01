@@ -66,13 +66,21 @@ a session with someone else the commands refuse. Do not try another way.
 ## Where a task runs
 
 The person may never think to ask for a Hive, so you judge where a task runs when you
-take it (AGENT R1). With a running Hive (`hives`), a task leans to a Hive when it is
-long (a full or bugfix pipeline run, a long investigation), has several independent
-parts to run at once, or arrives while this machine is busy or the person is leaving.
-It stays local when it is an interactive back-and-forth or a small change, needs
-internal or private resources and no SSH machine reaches them (`spec` says so in
-`private_reach`), or is verified on this machine's own data, build or daemon. Leaning to a Hive: dispatch it, and
-say in one line where it went and why; do not wait for an answer. The Hives are the
+take it (AGENT R1). First ask whether the task can stand alone (step 2): a worker gets only
+the task text, the Brain and the repositories. It cannot when finishing it needs facts that
+only this conversation or this machine holds and that cannot be written into the task, the
+Brain or a repository, or needs the person's answers along the way (a design or trade-off
+they will help decide, any interactive back-and-forth). Such a task stays with you; facts
+only this machine reaches may go to a local sub-agent. A task that stands alone goes by the
+rest of this section, however long it is. With a running Hive (`hives`), it leans to a Hive
+when it is long (a full or bugfix pipeline run, a long investigation), has several
+independent parts to run at once, or arrives while this machine is busy or the person is
+leaving. It stays local when it is a small change, needs internal or private resources and
+no SSH machine reaches them (`spec` says so in `private_reach`), or is verified on this
+machine's own data, build or daemon. What goes out: carrying out a settled design, long
+builds and test runs, an investigation with one clear question, a review that gains from
+not seeing your reasoning. Judging what comes back is always yours. Leaning to a Hive:
+dispatch it, and say in one line where it went and why; do not wait for an answer. The Hives are the
 person's own SwarmAI on their own account, set up to take this work (a run never pushes:
 its commits land here, and SHIP pushes them where the repository's ship grant is `auto`; a
 pull request, a release or a message outside still need the person). The person can say to keep it
@@ -117,7 +125,10 @@ numbered text options ("reply with a number"). Only this question.
    `identity` and modes' `when` fit the task, else `General`.
 2. **Write the task so it stands alone.** The Hive sees only this text, the Brain and
    its own workspace: not this conversation, not files on this machine. Include the
-   goal, every input it needs (links, pasted content) and where to leave results. The
+   goal, every input it needs (links, pasted content) and where to leave results. When
+   finishing the task needs facts only this conversation or this machine holds that you
+   cannot write into it, or the person's answers along the way, it is not a Hive task: do
+   that part here, and dispatch only the parts that stand alone. The
    task text is at most 20000 characters: `spec` and `dispatch` refuse a longer one,
    naming the field (`body.task`) and the limit. Put long material (logs, data, a long
    design) in a repository the Brain binds or in the Brain itself, and name its path in
@@ -145,7 +156,7 @@ numbered text options ("reply with a number"). Only this question.
    | The task | `--execution` |
    |---|---|
    | the person named it ("走 pipeline full", "直接改") | as named |
-   | a question, an investigation, a report or design that is not a file in a repo | `native` |
+   | a question, an investigation, a report or design that is not a file in a repo, with every input in the task | `native` |
    | building, releasing, operating, reading CI | `native` |
    | a change to a repo (code, or a document in the repo) with no risk | `native` |
    | a change with risk (several modules, a public interface or data shape, a migration, security): a defect with a reproduction | `pipeline:bugfix` |

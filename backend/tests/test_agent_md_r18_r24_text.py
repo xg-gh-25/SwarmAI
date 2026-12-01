@@ -29,7 +29,9 @@ R1_CONDUCTOR = (
     "*Independent parts run at once, on the carrier there is.* Work with two or more parts "
     "that wait for nothing is run as a conductor: this session splits it into packets (what, "
     "where it runs, what it waits for), starts the independent ones at the same time, follows "
-    "each, answers its waits, lands and judges its result, and reports row by row. Carriers, "
+    "each, answers its waits, lands and judges its result, and reports row by row. The "
+    "conductor keeps the parts that cannot stand alone (above): a design is worked out here "
+    "with the person, and what goes out is its execution and its independent review. Carriers, "
     "in order: the person's Hives (code in a repository with a remote, long work); otherwise "
     "background sub-agents here for investigations and reviews, and separate session "
     "worktrees for code changes whose files do not overlap. Only a real dependency or a "
@@ -98,6 +100,7 @@ def test_r1_and_iterative_refinement_point_at_r1_and_r18():
     assert "With no Hive, everything runs locally, and I propose one once when the work is long" in r1
     section = _flat(text[text.index("### Iterative Refinement"):text.index("### Escalation")])
     assert "on the carrier there is, R1" in section
+    assert "the parts that stand alone, on the carrier there is" in section
     assert "started by one next-step action, R18" in section
     assert "only a real dependency or a shared file puts one after another" in section
 

@@ -34,6 +34,19 @@ SHARED = ["long", "full or bugfix pipeline run", "independent parts", "busy",
           "interactive back-and-forth", "small change", "internal or private resources",
           "this machine's own data, build or daemon", "say in one line where it went and why"]
 
+# What stays with the dispatching session and what goes to a worker: first whether the task can
+# stand alone (a worker gets only the task text, the Brain and the repos); only then length and place.
+STANDS_ALONE = ["ask whether the task can stand alone",
+                "a worker gets only the task text, the Brain and the repositories",
+                "facts that only this conversation or this machine holds",
+                "cannot be written into the task, the Brain or a repository",
+                "the person's answers along the way",
+                "a design or trade-off they will help decide, any interactive back-and-forth",
+                "facts only this machine reaches may go to a local sub-agent",
+                "however long it is", "carrying out a settled design",
+                "an investigation with one clear question",
+                "a review that gains from not seeing", "Judging what comes back is always"]
+
 
 def test_agent_r1_and_swarm_out_say_where_work_runs():
     r1 = _r1()
@@ -44,6 +57,9 @@ def test_agent_r1_and_swarm_out_say_where_work_runs():
     assert "still needs the person" in r1
     assert 'say "keep it local"' in r1
     assert "With no Hive, everything runs locally, and I propose one once when the work is long" in r1
+    for phrase in STANDS_ALONE:
+        assert phrase in r1, phrase
+    assert "The conductor keeps the parts that cannot stand alone" in r1
     assert "only once they accept" not in r1 and "Never dispatch without" not in r1
 
     front, body = _skill()
@@ -54,3 +70,8 @@ def test_agent_r1_and_swarm_out_say_where_work_runs():
     assert "do not wait for an answer" in section and "still need the person" in section
     assert "dispatch only once they accept" not in section
     assert "No Hive: run it here, and propose a Hive once when the work is long, never per task" in section
+    for phrase in STANDS_ALONE:
+        assert phrase in section, phrase
+    steps = body.split("## Steps", 1)[1]
+    assert "or the person's answers along the way, it is not a Hive task: do that part here, and " \
+        "dispatch only the parts that stand alone" in steps

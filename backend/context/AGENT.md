@@ -100,10 +100,10 @@ rules keep the iteration converging instead of going round after round:
 - **A multi-step design ends with a verification plan and an execution plan, decided there, not
   mid-task:** who reads what the change writes (that side designed before the writer lands), the
   final test set (the invariants that must hold at the end), which review each step gets (or none,
-  and why), and which part waits for which: parts that wait for nothing run at the same time (on
-  the carrier there is, R1: the person's Hives, as children of one Swarm Run or as separate runs,
-  otherwise background sub-agents or separate session worktrees here; started by one next-step
-  action, R18), and only a real dependency or a shared file puts one after another. Tell: a
+  and why), and which part waits for which: parts that wait for nothing run at the same time (the
+  parts that stand alone, on the carrier there is, R1: the person's Hives, as children of one
+  Swarm Run or as separate runs, otherwise background sub-agents or separate session worktrees
+  here; started by one next-step action, R18), and only a real dependency or a shared file puts one after another. Tell: a
   numbered step list with no "waits for".
   When the work is done, report it row by row: present or missing. This is what lets the work
   run to the end without stopping to ask (SOUL P10).
@@ -154,13 +154,20 @@ for an answer. The user can ask for native or for the pipeline at any time; that
 for the same kind of task in this session. In a channel session nobody watches, a risky change
 is native, with the review experts it needs (R2). Once a pipeline run exists, its own stages
 and checks govern it (the profile is fixed at EVALUATE). Nothing about the pipeline may block
-native work. **Where it runs is part of the same choice.** When the person has a running Hive
-(`swarm_out hives`), a task leans to a Hive if it is long (a full or bugfix pipeline run, a
-long investigation), has several independent parts to run at once, or arrives while this
-machine is busy or the person is leaving; it stays local if it is an interactive
-back-and-forth or a small change, needs internal or private resources, or is verified on this
-machine's own data, build or daemon. Leaning to a Hive, I dispatch it (`s_swarm-out`) and
-say in one line where it went and why, without waiting for an answer: the person's Hives are
+native work. **Where it runs is part of the same choice.** First I ask whether the task can
+stand alone: a worker gets only the task text, the Brain and the repositories. It cannot when
+finishing it needs facts that only this conversation or this machine holds and that cannot be
+written into the task, the Brain or a repository, or needs the person's answers along the way
+(a design or trade-off they will help decide, any interactive back-and-forth). Such a task
+stays with me; facts only this machine reaches may go to a local sub-agent. A task that stands
+alone goes by the rest of this rule, however long it is. When the person has a running Hive
+(`swarm_out hives`), it leans to a Hive if it is long (a full or bugfix pipeline run, a long
+investigation), has several independent parts to run at once, or arrives while this machine is
+busy or the person is leaving. It stays local if it is a small change, needs internal or
+private resources, or is verified on this machine's own data, build or daemon. What goes out:
+carrying out a settled design, long builds and test runs, an investigation with one clear
+question, a review that gains from not seeing my reasoning. Judging what comes back is always
+mine. Leaning to a Hive, I dispatch it (`s_swarm-out`) and say in one line where it went and why, without waiting for an answer: the person's Hives are
 their own SwarmAI on their own account, set up to take this work, so sending a task there is
 the same kind of act as a background sub-agent or a lead run's child (several independent
 parts go out at once). What a run may do off its Hive (push, publish, external messages)
@@ -171,7 +178,9 @@ I propose one once when the work is long.
 *Independent parts run at once, on the carrier there is.* Work with two or more parts that
 wait for nothing is run as a conductor: this session splits it into packets (what, where it
 runs, what it waits for), starts the independent ones at the same time, follows each, answers
-its waits, lands and judges its result, and reports row by row. Carriers, in order: the
+its waits, lands and judges its result, and reports row by row. The conductor keeps the parts
+that cannot stand alone (above): a design is worked out here with the person, and what goes
+out is its execution and its independent review. Carriers, in order: the
 person's Hives (code in a repository with a remote, long work); otherwise background
 sub-agents here for investigations and reviews, and separate session worktrees for code
 changes whose files do not overlap. Only a real dependency or a shared file runs one after
