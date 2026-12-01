@@ -17,7 +17,7 @@
  *
  * @module ChatPage
  */
-import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -75,8 +75,12 @@ import { SWARM_OUT_TAB_ID, hiveTabOf, isHiveTab, isSwarmOutTab, normalChatMax, n
 import { swarmOutService } from '../services/swarmOut';
 import { backgroundAgentsStore } from '../stores/backgroundAgentsStore';
 import { reloadRuns } from '../components/swarm-out/runsPoll';
-import { confirmClose, evaluateClose, type CloseState } from './chat/closeTabWork';
-import { CloseTabDialog, type CloseAsk } from './chat/components/CloseTabDialog';
+import type { CloseState } from './chat/closeTabWork';
+// The close judgment loads on the first close click: off the startup bundle.
+const loadCloseWork = () => import('./chat/closeTabWork');
+import type { CloseAsk } from './chat/components/CloseTabDialog';
+// Shown only when a close is held: its own chunk, off the startup bundle.
+const CloseTabDialog = lazy(() => import('./chat/components/CloseTabDialog').then((m) => ({ default: m.CloseTabDialog })));
 import { isRemoteId, startRelay, stopRelay } from '../services/remoteSession';
 import { RemoteContentContext } from './chat/remoteContentContext';
 import { SwarmOutDashboard } from '../components/swarm-out/SwarmOutDashboard';
@@ -1305,6 +1309,7 @@ export default function ChatPage() {
     void (async () => {
       let asked = false;
       try {
+        const { evaluateClose } = await loadCloseWork();
         const ev = await evaluateClose(() => closeState(tabId));
         if (!tabMapRef.current.has(tabId)) return;            // closed meanwhile
         if (ev.verdict.kind === 'close') {
@@ -1335,6 +1340,7 @@ export default function ChatPage() {
     setCloseBusy(true);
     let outcome;
     try {
+      const { confirmClose, evaluateClose } = await loadCloseWork();
       outcome = await confirmClose(shown, {
         evaluate: () => evaluateClose(() => closeState(ask.tabId)),
         handOver: (from, to) => swarmOutService.handOver(from, to, 'tab_closed'),
@@ -2901,13 +2907,17 @@ export default function ChatPage() {
         />
 
         {/* R6b: the close of a tab that still works (pages/chat/closeTabWork) */}
-        <CloseTabDialog
-          ask={closeAsk}
-          busy={closeBusy}
-          onConfirm={() => { void confirmCloseTab(); }}
-          onOpenSwarmOut={() => { if (!closeBusy) { endCloseAsk(); void handleTabSelect(SWARM_OUT_TAB_ID); } }}
-          onCancel={() => { if (!closeBusy) endCloseAsk(); }}
-        />
+        {closeAsk && (
+          <Suspense fallback={null}>
+            <CloseTabDialog
+              ask={closeAsk}
+              busy={closeBusy}
+              onConfirm={() => { void confirmCloseTab(); }}
+              onOpenSwarmOut={() => { if (!closeBusy) { endCloseAsk(); void handleTabSelect(SWARM_OUT_TAB_ID); } }}
+              onCancel={() => { if (!closeBusy) endCloseAsk(); }}
+            />
+          </Suspense>
+        )}
 
         {/* Swarm Out (pages/chat/swarmOut.ts): when its pinned tab is active, its
             dashboard takes the left of the row and the chat column below sits on its
