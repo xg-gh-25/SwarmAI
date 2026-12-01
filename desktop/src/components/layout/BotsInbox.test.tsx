@@ -23,6 +23,9 @@ const bots = vi.hoisted(() => ({
   list: vi.fn<() => Promise<BotCard[]>>(),
   detail: vi.fn<(id: string) => Promise<BotDetail>>(),
   closeLoop: vi.fn(),
+  inputs: vi.fn(),
+  removeInput: vi.fn(),
+  addInput: vi.fn(),
 }));
 vi.mock('../../services/bots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/bots')>();
@@ -57,6 +60,7 @@ const item = (id: string): ItemOut => ({
 });
 
 beforeEach(() => {
+  bots.inputs.mockResolvedValue({ kinds: {}, sources: [] });
   inbox.counts.mockResolvedValue({ reply: 1, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0,
     unhealthy_sources: [], updated_at: new Date().toISOString() });
   inbox.items.mockImplementation(async (lane) => (lane === 'reply' ? [item('r1')] : []));
@@ -84,7 +88,7 @@ describe('the Inbox is the Inbox Bot’s Work tab', () => {
     renderBots();
     const page = await screen.findByTestId('bot-page-inbox');
     const items = within(screen.getByRole('navigation')).getAllByRole('button').map((b) => b.getAttribute('data-testid'));
-    expect(items).toEqual(['bots-item-inbox', 'bots-item-mail-bot']);
+    expect(items).toEqual(['bots-item-inbox', 'bots-item-mail-bot', 'bots-item-inputs']);
     const work = within(page).getByTestId('bot-panel-work');
     expect(within(work).getByTestId('bot-waiting').textContent).toContain('Acme asks for a discount');
     const box = within(work).getByTestId('inbox-overlay');
@@ -169,6 +173,73 @@ describe('the Bots surface reads the deep link once', () => {
     rerender(view(false));
     rerender(view(true));
     expect(await screen.findByTestId('bot-page-inbox')).toBeTruthy();
+  });
+});
+
+describe('the Inputs page (design 2026-12-01-bots-entry §3)', () => {
+  const MAIL = { id: 'mail-1', kind: 'mail', channel_label: 'Mail', backend: 'mcp:aws-outlook-mcp', identity: 'me',
+    interval_s: 300, health: 'ok', fix: '', last_pull_at: null, last_error: '', can_send: true, detail: '' };
+  const SLACK = { ...MAIL, id: 'slack-1', kind: 'slack', channel_label: 'Slack', backend: 'mcp:slack' };
+
+  it('is listed under the Bots; shows each channel with what it feeds and the Bots using it', async () => {
+    bots.list.mockResolvedValue([card(INBOX_BOT), card(OTHER)]);
+    bots.detail.mockImplementation(async (id) => (id === 'inbox' ? INBOX_BOT : OTHER));
+    bots.inputs.mockResolvedValue({ kinds: { inbox: ['inbox'], calendar: ['inbox'] }, sources: [
+      { id: 'mail-1', serves: ['inbox', 'calendar'], bots: ['inbox'] }, { id: 'slack-1', serves: ['inbox'], bots: ['inbox'] }] });
+    inbox.sources.mockResolvedValue([MAIL, SLACK]);
+    renderBots();
+    await screen.findByTestId('bot-page-inbox');
+    const items = within(screen.getByRole('navigation')).getAllByRole('button').map((b) => b.getAttribute('data-testid'));
+    expect(items).toEqual(['bots-item-inbox', 'bots-item-mail-bot', 'bots-item-inputs']);
+    fireEvent.click(screen.getByTestId('bots-item-inputs'));
+    const pane = await screen.findByTestId('bots-inputs');
+    expect(within(pane).queryByTestId('inbox-channels-back')).toBeNull();
+    await waitFor(() => expect(within(pane).getAllByTestId('inbox-source-used-by')).toHaveLength(2));
+    const [mail] = within(pane).getAllByTestId('inbox-source-used-by');
+    expect(mail.textContent).toContain('Inbox');
+    expect(mail.textContent).toContain('Calendar');
+    expect(mail.textContent).toContain('Inbox Bot');
+    expect(screen.queryByTestId('bot-page-inbox')).toBeNull();
+  });
+
+  it('says when "used by" cannot be read, and keeps the channels usable', async () => {
+    bots.list.mockResolvedValue([card(INBOX_BOT)]);
+    bots.detail.mockResolvedValue(INBOX_BOT);
+    bots.inputs.mockRejectedValue(new Error('500'));
+    inbox.sources.mockResolvedValue([MAIL]);
+    renderBots();
+    fireEvent.click(await screen.findByTestId('bots-item-inputs'));
+    expect(await screen.findByTestId('bots-inputs-error')).toBeTruthy();
+    expect(await screen.findByTestId('inbox-source-row')).toBeTruthy();
+    expect(screen.queryByTestId('inbox-source-used-by')).toBeNull();
+  });
+
+  it('the Inbox’s channel gear opens the Inputs page', async () => {
+    bots.list.mockResolvedValue([card(INBOX_BOT)]);
+    bots.detail.mockResolvedValue(INBOX_BOT);
+    bots.inputs.mockResolvedValue({ kinds: { inbox: ['inbox'], calendar: [] }, sources: [] });
+    renderBots();
+    fireEvent.click(await screen.findByTestId('inbox-settings'));
+    expect(await screen.findByTestId('bots-inputs')).toBeTruthy();
+    expect(screen.getByTestId('bots-item-inputs').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('a Bot’s settings take an input away, never its last one', async () => {
+    const two: BotDetail = { ...INBOX_BOT, definition: { ...INBOX_BOT.definition, inputs: ['inbox', 'calendar'] },
+      accepted: { ...INBOX_BOT.accepted, inputs: ['inbox', 'calendar'] } };
+    bots.list.mockResolvedValue([card(two)]);
+    bots.detail.mockResolvedValue(two);
+    bots.removeInput.mockResolvedValue(undefined);
+    renderBots();
+    fireEvent.click(await screen.findByTestId('bot-tab-settings'));
+    fireEvent.click(await screen.findByTestId('bot-input-remove-calendar'));
+    await waitFor(() => expect(bots.removeInput).toHaveBeenCalledWith('inbox', 'calendar'));
+    cleanup();
+    bots.detail.mockResolvedValue(INBOX_BOT);       // the Inbox only
+    bots.list.mockResolvedValue([card(INBOX_BOT)]);
+    renderBots();
+    fireEvent.click(await screen.findByTestId('bot-tab-settings'));
+    expect((await screen.findByTestId('bot-input-remove-inbox') as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

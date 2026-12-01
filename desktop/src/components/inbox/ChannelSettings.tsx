@@ -19,6 +19,9 @@
  *   2. 加一个渠道 (AddChannel): one-click sources this machine can connect, and the
  *      manual Slack-token / IMAP forms;
  *   3. the feeds the Inbox watches (FeedEditor).
+ * On the Bots page it is the Inputs view (design 2026-12-01-bots-entry §3): no way back
+ * (it is a page of its own), and under each source what it feeds and which Bots use it
+ * (`usedBy`, from /bots/inputs).
  * Every write refetches the Inbox queries, so the page shows what the backend stored.
  */
 import { useState } from 'react';
@@ -78,7 +81,17 @@ function latencyParts(s: SourceOut, t: TFunction): string[] {
   return parts;
 }
 
-export function ChannelSettings({ onBack, notify }: { onBack: () => void; notify: (msg: string) => void }) {
+/** What one source feeds and who uses it, as the Bots page's Inputs view shows it
+ *  (backend core/bots/input_sources): input-kind labels and Bot names, already resolved. */
+export interface SourceUse { serves: string[]; bots: string[] }
+
+export function ChannelSettings({ onBack, notify, usedBy }: {
+  /** The way back to the lanes; none on the Bots page's Inputs view (it is a page of its own). */
+  onBack?: () => void;
+  notify: (msg: string) => void;
+  /** Per source id: the inputs it feeds and the Bots that use them (the Inputs view). */
+  usedBy?: Record<string, SourceUse>;
+}) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const q = useQuery(overlayQuery.inboxSources());
@@ -115,10 +128,13 @@ export function ChannelSettings({ onBack, notify }: { onBack: () => void; notify
       <div className="mx-auto max-w-[680px] px-8 pb-14 pt-7">
         <p className="text-display font-semibold text-[var(--color-text)]">{t('ui.InboxOverlay.channels.title')}</p>
         <p className="mt-1 text-small text-[var(--color-text-dim)]">
-          <button type="button" className="text-small text-[var(--color-primary)] hover:underline" onClick={onBack} data-testid="inbox-channels-back">
-            {t('ui.InboxOverlay.channels.back')}
-          </button>
-          {' · '}{t('ui.InboxOverlay.channels.sub')}
+          {onBack && <>
+            <button type="button" className="text-small text-[var(--color-primary)] hover:underline" onClick={onBack} data-testid="inbox-channels-back">
+              {t('ui.InboxOverlay.channels.back')}
+            </button>
+            {' · '}
+          </>}
+          {t('ui.InboxOverlay.channels.sub')}
         </p>
         {q.isPending ? <OverlayLoading /> : q.isError ? (
           <OverlayError testid="inbox-load-error" retryTestid="inbox-load-retry" message={t('ui.InboxOverlay.loadError')} onRetry={() => void q.refetch()} />
@@ -136,6 +152,14 @@ export function ChannelSettings({ onBack, notify }: { onBack: () => void; notify
                     <span className="mt-0.5 block truncate text-small text-[var(--color-text-dim)]">
                       {[s.backend, s.identity, s.detail, intervalLabel(s.interval_s, t)].filter(Boolean).join(' · ')}
                     </span>
+                    {usedBy?.[s.id] && (
+                      <span className="mt-0.5 block truncate text-small text-[var(--color-text-muted)]" data-testid="inbox-source-used-by">
+                        {t('ui.InboxOverlay.channels.usedBy', {
+                          serves: usedBy[s.id].serves.join(', '),
+                          bots: usedBy[s.id].bots.length ? usedBy[s.id].bots.join(', ') : t('ui.InboxOverlay.channels.noBot'),
+                        })}
+                      </span>
+                    )}
                     {latencyParts(s, t).length > 0 && (
                       <span className="mt-0.5 block truncate text-meta text-[var(--color-text-faint)]" data-testid="inbox-source-latency">
                         {latencyParts(s, t).join(' · ')}

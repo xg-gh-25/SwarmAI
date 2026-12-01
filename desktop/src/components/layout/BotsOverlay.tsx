@@ -19,6 +19,9 @@
  *    and its automatic replies, each demotable (BotReplyClasses).
  * 6. What is still open? — what you promised and what you wait for (BotOpenLoops).
  * Policy, the watch list, runtime and the SOP are in the Settings tab: they change rarely.
+ * The Settings tab lists the accepted inputs, each removable (never the last). Under the
+ * Bots, the Inputs entry opens the channels shared by every Bot (design 2026-12-01-bots-
+ * entry §3): the Inbox's channel page, each source with what it feeds and who uses it.
  * Where the Bot runs is said once under the status, only when that is not simply this
  * machine; a wake shows where a step ran only when it ran elsewhere or fell back here
  * (core/bots/runtime, core/bots/delegate); a home that cannot run the Bot is the status
@@ -41,6 +44,8 @@ import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import type { DispatchPrompt } from './overlayRegistry';
 import type { BotsTarget } from '../../contexts/LayoutContext';
 import { InboxContent } from './InboxOverlay';
+import { ChannelSettings, type SourceUse } from '../inbox/ChannelSettings';
+import { StatusLine } from '../inbox/parts';
 import { OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
 import { SectionLabel, StatusBadge, Hint, Tabs, tableHeadClass, type Tone } from '../overlay';
@@ -121,6 +126,35 @@ function fmtMeasure(unit: WeeklyRow['unit'], v: number | null, delta = false): s
 /** The Inbox Bot's id (backend core/bots/templates.INBOX_BOT): its Work tab is the Inbox. */
 export const INBOX_BOT = 'inbox';
 
+/** The left list's Inputs entry: not a Bot id (a Bot id cannot start with ':'). */
+const INPUTS = ':inputs';
+
+/** The Inputs view (design 2026-12-01-bots-entry §3): the Inbox's channel page, each
+ *  source with the inputs it feeds and the Bots that accepted them (/bots/inputs). A
+ *  source's own state is the Inbox's; only "used by" comes from the Bots. */
+function BotInputsPane({ names }: { names: Record<string, string> }) {
+  const { t } = useTranslation();
+  const q = useQuery(overlayQuery.botInputs());
+  const [status, setStatus] = useState<string | null>(null);
+  const usedBy = useMemo<Record<string, SourceUse>>(() => Object.fromEntries((q.data?.sources ?? []).map((s) => [s.id, {
+    serves: s.serves.map((k) => t(`ui.BotsOverlay.input_${k}`, { defaultValue: k })),
+    bots: s.bots.map((b) => names[b] ?? b),
+  }])), [q.data, names, t]);
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col" data-testid="bots-inputs">
+      {/* the channels stay usable when "used by" cannot be read; that it is missing is said */}
+      {q.isError && (
+        <div className="shrink-0 px-8 pt-4">
+          <OverlayError testid="bots-inputs-error" message={classifyLoadError(q.error, 'bots')}
+            onRetry={() => { void q.refetch(); }} />
+        </div>
+      )}
+      <ChannelSettings notify={setStatus} usedBy={usedBy} />
+      <StatusLine message={status} onDone={() => setStatus(null)} />
+    </div>
+  );
+}
+
 /** A scrolling tab panel and its column (the Inbox Bot's Work tab fills the pane instead). */
 const SCROLL_PANEL = 'flex-1 min-h-0 overflow-y-auto px-6 pb-6';
 const PANEL_BODY = 'flex flex-col gap-7 max-w-3xl';
@@ -142,8 +176,9 @@ function wakeSummary(w: WakeRecord, t: T): string {
     .filter(Boolean).join(' · ');
 }
 
-function BotPage({ bot, close, onDispatch, initialTab }: {
+function BotPage({ bot, close, onDispatch, initialTab, onOpenInputs }: {
   bot: BotDetail; close: () => void; onDispatch: DispatchPrompt; initialTab?: BotTab;
+  onOpenInputs: () => void;
 }) {
   const isInbox = bot.id === INBOX_BOT;
   const { t } = useTranslation();
@@ -270,6 +305,8 @@ function BotPage({ bot, close, onDispatch, initialTab }: {
     </section>
   );
   const loopsCount = (bot.open_loops?.promised.length ?? 0) + (bot.open_loops?.waiting.length ?? 0);
+  // what a wake reads: the accepted inputs (the page's answer), not what bot.yaml names
+  const inputsHere = bot.accepted.inputs ?? bot.definition.inputs;
   const panelId = `bot-panel-${bot.id}`;
 
   return (
@@ -379,7 +416,7 @@ function BotPage({ bot, close, onDispatch, initialTab }: {
         <div role="tabpanel" id={tab === 'work' ? panelId : undefined} hidden={tab !== 'work'} data-testid="bot-panel-work"
           className={tab === 'work' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
           {waitingCount > 0 && <div className="shrink-0 max-h-[40%] overflow-y-auto px-6 pb-4 max-w-3xl">{waitingSection}</div>}
-          <InboxContent close={close} onDispatch={onDispatch}
+          <InboxContent close={close} onDispatch={onDispatch} onOpenChannels={onOpenInputs}
             loops={{ count: loopsCount, node: loopsCount ? openLoops : <Hint>{t('ui.BotOpenLoops.none')}</Hint> }} />
         </div>
       ) : tab === 'work' && (
@@ -410,7 +447,19 @@ function BotPage({ bot, close, onDispatch, initialTab }: {
                 {t(`ui.BotsOverlay.delegate_${step}`, { places: places.map((pl) => placeLabel(pl, t)).join(', ') })}
               </span>
             ))}
-            <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.inputs', { inputs: bot.definition.inputs.join(', ') })}</span>
+            {/* the inputs the person accepted, each one taken away here (never the last:
+                that is Pause); their channels are on the Inputs page */}
+            <ul className="flex flex-col gap-1" data-testid="bot-inputs">
+              {inputsHere.map((k) => (
+                <li key={k} className="flex items-center gap-3 text-small" data-testid={`bot-input-${k}`}>
+                  <span className="min-w-0 flex-1">{t(`ui.BotsOverlay.input_${k}`, { defaultValue: k })}</span>
+                  <button type="button" className="btn-sm btn-ghost" disabled={busy || inputsHere.length < 2}
+                    title={inputsHere.length < 2 ? t('ui.BotsOverlay.lastInput') : undefined}
+                    data-testid={`bot-input-remove-${k}`}
+                    onClick={() => run(() => botsService.removeInput(bot.id, k))}>{t('ui.BotsOverlay.removeInput')}</button>
+                </li>
+              ))}
+            </ul>
             {(bot.offers ?? []).includes('calendar') && (
               <div className="flex flex-col gap-1" data-testid="bot-offer-calendar">
                 <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.addCalendarHint')}</span>
@@ -482,12 +531,17 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
   // core/bots/templates.seed_inbox_bot): the Inbox is still here, on its own, so its
   // channels can be connected
   const inboxBot = bots.some((b) => b.id === INBOX_BOT);
-  const known = (x: string | null) => !!x && (bots.some((b) => b.id === x) || (!inboxBot && x === INBOX_BOT));
+  const known = (x: string | null) => !!x && (x === INPUTS || bots.some((b) => b.id === x)
+    || (!inboxBot && x === INBOX_BOT));
   // the Inbox Bot first: opening Bots shows what waits for a reply, as the Inbox did;
   // else the first Bot; with none, the Inbox on its own
   const id = known(chosen) ? chosen! : inboxBot ? INBOX_BOT : bots[0]?.id ?? INBOX_BOT;
   const standaloneInbox = id === INBOX_BOT && !inboxBot;
-  const detailQ = useQuery({ ...overlayQuery.botDetail(id), enabled: !standaloneInbox && !!listQ.data });
+  const inputsPage = id === INPUTS;
+  const detailQ = useQuery({ ...overlayQuery.botDetail(id), enabled: !standaloneInbox && !inputsPage && !!listQ.data });
+  const names = useMemo(() => Object.fromEntries(bots.map((b) => [b.id, b.name])), [bots]);
+  // the Inbox's channel gear (and its "fix the channel" links) open the Inputs view
+  const openInputs = () => setChosen(INPUTS);
 
   if (listQ.isError && !listQ.data) {
     return <OverlayError testid="bots-load-error" message={classifyLoadError(listQ.error, 'bots')}
@@ -497,7 +551,7 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
 
   const item = (key: string, name: string, badge: ReactNode) => (
     <button key={key} type="button" onClick={() => setChosen(key)} aria-pressed={key === id}
-      data-testid={`bots-item-${key}`}
+      data-testid={key === INPUTS ? 'bots-item-inputs' : `bots-item-${key}`}
       className={`w-full text-left px-4 py-2 flex flex-col gap-0.5 ${key === id ? 'bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)]' : ''}`}>
       <span className="text-body font-semibold truncate">{name}</span>
       {badge}
@@ -512,12 +566,16 @@ export function BotsContent({ close, onDispatch = () => false, target }: BotsCon
         {ordered.map((b) => item(b.id, b.name,
           <StatusBadge tone={STATE_TONE[b.status]}>{t(`ui.BotsOverlay.state_${b.status}`)}</StatusBadge>))}
         {bots.length === 0 && <div className="px-4 py-2"><Hint testid="bots-empty">{t('ui.BotsOverlay.empty')}</Hint></div>}
+        <div className="mt-2 border-t border-[var(--color-border)] pt-2">
+          {item(INPUTS, t('ui.BotsOverlay.inputsPage'), <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.inputsPageHint')}</span>)}
+        </div>
       </nav>
       <div className="flex-1 min-h-0 flex flex-col">
-        {standaloneInbox ? <InboxContent close={close} onDispatch={onDispatch} />
+        {inputsPage ? <BotInputsPane names={names} />
+          : standaloneInbox ? <InboxContent close={close} onDispatch={onDispatch} onOpenChannels={openInputs} />
           : detailQ.isError && !detailQ.data
             ? <div className="px-6 py-5"><OverlayError testid="bot-load-error" message={classifyLoadError(detailQ.error, 'bot')} onRetry={() => { void detailQ.refetch(); }} /></div>
-            : detailQ.data ? <BotPage bot={detailQ.data} close={close} onDispatch={onDispatch}
+            : detailQ.data ? <BotPage bot={detailQ.data} close={close} onDispatch={onDispatch} onOpenInputs={openInputs}
                 initialTab={target && target.bot === detailQ.data.id ? target.tab : undefined} /> : <OverlayLoading />}
       </div>
     </div>

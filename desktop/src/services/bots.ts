@@ -141,6 +141,14 @@ export interface WatchList {
   projects: string[];
 }
 
+/** The Inputs view (backend core/bots/input_sources.input_map): per input kind the Bots
+ *  that accepted it; per Inbox source the kinds it serves and the Bots using it. A
+ *  source's own state comes from the Inbox's /inbox/sources, not from here. */
+export interface BotInputs {
+  kinds: Record<string, string[]>;
+  sources: Array<{ id: string; serves: string[]; bots: string[] }>;
+}
+
 /** The last 7 days of the Bot's ledger (backend core/bots/report.py). */
 export interface WeeklyReport {
   days: number;
@@ -239,6 +247,14 @@ export const botsService = {
   /** Add an input the page offers (the calendar): the SOP stays as it was accepted. */
   async addInput(id: string, kind: string): Promise<void> {
     await api.post(`/bots/${enc(id)}/inputs/${enc(kind)}`, null);
+  },
+  /** Take an input away from a Bot (its triggers go with it; never its last input). */
+  async removeInput(id: string, kind: string): Promise<void> {
+    await api.delete(`/bots/${enc(id)}/inputs/${enc(kind)}`);
+  },
+  /** Which Inbox source serves which input kind, and the Bots that accepted each. */
+  async inputs(): Promise<BotInputs> {
+    return (await api.get<BotInputs>('/bots/inputs')).data;
   },
   /** The person answered (or dismissed) what the Bot asked. */
   async closeEscalation(id: string, escalation: string, why: 'answered' | 'dismissed' = 'answered'): Promise<void> {

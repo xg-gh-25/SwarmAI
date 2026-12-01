@@ -245,6 +245,14 @@ export const overlayQuery = {
     queryFn: () => botsService.detail(id),
     staleTime: OVERLAY_STALE_MS,
   }),
+  /** The Inputs page's "used by" (design 2026-12-01-bots-entry §3). Under 'inbox': a source
+   *  added or removed there refreshes it; read fresh on every open (a Bot's input taken
+   *  away from its settings changes it too). */
+  botInputs: () => ({
+    queryKey: ['overlay', 'inbox', 'bot-inputs'] as const,
+    queryFn: () => botsService.inputs(),
+    staleTime: 0,
+  }),
   needsYou: () => ({
     queryKey: ['overlay', 'needs-you'] as const,
     queryFn: () => attentionService.fetchAttention(),

@@ -34,7 +34,8 @@ Per Bot (``<bots>/<id>/``):
   inputs (a record without ``inputs``: ``inputs.LEGACY_ACCEPTED_INPUTS``). Accepting the
   SOP keeps the inputs accepted before; only ``add_input`` (the Bot page's "add
   calendar") adds one, to ``bot.yaml`` and to this list, leaving the SOP and scripts as
-  accepted (and the product template's seed, for the definition it wrote);
+  accepted (and the product template's seed, for the definition it wrote); only
+  ``remove_input`` (the person, from the Bot's settings) takes one out of both;
 - ``state.json``    ``{"paused": bool, "at", "resumed_at"}`` — a Bot runs unless the person
   paused it, or it failed ``ledger.FAILURE_STREAK`` wakes in a row since ``resumed_at``;
 - ``watch.json``    ``{"people": [...], "projects": [...], "at"}`` — the people (ids or
@@ -55,7 +56,7 @@ Files are replaced whole (temp file + rename), so a reader never sees half of on
 Public: ``bots_root``, ``bot_store_dir``, ``get_policy``, ``set_policy``, ``get_goal``,
 ``set_goal``, ``GoalError``, ``brain_visibility``, ``all_visibility``,
 ``set_brain_visibility``, ``VISIBILITIES``, ``get_accepted``, ``accept``, ``add_input``,
-``AcceptError``,
+``remove_input``, ``AcceptError``,
 ``get_watch``, ``set_watch``, ``WatchError``, ``add_auto_class``, ``remove_auto_class``,
 ``is_paused``, ``set_paused``, ``resumed_at``, ``add_proposal``, ``list_proposals``
 (each with the ``sha`` of its text), ``sha256_file``.
@@ -448,12 +449,73 @@ def add_input(workspace: Path, bot_id: str, kind: str) -> dict:
     return record
 
 
+def remove_input(workspace: Path, bot_id: str, kind: str) -> dict:
+    """The person takes input *kind* away from their Bot (design 2026-12-01-bots-entry §3):
+    ``bot.yaml`` loses it and the triggers on it (``definition.without_input``; replaced by
+    a rename, nothing else in it changes) and the acceptance no longer lists it. The
+    accepted SOP and scripts stay; the input's cursor stays in the ledger, so adding it
+    back reads on from there. Its last input cannot be taken away (that is pausing it).
+    Returns the acceptance record; raises AcceptError (then nothing is changed)."""
+    from dataclasses import replace
+
+    from core.bots.definition import DEFINITION_FILE, without_input
+    from core.bots.inputs import INPUT_KINDS, accepted_inputs
+    ws = Path(workspace)
+    if kind not in INPUT_KINDS:
+        raise AcceptError(f"unknown input {kind!r}")
+    before = load_bot(ws, bot_id)
+    if before.problems:
+        raise AcceptError("the definition has problems: " + "; ".join(before.problems))
+    accepted = get_accepted(bot_id)
+    have = accepted_inputs(accepted)
+    if kind not in before.inputs and kind not in have:
+        raise AcceptError(f"{kind} is not one of this Bot's inputs")
+    if not [k for k in before.inputs if k != kind and k in have]:
+        raise AcceptError("this is the Bot's last input: pause the Bot instead")
+    folder = _bot_folder(ws, bot_id)
+    path = folder / DEFINITION_FILE
+    new = None
+    if kind in before.inputs:
+        try:
+            if path.is_symlink():
+                raise OSError("a symlink")
+            raw = path.read_bytes()
+            old = raw.decode("utf-8")            # line endings kept as they are
+        except (OSError, UnicodeError):
+            raise AcceptError(f"{DEFINITION_FILE} cannot be read") from None
+        try:
+            new = without_input(old, kind)
+        except ValueError as exc:
+            raise AcceptError(str(exc)) from None
+        # checked before anything is written: only this input and its triggers go
+        after = load_bot(ws, bot_id, text=new)
+        expected = replace(before, inputs=[k for k in before.inputs if k != kind],
+                           triggers=[t for t in before.triggers if not (t.kind == "input" and t.value == kind)])
+        if after.problems or after != expected:
+            raise AcceptError(f"{kind} could not be taken out of {DEFINITION_FILE} on its own")
+        try:
+            unchanged = path.read_bytes() == raw
+        except OSError:
+            unchanged = False
+        if not unchanged:
+            raise AcceptError(f"{DEFINITION_FILE} changed meanwhile: try again")
+    # the acceptance first: it is what a wake reads, so once it is written the input is no
+    # longer read even if bot.yaml cannot be written after it (taking it away again then
+    # edits bot.yaml only)
+    record = {**accepted, "inputs": [k for k in before.inputs if k in have and k != kind],
+              "inputs_at": _now()}
+    _write_json(bot_store_dir(bot_id) / "accepted.json", record)
+    if new is not None:
+        _replace_text(folder, DEFINITION_FILE, new)
+    return record
+
+
 def _replace_text(folder: Path, name: str, text: str) -> None:
     """Replace *folder*/*name* with *text* by a rename (a link there is replaced, never
     followed)."""
     fd, tmp = tempfile.mkstemp(prefix=f".{name}.", dir=str(folder))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:   # the line endings as given
             fh.write(text)
         os.replace(tmp, folder / name)
     except BaseException:

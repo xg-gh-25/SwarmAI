@@ -58,6 +58,9 @@ interface InboxContentProps {
   /** The Inbox Bot's open loops (BotOpenLoops) as a fifth lane, 没闭环, with their count;
    *  given when the Inbox is the Inbox Bot's Work tab (design 2026-12-01-bots-entry §2.1). */
   loops?: { count: number; node: ReactNode };
+  /** Open the channels elsewhere (the Bots page's Inputs view, design 2026-12-01-bots-entry
+   *  §3) instead of the gear page here. */
+  onOpenChannels?: () => void;
 }
 
 /** The content width, measured; 0 (not laid out yet, or jsdom) counts as wide. */
@@ -76,7 +79,7 @@ function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
   return narrow;
 }
 
-export function InboxContent({ close, onDispatch, loops }: InboxContentProps) {
+export function InboxContent({ close, onDispatch, loops, onOpenChannels }: InboxContentProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -160,6 +163,8 @@ export function InboxContent({ close, onDispatch, loops }: InboxContentProps) {
     });
   }, []);
 
+  // the channels: the Bots page's Inputs view when the Inbox is a Bot's Work tab, else here
+  const openChannels = () => (onOpenChannels ? onOpenChannels() : setView('channels'));
   const goTab = (k: TabKey) => { setView(k); setLastTab(k); setShowDetail(false); };
   const openProposed = () => { setView('proposed'); setLastTab('sent'); setShowDetail(false); };
   // 有回复: open that item in 等你回复 (or in 待你批准 when it is a draft). The reply may
@@ -236,7 +241,7 @@ export function InboxContent({ close, onDispatch, loops }: InboxContentProps) {
           </button>
           <button type="button" aria-pressed={view === 'channels'}
             className={`icon-btn hover:bg-[var(--color-hover)] hover:text-[var(--color-text)] ${view === 'channels' ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-muted)]'}`}
-            onClick={() => setView(view === 'channels' ? lastTab : 'channels')}
+            onClick={() => (onOpenChannels ? onOpenChannels() : setView(view === 'channels' ? lastTab : 'channels'))}
             title={t('ui.InboxOverlay.channelSettings')} aria-label={t('ui.InboxOverlay.channelSettings')} data-testid="inbox-settings">
             <span className="material-symbols-outlined icon-sm">tune</span>
           </button>
@@ -251,7 +256,7 @@ export function InboxContent({ close, onDispatch, loops }: InboxContentProps) {
             selectedId={effectiveSelected} onSelect={(id) => { setSelectedId(id); setShowDetail(true); }}
             narrow={narrow} showDetail={showDetail} onBack={() => setShowDetail(false)}
             onHandled={onHandled} edits={edits} onEdit={onEdit}
-            unhealthy={view === 'reply' ? unhealthyLabels : []} onFixChannels={() => setView('channels')}
+            unhealthy={view === 'reply' ? unhealthyLabels : []} onFixChannels={openChannels}
             noChannels={view === 'reply' && noConversation}
             awareCount={c?.aware ?? awareItems.length} onGoAware={() => goTab('aware')}
             onToChat={toChat} notify={notify} rootRef={rootRef} />
@@ -263,7 +268,7 @@ export function InboxContent({ close, onDispatch, loops }: InboxContentProps) {
         )}
         {view === 'trend' && <TrendLane items={(trendQ.data ?? []).filter((x) => !gone.has(x.id))} onLearn={learn} narrow={narrow} />}
         {view === 'sent' && (
-          <SentLane onGotoItem={gotoItem} onFixChannels={() => setView('channels')} notify={notify}
+          <SentLane onGotoItem={gotoItem} onFixChannels={openChannels} notify={notify}
             proposedCount={c?.proposed ?? 0} onApprove={openProposed} narrow={narrow} />
         )}
         {view === 'loops' && loops && (

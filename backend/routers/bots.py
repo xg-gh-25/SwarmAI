@@ -260,6 +260,30 @@ async def list_bots_route() -> list[dict]:
     return await _nav(_list)
 
 
+def _inputs_in_use() -> dict[str, list[str]]:
+    """Per Bot, the inputs a wake reads: those its definition names AND its acceptance lists
+    (``runner.wake``); none for a Bot without an acceptance record."""
+    from core.bots import store
+    from core.bots.definition import list_bots, load_bot
+    from core.bots.inputs import accepted_inputs
+    ws = _workspace()
+    out = {}
+    for b in list_bots(ws):
+        rec = store.get_accepted(b)
+        out[b] = [k for k in load_bot(ws, b).inputs if k in accepted_inputs(rec)] if rec else []
+    return out
+
+
+@router.get("/inputs")
+async def list_inputs_route() -> dict:
+    """The Inputs view (``core.bots.input_sources``): each Inbox source, the input kinds it
+    serves, and the Bots that accepted each kind. Read only; stores nothing."""
+    from core.bots.input_sources import input_map
+    from database import db
+    rows = await db.inbox_list_sources()
+    return await _nav(input_map, rows, await _nav(_inputs_in_use))
+
+
 @router.get("/brain-visibility")
 async def get_brain_visibility() -> dict:
     from core.bots import store
@@ -374,6 +398,20 @@ async def add_input_route(bot_id: str, kind: str, request: Request) -> dict:
         record = await _nav(_add_input, bot_id, kind)
     except store.AcceptError as exc:
         raise HTTPException(status_code=422, detail={"code": "not_added", "message": str(exc)})
+    return {"inputs": record.get("inputs") or []}
+
+
+@router.delete("/{bot_id}/inputs/{kind}")
+async def remove_input_route(bot_id: str, kind: str, request: Request) -> dict:
+    """The person takes an input away from their Bot (``store.remove_input``: its triggers
+    go with it, its ledger cursor stays; never the last input)."""
+    _the_person(request, "taking an input away from a Bot")
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import store
+    try:
+        record = await _nav(store.remove_input, _workspace(), bot_id, kind)
+    except store.AcceptError as exc:
+        raise HTTPException(status_code=422, detail={"code": "not_removed", "message": str(exc)})
     return {"inputs": record.get("inputs") or []}
 
 

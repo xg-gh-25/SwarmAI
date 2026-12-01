@@ -28,17 +28,19 @@ are in ``protected_paths.runs_later_rules``; a wake uses only the SOP text and t
 script hashes the person accepted.
 
 ``with_input(text, kind)`` adds an input to a definition's text, keeping the rest of it
-(``store.add_input``, the Bot page's "add calendar").
+(``store.add_input``, the Bot page's "add calendar"); ``without_input(text, kind)`` takes
+one out with its triggers (``store.remove_input``).
 
 Public: ``BOTS_DIR``, ``BotDefinition``, ``load_bot``, ``list_bots``, ``bot_dir``,
-``valid_bot_id``, ``valid_place``, ``RUNTIME_HOMES``, ``DELEGABLE_STEPS``, ``with_input``.
+``valid_bot_id``, ``valid_place``, ``RUNTIME_HOMES``, ``DELEGABLE_STEPS``, ``with_input``,
+``without_input``.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import yaml
 
@@ -180,8 +182,10 @@ def _text(doc: dict, key: str, problems: list[str]) -> str:
     return " ".join(value.split())
 
 
-def load_bot(workspace: Path, bot_id: str) -> BotDefinition:
-    """The definition of Bot *bot_id*, with every problem listed. Never raises."""
+def load_bot(workspace: Path, bot_id: str, text: Optional[str] = None) -> BotDefinition:
+    """The definition of Bot *bot_id*, with every problem listed. Never raises. With
+    *text*, that text is checked as its ``bot.yaml`` instead of the file (a change is
+    checked before it is written: ``store.remove_input``)."""
     from core.bots.inputs import INPUT_KINDS
     out = BotDefinition(id=str(bot_id))
     if not valid_bot_id(bot_id):
@@ -189,9 +193,9 @@ def load_bot(workspace: Path, bot_id: str) -> BotDefinition:
         return out
     path = bot_dir(workspace, bot_id) / DEFINITION_FILE
     try:
-        if path.is_symlink() or not path.is_file():
+        if text is None and (path.is_symlink() or not path.is_file()):
             raise FileNotFoundError(path)
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        doc = yaml.safe_load(path.read_text(encoding="utf-8") if text is None else text)
     except (OSError, UnicodeError, yaml.YAMLError):
         out.problems.append(f"{BOTS_DIR}/{bot_id}/{DEFINITION_FILE} cannot be read")
         return out
@@ -261,8 +265,8 @@ def load_bot(workspace: Path, bot_id: str) -> BotDefinition:
     return out
 
 
-_FLOW_INPUTS = re.compile(r"^(inputs:[ \t]*\[)([^\]\n]*)(\][ \t]*(?:#[^\n]*)?)$", re.M)
-_BLOCK_INPUTS = re.compile(r"^inputs:[ \t]*(?:#[^\n]*)?\n((?:[ \t]+-[^\n]*\n?)+)", re.M)
+_FLOW_INPUTS = re.compile(r"^(inputs:[ \t]*\[)([^\]\n]*)(\][ \t]*(?:#[^\r\n]*)?)(?=\r?$)", re.M)
+_BLOCK_INPUTS = re.compile(r"^inputs:[ \t]*(?:#[^\n]*)?\r?\n((?:[ \t]+-[^\n]*\n?)+)", re.M)
 
 
 def with_input(text: str, kind: str) -> str:
@@ -283,6 +287,37 @@ def with_input(text: str, kind: str) -> str:
         added += f"{indent}- {kind}\n"
         return text[:block.start(1)] + added + text[block.end(1):]
     raise ValueError(f"the inputs of {DEFINITION_FILE} are not a list this can add to")
+
+
+#: one ``- input: <kind>`` trigger line (the kind plain or quoted, a comment after it,
+#: LF or CRLF); the kind must end where the value ends
+_INPUT_TRIGGER = r"^[ \t]+-[ \t]*input:[ \t]*(['\"]?){kind}\1[ \t]*(?:#[^\r\n]*)?\r?(?:\n|\Z)"
+#: one ``- <kind>`` line of a block list
+_INPUT_ITEM = r"^[ \t]+-[ \t]*(['\"]?){kind}\1[ \t]*(?:#[^\r\n]*)?\r?(?:\n|\Z)"
+
+
+def without_input(text: str, kind: str) -> str:
+    """*text* (a ``bot.yaml``) with *kind* taken out of its ``inputs`` list and every
+    ``- input: <kind>`` trigger line removed, everything else as it was. Raises ValueError
+    when *kind* is not in the list or the list is in a shape this cannot edit on its own
+    (the caller checks the result by loading it: ``store.remove_input``)."""
+    word = re.escape(kind)
+    flow = _FLOW_INPUTS.search(text)
+    if flow:
+        items = [x.strip() for x in flow.group(2).split(",") if x.strip()]
+        if kind not in [x.strip("'\"") for x in items]:
+            raise ValueError(f"{kind} is not one of the inputs of {DEFINITION_FILE}")
+        kept = ", ".join(x for x in items if x.strip("'\"") != kind)
+        text = text[:flow.start()] + flow.group(1) + kept + flow.group(3) + text[flow.end():]
+    else:
+        block = _BLOCK_INPUTS.search(text)
+        line = re.compile(_INPUT_ITEM.format(kind=word), re.M)
+        found = line.search(block.group(1)) if block else None
+        if not found:
+            raise ValueError(f"the inputs of {DEFINITION_FILE} are not a list this can take {kind} out of")
+        start = block.start(1) + found.start()
+        text = text[:start] + text[block.start(1) + found.end():]
+    return re.sub(_INPUT_TRIGGER.format(kind=word), "", text, flags=re.M)
 
 
 def list_bots(workspace: Path) -> list[str]:
