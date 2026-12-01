@@ -451,6 +451,17 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
     if spec["execution"]["how"] == "native":
         lines.append("How: do the task in this session; no pipeline run. It was decided when the "
                      "task was dispatched; do not create one.")
+        if spec["returns"] == "commits":
+            # native is a reviewed way to run, not only an unreviewed one (AGENT R2): a
+            # change that is settled but has risk goes out native instead of re-deriving
+            # its design in a full run, because this line has the Hive review it
+            lines.append("Review: after your tests pass and before you commit, review the change "
+                         "through s_expert-review with the experts its table names for this diff "
+                         "(correctness at least, for any change to code; a docs-only change needs "
+                         "none), at most two rounds. Verify each finding against the source and fix "
+                         "by cause; a finding still open after the second round does not stop the "
+                         "commit. Say in your final reply who reviewed, what they found, what you "
+                         "fixed and what is still open, so whoever dispatched the task judges it.")
     elif run_id:
         lines.append(f"How: this session's pipeline run `{run_id}` (profile `{spec['profile']}`, "
                      "s_autonomous-pipeline) was created when the session started. Begin with "

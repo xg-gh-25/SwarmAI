@@ -159,10 +159,20 @@ numbered text options ("reply with a number"). Only this question.
    | a question, an investigation, a report or design that is not a file in a repo, with every input in the task | `native` |
    | building, releasing, operating, reading CI | `native` |
    | a change to a repo (code, or a document in the repo) with no risk | `native` |
-   | a change with risk (several modules, a public interface or data shape, a migration, security): a defect with a reproduction | `pipeline:bugfix` |
-   | the same, a bounded feature | `pipeline:full` |
-   | the same, a known pattern | `pipeline:trivial` |
-   | the same, the person's words are the whole spec and read only one way | `pipeline:direct` |
+   | a change whose approach is settled (a design or fixing spec that was reviewed or that the person accepted, in the repo or in the task), with risk only from its size: several modules, callers, a public interface | `native` (the task text has the Hive review it with s_expert-review before it commits) |
+   | the same settled change, touching security, a migration, persisted data or a landing rule | `pipeline:direct` (BUILD, REVIEW, TEST in an isolated run; the task's words point to the design and are the requirement) |
+   | a change with risk whose approach is not settled yet, of a known pattern | `pipeline:trivial` |
+   | the same, a defect with a reproduction whose cause is not yet known | `pipeline:bugfix` |
+   | the same, a bounded feature that still needs its requirements and design worked out | `pipeline:full` |
+
+   Two questions decide it, in this order: **is the approach settled?** and **what does
+   the risk need?** The pipeline's front stages (EVALUATE, THINK, PLAN) work out the
+   requirements and the design; for a design you already settled they only re-derive
+   it, which makes the run longer and adds nothing. Touching several modules
+   is not on its own a reason for a profile: native work is reviewed too. `full` is for
+   work whose requirements or design are not decided yet, not the default for anything
+   large. Say in `--why` which question decided it ("settled in the design; size only:
+   native, reviewed").
 
    Then what comes back, `--returns`: `commits` when the deliverable is a change in a
    repository (code or a document there; the repositories are writable on their own

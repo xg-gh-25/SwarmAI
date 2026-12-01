@@ -249,6 +249,20 @@ def test_admission_names_each_rule(ws):
 
 # ── ⑥ the project section ────────────────────────────────────────────────────
 
+def test_a_native_code_change_is_reviewed_before_it_commits(ws):
+    """A native task that comes back as commits is reviewed on the Hive with the experts it
+    needs (s_expert-review), so native is a reviewed way to run, not only an unreviewed one;
+    a native answer or document has nothing to review, and a pipeline run reviews in its
+    own REVIEW stage."""
+    _brain(ws)
+    code = ts.segment(_build(ws, "Lib", "x", "the signer test passes"))
+    assert "s_expert-review" in code and "before you commit" in code
+    answer = ts.segment(_build(ws, "Lib", "why", "an answer", mode="research", returns="answer"))
+    assert "s_expert-review" not in answer
+    piped = ts.segment(_build(ws, "Lib", "x", "the signer test passes", execution="pipeline:bugfix"))
+    assert "s_expert-review" not in piped
+
+
 def test_the_project_section_tells_the_hive_how_to_work(ws):
     _brain(ws)
     text = ts.segment(_build(ws, "Lib", "x", "the signer test passes"))
