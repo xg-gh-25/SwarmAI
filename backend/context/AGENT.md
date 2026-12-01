@@ -265,8 +265,9 @@ the full rule + concrete anti-example before writing security-surface code. (SOU
 
 ### Coding Execution Safety
 - **Shell:** one command per line, every quote/bracket closed; multi-line logic → a script
-  file. Never bare recursive `find .` / `grep -r .` (use Glob/Grep, or `-prune` + wall-clock
-  timeout). `bash_syntax_guard` enforces parse-ability.
+  file. Never bare recursive `find .` / `grep -r .`, nor one rooted at `/` or `~` (use
+  Glob/Grep, or `-prune` + wall-clock timeout). `bash_syntax_guard` enforces parse-ability;
+  `disk_scan_guard` refuses a scan of the whole disk or home folder.
 - **Long-running / background:** a hang IS a failure. Run commands in the FOREGROUND;
   background only genuine long-lived services (dev server, `--watch`, `tail -f`), with an
   expected duration + poll + give-up→kill+reroute. A backgrounded command escapes the timeout

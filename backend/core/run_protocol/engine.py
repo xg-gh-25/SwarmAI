@@ -777,6 +777,17 @@ class RunEngine:
                 out[name] = str(path)
         return out
 
+    def _review_orchestrator(self) -> "review.ReviewOrchestrator":
+        """The orchestrator every expert handout is written through: it names, in each
+        prompt, where each repository's code is (CODE LOCATION): the run's worktree, or
+        the main checkout while the worktree does not exist yet (Gate-0 in EVALUATE)."""
+        roots = dict(self.contract.get("repo_roots") or {})
+        worktrees = self.effective_repos()
+        where = {name: worktrees.get(name) or roots.get(name)
+                 for name in self.contract["expected_repos"]}
+        return review.ReviewOrchestrator(self.store, self.run_dir,
+                                         code_roots={k: v for k, v in where.items() if v})
+
     @_one_operation
     def ensure_worktrees(self) -> dict[str, str]:
         if not lifecycle.caps(self.contract["profile"]).lands_code:
@@ -1320,7 +1331,7 @@ class RunEngine:
         prompt_path = (Path(__file__).resolve().parents[2] / "skills" /
                        "s_autonomous-pipeline" / "data" / "gate-prompts" /
                        "gate0-skeptic.md")
-        handout = review.ReviewOrchestrator(self.store, self.run_dir).handout(
+        handout = self._review_orchestrator().handout(
             expert_id="gate0-skeptic", stage="evaluate", round=1,
             attempt=round_number, at=_now(),
             expert_instructions=prompt_path.read_text(encoding="utf-8"),
@@ -1405,7 +1416,7 @@ class RunEngine:
         state = self.projection()
         if state["status"] != "active" or state["stage"] != "review":
             raise EngineError("review-address requires active REVIEW")
-        orchestrator = review.ReviewOrchestrator(self.store, self.run_dir)
+        orchestrator = self._review_orchestrator()
         events = self.store.read_events()
         attempt = sum(1 for event in events if event.get("kind") == "address") + 1
         # one fixing pass per visit, a second only for open HIGHs (design 2026-10-31 §3
@@ -3231,7 +3242,7 @@ class RunEngine:
             # the selection failed: review the source anyway, never fewer checks
             roster.insert(0, {"id": "correctness",
                               "reason": f"review patterns unavailable ({patterns['error']})"})
-        orchestrator = review.ReviewOrchestrator(self.store, self.run_dir)
+        orchestrator = self._review_orchestrator()
         handouts = []
         events = self.store.read_events()
         start = review.visit_start(events)
@@ -3548,7 +3559,7 @@ class RunEngine:
             security=guided["security"] + self._declared_security())}
         picked = set(picked_rows)
         roster = ["correctness"] + sorted((picked & earlier) - {"correctness"})
-        orchestrator = review.ReviewOrchestrator(self.store, self.run_dir)
+        orchestrator = self._review_orchestrator()
         handouts = []
         knowledge = self._expert_knowledge(changed)
         callers = self._callers_block({name: {"root": item["root"],
@@ -3596,7 +3607,7 @@ class RunEngine:
         same review input, headed by the parser's reasons (design 2026-10-31 §3 change
         2). Same code trees, so it is a re-ask of that review, never a new one."""
         events = self.store.read_events()
-        orchestrator = review.ReviewOrchestrator(self.store, self.run_dir)
+        orchestrator = self._review_orchestrator()
         handouts, reviewers = [], []
         for handout in reasks:
             payload = handout["payload"]

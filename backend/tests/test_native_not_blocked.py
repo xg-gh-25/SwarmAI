@@ -38,6 +38,8 @@ GATE_CLASS = {
     # an agent write to a context file read into every prompt is staged for the person
     "governance_file_gate": SAFETY,
     "background_command_guard": SESSION, "image_read_dedup_guard": SESSION,
+    # a recursive scan of the whole disk or a home folder: minutes, and macOS privacy prompts
+    "disk_scan_guard": SESSION,
     "run_owner_gate": RUN, "run_owner_gate_approved": RUN, "run_amend_gate": RUN,
     "active_run_commit_gate": RUN, "session_link_gate": RUN, "audit_marker_write_gate": RUN,
     "expert_type_gate": RUN, "expert_budget_gate": RUN, "worktree_write_gate": RUN,

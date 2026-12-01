@@ -44,9 +44,13 @@ One sub-agent per expert, in parallel, with the Agent tool:
   first line is `EXPERT-ID: <id>`.
 - Name the expert's prompt file by its absolute path: this skill's base directory joined
   with the relative path in CATALOG.md.
-- Give the expert what it needs and nothing it does not: the repository root, the changed
+- Give the expert what it needs and nothing it does not: the repository root (the
+  absolute path of the checkout under review, on its own `Repository:` line, with the
+  sentence "Read code only here; never search the filesystem for it."), the changed
   files (or the exact `git diff` command), what the change is for, and anything in
-  `.swarmai/review.md`. Ask for findings with severity (CRITICAL / HIGH / MEDIUM / LOW),
+  `.swarmai/review.md`. An expert that is not told where the code is searches the whole
+  disk for it, which takes minutes and makes macOS ask the person for their Photos and
+  other apps' data. Ask for findings with severity (CRITICAL / HIGH / MEDIUM / LOW),
   file:line, the failure it causes, and a fix.
 - Before writing the prompts, run once:
   `"$SWARM_BACKEND_BIN" py -m core.code_intel.changed --repo <the checkout under review> [--base <ref>]`
@@ -86,7 +90,8 @@ Example prompt:
 ```
 EXPERT-ID: correctness
 Prompt file: <skill base dir>/../../experts/code/correctness.md
-Repository: /path/to/repo   Diff: git -C /path/to/repo diff HEAD -- src/a.py src/b.py
+Repository: /path/to/repo   (Read code only here; never search the filesystem for it.)
+Diff: git -C /path/to/repo diff HEAD -- src/a.py src/b.py
 Goal of the change: <one sentence>
 <the output of core.code_intel.changed, as it is>
 Report findings as: SEVERITY | file:line | what breaks | fix. Native review, no pipeline run.

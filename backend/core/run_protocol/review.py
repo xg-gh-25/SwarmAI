@@ -456,6 +456,11 @@ def review_input_of(prompt: Any, expert_id: str, instructions: str, *,
     if len(lines) < 3 or lines[0] != f"EXPERT-ID: {expert_id}":
         return None
     rest = lines[2] if lines[1].startswith("PIPELINE-HANDOUT") else prompt.split("\n", 1)[1]
+    if rest.startswith("\n" + CODE_LOCATION_HEAD):
+        # build_prompt's location block (no blank line inside): it is rebuilt from the
+        # run's roots on every handout, never carried in the review input
+        end = rest.find("\n\n", 1)
+        rest = rest[end + 1:] if end >= 0 else ""
     head = f"\n{instructions.strip()}\n\n"
     tail = f"\n\n{OUTPUT_CONTRACT}\n"
     if rest.endswith(tail):
@@ -463,13 +468,42 @@ def review_input_of(prompt: Any, expert_id: str, instructions: str, *,
     return rest[len(head):] if rest.startswith(head) else rest.strip()
 
 
+CODE_LOCATION_HEAD = "CODE LOCATION"
+
+
+def code_location_block(roots: Mapping[str, str] | None,
+                        trees: Mapping[str, Any] | None) -> str:
+    """Where the code under review is: one line per repository, its run worktree (or
+    its main checkout while the worktree does not exist yet, at Gate-0) and the code
+    tree reviewed. "" without roots. No blank line inside: review_input_of finds the
+    block's end by the first one."""
+    if not roots:
+        return ""
+    lines = [f"{CODE_LOCATION_HEAD}: the code of this review is here, one directory per "
+             "repository (the run's worktree; its main checkout while no worktree exists). "
+             "Read code only there (Read, Grep, git -C <dir>); never search the filesystem "
+             "for it: no find, grep -r, rg, ls -R or du from /, ~ or a home folder."]
+    for name in sorted(roots):
+        path = " ".join(str(roots[name]).split("\n"))
+        tree = (trees or {}).get(name)
+        line = f"- {' '.join(str(name).split())}: {path}"
+        if isinstance(tree, str) and tree:
+            line += (f" (code tree {tree}: `git -C {path} show {tree}:<file>` reads a file "
+                     "exactly as reviewed)")
+        lines.append(line)
+    return "\n".join(line for line in lines if line.strip())
+
+
 def build_prompt(expert_id: str, instructions: str, review_input: str,
-                 binding: str = "") -> str:
+                 binding: str = "", location: str = "") -> str:
     """The exact text a handout gives an expert (one definition: handout and reuse).
     *binding*: the ``PIPELINE-HANDOUT`` line (hook_bridge.handout_line), second, so a
-    transcript's head always carries it."""
+    transcript's head always carries it. *location*: the CODE LOCATION block
+    (code_location_block), first after the header lines, so every expert reads where the
+    code is before anything else."""
     head = f"EXPERT-ID: {expert_id}\n" + (f"{binding}\n" if binding else "")
-    return (f"{head}\n{instructions.strip()}\n\n{review_input.strip()}"
+    where = f"{location.strip()}\n\n" if location.strip() else ""
+    return (f"{head}\n{where}{instructions.strip()}\n\n{review_input.strip()}"
             f"\n\n{OUTPUT_CONTRACT}\n")
 
 
@@ -666,10 +700,14 @@ def high_risk_notice(reason: str) -> str:
 class ReviewOrchestrator:
     """Deterministic REVIEW coordinator over one run's ``AuditStore``."""
 
-    def __init__(self, store: AuditStore, run_dir: str | Path):
+    def __init__(self, store: AuditStore, run_dir: str | Path,
+                 code_roots: Mapping[str, str] | None = None):
         self.store = store
         self.run_dir = Path(run_dir)
         self.missing_blobs: list[str] = []
+        # repo -> the directory its code is in (RunEngine._review_orchestrator): every
+        # handout's prompt names it (CODE LOCATION)
+        self.code_roots = dict(code_roots or {})
 
     @staticmethod
     def _atomic(path: Path, data: str) -> None:
@@ -738,7 +776,8 @@ class ReviewOrchestrator:
         # hook can bind the expert's answer to this handout, no session memory needed
         nonce = secrets.token_hex(16)
         prompt = build_prompt(expert_id, expert_instructions, review_input,
-                              binding=hook_bridge.handout_line(self.store.paths.run_id, nonce))
+                              binding=hook_bridge.handout_line(self.store.paths.run_id, nonce),
+                              location=code_location_block(self.code_roots, code_trees))
         prompt_errors = lint_prompt(prompt, expert_id=expert_id, round=round)
         if prompt_errors:
             raise ReviewError(f"review prompt contract drift: {prompt_errors}")

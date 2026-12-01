@@ -414,6 +414,19 @@ async def build_hooks(
         "background_command_guard", matcher="Bash",
     )
 
+    # ── PreToolUse: disk-scan guard (Bash-scoped) ──
+    # Deny a recursive find / grep -r / rg / ag / ls -R / du / tree started at /, ~,
+    # $HOME, /Users, /Users/<name>, /home, /home/<name>, /Volumes or /System/Volumes/Data
+    # (or <root>/*): it walks every folder for minutes, and on macOS makes the system ask
+    # the person for Photos, Music and other apps' data in the backend's name. Deeper
+    # paths and find -maxdepth 1 pass. Fail-open; SWARM_GATE_FORCE=disk_scan_guard lets
+    # it through.
+    from core.disk_scan_guard import disk_scan_guard
+    registry.register(
+        "PreToolUse", disk_scan_guard,
+        "disk_scan_guard", matcher="Bash",
+    )
+
     # ── PreToolUse: audit-marker write gate (file tools) ──
     # ALWAYS: DENY a Write/Edit/MultiEdit/NotebookEdit whose resolved path is in
     # state/pipeline_agent_audit. It holds the review markers and every pipeline run's

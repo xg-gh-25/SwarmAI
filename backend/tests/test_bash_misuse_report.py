@@ -130,6 +130,7 @@ def test_every_gate_pattern_matches_a_real_deny_text():
         "active_run_commit_gate": "git commit → DENY: this commit touches file(s) owned",
         "bash_syntax_guard": "has a SYNTAX ERROR",
         "background_command_guard": "Background execution is disabled for this command",
+        "disk_scan_guard": "walks every folder on the disk or in the",
         "dangerous_command_gate": "[rule: ",
         "expert_budget_gate": "Tool budget used (",
     }
