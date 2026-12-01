@@ -28,7 +28,10 @@ producing agent's declaration; this module only checks facts and routes:
   summaries, the only part of TIMELINE the prompt carries, are drawn from the month
   sections;
 - its declared relations (relations_v2.resolve: id and first line name one entry) and
-  overrides (overrides.check);
+  overrides (overrides.check). A unit resting on the person's words that is the same as an
+  entry resting on less raises that entry to ``user`` when user_check grounds the entry's
+  own text in the messages the unit cites (``basis_rejudge.raise_restated``; design
+  2026-12-02-person-words-provenance G2): it is reinforced, never replaced;
 - an exact restatement of a withdrawn entry, an event already recorded (by its key, or
   declared ``same`` as it, or ``adds`` to it when it retires nothing: a later step of
   the same work);
@@ -87,25 +90,37 @@ POLICY_STORES = frozenset({"DDD"})
 
 def _user_texts(unit: SourceUnit, row: Any) -> list[str]:
     """The user-written text of every user message *unit* cites (the session's own,
-    user-trust inputs), and for S1 the message its envelope names."""
+    user-trust inputs), and for S1 the message its envelope names; none when they cannot
+    be read (``read_user_texts``)."""
+    return read_user_texts(unit, row) or []
+
+
+def read_user_texts(unit: SourceUnit, row: Any) -> list[str] | None:
+    """``_user_texts``, or None when the unit cites messages and the session store cannot
+    be read (no file, a database error): a caller that records the answer for good
+    (basis_rejudge) tells "could not read" from "not there"."""
     import sqlite3
     from core import session_inputs
     ids = [a[len("event:"):] for a in unit.evidence if a.startswith("event:")]
     envelope = _json(_get(row, "envelope"), {})
     if str(_get(row, "source_v2", "")) == "S1":
         ids += [str(e) for e in envelope.get("source_event_ids") or envelope.get("event_ids") or []]
-    texts: list[str] = []
+    if not ids:
+        return []
     path = session_inputs._db_path()
-    if ids and path.exists():
-        marks = ",".join("?" * len(ids))
-        try:
-            with sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True, timeout=1.0) as conn:
-                found = [r[0] for r in conn.execute(
-                    f"SELECT event_id FROM session_inputs WHERE event_id IN ({marks}) "
-                    "AND kind='user_message' AND trust='user'", ids)]
-        except sqlite3.Error:
-            found = []
-        texts += [session_inputs.user_authored_text(event_id) or "" for event_id in found]
+    if not path.exists():
+        return None
+    marks = ",".join("?" * len(ids))
+    try:
+        with sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True, timeout=1.0) as conn:
+            found = [r[0] for r in conn.execute(
+                f"SELECT event_id FROM session_inputs WHERE event_id IN ({marks}) "
+                "AND kind='user_message' AND trust='user'", ids)]
+        # each text read back strictly: a store that cannot be read is no "not there"
+        texts = [session_inputs.user_authored_text(event_id, strict=True) or ""
+                 for event_id in found]
+    except (OSError, sqlite3.Error):
+        return None
     # only text read back (hash-checked) from session_inputs counts: nothing a payload or
     # an envelope carries is the user's words
     return [t for t in texts if t.strip()]
@@ -154,14 +169,17 @@ class Facts:
         return "measured" if self.measured else "inferred"
 
 
-def _facts(unit: SourceUnit, row: Any, resolved: Any) -> Facts:
+def _facts(unit: SourceUnit, row: Any, resolved: Any, texts: list[str] | None = None) -> Facts:
     """The facts of *unit*'s evidence. A ``user_quote`` found verbatim in a cited user
     message is the user's words whatever else the unit cites: a session review cites the
     tool output of the work beside the person's correction. What that admits is
-    ``_admitted``'s, after user_check (``confirmed``)."""
+    ``_admitted``'s, after user_check (``confirmed``). *texts*: the cited messages, when
+    the caller read them already."""
     cited = bool(getattr(resolved, "cited_external", True))
     quote = getattr(unit, "user_quote", None)
-    words = bool(quote) and _quote_found(quote, _user_texts(unit, row))
+    if texts is None:
+        texts = _user_texts(unit, row)
+    words = bool(quote) and _quote_found(quote, texts)
     return Facts(user_words=words,
                  measured=not cited and getattr(resolved, "strength", "") == "measured",
                  cited_external=cited,
@@ -1001,6 +1019,12 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     if "same" in declared_rel:
         # what was declared is kept on every outcome: a correction said again (same as the
         # earlier one) is exactly the repeat the repeat rate counts (queries.corrections)
+        if isinstance(unit, CognitionUnit) and facts.basis == "user":
+            # the person's words restating an entry that rests on less: the isolated check
+            # is asked about that entry's own text, and the entry rests on the person when
+            # it holds (design 2026-12-02-person-words-provenance G2); nothing is replaced
+            from . import basis_rejudge
+            basis_rejudge.raise_restated(declared_rel["same"], unit, row, unit_id)
         if isinstance(unit, CognitionUnit):
             support = reinforce_or_reject(declared_rel["same"].anchor, resolved, source_unit_id=unit_id)
             if support.reinforced:

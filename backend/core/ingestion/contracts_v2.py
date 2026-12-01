@@ -99,9 +99,10 @@ SCOPE_RULE = ('one of "user", "agent", "world", or "project:<project name>". "ag
               'broad lessons). Knowledge that matters only when one tool, library, API or '
               'subject comes up, however reliable, is "project:<that project or subject>"')
 TOPIC_RULE = ('for scope=project:X only, which project document it belongs in: "decision" (a '
-              'project decision), "product" (what the product is for, its users, non-goals), '
-              '"architecture" (how it is built, conventions, runtime traps), "lesson" (what '
-              'worked or failed while building it)')
+              'project decision), "product" (what the product is for, its users, non-goals; '
+              'a defect, a bug or something that went wrong while building it is a lesson, '
+              'never product), "architecture" (how it is built, conventions, runtime traps), '
+              '"lesson" (what worked or failed while building it)')
 SKILL_RULE = ('the skill this unit is about, when it is about how one skill behaved: its '
               'folder name as invoked (e.g. "s_pdf"); empty otherwise. A correction that names '
               'a skill counts against that skill\'s success (skill health)')

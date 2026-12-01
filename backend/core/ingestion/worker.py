@@ -1015,6 +1015,8 @@ class WorkerHandle:
         self.owner = owner
         self.worker = IngestionWorker(owner, workspace_root)
         self.run_executor = RunLaneExecutor(owner, workspace_root)
+        from .basis_rejudge import RejudgePass
+        self._rejudge = RejudgePass(workspace_root)
         self.s2_executor = S2JobExecutor()
         self._thread = threading.Thread(target=self._run, name="cdf-ingestion", daemon=True)
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -1068,9 +1070,16 @@ class WorkerHandle:
                 self.s2_executor.stop_and_join(10)
                 raise
             return
-        self.worker.on_ready = self.run_executor.start
+        self.worker.on_ready = self._ready
         self._thread.start()
         self.s2_executor.start()
+
+    def _ready(self) -> None:
+        """Once the scheduler's startup recovery is done: the run lane starts, then the
+        one-time re-judge of old DDD entries' basis (basis_rejudge), on its own thread so
+        that its model calls hold no lane."""
+        self.run_executor.start()
+        self._rejudge.start()
 
 
     def stop_and_join(self, timeout: float = 30) -> None:
@@ -1086,6 +1095,8 @@ class WorkerHandle:
             return
         if self._loop and self._loop.is_running():
             self._loop.call_soon_threadsafe(self.worker.stop)
+        # it records nothing once asked to stop; a model call in flight is not waited for
+        self._rejudge.stop_and_join(min(timeout, 1))
         self.run_executor.stop_and_join(timeout)
         # A running extraction finishes its current model call first; a job it leaves
         # running is put back in the queue by s2_jobs.recover at the next start.

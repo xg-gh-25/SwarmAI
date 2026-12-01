@@ -19,6 +19,10 @@ only if, deterministically:
   and the isolated user check;
 - that entry was written by CDF (it carries a ``cand:`` marker): CDF never retires what a
   person wrote;
+- a target resting on the user's words (a DDD entry recorded ``user`` is one of its Brain's
+  policies) is retired only by a unit resting on them too (``weaker_than_target``), and only
+  after the isolated user check finds those words replace it (``Checked.ask_user``, asked
+  as well for any target of a unit resting on the user's words);
 - the new unit was said after the entry: the latest ``observed_at`` of their evidence
   (an unknown time is compared by the entry's own date, by day). A unit said earlier than
   the entry it would replace is stale itself: it is not written (``older_than_existing``).
@@ -69,9 +73,9 @@ class Checked:
     targets: list[str] = field(default_factory=list)       # CDF anchors to retire
     refused: list[dict] = field(default_factory=list)      # {ref, reason}
     older: bool = False                                     # the unit is older than a target
-    # (anchor, entry text) of every-turn / General Brain targets of a unit resting on the
-    # user's words, or that rest on them: retired only when the isolated user check finds
-    # the user's words replace them (pipeline_v2)
+    # (anchor, entry text) of every-turn, General Brain and project DDD targets of a unit
+    # resting on the user's words, or that rest on them: retired only when the isolated
+    # user check finds the user's words replace them (pipeline_v2)
     ask_user: list[tuple[str, str]] = field(default_factory=list)
 
 
@@ -83,6 +87,18 @@ def _target_basis(conn: sqlite3.Connection, cand: str) -> str:
     except sqlite3.Error:
         row = None
     return str(row[0]) if row and row[0] else "user"
+
+
+def _ddd_target_basis(conn: sqlite3.Connection, cand: str) -> str | None:
+    """The basis a project DDD target was recorded with, as ``policies()`` reads it: no
+    record is no policy (None; an entry written before bases were recorded is not the
+    person's, and an inference may still retire it); a store that cannot be read counts as
+    ``user``: an entry is never retired on a guess about what it rested on."""
+    try:
+        row = conn.execute("SELECT basis FROM unit_basis WHERE unit_id=?", (f"{cand}.unit",)).fetchone()
+    except sqlite3.Error:
+        return "user"
+    return str(row[0]) if row and row[0] else None
 
 
 def _global_refusal(kind: str, entry, *, store: str | None, path: str | None,
@@ -296,10 +312,19 @@ def check(conn: sqlite3.Connection, *, workspace: Path, project: str | None, sou
         if anchor is None:
             out.refused.append({"ref": ref, "reason": "not_found"})
             continue
+        # an entry resting on the person's words is one of its Brain's policies
+        # (core.project_agent_ddd): held like an every-turn target (design
+        # 2026-12-02-person-words-provenance G3)
+        rests_on_user = _ddd_target_basis(conn, cand) == "user"
+        if rests_on_user and basis != "user":
+            out.refused.append({"ref": ref, "reason": "weaker_than_target"})
+            continue
         if not _said_later(conn, out, ref, unit.text, cand, new_said):
             continue
         if anchor not in out.targets:
             out.targets.append(anchor)
+            if rests_on_user or basis == "user":
+                out.ask_user.append((anchor, unit.text))
     return out
 
 

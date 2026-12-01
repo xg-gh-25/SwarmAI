@@ -3,7 +3,7 @@ title: "人的话在 CDF 里有一个一致的依据：旧条目按现行规则�
 created: 2026-12-02
 updated: 2026-12-02
 project: SwarmAI
-status: r2（XG 2026-12-02：「你得系统化的修复 从根上解决 不然你的认知系统会被污染」；r2 按一次零上下文前提审查修订）
+status: r2 已实现（§7 为实现时的修正）（XG 2026-12-02：「你得系统化的修复 从根上解决 不然你的认知系统会被污染」；r2 按一次零上下文前提审查修订）
 related:
   - docs/design/2026-12-01-project-agent-from-ddd.md
 ---
@@ -125,3 +125,36 @@ related:
 |---|---|---|
 | G1–G4 的实现 | Hive，pipeline full | 本设计合入 main |
 | §4 的核对与列给人 | 本机 | 实现合入、build 重启 |
+
+## 7. 实现时与代码核对后的修正（2026-12-02）
+
+实现按 §2 落地（`core/ingestion/basis_rejudge.py`、`pipeline_v2.run_unit_v2` 的 `same` 分支、`overrides.check` 的 local
+分支、`contracts_v2.TOPIC_RULE`）；下面是写代码时与代码核对后写明或改正的地方，没有新增机制。
+
+- **"967b4395f 之前写入"的判据**：单元的判定记录（`ingestion_units.decision` 的 `version_vector`）里没有 `user_check`
+  结论，且重判表里没有它的行。967b4395f 之后，带已核实原话的 DDD 单元一律被问并记下结论；从每轮注入文件被拒后改道进 DDD
+  的单元也带着那次"否"，正是"已有检查结论"，不再问。之后写入、原话没在消息里原文找到的单元同样没有结论；按同一规则重判，
+  结果不变，也不调用模型。
+- **重判表**：`basis_rejudge`（单元、`rejudge` / `restated`、之前与之后的依据、原因、`by_unit`、`CHECK_VERSION`、时间），
+  由 `basis_rejudge` 模块按 `CREATE TABLE IF NOT EXISTS` 建（与 `cognition_level`、`health` 自有的表同样做法），不升 schema
+  版本。写入与 `unit_basis` 的改动在一个事务里，并先确认依据仍是问之前读到的那个（判定线程可能同时按 G2 抬高它），变了就
+  不写。
+- **没回答的检查不算问过**：`user_check` 的调用失败（`Verdict.reason` 为 "check failed: …"：模型不可达、超时），或者
+  会话库读不了（`pipeline_v2.read_user_texts` 返回 None：没有文件、数据库出错，和"消息不在"区分开）时什么都不记、依据不动；连续 `MAX_FAILED_IN_A_ROW`（3）次就停，下次启动再问。实时路径上失败对一个新单元记为"否"；一次性重判里
+  启动时一次断网会把所有政策永久降成推断。"每单元最多问一次"指得到回答的一次。
+- **无从核对时记什么**：没有候选记录 → `inferred`；候选的 payload 已不合现行结构 → 信封说引用外部内容则 `external`，否则
+  `inferred`；原话不在引用的人的消息里（只引用 `doc:`、消息已过保留期）→ 它的证据给出的依据（`Facts.basis`）。都不是 user。
+- **检查读的文字**：条目当前文字去掉注释（cand 标记、source 行）后的一行，不截断；超过 `user_check.MAX_CLAIM_CHARS` 的
+  条目不送检查（实时路径同样拒读这么长的内容），记为 `claim_too_long`，不是 user。不截取开头去问：抬高依据时，没被读到的
+  后半段也会成为"人的话"。
+- **只改 `unit_basis`**：baseline 清单里登记的信任在该文件下一次写入时按 `unit_basis` 重读（`writer._manifest_entry`），
+  与 untrusted fence 迁移只写库行的做法相同；`policies()` 与覆盖检查直接读 `unit_basis`。
+- **在哪跑**：`worker.WorkerHandle._ready`（`on_ready`）先启动 run 车道，再在自己的线程上启动 `RejudgePass`；停止时不再写入，
+  不等在途的模型调用。worker Hive（只抽取）不跑。
+- **G2 的范围**：单元是 cognition、依据为 user（`Facts.basis`），`same` 目标是项目四个主文件里的 CDF 条目（有 cand 标记）
+  且依据不是 user。每轮注入文件与 General Brain 的条目不在这里抬高：它们的依据由各自的准入门槛决定（STEERING / USER / TOOLS
+  要 `says`），而政策只出自四个主文件。
+  用 `grounds` 问目标去掉注释后的当前文字，配单元自己引用的人的消息；不成立只记日志，不写重判表。
+- **G3 对"没有依据记录"的读法与每轮注入文件不同**：每轮注入文件把没有记录当 user（`_target_basis`）。DDD 目标按 `policies()`
+  的读法：没有记录就不是政策，推断仍可覆盖它；查询出错才当 user。否则 unit_basis 出现之前写入的每条 DDD 条目都会挡住推断的
+  覆盖，而它们不是政策。

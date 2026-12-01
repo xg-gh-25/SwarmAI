@@ -341,10 +341,15 @@ def record_user_input_parts(
     return tuple(event_ids)
 
 
-def user_authored_text(event_id: str, session_id: str | None = None) -> str | None:
+def user_authored_text(event_id: str, session_id: str | None = None, *,
+                       strict: bool = False) -> str | None:
     """Read and hash-check the original authored text for one user-message event; with
-    *session_id*, only when the event belongs to that session."""
+    *session_id*, only when the event belongs to that session. None when there is no such
+    text; *strict*: a store that cannot be read raises (OSError / sqlite3.Error) instead,
+    for a caller that must tell "could not read" from "not there"."""
     if not _db_path().exists():
+        if strict:
+            raise FileNotFoundError(_db_path())
         return None
     try:
         uri = f"file:{_db_path().resolve()}?mode=ro"
@@ -364,7 +369,11 @@ def user_authored_text(event_id: str, session_id: str | None = None) -> str | No
         authored, _external = _split_user_input_parts(None, row[0])
         digest = hashlib.sha256(authored.encode("utf-8", errors="surrogatepass")).hexdigest()
         return authored if digest == event[2] else None
-    except (OSError, sqlite3.Error, TypeError, ValueError):
+    except (OSError, sqlite3.Error):
+        if strict:
+            raise
+        return None
+    except (TypeError, ValueError):
         return None
 
 
