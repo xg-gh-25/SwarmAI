@@ -556,6 +556,54 @@ def test_an_old_ship_change_hold_on_a_landing_already_on_origin_is_released(repo
     assert _landing(repo, tip)["hold"] is None and _landing(repo, tip)["state"] != "held"
 
 
+def test_a_scan_hold_on_a_landing_pushed_by_hand_is_released(repo):
+    """A landing pushed outside SHIP while a scan held it: the scan can never run on it
+    again (it is below origin), so the hold goes once origin holds it, and the landing
+    reads as pushed, not held forever."""
+    _grant(repo)
+    tip = _land(repo, "pushed-by-hand")
+    ship_ledger.refresh(repo, "main")
+    ship_ledger.hold(repo, _landing(repo, tip)["id"], "an exposure scan could not run",
+                     by="scan", facts={"logs": [], "not_run": []})
+    _g(repo, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "main")
+    ship_ledger.refresh(repo, "main")
+    lg = _landing(repo, tip)
+    assert lg["on_remote"] and lg["hold"] is None and lg["state"] == "pushed"
+
+
+def test_a_scan_hold_an_older_daemon_kept_on_a_pushed_landing_is_released(repo):
+    """An older daemon marked the landing on origin and kept its scan hold: the next
+    refresh drops it."""
+    import json as _json
+    _grant(repo)
+    tip = _land(repo, "kept")
+    _g(repo, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "main")
+    ship_ledger.refresh(repo, "main")
+    assert _landing(repo, tip)["on_remote"]
+    path = ship_ledger.ledger_path(repo)
+    led = _json.loads(path.read_text())
+    lg = next(x for x in led["landings"] if x["new"] == tip)
+    lg["hold"] = {"why": "scan", "at": 1, "from": "landed", "by": "scan", "session": None,
+                  "facts": {"logs": []}}
+    lg["state"] = "held"
+    path.write_text(_json.dumps(led))
+    ship_ledger.refresh(repo, "main")
+    lg = _landing(repo, tip)
+    assert lg["hold"] is None and lg["state"] == "pushed"
+
+
+def test_an_owner_hold_stays_when_the_landing_reaches_origin(repo):
+    """An owner's hold is the owner's to release, wherever the landing went."""
+    _grant(repo)
+    tip = _land(repo, "owner-held")
+    ship_ledger.refresh(repo, "main")
+    ship_ledger.hold(repo, _landing(repo, tip)["id"], "wait for me", by="owner", session="owner-session")
+    _g(repo, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "main")
+    ship_ledger.refresh(repo, "main")
+    lg = _landing(repo, tip)
+    assert lg["on_remote"] and lg["hold"]["by"] == "owner"
+
+
 # ── the settle window and ship now ──────────────────────────────────────────
 
 def test_a_fresh_landing_settles_and_ship_now_ships_its_callers_own(repo):

@@ -524,6 +524,20 @@ def _new_record(lg: Landing) -> Landing:
             "counts": {k: 0 for k in COUNT_KINDS}, "hold": None, "history": []}
 
 
+def _reached_origin(lg: dict, why: str) -> None:
+    """*lg* is on origin now. A scan hold on it is dropped: the scan checks what SHIP is
+    about to push, and a landing origin already holds (pushed outside SHIP, by the person
+    or an older daemon's way out of a hold) is never scanned again, so the hold could only
+    stay forever. An owner's hold stays the owner's to release."""
+    lg["on_remote"] = True
+    held = lg.get("hold") or {}
+    if lg.get("state") == "held" and held.get("by") == "scan":
+        lg["hold"] = None
+        _set(lg, "pushed", f"{why}: the scan hold is moot once origin holds it")
+    elif lg.get("state") == "landed":
+        _set(lg, "pushed", why)
+
+
 def _set(lg: dict, state: str, why: Optional[str]) -> None:
     lg["state"] = state
     lg["why"] = why
@@ -631,10 +645,14 @@ def _merge(real: Path, branch: str, fresh: "list[Landing]", last, tip: Optional[
                 _set(lg, back if back in STATES and back != "held" else "landed",
                      "hold released: its kind is no longer raised")
         for lg in led["landings"]:
-            if lg.get("branch") == branch and lg["new"] in on_remote and not lg.get("on_remote"):
-                lg["on_remote"] = True
-                if lg.get("state") == "landed":
-                    _set(lg, "pushed", f"refs/remotes/origin/{branch} contains it")
+            if lg.get("branch") != branch:
+                continue
+            if lg["new"] in on_remote and not lg.get("on_remote"):
+                _reached_origin(lg, f"refs/remotes/origin/{branch} contains it")
+            elif (lg.get("on_remote") and lg.get("state") == "held"
+                    and (lg.get("hold") or {}).get("by") == "scan"):
+                # marked on origin by an older daemon that kept the scan hold
+                _reached_origin(lg, f"refs/remotes/origin/{branch} contains it")
     state["recheck"] = False
     return led
 
@@ -669,9 +687,7 @@ def record_push(repo: "str | Path", sha: str, at: Any, branch: Optional[str] = N
                 continue
             if entry not in lg.setdefault("pushes", []):
                 lg["pushes"].append(entry)
-            lg["on_remote"] = True
-            if lg.get("state") == "landed":
-                _set(lg, "pushed", f"pushed in {sha[:12]}")
+            _reached_origin(lg, f"pushed in {sha[:12]}")
         return led
 
 
