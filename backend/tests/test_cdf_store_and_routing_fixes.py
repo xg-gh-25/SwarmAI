@@ -161,3 +161,29 @@ def test_a_subject_whose_document_is_gone_is_no_longer_offered(tmp_path, monkeyp
                                       "- **x** y <!-- cand:cand-a.unit -->\n", encoding="utf-8")
     monkeypatch.setattr(queries, "connect_ro", lambda: conn)
     assert queries.read_general_subjects(tmp_path) == ["Acme Plan"]
+
+
+def test_a_migration_leaves_one_backup_and_drops_the_older_migration_backups(tmp_path, monkeypatch):
+    """Each schema migration used to add one more full copy of the store next to it and
+    none was ever removed. After a migration succeeds on its checked backup, the backups
+    of earlier migrations go (with their -wal/-shm files); a backup of any other name is
+    not the migration's and stays."""
+    monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
+    from core.ingestion.store import connect_rw, ingestion_db_path
+    conn = connect_rw()
+    conn.execute("PRAGMA user_version=10")
+    conn.commit()
+    conn.close()
+    store = Path(ingestion_db_path())
+    older = store.with_name(f"{store.name}.pre-v11-from-v9-20260101T000000000000Z.bak")
+    for f in (older, older.with_name(older.name + "-wal"), older.with_name(older.name + "-shm")):
+        f.write_bytes(b"old")
+    other = store.with_name(f"{store.name}.gb-move-20261031T095916Z.bak")
+    other.write_bytes(b"made by hand")
+
+    connect_rw().close()
+
+    left = sorted(p.name for p in store.parent.glob(f"{store.name}.pre-v*.bak"))
+    assert len(left) == 1 and left[0].startswith(f"{store.name}.pre-v11-from-v10-"), left
+    assert not any(store.parent.glob(f"{older.name}*"))          # its -wal/-shm went too
+    assert other.read_bytes() == b"made by hand"

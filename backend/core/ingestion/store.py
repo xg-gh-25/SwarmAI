@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +16,8 @@ from config import get_app_data_dir
 
 from .api import DB_FILENAME, PRAGMAS, SCHEMA_DDL, SCHEMA_VERSION
 from .api_v2 import SCHEMA_V2_DDL, SCHEMA_V2_VERSION, UNIT_BASIS_DDL
+
+logger = logging.getLogger(__name__)
 
 
 _USAGE_SCHEMA_DDL = """
@@ -174,6 +177,25 @@ def _backup_before_migration(conn: sqlite3.Connection, path: Path, version: int)
     if not ok:
         raise MigrationBackupFailed(f"backup before migration incomplete: {dest}")
     return dest
+
+
+def _drop_older_migration_backups(path: Path, keep: Path) -> int:
+    """After a migration succeeded on a checked backup *keep*, remove the backups earlier
+    migrations left next to the store (with their ``-wal``/``-shm`` files). The newest
+    backup is always a complete copy taken later than any of them, so each migration
+    leaves one backup instead of one more. Returns the number removed; a file that cannot
+    be removed stays and is logged, it never fails the open."""
+    removed = 0
+    for old in path.parent.glob(f"{path.name}.pre-v*-from-v*-*.bak"):
+        if old == keep:
+            continue
+        for f in (old, old.with_name(old.name + "-wal"), old.with_name(old.name + "-shm")):
+            try:
+                f.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("ingestion store: older migration backup %s not removed: %s", f, exc)
+        removed += not old.exists()
+    return removed
 
 
 _V2_MIGRATION_DDL = """
@@ -355,11 +377,12 @@ def _create(path: Path, busy_timeout_ms: int) -> sqlite3.Connection:
             }
             steps[4] = steps[5] = steps[3]
             if version in steps and SCHEMA_V2_VERSION == 11:
-                _backup_before_migration(conn, path, int(version))
+                backup = _backup_before_migration(conn, path, int(version))
                 conn.executescript(
                     f"BEGIN IMMEDIATE;\n{steps[version]}\n"
                     f"PRAGMA user_version={SCHEMA_V2_VERSION};\nCOMMIT;"
                 )
+                _drop_older_migration_backups(path, backup)
                 if int(version) < 11:
                     # v11 released the settled plans' bytes: give the pages back to the
                     # file system (auto_vacuum is INCREMENTAL; the rows run the vacuum)
