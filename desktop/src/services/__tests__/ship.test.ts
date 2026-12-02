@@ -4,8 +4,8 @@
  * Questions these tests answer:
  *  - caller key: do the two status reads (which answer only the person or an agent) carry
  *    the person's caller key, while every other GET still carries none?
- *  - do the three person-only writes send the contract's bodies (grant, ci-command with
- *    null for empty, confirm-settings)?
+ *  - do the two person-only writes send the contract's bodies (grant, ci-command with
+ *    null for empty), and is there no call for confirming push rules?
  *  - is a daemon without part E4 (no ci_command, no scanners) read as "not there", not as
  *    "no command" or "scanners missing"?
  */
@@ -66,13 +66,12 @@ describe('writes', () => {
     expect(await ship.shipService.setGrant('/r', 'auto')).toBe('auto');
     await ship.shipService.setCiCommand('/r', null);
     await ship.shipService.setCiCommand('/r', 'scripts/ci.sh');
-    await ship.shipService.confirmSettings('/r', 'l_1');
     expect(sent.map((s) => [s.method, s.url, s.data, s.key])).toEqual([
       ['put', '/ship/grant', { repo: '/r', ship: 'auto' }, 'k-w'],
       ['put', '/ship/ci-command', { repo: '/r', command: null }, 'k-w'],
       ['put', '/ship/ci-command', { repo: '/r', command: 'scripts/ci.sh' }, 'k-w'],
-      ['post', '/ship/confirm-settings', { repo: '/r', landing: 'l_1' }, 'k-w'],
     ]);
+    expect(Object.keys(ship.shipService).sort()).toEqual(['ciStatus', 'setCiCommand', 'setGrant', 'status']);
   });
 });
 

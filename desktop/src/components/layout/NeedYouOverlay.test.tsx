@@ -38,11 +38,6 @@ vi.mock('../../services/attention', async (orig) => ({
   attentionService: { fetchAttention: (...a: unknown[]) => fetchAttention(...a) },
 }));
 
-const shipStatus = vi.fn();
-vi.mock('../../services/ship', () => ({
-  shipService: { status: (r: string) => shipStatus(r), confirmSettings: vi.fn() },
-}));
-
 import { NeedYouContent } from './NeedYouOverlay';
 import { setOverlayCtxBridge } from './overlayRegistry';
 import { chatService } from '../../services/chat';
@@ -283,29 +278,5 @@ describe('NeedYouOverlay — cards that open a page', () => {
     } finally {
       window.removeEventListener('swarm:open-bot', on);
     }
-  });
-});
-
-describe('NeedYouOverlay — a push-rules change is confirmed in the card', () => {
-  beforeEach(() => { fetchAttention.mockReset(); shipStatus.mockReset(); });
-  const SHIP = { ...ITEM, id: 'ship:ship_settings:l_1', source: 'ship', handler: 'person', since: null,
-    title: "Confirm a change to a repository's push rules", summary: 'swarmai · 0123456789ab',
-    detail: 'this landing changes the push rules', auto: null,
-    dispatch: { message: 'Confirm or refuse the new [ship] settings', context: {
-      kind: 'ship_settings', repo: '/u/code/swarmai', branch: 'main', landing: 'l_1', owner_session: null } } };
-
-  it('the card opens the confirm view in place, never a chat prompt (chat cannot confirm)', async () => {
-    fetchAttention.mockResolvedValue({ items: [SHIP], counts: { blocking: 1, review: 0, person: 1, agent: 0 } });
-    shipStatus.mockResolvedValue({ repo: '/u/code/swarmai', branch: 'main', ship: 'auto', last_pass: null,
-      unshipped: [{ id: 'l_1', owner: null, state: 'held', hold: { why: 'x', by: 'ship_change' }, at: 1, new: '0123456789abcdef', commits: 1 }] });
-    const onDispatch = vi.fn(() => true);
-    render(<NeedYouContent onDispatch={onDispatch} close={() => {}} />, { wrapper: wrap(freshQc()) });
-    const open = await screen.findByTestId('needs-you-ship-confirm');
-    expect(open).toHaveTextContent(en.needYou.openShipConfirm);
-    expect(screen.queryByTestId('needs-you-send')).toBeNull();
-    expect(screen.queryByTestId('needs-you-fill')).toBeNull();
-    fireEvent.click(open);
-    expect(await screen.findByTestId('ship-confirm')).toBeInTheDocument();
-    expect(onDispatch).not.toHaveBeenCalled();
   });
 });

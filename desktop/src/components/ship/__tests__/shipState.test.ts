@@ -117,7 +117,7 @@ describe('shipChip', () => {
 
   it('a later landing ending the pass otherwise does not take shipped back', () => {
     const at = Date.parse(base.landedAt) / 1000;
-    for (const outcome of ['nothing', 'settling', 'held', 'ship_change', 'red', 'scan_failed', 'push_failed']) {
+    for (const outcome of ['nothing', 'settling', 'held', 'red', 'scan_failed', 'push_failed']) {
       const later = status({ ship: 'auto', last_pass: { at: at + 600, outcome, pushed: null, why: null } });
       expect(shipChip({ ...base, ci: ci(repo()), statuses: { '/u/code/SwarmAI': later } })?.kind).toBe('shipped');
     }

@@ -2701,8 +2701,7 @@
       "user_race": "看改动",
       "writer_unknown": "看改动"
     },
-    "notLanded": "没能送进对话：先打开一个对话再试。",
-    "openShipConfirm": "打开查看并确认"
+    "notLanded": "没能送进对话：先打开一个对话再试。"
   },
   "cogLevel": {
     "title": "Swarm 需要你的越来越少吗",
@@ -6560,7 +6559,6 @@
       "pushed": "已推送",
       "held": "已暂停",
       "settling": "等待新落地稳定",
-      "ship_change": "等你确认新的推送规则",
       "red": "已停：CI 是红的",
       "scan_failed": "扫描拦下了推送",
       "push_failed": "推送失败",
@@ -6586,13 +6584,6 @@
       "ci_running": "CI 运行中",
       "shipped": "CI 通过，已发布",
       "ci_red": "CI 失败（负责人在处理）"
-    },
-    "confirm": {
-      "title": "{{name}} 的新推送规则",
-      "openFile": "打开 .swarmai/pipeline.toml",
-      "diff": "查看完整改动：",
-      "button": "确认新规则",
-      "done": "已确认。SHIP 会在下一轮推送它。"
     }
   }
 }

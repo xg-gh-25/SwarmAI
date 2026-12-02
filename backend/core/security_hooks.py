@@ -7164,8 +7164,8 @@ def create_skill_access_checker(
 # ship_gate (PreToolUse: Bash) — design docs/design/2026-12-01-ship-loop.md §5.4
 # ---------------------------------------------------------------------------
 # A repository whose ship grant is ``auto`` (core/ship_policy) is pushed by SHIP only
-# (core/ship_engine): one way of pushing, so a shell push cannot carry a held landing,
-# a failing scan or an unconfirmed [ship] change past the ledger. A session's git push to
+# (core/ship_engine): one way of pushing, so a shell push cannot carry a held landing
+# or a failing scan past the ledger. A session's git push to
 # origin's bound branch of such a repository is DENIED and pointed at `ship now`, which
 # runs one SHIP pass at once. A push to another branch or another remote, a repository
 # whose grant is off (the default) or one bound to no Brain is unchanged. The target is

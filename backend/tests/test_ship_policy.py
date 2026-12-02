@@ -3,8 +3,10 @@ docs/design/2026-12-01-ship-loop.md §5.1, §8 invariants 7 and 8).
 
 Questions answered:
 - is the grant ``off`` with no answer, for a malformed file, an unknown value and on a Hive?
-- is it written only by the person: ``set_grant`` / ``confirm_ship_table`` and the
-  routes refuse an agent, a job, the system and no caller before anything is written?
+- is it written only by the person: ``set_grant`` and the routes refuse an agent, a job,
+  the system and no caller before anything is written?
+- does a file an older daemon wrote, with ``confirmed_ship_tables``, still load, and is
+  the confirmation route gone?
 - is the file on the protected-path list: a control file (so a sandboxed Bash, a job and
   a non-owner channel session are denied it), denied to every chat session's file tools
   (sandbox or not), and denied to a job's daemon writes?
@@ -66,8 +68,6 @@ def test_person_grants_and_withdraws(repo, tmp_path):
 def test_nobody_but_the_person_writes_it(repo, caller):
     with pytest.raises(caller_identity.NotThePerson):
         ship_policy.set_grant(caller, repo, "auto")
-    with pytest.raises(caller_identity.NotThePerson):
-        ship_policy.confirm_ship_table(caller, repo, "a" * 64)
     assert not ship_policy.policy_path().exists()
     with pytest.raises(TypeError):
         ship_policy.set_grant(None, repo, "auto")       # no caller is never the person
@@ -97,12 +97,30 @@ def test_an_unreadable_file_is_set_aside_never_overwritten(repo):
     assert ship_policy.ship_grant(repo) == "auto"
 
 
-def test_confirmed_tables(repo):
-    ship_policy.confirm_ship_table(PERSON, repo, "b" * 64, "l_x")
-    assert ship_policy.confirmed_tables(repo) == {"b" * 64}
-    assert ship_policy.ship_grant(repo) == "off"          # confirming grants nothing
-    with pytest.raises(ship_policy.PolicyError):
-        ship_policy.confirm_ship_table(PERSON, repo, "not-a-digest")
+def test_an_old_file_with_confirmed_ship_tables_loads(repo):
+    """A policy file written while push-rule changes waited for the person's confirmation:
+    the grant and the CI command read as before, the old field is ignored, and the next
+    write by the person keeps the file readable."""
+    path = ship_policy.policy_path()
+    key = ship_ledger.repo_key(repo)
+    path.write_text(json.dumps({"version": 1, "repos": {key: {
+        "ship": "auto", "repo": str(repo), "branch": "main", "at": 1,
+        "confirmed_ship_tables": [{"digest": "b" * 64, "landing": "l_x", "at": 1}],
+        "ci_command": "ci-read --repo widget", "ci_command_at": 1}}}))
+    assert ship_policy.ship_grant(repo) == "auto"
+    assert ship_policy.grants_push(repo, "main") is True
+    assert ship_policy.ci_command(repo) == "ci-read --repo widget"
+    assert not hasattr(ship_policy, "confirmed_tables")
+    assert not hasattr(ship_policy, "confirm_ship_table")
+    ship_policy.set_grant(PERSON, repo, "off", "main")
+    assert ship_policy.ship_grant(repo) == "off"
+    assert not list(path.parent.glob(path.name + ".corrupt-*"))    # read, never set aside
+
+
+def test_the_confirmation_route_is_gone(repo):
+    client, _ = _client(PERSON)
+    r = client.post("/api/ship/confirm-settings", json={"repo": str(repo), "landing": "l_x"})
+    assert r.status_code in (404, 405)
 
 
 # ── the routes ──────────────────────────────────────────────────────────────
@@ -119,8 +137,6 @@ def _client(caller):
 def test_grant_route_is_person_only(repo, caller):
     client, _ = _client(caller)
     r = client.put("/api/ship/grant", json={"repo": str(repo), "ship": "auto"})
-    assert r.status_code == 403
-    r = client.post("/api/ship/confirm-settings", json={"repo": str(repo), "landing": "l_x"})
     assert r.status_code == 403
     assert not ship_policy.policy_path().exists()
 

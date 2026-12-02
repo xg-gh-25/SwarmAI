@@ -20,18 +20,17 @@ a pass applies them (no model decides any of them):
   Outside landings ship with it. A landing younger than ``SETTLE_S`` is not shipped by
   the automatic pass yet, so an owner that holds right after landing is never overtaken
   (``ship now`` ships its caller's own landings at once).
-- **The [ship] guard** (the open HIGH of part B). ``[ship]`` is read at ``origin/<b>``,
-  which delays a change but does not stop it: a landing could set ``ci = "echo pass"``.
-  So a landing whose push rules (``push_rules_digest``: the parsed ``[ship]`` table and
-  the content of the paths it guards: the files its scan commands name, and ``[ship]
-  guarded``, such as the scans' baselines, and the added lines of the range that match a
-  regex of ``[ship] suppressions`` (an inline allowlist that switches a scan off for its
-  line, or the line below it), or that sit right under such a line, each with its path)
-  differ from origin's, and that the person has not confirmed
-  (``ship_policy.confirmed_tables``), is held (``by="ship_change"``) and the prefix stops
-  below it until the person's confirm route adds that digest. A landing can thus neither
-  loosen ``[ship]``, nor rewrite the scanner or its baselines, nor silence it for a line
-  with a suppression the repo declared, without the person.
+- **[ship] is origin's.** ``[ship]`` is read at ``origin/<b>``: which scans a range is
+  checked with, which CI workflows decide and the scan environment are the ones origin
+  already holds, and a landing's change to them takes effect only once that landing is
+  pushed. The files those scans run and read (a scan script kept in the repository, its
+  baselines and allowlists, inline pragmas) are the range's own (Known limits below). A
+  ``[ship] ci`` command is never run (core/ship_policy: the CI reader command is the
+  person's setting). No change to the push rules waits for the person: SHIP's pushes are
+  autonomous, and the grant is the one thing in the push path that is the person's. (A
+  floor that held such a landing, ``by="ship_change"``, until the person confirmed it was
+  removed; a hold an older daemon wrote that way is released by ``ship_ledger.refresh``,
+  which every pass runs before it decides anything.)
 - **Floor 5, stop the line.** While the newest sha on origin's first-parent line with a
   concluded CI record in the ledger is red, a prefix ships only if one of its landings is
   recorded as a fix of that red (``swarm_out ship fixed``, core/ship_ci, which writes
@@ -59,16 +58,16 @@ a pass applies them (no model decides any of them):
   repository's CI activates its venv; ``python`` / ``python3`` must then be found there.
   A ``scan_path`` directory a commit put files in (``_committed``: a landing is in the
   person's working tree once it lands) is not used at all, so a landing never brings its
-  own scanner, nor anything the scan starts from PATH; the guard below also holds such a
-  landing for the person.
+  own scan environment, nor anything the scan starts from PATH.
   Without ``scan_path``, ``python`` / ``python3`` is the backend's own interpreter (on the
   packaged daemon the frozen program's ``py``, which carries only the backend's own
   modules) and any other program comes from PATH. A program that cannot start is a hold of
   its own (``by="scan"``, why ``program missing: <name> (looked for ...)``, facts
   ``missing``): no landing caused it, so the first push tip is held at once, no clone is
   made, nothing is cached and nothing ships until it can start; ``scanners`` is the same
-  check for ``status``. The scan programs are origin's or ones the
-  person confirmed (the guard above), and read the tree as data. **A scan's exit code**
+  check for ``status``. The scan commands are origin's and read the tree as data; a
+  program a command names that is a file of the tree (``python check.py``) is the tip's
+  file (Known limits below). **A scan's exit code**
   follows the convention of grep and diff: ``0`` passes, ``1`` means the scan found
   something, and any other exit code, a timeout or no tree means the scan could not run
   (``_could_not_run``; a scan that cannot scan, such as one handed something it cannot
@@ -87,9 +86,14 @@ a pass applies them (no model decides any of them):
   forged passing result must not skip a scan. Known
   limit of ``scan_path``: the environment is the person's checkout's, which a session on
   this machine can also write to (the gate guards against accidents, not a hostile agent). Known
-  limits: there is no OS sandbox around a scan, so a repo whose scan executes the tree's
-  own code (``make lint``) runs landing code with the daemon's rights, as CI would, unless
-  it lists those files in ``guarded``; and a scan that reads only the tip's tree or the
+  limits: there is no OS sandbox around a scan, so a scan that executes the tree's own
+  code (``make lint``, a scan script kept in the repository) runs the range's version of
+  it with the daemon's rights, as CI would; and a range can loosen its own scan: a landing
+  that rewrites its scan script, adds a fingerprint to the scan's allowlist or baseline, or
+  adds an inline pragma is scanned with that change. Nothing in this module stands against
+  that; what does is the review the landing went through before it landed, CI's scan after
+  the push, and a server-side secret check where the remote has one enabled (GitHub push
+  protection). And a scan that reads only the tip's tree or the
   range's net diff (``{origin}``) does not see a secret added and removed again inside the
   range: a repository checks history with a ``{range}`` scan.
 - **The grant** (``granted``: ``ship_policy.grants_push``) is read before the lock and
@@ -102,17 +106,17 @@ a pass applies them (no model decides any of them):
   ``ship_ledger.record_push``.
 
 Floor 6 (counters, the revert at the budget) is part C's; this module reads nothing of
-it to decide. Holds the engine raised are checked again every pass (a fixed scan or a
-confirmed table releases them); an owner's hold stays until ``ship release``. Every git
+it to decide. Holds the engine raised are checked again every pass (a passing scan
+releases a scan hold); an owner's hold stays until ``ship release``. Every git
 call is bounded (a hang guard only). A pass never raises into the refresh loop: its
 ``LedgerError`` is the loop's to log. What each pass found is ``ship[<branch>]`` in the
 ledger (``ship_ledger.record_ship``).
 
 Public: ``ship_pass``, ``granted``, ``ship_now``, ``status``, ``owner_hold``,
-``owner_release``, ``mark_fix``, ``confirm_settings``, ``set_grant``, ``set_ci_command``,
-``scanners``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
-``ship_table_digest``, ``push_rules_digest``, ``guarded_paths``, ``SETTLE_S``,
-``SCANNERS_TTL_S``, ``RESCAN_S``, ``PLACEHOLDERS``, ``unknown_placeholders``, ``ShipError``.
+``owner_release``, ``mark_fix``, ``set_grant``, ``set_ci_command``, ``scanners``,
+``scan_found``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
+``SETTLE_S``, ``SCANNERS_TTL_S``, ``RESCAN_S``, ``PLACEHOLDERS``, ``unknown_placeholders``,
+``ShipError``.
 """
 from __future__ import annotations
 
@@ -145,7 +149,6 @@ FETCH_TIMEOUT_S = 120
 PUSH_TIMEOUT_S = 300          # the person's pre-push hook runs inside it
 CLONE_TIMEOUT_S = 300
 SCAN_TIMEOUT_S = 900
-PIPELINE_TOML = ".swarmai/pipeline.toml"
 #: the newest first-parent commits of origin looked at for the line's state
 LINE_DEPTH = 2000
 
@@ -228,147 +231,6 @@ def _local_tip(repo: Path, branch: str) -> Optional[str]:
 
 def _ancestor(repo: Path, a: str, b: str) -> bool:
     return ship_ledger._git(repo, "merge-base", "--is-ancestor", a, b, ok=(0, 1, 128))[0] == 0
-
-
-# ── the [ship] guard ────────────────────────────────────────────────────────
-
-def ship_table_digest(repo: "str | Path", rev: str) -> str:
-    """sha256 of *repo*'s ``[ship]`` table as committed in *rev*: its canonical JSON, the
-    word ``absent`` when the file or the table is not there, or the digest of the file's
-    bytes when it is not valid TOML. Equal digests mean the same push rules."""
-    import tomllib
-
-    from core import repo_pipeline_config as rpc
-    real = Path(os.path.realpath(str(repo)))
-    rc, _ = ship_ledger._git(real, "cat-file", "-e", f"{rev}:{PIPELINE_TOML}", ok=(0, 1, 128))
-    if rc != 0:
-        canon = "absent"
-    else:
-        p = rpc._git(str(real), "show", f"{rev}:{PIPELINE_TOML}")
-        if p.returncode != 0:            # it is there: a failed read is never "absent"
-            raise ship_ledger.LedgerError(f"git show of {PIPELINE_TOML} failed in {real.name}")
-        raw = p.stdout
-        try:
-            table = tomllib.loads(raw.decode("utf-8")).get("ship")
-            canon = "absent" if table is None else json.dumps(
-                table, sort_keys=True, default=str, ensure_ascii=False)
-        except (UnicodeError, tomllib.TOMLDecodeError):
-            canon = "invalid:" + hashlib.sha256(raw).hexdigest()
-    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
-
-
-def guarded_paths(repo: "str | Path", origin: str, settings) -> "tuple[str, ...]":
-    """The paths whose content is part of the push rules: ``[ship] guarded``, the
-    ``[ship] scan_path`` directories (the repository's scan environment is untracked: a
-    landing that commits a program there waits for the person; until a later landing
-    removes it, ``_scan_dirs`` does not use that directory, so the program never runs) and
-    every word of a scan command that names a file or directory in origin's tree (the
-    scan's own program: a landing must not rewrite the scanner that checks it)."""
-    real = Path(os.path.realpath(str(repo)))
-    words = []
-    for command in settings.scans:
-        try:
-            words += [w for w in shlex.split(command) if not w.startswith("-") and "{" not in w]
-        except ValueError:
-            continue
-    named = []
-    for w in dict.fromkeys(words):
-        rel = w[2:] if w.startswith("./") else w
-        if not rel or rel.startswith("/") or ".." in rel.split("/"):
-            continue
-        rc, _ = ship_ledger._git(real, "cat-file", "-e", f"{origin}:{rel}", ok=(0, 1, 128))
-        if rc == 0:
-            named.append(rel)
-    return tuple(dict.fromkeys([*settings.guarded, *settings.scan_path, *named]))
-
-
-@functools.lru_cache(maxsize=512)
-def _added_marked(repo: str, origin: str, rev: str, markers: "tuple[str, ...]") -> str:
-    """The suppressions ``origin..rev`` adds, one per line, sorted ("" when none): every
-    added line a regex of *markers* matches, and every added line right under a line one
-    matches (``pragma: allowlist nextline``), each as ``<path> TAB <line above> TAB <line>``,
-    duplicates kept, and for each such file every suppressed line it holds at *rev* (each
-    matching line and each line right under one, with the line above it, duplicates kept),
-    so a confirmation covers that file's suppressions as they then are: a copy of a
-    confirmed line, or a swap of one suppression for another, changes the digest. Commits
-    never change, so the answer is cached. Known limit: a suppression on the first line of
-    a statement several lines long (bandit's ``nosec``) covers lines this does not see."""
-    if not markers or origin == rev:
-        return ""
-    pats = [re.compile(m) for m in markers]
-    out = ship_ledger._git(Path(repo), "diff", "--no-ext-diff", "--no-textconv", "--no-color",
-                           "-U1", origin, rev, "--")[1]
-    found: "list[str]" = []
-    path, prev, header = "", None, False
-    for line in out.splitlines():
-        if line.startswith("diff --git "):
-            header, path, prev = True, "", None
-            continue
-        if header:
-            if line.startswith("+++ "):
-                path = line[4:][2:] if line[4:].startswith("b/") else line[4:]
-            elif line.startswith("@@"):
-                header, prev = False, None
-            continue
-        if line.startswith("@@"):
-            prev = None
-            continue
-        tag, text = line[:1], line[1:]
-        if tag == "+":
-            if any(p.search(text) for p in pats) or (
-                    prev is not None and any(p.search(prev) for p in pats)):
-                found.append(f"{path}\t{(prev or '').strip()}\t{text.strip()}")
-            prev = text
-        elif tag == " ":
-            prev = text
-    for path in sorted({e.split("\t", 1)[0] for e in found}):
-        rc, body = ship_ledger._git(Path(repo), "show", f"{rev}:{path}", ok=(0, 128))
-        above = None
-        for ln in body.splitlines() if rc == 0 else []:
-            if any(p.search(ln) for p in pats) or (
-                    above is not None and any(p.search(above) for p in pats)):
-                found.append(f"{path}\t@\t{(above or '').strip()}\t{ln.strip()}")
-            above = ln
-    return "\n".join(sorted(found))
-
-
-@functools.lru_cache(maxsize=512)
-def _rules_digest(repo: str, rev: str, guarded: "tuple[str, ...]", origin: Optional[str],
-                  markers: "tuple[str, ...]", env_dirs: "tuple[str, ...]" = ()) -> str:
-    real = Path(repo)
-    parts = [ship_table_digest(real, rev)]
-    if guarded:
-        parts.append(ship_ledger._git(real, "ls-tree", "-r", "--full-tree", rev, "--",
-                                      *guarded)[1])
-    if markers and origin:
-        parts.append(_added_marked(repo, origin, rev, markers))
-    if env_dirs:
-        sha = _commit_of(real, rev)
-        entries = sorted(e for d in env_dirs for e in _env_entries(repo, sha, d)) if sha else None
-        if entries is None or entries:          # nothing tracked there: the digest as before
-            parts.append("\n".join(entries) if entries else "unreadable")
-    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
-
-
-def push_rules_digest(repo: "str | Path", rev: str, guarded: "tuple[str, ...]",
-                      origin: Optional[str] = None, markers: "tuple[str, ...]" = (),
-                      env_dirs: "tuple[str, ...]" = ()) -> str:
-    """sha256 of the push rules at *rev*: the ``[ship]`` table (``ship_table_digest``),
-    the content of the *guarded* paths (their blob ids at *rev*), with *origin* the
-    added lines of ``origin..rev`` that hold one of *markers* (``[ship] suppressions``),
-    and what *rev* tracks in the ``[ship] scan_path`` directories *env_dirs* under any
-    spelling (``_env_entries``: a case-insensitive file system writes ``ENV/bin/x`` into
-    ``env/bin``; when *rev* tracks nothing there, nothing is added, so the digest is the
-    one it was before ``scan_path`` was guarded). Equal digests mean the same rules, the same scanner and no new
-    suppression. A pure function of commits: cached."""
-    return _rules_digest(os.path.realpath(str(repo)), rev, tuple(guarded), origin,
-                         tuple(markers), tuple(env_dirs))
-
-
-def _range_touches(repo: Path, origin: str, tip: str, paths: "list[str]") -> bool:
-    rc, out = ship_ledger._git(repo, "log", "--full-history", "--format=%H",
-                               f"{origin}..{tip}", "--", *paths, ok=(0, 128))
-    return rc != 0 or bool(out.strip())       # cannot tell: look at every landing
 
 
 # ── the line (floor 5) ──────────────────────────────────────────────────────
@@ -513,22 +375,6 @@ def _env_entries(repo: str, sha: str, d: str) -> "list[str]":
     return out
 
 
-def _env_changed(repo: Path, origin: str, tips: "list[str]", env_dirs: "tuple[str, ...]") -> bool:
-    """Whether any of the commits *tips* tracks something in the ``scan_path`` directories
-    *env_dirs* (``_env_entries``: by meaning, not spelling) that *origin* does not: the
-    guard's trigger for them, on the same rule as the run-time check (``_committed``), not
-    on git's ASCII-only pathspec matching."""
-    if not env_dirs:
-        return False
-    real = os.path.realpath(str(repo))
-
-    def sig(rev: str) -> "Optional[tuple[str, ...]]":
-        sha = _commit_of(Path(real), rev)
-        return None if sha is None else tuple(sorted(e for d in env_dirs for e in _env_entries(real, sha, d)))
-    base = sig(origin)
-    return any(sig(t) != base or base is None for t in tips)
-
-
 def _committed(repo: Path, d: str) -> bool:
     """Whether a commit put something at or under the ``scan_path`` directory *d* in the
     checkout's HEAD, or made one of its parents a file or a link, under any spelling a
@@ -546,7 +392,9 @@ def _committed(repo: Path, d: str) -> bool:
 def _scan_dirs(repo: Optional[Path], scan_path: "tuple[str, ...]") -> "list[str]":
     """The ``[ship] scan_path`` directories in the person's checkout *repo* (never in the
     scanned tree) that hold the person's own environment: a directory a commit put files
-    in (``_committed``) is left out, so a landing can never bring its own scanner."""
+    in (``_committed``) is left out, so a landing cannot put its own program on the scan's
+    PATH. A scan whose program is a file of the repository still runs the range's copy of it
+    (the module's Known limits)."""
     if repo is None:
         return []
     return [str(Path(repo) / d) for d in scan_path if not _committed(Path(repo), d)]
@@ -938,8 +786,7 @@ def ship_pass(repo: "str | Path", branch: str, *, caller_session: Optional[str] 
     ``{outcome, pushed, why, origin, local, stopped_at, diverged, ...}``; outcome is
     ``off`` (no grant: no fetch, nothing else), ``no_branch``, ``fetch_failed``,
     ``no_remote_branch``, ``diverged``, ``up_to_date``, ``settings_invalid``, ``nothing``,
-    ``held``, ``settling``, ``ship_change``, ``red``, ``scan_failed``, ``push_failed`` or
-    ``pushed``. *caller_session*: the session key ``ship now`` runs for (its own landings
+    ``held``, ``settling``, ``red``, ``scan_failed``, ``push_failed`` or ``pushed``. *caller_session*: the session key ``ship now`` runs for (its own landings
     skip the settle window; ``"*"``: the person's, every landing does); *explicit*: ``ship now`` (a push that failed is tried again;
     the automatic pass does not repeat a push that failed on the same origin and tip).
     Raises LedgerError when the ledger or git cannot be read."""
@@ -1036,33 +883,6 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
         prefix.append(lg)
     tips = _tips(real, origin, local)
     prefix = _trim(prefix, tips)
-    # the [ship] guard: a landing that changes the push rules waits for the person (each
-    # tip the push may end at: its rules are the ones origin would hold)
-    guarded = guarded_paths(real, origin, settings)
-    marks = settings.suppressions
-    env_dirs = settings.scan_path
-    if prefix and (_range_touches(real, origin, prefix[-1]["new"], [PIPELINE_TOML, *guarded])
-                   or _added_marked(str(real), origin, prefix[-1]["new"], marks)
-                   or _env_changed(real, origin, [lg["new"] for lg in prefix if lg["new"] in tips],
-                                   env_dirs)):
-        base = push_rules_digest(real, origin, guarded, origin, marks, env_dirs)
-        confirmed = ship_policy.confirmed_tables(real)
-        for i, lg in enumerate(prefix):
-            if lg["new"] not in tips:
-                continue
-            digest = push_rules_digest(real, lg["new"], guarded, origin, marks, env_dirs)
-            if digest != base and digest not in confirmed:
-                ship_ledger.hold(real, lg["id"], (
-                    f"this landing changes the push rules: [ship] in {PIPELINE_TOML}, a "
-                    "file it guards (" + (", ".join(guarded) or "none") + ") or a line "
-                    "switching a scan off (" + (", ".join(marks) or "none") + "), which every "
-                    "later push is checked under; it ships once the person confirms the new "
-                    "rules"), by="ship_change")
-                stopped("ship_change", lg, f"landing {lg['id']} changes [ship] and waits for "
-                        "the person's confirmation")
-                prefix = _trim(prefix[:i], tips)
-                break
-    _release(real, prefix, "ship_change")
     new_scans: dict = {}
 
     def finish(outcome: Optional[str] = None) -> dict:
@@ -1292,9 +1112,8 @@ def owner_hold(caller: Caller, repo_hint: "str | Path", landing_id: str, why: st
 
 
 def owner_release(caller: Caller, repo_hint: "str | Path", landing_id: str) -> dict:
-    """The owner is sure now: release its own hold. An engine's hold is not released this
-    way: a scan hold goes when the scan passes, a ``[ship]`` change when the person
-    confirms it."""
+    """The owner is sure now: release its own hold. A scan hold is not released this way:
+    it goes when the scan passes."""
     _person_or_agent(caller, "releasing a hold")
     real, _branch = bound_for(repo_hint)
     lg = _landing(real, landing_id)
@@ -1304,8 +1123,6 @@ def owner_release(caller: Caller, repo_hint: "str | Path", landing_id: str) -> d
     if by == "scan":
         raise ShipError("a scan hold is released by SHIP when the scan passes: remove the "
                         "finding in a new landing")
-    if by == "ship_change":
-        raise ShipError("a [ship] change ships only when the person confirms it")
     me = _caller_key(caller)
     if not caller_identity.speaks_for_person(caller):
         holder = (lg.get("hold") or {}).get("session") or _owner_key(lg)
@@ -1328,27 +1145,6 @@ def mark_fix(caller: Caller, repo_hint: "str | Path", landing_id: str, red_sha: 
                                             "person's")
     led = ship_ledger.mark_fix(real, landing_id, red_sha)
     return next(x for x in led["landings"] if x["id"] == landing_id)
-
-
-def confirm_settings(caller: Caller, repo_hint: "str | Path", landing_id: str) -> dict:
-    """The person confirms the ``[ship]`` table a held landing brings: recorded in the
-    policy file (``ship_policy.confirm_ship_table``) and the hold released."""
-    caller_identity.require_person(caller, "confirming a repository's push rules")
-    real, branch = bound_for(repo_hint)
-    lg = _landing(real, landing_id)
-    from core.repo_pipeline_config import ship_settings
-    origin = ship_ledger._remote_tip(real, branch)
-    if origin is None:
-        raise ShipError(f"origin/{branch} is not known here yet")
-    settings, problems = ship_settings(real, origin)
-    if problems:
-        raise ShipError(problems[0][:300])
-    digest = push_rules_digest(real, lg["new"], guarded_paths(real, origin, settings),
-                               origin, settings.suppressions, settings.scan_path)
-    ship_policy.confirm_ship_table(caller, real, digest, landing_id)
-    if _held_by(lg) == "ship_change":
-        ship_ledger.release_hold(real, landing_id)
-    return {"landing": landing_id, "digest": digest}
 
 
 def set_grant(caller: Caller, repo_hint: "str | Path", ship: str) -> dict:

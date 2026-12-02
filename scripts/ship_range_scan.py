@@ -25,8 +25,9 @@ finding whose type, path and hashed value are baselined passes, so a moved known
 new). A 64-hex value right after a name with a sha or digest word (``sop_sha``,
 ``UV_SHA256_X86_64``, ``package_release_digest``) and no word hinting at a secret (``key``,
 ``token``, ``secret``, ``hmac``, ...) is a public digest, not a secret. An inline allowlist
-(``pragma: allowlist secret``) counts only on a line the tip still holds, where SHIP's [ship]
-guard showed it to the person; a marked line added and removed inside the range is a finding.
+(``pragma: allowlist secret``) counts only on a line the tip still holds, where the tree's own
+scanners and anyone reading the tree see it; a marked line added and removed inside the range is
+a finding.
 The commit's author and committer lines and its message are scanned as a file of their own.
 Not read: a file that is binary (git's own test: a NUL byte near its start); a text file a
 ``.gitattributes`` entry marks binary is read.
@@ -54,8 +55,9 @@ Not read: a file that is binary (git's own test: a NUL byte near its start); a t
 **A finding already in a commit** cannot be removed by a later commit: the history is what
 goes public. A real secret: rotate it, then rewrite the unpushed commits without it. A false
 positive: add its fingerprint (``fp <hex>`` in the finding) to
-``.swarmai/range-scan-allowlist.txt``, one per line with ``# why`` after it. SHIP guards that
-file (``[ship] guarded``), so a landing that adds a line waits for the person's confirmation.
+``.swarmai/range-scan-allowlist.txt``, one per line with ``# why`` after it. The landing that
+adds a line there is reviewed like any other change; SHIP reads ``[ship]`` at origin, but this
+file, like the scan itself, is the scanned range's own.
 
 Exit codes: 0 nothing found; 1 findings (each ``<commit12> <path>:<line> <rule> fp <hex>``,
 never the secret or the term); 2 the scan could not run (not a range, git failed,
@@ -345,7 +347,7 @@ def _public_digest(finding_type: str, value: "str | None", text: str) -> bool:
 
 
 #: detect-secrets' inline allowlist (``pragma: allowlist secret`` on the line, ``pragma:
-#: allowlist nextline secret`` on the line above), in every spelling the [ship] guard holds
+#: allowlist nextline secret`` on the line above), in every spelling detect-secrets honours
 _PRAGMA = re.compile(r"(?i)pragma:\s*(?:allow|white)list[ -]secret")
 _PRAGMA_NEXT = re.compile(r"(?i)pragma:\s*(?:allow|white)list[ -]nextline[ -]secret")
 
@@ -361,9 +363,9 @@ def _tip_lines(tip: str, path: str, cache: dict) -> "list[str]":
 
 def _pragma_at_tip(tip: str, path: str, text: str, cache: dict) -> bool:
     """Whether *text* is a line of *path* at *tip* that an inline allowlist marks. An
-    allowlist only counts there: at the tip the [ship] guard showed the person every
-    suppression the range adds, while a marked line added and removed again inside the
-    range is in history only, where no guard saw it."""
+    allowlist only counts there: at the tip it stays in the tree, where the tree's own
+    scanners and every reader of the tree see it, while a marked line added and removed
+    again inside the range is in history only, where nothing but this scan looks."""
     lines = _tip_lines(tip, path, cache)
     for i, line in enumerate(lines):
         if line == text and (_PRAGMA.search(line) or (i > 0 and _PRAGMA_NEXT.search(lines[i - 1]))):

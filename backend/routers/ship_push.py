@@ -6,14 +6,13 @@ grant, and an owner's hold, release and ``ship now``.
                                          (person or agent session)
     PUT  /api/ship/grant                {repo, ship: auto|off}   the person only (403)
     PUT  /api/ship/ci-command           {repo, command: str|null} the person only (403)
-    POST /api/ship/confirm-settings     {repo, landing}          the person only (403)
     POST /api/ship/now                  {repo}                   person or agent session
     POST /api/ship/hold                 {repo, landing, why}     the landing's owner or the person
     POST /api/ship/release              {repo, landing}          the session that holds it or the person
 
-``repo`` is any checkout or worktree of a bound repository (the same origin). The grant,
-the confirmation and the CI reader command (the command core/ship_ci reads each pushed
-sha with; a ``[ship] ci`` command is never run) are the person's decisions
+``repo`` is any checkout or worktree of a bound repository (the same origin). The grant
+and the CI reader command (the command core/ship_ci reads each pushed sha with; a
+``[ship] ci`` command is never run) are the person's decisions
 (``caller_identity.require_person``, checked before anything is read); status adds
 ``ci_command`` (the stored command or null) and ``scanners`` (``{ok, missing: [names]}``:
 whether the programs the repository's scans name can start on this daemon); a job, the system or a non-owner channel session is
@@ -95,13 +94,6 @@ async def ship_ci_command(body: CiCommandBody, request: Request):
     caller = caller_identity.of_request(request)
     caller_identity.require_person(caller, "setting a repository's CI reader command")
     return await _run(ship_engine.set_ci_command, caller, body.repo, body.command)
-
-
-@router.post("/confirm-settings")
-async def ship_confirm_settings(body: LandingBody, request: Request):
-    caller = caller_identity.of_request(request)
-    caller_identity.require_person(caller, "confirming a repository's push rules")
-    return await _run(ship_engine.confirm_settings, caller, body.repo, body.landing)
 
 
 @router.post("/now")

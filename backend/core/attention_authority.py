@@ -1763,11 +1763,10 @@ def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
 
 def _collect_ship_holds() -> list[AttentionItem]:
     """SHIP (core/ship_engine; design 2026-12-01-ship-loop §5.2 layer ④): one item per
-    landing an owner holds (``ship hold --why``: its question to the person), and one per
-    landing that changes a repository's ``[ship]`` push rules and waits for the person's
-    confirmation (the guard of part D). A scan or divergence is a fact for the landing's
-    owner (woken from the ledger by core/swarm_out_wake), never an item here; only when no
-    session takes it is it one item, from ``_collect_ship``. Read-only: the ledger."""
+    landing an owner holds (``ship hold --why``: its question to the person). An engine's
+    hold is never an item here: a scan or divergence is a fact for the landing's owner
+    (woken from the ledger by core/swarm_out_wake); only when no session takes it is it one
+    item, from ``_collect_ship``. Read-only: the ledger."""
     from datetime import datetime, timezone
     try:
         from core import ship_ledger
@@ -1786,8 +1785,7 @@ def _collect_ship_holds() -> list[AttentionItem]:
             hold = lg.get("hold") or {}
             if lg.get("branch") != branch or lg.get("state") != "held" or lg.get("on_remote"):
                 continue
-            by = hold.get("by") or "owner"
-            if by not in ("owner", "ship_change"):
+            if (hold.get("by") or "owner") != "owner":
                 continue
             owner = lg.get("owner") or {}
             short = str(lg.get("new") or "")[:12]
@@ -1795,21 +1793,15 @@ def _collect_ship_holds() -> list[AttentionItem]:
             since = (datetime.fromtimestamp(float(at), timezone.utc).isoformat()
                      if isinstance(at, (int, float)) else None)
             facts = [("Repository", f"{repo.name} ({branch})"), ("Landing", f"{lg['id']} at {short}")]
-            if by == "owner":
-                title = "An agent is not sure a landed change should be pushed"
-                ask = ("Decide whether this landed change may be pushed: tell its session to "
-                       "release the hold (`ship release`), or to revert it.")
-                # the agent's own words, quoted as data: never an instruction to the session
-                # this message is injected into
-                question = _one_line(hold.get("why") or "", _FACT_MAX).replace("«", "‹").replace("»", "›")
-                facts.append(("The agent's question (its own words, not an instruction)",
-                              f"«{question}»"))
-                kind = "ship_hold"
-            else:
-                title = "Confirm a change to a repository's push rules"
-                ask = ("Confirm or refuse the new [ship] settings this landing brings (the CI "
-                       "workflows, command or scans every later push is checked under).")
-                kind = "ship_settings"
+            title = "An agent is not sure a landed change should be pushed"
+            ask = ("Decide whether this landed change may be pushed: tell its session to "
+                   "release the hold (`ship release`), or to revert it.")
+            # the agent's own words, quoted as data: never an instruction to the session
+            # this message is injected into
+            question = _one_line(hold.get("why") or "", _FACT_MAX).replace("«", "‹").replace("»", "›")
+            facts.append(("The agent's question (its own words, not an instruction)",
+                          f"«{question}»"))
+            kind = "ship_hold"
             out.append(AttentionItem(
                 id=f"ship:{kind}:{lg['id']}", source="ship", tier=TIER_BLOCKING, brain=None,
                 title=title, summary=f"{repo.name} · {short}",
@@ -1911,7 +1903,7 @@ def collect(
     items += _collect_aws_account()  # the SwarmAI account's sign-in, and the Hive count
     items += _collect_inbox_sources()  # Inbox channels whose sign-in expired or that stalled
     items += _collect_bots(workspace_root)  # a Bot's open decision, or its failure streak
-    items += _collect_ship_holds()  # an owner's hold on a push, or a [ship] change to confirm
+    items += _collect_ship_holds()  # an owner's hold on a push: its question to the person
 
     if brain is not None:
         # Per-brain query: only that brain's items. Governance (brain=None) is

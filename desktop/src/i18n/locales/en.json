@@ -2701,8 +2701,7 @@
       "user_race": "Check the change",
       "writer_unknown": "Check the change"
     },
-    "notLanded": "Couldn't reach a chat tab: open one and try again.",
-    "openShipConfirm": "Open to read and confirm"
+    "notLanded": "Couldn't reach a chat tab: open one and try again."
   },
   "cogLevel": {
     "title": "Is Swarm needing you less",
@@ -6560,7 +6559,6 @@
       "pushed": "Pushed",
       "held": "Held",
       "settling": "Waiting for new landings to settle",
-      "ship_change": "Waiting for you to confirm new push rules",
       "red": "Stopped: CI is red",
       "scan_failed": "A scan stopped the push",
       "push_failed": "The push failed",
@@ -6586,13 +6584,6 @@
       "ci_running": "CI running",
       "shipped": "CI green, shipped",
       "ci_red": "CI red (owner is on it)"
-    },
-    "confirm": {
-      "title": "New push rules for {{name}}",
-      "openFile": "Open .swarmai/pipeline.toml",
-      "diff": "See the whole change:",
-      "button": "Confirm the new rules",
-      "done": "Confirmed. SHIP pushes it on its next pass."
     }
   }
 }

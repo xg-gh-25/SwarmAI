@@ -54,9 +54,10 @@ desktop = [
 # Exit codes as grep and diff use them: 0 passes, 1 means the scan found something, any other
 # exit code (or a timeout) means the scan could not run, and the owner is told it did not run.
 # The repo is public and a leak is irreversible, while CI's scan runs only after the push.
-# SHIP reads this table at origin/main, and a landing that changes it, a scan's own script or
-# a guarded file (the scans' baselines) ships only after the person confirms the new rules
-# (core/ship_engine).
+# SHIP reads this table at origin/main: which scans run, the CI workflows and scan_path are
+# origin's, and a landing's change to them takes effect once it is pushed; no change to them
+# waits for the person (core/ship_engine). The scripts, baselines, allowlist and inline pragmas
+# the scans read are the scanned range's own.
 # security_scan.py and lint_terms.py read the tip's tree and the net diff; ship_range_scan.py
 # reads every commit of the range (written {origin}..HEAD, since SHIP runs each scan in a
 # clone detached at the range's tip: the same range as {range}, and every SHIP version fills
@@ -75,12 +76,3 @@ scans = [
 # the packaged backend's interpreter, which does not carry them. Looked up in the person's
 # checkout; when it is missing, SHIP holds with "program missing: python" until it is set up.
 scan_path = ["backend/.venv/bin", "backend/.venv/Scripts"]
-# .swarmai/range-scan-allowlist.txt: the false positives of ship_range_scan.py the person let
-# through (a finding already in a commit cannot be removed by a later landing)
-guarded = ["bandit-baseline.json", ".secrets.baseline", "cors-baseline.json", "backend/.bandit",
-           ".swarmai/range-scan-allowlist.txt"]
-# an inline allowlist switches detect-secrets or bandit off for its line (or the next one): a
-# landing adding one, or changing the line under one, waits for the person, like a change to the
-# scanner. Regexes, as wide as the pinned scanners' own (detect-secrets 1.5: pragma: ?(allow|white)
-# list[ -]secret; bandit: #\s*nosec)
-suppressions = ["(?i)pragma:\\s*(allow|white)list", "(?i)#\\s*nosec"]

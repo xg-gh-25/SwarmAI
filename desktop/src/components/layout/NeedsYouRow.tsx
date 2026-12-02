@@ -19,22 +19,15 @@
  * closing after it would close Settings in the same tick. A Bot item (`kind` =
  * "bot_review" / "bot_failing", with its `bot`) opens that Bot in Bots on its Work tab
  * (OPEN_BOT_EVENT; design 2026-12-01-bots-entry §5); Bots is an overlay too, so it
- * replaces this one the same way. A held push-rules change (`kind` = "ship_settings", with
- * its `repo` and `landing`: backend attention_authority._collect_ship_holds) opens the
- * confirm view in place, under the row (components/ship/ShipConfirmPanel): only the person
- * can confirm it, so its prompt is never sent to a chat.
+ * replaces this one the same way.
  *
- * @exports NeedsYouRow, needsYouPrompt, itemOpener, runOpener, opensBot, opensShipConfirm
+ * @exports NeedsYouRow, needsYouPrompt, itemOpener, runOpener, opensBot
  */
-import { lazy, Suspense, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AttentionEntry } from '../../services/attention';
 import { getOverlayCtxBridge } from './overlayRegistry';
 import { OPEN_SETTINGS_EVENT, openBot, openSwarmOutSettings } from '../common/settingsEvents';
-import type { ShipConfirmTarget } from '../ship/ShipConfirmPanel';
-
-// opened only by a click on a held push-rules change: kept out of the startup chunk
-const ShipConfirmPanel = lazy(() => import('../ship/ShipConfirmPanel').then((m) => ({ default: m.ShipConfirmPanel })));
 
 /** True for an item that opens the Swarm Out tab instead of filling the chat. */
 export function opensSwarmOut(it: AttentionEntry): boolean {
@@ -65,15 +58,6 @@ export function opensBot(it: AttentionEntry): { bot: string; tab: 'work' | 'sett
 const BOT_ITEM_TAB: Record<string, 'work' | 'settings'> = {
   bot_review: 'work', bot_failing: 'work', bot_changed: 'settings',
 };
-
-/** The repository and landing of a held push-rules change the person confirms in place
- *  (backend attention_authority ``ship_settings``), else null. */
-export function opensShipConfirm(it: AttentionEntry): ShipConfirmTarget | null {
-  const ctx = it.dispatch?.context;
-  if (ctx?.kind !== 'ship_settings' || typeof ctx.repo !== 'string' || !ctx.repo
-      || typeof ctx.landing !== 'string' || !ctx.landing) return null;
-  return { repo: ctx.repo, landing: ctx.landing, branch: typeof ctx.branch === 'string' ? ctx.branch : null };
-}
 
 /** The text a row fills or sends: the backend prompt, else its title. */
 export function needsYouPrompt(it: AttentionEntry): string {
@@ -130,8 +114,6 @@ export function NeedsYouRow({ item, onFill, onSend, lead, divider = false, testi
   const { t } = useTranslation();
   const prompt = needsYouPrompt(item);
   const opener = itemOpener(item);
-  const ship = opensShipConfirm(item);
-  const [shipOpen, setShipOpen] = useState(false);
   const settingsTab = opener?.kind === 'settings';
   const swarmOut = !!opener;
   const openSwarmOut = () => { if (opener) runOpener(opener, onOpened); };
@@ -143,9 +125,8 @@ export function NeedsYouRow({ item, onFill, onSend, lead, divider = false, testi
       <button
         type="button"
         data-testid={`${testid}-fill`}
-        aria-expanded={ship ? shipOpen : undefined}
-        onClick={() => (ship ? setShipOpen((o) => !o) : swarmOut ? openSwarmOut() : onFill(prompt))}
-        title={ship ? t('needYou.openShipConfirm') : settingsTab ? t('needYou.openSettings') : opener?.kind === 'bot' ? t('needYou.openBot')
+        onClick={() => (swarmOut ? openSwarmOut() : onFill(prompt))}
+        title={settingsTab ? t('needYou.openSettings') : opener?.kind === 'bot' ? t('needYou.openBot')
           : swarmOut ? t('needYou.openSwarmOut') : t('needYou.fillHint')}
         className="flex-1 min-w-0 w-full text-left flex items-start gap-2.5 pl-4 pr-2 py-2 hover:bg-[var(--color-hover)] transition-colors cursor-pointer"
       >
@@ -160,7 +141,7 @@ export function NeedsYouRow({ item, onFill, onSend, lead, divider = false, testi
           {t(`needYou.source.${item.source}`, { defaultValue: item.source })}
         </span>
       </button>
-      {!swarmOut && !ship && <button
+      {!swarmOut && <button
         type="button"
         data-testid={`${testid}-send`}
         onClick={() => onSend(prompt)}
@@ -172,15 +153,5 @@ export function NeedsYouRow({ item, onFill, onSend, lead, divider = false, testi
       </button>}
     </div>
   );
-  if (!ship) return row;
-  return (
-    <div>
-      {row}
-      {shipOpen && (
-        <Suspense fallback={null}>
-          <ShipConfirmPanel target={ship} why={item.detail || null} onLeave={onOpened} />
-        </Suspense>
-      )}
-    </div>
-  );
+  return row;
 }

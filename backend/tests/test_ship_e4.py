@@ -36,7 +36,6 @@ from core import caller_identity, session_pending, ship_ci, ship_engine, ship_le
 from core import swarm_out
 from core import swarm_out_wake as wake
 from core.caller_identity import Caller
-from core.repo_pipeline_config import ship_settings
 from tests.caller_helpers import NOT_PERSON, with_caller
 
 A = "session-alpha-0001"          # owns the landings
@@ -275,18 +274,16 @@ def test_a_landing_bringing_its_own_scan_environment_never_runs_it(repo, tmp_pat
         out = _pass(repo)
         assert out["pushed"] is None and _origin(repo) == before
     assert not marker.exists()                                # the planted program never ran
-    assert _landing(repo, tip)["hold"]["by"] == "ship_change"
     held = _landing(repo, clean)["hold"]                      # nothing scans with that env
     assert held["by"] == "scan" and held["why"].startswith("program missing: python")
     assert "holds files a commit added" in held["why"]
-    settings = ship_settings(repo, before)[0]
-    assert "env/bin" in ship_engine.guarded_paths(repo, before, settings)
+    assert _landing(repo, tip)["hold"] is None                # held below it: the prefix stops there
 
 
 def test_a_scan_environment_committed_under_another_spelling_is_not_used(repo, tmp_path):
     """On a case-insensitive file system (macOS, Windows) a commit of ``ENV/bin/x`` is
     written into the person's ``env/bin``: the directory is matched by what it names, not by
-    how it is spelled, both for the run and for the push guard."""
+    how it is spelled."""
     _publish(repo, ENV_TOML, {"check.py": HELPER_SCAN})
     _env_python(repo, tmp_path / "started")
     _grant(repo)
@@ -297,7 +294,6 @@ def test_a_scan_environment_committed_under_another_spelling_is_not_used(repo, t
     assert ship_engine._committed(repo, "env/bin") is True     # ENV/bin is env/bin there
     out = _pass(repo)
     assert out["pushed"] is None and _origin(repo) == before
-    assert _landing(repo, tip)["hold"]["by"] == "ship_change"  # the guard sees it too
     held = _landing(repo, clean)["hold"]
     assert held["by"] == "scan" and "holds files a commit added" in held["why"]
 
@@ -330,10 +326,11 @@ def _commit_raw(repo, path, *, link=None):
     ("env/b\u0131n/scan-helper", None),                # NTFS: a dotless i uppercases to I
     ("\u0435nv/bin/scan-helper", "skip"),              # a Cyrillic e is another name: not an alias
 ])
-def test_the_push_guard_and_the_run_share_one_alias_rule(repo, tmp_path, path, link):
-    """The push guard's trigger is the run-time check's own rule (``_env_entries``), not
-    git's ASCII-only pathspecs: whatever the run treats as the person's scan environment
-    being committed to, the guard holds for the person too."""
+def test_every_alias_of_the_scan_environment_counts_as_committed(repo, tmp_path, path, link):
+    """The run-time check (``_committed``, by ``_env_entries``) compares by meaning, not by
+    git's ASCII-only pathspecs: whatever aliases the person's scan environment on a
+    case-insensitive file system leaves that directory unused, so the scans cannot start
+    and nothing is pushed."""
     _publish(repo, ENV_TOML, {"check.py": HELPER_SCAN})
     _env_python(repo, tmp_path / "started")
     _grant(repo)
@@ -346,7 +343,8 @@ def test_the_push_guard_and_the_run_share_one_alias_rule(repo, tmp_path, path, l
         return
     assert ship_engine._committed(repo, "env/bin") is True
     assert out["pushed"] is None and _origin(repo) == before
-    assert _landing(repo, tip)["hold"]["by"] == "ship_change"
+    held = _landing(repo, tip)["hold"]
+    assert held["by"] == "scan" and "holds files a commit added" in held["why"]
 
 
 def test_fold_covers_the_aliases_of_case_insensitive_file_systems(repo):
@@ -356,13 +354,6 @@ def test_fold_covers_the_aliases_of_case_insensitive_file_systems(repo):
     assert ship_engine._fold("Scr\u0131pts") == ship_engine._fold("scripts")      # NTFS upcase
     _commit_raw(repo, "backend/VENV~1/bin/x")           # a Windows 8.3 short name of .venv
     assert ship_engine._committed(repo, "backend/.venv/bin") is True
-
-
-def test_an_empty_scan_environment_keeps_the_digest_as_it_was(repo):
-    _publish(repo, ENV_TOML, {"check.py": SCAN})
-    origin = _origin(repo)
-    assert ship_engine.push_rules_digest(repo, origin, ("check.py",), origin, (), ("env/bin",)) \
-        == ship_engine.push_rules_digest(repo, origin, ("check.py",), origin, ())
 
 
 def test_a_missing_scan_program_is_its_own_hold_and_runs_nothing(repo, tmp_path, monkeypatch):

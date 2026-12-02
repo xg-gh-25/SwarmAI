@@ -58,7 +58,8 @@ Public (parts C and D of the design build on these; the shapes are the contract)
 - ``record_push(repo, sha, at, branch=None)``, ``record_ci(repo, sha, runs, state,
   branch=None)`` (``branch``: only that branch's landings),
   ``set_state(repo, landing_id, state, why)``, ``hold(repo, landing_id, why, by="owner",
-  session=None, facts=None)`` (``HOLD_BY``), ``release_hold(repo, landing_id)``,
+  session=None, facts=None)`` (``HOLD_BY``, never one of ``RETIRED_HOLD_BY``),
+  ``release_hold(repo, landing_id)``,
   ``mark_fix(repo, landing_id, red_sha)``, ``record_ship(repo, branch, facts,
   scans=None)`` — each returns the written Ledger; ``count(repo, landing_id, kind,
   add=1) -> int``; ``repo_lock(repo)`` (the lock across a SHIP pass, re-entrant)
@@ -67,7 +68,7 @@ Public (parts C and D of the design build on these; the shapes are the contract)
   ``steward_for(ledger, red_range_owners, live_sessions) -> str|None``
 - ``repo_key(repo)``, ``state_dir()``, ``bound_repos()``, ``refresh_all()``,
   ``refresh_bound()``; ``STATES``, ``CI_STATES``, ``COUNT_KINDS``, ``OWNER_KINDS``,
-  ``HOLD_BY``, ``SCHEMA_VERSION``, ``LedgerError``
+  ``HOLD_BY``, ``RETIRED_HOLD_BY``, ``SCHEMA_VERSION``, ``LedgerError``
 """
 from __future__ import annotations
 
@@ -564,7 +565,8 @@ def refresh(repo: "str | Path", branch: str) -> dict:
     the ledger's cursor are resolved (git and the owner readers run outside the lock),
     and the progress is written every ``CHUNK`` landings and when an entry fails (then
     the error is raised and the next pass goes on from there); a recorded landing is
-    never changed but by its state. Local refs only."""
+    never changed but by its state, and by the release of a hold of a kind no daemon
+    raises any more (``RETIRED_HOLD_BY``: an older daemon's). Local refs only."""
     real = _real(repo)
     _check_branch(branch)
     seen = load(real)
@@ -619,6 +621,15 @@ def _merge(real: Path, branch: str, fresh: "list[Landing]", last, tip: Optional[
                                       "remote": tip}
         elif isinstance(cur, dict):
             cur["remote"] = tip
+        for lg in led["landings"]:
+            held = lg.get("hold") or {}
+            if (lg.get("branch") == branch and lg.get("state") == "held"
+                    and held.get("by") in RETIRED_HOLD_BY):
+                # an older daemon's hold whose floor is gone: back to where it was held from
+                lg["hold"] = None
+                back = held.get("from")
+                _set(lg, back if back in STATES and back != "held" else "landed",
+                     "hold released: its kind is no longer raised")
         for lg in led["landings"]:
             if lg.get("branch") == branch and lg["new"] in on_remote and not lg.get("on_remote"):
                 lg["on_remote"] = True
@@ -714,9 +725,15 @@ def set_state(repo: "str | Path", landing_id: str, state: str, why: Any) -> dict
 
 #: who holds a landing: its owner (``ship hold``: kept until released), or the SHIP
 #: engine (core/ship_engine) for a fact it found, which it checks again every pass: a
-#: failing exposure scan (``scan``) or a change to ``[ship]`` the person has not
-#: confirmed (``ship_change``)
+#: failing exposure scan (``scan``). ``ship_change`` is read so a ledger an older daemon
+#: wrote still loads (``RETIRED_HOLD_BY``)
 HOLD_BY = ("owner", "scan", "ship_change")
+#: hold kinds no daemon raises any more, kept in ``HOLD_BY`` for the ledgers that carry
+#: them: ``ship_change`` held a landing that changed the push rules until the person
+#: confirmed it, a floor that was removed. ``hold`` refuses them; ``refresh`` releases one
+#: (every SHIP pass runs it, and the refresh loop runs it for every bound repository,
+#: whatever its grant)
+RETIRED_HOLD_BY = ("ship_change",)
 
 
 def hold(repo: "str | Path", landing_id: str, why: Any, by: str = "owner",
@@ -728,8 +745,9 @@ def hold(repo: "str | Path", landing_id: str, why: Any, by: str = "owner",
     ``not_run`` absent on a hold an older daemon wrote; read by
     core/ship_ci ``open_facts``), kept as ``hold.facts``. An owner's hold is never turned
     into an engine's: a landing the owner holds stays the owner's to release."""
-    if by not in HOLD_BY:
-        raise LedgerError(f"a hold is by one of {', '.join(HOLD_BY)}")
+    if by not in HOLD_BY or by in RETIRED_HOLD_BY:
+        live = [b for b in HOLD_BY if b not in RETIRED_HOLD_BY]
+        raise LedgerError(f"a hold is by one of {', '.join(live)}")
     facts = json.loads(json.dumps(facts)) if facts is not None else None
     with _update(repo) as led:
         lg = _find(led, landing_id)

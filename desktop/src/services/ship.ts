@@ -1,19 +1,18 @@
 /**
  * The ship loop's routes (design docs/design/2026-12-01-ship-loop.md §5): the person's
- * grant per bound repository, the CI reader command, a held push-rules change, and where
- * each landing stands after DELIVER.
+ * grant per bound repository, the CI reader command, and where each landing stands after
+ * DELIVER.
  *
  *   GET  /ship/status?repo=<path>         the grant, the last SHIP pass, the unshipped landings
  *                                         (part E4 adds ci_command and scanners)
  *   PUT  /ship/grant {repo, ship}         the person only
  *   PUT  /ship/ci-command {repo, command} the person only (part E4)
- *   POST /ship/confirm-settings {repo, landing}  the person only
  *   GET  /swarm-out/ship/status[?repo=]   every bound repository's ledger, open reds and the
  *                                         pushed shas waiting on CI
  *
  * Both reads answer only the person or an agent session, so they carry the person's caller
  * key (``callerKeyOnRead``, services/callerKey.ts). They are read when a card opens, never
- * polled. The three writes are the person's decisions: call them only from a click.
+ * polled. The two writes are the person's decisions: call them only from a click.
  *
  * ``repo`` is any checkout of a bound repository; the routes answer with the bound one.
  */
@@ -35,8 +34,8 @@ export interface LandingOwner {
 export interface ShipPass {
   /** unix seconds */
   at: number;
-  /** off, nothing, up_to_date, pushed, held, settling, ship_change, red, scan_failed,
-   *  push_failed, diverged, fetch_failed, no_remote_branch, no_branch, settings_invalid */
+  /** off, nothing, up_to_date, pushed, held, settling, red, scan_failed, push_failed,
+   *  diverged, fetch_failed, no_remote_branch, no_branch, settings_invalid */
   outcome: string | null;
   pushed: string | null;
   why: string | null;
@@ -46,7 +45,7 @@ export interface UnshippedLanding {
   id: string;
   owner: LandingOwner | null;
   state: LandingState | string | null;
-  /** while held: the reason, and who holds it (owner, scan, ship_change) */
+  /** while held: the reason, and who holds it (owner, scan) */
   hold: { why?: string | null; by?: string | null; at?: number | null } | null;
   at: number | null;
   /** the branch's sha after this landing */
@@ -134,10 +133,5 @@ export const shipService = {
   /** The person's CI reader command, null for GitHub Actions (a click only; part E4). */
   async setCiCommand(repo: string, command: string | null): Promise<void> {
     await api.put('/ship/ci-command', { repo, command });
-  },
-
-  /** The person confirms the push rules a held landing brings (a click only). */
-  async confirmSettings(repo: string, landing: string): Promise<void> {
-    await api.post('/ship/confirm-settings', { repo, landing });
   },
 };

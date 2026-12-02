@@ -29,11 +29,6 @@ scans = []               # exposure scans run on a range before SHIP pushes it (
 scan_path = []           # the repository's own environment for its scans: dirs of the person's
                          # checkout (never the scanned tree), searched first for a scan's program
                          # (python too) and put first on its PATH, as the repo's CI activates it
-guarded = []             # repo paths a landing may not change without the person's confirmation,
-                         # like [ship] itself: what the scans read as rules (their baselines)
-suppressions = []        # regexes of what switches a scan off for a line (an inline allowlist): a
-                         # landing adding a line that matches, or changing the line under one,
-                         # waits for the person's confirmation too
 ```
 
 ``[ship]`` is read by ``ship_settings`` (design docs/design/2026-12-01-ship-loop.md
@@ -236,21 +231,16 @@ class ShipSettings:
     """``[ship]``: which CI reader decides (``ci``) and, for GitHub Actions, which
     workflows' conclusions decide (``ci_workflows``); the exposure scans SHIP runs on a
     range before it pushes it (``scans``: one-line commands, ``{origin}`` standing for
-    the origin tip; core/ship_engine) and the repo paths a landing changes only with the
-    person's confirmation, like ``[ship]`` itself (``guarded``: the files the scans read as
-    rules, such as their baselines; the files a scan command names are guarded anyway), and
-    the regexes of what a scanned line uses to switch a scan off for itself or the line
-    below it (``suppressions``: a landing adding such a line, or changing the line under
-    one, waits for the person too), and the directories of the repository's own environment
-    its scans run with (``scan_path``: repo-relative, resolved in the person's checkout,
-    never in the scanned tree; core/ship_engine looks a scan's program up there first, and
-    guards those directories like ``guarded``: a landing committing into them waits for the
-    person)."""
+    the origin tip; core/ship_engine), and the directories of the repository's own
+    environment its scans run with (``scan_path``: repo-relative, resolved in the person's
+    checkout, never in the scanned tree; core/ship_engine looks a scan's program up there
+    first, and does not use a directory a commit put files in). A table an older version
+    wrote may still carry ``guarded`` and ``suppressions`` (the inputs of the removed
+    confirmation of push-rule changes): they are ignored, like any key this does not
+    read."""
     ci: str = GITHUB_ACTIONS
     ci_workflows: tuple[str, ...] = ("CI",)
     scans: tuple[str, ...] = ()
-    guarded: tuple[str, ...] = ()
-    suppressions: tuple[str, ...] = ()
     scan_path: tuple[str, ...] = ()
 
 
@@ -296,22 +286,6 @@ def ship_settings_of(data: dict) -> tuple[ShipSettings, list[str]]:
         if not argv:
             return ShipSettings(), [f"{CONFIG_PATH}: ship.scans has an entry that is not a "
                                     "command line (unbalanced quotes?); defaults used"]
-    guarded = table.get("guarded", [])
-    if not isinstance(guarded, list) or not all(
-            isinstance(g, str) and _valid_link(g.rstrip("/")) for g in guarded):
-        return ShipSettings(), [f"{CONFIG_PATH}: ship.guarded must be a list of repo-relative "
-                                "paths; defaults used"]
-    import re
-    marks = table.get("suppressions", [])
-    if not isinstance(marks, list) or not all(_one_line(m) for m in marks):
-        return ShipSettings(), [f"{CONFIG_PATH}: ship.suppressions must be a list of one-line "
-                                "regexes; defaults used"]
-    for m in marks:
-        try:
-            re.compile(m)
-        except re.error:
-            return ShipSettings(), [f"{CONFIG_PATH}: ship.suppressions has an entry that is not "
-                                    "a regex; defaults used"]
     scan_path = table.get("scan_path", [])
     if not isinstance(scan_path, list) or not all(
             isinstance(d, str) and _valid_link(d.rstrip("/")) for d in scan_path):
@@ -319,8 +293,6 @@ def ship_settings_of(data: dict) -> tuple[ShipSettings, list[str]]:
                                 "directories; defaults used"]
     return ShipSettings(ci=ci, ci_workflows=names,
                         scans=tuple(dict.fromkeys(c.strip() for c in scans)),
-                        guarded=tuple(dict.fromkeys(g.rstrip("/") for g in guarded)),
-                        suppressions=tuple(dict.fromkeys(m.strip() for m in marks)),
                         scan_path=tuple(dict.fromkeys(PurePosixPath(d).as_posix() for d in scan_path))), []
 
 

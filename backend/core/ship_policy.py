@@ -12,7 +12,6 @@ keyed by the ship ledger's repository key (``ship_ledger.repo_key``: the normali
 ```json
 {"version": 1, "repos": {"<repo key>": {
     "ship": "auto", "repo": "/abs/main/checkout", "branch": "main", "at": 1796108047,
-    "confirmed_ship_tables": [{"digest": "<sha256>", "landing": "l_…", "at": 1796108047}],
     "ci_command": "ci-read --repo widget", "ci_command_at": 1796108047}}}
 ```
 
@@ -21,12 +20,12 @@ reads each pushed sha with it (core/ci_reader's command reader, the sha as its l
 argument). A command in ``[ship] ci`` is never run: it comes with whatever was pushed
 last, so such a repository waits until the person sets this one (design §8 "Open for D").
 
-``confirmed_ship_tables`` holds the ``[ship]`` tables (``.swarmai/pipeline.toml``) the
-person confirmed: a landing that changes ``[ship]`` ships only once its table is here
-(core/ship_engine's guard; the open HIGH of part B).
+No change to a repository's push rules (``[ship]``) waits for the person: the grant is
+the one thing in SHIP's push path that is theirs. A file an older daemon wrote may still
+carry ``confirmed_ship_tables`` (the person's confirmations of such changes, a floor that
+was removed): it loads as before, and the field is ignored.
 
-**Who writes it.** Only the person: ``set_grant``, ``confirm_ship_table`` and
-``set_ci_command`` take the caller (never a default) and call
+**Who writes it.** Only the person: ``set_grant`` and ``set_ci_command`` take the caller (never a default) and call
 ``caller_identity.require_person`` before anything is written, and the daemon's routes (routers/ship_push.py) pass the request's caller. An agent's
 own write is refused where it is made: the file is on ``protected_paths.control_rules``
 (a sandboxed session's Edit and Bash, a non-owner channel session, an unattended job),
@@ -50,8 +49,8 @@ file and rename). Blocking file I/O: async callers run it off the event loop.
 
 Public: ``policy_path``, ``POLICY_NAME``, ``ship_grant``, ``grants_push``, ``any_auto``,
 ``granted_entry``,
-``set_grant``, ``confirm_ship_table``, ``confirmed_tables``, ``ci_command``,
-``set_ci_command``, ``MAX_CI_COMMAND``, ``GRANTS``, ``PolicyError``.
+``set_grant``, ``ci_command``, ``set_ci_command``, ``MAX_CI_COMMAND``, ``GRANTS``,
+``PolicyError``.
 """
 from __future__ import annotations
 
@@ -72,8 +71,6 @@ POLICY_NAME = "ship-policy.json"
 SCHEMA_VERSION = 1
 GRANTS = ("auto", "off")
 LOCK_TIMEOUT_S = 10.0
-#: the confirmed [ship] tables kept per repository (the newest)
-MAX_CONFIRMED = 50
 
 _GUARD = threading.Lock()
 
@@ -163,19 +160,6 @@ def grants_push(repo: "str | Path", branch: str) -> bool:
     return os.path.realpath(recorded) == os.path.realpath(str(repo))
 
 
-def confirmed_tables(repo: "str | Path") -> "set[str]":
-    """The digests of the ``[ship]`` tables the person confirmed for *repo*."""
-    data = _read()
-    if data is None:
-        return set()
-    try:
-        entry = data["repos"].get(_key(repo))
-    except PolicyError:
-        return set()
-    rows = entry.get("confirmed_ship_tables") if isinstance(entry, dict) else None
-    return {r["digest"] for r in rows or () if isinstance(r, dict) and isinstance(r.get("digest"), str)}
-
-
 @contextmanager
 def _update() -> Iterator[dict]:
     """Locked read-modify-write of the policy file; the dict yielded is written."""
@@ -226,25 +210,6 @@ def set_grant(caller: "caller_identity.Caller", repo: "str | Path", ship: str,
         entry = data["repos"].setdefault(key, {})
         entry.update({"ship": ship, "repo": str(Path(os.path.realpath(str(repo)))),
                       "branch": branch, "at": int(time.time())})
-        return json.loads(json.dumps(entry))
-
-
-def confirm_ship_table(caller: "caller_identity.Caller", repo: "str | Path", digest: str,
-                       landing: Optional[str] = None) -> dict:
-    """The person confirms the ``[ship]`` table whose digest is *digest*
-    (core/ship_engine ``ship_table_digest``) for *repo*: a landing that changes
-    ``[ship]`` to it may ship. Raises ``caller_identity.NotThePerson`` for any other
-    caller, before anything is written."""
-    caller_identity.require_person(caller, "confirming a repository's push rules")
-    if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
-        raise PolicyError("a [ship] table is named by its sha256 digest")
-    key = _key(repo)
-    with _update() as data:
-        entry = data["repos"].setdefault(key, {"ship": "off", "repo": str(repo)})
-        rows = [r for r in entry.get("confirmed_ship_tables") or () if isinstance(r, dict)
-                and r.get("digest") != digest]
-        rows.append({"digest": digest, "landing": landing, "at": int(time.time())})
-        entry["confirmed_ship_tables"] = rows[-MAX_CONFIRMED:]
         return json.loads(json.dumps(entry))
 
 

@@ -23,7 +23,7 @@ vi.mock('../../../services/ship', () => ({
   shipService: {
     status: (r: string) => status(r), ciStatus: (r?: string) => ciStatus(r),
     setGrant: (r: string, s: 'auto' | 'off') => setGrant(r, s),
-    setCiCommand: (r: string, c: string | null) => setCiCommand(r, c), confirmSettings: vi.fn(),
+    setCiCommand: (r: string, c: string | null) => setCiCommand(r, c),
   },
 }));
 

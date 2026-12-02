@@ -7,8 +7,7 @@
  *   - For you: one card per item only the person can answer (`handler` person, decided
  *     by the backend's handler_of). The title is the thing itself, an amber pill says
  *     once what it needs of the person, then how long it has waited; the card holds the
- *     reason and its actions. A held push-rules change (`ship_settings`) opens the
- *     confirm panel in the card (ShipConfirmPanel), never chat: only the person confirms. Nothing for the person → one calm line.
+ *     reason and its actions. Nothing for the person → one calm line.
  *   - Swarm handles it: what Swarm can carry to done itself (a failing job, a fresh
  *     result, a stuck CDF). The backend starts each one by itself (core/attention_auto):
  *     a row with a run shows its state (on it / done) and a link to its session; a row
@@ -26,7 +25,7 @@
  * Data: `overlayQuery.needsYou()` (TanStack Query, the same cache as the badge and the
  * Welcome card); first-load states via OverlayState.
  */
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import type { AttentionEntry } from '../../services/attention';
@@ -37,10 +36,7 @@ import { CdfHealth } from './CdfHealth';
 import { CognitionLevel } from './CognitionLevel';
 import { overlayQuery } from './overlayQueries';
 import { OverlayLoading, OverlayError } from './OverlayState';
-import { itemOpener, needsYouPrompt, opensShipConfirm, runOpener } from './NeedsYouRow';
-
-// a held push-rules change is confirmed in place, by the person's click (ShipConfirmPanel)
-const ShipConfirmPanel = lazy(() => import('../ship/ShipConfirmPanel').then((m) => ({ default: m.ShipConfirmPanel })));
+import { itemOpener, needsYouPrompt, runOpener } from './NeedsYouRow';
 import { getOverlayCtxBridge } from './overlayRegistry';
 import { chatService } from '../../services/chat';
 import { CARD, MUTED, ZoneLabel, agoText } from './needYouParts';
@@ -216,8 +212,6 @@ function PersonCard({ it, onFill, onSend, onOpened, onOpenSession }: {
 }) {
   const { t } = useTranslation();
   const opener = itemOpener(it);
-  const ship = opensShipConfirm(it);
-  const [shipOpen, setShipOpen] = useState(false);
   const prompt = needsYouPrompt(it);
   const age = agoText(t, it.since);
   const thing = thingOf(it);
@@ -237,13 +231,7 @@ function PersonCard({ it, onFill, onSend, onOpened, onOpenSession }: {
       <div className="mt-3 rounded-lg px-3 py-2.5" style={{ background: 'color-mix(in srgb, var(--color-status-warning) 8%, transparent)' }}>
         {why && <p className="line-clamp-3 text-body text-[var(--color-text-secondary)]" title={why}>{why}</p>}
         <div className={`flex flex-wrap items-center gap-2 ${why ? 'mt-2.5' : ''}`}>
-          {ship ? (
-            // only the person confirms new push rules: chat cannot (the route refuses an agent)
-            <button type="button" className="btn-sm btn-primary" data-testid="needs-you-ship-confirm"
-              aria-expanded={shipOpen} onClick={() => setShipOpen((o) => !o)}>
-              {t('needYou.openShipConfirm')}
-            </button>
-          ) : opener ? (
+          {opener ? (
             <button type="button" className="btn-sm btn-primary" data-testid="needs-you-open"
               onClick={() => runOpener(opener, onOpened)}>
               {opener.kind === 'settings' ? t('needYou.openSettings')
@@ -262,13 +250,6 @@ function PersonCard({ it, onFill, onSend, onOpened, onOpenSession }: {
               onClick={() => onOpenSession(it.auto!.sessionId!)}>{t('needYou.auto.session')}</button>
           )}
         </div>
-        {ship && shipOpen && (
-          <div className="mt-2.5">
-            <Suspense fallback={null}>
-              <ShipConfirmPanel target={ship} why={it.detail || null} onLeave={onOpened} />
-            </Suspense>
-          </div>
-        )}
       </div>
     </article>
   );

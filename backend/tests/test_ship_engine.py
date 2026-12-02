@@ -16,8 +16,10 @@ Questions answered:
   created; the person's pre-push hook runs and can refuse; a failing scan holds the
   first failing landing and pushes none of it, and the hold goes when the scan passes;
   no force push can be produced;
-- the [ship]-change guard (part B's open HIGH): a landing setting ``ci = "echo pass"``
-  waits for the person, an agent cannot release it, and it ships after the confirmation;
+- no push rule waits for the person: a landing that changes ``[ship]``, a scan's own
+  script or a file a scan reads ships on the next pass with no confirmation, the range
+  still checked under origin's ``[ship]``; a ledger an older daemon wrote with a
+  ``ship_change`` hold ships past it, and that hold is no Needs You item;
 - invariant 9: a Hive never pushes;
 - the settle window, the owner's hold through the engine, the re-entrant ledger lock.
 """
@@ -454,12 +456,12 @@ def test_a_landing_cannot_drop_the_scan_it_ships_under(repo):
     _with_scans(repo)
     _grant(repo)
     before = _origin(repo)
-    # dropping the scan from [ship] in the same range: origin's [ship] decides, and the
-    # change itself waits for the person
+    # dropping the scan from [ship] in the same range: origin's [ship] decides, so the
+    # range is scanned under the scan it drops
     lid = _land(repo, "both", files={"LEAK": "x", ".swarmai/pipeline.toml": "[ship]\nscans = []\n"})
     out = _pass(repo)
     assert out["pushed"] is None and _origin(repo) == before
-    assert _landing(repo, lid)["hold"]["by"] == "ship_change"
+    assert _landing(repo, lid)["hold"]["by"] == "scan"
 
 
 def test_swarmai_declares_its_own_scans():
@@ -472,57 +474,76 @@ def test_swarmai_declares_its_own_scans():
                      "python scripts/ship_range_scan.py secrets {origin}..HEAD",
                      "python scripts/ship_range_scan.py terms --require-terms-file {origin}..HEAD",
                      "python scripts/lint_terms.py --diff {origin}")
-    guarded = ship_settings_of(data)[0].guarded
-    assert ".swarmai/range-scan-allowlist.txt" in guarded        # a false positive waits for the person
+    # nothing reads a confirmation's inputs any more: the table does not declare them
+    assert not {"guarded", "suppressions"} & set(data["ship"])
     assert ship_settings_of({})[0].scans == ()                      # every other repo: none
 
 
-# ── the [ship]-change guard (part B's open HIGH) ────────────────────────────
+# ── no push rule waits for the person ──────────────────────────────────────
 
-def test_ship_table_change_waits_for_the_person(repo):
+def test_a_ship_table_change_ships_on_the_next_pass(repo):
     _publish_settings(repo, '[ship]\nci_workflows = ["CI"]\n')
     _grant(repo)
     below = _land(repo, "below")
     loosen = _land(repo, "loosen", files={".swarmai/pipeline.toml": '[ship]\nci = "echo pass"\n'})
     out = _pass(repo)
-    assert out["pushed"] == below and _origin(repo) == below
-    held = _landing(repo, loosen)
-    assert held["state"] == "held" and held["hold"]["by"] == "ship_change"
-    # the next pass finds the same fact: the hold (and its Needs You item's age) is unchanged
-    later = ship_ledger._now() + 500
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(ship_ledger, "_now", lambda: later)
-        assert _pass(repo)["outcome"] == "ship_change"
-    assert _landing(repo, loosen)["hold"] == held["hold"]
-    assert _landing(repo, loosen)["history"] == held["history"]
-    with pytest.raises(ship_engine.ShipError):
-        ship_engine.owner_release(AGENT, repo, held["id"])
-    ship_ledger.release_hold(repo, held["id"])            # even a direct release: held again
-    assert _pass(repo)["outcome"] == "ship_change" and _origin(repo) == below
-    for caller in (AGENT, Caller("job", "j"), caller_identity.SYSTEM):
-        with pytest.raises(caller_identity.NotThePerson):
-            ship_engine.confirm_settings(caller, repo, held["id"])
-    ship_engine.confirm_settings(PERSON, repo, held["id"])
-    out = _pass(repo)
-    assert out["outcome"] == "pushed" and _origin(repo) == loosen
+    assert out["outcome"] == "pushed" and out["pushed"] == loosen and _origin(repo) == loosen
+    assert _landing(repo, loosen)["hold"] is None
+    assert _landing(repo, loosen)["state"] != "held"
 
 
-def test_an_unchanged_table_is_no_change(repo):
+def _old_hold(repo, new, why="this landing changes the push rules"):
+    """Write a ``ship_change`` hold into the ledger file, as a daemon that still had the
+    confirmation of push-rule changes left it."""
+    import json as _json
+    path = ship_ledger.ledger_path(repo)
+    led = _json.loads(path.read_text())
+    lg = next(x for x in led["landings"] if x["new"] == new)
+    lg["hold"] = {"why": why, "at": 1, "from": lg.get("state") or "landed", "by": "ship_change",
+                  "session": None, "facts": None}
+    lg["state"] = "held"
+    path.write_text(_json.dumps(led))
+
+
+def test_a_ledger_with_an_old_ship_change_hold_ships_past_it(repo):
+    from core import attention_authority as aa
     _publish_settings(repo, '[ship]\nci_workflows = ["CI"]\n')
     _grant(repo)
-    # the file changes, its [ship] table does not
-    tip = _land(repo, "other", files={".swarmai/pipeline.toml":
-                                      '[landing]\nauthor = "repo"\n\n[ship]\nci_workflows = ["CI"]\n'})
-    assert _pass(repo)["pushed"] == tip
+    tip = _land(repo, "rules", files={".swarmai/pipeline.toml": '[ship]\nci_workflows = ["Build"]\n'})
+    above = _land(repo, "above")
+    ship_ledger.refresh(repo, "main")
+    _old_hold(repo, tip)
+    assert _landing(repo, tip)["hold"]["by"] == "ship_change"        # an old ledger loads
+    assert ship_engine.status(repo)["unshipped"]                      # and reads
+    assert aa._collect_ship_holds() == []                             # no Needs You item for it
+    out = _pass(repo)
+    assert out["outcome"] == "pushed" and out["pushed"] == above and _origin(repo) == above
+    assert _landing(repo, tip)["hold"] is None and _landing(repo, tip)["state"] != "held"
+    with pytest.raises(ship_ledger.LedgerError):                     # no daemon raises one again
+        ship_ledger.hold(repo, _landing(repo, tip)["id"], "x", by="ship_change")
 
 
-def test_digest_tells_tables_apart(repo):
-    head = _head(repo)
-    assert ship_engine.ship_table_digest(repo, head) == ship_engine.ship_table_digest(repo, head)
-    a = _land(repo, "a", files={".swarmai/pipeline.toml": '[ship]\nci = "echo pass"\n'})
-    b = _land(repo, "b", files={".swarmai/pipeline.toml": "not toml [[[\n"})
-    digests = {ship_engine.ship_table_digest(repo, s) for s in (head, a, b)}
-    assert len(digests) == 3
+def test_an_old_ship_change_hold_is_released_with_the_grant_off(repo):
+    """The refresh loop refreshes every bound repository, granted or not: an older daemon's
+    hold on a repository whose grant is now off is released there, with no SHIP pass."""
+    tip = _land(repo, "off")
+    ship_ledger.refresh(repo, "main")
+    _old_hold(repo, tip)
+    assert not ship_engine.granted(repo, "main")
+    ship_ledger.refresh(repo, "main")
+    assert _landing(repo, tip)["hold"] is None and _landing(repo, tip)["state"] == "landed"
+
+
+def test_an_old_ship_change_hold_on_a_landing_already_on_origin_is_released(repo):
+    """The person pushed by hand past an old hold: the pass is up to date and still
+    releases it, so CI can mark the landing shipped (a held landing never is)."""
+    _grant(repo)
+    tip = _land(repo, "pushed-by-hand")
+    ship_ledger.refresh(repo, "main")
+    _old_hold(repo, tip)
+    _g(repo, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "main")
+    assert _pass(repo)["outcome"] == "up_to_date"
+    assert _landing(repo, tip)["hold"] is None and _landing(repo, tip)["state"] != "held"
 
 
 # ── the settle window and ship now ──────────────────────────────────────────
@@ -564,7 +585,7 @@ def test_reserved_actions_are_unchanged():
                                           "send_external_message"})
 
 
-# ── Needs You: one item per owner hold and per [ship] change ────────────────
+# ── Needs You: one item per owner hold ──────────────────────────────────────
 
 def test_a_hold_raises_one_needs_you_item(repo):
     from core import attention_authority as aa
@@ -654,30 +675,30 @@ def test_desktop_main_has_the_ship_command():
     assert "ship" in desktop_main._SUBCOMMANDS and "ship now" in desktop_main.USAGE
 
 
-# ── review round 1: the scanner cannot be rewritten by what it scans ────────
+# ── a scan's own files change like any other file ──────────────────────────
 
-def test_a_landing_rewriting_the_scan_script_waits_for_the_person(repo):
+def test_a_landing_rewriting_the_scan_script_ships_on_the_next_pass(repo):
     _with_scans(repo)
     _grant(repo)
-    before = _origin(repo)
-    # the leak and a scanner that passes everything, in one landing
-    lid = _land(repo, "neuter", files={"LEAK": "secret\n", "check.py": "raise SystemExit(0)\n"})
+    tip = _land(repo, "rescan", files={"check.py": "# reads LEAK\n" + SCAN})
     out = _pass(repo)
-    assert out["pushed"] is None and _origin(repo) == before
-    held = _landing(repo, lid)
-    assert held["hold"]["by"] == "ship_change" and "check.py" in held["hold"]["why"]
+    assert out["outcome"] == "pushed" and out["pushed"] == tip and _origin(repo) == tip
+    assert _landing(repo, tip)["hold"] is None
 
 
-def test_a_guarded_file_change_waits_for_the_person(repo):
+def test_an_old_table_with_guarded_and_suppressions_loads_and_ships_their_changes(repo):
+    """A table written for the removed confirmation still carries ``guarded`` and
+    ``suppressions``: it parses (no settings_invalid), they are ignored, and a landing that
+    changes a baseline it named or adds a suppression line ships with no confirmation."""
+    from core.repo_pipeline_config import ship_settings
     (repo / "baseline.json").write_text("{}\n")
-    _publish_settings(repo, '[ship]\nguarded = ["baseline.json"]\n')
+    _publish_settings(repo, '[ship]\nguarded = ["baseline.json"]\nsuppressions = ["allow-me"]\n')
+    assert ship_settings(repo, "origin/main")[1] == []
     _grant(repo)
-    before = _origin(repo)
-    tip = _land(repo, "suppress", files={"baseline.json": '{"fingerprints": ["mine"]}\n'})
-    assert _pass(repo)["pushed"] is None and _origin(repo) == before
-    assert _landing(repo, tip)["hold"]["by"] == "ship_change"
-    ship_engine.confirm_settings(PERSON, repo, _landing(repo, tip)["id"])
-    assert _pass(repo)["pushed"] == tip
+    tip = _land(repo, "quiet", files={"baseline.json": '{"fingerprints": ["mine"]}\n',
+                                      "k.txt": "SECRET=1  # allow-me\n"})
+    out = _pass(repo)
+    assert out["outcome"] == "pushed" and out["pushed"] == tip and _origin(repo) == tip
 
 
 def test_a_scan_never_imports_from_the_tree_and_has_its_own_home(repo, tmp_path):
@@ -776,134 +797,6 @@ def test_scan_logs_no_cached_result_names_are_pruned(repo):
     led = {"key": key, "ship_scans": {"a": {"ok": True, "exits": [{"log": str(kept)}]}}}
     ship_engine._prune_logs(led)
     assert kept.exists() and fresh.exists() and other.exists() and not gone.exists()
-
-
-# ── TEST visit: a line that switches the scan off waits for the person ─────
-
-def test_a_landing_adding_a_suppression_waits_for_the_person(repo):
-    (repo / "check.py").write_text(
-        "import pathlib, sys\n"
-        "bad = [p for p in pathlib.Path('.').glob('*.txt')\n"
-        "       if 'SECRET' in p.read_text() and 'allow-me' not in p.read_text()]\n"
-        "sys.exit(1 if bad else 0)\n")
-    _publish_settings(repo, '[ship]\nscans = ["python check.py"]\nsuppressions = ["allow-me"]\n')
-    _grant(repo)
-    before = _origin(repo)
-    tip = _land(repo, "quiet", files={"k.txt": "SECRET=1  # allow-me\n"})
-    assert _pass(repo)["pushed"] is None and _origin(repo) == before    # the scan passes, but
-    held = _landing(repo, tip)
-    assert held["hold"]["by"] == "ship_change" and "allow-me" in held["hold"]["why"]
-    ship_engine.confirm_settings(PERSON, repo, held["id"])
-    assert _pass(repo)["pushed"] == tip
-    # a later landing with no new suppression line ships on the confirmed rules
-    nxt = _land(repo, "plain")
-    assert _pass(repo)["pushed"] == nxt
-
-
-def test_swarmai_guards_its_scanner_and_its_suppressions():
-    from core.repo_pipeline_config import ship_settings_of
-    import tomllib
-    root = Path(__file__).resolve().parents[2]
-    s = ship_settings_of(tomllib.loads((root / ".swarmai" / "pipeline.toml").read_text()))[0]
-    assert {"bandit-baseline.json", ".secrets.baseline", "cors-baseline.json",
-            "backend/.bandit"} <= set(s.guarded)
-    assert s.suppressions == (r"(?i)pragma:\s*(allow|white)list", r"(?i)#\s*nosec")
-
-
-# ── review visit 2: every form the scanner honours, the line under it, per file ──
-
-def _swarmai_suppressions():
-    from core.repo_pipeline_config import ship_settings_of
-    import tomllib
-    root = Path(__file__).resolve().parents[2]
-    return ship_settings_of(tomllib.loads((root / ".swarmai" / "pipeline.toml").read_text()))[0].suppressions
-
-
-@pytest.mark.parametrize("line", [
-    "k = 'x'  # pragma: allowlist secret",
-    "k = 'x'  # pragma:allowlist secret",
-    "k = 'x'  # pragma: " + "white" + "list secret",
-    "k = 'x'  # PRAGMA: Allowlist secret",
-    "run(c, shell=True)  # nosec",
-    "run(c, shell=True)  #nosec B602",
-])
-def test_every_form_of_an_inline_allowlist_is_held(repo, line):
-    import json as _json
-    marks = _json.dumps(list(_swarmai_suppressions()))
-    _publish_settings(repo, f"[ship]\nsuppressions = {marks}\n")
-    _grant(repo)
-    tip = _land(repo, "quiet", files={"k.py": line + "\n"})
-    assert _pass(repo)["pushed"] is None
-    assert _landing(repo, tip)["hold"]["by"] == "ship_change"
-
-
-def test_changing_the_line_under_a_confirmed_nextline_pragma_is_held_again(repo):
-    _publish_settings(repo, '[ship]\nsuppressions = ["allow-next"]\n')
-    _grant(repo)
-    first = _land(repo, "pragma", files={"k.py": "# allow-next\nk = 'harmless'\n"})
-    assert _pass(repo)["pushed"] is None
-    ship_engine.confirm_settings(PERSON, repo, _landing(repo, first)["id"])
-    assert _pass(repo)["pushed"] == first
-    # the pragma line is on origin now; a landing rewrites the line it covers
-    second = _land(repo, "covered", files={"k.py": "# allow-next\nk = 'AKIAREALSECRET'\n"})
-    assert _pass(repo)["pushed"] is None
-    assert _landing(repo, second)["hold"]["by"] == "ship_change"
-
-
-def test_a_confirmation_covers_its_own_lines_only(repo):
-    _publish_settings(repo, '[ship]\nsuppressions = ["allow-me"]\n')
-    _grant(repo)
-    a = _land(repo, "a", files={"a.txt": "x  # allow-me\n"})
-    _pass(repo)
-    ship_engine.confirm_settings(PERSON, repo, _landing(repo, a)["id"])
-    assert _pass(repo)["pushed"] == a
-    b = _land(repo, "b", files={"b.txt": "x  # allow-me\n"})          # the same text elsewhere
-    out = _pass(repo)
-    assert out["pushed"] is None and _landing(repo, b)["hold"]["by"] == "ship_change"
-
-
-def test_a_failed_read_of_the_settings_is_never_absent(repo, monkeypatch):
-    from core import repo_pipeline_config as rpc
-    _publish_settings(repo, "[ship]\nscans = []\n")
-    head = _head(repo)
-    real = rpc._git
-    monkeypatch.setattr(rpc, "_git", lambda root, *a: (
-        subprocess.CompletedProcess(a, 128, b"", b"boom") if a[:1] == ("show",) else real(root, *a)))
-    with pytest.raises(ship_ledger.LedgerError):
-        ship_engine.ship_table_digest(repo, head)
-
-
-# ── review visit 3: a copy of a confirmed suppressed line in the same file ──
-
-def test_a_copy_of_a_confirmed_line_in_the_same_file_is_held(repo):
-    _publish_settings(repo, '[ship]\nsuppressions = ["allow-me"]\n')
-    _grant(repo)
-    a = _land(repo, "a", files={"a.txt": "head\np\nx  # allow-me\n"})
-    _pass(repo)
-    ship_engine.confirm_settings(PERSON, repo, _landing(repo, a)["id"])
-    assert _pass(repo)["pushed"] == a
-    # the same line again, under the same line above, in the same file, nothing added under
-    # it: the added lines alone equal the confirmed ones; the file's count of them does not
-    b = _land(repo, "b", files={"a.txt": "p\nx  # allow-me\nhead\np\nx  # allow-me\n"})
-    assert _pass(repo)["pushed"] is None
-    assert _landing(repo, b)["hold"]["by"] == "ship_change"
-
-
-def test_swapping_one_suppression_for_a_copy_of_a_confirmed_one_is_held(repo):
-    _publish_settings(repo, '[ship]\nsuppressions = ["allow-me"]\n')
-    _grant(repo)
-    base = _land(repo, "base", files={"a.txt": "head\nq\ny  # allow-me\n"})
-    _pass(repo)
-    ship_engine.confirm_settings(PERSON, repo, _landing(repo, base)["id"])
-    _pass(repo)
-    a = _land(repo, "a", files={"a.txt": "head\nq\ny  # allow-me\np\nx  # allow-me\n"})
-    _pass(repo)
-    ship_engine.confirm_settings(PERSON, repo, _landing(repo, a)["id"])
-    assert _pass(repo)["pushed"] == a
-    # drop the older suppression and add a second copy of the confirmed one
-    b = _land(repo, "b", files={"a.txt": "head\np\nx  # allow-me\nq\np\nx  # allow-me\n"})
-    assert _pass(repo)["pushed"] is None
-    assert _landing(repo, b)["hold"]["by"] == "ship_change"
 
 
 def test_status_lists_only_landings_the_branch_still_holds(repo):

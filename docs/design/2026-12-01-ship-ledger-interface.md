@@ -1,7 +1,7 @@
 ---
 title: Ship ledger (ship loop part A): interface and JSON schema
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-02
 status: as built in backend/core/ship_ledger.py
 tags: [ship-loop, ship-ledger, contract]
 ---
@@ -64,7 +64,7 @@ Notes on the fields:
 | `record_push(repo, sha, at, branch=None) -> Ledger` | Appends `{sha, at}` to `pushes`. Every landing that `sha` contains (only that branch's landings when `branch` is given) gets the push, `on_remote`, and `landed`→`pushed`. |
 | `record_ci(repo, sha, runs: list[dict], state: str, branch=None) -> Ledger` | `state` is one of `CI_STATES`. Writes `ci[sha] = {state, runs, at}`, and sets each contained landing's `ci[]` entry for `sha`. `shipped` ships every contained landing except a held one. No other state changes a landing's state. |
 | `set_state(repo, landing_id, state, why) -> Ledger` | `state` is one of `STATES` except `held` (refused: use `hold`). Clears any hold and appends to `history`. |
-| `hold(repo, landing_id, why, by="owner", session=None) -> Ledger` | Sets `state` to `held` and `hold` to `{why, at, from, by, session}`. `by` is one of `HOLD_BY`: `owner` (the owner's `ship hold`, kept until released), `scan` or `ship_change` (the SHIP engine's, checked again every pass). A second hold keeps the original `from`; an owner's hold is never turned into an engine's. |
+| `hold(repo, landing_id, why, by="owner", session=None) -> Ledger` | Sets `state` to `held` and `hold` to `{why, at, from, by, session}`. `by` is one of `HOLD_BY`: `owner` (the owner's `ship hold`, kept until released) or `scan` (the SHIP engine's, checked again every pass). `HOLD_BY` also holds `ship_change`, which only a ledger an older daemon wrote carries (`RETIRED_HOLD_BY`: the person's confirmation of push-rule changes, which was removed): `hold` refuses it, and `refresh` releases one (every SHIP pass runs it, and the refresh loop runs it for every bound repository, whatever its grant). A second hold keeps the original `from`; an owner's hold is never turned into an engine's. |
 | `release_hold(repo, landing_id) -> Ledger` | A held landing goes back to `hold.from`, and `hold` is cleared. |
 | `mark_fix(repo, landing_id, red_sha) -> Ledger` | Appends `red_sha` to the landing's `fix_for`: while the line is red, a push carrying such a landing ships (part D, floor 5). |
 | `record_ship(repo, branch, facts, scans=None) -> Ledger` | Writes what the last SHIP pass found to `ship[branch]` (only when more than its time changed) and merges `scans` into `ship_scans`, keeping the newest `MAX_SCAN_RESULTS` (50). |
@@ -112,7 +112,7 @@ The constants are `STATES = ("landed", "pushed", "shipped", "red", "infra", "hel
       "pushes": [{"sha": "<40 hex>", "at": "<as given>"}],
       "ci": [{"sha": "<40 hex>", "state": "<CI_STATES>"}],
       "counts": {"fix": 0, "rerun": 0},
-      "hold": {"why": "...", "at": 1796108047, "from": "landed", "by": "owner | scan | ship_change", "session": "<12 hex> or null"},
+      "hold": {"why": "...", "at": 1796108047, "from": "landed", "by": "owner | scan (ship_change: an older daemon's, released on the next pass)", "session": "<12 hex> or null"},
       "fix_for": ["<40 hex: a red this landing fixes>"],
       "history": [{"at": 1796108047, "state": "held", "why": "..."}]
     }
