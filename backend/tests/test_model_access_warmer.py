@@ -256,6 +256,35 @@ async def test_warm_options_copy_the_chat_spawn(tmp_path):
     assert o.env["X"] == "1" and "PATH" in o.env
 
 
+
+@pytest.mark.asyncio
+async def test_warm_up_cli_gets_its_own_caller_key_revoked_after(tmp_path):
+    """The CLI's awsCredentialExport needs a caller key; without one the export fails,
+    the CLI signs with the person's default AWS chain and the thinking gateway refuses
+    every probe (measured 2026-12-02: no warm-up refreshed the cache for ~21 hours)."""
+    from core import caller_identity
+    clock = Clock()
+    seen = {}
+    client = FakeClient(tmp_path / "cache" / "model-access.json", clock)
+
+    def factory(opts):
+        seen["key"] = opts.env.get(caller_identity.ENV)
+        return client
+
+    def on_connect():
+        seen["caller"] = caller_identity.resolve(seen["key"])
+
+    client.on_connect = on_connect
+    w, _ = _warmer(tmp_path, clock, client)
+    w._template.env[caller_identity.ENV] = "a-chat-sessions-key"  # never copied
+    w._client_factory = factory
+    await w.warm_once({})
+    assert seen["key"] and seen["key"] != "a-chat-sessions-key"
+    assert seen["caller"] is not None and seen["caller"].kind == "job"
+    assert seen["caller"].id == maw.WARMER_CALLER
+    assert caller_identity.resolve(seen["key"]) is None  # revoked once the CLI is closed
+
+
 @pytest.mark.asyncio
 async def test_spawn_records_warm_template():
     """An adopted chat spawn hands its options to the warmer."""

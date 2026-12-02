@@ -58,6 +58,8 @@ logger = logging.getLogger(__name__)
 
 #: how long the CLI trusts an "ok" entry (CLI 2.1.x)
 FRESH_S = 900.0
+#: the ``job:<id>`` caller each warm-up CLI gets a key of (``core/caller_identity``)
+WARMER_CALLER = "service:model-access-warmer"
 #: a warm-up runs this long after the entry expired
 AFTER_EXPIRY_S = 2.0
 #: active while there was a chat turn or a tab change this recently
@@ -354,8 +356,16 @@ class ModelAccessWarmer:
         # counted from the budget check (no await in between) until its CLI is closed
         self._running += 1
         t0 = time.perf_counter()
+        # The warm-up CLI's own caller key: its ``awsCredentialExport`` subcommand needs one
+        # to get the pinned credentials (routers/aws_account ``/credentials``). Without it
+        # the export fails, the CLI falls back to the person's default AWS chain, and the
+        # thinking gateway refuses that key (``unknown_access_key``), so the probe never
+        # refreshes the cache. Revoked as soon as the CLI is closed.
+        from core import caller_identity
+        caller_key = None
         try:
-            options = await self._options()
+            caller_key = caller_identity.issue_job(WARMER_CALLER)
+            options = await self._options(caller_key)
             await self._handshake(options)
         except Exception as exc:  # noqa: BLE001 — logged; chat is unaffected
             logger.warning("model_access_warm failed after %.0f ms: %s: %s",
@@ -364,6 +374,7 @@ class ModelAccessWarmer:
             return
         finally:
             self._running -= 1
+            caller_identity.revoke(caller_key)
         ms = (time.perf_counter() - t0) * 1000
         after = await self._run_io(read_entries, self._path())
         changed = [k for k, at in after.items() if before.get(k) != at]
@@ -374,11 +385,13 @@ class ModelAccessWarmer:
         logger.info("model_access_warm ms=%.0f reprobed=%d key=%s", ms, len(changed),
                     (self._key or "unknown")[:8])
 
-    async def _options(self) -> Any:
+    async def _options(self, caller_key: Optional[str] = None) -> Any:
         """The warm-up's options: the chat template (or, before the first chat spawn,
         the one built from the configuration) with the environment configured and
-        copied under ``_env_lock`` (released before the handshake)."""
+        copied under ``_env_lock`` (released before the handshake), plus the warm-up's
+        own *caller_key* (the chat session's key is never copied: ``WarmTemplate``)."""
         from claude_agent_sdk import ClaudeAgentOptions
+        from core.caller_identity import ENV as _CALLER_ENV
         from .claude_environment import _configure_claude_environment, _env_lock
         tpl = self._template
         if tpl is None:
@@ -388,6 +401,8 @@ class ModelAccessWarmer:
                 _configure_claude_environment(self._config)
             env = dict(os.environ)
         env.update(tpl.env)
+        if caller_key:
+            env[_CALLER_ENV] = caller_key
         kwargs: dict[str, Any] = dict(model=tpl.model, settings=tpl.settings,
                                       setting_sources=tpl.setting_sources, cwd=tpl.cwd,
                                       env=env, system_prompt="", max_turns=1,
