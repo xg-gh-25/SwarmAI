@@ -20,12 +20,26 @@ a pass applies them (no model decides any of them):
   Outside landings ship with it. A landing younger than ``SETTLE_S`` is not shipped by
   the automatic pass yet, so an owner that holds right after landing is never overtaken
   (``ship now`` ships its caller's own landings at once).
-- **[ship] is origin's.** ``[ship]`` is read at ``origin/<b>``: which scans a range is
-  checked with, which CI workflows decide and the scan environment are the ones origin
-  already holds, and a landing's change to them takes effect only once that landing is
-  pushed. The files those scans run and read (a scan script kept in the repository, its
-  baselines and allowlists, inline pragmas) are the range's own (Known limits below). A
-  ``[ship] ci`` command is never run (core/ship_policy: the CI reader command is the
+- **[ship] is origin's, and so are the scans' rules.** ``[ship]`` is read at
+  ``origin/<b>``: which scans a range is checked with, which CI workflows decide, the scan
+  environment and the scans' rule paths are the ones origin already holds, and a landing's
+  change to them takes effect only once that landing is pushed. The files those scans run
+  and read as rules are origin's too (``_rule_paths``, ``_origin_rules``): in the scan tree,
+  every file of origin's tree a scan command names (its script, a wrapper, a config or hook
+  it is handed: ``check.py`` of ``python check.py src``), never a directory it names
+  (``src``, the code the scan reads, which stays the range's; a scan's own code kept as a
+  directory is listed in ``rules``; a scan names what it checks as a directory or ``.``,
+  never as one file, which would be origin's)
+  and every ``[ship] rules`` path (its baselines, a scanner's config) is set to origin's
+  version, or removed when origin has none (a rule git cannot set, or one origin lacks that
+  the tree still reaches through a link the range added, leaves no tree: nothing passes),
+  so a landing that rewrites its scan
+  script or adds its finding to a baseline is scanned under origin's and held. A file a
+  repository leaves out of ``rules`` stays the range's own, such as the allowlist a scan of
+  the range's commits reads: the one way a false positive in an unpushed commit can pass
+  (a later commit cannot take it out of history, and a list from origin could never name
+  it). A ``[ship] ci``
+  command is never run (core/ship_policy: the CI reader command is the
   person's setting). No change to the push rules waits for the person: SHIP's pushes are
   autonomous, and the grant is the one thing in the push path that is the person's. (A
   floor that held such a landing, ``by="ship_change"``, until the person confirmed it was
@@ -66,8 +80,11 @@ a pass applies them (no model decides any of them):
   ``missing``): no landing caused it, so the first push tip is held at once, no clone is
   made, nothing is cached and nothing ships until it can start; ``scanners`` is the same
   check for ``status``. The scan commands are origin's and read the tree as data; a
-  program a command names that is a file of the tree (``python check.py``) is the tip's
-  file (Known limits below). **A scan's exit code**
+  program a command names that is a file of the tree (``python check.py``) is origin's
+  copy of it, or, for a script origin does not have yet, the tip's (the first push that
+  brings a scan's script is scanned with it); a program given as a repo path
+  (``./tools/scan.sh``) is origin's or absent, and absent it cannot start (program
+  missing). **A scan's exit code**
   follows the convention of grep and diff: ``0`` passes, ``1`` means the scan found
   something, and any other exit code, a timeout or no tree means the scan could not run
   (``_could_not_run``; a scan that cannot scan, such as one handed something it cannot
@@ -87,15 +104,18 @@ a pass applies them (no model decides any of them):
   limit of ``scan_path``: the environment is the person's checkout's, which a session on
   this machine can also write to (the gate guards against accidents, not a hostile agent). Known
   limits: there is no OS sandbox around a scan, so a scan that executes the tree's own
-  code (``make lint``, a scan script kept in the repository) runs the range's version of
-  it with the daemon's rights, as CI would; and a range can loosen its own scan: a landing
-  that rewrites its scan script, adds a fingerprint to the scan's allowlist or baseline, or
-  adds an inline pragma is scanned with that change. Nothing in this module stands against
-  that; what does is the review the landing went through before it landed, CI's scan after
-  the push, and a server-side secret check where the remote has one enabled (GitHub push
-  protection). And a scan that reads only the tip's tree or the
-  range's net diff (``{origin}``) does not see a secret added and removed again inside the
-  range: a repository checks history with a ``{range}`` scan.
+  code (``make lint``, or a module a scan script imports that is neither a file a command
+  names nor listed in ``rules``) runs the range's version of it with the daemon's rights,
+  as CI would. A rule's change, and a scan script's, takes effect once it is pushed: two
+  pushes (the first changing a rule, which scans clean alone; the second using it) still
+  loosen a scan, and an inline suppression a scan itself honours on the tree (bandit's
+  ``nosec``, detect-secrets' own pragma on a tree scan) is the range's own, unless the scan
+  itself ignores it on the lines the range adds. What
+  stands against those is the review the landing went through before it landed, CI's scan
+  after the push, and GitHub's server-side push protection, the independent check for
+  provider secrets where the remote has it enabled. And a scan that reads only the tip's
+  tree or the range's net diff (``{origin}``) does not see a secret added and removed again
+  inside the range: a repository checks history with a ``{range}`` scan.
 - **The grant** (``granted``: ``ship_policy.grants_push``) is read before the lock and
   again right before the push, inside it: a pass that waited for the lock, fetched and
   scanned for minutes pushes nothing once the person turned the grant off. It covers only
@@ -293,9 +313,12 @@ def _is_fix(repo: Path, lg: dict, stretch: "set[str]", red: Optional[str] = None
 # ── floor 3: the scans ──────────────────────────────────────────────────────
 
 @contextmanager
-def _scan_tree(repo: Path, sha: str) -> Iterator[Optional[Path]]:
-    """A throwaway clone of *repo* sharing its objects, detached at *sha*, with no hooks;
-    None when it cannot be made. Removed afterwards. Nothing is written to *repo*."""
+def _scan_tree(repo: Path, sha: str, *, origin: Optional[str] = None,
+               rules: "tuple[str, ...]" = ()) -> Iterator[Optional[Path]]:
+    """A throwaway clone of *repo* sharing its objects, detached at *sha*, with no hooks,
+    and every path of *rules* (``_rule_paths``) set to its version at *origin*
+    (``_origin_rules``); None when it cannot be made. Removed afterwards. Nothing is written
+    to *repo*."""
     base = Path(tempfile.mkdtemp(prefix="swarm-ship-scan-"))
     tree = base / "tree"
     nohooks = base / "no-hooks"
@@ -306,9 +329,120 @@ def _scan_tree(repo: Path, sha: str) -> Iterator[Optional[Path]]:
         if rc == 0:
             rc, _ = _run(tree, ["-c", f"core.hooksPath={nohooks}", "checkout", "--quiet",
                                 "--detach", sha], CLONE_TIMEOUT_S)
-        yield tree if rc == 0 else None
+        ok = rc == 0 and (not rules or (origin is not None
+                                        and _origin_rules(tree, origin, rules, nohooks)))
+        yield tree if ok else None
     finally:
         shutil.rmtree(base, ignore_errors=True)
+
+
+def _named_words(command: str, depth: int = 0) -> "list[str]":
+    """Every word of the scan *command* that may name a path of the repository, in order:
+    each word, the value of a ``--name=value`` or ``NAME=value`` word, and the words of a
+    word that is itself a command line (``sh -c 'python check.py'``), without a leading
+    ``./``; never one holding a placeholder (``{origin}..HEAD``). Which of them is a rule is
+    decided by origin's tree (``_rule_paths``), not by guessing which word is the script."""
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return []
+    out = []
+    for w in argv:
+        if depth < 2 and any(ch.isspace() for ch in w):
+            out += _named_words(w, depth + 1)
+            continue
+        if "=" in w and not w.startswith(("./", "/")):
+            w = w.partition("=")[2]
+        w = w[2:] if w.startswith("./") else w
+        if w and "{" not in w and not w.startswith("-"):
+            out.append(w)
+    return out
+
+
+def _repo_rel(word: str) -> Optional[str]:
+    """*word*, a relative path in any spelling (``./x``, ``a\\b`` as Windows writes it), as
+    the repo-relative path git names it by; None when it is absolute (``/x``, ``C:\\x``)
+    or no plain path inside the repository (``..``, ``.git``)."""
+    from core.repo_pipeline_config import _valid_link
+    w = word.replace("\\", "/")
+    w = w[2:] if w.startswith("./") else w
+    if not w or w.startswith("/") or re.match(r"[A-Za-z]:", w) or not _valid_link(w.rstrip("/")):
+        return None
+    return PurePosixPath(w).as_posix()
+
+
+def _relative_program(word: str) -> Optional[str]:
+    """The repo path a relative scan program *word* runs from the scan tree, or None when it
+    may not run: no plain path inside the repository (``_repo_rel``), or, where ``\\`` is no
+    separator (POSIX), a word holding one, since the file that would run (a name with a
+    backslash in it) is not the file checked and pinned (``tools/scan.sh``)."""
+    if os.sep == "/" and "\\" in word:
+        return None
+    return _repo_rel(word)
+
+
+def _program_path(command: str) -> Optional[str]:
+    """The program of the scan *command* when it is a repo-relative path (``./tools/scan.sh``,
+    ``backend/.venv/bin/python``, ``backend\\.venv\\Scripts\\python.exe``):
+    ``_scan_program`` runs it from the scan tree, so it is a rule whether origin has it or not
+    (origin's copy, or absent and the scan cannot start). A relative program that is no
+    repo path never runs (``_scan_program``)."""
+    word = _program_word(command)
+    if not word or ("/" not in word and "\\" not in word) or "{" in word:
+        return None
+    return _repo_rel(word)
+
+
+def _rule_paths(repo: Path, origin: str, settings) -> "tuple[str, ...]":
+    """The paths whose content is a scan's rules, which the scan tree takes from *origin*
+    (``_origin_rules``), so a landing cannot loosen the scan that checks it: every word of a
+    ``[ship] scans`` command (``_named_words``) that names a file of origin's tree (its
+    script, a wrapper, a config or hook it is handed, behind any option or wrapper), then
+    every ``[ship] rules`` path (*settings* is origin's ``[ship]``), whether origin has it or
+    not, and a program given as a repo path (``_program_path``) whether origin has it or not.
+    A directory a command names (``bandit -r src``) is what the scan reads, the code it
+    checks, so it stays the range's own; a scan whose own code is a directory (a package)
+    lists it in ``rules``, and a scan names what it checks as a directory or ``.``, never as
+    one file (that file would be origin's, and the range's change to it unread: a scan that
+    must read one file reads it from its own script). Repo-relative, once each, in order."""
+    from core.repo_pipeline_config import _valid_link
+    named = []
+    for command in settings.scans:
+        prog = _program_path(command)
+        if prog:
+            named.append(prog)
+        for w in _named_words(command):
+            if not _valid_link(w.rstrip("/")):
+                continue
+            rel = PurePosixPath(w).as_posix()
+            rc, kind = ship_ledger._git(Path(repo), "cat-file", "-t", f"{origin}:{rel}", ok=(0, 1, 128))
+            if rc == 0 and kind.strip() == "blob":
+                named.append(rel)
+    return tuple(dict.fromkeys([*named, *settings.rules]))
+
+
+def _origin_rules(tree: Path, origin: str, rules: "tuple[str, ...]", nohooks: Path) -> bool:
+    """Set each path of *rules* in the scan *tree* to its version at *origin*: removed from
+    the tree and its index (``git rm``), then checked out from *origin* when origin has it
+    (git puts a real directory where the range left a link, and never writes through one);
+    a rule origin does not have stays absent (the scan runs without it, the strict case).
+    Only the throwaway clone is written. False (no tree: the scans cannot run, nothing
+    passes) when git fails, or an absent rule is still reachable (through a link the range
+    added, or under another spelling a case-insensitive file system aliases to it)."""
+    cfg = ["-c", f"core.hooksPath={nohooks}", "--literal-pathspecs"]
+    for rel in rules:
+        rc, _ = _run(tree, [*cfg, "rm", "-r", "-q", "-f", "--ignore-unmatch", "--", rel],
+                     CLONE_TIMEOUT_S)
+        if rc != 0:
+            return False
+        rc, _ = _run(tree, ["cat-file", "-e", f"{origin}:{rel}"], CLONE_TIMEOUT_S)
+        if rc == 0:
+            rc, _ = _run(tree, [*cfg, "checkout", "--quiet", origin, "--", rel], CLONE_TIMEOUT_S)
+            if rc != 0:
+                return False
+        elif rc != 128 or os.path.lexists(tree / rel):
+            return False
+    return True
 
 
 _PYTHON_WORDS = ("python", "python3")
@@ -393,8 +527,8 @@ def _scan_dirs(repo: Optional[Path], scan_path: "tuple[str, ...]") -> "list[str]
     """The ``[ship] scan_path`` directories in the person's checkout *repo* (never in the
     scanned tree) that hold the person's own environment: a directory a commit put files
     in (``_committed``) is left out, so a landing cannot put its own program on the scan's
-    PATH. A scan whose program is a file of the repository still runs the range's copy of it
-    (the module's Known limits)."""
+    PATH. A scan whose program is a file of the repository runs origin's copy of it
+    (``_rule_paths``)."""
     if repo is None:
         return []
     return [str(Path(repo) / d) for d in scan_path if not _committed(Path(repo), d)]
@@ -419,14 +553,18 @@ def _scan_program(repo: Optional[Path], word: str, scan_path: "tuple[str, ...]",
       other program is looked up on *path* (the scan's PATH).
     - A word with a slash is a path: an absolute one is checked as it is, a relative one is
       the scanned tree's own file, checked in *tree* (kept as it is when there is no tree
-      yet: the status check)."""
+      yet: the status check), where it is origin's copy or absent (``_program_path``); a
+      relative one that is no repo path (``../x``) never runs (``_relative_program``)."""
     from utils.backend_bin import python_argv
     if "/" in word or os.sep in word:
         if os.path.isabs(word):
             return [word] if _executable(word) else None
+        rel = _relative_program(word)
+        if rel is None:
+            return None
         if tree is None:
             return [word]
-        return [word] if _executable(str(tree / word)) else None
+        return [word] if _executable(str(tree / rel)) else None
     if scan_path:
         # declared: its directories (those still the person's) first; python only there
         dirs = _scan_dirs(repo, scan_path)
@@ -444,6 +582,9 @@ def _scan_program(repo: Optional[Path], word: str, scan_path: "tuple[str, ...]",
 def _where(word: str, scan_path: "tuple[str, ...]", repo: Optional[Path] = None) -> str:
     """Where *word* was looked for, for the hold's why and its facts (repo config only)."""
     if "/" in word or os.sep in word:
+        if not os.path.isabs(word) and _relative_program(word) is None:
+            return ("not run: a relative scan program must be a plain path inside the repository "
+                    "(no .., no .git" + (", no \\" if os.sep == "/" else "") + ")")
         return "as the path the scan names, in the landing's tree"
     if scan_path:
         dirs = ", ".join(scan_path)
@@ -610,17 +751,18 @@ def _remember(repo_key: str, key: str, r: dict) -> None:
 
 
 def _run_scans(repo: Path, tip: str, origin: str, scans: "tuple[str, ...]", key: str,
-               scan_path: "tuple[str, ...]" = ()) -> dict:
-    """Run every scan on the range ``origin..tip``; ``{ok, exits: [{scan, exit, log,
-    missing}], at}`` (``missing``: the program word when it cannot start, and then the scan
-    is not started). Each scan's output goes to a file (CI-like text: data, never read
-    back here)."""
+               scan_path: "tuple[str, ...]" = (), rules: "tuple[str, ...]" = ()) -> dict:
+    """Run every scan on the range ``origin..tip``, in a tree at *tip* whose *rules* are
+    origin's (``_scan_tree``); ``{ok, exits: [{scan, exit, log, missing}], at}``
+    (``missing``: the program word when it cannot start, and then the scan is not
+    started). Each scan's output goes to a file (CI-like text: data, never read back
+    here)."""
     from core import ci_reader
     logs = ship_ledger.state_dir() / "scans"
     logs.mkdir(parents=True, exist_ok=True)
     prefix = ship_ledger.repo_key(repo)
     exits = []
-    with _scan_tree(repo, tip) as tree:
+    with _scan_tree(repo, tip, origin=origin, rules=rules) as tree:
         if tree is None:
             exits.append({"scan": "prepare the tree", "exit": None, "log": None})
         for i, command in enumerate(scans if tree is not None else ()):
@@ -908,7 +1050,8 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
     # floor 3: the exposure scans on the range
     if settings.scans:
         prefix, failed, new_scans, held = _scan(real, led, prefix, origin, settings.scans, tips,
-                                                settings.scan_path, explicit)
+                                                settings.scan_path, explicit,
+                                                _rule_paths(real, origin, settings))
         missing = held.get("missing") or []
         if held.get("unknown"):
             facts["unknown"] = held["unknown"]
@@ -962,14 +1105,16 @@ def _release(repo: Path, landings: "list[dict]", by: str) -> None:
 
 def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
           scans: "tuple[str, ...]", tips: "set[str]", scan_path: "tuple[str, ...]" = (),
-          explicit: bool = False) -> "tuple[list[dict], Optional[dict], dict, dict]":
+          explicit: bool = False, rules: "tuple[str, ...]" = ()
+          ) -> "tuple[list[dict], Optional[dict], dict, dict]":
     """(the part of *prefix* whose range passes every scan, the landing held for a
     failure or None, the new scan results, the hold's facts or {} when nothing is held:
     ``_scan_facts``, whose ``missing`` are the scan programs missing here). A program
     that cannot start is no landing's doing: the first push tip is held for it at once
     (``program missing``), no clone is made and nothing ships. Otherwise a binary search
     over the push tips for the first landing whose range fails; ranges ending at the tips
-    below it passed. Earlier results come from this process only (``_known``), never from
+    below it passed. Each range is scanned with origin's copy of the *rules* paths
+    (``_rule_paths``). Earlier results come from this process only (``_known``), never from
     the ledger's ``ship_scans``, which a session can write."""
     at = [i for i, lg in enumerate(prefix) if lg["new"] in tips]
     unknown = unknown_placeholders(scans)
@@ -995,7 +1140,7 @@ def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
         key = _scan_key(tip, origin, scans)
         r = new.get(key) or _known(rkey, key, explicit)
         if r is None:
-            r = _run_scans(repo, tip, origin, scans, key, scan_path)
+            r = _run_scans(repo, tip, origin, scans, key, scan_path, rules)
             if all(e.get("exit") is not None for e in r["exits"]):
                 new[key] = r              # a scan with no exit (no tree, a timeout) is not kept
                 _remember(rkey, key, r)

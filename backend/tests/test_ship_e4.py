@@ -366,9 +366,9 @@ def test_a_missing_scan_program_is_its_own_hold_and_runs_nothing(repo, tmp_path,
     real_tree = ship_engine._scan_tree
 
     @ship_engine.contextmanager
-    def counting(r, sha):
+    def counting(r, sha, **kw):
         trees.append(sha)
-        with real_tree(r, sha) as t:
+        with real_tree(r, sha, **kw) as t:
             yield t
     monkeypatch.setattr(ship_engine, "_scan_tree", counting)
     out = _pass(repo)
@@ -452,6 +452,20 @@ def test_scan_path_must_be_repo_relative():
     assert settings.scan_path == ("backend/.venv/bin",) and problems == []
     settings, problems = ship_settings_of({"ship": {"scan_path": ["env//bin/"]}})
     assert settings.scan_path == ("env/bin",) and problems == []     # one spelling per directory
+
+
+def test_ship_rules_are_repo_relative_paths():
+    from core.repo_pipeline_config import ShipSettings, ship_settings_of
+    assert ShipSettings().rules == ()
+    for bad in ("bandit-baseline.json", ["/etc/passwd"], ["../x"], ["a/../../x"], [""], [3],
+                [".git/config"], {"a": 1}):
+        settings, problems = ship_settings_of({"ship": {"scans": ["python s.py"], "rules": bad}})
+        assert settings.rules == () and settings.scans == () and problems, bad
+        assert "ship.rules" in problems[0]
+    settings, problems = ship_settings_of(
+        {"ship": {"rules": [".secrets.baseline", "backend/.bandit", "conf//x/", ".secrets.baseline"]}})
+    assert problems == []
+    assert settings.rules == (".secrets.baseline", "backend/.bandit", "conf/x")
 
 
 def test_swarmai_scans_run_in_its_dev_environment():

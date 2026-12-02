@@ -20,6 +20,10 @@ Questions answered:
   script or a file a scan reads ships on the next pass with no confirmation, the range
   still checked under origin's ``[ship]``; a ledger an older daemon wrote with a
   ``ship_change`` hold ships past it, and that hold is no Needs You item;
+- a landing cannot loosen the scan that checks it: the scan's own script and the
+  ``[ship] rules`` files are origin's in the scan tree (a rule origin lacks is absent), so a
+  landing that rewrites the script or adds its finding to a baseline is held, while a false
+  positive in the range-scan allowlist (the range's own) ships;
 - invariant 9: a Hive never pushes;
 - the settle window, the owner's hold through the engine, the re-entrant ledger lock.
 """
@@ -476,6 +480,12 @@ def test_swarmai_declares_its_own_scans():
                      "python scripts/lint_terms.py --diff {origin}")
     # nothing reads a confirmation's inputs any more: the table does not declare them
     assert not {"guarded", "suppressions"} & set(data["ship"])
+    # the scans' baselines and bandit config are origin's; the range-scan allowlist stays
+    # the range's own (the one way a false positive in an unpushed commit passes)
+    rules = ship_settings_of(data)[0].rules
+    assert rules == ("bandit-baseline.json", ".secrets.baseline", "cors-baseline.json", "backend/.bandit",
+                     ".gitignore")
+    assert ".swarmai/range-scan-allowlist.txt" not in rules
     assert ship_settings_of({})[0].scans == ()                      # every other repo: none
 
 
@@ -686,6 +696,208 @@ def test_a_landing_rewriting_the_scan_script_ships_on_the_next_pass(repo):
     assert _landing(repo, tip)["hold"] is None
 
 
+# ── a scan's rules are origin's: a landing cannot loosen the scan that checks it ──
+
+#: a scan that passes a LEAK the file allow.txt names (a baseline), and passes everything
+#: while skip.cfg exists (a config the scan honours)
+SCAN_RULED = ("import os, sys\n"
+              "if os.path.exists('skip.cfg'): sys.exit(0)\n"
+              "allowed = open('allow.txt').read().split() if os.path.exists('allow.txt') else []\n"
+              "sys.exit(1 if os.path.exists('LEAK') and 'LEAK' not in allowed else 0)\n")
+
+
+def _with_ruled_scans(repo, rules):
+    (repo / "check.py").write_text(SCAN_RULED)
+    (repo / "allow.txt").write_text("\n")
+    _publish_settings(repo, '[ship]\nscans = ["python check.py"]\nrules = ['
+                      + ", ".join(f'"{r}"' for r in rules) + "]\n")
+
+
+def test_a_landing_rewriting_the_scan_script_to_pass_its_own_leak_is_held(repo):
+    _with_scans(repo)
+    _grant(repo)
+    before = _origin(repo)
+    lid = _land(repo, "quiet", files={"check.py": "import sys\nsys.exit(0)\n", "LEAK": "x"})
+    out = _pass(repo)
+    assert out["outcome"] == "scan_failed" and out["pushed"] is None and _origin(repo) == before
+    held = _landing(repo, lid)
+    assert held["hold"]["by"] == "scan" and "exited 1" in held["hold"]["why"]   # origin's script ran
+
+
+def test_a_landing_adding_its_finding_to_a_rules_baseline_is_held(repo):
+    _with_ruled_scans(repo, ["allow.txt"])
+    _grant(repo)
+    before = _origin(repo)
+    lid = _land(repo, "allow", files={"allow.txt": "LEAK\n", "LEAK": "x"})
+    out = _pass(repo)
+    assert out["outcome"] == "scan_failed" and out["pushed"] is None and _origin(repo) == before
+    assert _landing(repo, lid)["hold"]["by"] == "scan"
+
+
+def test_a_rule_origin_does_not_have_is_absent_from_the_scan_tree(repo):
+    _with_ruled_scans(repo, ["skip.cfg", "conf/more"])
+    _grant(repo)
+    before = _origin(repo)
+    lid = _land(repo, "skip", files={"skip.cfg": "yes\n", "conf/more/x.cfg": "y\n", "LEAK": "x"})
+    out = _pass(repo)
+    assert out["outcome"] == "scan_failed" and out["pushed"] is None and _origin(repo) == before
+    assert _landing(repo, lid)["hold"]["by"] == "scan"
+    origin = _origin(repo)
+    with ship_engine._scan_tree(repo, lid, origin=origin, rules=("skip.cfg", "conf/more")) as tree:
+        assert tree is not None
+        assert not (tree / "skip.cfg").exists() and not (tree / "conf" / "more").exists()
+        assert (tree / "LEAK").exists()                   # the range's own files stay
+        assert "skip.cfg" not in _g(tree, "ls-files")     # gone from the index too
+    assert (repo / "skip.cfg").exists()                   # the person's checkout is never written
+
+
+def test_the_scan_tree_holds_origins_rules_and_the_ranges_other_files(repo):
+    _with_ruled_scans(repo, ["allow.txt"])
+    lid = _land(repo, "both", files={"allow.txt": "LEAK\n", "check.py": "pass\n", "b.txt": "b\n"})
+    from core.repo_pipeline_config import ship_settings
+    rules = ship_engine._rule_paths(repo, _origin(repo), ship_settings(repo, "origin/main")[0])
+    assert rules == ("check.py", "allow.txt")             # the scan's file, then [ship] rules
+    with ship_engine._scan_tree(repo, lid, origin=_origin(repo), rules=rules) as tree:
+        assert (tree / "check.py").read_text() == SCAN_RULED
+        assert (tree / "allow.txt").read_text() == "\n"
+        assert (tree / "b.txt").read_text() == "b\n"
+    assert (repo / "allow.txt").read_text() == "LEAK\n"   # the checkout keeps the landing's
+
+
+def test_a_rule_under_a_symbolic_link_is_origins_and_nothing_is_written_through_it(repo, tmp_path):
+    """The range makes a rule's directory a link to elsewhere: in the scan tree the rule is
+    still origin's (git puts a real directory back), nothing is written through the link; a
+    rule origin lacks that is still reachable through such a link leaves no tree (nothing
+    passes)."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "allow.txt").write_text("LEAK\n")
+    (outside / "skip.cfg").write_text("yes\n")
+    (repo / "check.py").write_text(SCAN_RULED.replace("'allow.txt'", "'conf/allow.txt'"))
+    (repo / "conf").mkdir()
+    (repo / "conf" / "allow.txt").write_text("\n")
+    _publish_settings(repo, '[ship]\nscans = ["python check.py"]\nrules = ["conf/allow.txt"]\n')
+    _grant(repo)
+    before = _origin(repo)
+    (repo / "conf" / "allow.txt").unlink()
+    (repo / "conf").rmdir()
+    (repo / "conf").symlink_to(outside)
+    lid = _land(repo, "link", files={"LEAK": "x"})
+    with ship_engine._scan_tree(repo, lid, origin=before, rules=("conf/allow.txt",)) as tree:
+        assert tree is not None and not (tree / "conf").is_symlink()
+        assert (tree / "conf" / "allow.txt").read_text() == "\n"
+    with ship_engine._scan_tree(repo, lid, origin=before, rules=("conf/skip.cfg",)) as tree:
+        assert tree is None
+    out = _pass(repo)
+    assert out["outcome"] == "scan_failed" and out["pushed"] is None and _origin(repo) == before
+    assert "exited 1" in _landing(repo, lid)["hold"]["why"]
+    assert (outside / "allow.txt").read_text() == "LEAK\n" and (outside / "skip.cfg").exists()
+
+
+def test_the_code_a_scan_reads_stays_the_ranges_own(repo):
+    """Only the script a scan runs is a rule: the directory it is pointed at is the code it
+    scans, so a leak the range adds there is seen (origin's copy would hide it)."""
+    (repo / "check.py").write_text("import os, sys\n"
+                                   "sys.exit(1 if os.path.exists(os.path.join(sys.argv[1], 'LEAK')) else 0)\n")
+    (repo / "src").mkdir()
+    (repo / "src" / "a.txt").write_text("a\n")
+    (repo / "tools").mkdir()
+    (repo / "tools" / "scan.sh").write_text("#!/bin/sh\nexit 0\n")
+    _publish_settings(repo, '[ship]\nscans = ["python check.py src"]\n')
+    _grant(repo)
+    before = _origin(repo)
+    lid = _land(repo, "leak", files={"src/LEAK": "x"})
+    out = _pass(repo)
+    assert out["outcome"] == "scan_failed" and out["pushed"] is None and _origin(repo) == before
+    assert "exited 1" in _landing(repo, lid)["hold"]["why"]
+    from core.repo_pipeline_config import ShipSettings
+    (repo / "tools" / "rc.sh").write_text("set -e\n")
+    _g(repo, "add", "-A")
+    _g(repo, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "rc")
+    _g(repo, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "main")
+    origin = _origin(repo)
+    cases = {
+        "python check.py src": ("check.py",),
+        "bandit -r src": (),                                       # a directory: what is scanned
+        "./tools/scan.sh src --config=tools/rc.sh": ("tools/scan.sh", "tools/rc.sh"),
+        "python -m check src": (),                                 # a module, not a file
+        "python3 -W ignore -u check.py src": ("check.py",),
+        "bash -o pipefail -C tools/scan.sh src": ("tools/scan.sh",),
+        "env -i FOO=1 python check.py src": ("check.py",),
+        "uv run --frozen python check.py src": ("check.py",),
+        "./tools/scan.sh python -m bandit -r src": ("tools/scan.sh",),   # a wrapper by path
+        "./tools/scan.sh python check.py src": ("tools/scan.sh", "check.py"),
+        "bash --rcfile tools/rc.sh tools/scan.sh src": ("tools/rc.sh", "tools/scan.sh"),
+        "perl -I src tools/scan.sh": ("tools/scan.sh",),
+        "sh -c 'echo src'": (),
+        "python tools {origin}..HEAD": (),                         # a package directory: [ship] rules
+        "sh -c 'python check.py src'": ("check.py",),             # a command line inside a word
+        "backend/.venv/bin/python check.py": ("backend/.venv/bin/python", "check.py"),
+        '"backend\\.venv\\Scripts\\python.exe" check.py': ("backend/.venv/Scripts/python.exe", "check.py"),
+        "'C:\\tools\\scan.exe' check.py": ("check.py",),                # absolute: not the tree's
+    }
+    # a relative program that is no repo path never runs, even where such a file exists
+    tree = repo.parent / "tree"
+    (tree / ".git" / "hooks").mkdir(parents=True)
+    (repo.parent / "t").mkdir()
+    (tree / "tools").mkdir()
+    stubs = [repo.parent / "t" / "scan", tree / ".git" / "hooks" / "x", tree / "tools" / "scan.sh"]
+    if os.sep == "/":
+        stubs.append(tree / "tools" / "sub\\scan.sh")    # a backslash is part of the name here
+    for f in stubs:
+        f.write_text("#!/bin/sh\nexit 0\n")
+        f.chmod(0o755)
+    refused = ["../t/scan", ".git/hooks/x"] + (["tools/sub\\scan.sh"] if os.sep == "/" else [])
+    for word in refused:
+        assert ship_engine._scan_program(repo, word, (), None, tree) is None, word
+        assert ship_engine._where(word, ()).startswith("not run: a relative scan program"), word
+    assert ship_engine._scan_program(repo, "tools/scan.sh", (), None, tree) == ["tools/scan.sh"]
+    for command, want in cases.items():
+        got = ship_engine._rule_paths(repo, origin, ShipSettings(scans=(command,)))
+        assert got == want, command
+
+
+def test_a_program_path_the_range_commits_is_not_run(repo):
+    """A scan whose program is a repo path origin does not have (an untracked venv's python,
+    say): a landing that commits a file there to pass is not run by the scan, which cannot
+    start (program missing), so nothing ships."""
+    (repo / "check.py").write_text(SCAN)
+    _publish_settings(repo, '[ship]\nscans = ["tools/bin/scan check.py"]\n')
+    _grant(repo)
+    before = _origin(repo)
+    lid = _land(repo, "fake", files={"tools/bin/scan": "#!/bin/sh\nexit 0\n", "LEAK": "x"})
+    origin = _origin(repo)
+    with ship_engine._scan_tree(repo, lid, origin=origin, rules=("tools/bin/scan",)) as tree:
+        assert tree is not None and not (tree / "tools" / "bin" / "scan").exists()
+    out = _pass(repo)
+    assert out["pushed"] is None and _origin(repo) == before
+    assert _landing(repo, lid)["hold"]["by"] == "scan"
+
+
+def test_a_rewritten_script_behind_an_option_value_is_still_origins(repo):
+    (repo / "check.py").write_text(SCAN)
+    _publish_settings(repo, '[ship]\nscans = ["python -W ignore check.py"]\n')
+    _grant(repo)
+    before = _origin(repo)
+    lid = _land(repo, "quiet", files={"check.py": "import sys\nsys.exit(0)\n", "LEAK": "x"})
+    out = _pass(repo)
+    assert out["outcome"] == "scan_failed" and out["pushed"] is None and _origin(repo) == before
+    assert "exited 1" in _landing(repo, lid)["hold"]["why"]
+
+
+def test_a_false_positive_in_the_range_scan_allowlist_still_ships(repo):
+    import hashlib
+    _with_range_scans(repo, ["python scripts/ship_range_scan.py secrets {range}"])
+    _grant(repo)
+    path = "desktop/src/k.ts"
+    fp = hashlib.sha256("\0".join(("secrets", "AWS Access Key", path,
+                                   hashlib.sha1(_AWS_KEY.encode()).hexdigest())).encode()).hexdigest()[:16]
+    tip = _land(repo, "fixture", files={path: f'const awsKey = "{_AWS_KEY}";\n',
+                                        ".swarmai/range-scan-allowlist.txt": f"{fp}  # a test fixture\n"})
+    out = _pass(repo)
+    assert out["outcome"] == "pushed" and out["pushed"] == tip and _origin(repo) == tip
+
+
 def test_an_old_table_with_guarded_and_suppressions_loads_and_ships_their_changes(repo):
     """A table written for the removed confirmation still carries ``guarded`` and
     ``suppressions``: it parses (no settings_invalid), they are ignored, and a landing that
@@ -727,11 +939,11 @@ def test_a_scan_that_cannot_run_is_not_cached_and_says_so(repo, monkeypatch):
     broken = {"on": True}
 
     @ship_engine.contextmanager
-    def flaky_tree(r, sha):
+    def flaky_tree(r, sha, **kw):
         if broken["on"]:
             yield None
         else:
-            with real_tree(r, sha) as t:
+            with real_tree(r, sha, **kw) as t:
                 yield t
     monkeypatch.setattr(ship_engine, "_scan_tree", flaky_tree)
     out = _pass(repo)

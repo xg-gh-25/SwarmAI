@@ -29,6 +29,11 @@ scans = []               # exposure scans run on a range before SHIP pushes it (
 scan_path = []           # the repository's own environment for its scans: dirs of the person's
                          # checkout (never the scanned tree), searched first for a scan's program
                          # (python too) and put first on its PATH, as the repo's CI activates it
+rules = []               # repo-relative files or dirs the scans read as rules (baselines, a
+                         # scanner's config): set to origin's version in the scan tree, absent
+                         # there when origin has none. Every file a scan command names is a rule
+                         # too (its script), so a scan names what it checks as a dir or ".",
+                         # never as one file (that file would be origin's, its change unread)
 ```
 
 ``[ship]`` is read by ``ship_settings`` (design docs/design/2026-12-01-ship-loop.md
@@ -234,7 +239,10 @@ class ShipSettings:
     the origin tip; core/ship_engine), and the directories of the repository's own
     environment its scans run with (``scan_path``: repo-relative, resolved in the person's
     checkout, never in the scanned tree; core/ship_engine looks a scan's program up there
-    first, and does not use a directory a commit put files in). A table an older version
+    first, and does not use a directory a commit put files in), and the paths the scans read
+    as their rules (``rules``: repo-relative files or directories, such as a baseline or a
+    scanner's config; core/ship_engine sets each to origin's version in the scan tree, so a
+    landing cannot loosen the scan that checks it). A table an older version
     wrote may still carry ``guarded`` and ``suppressions`` (the inputs of the removed
     confirmation of push-rule changes): they are ignored, like any key this does not
     read."""
@@ -242,6 +250,7 @@ class ShipSettings:
     ci_workflows: tuple[str, ...] = ("CI",)
     scans: tuple[str, ...] = ()
     scan_path: tuple[str, ...] = ()
+    rules: tuple[str, ...] = ()
 
 
 def _one_line(value: object) -> bool:
@@ -291,9 +300,15 @@ def ship_settings_of(data: dict) -> tuple[ShipSettings, list[str]]:
             isinstance(d, str) and _valid_link(d.rstrip("/")) for d in scan_path):
         return ShipSettings(), [f"{CONFIG_PATH}: ship.scan_path must be a list of repo-relative "
                                 "directories; defaults used"]
+    rules = table.get("rules", [])
+    if not isinstance(rules, list) or not all(
+            isinstance(r, str) and _valid_link(r.rstrip("/")) for r in rules):
+        return ShipSettings(), [f"{CONFIG_PATH}: ship.rules must be a list of repo-relative "
+                                "paths; defaults used"]
     return ShipSettings(ci=ci, ci_workflows=names,
                         scans=tuple(dict.fromkeys(c.strip() for c in scans)),
-                        scan_path=tuple(dict.fromkeys(PurePosixPath(d).as_posix() for d in scan_path))), []
+                        scan_path=tuple(dict.fromkeys(PurePosixPath(d).as_posix() for d in scan_path)),
+                        rules=tuple(dict.fromkeys(PurePosixPath(r).as_posix() for r in rules))), []
 
 
 def ship_settings(repo, rev: str) -> tuple[ShipSettings, list[str]]:

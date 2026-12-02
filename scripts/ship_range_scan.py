@@ -25,9 +25,10 @@ finding whose type, path and hashed value are baselined passes, so a moved known
 new). A 64-hex value right after a name with a sha or digest word (``sop_sha``,
 ``UV_SHA256_X86_64``, ``package_release_digest``) and no word hinting at a secret (``key``,
 ``token``, ``secret``, ``hmac``, ...) is a public digest, not a secret. An inline allowlist
-(``pragma: allowlist secret``) counts only on a line the tip still holds, where the tree's own
-scanners and anyone reading the tree see it; a marked line added and removed inside the range is
-a finding.
+(``pragma: allowlist secret`` on the line, ``pragma: allowlist nextline secret`` above it) never
+counts here: every line this scan reads is one the range adds, so a pragma on it is the range
+allowing its own finding. Such a finding stands, at the tip or in history only; a false positive
+passes through the allowlist file below, whose fingerprint is a narrow, reviewable line.
 The commit's author and committer lines and its message are scanned as a file of their own.
 Not read: a file that is binary (git's own test: a NUL byte near its start); a text file a
 ``.gitattributes`` entry marks binary is read.
@@ -55,9 +56,12 @@ Not read: a file that is binary (git's own test: a NUL byte near its start); a t
 **A finding already in a commit** cannot be removed by a later commit: the history is what
 goes public. A real secret: rotate it, then rewrite the unpushed commits without it. A false
 positive: add its fingerprint (``fp <hex>`` in the finding) to
-``.swarmai/range-scan-allowlist.txt``, one per line with ``# why`` after it. The landing that
-adds a line there is reviewed like any other change; SHIP reads ``[ship]`` at origin, but this
-file, like the scan itself, is the scanned range's own.
+``.swarmai/range-scan-allowlist.txt``, one per line with ``# why`` after it. SHIP runs this
+script, ``security_scan.py`` and the baselines a repository lists in ``[ship] rules`` from
+origin's copy; this file stays the scanned range's own, since it is the one way a false
+positive in an unpushed commit can pass (a later commit cannot take a finding out of history,
+and a list from origin could never name it). The landing that adds a line there is reviewed
+like any other change.
 
 Exit codes: 0 nothing found; 1 findings (each ``<commit12> <path>:<line> <rule> fp <hex>``,
 never the secret or the term); 2 the scan could not run (not a range, git failed,
@@ -346,33 +350,6 @@ def _public_digest(finding_type: str, value: "str | None", text: str) -> bool:
     return any(_DIGEST_WORD.match(w) for w in words)
 
 
-#: detect-secrets' inline allowlist (``pragma: allowlist secret`` on the line, ``pragma:
-#: allowlist nextline secret`` on the line above), in every spelling detect-secrets honours
-_PRAGMA = re.compile(r"(?i)pragma:\s*(?:allow|white)list[ -]secret")
-_PRAGMA_NEXT = re.compile(r"(?i)pragma:\s*(?:allow|white)list[ -]nextline[ -]secret")
-
-
-def _tip_lines(tip: str, path: str, cache: dict) -> "list[str]":
-    if path not in cache:
-        try:
-            cache[path] = _git("show", f"{tip}:{path}").split("\n")
-        except ScanError:
-            cache[path] = []                      # not at the tip: nothing is allowed there
-    return cache[path]
-
-
-def _pragma_at_tip(tip: str, path: str, text: str, cache: dict) -> bool:
-    """Whether *text* is a line of *path* at *tip* that an inline allowlist marks. An
-    allowlist only counts there: at the tip it stays in the tree, where the tree's own
-    scanners and every reader of the tree see it, while a marked line added and removed
-    again inside the range is in history only, where nothing but this scan looks."""
-    lines = _tip_lines(tip, path, cache)
-    for i, line in enumerate(lines):
-        if line == text and (_PRAGMA.search(line) or (i > 0 and _PRAGMA_NEXT.search(lines[i - 1]))):
-            return True
-    return False
-
-
 def scan_secrets(rng: str, root: Path) -> "list[str]":
     sec = _security_scan()
     try:
@@ -395,12 +372,11 @@ def scan_secrets(rng: str, root: Path) -> "list[str]":
         # the file need not exist at the tip (added and removed inside the range), and a
         # message is no file at all: detect-secrets' own "is a file" filter would drop both
         get_settings().disable_filters("detect_secrets.filters.common.is_invalid_file")
-        # an inline allowlist counts only on a line the tip still holds (_pragma_at_tip)
+        # an inline allowlist on a line the range adds never counts (module doc): every line
+        # read here is one, so detect-secrets' own pragma filter is off
         get_settings().disable_filters("detect_secrets.filters.allowlist.is_line_allowlisted")
         ds.get_filters.cache_clear()
         shas = commits(rng)
-        tip = rng.split("..", 1)[1].lstrip(".") or "HEAD"
-        at_tip: dict = {}
         for sha in shas:
             files: "dict[str, list[tuple[int, str]]]" = {}
             for path, n, text in added_lines(sha):
@@ -421,8 +397,6 @@ def scan_secrets(rng: str, root: Path) -> "list[str]":
                         continue
                     line = text_at.get(s.line_number, "")
                     if _public_digest(s.type, s.secret_value, line):
-                        continue
-                    if path != META and _pragma_at_tip(tip, path, line, at_tip):
                         continue
                     fp = _fingerprint("secrets", s.type, path, s.secret_hash)
                     if fp not in allowed:
@@ -573,7 +547,7 @@ def main(argv: "list[str] | None" = None) -> int:
         print(f"ship_range_scan {args.check}: {len(found)} finding(s) in {args.range}. A later "
               "commit cannot remove them from history: a real secret is rotated and the unpushed "
               f"commits rewritten without it; a false positive's fingerprint goes in {ALLOWLIST} "
-              "(the person confirms it).", file=sys.stderr)
+              "(an inline allowlist pragma on a line the range adds does not count).", file=sys.stderr)
         return 1
     print(f"ship_range_scan {args.check}: clean ({args.range})")
     return 0

@@ -11,7 +11,8 @@ Questions answered:
 - an internal name in an added line is caught (home path, internal host, private skill, the
   person's own term), the person's term is never printed, a missing terms file holds when it
   is required, and text already in the repository is not reported;
-- a public digest is not a secret; a fingerprint in the repository's allowlist passes.
+- a public digest is not a secret; a fingerprint in the repository's allowlist passes; an
+  inline allowlist pragma on a line the range adds never counts (only the allowlist file does).
 """
 from __future__ import annotations
 
@@ -214,16 +215,30 @@ def test_an_added_line_starting_with_plus_signs_is_content(repo):
     assert p.returncode == 1 and f"{tip[:12]} n.txt:4" in p.stdout
 
 
-def test_an_inline_allowlist_counts_only_on_a_line_the_tip_holds(repo):
+def test_an_inline_allowlist_on_an_added_line_never_counts(repo):
+    """The range adds every line this scan reads, so a pragma there is the range's own say:
+    the finding stands, whether the tip still holds the line or not, on the line or above it."""
     base = _g(repo, "rev-parse", "HEAD")
     marked = f'KEY = "{AWS_KEY}"  # pragma: ' + "allowlist secret\n"
     leak = _commit(repo, {"desktop/k.py": marked})
+    p = _scan(repo, "secrets", f"{base}..{leak}")
+    assert p.returncode == 1 and f"{leak[:12]} desktop/k.py:1" in p.stdout, p.stdout + p.stderr
     tip = _commit(repo, {"desktop/k.py": None})
     p = _scan(repo, "secrets", f"{base}..{tip}")
     assert p.returncode == 1 and f"{leak[:12]} desktop/k.py:1" in p.stdout   # history only
-    tip = _commit(repo, {"desktop/k.py": marked})        # at the tip, where the guard saw it
-    p = _scan(repo, "secrets", f"{tip}~1..{tip}")
-    assert p.returncode == 0, p.stdout
+    above = "# pragma: " + "allowlist nextline secret\n" + f'KEY = "{AWS_KEY}"\n'
+    nxt = _commit(repo, {"desktop/n.py": above})
+    p = _scan(repo, "secrets", f"{tip}..{nxt}")
+    assert p.returncode == 1 and f"{nxt[:12]} desktop/n.py:2" in p.stdout, p.stdout + p.stderr
+    assert AWS_KEY not in p.stdout + p.stderr
+    # a false positive passes through the allowlist file only
+    fps = sorted({line.split(" fp ")[1].split()[0] for line in
+                  _scan(repo, "secrets", f"{base}..{nxt}").stdout.splitlines() if " fp " in line})
+    assert len(fps) == 2
+    tip = _commit(repo, {".swarmai/range-scan-allowlist.txt":
+                         "".join(f"{fp}  # a test fixture, not a key\n" for fp in fps)})
+    p = _scan(repo, "secrets", f"{base}..{tip}")
+    assert p.returncode == 0, p.stdout + p.stderr
 
 
 def test_a_secret_named_as_a_digest_is_still_a_secret(repo):

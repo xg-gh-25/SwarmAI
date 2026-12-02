@@ -54,10 +54,19 @@ desktop = [
 # Exit codes as grep and diff use them: 0 passes, 1 means the scan found something, any other
 # exit code (or a timeout) means the scan could not run, and the owner is told it did not run.
 # The repo is public and a leak is irreversible, while CI's scan runs only after the push.
-# SHIP reads this table at origin/main: which scans run, the CI workflows and scan_path are
-# origin's, and a landing's change to them takes effect once it is pushed; no change to them
-# waits for the person (core/ship_engine). The scripts, baselines, allowlist and inline pragmas
-# the scans read are the scanned range's own.
+# SHIP reads this table at origin/main: which scans run, the CI workflows, scan_path and rules
+# are origin's, and a landing's change to them takes effect once it is pushed; no change to them
+# waits for the person (core/ship_engine). The scans' rules are origin's too: in the scan tree,
+# each file a scan command names (the scan scripts) and each path in `rules` (the baselines, bandit's config, the
+# .gitignore the terms scan reads private skill names from) is origin's version, or absent when
+# origin has none, so a landing cannot loosen
+# the scan that checks it; its change to them takes effect once it is pushed. A scan names what
+# it checks as a directory or "." (a file a command names would be origin's). The range scan
+# never counts an inline allowlist pragma on a line the range adds. .swarmai/range-scan-allowlist.txt
+# is NOT a rule: it stays the range's own, the one way a false positive in an unpushed commit can
+# pass (a later commit cannot take a finding out of history). What still loosens a scan: two
+# pushes, the first changing a rule, the second using it; GitHub push protection is the
+# independent check for provider secrets.
 # security_scan.py and lint_terms.py read the tip's tree and the net diff; ship_range_scan.py
 # reads every commit of the range (written {origin}..HEAD, since SHIP runs each scan in a
 # clone detached at the range's tip: the same range as {range}, and every SHIP version fills
@@ -76,3 +85,8 @@ scans = [
 # the packaged backend's interpreter, which does not carry them. Looked up in the person's
 # checkout; when it is missing, SHIP holds with "program missing: python" until it is set up.
 scan_path = ["backend/.venv/bin", "backend/.venv/Scripts"]
+# what the scans read as rules, taken from origin in the scan tree (security_scan.py's baselines,
+# the .bandit file bandit would read, absent on origin and so absent there, and the .gitignore
+# whose s_<name>-* globs ship_range_scan.py terms reads as private skill names)
+rules = ["bandit-baseline.json", ".secrets.baseline", "cors-baseline.json", "backend/.bandit",
+         ".gitignore"]
