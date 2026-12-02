@@ -14,10 +14,15 @@ every request with the user's own AWS credentials. The route:
    credentials the daemon resolves (same credential chain; measured equal). A caller
    without the user's AWS secret key gets 403 — and one that HAS it could call
    Bedrock directly, so the route grants nothing new. No secret is minted here.
-   Key rotation: the CLI and the daemon resolve credentials independently, so
-   the previous key also verifies for up to 1h after the daemon sees a new one
-   (never past its own expiry; 15 min if that is unknown — ``_CredentialHistory``,
-   current + previous only); forwarding always uses the current key.
+   Key rotation: with a pinned SwarmAI account the CLI gets its key from the daemon
+   (``awsCredentialExport``) and keeps it until it expires, while the pin can move on
+   before that, so every key ``core.aws_account`` handed out verifies until its own
+   expiry (``aws_account.issued_credentials``). Without one the CLI and the daemon
+   resolve the default chain independently, so the previous key also verifies for up
+   to 1h after the daemon sees a new one (never past its own expiry; 15 min if that is
+   unknown — ``_CredentialHistory``, current + previous only). A key the daemon never
+   resolved (a CLI whose export failed and fell back to the person's own AWS chain) is
+   refused. Forwarding always uses the current key.
 2. Rewrites ``thinking.display`` to "summarized" when thinking is on (other fields
    untouched; calls without thinking pass through byte-identical).
 3. Re-signs for the fixed upstream ``bedrock-runtime.<config region>`` (the request
@@ -34,7 +39,8 @@ Key symbols:
 - ``set_listen_port`` — called at startup with the daemon's port
 - ``verify_sigv4`` — pure SigV4 verification (unit-tested)
 - ``rewrite_thinking_display`` — pure body rewrite (unit-tested)
-- ``_CredentialHistory`` — bounded current/previous credential record (rotation)
+- ``_CredentialHistory`` — bounded current/previous credential record (rotation,
+  default chain); ``_recorded_credentials`` — which record verifies a key
 """
 from __future__ import annotations
 
@@ -322,30 +328,50 @@ def _current_credentials(refresh: bool) -> "tuple[Any, Optional[float]]":
 
 def _resolve_credentials(expected_akid: str, refresh: bool = False) -> Any:
     """CURRENT frozen credentials (``_current_credentials``). Re-resolves once if the
-    CLI's key is neither the current nor a still-valid previous key (a rotation between
-    the two processes). Every resolution is recorded in ``_cred_history``."""
+    CLI's key is neither the current one nor a recorded one (``_recorded_credentials``):
+    a rotation between the two processes. Every resolution is noted in ``_cred_history``
+    (what verifies on the default chain). With a pinned account the re-resolution returns
+    the daemon's pin again (``aws_account.resolve`` without ``force``): what verifies there
+    is every key the daemon handed out, so there is nothing to catch up on."""
     global _last_refresh
     frozen, expiry = _current_credentials(refresh)
     _cred_history.note(frozen, expiry=expiry)
     # Re-resolve on an unknown key at most once per _REFRESH_MIN_S: the key comes
     # from the UNAUTHENTICATED request, so without the limit any local process
     # could make every request re-run the credential chain (credential_process).
-    # A key that matches the still-valid previous entry needs no refresh.
+    # The current key, or a recorded one, needs no refresh. Cheap checks first: this
+    # runs on every request.
     if (frozen is not None and not refresh
-            and _cred_history.for_access_key(expected_akid) is None
-            and time.monotonic() - _last_refresh >= _REFRESH_MIN_S):
+            and not _same_key(frozen.access_key, expected_akid)
+            and time.monotonic() - _last_refresh >= _REFRESH_MIN_S
+            and _recorded_credentials(expected_akid) is None):
         _last_refresh = time.monotonic()
         return _resolve_credentials(expected_akid, refresh=True)
     return frozen
 
 
+def _recorded_credentials(akid: str) -> Any:
+    """The recorded credentials whose access key is ``akid``, or None. With a pinned
+    SwarmAI account: any key ``core.aws_account`` handed out and that has not expired
+    (``issued_credentials``; a CLI signs with the key it got until that key expires,
+    whatever the pin moved to meanwhile). Else the daemon's default chain: the current or
+    the still-valid previous key (``_CredentialHistory``)."""
+    from core import aws_account
+    if aws_account.active():
+        c = aws_account.issued_credentials(akid)
+        if c is None:
+            return None
+        from botocore.credentials import ReadOnlyCredentials
+        return ReadOnlyCredentials(c.access_key_id, c.secret_access_key, c.session_token)
+    return _cred_history.for_access_key(akid)
+
+
 def _verification_credentials(akid: str, current: Any) -> Any:
-    """Credentials to verify a request signed with ``akid``: the current ones, or
-    the still-valid previous ones (see _CredentialHistory). None → unknown key
-    (fail closed)."""
+    """Credentials to verify a request signed with ``akid``: the current ones, or a
+    recorded key (``_recorded_credentials``). None → unknown key (fail closed)."""
     if _same_key(current.access_key, akid):
         return current
-    return _cred_history.for_access_key(akid)
+    return _recorded_credentials(akid)
 
 
 def _config_region() -> str:

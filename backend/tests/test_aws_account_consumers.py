@@ -144,6 +144,124 @@ def test_the_gateway_verifies_with_the_key_the_cli_signs_with(cfg, account):
     assert gw.gateway_env_for_session(cfg, channel_context=None, thinking_display="summarized") == {}
 
 
+
+def _gateway_client(monkeypatch):
+    """The gateway route over a recording upstream (nothing leaves the machine)."""
+    import httpx
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from core import bedrock_thinking_gateway as gw
+    seen = []
+
+    class _Body(httpx.AsyncByteStream):  # a streamed body, as Bedrock answers
+        async def __aiter__(self):
+            yield b"ok"
+
+    def upstream(request):
+        request.read()
+        seen.append(request)
+        return httpx.Response(200, stream=_Body(), headers={"content-type": "application/json"})
+
+    monkeypatch.setattr(gw, "_http_client", httpx.AsyncClient(transport=httpx.MockTransport(upstream)))
+    monkeypatch.setattr(gw, "_config_region", lambda: "us-east-1")
+    monkeypatch.setattr(gw, "_cred_history", gw._CredentialHistory())
+    monkeypatch.setattr(gw, "_last_refresh", float("-inf"))
+    app = FastAPI()
+    app.include_router(gw.router, prefix=gw.GATEWAY_PREFIX)
+    return TestClient(app, base_url="http://127.0.0.1:18321"), seen
+
+
+_GW_PATH = "/bedrock-gw/model/us.anthropic.claude-opus-5-5/invoke-with-response-stream"
+_GW_BODY = b'{"messages": []}'
+
+
+def _signed_by(akid):
+    from botocore.auth import SigV4Auth
+    from botocore.awsrequest import AWSRequest
+    from botocore.credentials import Credentials
+    req = AWSRequest(method="POST", url=f"http://127.0.0.1:18321{_GW_PATH}", data=_GW_BODY,
+                     headers={"content-type": "application/json"})
+    SigV4Auth(Credentials(akid, "secret-" + akid, "token-" + akid), "bedrock",
+              "us-east-1").add_auth(req)
+    h = {k.lower(): v for k, v in req.headers.items()}
+    h["host"] = "127.0.0.1:18321"
+    return h
+
+
+def test_a_key_the_pin_moved_past_still_verifies_until_it_expires(cfg, account, monkeypatch):
+    """A CLI keeps the key it got through awsCredentialExport until that key expires; the
+    pin moves on before that (ada mints a new key on every run; a failed or forced
+    resolution runs it again). Measured 2026-12-02: chat requests refused with
+    unknown_access_key while the CLI's key was still valid."""
+    _, keys = account
+    client, seen = _gateway_client(monkeypatch)
+    aa.resolve()                                  # the CLI gets ASIAONE
+    for nxt in ("ASIATWO", "ASIATHREE"):          # the pin moves on twice
+        keys["next"] = nxt
+        aa.resolve(force=True)
+    r = client.post(_GW_PATH, content=_GW_BODY, headers=_signed_by("ASIAONE"))
+    assert r.status_code == 200, r.text
+    # verified with the CLI's key, forwarded with the CURRENT pin
+    assert seen[0].headers["authorization"].startswith("AWS4-HMAC-SHA256 Credential=ASIATHREE/")
+    # a key the daemon never handed out (the person's own default chain) stays refused
+    r = client.post(_GW_PATH, content=_GW_BODY, headers=_signed_by("ASIADEFAULTCHAIN"))
+    assert r.status_code == 403 and "unknown_access_key" in r.text
+    assert len(seen) == 1
+
+
+def test_an_issued_key_stops_verifying_once_expired_or_under_another_record(cfg, account):
+    aa.resolve()
+    rec_key = aa._identity_key(aa.get_record())
+    aa._note_issued(rec_key, _creds("ASIAEXPIRED", minutes=-1))
+    assert aa.issued_credentials("ASIAEXPIRED") is None
+    assert "ASIAEXPIRED" not in aa._issued        # dropped, not only hidden
+    assert aa.issued_credentials("ASIAONE").secret_access_key == "secret-ASIAONE"
+    rec = dict(aa.get_record())
+    rec["ada"] = {**rec["ada"], "role": "ReadOnly"}  # another identity: its keys are not ours
+    cfg.update({aa.RECORD_KEY: rec})
+    assert aa.issued_credentials("ASIAONE") is None
+    aa._reset_cache()
+    assert aa._issued == {}
+
+
+def test_a_rotated_static_key_and_another_records_keys_are_dropped_when_a_key_is_noted(cfg):
+    static = aa.Creds("AKIASTATICOLD", "s-old", None, None)
+    aa._note_issued(("id-1",), static)
+    aa._note_issued(("id-1",), aa.Creds("AKIASTATICNEW", "s-new", None, None))
+    assert "AKIASTATICOLD" not in aa._issued      # nothing else would ever end its life
+    aa._note_issued(("id-1",), _creds("ASIAEXPIRING"))   # has an expiry: only the
+    aa._note_issued(("id-2",), _creds("ASIAOTHER"))      # identity rule can drop it
+    assert set(aa._issued) == {"ASIAOTHER"}       # another identity's keys are gone
+
+
+def test_connecting_the_same_account_again_keeps_the_keys_running_clis_hold(cfg, account):
+    aa.resolve()                                   # a CLI holds ASIAONE
+    rec = dict(aa.get_record())
+    rec.update({"caller_arn": f"arn:aws:sts::{ACCT}:assumed-role/Admin/me"})
+    aa.commit(rec, _creds("ASIARECONNECT"))
+    assert aa.issued_credentials("ASIAONE") is not None
+    assert aa.issued_credentials("ASIARECONNECT") is not None
+
+
+def test_an_issued_key_with_the_wrong_secret_is_still_refused(cfg, account, monkeypatch):
+    from botocore.auth import SigV4Auth
+    from botocore.awsrequest import AWSRequest
+    from botocore.credentials import Credentials
+    _, keys = account
+    client, seen = _gateway_client(monkeypatch)
+    aa.resolve()
+    keys["next"] = "ASIATWO"
+    aa.resolve(force=True)
+    req = AWSRequest(method="POST", url=f"http://127.0.0.1:18321{_GW_PATH}", data=_GW_BODY,
+                     headers={"content-type": "application/json"})
+    SigV4Auth(Credentials("ASIAONE", "attacker-guess", "token-ASIAONE"), "bedrock",
+              "us-east-1").add_auth(req)
+    h = {k.lower(): v for k, v in req.headers.items()}
+    h["host"] = "127.0.0.1:18321"
+    assert client.post(_GW_PATH, content=_GW_BODY, headers=h).status_code == 403
+    assert seen == []
+
+
 # ── 3. pre-flight and readiness ────────────────────────────────────────────────
 
 async def _preflight(cfg):

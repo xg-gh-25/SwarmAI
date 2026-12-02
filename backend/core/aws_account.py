@@ -16,7 +16,8 @@ What it provides (steps 1-2 of design §9; Hive is step 3):
   and a different account raises ``AccountMismatch`` instead of being used;
 - ``cli_settings``: the CLI's ``awsCredentialExport`` = ``SwarmAI-Agent aws-credentials``,
   so the CLI's own Bedrock calls use the pinned account while the agent's shell keeps the
-  user's own AWS configuration (design §5.3);
+  user's own AWS configuration (design §5.3); ``issued_credentials``: every key handed out
+  that way, until it expires, for the thinking gateway to verify a CLI's signature;
 - ``boto_session`` / ``auth_check`` / ``region`` / ``credential_resolver``: what the daemon's
   consumers (jobs, voice, the thinking gateway, settings, the spawn pre-flight, the
   readiness sampler) use instead of the default chain. While no record can be resolved
@@ -401,6 +402,14 @@ _lock = threading.Lock()
 _cache: Optional[Creds] = None
 #: (record identity, access key id) → caller ARN: keys STS confirmed for THAT record
 _verified: dict[tuple, str] = {}
+#: access key id → (record identity, credentials): every key ``resolve`` / ``commit`` made
+#: the pin, kept until its own expiry. A CLI keeps the key it got through
+#: ``awsCredentialExport`` until that key expires, while the pin can move on before that
+#: (``ada credentials print`` mints a new key on every run, and a failed resolution or a
+#: forced one runs it again), so the thinking gateway verifies a CLI's signature against
+#: this record (``issued_credentials``), not only against the current pin.
+_issued: dict[str, tuple] = {}
+_issued_lock = threading.Lock()
 
 
 def _identity_key(rec: Optional[dict]) -> Optional[tuple]:
@@ -418,6 +427,40 @@ def _reset_cache() -> None:
     global _cache
     _cache = None
     _verified.clear()
+    with _issued_lock:
+        _issued.clear()
+
+
+def _prune_issued(now: datetime) -> None:
+    """Drop expired keys from ``_issued`` (caller holds ``_issued_lock``)."""
+    for akid, (_k, c) in list(_issued.items()):
+        if c.expiration is not None and c.expiration <= now:
+            del _issued[akid]
+
+
+def _note_issued(key: Optional[tuple], creds: Creds) -> None:
+    """Record *creds* as made the pin under the record identity *key*. Also drops what no
+    CLI may still sign with: expired keys, keys of another record identity, and a key with
+    no expiry that a new key replaces (a static key the person rotated: nothing else ever
+    ends its life here)."""
+    with _issued_lock:
+        _prune_issued(datetime.now(timezone.utc))
+        for akid, (k, c) in list(_issued.items()):
+            if k != key or (c.expiration is None and akid != creds.access_key_id):
+                del _issued[akid]
+        _issued[creds.access_key_id] = (key, creds)
+
+
+def issued_credentials(access_key_id: str) -> Optional[Creds]:
+    """The credentials this daemon made the pin under the CURRENT record whose access key
+    is *access_key_id* and that have not expired, or None."""
+    key = _identity_key(get_record())
+    with _issued_lock:
+        _prune_issued(datetime.now(timezone.utc))
+        hit = _issued.get(access_key_id)
+    if hit is None or key is None or hit[0] != key:
+        return None
+    return hit[1]
 
 
 def _sts_identity(creds: Creds, region: str) -> dict:
@@ -482,6 +525,7 @@ def resolve(force: bool = False) -> Creds:
         # every success says so, also when the key was verified before a failed attempt
         _update_record(state=CONNECTED, state_detail=None, error_kind=None)
         _cache = creds
+        _note_issued(key, creds)
         return creds
 
 
@@ -577,9 +621,16 @@ def commit(rec: dict, creds: Creds) -> dict:
     global _cache
     with _lock, _record_lock:
         save_record(rec)
+        # keys already handed to running CLIs under this same identity (the person pressed
+        # Connect again) stay valid until they expire: keep them, drop the rest
+        with _issued_lock:
+            kept = {a: v for a, v in _issued.items() if v[0] == _identity_key(rec)}
         _reset_cache()
+        with _issued_lock:
+            _issued.update(kept)
         _verified[(_identity_key(rec), creds.access_key_id)] = rec["caller_arn"]
         _cache = creds
+        _note_issued(_identity_key(rec), creds)
     cfg = _cfg()
     updates: dict = {"aws_region": rec["region"]}
     if cfg.get("auth_method") in (None, "", "ada", "sso"):
