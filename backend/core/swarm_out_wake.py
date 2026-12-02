@@ -83,7 +83,7 @@ all one Needs You item. The same rules and state as a red line: idle only, once 
 (the fact's ``fingerprint``: a divergence's origin tip, a scan hold's why), at most
 ``MAX_REWAKES`` re-wakes ``SHIP_REWAKE_AFTER_S`` apart, then one Needs You item; an entry in
 ``ship_wake.json`` per open fact, with its ``kind``. The text (``SHIP_DIVERGED_TEXT``,
-``SHIP_SCAN_TEXT``, ``SHIP_NOT_RUN_TEXT``, ``SHIP_MISSING_TEXT``, ``SHIP_FACT_REWAKE_TEXT``, marker
+``SHIP_SCAN_TEXT``, ``SHIP_NOT_RUN_TEXT``, ``SHIP_OLDER_TEXT``, ``SHIP_MISSING_TEXT``, ``SHIP_FACT_REWAKE_TEXT``, marker
 ``SHIP_PUSH_MARKER``) is fixed: repo, branch, shas, landing ids and owners, program names
 from the repo's config, and a scan's saved output only as file paths labelled scan output;
 nothing a scan, CI or a commit wrote is in it.
@@ -663,6 +663,14 @@ NOT_RUN_NO_OUTPUT = ("No output was saved: SHIP could not prepare the tree to sc
 #: others could not run; ``{names}`` are output files listed in its ``{logs}``
 SHIP_ALSO_NOT_RUN = (" Of these, {names} could not run: that output says why the scan did not "
                      "run, not what to remove.")
+SHIP_OLDER_TEXT = (
+    SHIP_PUSH_MARKER + " SHIP on this machine is older than the [ship] rules of {repo} (branch "
+    "{branch}): its scans use {unknown}, which this SHIP does not fill, so nothing was scanned "
+    "and nothing from landing {landing} up is pushed. You are woken as {role}. There is nothing "
+    "in the diff to remove and no landing clears it: the backend has to be rebuilt and restarted "
+    "to a version that fills them, which the person does (a session never restarts the backend "
+    "that runs it); say so in your reply. The hold goes on the first pass after that. Say in a "
+    "line or two what you did.")
 SHIP_MISSING_TEXT = (
     SHIP_PUSH_MARKER + " SHIP cannot run the exposure scans of {repo} (branch {branch}): program "
     "missing: {missing}. Nothing is pushed until they can start; landing {landing} is held for "
@@ -734,6 +742,12 @@ def scan_outputs(fact: dict) -> "tuple[str, list[str], str]":
     return "found", logs, also
 
 
+def _unknown_text(fact: dict) -> str:
+    """The [ship] scan placeholders this SHIP does not fill, as the hold's facts recorded
+    them (``ship_ci.open_facts`` keeps only the ``{name}`` shape)."""
+    return _named([_clean(w, 40) for w in fact.get("unknown") or ()], 5)
+
+
 def _diverged_what(fact: dict) -> str:
     branch = _clean(fact.get("branch"))
     local = _clean(fact.get("local"), 64) or "(unknown)"
@@ -754,6 +768,9 @@ def ship_fact_text(fact: dict, session_key: Optional[str], role: str) -> str:
             repo=repo, branch=branch, what=_diverged_what(fact), role=who,
             landings=_named([_fact_landing(lg, session_key) for lg in fact.get("landings") or ()]))
     landing, sha = _clean(fact.get("landing"), 64), _clean(fact.get("sha"), 64)
+    if fact.get("unknown"):
+        return SHIP_OLDER_TEXT.format(repo=repo, branch=branch, landing=landing, role=who,
+                                      unknown=_unknown_text(fact))
     if fact.get("missing"):
         return SHIP_MISSING_TEXT.format(
             repo=repo, branch=branch, landing=landing, role=who, missing=_missing_text(fact))
@@ -773,6 +790,12 @@ def _ship_fact_rewake_text(fact: dict, session_key: Optional[str], role: str) ->
             "Integrate origin with a merge landing; never rebase, reset or force-push the shared branch.")
         detail = _diverged_what(fact) + "; landings: " + _named(
             [_fact_landing(lg, session_key) for lg in fact.get("landings") or ()])
+    elif fact.get("unknown"):
+        what, todo = "The hold of a SHIP older than its [ship] rules", (
+            "Nothing in the diff to remove: the backend has to be rebuilt and restarted to a "
+            "version that fills these placeholders, which the person does; say so in your reply.")
+        detail = ("placeholders this SHIP does not fill: " + _unknown_text(fact)
+                  + f"; landing {_clean(fact.get('landing'), 64)}")
     elif fact.get("missing"):
         what, todo = "The scan hold for a missing program", (
             "Set up the repository's scan environment the way the repository says, or restore "
@@ -807,7 +830,8 @@ def ship_fact_metadata(fact: dict) -> dict[str, Any]:
             {"id": ident, "title": f"Origin moved elsewhere on {_repo_name(fact)}", "stage": "diverged"}]}}
     return {"origin": "wake", "wake": {"kind": "ship_scan", "dispatches": [
         {"id": _clean(fact.get("landing"), 64),
-         "title": (f"A scan program is missing on {_repo_name(fact)}" if fact.get("missing")
+         "title": (f"SHIP is older than the [ship] rules of {_repo_name(fact)}" if fact.get("unknown")
+                   else f"A scan program is missing on {_repo_name(fact)}" if fact.get("missing")
                    else f"An exposure scan could not run on {_repo_name(fact)}"
                    if scan_not_run(fact)[1]
                    else f"An exposure scan holds a landing on {_repo_name(fact)}"),
@@ -846,6 +870,7 @@ def _ship_plan(now: float) -> list[dict]:
                         "logs": list(red.get("logs") or ())[:5], "in_flight": red.get("in_flight"),
                         "last_action": red.get("last_action"), "landing": red.get("landing"),
                         "missing": list(red.get("missing") or ())[:5],
+                        "unknown": list(red.get("unknown") or ())[:5],
                         "not_run": list(red.get("not_run") or ())[:5],
                         "found": list(red.get("found") or ())[:5]}
             if red.get("in_flight"):

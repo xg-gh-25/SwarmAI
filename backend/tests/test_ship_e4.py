@@ -878,3 +878,57 @@ def test_open_facts_decide_before_the_cut(repo):
     [fact] = [f for f in ship_ci.open_facts() if f["kind"] == "scan"]
     assert fact["found"] == [] and len(fact["not_run"]) == ship_ci.MAX_FACT_ITEMS
     assert "did not run" in wake.ship_fact_text(fact, KA, "owners")
+
+
+# ── a SHIP older than the [ship] rules on origin ─────────────────────────────
+# ship_engine.unknown_placeholders: a scan placeholder this SHIP does not fill holds with
+# its own facts (``unknown``); the wake and the Needs You item say the backend must be
+# rebuilt, never that a finding is to remove.
+
+OLDER = dict(_fact(None), unknown=["{commits}"])
+
+
+def test_wake_of_a_ship_older_than_its_rules_says_rebuild():
+    for text in _texts(OLDER):
+        low = text.lower()
+        assert "{commits}" in text and "rebuilt and restarted" in low
+        assert "remove the finding" not in low and "nothing in the diff to remove" in low
+    assert wake.ship_fact_metadata(OLDER)["wake"]["dispatches"][0]["title"].startswith(
+        "SHIP is older than the [ship] rules")
+    it, words = _item(OLDER)
+    assert it.title == "SHIP is older than this repository's push rules and nothing ships"
+    assert "{commits}" in words and "remove the finding" not in words.lower()
+
+
+def test_an_unknown_placeholder_reaches_the_wake_and_needs_you(repo, live, clock):
+    """End to end: the hold's ``unknown`` goes through ship_ci and ship_wake.json; only the
+    ``{name}`` shape of a word is carried."""
+    _publish(repo, '[ship]\nscans = ["python check.py {commits}"]\n', {"check.py": NOT_RUN})
+    _grant(repo)
+    tip = _land(repo, "one")
+    assert _pass(repo)["outcome"] == "scan_failed"
+    hold = _landing(repo, tip)["hold"]
+    assert hold["facts"]["unknown"] == ["{commits}"] and "older than" in hold["why"]
+    router = Router()
+    assert _wake(router) == [A]
+    text = router.sent[0]["user_message"]
+    assert "{commits}" in text and "remove the finding" not in text.lower()
+    live.clear()
+    clock.now += wake.SHIP_REWAKE_AFTER_S
+    _pass(repo)
+    _wake(router)
+    items = _items()
+    assert len(items) == 1 and items[0].title.startswith("SHIP is older than")
+
+
+def test_open_facts_keep_only_the_placeholder_shape(repo):
+    """A hold's ``unknown`` reaches the wake only in the ``{name}`` shape."""
+    _publish(repo, '[ship]\nscans = ["python check.py"]\n', {"check.py": NOT_RUN})
+    _grant(repo)
+    tip = _land(repo, "one")
+    _pass(repo)                                   # the landing is in the ledger, held by the scan
+    lid = _landing(repo, tip)["id"]
+    ship_ledger.hold(repo, lid, "why", by="scan",
+                     facts={"unknown": ["{commits}", "{x}; rm -rf /", 7], "logs": []})
+    facts = [f for f in ship_ci.open_facts() if f.get("kind") == "scan" and f["landing"] == lid]
+    assert len(facts) == 1 and facts[0]["unknown"] == ["{commits}"]

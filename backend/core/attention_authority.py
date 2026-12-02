@@ -1149,7 +1149,18 @@ def _ship_fact_item(red: dict, why: str, when: Optional[str]) -> AttentionItem:
     else:
         landing = "".join(ch for ch in str(red.get("landing") or "") if ch.isprintable())[:64]
         missing = ["".join(ch for ch in str(m) if ch.isprintable())[:80] for m in red.get("missing") or ()]
-        if missing:
+        unknown = ["".join(ch for ch in str(w) if ch.isprintable())[:40] for w in red.get("unknown") or ()]
+        if unknown:
+            title = "SHIP is older than this repository's push rules and nothing ships"
+            detail = (f"{who} The [ship] scans of {name} use {', '.join(unknown)}, which this "
+                      f"SHIP does not fill: nothing was scanned and nothing from landing {landing} "
+                      "up ships. Rebuild and restart the backend.")
+            ask = (f"SHIP on this machine is older than the [ship] rules of {name}: its scans use "
+                   f"{', '.join(unknown)}, which this SHIP does not fill. Nothing in the diff is to "
+                   "remove; rebuild and restart the backend, and the hold goes on the next pass.")
+            facts = [("Repository", repo), ("Landing held", landing), ("Not filled", ", ".join(unknown))]
+            summary = f"{name} · landing {landing} held: SHIP is older than its rules"
+        elif missing:
             title = "A scan program is missing and nothing ships"
             detail = (f"{who} The exposure scans of {name} cannot start here: program missing: "
                       f"{', '.join(missing)}. Ask a session to set up the repository's scan environment.")

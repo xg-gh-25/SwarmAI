@@ -575,6 +575,8 @@ def recipients(red: dict, live: "dict[str, str]") -> "tuple[str, list[str]]":
 FACT_KINDS = ("diverged", "scan")
 #: saved scan outputs and missing programs one fact names at most
 MAX_FACT_ITEMS = 5
+#: the shape of a [ship] scan placeholder (``ship_engine._PLACEHOLDER``)
+_PLACEHOLDER_WORD = re.compile(r"\{[a-z][a-z_]*\}")
 
 
 def _fact_fp(*parts: str) -> str:
@@ -642,6 +644,10 @@ def open_facts() -> "list[dict]":
                                       "first": shas[0], "last": shas[-1]}],
                         "logs": [p for p in facts.get("logs") or () if isinstance(p, str)][:MAX_FACT_ITEMS],
                         "missing": [m for m in facts.get("missing") or () if isinstance(m, str)][:MAX_FACT_ITEMS],
+                        # [ship] scan placeholders this SHIP does not fill (ship_engine
+                        # unknown_placeholders): the shape only, so a wake can name them
+                        "unknown": [w for w in facts.get("unknown") or ()
+                                    if isinstance(w, str) and _PLACEHOLDER_WORD.fullmatch(w)][:MAX_FACT_ITEMS],
                         "looked": [w for w in facts.get("looked") or () if isinstance(w, str)][:MAX_FACT_ITEMS],
                         # the failing scans that could not run, and the outputs of those that
                         # found something (decided on the whole lists, before the cut)

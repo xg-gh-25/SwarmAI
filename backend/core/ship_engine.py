@@ -44,7 +44,9 @@ a pass applies them (no model decides any of them):
 - **Floor 3, exposure scans.** The repo's ``[ship] scans`` (as committed at origin;
   ``{origin}`` is the origin tip, ``{tip}`` the prefix tip and ``{range}``
   ``<origin>..<tip>``, so a scan can read every commit of what is pushed, its messages and
-  authors, not only the tip's tree) run in a throwaway ``git clone --shared`` detached at the
+  authors, not only the tip's tree; a table naming any other ``{name}`` was written for a
+  newer SHIP: it holds every push with that reason,
+  ``unknown_placeholders``) run in a throwaway ``git clone --shared`` detached at the
   prefix tip (the person's checkout gets no write), with ci_reader's allowlisted
   environment, ``HOME`` set to the throwaway directory, ``SWARM_DATA_DIR`` the SwarmAI data
   directory (where the person keeps what must not be in the repository, such as a list of
@@ -110,7 +112,7 @@ Public: ``ship_pass``, ``granted``, ``ship_now``, ``status``, ``owner_hold``,
 ``owner_release``, ``mark_fix``, ``confirm_settings``, ``set_grant``, ``set_ci_command``,
 ``scanners``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
 ``ship_table_digest``, ``push_rules_digest``, ``guarded_paths``, ``SETTLE_S``,
-``SCANNERS_TTL_S``, ``RESCAN_S``, ``ShipError``.
+``SCANNERS_TTL_S``, ``RESCAN_S``, ``PLACEHOLDERS``, ``unknown_placeholders``, ``ShipError``.
 """
 from __future__ import annotations
 
@@ -625,6 +627,31 @@ def _missing_programs(repo: Path, scans: "tuple[str, ...]", scan_path: "tuple[st
     return out
 
 
+#: the placeholders a ``[ship]`` scan may use, each filled by ``_scan_argv``
+PLACEHOLDERS = ("{origin}", "{tip}", "{range}")
+_PLACEHOLDER = re.compile(r"\{[a-z][a-z_]*\}")
+
+
+def unknown_placeholders(scans) -> "list[str]":
+    """The ``{name}`` words of *scans* this SHIP does not fill, in order, once each. A table
+    written for a newer SHIP: run as written, such a scan gets the literal word, which fails
+    every range (or, for a scan that ignores the word, passes it unread), and a fix to the
+    table cannot ship past it, since SHIP checks every push with the table on origin."""
+    out: "list[str]" = []
+    for command in scans or ():
+        for word in _PLACEHOLDER.findall(str(command)):
+            if word not in PLACEHOLDERS and word not in out:
+                out.append(word)
+    return out
+
+
+def _older_why(unknown: "list[str]") -> str:
+    return (f"the [ship] scans use {', '.join(unknown)}, which this SHIP does not fill: it is "
+            "older than the rules on origin. Nothing was scanned and nothing ships until the "
+            "backend is rebuilt and restarted to a version that fills "
+            + ("it" if len(unknown) == 1 else "them") + f" (this one fills {', '.join(PLACEHOLDERS)}).")
+
+
 def _scan_argv(command: str, origin: str, *, tip: Optional[str] = None,
                repo: Optional[Path] = None, scan_path: "tuple[str, ...]" = ()) -> "list[str]":
     """The argv of the scan *command* (``{origin}`` replaced, and with *tip* ``{tip}`` and
@@ -1063,7 +1090,11 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
         prefix, failed, new_scans, held = _scan(real, led, prefix, origin, settings.scans, tips,
                                                 settings.scan_path, explicit)
         missing = held.get("missing") or []
-        if missing:
+        if held.get("unknown"):
+            facts["unknown"] = held["unknown"]
+            stopped("scan_failed", failed, f"landing {failed['id']} waits: this SHIP is older "
+                    "than its [ship] rules (" + ", ".join(held["unknown"]) + ")")
+        elif missing:
             facts["missing"] = missing
             stopped("scan_failed", failed, f"landing {failed['id']} waits: a scan program is "
                     "missing here (" + ", ".join(missing) + ")")
@@ -1121,6 +1152,13 @@ def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
     below it passed. Earlier results come from this process only (``_known``), never from
     the ledger's ``ship_scans``, which a session can write."""
     at = [i for i, lg in enumerate(prefix) if lg["new"] in tips]
+    unknown = unknown_placeholders(scans)
+    if unknown:
+        first = prefix[at[0]]
+        held = {"origin": origin, "tip": first["new"], "unknown": unknown, "missing": [],
+                "looked": [], "logs": [], "not_run": []}
+        ship_ledger.hold(repo, first["id"], _older_why(unknown), by="scan", facts=held)
+        return [], first, {}, held
     missing = _missing_programs(repo, scans, scan_path)
     if missing:
         first = prefix[at[0]]

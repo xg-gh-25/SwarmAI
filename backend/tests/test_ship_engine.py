@@ -1093,3 +1093,24 @@ def test_a_revert_beyond_the_round_limit_does_not_lift_the_line(repo, monkeypatc
     out = _pass(repo)
     assert out["outcome"] == "red" and out["pushed"] is None and _origin(repo) == before
     assert _landing(repo, red)["counts"]["revert"] == ship_ci.MAX_FIX_ROUNDS
+
+
+# ── a [ship] table written for a newer SHIP ──────────────────────────────────
+
+def test_a_scan_placeholder_this_ship_does_not_fill_holds_with_its_reason(repo):
+    (repo / "check.py").write_text(SCAN)
+    _publish_settings(repo, '[ship]\nscans = ["python check.py {commits}"]\n')
+    _grant(repo)
+    before = _origin(repo)
+    tip = _land(repo, "x")
+    out = _pass(repo)
+    assert out["outcome"] == "scan_failed" and out["pushed"] is None and _origin(repo) == before
+    held = _landing(repo, tip)
+    assert held["hold"]["by"] == "scan" and "{commits}" in held["hold"]["why"]
+    assert "older than" in held["hold"]["why"] and "exited" not in held["hold"]["why"]
+
+
+def test_the_placeholders_this_ship_fills_pass_the_check():
+    assert ship_engine.unknown_placeholders(
+        ["python a.py {origin}..HEAD", "python b.py {range}", "python c.py {tip}", "python d.py"]) == []
+    assert ship_engine.unknown_placeholders(["x {commits} {range} {commits}", "y {base}"]) == ["{commits}", "{base}"]
