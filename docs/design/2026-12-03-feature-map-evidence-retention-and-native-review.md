@@ -94,13 +94,16 @@ A line is kept when **any** of these holds:
 
 - it is younger than 30 days;
 - it belongs to its walk key's **latest content hash** and is among that hash's last 30
-  results (an edited walk's old hashes then age out with the 30 days, r1 finding 5);
+  results (non-base lines; the latest hash is the hash of the key's latest non-base line;
+  an edited walk's old hashes then age out with the 30 days, r1 finding 5);
 - its evidence is kept (§3.1).
 
 Then one check, so pruning never changes a quarantine in either direction (r1 finding 4:
 dropping old lines can lose a release point and turn a walk quarantined): for each walk
 key and hash, `ledger.quarantined` is computed on all lines and on the kept lines; where
-the two differ, every line of that key and hash is kept.
+the two differ, every line of that key and hash is kept. The check is of the quarantine as it
+stands now: a walk edited back to an old hash whose lines were pruned starts from the
+shorter history (implementation note; rare, accepted).
 
 Lines are small (about 0.8 KB each). A paused pipeline run older than 30 days may lose its
 own lines; its TEST then lists the features as not replayed on this tree, and replaying
@@ -131,7 +134,11 @@ run as separate processes. A rewrite would lose a line another process appends t
 file. So both `append` and `sweep` take an exclusive lock on `<ledger dir>/ledger.lock`
 with `utils/file_lock.flock_exclusive` (the lock `core/hive_records.py` already uses).
 The sweep reads, decides and rewrites the ledger (temp file, atomic rename) while holding
-it (r1 finding 2).
+it (r1 finding 2), and deletes the folders after releasing it, so a slow delete never holds
+up another replay's append (a new line only ever names a new folder). A sweep that fails
+is reported on stderr and never fails the replay it follows: the lines are recorded, and
+the next write sweeps again. A ledger line is split on `\n` only (a JSON string may hold
+U+2028 or NEL), and a line whose fields are not text is kept as it is.
 
 If nobody replays for a month, a week's worth of files stays on disk. That is bounded, and
 the next replay clears it. A scheduled job was considered and not built (§8).
@@ -142,13 +149,22 @@ What is deleted is replay output that a replay recreates. The person chose the r
 direction above), so no backup is taken: a backup would only move the growth somewhere
 else. The sweep deletes only:
 
-- the evidence folders **named by the lines it drops** (`line.evidence`, resolved and
-  `is_relative_to` the evidence root, symlinks not followed). It never lists the evidence
-  folder to find what to delete, because another process may have copied a folder whose
-  line is not appended yet (r1 finding 8). An orphan folder (no line names it) is deleted
-  only when it is older than 1 day, past any replay in flight;
+- the evidence folders **named by the lines whose evidence it drops** (`line.evidence`,
+  a folder directly in the evidence root, symlinks not followed nor removed); a folder a
+  kept line also names stays. A line whose evidence is dropped may itself stay (it is
+  younger than 30 days): lines are never edited, so it still names its paths and a reader
+  checks they exist (implementation note: §3.1's 7 days would otherwise be 30). It never
+  lists the evidence folder to find what to delete by rule, because another process may
+  have copied a folder whose line is not appended yet (r1 finding 8). An orphan folder (no
+  line names it) is deleted only when it is older than 1 day, past any replay in flight;
 - `artifacts/feature-checks/` under a run folder whose `run.json` reads terminal and
-  finished more than 7 days ago.
+  finished more than 7 days ago (a symlinked run, `artifacts` or copy folder is skipped).
+
+Nothing is deleted when the Brain, repo or evidence folder is a symlink or the evidence
+root resolves outside `<app data>/feature_map`, and a Brain or repo name made of dots
+never names a folder (implementation note: the orphan scan lists a folder, so its root
+must be the ledger's own). An orphan is protected by its name wherever a line's path
+points, so a line written before app data moved still keeps its folder.
 
 A ledger line that cannot be parsed is kept as it is in the rewrite, never dropped.
 
@@ -241,13 +257,13 @@ not. `video` stays off; `trace` stays `retain-on-failure`.
 | # | Invariant | Test |
 |---|---|---|
 | T1 | Evidence kept exactly per (a)(b)(c); a base line never makes a head line "not latest"; each rule removed turns one case red | `test_feature_map_ledger.py`: fixture with old and new lines, a run with a head fail followed by a base line, a flaky walk, a fixed failure |
-| T2 | Sweep never changes `quarantined()` for any key and hash, either direction | the same file: `[F,F,F,F,P×5,F,F]` with the first four older than 30 days (must stay not quarantined), and a long quarantine with steady fails |
+| T2 | Sweep never changes `quarantined()` for any key and hash, either direction | the same file, on an old hash: `[F,F,F,P×5,F,F]` with the first two older than 30 days (dropping them would quarantine it), a long quarantine with steady fails (dropping the old flakes would release it), and `[F,F,F,F,P×5,F,F]` with the first four old (no change, so they are pruned) |
 | T3 | An edited walk's old hashes age out; the latest hash keeps its last 30 | the same file |
 | T4 | No line lost when a second **process** appends during a sweep; an unparsable line survives | `multiprocessing` writer racing `sweep` |
 | T5 | The sweep deletes only folders named by dropped lines (and orphans older than 1 day); nothing outside the evidence root; no symlink followed | fixture with a fresh orphan folder, a symlink pointing out |
-| T6 | Run copies: open run kept; unreadable `run.json` kept; terminal + 7 days deleted; json kept; API marks `cleared` | `test_feature_map_pipeline.py`, `routers/pipelines` test |
+| T6 | Run copies: open run kept; unreadable `run.json` kept; terminal + 7 days deleted; json kept; API marks `cleared` | `test_feature_map_pipeline.py` (it holds the `routers/pipelines` `_feature_checks` tests too); the card's note in `PipelineRunCard.featureChecks.test.tsx` |
 | T7 | `.gitignore` rule present on a fresh workspace, appended once on an old one; untrack **shrinks the index** and leaves working files; the marker is written only when the pathspec lists nothing | `test_swarm_workspace_manager` cases next to the projection-untrack ones |
-| T8 | `_record` writes the hashed `session` key; absent → null; `run_owner_gate` exports the id for a `scripts.feature_map` command | `test_feature_map_cli.py`, `test_run_owner_gate.py` |
+| T8 | `_record` writes the hashed `session` key; absent → null; `run_owner_gate` exports the id for a `scripts.feature_map` command | `test_feature_map_cli.py`, `test_session_worktree_rewrite.py` (where the gate's export tests live) |
 | T9 | Session view: latest non-base line per key for this session only; other sessions excluded; missing from notice state; "unknown after restart" with no state; cache refreshes on a new line | new `test_feature_map_session_view.py` |
 | T10 | Changes tab: section only with replays; detail renders `FeatureChecks`; cleared note | `CanvasChanges` vitest |
 | T11 | A Feature Map walk: a native session's replay shows in the Changes tab | a new walk under the Canvas Changes feature |

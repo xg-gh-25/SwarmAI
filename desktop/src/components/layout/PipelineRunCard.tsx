@@ -266,7 +266,8 @@ const FC_TONE: Record<string, string> = { pass: TONE_VAR.ok, fail: TONE_VAR.erro
 /** The Feature Map checks of one repo: each reached walk with its result and its
  *  screenshots (rows that open in the Canvas), the features not replayed on the final
  *  tree, and the expectations this run changed — what the person judges at the end
- *  (design 2026-11-18-feature-map §8). */
+ *  (design 2026-11-18-feature-map §8). A row whose screenshots were swept says so
+ *  (design 2026-12-03-feature-map-evidence-retention §3.3). */
 export function FeatureChecks({ fc }: { fc: FeatureCheckRepo }) {
   const { t } = useTranslation();
   const title = [t('ui.PipelineOverlay.featureChecks'), fc.repo].filter(Boolean).join(' · ');
@@ -282,6 +283,11 @@ export function FeatureChecks({ fc }: { fc: FeatureCheckRepo }) {
           {r.files.map((f) => (
             <FileItemRow key={f} file={{ path: f.split('/').slice(-1)[0], absolutePath: f }} testId="pipeline-card-feature-shot" />
           ))}
+          {r.cleared && (
+            <div className={`text-small ${muted}`} data-testid="pipeline-card-feature-cleared">
+              {t('ui.PipelineOverlay.featureScreenshotsCleared')}
+            </div>
+          )}
         </div>
       ))}
       {fc.missing.map((m) => (

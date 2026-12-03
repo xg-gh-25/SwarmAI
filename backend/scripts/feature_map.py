@@ -151,6 +151,11 @@ def _record(brain: str, repo: str, fmap, results, *, root: Path, trigger: str, r
             keep: bool) -> list[dict]:
     lines = []
     stamp = time.strftime("%Y%m%d-%H%M%S")
+    # the session that ran the replay, by its 12-hex key (never the raw id); run_owner_gate
+    # hands it to a prewarmed unit, whose own env has none (design 2026-12-03 §5.1)
+    from core.session_landings import attribution
+    session = attribution()[0]
+    session = None if session == "none" else session
     for i, r in enumerate(results):
         f = fmap.feature(r["feature"])
         line_id = f"{stamp}-{uuid.uuid4().hex[:6]}-{i}"
@@ -174,11 +179,14 @@ def _record(brain: str, repo: str, fmap, results, *, root: Path, trigger: str, r
             "result": r["result"], "reason": r.get("reason") or "", "error": r.get("error") or "",
             "duration_s": r.get("duration_s") or 0.0,
             "evidence": str(ledger.evidence_dir(brain, repo, line_id)) if copied else "",
-            "evidence_files": copied})
+            "evidence_files": copied, "session": session})
     written = ledger.append(brain, repo, lines) if lines else []
     if sandbox and not keep:
         remove_tree(sandbox)
-    ledger.prune_evidence(brain, repo)
+    try:
+        ledger.sweep(brain, repo)
+    except OSError as exc:  # retention waits for the next write; the result is recorded
+        print(f"feature_map: ledger sweep skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
     return written
 
 

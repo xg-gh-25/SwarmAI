@@ -5168,6 +5168,7 @@
       "featureChecksListedOnly": "已关闭阻挡：失败只列出",
       "featurePreExisting": "在 run 的 base 上也是红的",
       "featureNotReplayed": "没有在最终代码上重放",
+      "featureScreenshotsCleared": "截图已清理",
       "featureExpectationsChanged": "这次 run 改动的预期结果",
       "local": "本机",
       "minutes": "{{n}} 分钟",

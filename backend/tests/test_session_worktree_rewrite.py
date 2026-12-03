@@ -204,3 +204,15 @@ def test_a_denied_pipeline_land_stays_denied(monkeypatch):
     out = _run(V1_LAND)
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert "updatedInput" not in out["hookSpecificOutput"]
+
+
+@pytest.mark.parametrize("cmd", [
+    '"$SWARM_BACKEND_BIN" py -m scripts.feature_map replay --affected',
+    "cd /w/x && python -m scripts.feature_map verify title-a1",
+])
+def test_feature_map_line_gets_the_export(cmd):
+    """T8 (design 2026-12-03 §5.1): a Feature Map replay names the session it ran in, so
+    a prewarmed unit (no SWARM_APP_SESSION_ID in its env) gets the same export."""
+    out = _run(cmd)
+    assert _rewritten(out) == EXPORT + cmd
+    assert out["hookSpecificOutput"]["permissionDecision"] == "allow", "never a deny"

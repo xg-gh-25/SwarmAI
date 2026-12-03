@@ -118,6 +118,54 @@ def _atomic_json(path: Path, value: Any) -> None:
         except FileNotFoundError: pass
 
 
+#: a finished run's copy of its Feature Map evidence lives this long after its finish
+FEATURE_COPY_DAYS = 7
+
+
+def _sweep_feature_copies(runs_dir: Path, own_run: str, now: "float | None" = None) -> int:
+    """Delete ``artifacts/feature-checks/`` of the runs in *runs_dir* (but *own_run*)
+    whose run.json reads a terminal status with a ``finished_at`` more than
+    ``FEATURE_COPY_DAYS`` ago (design 2026-12-03-feature-map-evidence-retention §3.3).
+    A run that is open, cannot be read or names no finish keeps its copy; its
+    ``feature-checks.json`` always stays. A symlinked run folder or copy is never
+    followed. Returns how many copies were removed."""
+    import shutil
+    now = time.time() if now is None else now
+    try:
+        root = runs_dir.resolve()
+        with os.scandir(root) as it:
+            entries = list(it)
+    except (OSError, RuntimeError):                    # RuntimeError: a symlink loop
+        return 0
+    removed = 0
+    for entry in entries:
+        if entry.name == own_run or not entry.is_dir(follow_symlinks=False):
+            continue
+        run = root / entry.name
+        copies = run / "artifacts" / "feature-checks"
+        try:
+            if copies.is_symlink() or (run / "artifacts").is_symlink() or not copies.is_dir():
+                continue
+            raw = json.loads((run / "run.json").read_text(encoding="utf-8"))
+            if not isinstance(raw, Mapping) or raw.get("status") not in lifecycle.TERMINAL:
+                continue
+            finished = datetime.fromisoformat(str(raw.get("finished_at")))
+        except (OSError, ValueError, TypeError):
+            continue                                   # unreadable or no finish: kept
+        if finished.tzinfo is None:
+            finished = finished.replace(tzinfo=timezone.utc)
+        if (now - finished.timestamp()) / 86400 <= FEATURE_COPY_DAYS:
+            continue
+        try:
+            if not copies.resolve().is_relative_to(root / entry.name):
+                continue
+        except RuntimeError:                           # a symlink loop (Python < 3.13)
+            continue
+        shutil.rmtree(copies, ignore_errors=True)
+        removed += not copies.exists()
+    return removed
+
+
 _HASH_COMMENT = re.compile(r"#(?!!)")             # a shebang (#!) is executable
 _SLASH_COMMENT = re.compile(r"(//|/\*|\*/|\*(\s|$))")   # not `*gen()` / `*[Symbol…]`
 _LINE_COMMENT = {".sh": _HASH_COMMENT, ".ts": _SLASH_COMMENT,
@@ -2807,7 +2855,9 @@ class RunEngine:
         """One ``feature_checks`` event per repo with a feature folder: the reached
         walks' results at the run's current tree, read from the ledger the CLI wrote
         (never from the agent's report rows), the switch's value, and the evidence copied
-        into the run's records so the REPORT and the card keep it after app-data pruning.
+        into the run's records so the REPORT and the card keep it after the ledger's sweep;
+        then the copies of the project's runs that finished more than
+        ``FEATURE_COPY_DAYS`` ago are deleted (``_sweep_feature_copies``).
         Facts that cannot be computed never crash the TEST report and never pass in
         silence: the event records the error as not decided (FM-1 refuses it while the
         switch is on)."""
@@ -2865,6 +2915,13 @@ class RunEngine:
         if out_rows:
             DocumentStore._atomic(self.run_dir / "artifacts" / "feature-checks.json",
                                   json.dumps(out_rows, ensure_ascii=False, indent=2))
+        # this run's evidence is copied: the copies of the project's runs that finished
+        # long ago go (design 2026-12-03 §3.3); a sweep that fails never fails TEST
+        try:
+            _sweep_feature_copies(Path(self.run_dir).parent, self.run_id)
+        except OSError:
+            logging.getLogger(__name__).warning("run %s: old feature-check copies not swept",
+                                                self.run_id, exc_info=True)
 
     def _copy_feature_evidence(self, repo: str, facts: dict[str, Any]) -> dict[str, Any]:
         """Copy each row's evidence files under the run dir and point the row at them.
@@ -2883,7 +2940,10 @@ class RunEngine:
                     continue
                 dest = dest_root / str(i) / f"{j}-{p.name}"
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(p, dest)
+                try:
+                    shutil.copy2(p, dest)
+                except FileNotFoundError:
+                    continue      # a replay's ledger sweep removed it since is_file()
                 copied.append(str(dest))
             row["evidence"] = copied
         return facts

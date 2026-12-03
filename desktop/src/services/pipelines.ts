@@ -450,7 +450,8 @@ export const pipelinesService = {
           repo: String(f.repo ?? ''), blocking: f.blocking !== false,
           rows: list(f.rows).map((r) => ({ feature: String(r.feature ?? ''), walk: String(r.walk ?? ''),
             project: String(r.project ?? ''), result: String(r.result ?? ''), preExisting: r.preExisting === true,
-            files: Array.isArray(r.files) ? (r.files as unknown[]).filter((x): x is string => typeof x === 'string') : [] })),
+            files: Array.isArray(r.files) ? (r.files as unknown[]).filter((x): x is string => typeof x === 'string') : [],
+            cleared: r.cleared === true })),
           missing: Array.isArray(f.missing) ? (f.missing as unknown[]).map(String) : [],
           changedExpectations: list(f.changedExpectations).map((c) => ({ file: String(c.file ?? ''),
             change: String(c.change ?? ''), line: String(c.line ?? '') })),
@@ -496,7 +497,8 @@ export interface FeatureCheckRepo {
   repo: string;
   /** false: the switch made failures listed only */
   blocking: boolean;
-  rows: { feature: string; walk: string; project: string; result: string; preExisting: boolean; files: string[] }[];
+  /** ``cleared``: the row's screenshots were swept (a run finished more than 7 days ago) */
+  rows: { feature: string; walk: string; project: string; result: string; preExisting: boolean; files: string[]; cleared?: boolean }[];
   /** reached features with no result on the run's final tree */
   missing: string[];
   changedExpectations: { file: string; change: string; line: string }[];

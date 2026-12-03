@@ -336,3 +336,42 @@ def test_replay_on_a_newer_schema_is_listed_and_exits_zero(tmp_path, app_data, c
     code = cli.main(["replay", "--repo-root", str(root), "--project", "B", "--repo", "app"])
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert code == 0 and out["ok"] is True and "newer than this SwarmAI reads" in out["listed"]
+
+
+def _record_one(tmp_path):
+    from types import SimpleNamespace
+    fmap = SimpleNamespace(feature=lambda _name: None)
+    return cli._record("B", "sess", fmap, [{"feature": "f", "walk": "w", "project": "regular",
+                                            "result": "pass"}],
+                       root=tmp_path, trigger="replay", run=None, code_tree=None, commit="c",
+                       clean=True, sandbox=None, keep=False)[0]
+
+
+def test_record_writes_the_sessions_hashed_key(tmp_path, app_data, monkeypatch):  # noqa: F811
+    """T8: the line names the session by its 12-hex key, never the raw id; null without one."""
+    from core.app_session_id import session_key
+    sid = "11111111-2222-3333-4444-555555555555"
+    monkeypatch.setenv("SWARM_APP_SESSION_ID", sid)
+    line = _record_one(tmp_path)
+    assert line["session"] == session_key(sid) and len(line["session"]) == 12
+    assert sid not in (ledger.ledger_dir("B", "sess") / "ledger.jsonl").read_text()
+    monkeypatch.delenv("SWARM_APP_SESSION_ID")
+    assert _record_one(tmp_path)["session"] is None
+    monkeypatch.setenv("SWARM_APP_SESSION_ID", "not a session id!")
+    assert _record_one(tmp_path)["session"] is None
+
+
+def test_record_sweeps_the_ledger(tmp_path, app_data, monkeypatch):  # noqa: F811
+    calls = []
+    monkeypatch.setattr(ledger, "sweep", lambda b, r: calls.append((b, r)))
+    _record_one(tmp_path)
+    assert calls == [("B", "sess")]
+
+
+def test_a_sweep_error_never_fails_a_recorded_replay(tmp_path, app_data, monkeypatch, capsys):  # noqa: F811
+    def boom(_b, _r):
+        raise PermissionError("ledger.jsonl is open elsewhere")
+    monkeypatch.setattr(ledger, "sweep", boom)
+    assert _record_one(tmp_path)["result"] == "pass"
+    assert len(ledger.read("B", "sess")) == 1
+    assert "sweep skipped" in capsys.readouterr().err

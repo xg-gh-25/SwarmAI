@@ -351,3 +351,108 @@ def test_engine_reads_the_unbound_ledger_for_a_run_without_project(tmp_path, app
     RunEngine._record_feature_checks(engine, {"app": str(root)}, {"app": TREE},
                                      {"app": "b" * 40}, {"app": []})
     assert asked == [ledger.UNBOUND], "the ledger the CLI writes for a run without a project"
+
+
+def _other_run(runs: Path, name: str, run_json) -> Path:
+    """A run folder with a copy of its evidence and its feature-checks.json."""
+    d = runs / name
+    shot = d / "artifacts" / "feature-checks" / "app" / "0" / "0-shot.png"
+    shot.parent.mkdir(parents=True)
+    shot.write_bytes(b"\x89PNG")
+    (d / "artifacts" / "feature-checks.json").write_text(json.dumps({"app": {"rows": [
+        {"feature": "f", "walk": "w", "project": "regular", "result": "pass", "files": [str(shot)]}]}}))
+    if run_json is not None:
+        (d / "run.json").write_text(run_json if isinstance(run_json, str) else json.dumps(run_json))
+    return d
+
+
+def test_engine_sweeps_the_copies_of_other_finished_runs(tmp_path, app_data, monkeypatch):  # noqa: F811
+    """T6: a terminal run finished more than 7 days ago loses its copy (its json stays);
+    an open run, a recent one and one whose run.json cannot be read keep theirs; the
+    card's view then marks the row cleared."""
+    from datetime import datetime, timedelta, timezone
+
+    def ago(days):
+        return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    monkeypatch.setattr(pipeline, "facts", lambda **_kw: None)
+    runs = tmp_path / "runs"
+    old_done = _other_run(runs, "run_old", {"status": "completed", "finished_at": ago(8)})
+    old_failed = _other_run(runs, "run_fail", {"status": "failed", "finished_at": ago(30)})
+    recent = _other_run(runs, "run_recent", {"status": "abandoned", "finished_at": ago(3)})
+    open_run = _other_run(runs, "run_open", {"status": "active", "finished_at": ago(60),
+                                             "created_at": ago(90)})
+    unreadable = _other_run(runs, "run_bad", "{not json")
+    no_json = _other_run(runs, "run_none", None)
+    no_finish = _other_run(runs, "run_nofin", {"status": "completed"})
+    me = _other_run(runs, "run_me", {"status": "completed", "finished_at": ago(30)})
+    outside = tmp_path / "elsewhere"
+    (outside / "artifacts" / "feature-checks").mkdir(parents=True)
+    (runs / "run_link").symlink_to(outside, target_is_directory=True)
+    (outside / "run.json").write_text(json.dumps({"status": "completed", "finished_at": ago(30)}))
+    # a finished run whose copy folder is a symlink out of the runs folder
+    linked = runs / "run_linked"
+    (linked / "artifacts").mkdir(parents=True)
+    (linked / "run.json").write_text(json.dumps({"status": "completed", "finished_at": ago(30)}))
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "keep.png").write_bytes(b"x")
+    (linked / "artifacts" / "feature-checks").symlink_to(target, target_is_directory=True)
+    # a finished run whose artifacts folder is a symlink out of the runs folder
+    art_linked = runs / "run_artlink"
+    art_linked.mkdir()
+    (art_linked / "run.json").write_text(json.dumps({"status": "completed", "finished_at": ago(30)}))
+    art_target = tmp_path / "art-target"
+    (art_target / "feature-checks").mkdir(parents=True)
+    (art_target / "feature-checks" / "keep.png").write_bytes(b"x")
+    (art_linked / "artifacts").symlink_to(art_target, target_is_directory=True)
+    engine = SimpleNamespace(run_id="run_me", run_dir=me, contract={"project": "B", "created_at": "x"},
+                             _project_dir=lambda: None)
+    root = make_repo(tmp_path / "r", specs={"title.spec.ts": SPEC}, features=FEATURES)
+    RunEngine._record_feature_checks(engine, {"app": str(root)}, {"app": TREE},
+                                     {"app": "b" * 40}, {"app": []})
+    copies = lambda d: (d / "artifacts" / "feature-checks").exists()  # noqa: E731
+    assert not copies(old_done) and not copies(old_failed)
+    assert all(copies(d) for d in (recent, open_run, unreadable, no_json, no_finish, me))
+    assert (outside / "artifacts" / "feature-checks").is_dir(), "a symlinked run is not followed"
+    assert (target / "keep.png").is_file(), "a symlinked copy folder is not followed"
+    assert (art_target / "feature-checks" / "keep.png").is_file(), "nor a symlinked artifacts folder"
+    for d in (old_done, old_failed):
+        assert (d / "artifacts" / "feature-checks.json").is_file(), "the results stay"
+    from routers.pipelines import _feature_checks
+    swept = _feature_checks(old_done)[0]["rows"][0]
+    assert swept["files"] == [] and swept["cleared"] is True
+    kept = _feature_checks(recent)[0]["rows"][0]
+    assert len(kept["files"]) == 1 and kept["cleared"] is False
+
+
+def test_view_marks_cleared_only_a_row_that_had_files(tmp_path):
+    """A row that never had a screenshot is not "cleared"; a path outside the run dir is
+    dropped without making the row cleared."""
+    from routers.pipelines import _feature_checks
+    run_dir = tmp_path / "run"
+    (run_dir / "artifacts").mkdir(parents=True)
+    (run_dir / "artifacts" / "feature-checks.json").write_text(json.dumps({"app": {"rows": [
+        {"feature": "a", "walk": "w", "project": "p", "result": "fail", "files": []},
+        {"feature": "b", "walk": "w", "project": "p", "result": "fail", "files": ["/etc/passwd"]}]}}))
+    rows = _feature_checks(run_dir)[0]["rows"]
+    assert [r["cleared"] for r in rows] == [False, False]
+
+
+def test_copy_skips_evidence_a_sweep_removed_meanwhile(tmp_path, app_data, monkeypatch):  # noqa: F811
+    """A ledger sweep in another process may remove a file between is_file() and the copy:
+    the file is skipped, the TEST record is not lost."""
+    import shutil as sh
+    shot = ledger.evidence_dir("B", "app", "l1") / "shot.png"
+    shot.parent.mkdir(parents=True)
+    shot.write_bytes(b"x")
+    real = sh.copy2
+
+    def gone(src, dst, **kw):
+        if str(src).endswith("shot.png"):
+            raise FileNotFoundError(src)
+        return real(src, dst, **kw)
+    monkeypatch.setattr(sh, "copy2", gone)
+    facts = {"rows": [{"evidence": [str(shot)]}]}
+    out = RunEngine._copy_feature_evidence(
+        SimpleNamespace(run_dir=tmp_path / "run", contract={"project": "B"}), "app", facts)
+    assert out["rows"][0]["evidence"] == []

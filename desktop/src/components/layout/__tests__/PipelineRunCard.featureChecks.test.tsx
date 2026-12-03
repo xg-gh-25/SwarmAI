@@ -42,6 +42,14 @@ describe('FeatureChecks', () => {
     expect(box.textContent).not.toMatch(/listed only/i);
   });
 
+  it('says when a row\'s screenshots were cleared', () => {
+    render(<FeatureChecks fc={{ ...fc, rows: [{ ...fc.rows[0], files: [], cleared: true }, fc.rows[1]] }} />);
+    const rows = screen.getAllByTestId('pipeline-card-feature-row');
+    expect(within(rows[0]).getByTestId('pipeline-card-feature-cleared').textContent).toMatch(/screenshots cleared/i);
+    expect(within(rows[0]).queryAllByTestId('pipeline-card-feature-shot')).toHaveLength(0);
+    expect(within(rows[1]).queryByTestId('pipeline-card-feature-cleared')).toBeNull();
+  });
+
   it('says when blocking is off', () => {
     render(<FeatureChecks fc={{ ...fc, blocking: false }} />);
     expect(screen.getByTestId('pipeline-card-feature-checks').textContent).toMatch(/listed only/i);

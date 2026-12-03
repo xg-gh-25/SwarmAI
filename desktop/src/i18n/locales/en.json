@@ -5168,6 +5168,7 @@
       "featureChecksListedOnly": "Blocking is off: failures are listed only",
       "featurePreExisting": "red at the run's base too",
       "featureNotReplayed": "not replayed on the final tree",
+      "featureScreenshotsCleared": "screenshots cleared",
       "featureExpectationsChanged": "Expected results this run changed",
       "local": "This machine",
       "minutes": "{{n}} min",

@@ -45,7 +45,9 @@ core/eval_service.py:EvalService._write_partition  # exempt: golden set partitio
 core/eval_service.py:EvalService._write_run_result  # exempt: eval run result under EvalHistory/
 core/eval_service.py:EvalService.record_calibration  # exempt: eval calibration JSONL
 core/feature_map/ledger.py:append  # exempt: walk result ledger JSONL under app data, not a knowledge store
-core/feature_map/ledger.py:prune_evidence  # exempt: deletes old walk evidence folders under app data; the ledger lines stay
+core/feature_map/ledger.py:_locked  # exempt: the walk ledger's lock sidecar under app data
+core/feature_map/ledger.py:_remove_folder  # exempt: deletes a swept walk evidence folder under app data
+core/feature_map/ledger.py:sweep  # exempt: rewrites the walk result ledger JSONL under app data (retention), not a knowledge store
 core/inbox/runner.py:ingest  # exempt: after storing new items it wakes the Bots on the Inbox (core.bots.triggers), whose executor writes only its own ledger and proposals in the app data dir, never a governed file
 core/ingestion/basis_rejudge.py:raise_restated  # exempt: via store.connect_rw: ingestion.db, CDF's own store (unit_basis, basis_rejudge); writes no governed file
 core/ingestion/basis_rejudge.py:run_once  # exempt: via store.connect_rw: ingestion.db, CDF's own store (unit_basis, basis_rejudge); reads governed files, never writes them

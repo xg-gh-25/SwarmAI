@@ -2,7 +2,7 @@
 title: Feature Map — a Brain knows what its product does, and can prove each feature still works
 date: 2026-11-18
 created: 2026-11-18
-updated: 2026-11-23
+updated: 2026-12-03
 project: SwarmAI
 status: v3 — layered (own the knowledge and the loop, rent the execution) and scoped (the core loop now, the rest on measured triggers); supersedes v2.1. Owner direction 2026-11-19: "按这个分层改设计文档；先做核心闭环，walk 用 Playwright spec 格式".
 related: core/code_intel; core/brain_bootstrap; skills s_browser-agent, s_qa, s_autonomous-pipeline (TEST); core/run_protocol (validation reports, checks); core/attention_authority; jobs; hive
@@ -394,9 +394,13 @@ pipeline run id, manual), result, duration, evidence path.
 - States are computed from it when asked; nothing stores a derived "verified" flag
   (PROJECT.md decision: *Feature Map reports facts*). `feature_map status` says, per walk,
   its last result, at which commit, and the commits since.
-- Evidence is kept for the last 20 replays of each walk and for every current failure;
-  older evidence is deleted, the line stays. Pipeline evidence is also copied into the run's
-  records (§8). Brain delete moves the data with the Brain to `Projects/.trash`.
+- Evidence and lines are swept at each write (`ledger.sweep`, under the ledger's lock): a
+  walk's last good result and its current failure keep their evidence, everything younger
+  than 7 days keeps it, the rest is deleted; lines live 30 days, plus the last 30 results of
+  a walk's latest hash, and never so that a quarantine changes (design
+  2026-12-03-feature-map-evidence-retention-and-native-review §3). Pipeline evidence is also
+  copied into the run's records (§8), deleted 7 days after the run finished. Brain delete
+  moves the data with the Brain to `Projects/.trash`.
 
 ## 8. Where it plugs in
 

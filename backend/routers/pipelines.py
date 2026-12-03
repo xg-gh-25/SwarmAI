@@ -661,7 +661,9 @@ def _feature_checks(run_dir: Path) -> list[dict]:
     """The Feature Map checks the engine recorded at TEST (artifacts/feature-checks.json:
     each repo's reached walks, results, the screenshots copied into the run dir, the
     expectations the run changed); [] for a run without them. Paths outside the run dir
-    are dropped."""
+    are dropped; so are paths that no longer exist (a finished run's copies are swept,
+    design 2026-12-03-feature-map-evidence-retention §3.3), and their row says
+    ``cleared``."""
     path = Path(run_dir) / "artifacts" / "feature-checks.json"
     try:
         raw = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -676,11 +678,13 @@ def _feature_checks(run_dir: Path) -> list[dict]:
         for row in value.get("rows") or []:
             if not isinstance(row, dict):
                 continue
-            files = [str(f) for f in row.get("files") or []
-                     if isinstance(f, str) and Path(f).resolve().is_relative_to(root)]
+            inside = [str(f) for f in row.get("files") or []
+                      if isinstance(f, str) and Path(f).resolve().is_relative_to(root)]
+            files = [f for f in inside if Path(f).is_file()]
             rows.append({"feature": str(row.get("feature") or ""), "walk": str(row.get("walk") or ""),
                          "project": str(row.get("project") or ""), "result": str(row.get("result") or ""),
-                         "preExisting": bool(row.get("pre_existing")), "files": files})
+                         "preExisting": bool(row.get("pre_existing")), "files": files,
+                         "cleared": len(files) < len(inside)})
         out.append({"repo": str(repo), "blocking": bool(value.get("blocking", True)), "rows": rows,
                     "missing": [str((m or {}).get("feature") or "") for m in value.get("missing") or []
                                 if isinstance(m, dict)],

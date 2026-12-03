@@ -5,7 +5,7 @@ checkout, so results from session worktrees, pipeline run worktrees and the main
 checkout share one history (design §7). Each line records what the CLI observed:
 
     {"at", "feature", "walk", "project", "key", "hash", "commit", "clean", "code_tree",
-     "checkout", "trigger", "run", "result", "reason", "duration_s", "evidence"}
+     "checkout", "trigger", "run", "result", "reason", "duration_s", "evidence", "session"}
 
 - ``key`` = ``<feature>::<walk title>::<project>`` (project = the viewport project, or
   ``command`` for a command walk);
@@ -13,25 +13,42 @@ checkout share one history (design §7). Each line records what the CLI observed
   history over, so an edited walk never inherits an old pass or an old quarantine;
 - ``trigger`` = ``verify`` | ``replay`` | ``base`` (a replay at a pipeline run's base,
   only for walks that failed at head) | ``manual``;
-- ``result`` = ``pass`` | ``fail`` | ``flaky`` | ``not_run``.
+- ``result`` = ``pass`` | ``fail`` | ``flaky`` | ``not_run``;
+- ``session`` = the 12-hex key of the app session that ran the replay
+  (``core.session_landings.attribution``), or null outside a session.
 
 States are computed from the lines when asked; nothing stores a derived "verified"
 flag (PROJECT.md decision: Feature Map reports facts). A walk is quarantined when it
 was flaky in 3 of its last 10 results (for its hash), and released after 5 passes in a
-row. Evidence older than the last ``KEEP_EVIDENCE`` replays of a walk is deleted; the
-lines stay. Exports: UNBOUND, brain_key, ledger_dir, append, read, results_for,
-quarantined, status, prune_evidence, walk_key.
+row.
+
+Retention (design 2026-12-03-feature-map-evidence-retention-and-native-review §3):
+``sweep`` runs at each write, never on a timer. A line's evidence is kept while it is its
+walk key's last non-base pass, its current non-base failure (``fail`` or ``flaky``), or
+younger than ``EVIDENCE_DAYS``; a line is kept while it is younger than ``LINE_DAYS``,
+among the last ``KEEP_LATEST`` own results of its key's latest hash, or its evidence is
+kept, and every line of a key and hash stays when dropping some would change
+``quarantined``. Lines are never edited: a kept line whose evidence was swept still names
+its paths, and a reader checks they exist. ``append`` and ``sweep`` hold one exclusive lock
+(``<ledger dir>/ledger.lock``), so a rewrite never loses a line another process appends.
+Exports: UNBOUND, brain_key, ledger_dir, append, read, results_for, quarantined, status,
+sweep, walk_key.
 """
 from __future__ import annotations
 
 import json
 import os
 import shutil
+import tempfile
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
-KEEP_EVIDENCE = 20
+#: retention (module doc): evidence and line windows in days, the latest hash's last N
+#: results, and how old a folder no line names must be before it is taken as an orphan
+EVIDENCE_DAYS, LINE_DAYS, KEEP_LATEST, ORPHAN_DAYS = 7, 30, 30, 1
 FLAKY_WINDOW, FLAKY_LIMIT, RELEASE_STREAK = 10, 3, 5
 RESULTS = ("pass", "fail", "flaky", "not_run")
 
@@ -42,7 +59,8 @@ def _app_data() -> Path:
 
 
 def _safe(part: str) -> str:
-    return "".join(c if c.isalnum() or c in "-_." else "_" for c in part)[:120] or "_"
+    out = "".join(c if c.isalnum() or c in "-_." else "_" for c in part)[:120]
+    return "_" if not out.strip(".") else out     # "", "." and ".." never name a folder
 
 
 UNBOUND = "_unbound"
@@ -62,13 +80,29 @@ def walk_key(feature: str, walk: str, project: str) -> str:
     return f"{feature}::{walk}::{project}"
 
 
+@contextmanager
+def _locked(d: Path) -> Iterator[None]:
+    """The ledger's exclusive lock, shared by every process that writes it (``append``,
+    ``sweep``). Never taken twice in one process: the second would wait on the first."""
+    from utils.file_lock import flock_exclusive, flock_unlock
+    d.mkdir(parents=True, exist_ok=True)
+    fh = open(d / "ledger.lock", "a+")  # noqa: SIM115 — released and closed in finally
+    try:
+        flock_exclusive(fh)
+        try:
+            yield
+        finally:
+            flock_unlock(fh)
+    finally:
+        fh.close()
+
+
 def append(brain: str, repo: str, lines: Iterable[Mapping[str, Any]]) -> list[dict]:
     """Append result lines (``at`` added) and return them as written."""
     out = []
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     d = ledger_dir(brain, repo)
-    d.mkdir(parents=True, exist_ok=True)
-    with open(d / "ledger.jsonl", "a", encoding="utf-8") as fh:
+    with _locked(d), open(d / "ledger.jsonl", "a", encoding="utf-8") as fh:
         for line in lines:
             row = {"at": now, **line}
             if row.get("result") not in RESULTS:
@@ -85,7 +119,7 @@ def read(brain: str, repo: str) -> list[dict]:
     if not path.is_file():
         return []
     rows = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    for raw in _lines(path):
         try:
             row = json.loads(raw)
         except json.JSONDecodeError:
@@ -93,6 +127,12 @@ def read(brain: str, repo: str) -> list[dict]:
         if isinstance(row, dict):
             rows.append(row)
     return rows
+
+
+def _lines(path: Path) -> list[str]:
+    """The file's lines, split on ``\\n`` only: a JSON string written with
+    ``ensure_ascii=False`` may hold U+2028 or NEL, which ``splitlines`` would cut."""
+    return path.read_text(encoding="utf-8").split("\n")
 
 
 def results_for(rows: Sequence[Mapping[str, Any]], key: str, content_hash: str) -> list[dict]:
@@ -142,23 +182,176 @@ def evidence_dir(brain: str, repo: str, line_id: str) -> Path:
     return ledger_dir(brain, repo) / "evidence" / _safe(line_id)
 
 
-def prune_evidence(brain: str, repo: str, keep: int = KEEP_EVIDENCE) -> int:
-    """Delete evidence folders beyond the last *keep* of each walk, never one of a
-    walk's current failure. Returns how many were removed. The lines stay."""
-    rows = read(brain, repo)
-    by_key: dict[str, list[dict]] = {}
-    for r in rows:
-        if r.get("evidence"):
-            by_key.setdefault(str(r.get("key")), []).append(r)
-    root = (ledger_dir(brain, repo) / "evidence").resolve()
-    removed = 0
-    for key, items in by_key.items():
-        last = items[-1]
-        for r in items[:-keep] if len(items) > keep else []:
-            if r is last and r.get("result") == "fail":
+def _age_days(row: Mapping[str, Any], now: float) -> float:
+    """How old a line is; 0 (young, kept) when its time cannot be read."""
+    try:
+        at = datetime.fromisoformat(str(row.get("at")))
+    except (TypeError, ValueError):
+        return 0.0
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return max(0.0, (now - at.timestamp()) / 86400)
+
+
+def _evidence_name(row: Mapping[str, Any], root: Path) -> str | None:
+    """The name of the evidence folder *row* names, when that folder sits directly in
+    *root* (the evidence root, resolved); None for no evidence or any other path."""
+    raw = str(row.get("evidence") or "")
+    if not raw:
+        return None
+    p = Path(raw)
+    if not p.is_absolute() or p.name in ("", ".", ".."):
+        return None
+    try:
+        if p.parent.resolve() != root:
+            return None
+    except (OSError, RuntimeError):     # RuntimeError: a symlink loop (Python < 3.13)
+        return None
+    return p.name
+
+
+def _remove_folder(root: Path, name: str) -> bool:
+    """Delete ``root/name`` when it is a real folder (a symlink is never followed nor
+    removed) inside *root*. Returns whether it was removed."""
+    path = root / name
+    try:
+        if path.is_symlink() or not path.is_dir() or not path.resolve().is_relative_to(root):
+            return False
+    except (OSError, RuntimeError):     # RuntimeError: a symlink loop (Python < 3.13)
+        return False
+    shutil.rmtree(path, ignore_errors=True)
+    return not path.exists()
+
+
+_STR_FIELDS = ("at", "key", "hash", "trigger", "result", "evidence")
+
+
+def _well_formed(row: Any) -> bool:
+    """A line the sweep may judge: an object whose fields it reads are text or null. Any
+    other line is kept as it is."""
+    return isinstance(row, dict) and all(
+        isinstance(row.get(f), (str, type(None))) for f in _STR_FIELDS)
+
+
+def _evidence_root(d: Path) -> Path | None:
+    """The resolved evidence root of ledger folder *d*, or None when nothing may be
+    deleted there: the Brain, repo or evidence folder is a symlink, or the root resolves
+    outside ``<app data>/feature_map`` (§3.5: no symlink followed, nothing outside)."""
+    fm = _app_data() / "feature_map"
+    ev = d / "evidence"
+    try:
+        if any(p.is_symlink() for p in (d.parent, d, ev)) or d.parent.parent != fm:
+            return None
+        root = ev.resolve()
+        return root if root.is_relative_to(fm.resolve()) and root != fm.resolve() else None
+    except (OSError, RuntimeError):     # RuntimeError: a symlink loop (Python < 3.13)
+        return None
+
+
+def _kept(rows: Sequence[Mapping[str, Any]], now: float) -> tuple[set[int], set[int]]:
+    """Which parsed rows keep their evidence and which rows stay (indexes into *rows*),
+    by the module doc's rules. Rows are in file order (oldest first)."""
+    by_key: dict[str, list[int]] = {}
+    for i, r in enumerate(rows):
+        by_key.setdefault(str(r.get("key")), []).append(i)
+    keep_ev: set[int] = set()
+    keep_line: set[int] = set()
+    for i, r in enumerate(rows):
+        age = _age_days(r, now)
+        if age < EVIDENCE_DAYS:
+            keep_ev.add(i)                                   # (c) recent
+        if age < LINE_DAYS:
+            keep_line.add(i)
+    for key, idx in by_key.items():
+        own = [i for i in idx if rows[i].get("trigger") != "base"]   # base is never "latest"
+        passes = [i for i in own if rows[i].get("result") == "pass"]
+        if passes:
+            keep_ev.add(passes[-1])                          # (a) last good, any hash
+        if own:
+            latest = own[-1]
+            if rows[latest].get("result") in ("fail", "flaky"):
+                keep_ev.add(latest)                          # (b) current failure
+            h = rows[latest].get("hash")
+            keep_line.update([i for i in own if rows[i].get("hash") == h][-KEEP_LATEST:])
+    keep_line |= {i for i in keep_ev if rows[i].get("evidence")}
+    # pruning never changes a quarantine, in either direction: where it would, the key
+    # and hash keep every line
+    for key, idx in by_key.items():
+        mine = [rows[i] for i in idx]
+        for h in {rows[i].get("hash") for i in idx}:
+            pair = [i for i in idx if rows[i].get("hash") == h]
+            if all(i in keep_line for i in pair):
                 continue
-            path = Path(str(r["evidence"])).resolve()
-            if path.is_dir() and path.is_relative_to(root):
-                shutil.rmtree(path, ignore_errors=True)
-                removed += 1
-    return removed
+            kept = [rows[i] for i in idx if i in keep_line]
+            if quarantined(mine, key, h) != quarantined(kept, key, h):
+                keep_line.update(pair)
+    return keep_ev, keep_line
+
+
+def sweep(brain: str, repo: str, *, now: float | None = None) -> dict[str, int]:
+    """Apply the retention rule (module doc) to one ledger and its evidence. Holding the
+    ledger lock it reads the lines, decides, and rewrites the ledger (temp file, atomic
+    rename) without the dropped lines; a line it cannot judge is kept as it is. Then,
+    after the lock (a new line only ever names a new folder), it deletes the evidence
+    folders named by the lines whose evidence it drops, and folders no line names that
+    are older than ``ORPHAN_DAYS``. Returns ``{"evidence_removed", "lines_dropped"}``."""
+    now = time.time() if now is None else now
+    d = ledger_dir(brain, repo)
+    path = d / "ledger.jsonl"
+    with _locked(d):
+        if not path.is_file():
+            return {"evidence_removed": 0, "lines_dropped": 0}
+        raws = _lines(path)
+        parsed: list[tuple[int, dict]] = []
+        unparsed: list[str] = []
+        for n, raw in enumerate(raws):
+            try:
+                row = json.loads(raw)
+            except json.JSONDecodeError:
+                row = None
+            if _well_formed(row):
+                parsed.append((n, row))
+            elif raw.strip():
+                unparsed.append(raw)
+        rows = [row for _n, row in parsed]
+        keep_ev, keep_line = _kept(rows, now)
+        drop_lines = {parsed[i][0] for i in range(len(rows)) if i not in keep_line}
+        if drop_lines:
+            body = "".join(raw + "\n" for n, raw in enumerate(raws)
+                           if n not in drop_lines and raw.strip())
+            fd, tmp = tempfile.mkstemp(dir=d, prefix=".ledger.", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(body)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, path)
+            except BaseException:
+                Path(tmp).unlink(missing_ok=True)
+                raise
+    root = _evidence_root(d)
+    if root is None:
+        return {"evidence_removed": 0, "lines_dropped": len(drop_lines)}
+    named = {i: _evidence_name(r, root) for i, r in enumerate(rows)}
+    keep_names = {named[i] for i in keep_ev if named[i]}
+    drop_names = {name for i, name in named.items()
+                  if name and i not in keep_ev and name not in keep_names}
+    removed = sum(1 for name in sorted(drop_names) if _remove_folder(root, name))
+    # an orphan: a folder no line names, by its name wherever the line's path points (app
+    # data moved) or in a line it cannot judge, old enough to be past any replay whose
+    # line is not appended yet
+    all_names = {Path(str(r["evidence"])).name for r in rows if r.get("evidence")}
+    entries: list[os.DirEntry] = []
+    if root.is_dir():
+        with os.scandir(root) as it:
+            entries = list(it)
+    for entry in entries:
+        if entry.name in all_names or any(entry.name in raw for raw in unparsed):
+            continue
+        try:
+            st = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        if (now - st.st_mtime) / 86400 > ORPHAN_DAYS and _remove_folder(root, entry.name):
+            removed += 1
+    return {"evidence_removed": removed, "lines_dropped": len(drop_lines)}

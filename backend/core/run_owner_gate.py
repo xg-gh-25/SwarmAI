@@ -28,7 +28,9 @@ For a ``pipeline_v1.py`` command:
   the same stamp (design 2026-10-29-pipeline-retro-fixes F1). A line that names
   ``scripts.swarm_out`` gets the export too (it is no landing): the Swarm Out CLI records
   the session that dispatches a run and gives commands on it (design
-  2026-10-31-swarm-out-agent-owns-its-runs §2.1). A command that runs
+  2026-10-31-swarm-out-agent-owns-its-runs §2.1), and so does one that names
+  ``scripts.feature_map``: a replay's ledger line names the session that ran it (design
+  2026-12-03-feature-map-evidence-retention-and-native-review §5.1). A command that runs
   ``scripts.knowledge_withdraw`` gets it too: it checks words against this session's own
   user message, so the gate refuses one that names the session variables itself or comes
   from a sub-agent. So is a ``scripts.swarm_out`` or
@@ -605,6 +607,9 @@ _SW_MODULE = "scripts.session_worktree"
 #: agent gives on a run (design 2026-10-31-swarm-out-agent-owns-its-runs §2.1); it gets
 #: the same export, and is no landing (no turn changes are read for it)
 _SO_MODULE = "scripts.swarm_out"
+#: a Feature Map replay records the session that ran it in the ledger (design
+#: 2026-12-03-feature-map-evidence-retention-and-native-review §5.1); same export, no landing
+_FM_MODULE = "scripts.feature_map"
 # the backend program under either executable name (utils.backend_bin), in any case
 _BACKEND_PROGRAM_RE = "(?i:" + "|".join(re.escape(n) for n in EXE_NAMES) + ")"
 #: a withdrawal on the person's words is checked against this session's own user message
@@ -719,7 +724,7 @@ def create_run_owner_gate(session_context: "dict[str, Any]", phase: str = "check
                          "of this session, with the session the gate gives it: do not set "
                          f"{_SESSION_ENV} or {_TURN_ENV}, and do not run it from a sub-agent.")
         swarm_out_cli = phase == "check" and isinstance(command, str) and (
-            _SO_MODULE in command or withdraw_cli)
+            _SO_MODULE in command or _FM_MODULE in command or withdraw_cli)
         if lands or swarm_out_cli:
             # pure string work, no IO
             sub_agent = bool(input_data.get("agent_id"))

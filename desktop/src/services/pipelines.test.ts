@@ -1,8 +1,8 @@
 /** Tests Pipeline API snake_case to camelCase mapping. */
 import { describe, expect, it, vi } from 'vitest';
 
-const { apiPatch } = vi.hoisted(() => ({ apiPatch: vi.fn() }));
-vi.mock('./api', () => ({ default: { patch: apiPatch } }));
+const { apiPatch, apiGet } = vi.hoisted(() => ({ apiPatch: vi.fn(), apiGet: vi.fn() }));
+vi.mock('./api', () => ({ default: { patch: apiPatch, get: apiGet } }));
 
 import { pipelineToCamelCase, pipelinesService, runSummaryToCamel } from './pipelines';
 
@@ -31,5 +31,18 @@ describe('runSummaryToCamel — the Project Agent kind of work', () => {
     expect(runSummaryToCamel({ id: 'run_a', agent_mode: 'code-change' }).agentMode).toBe('code-change');
     expect(runSummaryToCamel({ id: 'run_a', agent_mode: null }).agentMode).toBeNull();
     expect(runSummaryToCamel({ id: 'run_a' }).agentMode).toBeNull();
+  });
+});
+
+describe('pipelinesService.fetchRunView — feature checks', () => {
+  it('reads a row whose screenshots were cleared', async () => {
+    const row = { feature: 'f', walk: 'w', project: 'regular', result: 'pass', preExisting: false };
+    apiGet.mockResolvedValueOnce({ data: {
+      summary: { id: 'run_x' }, detail: { id: 'run_x' },
+      featureChecks: [{ repo: 'app', blocking: true, rows: [
+        { ...row, files: [], cleared: true }, { ...row, files: ['/r/0-shot.png'] }] }],
+    } });
+    const view = await pipelinesService.fetchRunView('run_x');
+    expect(view?.featureChecks[0].rows.map((r) => r.cleared)).toEqual([true, false]);
   });
 });
