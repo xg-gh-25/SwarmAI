@@ -163,11 +163,15 @@ files, but git keeps them forever.
   and to the existing-workspace append list in `verify_integrity`, appended once like the
   other rules there (`git check-ignore` confirms the rule matches).
 - A one-time untrack, the same shape as `_untrack_projections`, with the pathspec
-  `Projects/*/.artifacts/runs/*/artifacts/feature-checks/**`. The form without `/**`
+  `:(glob)Projects/*/.artifacts/runs/*/artifacts/feature-checks/**`. The form without `/**`
   matches nothing and still exits 0 (r1 finding 3, reproduced), so the marker is written
   only after `git ls-files` on that pathspec comes back empty; otherwise the untrack is
-  tried again at the next start. Working files stay; the next auto-commit records the
-  removal.
+  tried again at the next start. `:(glob)` makes `*` stop at `/` as it does in the
+  ignore rule (a plain pathspec `*` crosses `/`), so both name the same files. The
+  untrack runs only while every tracked file under the pathspec is ignored
+  (`git check-ignore --no-index`); without the rule the next auto-commit would add the
+  files back, so no marker is written and it is tried again. Working files stay; the
+  next auto-commit records the removal.
 - History is not rewritten. Removing the 743 PNGs already in history (`git filter-repo`)
   is irreversible and changes every later commit id. It is the person's separate decision,
   so it is not part of this change.

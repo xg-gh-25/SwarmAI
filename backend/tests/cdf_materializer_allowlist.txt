@@ -81,6 +81,7 @@ core/swarm_workspace_manager.py:SwarmWorkspaceManager._remove_legacy_scheduler_p
 core/swarm_workspace_manager.py:SwarmWorkspaceManager._seed_hive_from_package  # exempt: fresh-Hive seed; every write is guarded by exists
 core/swarm_workspace_manager.py:SwarmWorkspaceManager._untrack_ai_instruction_files  # exempt: git index marker
 core/swarm_workspace_manager.py:SwarmWorkspaceManager._untrack_private_content  # exempt: git index marker
+core/swarm_workspace_manager.py:SwarmWorkspaceManager._untrack_feature_checks  # exempt: git index marker
 core/swarm_workspace_manager.py:SwarmWorkspaceManager._untrack_projections  # exempt: git index marker
 core/swarm_workspace_manager.py:SwarmWorkspaceManager._write_project_metadata  # exempt: .project.json
 core/swarm_workspace_manager.py:SwarmWorkspaceManager.create_folder_structure  # exempt: workspace .gitignore

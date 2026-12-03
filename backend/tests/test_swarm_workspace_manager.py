@@ -1222,6 +1222,172 @@ class TestPrivacyGitignoreAndUntrack:
         assert {"secrets.json", "*.corrupt-*"} <= rule_lines
 
 
+class TestFeatureCheckEvidenceLeavesGit:
+    """A pipeline run's Feature Map evidence copy (screenshots, traces) is replay output:
+    the workspace's git must neither track new copies (.gitignore rule) nor keep the
+    ones an older workspace already committed (one-time untrack, index only, verified)."""
+
+    RULE = "Projects/*/.artifacts/runs/*/artifacts/feature-checks/"
+    MARKER = ".swarm_feature_checks_untracked"
+    RUN = "Projects/SwarmAI/.artifacts/runs"
+    EVIDENCE = (
+        f"{RUN}/run_a/artifacts/feature-checks/swarmai/w1/end.png",
+        f"{RUN}/run_b/artifacts/feature-checks/swarmai/w2/trace.zip",
+    )
+    KEPT = (
+        f"{RUN}/run_a/artifacts/feature-checks.json",
+        f"{RUN}/run_a/run.json",
+        f"{RUN}/run_a/artifacts/other/notes.md",
+        # Deeper than the rule's `runs/*/artifacts/`: not ignored, so it must stay tracked.
+        f"{RUN}/run_c/x/artifacts/feature-checks/n.png",
+        "notes.md",
+    )
+
+    @staticmethod
+    def _git(ws, *args):
+        return subprocess.run(["git", *args], cwd=ws, capture_output=True, text=True,
+                              timeout=30)
+
+    def _tracked(self, ws) -> list[str]:
+        return self._git(ws, "ls-files").stdout.split()
+
+    def _old_workspace(self, tmp_path, with_rule: bool = False) -> str:
+        """A workspace whose .gitignore predated the rule when it committed run evidence;
+        ``with_rule``: the rule has been appended since (as verify_integrity does)."""
+        ws = str(tmp_path / "SwarmWS")
+        for rel in (*self.EVIDENCE, *self.KEPT):
+            p = Path(ws) / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(rel, encoding="utf-8")
+        (Path(ws) / ".gitignore").write_text("*.log\n", encoding="utf-8")
+        self._git(ws, "init", "-q")
+        self._git(ws, "add", "-A")
+        self._git(ws, "-c", "user.name=t", "-c", "user.email=t@t", "-c",
+                  "core.hooksPath=/dev/null", "commit", "-q", "-m", "old")
+        assert set(self.EVIDENCE) <= set(self._tracked(ws))
+        if with_rule:
+            with (Path(ws) / ".gitignore").open("a", encoding="utf-8") as fh:
+                fh.write(self.RULE + "\n")
+        return ws
+
+    def test_fresh_workspace_ignores_run_evidence_but_not_its_results(self, tmp_path):
+        ws = str(tmp_path / "SwarmWS")
+        os.makedirs(ws)
+        lines = GITIGNORE_CONTENT.splitlines()
+        assert self.RULE in lines and self.MARKER in lines
+        (Path(ws) / ".gitignore").write_text(GITIGNORE_CONTENT, encoding="utf-8")
+        self._git(ws, "init", "-q")
+        for rel in self.EVIDENCE:
+            assert self._git(ws, "check-ignore", "-q", rel).returncode == 0, rel
+        # The results file and the rest of the run stay in git.
+        for rel in self.KEPT[:4]:
+            assert self._git(ws, "check-ignore", "-q", rel).returncode == 1, rel
+
+    @pytest.mark.asyncio
+    async def test_old_gitignore_gets_the_rule_once_and_the_index_shrinks(self, tmp_path):
+        ws = self._old_workspace(tmp_path)
+        before = self._tracked(ws)
+        manager = SwarmWorkspaceManager()
+        await manager.verify_integrity(ws)
+        await manager.verify_integrity(ws)
+
+        lines = (Path(ws) / ".gitignore").read_text(encoding="utf-8").splitlines()
+        assert lines.count(self.RULE) == 1 and lines.count(self.MARKER) == 1
+        assert "*.log" in lines
+        after = self._tracked(ws)
+        assert len(after) == len(before) - len(self.EVIDENCE)
+        assert not set(self.EVIDENCE) & set(after)
+        assert set(self.KEPT) <= set(after)
+        for rel in self.EVIDENCE:  # working files are never touched
+            assert (Path(ws) / rel).read_text(encoding="utf-8") == rel
+        assert (Path(ws) / self.MARKER).is_file()
+        # The next auto-commit (`git add -A`) records the removal, not a re-add.
+        self._git(ws, "add", "-A")
+        assert not set(self.EVIDENCE) & set(self._tracked(ws))
+
+    def test_marker_not_written_while_files_stay_tracked(self, tmp_path):
+        """`git rm` exits 0 even when its pathspec matched nothing (the form without
+        `/**`); only an empty `git ls-files` on the pathspec lets the marker be written,
+        so the untrack is tried again at the next start."""
+        ws = self._old_workspace(tmp_path, with_rule=True)
+        real_run = subprocess.run
+
+        def _rm_matches_nothing(cmd, *a, **kw):
+            if cmd[:2] == ["git", "rm"]:
+                cmd = [*cmd[:-1], self.RULE]  # the pathspec without `/**`
+            return real_run(cmd, *a, **kw)
+
+        with patch.object(swm_module.subprocess, "run", _rm_matches_nothing):
+            SwarmWorkspaceManager._untrack_feature_checks(Path(ws))
+        assert not (Path(ws) / self.MARKER).exists()
+        assert set(self.EVIDENCE) <= set(self._tracked(ws))
+
+        SwarmWorkspaceManager._untrack_feature_checks(Path(ws))  # the next start
+        assert (Path(ws) / self.MARKER).is_file()
+        assert not set(self.EVIDENCE) & set(self._tracked(ws))
+
+    def test_rule_not_in_effect_untracks_nothing(self, tmp_path):
+        """With no ignore rule the next `git add -A` would add the files back, so
+        nothing is untracked and no marker is written until the rule is there."""
+        ws = self._old_workspace(tmp_path)
+        before = self._tracked(ws)
+        SwarmWorkspaceManager._untrack_feature_checks(Path(ws))
+        assert not (Path(ws) / self.MARKER).exists()
+        assert self._tracked(ws) == before
+
+        with (Path(ws) / ".gitignore").open("a", encoding="utf-8") as fh:
+            fh.write(self.RULE + "\n")
+        SwarmWorkspaceManager._untrack_feature_checks(Path(ws))  # the next start
+        assert (Path(ws) / self.MARKER).is_file()
+        assert not set(self.EVIDENCE) & set(self._tracked(ws))
+
+    def test_marker_not_written_when_git_rm_fails(self, tmp_path, caplog):
+        ws = self._old_workspace(tmp_path, with_rule=True)
+        lock = Path(ws) / ".git" / "index.lock"  # another git process holds the index
+        lock.write_text("", encoding="utf-8")
+        with caplog.at_level(logging.WARNING, logger=swm_module.logger.name):
+            SwarmWorkspaceManager._untrack_feature_checks(Path(ws))
+        assert not (Path(ws) / self.MARKER).exists()
+        # The failed rm stops there: it is not taken for a rm that matched nothing.
+        assert "git rm failed" in caplog.text
+        assert "index still holds" not in caplog.text
+        lock.unlink()
+        assert set(self.EVIDENCE) <= set(self._tracked(ws))
+
+    def test_check_ignore_error_is_reported_as_such(self, tmp_path, caplog):
+        ws = self._old_workspace(tmp_path, with_rule=True)
+        real_run = subprocess.run
+
+        def _check_ignore_breaks(cmd, *a, **kw):
+            if cmd[:2] == ["git", "check-ignore"]:
+                return subprocess.CompletedProcess(cmd, 128, b"", b"fatal: broken")
+            return real_run(cmd, *a, **kw)
+
+        with patch.object(swm_module.subprocess, "run", _check_ignore_breaks), \
+                caplog.at_level(logging.WARNING, logger=swm_module.logger.name):
+            SwarmWorkspaceManager._untrack_feature_checks(Path(ws))
+        assert "check-ignore failed" in caplog.text and "fatal: broken" in caplog.text
+        assert "not in effect" not in caplog.text
+        assert not (Path(ws) / self.MARKER).exists()
+        assert set(self.EVIDENCE) <= set(self._tracked(ws))
+
+    def test_clean_index_is_marked_done_at_once(self, tmp_path):
+        """Nothing tracked under the pathspec: the marker is written, so later starts
+        do not run git again."""
+        ws = tmp_path / "SwarmWS"
+        ws.mkdir()
+        (ws / "notes.md").write_text("x", encoding="utf-8")
+        self._git(ws, "init", "-q")
+        self._git(ws, "add", "-A")
+        SwarmWorkspaceManager._untrack_feature_checks(ws)
+        assert (ws / self.MARKER).is_file()
+        assert self._tracked(ws) == ["notes.md"]
+
+    def test_non_git_workspace_is_left_alone(self, tmp_path):
+        SwarmWorkspaceManager._untrack_feature_checks(tmp_path)
+        assert not (tmp_path / self.MARKER).exists()
+
+
 def _collect_all_files(root: Path) -> dict[str, str]:
     """Walk the workspace and return {relative_path: content} for all files."""
     result = {}
@@ -1305,7 +1471,8 @@ class TestInitializationIdempotence:
             files_after_first = {
                 k: v for k, v in _collect_all_files(root).items()
                 if k not in (".legacy_cleaned", ".swarm_privacy_migrated",
-                             ".swarm_ai_instr_untracked", ".swarm_projections_untracked")
+                             ".swarm_ai_instr_untracked", ".swarm_projections_untracked",
+                             ".swarm_feature_checks_untracked")
             }
             dirs_after_first = _collect_all_dirs(root)
 
@@ -1316,7 +1483,8 @@ class TestInitializationIdempotence:
             files_after_second = {
                 k: v for k, v in _collect_all_files(root).items()
                 if k not in (".legacy_cleaned", ".swarm_privacy_migrated",
-                             ".swarm_ai_instr_untracked", ".swarm_projections_untracked")
+                             ".swarm_ai_instr_untracked", ".swarm_projections_untracked",
+                             ".swarm_feature_checks_untracked")
             }
             dirs_after_second = _collect_all_dirs(root)
 

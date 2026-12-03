@@ -774,12 +774,16 @@ hook_stats.json
 .swarm_privacy_migrated
 .swarm_ai_instr_untracked
 .swarm_projections_untracked
+.swarm_feature_checks_untracked
 # Daily OS-Eval canary progress (context_health_hook) — rewritten every
 # session, per-machine runtime state; its .lock/.tmp siblings match above.
 .context/.eval-canary-daily.json
 # Hive runtime (task clones, incoming bundles, the owner's files moved aside by a
 # worker reset, records): machine state written by the product, never content.
 Hive/
+# A pipeline run's copy of its Feature Map replay evidence (screenshots, traces):
+# replay output, never content. The run's feature-checks.json (the results) stays.
+Projects/*/.artifacts/runs/*/artifacts/feature-checks/
 
 # ── Secrets + isolated corrupt stores — never commit ──
 # secrets.json holds API keys (0o600, see AppConfigManager). A store that could
@@ -874,6 +878,14 @@ _PRIVACY_MIGRATION_MARKER = ".swarm_privacy_migrated"
 _AI_INSTRUCTION_UNTRACK_MARKER = ".swarm_ai_instr_untracked"
 # Written once the projected skill / expert copies are out of the workspace's git index.
 _PROJECTION_UNTRACK_MARKER = ".swarm_projections_untracked"
+# A pipeline run's Feature Map evidence copy: ignored, and untracked once from an older
+# workspace's index. The pathspec needs the trailing ``/**`` (without it ``git rm``
+# matches no file and still exits 0) and ``:(glob)``, so that ``*`` stops at ``/`` as it
+# does in the ignore rule: both name the same files, and nothing untracked is re-added.
+FEATURE_CHECKS_IGNORE_RULE = "Projects/*/.artifacts/runs/*/artifacts/feature-checks/"
+_FEATURE_CHECKS_PATHSPEC = ":(glob)Projects/*/.artifacts/runs/*/artifacts/feature-checks/**"
+# Written once the index holds no file under that pathspec.
+_FEATURE_CHECKS_UNTRACK_MARKER = ".swarm_feature_checks_untracked"
 # Trees the app regenerates into the workspace (projection_layer); never user content.
 PROJECTED_DIRS = (".claude/skills", ".claude/experts")
 
@@ -2195,7 +2207,7 @@ class SwarmWorkspaceManager:
                      ".swarm_ai_instr_untracked", "CLAUDE.md", "AGENTS.md",
                      "secrets.json", "*.corrupt-*", ".context/.eval-canary-daily.json",
                      ".claude/skills/", ".claude/experts/", _PROJECTION_UNTRACK_MARKER,
-                     "Hive/"]
+                     "Hive/", FEATURE_CHECKS_IGNORE_RULE, _FEATURE_CHECKS_UNTRACK_MARKER]
                     + _PRIVACY_GITIGNORE_RULES
                 ):
                     if entry not in existing_rules:
@@ -2221,6 +2233,8 @@ class SwarmWorkspaceManager:
         await anyio.to_thread.run_sync(lambda: self._untrack_private_content(root))
         # Same for the projected skill / expert copies committed before they were ignored.
         await anyio.to_thread.run_sync(lambda: self._untrack_projections(root))
+        # And for the run evidence copies committed before they were ignored.
+        await anyio.to_thread.run_sync(lambda: self._untrack_feature_checks(root))
 
         # Ensure default SwarmAI project exists with DDD structure
         await self._ensure_default_project(root)
@@ -2285,6 +2299,83 @@ class SwarmWorkspaceManager:
             marker.write_text("projected skill/expert copies untracked\n", encoding="utf-8")
         except (OSError, subprocess.SubprocessError) as exc:
             logger.warning("projection-untrack skipped (non-blocking): %s", exc)
+
+    @staticmethod
+    def _untrack_feature_checks(root: Path) -> None:
+        """Untrack the pipeline runs' Feature Map evidence copies from the git index.
+
+        A workspace whose auto-commit added them before ``.gitignore`` listed them keeps
+        every screenshot in git. ``git rm -r --cached`` (INDEX only: the working files
+        stay, the next auto-commit records the removal; history is never rewritten),
+        ``--ignore-unmatch`` (nothing tracked is fine). Only while every tracked file
+        under the pathspec is ignored (``git check-ignore --no-index``): otherwise the
+        next ``git add -A`` would add it back. ``git rm`` exits 0 when the pathspec
+        matches nothing, so its exit code proves nothing: the marker is written only when
+        ``git ls-files`` on the same pathspec lists nothing. Otherwise, or on a git
+        error, no marker, and the next startup tries again.
+
+        All or nothing on purpose: if one tracked file there is not ignored (a ``!``
+        exception the person added), nothing is untracked and each start logs it again.
+        Untracking only the ignored part would leave no way to tell "the rule is
+        missing" (must retry) from "the person kept a file" (done), and nothing is lost
+        while it waits.
+        """
+        if not (root / ".git").exists():
+            return
+        marker = root / _FEATURE_CHECKS_UNTRACK_MARKER
+        if marker.exists():
+            return
+
+        def _git(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+            return subprocess.run(["git", *args], cwd=str(root), input=stdin,
+                                  capture_output=True, timeout=60)
+
+        def _tracked() -> list[bytes] | None:
+            ls = _git("ls-files", "-z", "--", _FEATURE_CHECKS_PATHSPEC)
+            if ls.returncode != 0:
+                logger.warning("feature-checks-untrack: git ls-files failed "
+                               "(non-blocking): %s", ls.stderr.decode(errors="replace"))
+                return None
+            return [f for f in ls.stdout.split(b"\0") if f]
+
+        try:
+            tracked = _tracked()
+            if tracked is None:
+                return
+            if tracked:
+                ci = _git("check-ignore", "--no-index", "--stdin", "-z",
+                          stdin=b"\0".join(tracked) + b"\0")
+                if ci.returncode not in (0, 1):
+                    logger.warning("feature-checks-untrack: git check-ignore failed "
+                                   "(non-blocking): %s",
+                                   ci.stderr.decode(errors="replace").strip())
+                    return
+                ignored = {f for f in ci.stdout.split(b"\0") if f}
+                if not set(tracked) <= ignored:
+                    logger.warning(
+                        "feature-checks-untrack: the .gitignore rule %s is not in effect "
+                        "for %d tracked file(s); retried at the next start (non-blocking)",
+                        FEATURE_CHECKS_IGNORE_RULE, len(set(tracked) - ignored),
+                    )
+                    return
+                rm = _git("rm", "-r", "--cached", "--quiet", "--ignore-unmatch", "--",
+                          _FEATURE_CHECKS_PATHSPEC)
+                if rm.returncode != 0:
+                    logger.warning("feature-checks-untrack: git rm failed (non-blocking): %s",
+                                   rm.stderr.decode(errors="replace").strip())
+                    return
+                left = _tracked()
+                if left is None:
+                    return
+                if left:
+                    logger.warning(
+                        "feature-checks-untrack: index still holds %d run evidence file(s); "
+                        "retried at the next start (non-blocking)", len(left),
+                    )
+                    return
+            marker.write_text("feature-check evidence copies untracked\n", encoding="utf-8")
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning("feature-checks-untrack skipped (non-blocking): %s", exc)
 
     @staticmethod
     def _untrack_ai_instruction_files(root: Path) -> None:
