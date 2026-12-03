@@ -182,8 +182,9 @@ class _Elastic:
 
     async def claim_disable(self, location_id):
         self.claimed.append(location_id)
+        return {"id": location_id, "status": "disabling", "claimed_from": "ready"}
 
-    async def run_disable(self, location_id):
+    async def run_disable(self, location_id, prior=None):
         self.disabled.append(location_id)
 
     async def target(self, account_ref, region):
@@ -238,8 +239,9 @@ def test_off_holds_for_a_runtime_that_was_changing(tmp_path, monkeypatch):
 
     async def _claim(i):
         claimed.append(i)
+        return {"id": i, "status": "disabling", "claimed_from": "ready"}
 
-    async def _disable(i):
+    async def _disable(i, prior=None):
         disabled.append(i)
     async def _live(row):
         return {"runtime_status": "READY"}

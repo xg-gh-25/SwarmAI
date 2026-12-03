@@ -34,6 +34,8 @@ REGION = "us-east-1"
 PUBLIC_IMAGE = "public.ecr.aws/swarmai/swarmai-hive"
 #: what the fixture replaces: the Host's tag made of its version and build (core/build_identity)
 _REAL_EP_HOST, _REAL_AC_HOST = ep._host_version, ac._host_version
+#: what the fixture replaces: the image setting read from the config
+_REAL_CONFIGURED = ep.configured_image
 PRIVATE_IMAGE = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/swarmai-hive"
 RUNTIME_ID = "swarmai_elastic_hive-AbC123"
 RUNTIME_ARN = f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:runtime/{RUNTIME_ID}"
@@ -1096,3 +1098,302 @@ def test_a_host_whose_build_has_no_image_turns_on_at_its_version(world, monkeypa
     world.missing_tags.discard(tag)
     assert asyncio.run(world.elastic.reconcile()) == "updated"
     assert _rows(world.db)[0]["version"] == tag
+
+
+# ── an offline period never leaves Elastic Workers failed ───────────────────────
+
+def _offline(world, monkeypatch, purposes=("read", "manage")):
+    """session_for raises AccountError for *purposes*, as on a Host that lost its network
+    (an ada credential that cannot be fetched); returns the working session_for."""
+    from core import aws_account
+    online = hive_accounts.session_for
+
+    def session_for(acct, region, purpose):
+        if purpose in purposes:
+            world.sessions.append((acct["id"], region, purpose))
+            # what ada answers offline (lookup isengard-service.amazon.com: no such host)
+            raise aws_account.AccountError("ada_failed", "unable to retrieve credentials")
+        return online(acct, region, purpose)
+    monkeypatch.setattr(hive_accounts, "session_for", session_for)
+    return online
+
+
+def _unreachable_endpoint(url="https://iam.amazonaws.com/"):
+    from botocore.exceptions import EndpointConnectionError
+    return EndpointConnectionError(endpoint_url=url)
+
+
+def test_an_offline_round_starts_no_update(world, monkeypatch):
+    """A private image repository cannot be read without a session: the round cannot tell
+    whether the Host's image exists, so it changes nothing (it used to update toward it)."""
+    world.image = PRIVATE_IMAGE
+    assert asyncio.run(world.elastic.reconcile()) == "enabled"
+    monkeypatch.setattr(ep, "_host_version", lambda: "2.5.6")
+    online = _offline(world, monkeypatch)
+    did = asyncio.run(world.elastic.reconcile())
+    assert did.startswith("ready at 2.5.5: ") and world.control.updates == []
+    (row,) = _rows(world.db)
+    assert row["status"] == "ready" and row["version"] == "2.5.5" and row["error_message"]
+    assert ep._STANDBY_TRIED == set() and not ep._WORKING
+    # the network is back: the next round updates, with no person's step
+    monkeypatch.setattr(hive_accounts, "session_for", online)
+    assert asyncio.run(world.elastic.reconcile()) == "updated"
+    (row,) = _rows(world.db)
+    assert row["status"] == "ready" and row["version"] == "2.5.6" and row["error_message"] is None
+
+
+def test_claim_update_refuses_without_a_confirmed_image(world, monkeypatch):
+    world.image = PRIVATE_IMAGE
+    row = asyncio.run(world.elastic.enable("acct1", REGION))
+    monkeypatch.setattr(ep, "_host_version", lambda: "2.5.6")
+    online = _offline(world, monkeypatch, ("read",))
+    with pytest.raises(ep.ElasticRefused):           # cannot tell: nothing claimed
+        asyncio.run(world.elastic.claim_update(row["id"]))
+    monkeypatch.setattr(hive_accounts, "session_for", online)
+    world.missing_tags.add("2.5.6")
+    with pytest.raises(ep.ElasticRefused, match="2.5.6"):   # no image of it: nothing claimed
+        asyncio.run(world.elastic.claim_update(row["id"]))
+    (row,) = _rows(world.db)
+    assert row["status"] == "ready" and row["version"] == "2.5.5" and world.control.updates == []
+    assert not ep._WORKING
+
+
+@pytest.mark.parametrize("where", ["session", "endpoint"])
+def test_an_update_that_cannot_reach_aws_before_the_call_leaves_the_row(world, monkeypatch, where):
+    """The credentials or an endpoint fail before UpdateAgentRuntime: the runtime was never
+    asked to change, so the row keeps its status and version, says why, and no repair is spent."""
+    assert asyncio.run(world.elastic.reconcile()) == "enabled"
+    monkeypatch.setattr(ep, "_host_version", lambda: "2.5.6")
+    if where == "session":
+        _offline(world, monkeypatch, ("manage",))
+    else:
+        def put_role_policy(**kw):
+            raise _unreachable_endpoint()
+        monkeypatch.setattr(world.iam, "put_role_policy", put_role_policy)
+    did = asyncio.run(world.elastic.reconcile())
+    assert did.startswith("ready at 2.5.5: ")
+    (row,) = _rows(world.db)
+    assert row["status"] == "ready" and row["version"] == "2.5.5" and "2.5.6" in row["error_message"]
+    assert world.control.updates == [] and ep._STANDBY_TRIED == set() and not ep._WORKING
+    # a person's update meanwhile is refused the same way and leaves the row
+    with pytest.raises(ep.ElasticUnreachable):
+        asyncio.run(world.elastic.update(row["id"], "2.5.6"))
+    assert _rows(world.db)[0]["status"] == "ready"
+    # a failed row's repair meeting it stays failed, and the repair is not spent
+    _force(world.db, row["id"], status="failed")
+    did = asyncio.run(world.elastic.reconcile())
+    assert did.startswith("failed at 2.5.5: ")
+    assert _rows(world.db)[0]["status"] == "failed" and ep._STANDBY_TRIED == set()
+    assert world.control.updates == []
+
+
+def test_a_failed_row_recovers_once_the_account_answers(world, monkeypatch):
+    """What an offline round left before this fix: failed, toward an image nobody confirmed.
+    Offline rounds spend nothing; the first round with a working account repairs it to the
+    image it can confirm (the one the runtime ran), never to the unconfirmed tag."""
+    world.image = PRIVATE_IMAGE
+    assert asyncio.run(world.elastic.reconcile()) == "enabled"
+    (row,) = _rows(world.db)
+    monkeypatch.setattr(ep, "_host_version", lambda: "2.5.6")
+    world.missing_tags.add("2.5.6")
+    _force(world.db, row["id"], status="failed",
+           error_message="Update to 2.5.6 failed: unable to retrieve credentials")
+    online = _offline(world, monkeypatch)
+    for _ in range(2):
+        did = asyncio.run(world.elastic.reconcile())
+        assert did.startswith("failed at 2.5.5: ") and world.control.updates == []
+    assert _rows(world.db)[0]["status"] == "failed" and ep._STANDBY_TRIED == set()
+    monkeypatch.setattr(hive_accounts, "session_for", online)
+    assert asyncio.run(world.elastic.reconcile()) == "repaired"
+    (row,) = _rows(world.db)
+    assert row["status"] == "ready" and row["version"] == "2.5.5" and row["error_message"] is None
+    assert len(world.control.updates) == 1
+    _assert_size(world.control.updates[-1], f"{PRIVATE_IMAGE}:2.5.5@{DIGEST}")
+    # once 2.5.6's image is published the ready runtime moves to it
+    world.missing_tags.discard("2.5.6")
+    assert asyncio.run(world.elastic.reconcile()) == "updated"
+    assert _rows(world.db)[0]["version"] == "2.5.6"
+
+
+def test_an_error_after_the_update_call_still_fails_the_row(world):
+    """An endpoint error on UpdateAgentRuntime itself: AWS may have received it, so the row
+    is failed as before."""
+    row = asyncio.run(world.elastic.enable("acct1", REGION))
+    world.control.update_errors = [_unreachable_endpoint("https://bedrock-agentcore-control.amazonaws.com/")]
+    with pytest.raises(Exception) as e:
+        asyncio.run(world.elastic.update(row["id"], "2.5.6"))
+    assert not isinstance(e.value, ep.ElasticUnreachable)
+    (row,) = _rows(world.db)
+    assert row["status"] == "failed" and row["version"] == "2.5.5" and len(world.control.updates) == 1
+
+
+def test_a_turn_off_or_turn_on_again_that_cannot_reach_aws_spends_no_repair(world, monkeypatch):
+    """The repair of a failed turn-on (no runtime) turns the row off and on again; either step
+    meeting an unreachable account leaves the repair to the next round."""
+    world.control.create_errors = [_err("ServiceQuotaExceededException", "too many runtimes")]
+    with pytest.raises(ClientError):
+        asyncio.run(world.elastic.reconcile())
+    (row,) = _rows(world.db)
+    assert row["status"] == "failed" and row["runtime_arn"] is None
+    online = _offline(world, monkeypatch, ("manage",))
+    did = asyncio.run(world.elastic.reconcile())             # the turn-off cannot reach AWS
+    assert did.startswith("failed at 2.5.5: ")
+    (left,) = _rows(world.db)
+    assert left["id"] == row["id"] and left["status"] == "failed" and left["error_message"]
+    assert ep._STANDBY_TRIED == set() and not ep._WORKING
+    monkeypatch.setattr(hive_accounts, "session_for", online)
+    real_create_role = world.iam.create_role
+
+    def create_role(**kw):                                    # the turn-on cannot reach IAM
+        raise _unreachable_endpoint()
+    monkeypatch.setattr(world.iam, "create_role", create_role)
+    did = asyncio.run(world.elastic.reconcile())
+    assert did.startswith("failed at 2.5.5: ")
+    (new,) = _rows(world.db)
+    assert new["status"] == "failed" and new["runtime_arn"] is None and new["error_message"]
+    assert ep._STANDBY_TRIED == set() and len(world.control.creates) == 1
+    monkeypatch.setattr(world.iam, "create_role", real_create_role)
+    assert asyncio.run(world.elastic.reconcile()) == "enabled again"
+    (ready,) = _rows(world.db)
+    assert ready["status"] == "ready" and len(world.control.creates) == 2
+
+
+@pytest.mark.parametrize("released", ["bare", "build"])
+def test_the_released_image_is_used_when_the_host_cannot_have_its_own(world, monkeypatch, released):
+    """A Host built from source, its image of its own build not makeable (a cached build
+    failure) and SwarmAI's private repository holding neither its build nor its version: the
+    released image of its build, else of its version, is used (checked before the cached
+    reason), and the setting goes back to the released repository."""
+    from hive import host_artifacts as ha
+    assert asyncio.run(world.elastic.reconcile()) == "enabled"
+    (row,) = _rows(world.db)
+    _force(world.db, row["id"], version="2.5.4")             # the runtime is on an older release
+    tag = _host_build(monkeypatch, "e")
+    monkeypatch.setattr(ep, "configured_image", _REAL_CONFIGURED)
+    world.config.update({ep.IMAGE_SETTING: PRIVATE_IMAGE, ep.MANAGED_IMAGE_SETTING: PRIVATE_IMAGE})
+    world.missing_tags |= {tag, "2.5.5"}                     # SwarmAI's private repository
+    held = {"bare": "2.5.5", "build": tag}[released]
+    released_path = ep.RELEASED_IMAGE[len(ep.PUBLIC_REGISTRY) + 1:]
+    monkeypatch.setattr(ep, "_public_manifest_digest",
+                        lambda path, t: DIGEST if (path, t) == (released_path, held) else None)
+    monkeypatch.setitem(ha._FAILED, ha._key("image", ACCOUNT, REGION, tag),
+                        ("hive/agentcore/build_image.sh failed (exit 1)", ha._now() + 3600))
+
+    def never(*a, **k):
+        raise AssertionError("the build failed already: nothing is built again")
+    monkeypatch.setattr(ha, "image", never)
+    assert asyncio.run(world.elastic.reconcile()) == "updated"
+    (row,) = _rows(world.db)
+    assert row["status"] == "ready" and row["version"] == held
+    assert world.control.updates[-1]["agentRuntimeArtifact"]["containerConfiguration"]["containerUri"] == \
+        f"{ep.RELEASED_IMAGE}:{held}@{DIGEST}"
+    assert world.config[ep.IMAGE_SETTING] == "" and world.config[ep.MANAGED_IMAGE_SETTING] == ""
+    # the next round keeps it there: no update loop
+    n = len(world.control.updates)
+    did = asyncio.run(world.elastic.reconcile())
+    assert did == "ready" if released == "build" else did.startswith(f"ready at 2.5.5: no image for {tag}")
+    assert len(world.control.updates) == n
+
+
+
+def test_a_turn_off_that_cannot_reach_aws_leaves_the_row(world, monkeypatch):
+    """The person turned standby off while the account cannot be reached: the round cannot
+    delete the runtime, so the row stays ready (not failed) and a later round turns it off."""
+    assert asyncio.run(world.elastic.reconcile()) == "enabled"
+    world.config[ep.STANDBY_SETTING] = False
+    online = _offline(world, monkeypatch, ("manage",))
+    assert asyncio.run(world.elastic.reconcile()) == "off"
+    (row,) = _rows(world.db)
+    assert row["status"] == "ready" and "Turning off not started" in row["error_message"]
+    assert world.control.deletes == [] and not ep._WORKING
+    with pytest.raises(ep.ElasticUnreachable):
+        asyncio.run(world.elastic.disable(row["id"]))
+    assert _rows(world.db)[0]["status"] == "ready"
+    monkeypatch.setattr(hive_accounts, "session_for", online)
+    assert asyncio.run(world.elastic.reconcile()).startswith("turned off")
+    assert _rows(world.db) == [] and world.control.deletes == [RUNTIME_ID]
+
+
+@pytest.mark.parametrize("kind", ["profile_not_found", "bad_record", "account_mismatch"])
+def test_a_lasting_account_error_still_fails_the_row(world, monkeypatch, kind):
+    """A setup error no later try changes (the profile is gone, a bad record, credentials of
+    another account) is an outcome, not an outage: the update fails the row as before."""
+    from core import aws_account
+    assert asyncio.run(world.elastic.reconcile()) == "enabled"
+    monkeypatch.setattr(ep, "_host_version", lambda: "2.5.6")
+    online = hive_accounts.session_for
+
+    def session_for(acct, region, purpose):
+        if purpose == "manage":
+            if kind == "account_mismatch":
+                raise aws_account.AccountMismatch(ACCOUNT, "999999999999")
+            raise aws_account.AccountError(kind, "the setup is broken")
+        return online(acct, region, purpose)
+    monkeypatch.setattr(hive_accounts, "session_for", session_for)
+    with pytest.raises(aws_account.AccountError):
+        asyncio.run(world.elastic.reconcile())
+    (row,) = _rows(world.db)
+    assert row["status"] == "failed" and "could not be reached" not in row["error_message"]
+
+
+def test_the_unreachable_note_goes_once_the_account_answers(world, monkeypatch):
+    """The note an offline round left is cleared by the first round that reached the account,
+    also when there is still nothing to update to, and by a round with nothing to change."""
+    world.image = PRIVATE_IMAGE
+    assert asyncio.run(world.elastic.reconcile()) == "enabled"
+    (row,) = _rows(world.db)
+    monkeypatch.setattr(ep, "_host_version", lambda: "2.5.6")
+    world.missing_tags.add("2.5.6")
+    online = _offline(world, monkeypatch)
+    asyncio.run(world.elastic.reconcile())
+    assert ep.UNREACHABLE_NOTE in _rows(world.db)[0]["error_message"]
+    monkeypatch.setattr(hive_accounts, "session_for", online)
+    assert asyncio.run(world.elastic.reconcile()) == "no image for 2.5.6"
+    assert _rows(world.db)[0]["error_message"] is None
+    # a person's update that could not start, on a row the standby has nothing to change on
+    monkeypatch.setattr(ep, "_host_version", lambda: "2.5.5")
+    _offline(world, monkeypatch, ("manage",))
+    with pytest.raises(ep.ElasticUnreachable):
+        asyncio.run(world.elastic.update(row["id"], "2.5.5"))
+    assert ep.UNREACHABLE_NOTE in _rows(world.db)[0]["error_message"]
+    assert asyncio.run(world.elastic.reconcile()) == "ready"
+    assert _rows(world.db)[0]["error_message"] is None
+
+
+def test_an_unreachable_reason_never_carries_the_underlying_text(world, monkeypatch):
+    """What a credential process printed (paths, user names) stays in the daemon log: the row,
+    the route's 409 and the round's result name the cause's type and kind only."""
+    from botocore.exceptions import CredentialRetrievalError
+    from core import aws_account
+    from fastapi import HTTPException
+    from routers import hive as hive_router
+    marker = "/Users/someone/.ada/SECRET-MARKER"
+    world.image = PRIVATE_IMAGE
+    assert asyncio.run(world.elastic.reconcile()) == "enabled"
+    (row,) = _rows(world.db)
+    monkeypatch.setattr(ep, "_host_version", lambda: "2.5.6")
+
+    def describe_images(**kw):
+        raise CredentialRetrievalError(provider="custom-process", error_msg=marker)
+    monkeypatch.setattr(world.ecr, "describe_images", describe_images)
+    did = asyncio.run(world.elastic.reconcile())
+    assert marker not in did and "CredentialRetrievalError" in did
+    assert marker not in _rows(world.db)[0]["error_message"]
+    monkeypatch.setattr(hive_router, "_require_desktop", lambda: None)
+    monkeypatch.setattr(hive_router, "_elastic", world.elastic)
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(hive_router.elastic_update(row["id"], None))
+    assert e.value.status_code == 409 and marker not in str(e.value.detail)
+    assert ep.UNREACHABLE_NOTE in str(e.value.detail)
+    # an account error's message is not shown either, only its kind
+    online = hive_accounts.session_for
+
+    def session_for(acct, region, purpose):
+        if purpose == "manage":
+            raise aws_account.AccountError("ada_failed", marker)
+        return online(acct, region, purpose)
+    monkeypatch.setattr(hive_accounts, "session_for", session_for)
+    with pytest.raises(ep.ElasticUnreachable) as e2:
+        asyncio.run(world.elastic.update(row["id"], "2.5.5"))
+    assert marker not in str(e2.value) and "ada_failed" in str(e2.value)
+    assert marker not in _rows(world.db)[0]["error_message"]

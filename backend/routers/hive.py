@@ -1301,13 +1301,14 @@ async def elastic_standby(body: ElasticStandby):
     turning_off, after_change = [], []
     for row in await elastic.rows():
         try:
-            await elastic.claim_disable(row["id"])
+            claimed = await elastic.claim_disable(row["id"])
         except Exception as exc:  # noqa: BLE001 — changing now: the next standby round turns it off
             logger.info("elastic standby off: %s is changing (%s); turned off once that ends",
                         row["id"][:8], type(exc).__name__)
             after_change.append(row["id"])
             continue
-        _keep(asyncio.create_task(elastic.run_disable(row["id"]), name=f"hive-elastic-off-{row['id'][:8]}"))
+        _keep(asyncio.create_task(elastic.run_disable(row["id"], claimed["claimed_from"]),
+                                  name=f"hive-elastic-off-{row['id'][:8]}"))
         turning_off.append(row["id"])
     return {"standby": False, "turning_off": turning_off, "after_change": after_change}
 
@@ -1315,14 +1316,17 @@ async def elastic_standby(body: ElasticStandby):
 @router.post("/elastic/{location_id}/update", status_code=202)
 async def elastic_update(location_id: str, body: Optional[HiveInstanceUpdate] = None):
     """Update Elastic Workers' image to a release (default: this SwarmAI's version),
-    with its size every time; runs in the background, the row ends 'ready' or 'failed'."""
+    with its size every time; runs in the background, the row ends 'ready' or 'failed' (or
+    back at its status before, saying why, when AWS could not be reached before the update
+    was sent: hive/agentcore_provisioner.ElasticHive.run_update)."""
     _require_desktop()
     elastic = _get_elastic()
     try:
-        _, version = await elastic.claim_update(location_id, body.version if body else None)
+        row, version = await elastic.claim_update(location_id, body.version if body else None)
     except Exception as exc:  # noqa: BLE001 — mapped, or raised again
         raise _elastic_error(exc) from None
-    _keep(asyncio.create_task(elastic.run_update(location_id, version), name=f"hive-elastic-up-{location_id[:8]}"))
+    _keep(asyncio.create_task(elastic.run_update(location_id, version, row["claimed_from"]),
+                              name=f"hive-elastic-up-{location_id[:8]}"))
     return {"id": location_id, "status": "upgrading", "version": version}
 
 
@@ -1336,10 +1340,11 @@ async def elastic_disable(location_id: str):
     elastic = _get_elastic()
     set_standby(False)
     try:
-        await elastic.claim_disable(location_id)
+        claimed = await elastic.claim_disable(location_id)
     except Exception as exc:  # noqa: BLE001 — mapped, or raised again
         raise _elastic_error(exc) from None
-    _keep(asyncio.create_task(elastic.run_disable(location_id), name=f"hive-elastic-off-{location_id[:8]}"))
+    _keep(asyncio.create_task(elastic.run_disable(location_id, claimed["claimed_from"]),
+                              name=f"hive-elastic-off-{location_id[:8]}"))
     return {"id": location_id, "status": "disabling"}
 
 

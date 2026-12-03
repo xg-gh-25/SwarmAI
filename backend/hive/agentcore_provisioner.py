@@ -46,13 +46,20 @@ the private repository ``swarmai-hive`` of the account from Settings, which the 
 pointed at (``MANAGED_IMAGE_SETTING`` records that SwarmAI set it, so a later released Host
 goes back to the released image once it holds that build). A setting that names a repository
 the person chose is used as it is: nothing is built into it. A Host that cannot make the image
-(no container tool, no checkout, an ECR refusal, a China region) keeps the image the runtime
-has and says why once, on the row. And
+(no container tool, no checkout, an ECR refusal, a China region) takes the released image of
+its version when the release published one (a setting SwarmAI made goes back to it), else keeps
+the image the runtime has, and says why once, on the row. And
 CreateAgentRuntime's ``containerUri`` accepts ``public.ecr.aws/...`` as well as
 ``<account>.dkr.ecr.<region>.amazonaws.com/...`` (the ``RuntimeContainerUri`` pattern of the
 API model, botocore 1.44): a public image is used as it is, and the role gets no ECR
 permission; a private one must be this account's, in this region, and the role may pull
 exactly that repository. Anything else is refused before anything is created.
+
+**An account that cannot be reached is not a failure** (``_unreachable``: no session,
+credentials that cannot be had, an endpoint or registry that does not answer). A round that
+cannot look the image up changes nothing, and an update or turn-off that meets it before
+UpdateAgentRuntime / DeleteAgentRuntime is sent puts the row back to the status it had, saying
+why (``ElasticUnreachable``): the runtime was never asked to change, and no repair is spent.
 
 Every boto3 call runs off the event loop (``asyncio.to_thread``; the panel's live state,
 ``ElasticHive.status``, on the elastic_probe pool with a kept session); ARNs are built with
@@ -136,6 +143,68 @@ class ElasticRefused(Exception):
     """Elastic Workers cannot be turned on, updated or off now; nothing was changed."""
 
 
+class ElasticUnreachable(ElasticRefused):
+    """The account or AWS could not be reached now (no session, credentials that cannot be
+    had, an endpoint or registry that does not answer) before anything was asked to change:
+    not an outcome. The row is left as it was, with why, and the next round tries again."""
+
+
+#: what AWS answers for credentials that ran out (a fresh fetch fixes them)
+_EXPIRED_CODES = ("ExpiredToken", "ExpiredTokenException", "RequestExpired")
+#: core.aws_account.AccountError kinds a later try may not meet (a sign-in that expired, a
+#: credential process or STS that did not answer); every other kind (a profile gone, a bad
+#: record, credentials of another account, ada not installed) is a lasting setup error: an
+#: outcome, which fails the row and counts the repair
+_TRANSIENT_ACCOUNT_KINDS = ("needs_login", "ada_timeout", "ada_failed", "no_credentials", "resolve_failed",
+                            "verify_failed", "unverified")
+#: in every reason an ElasticUnreachable gives (the row's error_message): how a later round
+#: that reached the account knows the row's message is stale (``_clear_unreachable``)
+UNREACHABLE_NOTE = "AWS could not be reached now"
+
+
+def _unreachable_cause(exc: BaseException) -> Optional[BaseException]:
+    """The exception in *exc*'s explicit chain (``__cause__``: ``raise ... from``) that says
+    the account or AWS could not be reached now, or None: an account that cannot be resolved
+    now (an AccountError of ``_TRANSIENT_ACCOUNT_KINDS``, NeedsLogin included), credentials
+    that cannot be had or ran out, an AWS endpoint or the public registry that does not
+    answer. An ElasticUnreachable counts, though one below it is preferred (it names the
+    cause). The implicit ``__context__`` is not followed: an exception raised while handling
+    another is its own outcome. Anything else (a refusal, a missing tag) is an outcome."""
+    import httpx
+    from core import aws_account
+    found: Optional[BaseException] = None
+    seen: set[int] = set()
+    cur: Optional[BaseException] = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, ElasticUnreachable):
+            found = found or cur
+        elif (isinstance(cur, aws_account.AccountError) and cur.kind in _TRANSIENT_ACCOUNT_KINDS) \
+                or isinstance(cur, httpx.TransportError) or aws_account.credentials_unavailable(cur) \
+                or aws_account.endpoint_unreachable(cur) or ac._error_code(cur) in _EXPIRED_CODES:
+            return cur
+        cur = cur.__cause__
+    return found
+
+
+def _unreachable(exc: BaseException) -> bool:
+    """Whether *exc* says the account or AWS could not be reached now (``_unreachable_cause``)."""
+    return _unreachable_cause(exc) is not None
+
+
+def _unreachable_why(exc: BaseException) -> str:
+    """Why, safe to show (the row, the routes' 409, the agent's hive list): UNREACHABLE_NOTE and
+    the cause's type (and AccountError kind), never its text, which can carry a credential
+    process's output (paths, user names). The text goes to the daemon log only."""
+    cause = _unreachable_cause(exc) or exc
+    logger.info("elastic workers: AWS not reached: %s", exc)
+    if isinstance(cause, ElasticUnreachable):
+        return str(cause).rstrip(".")
+    kind = getattr(cause, "kind", None)
+    return f"{UNREACHABLE_NOTE} ({type(cause).__name__}{f' {kind}' if isinstance(kind, str) else ''}); " \
+           "nothing was changed"
+
+
 class ElasticTargetError(Exception):
     """No account Elastic Workers can be turned on in (``status`` is the HTTP status the
     routes answer with, the message is safe to show)."""
@@ -152,7 +221,8 @@ STANDBY_SETTING = "hive_elastic_standby"
 STANDBY_EVERY_S = 300
 #: ("repair:<account row id>", Host version) tried in this process: a repair that fails
 #: again is not tried until a restart or another version (a failed update leaves the row
-#: failed, so it is repaired once too)
+#: failed, so it is repaired once too). A repair that could not reach the account is not
+#: counted (ElasticUnreachable): the next round tries it again
 _STANDBY_TRIED: set[tuple[str, str]] = set()
 #: the standby's last round in this process: when, and what it did or why not (shown to
 #: the agent in core/swarm_out.hives)
@@ -200,28 +270,40 @@ def set_chosen_account(account_ref: str) -> None:
 
 def _image_published(account: str, region: str, version: str, session: Any = None) -> bool:
     """Whether the image of *version* (an image tag) can be pulled: a public repository's tag
-    resolves to a digest; a private one's tag is in that ECR repository when *session* is
-    given (else it is left to the provision's own pin). Raises ElasticRefused for an image
-    this account cannot use."""
+    resolves to a digest; a private one's tag is in that ECR repository, looked up with
+    *session*. Raises ElasticUnreachable when that cannot be told now (a private repository
+    and no session, or a lookup the credentials or the network failed): never a guess, so
+    no round updates toward an image nobody saw. Raises ElasticRefused for an image this
+    account cannot use."""
     uri, repo = image_location(configured_image(), account, region, version)
     if repo is not None:
         if session is None:
-            return True
+            raise ElasticUnreachable(f"{repo}:{version} could not be looked up: {UNREACHABLE_NOTE} (no session "
+                                     "for the account); nothing was changed.")
         try:
             got = session.client("ecr", region_name=region).describe_images(
                 repositoryName=repo, imageIds=[{"imageTag": version}])
-        except Exception as exc:  # noqa: BLE001 — not found, or not readable: not published
+        except Exception as exc:  # noqa: BLE001 — not found or not readable: not published
+            if _unreachable(exc):
+                raise ElasticUnreachable(f"{repo}:{version} could not be looked up: {_unreachable_why(exc)}.") \
+                    from exc
             logger.info("elastic workers: %s:%s not found (%s)", repo, version, type(exc).__name__)
             return False
         return bool(got.get("imageDetails"))
     path = uri[len(PUBLIC_REGISTRY) + 1:].rsplit(":", 1)[0]
-    return _public_manifest_digest(path, version) is not None
+    try:
+        return _public_manifest_digest(path, version) is not None
+    except Exception as exc:  # noqa: BLE001 — classified
+        if _unreachable(exc):
+            raise ElasticUnreachable(f"{uri} could not be looked up: {_unreachable_why(exc)}.") from exc
+        raise
 
 
 async def _target(account: Any, region: Any, tag: str, session: Any = None) -> Optional[str]:
     """The image tag Elastic Workers should run for this Host's tag *tag*: the image of its
     build when that is published, else its version's image (no image of this build exists:
-    a Host started from changed source before anyone built one), else None."""
+    a Host started from changed source before anyone built one), else None. Raises
+    ElasticUnreachable when the registry cannot be asked now (``_image_published``)."""
     from core import build_identity
     if await asyncio.to_thread(_image_published, str(account), str(region), tag, session):
         return tag
@@ -232,12 +314,24 @@ async def _target(account: Any, region: Any, tag: str, session: Any = None) -> O
     return None
 
 
+async def _provision_target(account: Any, region: Any, session: Any) -> Optional[str]:
+    """``_target`` for a turn-on: when the registry cannot be asked now (no session), the
+    image is left to the provision's own pin (``pinned_uri``), which refuses an image that
+    is not there."""
+    try:
+        return await _target(account, region, _host_version(), session)
+    except ElasticUnreachable as exc:
+        logger.info("elastic workers: image not looked up before the turn-on (%s)", exc)
+        return None
+
+
 async def _read_session(acct: dict, region: str) -> Any:
-    """A read session for *acct* (to look a private image up), or None."""
+    """A read session for *acct* (to look a private image up), or None (``_image_published``
+    then cannot tell whether a private image exists)."""
     from hive import accounts as hive_accounts
     try:
         return await asyncio.to_thread(hive_accounts.session_for, acct, region, "read")
-    except Exception as exc:  # noqa: BLE001 — the image is then left to the provision's pin
+    except Exception as exc:  # noqa: BLE001 — a private image is then not known now
         logger.info("elastic workers: no read session (%s)", type(exc).__name__)
         return None
 
@@ -363,6 +457,21 @@ def _public_manifest_digest(path: str, tag: str) -> Optional[str]:
     return d if isinstance(d, str) and _DIGEST_RE.fullmatch(d) else None
 
 
+async def _back_to_released(tag: str) -> bool:
+    """When RELEASED_IMAGE holds *tag*: IMAGE_SETTING (set by SwarmAI) back to it, True.
+    False when it does not, or the registry did not answer now (SwarmAI's own repository is
+    then kept)."""
+    try:
+        held = await asyncio.to_thread(_public_manifest_digest, RELEASED_IMAGE[len(PUBLIC_REGISTRY) + 1:], tag)
+    except Exception:  # noqa: BLE001 — not read now: kept as it is
+        held = None
+    if held is None:
+        return False
+    logger.info("elastic workers: the released image holds %s: back to it", tag)
+    await asyncio.to_thread(_point_image_at, None)
+    return True
+
+
 def pinned_uri(uri: str, repo: Optional[str], session: Any, region: str) -> str:
     """*uri* (``<repository>:<version>``, from ``image_location``) with the digest the
     registry serves for it now: the runtime is made or updated on that content, so a tag
@@ -378,6 +487,8 @@ def pinned_uri(uri: str, repo: Optional[str], session: Any, region: str) -> str:
             details = got.get("imageDetails") or []
             digest = details[0].get("imageDigest") if details else None
     except Exception as exc:  # noqa: BLE001 — named in the refusal
+        if _unreachable(exc):
+            raise ElasticUnreachable(f"The image {uri} could not be looked up: {_unreachable_why(exc)}.") from exc
         raise ElasticRefused(f"The image {uri} could not be looked up ({type(exc).__name__}); nothing was "
                              "changed.") from None
     if not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest):
@@ -700,7 +811,9 @@ class ElasticHive:
 
     async def _claim(self, location_id: str, to: str, from_: tuple[str, ...]) -> dict:
         """Move the row to *to* only from one of *from_* (or from a transient status no task
-        here holds: what a quit SwarmAI left); ElasticRefused otherwise."""
+        here holds: what a quit SwarmAI left); ElasticRefused otherwise. The row returned
+        carries ``claimed_from``: the status it moved from, which a change that meets an
+        unreachable account before asking AWS for anything puts back (``_put_back``)."""
         row = await self._row(location_id)
         status = row.get("status")
         if status not in from_ and not (status in TRANSIENT and location_id not in _WORKING):
@@ -716,7 +829,19 @@ class ElasticHive:
         finally:
             await conn.close()
         _WORKING.add(location_id)
-        return {**row, "status": to}
+        return {**row, "status": to, "claimed_from": status}
+
+    async def _put_back(self, location_id: str, prior: Optional[str], why: str) -> ElasticUnreachable:
+        """A change that met an unreachable account before it asked AWS to change anything: the
+        row back to *prior* (its status before the claim: the runtime is as it was), saying why.
+        Not a failure, so no repair is spent on it. A claim whose prior status is not known
+        (``prior`` None) or was itself transient is failed instead."""
+        if prior in (READY, FAILED):
+            logger.warning("elastic workers: %s", why)
+            await self._set(location_id, status=prior, error_message=why[:300])
+        else:
+            await self._set(location_id, status=FAILED, error_message=why[:300])
+        return ElasticUnreachable(why)
 
     # ── turn on ──
 
@@ -747,7 +872,7 @@ class ElasticHive:
         now = _now()
         row = {"id": str(uuid.uuid4()), "name": ELASTIC_NAME, "owner_name": None, "hive_type": "shared",
                "account_ref": account_ref, "region": region, "instance_type": AGENTCORE, "status": ENABLING,
-               "version": tag or (await _target(acct.get("account_id"), region, _host_version(), session))
+               "version": tag or (await _provision_target(acct.get("account_id"), region, session))
                or _host_version(), "error_message": None, "created_at": now, "updated_at": now,
                "carrier": AGENTCORE, "runtime_arn": None}
         async with hive_accounts.fleet_lock:
@@ -840,7 +965,9 @@ class ElasticHive:
     async def claim_update(self, location_id: str, version: Optional[str] = None) -> tuple[dict, str]:
         """Check the update can be made (image, SDK) and claim the row (``upgrading``).
         *version*: the image tag (default: this Host's build's image, else its version's:
-        ``_target``)."""
+        ``_target``; ElasticRefused, nothing claimed, when neither is published or the
+        registry cannot be asked now). The row returned carries ``claimed_from``, which
+        ``run_update`` takes as *prior*."""
         await _warm()
         row = await self._row(location_id)
         if not row.get("runtime_arn"):
@@ -850,15 +977,25 @@ class ElasticHive:
             raise ElasticRefused("Elastic Workers' runtime ARN is not readable.")
         if not version:
             session = await _read_session(await self._account(row["account_ref"]), arn["region"])
-            version = await _target(arn["account"], arn["region"], _host_version(), session) or _host_version()
+            host = _host_version()
+            version = await _target(arn["account"], arn["region"], host, session)
+            if version is None:
+                raise ElasticRefused(f"No Elastic Workers image of {host} is published in {configured_image()}; "
+                                     "nothing was changed.")
         version = version.removeprefix("v")
         image_location(configured_image(), arn["account"], arn["region"], version)
         await asyncio.to_thread(_check_sdk)
         return await self._claim(location_id, UPGRADING, (READY, FAILED)), version
 
-    async def run_update(self, location_id: str, version: str) -> dict:
-        """UpdateAgentRuntime with the whole spec (the size every time), then READY."""
+    async def run_update(self, location_id: str, version: str, prior: Optional[str] = None) -> dict:
+        """UpdateAgentRuntime with the whole spec (the size every time), then READY. An error
+        before UpdateAgentRuntime is sent that says the account or AWS could not be reached
+        (``_unreachable``) puts the row back to *prior* (its status before ``claim_update``,
+        ``claimed_from``) with why, and raises ElasticUnreachable: the runtime was never asked
+        to change. Any other error, and any error from UpdateAgentRuntime on, leaves it
+        ``failed``."""
         _WORKING.add(location_id)
+        asked = False
         try:
             row = await self._row(location_id)
             arn = ac.parse_runtime_arn(row["runtime_arn"])
@@ -873,11 +1010,15 @@ class ElasticHive:
             role_arn = await asyncio.to_thread(_ensure_role, session, arn["account"], arn["region"], bucket, repo)
             ctl = await asyncio.to_thread(_control, session, arn["region"])
             spec = runtime_spec(uri, role_arn)
+            asked = True
             await _role_waited(lambda: ctl.update_agent_runtime(agentRuntimeId=arn["runtime_id"], **spec))
             await asyncio.to_thread(_wait_status, ctl, arn["runtime_id"], UPDATE_WAIT_S)
             await self._set(location_id, status=READY, version=version, error_message=None)
             return await self._row(location_id)
         except Exception as exc:  # noqa: BLE001 — the row says why
+            if not asked and _unreachable(exc):
+                raise await self._put_back(location_id, prior, f"Update to {version} not started: "
+                                                               f"{_unreachable_why(exc)}.") from exc
             logger.warning("elastic workers: update failed: %s", exc)
             await self._set(location_id, status=FAILED, error_message=f"Update to {version} failed: {exc}"[:300])
             raise
@@ -886,18 +1027,22 @@ class ElasticHive:
 
     async def update(self, location_id: str, version: Optional[str] = None) -> dict:
         """Update the runtime's image to *version* (default: this Host's) and wait for READY."""
-        _, version = await self.claim_update(location_id, version)
-        return await self.run_update(location_id, version)
+        row, version = await self.claim_update(location_id, version)
+        return await self.run_update(location_id, version, row["claimed_from"])
 
     # ── turn off ──
 
     async def claim_disable(self, location_id: str) -> dict:
         return await self._claim(location_id, DISABLING, (READY, FAILED))
 
-    async def run_disable(self, location_id: str) -> None:
+    async def run_disable(self, location_id: str, prior: Optional[str] = None) -> None:
         """Delete the runtime (one found by name when the row has none recorded), then
-        the row. The bucket and the role stay."""
+        the row. The bucket and the role stay. An error before DeleteAgentRuntime is sent
+        that says the account or AWS could not be reached puts the row back to *prior* (its
+        status before ``claim_disable``) with why and raises ElasticUnreachable; any other
+        leaves it ``failed``."""
         _WORKING.add(location_id)
+        asked = False
         try:
             row = await self._row(location_id)
             acct = await self._account(row["account_ref"])
@@ -914,6 +1059,7 @@ class ElasticHive:
                 found = await asyncio.to_thread(_find_runtime, ctl, account, region)
                 runtime_id = found["agentRuntimeId"] if found and _ours(found) \
                     and found["tags"].get(ROW_TAG) == location_id else None
+            asked = True
             if runtime_id:
                 try:
                     await asyncio.to_thread(lambda: ctl.delete_agent_runtime(agentRuntimeId=runtime_id))
@@ -929,6 +1075,9 @@ class ElasticHive:
                 await conn.close()
             logger.info("elastic workers: turned off (%s)", row.get("runtime_arn") or runtime_id)
         except Exception as exc:  # noqa: BLE001 — the row says why
+            if not asked and _unreachable(exc):
+                raise await self._put_back(location_id, prior, f"Turning off not started: "
+                                                               f"{_unreachable_why(exc)}.") from exc
             logger.warning("elastic workers: turning off failed: %s", exc)
             await self._set(location_id, status=FAILED, error_message=f"Turning off failed: {exc}"[:300])
             raise
@@ -937,8 +1086,8 @@ class ElasticHive:
 
     async def disable(self, location_id: str) -> None:
         """Delete the runtime and the row (not the bucket)."""
-        await self.claim_disable(location_id)
-        await self.run_disable(location_id)
+        row = await self.claim_disable(location_id)
+        await self.run_disable(location_id, row["claimed_from"])
 
     # ── standby ──
 
@@ -987,7 +1136,8 @@ class ElasticHive:
     async def reconcile(self, retry: bool = False) -> str:
         """Keep Elastic Workers on standby (design 2026-11-20-swarm-out-multi-carrier
         §6.8): update every Elastic Workers there is to this Host's build and repair a
-        failed one once per process and version (*retry*: once more, an agent's round);
+        failed one once per process and version (*retry*: once more, an agent's round; a
+        round that cannot reach the account changes nothing and spends no repair, ``_keep``);
         turn one on when there is none. While the person has turned it off (read again
         before every change: a round waits minutes on AWS) it turns off one that is still
         there: a turn-on or update that was running when the person said off ends ready,
@@ -1028,16 +1178,11 @@ class ElasticHive:
             reason = await self.refusal(account, region)
             if reason:
                 return f"refused: {reason}"
-            target = await _target(account, region, version, await _read_session(acct, str(region)))
-            why = None
-            if target != version:
-                from hive import host_artifacts
-                try:
-                    why = await self._own_image(acct, account, region, version)
-                except host_artifacts.Building:
-                    why = ""                # on the version's image now, the build's once made
-                if why is None:
-                    target = version
+            try:
+                # building: on the version's image now, the build's once made
+                target, why, _ = await self._image_for(acct, account, region, version)
+            except ElasticUnreachable as exc:   # cannot tell now: the next round
+                return f"not now: {exc}"
             if target is None:
                 return f"no image for {version}" + (f": {why}" if why else "")
             if not standby_on():
@@ -1069,50 +1214,71 @@ class ElasticHive:
             if row.get("status") not in (READY, FAILED):
                 continue
             try:
-                await self.claim_disable(row["id"])
+                claimed = await self.claim_disable(row["id"])
             except Exception as exc:  # noqa: BLE001 — changed meanwhile: the next round
                 logger.info("elastic workers off: %s not claimed (%s)", row["id"][:8], type(exc).__name__)
                 continue
-            await self.run_disable(row["id"])
+            try:
+                await self.run_disable(row["id"], claimed["claimed_from"])
+            except ElasticUnreachable as exc:   # the row is as it was: the next round
+                logger.info("elastic workers off: %s not turned off now (%s)", row["id"][:8], exc)
+                continue
             did.append(row["id"][:8])
         return f"turned off {', '.join(did)}" if did else "off"
 
-    async def _own_image(self, acct: dict, account: Any, region: Any, version: str) -> Optional[str]:
-        """Make the image of this Host's build (*version*: its tag) reachable when nobody
-        published it. None: the configured repository now holds it. A reason: it could not be
-        made (the same one every round: hive/host_artifacts keeps it per target, so nothing
-        is built twice). ``host_artifacts.Building``: the Host is making it in the background
-        (the first ask starts it; a later round takes it). "": nothing is SwarmAI's to build here (the Host knows no build of
-        its own, or IMAGE_SETTING names a repository the person chose, which is used as it
-        is), and the round says what it said before. Builds only into SwarmAI's own
-        repository: with IMAGE_SETTING unset (the released image) or set by SwarmAI
-        (``MANAGED_IMAGE_SETTING``); a setting SwarmAI made goes back to the released image
-        once that holds this build. Every AWS call uses *acct*'s session (the account from
-        Settings)."""
+    async def _own_image(self, acct: dict, account: Any, region: Any,
+                         version: str) -> tuple[Optional[str], Optional[str]]:
+        """Make an image of this Host's build (*version*: its tag) reachable when nobody
+        published one, else take the released one nearest to it. ``(tag, why)``:
+
+        - ``(version, None)``: the configured repository now holds the build's image (the
+          released repository holds it, or the Host pushed it to SwarmAI's own one).
+        - ``(bare version, why)``: the build's image cannot be had (*why*), and the released
+          repository holds the Host's version: a setting SwarmAI made goes back to it
+          (``_target``'s rule, the build's image else the version's, applied to the released
+          repository: the version's image of another build is what a Host from changed source
+          runs).
+        - ``(None, why)``: neither. *why* says why the build's image could not be made (the
+          same every round: hive/host_artifacts keeps it per target, so nothing is built
+          twice), or is "" when nothing is SwarmAI's to build here (the Host knows no build of
+          its own, or IMAGE_SETTING names a repository the person chose, which is used as it
+          is), and the round says what it said before.
+
+        ``host_artifacts.Building``: the Host is making it in the background (the first ask
+        starts it; a later round takes it). Builds only into SwarmAI's own repository: with
+        IMAGE_SETTING unset (the released image) or set by SwarmAI (``MANAGED_IMAGE_SETTING``).
+        The released repository is asked before a reason kept from an earlier try, so a
+        release published meanwhile is taken at once. Every AWS call uses *acct*'s session
+        (the account from Settings)."""
         from core import build_identity
         from hive import host_artifacts
         want = build_identity.current_id()
         bare = build_identity.display_version(version)
         if want is None or bare == version:
-            return ""
+            return None, ""
         if not ac.ACCOUNT_RE.fullmatch(str(account or "")) or not ac.REGION_RE.fullmatch(str(region or "")):
-            return ""
+            return None, ""
         configured, managed = configured_image(), _managed_image()
         if configured is None or (configured != RELEASED_IMAGE and configured != managed):
-            return ""                       # unreadable, or the person's own repository
-        known = host_artifacts.reason("image", account, region, version)
-        if known:
-            return known
-        if configured != RELEASED_IMAGE:
-            try:
-                released = await asyncio.to_thread(
-                    _public_manifest_digest, RELEASED_IMAGE[len(PUBLIC_REGISTRY) + 1:], version)
-            except Exception:  # noqa: BLE001 — not read now: build into SwarmAI's own
-                released = None
-            if released is not None:
-                logger.info("elastic workers: the released image holds %s: back to it", version)
-                await asyncio.to_thread(_point_image_at, None)
-                return None
+            return None, ""                 # unreadable, or the person's own repository
+        # SwarmAI's own repository is set (with the released one set, _target asked it already)
+        ours = configured != RELEASED_IMAGE
+        if ours and await _back_to_released(version):
+            return version, None
+        why = host_artifacts.reason("image", account, region, version) \
+            or await self._build_own(acct, account, region, bare, want, configured)
+        if why is None:
+            return version, None
+        if ours and await _back_to_released(bare):
+            return bare, why
+        return None, why
+
+    async def _build_own(self, acct: dict, account: Any, region: Any, bare: str, want: str,
+                         configured: str) -> Optional[str]:
+        """The image of build *want* of *bare* pushed to SwarmAI's own repository and the
+        setting pointed at it (None), or why it cannot be (``host_artifacts.image``);
+        ``host_artifacts.Building`` while it is being made."""
+        from hive import host_artifacts
         from hive.accounts import session_for
         try:
             session = await asyncio.to_thread(session_for, acct, str(region), "manage")
@@ -1126,73 +1292,134 @@ class ElasticHive:
             await asyncio.to_thread(_point_image_at, uri)
         return None
 
+    async def _image_for(self, acct: dict, account: Any, region: Any,
+                         version: str) -> tuple[Optional[str], Optional[str], Optional[str]]:
+        """The image tag Elastic Workers can run for this Host's tag *version*, every one
+        confirmed in its registry: ``(tag or None, why, building)``. ``_target`` first (the
+        build's image, else the version's, in the configured repository); when that is not
+        the build's own, ``_own_image`` (made by the Host, or the released one). *why*: why
+        the build's image cannot be had ("" or None: nothing to say); *building*: what the
+        Host is making in the background (not a failure: a later round takes it). Raises
+        ElasticUnreachable when the registry cannot be asked now."""
+        from hive import host_artifacts
+        target = await _target(account, region, version, await _read_session(acct, str(region)))
+        why = building = None
+        if target != version:
+            try:
+                own, why = await self._own_image(acct, account, region, version)
+            except host_artifacts.Building as exc:
+                own, why, building = None, "", str(exc)
+            if own is not None:
+                target = own
+        return target, why, building
+
     async def _say_once(self, row: dict, why: Optional[str]) -> None:
         """*why* on the row (its status unchanged), unless it already says so."""
         if why and row.get("error_message") != why:
             await self._set(row["id"], error_message=why[:300])
+            row["error_message"] = why[:300]
+
+    async def _clear_unreachable(self, row: dict) -> None:
+        """The row's error_message cleared when it is an ElasticUnreachable's (UNREACHABLE_NOTE)
+        and this round has nothing to say against it: the account answered, or nothing is to be
+        changed. Any other message stays."""
+        if UNREACHABLE_NOTE in (row.get("error_message") or ""):
+            await self._set(row["id"], error_message=None)
+            row["error_message"] = None
 
     async def _keep(self, row: dict, version: str, retry: bool) -> str:
         """One Elastic Workers kept at *version* (this Host's image tag), or repaired once.
         With no image of this Host's build published, the Host makes one (``_own_image``) and
-        the runtime moves to it; when it cannot, a runtime already at the Host's version keeps
-        its image, one at another version moves to the version's image, and the row says why."""
+        the runtime moves to it, or to the released image of the Host's version when it cannot;
+        when neither, a runtime already at the Host's version keeps its image, one at another
+        version moves to the version's image, and the row says why.
+
+        A round that cannot ask the registry or reach the account now (ElasticUnreachable,
+        raised before AWS was asked to change anything) leaves the row's status and version as
+        they are, says why on it, and spends no repair: the next round tries again. A repair
+        (once per account and Host version in this process, *retry*: once more) moves a failed
+        runtime only to an image confirmed here (``_image_for``), else to the image it ran (the
+        row's version, pinned again by ``run_update``); a failed row with no runtime is turned
+        off and on again."""
         from core import build_identity
         current = (row.get("version") or "").removeprefix("v")
-        if row.get("status") == READY and current == version:
+        status = row.get("status")
+        if status == READY and current == version:
+            await self._clear_unreachable(row)      # nothing to change: an earlier note is stale
             return "ready"
         arn = ac.parse_runtime_arn(row.get("runtime_arn"))
         account = arn["account"] if arn else None
         region = arn["region"] if arn else row.get("region")
-        if row.get("status") not in (READY, FAILED):
-            return f"left {row.get('status')}"
-
-        async def target_tag() -> Optional[str]:
-            acct = await self._account(row["account_ref"])
-            return await _target(account, region, version, await _read_session(acct, str(region)))
-        if row.get("status") == READY:
-            target = await target_tag()
-            why = None
-            if target != version:
-                from hive import host_artifacts
-                building = None
-                try:
-                    why = await self._own_image(await self._account(row["account_ref"]), account, region, version)
-                except host_artifacts.Building as exc:
-                    why, building = "", str(exc)    # not a failure: a later round takes it
-                if why is None:
-                    target = version
-                else:
-                    await self._say_once(row, why)
-                if building and (target is None or build_identity.display_version(current) == target):
-                    return f"ready at {current}: {building}"
+        if status not in (READY, FAILED):
+            return f"left {status}"
+        # by account, not row: turning on again makes a new row, which must not count as
+        # never tried
+        key = f"repair:{row['account_ref']}"
+        if status == FAILED:
+            if retry:
+                _STANDBY_TRIED.discard((key, version))
+            if (key, version) in _STANDBY_TRIED:
+                return "repair tried"
+            if arn is None:
+                return await self._turn_on_again(row, key, version, current)
+        try:
+            target, why, building = await self._image_for(
+                await self._account(row["account_ref"]), account, region, version)
+        except ElasticUnreachable as exc:
+            await self._say_once(row, str(exc))
+            return f"{status} at {current}: {exc}"
+        await self._clear_unreachable(row)          # the registry answered
+        if status == READY:
+            await self._say_once(row, why)
+            if building and (target is None or build_identity.display_version(current) == target):
+                return f"ready at {current}: {building}"
             if target is None:
                 return f"no image for {version}" + (f": {why}" if why else "")
             if target != version and build_identity.display_version(current) == target:
                 return f"ready at {current}: no image for {version}" + (f": {why}" if why else "")
             if not standby_on():
                 return "off"
-            await self.update(row["id"], target)
+            try:
+                await self.update(row["id"], target)
+            except ElasticUnreachable as exc:   # put back ready by run_update
+                return f"ready at {current}: {exc}"
             return "updated"
-        # by account, not row: turning on again makes a new row, which must not count as
-        # never tried
-        key = f"repair:{row['account_ref']}"
-        if retry:
-            _STANDBY_TRIED.discard((key, version))
-        if not self._try_once(key, version):
-            return "repair tried"
+        fix = target or current     # never a tag nobody confirmed: else the image it ran
+        if not fix:
+            return f"no image for {version}" + (f": {why}" if why else "")
         if not standby_on():
             return "off"
-        if arn is not None:
-            await self.update(row["id"], await target_tag() or version)
-            return "repaired"
-        await self.disable(row["id"])
-        if not standby_on():        # turned off while the failed row was being removed
-            return "off"
+        self._try_once(key, version)
         try:
-            new = await self.claim(row["account_ref"], row["region"])
-        except ElasticRefused as exc:   # nothing was made: say why (a missing permission)
-            return f"refused: {exc}"
-        await self.provision(new["id"])
+            await self.update(row["id"], fix)
+        except ElasticUnreachable as exc:   # put back failed by run_update: not a try
+            _STANDBY_TRIED.discard((key, version))
+            return f"failed at {current}: {exc}"
+        return "repaired"
+
+    async def _turn_on_again(self, row: dict, key: str, version: str, current: str) -> str:
+        """The repair of a failed row with no runtime: turn it off, then on again. A step that
+        meets an unreachable account (``_unreachable``: turning off puts the row back failed,
+        a turn-on that made no runtime leaves its new row failed) is not counted as the try."""
+        if not standby_on():
+            return "off"
+        self._try_once(key, version)
+        try:
+            await self.disable(row["id"])
+            if not standby_on():        # turned off while the failed row was being removed
+                return "off"
+            try:
+                new = await self.claim(row["account_ref"], row["region"])
+            except ElasticUnreachable:
+                raise
+            except ElasticRefused as exc:   # nothing was made: say why (a missing permission)
+                return f"refused: {exc}"
+            await self.provision(new["id"])
+        except Exception as exc:  # noqa: BLE001 — classified
+            if not _unreachable(exc):
+                raise
+            _STANDBY_TRIED.discard((key, version))
+            return f"failed at {current}: {_unreachable_why(exc)}"
         return "enabled again"
 
     # ── state ──

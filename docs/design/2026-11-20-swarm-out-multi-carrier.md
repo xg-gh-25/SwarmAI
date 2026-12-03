@@ -2,7 +2,7 @@
 title: Swarm Out 多执行面：派发层、AgentCore 弹性 Hive、工具层
 date: 2026-11-20
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-12-03
 project: SwarmAI
 status: 评审完成，D1–D9 全部已定（XG 2026-11-20）；AgentCore spike 已做完（2026-11-20，结果在 §6.1）。下一步按 §12 第 1–3 步落地
 related: docs/design/2026-10-30-dispatch-center.md（派单中心）；Projects/SwarmAI/2-understanding/knowledge/designs/2026-10-27-swarm-out-hive-hld.md（Swarm Out v0）；Knowledge/Designs/2026-10-08-swarm-hive-mind-TECH-DESIGN.md（D1 载体、D2 记录先落共享层）；docs/design/2026-10-29-hive-run-record-and-worker-role.md（run record）；图：Knowledge/Designs/2026-11-20-agentcore-carrier-e2e.html
@@ -479,7 +479,7 @@ session 发请求会新起一台空 microVM，这必须在结构上做不到，�
 建或复用 S3 桶。一个账户一个 runtime。发版时更新镜像版本；不用 session storage，所以版本更新不丢已写进 S3 的结果。
 `hive_instances` 加 `carrier`、`runtime_arn` 两列；弹性 Hive 不计入 `MAX_HIVES`。
 镜像由发版推到产品的 public ECR repo `public.ecr.aws/q4o1o9d0/swarmai-hive`（`<版本号>` tag，release.yml 的 `agentcore-image` job），每个安装默认用它，runtime 按 digest 固定，用户不用构建也不用配置；配置键 `hive_agentcore_image` 只用来指向自己构建的镜像，在 config.json 里手写，改完重启生效；Settings 接口不接受它，免得 agent 换掉待命要部署的镜像。
-弹性 Hive 默认待命（XG 2026-11-23：「应该default 都是待命状态 你自己操控 而不是交个人 pending 人」）：Host 每 5 分钟和启动时跑一次 `ElasticHive.reconcile()`。一台弹性 Hive 都没有、只有一个 Hive 账户、本版本镜像已发布时，它自己开启；已有的每台（不论几个账户）版本和 Host 不一致时自己更新；出错的，每次启动、每个版本各修一次。每次要动 AWS 之前都重新读一次待命设置，人在一轮中途点关闭也算数。没有 session 的 runtime 不计费，花钱的决定仍然是派发本身。人在 Hive 页关掉时写 `hive_elastic_standby: false`，之后待命不再自动开启，只有人再点开启才恢复；这个键 Settings 接口不接受。agent 从 `swarm_out hives` 读弹性 Hive 的行和待命上一次的结果，用 `swarm_out elastic-standby` 立刻跑一轮（开启、更新、修复，出错的修复可以再试一次），人关掉时这条命令被拒；`GET /api/hive/elastic` 和人的开启是同一路径，守卫只按路径判断，所以它仍然只给人。
+弹性 Hive 默认待命（XG 2026-11-23：「应该default 都是待命状态 你自己操控 而不是交个人 pending 人」）：Host 每 5 分钟和启动时跑一次 `ElasticHive.reconcile()`。一台弹性 Hive 都没有、只有一个 Hive 账户、本版本镜像已发布时，它自己开启；已有的每台（不论几个账户）版本和 Host 不一致时自己更新；出错的，每次启动、每个版本各修一次。账户或 AWS 暂时连不上（没有会话、拿不到凭据、端点或镜像仓库不通）不算出错：这一轮什么都不改，行保持原来的状态并写明原因，也不占这一次修复，下一轮再试；修复只换到这里确认过的镜像，确认不了就用 runtime 原来的镜像。本 Host 的构建镜像做不出来、发版公共镜像里有它的版本号时，用那个公共镜像。每次要动 AWS 之前都重新读一次待命设置，人在一轮中途点关闭也算数。没有 session 的 runtime 不计费，花钱的决定仍然是派发本身。人在 Hive 页关掉时写 `hive_elastic_standby: false`，之后待命不再自动开启，只有人再点开启才恢复；这个键 Settings 接口不接受。agent 从 `swarm_out hives` 读弹性 Hive 的行和待命上一次的结果，用 `swarm_out elastic-standby` 立刻跑一轮（开启、更新、修复，出错的修复可以再试一次），人关掉时这条命令被拒；`GET /api/hive/elastic` 和人的开启是同一路径，守卫只按路径判断，所以它仍然只给人。
 
 ## 7. 工具层：AgentCore Gateway 放在哪（D8）
 
