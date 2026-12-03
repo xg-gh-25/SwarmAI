@@ -1766,7 +1766,8 @@ def _collect_ship_holds() -> list[AttentionItem]:
     landing an owner holds (``ship hold --why``: its question to the person). An engine's
     hold is never an item here: a scan or divergence is a fact for the landing's owner
     (woken from the ledger by core/swarm_out_wake); only when no session takes it is it one
-    item, from ``_collect_ship``. Read-only: the ledger."""
+    item, from ``_collect_ship``. Only landings the local branch still holds
+    (``ship_ledger.on_branch``). Read-only: the ledger and the branch."""
     from datetime import datetime, timezone
     try:
         from core import ship_ledger
@@ -1781,12 +1782,16 @@ def _collect_ship_holds() -> list[AttentionItem]:
         except Exception as exc:  # noqa: BLE001 — one repo never blanks the others
             logger.warning("attention: ship ledger of %s not read: %s", repo.name, exc)
             continue
-        for lg in led.get("landings") or ():
+        held = [lg for lg in led.get("landings") or ()
+                if lg.get("branch") == branch and lg.get("state") == "held" and not lg.get("on_remote")
+                and ((lg.get("hold") or {}).get("by") or "owner") == "owner"]
+        try:   # a landing whose commits left the branch is never shipped: nothing to decide
+            held = ship_ledger.on_branch(repo, branch, held) if held else []
+        except Exception as exc:  # noqa: BLE001 — one repo never blanks the others
+            logger.warning("attention: ship branch of %s not read: %s", repo.name, exc)
+            continue
+        for lg in held:
             hold = lg.get("hold") or {}
-            if lg.get("branch") != branch or lg.get("state") != "held" or lg.get("on_remote"):
-                continue
-            if (hold.get("by") or "owner") != "owner":
-                continue
             owner = lg.get("owner") or {}
             short = str(lg.get("new") or "")[:12]
             at = hold.get("at")

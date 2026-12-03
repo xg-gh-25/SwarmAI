@@ -65,7 +65,8 @@ Public (parts C and D of the design build on these; the shapes are the contract)
   add=1) -> int``; ``repo_lock(repo)`` (the lock across a SHIP pass, re-entrant)
 - ``landings_in_range(ledger, last_green_sha, red_sha)``,
   ``owners_of_range(ledger, last_green_sha, red_sha) -> list[owner]``,
-  ``steward_for(ledger, red_range_owners, live_sessions) -> str|None``
+  ``steward_for(ledger, red_range_owners, live_sessions) -> str|None``,
+  ``on_branch(repo, branch, landings)`` (those the local branch still holds)
 - ``repo_key(repo)``, ``state_dir()``, ``bound_repos()``, ``refresh_all()``,
   ``refresh_bound()``; ``STATES``, ``CI_STATES``, ``COUNT_KINDS``, ``OWNER_KINDS``,
   ``HOLD_BY``, ``RETIRED_HOLD_BY``, ``SCHEMA_VERSION``, ``LedgerError``
@@ -557,6 +558,23 @@ def _contained(repo: Path, news: Iterable[str], tip: str) -> "set[str]":
                 and _git(repo, "merge-base", "--is-ancestor", c, tip, ok=(0, 1, 128))[0] == 0}
     outside = set(out.split())
     return {c for c in cands if c not in outside}
+
+
+def on_branch(repo: "str | Path", branch: str, landings: Iterable[dict]) -> "list[dict]":
+    """The landings among *landings* whose new commit the local *branch* still holds, in
+    order. A landing whose commits left the branch (history rewritten by a reset or a
+    rebase) stays in the ledger, as the reflog does, but nothing waits on it: it is never
+    shipped (floor 4), shown as waiting, woken about or asked of the person. None of them
+    when the branch is unreadable. Blocking (one rev-list)."""
+    real = _real(repo)
+    rows = list(landings)
+    rc, out = _git(real, "rev-parse", "--verify", "--quiet",
+                   f"refs/heads/{_check_branch(branch)}^{{commit}}", ok=(0, 1, 128))
+    tip = out.strip()
+    if rc != 0 or not _SHA.fullmatch(tip):
+        return []
+    held = _contained(real, [str(lg.get("new") or "") for lg in rows], tip)
+    return [lg for lg in rows if lg.get("new") in held]
 
 
 def _remote_tip(repo: Path, branch: str) -> Optional[str]:

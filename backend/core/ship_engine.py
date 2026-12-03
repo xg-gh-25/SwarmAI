@@ -1318,15 +1318,13 @@ def status(repo_hint: "str | Path") -> dict:
     # only the branch's own work waits to ship: a landing whose commits left the branch
     # (history rewritten by a reset or rebase) stays in the ledger, as the reflog does,
     # but is not shown as waiting (floor 4 never ships it either)
-    tip = _local_tip(real, branch)
-    mine = [lg for lg in led.get("landings") or ()
-            if lg.get("branch") == branch and not lg.get("on_remote")]
-    held = ship_ledger._contained(real, [lg.get("new") or "" for lg in mine], tip) if tip else set()
+    mine = ship_ledger.on_branch(real, branch, [lg for lg in led.get("landings") or ()
+                                                if lg.get("branch") == branch and not lg.get("on_remote")])
     rows = [{"id": lg["id"], "owner": lg.get("owner"), "state": lg.get("state"),
              "hold": lg.get("hold"), "at": lg.get("at"), "new": lg.get("new"),
              "commits": len(lg.get("shas") or ()), "fix_for": lg.get("fix_for") or [],
              "counts": lg.get("counts") or {}}
-            for lg in mine if lg.get("new") in held]
+            for lg in mine]
     ship = "auto" if granted(real, branch) else "off"   # what a pass would act on
     return {"repo": str(real), "branch": branch, "ship": ship,
             "ci_command": ship_policy.ci_command(real), "scanners": scanners(real, branch),

@@ -595,7 +595,8 @@ def open_facts() -> "list[dict]":
       floor 2). Its owners are those of the landings it keeps on this machine; one change is
       its origin tip (a rewritten origin: the local tip).
     - ``scan``: a landing held by an exposure scan (``hold.by == "scan"``, floor 3), a
-      failing scan or a program missing here. Its owner is the landing's; one change is the
+      failing scan or a program missing here, whose commits the local branch still holds
+      (``ship_ledger.on_branch``). Its owner is the landing's; one change is the
       hold's why (a new range, result or program). Its saved outputs and missing programs
       come from ``hold.facts`` (never from the why text).
 
@@ -629,11 +630,12 @@ def open_facts() -> "list[dict]":
                         "landings": [{"id": str(x["id"]), "owner": x.get("owner") or {}} for x in rows],
                         "logs": [], "missing": [],
                         "fingerprint": _fact_fp("diverged", key, branch, origin or f"rewritten:{local}")})
-        for lg in led.get("landings") or ():
+        held = [lg for lg in led.get("landings") or ()
+                if lg.get("branch") == branch and lg.get("state") == "held" and not lg.get("on_remote")
+                and (lg.get("hold") or {}).get("by") == "scan"]
+        # a landing whose commits left the branch is never shipped: no fact about it
+        for lg in ship_ledger.on_branch(repo, branch, held) if held else ():
             hold = lg.get("hold") or {}
-            if (lg.get("branch") != branch or lg.get("state") != "held" or lg.get("on_remote")
-                    or hold.get("by") != "scan"):
-                continue
             facts = hold.get("facts") if isinstance(hold.get("facts"), dict) else {}
             shas = lg.get("shas") or [""]
             out.append({"kind": "scan", "repo": str(repo), "key": key, "branch": branch,

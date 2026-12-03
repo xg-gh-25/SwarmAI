@@ -937,3 +937,34 @@ def test_open_facts_keep_only_the_placeholder_shape(repo):
                      facts={"unknown": ["{commits}", "{x}; rm -rf /", 7], "logs": []})
     facts = [f for f in ship_ci.open_facts() if f.get("kind") == "scan" and f["landing"] == lid]
     assert len(facts) == 1 and facts[0]["unknown"] == ["{commits}"]
+
+
+# ── a landing whose commits left the branch ─────────────────────────────────
+# ship_ledger.on_branch: a landing a reset or rebase took off the local branch stays in the
+# ledger (as the reflog does) but is never shipped, so nothing wakes its owner about it,
+# asks the person about it or shows it as waiting.
+
+def test_a_landing_off_the_branch_is_no_fact_no_item_and_not_waiting(repo):
+    from core import attention_authority as aa
+    _grant(repo)
+    base = _head(repo)
+    scanned = _land(repo, "scanned")
+    asked = _land(repo, "asked")
+    ship_ledger.refresh(repo, "main")
+    ship_ledger.hold(repo, _landing(repo, scanned)["id"], "held", by="scan", facts={"logs": []})
+    ship_ledger.hold(repo, _landing(repo, asked)["id"], "should this ship?")
+
+    def seen():
+        facts = {f["landing"] for f in ship_ci.open_facts() if f["kind"] == "scan"}
+        items = {it.id for it in aa._collect_ship_holds()}
+        waiting = {r["new"] for r in ship_engine.status(repo)["unshipped"]}
+        return facts, items, waiting
+
+    facts, items, waiting = seen()                    # on the branch: each is reported
+    assert facts == {_landing(repo, scanned)["id"]}
+    assert items == {f"ship:ship_hold:{_landing(repo, asked)['id']}"}
+    assert waiting == {scanned, asked}
+
+    _g(repo, "reset", "-q", "--keep", base)           # both commits leave the branch
+    assert seen() == (set(), set(), set())
+    assert {lg["new"] for lg in ship_ledger.load(repo)["landings"]} >= {scanned, asked}
