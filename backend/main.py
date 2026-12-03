@@ -1634,6 +1634,16 @@ async def lifespan(app: FastAPI):
         )
         logger.info("In-process scheduler started (60min interval)")
 
+    # ── Hourly local snapshots of the workspace stores (core/store_backup) ──
+    # .context/, Projects/, Knowledge/Library/ into <data dir>/backups/stores/<UTC time>/.
+    # Here, not in the job scheduler: the scheduler runs only in daemon/hive mode, and
+    # the Windows/Linux desktop child process must back up too. Owner only (one writer
+    # per data dir); not on an Elastic Workers microVM (a one-task copy of the workspace).
+    from core import store_backup as _store_backup
+    _store_backup_task: asyncio.Task | None = None
+    if _store_backup.should_run(backend_mode, _bjson_written, os.environ.get("SWARMAI_CARRIER")):
+        _store_backup_task = asyncio.create_task(_store_backup.run_loop(), name="store-backup")
+
     # ── Inbox runner (daemon/subprocess, owner only) ─────────────────
     # Pulls the person's channels on their own intervals (core/inbox/runner.py, design
     # 2026-11-20-inbox §9). Not on a Hive (no access to the person's channels), not in
@@ -1917,6 +1927,9 @@ async def lifespan(app: FastAPI):
             logger.debug("attention_auto shutdown skipped", exc_info=True)
         if _elastic_standby_task and not _elastic_standby_task.done():
             _elastic_standby_task.cancel()
+        if _store_backup_task and not _store_backup_task.done():
+            _store_backup_task.cancel()   # a snapshot thread still running stops with the
+                                          # process; the next run discards what it left
         if _content_origin_on:
             from core import content_origin as _content_origin
             await _content_origin.stop()

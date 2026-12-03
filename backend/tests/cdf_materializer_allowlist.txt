@@ -74,6 +74,13 @@ core/session_state_persistence.py:load_persisted_state  # exempt: session state 
 core/session_state_persistence.py:persist_session_state  # exempt: session state file
 core/session_unit.py:SessionUnit._force_kill  # exempt: via kill_audit.record: kill audit log
 core/session_unit.py:_kill_pids  # exempt: via kill_audit.record: kill audit log
+core/store_backup.py:_StoresLock.__enter__  # exempt: the snapshot store's lock file under <data dir>/backups/stores
+core/store_backup.py:_copy_file  # exempt: copies a workspace file into a snapshot under <data dir>/backups/stores
+core/store_backup.py:_rename  # exempt: renames snapshot directories (partial, deleting) and restore's own temp/aside paths
+core/store_backup.py:_rmtree  # exempt: no guard of its own; removes snapshot directories under backups/stores (its _remove_snapshot callers check _removable_snapshot_dir) and restore's own <name>.restoring-<ts> temp copy next to the destination (_remove_own_temp)
+core/store_backup.py:_unlink  # exempt: removes a torn copy inside a snapshot being written (_capture) and restore's own <name>.restoring-<ts> temp file next to the destination (_remove_own_temp)
+core/store_backup.py:_write_json  # exempt: snapshot manifest, COMPLETE marker and .last-run.json under backups/stores
+core/store_backup.py:restore  # exempt: the person's CLI restore of a snapshot version; never overwrites, the existing file is renamed to .before-restore-<ts> first
 core/swarm_workspace_manager.py:SwarmWorkspaceManager._write_legacy_marker  # exempt: .legacy_cleaned marker at the workspace root, not a governed file
 core/swarm_workspace_manager.py:SwarmWorkspaceManager._cleanup_legacy_content._migrate_kb_to_library  # exempt: marker-gated one-time legacy cleanup of pre-restructure SwarmWS
 core/swarm_workspace_manager.py:SwarmWorkspaceManager._ensure_default_project._provision  # exempt: provisioning; creates DDD files only when absent
