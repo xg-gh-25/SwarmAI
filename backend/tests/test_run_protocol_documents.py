@@ -38,7 +38,7 @@ def test_document_store_writes_json_source_and_generated_markdown(tmp_path):
                                existing_files={"tests/x.py"})
     assert len(paths) == 4
     assert json.loads((tmp_path / "run/artifacts/requirements.json").read_text()) == REQ
-    assert "WHEN request arrives, THE SYSTEM SHALL return 200" in (
+    assert "**When** request arrives → return 200" in (
         tmp_path / "run/REQUIREMENTS.md").read_text()
     assert "**T1**" in (tmp_path / "run/DESIGN_SPEC.md").read_text()
 

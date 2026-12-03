@@ -414,6 +414,37 @@ def _knowledge_checked(obj: Mapping[str, Any], out: list[SchemaIssue], check: st
             _issue(out, check, f"{where}.result_ids", "must be a list of 8-character unit ids")
 
 
+MAX_DIAGRAMS = 8
+MAX_DIAGRAM_CHARS = 20_000
+_DIAGRAM_CLICK = re.compile(r"^\s*click\b", re.M)
+
+
+def _diagrams(obj: Mapping[str, Any], out: list[SchemaIssue]) -> None:
+    """Optional ``diagrams``: ``[{"title", "mermaid"}]``, drawings the agent makes of the
+    design (architecture, flow, sequence) that DESIGN_SPEC.md shows as mermaid blocks.
+    Only the shape is checked (and that it has no ``click`` line); nothing requires one
+    and nothing parses the mermaid (a drawing that does not parse shows as its source)."""
+    if "diagrams" not in obj:
+        return
+    rows = _list(obj.get("diagrams"), out, "DS-5", "diagrams") or []
+    if len(rows) > MAX_DIAGRAMS:
+        _issue(out, "DS-5", "diagrams", f"at most {MAX_DIAGRAMS} diagrams")
+    for i, value in enumerate(rows):
+        path = f"diagrams[{i}]"
+        row = _object(value, out, "DS-5", path)
+        if row is None:
+            continue
+        _strict(row, {"title", "mermaid"}, out, "DS-5", path)
+        _text(row, "title", out, "DS-5", path)
+        source = _text(row, "mermaid", out, "DS-5", path)
+        if source is not None and len(source) > MAX_DIAGRAM_CHARS:
+            _issue(out, "DS-5", f"{path}.mermaid", f"at most {MAX_DIAGRAM_CHARS} characters")
+        if source is not None and _DIAGRAM_CLICK.search(source):
+            # a drawing in a run document is read, not clicked: a click line would put
+            # an outside link (or a callback) into the reviewer's view
+            _issue(out, "DS-5", f"{path}.mermaid", "has a `click` line; drawings carry no links")
+
+
 def _id_rows(value: Any, out: list[SchemaIssue], *, check: str, path: str,
              pattern: re.Pattern[str], allowed: set[str], required: set[str]) -> list[Mapping[str, Any]]:
     rows = _list(value, out, check, path) or []
@@ -677,11 +708,12 @@ def validate_design_spec(document: Any, *, variant: str,
         return [SchemaIssue("DS-5", "$", f"unknown design variant {variant!r}")]
     common = {"properties", "failure_modes", "tasks", "exit_criteria", "consumers",
               "no_contract_change_reason", "security_boundaries", "knowledge_refs",
-              "knowledge_checked", "decisions"}
+              "knowledge_checked", "decisions", "diagrams"}
     allowed = common | ({"alternatives", "chosen", "design"} if variant == "full" else set())
     _strict(obj, allowed, out, "DS-5", "$")
     _knowledge_refs(obj, out, "DS-5")
     _knowledge_checked(obj, out, "DS-5")
+    _diagrams(obj, out)
     if "decisions" in obj:              # optional: the agent's judgment calls, one each
         for where, message in decision_issues(obj["decisions"]):
             _issue(out, "DS-5", where, message)

@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable, Any, Mapping
 
 from core.run_protocol import checks, decision, lifecycle, schemas
@@ -39,25 +40,141 @@ def _refuse(issues, blocking) -> None:
                                       for row in stopping), by_check)
 
 
+_EARS_LEAD = {"event": "When", "state": "While", "unwanted": "If", "optional": "Where"}
+
+
 def _ears(row: Mapping[str, Any]) -> str:
-    prefixes = {"event": "WHEN", "state": "WHILE", "unwanted": "IF",
-                "optional": "WHERE"}
-    prefix = prefixes.get(row["pattern"])
-    head = f"{prefix} {row['condition']}, " if prefix else ""
-    return f"{head}THE SYSTEM SHALL {row['response']}"
+    """One acceptance criterion as a person reads it: its EARS pattern as the lead word
+    (When / While / If / Where, or Always for a ubiquitous one), the condition, an arrow,
+    the response. The response is shown as written: agents write it as a sentence of
+    its own, so it is never glued onto "THE SYSTEM SHALL"."""
+    lead = _EARS_LEAD.get(row.get("pattern"))
+    response = one_line(row.get("response"))
+    head = (f"**{lead}** {one_line(row.get('condition'))} → " if lead else "**Always** → ")
+    tags = [name for name in ("negative", "universal") if row.get(name) is True]
+    return head + response + "".join(f" *({tag})*" for tag in tags)
+
+
+def _acceptance_lines(row: Mapping[str, Any]) -> list[str]:
+    lines = [f"- **{one_line(row.get('id'))}** — {_ears(row)}"]
+    if isinstance(row.get("text"), str) and row["text"].strip():
+        lines.append(f"  - Wording: {one_line(row['text'])}")
+    return lines
+
+
+def one_line(value: Any) -> str:
+    """Model-written text on one line, whitespace collapsed and never cut: it cannot open a
+    heading or a list item of its own in a rendered document (its size is bounded by the
+    schema when it is submitted)."""
+    return " ".join(str(value or "").split())
+
+
+def cell(value: Any) -> str:
+    """*value* as one Markdown table cell: one line, and a ``|`` cannot end the cell (a
+    backslash is escaped first, so ``\\|`` cannot turn the escape into a literal)."""
+    return one_line(value).replace("\\", "\\\\").replace("|", "\\|")
+
+
+_BLOCK_START = re.compile(r"(#{1,6}(?=\s|$)|[>+=\-]|`{3}|~{3})")
+_ORDERED_START = re.compile(r"(\d+)([.)])")
+
+
+def paragraph(value: Any) -> str:
+    """*value* as a paragraph of its own: one line, and its first characters cannot open
+    a heading, list, quote, rule or fence (a leading block marker is escaped)."""
+    return lead_safe(one_line(value))
+
+
+def lead_safe(text: str) -> str:
+    """*text* (already on one line) with a leading Markdown block marker escaped."""
+    ordered = _ORDERED_START.match(text)
+    if ordered:
+        return f"{ordered.group(1)}\\{text[len(ordered.group(1)):]}"
+    return f"\\{text}" if _BLOCK_START.match(text) else text
+
+
+def seq(value: Any) -> list[Any]:
+    """A list field as a list: a lone value (a document that skipped validation) is one
+    item, never read one character at a time; nothing is no items."""
+    if value is None or value == "":
+        return []
+    return list(value) if isinstance(value, (list, tuple)) else [value]
+
+
+def code(value: Any) -> str:
+    """*value* (a path, a symbol, a test ref) as inline code on one line; the fence is
+    longer than any backtick run inside, so the text cannot close it early."""
+    text = one_line(value)
+    if not text:
+        return ""
+    run = max((len(m) for m in re.findall(r"`+", text)), default=0)
+    fence = "`" * (run + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
+def fenced(info: str, body: str) -> list[str]:
+    """A fenced block whose fence no line of *body* can close."""
+    run = max((len(m) for m in re.findall(r"`{3,}", body)), default=0)
+    fence = "`" * max(3, run + 1)
+    return [f"{fence}{info}", body.rstrip("\n"), fence]
+
+
+def _ids(values: Any) -> str:
+    return ", ".join(one_line(v) for v in seq(values))
+
+
+def _natural(value: str) -> list[tuple[int, Any]]:
+    """R1.2 before R1.10."""
+    return [(0, int(part)) if part.isdigit() else (1, part)
+            for part in re.split(r"(\d+)", value) if part]
+
+
+def _summary(*counts: tuple[int, str]) -> str:
+    return " · ".join(f"{n} {label}" for n, label in counts if n)
+
+
+def _knowledge_lines(document: Mapping[str, Any]) -> list[str]:
+    refs = [str(ref) for ref in seq(document.get("knowledge_refs"))]
+    searched = [row for row in seq(document.get("knowledge_checked"))
+                if isinstance(row, Mapping)]
+    if not refs and not searched:
+        return []
+    lines = ["## Knowledge used", ""]
+    if refs:
+        lines.append(f"- Relied on: {', '.join(refs)}")
+    for row in searched:
+        found = _ids(row.get("result_ids")) or "nothing"
+        lines.append(f"- Searched “{one_line(row.get('query'))}” → {found}")
+    return lines + [""]
 
 
 def render_requirements(document: Mapping[str, Any]) -> str:
-    lines = ["# Requirements", ""]
+    requirements = [row for row in document.get("requirements") or []
+                    if isinstance(row, Mapping)]
+    criteria = sum(len(row.get("acceptance") or []) for row in requirements)
+    lines = ["# Requirements", "",
+             _summary((len(requirements), "requirements"), (criteria, "acceptance criteria")),
+             ""]
     understanding = document.get("understanding")
     if isinstance(understanding, Mapping):
-        lines += ["## Understanding", "", str(understanding.get("claim") or ""), ""]
-    for requirement in document.get("requirements", []):
-        lines += [f"## {requirement['id']}", ""]
+        lines += ["## Understanding", "", paragraph(understanding.get("claim")), ""]
+        extra = [f"- **Reading:** {one_line(text)}"
+                 for text in seq(understanding.get("readings"))]
+        extra += [f"- **Evidence:** {code(text)}"
+                  for text in seq(understanding.get("evidence"))]
+        cause = understanding.get("root_cause")
+        if isinstance(cause, Mapping) and cause:
+            extra.append("- **Root cause:** " + "; ".join(
+                f"{one_line(key)}: {one_line(value)}" for key, value in sorted(cause.items())))
+        if extra:
+            lines += extra + [""]
+    for requirement in requirements:
+        lines += [f"## {one_line(requirement.get('id'))}", ""]
         if requirement.get("story"):
-            lines += [str(requirement["story"]), ""]
-        for row in requirement["acceptance"]:
-            lines.append(f"- **{row['id']}** — {_ears(row)}")
+            lines += [f"> {paragraph(requirement['story'])}", ""]
+        for row in requirement.get("acceptance") or []:
+            lines += _acceptance_lines(row)
         lines.append("")
     split = document.get("split")
     if isinstance(split, Mapping):
@@ -68,38 +185,150 @@ def render_requirements(document: Mapping[str, Any]) -> str:
     bugfix = document.get("bugfix")
     if isinstance(bugfix, Mapping):
         lines += ["## Bugfix contract", ""]
-        for key in ("current", "expected", "unchanged"):
-            lines.append(f"### {key.title()}")
-            lines += [f"- **{row['id']}** — {_ears(row)}" for row in bugfix.get(key, [])]
+        for key, title in (("current", "Today (the defect)"), ("expected", "After the fix"),
+                           ("unchanged", "Must stay the same")):
+            lines += [f"### {title}", ""]
+            for row in bugfix.get(key, []):
+                lines += _acceptance_lines(row)
             lines.append("")
     if document.get("analysis"):
         lines += ["## Analysis", ""] + [
-            f"- {row['kind']} ({', '.join(row['refs'])}): {row['note']} → {row['resolution']}"
+            f"- **{one_line(row['kind'])}** ({', '.join(row['refs'])}) — "
+            f"{one_line(row['note'])} → *{one_line(row['resolution'])}*"
             for row in document["analysis"]] + [""]
     if document.get("clarifications"):
         lines += ["## Clarifications", ""] + [
             f"- **{row['qid']}** {row['question']} — {row['answer']} ({row['answered_by']})"
             for row in document["clarifications"]] + [""]
+    lines += _knowledge_lines(document)
     return "\n".join(lines).rstrip() + "\n"
 
 
-def one_line(value: Any) -> str:
-    """Model-written text on one line, whitespace collapsed and never cut: it cannot open a
-    heading or a list item of its own in a rendered document (its size is bounded by the
-    schema when it is submitted)."""
-    return " ".join(str(value or "").split())
+def _mermaid_label(value: Any) -> str:
+    """Text inside a quoted mermaid label: the characters that end or reshape a label
+    become mermaid's numeric entity codes (``#`` first, so no code is coded twice)."""
+    text = one_line(value)
+    for char, entity in (("#", "#35;"), ('"', "#34;"), ("<", "#60;"), (">", "#62;"),
+                         ("`", "#96;")):
+        text = text.replace(char, entity)
+    return text
+
+
+def _task_graph(tasks: list[Mapping[str, Any]]) -> list[str]:
+    """The tasks' ``depends_on`` order as a mermaid flowchart, drawn from the document
+    alone; nothing when no task waits for another."""
+    node = {str(row["id"]): f"t{i}" for i, row in enumerate(tasks)}
+    edges = [(node[str(dep)], node[str(row["id"])])
+             for row in tasks for dep in seq(row.get("depends_on")) if str(dep) in node]
+    if not edges:
+        return []
+    body = ["flowchart LR"]
+    for row in tasks:
+        name = PurePosixPath(str(row.get("file") or "")).name
+        symbol = one_line(row.get("symbol"))
+        label = " · ".join(part for part in (one_line(row["id"]), name,
+                                              symbol if len(symbol) <= 40 else "") if part)
+        body.append(f'  {node[str(row["id"])]}["{_mermaid_label(label)}"]')
+    body += [f"  {a} --> {b}" for a, b in edges]
+    return fenced("mermaid", "\n".join(body))
+
+
+def _flow_lines(flow: Any) -> list[str]:
+    """``design.flow`` (``step -> step; condition -> outcome``, one path per line) as
+    numbered steps; a step whose condition names a failure (the DS-6 rule) gets ⚠.
+    Several paths are labelled, so each list numbers from 1."""
+    paths = [[step.strip() for step in line.split(";") if step.strip()]
+             for line in str(flow or "").splitlines()]
+    paths = [steps for steps in paths if steps]
+    lines: list[str] = []
+    for number, steps in enumerate(paths, 1):
+        if len(paths) > 1:
+            lines += [f"**Path {number}**", ""]
+        for i, step in enumerate(steps, 1):
+            condition = step.split("->", 1)[0]
+            failure = "->" in step and schemas._FAILURE_WORD.search(condition)
+            lines.append(f"{i}. {'⚠ ' if failure else ''}"
+                         f"{one_line(step).replace('->', '→')}")
+        lines.append("")
+    return lines
+
+
+def _trace_lines(tasks: list[Mapping[str, Any]], exits: list[Mapping[str, Any]],
+                 properties: list[Mapping[str, Any]],
+                 failures: list[Mapping[str, Any]]) -> list[str]:
+    """Each requirement id the design names, with the tasks that change it, the exit
+    criteria that cover it and the properties that validate it. An exit also covers the
+    design's own properties and failure modes; those are shown with their tests in
+    their own sections, so they are not rows here."""
+    own = {str(row.get("id")) for row in (*properties, *failures)}
+    by: dict[str, dict[str, list[str]]] = {}
+    for column, rows, key in (("tasks", tasks, "requirements"), ("exits", exits, "covers"),
+                              ("properties", properties, "validates")):
+        for row in rows:
+            for ref in seq(row.get(key)):
+                if str(ref) in own:
+                    continue
+                by.setdefault(str(ref), {}).setdefault(column, []).append(str(row.get("id")))
+    if not by:
+        return []
+    lines = ["## Traceability", "",
+             "| Requirement | Tasks | Exit criteria | Properties |", "|---|---|---|---|"]
+    for ref in sorted(by, key=_natural):
+        row = by[ref]
+        mark = "" if row.get("exits") else " ⚠ no exit"
+        lines.append(f"| {cell(ref)}{mark} | {cell(', '.join(row.get('tasks', []))) or '—'} | "
+                     f"{cell(', '.join(row.get('exits', []))) or '—'} | "
+                     f"{cell(', '.join(row.get('properties', []))) or '—'} |")
+    return lines + [""]
+
+
+def _rows(document: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
+    return [row for row in document.get(key) or [] if isinstance(row, Mapping)]
 
 
 def render_design(document: Mapping[str, Any]) -> str:
-    lines = ["# Design Spec", ""]
+    tasks, exits = _rows(document, "tasks"), _rows(document, "exit_criteria")
+    properties, failures = _rows(document, "properties"), _rows(document, "failure_modes")
+    lines = ["# Design Spec", "",
+             _summary((len(tasks), "tasks"), (len(exits), "exit criteria"),
+                      (len(properties), "properties"), (len(failures), "failure modes")), ""]
     chosen = document.get("chosen")
     if chosen:
         picked = schemas.chosen_alternative(document)
         named = next((row for row in document.get("alternatives") or []
                       if isinstance(row, Mapping) and picked and row.get("id") == picked
                       and row.get("what")), None)
-        text = f"**{picked}** — {one_line(named['what'])}" if named else str(chosen)
+        text = f"**{picked}** — {one_line(named['what'])}" if named else paragraph(chosen)
         lines += ["## Chosen approach", "", text, ""]
+    diagrams = _rows(document, "diagrams")
+    graph = _task_graph([row for row in tasks if row.get("id")])
+    if diagrams or graph:
+        lines += ["## Diagrams", ""]
+        for row in diagrams:
+            lines += [f"### {one_line(row.get('title'))}", "",
+                      *fenced("mermaid", str(row.get("mermaid") or "")), ""]
+        if graph:
+            lines += ["### Task order", "", *graph, ""]
+    design = document.get("design")
+    if isinstance(design, Mapping):
+        lines += ["## Design", "", "### How a person meets it", "",
+                  paragraph(design.get("user_workflow")), "",
+                  "### Architecture", "", paragraph(design.get("architecture")), "",
+                  "### Flow", "", *_flow_lines(design.get("flow"))]
+        states = [row for row in design.get("states") or [] if isinstance(row, Mapping)]
+        if states:
+            lines += ["### State it keeps", ""]
+            lines += [f"- **{one_line(row.get('name'))}** — created by: "
+                      f"{one_line(row.get('created_by'))}; removed by: "
+                      f"{one_line(row.get('removed_by'))}" for row in states]
+            lines.append("")
+    decided = [row for row in document.get("decisions") or [] if isinstance(row, Mapping)]
+    if decided:
+        lines += ["## Decisions", ""]
+        lines += [f"- **{one_line(row.get('id'))}** {one_line(row.get('question'))} → "
+                  f"{one_line(row.get('choice')).rstrip(' .')}. Why: {one_line(row.get('reason'))}"
+                  for row in decided]
+        lines.append("")
     rejected = schemas.not_taken(document)
     if rejected:
         lines += ["## Considered and not taken", ""]
@@ -108,35 +337,71 @@ def render_design(document: Mapping[str, Any]) -> str:
             why = one_line(row["why_not"]) if row["why_not"] else "no reason recorded"
             lines.append(f"- {head}{one_line(row['what']).rstrip(' .')}. Not taken: {why}")
         lines.append("")
-    decided = [row for row in document.get("decisions") or [] if isinstance(row, Mapping)]
-    if decided:
-        lines += ["## Decisions", ""]
-        lines += [f"- **{one_line(row.get('id'))}** {one_line(row.get('question'))} → "
-                  f"{one_line(row.get('choice')).rstrip(' .')}. Why: {one_line(row.get('reason'))}"
-                  for row in decided]
+    if properties:
+        lines += ["## Properties", ""]
+        for row in properties:
+            extra = [f"validates {_ids(row.get('validates'))}" if row.get("validates") else "",
+                     f"test {code(row['test'])}" if row.get("test") else "",
+                     f"{one_line(row['kind'])}" if row.get("kind") else ""]
+            tail = " · ".join(part for part in extra if part)
+            lines.append(f"- **{one_line(row.get('id'))}** — {one_line(row.get('statement'))}"
+                         + (f" *({tail})*" if tail else ""))
         lines.append("")
-    design = document.get("design")
-    if isinstance(design, Mapping):
-        lines += ["## Design", "", f"**Workflow:** {design.get('user_workflow', '')}", "",
-                  f"**Architecture:** {design.get('architecture', '')}", "",
-                  f"**Flow:** {design.get('flow', '')}", ""]
-    for title, key in (("Properties", "properties"), ("Failure modes", "failure_modes"),
-                       ("Tasks", "tasks"), ("Exit criteria", "exit_criteria")):
-        rows = document.get(key) or []
-        if rows:
-            lines += [f"## {title}", ""]
-            for row in rows:
-                identity = row.get("id", "?")
-                body = row.get("statement") or row.get("scenario") or row.get("change") \
-                    or row.get("ref")
-                lines.append(f"- **{identity}** — {body}")
-            lines.append("")
+    if failures:
+        lines += ["## Failure modes", ""]
+        for row in failures:
+            expected = f" → {one_line(row['expected'])}" if row.get("expected") else ""
+            test = f" · test {code(row['test'])}" if row.get("test") else ""
+            lines.append(f"- **{one_line(row.get('id'))}** — **If** "
+                         f"{one_line(row.get('scenario'))}{expected}{test}")
+        lines.append("")
+    boundaries = document.get("security_boundaries")
+    if isinstance(boundaries, list) and boundaries:
+        lines += ["## Security boundaries", ""]
+        for row in boundaries:
+            text = ("; ".join(f"{one_line(k)}: {one_line(v)}" for k, v in sorted(row.items()))
+                    if isinstance(row, Mapping) else one_line(row))
+            lines.append(f"- {text}")
+        lines.append("")
+    if tasks:
+        lines += ["## Tasks", ""]
+        for row in tasks:
+            where = " · ".join(code(row[key]) for key in ("file", "symbol") if row.get(key))
+            lines.append(f"- **{one_line(row.get('id'))}** {where} — {one_line(row.get('change'))}")
+            notes = [f"covers {_ids(row.get('requirements'))}" if row.get("requirements") else "",
+                     f"waits for {_ids(row.get('depends_on'))}" if row.get("depends_on") else "",
+                     "creates " + ", ".join(code(p) for p in seq(row["creates_test_files"]))
+                     if row.get("creates_test_files") else ""]
+            notes = [note for note in notes if note]
+            if notes:
+                lines.append(f"  - {'; '.join(notes)}")
+        lines.append("")
+    lines += _trace_lines(tasks, exits, properties, failures)
+    if exits:
+        lines += ["## Exit criteria", ""]
+        for row in exits:
+            kind = f" · {one_line(row['kind'])}" if row.get("kind") else ""
+            covers = f" — covers {_ids(row.get('covers'))}" if row.get("covers") else ""
+            ref = f" · {code(row['ref'])}" if row.get("ref") else ""
+            lines.append(f"- **{one_line(row.get('id'))}**{kind}{ref}{covers}")
+        lines.append("")
     consumers = document.get("consumers")
     lines += ["## Consumers", ""]
     if isinstance(consumers, list):
-        lines += [f"- {json.dumps(row, ensure_ascii=False, sort_keys=True)}" for row in consumers]
+        for row in consumers:
+            if not isinstance(row, Mapping):
+                lines.append(f"- {one_line(row)}")
+                continue
+            paths = ", ".join(code(p) for p in seq(row.get("paths")))
+            readers = ", ".join(code(p) for p in seq(row.get("readers")))
+            lines.append(f"- **{one_line(row.get('id'))}** {code(row.get('contract'))}"
+                         + (f" — in {paths}" if paths else "")
+                         + (f"; read by {readers}" if readers else "")
+                         + (f" (found with {code(row['pattern'])})" if row.get("pattern") else ""))
     else:
         lines.append(str(document.get("no_contract_change_reason") or ""))
+    lines.append("")
+    lines += _knowledge_lines(document)
     return "\n".join(lines).rstrip() + "\n"
 
 

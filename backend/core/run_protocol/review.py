@@ -19,7 +19,8 @@ from typing import Any, Mapping, Sequence
 from core.doc_paths import is_doc_path
 from core.run_protocol import events as ev
 from core.run_protocol import findings as fd
-from core.run_protocol.findings import cluster_findings, fold as fold_findings, push_effect, r2_routes
+from core.run_protocol.findings import (cluster_findings, fold as fold_findings,
+                                        normalize_severity, push_effect, r2_routes)
 from core.run_protocol.store import AuditStore
 
 # How a Gate-0 finding closes: it is about the requirements, which no REVIEW expert reads,
@@ -1010,6 +1011,20 @@ class ReviewOrchestrator:
                  "hunks": hunks, "proofs": proofs, "causes": causes,
                  "reclassifications": reclassifications, "fix_files": fix_files}, specs)
 
+    def _shown(self, value: Any) -> str:
+        """Model-written words of an event (a claim, a fix, a cause) escaped for a Markdown
+        line, read from the audit blob when the store moved them there. Shown whole up to
+        ``SHOWN_MAX`` characters; a longer one is named (its length and its blob), never
+        cut: nothing bounds these when an answer is submitted."""
+        text = self._text(value)
+        if text is None:
+            return "missing from the audit area" if isinstance(value, Mapping) else ""
+        if len(text) > SHOWN_MAX:
+            where = (f"the audit blob {value['blob'][:12]}" if isinstance(value, Mapping)
+                     else "the run's event log")
+            return f"*({len(text)} characters, too long to show here; the whole text is in {where})*"
+        return _words(text, None)
+
     def _text(self, value: Any) -> str | None:
         """An event payload string, read from its audit blob when it was moved there. A
         blob that cannot be read is listed in ``missing_blobs`` (the engine records it)."""
@@ -1099,19 +1114,63 @@ class ReviewOrchestrator:
         return head + json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2)
 
     def render_review(self, events: list[dict[str, Any]] | None = None) -> str:
-        """REVIEW.md, from events only (design §E2, conformance F20): each dispatch with
-        its prompt sha and parse state, each finding with its R2 status, its
-        reclassification and whether that was confirmed, and the event that decided it;
-        the recorded checks; and the rules by which the review checks decide."""
+        """REVIEW.md, from events only (design §E2, conformance F20). A person reads it
+        top-down: a one-line summary, each finding as its own short block (most severe
+        first, the claim as a paragraph), the checks whose last result failed; then the
+        audit trail: each dispatch with its prompt sha and parse state, each finding's
+        R2 status, reclassification and deciding event, every recorded check, and the
+        rules by which the review checks decide."""
         from core.run_protocol import checks as check_registry
+        from core.run_protocol.documents import code, lead_safe
         events = self.store.read_events() if events is None else events
         findings = self.findings(events)
         handouts = {row["event_id"]: row for row in events if row["kind"] == "handout"}
         answers = {row["payload"].get("handout_event_id"): row
                    for row in events if row["kind"] == "answer"}
-        lines = ["# Review", "", "## Dispatches", "",
-                 "| Stage | Round | Expert | Prompt sha | Handout | Answer | State | Verdict |",
-                 "|---|---:|---|---|---|---|---|---|"]
+        check_events = [row for row in events if row["kind"] == "check"]
+        # the summary judges the review's own checks (the Decision rules below), each
+        # stage on its own: a failure at one stage is not hidden by a pass at another
+        last: dict[tuple[Any, str], dict[str, Any]] = {}
+        for row in check_events:
+            spec = check_registry.CHECKS.get(row["payload"]["check_id"])
+            if spec is not None and spec.document == "review":
+                last[(row.get("stage"), row["payload"]["check_id"])] = row
+        failed = [row for row in last.values() if not row["payload"]["passed"]]
+        cluster_of = {cid: cluster["cluster_id"] for cluster in cluster_findings(findings)
+                      for cid in cluster["findings"]}
+        lines = ["# Review", "", _review_summary(findings), "",
+                 f"Review checks: {len(last) - len(failed)} passed, {len(failed)} failed "
+                 "(the last result of each check at each stage).", ""]
+        if findings:
+            lines += ["## Findings", ""]
+            order = sorted(range(len(findings)), key=lambda i: (
+                _SEVERITY_ORDER.get(normalize_severity(findings[i]["severity"]), 9), i))
+            for row in (findings[i] for i in order):
+                lines += [f"### {row['canonical_id']} · {normalize_severity(row['severity'])}"
+                          f" · {plain(row['expert'])}", ""]
+                facts = [code(f"{row['file']}:{row['line']}"), plain(row["kind"]),
+                         f"**{_STATUS_WORDS.get(row['status'], row['status'])}**"]
+                if row.get("r2_status"):
+                    facts.append(f"R2: {plain(row['r2_status'])}")
+                if cluster_of.get(row["canonical_id"]):
+                    facts.append(f"cluster {cluster_of[row['canonical_id']]}")
+                change = row.get("reclassification")
+                if isinstance(change, Mapping):
+                    facts.append(f"reclassified {change['from']}→{change['to']} "
+                                 f"({'confirmed' if change.get('confirmed') else 'unconfirmed'})")
+                if push_effect(row):
+                    facts.append("**blocks the push**")
+                lines += [" · ".join(facts), "", lead_safe(self._shown(row["claim"])), ""]
+                if row.get("fix"):
+                    lines += [f"**Suggested fix:** {self._shown(row['fix'])}", ""]
+        if failed:
+            lines += ["## Review checks that failed", ""]
+            lines += [f"- {row['payload']['check_id']} ({row.get('stage') or '—'}) — "
+                      f"{plain(row['payload']['detail'])}" for row in failed]
+            lines.append("")
+        lines += ["## Audit trail", "", "### Dispatches", "",
+                  "| Stage | Round | Expert | Prompt sha | Handout | Answer | State | Verdict |",
+                  "|---|---:|---|---|---|---|---|---|"]
         for handout in handouts.values():
             payload = handout["payload"]
             answer = answers.get(handout["event_id"])
@@ -1121,13 +1180,11 @@ class ReviewOrchestrator:
                 f"{handout['event_id'][:12]} | {answer['event_id'][:12] if answer else '—'} | "
                 f"{answer['payload'].get('state') if answer else 'unanswered'} | "
                 f"{(answer['payload'].get('verdict') if answer else None) or '—'} |")
-        # each finding as its expert wrote it; Cluster: the ±10-line group it is counted
-        # and rechecked with (findings.cluster_counts / r2_routes)
-        cluster_of = {cid: cluster["cluster_id"] for cluster in cluster_findings(findings)
-                      for cid in cluster["findings"]}
-        lines += ["", "## Findings", "",
-                  "| ID | Cluster | Expert | Severity | Kind | Site | State | R2 | Reclassified | Evidence | Push | Claim |",
-                  "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        # Cluster: the ±10-line group a finding is counted and rechecked with
+        # (findings.cluster_counts / r2_routes); the claim is in its block above
+        lines += ["", "### Findings ledger", "",
+                  "| ID | Cluster | Expert | Severity | Kind | Site | State | R2 | Reclassified | Evidence | Push |",
+                  "|---|---|---|---|---|---|---|---|---|---|---|"]
         for row in findings:
             change = row.get("reclassification")
             reclass = (f"{change['from']}→{change['to']} "
@@ -1135,18 +1192,17 @@ class ReviewOrchestrator:
                        if isinstance(change, Mapping) else "—")
             evidence = str(row.get("evidence_event_id") or "—")[:12]
             lines.append(f"| {row['canonical_id']} | {cluster_of.get(row['canonical_id'], '—')} | "
-                         f"{row['expert']} | {row['severity']} | {row['kind']} | "
-                         f"{row['file']}:{row['line']} | {row['status']} | "
+                         f"{plain(row['expert'])} | {row['severity']} | {plain(row['kind'])} | "
+                         f"{plain(row['file'])}:{row['line']} | {row['status']} | "
                          f"{row.get('r2_status') or '—'} | {reclass} | {evidence} | "
-                         f"{'yes' if push_effect(row) else 'no'} | {plain(row['claim'])} |")
-        lines += ["", "## Recorded checks", ""]
+                         f"{'yes' if push_effect(row) else 'no'} |")
+        lines += ["", "### Recorded checks", ""]
         lines += [f"- {row['payload']['check_id']}: "
-                  f"{'PASS' if row['payload']['passed'] else 'FAIL'} — {row['payload']['detail']}"
-                  f" (event {row['event_id'][:12]})"
-                  for row in events if row["kind"] == "check"]
+                  f"{'PASS' if row['payload']['passed'] else 'FAIL'} — {plain(row['payload']['detail'])}"
+                  f" (event {row['event_id'][:12]})" for row in check_events]
         effect_text = {"stage": "blocks the stage", "land": "blocks landing", "audit": "noted in the audit",
                        "": "recorded only"}
-        lines += ["", "## Decision rules", ""]
+        lines += ["", "### Decision rules", ""]
         for spec in check_registry.CHECKS.values():
             if spec.document == "review":
                 effects = sorted(spec.effects) or [""]
@@ -1155,10 +1211,13 @@ class ReviewOrchestrator:
         return "\n".join(lines).rstrip() + "\n"
 
     def render_fixing_passes(self, events: list[dict[str, Any]] | None = None) -> str | None:
-        """FIXING_SPEC.md from events (design §B6, F-10): one section per fix pass —
-        its clusters (the ±10-line groups of what the pass addressed), the hunk and cause
-        the fixer gave, refutations and reclassifications, and each finding's result
-        (folded state + the proof's evidence type). None when no pass exists."""
+        """FIXING_SPEC.md from events (design §B6, F-10): one section per fix pass, one
+        block per cluster (the ±10-line groups of what the pass addressed). Each finding
+        in it reads problem (the expert's claim) → cause → solution → fix (the hunk the
+        fixer gave: a diff block when it is a diff, else text) → evidence plan; then the
+        pass's refutations and reclassifications and each finding's result (folded state
+        + the proof's evidence type). None when no pass exists."""
+        from core.run_protocol.documents import code, fenced
         events = self.store.read_events() if events is None else events
         passes = sorted({e["payload"]["pass"] for e in events if e.get("kind") == "address"})
         if not passes:
@@ -1170,29 +1229,43 @@ class ReviewOrchestrator:
                     if e.get("kind") == "address" and e["payload"]["pass"] == number]
             addressed = [e["payload"]["canonical_id"] for e in mine]
             given = {e["payload"]["canonical_id"]: e["payload"] for e in mine}
-            lines += [f"## Pass {number}", ""]
-            for cluster in cluster_findings([rows[c] for c in addressed if c in rows]):
-                lines += [f"### {cluster['cluster_id']}", "",
-                          f"- Findings: {', '.join(cluster['findings'])}",
-                          "- Sites: " + ", ".join(f"{site['file']}:{site['line']}"
-                                                  for site in cluster["sites"])]
+            proofs = {e["payload"]["canonical_id"]: e["payload"]["evidence_type"]
+                      for e in events if e.get("kind") == "proof" and e["payload"]["pass"] == number}
+            clusters = cluster_findings([rows[c] for c in addressed if c in rows])
+            lines += [f"## Pass {number}", "",
+                      f"{len(addressed)} findings in {len(clusters)} clusters.", ""]
+            for cluster in clusters:
+                sites = list(dict.fromkeys(f"{site['file']}:{site['line']}"
+                                           for site in cluster["sites"]))
+                lines += [f"### {cluster['cluster_id']} · "
+                          + ", ".join(code(site) for site in sites), ""]
                 for cid in cluster["findings"]:
-                    cause = (given.get(cid) or {}).get("cause")
-                    if cause:
-                        lines.append(f"- Cause ({cid}): {plain(cause)}")
+                    finding = rows.get(cid, {})
                     given_row = given.get(cid) or {}
+                    state = finding.get("status", "unknown")
+                    lines += [f"**{cid}** · {normalize_severity(finding['severity'])} · "
+                              f"{plain(finding.get('expert'))} · now "
+                              f"{_STATUS_WORDS.get(state, state)}"
+                              + (f" ({proofs[cid]})" if cid in proofs else ""), ""]
+                    lines.append(f"- **Problem:** {self._shown(finding.get('claim'))}")
+                    if given_row.get("cause"):
+                        lines.append(f"- **Cause:** {self._shown(given_row['cause'])}")
                     if given_row.get("solution"):
-                        lines.append(f"- Solution ({cid}): {plain(given_row['solution'])}")
-                    plan = _json_or_none(given_row.get("evidence_plan"))
-                    if plan:
-                        lines.append(f"- Evidence plan ({cid}): {plan.get('type')}"
-                                     + (f" — {plain(plan['ref'])}" if plan.get("ref") else ""))
+                        lines.append(f"- **Solution:** {self._shown(given_row['solution'])}")
                     hunk = self._text(given_row.get("hunk"))
                     if hunk is None and given_row.get("hunk") is not None:
-                        lines.append(f"- Hunk ({cid}): missing from the audit area")
-                    if hunk:
-                        lines += [f"- Hunk ({cid}):", "", "```diff", hunk.rstrip(), "```"]
-                lines.append("")
+                        lines.append("- **Fix:** missing from the audit area")
+                    elif hunk and _is_diff(hunk):
+                        block = "\n".join(fenced("diff", hunk.rstrip()))
+                        lines += ["- **Fix:**", "", *("  " + line for line in
+                                                      block.splitlines())]
+                    elif hunk:
+                        lines.append(f"- **Fix:** {_words(hunk, None)}")
+                    plan = _json_or_none(given_row.get("evidence_plan"))
+                    if plan:
+                        lines.append(f"- **Evidence plan:** {plain(plan.get('type'))}"
+                                     + (f" — {plain(plan['ref'])}" if plan.get("ref") else ""))
+                    lines.append("")
             refuted = [e for e in events if e.get("kind") == "proof"
                        and e["payload"]["pass"] == number
                        and e["payload"].get("evidence_type") == "refuted"]
@@ -1204,8 +1277,6 @@ class ReviewOrchestrator:
                     p = e["payload"]
                     lines.append(f"- Reclassify {p['canonical_id']}: {p['from']} → {p['to']} "
                                  f"({p['reason']})")
-            proofs = {e["payload"]["canonical_id"]: e["payload"]["evidence_type"]
-                      for e in events if e.get("kind") == "proof" and e["payload"]["pass"] == number}
             lines += ["", "| Finding | State | Evidence |", "|---|---|---|"]
             lines += [f"| {cid} | {rows.get(cid, {}).get('status', 'unknown')} | "
                       f"{proofs.get(cid, '—')} |" for cid in addressed]
@@ -1239,10 +1310,63 @@ class ReviewOrchestrator:
         return [p for p in (self.write_review(), self.write_fixing_spec()) if p]
 
 
+_SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+# the longest model-written text REVIEW / FIXING_SPEC show whole; a longer one is named
+SHOWN_MAX = 20_000
+# a finding's folded state in words a person reads (REVIEW / FIXING_SPEC); the ledger
+# table keeps the raw state
+_STATUS_WORDS = {"open": "open", "closed_proven": "closed (proven by a test)",
+                 "closed_asserted": "closed (asserted)", "closed_unproven": "closed (not proven)",
+                 "refuted": "refuted", "accepted": "accepted as it is",
+                 "invalid_test": "its test was judged invalid",
+                 "closed_gate0": "closed at Gate-0"}
+
+
+def _review_summary(findings: list[Mapping[str, Any]]) -> str:
+    """One line: how many findings, by severity and by state, and how many block the push."""
+    if not findings:
+        return "No findings."
+    severities: dict[str, int] = {}
+    states: dict[str, int] = {}
+    for row in findings:
+        severity = normalize_severity(row["severity"])
+        severities[severity] = severities.get(severity, 0) + 1
+        word = _STATUS_WORDS.get(row["status"], row["status"])
+        states[word] = states.get(word, 0) + 1
+    by_severity = ", ".join(f"{severities[s]} {s}" for s in sorted(
+        severities, key=lambda s: _SEVERITY_ORDER.get(s, 9)))
+    by_state = ", ".join(f"{n} {word}" for word, n in states.items())
+    blocking = sum(1 for row in findings if push_effect(row))
+    return (f"**{len(findings)} findings** · {by_severity} · {by_state}"
+            + (f" · **{blocking} block the push**" if blocking else ""))
+
+
+def _is_diff(text: str) -> bool:
+    """A fixer's hunk is a diff when it has a hunk or file header (``@@``, ``diff --git``,
+    or both ``--- `` and ``+++ ``), or when every line is a diff line (``+``, ``-`` or
+    space) with at least one ``+`` and one ``-``; otherwise it is prose."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    if any(line.startswith(("@@", "diff --git")) for line in lines):
+        return True
+    if any(line.startswith("--- ") for line in lines) \
+            and any(line.startswith("+++ ") for line in lines):
+        return True
+    return (bool(lines) and all(line[0] in "+- " for line in lines)
+            and any(line[0] == "+" for line in lines)
+            and any(line[0] == "-" for line in lines))
+
+
 def plain(value: Any) -> str:
     """Model- or person-written words as plain Markdown text (one encoder: audit's)."""
     from core.run_protocol.audit import _text
     return _text(value, 800)
+
+
+def _words(value: Any, limit: None = None) -> str:
+    """Like ``plain`` but whole: a unit the reader acts on (a claim, a cause, a fix) is
+    shown entire, on one line, with the same escaping (its size: ``SHOWN_MAX``)."""
+    from core.run_protocol.audit import _text
+    return _text(value, limit)
 
 
 EVIDENCE_TYPES = frozenset({"reported_test", "diff_assertion", "refuted"})

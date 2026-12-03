@@ -66,6 +66,9 @@ _TEMPLATES: dict[str, dict[str, Any]] = {
         # optional: each judgment call the plan makes, one entry each ([] when none)
         "decisions": [{"id": "D1", "question": "a choice the plan had to make",
                        "choice": "what was chosen", "reason": "why"}],
+        # optional: drawings of the design, shown in DESIGN_SPEC.md ([] when none)
+        "diagrams": [{"title": "Architecture",
+                      "mermaid": "flowchart LR\n  caller --> module --> store"}],
         "design": {"user_workflow": "how a user meets the change",
                    "architecture": "where it lives and what it calls",
                    "flow": "call -> validate; invalid -> error; valid -> result",
