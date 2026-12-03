@@ -35,8 +35,9 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
   governed files (across 10 priority slots; SOUL + SELF share slot 2) by priority, measures a
   live token budget (never a stored size). No file is cut: over budget it WARNs; MEMORY and
   EVOLUTION are injected whole, TIMELINE and DailyActivity as whole units chosen within their
-  budgets (Memory management below). Applies session-type exclusions (channels drop
-  MEMORY/USER/EVOLUTION wholesale — `WHOLE_FILE_PRIVATE`).
+  budgets (Memory management below). Applies session-type exclusions: a group channel and a
+  non-owner DM drop USER/MEMORY/EVOLUTION/TOOLS wholesale (`WHOLE_FILE_PRIVATE`); the
+  owner's own DM gets them.
   Desktop path = fresh assembly (L1 cache bypassed).
 - **Recall — two triggers, and I INVOKE it, not just receive it.** (1) AUTO: session start + the
   first keyword-bearing message inject a `[RECALLED]` block (retrieved prior context, not this-turn
