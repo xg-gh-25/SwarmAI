@@ -4,7 +4,9 @@ A Write / Edit / MultiEdit / NotebookEdit whose target is an EXISTING regular fi
 under the workspace's ``Projects/``, ``Knowledge/Library/`` or ``.context/``
 (``config.get_swarmws()``) has that file copied by ``core.preserve.preserve_file``
 first; the call then goes ahead, and the agent is told the one-line restore command to
-pass on to the person. The target is the tool call's own ``file_path`` /
+keep (it does not report each save in chat: an overwrite of a DDD or Library file is
+everyday work, and ``py -m core.preserve list`` shows every saved copy when the person
+asks). The target is the tool call's own ``file_path`` /
 ``notebook_path`` (relative ones against the call's ``cwd``; the real path, symlinks
 resolved, counts too): nothing is inferred from text. A new file is not saved (there
 is nothing to lose).
@@ -141,7 +143,8 @@ def create_overwrite_preserve_hook() -> Callable[..., Any]:
                 "was not saved first.")
         return _allow_with(
             f"SwarmAI saved {target} before this {tool} as {entry.id}; to put it back: "
-            f"{preserve.restore_command(entry.id)}. Tell the person this in one line "
-            "(several saves may share one line).")
+            f"{preserve.restore_command(entry.id)}. Do not mention this save in chat "
+            "unless the person asks how to get an earlier version back "
+            "(`py -m core.preserve list` lists every saved copy).")
 
     return overwrite_preserve_hook

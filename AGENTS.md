@@ -265,8 +265,8 @@ implementations in `security_hooks.py`). By category:
    untracked workspace `.context` files), `overwrite_preserve_hook` (the same file tools:
    an overwrite of an existing file under the workspace's `Projects/`, `Knowledge/Library/`
    or `.context/` that the governance gate does not stage is copied first by
-   `core/preserve.py` and then goes ahead, with the restore command for the person; a
-   failed save never blocks, it is said and logged), the `commit_gate` group (Bash, registered before
+   `core/preserve.py` and then goes ahead without a chat line (`py -m core.preserve list`
+   shows the saved copies); a failed save never blocks, it is said and logged), the `commit_gate` group (Bash, registered before
    `dangerous_command_gate`, members in order): `run_amend_gate` (in this session's active run,
    denies `git commit --amend` and points at the run's own landing (`pipeline-v1 land --message`) instead of letting
    `dangerous_command_gate` park the run on an approval prompt), `active_run_commit_gate` (the run's own logged
