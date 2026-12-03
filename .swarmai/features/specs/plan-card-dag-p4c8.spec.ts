@@ -41,9 +41,10 @@ test.afterEach(async ({ request }) => {
   for (const id of Object.values(IDS)) {
     const r = await request.post(`${process.env.VITE_API_URL}/api/swarm-out/runs/${id}/discard`,
       { data: { note: 'walk cleanup', by: 'person' } });
-    // already discarded by the walk's other viewport (one backend for both): closed is done
+    // already discarded by the walk's other viewport (one backend for both): the refusal
+    // says "closed" or, once the discard has settled the task, "settled"; both hold nothing
     const text = await r.text();
-    expect(r.ok() || (r.status() === 400 && text.includes('closed')), `discard ${id}: ${r.status()} ${text}`).toBeTruthy();
+    expect(r.ok() || (r.status() === 400 && /closed|settled/.test(text)), `discard ${id}: ${r.status()} ${text}`).toBeTruthy();
   }
 });
 
