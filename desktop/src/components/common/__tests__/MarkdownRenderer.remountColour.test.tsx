@@ -8,13 +8,19 @@
  * paint here means: right after the render commits, with no timer or idle callback
  * run yet (fake timers stay frozen).
  */
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
 import { render } from '@testing-library/react';
 import MarkdownRenderer from '../MarkdownRenderer';
+import { loadHighlighter } from '../../../utils/lazyLibs';
 
 afterEach(() => { vi.useRealTimers(); });
 const md = (n: number) => `text\n\n\`\`\`ts\nconst seen${n} = ${n} + 1;\n\`\`\`\n`;
 const coloured = (c: HTMLElement) => !!c.querySelector('code[data-highlighted="yes"], code.hljs');
+
+// The colouring rules below hold once highlight.js is in; it loads on first use
+// (utils/lazyLibs, preloaded when the app is idle), and before then a block is
+// plain (MarkdownRenderer.highlightLoad.test.tsx).
+beforeAll(async () => { await loadHighlighter(); });
 
 describe('code block colour on remount', () => {
   it('a new block may colour after paint; the same block mounted again colours before paint', () => {

@@ -7,10 +7,11 @@
  * - code: highlight.js recolours a block after React rewrites its text. A grown block
  *   must not paint a frame of plain text between two coloured ones.
  */
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 import { ContentBlockRenderer } from '../ContentBlockRenderer';
 import type { ContentBlock } from '../../../../types';
+import { loadHighlighter } from '../../../../utils/lazyLibs';
 
 vi.mock('../../../../services/tauri', () => ({ getApiBaseUrl: () => 'http://localhost:18321' }));
 vi.mock('../../../../contexts/ThemeContext', () => ({ useTheme: () => ({ resolvedTheme: 'light' }) }));
@@ -39,6 +40,11 @@ const md = (text: string): ContentBlock => ({ type: 'text', text }) as ContentBl
 const view = (text: string, isStreaming: boolean) => <ContentBlockRenderer block={md(text)} isStreaming={isStreaming} />;
 const GOOD = '```mermaid\ngraph TD\nA-->B\n```';
 const PARTIAL = '```mermaid\ngraph TD\nA-->B\nB-->\n```';
+
+// The colouring rules below hold once highlight.js is in; it loads on first use
+// (utils/lazyLibs, preloaded when the app is idle), and before then a block is
+// plain (MarkdownRenderer.highlightLoad.test.tsx).
+beforeAll(async () => { await loadHighlighter(); });
 
 describe('mermaid while streaming', () => {
   it('keeps the last good diagram for a half-written source, and reports only a final failure', async () => {

@@ -19,6 +19,7 @@ if (typeof crypto !== 'undefined' && typeof crypto.randomUUID !== 'function') {
 
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { preloadOnIdle } from './utils/lazyLibs';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
 import '@fontsource-variable/material-symbols-outlined';
@@ -51,6 +52,9 @@ if (rootElement) {
       <App />
     </StrictMode>
   );
+  // highlight.js is not in the startup chunk; load it once the app is idle, so the
+  // first code block shown usually finds it ready (utils/lazyLibs)
+  preloadOnIdle();
 } else {
   console.error('[main] Fatal: #root element not found in document — app cannot mount');
 }

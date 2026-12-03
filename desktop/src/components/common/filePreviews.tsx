@@ -13,7 +13,7 @@
  */
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import hljs from 'highlight.js';
+import { useHighlighter } from '../../utils/lazyLibs';
 import MarkdownRenderer from './MarkdownRenderer';
 import { HIGHLIGHT_MAX_CHARS, shouldProcessSync } from './editorLimits';
 
@@ -82,6 +82,8 @@ function Output({ o }: { o: NbOutput }) {
 
 export function NotebookView({ content }: { content: string }) {
   const { t } = useTranslation();
+  // highlight.js loads on first use; a code cell shows as plain text until it is in
+  const hljs = useHighlighter();
   const nb = useMemo(() => {
     try {
       const j = JSON.parse(content) as { cells?: NbCell[]; metadata?: { kernelspec?: { language?: string }; language_info?: { name?: string } } };
@@ -99,14 +101,14 @@ export function NotebookView({ content }: { content: string }) {
       </div>
     );
   }
-  const lang = hljs.getLanguage(nb.lang) ? nb.lang : 'plaintext';
+  const lang = hljs?.getLanguage(nb.lang) ? nb.lang : 'plaintext';
   return (
     <div className="nb max-w-4xl mx-auto" data-testid="notebook-view">
       {nb.cells.map((c, i) => {
         const src = join(c.source);
         if (c.cell_type === 'markdown') return <div key={i} className="nb-cell" data-testid="nb-md"><MarkdownRenderer content={src} /></div>;
         if (c.cell_type !== 'code') return <pre key={i} className="nb-cell nb-out">{src}</pre>;
-        const html = src.length <= HIGHLIGHT_MAX_CHARS ? hljs.highlight(src, { language: lang }).value : null;
+        const html = hljs && src.length <= HIGHLIGHT_MAX_CHARS ? hljs.highlight(src, { language: lang }).value : null;
         return (
           <div key={i} className="nb-cell" data-testid="nb-code">
             <div className="nb-prompt">{t('ui.filePreviews.inPrompt', { n: c.execution_count ?? ' ' })}</div>

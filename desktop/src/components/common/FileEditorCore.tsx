@@ -21,7 +21,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, use
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
-import hljs from 'highlight.js';
+import { useHighlighter } from '../../utils/lazyLibs';
 import Button from './Button';
 import type { GitStatus } from '../../types';
 import type { FileTreeItem } from '../workspace-explorer/FileTreeNode';
@@ -1305,7 +1305,9 @@ export default function FileEditorCore({
     if (committedContent !== undefined) setOriginalContent(committedContent);
   }, [committedContent]);
 
-  // Syntax highlighting
+  // Syntax highlighting. highlight.js loads on first use (utils/lazyLibs): until it
+  // is in, the visible text layer shows the content plain, then this runs again.
+  const hljs = useHighlighter();
   useEffect(() => {
     if (!highlightRef.current || showDiff) return;
 
@@ -1318,6 +1320,11 @@ export default function FileEditorCore({
     // text, which the browser virtualizes internally. No debounce needed.
     if (!shouldProcessSync(content.length)) {
       highlightRef.current.textContent = '';
+      return;
+    }
+
+    if (!hljs) {
+      highlightRef.current.textContent = content + '\n';
       return;
     }
 
@@ -1339,7 +1346,7 @@ export default function FileEditorCore({
     }, HIGHLIGHT_DEBOUNCE_MS);
 
     return () => clearTimeout(highlightDebounceRef.current);
-  }, [content, language, showDiff, previewOn]);
+  }, [content, language, showDiff, previewOn, hljs]);
 
   // Focus-gate helper: in panel mode, only handle keyboard events that
   // originate from within the editor surface. In modal mode, the overlay

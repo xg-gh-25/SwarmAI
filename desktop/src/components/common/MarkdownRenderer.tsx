@@ -24,12 +24,9 @@ import type { PluggableList } from 'unified';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
 import remarkMath from 'remark-math';
-import rehypeKatex from 'rehype-katex';
-import 'katex/dist/katex.min.css';
-import mermaid from 'mermaid';
 import { useTranslation } from 'react-i18next';
 import { useEscape } from '../../hooks/useLayer';
-import hljs from 'highlight.js';
+import { loadHighlighter, loadedHighlighter, loadMermaid, useKatexPlugin } from '../../utils/lazyLibs';
 import { getApiBaseUrl } from '../../services/tauri';
 import { useTheme } from '../../contexts/ThemeContext';
 import { MarkdownLiveContext } from './markdownLive';
@@ -285,6 +282,46 @@ function cacheMermaidSvg(key: string, svg: string): void {
   }
 }
 
+/** mermaid's settings for *theme* (set before each render: mermaid is one shared
+ *  instance, and a diagram may render after the theme changed). */
+function mermaidConfig(resolvedTheme: string) {
+  return {
+    startOnLoad: false,
+    securityLevel: 'strict',
+    theme: resolvedTheme === 'dark' ? 'dark' : 'default',
+    themeVariables: resolvedTheme === 'dark' ? {
+      primaryColor: '#2b6cee',
+      primaryTextColor: '#ffffff',
+      primaryBorderColor: '#3d4f6f',
+      lineColor: '#9da6b9',
+      secondaryColor: '#1a1f2e',
+      tertiaryColor: '#101622',
+      background: '#1a1f2e',
+      mainBkg: '#1a1f2e',
+      nodeBorder: '#3d4f6f',
+      clusterBkg: '#101622',
+      titleColor: '#ffffff',
+      edgeLabelBackground: '#1a1f2e',
+    } : {
+      primaryColor: '#2b6cee',
+      primaryTextColor: '#1e293b',
+      primaryBorderColor: '#cbd5e1',
+      lineColor: '#64748b',
+      secondaryColor: '#f1f5f9',
+      tertiaryColor: '#f8fafc',
+      background: '#ffffff',
+      mainBkg: '#ffffff',
+      nodeBorder: '#cbd5e1',
+      clusterBkg: '#f8fafc',
+      titleColor: '#1e293b',
+      edgeLabelBackground: '#ffffff',
+    },
+    // mermaid measures labels with a concrete stack (no CSS variables), so resolve
+    // the app's single definition (--font-family-sans in index.css) at init.
+    fontFamily: appSansStack(),
+  } as const;
+}
+
 // Mermaid diagram component
 const MermaidDiagram = memo(function MermaidDiagram({ chart }: { chart: string }) {
   const { t } = useTranslation();
@@ -298,45 +335,6 @@ const MermaidDiagram = memo(function MermaidDiagram({ chart }: { chart: string }
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
 
-  // Reinitialize mermaid when theme changes
-  useEffect(() => {
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      theme: resolvedTheme === 'dark' ? 'dark' : 'default',
-      themeVariables: resolvedTheme === 'dark' ? {
-        primaryColor: '#2b6cee',
-        primaryTextColor: '#ffffff',
-        primaryBorderColor: '#3d4f6f',
-        lineColor: '#9da6b9',
-        secondaryColor: '#1a1f2e',
-        tertiaryColor: '#101622',
-        background: '#1a1f2e',
-        mainBkg: '#1a1f2e',
-        nodeBorder: '#3d4f6f',
-        clusterBkg: '#101622',
-        titleColor: '#ffffff',
-        edgeLabelBackground: '#1a1f2e',
-      } : {
-        primaryColor: '#2b6cee',
-        primaryTextColor: '#1e293b',
-        primaryBorderColor: '#cbd5e1',
-        lineColor: '#64748b',
-        secondaryColor: '#f1f5f9',
-        tertiaryColor: '#f8fafc',
-        background: '#ffffff',
-        mainBkg: '#ffffff',
-        nodeBorder: '#cbd5e1',
-        clusterBkg: '#f8fafc',
-        titleColor: '#1e293b',
-        edgeLabelBackground: '#ffffff',
-      },
-      // mermaid measures labels with a concrete stack (no CSS variables), so resolve
-      // the app's single definition (--font-family-sans in index.css) at init.
-      fontFamily: appSansStack(),
-    });
-  }, [resolvedTheme]);
-
   useEffect(() => {
     const renderDiagram = async () => {
       if (!chart.trim()) return;
@@ -348,6 +346,10 @@ const MermaidDiagram = memo(function MermaidDiagram({ chart }: { chart: string }
       }
 
       try {
+        // mermaid loads with the first diagram (utils/lazyLibs); the theme is set
+        // before each render, as the theme effect did when mermaid was always loaded
+        const mermaid = await loadMermaid();
+        mermaid.initialize(mermaidConfig(resolvedTheme));
         const id = `mermaid-${Math.random().toString(36).substring(2, 11)}`;
         const { svg: renderedSvg } = await mermaid.render(id, chart);
         cacheMermaidSvg(cacheKey, renderedSvg);
@@ -364,7 +366,7 @@ const MermaidDiagram = memo(function MermaidDiagram({ chart }: { chart: string }
     };
 
     renderDiagram();
-  }, [chart, cacheKey, live, t]);
+  }, [chart, cacheKey, live, t, resolvedTheme]);
 
   // Download as SVG
   const handleDownloadSvg = () => {
@@ -606,10 +608,20 @@ const CodeBlock = memo(function CodeBlock({
   // (the long-session rationale above), as does any block too big to colour per frame.
   const highlightedRef = useRef(false);
   useLayoutEffect(() => {
-    if (isMermaid || !language) return;
+    // `math`: a formula waiting for KaTeX (utils/lazyLibs useKatexPlugin); highlight.js has
+    // no such language, so it is left plain until KaTeX replaces it
+    if (isMermaid || !language || language === 'math') return;
+    let cancelled = false;
     const run = () => {
       const el = codeRef.current;
-      if (!el) return;
+      if (cancelled || !el) return;
+      // highlight.js loads on first use (utils/lazyLibs, preloaded when the app is
+      // idle): until then the block stays plain and is coloured once it is in
+      const hljs = loadedHighlighter();
+      if (!hljs) {
+        void loadHighlighter().then(run, () => {/* stays plain */});
+        return;
+      }
       el.removeAttribute('data-highlighted'); // reset previous highlighting
       try {
         hljs.highlightElement(el);
@@ -622,7 +634,7 @@ const CodeBlock = memo(function CodeBlock({
     const seenBefore = highlightedRef.current || colouredBlocks.has(blockKey(language, children));
     if (seenBefore && children.length <= SYNC_HIGHLIGHT_MAX_CHARS) {
       run();
-      return;
+      return () => { cancelled = true; };
     }
     const ric = (window as unknown as {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
@@ -630,10 +642,10 @@ const CodeBlock = memo(function CodeBlock({
     });
     if (typeof ric.requestIdleCallback === 'function') {
       const handle = ric.requestIdleCallback(run, { timeout: 500 });
-      return () => ric.cancelIdleCallback?.(handle);
+      return () => { cancelled = true; ric.cancelIdleCallback?.(handle); };
     }
     const t = setTimeout(run, 0);
-    return () => clearTimeout(t);
+    return () => { cancelled = true; clearTimeout(t); };
   }, [children, language, isMermaid]);
 
   // Render mermaid diagram
@@ -1087,10 +1099,11 @@ const baseMarkdownComponents: Record<string, React.ComponentType<any>> = {
 // remarkMath parses $inline$ and $$block$$ math expressions
 const remarkPlugins: PluggableList = [remarkGfm, remarkBreaks, [remarkMath, { singleDollarTextMath: false }]];
 
-// rehypePlugins array - stable reference
-// rehypeKatex renders parsed math expressions using KaTeX
-// strict: false suppresses warnings for Unicode text in math mode
-const rehypePlugins: PluggableList = [[rehypeKatex, { strict: false }]];
+// rehypePlugins: rehype-katex renders the parsed math (`$$…$$`, a ```math fence) with
+// KaTeX (strict: false keeps it quiet about Unicode text in math mode). It loads only for
+// content that holds math (utils/lazyLibs useKatexPlugin); until then, once per app
+// session, that math shows as a plain code block of its source.
+const NO_REHYPE_PLUGINS: PluggableList = [];
 
 // A Hive session's content (the Hive tab, design 2026-10-29-swarm-out-hive-session-tab
 // §7): a link to a path renders as its text (the file is on the Hive, not here) and no
@@ -1134,6 +1147,10 @@ const MarkdownRenderer = memo(function MarkdownRenderer({
       ),
     };
   }, [basePath, remote]);
+
+  const katexPlugin = useKatexPlugin(content);
+  const rehypePlugins = useMemo<PluggableList>(
+    () => (katexPlugin ? [katexPlugin] : NO_REHYPE_PLUGINS), [katexPlugin]);
 
   return (
     <div className={`markdown-content min-w-0 ${className}`}>

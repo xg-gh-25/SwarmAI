@@ -1,12 +1,14 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { startupBudget } from "./scripts/startup-budget.mjs";
 
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-  plugins: [react()],
+  // startupBudget: what loads before the first screen is checked at build time
+  plugins: [react(), startupBudget()],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
@@ -32,11 +34,11 @@ export default defineConfig(async () => ({
   build: {
     rollupOptions: {
       output: {
-        // src/i18n/index.ts imports en.json and zh.json statically. Putting them in
-        // their own chunk keeps the main index-*.js chunk to code, so its size cap in
-        // scripts/check-bundle-size.mjs measures code; the locales chunk is still a
-        // static dependency, so index.html modulepreloads it and the first render
-        // already has the user's language (no flash of English).
+        // src/i18n/index.ts imports en.json and zh.json statically. They have their
+        // own chunk, so the entry chunk is code; the locales chunk is still a static
+        // dependency, so index.html modulepreloads it and the first render already
+        // has the user's language (no flash of English). Both are in the startup set
+        // scripts/startup-budget.mjs checks.
         manualChunks(id: string) {
           if (/[\\/]i18n[\\/]locales[\\/]/.test(id)) return "locales";
           return undefined;

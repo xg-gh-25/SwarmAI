@@ -71,6 +71,10 @@ yarn-error.log*
 
 # TypeScript
 *.tsbuildinfo
+# `tsc -b` output of desktop/tsconfig.node.json (vite.config.ts compiled), rewritten by
+# every build; Vite reads vite.config.ts itself when the .js is absent
+desktop/vite.config.js
+desktop/vite.config.d.ts
 
 # Build outputs
 frontend/dist/

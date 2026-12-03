@@ -10,10 +10,11 @@
  * api.get('/workspace') fails silently in the test env (no backend) and the
  * component falls back gracefully — no API mock required.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import hljs from 'highlight.js';
 import FileEditorCore from '../FileEditorCore';
+import { loadHighlighter } from '../../../utils/lazyLibs';
 import { HIGHLIGHT_MAX_CHARS, HIGHLIGHT_DEBOUNCE_MS } from '../FileEditorCore';
 import { computeGutterWindow, GUTTER_VIRTUALIZE_MIN_LINES } from '../gutterVirtualization';
 import ReviewModeGutter from '../ReviewModeGutter';
@@ -32,6 +33,9 @@ function renderCore(props: Partial<React.ComponentProps<typeof FileEditorCore>> 
     />,
   );
 }
+
+// highlight.js loads on first use (utils/lazyLibs): these rules hold once it is in
+beforeAll(async () => { await loadHighlighter(); });
 
 describe('A — debounced syntax highlighting', () => {
   beforeEach(() => vi.useFakeTimers());

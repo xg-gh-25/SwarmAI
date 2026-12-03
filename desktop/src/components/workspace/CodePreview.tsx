@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, memo } from 'react';
-import hljs from 'highlight.js';
+import { useHighlighter } from '../../utils/lazyLibs';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { copyToClipboard } from '../../utils/clipboard';
@@ -120,9 +120,10 @@ export const CodePreview = memo(function CodePreview({
   const codeRef = useRef<HTMLElement>(null);
   const language = getLanguageFromExtension(filename);
 
-  // Apply syntax highlighting
+  // Apply syntax highlighting (highlight.js loads on first use: plain until then)
+  const hljs = useHighlighter();
   useEffect(() => {
-    if (codeRef.current && language !== 'plaintext') {
+    if (hljs && codeRef.current && language !== 'plaintext') {
       // Reset previous highlighting
       codeRef.current.removeAttribute('data-highlighted');
       try {
@@ -131,7 +132,7 @@ export const CodePreview = memo(function CodePreview({
         console.error('Highlight error:', err);
       }
     }
-  }, [content, language]);
+  }, [content, language, hljs]);
 
   // Handle copy
   const handleCopy = async () => {

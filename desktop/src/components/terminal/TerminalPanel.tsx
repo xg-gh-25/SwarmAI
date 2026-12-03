@@ -15,7 +15,7 @@
  * BottomBar, resizable from its top edge. It never overlays chat. It is always
  * mounted and hidden with display:none when collapsed, so scrollback + PTYs survive.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 // the app's i18next instance (initialised in src/i18n, imported by main.tsx)
 import i18n from 'i18next';
@@ -30,7 +30,8 @@ import {
   type TerminalTab as TerminalTabModel,
 } from '../../stores/TerminalStore';
 import { terminalLocation, type LocationChoice } from '../../stores/terminalLocation';
-import TerminalTab from './TerminalTab';
+// xterm (about 320 kB) loads with the first terminal, not at startup
+const TerminalTab = lazy(() => import('./TerminalTab'));
 import { useEscape } from '../../hooks/useLayer';
 
 const MIN_HEIGHT = 120;
@@ -528,7 +529,7 @@ export default function TerminalPanel() {
                 zoom: 'var(--app-zoom-inv, 1)',
               }}
             >
-              <TerminalTab tab={tab} active={isShown} />
+              <Suspense fallback={null}><TerminalTab tab={tab} active={isShown} /></Suspense>
               {isShown && tab.status === 'exited' && (
                 <div
                   data-testid={`terminal-exited-${tab.id}`}
