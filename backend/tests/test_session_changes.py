@@ -149,6 +149,43 @@ def test_landed_comes_from_session_landings_with_canvas_limits(db, monkeypatch):
     assert len(asked) == 2, "a tip moved: read again"
 
 
+def test_feature_checks_ride_in_the_same_read(db, monkeypatch, tmp_path):
+    # design 2026-12-03-feature-map-evidence-retention §5.2: the session's replays, from
+    # core/feature_map/session_view, in the Changes payload of the same request
+    from core.app_session_id import session_key
+    from core.feature_map import ledger, session_view
+    monkeypatch.setattr(rc, "allowed_roots", lambda: {})
+    monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / "appdata"))
+    session_view.clear_cache()
+    assert sc.read("s1", db)["featureChecks"] == [], "no replay: no section"
+    ledger.append("SwarmAI", "swarmai", [{
+        "feature": "home-a1b2", "walk": "opens", "project": "regular",
+        "key": ledger.walk_key("home-a1b2", "opens", "regular"), "hash": "h", "commit": "c" * 40,
+        "clean": True, "checkout": "/r", "trigger": "replay", "result": "pass",
+        "evidence_files": [], "session": session_key("s1")}])
+    fc = sc.read("s1", db)["featureChecks"]
+    assert [(f["repo"], [r["feature"] for r in f["rows"]]) for f in fc] == [("swarmai", ["home-a1b2"])]
+    assert sc.read("s2", db)["featureChecks"] == []
+    # no sessions row: when it was created is not known, so what it did not replay is not
+    assert fc[0]["missingKnown"] is False
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, created_at TEXT NOT NULL)")
+    from datetime import datetime
+    from core.feature_map import notice
+    created = datetime.fromtimestamp(notice._watch_floor() + 1).isoformat()   # naive local, as written
+    conn.execute("INSERT INTO sessions VALUES ('s1', ?)", (created,))
+    conn.commit()
+    conn.close()
+    assert sc.read("s1", db)["featureChecks"][0]["missingKnown"] is True, "created in this process"
+    # a read that fails says so in the section, and the rest of Changes still comes back
+    def _boom(_sid):
+        raise RuntimeError("disk")
+    monkeypatch.setattr(session_view, "for_session", _boom)
+    out = sc.read("s1", db)
+    assert out["featureChecks"][0]["error"] and out["featureChecks"][0]["rows"] == []
+    assert "turns" in out
+
+
 def test_a_text_only_row_is_not_a_candidate(db, monkeypatch):
     """Commit ids in prose are no longer read (design 2026-10-25-turn-result-card.md §7)."""
     monkeypatch.setattr(rc, "allowed_roots", lambda: {})

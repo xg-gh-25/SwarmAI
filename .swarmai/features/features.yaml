@@ -35,6 +35,7 @@ features:
       - desktop/src/components/layout/PipelineLine.tsx
       - desktop/src/components/layout/PipelineOverlay.tsx
       - desktop/src/components/layout/PipelineRunCard.tsx
+      - desktop/src/components/layout/FeatureChecks.tsx
       - desktop/src/components/layout/pipelineRows.ts
     spec: specs/pipeline-view-vmna.spec.ts
   - id: todo-view-55s5
@@ -299,6 +300,16 @@ features:
       - desktop/src/components/swarm-out/runGroups.ts
       - desktop/src/components/swarm-out/RunGroup.tsx
     spec: specs/runs-grouped-plan-g7k2.spec.ts
+  - id: canvas-feature-checks-w3nq
+    title: A native session's Feature Map replays show in its Canvas Changes tab
+    reach: In a chat tab whose session replayed walks, open the Canvas Changes tab and select the repo under Feature checks
+    expect: A Feature checks section under the other sections lists the repo with its pass / fail / flaky counts and nothing left to replay, the failed walk shows next to the tab's badge; selecting it shows the run card's Feature checks view of this session's walks only, with the commit, "uncommitted changes" and the screenshot
+    target: app
+    owns:
+      - backend/core/feature_map/session_view.py
+      - desktop/src/components/file-viewer/CanvasChanges.tsx
+      - desktop/src/components/layout/FeatureChecks.tsx
+    spec: specs/canvas-feature-checks-w3nq.spec.ts
   - id: plan-card-dag-p4c8
     title: A dispatch-many of two packages is one plan card in the chat, and its nodes open their big cards
     reach: In a chat tab, the agent dispatches two tasks with one dispatch-many

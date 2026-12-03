@@ -5,7 +5,8 @@ checkout, so results from session worktrees, pipeline run worktrees and the main
 checkout share one history (design §7). Each line records what the CLI observed:
 
     {"at", "feature", "walk", "project", "key", "hash", "commit", "clean", "code_tree",
-     "checkout", "trigger", "run", "result", "reason", "duration_s", "evidence", "session"}
+     "checkout", "trigger", "run", "result", "reason", "error", "duration_s", "evidence",
+     "evidence_files", "session"}
 
 - ``key`` = ``<feature>::<walk title>::<project>`` (project = the viewport project, or
   ``command`` for a command walk);
@@ -29,7 +30,9 @@ younger than ``EVIDENCE_DAYS``; a line is kept while it is younger than ``LINE_D
 among the last ``KEEP_LATEST`` own results of its key's latest hash, or its evidence is
 kept, and every line of a key and hash stays when dropping some would change
 ``quarantined``. Lines are never edited: a kept line whose evidence was swept still names
-its paths, and a reader checks they exist. ``append`` and ``sweep`` hold one exclusive lock
+its paths, and a reader checks they exist (core/feature_map/session_view, which shows a
+session's lines in its Canvas Changes tab, lists only files that still exist). ``append``
+and ``sweep`` hold one exclusive lock
 (``<ledger dir>/ledger.lock``), so a rewrite never loses a line another process appends.
 Exports: UNBOUND, brain_key, ledger_dir, append, read, results_for, quarantined, status,
 sweep, walk_key.

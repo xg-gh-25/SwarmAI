@@ -5,7 +5,8 @@
  * The backend is the only source: Artifacts = the session's attribution record
  * (core/session_outputs, written as its turns run) joined with the product catalog;
  * Changes = each turn's "files changed" card from the session's own transcript, and
- * the session's landings read from git's stamp (core/session_changes). The two are
+ * the session's landings read from git's stamp, and the Feature Map walks it replayed
+ * (core/session_changes). The two are
  * separate requests and separate slots
  * of the cache (a part never waits for the other); the store keeps them per session
  * and fresh:
@@ -29,6 +30,7 @@ import { useSyncExternalStore } from 'react';
 import api from './api';
 import { isRemote, remotePath } from './remoteSession';
 import { subscribeFileChanged } from '../hooks/fileChangedBroker';
+import type { FeatureCheckRepo } from './pipelines';
 
 export interface SessionArtifact {
   path: string;
@@ -97,6 +99,14 @@ export interface SessionLanding {
   omitted?: number;
 }
 
+/** One repo's Feature Map walks this session replayed (core/feature_map/session_view): the
+ *  run card's shape (`blocking` false, no changed expectations), each row with its `commit`
+ *  and `dirty`. `missing`: features the session's commits reached and it did not replay
+ *  since; `missingKnown` false: not known (the app restarted since), not "none". */
+export interface SessionFeatureCheck extends FeatureCheckRepo {
+  missingKnown: boolean;
+}
+
 /** The session's Changes (core/session_changes.read). */
 export interface SessionChanges {
   turns: TurnChangeCard[];
@@ -112,6 +122,8 @@ export interface SessionChanges {
   unverified: number;
   /** repos whose landings could not be read, and why */
   unknown: { repo: string; reason: string }[];
+  /** the Feature Map walks this session replayed, per repo; empty: it replayed none */
+  featureChecks: SessionFeatureCheck[];
 }
 
 export interface SessionOutputs {
@@ -125,6 +137,7 @@ type Part = 'artifacts' | 'changes';
 
 const NO_CHANGES: SessionChanges = {
   turns: [], olderTurns: 0, scannedAll: true, landed: [], landedTruncated: false, unverified: 0, unknown: [],
+  featureChecks: [],
 };
 
 export const canvasSessionService = {

@@ -8,7 +8,10 @@
  * file opens its diff via tree-diff (its row's root + two trees); "Landed" lists each
  * landing (branch → destination, commit count, on / not on) and opens its commits and
  * files, a file's diff via tree-diff with the landing's two trees; what could not be
- * read about landings is said; an empty session says so; the tab reads
+ * read about landings is said; "Feature checks" lists, under Landed, each repo the
+ * session replayed walks in (counts, "N not replayed", or "not known" after a restart)
+ * and opens the run card's FeatureChecks view, and is absent without a replay; an
+ * empty session says so; the tab reads
  * Changes only; a newly opened file brings the Artifacts tab forward; the Changes
  * tab hides (never unmounts) the file viewer.
  *
@@ -16,7 +19,7 @@
  * refreshed per test.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, within } from '@testing-library/react';
 import { useState } from 'react';
 
 const artifacts = vi.fn();
@@ -213,6 +216,118 @@ describe('Changes tab (this session\'s transcript)', () => {
     render(<Tab />);
     expect(await screen.findByText(/No code changes in this session yet/)).toBeTruthy();
     expect(screen.queryByTestId('changes-count')).toBeNull();
+  });
+
+  // design 2026-12-03-feature-map-evidence-retention-and-native-review §5.3 (T10)
+  const SHOT = '/home/u/.swarm-ai/feature_map/SwarmAI/swarmai/evidence/l1/0-end.png';
+  const FC = {
+    repo: 'swarmai', blocking: false, changedExpectations: [], error: '', missingKnown: true,
+    missing: ['todo-view-55s5', 'jobs-view-k98s'],
+    rows: [
+      { feature: 'pipeline-view-vmna', walk: 'opens', project: 'regular', result: 'pass', preExisting: false,
+        files: [SHOT], cleared: false, commit: 'fedcba987', dirty: true },
+      { feature: 'pipeline-view-vmna', walk: 'opens', project: 'compact', result: 'fail', preExisting: false,
+        files: [], cleared: true, commit: 'fedcba987', dirty: false },
+      { feature: 'chat-stop-p9ds', walk: 'stops', project: 'regular', result: 'flaky', preExisting: false,
+        files: [], cleared: false, commit: '012345678', dirty: false },
+      { feature: 'chat-stop-p9ds', walk: 'stops', project: 'compact', result: 'fail', preExisting: false,
+        files: [], cleared: false, commit: '012345678', dirty: false },
+    ],
+  };
+
+  it('feature checks: a section under Landed, one row per repo with its counts and what it did not replay', async () => {
+    await load({ ...CHANGES, featureChecks: [FC, { ...FC, repo: 'docs', missing: [], rows: [FC.rows[0]] }] });
+    render(<Tab />);
+    const section = await screen.findByTestId('changes-feature-section');
+    expect(section.textContent).toBe('Feature checks');
+    const nav = screen.getByTestId('changes-nav');
+    const order = Array.from(nav.querySelectorAll('[data-testid="changes-landing"], [data-testid="changes-feature-section"]'))
+      .map((e) => e.getAttribute('data-testid'));
+    expect(order[order.length - 1]).toBe('changes-feature-section');   // under Files changed and Landed
+    const rows = screen.getAllByTestId('changes-feature-repo');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain('swarmai');
+    expect(within(rows[0]).getByTestId('changes-feature-counts').textContent).toBe('✓ 1✗ 2~ 1');
+    expect(within(rows[0]).getByTestId('changes-feature-missing').textContent).toBe('2 not replayed');
+    expect(within(rows[1]).queryByTestId('changes-feature-missing')).toBeNull();
+    expect(screen.queryByTestId('changes-feature-missing-unknown')).toBeNull();
+    // each repo is its own selection
+    fireEvent.click(rows[1]);
+    const after = screen.getAllByTestId('changes-feature-repo');
+    expect(after[1].className).toContain('canvas-row-sel');
+    expect(after[0].className).not.toContain('canvas-row-sel');
+    expect(within(screen.getByTestId('changes-detail')).getByTestId('changes-detail-title').textContent).toContain('docs');
+  });
+
+  it('feature checks: a repo opens the run card\'s FeatureChecks view, with commit, uncommitted changes and the cleared note', async () => {
+    await load({ ...CHANGES, featureChecks: [FC] });
+    render(<Tab />);
+    fireEvent.click(await screen.findByTestId('changes-feature-repo'));
+    expect(screen.getByTestId('changes-feature-repo').className).toContain('canvas-row-sel');
+    const detail = screen.getByTestId('changes-detail');
+    const box = within(detail).getByTestId('pipeline-card-feature-checks');
+    const rows = within(box).getAllByTestId('pipeline-card-feature-row');
+    expect(rows).toHaveLength(4);
+    expect(rows[0].textContent).toContain('pipeline-view-vmna · opens');
+    expect(rows[0].textContent).toContain('regular · fedcba987 · uncommitted changes');
+    expect(within(rows[0]).getAllByTestId('pipeline-card-feature-shot')).toHaveLength(1);
+    expect(rows[1].textContent).toContain('compact · fedcba987');
+    expect(rows[1].textContent).not.toContain('uncommitted');
+    expect(within(rows[1]).getByTestId('pipeline-card-feature-cleared')).toBeTruthy();
+    expect(within(box).getAllByTestId('pipeline-card-feature-missing').map((m) => m.textContent))
+      .toEqual([expect.stringContaining('todo-view-55s5'), expect.stringContaining('jobs-view-k98s')]);
+    // native wording: no gate to be "off", no final tree
+    expect(within(box).getAllByTestId('pipeline-card-feature-missing')[0].textContent)
+      .toContain("reached by this session's commits, not replayed since");
+    expect(box.textContent).not.toMatch(/listed only|final tree/i);
+    // the header says the counts, not the block's title again
+    expect(within(detail).getByTestId('changes-state').textContent).toContain('1 passed · 2 failed · 1 flaky · 0 could not run');
+    expect(within(detail).queryByTestId('changes-feature-unknown-note')).toBeNull();
+  });
+
+  it('feature checks: failed walks show next to the tab\'s count badge', async () => {
+    await load({ ...CHANGES, featureChecks: [FC] });
+    render(<Tab />);
+    expect((await screen.findByTestId('changes-feature-fails')).textContent).toBe('✗ 2');
+    expect(screen.getByTestId('changes-count').textContent).toBe('3');
+  });
+
+  it('feature checks: a read that failed says "not read", never "the app restarted"', async () => {
+    await load({ ...CHANGES, featureChecks: [{ repo: '', rows: [], missing: [], missingKnown: false, blocking: false,
+      changedExpectations: [], error: 'feature checks not read: OSError' }] });
+    render(<Tab />);
+    const row = await screen.findByTestId('changes-feature-repo');
+    expect(within(row).getByTestId('changes-feature-error').textContent).toBe('not read');
+    expect(within(row).queryByTestId('changes-feature-missing-unknown')).toBeNull();
+    fireEvent.click(row);
+    expect(screen.queryByTestId('changes-feature-unknown-note')).toBeNull();
+    expect(screen.getByTestId('pipeline-card-feature-checks').textContent).toContain('OSError');
+    expect(screen.queryByTestId('changes-feature-fails')).toBeNull();
+  });
+
+  it('feature checks: what was not replayed is said to be not known after a restart, never "none"', async () => {
+    await load({ ...CHANGES, featureChecks: [{ ...FC, missing: [], missingKnown: false }] });
+    render(<Tab />);
+    const row = await screen.findByTestId('changes-feature-repo');
+    expect(within(row).getByTestId('changes-feature-missing-unknown').textContent).toMatch(/not known/);
+    fireEvent.click(row);
+    expect(screen.getByTestId('changes-feature-unknown-note').textContent).toMatch(/not all of its commits were watched/);
+  });
+
+  it('feature checks: no section when the session replayed nothing', async () => {
+    await load({ ...CHANGES, featureChecks: [] });
+    render(<Tab />);
+    await screen.findAllByTestId('changes-turn');
+    expect(screen.queryByTestId('changes-feature-section')).toBeNull();
+    expect(screen.queryByTestId('changes-feature-repo')).toBeNull();
+  });
+
+  it('a session whose only change is a replay is not empty', async () => {
+    await load({ turns: [], olderTurns: 0, scannedAll: true, landed: [], landedTruncated: false, unverified: 0,
+      unknown: [], featureChecks: [FC] });
+    render(<Tab />);
+    expect(await screen.findByTestId('changes-feature-repo')).toBeTruthy();
+    expect(screen.queryByText(/No code changes/)).toBeNull();
   });
 
   it('diff line classes', () => {

@@ -25,9 +25,12 @@ staying silent. The work runs on its own two-worker pool, never the ``gate`` poo
 per-call checks wait on nor ``subprocess`` behind auto-commit, and paths, reasons and errors enter the context quoted, one
 line each, capped.
 
-State is in-process per session under one lock (``forget`` drops it; a snapshot whose
-PostToolUse never came is dropped after ``_STALE_S``); losing it costs a notice, never
-a block. Exports: create_commit_notice_hooks, forget.
+State is in-process per session under one lock (``forget`` drops it and remembers that
+it did; a snapshot whose PostToolUse never came is dropped after ``_STALE_S``); losing it
+costs a notice, never a block. ``pending`` reads it, without changing it, for the Canvas
+Changes tab (core/feature_map/session_view; the hooks and that tab run in the same daemon
+process), and says "not known" for a session this process did not watch from its start.
+Exports: create_commit_notice_hooks, forget, pending.
 """
 from __future__ import annotations
 
@@ -57,11 +60,56 @@ _REPLAY = '"$SWARM_BACKEND_BIN" py -m scripts.feature_map replay'
 #                "reached": {root: {feature id: why}}}
 _state: dict[str, dict[str, dict]] = {}
 _lock = threading.Lock()
+# sessions whose state was dropped (``forget``: a TTL kill, a crash, a purge): what their
+# earlier commits reached is no longer known. Past _MAX_FORGOTTEN the set is emptied and
+# the floor moves to now, so a session older than that is "not known" too (fail closed).
+_forgotten: set[str] = set()
+_MAX_FORGOTTEN = 50_000
+_floor: float | None = None
+_FLOOR_MARGIN_S = 2.0
+_IMPORTED_AT = time.time()
 
 
 def forget(session_id: str) -> None:
+    global _floor
     with _lock:
         _state.pop(session_id, None)
+        _forgotten.add(session_id)
+        if len(_forgotten) > _MAX_FORGOTTEN:
+            _forgotten.clear()
+            _floor = time.time()
+
+
+def _watch_floor() -> float:
+    """Since when this process has watched every session's commands: its start (a
+    session created later ran every Bash call through these hooks). Caller holds _lock."""
+    global _floor
+    if _floor is None:
+        try:
+            import psutil
+            # psutil builds it from a whole-second boot time (Linux): the margin keeps a
+            # session the previous process created in its last second "not known"
+            _floor = float(psutil.Process().create_time()) + _FLOOR_MARGIN_S
+        except Exception as exc:  # noqa: BLE001 — the module's import is later: stricter, still true
+            logger.warning("feature map notice: process start not read (%s); "
+                           "watching from the module's import", exc)
+            _floor = _IMPORTED_AT
+    return _floor
+
+
+def pending(session_id: str, *, created_at: "float | None") -> "dict[str, list[str]] | None":
+    """The features this session's commits reached and that it did not replay since, per
+    repo root (sorted ids, a copy; ``{}``: none), read-only. None when that is not known:
+    the session was created before this process started (*created_at*, epoch seconds,
+    None when unknown) or its state was dropped since (``forget``), so commits it made
+    were not watched — never an empty answer that reads as "nothing pending". Keyed by
+    the raw app session id, as the hooks are. Read by core/feature_map/session_view for
+    the Canvas Changes tab."""
+    with _lock:
+        if created_at is None or created_at < _watch_floor() or session_id in _forgotten:
+            return None
+        st = _state.get(session_id) or {}
+        return {root: sorted(features) for root, features in st.get("reached", {}).items()}
 
 
 def _q(value: object, limit: int = 160) -> str:

@@ -215,20 +215,38 @@ no ownership rule, never a deny) (r1 finding 6). A line still written with `sess
 (`FeatureCheckRepo`: repo, rows, missing, blocking, changedExpectations, error):
 
 - **rows**: for each ledger (Brain, repo), the latest non-base line per walk key with that
-  session key, as `{feature, walk, project, result, files}` plus two native facts:
-  `commit` (short sha) and `dirty` (the replay ran with uncommitted changes). Only files
-  that still exist are listed; a row whose files were swept says `cleared`.
+  session key, as `{feature, walk, project, result, preExisting: false, files, cleared}`
+  plus two native facts: `commit` (short sha, 9 characters as the run card shows commits)
+  and `dirty` (the replay ran with uncommitted changes). Only files that still exist inside
+  the ledger's own evidence folder are listed (the engine's copy rule); a row whose files
+  were swept says `cleared`. Rows are sorted by feature, walk and viewport.
 - **missing**: the features the session's commits reached and that it did not replay
   since, read from the commit notice's state (`core/feature_map/notice.py` `_state`,
-  keyed by the raw session id, through a new read-only accessor `pending(session_id)`).
-  The notice hooks and the Canvas API run in the same daemon process. The state is
-  in-process: after a daemon restart nothing is known, and the tab says "not known since
-  the app restarted" instead of an empty list that reads as "all replayed".
+  keyed by the raw session id, through a new read-only accessor `pending(session_id, created_at=...)`,
+  which returns them per repo root). A root is matched to a ledger by the checkout the
+  session's lines ran in (symlinks resolved), else by the repo folder's name when only one
+  ledger of all has that name; a reached repo the session did
+  not replay in gets its own entry with no rows, but only when the session replayed
+  somewhere (no replay at all: no section). The notice hooks and the Canvas API run in the
+  same daemon process. The state is in-process, and its existence proves nothing (a replay
+  after a restart creates it, and so does any command with the word "commit"), so it is
+  known only for a session created after this process started (the `sessions` row's
+  `created_at`, read by `session_changes`, against the process start plus a 2-second
+  margin for the start time's whole-second rounding) whose state the notice never dropped
+  (`notice.forget` runs on a TTL kill or a crash, not only on a restart). Otherwise the
+  entry says so with `missingKnown: false` (the tab: "not all of its commits were watched
+  (the app or this session restarted)") instead of an empty list that reads as "all
+  replayed"; a session watched from its start that committed nothing has `missing: []`,
+  known. `created_at` is naive local time (`core/session_manager`), so a time-zone change
+  between a session's creation and a restart can still misjudge it; storing it in UTC is a
+  separate change to the sessions store.
 - `blocking: false` (native work is never blocked), `changedExpectations: []` (no run
   diff; the commit message lists them, as the Feature Map design §8 says).
 
 `session_changes.read` adds it to the existing Changes payload as `featureChecks` (same
-`canvas_changes` pool, same request). The parsed ledgers are cached on each file's mtime
+`canvas_changes` pool, same request); a read that fails is one entry whose `error` says
+so, and the rest of Changes still comes back. When two Brains have a repo of the same
+name, the entry's `repo` is `<brain> · <repo>`. The parsed ledgers are cached on each file's mtime
 and size, as `session_changes` caches its other reads (r1 finding 9). The screenshots
 are under `$HOME`, which `GET /workspace/file` already renders (`workspace_api.py`, the
 home-only guard).
@@ -240,7 +258,18 @@ home-only guard).
 - Selecting it, `ChangesDetail` renders `<FeatureChecks fc={...} />`: the component the
   run card uses, unchanged except for an optional `commit · uncommitted changes` text in
   the row's folder line and the `cleared` note. A screenshot opens in the Canvas as it
-  does from the run card.
+  does from the run card. The component moved from `PipelineRunCard.tsx` into its own
+  module, `components/layout/FeatureChecks.tsx`, which `PipelineRunCard` re-exports: the
+  run card loads with the Pipelines overlay's lazy chunk, while the Canvas loads at
+  startup, and importing the run card would pull it into the startup chunk.
+- When what was not replayed is not known (`missingKnown: false`), the nav row has a
+  "not replayed: not known" chip and the detail a note above the block; an entry whose
+  read failed says "not read" instead.
+- Two of the block's lines are a run's, so the Canvas renders it with `native`: no
+  "Blocking is off" line (no gate reads a session's checks), and a missing feature reads
+  "reached by this session's commits, not replayed since" (a session has no final tree).
+  The run card is unchanged. The detail header shows the counts; the Changes tab's badge
+  is followed by "✗ N" when walks failed, since the section is the nav's last.
 - A session with no replay shows no section (not an empty box).
 
 The person reads the screenshots and judges; nothing in this view blocks or approves.
@@ -266,7 +295,7 @@ not. `video` stays off; `trace` stays `retain-on-failure`.
 | T8 | `_record` writes the hashed `session` key; absent → null; `run_owner_gate` exports the id for a `scripts.feature_map` command | `test_feature_map_cli.py`, `test_session_worktree_rewrite.py` (where the gate's export tests live) |
 | T9 | Session view: latest non-base line per key for this session only; other sessions excluded; missing from notice state; "unknown after restart" with no state; cache refreshes on a new line | new `test_feature_map_session_view.py` |
 | T10 | Changes tab: section only with replays; detail renders `FeatureChecks`; cleared note | `CanvasChanges` vitest |
-| T11 | A Feature Map walk: a native session's replay shows in the Changes tab | a new walk under the Canvas Changes feature |
+| T11 | A Feature Map walk: a native session's replay shows in the Changes tab | a new walk, `canvas-feature-checks-w3nq` (no Canvas Changes feature existed, so it is its own feature): a replay cannot run inside a replay sandbox, so the walk writes the session's ledger line and screenshot into the sandbox's app data itself, as the CLI would, and checks the rest end to end |
 
 Every test is checked by `scripts/mutation_check` (revert the rule, the test goes red).
 
@@ -289,7 +318,7 @@ Every test is checked by `scripts/mutation_check` (revert the rule, the test goe
 |---|---|---|---|---|
 | A | Retention: the ledger lock, `ledger.sweep`, `_record` calls it and writes `session`, `run_owner_gate` exports the id for `scripts.feature_map`, the engine sweeps run copies, `_feature_checks` marks `cleared` | `core/feature_map/ledger.py`, `scripts/feature_map.py`, `core/run_owner_gate.py`, `core/run_protocol/engine.py`, `routers/pipelines.py`, `PipelineRunCard.tsx` (cleared note) | nothing | correctness, concurrency, security (deletion paths) |
 | B | `.gitignore` rule + verified one-time untrack | `core/swarm_workspace_manager.py` | nothing | correctness |
-| C | Session view + Changes tab section | `core/feature_map/session_view.py`, `core/feature_map/notice.py` (accessor), `core/session_changes.py`, `services/canvasSession.ts`, `CanvasChanges.tsx`, `PipelineRunCard.tsx` (optional row fields) | A's `session` field (C starts on a fixture ledger and lands after A); shares `PipelineRunCard.tsx` with A, so C rebases on A | ux, api-contract |
+| C | Session view + Changes tab section | `core/feature_map/session_view.py`, `core/feature_map/notice.py` (accessor), `core/session_changes.py`, `services/canvasSession.ts`, `CanvasChanges.tsx`, `FeatureChecks.tsx` (moved out of `PipelineRunCard.tsx`; optional row fields) | A's `session` field (C starts on a fixture ledger and lands after A); shares `PipelineRunCard.tsx` with A, so C rebases on A | ux, api-contract |
 
 A and B share no file and start at the same time; C starts with them on a fixture and
 lands after A. Each part carries its tests from §7. At the end, one final run of T1–T11

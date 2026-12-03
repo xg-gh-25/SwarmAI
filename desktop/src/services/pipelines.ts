@@ -497,8 +497,11 @@ export interface FeatureCheckRepo {
   repo: string;
   /** false: the switch made failures listed only */
   blocking: boolean;
-  /** ``cleared``: the row's screenshots were swept (a run finished more than 7 days ago) */
-  rows: { feature: string; walk: string; project: string; result: string; preExisting: boolean; files: string[]; cleared?: boolean }[];
+  /** ``cleared``: the row's screenshots were swept (a run finished more than 7 days ago);
+   *  ``commit`` / ``dirty``: a native session's replay (Canvas Changes, core/feature_map/
+   *  session_view): the short sha it ran on, and whether the tree had uncommitted changes */
+  rows: { feature: string; walk: string; project: string; result: string; preExisting: boolean; files: string[];
+    cleared?: boolean; commit?: string; dirty?: boolean }[];
   /** reached features with no result on the run's final tree */
   missing: string[];
   changedExpectations: { file: string; change: string; line: string }[];

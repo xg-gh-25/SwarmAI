@@ -10,9 +10,15 @@
  *     not scanned are said, not guessed);
  *   - Landed: the session's landings, read from git's stamp (branch → destination,
  *     commit count, still on the destination or not); what could not be read about
- *     them is said.
- * `ChangesDetail` is the content card below it (a turn file's diff, or a landing's
- * commits and files, each file's diff from the landing's two trees). Selection lives
+ *     them is said;
+ *   - Feature checks: per repo, the Feature Map walks this session replayed (pass /
+ *     fail / flaky counts, the features its commits reached and it did not replay
+ *     since, or that this is not known: the app or the session restarted); no section
+ *     without a replay
+ *     (design 2026-12-03-feature-map-evidence-retention-and-native-review §5.3).
+ * `ChangesDetail` is the content card below it (a turn file's diff, a landing's
+ * commits and files, each file's diff from the landing's two trees, or a repo's
+ * feature checks as the run card shows them, `FeatureChecks`). Selection lives
  * in FileViewerPanel so both halves agree. No action buttons: committing, pushing or
  * removing is not done from here.
  *
@@ -25,18 +31,21 @@ import { useTranslation } from 'react-i18next';
 import i18n from 'i18next';
 import {
   canvasSessionService, refreshCanvasChanges, useCanvasSession,
-  type ChangedFile, type SessionChanges, type SessionLanding, type TurnChangeCard,
+  type ChangedFile, type SessionChanges, type SessionFeatureCheck, type SessionLanding, type TurnChangeCard,
 } from '../../services/canvasSession';
+import { FC_MARK, FC_TONE, FeatureChecks } from '../layout/FeatureChecks';
 import { FileTypeIcon } from '../common/FileTypeIcon';
 import { CopyPathButton } from '../common/CopyPathButton';
 
 export type ChangesSelection =
   | { kind: 'file'; turn: string; root: string; path: string }   // root: a turn spans repos
   | { kind: 'landing'; root: string; sha: string }
+  | { kind: 'features'; repo: string }
   | null;
 
 export function changesKey(s: ChangesSelection): string {
   if (!s) return '';
+  if (s.kind === 'features') return `features\u0000${s.repo}`;
   return s.kind === 'landing' ? `${s.root}@${s.sha}` : `${s.turn}:${s.root}:${s.path}`;
 }
 
@@ -67,14 +76,24 @@ function useChanges(): SessionChanges | null {
   return data?.changes ?? null;
 }
 
-/** The Changes tab's count badge: distinct files across the listed turns and landings. */
+/** The Changes tab's count badge: distinct files across the listed turns and landings;
+ *  next to it, the walks of this session that failed (the Feature checks section is the
+ *  nav's last, often below the fold). */
 export function ChangesCount() {
+  const { t } = useTranslation();
   const c = useChanges();
   const files = [...(c?.turns ?? []).flatMap((t) => t.files), ...(c?.landed ?? []).flatMap((l) => l.files)];
   const n = new Set(files.map((f) => f.absolutePath || `${f.gitRoot}:${f.path}`)).size;
-  return n > 0
-    ? <span data-testid="changes-count" className="text-[10.5px] px-1.5 rounded-full tabular-nums bg-[color-mix(in_srgb,var(--color-text)_10%,transparent)]">{n}</span>
-    : null;
+  const failed = (c?.featureChecks ?? []).reduce((k, fc) => k + fc.rows.filter((r) => r.result === 'fail').length, 0);
+  return (
+    <>
+      {n > 0 && <span data-testid="changes-count" className="text-[10.5px] px-1.5 rounded-full tabular-nums bg-[color-mix(in_srgb,var(--color-text)_10%,transparent)]">{n}</span>}
+      {failed > 0 && (
+        <span data-testid="changes-feature-fails" title={t('ui.CanvasChanges.featureFails', { count: failed })}
+          className="text-[10.5px] tabular-nums" style={{ color: FC_TONE.fail }}>{FC_MARK.fail} {failed}</span>
+      )}
+    </>
+  );
 }
 
 export function ChangesRefresh() {
@@ -180,6 +199,49 @@ function LandingRow({ l, on, onSelect }: { l: SessionLanding; on: boolean; onSel
   );
 }
 
+/** One repo's feature checks in the nav: its name, the pass / fail / flaky counts (a
+ *  walk that could not run as "–" when there is one), and what it did not replay. */
+function featureCounts(fc: SessionFeatureCheck) {
+  const n = (r: string) => fc.rows.filter((x) => x.result === r).length;
+  return { pass: n('pass'), fail: n('fail'), flaky: n('flaky'), notRun: n('not_run') };
+}
+
+/** A nav chip that gives way before the repo name does (a narrow Canvas). */
+const FC_CHIP = 'min-w-0 max-w-[45%] truncate text-[10.5px] px-1.5 rounded border border-[var(--color-border)] text-[var(--color-text-muted)]';
+
+function FeatureRepoRow({ fc, on, onSelect }: { fc: SessionFeatureCheck; on: boolean; onSelect: (s: ChangesSelection) => void }) {
+  const { t } = useTranslation();
+  const { notRun, ...counts } = featureCounts(fc);
+  return (
+    <button type="button" data-testid="changes-feature-repo"
+      onClick={() => onSelect({ kind: 'features', repo: fc.repo })}
+      title={`${fc.repo} · ${t('ui.CanvasChanges.featureCounts', { ...counts, notRun })}`} data-selected={on || undefined}
+      className={`w-full flex items-center gap-1.5 h-[26px] pl-[18px] pr-2 rounded-md text-left text-[12px] ${on ? SEL : HOVER}`}>
+      <span className={`material-symbols-outlined icon-xs shrink-0 ${on ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-dim)]'}`} aria-hidden="true">checklist</span>
+      <span className={`flex-1 min-w-[4ch] truncate text-[var(--color-text)] ${on ? 'font-semibold' : ''}`}>{fc.repo || t('ui.CanvasChanges.featureChecks')}</span>
+      <span data-testid="changes-feature-counts" className="shrink-0 text-[11px] tabular-nums whitespace-nowrap">
+        {(['pass', 'fail', 'flaky'] as const).map((r) => (
+          <span key={r} className="ml-1.5" style={counts[r] ? { color: FC_TONE[r] } : undefined}>{FC_MARK[r]} {counts[r]}</span>
+        ))}
+        {notRun > 0 && <span className="ml-1.5 text-[var(--color-text-muted)]">{FC_MARK.not_run} {notRun}</span>}
+      </span>
+      {fc.error && (
+        <span data-testid="changes-feature-error" className={FC_CHIP} title={fc.error}>{t('ui.CanvasChanges.featureNotRead')}</span>
+      )}
+      {!fc.error && fc.missingKnown && fc.missing.length > 0 && (
+        <span data-testid="changes-feature-missing" className={FC_CHIP} title={t('ui.CanvasChanges.notReplayedTitle')}>
+          {t('ui.CanvasChanges.notReplayed', { count: fc.missing.length })}
+        </span>
+      )}
+      {!fc.error && !fc.missingKnown && (
+        <span data-testid="changes-feature-missing-unknown" className={FC_CHIP} title={t('ui.CanvasChanges.notReplayedUnknownNote')}>
+          {t('ui.CanvasChanges.notReplayedUnknown')}
+        </span>
+      )}
+    </button>
+  );
+}
+
 /** What could not be read about the session's landings, said rather than hidden. */
 function landedNotes(c: SessionChanges): string[] {
   return [
@@ -209,7 +271,8 @@ export function ChangesNav({ selected, onSelect }: {
   }
   if (!c) return <div className={msg}>{t('ui.CanvasChanges.loading')}</div>;
   const notes = landedNotes(c);
-  if (!c.turns.length && !c.landed.length && !notes.length) {
+  const checks = c.featureChecks ?? [];
+  if (!c.turns.length && !c.landed.length && !notes.length && !checks.length) {
     return <div className={msg}>{t('ui.CanvasChanges.noChanges')}{!c.scannedAll && ` ${t('ui.CanvasChanges.onlyRecentScanned')}`}</div>;
   }
   const key = changesKey(selected);
@@ -222,6 +285,10 @@ export function ChangesNav({ selected, onSelect }: {
       {(c.landed.length > 0 || notes.length > 0) && <div className={`${SECTION} mt-1`}>{t('ui.CanvasChanges.landed')}</div>}
       {c.landed.map((l) => <LandingRow key={`${l.gitRoot}@${l.new}`} l={l} on={key === `${l.gitRoot}@${l.new}`} onSelect={onSelect} />)}
       {notes.map((n) => <div key={n} data-testid="changes-landed-note" className={NOTE}>{n}</div>)}
+      {checks.length > 0 && <div data-testid="changes-feature-section" className={`${SECTION} mt-1`}>{t('ui.CanvasChanges.featureChecks')}</div>}
+      {checks.map((fc) => (
+        <FeatureRepoRow key={fc.repo} fc={fc} on={key === changesKey({ kind: 'features', repo: fc.repo })} onSelect={onSelect} />
+      ))}
       {!c.scannedAll && (
         <div data-testid="changes-not-scanned" className={NOTE}>{t('ui.CanvasChanges.notScanned')}</div>
       )}
@@ -320,6 +387,31 @@ function LandingDetail({ landing }: { landing: SessionLanding }) {
   );
 }
 
+/** A repo's feature checks: the run card's block (in its native wording), and the note
+ *  when what was not replayed is not known. */
+function FeatureChecksDetail({ fc }: { fc: SessionFeatureCheck }) {
+  const { t } = useTranslation();
+  const { notRun, ...counts } = featureCounts(fc);
+  return (
+    <div data-testid="changes-detail" className="h-full flex flex-col">
+      <div className="flex items-center gap-2 min-w-0 h-9 px-3 border-b border-[var(--color-border)] text-[11.5px] text-[var(--color-text-muted)]"
+        data-testid="changes-detail-title">
+        <span aria-hidden="true" className="material-symbols-outlined icon-xs shrink-0 text-[var(--color-primary)]">checklist</span>
+        <span className="min-w-0 truncate text-[12.5px] font-semibold text-[var(--color-text)]">{fc.repo || t('ui.CanvasChanges.featureChecks')}</span>
+        <span data-testid="changes-state" className="min-w-0 truncate whitespace-nowrap">· {t('ui.CanvasChanges.featureCounts', { ...counts, notRun })}</span>
+      </div>
+      <div className="flex-1 overflow-auto px-2 py-2 flex flex-col gap-2">
+        {!fc.error && !fc.missingKnown && (
+          <div data-testid="changes-feature-unknown-note" className="px-1 text-[12px] text-[var(--color-text-muted)]">
+            {t('ui.CanvasChanges.notReplayedUnknownNote')}
+          </div>
+        )}
+        <FeatureChecks fc={fc} native />
+      </div>
+    </div>
+  );
+}
+
 export function ChangesDetail({ selected }: { selected: ChangesSelection }) {
   const { t } = useTranslation();
   const c = useChanges();
@@ -328,6 +420,9 @@ export function ChangesDetail({ selected }: { selected: ChangesSelection }) {
     : undefined;
   const landing = selected?.kind === 'landing'
     ? c?.landed.find((l) => l.gitRoot === selected.root && l.new === selected.sha) : undefined;
+  const checks = selected?.kind === 'features'
+    ? (c?.featureChecks ?? []).find((f) => f.repo === selected.repo) : undefined;
+  if (checks) return <FeatureChecksDetail fc={checks} />;
   if (!file && !landing) {
     return (
       <div className="h-full flex items-center justify-center text-[12px] text-[var(--color-text-muted)]">

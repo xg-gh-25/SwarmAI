@@ -96,9 +96,9 @@ The feature folder is `.swarmai/features/` in the repo, or the Brain's
 5. **Decide.** In a pipeline run, `checks.py` reads those ledger lines, not the agent's
    report row: a failed reached walk keeps the run in TEST; a walk that could not run is
    noted and never blocks (§8).
-6. **Show.** The agent's reply (native) and the run's result card and REPORT (pipeline)
-   carry the results and the screenshots; changed expectations are listed (§8). The person
-   judges there.
+6. **Show.** The agent's reply and the session's Canvas Changes tab (native) and the run's
+   result card and REPORT (pipeline) carry the results and the screenshots; changed
+   expectations are listed (§8). The person judges there.
 
 ## 4. Files
 
@@ -440,7 +440,9 @@ means.
 the features the session's commits reached since the last replay in that repo and the
 command to replay them (`2026-11-23-feature-map-replay-conditions.md` §4); it never blocks.
 `s_qa`'s visual step becomes `feature_map affected` + replay; the agent's
-reply reports the results and the screenshots open in Canvas. A failing walk that is the
+reply reports the results, and the session's Canvas Changes tab lists them under Feature
+checks, in the run card's view, with the screenshots and the features reached but not
+replayed since (`2026-12-03-feature-map-evidence-retention-and-native-review.md` §5). A failing walk that is the
 intended result of the change is updated in the same commit, and the commit message lists
 the changed expectations.
 

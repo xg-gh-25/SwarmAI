@@ -1,8 +1,9 @@
 """session_changes — Canvas Changes: what ONE session's own transcript says it changed.
 
 Design: docs/design/canvas-changes-from-turns.md (v4). The session's persisted
-messages are the only source; how a change was made (native edit, pipeline worktree,
-sub-agent, Bash) is never asked, and no run.json is read.
+messages are the only source of its file changes; how a change was made (native edit,
+pipeline worktree, sub-agent, Bash) is never asked, and no run.json is read. Landings
+come from git's stamp, feature checks from the Feature Map ledgers (below).
 
 - **Files changed** — each persisted ``turn_changes`` block (the turn's "N files
   changed" card, core/turn_changes), exactly as recorded: one group per turn.
@@ -10,6 +11,10 @@ sub-agent, Bash) is never asked, and no run.json is read.
   writes into git (core/session_landings, design
   docs/design/2026-10-25-turn-result-card.md §5.3): newest LANDED_MAX within
   LANDED_DAYS, each checked against git. The transcript is never read for them.
+- **Feature checks** — the Feature Map walks the session replayed, per repo
+  (core/feature_map/session_view, design
+  docs/design/2026-12-03-feature-map-evidence-retention-and-native-review.md §5.2): read
+  from the ledgers in app data, never from the transcript; ``[]`` when it replayed none.
 
 ``read`` is ONE blocking call for the ``canvas_changes`` pool. It opens its own
 read-only sqlite3 connection (never the shared aiosqlite pool, so no JSON is decoded
@@ -350,15 +355,45 @@ def _landed(session_id: str) -> dict:
 
 def read(session_id: str, db_path: str) -> dict[str, Any]:
     """The session's Changes: ``{turns, olderTurns, scannedAll, landed,
-    landedTruncated, unverified, unknown}`` — turns newest first (each one card:
-    ``{id, at, files, omitted}``), landings newest first. Blocking: run it on the
-    ``canvas_changes`` pool."""
+    landedTruncated, unverified, unknown, featureChecks}`` — turns newest first (each one
+    card: ``{id, at, files, omitted}``), landings newest first, the walks the session
+    replayed per repo (``[]``: none). Blocking: run it on the ``canvas_changes`` pool."""
     rows, scanned_all = _window(session_id, db_path)
     # display cards only: a card that only landed is listed under "Landed", never as
     # a "0 files" turn (its roots still name the working repo)
     cards = [_display(c) for r in rows for c in reversed(r["cards"]) if c["files"]]
     return {"turns": cards[:MAX_TURNS], "olderTurns": max(0, len(cards) - MAX_TURNS),
-            "scannedAll": scanned_all, **_landed(session_id)}
+            "scannedAll": scanned_all, **_landed(session_id),
+            "featureChecks": _feature_checks(session_id, db_path)}
+
+
+def _session_created(session_id: str, db_path: str) -> Optional[float]:
+    """When the session row was created (epoch seconds), or None when it cannot be told.
+    ``created_at`` is written as ``datetime.now().isoformat()`` (core/session_manager),
+    naive local time, which ``timestamp()`` reads as local."""
+    from datetime import datetime
+    try:
+        conn = _connect(db_path)
+        try:
+            row = conn.execute("SELECT created_at FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        finally:
+            conn.close()
+        return datetime.fromisoformat(str(row[0])).timestamp() if row and row[0] else None
+    except (sqlite3.Error, ValueError, OSError, OverflowError):
+        return None
+
+
+def _feature_checks(session_id: str, db_path: str) -> list[dict]:
+    """The walks this session replayed (core/feature_map/session_view; its creation time
+    decides whether what it did not replay is known); a read that fails is one entry
+    saying so, so the rest of Changes still comes back."""
+    from core.feature_map import session_view
+    try:
+        return session_view.for_session(session_id, created_at=_session_created(session_id, db_path))
+    except Exception as exc:  # noqa: BLE001 — said in the section, never a failed Changes read
+        logger.warning("session_changes: feature checks of %s not read", session_id, exc_info=True)
+        return [{"repo": "", "rows": [], "missing": [], "missingKnown": False, "blocking": False,
+                 "changedExpectations": [], "error": f"feature checks not read: {type(exc).__name__}"}]
 
 
 def _display(c: dict) -> dict:

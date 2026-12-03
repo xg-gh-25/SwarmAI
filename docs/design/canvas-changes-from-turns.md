@@ -3,7 +3,7 @@ title: Canvas Changes from the session's own transcript
 status: v4 (v3 + skeptic review 3 fixes; v1 and v2 rejected)
 date: 2026-10-24
 created: 2026-10-24
-updated: 2026-10-25
+updated: 2026-12-03
 owner: Gawan
 ---
 
@@ -26,6 +26,9 @@ natively shows an empty Changes tab.
   transcript; nothing polls.
 - **R3 Changes only consumes.** It reads what the session's transcript already holds.
   It does not know how a change was made. No run.json, no "is this a pipeline" branch.
+  (Later section, not from the transcript: *Feature checks* reads the Feature Map ledgers,
+  whose lines carry the session's key; design
+  `2026-12-03-feature-map-evidence-retention-and-native-review.md` §5.2.)
 
 ## Reference: how KiroCrew does it
 
