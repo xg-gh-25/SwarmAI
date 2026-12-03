@@ -335,8 +335,9 @@ numbered text options ("reply with a number"). Only this question.
    the Host brings the run back to you. Two ways, both without you waiting:
    - **A wake.** After each refresh of the runs (about once a minute), when a run needs
      you (a result to review, land or judge, a wait that is yours, a stopped or expiring
-     run, a revert the person asked for, or a run whose Hive has not answered for fifteen
-     minutes) and this session is idle, the Host sends it one system message starting
+     run, a revert the person asked for, a run whose Hive has not answered for fifteen
+     minutes, or a run that reads `running` while its Hive has reported no new event for
+     75 minutes) and this session is idle, the Host sends it one system message starting
      `[Swarm Out auto-continue]`, with the runs listed above it. A wake about a silent Hive
      says so, names each run with how many minutes its Hive has not answered, and asks you
      to run `diagnose` first. The minutes are counted by the Host from the first refresh
@@ -345,9 +346,16 @@ numbered text options ("reply with a number"). Only this question.
      than five minutes, the run must read so for three more minutes first. One change wakes the session once. A run that still needs
      you and has not changed is woken again after three hours, at most three times; after
      that it becomes one Needs You item. A session busy with the person is not woken until
-     it is idle. A run that is `running` but makes no progress for a long time wakes no
-     one: the Host reads no time of a Hive session's last event, and a full pipeline run
-     may take hours. When the person asks about a run that seems stuck, `diagnose` it.
+     it is idle. A run that is `running` (or `background`) wakes you when its Hive has
+     reported no new event for 75 minutes: the Hive records the time of its session's
+     last event (a message, a tool call starting or ending) as it happens, and the Host
+     counts, on its own clock, how long that time has not changed, with the same rules as
+     a silent Hive's minutes. The wake says the run
+     has had no new event for that many minutes and asks you to run `diagnose` first. It
+     is only for you to look: a long tool call, a build or background work may still be
+     going, so do not stop, interrupt or discard the run on it alone. A Hive too old to
+     report the time wakes no one about it; when the person asks about a run that seems
+     stuck, `diagnose` it.
    - **The digest.** Before the person's next message, a block "Your dispatched runs
      (changed since your last turn)" lists the runs that changed.
 
@@ -370,7 +378,7 @@ numbered text options ("reply with a number"). Only this question.
    | `waiting` · any, `who: person` | Only an older Hive asks one: a current Hive denies at once what would be the person's to approve. Tell the person in one line that the run waits for them in the Swarm Out panel, end the turn, and update that Hive when the run ends |
    | `waiting` · `answer_refused` | The Hive did not use the answer (`refused_reason`): run `card` again and answer the wait as it stands now |
    | `running` · `background` | The turn ended but its sub-agents or background commands still run; their end starts the turn that writes the real result. Not finished: judge nothing yet, end the turn |
-   | `running` · any | Nothing to do: end the turn |
+   | `running` · any | Nothing to do: end the turn. When the Host wakes you because it has had no new event for 75 minutes, `diagnose` it and say what it found; do not stop it on that alone |
    | `stopped` · `idle` or `not_held`, result fetched | Check it, below |
    | `stopped` · result `ended` `daemon_stopped` | The Hive's daemon stopped (killed, restarted) while the turn ran; its commits up to then came back. Run `diagnose`, then decide whether to `rerun` |
    | `stopped` · `not_started` | The Hive never started the task: `discard` it saying so, and dispatch it again |

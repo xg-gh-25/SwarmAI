@@ -15,7 +15,10 @@ settled):
   It reads the background snapshot only (no probe), and only Host fields. A run read as
   ``unknown`` is left out until its Hive answers, or until it has not answered for
   ``swarm_out_silence.SILENT_AFTER_S`` (then it is listed once, with how long and the
-  ``diagnose`` command: its fingerprint gains ``silent`` then). A listed run
+  ``diagnose`` command: its fingerprint gains ``silent`` then). A running run whose Hive
+  has reported no new event for ``swarm_out_silence.QUIET_AFTER_S`` is listed once with
+  how long and the ``diagnose`` command (its fingerprint gains ``quiet``, the last event's
+  time, then: one stall is one change, a later stall another). A listed run
   that belongs to a plan is followed by the plan's one line (``plan <title>: W6 ready;
   W8 waits for W6``), which adds nothing to what the session has seen.
 
@@ -107,6 +110,10 @@ def fingerprint(row: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
         # crossed (core/swarm_out_silence). Only then is the key there, so the fingerprint
         # of every other run stays what it was and no seen record goes stale with it
         fp["silent"] = True
+    if swarm_out_silence.is_quiet(row):
+        # running with no new event for QUIET_AFTER_S: a change once per stall (its last
+        # event's time: a later stall has another), the key there only then, as ``silent``
+        fp["quiet"] = int(float(row["last_event_at"]))
     return fp
 
 
@@ -388,6 +395,9 @@ def digest(session: Optional[str]) -> tuple[Optional[str], dict[str, str]]:
         if silent:
             bits.append(f"its Hive has not answered for {swarm_out_silence.minutes(r)} minutes: "
                         f"run `swarm_out diagnose {s['dispatch_id']}` first")
+        if swarm_out_silence.is_quiet(r):
+            bits.append(f"no new event from its Hive for {swarm_out_silence.quiet_minutes(r)} minutes: "
+                        f"run `swarm_out diagnose {s['dispatch_id']}` first, and do not stop the run on this alone")
         if _NEXT.get(str(r.get("why") or "")):
             bits.append(_NEXT[str(r.get("why"))])
         waits = [f"{w['kind']} {w['phase']}"

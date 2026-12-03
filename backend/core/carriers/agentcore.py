@@ -77,8 +77,9 @@ Hive side, read here):
   backend, ``{"state": "crashed", "exit", "log_tail", "at", "restarting"}`` or
   ``{"state": "expired", "at"}`` from the supervisor (hive/agentcore/supervisor.py: its
   backend died and was rescued, then started again or not; sealed before the lifetime);
-- ``heartbeat.json``: ``{"at", "every"}``, rewritten while the backend is busy
-  (core/hive_agentcore);
+- ``heartbeat.json``: ``{"at", "every"[, "last_event_at"]}``, rewritten while the backend is
+  busy (core/hive_agentcore); ``last_event_at`` is when a session there last published an
+  event that shows its work moving, read by ``AgentCoreCarrier.last_event_at``;
 - ``checks.json``: ``{"at", "orders": [{"work_id", "checks": [...]}, ...]}``, one entry per
   work order with a check record, each what ``GET /api/hive/work/<id>/checks`` serves
   (core/hive_agentcore ``_checks_body``); the dispatch's checks are its order's (the
@@ -878,6 +879,23 @@ def _alive_at(s3: Any, bucket: str, sid: str, st: Any) -> Optional[tuple[float, 
     if isinstance(st, dict) and st.get("state") == "crashed" and _finite(st.get("at")):
         times.append(float(st["at"]))
     return (max(times), every) if times else None
+
+
+def event_time_of(hb: Any, now: float) -> Optional[float]:
+    """The round's ``last_event_at`` from a ``heartbeat.json`` body (worker text), or None:
+    only a finite positive time from a heartbeat no older than two of its cadences plus
+    END_MARGIN_S. A heartbeat that stopped being rewritten (its S3 writes fail, its backend
+    is gone) carries an old time that says nothing about now: unknown, never "no event"
+    (a gone round is ``heartbeat_lost`` in ``_ended_in_s3``). An image older than the field
+    writes none: unknown too."""
+    if not isinstance(hb, dict) or not _finite(hb.get("at")):
+        return None
+    every = float(hb["every"]) if _finite(hb.get("every")) and 0 < hb["every"] <= HEARTBEAT_MAX_S \
+        else float(HEARTBEAT_S)
+    if now - float(hb["at"]) > 2 * every + END_MARGIN_S:
+        return None
+    t = hb.get("last_event_at")
+    return float(t) if _finite(t) and t > 0 else None
 
 
 def _ended_in_s3(s3: Any, bucket: str, sid: str) -> Optional[str]:
@@ -1764,6 +1782,23 @@ class AgentCoreCarrier:
         if word in _STATES:
             return _STATES[word]
         return ("unknown", "starting") if _now() - float(handle.opened_at or 0) < 10 * START_S else ("unknown", "hive_silent")
+
+    async def last_event_at(self, handle: RunHandle) -> Optional[float]:
+        """When the round's backend last published an event that shows its work moving
+        (its ``heartbeat.json``, ``event_time_of``), or None when it does not say (no
+        heartbeat, a stale one, an image older than the field) or S3 does not answer:
+        unknown is never "no event". Read by core/swarm_out for a round that reads as
+        running; sends nothing to the session."""
+        sid, _did, _rnd = _parse_handle(handle)
+        try:
+            s3 = await self._s3(handle)
+            from core import executors                    # off the default pool, as ``ended``
+            hb = await executors.run_in("elastic_s3", _get_json, s3, _bucket_of(handle),
+                                        f"bridge/{sid}/heartbeat.json", SMALL_OBJECT_MAX)
+        except Exception as exc:  # noqa: BLE001 — unknown, never a guess
+            logger.info("agentcore: heartbeat of %s not read (%s)", sid, type(exc).__name__)
+            return None
+        return event_time_of(hb, _now())
 
     async def usage(self, handle: RunHandle, dispatch_id: str) -> dict[str, Any]:
         """The round's usage rows (``usage.json``) into this machine's usage ledger, each

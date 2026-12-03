@@ -22,10 +22,14 @@ What the mode changes, and where:
   appends (a microVM runs one dispatched session). Where the export stopped is a cursor
   kept on disk (``_export_path``), so a write that failed, or one lost to a backend
   restart, is simply the next one ``sync_pass`` tries; until then it counts as busy.
-- ``bridge/<sid>/heartbeat.json`` (``{"at", "every"}``), rewritten by ``sync_pass`` every
-  ``HEARTBEAT_S`` while the backend is busy: the Host takes a round whose heartbeat is older
-  than ``every`` + the runtime's idle timeout + its clock margin as ended
-  (core/carriers/agentcore ``_ended_in_s3``). A heartbeat not written (a role that does not
+- ``bridge/<sid>/heartbeat.json`` (``{"at", "every"[, "last_event_at"]}``), rewritten by
+  ``sync_pass`` every ``HEARTBEAT_S`` while the backend is busy: the Host takes a round whose
+  heartbeat is older than ``every`` + the runtime's idle timeout + its clock margin as ended
+  (core/carriers/agentcore ``_ended_in_s3``). ``last_event_at`` is the newest time a session
+  here published an event that shows its work moving (core/session_events
+  ``newest_event_at``, stamped as the event goes out; left out while there is none): the
+  Host reads a running round whose time stops moving as one to look at
+  (core/carriers/agentcore ``AgentCoreCarrier.last_event_at``, core/swarm_out_silence). A heartbeat not written (a role that does not
   allow it yet) is logged and tried at the next due pass; it never counts as busy.
 - Whole objects ``bridge/<sid>/state.json``, ``checks.json`` and ``usage.json``, rewritten
   by ``sync_pass`` (each bridge pass) when what they hold changed. ``checks.json`` is
@@ -500,7 +504,9 @@ def live_conditions(router: Any = None, pm: Any = None) -> dict[str, Any]:
     return {"streaming": open_turn or any(u.state == SessionState.STREAMING for u in units),
             "background_work": any(getattr(u, "has_background_work", False) is True for u in units),
             "waiting_input": bool(waiting), "sealing": sealing,
-            "sessions": tuple(u.session_id for u in units if u.session_id)}
+            "sessions": tuple(u.session_id for u in units if u.session_id),
+            # the heartbeat's last_event_at (module doc): read here, on the loop
+            "last_event_at": hub.newest_event_at()}
 
 
 def _review_open() -> bool:
@@ -588,7 +594,10 @@ def _heartbeat(live: dict[str, Any], workspace: Path, sid: str) -> None:
     if not busy_now:
         return
     try:
-        _put(prefix(sid) + "heartbeat.json", json.dumps({"at": now, "every": HEARTBEAT_S}).encode())
+        body: dict[str, Any] = {"at": now, "every": HEARTBEAT_S}
+        if isinstance(live.get("last_event_at"), (int, float)):
+            body["last_event_at"] = live["last_event_at"]
+        _put(prefix(sid) + "heartbeat.json", json.dumps(body).encode())
         _beat["at"] = now
     except Exception as exc:  # noqa: BLE001
         logger.warning("hive_agentcore: writing heartbeat.json failed (%s)", type(exc).__name__)

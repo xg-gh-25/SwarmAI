@@ -1,4 +1,5 @@
-"""How long a dispatched run's Hive has not answered, as this Host recorded it.
+"""How long a dispatched run's Hive has not answered, or a running run has had no new
+event, as this Host recorded it.
 
 A run reads as ``unknown`` when its Hive (or its elastic round's S3 prefix) did not answer
 the refresh's probe (core/swarm_out ``run_state``, carriers' ``state``). One slow probe is
@@ -31,10 +32,55 @@ length the OS can decide on, never a model:
   fixed text (core/swarm_out_wake ``SILENT_WAKE_TEXT``), then by the re-wake and Needs You
   rules every run that needs its owner follows.
 
-Nothing here reads anything a Hive wrote: the state and its reason are this Host's words.
+For silence nothing here reads anything a Hive wrote: the state and its reason are this
+Host's words.
 
-Public: ``SILENT_AFTER_S``, ``READ_GAP_S``, ``CONFIRM_S``, ``counted``, ``stamp``, ``since``, ``silent_for``,
-``is_silent``, ``minutes``.
+**Quiet: a run that runs with no new event.** A Hive that answers can still hold a run that
+makes no progress (a stuck turn). The Hive reports when the run's session last published an
+event that shows its work moving (``last_event_at`` on the row, epoch seconds: the Hive's
+streaming-state entry, or an elastic round's heartbeat.json; core/session_events stamps it
+as each event goes out, never a model). The same read clock as silence decides when that
+report counts:
+
+- **quiet counted** (``quiet_counted``): a run not settled that reads as ``running`` (any
+  reason, ``background`` too) and carries a valid ``last_event_at``. An older Hive reports
+  no time, and a Hive's backend that published nothing since it started reports none: the
+  time is unknown then and the run is never counted (unknown is not "no event").
+- the Host keeps ``quiet_since.json`` (dispatch id -> ``{since, last, from, value}``) by
+  ``stamp`` with exactly the rules above, plus one: ``value`` is the reported time, and a
+  refresh that reads another one starts ``since`` (and ``from``) again at its own time. So
+  ``since`` is when this Host first read the time the Hive reports now, and how long the
+  run has had no new event is measured on this Host's clock only: the Hive's clock says
+  whether something happened, never how long ago (a Hive clock behind or ahead of this
+  one changes nothing; a change this Host reads one refresh, or one elastic heartbeat,
+  late only makes the count shorter). ``stamp`` puts ``quiet_since``, ``quiet_read_from``
+  and ``quiet_read_last`` on the row.
+- **quiet** (``is_quiet``): counted, the reported time unchanged for at least
+  ``QUIET_AFTER_S`` since ``since``, read so for at least ``CONFIRM_S`` since ``from``, by
+  a refresh no older than ``READ_GAP_S``. Such a run needs its owner
+  (``actionable``), adds ``quiet`` (the last event's time) to its follow fingerprint, so one
+  stall wakes once and a later stall is a change of its own, and is woken with its own
+  fixed text (core/swarm_out_wake ``QUIET_WAKE_TEXT``), then by the re-wake and Needs You
+  rules. A wake only asks the agent to look: nothing here stops, interrupts or cuts a run.
+- **Why ``QUIET_AFTER_S`` is 75 minutes.** A foreground tool call publishes its start and
+  its result and nothing in between, so the start is the last event while it runs. The
+  Hive's PID watchdog (it polls every few seconds) force-ends a tool still open after
+  ``SessionUnit.TOOL_HANG_HARD_CEILING_S`` (one hour) whatever its CPU, and that end
+  publishes events; a foreground Bash call is capped at ten minutes by the CLI, and a
+  foreground sub-agent's own frames are events. So healthy work never stays quiet that
+  long: a run that does is stuck, whatever the Hive's own recovery does about it later,
+  and the wake only asks its agent to look. A turn that ended with background work
+  counts too: a background sub-agent's progress publishes events, a background command
+  does not, and a turn waiting on one for this long is worth one look.
+
+The reported time is the only Hive-written value read here, kept only as a finite positive
+number (``event_time``) and compared only for change; the minutes in a wake are this
+Host's own count.
+
+Public: ``SILENT_AFTER_S``, ``QUIET_AFTER_S``, ``READ_GAP_S``, ``CONFIRM_S``, ``counted``,
+``stamp``, ``since``, ``silent_for``, ``is_silent``, ``minutes``, ``event_time``,
+``quiet_counted``, ``quiet_since``, ``quiet_for``, ``quiet_pending``, ``is_quiet``,
+``quiet_minutes``.
 """
 from __future__ import annotations
 
@@ -62,6 +108,9 @@ READ_GAP_S = 5 * 60
 CONFIRM_S = 3 * 60
 #: unknown reasons that are not silence: an updating Hive, a session not named yet
 NOT_COUNTED = ("hive_updating", "no_session_id")
+#: how long a running run's reported last event may be old before it needs its owner:
+#: above the Hive's own bound on one foreground tool call (module doc)
+QUIET_AFTER_S = 75 * 60
 
 _LOCK = threading.Lock()
 
@@ -76,9 +125,9 @@ def counted(row: Any) -> bool:
     return not settle.get("settled")
 
 
-def _path():
+def _path(name: str = "unknown_since.json"):
     from core import swarm_out
-    return swarm_out._state_dir() / "unknown_since.json"
+    return swarm_out._state_dir() / name
 
 
 def _time(v: Any) -> Optional[float]:
@@ -90,11 +139,17 @@ def _time(v: Any) -> Optional[float]:
 _KEYS = ("since", "last", "from")
 
 
-def _load() -> dict[str, dict[str, float]]:
-    """dispatch id -> ``{since, last, from}``; an entry with a field that is not a time
-    is left out (it starts again from the next read)."""
+def event_time(v: Any) -> Optional[float]:
+    """A Hive's reported ``last_event_at`` as a time, or None (unknown) when it is not a
+    finite positive number (Hive-written data; an older Hive sends none)."""
+    return _time(v)
+
+
+def _load(name: str = "unknown_since.json") -> dict[str, dict[str, float]]:
+    """dispatch id -> ``{since, last, from[, value]}``; an entry with a field that is not
+    a time is left out (it starts again from the next read)."""
     try:
-        d = json.loads(_path().read_text(encoding="utf-8"))
+        d = json.loads(_path(name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(d, dict):
@@ -104,13 +159,15 @@ def _load() -> dict[str, dict[str, float]]:
         if not isinstance(k, str) or not isinstance(v, dict):
             continue
         times = {f: _time(v.get(f)) for f in _KEYS}
+        if "value" in v:
+            times["value"] = _time(v.get("value"))
         if all(t is not None for t in times.values()):
             out[k] = times  # type: ignore[assignment]
     return out
 
 
-def _save(d: dict[str, dict[str, float]]) -> None:
-    p = _path()
+def _save(d: dict[str, dict[str, float]], name: str = "unknown_since.json") -> None:
+    p = _path(name)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.parent / f".{p.name}.{secrets.token_hex(6)}.tmp"
     tmp.write_text(json.dumps(d), encoding="utf-8")
@@ -123,31 +180,48 @@ def stamp(rows: list, now: Optional[float] = None) -> None:
     (the times kept from earlier refreshes, or *now* for a run first read so; ``from``
     starts again at *now* after a gap in this Host's reads longer than READ_GAP_S; a kept
     entry with a time after *now*, the clock moved back, starts again at *now*) and keep
-    the file to exactly those runs. Blocking (one small file). A write that fails is
-    logged: the rows still carry the times for this refresh, and the next refresh writes
-    again."""
+    the file to exactly those runs; then the same for the quiet clock (``quiet_counted``
+    rows, ``quiet_since.json``, the ``quiet_`` fields). Blocking (two small files). A
+    write that fails is logged: the rows still carry the times for this refresh, and the
+    next refresh writes again."""
     now = time.time() if now is None else float(now)
+    _stamp(rows, now, counted, "unknown_since.json", ("unknown_since", "unknown_read_from",
+                                                       "unknown_read_last"), "first unknown")
+    _stamp(rows, now, quiet_counted, "quiet_since.json", ("quiet_since", "quiet_read_from",
+                                                          "quiet_read_last"), "first quiet",
+           value_of=lambda r: event_time(r.get("last_event_at")))
+
+
+def _stamp(rows: list, now: float, is_counted: Any, name: str, fields: tuple[str, str, str],
+           what: str, value_of: Any = None) -> None:
+    """One read clock (``stamp``): the counted rows of one refresh, kept in *name*, their
+    times put on the row as *fields* (since, read from, read last). With *value_of*, the
+    entry also keeps that value of the row, and a row read with another value starts
+    again at *now*."""
     with _LOCK:
-        before = _load()
+        before = _load(name)
         after: dict[str, dict[str, float]] = {}
         for r in rows:
-            if not counted(r) or not r.get("dispatch_id"):
+            if not is_counted(r) or not r.get("dispatch_id"):
                 continue
             did = str(r["dispatch_id"])
             e = before.get(did)
-            if e is None or any(e[f] > now for f in _KEYS):
+            value = value_of(r) if value_of is not None else None
+            if e is None or any(e[f] > now for f in _KEYS) or \
+                    (value_of is not None and e.get("value") != value):
                 e = {"since": now, "last": now, "from": now}
             elif now - e["last"] > READ_GAP_S:
                 e = {**e, "from": now}
             e = {**e, "last": now}
+            if value_of is not None:
+                e["value"] = value  # type: ignore[assignment]
             after[did] = e
-            r["unknown_since"], r["unknown_read_from"] = e["since"], e["from"]
-            r["unknown_read_last"] = e["last"]
+            r[fields[0]], r[fields[1]], r[fields[2]] = e["since"], e["from"], e["last"]
         if after != before:
             try:
-                _save(after)
+                _save(after, name)
             except OSError as exc:
-                logger.warning("swarm_out_silence: could not keep the first unknown times (%s)",
+                logger.warning("swarm_out_silence: could not keep the %s times (%s)", what,
                                type(exc).__name__)
 
 
@@ -185,3 +259,60 @@ def minutes(row: Any, now: Optional[float] = None) -> int:
     """Whole minutes the run has been counted unknown (0 when it is not)."""
     s = silent_for(row, now)
     return int(s // 60) if s is not None else 0
+
+
+# ── quiet: running with no new event (module doc) ──────────────────────────────
+
+def quiet_counted(row: Any) -> bool:
+    """The run is open, reads as running, and its Hive reported when its session last
+    published an event (a valid ``last_event_at``)."""
+    if not isinstance(row, dict) or row.get("state") != "running":
+        return False
+    if event_time(row.get("last_event_at")) is None:
+        return False
+    settle = row.get("settle") if isinstance(row.get("settle"), dict) else {}
+    return not settle.get("settled")
+
+
+def quiet_since(row: Any) -> Optional[float]:
+    """When this Host first read the run as quiet counted (``stamp``), or None."""
+    return _time(row.get("quiet_since")) if quiet_counted(row) else None
+
+
+def quiet_for(row: Any, now: Optional[float] = None) -> Optional[float]:
+    """Seconds since this Host first read the time the Hive reports now (``quiet_since``,
+    this Host's clock only), or None when the run is not quiet counted or not stamped."""
+    t = quiet_since(row)
+    if t is None:
+        return None
+    now = time.time() if now is None else now
+    return max(0.0, now - t)
+
+
+def quiet_pending(row: Any, now: Optional[float] = None) -> bool:
+    """Counted, with the reported time unchanged for at least QUIET_AFTER_S, whatever this
+    Host's reads say since (the wake keeps such a run's re-wake count through a gap)."""
+    q = quiet_for(row, now)
+    return q is not None and q >= QUIET_AFTER_S
+
+
+def is_quiet(row: Any, now: Optional[float] = None) -> bool:
+    """Running with the reported last event unchanged for at least QUIET_AFTER_S (this
+    Host's clock), read so for at least
+    CONFIRM_S since this Host's last gap in reading the runs, by a read no older than
+    READ_GAP_S (``is_silent``'s rules): the run needs its owner."""
+    now = time.time() if now is None else now
+    if not quiet_pending(row, now):
+        return False
+    last = _time(row.get("quiet_read_last"))
+    if last is not None and now - last > READ_GAP_S:
+        return False
+    read_from = _time(row.get("quiet_read_from")) or quiet_since(row) or now
+    return now - read_from >= CONFIRM_S
+
+
+def quiet_minutes(row: Any, now: Optional[float] = None) -> int:
+    """Whole minutes the run's reported last event has not changed, by this Host's clock
+    (0 when it is not counted)."""
+    q = quiet_for(row, now)
+    return int(q // 60) if q is not None else 0

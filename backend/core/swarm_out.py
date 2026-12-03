@@ -2276,9 +2276,12 @@ def _open_asks(s3, bucket: str, hive: str,
 
 async def _session_states(inst: dict[str, Any]) -> Optional[dict[str, dict[str, Any]]]:
     """Each session the Hive holds, from its own streaming-state endpoint (the one its
-    tabs read): ``{session_id: {streaming, waiting_input, activity, background_work}}``,
-    or None when the Hive did not say. Only those fields are kept, and only with the
-    expected types (Hive-written data; an older Hive sends no ``background_work``)."""
+    tabs read): ``{session_id: {streaming, waiting_input, activity, background_work,
+    last_event_at}}``, or None when the Hive did not say. Only those fields are kept, and
+    only with the expected types (Hive-written data; an older Hive sends no
+    ``background_work`` and no ``last_event_at``: the time is None then, unknown, never
+    "no event" — core/swarm_out_silence ``event_time``)."""
+    from core import swarm_out_silence
     async with _client(inst, PROBE_TIMEOUT_S) as client:
         r = await client.get("/api/chat/sessions/streaming-state")
     if r.status_code != 200:
@@ -2294,7 +2297,8 @@ async def _session_states(inst: dict[str, Any]) -> Optional[dict[str, dict[str, 
         out[sid] = {"streaming": e.get("streaming") is True,
                     "waiting_input": e.get("waiting_input") is True,
                     "activity": activity if isinstance(activity, str) and _ACTIVITY_RE.match(activity) else None,
-                    "background_work": e.get("background_work") is True}
+                    "background_work": e.get("background_work") is True,
+                    "last_event_at": swarm_out_silence.event_time(e.get("last_event_at"))}
     return out
 
 
@@ -2515,16 +2519,30 @@ async def _read_hive(hive_id: str) -> tuple[list[dict[str, Any]], Optional[dict[
     return asks, sessions, errors
 
 
-async def _round_states(scoped: list[tuple[dict[str, Any], RunHandle, Any]]) -> dict[int, tuple[str, str]]:
-    """(state, reason) of each run whose round is a machine of its own, from its carrier
-    (``state``: S3 and the round's age; nothing is sent to the session), keyed by the
-    row's ``id``. Bounded like a Hive's probe: no answer is ``unknown``/``hive_silent``."""
-    async def one(r: dict[str, Any], h: RunHandle, car: Any) -> tuple[str, str]:
+async def _round_states(scoped: list[tuple[dict[str, Any], RunHandle, Any]]
+                        ) -> dict[int, tuple[str, str, Optional[float]]]:
+    """(state, reason, last event time) of each run whose round is a machine of its own,
+    from its carrier (``state``: S3 and the round's age; nothing is sent to the session),
+    keyed by the row's ``id``. Bounded like a Hive's probe: no answer is
+    ``unknown``/``hive_silent``. The last event time (the carrier's optional
+    ``last_event_at``) is read only for a round that reads as running; None when the
+    carrier has none or does not say (unknown, never "no event")."""
+    async def one(r: dict[str, Any], h: RunHandle, car: Any) -> tuple[str, str, Optional[float]]:
         try:
-            return await asyncio.wait_for(car.state(h), 4 * PROBE_TIMEOUT_S)
+            state, reason = await asyncio.wait_for(car.state(h), 4 * PROBE_TIMEOUT_S)
         except Exception as e:  # noqa: BLE001 — not read: unknown, never a guess
             logger.warning("swarm_out: state of %s not read (%s)", r.get("dispatch_id"), type(e).__name__)
-            return "unknown", "hive_silent"
+            return "unknown", "hive_silent", None
+        read = getattr(car, "last_event_at", None)
+        if state != "running" or read is None:
+            return state, reason, None
+        try:
+            from core import swarm_out_silence
+            return state, reason, swarm_out_silence.event_time(
+                await asyncio.wait_for(read(h), 4 * PROBE_TIMEOUT_S))
+        except Exception as e:  # noqa: BLE001 — not read: the time is unknown, the state stands
+            logger.info("swarm_out: last event of %s not read (%s)", r.get("dispatch_id"), type(e).__name__)
+            return state, reason, None
     got = await _bounded([one(r, h, car) for r, h, car in scoped])
     return {id(r): st for (r, _h, _c), st in zip(scoped, got)}
 
@@ -2900,8 +2918,11 @@ async def _compute_runs() -> dict[str, Any]:
     for r in rows:
         if id(r) in scoped:
             # as run_state reads a Hive's run: its location gone, its order never started
-            r["state"], r["state_reason"] = ("stopped", "hive_gone") if id(r) not in scoped_state else \
-                ("stopped", "not_started") if r.get("not_started") else scoped_state[id(r)]
+            state, reason, event_at = ("stopped", "hive_gone", None) if id(r) not in scoped_state else \
+                ("stopped", "not_started", None) if r.get("not_started") else scoped_state[id(r)]
+            r["state"], r["state_reason"] = state, reason
+            if state == "running" and event_at is not None:
+                r["last_event_at"] = event_at
             continue
         at = (r["hive_id"], r.get("session_id"))
         state, reason = run_state(r, status_of.get(r["hive_id"]),
@@ -2909,6 +2930,12 @@ async def _compute_runs() -> dict[str, Any]:
                                   at in open_asks, at in open_decisions,
                                   at in refused_of, at in sent_of)
         r["state"], r["state_reason"] = state, reason
+        # when the run's session last published an event (the Hive's own report; an older
+        # Hive gives none): a running run whose time stops moving needs its owner after
+        # QUIET_AFTER_S (core/swarm_out_silence)
+        entry = (sessions_of.get(r["hive_id"]) or {}).get(r.get("session_id") or "") if state == "running" else None
+        if isinstance(entry, dict) and entry.get("last_event_at") is not None:
+            r["last_event_at"] = entry["last_event_at"]
     # every prompt on the Hive is mirrored (its own jobs and web sessions too): each
     # ask names the dispatch it belongs to, or None for one this Host did not send.
     # A dispatch whose session was never named (it timed out) may own an unmatched
@@ -2946,8 +2973,10 @@ async def _compute_runs() -> dict[str, Any]:
     except Exception as e:                          # never breaks the list
         logger.warning("swarm_out: settling failed (%s)", type(e).__name__)
         errors.append("could not read the runs' acceptance")
-    # since when each open run's Hive has not answered, as this Host first read it
-    # (core/swarm_out_silence): kept across restarts; a run silent long enough needs its owner
+    # since when each open run's Hive has not answered, and since when a running one has
+    # read so with a reported last event, as this Host first read it
+    # (core/swarm_out_silence): kept across restarts; a run silent long enough, or running
+    # with no new event for long enough, needs its owner
     from core import swarm_out_silence
     try:
         await asyncio.to_thread(swarm_out_silence.stamp, rows)

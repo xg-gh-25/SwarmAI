@@ -212,6 +212,10 @@ class Carrier(Protocol):
       correction goes: *handle* itself while its round can take it, else a new round the
       carrier opened (the caller appends it to ``rounds`` once it took the correction).
       A carrier without it sends every correction into the current round.
+    - ``async last_event_at(handle) -> Optional[float]``: when the round's backend last
+      published an event that shows its work moving, read for a run-scoped round that
+      reads as running (agentcore: its heartbeat.json); None when it does not say. A
+      Hive's round has it on its streaming-state entry instead (core/swarm_out).
     - ``run_scoped``: True when every round is a machine of its own (agentcore): its
       state and results are read per round from the carrier (``state``, ``outputs``),
       never from a Hive's session list, and a dispatch that fails after ``open_run``

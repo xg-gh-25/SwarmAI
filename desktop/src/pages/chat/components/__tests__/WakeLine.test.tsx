@@ -6,7 +6,8 @@
  * naming the runs (not a bubble with the marker text); does every run having come back
  * say so; is a message the person typed a bubble even when it starts with the marker
  * text, and is a wake from before the metadata left as it was; does a wake about a silent
- * Hive say that instead of "changed".
+ * Hive say that instead of "changed"; does a wake about a running run with no new events
+ * say that, not "changed" nor "not answering".
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -52,6 +53,17 @@ describe('a wake row', () => {
     expect(line.textContent).toContain('not answering');
     expect(line.textContent).not.toContain('changed');
     expect(line.getAttribute('data-kind')).toBe('hive_silent');
+  });
+
+  it('a wake because a running run had no new events says so', () => {
+    render(<MessageBubble message={user(MARKER, { origin: 'wake',
+      wake: { kind: 'run_quiet', dispatches: [{ id: 'so_1', title: 'A', stage: 'running' }] } })} />);
+    const line = screen.getByTestId('wake-line');
+    expect(line.textContent).toContain('「A」');
+    expect(line.textContent).toContain('no new events');
+    expect(line.textContent).not.toContain('changed');
+    expect(line.textContent).not.toContain('not answering');
+    expect(line.getAttribute('data-kind')).toBe('run_quiet');
   });
 
   it("a person's message with the marker text stays a bubble", () => {

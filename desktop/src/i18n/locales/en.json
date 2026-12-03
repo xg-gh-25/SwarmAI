@@ -6526,6 +6526,7 @@
     "wakeDone": "{{names}} came back · Swarm takes over: review the diff → land → judge",
     "wakeChanged": "{{names}} changed · Swarm takes over",
     "wakeSilent": "{{names}}: its Hive is not answering · Swarm checks why",
+    "wakeQuiet": "{{names}}: no new events for a while · Swarm checks why",
     "wakeNone": "A run this session dispatched needs Swarm · Swarm takes over",
     "wakeSep": ", ",
     "verdictYou_one": "{{count}} piece of work needs your decision",

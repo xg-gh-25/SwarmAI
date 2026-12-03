@@ -47,6 +47,17 @@ Contract:
   not in ``WAIT_EVENT_TYPES``). ``set_activity`` / ``activity_of`` keep the
   activity core/session_state derives, with a seq that only grows (also across
   restarts and ``drop_session``).
+- ``last_event_at(session_id)`` is this process's wall-clock time (epoch seconds) of the
+  session's newest published envelope that shows its own work moving: every type except
+  ``NOT_PROGRESS_TYPES`` (keep-alives, the process's retry and memory notices, the state
+  snapshots the streaming-state poll and the push themselves cause, and the transcript
+  feed's records of what others wrote into the session, such as a message queued into it
+  or a decision on a prompt). Stamped by ``publish`` as the
+  envelope goes out, so the time is the Hive's own record, never a model's; None until
+  the session publishes one (a backend just started). A tool call publishes its start
+  and its result, nothing in between. ``newest_event_at()`` is the newest over every
+  session here. A Swarm Out Host reads them to tell a stuck run from a busy one
+  (core/session_state entry ``last_event_at``, core/hive_agentcore heartbeat).
 
 The hub is process-local and in-memory by design: the DB stays the durable
 record, this is only the live channel plus a short replay window.
@@ -74,6 +85,20 @@ WAIT_EVENT_TYPES = frozenset({
     "turn_start", "turn_phase", "session_start", "session_resuming", "queued",
     "heartbeat", "still_working", "reconnecting", "system_prompt_metadata",
     "mcp_health_warning", "error",
+})
+
+#: Envelope types that do not show a session's own work moving, so they leave its
+#: ``last_event_at`` where it is: keep-alives (``heartbeat``, ``still_working``); the
+#: process's notices (``reconnecting``, and ``status``: a spawn retry, a memory kill),
+#: since a retry loop is no progress; the state snapshots (``session_state``,
+#: ``session_activity``) that the streaming-state poll and the push publish about the
+#: session (a probe must never move the clock it reads); and the transcript feed
+#: (``transcript_row``, ``transcript_delete``, core/transcript_feed: what others wrote into
+#: the transcript, such as a message queued into a stuck session, a prompt's decision, a
+#: removed row). A turn's own rows are its events, not the feed's.
+NOT_PROGRESS_TYPES = frozenset({
+    "heartbeat", "still_working", "reconnecting", "status", "session_state", "session_activity",
+    "transcript_row", "transcript_delete",
 })
 
 #: turn_start.source values (mirrored by desktop hooks/sessionTurnRouter TurnSource)
@@ -106,7 +131,8 @@ _MAX_SESSION_ID_LEN = 200
 
 class _Log:
     __slots__ = ("seq", "buf", "active", "active_turn", "warned", "retry_seq",
-                 "phase", "claim", "claim_phase", "claim_task", "waiters", "activity", "activity_seq")
+                 "phase", "claim", "claim_phase", "claim_task", "waiters", "activity", "activity_seq",
+                 "last_event_at")
 
     def __init__(self, size: int) -> None:
         self.warned = False   # the active turn's over-limit warning was logged
@@ -134,6 +160,8 @@ class _Log:
         # and its seq (SessionEventHub.set_activity)
         self.activity: str = "idle"
         self.activity_seq: int = 0
+        # wall-clock time of the newest envelope not in NOT_PROGRESS_TYPES (module doc)
+        self.last_event_at: Optional[float] = None
 
     @property
     def active_start(self) -> Optional[int]:
@@ -227,6 +255,8 @@ class SessionEventHub:
                    "sessionId": session_id, "turnId": turn_id, "eventSeq": log.seq,
                    **({"turnClientId": turn_client_id} if turn_client_id else {})}
         etype = env.get("type")
+        if etype not in NOT_PROGRESS_TYPES:
+            log.last_event_at = time.time()
         if etype == "turn_start":
             log.active = [env]
             log.active_turn = turn_id
@@ -339,6 +369,19 @@ class SessionEventHub:
         if log.active is not None:
             return log.phase
         return log.claim_phase if self._live_claim(log) is not None else None
+
+    def last_event_at(self, session_id: str) -> Optional[float]:
+        """When the session last published an envelope that shows its work moving
+        (epoch seconds, this process's clock), or None when it published none."""
+        log = self._logs.get(session_id)
+        return log.last_event_at if log is not None else None
+
+    def newest_event_at(self) -> Optional[float]:
+        """The newest ``last_event_at`` of every session this process publishes for (a
+        relayed one is a Hive's, not this process's), or None when there is none."""
+        times = [log.last_event_at for sid, log in self._logs.items()
+                 if log.last_event_at is not None and sid not in self._relayed]
+        return max(times) if times else None
 
     def activity_of(self, session_id: str) -> "tuple[str, int]":
         log = self._logs.get(session_id)

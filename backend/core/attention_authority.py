@@ -1110,7 +1110,11 @@ def _stuck_items(snap: dict) -> list[AttentionItem]:
         title = "A Swarm Out run its agent has not moved"
         # a run that needs its owner only because its Hive is silent (core/swarm_out_silence)
         silent = (f" Its Hive has not answered for {swarm_out_silence.minutes(r)} minutes."
-                  if swarm_out_silence.is_silent(r) else "")
+                  if swarm_out_silence.is_silent(r) else
+                  # or because it runs with no new event (core/swarm_out_silence ``is_quiet``)
+                  f" It reads as running but has had no new event for "
+                  f"{swarm_out_silence.quiet_minutes(r)} minutes."
+                  if swarm_out_silence.is_quiet(r) else "")
         out.append(AttentionItem(
             id=f"swarm_out:stuck:{dispatch_id}", source="swarm_out", tier=TIER_REVIEW, brain=None,
             title=title, summary=f'"{run_title}" · from session "{session_name}"',

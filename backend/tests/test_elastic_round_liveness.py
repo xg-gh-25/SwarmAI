@@ -48,7 +48,11 @@ async def test_the_backend_writes_a_heartbeat_only_while_busy(ac, pm, monkeypatc
     assert key not in ac.s3.objects                                  # idle: none
     busy = Router(Unit(HIVE_SID, SessionState.STREAMING))
     await ac.mod.sync_pass(router=busy, pm=pm, workspace=ac.ws)
-    assert json.loads(ac.s3.objects[key]) == {"at": 1_000_000.0, "every": ac.mod.HEARTBEAT_S}
+    beat = json.loads(ac.s3.objects[key])
+    # (``last_event_at`` too when a session in this process published an event:
+    # tests/test_hive_last_event.py)
+    assert {k: beat[k] for k in ("at", "every")} == {"at": 1_000_000.0, "every": ac.mod.HEARTBEAT_S}
+    assert set(beat) <= {"at", "every", "last_event_at"}
     clock["t"] += 60
     await ac.mod.sync_pass(router=busy, pm=pm, workspace=ac.ws)
     assert json.loads(ac.s3.objects[key])["at"] == 1_000_000.0       # not due yet

@@ -55,8 +55,11 @@ export function WakeLine({ message, wake }: { message: Message; wake: WakeInfo }
   const back = wake.dispatches.length > 0 && wake.dispatches.every((d) => d.stage === 'awaiting');
   // woken because the runs' Hive stopped answering, not because they changed
   const silent = wake.kind === 'hive_silent';
+  // woken because the runs read as running but their Hive reported no new event for a while
+  const quiet = wake.kind === 'run_quiet';
   const text = !names ? tf(t, 'sessionRuns.wakeNone', 'A run this session dispatched needs Swarm · Swarm takes over')
     : silent ? tf(t, 'sessionRuns.wakeSilent', "{{names}}: its Hive is not answering · Swarm checks why", { names })
+      : quiet ? tf(t, 'sessionRuns.wakeQuiet', '{{names}}: no new events for a while · Swarm checks why', { names })
       : back ? tf(t, 'sessionRuns.wakeDone', '{{names}} came back · Swarm takes over: review the diff → land → judge', { names })
         : tf(t, 'sessionRuns.wakeChanged', '{{names}} changed · Swarm takes over', { names });
   return (

@@ -16,10 +16,16 @@ it and that it has not seen gets one system message:
   restarts; not ``hive_updating`` nor ``no_session_id``). A wake about such runs alone is
   ``SILENT_WAKE_TEXT`` (kind ``hive_silent``), naming each run and how many minutes, and
   telling the agent to run ``swarm_out diagnose`` first; with other runs, ``SILENT_NOTE`` is
-  added to the wake. A run that runs but shows no progress for a long time wakes no one:
-  what the Host reads of a Hive session (its streaming state, activity phase, sealed turn
-  records, an elastic round's heartbeat) has no time of its last event, and how long a
-  round has run is no measure of it. An open ask (the person's), a running or a settled
+  added to the wake. A run that reads as running (``background`` too) while its Hive has
+  reported no new event for ``swarm_out_silence.QUIET_AFTER_S`` (the time the Hive stamps
+  as each event of the session goes out: its streaming-state entry, an elastic round's
+  heartbeat; counted on this Host's clock from the refresh that first read the time it
+  reports now; an older Hive reports none and such a run is never counted) needs its owner
+  too: a wake about such runs alone is ``QUIET_WAKE_TEXT`` (kind ``run_quiet``), naming each
+  run and how many minutes it has had no new event and telling the agent to run
+  ``swarm_out diagnose`` first and not to stop the run on this alone; with other runs,
+  ``QUIET_NOTE`` is added. The wake only asks the agent to look: nothing here stops,
+  interrupts or cuts a run. An open ask (the person's), any other running run or a settled
   run do not wake anyone, with
   one exception: a run whose latest decision is the person passing, discarding or
   stopping it (core/swarm_out_record ``person_handled``, on the row; design
@@ -142,6 +148,17 @@ SILENT_WAKE_TEXT = (MARKER + " The Hive of runs you dispatched has not answered 
 #: the same, added to a wake or a re-wake that is also about other runs
 SILENT_NOTE = (" The Hive of {runs} has not answered: run `swarm_out diagnose <dispatch_id>` for "
                "each first.")
+#: the wake about running runs whose Hive has reported no new event for QUIET_AFTER_S
+#: (core/swarm_out_silence ``is_quiet``): Host fields only, each run's dispatch id and the
+#: minutes this Host has read the same reported last event
+QUIET_WAKE_TEXT = (MARKER + " Runs you dispatched read as running, but their Hive has reported "
+                   "no new event for a while: {runs}. Run `swarm_out diagnose <dispatch_id>` for each "
+                   "first and say what it found. A long tool call, a build or background work may "
+                   "still be going there: this is only for you to look, so do not stop, interrupt or "
+                   "discard a run on this alone. Say in a line or two what you did.")
+#: the same, added to a wake or a re-wake that is also about other runs
+QUIET_NOTE = (" {runs} read as running with no new event from the Hive: run `swarm_out diagnose "
+              "<dispatch_id>` for each first, and do not stop a run on this alone.")
 #: how long a run that needs its owner stays unchanged before the owner is woken again
 REWAKE_AFTER_S = 3 * 3600
 #: re-wakes per unchanged state of one run; after them it is one Needs You item
@@ -196,10 +213,33 @@ def silent_wake_text(rows: dict[str, dict], dids: list[str]) -> str:
     return SILENT_WAKE_TEXT.format(runs=_silent_runs(rows, dids))
 
 
+def _quiet_runs(rows: dict[str, dict], dids: list[str]) -> str:
+    """The quiet runs among *dids*, each with the minutes its Hive's reported last event
+    has not changed (this Host's count, core/swarm_out_silence ``quiet_minutes``)."""
+    from core import swarm_out_silence
+    named = [f"{did} (no new event for {swarm_out_silence.quiet_minutes(rows.get(did) or {})} minutes)"
+             for did in dids[:MAX_DIGEST_NAMED]]
+    more = len(dids) - len(named)
+    return ", ".join(named) + (f" and {more} more" if more > 0 else "")
+
+
+def quiet_wake_text(rows: dict[str, dict], dids: list[str]) -> str:
+    """The fixed wake about *dids*, every one a running run with no new event."""
+    return QUIET_WAKE_TEXT.format(runs=_quiet_runs(rows, dids))
+
+
+def _notes(rows: dict[str, dict], silent: list[str], quiet: list[str]) -> str:
+    """The sentences a wake or a re-wake about other runs too adds for its silent and its
+    quiet runs."""
+    return ((SILENT_NOTE.format(runs=_silent_runs(rows, silent)) if silent else "")
+            + (QUIET_NOTE.format(runs=_quiet_runs(rows, quiet)) if quiet else ""))
+
+
 def wake_metadata(data: Optional[dict[str, Any]], ids: list[str], kind: str) -> dict[str, Any]:
     """The wake row's metadata: ``origin: wake``, the wake's kind (``runs``, ``swarm_run``,
-    ``mixed``, or ``hive_silent`` when every run it is about is one whose Hive has not
-    answered) and, for each run it is about, its dispatch id, title and stage from
+    ``mixed``, ``hive_silent`` when every run it is about is one whose Hive has not
+    answered, or ``run_quiet`` when every one runs with no new event from its Hive) and,
+    for each run it is about, its dispatch id, title and stage from
     this Host's runs snapshot (a run the snapshot no longer lists: its id alone)."""
     rows = {str(r.get("dispatch_id")): r for r in (data or {}).get("runs") or [] if isinstance(r, dict)}
     dispatches = []
@@ -465,7 +505,8 @@ def _rewake_text(rows: dict[str, dict], dids: list[str]) -> str:
     text = REWAKE_TEXT.format(hours=REWAKE_AFTER_S // 3600,
                               runs=", ".join(named) + (f" and {more} more" if more > 0 else ""))
     silent = [d for d in dids if swarm_out_silence.is_silent(rows.get(d) or {})]
-    return text + (SILENT_NOTE.format(runs=_silent_runs(rows, silent)) if silent else "")
+    quiet = [d for d in dids if swarm_out_silence.is_quiet(rows.get(d) or {})]
+    return text + _notes(rows, silent, quiet)
 
 
 #: runs one re-wake names; the rest are counted
@@ -489,11 +530,13 @@ async def wake_sessions(router: Any = None) -> list[str]:
         # session lookups and file reads: off the event loop
         cands, person_only = await asyncio.to_thread(_candidates, data)
         # the runs whose re-wake count is kept: those that need an owner now, and those
-        # whose Hive is silent but not counted as silence right now (after a gap in this
-        # Host's reads, or on a snapshot from before one: core/swarm_out_silence), so a
-        # machine that sleeps never starts one silence's count over
+        # whose Hive is silent, or that run with no new event past QUIET_AFTER_S, but are
+        # not counted so right now (after a gap in this Host's reads, or on a snapshot from
+        # before one: core/swarm_out_silence), so a machine that sleeps never starts one
+        # silence's or one stall's count over
         needing = {d for ids in cands.values() for d in ids} | {
-            d for d, r in rows.items() if swarm_out_silence.counted(r) and swarm_out_silence.since(r)}
+            d for d, r in rows.items() if swarm_out_silence.counted(r) and swarm_out_silence.since(r)} | {
+            d for d, r in rows.items() if swarm_out_silence.quiet_pending(r)}
         for session, ids in cands.items():
             if len(woken) >= MAX_WAKES_PER_PASS:
                 break
@@ -513,17 +556,20 @@ async def wake_sessions(router: Any = None) -> list[str]:
             if not await _idle(router, session):
                 continue
             about = [i for i in ids if i in unseen]
-            # the runs among them whose Hive has not answered (core/swarm_out_silence): a
-            # wake of their own when they are all it is about, else a sentence added
+            # the runs among them whose Hive has not answered, and those that run with no
+            # new event (core/swarm_out_silence): a wake of their own when they are all it
+            # is about, else a sentence added for each
             silent = [i for i in about if swarm_out_silence.is_silent(rows.get(i) or {})]
+            quiet = [i for i in about if swarm_out_silence.is_quiet(rows.get(i) or {})]
             if silent and len(silent) == len(about):
                 kind, text = "hive_silent", silent_wake_text(rows, silent)
+            elif quiet and len(quiet) == len(about):
+                kind, text = "run_quiet", quiet_wake_text(rows, quiet)
             else:
                 kids = children & set(unseen)
                 kind = "runs" if not kids else "swarm_run" if kids == set(unseen) else "mixed"
                 text = {"runs": WAKE_TEXT, "swarm_run": RUN_WAKE_TEXT, "mixed": MIXED_WAKE_TEXT}[kind]
-                if silent:
-                    text += SILENT_NOTE.format(runs=_silent_runs(rows, silent))
+                text += _notes(rows, silent, quiet)
             meta = wake_metadata(data, about, kind)
             if await _send(router, session, _client_id(session, unseen), text, meta):
                 woken.append(session)

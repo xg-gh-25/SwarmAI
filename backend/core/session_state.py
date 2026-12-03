@@ -128,6 +128,7 @@ async def session_state_entry(unit, router=None) -> dict:
             pending_question = None
 
     activity, activity_seq = refresh_activity(unit.session_id, unit)
+    from core import session_events
     return {
         "streaming": is_streaming,
         "state": unit.state.value,
@@ -158,6 +159,11 @@ async def session_state_entry(unit, router=None) -> dict:
         # command, or a turn the CLI started and has not delivered yet): a Swarm Out Host
         # reads a session that is idle but has this as still running, not finished
         "background_work": getattr(unit, "has_background_work", False) is True,
+        # when the session last published an event that shows its work moving (epoch
+        # seconds, this backend's clock; None: none since it started): a Swarm Out Host
+        # reads a running session whose time stops moving as one to look at
+        # (core/session_events ``last_event_at``, core/swarm_out_silence)
+        "last_event_at": session_events.hub().last_event_at(unit.session_id),
         # steers written into the running turn and not yet read, and the turn's
         # segment keys (design chat-steer D5): only when there are any, so a turn
         # without a steer keeps the snapshot it always had

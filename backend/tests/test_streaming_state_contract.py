@@ -33,6 +33,9 @@ LIVE_KEYS = {
     "background_agents",  # core/background_agents.py snapshot (d39df26a)
     # docs/design/chat-turn-liveness.md S1/S3 (backend P1); the desktop maps them in P2
     "activity", "activity_seq", "pending",
+    # a Swarm Out Host reads these of a Hive session: background work still going, and
+    # when the session last published an event (core/session_events ``last_event_at``)
+    "background_work", "last_event_at",
 }
 
 REMOVED_MEMBERS = (

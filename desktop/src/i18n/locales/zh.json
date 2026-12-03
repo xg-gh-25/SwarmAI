@@ -6526,6 +6526,7 @@
     "wakeDone": "{{names}} 已完成 · Swarm 接手：审 diff → 落地 → 判定",
     "wakeChanged": "{{names}} 有变化 · Swarm 接手",
     "wakeSilent": "{{names}}：所在 Hive 没有回应 · Swarm 去查原因",
+    "wakeQuiet": "{{names}}：长时间没有新事件 · Swarm 去查原因",
     "wakeNone": "本 session 派出的 run 需要 Swarm · Swarm 接手",
     "wakeSep": "、",
     "verdictNoneAll": "没有在跑的事",
