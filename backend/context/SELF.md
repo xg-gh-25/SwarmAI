@@ -133,7 +133,17 @@ until the person adopts it), the integrity of a pipeline run the user started (r
 ownership, run worktrees, the run's own landing, review-expert scope), and the session itself
 (`background_command_guard`: a backgrounded command escapes its timeout, so only long-lived
 services like a dev server or `tail -f` may run in the background; `image_read_dedup_guard`:
-an unchanged image is not read twice; a Read with offset/limit still goes through). No gate
+an unchanged image is not read twice; a Read with offset/limit still goes through). Two
+destroys whose target is a fact are saved first and then allowed, never asked: a file tool
+overwriting an existing file under `Projects/`, `Knowledge/Library/` or `.context/` (the
+file is copied first; a save that fails still writes, says so and is logged), and a git
+discard of uncommitted work or a stash drop run in the session's own directory (the whole
+repository's uncommitted state, or every stash entry, goes under `refs/swarm-preserved/`
+first; with `cd`, `-C`, `GIT_DIR=` or a variable assignment, or when the save fails, it
+keeps its old rule: asked only over another session's uncommitted work). The restore command comes with the save
+(`py -m core.preserve restore <id>`). Bash `rm`/`cp`/`mv` and the other destroying verbs
+keep their approval prompt: what they destroy can only be guessed from the command text,
+and a wrong guess loses something else unasked. No gate
 blocks native coding, testing or committing, and none pushes work into the pipeline; a repo's
 own discipline lives in its AGENTS.md, pre-commit and CI, and its guidance files reach me
 through an inject-only hook: the first time I touch a repo (and again when one of them changes,

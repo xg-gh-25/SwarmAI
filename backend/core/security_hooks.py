@@ -1595,35 +1595,56 @@ def _targets_irreplaceable_store(command: str, _depth: int = 0) -> bool:
     missed (``tokens[0]`` was ``cd``) and a read followed by other commands was judged
     on their words.
     """
+    return bool(_irreplaceable_store_actions(command, _depth))
+
+
+def _irreplaceable_store_actions(command: str, _depth: int = 0) -> "set[str]":
+    """What *command* does to an irreplaceable store: a subset of ``{"delete",
+    "overwrite", "move"}`` (empty: nothing), for the approval card's reason. Same
+    judgment as ``_targets_irreplaceable_store``, which is ``bool`` of this."""
     seps: list[str] = []
     segments = _gate_shell_segments(command, seps)
     if segments is None:
-        return False
+        return set()
     known_at = _known_vars(command)
-    if any(_store_segment_destroys(_command_words(_subst_seg(seg, known_at[i])))
-           for i, seg in enumerate(segments)):
-        return True
-    return _depth < 2 and any(
-        _targets_irreplaceable_store(s, _depth + 1)
-        for s in _inner_shell_scripts(command, segments))
+    out: set[str] = set()
+    for i, seg in enumerate(segments):
+        out |= _store_segment_actions(_command_words(_subst_seg(seg, known_at[i])))
+    if _depth < 2:
+        for s in _inner_shell_scripts(command, segments):
+            out |= _irreplaceable_store_actions(s, _depth + 1)
+    return out
+
+
+def _store_action_words(actions: "set[str]") -> str:
+    """``{"delete", "move"}`` → ``"deletes and moves"`` (fixed order: delete,
+    overwrite, move)."""
+    words = [w for a, w in (("delete", "deletes"), ("overwrite", "overwrites"),
+                            ("move", "moves")) if a in actions]
+    return " and ".join(words) if words else "destroys"
 
 
 def _store_segment_destroys(tokens: list[str]) -> bool:
     """``_targets_irreplaceable_store`` for ONE simple command."""
+    return bool(_store_segment_actions(tokens))
+
+
+def _store_segment_actions(tokens: list[str]) -> "set[str]":
+    """``_irreplaceable_store_actions`` for ONE simple command."""
     from core.data_safety import classify_store, StoreClass
     # Delete/relocate/obliterate verbs + cp (cp /dev/null <store> zeroes a file).
     _DESTRUCTIVE_VERBS = ("rm", "mv", "truncate", "dd", "shred", "tee", "cp")
     if not tokens:
-        return False
+        return set()
     verb = tokens[0]
     # `find <store> ... -delete` / `-exec rm` deletes a store TREE while the verb
     # is `find`. Gate it when a store operand co-occurs with a delete action.
     if verb == "find":
         if not _find_destroys(tokens):
-            return False
+            return set()
         # fall through: judge find's path operands below (verb handled as store-scan)
     elif verb not in _DESTRUCTIVE_VERBS:
-        return False
+        return set()
     # Split operands (values) from flags. `-t DEST` / `--target-directory=DEST`
     # names the destination explicitly and moves it OFF the last position — parse it
     # so a `cp -t <store> src` (dest = store, NOT last operand) is not missed.
@@ -1681,39 +1702,49 @@ def _store_segment_destroys(tokens: list[str]) -> bool:
     #     the original location); the destination, like cp's, only when it overwrites.
     #   • dd       : destroys only `of=<path>`. `if=<store>` is a read → not gated.
     #   • rm/truncate/shred/find : every path operand is a target, so gate them all.
+    # Each gated operand carries what the verb does to it (the card says which):
+    # delete (rm, find, shred -u), overwrite (cp/tee/dd/truncate/shred, mv onto an
+    # existing file) or move (mv's sources).
     _DEST_ONLY = {"cp", "mv"}
+    gated: "list[tuple[str, str]]"
     if verb == "tee":
         # Every operand of tee is an output it truncates (`-a` appends: no destroy).
         appends = any(t == "--append" or (t.startswith("-") and not t.startswith("--")
                                            and "a" in t[1:]) for t in tokens[1:])
-        gated_operands = [] if appends else [d for d in operands if _copy_overwrites(d, [])]
+        gated = [] if appends else [(d, "overwrite") for d in operands
+                                    if _copy_overwrites(d, [])]
     elif verb in _DEST_ONLY:
         if t_dest is not None:
-            gated_operands = [t_dest]
+            dests = [t_dest]
         elif operands:
-            gated_operands = [operands[-1]]  # last = destination
+            dests = [operands[-1]]  # last = destination
         else:
-            gated_operands = []
+            dests = []
         # A copy (or move) destroys only what it OVERWRITES where it lands: a new file
         # in a store (a backup into Knowledge/Library, a report into a project) is not
         # a destroy.
         sources = operands if t_dest is not None else operands[:-1]
-        gated_operands = [d for d in gated_operands if _copy_overwrites(d, sources)]
+        gated = [(d, "overwrite") for d in dests if _copy_overwrites(d, sources)]
         if verb == "mv":
-            gated_operands += sources
+            gated += [(src, "move") for src in sources]
     elif verb == "dd":
         # dd names its destructive target ONLY via of=; if= is a read source.
-        gated_operands = []
-        for tok in tokens[1:]:
-            if tok.startswith("of="):
-                gated_operands.append(tok.split("=", 1)[1])
+        gated = [(tok.split("=", 1)[1], "overwrite") for tok in tokens[1:]
+                 if tok.startswith("of=")]
     else:
         # rm / truncate / shred / find → every path operand is destroyed.
-        gated_operands = list(operands)
+        removes = verb == "shred" and any(
+            t == "-u" or t.startswith("--remove")
+            or (t.startswith("-") and not t.startswith("--") and "u" in t[1:])
+            for t in tokens[1:])
+        action = "overwrite" if verb == "truncate" or (verb == "shred" and not removes) \
+            else "delete"
+        gated = [(op, action) for op in operands]
         if t_dest is not None:
-            gated_operands.append(t_dest)
+            gated.append((t_dest, action))
 
-    for op in gated_operands:
+    found: set[str] = set()
+    for op, action in gated:
         # `dd of=<path>` / `if=<path>` — the path rides in a key=value operand.
         # Strip a leading `key=` so the store-path is seen (dd is the one verb
         # here that names its target this way).
@@ -1743,8 +1774,8 @@ def _store_segment_destroys(tokens: list[str]) -> bool:
         if not names_a_store:
             continue
         if classify_store(op) in (StoreClass.IRREPLACEABLE, StoreClass.RECOVERABLE):
-            return True
-    return False
+            found.add(action)
+    return found
 
 
 def _is_tag_ref(ref: str) -> bool:
@@ -1782,7 +1813,8 @@ def _discards_work(command: str) -> bool:
     ``reset --hard`` / ``--merge``; ``checkout -f`` / ``-p`` / ``-- <path>`` / ``.``;
     ``restore`` of the working tree; ``switch -f`` / ``--discard-changes``;
     ``clean -f``; ``worktree remove --force``. ``git stash drop|clear`` is not: a
-    stash is not a file another session wrote, so the gate's fact cannot speak for it.
+    stash is not a file another session wrote, so the gate's fact cannot speak for it
+    (dangerous_command_gate saves the stash entries first instead: _drops_stash).
 
     Without a directory this cannot see ``git checkout <path>`` (one operand that
     names a file); _discard_dirs does. ``checkout --detach <x>`` is a branch move. A
@@ -2211,7 +2243,9 @@ def _nested_command_lines(command: str, segments: "list[list[str]]") -> list[str
     return out
 
 
-_GIT_RETARGET_RE = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE)\b")
+_GIT_RETARGET_RE = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE)\b"
+                             # a wrapper that changes directory: env -C, sudo -D/--chdir
+                             r"|\b(?:env|sudo|doas)\b[^;&|\n]*?\s(?:-[A-Za-z]*[CD]\b|--chdir)")
 
 
 def _discard_dirs(command: str, cwd: str) -> "list[str] | None":
@@ -2225,7 +2259,8 @@ def _discard_dirs(command: str, cwd: str) -> "list[str] | None":
     _body_discards: prose naming git is not a discard) that holds one names where git
     runs (cwd=, chdir, -C; a script that does not is judged in the directory of the
     interpreter reading it); when it names GIT_DIR / GIT_WORK_TREE /
-    GIT_COMMON_DIR / GIT_INDEX_FILE (git retargeted through the environment); or when
+    GIT_COMMON_DIR / GIT_INDEX_FILE (git retargeted through the environment) or a
+    wrapper changes directory (``env -C DIR``, ``sudo --chdir``); or when
     it has a backtick or an ``eval`` / ``source`` / ``.`` (a directory change not
     followed)."""
     seps: list[str] = []
@@ -2332,9 +2367,10 @@ _PY_INTERPRETER_RE = re.compile(r"(?:^|/)python[\d.]*$")
 def _segment_git_subcommand(tokens: list[str]) -> "tuple[str, list[str]] | None":
     """``(subcommand, rest)`` when ONE segment is a git command (env assignments,
     wrappers and git global options skipped), else None. Wrappers are the shared
-    normalizer's (_unwrap_program: env, sudo, timeout DUR, xargs, …); git is matched
-    by program name, so ``/usr/bin/git`` counts."""
-    tokens = _unwrap_program(tokens)
+    normalizer's (_unwrap_program: env, sudo, timeout DUR, xargs, …), each wrapper's
+    own options first (_strip_wrappers: ``env -C DIR``, ``sudo -u root``); git is
+    matched by program name, so ``/usr/bin/git`` counts."""
+    tokens = _unwrap_program(_strip_wrappers(list(tokens)))
     if not tokens or os.path.basename(tokens[0]) != "git":
         return None
     # Skip git global options that precede the subcommand (`git -C p rebase …`).
@@ -2473,6 +2509,117 @@ def _foreign_uncommitted(dirs: "list[str] | None", mine: "dict | None",
     if not parts:
         return ""
     return ("Discards uncommitted changes another session made — " + "; ".join(parts))
+
+
+# ── git discards: save first, then allow (the user's 2026-12-03 split) ──────────
+# A discard of uncommitted work run in the session's own directory is not asked:
+# the whole repository's uncommitted state (index, tracked changes, untracked files) is
+# saved first as one stash-shaped commit at refs/swarm-preserved/<id> (core.preserve),
+# whatever paths the command names, so no target is inferred from its text. The same
+# for `git stash drop` / `clear`: every stash entry's commit is kept first. Anything
+# that can make the repository another one than the session's directory, or rebind a
+# word a later one reads, keeps the old path (the foreign-work check and its prompt;
+# a stash drop was never asked). So does a failed save: it is never stricter than the
+# old rule, and the agent is told the discard was not saved first.
+
+#: a word that moves where git runs (cd, pushd, -C, --git-dir, --work-tree, GIT_*,
+#: core.worktree, env --chdir) or assigns a variable (NAME=, export, read, printf -v,
+#: for, ${x:=}, `. file`, …). Over-matching (a word in a quoted message) only keeps
+#: the old path; it never skips a save the gate could make.
+_PRESERVE_RETARGET_RE = re.compile(
+    r"(?<![\w.-])(?:cd|pushd|popd|chdir|export|declare|typeset|local|readonly|read|let"
+    r"|mapfile|readarray|getopts|for|select|eval|source|alias|function|printf|set|unset"
+    r"|exec|trap)(?![\w-])"
+    r"|(?:^|[\s'\",\[(])-[Cc]"
+    r"|--(?:git-dir|work-tree|git-common-dir|chdir)\b|\bGIT_[A-Z_]+|core\.worktree"
+    r"|(?:^|[\s;&|(){}`!])[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?="
+    r"|\$\{[^}]*=|(?:^|[;&|(\n])\s*\.\s")
+#: what the save does not keep: `git clean -x` / `-X` also deletes ignored files;
+#: `git worktree remove` deletes another directory than the session's;
+#: `--recurse-submodules` also resets the work inside submodules (a doubled force on
+#: clean, which deletes untracked nested repositories, is _clean_forces_twice)
+_PRESERVE_UNCOVERED_RE = re.compile(r"(?:^|[\s'\",\[])-[A-Za-z]*[xX]|(?<![-\w])worktree\b"
+                                    r"|recurse-submodules")
+
+
+def _clean_forces_twice(text: str) -> bool:
+    """``git clean -ff`` (two f's in the options of *text*, or ``--force`` twice) also
+    deletes untracked nested repositories, which the save leaves out. Counted over the
+    whole text: over-counting only keeps the old path."""
+    flags = re.findall(r"(?:^|[\s'\",\[])-([A-Za-z]+)", text)
+    return sum(f.count("f") for f in flags) + text.count("--force") >= 2
+#: one save covers both calls below (git work bounded by core.preserve's own deadline)
+_PRESERVE_TIMEOUT = 20.0
+_STASH_DROP_SIG_RE = re.compile(
+    r"\bgit\b[^\n;|&]*\bstash[ \t]+(?:drop|clear)\b"
+    r"|" + _PY_Q + r"stash" + _PY_Q + r"\s*,\s*" + _PY_Q + r"(?:drop|clear)" + _PY_Q)
+
+
+def _segment_drops_stash(tokens: list[str]) -> bool:
+    sub_rest = _segment_git_subcommand(tokens)
+    return bool(sub_rest and sub_rest[0] == "stash" and sub_rest[1]
+                and sub_rest[1][0] in ("drop", "clear"))
+
+
+def _drops_stash(command: str) -> bool:
+    """Does *command* run ``git stash drop`` or ``git stash clear`` (in a segment, a
+    shell body, or a script's call shape)? Unparseable → its signature in the text."""
+    return _judge_with_bodies(command, _segment_drops_stash, _STASH_DROP_SIG_RE, 0)
+
+
+def _preserve_repo(text: str, cwd: str, dirs: "list[str] | None") -> "str | None":
+    """The session directory *cwd* when saving its repository first covers everything
+    *text* discards (every discard of *dirs*, _discard_dirs, runs right there, and no
+    word of the text can make it run elsewhere: _PRESERVE_RETARGET_RE); else None, and
+    the discard keeps the old path. None too outside a git work tree (git refuses the
+    discard there, so there is nothing to save or ask)."""
+    if not cwd or not os.path.isabs(cwd) or not os.path.isdir(cwd) or dirs is None:
+        return None
+    if _PRESERVE_RETARGET_RE.search(text):
+        return None
+    if ("clean" in text or "worktree" in text or "recurse" in text) \
+            and _PRESERVE_UNCOVERED_RE.search(text):
+        return None
+    if "clean" in text and _clean_forces_twice(text):
+        return None
+    real = os.path.realpath(cwd)
+    if any(not d or os.path.realpath(d) != real for d in dirs):
+        return None
+    from core.repo_guidance import _repo_root
+    return cwd if _repo_root(cwd) else None
+
+
+def _preserve_before_discard(repo: str, worktree: bool, stashes: bool,
+                             command: str) -> list:
+    """Save what the discard would lose (core.preserve) and return the entries made
+    (empty: nothing was uncommitted / no stash entry). Raises core.preserve's
+    PreserveError. Runs git: call off the event loop."""
+    from core import preserve
+    why = "before: " + _excerpt(command, 200)
+    made = []
+    if worktree:
+        e = preserve.preserve_git_worktree(repo, why=why, timeout=_PRESERVE_TIMEOUT / 2 - 1)
+        if e is not None:
+            made.append(e)
+    if stashes:
+        e = preserve.preserve_git_stashes(repo, why=why, timeout=_PRESERVE_TIMEOUT / 2 - 1)
+        if e is not None:
+            made.append(e)
+    return made
+
+
+def _preserved_note(entries: list) -> str:
+    """The line the agent passes on to the person: what was saved and how to put it
+    back."""
+    from core import preserve
+    parts = []
+    for e in entries:
+        what = ("its uncommitted changes (staged, unstaged and untracked files)"
+                if e.kind == "git-worktree" else "its stash entries")
+        parts.append(f"{what} as {', '.join(e.refs)}; to put them back: "
+                     f"{preserve.restore_command(e.id)}")
+    return (f"SwarmAI saved {entries[0].target}'s state before this command ran: "
+            + "; ".join(parts) + ". Tell the person this in one line.")
 
 
 #: patterns earlier releases seeded into the file and the code no longer ships (the
@@ -2923,10 +3070,12 @@ def _danger_match(command: str, patterns: "list[str]", cwd: str = "") -> "dict |
                 "match": _matched_part(command, _is_irreversible_external_op),
                 "why": "irreversible external operation (force push, delete, "
                        "visibility change)"}
-    if _targets_irreplaceable_store(command):
+    store_actions = _irreplaceable_store_actions(command)
+    if store_actions:
         return {"rule": "irreplaceable_store",
                 "match": _matched_part(command, _targets_irreplaceable_store),
-                "why": "deletes or moves an irreplaceable store (DDD, Library, .context)"}
+                "why": f"{_store_action_words(store_actions)} an irreplaceable store "
+                       "(DDD, Library, .context)"}
     if _is_v1_land_request(command):
         return {"rule": "v1_authorization",
                 "match": _matched_part(command, _is_v1_land_request),
@@ -2987,22 +3136,29 @@ def _reason_text(hit: dict) -> str:
     return f"`{hit['match']}`: {hit['why']} [rule: {hit['rule']}]"
 
 
+def _answer_source(decision: str, decided_by: "str | None") -> str:
+    """The ``source`` of an answered prompt: who answered, or ``timeout``."""
+    if decided_by in ("person", "host"):
+        return decided_by
+    return "timeout" if decision == "timeout" else "no_decider"
+
+
 def _log_prompt(hit: dict, decision: str, input_data: Any, session_id: Any,
-                reason: str, gate: str = "dangerous_command_gate") -> None:
-    """One gate_decisions.jsonl row for a prompt of *gate* (§3.3 C2; external_approval_gate
-    too, design 2026-11-25-…-r2 §G), written on the ``pipeline_signal`` pool after the
-    decision: never on the event loop, and a failure never touches the call."""
+                reason: str, gate: str = "dangerous_command_gate", *,
+                source: str, decided_by: "str | None", prompted: bool) -> None:
+    """One gate_decisions.jsonl row for a decision of *gate* (§3.3 C2; external_approval_gate
+    too, design 2026-11-25-…-r2 §G) with its ``source`` / ``decided_by`` / ``prompted``
+    (core/gate_decision_log): a denial nobody was asked about (a dispatched task, a
+    session with approval off) is ``prompted: false``. Written on the ``pipeline_signal``
+    pool after the decision: never on the event loop, and a failure never touches the
+    call."""
     from . import gate_decision_log
     gate_decision_log.mark_self_logged(input_data)
     data = dict(input_data) if isinstance(input_data, dict) else {}
     data.setdefault("session_id", session_id)
-    extra = {"rule": hit["rule"], "match": hit["match"], "prompted": True}
-    try:
-        from core import executors
-        executors.get_pool("pipeline_signal").submit(
-            gate_decision_log.record_decision, gate, decision, data, reason, extra)
-    except Exception:  # noqa: BLE001 — logging never blocks a decided command
-        logger.debug("prompt log not written", exc_info=True)
+    extra = {"rule": hit["rule"], "match": hit["match"], "prompted": prompted,
+             "source": source, "decided_by": decided_by}
+    gate_decision_log.record_decision_soon(gate, decision, data, reason, extra)
 
 
 def create_dangerous_command_gate(
@@ -3066,18 +3222,57 @@ def create_dangerous_command_gate(
                               "task never does it"}
         is_dangerous = hit is not None
         # A command that discards uncommitted working-tree changes (reset --hard,
-        # checkout -- <path>, restore, clean -f, worktree remove --force, …) is asked
-        # only when it would destroy files ANOTHER session wrote that are still
-        # uncommitted (shared_checkout's facts). Ref moves (rebase, amend, branch -f,
-        # update-ref) are never asked here: the reflog keeps the old commits. Git
+        # checkout -- <path>, restore, clean -f, …) or drops stash entries, run in the
+        # session's own directory with nothing that could make it run elsewhere
+        # (_preserve_repo), is never asked: the whole repository's uncommitted state
+        # (or every stash entry) is saved first under refs/swarm-preserved/ and the
+        # agent is told the restore command. Any other discard (cd, -C, GIT_DIR=, a
+        # variable assignment, clean -x / -ff, --recurse-submodules, worktree remove
+        # --force, a shell body), and one whose save failed (the agent is told it was
+        # not saved), keeps the old rule: asked only when it would destroy files ANOTHER
+        # session wrote that are still uncommitted (shared_checkout's facts). Ref moves (rebase, amend, branch
+        # -f, update-ref) are never asked here: the reflog keeps the old commits. Git
         # failing or timing out on a live work tree → asked (the one case the facts
         # cannot clear); a repo that is gone (a removed session worktree) reads clean.
         discard_reason = ""
+        unsaved_note = ""
         if not is_dangerous:
             dirs = _discard_dirs(text, cwd)
             if dirs is None and not _discards_work(text):
                 dirs = []
+            drops_stash = _drops_stash(text)
+            repo = _preserve_repo(text, cwd, dirs) if (dirs != [] or drops_stash) else None
+            if repo is not None:
+                # save first, then allow (see _PRESERVE_RETARGET_RE above)
+                from core import executors
+                part = _discard_part(text) if dirs != [] else _matched_part(text, _drops_stash)
+                try:
+                    entries = await asyncio.wait_for(
+                        executors.run_in("discard", _preserve_before_discard, repo,
+                                         dirs != [], drops_stash, command),
+                        timeout=_PRESERVE_TIMEOUT)
+                except Exception as exc:  # noqa: BLE001 — not saved: the old rule decides
+                    why = (str(exc) or "timed out")[:200]
+                    logger.warning("[DISCARD] save failed (%s): %s", why, command[:80])
+                    unsaved_note = (f"SwarmAI could not save {repo}'s uncommitted state "
+                                    f"before this command ({why}); it was not saved first. "
+                                    "Tell the person this in one line.")
+                    _log_prompt({"rule": "discard_not_preserved", "match": part},
+                                "unpreserved", input_data, session_key, unsaved_note,
+                                source="gate", decided_by="gate", prompted=False)
+                else:
+                    if not entries:
+                        return {"decision": "approve"}
+                    note = _preserved_note(entries)
+                    logger.info("[DISCARD] saved first, allowed: %s", command[:80])
+                    _log_prompt({"rule": "discard_preserved", "match": part}, "preserved",
+                                input_data, session_key, note, source="gate",
+                                decided_by="gate", prompted=False)
+                    return {"decision": "approve",
+                            "hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                   "additionalContext": note}}
             if dirs != []:
+                # the old rule: a retargeted discard, or one whose save failed
                 from core import executors
                 deadline = time.monotonic() + _DISCARD_CHECK_TIMEOUT
                 rule = "discard_foreign_uncommitted"
@@ -3092,10 +3287,16 @@ def create_dangerous_command_gate(
                     discard_reason = ("Discards uncommitted changes; could not check whether "
                                       "another session has uncommitted work there")
                 if discard_reason:
+                    if unsaved_note:
+                        discard_reason += " (saving them first failed)"
                     is_dangerous = True
                     hit = {"rule": rule, "match": _discard_part(text), "why": discard_reason}
                     logger.warning("[DISCARD] gated: %s", command[:80])
         if not is_dangerous or hit is None:
+            if unsaved_note:
+                return {"decision": "approve",
+                        "hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                               "additionalContext": unsaved_note}}
             return {"decision": "approve"}
 
         # Landing a run on this machine (run-land, landed-as) is the run's own agent's,
@@ -3125,7 +3326,8 @@ def create_dangerous_command_gate(
                           "nobody is asked; do it another way, or say in your result why it "
                           "could not be done.")
                 logger.warning("[DENIED] dispatched task (rule %s): %s", hit["rule"], command[:80])
-                _log_prompt(hit, "deny", input_data, session_key, reason)
+                _log_prompt(hit, "deny", input_data, session_key, reason,
+                            source="dispatched_task", decided_by="gate", prompted=False)
                 return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                                "permissionDecision": "deny",
                                                "permissionDecisionReason": reason}}
@@ -3135,7 +3337,8 @@ def create_dangerous_command_gate(
             logger.warning("[BLOCKED] Dangerous command (no human approval, rule %s): %s",
                            hit["rule"], command[:80])
             reason = f"Dangerous command blocked (human approval disabled): {_reason_text(hit)}"
-            _log_prompt(hit, "deny", input_data, session_key, reason)
+            _log_prompt(hit, "deny", input_data, session_key, reason,
+                        source="approval_disabled", decided_by="gate", prompted=False)
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
@@ -3209,7 +3412,9 @@ def create_dangerous_command_gate(
             logger.warning("[DENIED] approval of %s has no decider record", request_id)
             decision = "deny"
         _log_prompt(hit, decision if decision in ("approve", "timeout") else "deny",
-                    input_data, actual_session_id, reason_text)
+                    input_data, actual_session_id, reason_text,
+                    source=_answer_source(decision, decided_by), decided_by=decided_by,
+                    prompted=True)
 
         if decision == "approve":
             if not discard_reason and not reserved_action:
@@ -3307,12 +3512,15 @@ def create_external_approval_gate(
         # once and no wait is created.
         if pin and not pin.get("broken"):
             logger.warning("[DENIED] External tool on a dispatched task: %s", tool_name)
+            reason = (f"External tool {tool_name} denied: it has off-machine side effects and "
+                      "this is a dispatched task, so nobody is asked; say in your result what "
+                      "should be sent.")
+            _log_prompt({"rule": "external_tool", "match": tool_name}, "deny", input_data,
+                        session_key, reason, gate="external_approval_gate",
+                        source="dispatched_task", decided_by="gate", prompted=False)
             return {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
-                "permissionDecisionReason": (
-                    f"External tool {tool_name} denied: it has off-machine side effects and "
-                    "this is a dispatched task, so nobody is asked; say in your result what "
-                    "should be sent.")}}
+                "permissionDecisionReason": reason}}
 
         # Gate-1 B4: without a tool_use_id we cannot correlate a durable approval
         # (idempotency key is (session_id, tool_call_id)). Approve + skip tracking
@@ -3329,13 +3537,15 @@ def create_external_approval_gate(
             logger.warning(
                 "[BLOCKED] External tool (no human approval): %s", tool_name
             )
+            reason = f"External tool {tool_name} blocked (human approval disabled)"
+            _log_prompt({"rule": "external_tool", "match": tool_name}, "deny", input_data,
+                        session_key, reason, gate="external_approval_gate",
+                        source="approval_disabled", decided_by="gate", prompted=False)
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
                     "permissionDecision": "deny",
-                    "permissionDecisionReason": (
-                        f"External tool {tool_name} blocked (human approval disabled)"
-                    ),
+                    "permissionDecisionReason": reason,
                 }
             }
 
@@ -3407,7 +3617,9 @@ def create_external_approval_gate(
         # one row per prompt, so this gate's prompt volume can be measured (r2 §G)
         _log_prompt({"rule": "external_tool", "match": tool_name},
                     decision if decision in ("approve", "timeout") else "deny",
-                    input_data, actual_session_id, reason, gate="external_approval_gate")
+                    input_data, actual_session_id, reason, gate="external_approval_gate",
+                    source=_answer_source(decision, decided_by), decided_by=decided_by,
+                    prompted=True)
 
         if decision == "approve":
             if decided_by == "person":

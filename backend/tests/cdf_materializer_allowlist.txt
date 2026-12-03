@@ -61,6 +61,15 @@ core/knowledge_graph.py:save_graph  # exempt: .knowledge-graph.yaml (derived rel
 core/library_health.py:_archive_move  # exempt: moves raw logs (DailyActivity/JobResults, not governed corpus files) into Knowledge/Archives/
 core/library_health.py:write_report_atomic  # exempt: Knowledge/.library-health.json report
 core/memory_injection.py:select_context_file  # writes only injection_selection in ingestion.db; source MEMORY/EVOLUTION files are read-only
+core/preserve.py:_commit_entry  # exempt: moves a finished entry directory into the preserve store (<data dir>/preserved)
+core/preserve.py:_remove_entry  # exempt: prunes one preserve-store entry and its refs/swarm-preserved ref
+core/preserve.py:_restore_file  # exempt: the person's restore of a file a file tool overwrote, byte for byte, after saving its current content
+core/preserve.py:_restore_git_worktree  # exempt: restore of the files a git discard removed, only where the discard left HEAD's version or nothing (--force saves first)
+core/preserve.py:_write_manifest  # exempt: manifest.json of a preserve-store entry
+core/preserve.py:_write_snapshot  # exempt: writes one saved file back during a git restore
+core/preserve.py:preserve_file  # exempt: copies a file into the preserve store; never writes the file it saves
+core/preserve.py:preserve_git_worktree  # exempt: temporary index files beside the repository's index, removed after the save; never the work tree
+core/preserve.py:prune  # exempt: removes old preserve-store entries
 core/product_registry.py:ProductRegistry._atomic_write_json  # exempt: product registry JSON
 core/product_registry.py:ProductRegistry._mutate  # exempt: product registry lock
 core/projection_layer.py:ProjectionLayer._cleanup_stale_entries  # exempt: projected skill copies under .claude/skills/

@@ -7,17 +7,22 @@ working tree (reset --hard/--merge, checkout -f / -- <path>, restore, switch
 --discard-changes, clean -f, worktree remove --force) is not. The gate asks only when
 such a discard runs in a repo where ANOTHER session wrote files that git still reports
 as uncommitted (shared_checkout.sibling_uncommitted, the file tracker's facts).
+That rule now applies only to a discard that may run elsewhere than the session's
+directory (cd, -C, GIT_DIR=, a variable assignment, a shell body, clean -x, worktree
+remove): a discard run right in the session's directory is saved first (the whole
+repository, refs/swarm-preserved/) and allowed (tests/test_discard_preserve.py), so
+the shapes below are checked through a ``cd`` too.
 
 Methodology: real git repos under tmp_path (main checkout + a linked worktree), a fake
 session router holding hook contexts with ``_files_written``, the real gate. The
-approval wait is faked to "deny", so an ask shows up as a deny result and an approve
-as ``{"decision": "approve"}``.
+approval wait is faked to "deny", so an ask shows up as a deny result.
 
 Invariants:
   - the commands that prompted on 2026-10-24/25 (commit + rebase + ff-merge in a
     linked worktree, reset --hard in it) approve while a sibling has uncommitted
     edits in the main checkout;
-  - a discard where the sibling's uncommitted files are → ask;
+  - a discard where the sibling's uncommitted files are → saved first in the session's
+    directory, asked when it is reached through cd / -C;
   - this session's own uncommitted files, a sibling's committed files, no sibling → approve;
   - a discard whose directory cannot be followed → judged against every repo a
     sibling wrote in; git failing → ask.
@@ -104,7 +109,11 @@ async def _run(ctx, command, cwd):
 
 
 def _asked(result) -> bool:
-    return result != {"decision": "approve"}
+    return (result.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
+
+
+def _saved(repo) -> bool:
+    return bool(_g(repo, "for-each-ref", "refs/swarm-preserved/").strip())
 
 
 def _sibling_dirty(router, path, text="edited\n"):
@@ -161,19 +170,35 @@ async def test_a_ref_move_or_non_discard_in_main_is_not_asked(repos, router, cmd
     "git restore --staged --worktree a.py",
     "git switch --discard-changes main",
     "echo hi && git reset --hard",
-    "bash <<'EOF'\ngit reset --hard\nEOF",
 ])
-async def test_a_discard_over_a_siblings_uncommitted_file_is_asked(repos, router, cmd):
+async def test_a_discard_over_a_siblings_uncommitted_file_is_saved_or_asked(repos, router,
+                                                                          tmp_path, cmd):
     me = router(ME)
     _sibling_dirty(router, repos.main / "a.py")
-    assert _asked(await _run(me, cmd, repos.main))
+    # reached through cd: the old rule, asked
+    assert _asked(await _run(me, f"cd {repos.main} && {cmd}", tmp_path))
+    assert not _saved(repos.main)
+    # in the session's directory: saved first, not asked
+    assert not _asked(await _run(me, cmd, repos.main))
+    assert _saved(repos.main)
 
 
 @pytest.mark.asyncio
-async def test_clean_over_a_siblings_new_untracked_file_is_asked(repos, router):
+async def test_a_discard_in_a_shell_body_is_asked(repos, router):
+    me = router(ME)
+    _sibling_dirty(router, repos.main / "a.py")
+    assert _asked(await _run(me, "bash <<'EOF'\ngit reset --hard\nEOF", repos.main))
+    assert not _saved(repos.main)
+
+
+@pytest.mark.asyncio
+async def test_clean_over_a_siblings_new_untracked_file_is_saved_or_asked(repos, router,
+                                                                         tmp_path):
     me = router(ME)
     _sibling_dirty(router, repos.main / "new.py")
-    assert _asked(await _run(me, "git clean -fd", repos.main))
+    assert _asked(await _run(me, f"git -C {repos.main} clean -fd", tmp_path))
+    assert not _asked(await _run(me, "git clean -fd", repos.main))
+    assert _saved(repos.main)
 
 
 @pytest.mark.asyncio
@@ -224,6 +249,7 @@ async def test_a_solo_session_is_not_asked(repos, router):
     "cd $X && git reset --hard",
     'eval "cd $X" && git reset --hard',
     "GIT_DIR=/elsewhere/.git git reset --hard",
+    "env -C /elsewhere git reset --hard",
     "git --git-dir=/elsewhere/.git reset --hard",
     'git reset --hard "unbalanced',
 ])
@@ -240,7 +266,7 @@ async def test_git_failing_is_asked(repos, router, monkeypatch):
     me = router(ME)
     _sibling_dirty(router, repos.main / "a.py")
     monkeypatch.setattr(sc, "_git_status", lambda root, rels: None)
-    assert _asked(await _run(me, "git reset --hard", repos.main))
+    assert _asked(await _run(me, f"git -C {repos.main} reset --hard", repos.main))
     # the inject-only note treats the same failure as "nothing to say"
     assert sc.sibling_uncommitted(str(repos.main), me) == []
 
@@ -254,16 +280,28 @@ async def test_git_failing_is_asked(repos, router, monkeypatch):
     "sh -c 'git reset --hard'",
     "bash -lc 'cd . && git checkout -- a.py'",
     "eval 'git reset --hard'",
+])
+async def test_review_round1_discard_shapes_are_asked(repos, router, cmd):
+    me = router(ME)
+    _sibling_dirty(router, repos.main / "a.py")
+    assert _asked(await _run(me, cmd, repos.main))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cmd", [
     "timeout 30 git reset --hard",
     "/usr/bin/git reset --hard",
     "git switch -fq main",
     "git checkout '*.py'",
     "git checkout ':(top)a.py'",
 ])
-async def test_review_round1_discard_shapes_are_asked(repos, router, cmd):
+async def test_review_round1_discard_shapes_are_saved_first(repos, router, tmp_path, cmd):
+    """Still seen as discards: saved in the session's directory, asked through cd."""
     me = router(ME)
     _sibling_dirty(router, repos.main / "a.py")
-    assert _asked(await _run(me, cmd, repos.main))
+    assert _asked(await _run(me, f"cd {repos.main} && {cmd}", tmp_path))
+    assert not _asked(await _run(me, cmd, repos.main))
+    assert _saved(repos.main)
 
 
 @pytest.mark.asyncio
@@ -290,7 +328,7 @@ async def test_a_discard_approval_is_not_reused(repos, router):
     pm.pop_decided_by = lambda request_id: "person"  # type: ignore[method-assign]  # the person decided
     gate = create_dangerous_command_gate(me, ME, pm, enable_human_approval=True)
     call = {"tool_name": "Bash", "cwd": str(repos.main),
-            "tool_input": {"command": "git reset --hard"}}
+            "tool_input": {"command": f"git -C {repos.main} reset --hard"}}
     assert await gate(call, "tu-1", None) == {"decision": "approve"}
     assert _asked(await gate(call, "tu-2", None))
 
@@ -308,7 +346,7 @@ async def test_the_discard_check_runs_on_its_own_pool(repos, router, monkeypatch
     monkeypatch.setattr(executors, "run_in", _spy)
     me = router(ME)
     _sibling_dirty(router, repos.main / "a.py")
-    assert _asked(await _run(me, "git reset --hard", repos.main))
+    assert _asked(await _run(me, f"git -C {repos.main} reset --hard", repos.main))
     assert "discard" in seen and "gate" not in seen
 
 

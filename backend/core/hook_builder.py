@@ -665,6 +665,17 @@ async def build_hooks(
                       matcher="Edit|Write|MultiEdit|NotebookEdit")
     logger.debug("Governance file gate attached (stages protected context-file writes)")
 
+    # ── PreToolUse: save before an overwrite (the file tools) ──
+    # A Write/Edit/MultiEdit/NotebookEdit over an EXISTING file under the workspace's
+    # Projects/, Knowledge/Library/ or .context/ has the file copied first
+    # (core.preserve), then goes ahead; the agent gets the restore command. Never
+    # blocks (a failed save is logged and said). Governance files stay
+    # governance_file_gate's. Its own matcher string → solo, bounded by itself.
+    from core.overwrite_preserve_hook import MATCHER as _OP_MATCHER, \
+        create_overwrite_preserve_hook
+    registry.register("PreToolUse", create_overwrite_preserve_hook(),
+                      "overwrite_preserve_hook", matcher=_OP_MATCHER)
+
     # ── PreToolUse: worktree write gate (pipeline-run-worktree §6.1) ──
     # Its own matcher string → its own group: never in the 4-hour Bash chain, solo →
     # bare-registered, so it bounds itself (_GATE_TIMEOUT) and fails open. No-op while

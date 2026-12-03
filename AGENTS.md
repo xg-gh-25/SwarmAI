@@ -233,12 +233,22 @@ implementations in `security_hooks.py`). By category:
    `PermissionManager` (`permission_manager.py`): an SSE approval dialog, approvals tracked
    per session by command hash, pending requests persisted to
    `~/.swarm-ai/pending_approvals.json`, 4h answer timeout. Besides its pattern list,
-   `dangerous_command_gate` asks before a git command that discards uncommitted changes
-   (`reset --hard`, `checkout --`, `restore`, `clean -f`, `worktree remove --force`) only when
-   another live session wrote files there that are still uncommitted
-   (`shared_checkout.sibling_uncommitted`; a repo that no longer exists holds nothing);
-   ref moves (rebase, amend, `branch -f`, `checkout --detach`) are never asked — the
-   reflog keeps the commits (design §3.8 r17). A path the command itself pins in a
+   `dangerous_command_gate` lets a git command that discards uncommitted changes
+   (`reset --hard`, `checkout --`, `restore`, `clean -f`) or drops stash entries (`stash
+   drop` / `clear`) through without asking when it runs in the session's own directory, after
+   saving the whole repository's uncommitted state (or every stash entry) under
+   `refs/swarm-preserved/<id>` (`core/preserve.py`; restore with `py -m core.preserve restore
+   <id>`). A discard that may run elsewhere (`cd`, `pushd`, `-C`, `env -C`, `--git-dir`,
+   `--work-tree`, `GIT_DIR=`, `GIT_WORK_TREE=`, any variable assignment), one the save does
+   not cover (`clean -x` / `-ff`, `--recurse-submodules`, `worktree remove --force`, a shell
+   body), and one whose save failed (logged `unpreserved`, and the agent is told) keep the
+   old rule: asked only when another live session wrote files there that are still
+   uncommitted (`shared_checkout.sibling_uncommitted`; a repo that no longer exists holds
+   nothing). Ref moves (rebase, amend, `branch -f`, `checkout --detach`) are never asked —
+   the reflog keeps the commits (design §3.8 r17). Bash `rm`/`cp`/`mv`/`tee`/`dd`/
+   `truncate`/`shred`/`find -delete` of a store keep their prompt (`irreplaceable_store`,
+   whose reason says delete, overwrite or move). Every `gate_decisions.jsonl` row carries
+   `source` / `decided_by` / `prompted` (`scripts/gate_decisions_report.py` counts them). A path the command itself pins in a
    variable (`W=/abs; git -C $W …`, `S=/tmp/x; rm -rf "$S"`) is judged as written out
    (design `docs/design/2026-11-25-approval-prompt-false-positives-r2.md`). `ask_question_gate` blocks for
    AskUserQuestion answers; a person's pick (not the channel gateway's unattended one) on a
@@ -252,7 +262,11 @@ implementations in `security_hooks.py`). By category:
    adoptable there; the `backend/context` templates of any other checkout are source and,
    with the pipeline cards, get a reminder; Bash is not parsed, a Bash write is a known
    limit: git and review diffs are the fallback for the repo files, none for the
-   untracked workspace `.context` files), the `commit_gate` group (Bash, registered before
+   untracked workspace `.context` files), `overwrite_preserve_hook` (the same file tools:
+   an overwrite of an existing file under the workspace's `Projects/`, `Knowledge/Library/`
+   or `.context/` that the governance gate does not stage is copied first by
+   `core/preserve.py` and then goes ahead, with the restore command for the person; a
+   failed save never blocks, it is said and logged), the `commit_gate` group (Bash, registered before
    `dangerous_command_gate`, members in order): `run_amend_gate` (in this session's active run,
    denies `git commit --amend` and points at the run's own landing (`pipeline-v1 land --message`) instead of letting
    `dangerous_command_gate` park the run on an approval prompt), `active_run_commit_gate` (the run's own logged

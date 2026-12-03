@@ -160,6 +160,9 @@ _POOL_SPECS: dict[str, int] = {
     "aws_account": 2,  # core/aws_account: credential resolution for every child process's
                       # `swarmai` profile (ada up to a minute, STS). One lock serializes it,
                       # so it must not hold 'spawn' workers a cold session's preflight needs.
+    "preserve": 2,    # core/overwrite_preserve_hook: the copy of a governed workspace
+                      # file before a file tool overwrites it (up to 50 MB). Apart so a
+                      # large copy never holds a worker another gate's judgment waits on.
     "discard": 2,     # dangerous_command_gate's discard check: fresh `git status` over
                       # the repos other sessions wrote in (seconds when there are several).
                       # Only discard commands use it, so it never holds a 'gate' worker

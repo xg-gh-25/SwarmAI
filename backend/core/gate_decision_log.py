@@ -8,10 +8,27 @@ tool, the FULL command (capped at 4000 chars, not the 80 the old
 ``[BLOCKED]`` log lines kept) and the reason, so a later audit can count each
 gate's denials and judge false positives from the real input.
 
+Every row says who decided (``decided_by``) and where the decision came from
+(``source``), and whether anyone was asked (``prompted``):
+
+- ``person`` / ``host`` -- a person, or the agent that dispatched the run, answered a
+  prompt (``prompted: true``); ``timeout`` -- nobody answered (``decided_by: null``);
+  ``no_decider`` -- an approval arrived with no record of who gave it, so it counts as
+  a denial.
+- ``dispatched_task`` -- a dispatched task's call that only a person could approve,
+  denied at once: nobody is asked there (``prompted: false``).
+- ``approval_disabled`` -- a session whose human approval is off, denied at once
+  (``prompted: false``).
+- ``gate`` -- the gate decided by itself: a deny (``decided_by: "gate"``), a call let
+  through after its target was saved (``decision: "preserved"``), or a save that failed
+  (``decision: "unpreserved"``). A gate's ``ask`` handed to the CLI's own prompt has
+  ``decided_by: null``.
+
 Key public symbols:
 
 - ``with_decision_log(name, hook)`` -- wrap a hook; the result is unchanged.
 - ``record_decision(...)``          -- append one line (never raises).
+- ``record_decision_soon(...)``     -- the same, on a worker thread (never on the loop).
 - ``mark_self_logged(input_data)`` -- a gate wrote its own row; the wrapper skips it.
 - ``record_force_bypass(...)``      -- append one line for an operator FORCE use.
 - ``log_path()``                    -- the jsonl path (``SWARM_GATE_LOG`` overrides).
@@ -117,6 +134,18 @@ def record_decision(
 _self_logged: set[int] = set()
 
 
+def record_decision_soon(gate: str, disposition: str, input_data: Any, reason: str = "",
+                         extra: "dict | None" = None) -> None:
+    """``record_decision`` on the ``pipeline_signal`` pool: an async hook calls this, so
+    the file write never runs on the event loop; a failure never touches the call."""
+    try:
+        from core import executors
+        executors.get_pool("pipeline_signal").submit(
+            record_decision, gate, disposition, input_data, reason, extra)
+    except Exception:  # noqa: BLE001 — logging never blocks a decided call
+        logger.debug("gate decision not logged", exc_info=True)
+
+
 def mark_self_logged(input_data: Any) -> None:
     """A gate recorded this call itself; ``with_decision_log`` skips it."""
     with _ids_lock:
@@ -149,7 +178,10 @@ def with_decision_log(name: str, hook: HookFn) -> HookFn:
             try:
                 disposition = from_sdk(result).disposition
                 if disposition >= Disposition.HITL:
-                    record_decision(name, disposition.name.lower(), input_data, _reason(result))
+                    deny = disposition >= Disposition.DENY
+                    record_decision(name, disposition.name.lower(), input_data, _reason(result),
+                                    {"source": "gate", "decided_by": "gate" if deny else None,
+                                     "prompted": not deny})
             except Exception:
                 logger.debug("gate decision classification failed", exc_info=True)
         return result
