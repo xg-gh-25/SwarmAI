@@ -5,7 +5,8 @@
  * Questions: is a user row whose metadata says origin wake shown as one system line
  * naming the runs (not a bubble with the marker text); does every run having come back
  * say so; is a message the person typed a bubble even when it starts with the marker
- * text, and is a wake from before the metadata left as it was.
+ * text, and is a wake from before the metadata left as it was; does a wake about a silent
+ * Hive say that instead of "changed".
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -41,6 +42,16 @@ describe('a wake row', () => {
     expect(line.textContent).toContain('「A」');
     expect(line.textContent).toContain('「B」');
     expect(line.textContent).toContain('changed');
+  });
+
+  it('a wake because the Hive is silent says so, not that the run changed', () => {
+    render(<MessageBubble message={user(MARKER, { origin: 'wake',
+      wake: { kind: 'hive_silent', dispatches: [{ id: 'so_1', title: 'A', stage: 'running' }] } })} />);
+    const line = screen.getByTestId('wake-line');
+    expect(line.textContent).toContain('「A」');
+    expect(line.textContent).toContain('not answering');
+    expect(line.textContent).not.toContain('changed');
+    expect(line.getAttribute('data-kind')).toBe('hive_silent');
   });
 
   it("a person's message with the marker text stays a bubble", () => {

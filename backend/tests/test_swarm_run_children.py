@@ -237,12 +237,14 @@ def _schild(returns="commits", **kw):
 
 def test_the_person_is_not_offered_taking_or_correcting_a_child_and_the_lead_run_is(leads, env):
     rows, _ = env
-    rows[SDID] = _schild()
-    d = st.derive(_schild(), K(True))
+    # a child that brought commits back (one that brought none has nothing to land:
+    # stopped · nothing_to_land, core/swarm_out_settle)
+    rows[SDID] = _with_bundle(_schild())
+    d = st.derive(_with_bundle(_schild()), K(True))
     assert d["stage"] == "awaiting" and A(d) == ["open_session", "discard"]
     assert [a["key"] + (":" + a["variant"] if a.get("variant") else "") for a in d["lead_actions"]] == \
         ["accept:child", "rerun", "open_session", "discard"]
-    row = {**_schild(), **d}
+    row = {**_with_bundle(_schild()), **d}
     person, lead = act.actor("person", None, ""), act.actor("agent", LEAD, "w")
     assert "lead run takes or corrects it" in act.row_blocker(person, "accept", row, ENDED)
     assert "lead run takes or corrects it" in act.row_blocker(person, "rerun", row)

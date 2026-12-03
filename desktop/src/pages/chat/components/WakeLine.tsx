@@ -53,9 +53,12 @@ export function WakeLine({ message, wake }: { message: Message; wake: WakeInfo }
   const names = titles.length ? titles.map((x) => `「${x}」`).join(tf(t, 'sessionRuns.wakeSep', '、')) : null;
   // every run came back (awaiting): it finished, Swarm reviews, lands and judges it
   const back = wake.dispatches.length > 0 && wake.dispatches.every((d) => d.stage === 'awaiting');
+  // woken because the runs' Hive stopped answering, not because they changed
+  const silent = wake.kind === 'hive_silent';
   const text = !names ? tf(t, 'sessionRuns.wakeNone', 'A run this session dispatched needs Swarm · Swarm takes over')
-    : back ? tf(t, 'sessionRuns.wakeDone', '{{names}} came back · Swarm takes over: review the diff → land → judge', { names })
-      : tf(t, 'sessionRuns.wakeChanged', '{{names}} changed · Swarm takes over', { names });
+    : silent ? tf(t, 'sessionRuns.wakeSilent', "{{names}}: its Hive is not answering · Swarm checks why", { names })
+      : back ? tf(t, 'sessionRuns.wakeDone', '{{names}} came back · Swarm takes over: review the diff → land → judge', { names })
+        : tf(t, 'sessionRuns.wakeChanged', '{{names}} changed · Swarm takes over', { names });
   return (
     <div className="flex items-center gap-3 py-2 px-4 select-none" role="note" data-testid="wake-line"
       data-kind={wake.kind} title={textOf(message)}>

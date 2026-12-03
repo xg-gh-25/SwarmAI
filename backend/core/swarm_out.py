@@ -2946,6 +2946,13 @@ async def _compute_runs() -> dict[str, Any]:
     except Exception as e:                          # never breaks the list
         logger.warning("swarm_out: settling failed (%s)", type(e).__name__)
         errors.append("could not read the runs' acceptance")
+    # since when each open run's Hive has not answered, as this Host first read it
+    # (core/swarm_out_silence): kept across restarts; a run silent long enough needs its owner
+    from core import swarm_out_silence
+    try:
+        await asyncio.to_thread(swarm_out_silence.stamp, rows)
+    except Exception as e:                          # never breaks the list
+        logger.warning("swarm_out: recording silent Hives failed (%s)", type(e).__name__)
     # whether the person has anything to do on each run (design
     # 2026-11-02-hive-run-decision-record §1): one rule for the panel's "waiting for you"
     from core import swarm_out_record

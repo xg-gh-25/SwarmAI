@@ -537,7 +537,9 @@ def actionable(row: dict, asks: list[dict]) -> bool:
     """The agent that answers for the run has something to do on it now: a result to
     review, land or judge, a stopped or expiring run, a wait it answers
     (``swarm_out_wait_card.agent_answers``), a revert to carry out, an accepted run held
-    back only by files. An open ask (the person's) and a settled or running run are not."""
+    back only by files, a run whose Hive has not answered for SILENT_AFTER_S
+    (core/swarm_out_silence: the agent diagnoses it). An open ask (the person's), a
+    settled run and a running run are not."""
     if (row.get("settle") or {}).get("settled"):
         return False
     a = (row.get("funnel") or {}).get("ask")
@@ -545,6 +547,9 @@ def actionable(row: dict, asks: list[dict]) -> bool:
         return True
     if isinstance(a, dict) and a.get("state") == "open":
         return False
+    from core import swarm_out_silence
+    if swarm_out_silence.is_silent(row):
+        return True
     if row.get("stage") in ("awaiting", "stopped") or row.get("cleanup_soon"):
         return True
     if row.get("stage") == "needs_answer":

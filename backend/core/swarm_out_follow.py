@@ -12,7 +12,10 @@ settled):
   probe is not news.
 - ``digest(session)``: the block put before the next message of the session that
   dispatched the runs, listing those that changed since that session last saw them.
-  It reads the background snapshot only (no probe), and only Host fields. A listed run
+  It reads the background snapshot only (no probe), and only Host fields. A run read as
+  ``unknown`` is left out until its Hive answers, or until it has not answered for
+  ``swarm_out_silence.SILENT_AFTER_S`` (then it is listed once, with how long and the
+  ``diagnose`` command: its fingerprint gains ``silent`` then). A listed run
   that belongs to a plan is followed by the plan's one line (``plan <title>: W6 ready;
   W8 waits for W6``), which adds nothing to what the session has seen.
 
@@ -93,11 +96,18 @@ def fingerprint(row: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
     reason = row.get("state_reason")
     if row.get("state") == "running" and reason not in _RUNNING_REASONS:
         reason = "activity"
-    return {"state": row.get("state"), "reason": reason, "stage": row.get("stage"), "why": row.get("why"),
-            "result": row.get("result_status"), "ended": res.get("ended"), "ended_at": res.get("ended_at"),
-            "why_not": sorted(settle.get("why_not") or []),
-            "waits": [list(w) for w in _waits(row, data)],
-            "settled": (settled or {}).get("outcome") if settled else None}
+    fp = {"state": row.get("state"), "reason": reason, "stage": row.get("stage"), "why": row.get("why"),
+          "result": row.get("result_status"), "ended": res.get("ended"), "ended_at": res.get("ended_at"),
+          "why_not": sorted(settle.get("why_not") or []),
+          "waits": [list(w) for w in _waits(row, data)],
+          "settled": (settled or {}).get("outcome") if settled else None}
+    from core import swarm_out_silence
+    if swarm_out_silence.is_silent(row):
+        # its Hive has not answered for SILENT_AFTER_S: a change once, when the threshold is
+        # crossed (core/swarm_out_silence). Only then is the key there, so the fingerprint
+        # of every other run stays what it was and no seen record goes stale with it
+        fp["silent"] = True
+    return fp
 
 
 def _hash(fp: dict[str, Any]) -> str:
@@ -343,7 +353,7 @@ def digest(session: Optional[str]) -> tuple[Optional[str], dict[str, str]]:
     answers for whose fingerprint changed since it last saw them, from the background
     snapshot. (None, {}) when there is nothing to say. The caller marks the
     fingerprints seen once the block is delivered (``mark_seen``)."""
-    from core import swarm_out
+    from core import swarm_out, swarm_out_silence
     if not session:
         return None, {}
     data = swarm_out.snapshot()
@@ -355,8 +365,11 @@ def digest(session: Optional[str]) -> tuple[Optional[str], dict[str, str]]:
     for r in data.get("runs") or []:                 # newest dispatch first
         if not isinstance(r, dict) or swarm_run.owner_of(r) != session:
             continue
-        if r.get("state") == "unknown" and r.get("state_reason") != "no_session_id":
-            continue          # one slow probe is not news; told once the Hive answers (not marked)
+        silent = swarm_out_silence.is_silent(r)
+        if r.get("state") == "unknown" and r.get("state_reason") != "no_session_id" and not silent:
+            # one slow probe is not news; told once the Hive answers, or once it has been
+            # silent for SILENT_AFTER_S (core/swarm_out_silence) (not marked)
+            continue
         h = _hash(fingerprint(r, data))
         if seen.get(r.get("dispatch_id")) == h:
             continue
@@ -372,6 +385,9 @@ def digest(session: Optional[str]) -> tuple[Optional[str], dict[str, str]]:
             bits.append(f"result {s.get('ended') or 'in'}")
         if s.get("waiting_on") and s.get("waiting_since"):
             bits.append(f"waiting on {s['waiting_on']} since {s['waiting_since']}")
+        if silent:
+            bits.append(f"its Hive has not answered for {swarm_out_silence.minutes(r)} minutes: "
+                        f"run `swarm_out diagnose {s['dispatch_id']}` first")
         if _NEXT.get(str(r.get("why") or "")):
             bits.append(_NEXT[str(r.get("why"))])
         waits = [f"{w['kind']} {w['phase']}"

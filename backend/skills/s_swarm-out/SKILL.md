@@ -335,11 +335,19 @@ numbered text options ("reply with a number"). Only this question.
    the Host brings the run back to you. Two ways, both without you waiting:
    - **A wake.** After each refresh of the runs (about once a minute), when a run needs
      you (a result to review, land or judge, a wait that is yours, a stopped or expiring
-     run, a revert the person asked for) and this session is idle, the Host sends it one
-     system message starting `[Swarm Out auto-continue]`, with the runs listed above it.
-     One change wakes the session once. A run that still needs you and has not changed is
-     woken again after three hours, at most three times; after that it becomes one Needs
-     You item. A session busy with the person is not woken until it is idle.
+     run, a revert the person asked for, or a run whose Hive has not answered for fifteen
+     minutes) and this session is idle, the Host sends it one system message starting
+     `[Swarm Out auto-continue]`, with the runs listed above it. A wake about a silent Hive
+     says so, names each run with how many minutes its Hive has not answered, and asks you
+     to run `diagnose` first. The minutes are counted by the Host from the first refresh
+     that read the run as `unknown` (not `hive_updating` nor `no_session_id`), and a daemon
+     restart does not reset them; after this machine slept or the daemon was down for more
+     than five minutes, the run must read so for three more minutes first. One change wakes the session once. A run that still needs
+     you and has not changed is woken again after three hours, at most three times; after
+     that it becomes one Needs You item. A session busy with the person is not woken until
+     it is idle. A run that is `running` but makes no progress for a long time wakes no
+     one: the Host reads no time of a Hive session's last event, and a full pipeline run
+     may take hours. When the person asks about a run that seems stuck, `diagnose` it.
    - **The digest.** Before the person's next message, a block "Your dispatched runs
      (changed since your last turn)" lists the runs that changed.
 
@@ -370,7 +378,7 @@ numbered text options ("reply with a number"). Only this question.
    | `stopped` · `hive_stopped` / `hive_gone` | `start-hive` a stopped Hive and end the turn; a Hive that is gone: dispatch the task again to another one |
    | `unknown` · `hive_updating` | The Hive is updating: nothing to do yet |
    | `unknown` · `no_session_id` | The Hive has not named the session yet: nothing to do yet; the daemon asks the Hive, and the run then follows its session or reads `not_started` |
-   | `unknown` · other | The Hive did not answer the probe twice: say it may be busy. When it has not answered for about fifteen minutes, `diagnose` it and say what it found. While its Hive does not answer, the run is not settled and you cannot discard it: a turn or background work may still be going there. When `diagnose` shows the Hive itself is stuck (no answer, the machine out of memory), tell the person in this session what it found and that restarting that Hive is theirs to do (Swarm Out › settings; updates happen by themselves): `restart-hive` and `update-hive` refuse a Hive that holds this open run |
+   | `unknown` · other | The Hive did not answer the probe: it may be busy, nothing to do yet. When it has not answered for fifteen minutes the Host wakes you about it (the wake names the run and the minutes): `diagnose` it and say what it found. While its Hive does not answer, the run is not settled and you cannot discard it: a turn or background work may still be going there. When `diagnose` shows the Hive itself is stuck (no answer, the machine out of memory), tell the person in this session what it found and that restarting that Hive is theirs to do (Swarm Out › settings; updates happen by themselves): `restart-hive` and `update-hive` refuse a Hive that holds this open run |
 
    **Before you re-run, take over or discard a run that ended in an error or was cut
    off** (`result.ended` not `completed`, or stage `stopped` · `no_record`), run

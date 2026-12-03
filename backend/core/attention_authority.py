@@ -1097,7 +1097,7 @@ def _stuck_items(snap: dict) -> list[AttentionItem]:
     times about it and moved nothing (``swarm_out_wake.exhausted``): the run needs the
     person to tell that session what to do, or to act on it in Swarm Out."""
     from datetime import datetime, timezone
-    from core import swarm_out_wake, swarm_run
+    from core import swarm_out_silence, swarm_out_wake, swarm_run
     out = []
     for r, e in swarm_out_wake.exhausted(snap):
         dispatch_id = str(r.get("dispatch_id") or "")
@@ -1108,12 +1108,15 @@ def _stuck_items(snap: dict) -> list[AttentionItem]:
         when = (datetime.fromtimestamp(float(since), timezone.utc).isoformat()
                 if isinstance(since, (int, float)) else None)
         title = "A Swarm Out run its agent has not moved"
+        # a run that needs its owner only because its Hive is silent (core/swarm_out_silence)
+        silent = (f" Its Hive has not answered for {swarm_out_silence.minutes(r)} minutes."
+                  if swarm_out_silence.is_silent(r) else "")
         out.append(AttentionItem(
             id=f"swarm_out:stuck:{dispatch_id}", source="swarm_out", tier=TIER_REVIEW, brain=None,
             title=title, summary=f'"{run_title}" · from session "{session_name}"',
             detail=(f"Its session was woken {swarm_out_wake.MAX_REWAKES} times about it and nothing "
-                    f"changed (stage {r.get('stage')}). Tell that session what to do, or act on the run "
-                    "in Swarm Out."),
+                    f"changed (stage {r.get('stage')}).{silent} Tell that session what to do, or act on "
+                    "the run in Swarm Out."),
             since=when,
             dispatch={"message": _prompt("Open Swarm Out: " + title.lower() + ".", [("Run", run_title)],
                                          [f"run {dispatch_id}", f"its chat session {owner}"]),
