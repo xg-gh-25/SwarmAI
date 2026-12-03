@@ -4571,7 +4571,7 @@
       "noWorkPacket": "No work-packet context attached.",
       "attachmentsCount": "Attachments · {{n}}",
       "openFile": "Open {{name}}",
-      "dispatchToChat": "Dispatch to chat",
+      "dispatchToChat": "Dispatch",
       "terminalNote": "This ToDo is {{status}} — no action needed.",
       "errUpload": "Attachment upload failed.",
       "errRemoveAttachment": "Could not remove attachment.",
@@ -6219,7 +6219,11 @@
     },
     "useSystemToasts": {
       "tabLimitReached": "Memory usage is high. Close an idle tab or quit other apps to free memory, then try again.",
-      "allTabsBusy": "Could not open a new tab — all tabs are busy."
+      "allTabsBusy": "Could not open a new tab — all tabs are busy.",
+      "todoHandedOff": "Dispatched. Swarm Out has taken it and decides where it runs.",
+      "todoHandedOffQueued": "Dispatched. Swarm Out takes it as soon as its current reply ends.",
+      "todoHandOffFailed": "Could not dispatch the ToDo: Swarm Out did not take it. Try again.",
+      "todoAlreadyHandedOff": "Swarm Out already has this ToDo. To send it again, retreat it first."
     },
     "useCanvasHost": {
       "severalMatch": "Several files match {{path}}: {{list}}",

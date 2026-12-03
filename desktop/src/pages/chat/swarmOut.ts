@@ -13,7 +13,10 @@
  *   that at least 1.
  * - **Lifecycle.** It cannot be closed, keeps its title, sits right after the strip's
  *   "+" behind a divider (not in the scrolling strip) and is never chosen as the tab a
- *   ToDo, job prompt or history session lands in.
+ *   job prompt or history session lands in (a landing clears the tab it reuses).
+ * - **The dispatch conductor.** A dispatched ToDo is sent into its session as one
+ *   message from the backend (./todoHandOff, backend core/todo_handoff): added to its
+ *   conversation, never clearing it, and its agent decides where the work runs.
  *
  * The Hive tab (below) sits right after it, in the same group, joined to it by a
  * branch line and drawn as its child (index.css .session-tab--hive).

@@ -65,13 +65,14 @@ import { sendMessage, answerQuestion, decidePermission, stopTurn, stopBackground
 import { parseWorkPacket } from '../components/layout/todoWorkPacket';
 import { setOverlayCtxBridge } from '../components/layout/overlayRegistry';
 import { OverlayHost } from '../components/layout/OverlayHost';
-import { prefetchNav } from '../components/layout/overlayQueries';
+import { invalidateOverlay, prefetchNav } from '../components/layout/overlayQueries';
 // ToDo / Jobs & Runs / Pipeline / Pollinate + NewBrain overlays retired (M3+M4):
 // all migrated to the OverlayHost registry (overlaySurfaces.tsx); dispatch reaches
 // them via the ctx bridge (setOverlayCtxBridge below).
 import { type ResumeTabInfo } from './chat/resumeTarget';
 import { classifyWorkLanding, type LandingVerdict } from './chat/landPromptInTab';
 import { SWARM_OUT_TAB_ID, hiveTabOf, isHiveTab, isSwarmOutTab, normalChatMax, normalTabs } from './chat/swarmOut';
+import { conductorDraft, handOffTodo } from './chat/todoHandOff';
 import { swarmOutService } from '../services/swarmOut';
 import { backgroundAgentsStore } from '../stores/backgroundAgentsStore';
 import { reloadRuns } from '../components/swarm-out/runsPoll';
@@ -1525,7 +1526,38 @@ export default function ChatPage() {
       activeTabIdRef, tabMapRef, pendingQuestion, pendingPermissionRequestId, selectTab],
   );
 
+  // ToDo ids whose hand-off to the conductor is in flight (pages/chat/todoHandOff).
+  const todoHandOffsRef = useRef<Set<string>>(new Set());
+
   const handleDispatchTodo = useCallback((todo: ToDo): boolean => {
+    // Dispatch hands the ToDo to the dispatch conductor, the Swarm Out session, which
+    // decides where it runs (pages/chat/todoHandOff, backend core/todo_handoff): no tab
+    // has to be free, and the overlay stays open. Only with no Swarm Out tab at all
+    // (it is pinned, so not in the app) does the packet land in a chat tab as before.
+    const handedOff = handOffTodo(todo, tabMapRef.current.get(SWARM_OUT_TAB_ID)?.sessionId, {
+      handOff: (id, sid, packet) => todosService.handOff(id, sid, packet),
+      packet: buildDispatchPrompt,
+      done: (queued) => { systemToasts.todoHandedOff(queued); void invalidateOverlay(queryClient, 'todo'); },
+      failed: (already) => systemToasts.todoHandOffFailed(already),
+      inFlight: todoHandOffsRef.current,
+    });
+    if (handedOff !== null) return handedOff;
+    // The Swarm Out tab has no session yet: the packet goes into its input, after what
+    // is typed there, for the person to send (it starts the session). Written into the
+    // tab's stored draft before switching, which the switch restores; no other tab used.
+    if (tabMapRef.current.has(SWARM_OUT_TAB_ID)) {
+      const text = conductorDraft(todo, buildDispatchPrompt(todo));
+      if (activeTabIdRef.current === SWARM_OUT_TAB_ID) {
+        dispatchInjectChatInput({ text, focus: true, append: true });
+      } else {
+        const draft = (inputValueMapRef.current.get(SWARM_OUT_TAB_ID) ?? '').replace(/\s+$/, '');
+        inputValueMapRef.current.set(SWARM_OUT_TAB_ID, draft ? `${draft}\n\n${text}` : text);
+        void handleTabSelect(SWARM_OUT_TAB_ID);
+      }
+      void todosService.dispatch(todo.id, 'Swarm Out').catch(() => {/* non-fatal */});
+      return true;   // the person is taken to Swarm Out to send it
+    }
+
     // Sentinel key never matches an open session → focus branch unreachable (a todo
     // is new work). Dispatch opts INTO the draft guard (reuse would clobber a draft).
     const verdict = classifyWorkLanding(
@@ -1559,7 +1591,8 @@ export default function ChatPage() {
       dispatchPendingRef.current.push({ tabId: targetTabId, todoId: todo.id, tabLabel });
     }
     return true;
-  }, [tabsSnapshot, maxTabsInfo.chatMax, activeTabIdRef, activeTabHasDraft, tabHasDraft, landingToast, setupDispatchTarget]);
+  }, [tabsSnapshot, maxTabsInfo.chatMax, activeTabIdRef, activeTabHasDraft, tabHasDraft, landingToast,
+    setupDispatchTarget, tabMapRef, systemToasts, queryClient, handleTabSelect, inputValueMapRef]);
 
   // Land an arbitrary prompt into a chat tab (Jobs & Runs overlay: create/pause/
   // edit/delete → chat, since s_job-manager owns user-jobs.yaml integrity).

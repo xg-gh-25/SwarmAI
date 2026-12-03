@@ -399,6 +399,43 @@ def cmd_status(args: argparse.Namespace) -> None:
     print(f"[{full_id[:8]}] {old_status} → {args.new_status}")
 
 
+def cmd_suggest_done(args: argparse.Namespace) -> None:
+    """Report that a ToDo's work is done: the daemon puts it in the person's review
+    (``POST /api/todos/{id}/suggest-done``); only the person closes it. Unlike the other
+    commands this goes through the daemon, not data.db, so the review rules hold (a
+    model's verdict is never auto-confirmed). The caller key is this session's
+    ``SWARM_CALLER_KEY``, sent only to the local daemon."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    conn = _connect()
+    full_id = _resolve_todo(conn, args.todo_id)["id"]
+    conn.close()
+    try:
+        note = Path(args.note_file).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError) as e:
+        sys.exit(f"cannot read the note file: {type(e).__name__}")
+    port = os.environ.get("SWARMAI_PORT", "18321")
+    port = port if port.isdigit() else "18321"
+    key = os.environ.get("SWARM_CALLER_KEY", "").strip()
+    url = f"http://127.0.0.1:{port}/api/todos/{urllib.parse.quote(full_id, safe='')}/suggest-done"
+    req = urllib.request.Request(url, data=json.dumps({"note": note}).encode(), method="POST",
+                                 headers={"Content-Type": "application/json",
+                                          **({"X-Swarm-Caller-Key": key} if key else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            out = json.load(r)
+    except urllib.error.HTTPError as e:
+        # the daemon refuses a note that is empty or over 2000 characters (422)
+        sys.exit(f"refused ({e.code}): {e.read().decode('utf-8', 'replace')[:300]}")
+    except OSError as e:
+        sys.exit(f"the daemon did not answer: {type(e).__name__}")
+    if not out.get("moved"):
+        # nothing changed: the ToDo was closed, or a person's review or edit came first
+        sys.exit(f"[{full_id[:8]}] not moved: it is already in review or closed")
+    print(f"[{full_id[:8]}] in review")
+
+
 def cmd_delete(args: argparse.Namespace) -> None:
     conn = _connect()
     row = _resolve_todo(conn, args.todo_id)
@@ -456,6 +493,12 @@ def main() -> None:
     p_status.add_argument("todo_id", help="Todo ID (or prefix)")
     p_status.add_argument("new_status", choices=VALID_STATUSES, help="New status")
 
+    # --- suggest-done ---
+    p_done = sub.add_parser("suggest-done", help="Report the work done: the ToDo goes to the person's review")
+    p_done.add_argument("todo_id", help="Todo ID (or prefix)")
+    p_done.add_argument("--note-file", required=True,
+                        help="what was done, where it ran, where the result is (1 to 2000 characters)")
+
     # --- delete ---
     p_delete = sub.add_parser("delete", help="Delete a todo")
     p_delete.add_argument("todo_id", help="Todo ID (or prefix)")
@@ -469,6 +512,7 @@ def main() -> None:
         "get": cmd_get,
         "update": cmd_update,
         "status": cmd_status,
+        "suggest-done": cmd_suggest_done,
         "delete": cmd_delete,
     }
     handlers[args.command](args)

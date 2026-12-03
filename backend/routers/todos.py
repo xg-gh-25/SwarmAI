@@ -342,6 +342,61 @@ async def dispatch_todo(todo_id: str, request: DispatchTodoRequest):
     return updated
 
 
+class HandOffRequest(BaseModel):
+    """Hand a ToDo to the dispatch conductor (core/todo_handoff): the Swarm Out tab's
+    session and the work packet as the app built it."""
+    session_id: str = Field(..., min_length=1, max_length=80)
+    packet: str = Field(..., min_length=1, max_length=40_000)
+
+
+# the states a ToDo may be dispatched from (any other is closed, now or added later)
+_OPEN_STATUSES = frozenset({"pending", "overdue", "in_discussion"})
+
+
+@router.post("/{todo_id}/hand-off")
+async def hand_off_todo(todo_id: str, body: HandOffRequest, request: Request):
+    """Dispatch ①→② through the conductor: the packet goes into the Swarm Out session as
+    one message (sent now, or queued while that session is busy), and the ToDo records
+    ``dispatched_tab_label = "Swarm Out"``. It records no ``dispatched_session_id``: the
+    conductor's next reply is not the ToDo's result (``_sweep_auto_complete_todos`` would
+    read it as one); the conductor reports the result itself (``/suggest-done``).
+
+    Only the person may hand off (an agent's request could otherwise put words into
+    another session). Refused, nothing written: a closed ToDo, one in review or one
+    already handed to Swarm Out (409; a ToDo dispatched to a chat tab may be handed on),
+    an unknown session (404), a session that did not take the message in time (503; a
+    retry is the same send, ``todo_handoff.client_id``)."""
+    from core import caller_identity, session_registry, todo_handoff
+    if not caller_identity.speaks_for_person(caller_identity.of_request(request)):
+        raise HTTPException(status_code=403, detail="only the person dispatches a ToDo")
+    todo = await todo_manager.get(todo_id)
+    if not todo:
+        raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
+    status = getattr(todo, "status", None)
+    if getattr(status, "value", status) not in _OPEN_STATUSES or todo.review_state:
+        raise HTTPException(status_code=409, detail="this ToDo is closed or in review")
+    if todo.dispatched_tab_label == "Swarm Out":
+        # already the conductor's (a reply that never reached the app, another window):
+        # sending it again would give the conductor the work twice. Retreat it first.
+        raise HTTPException(status_code=409, detail="already dispatched to Swarm Out")
+    if not await db.sessions.get(body.session_id):
+        raise HTTPException(status_code=404, detail="the Swarm Out session was not found")
+    router_ = session_registry.session_router
+    if router_ is None:
+        raise HTTPException(status_code=503, detail="chat is not ready yet")
+    try:
+        source = getattr(todo.source_type, "value", todo.source_type)
+        sent = await todo_handoff.send(router_, body.session_id, todo_id, body.packet,
+                                       source_type=str(source or "unknown"),
+                                       version=str(todo.updated_at))
+    except todo_handoff.HandOffError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    await db.todos.update(todo_id, {"dispatched_tab_label": "Swarm Out", "dispatched_at": now,
+                                    "dispatched_session_id": None, "updated_at": now})
+    return {"todo": await todo_manager.get(todo_id), "queued": sent["queued"]}
+
+
 @router.post("/{todo_id}/retreat")
 async def retreat_todo(todo_id: str):
     """↩ Retreat ②→①: return an In-Progress todo to the To Do zone. Clears the

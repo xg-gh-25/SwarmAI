@@ -179,6 +179,14 @@ export const todosService = {
     return toCamelCase(response.data);
   },
 
+  /** Dispatch ①→② through the conductor (backend core/todo_handoff): the packet goes
+   *  into the Swarm Out session as one message, sent now or queued behind its running
+   *  turn (`queued`). Rejects when the session did not take it; nothing is recorded then. */
+  async handOff(id: string, sessionId: string, packet: string): Promise<{ queued: boolean }> {
+    const response = await api.post(`/todos/${id}/hand-off`, { session_id: sessionId, packet });
+    return { queued: response.data?.queued === true };
+  },
+
   /** ↩ Retreat ②→①: clear the dispatch snapshot (dispatched but never progressed). */
   async retreat(id: string): Promise<ToDo> {
     const response = await api.post(`/todos/${id}/retreat`);

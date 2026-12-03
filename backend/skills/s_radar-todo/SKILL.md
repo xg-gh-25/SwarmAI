@@ -163,6 +163,16 @@ without duplicates; scalar fields (next_step, acceptance) overwrite.
 
 Valid statuses: `pending`, `overdue`, `in_discussion`, `handled`, `cancelled`, `deleted`
 
+### Report a ToDo's work as done
+
+```bash
+"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/todo_db.py suggest-done <todo_id> --note-file <file>
+```
+
+The ToDo goes to the person's review (only they close it); the note says what was done,
+where it ran and where the result is. Use it for a ToDo you worked on, such as one
+dispatched to you; `status <id> handled` is for the person's own word that it is done.
+
 ### Delete a todo
 
 ```bash

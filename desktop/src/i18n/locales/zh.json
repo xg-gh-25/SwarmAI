@@ -4571,7 +4571,7 @@
       "noWorkPacket": "没有附带工作包上下文。",
       "attachmentsCount": "附件 · {{n}}",
       "openFile": "打开 {{name}}",
-      "dispatchToChat": "派发到聊天",
+      "dispatchToChat": "派出去",
       "terminalNote": "这个 ToDo {{status}}，无需操作。",
       "errUpload": "附件上传失败。",
       "errRemoveAttachment": "无法删除附件。",
@@ -6219,7 +6219,11 @@
     },
     "useSystemToasts": {
       "tabLimitReached": "内存占用过高。请关闭一个空闲标签页或退出其他应用以释放内存，然后重试。",
-      "allTabsBusy": "无法打开新标签页——所有标签页都在忙。"
+      "allTabsBusy": "无法打开新标签页——所有标签页都在忙。",
+      "todoHandedOff": "已派出，Swarm Out 接手，由它决定在哪里做。",
+      "todoHandedOffQueued": "已派出，Swarm Out 忙完当前这轮就接手。",
+      "todoHandOffFailed": "派发失败：Swarm Out 没有接收，请重试。",
+      "todoAlreadyHandedOff": "这个 ToDo 已经交给 Swarm Out 了；要重新派发，请先撤回。"
     },
     "useCanvasHost": {
       "severalMatch": "有多个文件匹配 {{path}}：{{list}}",

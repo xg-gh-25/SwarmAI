@@ -14,6 +14,8 @@
  *   - `allTabsBusy()`          — no tab free to open a session / dispatch in
  *   - `promptCannotLand(msg)`  — a prompt could not be placed in any tab (msg
  *                                explains which tab blocked it and what to do)
+ *   - `todoHandedOff(queued)`  — a ToDo went to the dispatch conductor (Swarm Out)
+ *   - `todoHandOffFailed(already)` — not taken (`already`: Swarm Out has it already)
  */
 import i18next from 'i18next';
 import { useMemo } from 'react';
@@ -23,6 +25,8 @@ export interface SystemToasts {
   tabLimitReached: () => void;
   allTabsBusy: () => void;
   promptCannotLand: (message: string) => void;
+  todoHandedOff: (queued: boolean) => void;
+  todoHandOffFailed: (already: boolean) => void;
 }
 
 export function useSystemToasts(): SystemToasts {
@@ -39,5 +43,15 @@ export function useSystemToasts(): SystemToasts {
       autoDismiss: true,
     }),
     promptCannotLand: (message: string) => addToast({ severity: 'warning', message, autoDismiss: true }),
+    todoHandedOff: (queued: boolean) => addToast({
+      severity: 'info',
+      message: i18next.t(queued ? 'ui.useSystemToasts.todoHandedOffQueued' : 'ui.useSystemToasts.todoHandedOff'),
+      autoDismiss: true,
+    }),
+    todoHandOffFailed: (already: boolean) => addToast({
+      severity: 'warning',
+      message: i18next.t(already ? 'ui.useSystemToasts.todoAlreadyHandedOff' : 'ui.useSystemToasts.todoHandOffFailed'),
+      autoDismiss: true,
+    }),
   }), [addToast]);
 }

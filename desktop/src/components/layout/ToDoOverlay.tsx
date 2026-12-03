@@ -49,8 +49,10 @@ import { OverlayError } from './OverlayState';
 import { Stat, SectionLabel, StatusBadge as Badge, Hint, tableHeadClass, type Tone } from '../overlay';
 
 export interface ToDoContentProps {
-  /** Land a todo into a chat tab (inject + snapshot). Returns true if it landed
-   *  (→ host closes the overlay) or false on needs-close (→ overlay stays open). */
+  /** Dispatch a todo (ChatPage handleDispatchTodo). Returns true when it landed in a
+   *  chat tab the person goes to (→ host closes the overlay); false when it did not land
+   *  in a tab: handed to the dispatch conductor (pages/chat/todoHandOff), or refused
+   *  (→ overlay stays open). */
   onDispatch: (todo: ToDo) => boolean;
   /** Host-owned close (called after a successful dispatch). */
   close: () => void;
