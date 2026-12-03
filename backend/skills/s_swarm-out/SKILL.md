@@ -7,10 +7,10 @@ tier: always
 
 A Hive is the person's own SwarmAI on an AWS instance. A task dispatched to it runs
 there to the end, with nobody watching, while this machine can sleep. **The run is
-yours once you dispatch it:** you follow it, tell the person where it is when that
-changes, answer every wait it raises, and finish it (step 5). Nothing on the way waits
-for the person: they read where it is in this chat, and may step in from the Swarm
-Out panel, but no step needs them. The Swarm Out panel shows the same runs.
+yours once you dispatch it:** you take it up whenever it needs you (the Host wakes this
+session then, without you waiting in a turn), answer every wait it raises, and finish it
+(step 5). Nothing on the way waits for the person: they see where it is on its card in
+this chat, and may step in from the Swarm Out panel, but no step needs them. The Swarm Out panel shows the same runs.
 
 Every task goes out under a Brain's **Project Agent**: the Brain's definition says how
 the work is done there (mode, setup and checks, gates). How this one task runs (native, or a pipeline profile) you choose here, for
@@ -235,11 +235,9 @@ numbered text options ("reply with a number"). Only this question.
    backend shows the result as a dispatch card in this conversation (from the dispatch
    log: the Hive, the Brain and Project Agent, the repositories at their commit, the
    acceptance, and a way to open the run's session); a channel reply carries the card as
-   text. Do not repeat the card; say in one or two sentences where it went and how you
-   follow it (step 5): "it is running on <Hive>; I am watching it here and will tell you
-   when it changes", or, when the person moves on to something else or the run will
-   take long while they have more to do here: "it is running on <Hive>; carry on, I
-   will tell you where it is when you next write". If the
+   text. Do not repeat the card; say in one or two sentences where it went and that you
+   take it up when it needs you (step 5): "it is running on <Hive>; I will take it up
+   when it needs me", then end your turn. If the
    result says the task "may be running", do not send it again: tell the person to check
    the Hive's own page first (a second dispatch would run the task twice). A refusal
    saying the Brain could not be synced because the Hive is busy: send it again when
@@ -290,8 +288,8 @@ numbered text options ("reply with a number"). Only this question.
      the rest go into a new plan (`--new`).
    - The result lists every item in the file's order (`index`, `wp`, its `dispatch_id`
      or why it did not go out), the plan's id and its graph. The packages that went out
-     show on the plan card, not as a dispatch card each; follow every one (step 5;
-     `watch` takes several ids).
+     show on the plan card, not as a dispatch card each; each comes back to you as in
+     step 5.
      Send again only what says nothing was sent, never one that "may be running".
    - `needs_private` is part of a package's work: once it went out it stays as sent.
      `hive` is not: a new attempt may go to another Hive.
@@ -320,8 +318,8 @@ numbered text options ("reply with a number"). Only this question.
    **Do not paste or redraw the graph** these commands print: it is for you. After
    `plan write`, `plan dispatch` and `dispatch-many` the backend draws the plan as a card
    in this conversation (in a channel reply its text goes after yours). Do not repeat the
-   card: say in one or two sentences how you follow it, and what, if anything, needs the
-   person.
+   card: say in one or two sentences that you take them up when they need you, and
+   what, if anything, needs the person.
    Dispatch a package when what it waits for is done; a package dispatched earlier still
    goes out, and the graph marks it "sent before W1 was done". What it does not get from
    its upstream: only commits of the same Brain reach it (they land in this machine's
@@ -332,32 +330,47 @@ numbered text options ("reply with a number"). Only this question.
    dispatch --again`). The plan's line in the block before a message ("plan <title>: W6
    ready; W8 waits for W6") says what is left after a compaction; `plan show` says it any
    time.
-5. **Follow it and finish it.** Following: run `watch <dispatch_id>` in the foreground
-   with a Bash `timeout` of 600000 ms. It returns as soon as the run changes (or after
-   nine minutes with `"changed": false`: call it again with the `token` it printed, and
-   write nothing). When it returns `"changed": true`, write one line in the person's
-   words before anything else: where the run is now and what you do next ("the decision
-   run is waiting for your A/B choice", "it finished; I am checking the acceptance").
-   Then handle it as below, say in a line what you did, and `watch` again with the new
-   `token`. When you stopped following (the person moved on), a block "Your dispatched
-   runs (changed since your last turn)" comes before their next message: tell them in a
-   sentence or two where those runs are, handle what you can, then answer the message.
+5. **Follow it and finish it.** Following a run does not mean waiting for it inside a
+   turn. After dispatching, end your turn: the session stays free for the person, and
+   the Host brings the run back to you. Two ways, both without you waiting:
+   - **A wake.** After each refresh of the runs (about once a minute), when a run needs
+     you (a result to review, land or judge, a wait that is yours, a stopped or expiring
+     run, a revert the person asked for) and this session is idle, the Host sends it one
+     system message starting `[Swarm Out auto-continue]`, with the runs listed above it.
+     One change wakes the session once. A run that still needs you and has not changed is
+     woken again after three hours, at most three times; after that it becomes one Needs
+     You item. A session busy with the person is not woken until it is idle.
+   - **The digest.** Before the person's next message, a block "Your dispatched runs
+     (changed since your last turn)" lists the runs that changed.
+
+   Either way, write one line in the person's words before anything else: where the run
+   is now and what you do next ("it finished; I am checking the acceptance", "it waits
+   on a question that is mine; I am answering it"). Then handle it as below, say in a
+   line what you did, and end the turn (or, for the digest, answer the person's
+   message). Progress while it runs (its stage, its checks) is on the dispatch card and
+   in Swarm Out; do not report it in chat.
+
+   Run `watch <dispatch_id>` in the foreground (a Bash `timeout` of 600000 ms) only when
+   the person asks you to wait for the run in this turn, or when the run should end
+   within minutes and what you do next in this turn needs its result. It returns as soon
+   as the run changes, or after nine minutes with `"changed": false`; then end the turn
+   instead of calling it again, unless the person asked you to wait.
 
    | `state` · `state_reason` | What you do |
    |---|---|
-   | `waiting` · question / decision / approval, `who: you` | Yours: you dispatched the run, so you answer for what stays inside it (a question or decision about the task, a command that touches only the Hive's own workspace, the run's own authorization). Run `card <dispatch_id> <request_id>`, read what it shows, decide from the task, its acceptance and the Brain as you would decide it yourself, then `answer` with one of its option labels (`--pick`, or `--answers-file` for several questions) and why. The Hive records it as your answer, never the person's. `watch` then shows the wait `sent`, then `taken` |
-   | `waiting` · any, `who: person` | Only an older Hive asks one: a current Hive denies at once what would be the person's to approve. Tell the person in one line that the run waits for them in the Swarm Out panel, keep following it, and update that Hive when the run ends |
+   | `waiting` · question / decision / approval, `who: you` | Yours: you dispatched the run, so you answer for what stays inside it (a question or decision about the task, a command that touches only the Hive's own workspace, the run's own authorization). Run `card <dispatch_id> <request_id>`, read what it shows, decide from the task, its acceptance and the Brain as you would decide it yourself, then `answer` with one of its option labels (`--pick`, or `--answers-file` for several questions) and why. The Hive records it as your answer, never the person's. The card then shows the wait `sent`, then `taken`; end the turn |
+   | `waiting` · any, `who: person` | Only an older Hive asks one: a current Hive denies at once what would be the person's to approve. Tell the person in one line that the run waits for them in the Swarm Out panel, end the turn, and update that Hive when the run ends |
    | `waiting` · `answer_refused` | The Hive did not use the answer (`refused_reason`): run `card` again and answer the wait as it stands now |
-   | `running` · `background` | The turn ended but its sub-agents or background commands still run; their end starts the turn that writes the real result. Not finished: `watch` again, and judge nothing yet |
-   | `running` · any | Nothing to say: `watch` again |
+   | `running` · `background` | The turn ended but its sub-agents or background commands still run; their end starts the turn that writes the real result. Not finished: judge nothing yet, end the turn |
+   | `running` · any | Nothing to do: end the turn |
    | `stopped` · `idle` or `not_held`, result fetched | Check it, below |
    | `stopped` · result `ended` `daemon_stopped` | The Hive's daemon stopped (killed, restarted) while the turn ran; its commits up to then came back. Run `diagnose`, then decide whether to `rerun` |
    | `stopped` · `not_started` | The Hive never started the task: `discard` it saying so, and dispatch it again |
    | stage `stopped` · why `nothing_to_land` | A task that delivers commits came back with none: there is nothing to accept (no `accept` in its `actions`, `settle.why_not` says `nothing_back`). `read` what it reported. Its work is not lost when an earlier round sealed commits on this machine: `rerun` it with a correction (the next round starts from the newest commits its rounds left here), or, when you already landed those commits by hand, record it with `landed-by-hand` (below). Otherwise `discard` it, saying why |
-   | `stopped` · `hive_stopped` / `hive_gone` | `start-hive` a stopped Hive and keep watching; a Hive that is gone: dispatch the task again to another one |
-   | `unknown` · `hive_updating` | The Hive is updating: keep watching |
-   | `unknown` · `no_session_id` | The Hive has not named the session yet: keep watching; the daemon asks the Hive, and the run then follows its session or reads `not_started` |
-   | `unknown` · other | The Hive did not answer the probe twice: say it may be busy, and keep watching; after about fifteen minutes, `diagnose` it and say what it found. While its Hive does not answer, the run is not settled and you cannot discard it: a turn or background work may still be going there. When `diagnose` shows the Hive itself is stuck (no answer, the machine out of memory), tell the person in this session what it found and that restarting that Hive is theirs to do (Swarm Out › settings; updates happen by themselves): `restart-hive` and `update-hive` refuse a Hive that holds this open run |
+   | `stopped` · `hive_stopped` / `hive_gone` | `start-hive` a stopped Hive and end the turn; a Hive that is gone: dispatch the task again to another one |
+   | `unknown` · `hive_updating` | The Hive is updating: nothing to do yet |
+   | `unknown` · `no_session_id` | The Hive has not named the session yet: nothing to do yet; the daemon asks the Hive, and the run then follows its session or reads `not_started` |
+   | `unknown` · other | The Hive did not answer the probe twice: say it may be busy. When it has not answered for about fifteen minutes, `diagnose` it and say what it found. While its Hive does not answer, the run is not settled and you cannot discard it: a turn or background work may still be going there. When `diagnose` shows the Hive itself is stuck (no answer, the machine out of memory), tell the person in this session what it found and that restarting that Hive is theirs to do (Swarm Out › settings; updates happen by themselves): `restart-hive` and `update-hive` refuse a Hive that holds this open run |
 
    **Before you re-run, take over or discard a run that ended in an error or was cut
    off** (`result.ended` not `completed`, or stage `stopped` · `no_record`), run
