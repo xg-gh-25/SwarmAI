@@ -1085,8 +1085,10 @@ class SessionUnit:
         # the model emits, cleared when its ToolResultBlock arrives. The PID
         # watchdog reads this to distinguish a stuck tool from live thinking.
         # _tool_hang_interrupted is the once-per-episode guard so the watchdog
-        # interrupts a stuck tool exactly once (cleared on STREAMING entry and
-        # on any ToolResultBlock). Reset at every turn boundary alongside
+        # warm-interrupts a stuck tool exactly once (cleared on STREAMING entry
+        # and on any ToolResultBlock). It gates only the warm tier: the
+        # TOOL_HANG_HARD_CEILING_S force-kill is checked before it and fires
+        # whatever its value. Reset at every turn boundary alongside
         # _active_agent_tools (GC15 matched-cleanup clist).
         # tool_use_id → (start_time, tool_name). Value is a tuple so the
         # watchdog can apply a per-tool-type open window (Agent/Bash run long).
@@ -2100,16 +2102,31 @@ class SessionUnit:
                         # interrupted. Escape is interrupt(autonomous=True)
                         # (warm, subprocess preserved), NOT _force_kill.
                         oldest = self._oldest_open_tool()
-                        if (
-                            oldest is not None
-                            and not self._tool_hang_interrupted
-                        ):
+                        if oldest is not None:
                             tool_age, tool_name, tool_id = oldest
+                            # The absolute ceiling is checked BEFORE the
+                            # once-per-episode latch: a warm interrupt that
+                            # returned ok but never produced a ToolResultBlock
+                            # leaves the latch set and the tool open, and the
+                            # backstop below skips while a tool is open — so a
+                            # latch-gated ceiling would leave the session in
+                            # STREAMING forever. Same function as the ceiling
+                            # inside _maybe_escape_wedged_tool.
+                            if await self._kill_if_past_tool_ceiling(
+                                pid, tool_age, tool_name
+                            ):
+                                return
+                            # The latch gates only the warm tier: at most one
+                            # warm interrupt per episode.
                             window = self._tool_open_window(tool_name)
-                            if tool_age > window:
-                                await self._maybe_escape_wedged_tool(
+                            if (
+                                not self._tool_hang_interrupted
+                                and tool_age > window
+                            ):
+                                if await self._maybe_escape_wedged_tool(
                                     pid, tool_age, tool_name, tool_id
-                                )
+                                ):
+                                    return  # killed: the session is DEAD
                                 continue
 
                         # Suppress the destructive backstop during the grace
@@ -2302,9 +2319,35 @@ class SessionUnit:
             return self.TOOL_HANG_OPEN_S_LONG
         return self.TOOL_HANG_OPEN_S
 
+    async def _kill_if_past_tool_ceiling(
+        self, pid: int, tool_age: float, tool_name: str,
+    ) -> bool:
+        """Force-kill when the oldest open tool is past TOOL_HANG_HARD_CEILING_S.
+
+        The one hard-ceiling path, shared by the PID watchdog (checked before
+        the once-per-episode latch) and ``_maybe_escape_wedged_tool``. A tool
+        open this long is force-killed REGARDLESS of CPU and of the latch: a
+        tool pegging CPU forever (an infinite loop in user code) is never
+        flagged wedged, and a warm interrupt that returned ok without ending
+        the tool leaves the latch set while the open-tool backstop gate stays
+        shut. Returns True when it killed, False when under the ceiling.
+        """
+        if tool_age <= self.TOOL_HANG_HARD_CEILING_S:
+            return False
+        logger.error(
+            "session_unit.tool_hang_ceiling session_id=%s pid=%d tool=%s "
+            "age=%.0fs > ceiling=%.0fs — force-killing regardless of CPU",
+            self.session_id, pid, tool_name, tool_age,
+            self.TOOL_HANG_HARD_CEILING_S,
+        )
+        self._pid_watchdog_task = None  # prevent self-cancel
+        self._transition(SessionState.DEAD)
+        await self._force_kill()
+        return True
+
     async def _maybe_escape_wedged_tool(
         self, pid: int, tool_age: float, tool_name: str, tool_id: str,
-    ) -> None:
+    ) -> bool:
         """Probe tree CPU; warm-interrupt ONLY a genuinely wedged (0-CPU) tool.
 
         Called from the PID watchdog when an open tool_use has exceeded its
@@ -2323,40 +2366,34 @@ class SessionUnit:
         ``tool_id`` is the tool_use id sampled at call time; after the probe
         sleep we re-verify it is STILL the oldest open tool, else a tool that
         completed mid-sleep could be falsely attributed an interrupt (v2 MED).
+
+        Returns True when it force-killed the session (hard ceiling or episode
+        escalation), so the watchdog loop ends instead of polling on: its task
+        reference is already cleared, so nothing would cancel it later.
         """
         from .resource_monitor import resource_monitor
 
-        # Absolute hard ceiling: a tool open this long is force-killed REGARDLESS
-        # of CPU (v2 MED — a tool pegging CPU forever, e.g. an infinite loop in
-        # user code, would otherwise never be escaped since busy-CPU suppresses
-        # both the warm tier and the open-tool backstop gate).
-        if tool_age > self.TOOL_HANG_HARD_CEILING_S:
-            logger.error(
-                "session_unit.tool_hang_ceiling session_id=%s pid=%d tool=%s "
-                "age=%.0fs > ceiling=%.0fs — force-killing regardless of CPU",
-                self.session_id, pid, tool_name, tool_age,
-                self.TOOL_HANG_HARD_CEILING_S,
-            )
-            self._pid_watchdog_task = None  # prevent self-cancel
-            self._transition(SessionState.DEAD)
-            await self._force_kill()
-            return
+        # Absolute hard ceiling first. The watchdog checks it before the latch,
+        # so from the loop this never fires; it stays for direct callers. Both
+        # go through the one function.
+        if await self._kill_if_past_tool_ceiling(pid, tool_age, tool_name):
+            return True
 
         cpu0 = resource_monitor.tree_cpu_seconds(pid)
         if cpu0 is None:
-            return  # fail-safe: cannot measure → never interrupt
+            return False  # fail-safe: cannot measure → never interrupt
         await asyncio.sleep(self.CPU_PROBE_INTERVAL_S)
         # State may have changed during the sleep (turn ended, killed).
         if self.state != SessionState.STREAMING:
-            return
+            return False
         # The sampled tool may have completed during the sleep — re-verify it
         # is still open AND still the oldest, else bail (v2 MED stale-tool race).
         current = self._oldest_open_tool()
         if current is None or tool_id not in self._open_tool_uses:
-            return
+            return False
         cpu1 = resource_monitor.tree_cpu_seconds(pid)
         if cpu1 is None:
-            return
+            return False
         delta = cpu1 - cpu0
         if delta >= self.CPU_LIVE_EPSILON:
             # Tool is actively working — not a hang. Leave it alone.
@@ -2365,7 +2402,7 @@ class SessionUnit:
                 "cpu_delta=%.3f — working, not interrupting",
                 self.session_id, tool_name, tool_age, delta,
             )
-            return
+            return False
 
         logger.warning(
             "session_unit.tool_hang_interrupt session_id=%s pid=%d tool=%s "
@@ -2376,10 +2413,10 @@ class SessionUnit:
         # Dedicated escalation counter (NOT the context-gated unstick counter).
         # Incremented BEFORE the interrupt: escalation must fire even if a prior
         # interrupt failed (a wedged tool that ignores warm interrupts must still
-        # reach the force-kill escalation). The tier-gating LATCH, by contrast, is
+        # reach the force-kill escalation). The warm-tier LATCH, by contrast, is
         # set only AFTER a SUCCESSFUL interrupt (below) — a failed interrupt must
-        # not latch the tier off, or the hard-ceiling + escalation become
-        # unreachable for a still-wedged tool (F2).
+        # not latch the warm tier off, or the escalation becomes unreachable for
+        # a still-wedged tool (F2).
         self._tool_hang_episodes += 1
 
         # R3e (M4): the INTERRUPT-vs-force-kill escalation DECISION routes through
@@ -2404,16 +2441,23 @@ class SessionUnit:
             # The policy is pure (no I/O), so this is defensive: a coordinator
             # failure must NOT leave the speculative increment (line above)
             # inflated, which would skew the next escalation boundary. Back it
-            # out and bail — the hard-ceiling backstop + _compute_message_timeout
-            # force-kill still own a truly-wedged tool as last resort.
+            # out and bail WITHOUT raising: an exception here would end the
+            # watchdog task (it catches only CancelledError) and take the hard
+            # ceiling with it. Returning keeps the watchdog polling, so the
+            # ceiling still owns a truly-wedged tool as last resort.
             self._tool_hang_episodes -= 1
-            raise
+            logger.exception(
+                "session_unit.tool_hang_decide_failed session_id=%s — "
+                "skipping this escape attempt, watchdog keeps watching",
+                self.session_id,
+            )
+            return False
 
         if _decision.verdict is RecoveryVerdict.SKIP:
             # User stopped this turn — back out the speculative episode increment
             # (this was not a genuine escalation episode) and leave it alone.
             self._tool_hang_episodes -= 1
-            return
+            return False
 
         # AC4 escalation: if warm interrupts keep failing to clear the hang
         # (the model reroutes straight back into a wedging tool), a warm
@@ -2429,7 +2473,7 @@ class SessionUnit:
             self._pid_watchdog_task = None  # prevent self-cancel (see backstop)
             self._transition(SessionState.DEAD)
             await self._force_kill()
-            return
+            return True
 
         # PROCEED_INTERRUPT (base rung): warm, non-destructive interrupt.
         try:
@@ -2439,17 +2483,20 @@ class SessionUnit:
                 "session_unit.tool_hang_interrupt_failed session_id=%s: %s",
                 self.session_id, f"{type(exc).__name__}: {exc}",
             )
-            return
+            return False
         # Arm the backstop grace window AND the once-per-episode latch ONLY on a
         # SUCCESSFUL interrupt — a failed interrupt must not suppress the
-        # force-kill backstop (adversarial v1 MED) NOR latch the tier off (F2:
-        # the latch gates the whole tier via `not self._tool_hang_interrupted`
-        # in the watchdog; latching it on a failed interrupt makes the hard
-        # ceiling + escalation unreachable for a still-wedged tool).
+        # force-kill backstop (adversarial v1 MED) NOR latch the warm tier off
+        # (F2: the latch gates the warm tier via `not self._tool_hang_interrupted`
+        # in the watchdog; latching it on a failed interrupt makes the
+        # escalation unreachable for a still-wedged tool). The hard ceiling is
+        # checked before the latch (_kill_if_past_tool_ceiling), so it stays
+        # reachable either way.
         if ok:
             self._tool_hang_interrupt_at = awake_time()
             # Once-per-episode guard (cleared on STREAMING entry + ToolResultBlock).
             self._tool_hang_interrupted = True
+        return False
 
     # ── Tool-FREE hang verdict (run_dcd668a6) ────────────────────
 
