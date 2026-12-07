@@ -1,8 +1,11 @@
 """bootstrap-apply — write a new brain's first entries, checked, never guessed.
 
 Design docs/design/2026-10-27-new-brain-initial-ddd.md §5.4–§5.6 (phase one). The
-agent reads the survey and writes ``.artifacts/bootstrap/bootstrap-entries.json``;
-this module decides, deterministically, which of those entries reach the four docs.
+agent reads the survey and writes ``.artifacts/bootstrap/bootstrap-entries.json`` — or,
+for a brain read by several readers, each reader writes its shard's file of the reading
+plan (``plan.py``, design 2026-12-07-brain-setup-systematic §3.3) and one run takes the
+whole directory (``entries_dir``); this module decides, deterministically, which of
+those entries reach the four docs.
 The model judges what to write; this code owns where it goes, its shape, its evidence
 and whether the doc may be touched at all.
 
@@ -52,7 +55,8 @@ skipped, so a re-run is safe. ``applied.json`` (each written entry: its rendered
 and full source list) is written BEFORE the doc, so a crash in between can only leave
 a recorded line that is not in the doc yet — which the next run writes — never a
 written line the next run would mistake for someone else's. ``rejected.json`` holds
-this run's refusals (a refused run writes its reason there too). The report also names
+this run's refusals, of every file the run read (a refused run writes its reason
+there too). The report also names
 the PRODUCT and TECH sections still without evidence: ``need_gap`` (every section P6
 will fail until it holds an entry or a gap). Nobody is asked: a section with no evidence
 gets its gap, which the Brain Hub shows.
@@ -129,6 +133,14 @@ class Rejected(ValueError):
 
 # ── sources ──────────────────────────────────────────────────────────────────
 
+def is_secret_file(path: Path) -> bool:
+    """True when the absolute *path*, or the file it resolves to (a symlink's target),
+    may hold credentials: ``repo_read.is_secret_path`` on the whole path, so its
+    directory rules (``.ssh``, ``.aws``, ``.gnupg``, ``.docker/config.json``) apply too,
+    not only its name rules."""
+    return rr.is_secret_path(path.as_posix()) or rr.is_secret_path(path.resolve().as_posix())
+
+
 class Evidence:
     """What a source may point at: the files of each repo, by repo name (a git repo's
     tracked files, else the walked tree — ``repo_read.list_files``)."""
@@ -161,7 +173,7 @@ class Evidence:
         if s.startswith("file:"):
             try:
                 p = Path(s[5:]).expanduser()
-                ok = p.is_absolute() and p.is_file() and not rr.is_secret_path(p.name)
+                ok = p.is_absolute() and p.is_file() and not is_secret_file(p)
             except (OSError, RuntimeError, ValueError):
                 ok = False
             if not ok:
@@ -492,40 +504,92 @@ def _write_json(path: Path, data) -> None:
 
 # ── the run ──────────────────────────────────────────────────────────────────
 
+def _read_entries_file(path: Path) -> tuple[list | None, str | None]:
+    """``(entries, None)`` from one entries file, or ``(None, reason)`` when it is not one
+    JSON document holding a list of entries."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return None, (f"{path.name} is not one JSON document: {exc.msg} at line {exc.lineno}, "
+                      f"column {exc.colno} (a JSON list of entries, separated by commas)")
+    except (OSError, ValueError, RecursionError) as exc:   # RecursionError: nested too deep
+        return None, f"cannot read {path.name}: {type(exc).__name__}"
+    items = raw.get("entries") if isinstance(raw, dict) else raw
+    if not isinstance(items, list):
+        return None, "the file must hold a list of entries"
+    return items, None
+
+
+def entry_files(folder: str | Path) -> list[Path]:
+    """The entries files of *folder* an ``entries_dir`` run reads: every regular
+    ``*.json`` file that is not hidden (an editor's copy), by name; none when *folder*
+    is not a directory. ``plan.write_plan`` names the stale ones from the same list."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        return []
+    return sorted((p for p in folder.glob("*.json")
+                   if p.is_file() and not p.name.startswith(".")), key=lambda p: p.name)
+
+
 def apply_entries(project_dir: str | Path, entries_path: str | Path | None = None, *,
+                  entries_dir: str | Path | None = None,
                   dry_run: bool = False, today: date | None = None) -> dict:
-    """Validate and (unless *dry_run*) write the entries file. Returns the report:
+    """Validate and (unless *dry_run*) write the entries file — or, with *entries_dir*,
+    every ``*.json`` file in that directory (``entry_files``: the shard files of
+    ``bootstrap-plan``, read in name order), checked one entry at a time exactly as one
+    file is, in ONE run with ONE ``rejected.json``. A file that cannot be read refuses
+    the run; in a dry run it is a row of ``rejected`` and the other files are checked. Returns the report:
     ``{status, written: {doc: n}, already_present, rejected: [{index, title, reason}],
-    refused_docs: {doc: reason}, need_gap}``; ``status`` is ``refused`` when the
-    brain is not setting up or the entries file cannot be read (nothing written)."""
+    refused_docs: {doc: reason}, need_gap}`` (with *entries_dir*, each rejected row also
+    names its ``file``); ``status`` is ``refused`` when the brain is not setting up or an
+    entries file cannot be read (nothing written). ``MAX_ENTRIES`` bounds the run, all
+    files together."""
     from core.ddd_paths import ddd_path
     from core.ddd_setup_state import read_setup_state
     from core.ddd_skeleton import GAP_DOCS, unexplained_sections
 
+    if entries_path is not None and entries_dir is not None:
+        raise ValueError("give an entries file or an entries directory, not both")
     project_dir = Path(project_dir)
     name = project_dir.name
 
-    def _refuse(reason: str, kind: str = SHAPE) -> dict:
-        row = {"index": None, "title": None, "kind": kind, "reason": reason}
+    def _refuse(reason: str, kind: str = SHAPE, rows: list[dict] | None = None) -> dict:
+        rows = rows or [{"index": None, "title": None, "kind": kind, "reason": reason}]
         if not dry_run:
-            _write_json(project_dir / REJECTED_FILE, [row])
-        return {"status": "refused", "kind": kind, "reason": reason, "rejected": [row]}
+            _write_json(project_dir / REJECTED_FILE, rows)
+        return {"status": "refused", "kind": kind, "reason": reason, "rejected": rows}
 
     if read_setup_state(project_dir) != "setting-up":
         return _refuse("the brain is not setting up; bootstrap writes only a newborn brain", STATE)
     if not dry_run:
         write_entry_contract(project_dir)   # brains made before the contract get it here
-    path = Path(entries_path) if entries_path else project_dir / ENTRIES_FILE
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        return _refuse(f"{path.name} is not one JSON document: {exc.msg} at line {exc.lineno}, "
-                       f"column {exc.colno} (a JSON list of entries, separated by commas)")
-    except (OSError, ValueError) as exc:
-        return _refuse(f"cannot read {path.name}: {type(exc).__name__}")
-    items = raw.get("entries") if isinstance(raw, dict) else raw
-    if not isinstance(items, list):
-        return _refuse("the file must hold a list of entries")
+    # (file name or None, index in that file, entry), in the order they are checked
+    items: list[tuple[str | None, int, Any]] = []
+    broken: list[dict] = []           # (entries_dir) files that are no list of entries
+    if entries_dir is None:
+        path = Path(entries_path) if entries_path else project_dir / ENTRIES_FILE
+        one, reason = _read_entries_file(path)
+        if reason:
+            return _refuse(reason)
+        items = [(None, i, e) for i, e in enumerate(one)]
+    else:
+        folder = Path(entries_dir)
+        files = entry_files(folder)
+        if not files:
+            return _refuse(f"no entries files (*.json) in {folder}")
+        for f in files:
+            one, reason = _read_entries_file(f)
+            if reason:
+                broken.append({"index": None, "title": None, "kind": SHAPE,
+                               "reason": reason if reason.startswith(f.name) else f"{f.name}: {reason}",
+                               "file": f.name})
+                continue
+            items += [(f.name, i, e) for i, e in enumerate(one)]
+        if broken and not dry_run:
+            return _refuse(f"{len(broken)} of {len(files)} entries files cannot be read; "
+                           "nothing written", rows=broken)
+        # a dry run while readers still write: the unreadable files are rows, the rest
+        # is checked
     if len(items) > MAX_ENTRIES:
         return _refuse(f"more than {MAX_ENTRIES} entries in one run")
     log_path = project_dir / APPLIED_FILE
@@ -536,18 +600,24 @@ def apply_entries(project_dir: str | Path, entries_path: str | Path | None = Non
         old_log = []
     written_lines = {a["line"] for a in old_log if isinstance(a, dict) and isinstance(a.get("line"), str)}
 
+    def _row(file: str | None, i: int, title, kind: str, reason: str) -> dict:
+        row = {"index": i, "title": title, "kind": kind, "reason": reason}
+        if file is not None:
+            row["file"] = file
+        return row
+
     evidence = Evidence.for_project(project_dir)
     stamp = (today or date.today()).isoformat()
-    rejected: list[dict] = []
-    by_doc: dict[str, list[tuple[int, dict]]] = {}
-    for i, entry in enumerate(items):
+    rejected: list[dict] = list(broken)
+    by_doc: dict[str, list[tuple[str | None, int, dict]]] = {}
+    for file, i, entry in items:
         try:
             v = check_entry(entry, evidence, stamp)
         except Rejected as exc:
-            rejected.append({"index": i, "title": (entry or {}).get("title") if isinstance(entry, dict) else None,
-                             "kind": exc.kind, "reason": str(exc)})
+            rejected.append(_row(file, i, (entry or {}).get("title") if isinstance(entry, dict) else None,
+                                 exc.kind, str(exc)))
             continue
-        by_doc.setdefault(v["doc"], []).append((i, v))
+        by_doc.setdefault(v["doc"], []).append((file, i, v))
 
     written: dict[str, int] = {}
     already = 0
@@ -565,15 +635,15 @@ def apply_entries(project_dir: str | Path, entries_path: str | Path | None = Non
         if not _bootstrap_only(doc, text, name, written_lines):
             refused_docs[doc] = ("already holds the person's own writing (or an edited "
                                  "bootstrap entry); nothing added")
-            for i, v in by_doc[doc]:
-                rejected.append({"index": i, "title": v["render"]["title"], "kind": DOC,
-                                 "reason": f"{doc} already holds the person's own writing; "
-                                           "not added — show it to them and ask"})
+            for file, i, v in by_doc[doc]:
+                rejected.append(_row(file, i, v["render"]["title"], DOC,
+                                     f"{doc} already holds the person's own writing; "
+                                     "not added — show it to them and ask"))
             continue
         lines = text.splitlines(keepends=True)
         sections: dict[str, list[str]] = {}
         doc_log: list[dict] = []
-        for i, v in by_doc[doc]:
+        for _file, _i, v in by_doc[doc]:
             first = v["block"].split("\n", 1)[0]
             span = _section_span(lines, v["section"])
             present = span and any(ln.rstrip("\r\n") == first for ln in lines[span[0]:span[1]])

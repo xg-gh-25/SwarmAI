@@ -628,3 +628,169 @@ def test_a_cdf_entry_whose_words_a_person_changed_cannot_be_told_apart(brain: Pa
     report = _run(brain, GOOD)
     assert report["refused_docs"] == {}
     assert "It is in Redis." in p.read_text(encoding="utf-8")
+
+
+# ── --entries-dir: every shard of the reading plan in one run (design 2026-12-07 §3.3) ──
+# Invariant 10 (§7): several readers' shard files go in ONE run with ONE rejected.json.
+# Before, each `--entries` run overwrote rejected.json, so the refusals of every shard
+# but the last were lost.
+
+def _shards(brain: Path, files: dict[str, list]) -> Path:
+    folder = brain / ".artifacts" / "bootstrap" / "entries"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, entries in files.items():
+        (folder / name).write_text(json.dumps(entries), encoding="utf-8")
+    return folder
+
+
+BAD_SOURCE = {**GOOD[0], "title": "Cites nothing real", "sources": ["nope.md"]}
+
+
+def test_entries_dir_takes_every_shard_in_one_run_with_one_rejected_json(brain: Path) -> None:
+    folder = _shards(brain, {"product.json": [GOOD[0], BAD_SOURCE],
+                             "repo-acme.json": [GOOD[1], GOOD[3], {**GOOD[1], "type": "model"}]})
+    report = ap.apply_entries(brain, entries_dir=folder)
+    assert report["status"] == "applied"
+    assert report["written"] == {"PRODUCT.md": 1, "TECH.md": 2}
+    rejected = json.loads((brain / ap.REJECTED_FILE).read_text())
+    assert rejected == report["rejected"]
+    assert [(r["file"], r["index"], r["kind"]) for r in rejected] == [
+        ("product.json", 1, ap.EVIDENCE), ("repo-acme.json", 2, ap.SHAPE)]
+
+
+def test_the_same_line_in_two_shards_is_written_once(brain: Path) -> None:
+    folder = _shards(brain, {"a.json": [GOOD[1]], "b.json": [GOOD[1], GOOD[3]],
+                             ".b.json": "an editor's hidden copy, not read"})
+    report = ap.apply_entries(brain, entries_dir=folder)
+    assert report["written"] == {"TECH.md": 2} and report["already_present"] == 1
+    tech = ddd_path(brain, "TECH.md").read_text()
+    assert tech.count(GOOD[1]["title"]) == 1
+
+
+def test_a_broken_shard_file_refuses_the_whole_run_and_names_it(brain: Path) -> None:
+    before = ddd_path(brain, "PRODUCT.md").read_text()
+    folder = _shards(brain, {"good.json": [GOOD[0]], "obj.json": {"not": "entries"}})
+    (folder / "half.json").write_text('[{"kind": ', encoding="utf-8")
+    report = ap.apply_entries(brain, entries_dir=folder)
+    assert report["status"] == "refused"
+    assert [(r["file"], r["kind"]) for r in report["rejected"]] == [
+        ("half.json", ap.SHAPE), ("obj.json", ap.SHAPE)]
+    assert "line 1" in report["rejected"][0]["reason"]
+    assert ddd_path(brain, "PRODUCT.md").read_text() == before
+    assert json.loads((brain / ap.REJECTED_FILE).read_text()) == report["rejected"]
+
+
+def test_the_entry_cap_counts_every_shard_together(brain: Path) -> None:
+    half = ap.MAX_ENTRIES // 2 + 1
+    folder = _shards(brain, {"a.json": [GOOD[0]] * half, "b.json": [GOOD[0]] * half})
+    report = ap.apply_entries(brain, entries_dir=folder)
+    assert report["status"] == "refused" and str(ap.MAX_ENTRIES) in report["reason"]
+    assert ap.MAX_ENTRIES == 500
+
+
+def test_an_entries_dir_without_files_is_refused(brain: Path, tmp_path: Path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    for folder in (empty, tmp_path / "missing"):
+        report = ap.apply_entries(brain, entries_dir=folder)
+        assert report["status"] == "refused" and "no entries files" in report["reason"]
+    with pytest.raises(ValueError):
+        ap.apply_entries(brain, brain / ap.ENTRIES_FILE, entries_dir=empty)
+
+
+def test_a_single_entries_file_still_applies_as_before(brain: Path, tmp_path: Path,
+                                                       monkeypatch, capsys) -> None:
+    import argparse
+    from scripts import artifact_cli as cli
+    monkeypatch.setattr(cli, "_get_workspace", lambda: brain.parents[1])
+    own = tmp_path / "mine.json"
+    own.write_text(json.dumps([GOOD[0], BAD_SOURCE]), encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:           # a rejected entry: exit 1, as before
+        cli.cmd_bootstrap_apply(argparse.Namespace(project="Acme", entries=str(own),
+                                                   entries_dir=None, dry_run=False), None)
+    assert exc.value.code == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["written"] == {"PRODUCT.md": 1}
+    assert report["rejected"] == [{"index": 1, "title": BAD_SOURCE["title"],
+                                   "kind": ap.EVIDENCE, "reason": report["rejected"][0]["reason"]}]
+    assert "file" not in report["rejected"][0]
+    # the parser keeps --entries and --entries-dir apart; --entries-dir alone is the plan's
+    import subprocess
+    r = subprocess.run([sys.executable, "-m", "scripts.artifact_cli", "bootstrap-apply",
+                        "--project", "Acme", "--entries", "x.json", "--entries-dir", "d"],
+                       capture_output=True, text=True, timeout=60,
+                       cwd=Path(__file__).resolve().parents[1])
+    assert r.returncode == 2 and "not allowed with" in r.stderr
+
+
+def test_entries_dir_alone_reads_the_plans_directory(brain: Path, monkeypatch, capsys) -> None:
+    import argparse
+    from core.brain_bootstrap.plan import ENTRIES_DIR
+    from scripts import artifact_cli as cli
+    monkeypatch.setattr(cli, "_get_workspace", lambda: brain.parents[1])
+    folder = _shards(brain, {"product.json": [GOOD[0]], "repo-acme.json": [GOOD[1]]})
+    assert folder == brain / ENTRIES_DIR
+    cli.cmd_bootstrap_apply(argparse.Namespace(project="Acme", entries=None, entries_dir="",
+                                               dry_run=False), None)
+    report = json.loads(capsys.readouterr().out)
+    assert report["written"] == {"PRODUCT.md": 1, "TECH.md": 1} and report["rejected"] == []
+
+
+def test_plan_readers_and_one_apply_end_to_end(brain: Path) -> None:
+    """The plan's shard outputs, written by their readers, go in with one apply."""
+    from core.brain_bootstrap import plan as pl
+    from core.brain_bootstrap.doc_index import sync_project
+    sync_project(brain)                                 # the real survey of the fixture repo
+    plan = pl.write_plan(brain)["plan"]
+    owner = {(o["section"], o["subject"].split("#")[0]): s["output"]
+             for s in plan["shards"] for o in s["owns"]}
+    by_file: dict[str, list] = {}
+    for e in GOOD:
+        subject = "acme" if e["section"] in ("Runtime Traps", "Conventions") else "brain"
+        # What to Watch For has no owner: a gap about one's own inputs, from any reader
+        out = owner.get((e["section"], subject), plan["shards"][0]["output"])
+        by_file.setdefault(out, []).append(e)
+    assert len(by_file) >= 2                            # more than one reader wrote
+    for rel, entries in by_file.items():
+        (brain / rel).parent.mkdir(parents=True, exist_ok=True)
+        (brain / rel).write_text(json.dumps(entries), encoding="utf-8")
+    report = ap.apply_entries(brain, entries_dir=brain / plan["entries_dir"])
+    assert report["rejected"] == [] and sum(report["written"].values()) == len(GOOD)
+
+
+def test_a_dry_run_while_readers_write_checks_the_files_that_can_be_read(brain: Path) -> None:
+    folder = _shards(brain, {"product.json": [GOOD[0], BAD_SOURCE]})
+    (folder / "repo-acme.json").write_text('[{"kind": "cognition", ', encoding="utf-8")
+    report = ap.apply_entries(brain, entries_dir=folder, dry_run=True)
+    assert report["status"] == "dry-run" and report["written"] == {"PRODUCT.md": 1}
+    assert [(r["file"], r["index"]) for r in report["rejected"]] == [
+        ("repo-acme.json", None), ("product.json", 1)]
+    assert not (brain / ap.REJECTED_FILE).exists()
+    assert ap.apply_entries(brain, entries_dir=folder)["status"] == "refused"   # a real run waits
+
+
+def test_a_shard_nested_too_deep_is_a_refusal_not_a_crash(brain: Path) -> None:
+    folder = _shards(brain, {"product.json": [GOOD[0]]})
+    (folder / "deep.json").write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+    report = ap.apply_entries(brain, entries_dir=folder)
+    assert report["status"] == "refused"
+    assert report["rejected"][0]["file"] == "deep.json"
+    assert "RecursionError" in report["rejected"][0]["reason"]
+
+
+@pytest.mark.parametrize("where", ["dir", "symlink"])
+def test_a_file_source_under_a_secret_directory_or_linked_to_a_secret_is_refused(
+        tmp_path: Path, where: str) -> None:
+    (tmp_path / ".ssh").mkdir()
+    secret = tmp_path / ".ssh" / "config"
+    secret.write_text("Host x")
+    key = tmp_path / "server.pem"
+    key.write_text("-----BEGIN")
+    link = tmp_path / "notes.md"
+    link.symlink_to(key)
+    path = secret if where == "dir" else link
+    with pytest.raises(ap.Rejected, match="non-secret"):
+        ap.Evidence({}).check(f"file:{path}")
+    fine = tmp_path / "fine.md"
+    fine.write_text("ok")
+    assert ap.Evidence({}).check(f"file:{fine}") is True     # an ordinary file still counts

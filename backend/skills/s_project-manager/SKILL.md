@@ -131,7 +131,7 @@ preserving all hand-authored ②/⑤ content. Safe to re-run; done per-project o
 |-------|----|----------------------------------|
 | **P0 — DEFINE (资产定形)** ⭐ | Before touching content, write the **governed-asset inventory**: `0..N` assets, each with a `kind` (`code-repo` / `data-source` / `skill-set` / `document-corpus` / `external-service` / `process` / …). From New Brain it is the form's GOVERN items: take them as they are, nobody is asked. This one decision determines the shape of ⑤ and whether ⑥ does anything. | An explicit asset list exists (a 0-asset pure-knowledge brain is a valid, complete answer — write "0 assets"). |
 | **P1 — CREATE** | `create_project` (with the P0 list as `assets`, kept in the setup record so P6 checks each is bound) scaffolds the six-section skeleton (the four docs come from the one skeleton, `backend/templates/ddd-skeleton/`) + copies the native skills. Then replace the placeholder `description` in `aim.json` with one sentence on what this Brain is and for whom: its Brain Hub card and its package show it. Write the same in AGENTS.md's "What this DDD is" section, in place of the template's generic paragraph: it is the Brain's identity, which choosing a Brain for a task, a Hive task's text and every reviewer read, and a Brain whose section is still the template's is not ready for Hive tasks. | Six-section skeleton present (verified by P6's ① / ③ / ④ checks). |
-| **P2 — KNOWLEDGE (the moat)** | **A repo is bound (P3) before P2:** the survey and `bootstrap-apply` only see repos the brain owns, so entries citing an unbound repo are all rejected and the person gets asked what the README already says. Learn the material, then write typed entries — the model judges, a deterministic tool writes. **P2a** survey the repos (`artifact_cli bind` does it; else `artifact_cli survey`) and read the DISTILL material whole. **P2b** get the format (`artifact_cli entry-contract`), then write `.artifacts/bootstrap/bootstrap-entries.json` section by section (§ "Writing a new brain's first entries" below). **P2c** `artifact_cli bootstrap-apply` checks and writes them; fix what it rejects and re-run. **P2d** every PRODUCT or TECH section it reports in `need_gap` gets its gap ("<Section>: no evidence yet"): nobody is asked, and the person fills a gap whenever they like. Never invent content to fill a section. | P6 ②: every skeleton section present (structure); every PRODUCT and TECH section holds an entry or a gap, and IMPROVEMENT holds a typed entry (content). |
+| **P2 — KNOWLEDGE (the moat)** | **A repo is bound (P3) before P2:** the survey and `bootstrap-apply` only see repos the brain owns, so entries citing an unbound repo are all rejected and the person gets asked what the README already says. Learn the material, then write typed entries — the model judges, a deterministic tool writes. **P2a** survey the repos (`artifact_cli bind` does it; else `artifact_cli survey`) and read the DISTILL material whole. **P2b** `artifact_cli bootstrap-plan` cuts the material into shards and gives every section exactly one shard; one local background reader per shard (never a Hive: `.artifacts/` is not synced to one) gets the format (`artifact_cli entry-contract`) and writes its shard's entries file section by section (§ "Planning the reading" and "Writing a new brain's first entries" below). **P2c** one `artifact_cli bootstrap-apply --entries-dir` checks and writes every shard file, with one rejection report; fix what it rejects and re-run. **P2d** every PRODUCT or TECH section it reports in `need_gap` gets its gap ("<Section>: no evidence yet"): nobody is asked, and the person fills a gap whenever they like. Never invent content to fill a section. | P6 ②: every skeleton section present (structure); every PRODUCT and TECH section holds an entry or a gap, and IMPROVEMENT holds a typed entry (content). |
 | **P3 — BIND** *(CONDITIONAL)* | **Only if P0 listed assets. Run it right after P1, before P2** (the bind surveys the repo P2 reads). A `code-repo` URL → `artifact_cli bind --project <P> --url <url>` (clones it into the repository workspace and reads it in place: one checkout the person sees, where code is written and a Hive's commits land); a local checkout → `bind --local <path>`. A `data-source` / `skill-set` → a `governed_assets:` entry in `bindings.yaml`. A **0-asset brain SKIPS this** (no `bindings.yaml`). | Every P0 asset appears in `bindings.yaml` (P6 ⑤ checks the assets create recorded). 0-asset → ⑤ is N/A, which passes. |
 | **P3b — PROJECT AGENT** ⭐ | **Every brain.** Draft `project-agent.yaml` (next to `bindings.yaml`, section ⑤) with `artifact_cli project-agent-draft` from what this brain now knows — see "Generating the Project Agent" below. Creating the Brain already wrote a skeleton (the standard modes and the repos' checks; the reserved actions are fixed by the product and are not in the file); drafting fills in the judged fields. Nothing is confirmed: the agent keeps it current and a dispatch uses the latest. | P6 ⑤ Project Agent check (the same validator the tool uses): valid → PASS; missing, invalid or still a skeleton (the Brain has no identity, the "What this DDD is" of its AGENTS.md, or no mode has a `when`) → FAIL. |
 | **P4 — REFRESHER (code graph)** *(CONDITIONAL)* | **Only for a `kind: code-repo` asset.** `artifact_cli bind <project>` (P3's bind) clones the repo and builds its code graph, or `bind --local` reads a local checkout in place and builds its graph in a child; the reindex job keeps both current on each commit. Nothing else to write. **`data-source` / `skill-set` / `document-corpus` / 0-asset → NO-OP.** | P6 ⑥ check: code-repo asset + a code graph that opens, holds indexed files and was built from the brain's own repo → PASS; not bound yet / empty / foreign → **PENDING (not a failure)**; no code-repo asset → **N/A**. |
@@ -341,6 +341,28 @@ Never read a repo with `head`/`cat` snippets: a cut README or the first five fil
 - **No asset (pure-knowledge brain):** there is no survey; the material and the
   conversation are the evidence.
 
+#### Planning the reading (P2b)
+
+Readers that divide the material among themselves write the same section from different
+documents, and the brain is born with duplicates. The plan divides it instead:
+
+```bash
+"$SWARM_BACKEND_BIN" py -m scripts.artifact_cli bootstrap-plan --project <P> \
+  [--material <absolute path of a DISTILL file> ...]
+```
+
+It writes `Projects/<P>/.artifacts/bootstrap/plan.json` (and the entry contract) from
+survey.json, with no model: the same survey gives the same plan. Each shard has its
+`inputs` (documents, a repo's survey parts, the DISTILL files), the sections it `owns`
+(every section has one owner; a per-repo section, such as Key Subsystems, one per repo)
+and its `output` file; `rules` says how a reader keeps to them. Start **one local
+background reader per shard**, all at once: never a Hive, because `.artifacts/` is not
+synced to one. Give each reader the plan's path, its shard id and the next section of
+this skill; it reads its inputs whole and writes its `output`, only to the sections it
+owns. A plan with one shard (a small or a pure-knowledge brain) you write yourself.
+`stale_outputs` names files of an earlier plan in the entries directory: the apply reads
+every file there, so remove them.
+
 #### Writing a new brain's first entries (P2b)
 
 First get the format: `"$SWARM_BACKEND_BIN" py -m scripts.artifact_cli entry-contract
@@ -352,8 +374,9 @@ a pure-knowledge brain: cite only `file:`, `url:` or `user`). It also carries wh
 write: `knowledge_standard` (what is worth keeping, the same standard CDF extracts to),
 for each section where its content comes from (`take_from`) and what does not belong there
 (`not`), `examples`, and `read_whole` — the documents to read in full before you write.
-Keep it open while you write; this skill does not repeat it. Then write
-`Projects/<P>/.artifacts/bootstrap/bootstrap-entries.json`. Two kinds of entry:
+Keep it open while you write; this skill does not repeat it. Then write the entries file:
+`Projects/<P>/.artifacts/bootstrap/bootstrap-entries.json`, or, as a reader of a plan's
+shard, that shard's `output`. Two kinds of entry:
 
 ```json
 [
@@ -373,7 +396,7 @@ person gave as `file:<absolute path>`, a web page as `url:`, what the person sai
 `user`. Content from a repo, file or link is written as outside content
 (`taint:external`); only `user` is not.
 
-Write section by section, each from its `take_from` in the contract (the types each
+Write section by section (a shard's reader: only the sections it owns), each from its `take_from` in the contract (the types each
 section takes are there too; they are where CDF routes that type).
 **A PRODUCT section holds only what the material states as that thing.** A design choice, a
 contributing or release rule, or a property of the code is not a priority, a criterion or a
@@ -384,15 +407,23 @@ a new brain is born with knowledge nobody stated.
 #### Step 5: Apply (P2c)
 
 ```bash
-"$SWARM_BACKEND_BIN" py -m scripts.artifact_cli bootstrap-apply --project <P> [--dry-run]
+"$SWARM_BACKEND_BIN" py -m scripts.artifact_cli bootstrap-apply --project <P> --entries-dir [--dry-run]
 ```
+
+`--entries-dir` takes every shard file of the plan in one run and writes one
+`rejected.json`, each row naming its `file`; without a plan, leave it out and the run
+reads `bootstrap-entries.json`. A `--dry-run` while the readers still work shows the
+refusals of the shard files already written early (a file still being written is listed
+as unreadable; a real run refuses until every file can be read). At most 500 entries go
+in one run, all shards together: more means the plan's owners did not hold, so fix the
+plan or the reading, never split the run.
 
 It writes only while the brain is setting up, only into docs that hold nothing but the
 skeleton, earlier bootstrap entries and entries CDF wrote (e.g. from the after-session
 review, `source:S7`), and only appends at the end of each entry's section. The report lists `rejected` entries with the reason and its `kind`: `shape` (wrong
 section for the type, a missing required field, too long — split it, never shorten it)
 or `evidence` (a source that is not a tracked repo file, an existing file or a URL): fix
-them in the entries file and re-run. A file that is not one JSON document stops the whole
+them in the entries file the row names and re-run. A file that is not one JSON document stops the whole
 run: status `refused`, exit 2, and the `reason` names the line and column. A `doc` row is
 not fixed in the file (see `refused_docs` below); entries already
 written are skipped. `refused_docs` names a doc that already holds the person's own

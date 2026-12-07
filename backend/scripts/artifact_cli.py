@@ -598,8 +598,44 @@ def cmd_survey(args, reg) -> None:
         sys.exit(1)
 
 
+def cmd_bootstrap_plan(args, reg) -> None:
+    """Write a new brain's reading plan: which shard reads what, which shard owns which section.
+
+    Design 2026-12-07-brain-setup-systematic §3.3 (``core.brain_bootstrap.plan``): from
+    survey.json (and the DISTILL files given with ``--material``), no model. Writes
+    ``.artifacts/bootstrap/plan.json`` and the entry contract its readers follow; prints
+    each shard (inputs, size, the sections it owns, its output file) and the files in the
+    entries directory that are no shard's output. Exit 2 when the plan cannot be made
+    (no project, no or a stale survey, a material that is not a readable file).
+    """
+    if "/" in args.project or "\\" in args.project or args.project in ("", ".", ".."):
+        print(json.dumps({"error": f"invalid project name '{args.project}'"}), file=sys.stderr)
+        sys.exit(2)
+    project_dir = _get_workspace() / "Projects" / args.project
+    if not project_dir.is_dir():
+        print(json.dumps({"error": f"Project '{args.project}' not found"}), file=sys.stderr)
+        sys.exit(2)
+    from core.brain_bootstrap.plan import PlanError, write_plan
+    try:
+        result = write_plan(project_dir, args.material)
+    except (PlanError, OSError) as exc:
+        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        sys.exit(2)
+    plan = result["plan"]
+    print(json.dumps({
+        "project": args.project, "plan": str(result["path"]),
+        "entries_dir": plan["entries_dir"], "contract": plan["contract"],
+        "shards": [{"id": s["id"], "inputs": len(s["inputs"]), "chars": s["chars"],
+                    **({"over_budget": True} if s.get("over_budget") else {}),
+                    "owns": [f"{o['section']} ({o['subject']})" for o in s["owns"]],
+                    "output": s["output"]} for s in plan["shards"]],
+        "stale_outputs": result["stale_outputs"],
+    }, indent=2, ensure_ascii=False))
+
+
 def cmd_bootstrap_apply(args, reg) -> None:
-    """Write a newborn brain's first entries from its bootstrap-entries.json.
+    """Write a newborn brain's first entries from its bootstrap-entries.json, or with
+    ``--entries-dir`` from every shard file of its reading plan in one run.
 
     Design 2026-10-27-new-brain-initial-ddd §5.5: deterministic checks (section and
     type, required fields, sources a tracked repo file / file: / url: / user), written
@@ -616,7 +652,12 @@ def cmd_bootstrap_apply(args, reg) -> None:
         print(json.dumps({"error": f"Project '{args.project}' not found"}), file=sys.stderr)
         sys.exit(2)
     from core.brain_bootstrap.apply import apply_entries
-    report = apply_entries(project_dir, args.entries, dry_run=args.dry_run)
+    entries_dir = args.entries_dir
+    if entries_dir == "":                # --entries-dir alone: the reading plan's directory
+        from core.brain_bootstrap.plan import ENTRIES_DIR
+        entries_dir = project_dir / ENTRIES_DIR
+    report = apply_entries(project_dir, args.entries, entries_dir=entries_dir,
+                           dry_run=args.dry_run)
     print(json.dumps({"project": args.project, **report}, indent=2, ensure_ascii=False))
     if report.get("status") == "refused":
         sys.exit(2)
@@ -794,10 +835,20 @@ def main() -> None:
     p_survey.add_argument("--project", required=True)
 
     # bootstrap-apply (design 2026-10-27 §5.5: a newborn brain's first entries, checked)
-    p_bapply = sub.add_parser("bootstrap-apply", help="Write a newborn brain's checked first entries from bootstrap-entries.json")
+    p_bapply = sub.add_parser("bootstrap-apply", help="Write a newborn brain's checked first entries from bootstrap-entries.json or the reading plan's shard files")
     p_bapply.add_argument("--project", required=True)
-    p_bapply.add_argument("--entries", default=None, help="Entries file (default: .artifacts/bootstrap/bootstrap-entries.json)")
+    p_bentries = p_bapply.add_mutually_exclusive_group()
+    p_bentries.add_argument("--entries", default=None, help="Entries file (default: .artifacts/bootstrap/bootstrap-entries.json)")
+    p_bentries.add_argument("--entries-dir", nargs="?", const="", default=None, metavar="DIR",
+                            help="Every *.json file in DIR in one run, one rejected.json "
+                                 "(alone: the reading plan's .artifacts/bootstrap/entries/)")
     p_bapply.add_argument("--dry-run", action="store_true", help="Check and report; write nothing")
+
+    # bootstrap-plan (design 2026-12-07-brain-setup-systematic §3.3: shards and section owners)
+    p_bplan = sub.add_parser("bootstrap-plan", help="Write a new brain's reading plan: shards, their inputs and the sections each owns")
+    p_bplan.add_argument("--project", required=True)
+    p_bplan.add_argument("--material", action="append", default=None, metavar="PATH",
+                         help="a DISTILL file the person gave (absolute path; repeat for each)")
 
     # entry-contract (design 2026-10-27 r12: the entries file's format, from bootstrap-apply's rules)
     p_contract = sub.add_parser("entry-contract", help="Print and write a brain's bootstrap entry contract")
@@ -842,6 +893,7 @@ def main() -> None:
     handlers = {
         "bind": cmd_bind,
         "survey": cmd_survey,
+        "bootstrap-plan": cmd_bootstrap_plan,
         "bootstrap-apply": cmd_bootstrap_apply,
         "entry-contract": cmd_entry_contract,
         "project-agent-draft": cmd_project_agent_draft,
