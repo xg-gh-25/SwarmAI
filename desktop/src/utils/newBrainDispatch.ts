@@ -249,9 +249,10 @@ function materialLines(items: StarterItem[], notes: Record<StarterRole, string>)
 /**
  * The prompt that adds material to an EXISTING Brain. It routes each role to the
  * skill that already owns that write, with that skill's own discipline:
- * DISTILL → s_ddd-persist (admission gate: most facts are not persisted; additive,
- * locked writes, a source pointer per entry; a rule change for Gates / Delivery is
- * proposed, not written), links → s_learn-content cards first, SHELF → s_library,
+ * DISTILL → s_ddd-persist's document procedure (read whole, declare same / adds
+ * against the Brain's entries, units written through `ingest document` with the
+ * document as their evidence, never S1; a link is saved as a reference copy first; a
+ * rule change for Gates / Delivery is proposed, not written), SHELF → s_library,
  * GOVERN → bind it as a new asset (P3 + P4) and revise the Project Agent if it
  * changes how the Brain delivers. Ends with P6 --record.
  */
@@ -259,14 +260,20 @@ export function buildAddKnowledgePrompt(name: string, items: StarterItem[]): str
   const lines = [`Add knowledge to the "${name.trim()}" Brain (s_project-manager: Add knowledge to an existing Brain).`, '', 'Material:'];
   lines.push(...materialLines(items, {
     GOVERN: 'GOVERN (a new asset: a local path with `artifact_cli bind --local`, read in place; a URL with `artifact_cli bind --url`, cloned into the repository workspace and read in place)',
-    DISTILL: 'DISTILL (read it, then sediment what is worth keeping into PRODUCT/TECH/IMPROVEMENT/PROJECT)',
+    DISTILL: 'DISTILL (read it whole, then write what is worth keeping into PRODUCT/TECH/IMPROVEMENT/PROJECT through `ingest document`, per s_ddd-persist, never S1)',
     SHELF: 'SHELF (mount for reference in the Library; do not copy it into the docs)',
   }));
   lines.push('');
   lines.push(
-    'Use the skills that own each write, with their rules: this Brain\'s s_ddd-persist for every doc write (its admission ' +
-      'gate decides what is worth keeping; additive, with a source pointer on each entry; never ' +
-      'overwrite existing judgment), s_learn-content for a link before distilling it, s_library to ' +
+    'Use the skills that own each write, with their rules: this Brain\'s s_ddd-persist for every doc write. ' +
+      'A DISTILL document goes through its "From a file or a document" procedure: save a link, a ' +
+      'login-walled page or a file outside the workspace as a reference copy in the Brain\'s ' +
+      '2-understanding/knowledge/ first, read ' +
+      'each document whole, check each unit with cognition find and declare same / adds, then ' +
+      'write the units with `ingest document`, which records the document as their evidence; never ' +
+      'submit a document\'s content with `ingest submit --source S1`, which is only for what I say ' +
+      'myself. Its admission gate decides what is worth keeping, and a document never overwrites ' +
+      'existing judgment. Use s_learn-content if a link should also be kept as a Library card, s_library to ' +
       'shelve a folder, and s_project-manager P3/P4 for a new asset. A change to Gates or to how the ' +
       'Brain delivers is a proposal for me to review, not a direct write; if a new asset changes the ' +
       'Project Agent, update project-agent.yaml and tell me what changed in it. Tell me what you added, ' +

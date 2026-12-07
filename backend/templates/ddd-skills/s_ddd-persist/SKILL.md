@@ -86,13 +86,106 @@ entry is `- [type] **Title** what …` followed by its metadata line.
 ## Inside SwarmAI: submit to Cognitive Distillation Flow
 
 Use this whenever `$SWARM_BACKEND_BIN` is set. Do not write a DDD document or proposal
-file. Build one complete project-scoped `contracts_v2` unit. The current user event is
-exposed as `SWARM_LAST_USER_EVENT_ID` and is the only evidence S1 accepts.
+file: CDF's writer is the only one that writes there. The door depends on where the
+knowledge comes from:
+
+| It comes from | Door |
+|---|---|
+| A file or a document: a DISTILL item, a design doc, a wiki page or shared document (Confluence, Quip, Google Docs), a document pasted into the chat | `ingest document` (§ From a file or a document) |
+| What the person said themself in this conversation | `ingest submit --source S1` (§ From what the person said) |
+
+Never submit a document's content through S1. S1's evidence is the person's message, so
+the content would be recorded as the person's own words, without its source, and S1
+takes at most three units per message.
+
+### From a file or a document: `ingest document`
+
+1. **Put the document in the workspace.** The CLI reads only files inside the workspace,
+   never content you hand it. A file already in the workspace is used where it is. A URL
+   document (one behind a login is fetched with whatever tool can reach it), a file
+   outside the workspace or a document pasted into the chat (its original is wherever the
+   person says it came from) is first saved whole, never summarised, as a reference copy at
+   `Projects/<P>/2-understanding/knowledge/<name>.md`, starting with a header like:
+
+   ```markdown
+   > Reference copy of <original URL or path>, saved <YYYY-MM-DD>. The original wins where the two differ.
+   ```
+
+   A document you cannot reach is reported as not reached, and nothing is written for it.
+2. **Read it whole**, every section, table and appendix, before writing any unit.
+3. **Check each candidate against what the Brain holds.** For each one, run
+   `"$SWARM_BACKEND_BIN" cognition find --project <P> --query "<the unit's topic words>"`
+   and declare what it is:
+   - already there: `"same": "<id> | <first line>"`. Submit it with the declaration;
+     CDF does not write it again.
+   - the same subject with something new: `"adds": "<id> | <first line>"`.
+   - neither: leave both out, and it is a new entry.
+
+   Declare only against a hit in `PRODUCT.md`, `TECH.md`, `IMPROVEMENT.md` or
+   `PROJECT.md`: those are the entries a declaration is checked against. A hit under
+   `2-understanding/knowledge/` (the reference copy you just saved shows up there) or in
+   a `*-archive*` file is not one. Each hit starts with a line
+   `` - `<id>` · <path>:<line> ``; the id is the 8 characters in backticks, and the
+   entry's first line is the line after `§ <section>`, not that heading. Copy at least its
+   first 12 characters; the whole line is safest. Code checks only that the two name one
+   entry, and a declaration that names none is dropped, so the unit is written as new.
+4. **Write each unit to the standard the readers of a new Brain use**:
+   - Only what passes Step 0 and is about this Brain's domain.
+   - A `decision` carries `why` and `rejected_alternatives` (write `none` when the
+     document names none); a `process` carries `how`.
+   - A principle, a model, a pitfall and a guideline each go in their own type (Step 2's
+     table). One unit holds one thing.
+   - Never change what the document means: do not strengthen, soften or merge its claims,
+     and keep its terms.
+   - When the document and the code disagree, write a `pitfall` that states both sides
+     (what the document says, what the code does, and where) and leaves the choice to the
+     person or a later conversation. A document never replaces an entry, including one
+     read from the code.
+   - Every unit is `"kind": "cognition"` with `scope` `project:<P>`, a `topic`
+     (`decision`, `product`, `architecture` or `lesson`: the document it belongs in),
+     `type`, `title`, `what` and `applicability` (when it applies; required), plus `how`,
+     `why` and `rejected_alternatives` as its type needs. Leave out `evidence`,
+     `user_quote` and `overrides`: the CLI sets the evidence to the document itself and
+     drops the other two. A document gives cognition only, never a ToDo or an event.
+5. **Run the CLI** with the units in one JSON file (or `--units-file -` for stdin). Each
+   item names the `--source` it came from, written exactly as passed:
+
+   ```bash
+   "$SWARM_BACKEND_BIN" ingest document --project <P> \
+     --source Projects/<P>/2-understanding/knowledge/<name>.md --units-file <units.json>
+   ```
+
+   ```json
+   [
+     {"source": "Projects/<P>/2-understanding/knowledge/<name>.md",
+      "unit": {"kind": "cognition", "type": "decision", "scope": "project:<P>", "topic": "decision",
+               "title": "<complete title>", "what": "<the decision>", "why": "<why>",
+               "rejected_alternatives": "<what was rejected and why>", "applicability": "<when it applies>"}},
+     {"source": "Projects/<P>/2-understanding/knowledge/<name>.md",
+      "unit": {"kind": "cognition", "type": "pitfall", "scope": "project:<P>", "topic": "lesson",
+               "title": "<complete title>", "what": "<the new point>", "applicability": "<when it applies>",
+               "adds": "<8-char id> | <first line of the entry it adds to>"}}
+   ]
+   ```
+
+   Several documents go in one call with one `--source` each. The CLI checks every unit
+   before it writes any, so one invalid unit means nothing is written. Read the result of
+   every unit: fix each refused one by the field or reason it names, and run again with
+   only the units not yet written (a written unit sent again is reported as already
+   there). On a Brain still being set up, the units wait and are written when it is ready.
+   Tell the person, from the CLI's result and not from your declarations, what was
+   written where, what was already there, and what was skipped and why.
+
+### From what the person said: S1
+
+Build one complete project-scoped `contracts_v2` unit and bind it to this turn's user
+message with `--evidence last-user` (the CLI resolves the message from the session; a
+stored event id goes stale from the second turn on):
 
 ```bash
 printf %s '{"kind":"cognition","type":"guideline","scope":"project:<project>","title":"<complete title>","what":"<complete claim>","how":"<reusable method>","why":"<why it compounds>","applicability":"<trigger>","evidence":[]}' | \
   "$SWARM_BACKEND_BIN" ingest submit --source S1 \
-  --evidence "$SWARM_LAST_USER_EVENT_ID" --payload-json - --wait 10
+  --evidence last-user --payload-json - --wait 10
 ```
 
 A cron, auto-nudge, or injected turn has no eligible user event and must not call
@@ -119,7 +212,12 @@ python3 scripts/locked_write.py --file 2-understanding/TECH.md --section "Runtim
 ## Verification
 
 - [ ] The entry is decision-relevant, stable, self-contained, and includes why.
-- [ ] Inside SwarmAI: `ingest submit --source S1 --evidence "$SWARM_LAST_USER_EVENT_ID"`
-      was used, the CLI echo was relayed unchanged, and no DDD file was written directly.
+- [ ] Inside SwarmAI, a file or document: it was read whole from a workspace file (a
+      reference copy for a URL), each unit was checked with `cognition find` and declares
+      `same` / `adds` where one applies, and `ingest document` reported every unit written,
+      already there, or fixed and run again.
+- [ ] Inside SwarmAI, the person's own words: `ingest submit --source S1 --evidence last-user`
+      was used and the CLI echo was relayed unchanged.
+- [ ] Inside SwarmAI: no DDD file was written directly.
 - [ ] Outside SwarmAI: the entry went through `scripts/locked_write.py` into the section
       Step 2 chose.

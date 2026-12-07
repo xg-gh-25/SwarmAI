@@ -56,7 +56,8 @@ def _refuse_inside_swarmai() -> None:
     import os
     if os.environ.get("SWARM_BACKEND_BIN"):
         raise InsideSwarmAI(
-            "SwarmAI is running here: submit with "
+            "SwarmAI is running here: submit a file or document with "
+            '"$SWARM_BACKEND_BIN" ingest document, and what the person said with '
             '"$SWARM_BACKEND_BIN" ingest submit --source S1 (see SKILL.md); '
             "Cognitive Distillation Flow is the only writer of a DDD doc inside SwarmAI.")
 

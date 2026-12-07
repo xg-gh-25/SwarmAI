@@ -149,6 +149,21 @@ describe('buildAddKnowledgePrompt / buildResumeSetupPrompt', () => {
     expect(p).toContain('- ~/docs/runbook.md');
     for (const s of ['s_ddd-persist', 's_learn-content', 's_library', 'proposal for me to review', '--record']) expect(p).toContain(s);
   });
+  it('a DISTILL document goes through ingest document per s_ddd-persist, never through S1', () => {
+    // S1's evidence is the person's
+    // message, so a document's content sent through it is recorded as their own words
+    const p = buildAddKnowledgePrompt('Acme', [{ value: '~/docs/hld.md', role: 'DISTILL' }]);
+    const distillLine = p.split('\n').find((l) => l.trim().startsWith('DISTILL'));
+    expect(distillLine).toContain('`ingest document`');
+    expect(distillLine).toContain('s_ddd-persist');
+    expect(p).toContain('"From a file or a document"');
+    expect(p).toContain('cognition find');
+    expect(p).toContain('reference copy');
+    expect(p).toContain('a file outside the workspace');
+    // S1 is named only as the door a document must not take
+    expect(p).toMatch(/never submit a document's content with `ingest submit --source S1`/);
+    expect(p.match(/--source S1/g)).toHaveLength(1);
+  });
   it('a URL is bound with bind --url, which clones it into the repository workspace', () => {
     // fixing-spec 2026-11-02-new-brain-setup G1: a bare `bind` on a Brain with no
     // bindings.yaml binds nothing, and the old path cloned into a hidden mirror

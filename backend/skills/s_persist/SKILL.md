@@ -151,6 +151,13 @@ only project tree moves are supported atomically.
 
 ## How to submit
 
+S1 is for what the person said themself. The content of a file or document (a design
+doc, a wiki page, a document pasted into the chat) never goes through S1, which would
+record it as the person's own words. It goes through `ingest document` by the procedure
+in a Brain's `s_ddd-persist`, § "From a file or a document": with `--project <P>` and
+scope `project:<P>` for a project, with `--project General` and scope `world` for
+knowledge that belongs to no project.
+
 Sources never choose a file or edit governed content. Build one complete
 `contracts_v2` unit and bind it to the user message that asked for persistence.
 Pass `--evidence last-user`: the CLI resolves this turn's user message from the

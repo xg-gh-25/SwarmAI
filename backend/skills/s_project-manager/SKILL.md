@@ -221,8 +221,8 @@ each item to the skill that owns that write, with that skill's rules:
 
 | Role | Do | Owner |
 |------|----|-------|
-| DISTILL (file, doc) | Read it; sediment only what passes the admission gate into PRODUCT / TECH / IMPROVEMENT / PROJECT, additively, each entry with a source pointer | this Brain's `s_ddd-persist` |
-| DISTILL (link) | Make a knowledge card first, then distill from it | `s_learn-content` → `s_ddd-persist` |
+| DISTILL (file, doc) | Follow "From a file or a document" in `s_ddd-persist`: read it whole, check each unit with `cognition find` and declare `same` / `adds`, then write the units through `ingest document`, which records the document as their source. Never through S1: that is for what the person said themself | this Brain's `s_ddd-persist` |
+| DISTILL (link) | Save the page as a reference copy in the Brain's `2-understanding/knowledge/` (its header names the URL and says the original wins), then distill from the copy as for a file. `s_learn-content` may also keep the link as a card in the Library | this Brain's `s_ddd-persist` |
 | SHELF (folder) | Mount it in the Library for recall; do not copy it into the docs | `s_library` |
 | GOVERN (repo, data source) | Add it as an asset: P3 bind + P4 code-intel (the bind redrafts `project-agent.yaml`; tell the person what changed in it) | this skill, P3 / P3b / P4 |
 
