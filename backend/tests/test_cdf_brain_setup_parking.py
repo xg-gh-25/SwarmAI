@@ -49,6 +49,11 @@ def cdf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))
     monkeypatch.setattr("core.ingestion.pipeline_v2._user_texts", lambda unit, row: [])
     monkeypatch.setattr("core.ingestion.api.wake", lambda lane=None: None)
+    # the worker admits a lane by this machine's live memory pressure: a loaded test
+    # machine would refuse the pass and leave the unit queued, so admit every lane
+    from core.ingestion.worker import Admission
+    monkeypatch.setattr("core.ingestion.worker.ingestion_admission",
+                        lambda lane, **kw: Admission(True, True))
     owner = acquire()
     assert owner is not None
     conn = connect_rw()
