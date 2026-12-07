@@ -77,7 +77,7 @@ def test_a_documents_units_are_written_where_the_matrix_says_marked_and_sourced(
     from core.ingestion import contracts_v2
     hld, tenets = _doc(cdf_env), _doc(cdf_env, "tenets.md", "# Tenets\n\nBuild small.\n")
     decoy = cdf_env["workspace"] / "knowledge" / "hld.md"          # same relative path, at the root
-    decoy.parent.mkdir()
+    decoy.parent.mkdir(exist_ok=True)  # a case-insensitive disk already has Knowledge/
     decoy.write_text("# Another file\n", encoding="utf-8")
     monkeypatch.chdir(cdf_env["ddd"])
     rel = "knowledge/hld.md"
