@@ -408,6 +408,7 @@ def test_repeated_summary_failure_waits_a_day(tmp_path, monkeypatch):
     worker = worker_module.IngestionWorker.__new__(worker_module.IngestionWorker)
     worker._summary_due = NOW
     worker._maintenance_due = NOW + timedelta(days=1)
+    worker._setup_release_due = NOW + timedelta(hours=1)
 
     class Failing:
         consecutive_failures = 0

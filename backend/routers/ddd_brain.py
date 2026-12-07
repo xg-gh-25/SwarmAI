@@ -328,6 +328,19 @@ def _pending_by_source(project_name: str) -> dict[str, int]:
         return {}
 
 
+def _setup_parked(project_dir: Path) -> Optional[int]:
+    """The CDF units parked until this Brain's setup is finished, or None when it is not
+    setting up or the CDF store cannot be read (the card then says nothing about them)."""
+    if read_setup_state(project_dir) != "setting-up":
+        return None
+    try:
+        from core.ingestion.pipeline_v2 import setup_parked_count
+        return setup_parked_count(project_dir.name)
+    except Exception as e:  # noqa: BLE001 -- the gallery never 500s on this line
+        logger.warning("setup parked count failed for %s: %s", project_dir.name, e)
+        return None
+
+
 def _pending_count(project_name: str) -> int:
     """Count of items in THIS brain's Need You queue (all sources)."""
     return sum(_pending_by_source(project_name).values())
@@ -564,6 +577,9 @@ def build_brain_state(
         "setupState": read_setup_state(project_dir),
         # {done, total} checks from the last P6 --record while setting up, else None
         "setupProgress": read_setup_progress(project_dir),
+        # while setting up: how many CDF units wait for the setup to finish (parked
+        # brain_setting_up, written once it is ready), else None
+        "setupParked": _setup_parked(project_dir),
         # ready (a Hive task can run on it) | invalid (the agent fixes it) | None (no file)
         "projectAgentStatus": project_agent_status(project_dir),
         "health": health,

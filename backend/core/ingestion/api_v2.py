@@ -253,7 +253,8 @@ def requeue_parked(reason: str, key: str) -> int:
     """Re-queue units parked on ``reason`` once the awaited thing exists.
 
     ``missing_section`` uses a canonical JSON object with ``relative_path`` and
-    ``section``. Parked units consume no retry.
+    ``section``; ``brain_setting_up`` the name of the project whose setup is finished.
+    Parked units consume no retry.
     """
     from .pipeline_v2 import requeue_parked as _impl
     return _impl(reason, key)

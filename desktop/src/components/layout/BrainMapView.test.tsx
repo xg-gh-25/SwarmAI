@@ -162,7 +162,7 @@ describe('BrainMapView', () => {
     render(<BrainMapView name="P" onGoTo={vi.fn()} />);
     expect(screen.getByTestId('bm-need-count').textContent).toBe('2');   // the escalation, the repository
     expect(screen.getByTestId('bm-you').textContent).toContain('2');
-    expect(screen.getByTestId('bm-need-repos').textContent).toContain('1 repository newly read');
+    expect(screen.getByTestId('bm-need-repos').textContent).toContain('Repositories newly read');
   });
 
   it('each map part opens its tab', () => {
@@ -427,8 +427,9 @@ describe('BrainHubHome', () => {
 
   it('a repository a Brain started reading is a notice that opens the Brain', () => {
     const onOpen = vi.fn();
-    render(<BrainHubHome brains={[brain('T', { pendingBySource: { local_root: 2 } }, { pending: 2 })] as never} onOpen={onOpen} />);
-    expect(screen.getByTestId('hub-chip-repos').textContent).toBe('2 repositories newly read');
+    // one notice per Brain, however many repositories it started reading
+    render(<BrainHubHome brains={[brain('T', { pendingBySource: { local_root: 1 } }, { pending: 1 })] as never} onOpen={onOpen} />);
+    expect(screen.getByTestId('hub-chip-repos').textContent).toBe('1 Brain reads new repositories');
     expect(screen.getByTestId('hub-signal-T').getAttribute('data-tone')).toBe('notice');
     fireEvent.click(screen.getByTestId('hub-needs-toggle'));
     fireEvent.click(screen.getByTestId('hub-need-go-T-repos'));

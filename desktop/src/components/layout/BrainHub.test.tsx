@@ -382,6 +382,14 @@ describe('BrainHub — Brain detail: fixed [Overview | Browse] sub-tabs (run_6c6
     expect(screen.getByTestId('bm-add')).toBeTruthy();
   });
 
+  it('header: a Brain being born says what learning waits for its setup', async () => {
+    mockGetBrains.mockResolvedValue([{ ...GALLERY[0], setupState: 'setting-up', setupParked: 2,
+      setupProgress: { done: 4, total: 9, next: '② Knowledge/content' } }, GALLERY[1]]);
+    await openBrain();
+    expect(screen.getByTestId('brainhub-status').textContent)
+      .toContain('Being born · next: write the first knowledge (4/9) · 2 learned items waiting');
+  });
+
   it('header: name switches Brain, description under it; Distribute is the last tab, not in More', async () => {
     mockGetPinned.mockReturnValue(['SwarmAI']);
     await openBrain();

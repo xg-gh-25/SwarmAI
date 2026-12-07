@@ -55,6 +55,9 @@ export interface BrainSummary {
   /** While setting up: checks done (PASS + N/A) of all, from the last P6 --record.
    *  null/absent = no P6 run recorded yet, or not setting up. */
   setupProgress?: { done: number; total: number; next?: string | null } | null;
+  /** While setting up: how many learned units Cognitive Distillation holds until the setup
+   *  is finished (then written). null/absent = not setting up, or not known. */
+  setupParked?: number | null;
   /** project-agent.yaml: 'ready', or 'invalid' (it has problems; the agent fixes
    *  them); null/absent = no file (or an old daemon). */
   projectAgentStatus?: 'ready' | 'invalid' | null;

@@ -167,18 +167,20 @@ def _defer_or_poison(
         if "defer_reason" in columns:
             conn.execute("UPDATE ingestion_units SET defer_reason=? WHERE unit_id=?",
                          (reason, unit["unit_id"]))
+        # where it waits to go: what its release is matched on (the section that now
+        # exists, the project whose setup is finished: pipeline_v2.requeue_parked)
+        if destination is not None:
+            destination_value = (
+                destination.model_dump(mode="json")
+                if hasattr(destination, "model_dump") else dict(destination)
+            )
+            conn.execute(
+                "UPDATE ingestion_units SET destination=? WHERE unit_id=?",
+                (json.dumps(destination_value, ensure_ascii=False, sort_keys=True), unit["unit_id"]),
+            )
+        else:
+            destination_value = json.loads(unit["destination"] or "{}")
         if reason == "missing_section":
-            if destination is not None:
-                destination_value = (
-                    destination.model_dump(mode="json")
-                    if hasattr(destination, "model_dump") else dict(destination)
-                )
-                conn.execute(
-                    "UPDATE ingestion_units SET destination=? WHERE unit_id=?",
-                    (json.dumps(destination_value, ensure_ascii=False, sort_keys=True), unit["unit_id"]),
-                )
-            else:
-                destination_value = json.loads(unit["destination"] or "{}")
             target_path = str(destination_value.get("relative_path") or "")
             section = str(destination_value.get("section") or "")
             prompt = f"Add `## {section}` to {target_path}"
@@ -377,6 +379,10 @@ def _process_v2_candidate(conn: sqlite3.Connection, owner: Owner, row: sqlite3.R
                     conn, owner, unit_row, decision.reason,
                     destination=decision.destination,
                 )
+                if decision.reason == "brain_setting_up" and decision.destination is not None:
+                    from .pipeline_v2 import release_if_not_held
+                    release_if_not_held(conn, unit_id, workspace_root,
+                                        decision.destination.project, value.get("created_at"))
             elif decision.decision == "merged":
                 owner.claim_unit_step(conn, unit_id, "queued", "merged", **fields)
             elif decision.decision == "reinforce":
@@ -581,7 +587,7 @@ def cleanup_expired(
 
 
 # A candidate is ready only when it has a unit that can run now (no head-of-line blocking
-# behind a unit still backing off). A parked unit (missing_section) has
+# behind a unit still backing off). A parked unit (missing_section, brain_setting_up) has
 # no next_attempt_at: it waits for requeue_parked, so it is never ready -- counting it
 # made the worker spin on a pass that does nothing and starved every lane.
 _READY = """(state='queued' OR (state='partial_pending' AND EXISTS (
@@ -597,6 +603,10 @@ def _candidate_order(conn: sqlite3.Connection) -> str:
         return "created_at, id"
     return ("CASE extraction_pass WHEN 'user_utterance' THEN 0 "
             "WHEN 'human_answer' THEN 0 WHEN 's1' THEN 1 ELSE 2 END, created_at, id")
+
+
+#: how often the worker releases the units a Brain being set up no longer holds
+SETUP_RELEASE_EVERY = timedelta(hours=1)
 
 
 class IngestionWorker:
@@ -615,6 +625,10 @@ class IngestionWorker:
         self.scheduler = WeightedLaneScheduler()
         self._maintenance_due = _utcnow()
         self._summary_due = _utcnow()
+        # the units a Brain being set up holds are looked at hourly, not only in the daily
+        # maintenance: a hold ends with time (resumes spent, 7 days) and a ready whose
+        # release failed is caught here (pipeline_v2.release_setup_parked)
+        self._setup_release_due = _utcnow()
         from .summary_lane import SummaryLane
         self._summary_lane = SummaryLane(workspace_root)
 
@@ -669,8 +683,9 @@ class IngestionWorker:
 
     def _maintain(self, conn: sqlite3.Connection, *, startup: bool = False) -> None:
         """Recovery and housekeeping: resume write plans, recompute stranded
-        candidates, clean up, requeue parked units whose domain or section now exists
-        (and, at startup, units an error poisoned: the code may have changed), retire what
+        candidates, clean up, requeue parked units whose domain or section now exists or
+        whose Brain no longer holds them for its setup (ready, resumes spent, 7 days:
+        ``ddd_setup_state.holds_cdf``; ``run_once`` also does that hourly) (and, at startup, units an error poisoned: the code may have changed), retire what
         written units declared they override, and withdraw the entries ticked done.
 
         At startup the run lane has not started, so every unit between its claim and
@@ -680,8 +695,10 @@ class IngestionWorker:
         recover(conn, requeue_grace=None if startup else REQUEUE_GRACE)
         reaggregate_candidates(conn)
         cleanup_expired(conn, truncate_wal=startup)
-        from .pipeline_v2 import requeue_error_poisons, requeue_missing_sections
+        from .pipeline_v2 import (release_setup_parked, requeue_error_poisons,
+                                  requeue_missing_sections)
         requeue_missing_sections(self.workspace_root)
+        release_setup_parked(self.workspace_root)
         if startup:
             requeue_error_poisons(conn)
         _apply_overrides(conn)
@@ -716,6 +733,13 @@ class IngestionWorker:
             self._maintenance_due = now + timedelta(days=1)
             self._maintain(conn)
             return True
+        if now >= self._setup_release_due:
+            self._setup_release_due = now + SETUP_RELEASE_EVERY
+            from .pipeline_v2 import release_setup_parked
+            try:
+                release_setup_parked(self.workspace_root)
+            except Exception:  # noqa: BLE001 -- the rest of the pass still runs; next hour again
+                logger.warning("CDF: releasing units held for a Brain's setup failed", exc_info=True)
         rows = conn.execute(
             f"""SELECT lane, MIN(created_at) oldest FROM ingestion_inbox
                WHERE {_READY} GROUP BY lane""", (now.isoformat(),)

@@ -62,7 +62,7 @@ export function needsYouItems(bySource?: Record<string, number>): NeedItem[] {
   const rest: [string, number, string, string][] = [
     ['escalations', split.escalations, `${plural(split.escalations, 'escalation')} to decide`, 'open Need You to answer'],
     ['jobs', split.jobs, plural(split.jobs, 'failing job'), 'open Need You to triage'],
-    ['repos', split.repos, `${plural(split.repos, 'repository', 'repositories')} newly read`, 'the Brain started reading it; open Need You to see it'],
+    ['repos', split.repos, 'Repositories newly read', 'the Brain started reading them; open Need You to see which'],
     ['other', split.other, plural(split.other, 'other item'), 'open Need You'],
   ];
   for (const [id, n, title, detail] of rest) if (n > 0) items.push({ kind: 'other', id, title, detail, count: n });
@@ -110,7 +110,9 @@ export function pendingSplit(b: Pick<BrainSummary, 'health' | 'pendingBySource'>
   const by = b.pendingBySource;
   if (!by) return { runs: 0, escalations: 0, jobs: 0, repos: 0, other: b.health?.pending ?? 0 };
   const runs = by.paused_run ?? 0, escalations = by.escalation ?? 0, jobs = by.job ?? 0;
-  const repos = by.local_root ?? 0;   // a repository it started reading: a notice, not a task
+  // the repositories it started reading: one notice per Brain, however many (a notice,
+  // not a task; core/attention_authority._collect_local_roots)
+  const repos = by.local_root ?? 0;
   const total = Object.values(by).reduce((x, y) => x + y, 0);
   return { runs, escalations, jobs, repos, other: total - runs - escalations - jobs - repos };
 }
@@ -135,7 +137,7 @@ export function hubNeeds(brains: BrainSummary[], _general?: GeneralBrain | null)
       out.push({ brain: b.name, kind, id: `${b.name}-${kind}`, text, count, severity });
     if (split.escalations) row('escalations', split.escalations, 'urgent', `${plural(split.escalations, 'escalation')} to decide`);
     if (split.jobs + split.other) row('jobs', split.jobs + split.other, 'review', `${plural(split.jobs + split.other, 'other item')} in Need You`);
-    if (split.repos) row('repos', split.repos, 'notice', `now reads ${plural(split.repos, 'new repository', 'new repositories')}`);
+    if (split.repos) row('repos', split.repos, 'notice', 'now reads new repositories');
   }
   const order: HubNeed['kind'][] = ['escalations', 'jobs', 'repos'];
   out.sort((x, y) => order.indexOf(x.kind) - order.indexOf(y.kind));
@@ -165,8 +167,8 @@ export function brainSignal(b: BrainSummary): BrainSignal {
   if (split.escalations) return { tone: 'urgent', rank: 0, text: `${plural(split.escalations, 'escalation')} to decide` };
   if (split.jobs + split.other) return { tone: 'review', rank: 1, text: `${plural(split.jobs + split.other, 'item')} in Need You` };
   if (b.projectAgentStatus === 'invalid') return { tone: 'review', rank: 1, text: 'Project Agent has problems' };
-  if (b.setupState === 'setting-up') return { tone: 'setup', rank: 3, text: bornText(b.setupProgress) };
-  if (split.repos) return { tone: 'notice', rank: 4, text: `Reads ${plural(split.repos, 'new repository', 'new repositories')}` };
+  if (b.setupState === 'setting-up') return { tone: 'setup', rank: 3, text: bornText(b.setupProgress, b.setupParked) };
+  if (split.repos) return { tone: 'notice', rank: 4, text: 'Reads new repositories' };
   return { tone: 'calm', rank: 5, text: '' };
 }
 
@@ -186,11 +188,15 @@ const NEXT_STEP: Record<string, string> = {
   'Refresher/code-intel': 'build the code graph',
 };
 
-/** "Being born · next: write the first knowledge (4/9)" — the next step first, so a
- *  truncated card still shows it; the count is the P6 checks done of all. */
-export function bornText(p: { done: number; total: number; next?: string | null } | null | undefined): string {
-  if (!p) return 'Being born';
+/** "Being born · next: write the first knowledge (4/9) · 3 learned items waiting" — the next
+ *  step first, so a truncated card still shows it; the count is the P6 checks done of
+ *  all; *parked* (when any) the units learned in chats that are written once the setup
+ *  is finished. */
+export function bornText(p: { done: number; total: number; next?: string | null } | null | undefined,
+  parked?: number | null): string {
+  const waiting = parked && parked > 0 ? ` · ${plural(parked, 'learned item')} waiting` : '';
+  if (!p) return `Being born${waiting}`;
   const key = p.next ? p.next.replace(/^[^A-Za-z]+/, '').trim() : '';
   const step = key ? (NEXT_STEP[key] ?? key.replace(/\//g, ' ')) : '';
-  return step ? `Being born · next: ${step} (${p.done}/${p.total})` : `Being born · ${p.done} of ${p.total} checks`;
+  return (step ? `Being born · next: ${step} (${p.done}/${p.total})` : `Being born · ${p.done} of ${p.total} checks`) + waiting;
 }

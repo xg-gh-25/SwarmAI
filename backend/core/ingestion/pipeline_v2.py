@@ -35,6 +35,11 @@ producing agent's declaration; this module only checks facts and routes:
 - an exact restatement of a withdrawn entry, an event already recorded (by its key, or
   declared ``same`` as it, or ``adds`` to it when it retires nothing: a later step of
   the same work);
+- a unit bound for the DDD of a Brain still being set up (``brain_setting_up``, design
+  2026-12-07-brain-setup-systematic §3.2): parked, released by ``requeue_parked`` when
+  the Brain turns ready (``ddd_setup_state.write_setup_state``) and by
+  ``release_setup_parked`` (the CDF worker, hourly) once ``ddd_setup_state.holds_cdf``
+  no longer holds it, then judged from the start;
 - a ``todo`` (design 2026-11-30-cdf-gaps-out-of-ddd §2.2): only from a run's report (S3)
   or a Hive's lessons (S6 with a ``hive:`` ref), and only for an existing project; it
   goes to the writer's TODO destination, which creates the ToDo. An inbox payload of the
@@ -568,43 +573,138 @@ def _now_iso() -> str:
 
 
 def requeue_parked(reason: str, key: str) -> int:
-    """Requeue matching parked rows without consuming an attempt."""
+    """Requeue matching parked rows without consuming an attempt. *key* names what the
+    units waited for: for ``missing_section`` a JSON object with the ``relative_path`` and
+    ``section`` that now exist; for ``brain_setting_up`` the name of the project whose
+    setup is finished. Nothing is parked in a store that does not exist yet (0)."""
     if reason not in PARKED_DEFER_REASONS:
         return 0
-    from .store import connect_rw
-    conn = connect_rw()
-    try:
+    from .store import connect_rw, ingestion_db_path
+    if not ingestion_db_path().is_file():
+        return 0
+    if reason == "brain_setting_up":
+        if not isinstance(key, str) or not key.strip():
+            return 0
+        where, params = "json_extract(destination,'$.project')=?", (key,)
+    else:
         try:
             awaited = json.loads(key)
-            relative_path = str(awaited["relative_path"])
-            section = str(awaited["section"])
+            where = ("json_extract(destination,'$.relative_path')=? AND "
+                     "json_extract(destination,'$.section')=?")
+            params = (str(awaited["relative_path"]), str(awaited["section"]))
         except (KeyError, TypeError, ValueError, json.JSONDecodeError):
             return 0
-        where = ("json_extract(destination,'$.relative_path')=? AND "
-                 "json_extract(destination,'$.section')=?")
-        params: tuple[Any, ...] = (relative_path, section)
+    conn = connect_rw()
+    try:
         ids = [str(row[0]) for row in conn.execute(
             f"SELECT unit_id FROM ingestion_units WHERE state='deferred' "
             f"AND defer_reason=? AND {where}",
             (reason, *params),
         )]
-        if not ids:
-            return 0
-        marks = ",".join("?" for _ in ids)
-        cursor = conn.execute(
-            f"""UPDATE ingestion_units SET state='queued',defer_reason=NULL,reason=NULL,
-                       next_attempt_at=NULL,updated_at=?
-                WHERE unit_id IN ({marks})""",
-            (_now_iso(), *ids),
-        )
-        conn.execute(
-            f"""UPDATE ingestion_events SET resolved=1
-                WHERE kind='missing_section'
-                  AND json_extract(detail,'$.unit_id') IN ({marks})""",
-            ids,
-        )
-        conn.commit()
-        return cursor.rowcount
+        return _release_parked_ids(conn, ids)
+    finally:
+        conn.close()
+
+
+def _release_parked_ids(conn, ids: list[str]) -> int:
+    """Put the parked units *ids* back to queued (no attempt consumed), resolve their
+    missing-section events, commit; how many moved."""
+    if not ids:
+        return 0
+    marks = ",".join("?" for _ in ids)
+    cursor = conn.execute(
+        f"""UPDATE ingestion_units SET state='queued',defer_reason=NULL,reason=NULL,
+                   next_attempt_at=NULL,updated_at=?
+            WHERE unit_id IN ({marks}) AND state='deferred'""",
+        (_now_iso(), *ids),
+    )
+    conn.execute(
+        f"""UPDATE ingestion_events SET resolved=1
+            WHERE kind='missing_section'
+              AND json_extract(detail,'$.unit_id') IN ({marks})""",
+        ids,
+    )
+    conn.commit()
+    return cursor.rowcount
+
+
+def _epoch(value: Any) -> float | None:
+    """An ISO time (the inbox's ``created_at``) as epoch seconds, None when unreadable;
+    a time without a zone is UTC (every writer stamps UTC)."""
+    from datetime import datetime, timezone
+    try:
+        at = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return at.timestamp()
+
+
+def _holds_for_setup(root: Path, project: str | None, arrived: Any,
+                     now: float | None = None) -> bool:
+    """Whether a unit that arrived at *arrived* (ISO) and goes to *project*'s DDD waits
+    for that Brain's setup (core.ddd_setup_state.holds_cdf: the one rule for parking and
+    for releasing)."""
+    if not project:
+        return False
+    from core.ddd_setup_state import holds_cdf
+    return holds_cdf(root / "Projects" / project, _epoch(arrived), now)
+
+
+def release_setup_parked(workspace_root: Path | str, now: float | None = None) -> int:
+    """Requeue the units parked ``brain_setting_up`` that their Brain no longer holds:
+    it is ready (a release at its ``write_setup_state`` that did not happen) or gone, its
+    automatic resumes are spent, or the unit is 7 days old. Run by CDF's worker (its
+    startup maintenance and hourly, ``IngestionWorker.run_once``)."""
+    from .store import connect_rw, ingestion_db_path
+    if not ingestion_db_path().is_file():
+        return 0
+    root = Path(workspace_root)
+    conn = connect_rw()
+    try:
+        rows = conn.execute(
+            """SELECT u.unit_id, json_extract(u.destination,'$.project'), i.created_at
+               FROM ingestion_units u JOIN ingestion_inbox i ON i.id=u.candidate_id
+               WHERE u.state='deferred' AND u.defer_reason='brain_setting_up'
+               ORDER BY u.unit_id""").fetchall()
+        ids = [str(unit_id) for unit_id, project, created in rows
+               if not _holds_for_setup(root, project, created, now)]
+        return _release_parked_ids(conn, ids)
+    finally:
+        conn.close()
+
+
+def release_if_not_held(conn, unit_id: str, workspace_root: Path | str, project: str | None,
+                        arrived: Any) -> bool:
+    """Look at the Brain of a unit just parked ``brain_setting_up`` (the park committed)
+    once more, and release the unit at once when the Brain no longer holds it. This closes
+    the race with a ready written between the unit's judgment and its park: the release in
+    ``write_setup_state`` queries after the file is written, so it saw the unit still
+    queued; a park committed after that query reads the ready here. *conn* is the
+    worker's (autocommit) connection."""
+    if _holds_for_setup(Path(workspace_root), project, arrived):
+        return False
+    return _release_parked_ids(conn, [unit_id]) == 1
+
+
+def setup_parked_count(project: str) -> int | None:
+    """How many units wait for *project*'s setup to finish (Brain Hub's being-born card);
+    0 with no CDF store yet, None when the store cannot be read."""
+    from .store import connect_ro, ingestion_db_path
+    if not ingestion_db_path().is_file():
+        return 0
+    try:
+        conn = connect_ro()
+    except (OSError, sqlite3.Error):
+        return None
+    try:
+        return int(conn.execute(
+            "SELECT COUNT(*) FROM ingestion_units WHERE state='deferred' "
+            "AND defer_reason='brain_setting_up' AND json_extract(destination,'$.project')=?",
+            (project,)).fetchone()[0])
+    except sqlite3.Error:
+        return None
     finally:
         conn.close()
 
@@ -897,6 +997,14 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
                        if facts.cited_external else False)
         destination = destination.model_copy(update={"injectable": third_party is False})
     done = dict(vectors=vectors, card0=card0, destination=destination)
+    if destination.store == "DDD" and _holds_for_setup(root, destination.project,
+                                                       _get(row, "created_at")):
+        # the Brain is still being set up: its first knowledge is being written by the
+        # setup, and a lesson written now lands beside it, said twice. The unit waits,
+        # unretried, and is judged from the start once the Brain is ready, its automatic
+        # resumes are spent or it is 7 days old (core.ddd_setup_state.holds_cdf), its
+        # duplicate check then reading what the setup wrote (design 2026-12-07 §3.2)
+        return _checked(_decision(unit_id, "defer", "defer", "brain_setting_up", **done), user_check)
 
     event_key = None
     if isinstance(unit, EventUnit):

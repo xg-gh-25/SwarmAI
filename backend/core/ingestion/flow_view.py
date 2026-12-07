@@ -269,7 +269,8 @@ def landed_overview(window: str = "24h") -> dict[str, Any]:
                        u.state AS state, COUNT(*) AS n
                 {base} AND json_extract(u.destination,'$.rerouted_from') IS NOT NULL
                 GROUP BY 1,2,3""", (since,)).fetchall()
-        # waiting on purpose (a parked deferral waits for its section, no retry) is not late
+        # waiting on purpose (a parked deferral waits for its section or its Brain's setup,
+        # no retry) is not late
         waiting_long = int(conn.execute(
             f"""SELECT COUNT(*) FROM ingestion_units u JOIN ingestion_inbox i ON i.id=u.candidate_id
                WHERE u.state IN ('queued','judged','writing','deferred') AND i.created_at < ?

@@ -762,9 +762,13 @@ def health() -> dict[str, Any]:
     now = _utc_now()
     with closing(connect_ro()) as conn:
         conn.row_factory = sqlite3.Row
+        # a parked unit waits on purpose (for a section, for its Brain's setup): it is
+        # no backlog age; unknown_domain is the pre-v2 parked reason
+        from .contracts_v2 import PARKED_DEFER_REASONS
+        parked = ",".join(f"'{r}'" for r in sorted({"unknown_domain", *PARKED_DEFER_REASONS}))
         oldest_expr = (
             "MIN(CASE WHEN u.state='deferred' AND u.defer_reason IN "
-            "('unknown_domain','missing_section') THEN NULL ELSE i.created_at END)"
+            f"({parked}) THEN NULL ELSE i.created_at END)"
             if _column_exists(conn, "ingestion_units", "defer_reason")
             else "MIN(i.created_at)"
         )

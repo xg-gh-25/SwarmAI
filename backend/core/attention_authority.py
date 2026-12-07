@@ -684,11 +684,21 @@ def _collect_job_digests(workspace_root: Path) -> list[AttentionItem]:
 _LOCAL_ROOT_FRESH_HOURS = 20
 
 
+#: at most this many repositories are named in one Brain's notice, the newest first (the
+#: older rest are counted); at most _LOCAL_ROOT_SOURCES of who added them
+_LOCAL_ROOTS_NAMED = 20
+_LOCAL_ROOT_SOURCES = 5
+# what may not reach a message sent in the person's voice inside a code quote
+_UNQUOTABLE = re.compile(r"[\x00-\x1f\x7f`]")
+
+
 def _collect_local_roots() -> list[AttentionItem]:
-    """A local repository declared in the last ``_LOCAL_ROOT_FRESH_HOURS`` → a REVIEW
-    item for its Brain: it is read at once with no Confirm (design
-    2026-10-29-code-intel-auto D1), so the person is told, once, and can take it
-    back from the Brain Hub card. Read-only; fail-soft."""
+    """The local repositories a Brain started reading in the last
+    ``_LOCAL_ROOT_FRESH_HOURS`` → ONE review item for that Brain (id ``local_root:{brain}``)
+    naming all of them: each is read at once with no Confirm (design
+    2026-10-29-code-intel-auto D1), so the person is told, once, and can take any back
+    from the Brain Hub card. Binding many repositories is one notice, not one per
+    repository (design 2026-12-07-brain-setup-systematic §3.2). Read-only; fail-soft."""
     items: list[AttentionItem] = []
     try:
         import json as _json
@@ -702,6 +712,7 @@ def _collect_local_roots() -> list[AttentionItem]:
         data = _json.loads(path.read_text(encoding="utf-8"))
         cutoff = datetime.now(timezone.utc) - timedelta(hours=_LOCAL_ROOT_FRESH_HOURS)
         for brain, rows in (data.get("projects") or {}).items():
+            fresh: list[tuple[datetime, str, str]] = []      # (at, root, added by)
             for r in rows if isinstance(rows, list) else []:
                 if not isinstance(r, dict) or r.get("state") != CONFIRMED:
                     continue
@@ -715,31 +726,60 @@ def _collect_local_roots() -> list[AttentionItem]:
                 if at < cutoff:
                     continue
                 # the path comes from disk and goes into a message sent in the person's
-                # voice: one line, capped, quoted as data
-                root = re.sub(r"[\x00-\x1f\x7f]", " ", str(r.get("path") or ""))[:300]
-                name = Path(root).name or root
-                items.append(AttentionItem(
-                    id=f"local_root:{brain}:{root}",
-                    source="local_root",
-                    tier=TIER_REVIEW,
-                    brain=brain,
-                    title=f"{brain} now reads the repository {name}",
-                    summary=root,
-                    detail=(f"{root} is read into {brain}'s code graph. To stop, remove it "
-                            "on the Brain Hub card (Local repositories)."),
-                    dispatch={
-                        "message": _prompt(
-                            (f"The Brain {brain} now reads the local repository `{name}`. Tell "
-                             "me in two lines what it is and what reading it gives this Brain; "
-                             "I can remove it in Brain Hub if it should not be read."),
-                            [("path", f"`{root}`"), ("added by", str(r.get("source") or "agent"))],
-                        ),
-                        "context": {"kind": "local_root", "brain": brain, "path": root},
-                    },
-                ))
+                # voice: one line, capped, quoted as data (a backtick would close the
+                # code quote it is put in, so it goes too)
+                root = _UNQUOTABLE.sub(" ", str(r.get("path") or ""))[:300]
+                by = _UNQUOTABLE.sub(" ", str(r.get("source") or "agent"))[:60]
+                fresh.append((at, root, by))
+            if fresh:
+                items.append(_local_roots_item(str(brain), sorted(fresh, reverse=True)))
     except Exception as exc:
         logger.warning("attention: local_root source failed: %s", exc)
     return items
+
+
+def _local_roots_item(brain: str, fresh: list) -> AttentionItem:
+    """The one notice for *brain*'s newly read repositories (*fresh*: (at, root, added
+    by), newest first, so the latest one is never folded into the count)."""
+    named = fresh[:_LOCAL_ROOTS_NAMED]
+    roots = [root for _at, root, _by in named]
+    names = [Path(root).name or root for root in roots]
+    more = len(fresh) - len(named)
+    added_by = ", ".join(list(dict.fromkeys(by for _at, _root, by in fresh))[:_LOCAL_ROOT_SOURCES])
+    if len(fresh) == 1:
+        title = f"{brain} now reads the repository {names[0]}"
+        ask = (f"The Brain {brain} now reads the local repository `{names[0]}`. Tell "
+               "me in two lines what it is and what reading it gives this Brain; "
+               "I can remove it in Brain Hub if it should not be read.")
+        facts = [("path", f"`{roots[0]}`"), ("added by", added_by)]
+        detail = (f"{roots[0]} is read into {brain}'s code graph. To stop, remove it "
+                  "on the Brain Hub card (Local repositories).")
+    else:
+        title = f"{brain} now reads {len(fresh)} new repositories"
+        ask = (f"The Brain {brain} now reads {len(fresh)} new local repositories. Tell me "
+               "in a line each what they are and what reading them gives this Brain; "
+               "I can remove any in Brain Hub that should not be read.")
+        listed = "".join(f"\n- `{root}`" for root in roots)
+        if more:
+            listed += f"\n- and {more} older (Brain Hub, Local repositories)"
+        facts = [("paths", listed), ("added by", added_by)]
+        detail = (f"{len(fresh)} repositories are read into {brain}'s code graph. To stop "
+                  "reading one, remove it on the Brain Hub card (Local repositories).")
+    summary = ", ".join(names) + (f" and {more} older" if more else "")
+    return AttentionItem(
+        id=f"local_root:{brain}",
+        source="local_root",
+        tier=TIER_REVIEW,
+        brain=brain,
+        title=title,
+        summary=summary[:300],
+        detail=detail,
+        since=fresh[-1][0].isoformat(),              # the oldest: when it began to wait
+        dispatch={
+            "message": _prompt(ask, facts),
+            "context": {"kind": "local_root", "brain": brain, "paths": roots},
+        },
+    )
 
 
 _DRIFT_TITLES = {

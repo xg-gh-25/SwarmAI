@@ -17,6 +17,15 @@ Writers (exactly two, one per transition):
 ``stalled`` finds a setup nobody is carrying on (the ``brain-setup-resume`` job then
 continues it with ``RESUME_PROMPT``: design 2026-11-01-brain-to-hive-zero-touch §1).
 
+CDF holds a unit bound for a Brain's DDD while ``holds_cdf`` says the Brain is being set
+up (parked ``brain_setting_up``, core.ingestion.pipeline_v2), so a chat's lesson never
+lands beside the first knowledge the setup is still writing. ``write_setup_state(...,
+"ready")`` releases them at once; CDF's worker (``release_setup_parked``, at its
+startup and hourly) releases what ``holds_cdf`` no longer holds: the Brain is ready or gone, its automatic
+resumes are spent (``resumes_spent``), or the unit is ``PARK_MAX_S`` old (design
+2026-12-07-brain-setup-systematic §3.2). A released unit goes through CDF's normal path,
+its duplicate check included.
+
 Reader: the Brain Hub gallery (``setupState``) shows "being born" while it is
 ``setting-up``, with ``setupProgress`` (checks done of all, from the last P6 counts, and
 ``next`` — the first check still open) when a P6 run recorded them. A Brain without the file (made before this existed) is
@@ -24,7 +33,7 @@ Reader: the Brain Hub gallery (``setupState``) shows "being born" while it is
 
 Key public symbols: ``SETUP_FILE``, ``STATES``, ``read_setup_state``,
 ``read_setup_progress``, ``read_setup_assets``, ``write_setup_state``, ``stalled``,
-``resume_prompt``.
+``resumes_spent``, ``holds_cdf``, ``PARK_MAX_S``, ``resume_prompt``.
 """
 from __future__ import annotations
 
@@ -103,7 +112,8 @@ def write_setup_state(project_dir: Path, state: str, counts: Optional[dict[str, 
                       open_checks: Optional[list[str]] = None,
                       assets: Optional[list[str]] = None) -> None:
     """Atomically write the record (temp file + rename). *assets* None keeps the ones
-    recorded already."""
+    recorded already. Writing ``ready`` then releases the CDF units parked for this Brain
+    (``_release_parked``)."""
     if state not in STATES:
         raise ValueError(f"unknown setup state {state!r}")
     p = project_dir / SETUP_FILE
@@ -121,6 +131,26 @@ def write_setup_state(project_dir: Path, state: str, counts: Optional[dict[str, 
     if resumes and state == "setting-up":
         body["resumes"] = resumes
     _write_record(project_dir, body)
+    if state == "ready":
+        _release_parked(project_dir)
+
+
+def _release_parked(project_dir: Path) -> None:
+    """Requeue the CDF units parked for this Brain while it was set up: they are written
+    through CDF's normal path (the duplicate check against what the setup wrote included).
+    Never raises: the state is written already, and the CDF worker's hourly release pass
+    releases what a failure here left parked
+    (``core.ingestion.pipeline_v2.release_setup_parked``)."""
+    try:
+        from core.ingestion.pipeline_v2 import requeue_parked
+        released = requeue_parked("brain_setting_up", Path(project_dir).name)
+        if released:
+            from core.ingestion.api import wake
+            wake()
+    except Exception:  # noqa: BLE001 -- the worker's hourly release pass releases them
+        logger.warning("setup ready: CDF units parked for %s not released now; the CDF "
+                       "worker releases them within the hour", Path(project_dir).name,
+                       exc_info=True)
 
 
 def _write_record(project_dir: Path, body: dict[str, Any]) -> None:
@@ -162,6 +192,36 @@ def record_resume(project_dir: Path, now: Optional[float] = None) -> None:
     body = _read_record(project_dir) or {"state": "setting-up"}
     body["resumes"] = [*_resumes(project_dir), _time.time() if now is None else now][-MAX_RESUMES:]
     _write_record(project_dir, body)
+
+
+def resumes_spent(project_dir: Path, now: Optional[float] = None) -> bool:
+    """The automatic continuations are used up: ``MAX_RESUMES`` were made and the last is
+    at least ``RESUME_GAP_S`` old, the time another would have been due (``stalled`` no
+    longer gives one). The setup then waits for a person's "Continue setup"."""
+    import time as _time
+    resumes = _resumes(project_dir)
+    now = _time.time() if now is None else now
+    return len(resumes) >= MAX_RESUMES and now - resumes[-1] >= RESUME_GAP_S
+
+
+#: a CDF unit is held this long at most for a Brain being set up; the worker's hourly
+#: release pass then lets it be written
+PARK_MAX_S = 7 * 24 * 3600
+
+
+def holds_cdf(project_dir: Path, arrived_at: Optional[float], now: Optional[float] = None) -> bool:
+    """Whether CDF keeps a unit that arrived at *arrived_at* (epoch seconds) out of this
+    Brain's DDD for now: the Brain is ``setting-up``, its automatic resumes are not spent
+    and the unit is younger than ``PARK_MAX_S``. A unit whose arrival is unknown is not
+    held (it is written as before parking existed). The one rule both for parking a unit
+    and for releasing it, so a released unit is never parked again."""
+    import time as _time
+    if arrived_at is None or read_setup_state(project_dir) != "setting-up":
+        return False
+    now = _time.time() if now is None else now
+    if now - arrived_at >= PARK_MAX_S:
+        return False
+    return not resumes_spent(project_dir, now)
 
 
 #: the files whose change means somebody is working on the setup

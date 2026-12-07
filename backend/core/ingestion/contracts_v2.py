@@ -557,10 +557,15 @@ S1_MAX_UNITS_PER_MESSAGE = 3
 
 
 # ── deferrals (§5.10, §9.2, §7) ───────────────────────────────────────────────
-DeferReason = Literal["ambiguous_project", "missing_section", "entailment_unavailable", "writer_busy", "lane_backoff"]
+DeferReason = Literal["ambiguous_project", "missing_section", "brain_setting_up",
+                      "entailment_unavailable", "writer_busy", "lane_backoff"]
 # Parked: consumes no retry, never becomes failed_poison, excluded from the 24h deferred
 # age gate; re-queued when the awaited thing appears; purged at 30 days (§4.4).
-PARKED_DEFER_REASONS: frozenset[str] = frozenset({"missing_section"})
+# missing_section waits for a heading of the file it goes to; brain_setting_up waits for
+# the Brain it goes to to finish its setup (core.ddd_setup_state.holds_cdf: ready, its
+# automatic resumes spent, or the unit 7 days old), so a chat's lesson never lands beside
+# the first knowledge the setup is still writing (design 2026-12-07-brain-setup §3.2).
+PARKED_DEFER_REASONS: frozenset[str] = frozenset({"missing_section", "brain_setting_up"})
 
 
 def expand_projects(unit_id: str, projects: list[str]) -> list[tuple[str, str]]:

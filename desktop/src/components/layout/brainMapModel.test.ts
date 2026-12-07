@@ -72,10 +72,11 @@ describe('brainMapModel', () => {
     expect(hubSummary([brain('B', { projectAgentStatus: 'invalid' }), brain('C', { projectAgentStatus: 'ready' })]).needsYou).toBe(0);
   });
 
-  it('hubNeeds: a repository a Brain started reading is a notice, not "other items"', () => {
-    const items = hubNeeds([brain('R', { pendingBySource: { local_root: 3 } }, { pending: 3 })]);
-    expect(items).toEqual([expect.objectContaining({ kind: 'repos', count: 3, severity: 'notice',
-      text: 'now reads 3 new repositories' })]);
+  it('hubNeeds: the repositories a Brain started reading are one notice, not "other items"', () => {
+    // one Need You item per Brain, however many repositories it lists
+    const items = hubNeeds([brain('R', { pendingBySource: { local_root: 1 } }, { pending: 1 })]);
+    expect(items).toEqual([expect.objectContaining({ kind: 'repos', count: 1, severity: 'notice',
+      text: 'now reads new repositories' })]);
   });
 
   it('brainSignal picks the one most pressing thing of the Brain: blocked > review > setup > notice', () => {
@@ -95,9 +96,16 @@ describe('brainMapModel', () => {
     expect(brainSignal(brain('D4', { setupState: 'setting-up',
       setupProgress: { done: 8, total: 9, next: '⑦ Something New' } })).text)
       .toBe('Being born · next: Something New (8/9)');
+    // what CDF holds until the setup is finished, last (a truncated card keeps the step)
+    expect(brainSignal(brain('D5', { setupState: 'setting-up', setupParked: 3,
+      setupProgress: { done: 4, total: 9, next: '② Knowledge/content' } })).text)
+      .toBe('Being born · next: write the first knowledge (4/9) · 3 learned items waiting');
+    expect(brainSignal(brain('D6', { setupState: 'setting-up', setupParked: 1 })).text)
+      .toBe('Being born · 1 learned item waiting');
+    expect(brainSignal(brain('D7', { setupState: 'setting-up', setupParked: 0 })).text).toBe('Being born');
     expect(brainSignal(brain('H', { projectAgentStatus: 'invalid' }))).toMatchObject({ tone: 'review', text: 'Project Agent has problems' });
     expect(brainSignal(brain('J', { pendingBySource: { local_root: 1 } }, { pending: 1 })))
-      .toMatchObject({ tone: 'notice', text: 'Reads 1 new repository' });
+      .toMatchObject({ tone: 'notice', text: 'Reads new repositories' });
     expect(brainSignal(brain('F'))).toMatchObject({ tone: 'calm', rank: 5 });
   });
 });

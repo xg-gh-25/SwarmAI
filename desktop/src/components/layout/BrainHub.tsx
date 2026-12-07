@@ -302,7 +302,7 @@ function BrainHeader({ name, summary, brains, isSelf, needs, onBack, onSwitch, o
           {isSelf && <span className="text-meta font-semibold px-1.5 rounded-full text-[var(--color-status-success)] bg-[color-mix(in_srgb,var(--color-status-success)_14%,transparent)]">{t('ui.BrainHub.selfBadge')}</span>}
           <span className="flex items-center gap-1.5 text-small text-[var(--color-text-muted)]" data-testid="brainhub-status">
             <span className={`w-2 h-2 rounded-full ${born ? 'bg-[var(--color-status-warning)]' : 'bg-[var(--color-status-success)]'}`} />
-            {born ? bornText(summary?.setupProgress) : t('ui.BrainHub.ready')}
+            {born ? bornText(summary?.setupProgress, summary?.setupParked) : t('ui.BrainHub.ready')}
             {last && last !== '--' && <span>· {t('ui.BrainHub.lastLanded', { when: last })}</span>}
             {needs > 0 && <span className="text-[var(--color-status-error)]">· {t('ui.BrainHub.needsYou', { count: needs })}</span>}
           </span>
