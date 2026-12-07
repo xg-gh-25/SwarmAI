@@ -289,7 +289,10 @@ def reroute_hint(destination: dict, decision: "str | None", payload: object) -> 
 
 
 def run_ingest(argv: "list[str]") -> int:
-    """Enqueue one CDF candidate and optionally poll its stored outcome."""
+    """CDF from the command line: ``submit`` enqueues S1 units resting on the person's
+    current message (and optionally polls their outcome); ``document`` enqueues the
+    cognition units an agent extracted from workspace documents as S6, resting on the
+    documents themselves (sources/s6_document); the rest report on or nudge the worker."""
     import argparse
     import time
 
@@ -301,6 +304,15 @@ def run_ingest(argv: "list[str]") -> int:
     submit.add_argument("--payload-json", required=True)
     submit.add_argument("--evidence", required=True)
     submit.add_argument("--wait", type=float, default=0.0)
+    document = commands.add_parser(
+        "document", help="queue cognition units extracted from workspace documents (S6)")
+    document.add_argument("--project", required=True,
+                          help="the Brain the units go to (General for the General Brain)")
+    document.add_argument("--source", action="append", required=True, dest="sources",
+                          help="a document in the workspace the units come from, as a path "
+                               "from the current directory or absolute (repeatable)")
+    document.add_argument("--units-file", required=True,
+                          help='JSON list of {"source": <a --source value>, "unit": {...}}, or - for stdin')
     sync_record = commands.add_parser("sync-record")
     sync_record.add_argument("--origin", required=True)
     sync_record.add_argument("--paths", nargs="+", required=True)
@@ -387,6 +399,27 @@ def run_ingest(argv: "list[str]") -> int:
             return 0
         print(json.dumps({"status": "woken", "flow": flow}, ensure_ascii=False, default=str))
         return 0
+
+    if args.command == "document":
+        # every unit and source is checked before anything is written: one refusal
+        # refuses the call (sources/s6_document)
+        from core.ingestion.sources.s6_document import DocumentRefused, ingest_document
+        try:
+            raw = (sys.stdin.read() if args.units_file == "-"
+                   else Path(args.units_file).expanduser().read_text(encoding="utf-8"))
+            items = json.loads(raw)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            print(json.dumps({"status": "refused", "refusals": [
+                {"index": None, "reason": f"units file unreadable: {exc}"}]}, ensure_ascii=False))
+            return 2
+        try:
+            result = ingest_document(args.project, args.sources, items)
+        except DocumentRefused as exc:
+            print(json.dumps({"status": "refused", "refusals": exc.refusals}, ensure_ascii=False))
+            return 2
+        print(json.dumps(result, ensure_ascii=False))
+        return 2 if result["status"] != "done" or any(
+            u["status"] not in ("queued", "duplicate") for u in result["units"]) else 0
 
     if args.command == "sync-record":
         from core.ingestion.governed_edit import (

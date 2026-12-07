@@ -3,6 +3,7 @@
 - ``register_root`` stores immutable, content-addressed evidence roots.
 - ``resolve_evidence`` validates anchor ownership and closes parent lineage.
 - ``record_extraction_attempt`` records source coverage without failing hot paths.
+- ``check_unit`` runs the checks of a unit that need no evidence (contract, URLs, scan).
 - ``enqueue_unit`` validates and enqueues one v2 source unit within 1.5 seconds.
 - ``ingest_link_status`` records deterministic link-check classifications.
 """
@@ -499,22 +500,21 @@ def _reject(attempt_id: str, raw: Any, reason: str) -> EnqueueResult:
     return EnqueueResult("rejected", None, reason)
 
 
-def enqueue_unit(source: contracts_v2.SourceId, source_ref: str, unit: contracts_v2.SourceUnit, *,
-                 session_id: str | None, run_id: str | None,
-                 read_root_ids: tuple[str, ...] = (),
-                 project_snapshot: dict[str, Any] | None = None, attempt_id: str = "",
-                 extraction_pass: contracts_v2.ExtractionPass = "main") -> EnqueueResult:
-    """Validate provenance and enqueue one v2 unit with separate idem/dedup keys."""
-    raw = unit.model_dump(mode="json") if hasattr(unit, "model_dump") else dict(unit)
+def check_unit(raw: dict[str, Any]) -> tuple[Any, str | None]:
+    """What ``enqueue_unit`` checks of a unit before its evidence: the contract (a
+    link's ``source_url`` sanitized in *raw* first), a credentialed URL in its text,
+    injection patterns and secrets. ``(typed unit, None)`` when it passes, ``(None,
+    reason)`` when refused, with the reason ``enqueue_unit`` records. A source that
+    refuses a whole batch before it writes any row asks this of every unit first
+    (``sources/s6_document``)."""
     try:
         if raw.get("kind") == "reference" and raw.get("source_url"):
             raw["source_url"] = contracts_v2.sanitize_source_url(raw["source_url"])
         if contracts_v2.semantic_urls_have_credentials(raw.get("summary"), raw.get("body")):
-            return _reject(attempt_id, raw, "credentialed_url")
+            return None, "credentialed_url"
         typed = contracts_v2.SOURCE_UNIT.validate_python(raw)
     except (TypeError, ValueError, ValidationError) as exc:
-        reason = "credentialed_url" if "credentialed_url" in str(exc) else f"invalid_unit: {exc}"
-        return _reject(attempt_id, raw, reason)
+        return None, "credentialed_url" if "credentialed_url" in str(exc) else f"invalid_unit: {exc}"
 
     # Injection patterns read the unit's text as a model will, its string values one per
     # line (the JSON encoding escapes line breaks, so a role marker that opens a line
@@ -522,7 +522,20 @@ def enqueue_unit(source: contracts_v2.SourceId, source_ref: str, unit: contracts
     canonical = _canonical(typed.model_dump(mode="json"))
     scan = MemoryGuard().scan("\n".join(_strings(typed.model_dump(mode="json"))))
     if scan.rejected or MemoryGuard().scan(canonical).sanitized_content != canonical:
-        return _reject(attempt_id, raw, "unsafe")
+        return None, "unsafe"
+    return typed, None
+
+
+def enqueue_unit(source: contracts_v2.SourceId, source_ref: str, unit: contracts_v2.SourceUnit, *,
+                 session_id: str | None, run_id: str | None,
+                 read_root_ids: tuple[str, ...] = (),
+                 project_snapshot: dict[str, Any] | None = None, attempt_id: str = "",
+                 extraction_pass: contracts_v2.ExtractionPass = "main") -> EnqueueResult:
+    """Validate provenance and enqueue one v2 unit with separate idem/dedup keys."""
+    raw = unit.model_dump(mode="json") if hasattr(unit, "model_dump") else dict(unit)
+    typed, refusal = check_unit(raw)
+    if refusal is not None:
+        return _reject(attempt_id, raw, refusal)
     resolved = resolve_evidence(
         list(typed.evidence), session_id=session_id, run_id=run_id,
         read_root_ids=read_root_ids,

@@ -438,7 +438,8 @@ def link_file_for(source_url: str) -> str:
 
 def snapshot_project(snapshot: object) -> str | None:
     """The project a source declared for its unit in ``project_snapshot``:
-    ``explicit_project`` (S1, Hive lessons) or ``project`` (S3, S4, S6)."""
+    ``explicit_project`` (S1, Hive lessons, a document's units) or ``project`` (S3,
+    S4, the other S6 units)."""
     if not isinstance(snapshot, dict):
         return None
     for key in ("explicit_project", "project"):
@@ -540,10 +541,18 @@ SOURCES_V2: dict[str, dict] = {
     "S7": {"name": "session_review", "lane": "session"},
 }
 
+# S6 is every unit whose content comes from outside this machine's sessions and runs.
+# Two kinds of S6 unit have their project fixed by the code that queued them, and the
+# judge may not move them to another project (pipeline_v2._project_fixed_by_code):
 # A Hive run's lessons (core/hive_lessons): S6 units whose source_ref starts with this.
-# Their project is fixed by the host (project_hint = the run's Brain, or none for the
-# General Brain); the judge may not move them to another project (pipeline_v2).
+# Their project is the run's Brain (none for the General Brain). Only these S6 units
+# may be todos (pipeline_v2._is_hive_lesson).
 HIVE_REF_PREFIX = "hive:"
+# The units an agent extracted from workspace documents (``ingest document``,
+# sources/s6_document): "document:<sha256 of the document's locator>". Their project is
+# the command's --project; their evidence is the document itself, registered by the
+# command. Cognition only: a document never leaves a ToDo.
+DOCUMENT_REF_PREFIX = "document:"
 
 # ── trusted passes, S1, entailment (§9.1, §9.2) ───────────────────────────────
 ExtractionPass = Literal["main", "user_utterance", "human_answer", "s1"]

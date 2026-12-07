@@ -6,7 +6,9 @@ scope, destination, whether it is new or the same as an entry, what it replaces)
 producing agent's declaration; this module only checks facts and routes:
 
 - where it goes: the unit's own declaration (contracts_v2.route_unit), a project that
-  does not exist going to the General Brain (route_general);
+  does not exist going to the General Brain (route_general); a Hive lesson or a
+  document's unit (S6 with a ``hive:`` or ``document:`` ref) only into the project the
+  code that queued it fixed (``project_outside_brain`` otherwise);
 - what it rests on (§2): the user's words (a ``user_quote`` found verbatim in a cited user
   message, whatever else the unit cites), a cited measurement, or external content in its
   own evidence (``cited_external``). The every-turn files take only what this admits
@@ -359,6 +361,16 @@ def _is_hive_lesson(row: Any) -> bool:
     from .contracts_v2 import HIVE_REF_PREFIX
     return (str(_get(row, "source_v2", _get(row, "source", ""))) == "S6"
             and str(_get(row, "source_ref", "")).startswith(HIVE_REF_PREFIX))
+
+
+def _project_fixed_by_code(row: Any) -> bool:
+    """An S6 unit whose project the code that queued it fixed: a Hive lesson (the run's
+    Brain) or a document's unit (``ingest document --project``). Either lands only in
+    that project, never in one its scope names instead (``project_outside_brain``).
+    Only the first may be a todo (``_is_hive_lesson``)."""
+    from .contracts_v2 import DOCUMENT_REF_PREFIX, HIVE_REF_PREFIX
+    return (str(_get(row, "source_v2", _get(row, "source", ""))) == "S6"
+            and str(_get(row, "source_ref", "")).startswith((HIVE_REF_PREFIX, DOCUMENT_REF_PREFIX)))
 
 
 def _event_key(unit: EventUnit, roots: tuple[str, ...]) -> str:
@@ -910,8 +922,8 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     if not card0.passed:
         return _decision(unit_id, "reject", "reject", card0.reason, vectors=vectors, card0=card0)
 
-    # the project: one a source fixed (an S3 run's Brain, a Hive lesson, S1's explicit
-    # project; the inbox's project_hint) wins for a project unit or todo when it exists;
+    # the project: one a source fixed (an S3 run's Brain, a Hive lesson, a document's
+    # --project, S1's explicit project; the inbox's project_hint) wins for a project unit or todo when it exists;
     # otherwise the unit's own scope=project:X. The project the session worked in is not
     # a declaration: it is the project of a project unit that names one that does not
     # exist.
@@ -920,9 +932,10 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     session_project = snapshot.get("session_project") if isinstance(snapshot, dict) else None
     scope = getattr(unit, "scope", None) or ""
     scope_project = scope[len("project:"):].strip() if scope.startswith("project:") else None
-    if _is_hive_lesson(row) and scope_project and (
+    if _project_fixed_by_code(row) and scope_project and (
             not declared or _resolve_project(root, scope_project) != _resolve_project(root, declared)):
-        # a Hive lesson lands only in the Brain its run used (none for the General Brain)
+        # a Hive lesson lands only in the Brain its run used, a document's unit only in
+        # the command's --project (none for the General Brain)
         return _decision(unit_id, "reject", "reject", "project_outside_brain", vectors=vectors, card0=card0)
     source = str(_get(row, "source_v2", _get(row, "source", "")))
     if isinstance(unit, TodoUnit) and not (source == "S3" or _is_hive_lesson(row)):

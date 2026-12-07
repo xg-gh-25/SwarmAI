@@ -3,7 +3,7 @@ title: "SwarmAI — Agentic OS Architecture"
 subtitle: "High-Level Design Document"
 version: "3.0"
 created: 2026-04-15
-updated: 2026-11-25
+updated: 2026-12-07
 author: "Swarm (AI Co-Architect) with the SwarmAI builder"
 status: "current"
 classification: "Public"
@@ -199,7 +199,7 @@ Knowledge is a two-part system: **capture** (CDF, the Cognitive Distillation Flo
 | Pipeline run report (S3) | When a run lands (or closes) | Delivered work → TIMELINE, decisions → PROJECT, corrections/practices → IMPROVEMENT, gaps → IMPROVEMENT "What to Watch For" |
 | Commit reader (S4) | Weekly | New commits of each project's repos → that project's DDD or the General Brain |
 | Saving on purpose (S1) | When the person asks ("remember this") | Up to 3 items from the turn |
-| External content (S6) | A file dropped into the Library Inbox, or a fresh result of a Brain's job | References in the Library |
+| External content (S6) | A file dropped into the Library Inbox, a fresh result of a Brain's job, or a document an agent read into a Brain (`ingest document`) | References in the Library; a document's cognition units in its Brain's DDD, marked external, with the document as their source |
 
 The producing agent declares each unit's type, scope and place, and whether it is new, the same as an entry, adds to one, or replaces one. Code then checks facts: not empty, the cited evidence exists, no credentials or injected instructions, a declared replacement names one live entry. Files read in every session take only the person's own words (STEERING/USER/TOOLS) or the person's words or a measurement (MEMORY/EVOLUTION); anything else goes to the project's DDD or the General Brain. The writer adds the whole unit and journals it. Nothing leaves on a timer: an entry leaves a main file only by a declared replacement, a gap a landed run closed, a done tick, or the person withdrawing it.
 

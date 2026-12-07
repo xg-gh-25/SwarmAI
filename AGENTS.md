@@ -184,7 +184,9 @@ Key behaviors:
   day-summary blocks. Whole units are admitted into a 4K-token budget, resolved Next IDs
   are excluded, and omitted sessions are counted.
 - Writes: CDF's ingestion writer is the only autonomous writer of MEMORY / EVOLUTION / the
-  user context files / DDD docs; skills submit units with `ingest submit`.
+  user context files / DDD docs; skills submit units with `ingest submit` (the person's
+  own words, S1) or `ingest document` (cognition units extracted from a workspace document,
+  S6, resting on that document).
 - Memory is **sovereign** — self-owned in `.context/MEMORY.md`, never delegated to a
   provider's memory feature. Recall is pure-filesystem keyword/FTS5/BM25 (no vector DB).
 - Auto-commit: `WorkspaceAutoCommitHook` commits the workspace at **session close**

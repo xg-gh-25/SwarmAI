@@ -269,7 +269,7 @@ class TestBackupAndSafety:
 
 class TestWakeAndCli:
     def test_cli_wait_never_imports_worker(self, tmp_path, monkeypatch, capsys):
-        """The ingest CLI only enqueues (S1) and polls; it never runs the worker."""
+        """The ingest CLI only enqueues (S1, or S6 for a document) and polls; it never runs the worker."""
         monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
         monkeypatch.setenv("SWARM_APP_SESSION_ID", "s1")
         monkeypatch.setenv("SWARM_LAST_USER_EVENT_ID", "input:e1")

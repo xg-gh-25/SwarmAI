@@ -341,7 +341,11 @@ def _ddd_entry(group: Mapping[str, Any], title: str, fallback_body: str,
     """The unit's fields in the shape ``ddd_entry_lifecycle.render_ddd_unit`` takes.
 
     Fields are copied whole, never shortened. Card 3b's merged text, when present,
-    replaces the body (it already folds the old entry's claims in).
+    replaces the body (it already folds the old entry's claims in). ``sources``: the
+    files the unit rests on (``file:<path>``, set by the worker from its
+    ``file_revision`` evidence roots, e.g. a document read in with ``ingest document``),
+    kept on a merged entry too; a unit resting on no such root has none, and its entry is
+    rendered exactly as before.
     """
     entry: dict[str, Any] = {
         "type": str(group.get("type") or _model_value(
@@ -352,7 +356,10 @@ def _ddd_entry(group: Mapping[str, Any], title: str, fallback_body: str,
         "rejected": group.get("rejected_alternatives")}
     if effective:
         entry = {"type": entry["type"], "title": title, "what": str(effective).strip()}
-    return {k: v for k, v in entry.items() if v not in (None, "")}
+    sources = group.get("sources")
+    if isinstance(sources, list):
+        entry["sources"] = [_defang(s) for s in sources if isinstance(s, str) and s.strip()]
+    return {k: v for k, v in entry.items() if v not in (None, "", [])}
 
 
 def _render_ddd(unit_id: str, group: Mapping[str, Any], *, answer: Any = None,

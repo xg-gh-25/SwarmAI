@@ -317,12 +317,33 @@ def _is_v2_row(row: sqlite3.Row | dict[str, Any]) -> bool:
     return bool(value.get("unit_kind") or value.get("source_v2"))
 
 
+def _file_sources(conn: sqlite3.Connection, root_ids: Any) -> list[str]:
+    """``file:<absolute path>`` of each ``file_revision`` root among *root_ids* (a unit's
+    evidence), in their order: a file the unit was extracted from, registered as
+    ``<absolute path>#file`` (a document's cognition units, ``ingest document``; the
+    references of a Library inbox file or a job digest, which render no DDD entry).
+    Empty for a unit resting on no such root."""
+    ids = [str(r) for r in dict.fromkeys(root_ids or ()) if isinstance(r, str)]
+    if not ids:
+        return []
+    marks = ",".join("?" for _ in ids)
+    found = {str(row[0]): str(row[1]) for row in conn.execute(
+        f"SELECT root_id, locator FROM evidence_roots WHERE root_kind='file_revision' "
+        f"AND root_id IN ({marks})", ids)}
+    paths = [found[r].removesuffix("#file") for r in ids if r in found]
+    return [f"file:{path}" for path in dict.fromkeys(paths) if path]
+
+
 def _upsert_v2_unit(conn: sqlite3.Connection, row: dict[str, Any], unit_id: str,
                     epoch: int, project: str | None) -> sqlite3.Row:
     payload = _json_value(row.get("payload"), {})
     claim = dict(payload)
     claim["domain"] = _json_value(row.get("envelope"), {}).get("domain")
     claim["evidence_root_ids"] = _json_value(row.get("evidence_root_ids"), [])
+    sources = _file_sources(conn, claim["evidence_root_ids"])
+    if sources:
+        # the documents the unit rests on, rendered on its DDD entry (writer._ddd_entry)
+        claim["sources"] = sources
     now = _utcnow().isoformat()
     conn.execute(
         """INSERT INTO ingestion_units(unit_id,candidate_id,claim_group,project,owner_epoch,updated_at)
