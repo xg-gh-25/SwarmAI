@@ -9,16 +9,26 @@ is its ``origin`` (the path itself when it has none: a Hive cannot clone it then
 admission says so). ``core.ddd_bindings.bind_project`` treats such a binding as bound in
 place and never clones over it.
 
+What the repository is (its ``kind``) and how it takes delivery (its ``delivery_contract``)
+is decided here, once, from the code host profile its clone host matches
+(``core.code_host_profiles``); every reader reads the stored values, so a binding already
+written never changes. Right after ``record`` writes the file, the Brain's toolchain is
+brought to its class (``SwarmWorkspaceManager.sync_internal_provisioning``: an internal
+binding gets the internal skills and gate, only those missing).
+
 Public: ``record(project_dir, root) -> repo name``, ``set_worktree(project_dir, repo, root)``.
 """
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 BINDINGS = "bindings.yaml"
 _GIT_TIMEOUT_S = 10
@@ -35,22 +45,78 @@ def _git(root: Path, *args: str) -> Optional[str]:
 
 
 def binding_for(root: Path, repo: str) -> dict[str, Any]:
-    """The binding entry for the checkout *root* named *repo*."""
+    """The binding entry for the checkout *root* named *repo*: its ``kind`` and delivery
+    contract from the code host profile of its clone address, its ``branch`` the
+    checkout's. Raises ``code_host_profiles.ProfileError`` (a ``ValueError``) when a
+    profile file cannot be used."""
+    from core.code_host_profiles import match
     origin = _git(root, "remote", "get-url", "origin")
     branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD") or "main"
     clone = origin or str(root)
-    return {"repo": repo, "kind": "external", "clone": clone, "worktree": str(root),
-            "delivery_contract": {
-                "remote_kind": "github-pr" if "github.com" in clone else "self-hosted-main",
-                "branch": branch, "review_path": "local", "auto_send": "manual-push"}}
+    profile = match(clone)
+    t = profile.delivery_contract
+    contract: dict[str, Any] = {"remote_kind": t.remote_kind}
+    if t.build_system != "none":     # left out like before when it is the default
+        contract["build_system"] = t.build_system
+    contract.update(branch=branch, review_path=t.review_path, auto_send=t.auto_send)
+    return {"repo": repo, "kind": profile.kind, "clone": clone, "worktree": str(root),
+            "delivery_contract": contract}
 
 
 def record(project_dir: Path, root: Path) -> str:
     """Record the checkout *root* in *project_dir*'s bindings.yaml (once: a binding
     whose worktree is *root* already is left as it is) and return its repo name. The
     name is the folder's, suffixed when another binding has it. The file is backed up
-    before it is rewritten."""
-    project_dir, root = Path(project_dir), Path(root).resolve()
+    before it is rewritten. Then, whether written now or before, the Brain's toolchain
+    is brought to its class (``provision``), so binding again heals a missed install."""
+    name = _record(Path(project_dir), Path(root))
+    provision(Path(project_dir))
+    return name
+
+
+def provision(project_dir: Path) -> dict[str, Any]:
+    """Install what the Brain's class needs (``sync_internal_provisioning``, which copies
+    only what is missing) and say so on stderr, one JSON line, as the bind CLI reports:
+    ``{"toolchain": {...}}`` for an internal Brain, with ``missing`` naming any internal
+    skill or gate the Brain still lacks (this install has no copy of it), and a
+    ``{"warning": ...}`` line when the install failed or left something missing. Every
+    bind runs it (``record``; ``ddd_bindings.bind_project`` for bindings written by
+    hand). A failure never undoes a binding: binding again retries. Returns
+    ``{"classification", "provisioned", "missing"[, "error"]}``."""
+    project_dir = Path(project_dir)
+    out: dict[str, Any] = {"classification": None, "provisioned": [], "missing": []}
+    try:
+        from core.swarm_workspace_manager import swarm_workspace_manager
+        out.update(swarm_workspace_manager.sync_internal_provisioning_blocking(
+            project_dir.name, str(project_dir.parent.parent)))
+    except Exception as e:  # noqa: BLE001 — reported; the binding stands
+        out["error"] = f"{type(e).__name__}: {e}"
+        logger.warning("local_binding: the toolchain of %s was not installed (%s); bind "
+                       "again to retry", project_dir.name, out["error"])
+    if out["classification"] is None:       # the install failed before it classified
+        from core.ddd_bindings import classify_project
+        out["classification"] = classify_project(project_dir)
+    if out["classification"] == "internal":
+        from core.swarm_workspace_manager import internal_toolchain_missing
+        out["missing"] = internal_toolchain_missing(project_dir)
+    if out["classification"] == "internal":
+        _say({"toolchain": out})
+    if "error" in out or out["missing"]:
+        _say({"warning": f"the internal toolchain of {project_dir.name} is not complete"
+              + (f" ({out['error']})" if "error" in out else "")
+              + (f"; missing: {', '.join(out['missing'])}" if out["missing"] else "")
+              + "; bind again once it is available"})
+    return out
+
+
+def _say(payload: dict[str, Any]) -> None:
+    import json
+    import sys
+    print(json.dumps(payload, default=str), file=sys.stderr)
+
+
+def _record(project_dir: Path, root: Path) -> str:
+    root = root.resolve()
     p = project_dir / BINDINGS
     doc: dict[str, Any] = {}
     if p.is_file():

@@ -657,6 +657,8 @@ def bind_project(
 
     Returns a list of BindOutcome (one per binding, in file order). A project with no
     bindings.yaml (a pure-DDD "none" project) returns ``[]`` — not an error.
+    Then installs what the project's class needs (``core.local_binding.provision``:
+    an internal project gets the internal skills and gate it lacks).
     """
     if projects_dir is not None:
         base = Path(projects_dir)
@@ -700,6 +702,10 @@ def bind_project(
             logger.warning("bind_project: binding '%s' FAILED: %s: %s",
                            b.repo, type(e).__name__, e)
             outcomes.append(BindOutcome(repo=b.repo, kind=b.kind, status="failed", error=str(e)))
+    # the class's toolchain, as for a binding bind --local / --url writes: a binding
+    # written by hand (an internal one included) gets it here (core.local_binding.provision)
+    from core.local_binding import provision
+    provision(base / project_name)
     return outcomes
 
 

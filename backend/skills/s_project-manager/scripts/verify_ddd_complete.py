@@ -490,6 +490,65 @@ def _check_repo_placement(d: Path) -> tuple[str, str, str]:
     return (name, STATUS_PASS, ", ".join(f"{r}: {p['checkout']}" for r, p in where.items()))
 
 
+def _graph_files(db: Path) -> int:
+    """Indexed files of the code graph *db*, read-only (0 when it cannot be opened)."""
+    import sqlite3
+    try:
+        conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+        try:
+            return int(conn.execute("SELECT COUNT(DISTINCT file_path) FROM code_nodes").fetchone()[0] or 0)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 — unopenable counts as not indexed
+        return 0
+
+
+def _binding_coverage(d: Path) -> tuple[int, int, list[str]] | None:
+    """(indexed, bound, names not indexed) over every repository ``bindings.yaml`` binds:
+    each binding is matched to the graph of ``core.code_intel.owned_graphs`` built from
+    its checkout, by path (a name is not unique: ``bind --local`` suffixes ``-local``).
+    None when it cannot be told here (run portable, no binding readable)."""
+    try:
+        from core.code_intel import owned_graphs
+        from core.ddd_bindings import binding_worktree, load_bindings
+        bindings = load_bindings(d / "bindings.yaml").bindings
+    except Exception:  # noqa: BLE001 — portable run, or no bindings: list to report
+        return None
+    if not bindings:
+        return None
+
+    def _real(p: Any) -> str | None:
+        try:
+            return str(Path(p).expanduser().resolve())
+        except (OSError, TypeError, ValueError):
+            return None
+
+    graphs: dict[str, Path] = {}
+    for ref in owned_graphs(d):
+        root = _real(ref.repo_root) if ref.repo_root is not None else None
+        if root and ref.db_path.exists():
+            graphs.setdefault(root, ref.db_path)
+    missing: list[str] = []
+    for b in bindings:
+        try:
+            root = _real(binding_worktree(b))      # a bind-managed clone
+        except ValueError:
+            root = _real(b.worktree) if b.worktree else None   # a checkout bound in place
+        db = graphs.get(root) if root else None
+        if db is None or not _graph_files(db):
+            missing.append(b.repo)
+    return len(bindings) - len(missing), len(bindings), missing
+
+
+def _coverage_note(d: Path) -> str:
+    cov = _binding_coverage(d)
+    if cov is None:
+        return ""
+    indexed, bound, missing = cov
+    note = f"; {indexed}/{bound} bound repositories indexed"
+    return note + (f", not indexed: {', '.join(missing)}" if missing else "")
+
+
 def _check_refresher_code_intel(d: Path, assets: list[dict[str, Any]]) -> tuple[str, str, str]:
     """⑥ REFRESHER / code-intel — THE asset-aware check.
 
@@ -499,7 +558,19 @@ def _check_refresher_code_intel(d: Path, assets: list[dict[str, Any]]) -> tuple[
       → PASS.
     - Otherwise (no graph yet, empty, unopenable, foreign repo) → PENDING with what
       to do — a projection is a signal, NEVER a FAIL of the brain.
+
+    The detail also says, for every repository ``bindings.yaml`` binds, whether its
+    graph is built ("N/M bound repositories indexed", naming the ones that are not):
+    the status above is decided by the first graph, the report covers them all.
     """
+    name, status, detail = _check_refresher_first_graph(d, assets)
+    if status == STATUS_NA:
+        return name, status, detail
+    return name, status, detail + _coverage_note(d)
+
+
+def _check_refresher_first_graph(d: Path, assets: list[dict[str, Any]]) -> tuple[str, str, str]:
+    """⑥'s status, from the project's first code graph (``_check_refresher_code_intel``)."""
     if not _has_code_repo_asset(assets):
         return ("⑥ Refresher/code-intel", STATUS_NA,
                 "no code-repo asset — code-intel not applicable to this brain")

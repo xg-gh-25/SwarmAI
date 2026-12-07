@@ -619,11 +619,22 @@ INTERNAL_DDD_SKILLS: tuple[str, ...] = (
     "s_internal-crux-cr",
     "s_internal-crux-review",
 )
+# The ③ gate files copied with them.
+INTERNAL_GATE_FILES: tuple[str, ...] = ("no_git_push.py", "test_no_git_push.py")
 # Where those skills and the no_git_push gate are copied from. Both are gitignored
 # (internal), so a clean checkout or a run worktree has none and the copy is skipped;
 # tests point these at their own directories.
 INTERNAL_SKILLS_SRC = Path(__file__).parent.parent / "skills"
 INTERNAL_GATES_SRC = Path(__file__).parent.parent / "templates" / "ddd-gates"
+
+
+def internal_toolchain_missing(project_dir: Path) -> list[str]:
+    """The internal skills and gate files an internal DDD should have and lacks (this
+    install has no copy of them to provision): read-only."""
+    caps = ddd_path(project_dir, "capabilities")
+    gates = ddd_path(project_dir, "gates")
+    return ([s for s in INTERNAL_DDD_SKILLS if not (caps / s).is_dir()]
+            + [g for g in INTERNAL_GATE_FILES if not (gates / g).is_file()])
 
 
 def _load_ddd_native_skill_templates() -> dict[str, dict[str, str]]:
@@ -1482,7 +1493,7 @@ class SwarmWorkspaceManager:
                 # ③ gate: no_git_push (+ test) — copy from the bundled internal
                 # gate reference if present; the gate is pure-stdlib + portable.
                 gates_root = ddd_write_path(project_dir, "gates")
-                for gate_file in ("no_git_push.py", "test_no_git_push.py"):
+                for gate_file in INTERNAL_GATE_FILES:
                     gsrc = INTERNAL_GATES_SRC / gate_file
                     gdst = gates_root / gate_file
                     if gsrc.exists() and not gdst.exists():
@@ -1718,14 +1729,18 @@ class SwarmWorkspaceManager:
     async def sync_internal_provisioning(
         self, project_name: str, workspace_path: str = None,
     ) -> dict:
-        """Reconcile a DDD's ④ skills/③ gates to its CURRENT class — call at BIND time.
+        """Reconcile a DDD's ④ skills/③ gates to its CURRENT class — run at BIND time.
 
         The single-source-of-truth for a DDD's class is `classify_project` (derived on
         read from bindings.yaml — NOT a stored flag, which would drift). This closes the
         historical gap where `internal` was a create-time param that no caller ever set,
         so internal DDDs never got the s_internal-* toolchain + no_git_push gate.
 
-        Trigger: after a binding is written (BIND step in s_ddd-manager), call this. If
+        Trigger: every bind runs it through `core.local_binding.provision` (and
+        `sync_internal_provisioning_blocking`): `local_binding.record` right after it
+        writes bindings.yaml (`artifact_cli bind --local` / `--url`) and
+        `ddd_bindings.bind_project` (`artifact_cli bind <project>`, for bindings written
+        by hand), so the agent never has to call it. If
         the project now classifies `internal` (any binding is kind:internal), it copies
         the internal skills+gate (idempotent — provision is only-if-absent, so re-bind /
         already-internal is a safe no-op). An external or no-repo project is a no-op.
@@ -1744,6 +1759,24 @@ class SwarmWorkspaceManager:
                 project_name, workspace_path, internal=True,
             )
         return {"classification": classification, "provisioned": provisioned}
+
+    def sync_internal_provisioning_blocking(
+        self, project_name: str, workspace_path: str = None,
+    ) -> dict:
+        """`sync_internal_provisioning` for a synchronous caller (`core.local_binding`).
+        Runs it on its own event loop; from a thread that already runs a loop it uses a
+        worker thread for that, so it never nests one loop in another."""
+        import concurrent.futures
+
+        def _run() -> dict:
+            return anyio.run(self.sync_internal_provisioning, project_name, workspace_path)
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return _run()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(_run).result()
 
     # ── TECH.md auto-population from codebase scan ─────────────────────
 

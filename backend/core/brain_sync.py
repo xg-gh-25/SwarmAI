@@ -12,7 +12,9 @@ one allowlist and one digest:
   file ``core.addressing`` reads into a DDD's unit table, so ``knowledge find`` on the Hive
   sees the same units (and the same ``unit_id`` values) as on the host; every
   file of ``3-gates/`` and of each domain skill under ``4-capabilities/`` (byte caches
-  and archives excluded). The General Brain is ``Knowledge/Library``: its ``**/*.md``
+  and archives excluded; the internal toolchain skills,
+  ``swarm_workspace_manager.INTERNAL_DDD_SKILLS``, stay home: they need the host's own
+  sign-in). The General Brain is ``Knowledge/Library``: its ``**/*.md``
   plus its definition. Private context, ``.artifacts/``, code graphs,
   binary assets and anything a secret-name rule matches never travel.
 - **What the person keeps home** (``HIVE_IGNORE_FILE``): a ``.hive-ignore`` at the
@@ -36,7 +38,9 @@ one allowlist and one digest:
   without its machine-local ``worktree`` paths. ``pack`` is a deterministic tar.gz.
 - **Hive** (``unpack`` → ``install``): refuse a package over the size limits, with any
   member that is not a regular file, whose path leaves the allowlist, or
-  whose digest is not the one sent. Install writes each file through directory file
+  whose digest is not the one sent (an internal toolchain skill a host from before
+  ``stays_home`` still sends is dropped after the digest check, not refused, and install
+  deletes the copies an earlier install wrote). Install writes each file through directory file
   descriptors opened without following links (a symlink placed in the Brain cannot
   redirect a write or a delete), deletes allowlisted files the package no longer has,
   leaves everything else alone and records ``.brain.json``
@@ -121,8 +125,21 @@ def allowlisted(rel: str, general: bool) -> bool:
         return parts[1:3] == ["data-source", "data-contract"] and len(parts) >= 4 and rel.endswith(".md")
     if head == "4-capabilities":
         from core.ddd_skill_registry import _is_enablement
-        return len(parts) >= 3 and not _is_enablement(parts[1]) and "-archive" not in parts[-1]
+        return (len(parts) >= 3 and not _is_enablement(parts[1])
+                and not stays_home(rel) and "-archive" not in parts[-1])
     return False
+
+
+def stays_home(rel: str) -> bool:
+    """True when *rel* is a file of an internal toolchain skill
+    (``core.swarm_workspace_manager.INTERNAL_DDD_SKILLS``): it needs the host's own
+    sign-in, which a Hive never has, so it never travels. A host from before this rule
+    still sends them: ``unpack`` drops them instead of refusing the package."""
+    parts = rel.split("/")
+    if len(parts) < 3 or parts[0] != "4-capabilities":
+        return False
+    from core.swarm_workspace_manager import INTERNAL_DDD_SKILLS
+    return parts[1] in INTERNAL_DDD_SKILLS
 
 
 def content_digest(files: dict[str, bytes]) -> str:
@@ -145,6 +162,26 @@ def _walk(root: Path, general: bool) -> list[str]:
             rel = p.relative_to(root).as_posix()
             if not p.is_symlink() and p.is_file() and allowlisted(rel, general):
                 out.append(rel)
+    return sorted(out)
+
+
+def _home_files(root: Path) -> list[str]:
+    """The files of internal toolchain skills (``stays_home``) in this copy of a Brain,
+    which an install from before that rule wrote; never through a symlink."""
+    from core.swarm_workspace_manager import INTERNAL_DDD_SKILLS
+    caps = root / "4-capabilities"
+    out: list[str] = []
+    if not caps.is_dir() or caps.is_symlink() or root.is_symlink():
+        return out
+    for name in INTERNAL_DDD_SKILLS:
+        top = caps / name
+        if top.is_symlink() or not top.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(top, followlinks=False):
+            base = Path(dirpath)
+            dirnames[:] = [d for d in dirnames if not (base / d).is_symlink()]
+            out.extend((base / f).relative_to(root).as_posix() for f in filenames
+                       if not (base / f).is_symlink())
     return sorted(out)
 
 
@@ -318,6 +355,7 @@ def unpack(data: bytes, general: bool, digest: str) -> dict[str, bytes]:
     except zlib.error:
         raise SyncError("the package is not a tar.gz") from None
     files: dict[str, bytes] = {}
+    home: set[str] = set()       # sent by an older host, never installed (stays_home)
     total = 0
     try:
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
@@ -325,7 +363,10 @@ def unpack(data: bytes, general: bool, digest: str) -> dict[str, bytes]:
                 if i >= MAX_MEMBERS:
                     raise SyncError("the package has too many files", 413)
                 rel = m.name               # allowlisted() refuses "", ".", "..", "/x", "a\\b"
-                if not m.isreg() or not allowlisted(rel, general):
+                if m.isreg() and not general and stays_home(rel) \
+                        and not any(x in ("", ".", "..") for x in rel.split("/")):
+                    home.add(rel)
+                elif not m.isreg() or not allowlisted(rel, general):
                     raise SyncError(f"the package has a member that is not accepted: {m.name[:120]!r}")
                 total += m.size
                 if total > MAX_UNPACKED_BYTES:
@@ -339,6 +380,8 @@ def unpack(data: bytes, general: bool, digest: str) -> dict[str, bytes]:
         raise SyncError("the package is not a tar.gz") from None
     if content_digest(files) != digest:
         raise SyncError("the package does not match its digest")
+    for rel in home:
+        del files[rel]
     return files
 
 
@@ -474,6 +517,8 @@ def install(workspace: Path, brain: str, files: dict[str, bytes], digest: str) -
             if rel not in files:
                 _remove(root_fd, rel)
         for rel in RETIRED_FILES:          # no longer shipped, so _walk no longer sees it
+            _remove(root_fd, rel)
+        for rel in _home_files(root):      # sent before stays_home: no longer allowlisted
             _remove(root_fd, rel)
         from core.project_agent import revision
         record = {"digest": digest, "revision": revision(root),

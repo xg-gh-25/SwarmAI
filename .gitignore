@@ -155,6 +155,12 @@ backend/skills/s_internal-*/
 # get no gate from here. (leak-fix: these 2 files were git-tracked, run_d0216c92.)
 backend/templates/ddd-gates/
 
+# A deployment's own code host profiles (core/code_host_profiles.py): which hosts are
+# internal and how their repositories take delivery. Data written by that deployment's
+# own build, never part of the public repo (the product ships only the github.com and
+# default profiles, in code).
+backend/templates/code-host-profiles/
+
 # Test-leak guard: a mock whose .db_path/.path attr auto-vivifies to a MagicMock
 # gets its repr written as a filename when passed to open()/Path. 0-byte junk.
 *MagicMock name=*

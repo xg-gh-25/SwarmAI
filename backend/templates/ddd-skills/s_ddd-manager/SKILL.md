@@ -122,18 +122,14 @@ bindings:
   must, and done means CI green on the pushed commit (a red is the landing owner's:
   `swarm_out ship status|fixed|rerun|reverted`). Where the grant is `off`, pushing stays the
   person's.
-- **After writing bindings.yaml → RECONCILE the project's class (SSOT).** A DDD's class is
-  DERIVED from its bindings (no bindings = `none`; any `kind:internal` = `internal`; else
-  `external`) — never a stored flag. Binding an **internal** repo means the project now needs
-  the internal toolchain (`s_internal-*` skills + `no_git_push` ③ gate). Trigger the reconcile
-  so they're provisioned at BIND (idempotent — no-op for external/no-repo or if already present):
-  ```python
-  from core.swarm_workspace_manager import SwarmWorkspaceManager
-  await SwarmWorkspaceManager().sync_internal_provisioning("<project>")
-  # → {"classification": "internal", "provisioned": [...]}  (reads classify_project, fires
-  #    provision(internal=True) only when internal). On Kiro/no-SwarmAI: skip — an internal
-  #    DDD there already carries its skills from a prior SwarmAI provision or the export.
-  ```
+- **The project's class follows its bindings (SSOT), and bind installs what it needs.** A
+  DDD's class is DERIVED from its bindings (no bindings = `none`; any `kind:internal` =
+  `internal`; else `external`) — never a stored flag. On SwarmAI, `artifact_cli bind`
+  (`--url` / `--local`) writes each new binding's `kind` and `delivery_contract` from the code
+  host profile its clone host matches, then installs the class's toolchain itself (an internal
+  repo gets the `s_internal-*` skills + `no_git_push` ③ gate, only those missing): nothing to
+  call. Without SwarmAI, an internal DDD carries its skills from a prior SwarmAI provision or
+  the export.
 - **PULL + index:** clone the repo into a worktree OUTSIDE the DDD tree and build its code
   graph. On SwarmAI one command does both (`artifact_cli bind <project>`); without SwarmAI,
   clone only (the code graph and its on-demand analysis are SwarmAI capabilities).

@@ -248,6 +248,16 @@ def split_skills(ddd_dir: Path) -> tuple[list[str], list[str], list[str]]:
     return domain_included, sorted(enablement_excluded), unclassified
 
 
+def _without_internal(domain: list[str]) -> tuple[list[str], list[str]]:
+    """(*domain* without the internal toolchain skills, the ones left out). Those skills
+    (``swarm_workspace_manager.INTERNAL_DDD_SKILLS``, copied into an internal DDD at bind)
+    need the host's own sign-in and are never public, so no external package carries
+    them."""
+    from core.swarm_workspace_manager import INTERNAL_DDD_SKILLS
+    return ([s for s in domain if s not in INTERNAL_DDD_SKILLS],
+            [s for s in domain if s in INTERNAL_DDD_SKILLS])
+
+
 # ---------------------------------------------------------------------------
 # Content-safety scan — over the EMITTED tree (Gate-1 H2). scan ≠ rewrite (M2).
 # ---------------------------------------------------------------------------
@@ -1522,10 +1532,14 @@ def _emit_gate_sops(ddd_dir: Path, sops_dir: Path) -> list[str]:
 # ---------------------------------------------------------------------------
 # Target A — AIM capabilities package
 # ---------------------------------------------------------------------------
-def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = False) -> PackageResult:
+def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = False,
+                    external: bool = False) -> PackageResult:
+    """The internal AIM package. *external* (the DDD's visibility is ``external``) leaves
+    the internal toolchain skills out, as the open plugin always does."""
     ddd_name = ddd_dir.name
     aim = _read_aim(ddd_dir)
     domain, enablement_excl, unclassified = split_skills(ddd_dir)
+    domain, internal_excl = _without_internal(domain) if external else (domain, [])
     # with_enablement (opt-in, bare-host variant): ship the class-A enablement engine
     # (e.g. s_repo-to-ddd) as a portable copy so a host lacking SwarmAI/AIM built-ins
     # can still USE the capability. Unclassified is NEVER shipped (author-error guard).
@@ -1535,7 +1549,10 @@ def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = Fal
     res = PackageResult(target=TARGET_AIM, out_dir=out_dir,
                         skills_included=skills_to_copy,
                         skills_excluded=sorted(
-                            ([] if with_enablement else enablement_excl) + unclassified))
+                            ([] if with_enablement else enablement_excl) + unclassified
+                            + internal_excl))
+    for s in internal_excl:
+        res.warnings.append(f"skill '{s}' is an internal toolchain skill → excluded (visibility: external)")
     for s in unclassified:
         res.warnings.append(f"skill '{s}' on disk but in NEITHER native_skills nor domain_skills → excluded (unclassified)")
     if with_enablement and engine_skills:
@@ -1696,6 +1713,7 @@ def emit_target_open_plugin(ddd_dir: Path, out_dir: Path, *, with_enablement: bo
     ddd_name = ddd_dir.name
     aim = _read_aim(ddd_dir)
     domain, enablement_excl, unclassified = split_skills(ddd_dir)
+    domain, internal_excl = _without_internal(domain)
     # with_enablement (opt-in, bare-host variant): ship the class-A enablement engine
     # as a portable copy. Default (False) = lean knowledge-only, byte-identical to before.
     engine_skills = sorted(enablement_excl) if with_enablement else []
@@ -1703,7 +1721,10 @@ def emit_target_open_plugin(ddd_dir: Path, out_dir: Path, *, with_enablement: bo
     res = PackageResult(target=TARGET_OPEN_PLUGIN, out_dir=out_dir,
                         skills_included=skills_to_copy,
                         skills_excluded=sorted(
-                            ([] if with_enablement else enablement_excl) + unclassified))
+                            ([] if with_enablement else enablement_excl) + unclassified
+                            + internal_excl))
+    for s in internal_excl:
+        res.warnings.append(f"skill '{s}' is an internal toolchain skill → excluded (never leaves the machine in an open plugin)")
     for s in unclassified:
         res.warnings.append(f"skill '{s}' on disk but in NEITHER native_skills nor domain_skills → excluded (unclassified)")
     if with_enablement and engine_skills:
@@ -1925,7 +1946,8 @@ def package_ddd(
         if out_dir.exists():
             shutil.rmtree(out_dir)  # idempotent, deterministic re-emit
         if target == TARGET_AIM:
-            res = emit_target_aim(ddd_dir, out_dir, with_enablement=with_enablement)
+            res = emit_target_aim(ddd_dir, out_dir, with_enablement=with_enablement,
+                                  external=pol.visibility == policy.VISIBILITY_EXTERNAL)
         elif target == TARGET_OPEN_PLUGIN:
             res = emit_target_open_plugin(ddd_dir, out_dir, with_enablement=with_enablement)
             emit_install_script(out_dir, normalize_name(ddd_dir.name), is_aim_target=False)

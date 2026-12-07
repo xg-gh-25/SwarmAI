@@ -18,7 +18,8 @@ The lists:
   own secrets). Unattended jobs may neither read nor write them; a non-owner channel
   session adds its own extras (``prompt_builder.restricted_session_policy``).
 - ``control_rules()``: SwarmAI's own control files (its runtime, startup script, config,
-  dangerous-command list, the person's grant to push (``ship_policy_rule``), CLI settings). ``startup_rules()``: the startup hooks a shell,
+  dangerous-command list, the person's grant to push (``ship_policy_rule``), the code host
+  profiles, CLI settings). ``startup_rules()``: the startup hooks a shell,
   ssh, git or launchd runs on their own. ``protected_write_rules()`` is both: unattended
   jobs and non-owner channel sessions never write them. The owner's own sessions are
   watched by the owner, who may edit their dotfiles: they get ``control_rules()`` only,
@@ -26,7 +27,10 @@ The lists:
 - ``runs_later_rules()``: what a later run executes or reads as instructions, inside
   the workspace: job definitions, the workspace's ``.claude`` (skills, hooks), every
   project's ``4-capabilities``, every repository's ``.git``, ``.context``, every Bot's
-  ``SOP.md`` and ``scripts/`` (``core.bots``).
+  ``SOP.md`` and ``scripts/`` (``core.bots``). The backend's own code host profiles,
+  which decide how every repository bound later takes delivery, sit outside the
+  workspace: they are a control file (``profiles_rule``), on a job's deny list through
+  ``protected_write_rules``.
   ``workspace_settings_rules()``: SwarmAI's config and secrets files when they sit in the
   workspace. An unattended job may not write them, so it cannot hand a later, wider run
   new code.
@@ -53,7 +57,7 @@ sandbox may not write.
 
 Public: ``rule_path``, ``credential_rules``, ``credential_paths``, ``control_rules``,
 ``ship_policy_rule``, ``startup_rules``,
-``protected_write_rules``, ``runs_later_rules``, ``workspace_settings_rules``,
+``profiles_rule``, ``protected_write_rules``, ``runs_later_rules``, ``workspace_settings_rules``,
 ``deny_rules``, ``job_write_denied_rules``, ``job_denied``, ``CREDENTIAL_ENV_VARS``.
 """
 from __future__ import annotations
@@ -143,10 +147,19 @@ def credential_paths() -> list[Path]:
     return out
 
 
+def profiles_rule() -> str:
+    """Rule path of the backend's own code host profiles (``core.code_host_profiles``):
+    data that decides each new binding's kind and delivery rule, so no agent writes it.
+    A control file (``control_rules``), so a job's deny list has it too, wherever the
+    backend is installed."""
+    from core.code_host_profiles import INTERNAL_PROFILES_DIR
+    return _dir(INTERNAL_PROFILES_DIR.resolve())
+
+
 def control_rules() -> list[str]:
     """Rule paths of SwarmAI's own control files: its runtime, startup script, config,
-    dangerous-command list, the person's grant to push and the CLI settings it is
-    started with."""
+    dangerous-command list, the person's grant to push, the code host profiles and the
+    CLI settings it is started with."""
     home = Path.home()
     data = _data_dir()
     ws = _workspace()
@@ -156,6 +169,7 @@ def control_rules() -> list[str]:
         rule_path(data / "swarmai_backend.sh"),
         rule_path(data / "dangerous_commands.json"),
         ship_policy_rule(),
+        profiles_rule(),
         rule_path(_config_file()),
         rule_path(ws / ".claude" / "settings.json"),
         rule_path(ws / ".claude" / "settings.local.json"),
