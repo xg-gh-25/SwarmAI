@@ -6,7 +6,7 @@ counter, and update_history tracking.
 - ``ProjectStatus``          — Literal type for lifecycle statuses
 - ``ProjectPriority``        — Literal type for priority levels
 - ``ProjectHistoryAction``   — Literal type for history action kinds
-- ``ProjectHistorySource``   — Literal type for change sources
+- ``ProjectHistorySource``   — change source: a kind, optionally ``:<id>``
 - ``ProjectHistoryEntry``    — Single update_history entry
 - ``ProjectMetadata``        — Full .project.json model
 - ``ProjectCreate``          — POST request body
@@ -15,10 +15,10 @@ counter, and update_history tracking.
 - ``ProjectHistoryResponse`` — GET /projects/{id}/history response
 """
 from datetime import datetime, timezone
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 ProjectStatus = Literal["active", "archived", "completed"]
 ProjectPriority = Literal["low", "medium", "high", "critical"]
@@ -33,7 +33,21 @@ ProjectHistoryAction = Literal[
     "priority_changed",
     "schema_migrated",
 ]
-ProjectHistorySource = Literal["user", "agent", "system", "migration"]
+# Who a change is recorded for: a base kind, optionally followed by ``:<id>``. The
+# router records ``caller_identity.journal_actor`` (``user``, ``agent:<session>``,
+# ``job:<id>``, ``hive``, ``system``, ``none``); ``ensure_project_metadata`` writes
+# ``auto-register``; migrations write ``system`` / ``migration``. The id is kept so a
+# history entry still names the session or job that made it.
+PROJECT_HISTORY_SOURCE_KINDS = (
+    "user", "agent", "job", "hive", "system", "migration", "auto-register", "none",
+)
+ProjectHistorySource = Annotated[
+    str,
+    StringConstraints(
+        pattern=rf"^(?:{'|'.join(PROJECT_HISTORY_SOURCE_KINDS)})(?::\S+)?$",
+        max_length=256,
+    ),
+]
 
 
 class ProjectHistoryEntry(BaseModel):

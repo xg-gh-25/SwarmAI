@@ -378,3 +378,72 @@ class TestGetProjectHistory:
             "/api/projects/00000000-0000-0000-0000-000000000000/history"
         )
         assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# A change made by an agent session or a job (update_history source "agent:<id>")
+# ---------------------------------------------------------------------------
+
+class TestCallerProvenanceSource:
+    """The router records ``caller_identity.journal_actor`` as the history source
+    (``agent:<session>``, ``job:<id>``). Every response built from that metadata must
+    still validate: 2026-12-07 a session's POST created the project, then answered 400
+    "Invalid input data" because the schema allowed only the bare kinds."""
+
+    def test_agent_session_create_list_get_update_history(
+        self, client: TestClient, workspace_path: str
+    ):
+        from core import caller_identity
+        sid = "8a882802-5292-48d3-9440-a229087b035b"
+        agent = {caller_identity.HEADER: caller_identity.agent_key(sid)}
+
+        resp = client.post("/api/projects", json={"name": "AgentMade"}, headers=agent)
+        assert resp.status_code == 201, resp.text
+        created = resp.json()
+        assert created["update_history"][0]["source"] == f"agent:{sid}"
+        pid = created["id"]
+
+        # every reader of that metadata (the person reading what the agent made)
+        resp = client.get("/api/projects")
+        assert resp.status_code == 200, resp.text
+        assert [p["name"] for p in resp.json()] == ["AgentMade"]
+        resp = client.get("/api/projects", params={"name": "AgentMade"})
+        assert resp.status_code == 200, resp.text
+        assert len(resp.json()) == 1
+        resp = client.get(f"/api/projects/{pid}")
+        assert resp.status_code == 200, resp.text
+
+        resp = client.put(f"/api/projects/{pid}", json={"description": "d"}, headers=agent)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["update_history"][-1]["source"] == f"agent:{sid}"
+
+        resp = client.get(f"/api/projects/{pid}/history")
+        assert resp.status_code == 200, resp.text
+        assert [h["source"] for h in resp.json()["history"]] == [f"agent:{sid}"] * 2
+
+    def test_job_create(self, client: TestClient, workspace_path: str):
+        from core import caller_identity
+        job = {caller_identity.HEADER: caller_identity.issue_job("job-123")}
+        resp = client.post("/api/projects", json={"name": "JobMade"}, headers=job)
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["update_history"][0]["source"] == "job:job-123"
+
+
+class TestProjectHistorySourceSchema:
+    """``ProjectHistorySource``: a known kind, optionally ``:<id>``; anything else refused."""
+
+    @pytest.mark.parametrize("source", [
+        "user", "agent", "system", "migration", "auto-register", "hive", "none",
+        "agent:8a882802-5292-48d3-9440-a229087b035b", "job:job-123",
+    ])
+    def test_accepts(self, source: str):
+        from schemas.project import ProjectHistoryEntry
+        entry = ProjectHistoryEntry(version=1, timestamp="t", action="created", source=source)
+        assert entry.source == source
+
+    @pytest.mark.parametrize("source", ["", "bogus", "userx", "agent:", "agent: x", "x:agent"])
+    def test_rejects(self, source: str):
+        from pydantic import ValidationError
+        from schemas.project import ProjectHistoryEntry
+        with pytest.raises(ValidationError):
+            ProjectHistoryEntry(version=1, timestamp="t", action="created", source=source)
