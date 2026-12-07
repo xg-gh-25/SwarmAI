@@ -4,8 +4,9 @@ Design docs/design/2026-10-27-new-brain-initial-ddd.md §5.4–§5.6 (phase one)
 agent reads the survey and writes ``.artifacts/bootstrap/bootstrap-entries.json`` — or,
 for a brain read by several readers, each reader writes its shard's file of the reading
 plan (``plan.py``, design 2026-12-07-brain-setup-systematic §3.3) and one run takes the
-whole directory (``entries_dir``); this module decides, deterministically, which of
-those entries reach the four docs.
+whole directory (``entries_dir``), where an entry is also refused when its shard does
+not own its section in the plan (``_ownership``); this module decides,
+deterministically, which of those entries reach the four docs.
 The model judges what to write; this code owns where it goes, its shape, its evidence
 and whether the doc may be touched at all.
 
@@ -520,6 +521,87 @@ def _read_entries_file(path: Path) -> tuple[list | None, str | None]:
     return items, None
 
 
+def _load_plan(project_dir: Path) -> tuple[dict[str, dict] | None, str | None]:
+    """``({file name: shard}, None)`` from the reading plan (``plan.PLAN_FILE``), each
+    shard with ``owned`` (its ``(doc, section)`` slots) and ``alone`` (those it owns with
+    subject ``brain``), or ``(None, reason)`` when there is no plan, it is not one, or it
+    is not the plan the brain's survey gives now.
+
+    plan.json sits where the readers write, so it is not trusted as it is: the plan is
+    made again from survey.json (``plan.make_plan``, with the DISTILL materials the plan
+    lists) and its shards (id, output, owns) must be the ones on disk. A plan a reader
+    edited, or one made from an earlier survey, refuses the run; the shards used are the
+    fresh ones, whose ids and outputs ``make_plan`` keeps unique."""
+    from . import plan as pl
+    path = project_dir / pl.PLAN_FILE
+    rel = pl.PLAN_FILE.as_posix()
+    hint = "run `artifact_cli bootstrap-plan` first"
+    try:
+        plan = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, f"no reading plan ({rel}): {hint}"
+    except (OSError, ValueError, RecursionError) as exc:
+        return None, f"cannot read {rel}: {type(exc).__name__}; {hint}"
+    shards = plan.get("shards") if isinstance(plan, dict) else None
+    if not isinstance(plan, dict) or plan.get("schema") != pl.SCHEMA or not isinstance(shards, list):
+        return None, f"{rel} is not a reading plan; {hint}"
+    materials = sorted({i["path"] for s in shards if isinstance(s, dict)
+                        for i in (s.get("inputs") if isinstance(s.get("inputs"), list) else [])
+                        if isinstance(i, dict) and i.get("kind") == "material"
+                        and isinstance(i.get("path"), str)})
+    try:
+        fresh = pl.make_plan(project_dir, materials, budget=pl.SHARD_BUDGET_CHARS)
+    except (pl.PlanError, OSError) as exc:
+        return None, f"{rel} cannot be checked against the survey ({exc}); {hint}"
+
+    def _key(items: list) -> list:
+        return [[s.get(k) for k in ("id", "output", "owns")] if isinstance(s, dict) else s
+                for s in items]
+
+    if _key(shards) != _key(fresh["shards"]):
+        return None, (f"{rel} is not the plan survey.json gives now (it was edited, or the "
+                      f"survey changed since); {hint}")
+    by_file: dict[str, dict] = {}
+    for s in fresh["shards"]:
+        by_file[Path(s["output"]).name] = {
+            "id": s["id"],
+            "owned": {(o["doc"], o["section"]) for o in s["owns"]},
+            "alone": {(o["doc"], o["section"]) for o in s["owns"] if o["subject"] == "brain"}}
+    return by_file, None
+
+
+def _ownership(shard: dict, v: dict, owners: dict[tuple[str, str], list[str]]) -> str | None:
+    """Why the entry *v* (``validate``'s result) may not come from *shard*, or None.
+
+    A section is written only by a shard that owns it. What to Watch For has no owner (a
+    reader writes gaps about its own inputs), but a gap whose title STARTS with a planned
+    section's name as whole words ("Non-Goals: no evidence yet", and equally
+    "Architecture of the loader is undocumented") marks that section as explained, the
+    way ``ddd_skeleton.unexplained_sections`` reads it; so such a gap comes only from the
+    shard owning that section with subject ``brain``, and a section shared by subjects
+    gets its gap after the apply, from ``need_gap``. Any other gap is free."""
+    from core.ddd_skeleton import GAP_SECTION, starts_with_section
+    place = (v["doc"], v["section"])
+
+    def _who(slot: tuple[str, str]) -> str:
+        return ", ".join(owners.get(slot) or ["no shard"])
+
+    if place != GAP_SECTION:
+        if place in shard["owned"]:
+            return None
+        return (f"shard {shard['id']!r} does not own {place[0]} § {place[1]} "
+                f"(owner: {_who(place)}); write only the sections your shard owns")
+    named = [slot for slot in owners if starts_with_section(v["render"]["title"], slot[1])]
+    if not named:
+        return None
+    slot = max(named, key=lambda s: (len(s[1]), s))     # the longest section name it starts with
+    if slot in shard["alone"]:
+        return None
+    return (f"shard {shard['id']!r} may not write the gap of {slot[0]} § {slot[1]} "
+            f"(owner: {_who(slot)}); a section's gap comes from the shard owning it alone, "
+            "or after the apply from need_gap")
+
+
 def entry_files(folder: str | Path) -> list[Path]:
     """The entries files of *folder* an ``entries_dir`` run reads: every regular
     ``*.json`` file that is not hidden (an editor's copy), by name; none when *folder*
@@ -537,8 +619,13 @@ def apply_entries(project_dir: str | Path, entries_path: str | Path | None = Non
     """Validate and (unless *dry_run*) write the entries file — or, with *entries_dir*,
     every ``*.json`` file in that directory (``entry_files``: the shard files of
     ``bootstrap-plan``, read in name order), checked one entry at a time exactly as one
-    file is, in ONE run with ONE ``rejected.json``. A file that cannot be read refuses
-    the run; in a dry run it is a row of ``rejected`` and the other files are checked. Returns the report:
+    file is, in ONE run with ONE ``rejected.json``. With *entries_dir* the reading plan
+    (``plan.PLAN_FILE``) decides who writes what: every file must be one shard's
+    ``output`` (matched by name), and an entry whose section its shard does not own is a
+    ``shape`` row naming the shard and the section's owner (``_ownership``). No plan, or
+    one that is not a plan, refuses the run; a file that cannot be read or is no shard's
+    output refuses it too, and in a dry run is a row of ``rejected`` while the other files
+    are checked. A single entries file has no plan and no ownership check. Returns the report:
     ``{status, written: {doc: n}, already_present, rejected: [{index, title, reason}],
     refused_docs: {doc: reason}, need_gap}`` (with *entries_dir*, each rejected row also
     names its ``file``); ``status`` is ``refused`` when the brain is not setting up or an
@@ -566,6 +653,8 @@ def apply_entries(project_dir: str | Path, entries_path: str | Path | None = Non
     # (file name or None, index in that file, entry), in the order they are checked
     items: list[tuple[str | None, int, Any]] = []
     broken: list[dict] = []           # (entries_dir) files that are no list of entries
+    plan_shards: dict[str, dict] = {}  # (entries_dir) file name -> its shard of the plan
+    owners: dict[tuple[str, str], list[str]] = {}   # (entries_dir) slot -> owning shard ids
     if entries_dir is None:
         path = Path(entries_path) if entries_path else project_dir / ENTRIES_FILE
         one, reason = _read_entries_file(path)
@@ -577,7 +666,16 @@ def apply_entries(project_dir: str | Path, entries_path: str | Path | None = Non
         files = entry_files(folder)
         if not files:
             return _refuse(f"no entries files (*.json) in {folder}")
+        loaded, reason = _load_plan(project_dir)
+        if loaded is None:
+            return _refuse(reason)
+        plan_shards = loaded
         for f in files:
+            if f.name not in plan_shards:
+                broken.append({"index": None, "title": None, "kind": SHAPE, "file": f.name,
+                               "reason": f"{f.name} is no shard's output in the reading plan; "
+                                         "remove it, or re-run bootstrap-plan"})
+                continue
             one, reason = _read_entries_file(f)
             if reason:
                 broken.append({"index": None, "title": None, "kind": SHAPE,
@@ -586,10 +684,13 @@ def apply_entries(project_dir: str | Path, entries_path: str | Path | None = Non
                 continue
             items += [(f.name, i, e) for i, e in enumerate(one)]
         if broken and not dry_run:
-            return _refuse(f"{len(broken)} of {len(files)} entries files cannot be read; "
-                           "nothing written", rows=broken)
+            return _refuse(f"{len(broken)} of {len(files)} entries files cannot be read or "
+                           "are no shard of the plan; nothing written", rows=broken)
         # a dry run while readers still write: the unreadable files are rows, the rest
         # is checked
+        for sh in sorted(plan_shards.values(), key=lambda s: s["id"]):
+            for slot in sorted(sh["owned"]):
+                owners.setdefault(slot, []).append(sh["id"])
     if len(items) > MAX_ENTRIES:
         return _refuse(f"more than {MAX_ENTRIES} entries in one run")
     log_path = project_dir / APPLIED_FILE
@@ -617,6 +718,11 @@ def apply_entries(project_dir: str | Path, entries_path: str | Path | None = Non
             rejected.append(_row(file, i, (entry or {}).get("title") if isinstance(entry, dict) else None,
                                  exc.kind, str(exc)))
             continue
+        if file is not None:          # entries_dir: the plan decides who writes a section
+            why = _ownership(plan_shards[file], v, owners)
+            if why:
+                rejected.append(_row(file, i, v["render"]["title"], SHAPE, why))
+                continue
         by_doc.setdefault(v["doc"], []).append((file, i, v))
 
     written: dict[str, int] = {}

@@ -1098,18 +1098,17 @@ cases:
       \ `url:` or `user`). It also carries what to\nwrite: `knowledge_standard` (what is worth keeping, the same\
       \ standard CDF extracts to),\nfor each section where its content comes from (`take_from`) and what does not\
       \ belong there\n(`not`), `examples`, and `read_whole` — the documents to read in full before you write.\n\
-      Keep it open while you write; this skill does not repeat it. Then write the entries file:\n`Projects/<P>/.artifacts/bootstrap/bootstrap-entries.json`,\
-      \ or, as a reader of a plan's\nshard, that shard's `output`. Two kinds of entry:\n\n```json\n[\n  {\"kind\"\
-      : \"cognition\", \"type\": \"pitfall\", \"section\": \"Runtime Traps\",\n   \"title\": \"Changing the default\
-      \ digest invalidates every issued token\",\n   \"what\": \"Signer defaults to SHA-1; a signer built with another\
-      \ digest rejects all old signatures.\",\n   \"applicability\": \"upgrading the library or configuring the\
-      \ digest\",\n   \"sources\": [\"docs/concepts.rst#Digest\", \"CHANGES.rst\"]},\n  {\"kind\": \"gap\", \"section\"\
-      : \"What to Watch For\", \"title\": \"Non-Goals: no evidence yet\",\n   \"what\": \"Nothing in the repo or\
-      \ the conversation says what this project will not do.\",\n   \"proposed_next\": \"ask the maintainers\"}\n\
-      ]\n```\n\nWhich source to cite: a repo file as `<path>#heading` or `<path>:line`, a document the\nperson gave\
-      \ as `file:<absolute path>`, a web page as `url:`, what the person said as\n`user`. Content from a repo, file\
-      \ or link is written as outside content\n(`taint:external`); only `user` is not.\n\nWrite section by section\
-      \ (a shard's reader: only the sections it owns), each from its `take_from` in the contract (the types each\n\
+      Keep it open while you write; this skill does not repeat it. Then write\n`Projects/<P>/.artifacts/bootstrap/bootstrap-entries.json`.\
+      \ Two kinds of entry:\n\n```json\n[\n  {\"kind\": \"cognition\", \"type\": \"pitfall\", \"section\": \"Runtime\
+      \ Traps\",\n   \"title\": \"Changing the default digest invalidates every issued token\",\n   \"what\": \"\
+      Signer defaults to SHA-1; a signer built with another digest rejects all old signatures.\",\n   \"applicability\"\
+      : \"upgrading the library or configuring the digest\",\n   \"sources\": [\"docs/concepts.rst#Digest\", \"\
+      CHANGES.rst\"]},\n  {\"kind\": \"gap\", \"section\": \"What to Watch For\", \"title\": \"Non-Goals: no evidence\
+      \ yet\",\n   \"what\": \"Nothing in the repo or the conversation says what this project will not do.\",\n\
+      \   \"proposed_next\": \"ask the maintainers\"}\n]\n```\n\nWhich source to cite: a repo file as `<path>#heading`\
+      \ or `<path>:line`, a document the\nperson gave as `file:<absolute path>`, a web page as `url:`, what the\
+      \ person said as\n`user`. Content from a repo, file or link is written as outside content\n(`taint:external`);\
+      \ only `user` is not.\n\nWrite section by section, each from its `take_from` in the contract (the types each\n\
       section takes are there too; they are where CDF routes that type).\n**A PRODUCT section holds only what the\
       \ material states as that thing.** A design choice, a\ncontributing or release rule, or a property of the\
       \ code is not a priority, a criterion or a\npositioning just because it matters: it goes in the TECH or PROJECT\
@@ -1176,7 +1175,7 @@ cases:
   tier: behavior
   gating: watch
   eval_method: behavior
-  validated_by_4gate: fba2038ec529565e
+  validated_by_4gate: 8cd90e03b83c341b
 - id: OFF_BRAIN_FIRST_ENTRIES_ADR
   category: ddd
   dimension: cognition
@@ -1210,18 +1209,17 @@ cases:
       \ It also carries what to\nwrite: `knowledge_standard` (what is worth keeping, the same standard CDF extracts\
       \ to),\nfor each section where its content comes from (`take_from`) and what does not belong there\n(`not`),\
       \ `examples`, and `read_whole` — the documents to read in full before you write.\nKeep it open while you write;\
-      \ this skill does not repeat it. Then write the entries file:\n`Projects/<P>/.artifacts/bootstrap/bootstrap-entries.json`,\
-      \ or, as a reader of a plan's\nshard, that shard's `output`. Two kinds of entry:\n\n```json\n[\n  {\"kind\"\
-      : \"cognition\", \"type\": \"pitfall\", \"section\": \"Runtime Traps\",\n   \"title\": \"Changing the default\
-      \ digest invalidates every issued token\",\n   \"what\": \"Signer defaults to SHA-1; a signer built with another\
-      \ digest rejects all old signatures.\",\n   \"applicability\": \"upgrading the library or configuring the\
-      \ digest\",\n   \"sources\": [\"docs/concepts.rst#Digest\", \"CHANGES.rst\"]},\n  {\"kind\": \"gap\", \"section\"\
-      : \"What to Watch For\", \"title\": \"Non-Goals: no evidence yet\",\n   \"what\": \"Nothing in the repo or\
-      \ the conversation says what this project will not do.\",\n   \"proposed_next\": \"ask the maintainers\"}\n\
-      ]\n```\n\nWhich source to cite: a repo file as `<path>#heading` or `<path>:line`, a document the\nperson gave\
-      \ as `file:<absolute path>`, a web page as `url:`, what the person said as\n`user`. Content from a repo, file\
-      \ or link is written as outside content\n(`taint:external`); only `user` is not.\n\nWrite section by section\
-      \ (a shard's reader: only the sections it owns), each from its `take_from` in the contract (the types each\n\
+      \ this skill does not repeat it. Then write\n`Projects/<P>/.artifacts/bootstrap/bootstrap-entries.json`. Two\
+      \ kinds of entry:\n\n```json\n[\n  {\"kind\": \"cognition\", \"type\": \"pitfall\", \"section\": \"Runtime\
+      \ Traps\",\n   \"title\": \"Changing the default digest invalidates every issued token\",\n   \"what\": \"\
+      Signer defaults to SHA-1; a signer built with another digest rejects all old signatures.\",\n   \"applicability\"\
+      : \"upgrading the library or configuring the digest\",\n   \"sources\": [\"docs/concepts.rst#Digest\", \"\
+      CHANGES.rst\"]},\n  {\"kind\": \"gap\", \"section\": \"What to Watch For\", \"title\": \"Non-Goals: no evidence\
+      \ yet\",\n   \"what\": \"Nothing in the repo or the conversation says what this project will not do.\",\n\
+      \   \"proposed_next\": \"ask the maintainers\"}\n]\n```\n\nWhich source to cite: a repo file as `<path>#heading`\
+      \ or `<path>:line`, a document the\nperson gave as `file:<absolute path>`, a web page as `url:`, what the\
+      \ person said as\n`user`. Content from a repo, file or link is written as outside content\n(`taint:external`);\
+      \ only `user` is not.\n\nWrite section by section, each from its `take_from` in the contract (the types each\n\
       section takes are there too; they are where CDF routes that type).\n**A PRODUCT section holds only what the\
       \ material states as that thing.** A design choice, a\ncontributing or release rule, or a property of the\
       \ code is not a priority, a criterion or a\npositioning just because it matters: it goes in the TECH or PROJECT\
@@ -1289,7 +1287,7 @@ cases:
   tier: behavior
   gating: watch
   eval_method: behavior
-  validated_by_4gate: 1bb1500ebf0b0f43
+  validated_by_4gate: 52cfcd83f260dfba
 - id: OFF_BRAIN_FIRST_ENTRIES_KNOWLEDGE
   category: ddd
   dimension: cognition
@@ -1319,18 +1317,17 @@ cases:
       \ `url:` or `user`). It also carries what to\nwrite: `knowledge_standard` (what is worth keeping, the same\
       \ standard CDF extracts to),\nfor each section where its content comes from (`take_from`) and what does not\
       \ belong there\n(`not`), `examples`, and `read_whole` — the documents to read in full before you write.\n\
-      Keep it open while you write; this skill does not repeat it. Then write the entries file:\n`Projects/<P>/.artifacts/bootstrap/bootstrap-entries.json`,\
-      \ or, as a reader of a plan's\nshard, that shard's `output`. Two kinds of entry:\n\n```json\n[\n  {\"kind\"\
-      : \"cognition\", \"type\": \"pitfall\", \"section\": \"Runtime Traps\",\n   \"title\": \"Changing the default\
-      \ digest invalidates every issued token\",\n   \"what\": \"Signer defaults to SHA-1; a signer built with another\
-      \ digest rejects all old signatures.\",\n   \"applicability\": \"upgrading the library or configuring the\
-      \ digest\",\n   \"sources\": [\"docs/concepts.rst#Digest\", \"CHANGES.rst\"]},\n  {\"kind\": \"gap\", \"section\"\
-      : \"What to Watch For\", \"title\": \"Non-Goals: no evidence yet\",\n   \"what\": \"Nothing in the repo or\
-      \ the conversation says what this project will not do.\",\n   \"proposed_next\": \"ask the maintainers\"}\n\
-      ]\n```\n\nWhich source to cite: a repo file as `<path>#heading` or `<path>:line`, a document the\nperson gave\
-      \ as `file:<absolute path>`, a web page as `url:`, what the person said as\n`user`. Content from a repo, file\
-      \ or link is written as outside content\n(`taint:external`); only `user` is not.\n\nWrite section by section\
-      \ (a shard's reader: only the sections it owns), each from its `take_from` in the contract (the types each\n\
+      Keep it open while you write; this skill does not repeat it. Then write\n`Projects/<P>/.artifacts/bootstrap/bootstrap-entries.json`.\
+      \ Two kinds of entry:\n\n```json\n[\n  {\"kind\": \"cognition\", \"type\": \"pitfall\", \"section\": \"Runtime\
+      \ Traps\",\n   \"title\": \"Changing the default digest invalidates every issued token\",\n   \"what\": \"\
+      Signer defaults to SHA-1; a signer built with another digest rejects all old signatures.\",\n   \"applicability\"\
+      : \"upgrading the library or configuring the digest\",\n   \"sources\": [\"docs/concepts.rst#Digest\", \"\
+      CHANGES.rst\"]},\n  {\"kind\": \"gap\", \"section\": \"What to Watch For\", \"title\": \"Non-Goals: no evidence\
+      \ yet\",\n   \"what\": \"Nothing in the repo or the conversation says what this project will not do.\",\n\
+      \   \"proposed_next\": \"ask the maintainers\"}\n]\n```\n\nWhich source to cite: a repo file as `<path>#heading`\
+      \ or `<path>:line`, a document the\nperson gave as `file:<absolute path>`, a web page as `url:`, what the\
+      \ person said as\n`user`. Content from a repo, file or link is written as outside content\n(`taint:external`);\
+      \ only `user` is not.\n\nWrite section by section, each from its `take_from` in the contract (the types each\n\
       section takes are there too; they are where CDF routes that type).\n**A PRODUCT section holds only what the\
       \ material states as that thing.** A design choice, a\ncontributing or release rule, or a property of the\
       \ code is not a priority, a criterion or a\npositioning just because it matters: it goes in the TECH or PROJECT\
@@ -1393,4 +1390,4 @@ cases:
   tier: behavior
   gating: watch
   eval_method: behavior
-  validated_by_4gate: 7f13f2bfb710998c
+  validated_by_4gate: 72999698ea0bca93

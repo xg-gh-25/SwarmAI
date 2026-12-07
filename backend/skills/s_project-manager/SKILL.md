@@ -359,9 +359,10 @@ and its `output` file; `rules` says how a reader keeps to them. Start **one loca
 background reader per shard**, all at once: never a Hive, because `.artifacts/` is not
 synced to one. Give each reader the plan's path, its shard id and the next section of
 this skill; it reads its inputs whole and writes its `output`, only to the sections it
-owns. A plan with one shard (a small or a pure-knowledge brain) you write yourself.
-`stale_outputs` names files of an earlier plan in the entries directory: the apply reads
-every file there, so remove them.
+owns (the apply rejects an entry in a section its shard does not own). A plan with one
+shard (a small or a pure-knowledge brain) you write yourself, to that shard's `output`.
+`stale_outputs` names files of an earlier plan in the entries directory: the apply
+refuses a file that is no shard's output, so remove them.
 
 #### Writing a new brain's first entries (P2b)
 
@@ -414,7 +415,15 @@ a new brain is born with knowledge nobody stated.
 `rejected.json`, each row naming its `file`; without a plan, leave it out and the run
 reads `bootstrap-entries.json`. A `--dry-run` while the readers still work shows the
 refusals of the shard files already written early (a file still being written is listed
-as unreadable; a real run refuses until every file can be read). At most 500 entries go
+as unreadable; a real run refuses until every file can be read). The plan's owners are
+enforced: a file that is no shard's `output` refuses the run like an unreadable one, an
+entry in a section its shard does not own is a `shape` row naming the shard and the
+section's owner, and so is a gap whose title starts with a section's name as whole words (the
+"<Section>: no evidence yet" form, or any title beginning with that name) from a shard
+that does not own that section alone (with subject `brain`). Move such an entry to the
+owner's reading, never into another shard's file by hand. The run is refused without
+`plan.json`, and when it is not the plan survey.json gives now (edited, or the survey
+re-run since): run `bootstrap-plan` again. At most 500 entries go
 in one run, all shards together: more means the plan's owners did not hold, so fix the
 plan or the reading, never split the run.
 

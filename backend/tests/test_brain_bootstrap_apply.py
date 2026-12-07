@@ -634,8 +634,25 @@ def test_a_cdf_entry_whose_words_a_person_changed_cannot_be_told_apart(brain: Pa
 # Invariant 10 (§7): several readers' shard files go in ONE run with ONE rejected.json.
 # Before, each `--entries` run overwrote rejected.json, so the refusals of every shard
 # but the last were lost.
+#
+# The fixture brain's real plan (``write_plan`` on its survey) has three shards:
+# ``product`` (README: the PRODUCT sections, Recent Decisions, What Worked), ``design``
+# (docs/design.md: Architecture) and ``repo-acme`` (Key Subsystems, Conventions,
+# Runtime Traps, What Failed).
 
-def _shards(brain: Path, files: dict[str, list]) -> Path:
+def _plan(brain: Path, materials: list | None = None) -> dict:
+    """The brain's real reading plan, written as ``bootstrap-plan`` writes it."""
+    from core.brain_bootstrap import plan as pl
+    from core.brain_bootstrap.doc_index import sync_project
+    if survey.read_survey(brain) is None:
+        sync_project(brain)
+    return pl.write_plan(brain, materials)["plan"]
+
+
+def _shards(brain: Path, files: dict[str, list], *, materials: list | None = None) -> Path:
+    """The real plan, then *files* (shard output names, or any other name) in its
+    entries directory."""
+    _plan(brain, materials)
     folder = brain / ".artifacts" / "bootstrap" / "entries"
     folder.mkdir(parents=True, exist_ok=True)
     for name, entries in files.items():
@@ -644,6 +661,9 @@ def _shards(brain: Path, files: dict[str, list]) -> Path:
 
 
 BAD_SOURCE = {**GOOD[0], "title": "Cites nothing real", "sources": ["nope.md"]}
+#: a gap whose title names no section: any shard may write it
+FREE_GAP = {"kind": "gap", "section": "What to Watch For", "title": "The ops runbook is missing",
+            "what": "Nothing in acme says how it is operated."}
 
 
 def test_entries_dir_takes_every_shard_in_one_run_with_one_rejected_json(brain: Path) -> None:
@@ -659,30 +679,31 @@ def test_entries_dir_takes_every_shard_in_one_run_with_one_rejected_json(brain: 
 
 
 def test_the_same_line_in_two_shards_is_written_once(brain: Path) -> None:
-    folder = _shards(brain, {"a.json": [GOOD[1]], "b.json": [GOOD[1], GOOD[3]],
-                             ".b.json": "an editor's hidden copy, not read"})
+    folder = _shards(brain, {"product.json": [FREE_GAP], "repo-acme.json": [FREE_GAP, GOOD[1]],
+                             ".repo-acme.json": "an editor's hidden copy, not read"})
     report = ap.apply_entries(brain, entries_dir=folder)
-    assert report["written"] == {"TECH.md": 2} and report["already_present"] == 1
-    tech = ddd_path(brain, "TECH.md").read_text()
-    assert tech.count(GOOD[1]["title"]) == 1
+    assert report["rejected"] == []
+    assert report["written"] == {"IMPROVEMENT.md": 1, "TECH.md": 1}
+    assert report["already_present"] == 1
+    assert ddd_path(brain, "IMPROVEMENT.md").read_text().count(FREE_GAP["title"]) == 1
 
 
 def test_a_broken_shard_file_refuses_the_whole_run_and_names_it(brain: Path) -> None:
     before = ddd_path(brain, "PRODUCT.md").read_text()
-    folder = _shards(brain, {"good.json": [GOOD[0]], "obj.json": {"not": "entries"}})
-    (folder / "half.json").write_text('[{"kind": ', encoding="utf-8")
+    folder = _shards(brain, {"product.json": [GOOD[0]], "design.json": {"not": "entries"}})
+    (folder / "repo-acme.json").write_text('[{"kind": ', encoding="utf-8")
     report = ap.apply_entries(brain, entries_dir=folder)
     assert report["status"] == "refused"
     assert [(r["file"], r["kind"]) for r in report["rejected"]] == [
-        ("half.json", ap.SHAPE), ("obj.json", ap.SHAPE)]
-    assert "line 1" in report["rejected"][0]["reason"]
+        ("design.json", ap.SHAPE), ("repo-acme.json", ap.SHAPE)]
+    assert "line 1" in report["rejected"][1]["reason"]
     assert ddd_path(brain, "PRODUCT.md").read_text() == before
     assert json.loads((brain / ap.REJECTED_FILE).read_text()) == report["rejected"]
 
 
 def test_the_entry_cap_counts_every_shard_together(brain: Path) -> None:
     half = ap.MAX_ENTRIES // 2 + 1
-    folder = _shards(brain, {"a.json": [GOOD[0]] * half, "b.json": [GOOD[0]] * half})
+    folder = _shards(brain, {"product.json": [GOOD[0]] * half, "repo-acme.json": [GOOD[1]] * half})
     report = ap.apply_entries(brain, entries_dir=folder)
     assert report["status"] == "refused" and str(ap.MAX_ENTRIES) in report["reason"]
     assert ap.MAX_ENTRIES == 500
@@ -715,7 +736,6 @@ def test_a_single_entries_file_still_applies_as_before(brain: Path, tmp_path: Pa
                                    "kind": ap.EVIDENCE, "reason": report["rejected"][0]["reason"]}]
     assert "file" not in report["rejected"][0]
     # the parser keeps --entries and --entries-dir apart; --entries-dir alone is the plan's
-    import subprocess
     r = subprocess.run([sys.executable, "-m", "scripts.artifact_cli", "bootstrap-apply",
                         "--project", "Acme", "--entries", "x.json", "--entries-dir", "d"],
                        capture_output=True, text=True, timeout=60,
@@ -738,17 +758,14 @@ def test_entries_dir_alone_reads_the_plans_directory(brain: Path, monkeypatch, c
 
 def test_plan_readers_and_one_apply_end_to_end(brain: Path) -> None:
     """The plan's shard outputs, written by their readers, go in with one apply."""
-    from core.brain_bootstrap import plan as pl
-    from core.brain_bootstrap.doc_index import sync_project
-    sync_project(brain)                                 # the real survey of the fixture repo
-    plan = pl.write_plan(brain)["plan"]
+    plan = _plan(brain)
     owner = {(o["section"], o["subject"].split("#")[0]): s["output"]
              for s in plan["shards"] for o in s["owns"]}
     by_file: dict[str, list] = {}
     for e in GOOD:
         subject = "acme" if e["section"] in ("Runtime Traps", "Conventions") else "brain"
-        # What to Watch For has no owner: a gap about one's own inputs, from any reader
-        out = owner.get((e["section"], subject), plan["shards"][0]["output"])
+        # What to Watch For has no owner: the Non-Goals gap is its owner's (product)
+        out = owner.get((e["section"], subject)) or owner[("Non-Goals", "brain")]
         by_file.setdefault(out, []).append(e)
     assert len(by_file) >= 2                            # more than one reader wrote
     for rel, entries in by_file.items():
@@ -771,11 +788,136 @@ def test_a_dry_run_while_readers_write_checks_the_files_that_can_be_read(brain: 
 
 def test_a_shard_nested_too_deep_is_a_refusal_not_a_crash(brain: Path) -> None:
     folder = _shards(brain, {"product.json": [GOOD[0]]})
-    (folder / "deep.json").write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+    (folder / "design.json").write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
     report = ap.apply_entries(brain, entries_dir=folder)
     assert report["status"] == "refused"
-    assert report["rejected"][0]["file"] == "deep.json"
+    assert report["rejected"][0]["file"] == "design.json"
     assert "RecursionError" in report["rejected"][0]["reason"]
+
+
+# ── --entries-dir holds the readers to the plan's owners (design 2026-12-07 §3.3) ──
+# Ownership is the plan's whole guarantee: one section, one reader, no duplicates. A
+# reader that drifts, or is steered by repo text, would otherwise write another shard's
+# section and bring the duplicates back.
+
+def test_an_entry_in_a_section_its_shard_does_not_own_is_rejected(brain: Path) -> None:
+    folder = _shards(brain, {"product.json": [GOOD[0]], "repo-acme.json": [GOOD[1], GOOD[0]]})
+    report = ap.apply_entries(brain, entries_dir=folder)
+    assert report["status"] == "applied"
+    assert report["written"] == {"PRODUCT.md": 1, "TECH.md": 1}
+    [row] = report["rejected"]
+    assert (row["file"], row["index"], row["kind"], row["title"]) == (
+        "repo-acme.json", 1, ap.SHAPE, GOOD[0]["title"])
+    assert "'repo-acme'" in row["reason"] and "PRODUCT.md § Vision" in row["reason"]
+    assert "owner: product" in row["reason"]
+    assert json.loads((brain / ap.REJECTED_FILE).read_text()) == report["rejected"]
+    # the same check in a dry run, for a brain-level section of another shard
+    (folder / "repo-acme.json").unlink()
+    (folder / "product.json").unlink()
+    (folder / "design.json").write_text(json.dumps([GOOD[2]]), encoding="utf-8")
+    [row] = ap.apply_entries(brain, entries_dir=folder, dry_run=True)["rejected"]
+    assert "PROJECT.md § Recent Decisions" in row["reason"] and "owner: product" in row["reason"]
+
+
+def test_a_section_gap_comes_only_from_the_shard_owning_it_alone(brain: Path) -> None:
+    gap = GOOD[4]                                            # "Non-Goals: no evidence yet"
+    named = {**FREE_GAP, "title": "Architecture of the signer is undocumented"}
+    folder = _shards(brain, {"product.json": [gap], "repo-acme.json": [gap, FREE_GAP, named]})
+    report = ap.apply_entries(brain, entries_dir=folder)
+    assert sorted((r["file"], r["index"]) for r in report["rejected"]) == [
+        ("repo-acme.json", 0), ("repo-acme.json", 2)]
+    reasons = [r["reason"] for r in sorted(report["rejected"], key=lambda r: r["index"])]
+    assert "PRODUCT.md § Non-Goals" in reasons[0] and "TECH.md § Architecture" in reasons[1]
+    assert all(r["kind"] == ap.SHAPE for r in report["rejected"])
+    improvement = ddd_path(brain, "IMPROVEMENT.md").read_text()
+    assert improvement.count(gap["title"]) == 1 and FREE_GAP["title"] in improvement
+
+
+def test_a_split_shard_part_does_not_own_a_section_alone(brain: Path, tmp_path: Path,
+                                                         monkeypatch) -> None:
+    from core.brain_bootstrap import plan as pl
+    notes = tmp_path / "notes.md"
+    notes.write_text("Acme will not do key rotation.\n" * 20, encoding="utf-8")
+    monkeypatch.setattr(pl, "SHARD_BUDGET_CHARS", 1)   # README and notes: two parts
+    folder = _shards(brain, {"product.1.json": [GOOD[4]], "product.2.json": [FREE_GAP]},
+                     materials=[str(notes)])
+    plan = json.loads((brain / pl.PLAN_FILE).read_text())
+    assert [s["id"] for s in plan["shards"] if s["group"] == "product"] == ["product.1", "product.2"]
+    report = ap.apply_entries(brain, entries_dir=folder)
+    [row] = report["rejected"]
+    assert row["file"] == "product.1.json" and "PRODUCT.md § Non-Goals" in row["reason"]
+    assert report["written"] == {"IMPROVEMENT.md": 1}
+
+
+def test_a_shard_file_with_no_shard_in_the_plan_is_refused(brain: Path) -> None:
+    before = ddd_path(brain, "PRODUCT.md").read_text()
+    folder = _shards(brain, {"product.json": [GOOD[0]], "extra.json": [GOOD[1]]})
+    report = ap.apply_entries(brain, entries_dir=folder)
+    assert report["status"] == "refused"
+    assert [(r["file"], r["kind"]) for r in report["rejected"]] == [("extra.json", ap.SHAPE)]
+    assert "no shard" in report["rejected"][0]["reason"]
+    assert ddd_path(brain, "PRODUCT.md").read_text() == before
+    dry = ap.apply_entries(brain, entries_dir=folder, dry_run=True)   # the rest is checked
+    assert dry["written"] == {"PRODUCT.md": 1} and dry["rejected"][0]["file"] == "extra.json"
+
+
+def _give_repo_the_product(plan: dict) -> dict:
+    """What a steered reader would do: add every PRODUCT section to its shard's owns."""
+    repo = next(s for s in plan["shards"] if s["id"] == "repo-acme")
+    repo["owns"] += [{"doc": "PRODUCT.md", "section": "Vision", "subject": "brain"}]
+    return plan
+
+
+def _duplicate_output(plan: dict) -> dict:
+    """Two shards with one output name: the second must not take the first's file."""
+    plan["shards"][0]["output"] = plan["shards"][-1]["output"]
+    return plan
+
+
+@pytest.mark.parametrize("edit", [
+    "missing", "not json", "other schema", _give_repo_the_product, _duplicate_output,
+    "survey changed"])
+def test_entries_dir_without_the_plan_the_survey_gives_is_refused(brain: Path, edit) -> None:
+    from core.brain_bootstrap import plan as pl
+    folder = _shards(brain, {"product.json": [GOOD[0]], "repo-acme.json": [GOOD[0]]})
+    path = brain / pl.PLAN_FILE
+    plan = json.loads(path.read_text())
+    if edit == "missing":
+        path.unlink()
+    elif edit == "not json":
+        path.write_text("not json", encoding="utf-8")
+    elif edit == "other schema":
+        path.write_text(json.dumps({**plan, "schema": "other"}), encoding="utf-8")
+    elif edit == "survey changed":   # re-run after the design doc went: Architecture moves
+        data = survey.read_survey(brain)
+        data["repos"][0]["docs"] = [d for d in data["repos"][0]["docs"]
+                                    if d["path"] != "docs/design.md"]
+        survey.write_survey(brain, data)
+    else:
+        path.write_text(json.dumps(edit(plan)), encoding="utf-8")
+    for dry in (False, True):
+        report = ap.apply_entries(brain, entries_dir=folder, dry_run=dry)
+        assert report["status"] == "refused" and "bootstrap-plan" in report["reason"]
+        assert "file" not in report["rejected"][0]          # the plan, not one shard file
+    assert GOOD[0]["title"] not in ddd_path(brain, "PRODUCT.md").read_text()
+
+
+def test_the_single_entries_file_has_no_plan_and_no_ownership_check(brain: Path) -> None:
+    _plan(brain)                                     # a plan exists; --entries ignores it
+    report = _run(brain, GOOD)
+    assert report["rejected"] == [] and sum(report["written"].values()) == len(GOOD)
+
+
+def test_a_real_plans_repo_shard_cannot_write_the_product(brain: Path) -> None:
+    plan = _plan(brain)
+    repo = next(s for s in plan["shards"] if s["group"] == "repo:acme")
+    (brain / repo["output"]).parent.mkdir(parents=True, exist_ok=True)
+    (brain / repo["output"]).write_text(json.dumps([GOOD[1], GOOD[0]]), encoding="utf-8")
+    report = ap.apply_entries(brain, entries_dir=brain / plan["entries_dir"])
+    assert report["written"] == {"TECH.md": 1}
+    [row] = report["rejected"]
+    owner = next(o["shard"] for o in plan["owners"] if o["section"] == "Vision")
+    assert row["title"] == GOOD[0]["title"] and f"owner: {owner}" in row["reason"]
 
 
 @pytest.mark.parametrize("where", ["dir", "symlink"])

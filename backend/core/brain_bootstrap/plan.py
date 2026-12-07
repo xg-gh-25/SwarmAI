@@ -38,9 +38,13 @@ A shard over ``SHARD_BUDGET_CHARS`` is split into parts, its inputs taken in ord
 (never a document cut); part *k* owns the shard's sections for the facts its own inputs
 state, subject ``<subject>#<k>``. One input larger than the budget is a part of its own,
 marked ``over_budget``. IMPROVEMENT § What to Watch For has no owner: a reader writes
-gaps only about its own inputs, and a "<Section>: no evidence yet" gap only for a section
-it owns alone (subject ``brain``); a section shared by subjects gets that gap once, after
-the apply, from the report's ``need_gap`` (P2d).
+gaps only about its own inputs. A gap whose title starts with a planned section's name
+as whole words (the "<Section>: no evidence yet" form, or any other title beginning with
+that name)
+counts as that section's gap: it is written only for a section the shard owns alone
+(subject ``brain``), and every other gap's title begins with something else; a section
+shared by subjects gets that gap once, after the apply, from the report's ``need_gap``
+(P2d).
 
 A design or decision document that names another owned repo (its name as a whole word)
 lists that repo under ``check_against``: its claims about that code are checked against
@@ -48,7 +52,13 @@ the repo before they are written.
 
 Output: ``.artifacts/bootstrap/plan.json``; each shard's reader writes its
 ``output`` (under ``ENTRIES_DIR``), in the unchanged entry contract, and
-``bootstrap-apply --entries-dir`` takes them all in one run.
+``bootstrap-apply --entries-dir`` takes them all in one run. The apply holds the readers
+to this plan: a file that is no shard's output is refused, and so is an entry written to
+a section its shard does not own, or a gap whose title starts with a section's name from
+a shard that does not own that section alone (``apply._ownership``). Ownership is the
+guarantee, so it is checked by code, not left to the readers; and since plan.json sits
+where the readers write, the apply makes the plan again from survey.json and refuses one
+that differs (``apply._load_plan``).
 """
 from __future__ import annotations
 
@@ -87,16 +97,20 @@ _SURVEY_PARTS = ("packages", "code_shape", "history", "commands", "conventions",
                  "api_contracts")
 
 RULES = {
-    "owns": "write entries only to the sections in your shard's owns; a section owned "
-            "for a repo subject only about that repo",
+    "owns": "write entries only to the sections in your shard's owns (bootstrap-apply "
+            "rejects an entry in any other section); a section owned for a repo subject "
+            "only about that repo",
     "split": "a subject with '#<k>' is one part of a larger shard: write that section "
              "only from the facts your own inputs state",
     "format": "the entry contract (contract), unchanged: write output as one JSON list "
               "of entries",
-    "gaps": "What to Watch For: gaps only about your own inputs; a '<Section>: no "
-            "evidence yet' gap only for a section you own with subject 'brain' (any other "
-            "subject shares the section: its gap is written once after the apply, from "
-            "the report's need_gap)",
+    "gaps": "What to Watch For: gaps only about your own inputs; a gap whose title "
+            "starts with a section's name as whole words (the '<Section>: no evidence yet' "
+            "form, or any other title beginning with that name) counts as that section's gap: write "
+            "it only for a section you own with subject 'brain' (any other subject "
+            "shares the section: its gap is written once after the apply, from the "
+            "report's need_gap; bootstrap-apply rejects such a gap from any other shard), "
+            "and begin every other gap's title with something else",
     "inputs": "read every input whole: a doc from its repo (text is in survey.json when "
               "inlined), a survey input as those parts of the repo's survey.json entry, a "
               "material file as given",
@@ -296,7 +310,7 @@ def write_plan(project_dir: str | Path, materials: list[str | Path] | None = Non
     agent to remove; nothing is deleted here."""
     from .apply import write_entry_contract
     project_dir = Path(project_dir)
-    plan = make_plan(project_dir, materials)
+    plan = make_plan(project_dir, materials, budget=SHARD_BUDGET_CHARS)  # as the apply's check
     path = project_dir / PLAN_FILE
     _write_json(path, plan)
     write_entry_contract(project_dir)
