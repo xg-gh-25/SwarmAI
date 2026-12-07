@@ -14,8 +14,11 @@ grant, and an owner's hold, release and ``ship now``.
 and the CI reader command (the command core/ship_ci reads each pushed sha with; a
 ``[ship] ci`` command is never run) are the person's decisions
 (``caller_identity.require_person``, checked before anything is read); status adds
-``ci_command`` (the stored command or null) and ``scanners`` (``{ok, missing: [names]}``:
-whether the programs the repository's scans name can start on this daemon); a job, the system or a non-owner channel session is
+``ci_command`` (the stored command or null), ``scanners`` (``{ok, missing: [names]}``:
+whether the programs the repository's scans name can start on this daemon) and ``pass``
+(``{queued, running_since, last_ended, last_error, last_explicit}``: the passes in this
+daemon, ship_engine ``_PASSES``); status runs on the ``nav`` pool, so it answers while a
+pass runs; a job, the system or a non-owner channel session is
 refused the rest. A fix of a red CI line is recorded with ``swarm_out ship fixed``
 (routers/ship.py, core/ship_ci), which writes the ledger field floor 5 reads. Every write runs on the ``ship_ledger`` pool, one at a time with the
 refresh loop's passes, so a hold never lands in the middle of a pass. A ``ship_engine``
@@ -61,6 +64,9 @@ class HoldBody(LandingBody):
 
 
 async def _run(fn, *args, pool: str = "ship_ledger"):
+    # a client that stops waiting does not cancel the call, even one still queued for the
+    # pool's one thread (uvicorn does not cancel a handler on disconnect; proven by
+    # tests/test_ship_engine.py test_cli_ship_now_timeout_leaves_the_daemon_pass_running)
     try:
         return await executors.run_in(pool, fn, *args)
     except caller_identity.CallerRefused:
@@ -98,7 +104,11 @@ async def ship_ci_command(body: CiCommandBody, request: Request):
 
 @router.post("/now")
 async def ship_now(body: RepoBody, request: Request):
-    return await _run(ship_engine.ship_now, caller_identity.of_request(request), body.repo)
+    caller = caller_identity.of_request(request)
+    # counted as waiting before it queues (``ship status`` shows it), on the nav pool so a
+    # request never waits behind a running pass to be counted
+    queued = await _run(ship_engine.queue_now, caller, body.repo, pool="nav")
+    return await _run(ship_engine.ship_now, caller, body.repo, queued)
 
 
 @router.post("/hold")

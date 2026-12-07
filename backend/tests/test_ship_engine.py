@@ -717,6 +717,157 @@ def test_cli_maps_each_command_to_its_route(repo, monkeypatch):
     assert ship_cli.main(["push"]) == 64
 
 
+#: an agent's tool call is cut at 120 s; ``ship now`` must answer before that (design
+#: 2026-12-07-brain-setup-systematic §3.4: at most 100 s)
+AGENT_TOOL_LIMIT_S = 120
+
+
+def test_cli_every_command_answers_within_an_agent_tool_call(tmp_path, monkeypatch):
+    from core import security_hooks, ship_cli
+    waits = []
+    monkeypatch.setattr(ship_cli, "_call", lambda m, p, b, q, t: (waits.append(t), 0)[1])
+    r = str(tmp_path)
+    assert ship_cli.main(["now", "--repo", r]) == 0
+    assert ship_cli.main(["hold", "--landing", "l_1", "--why", "sure?", "--repo", r]) == 0
+    assert ship_cli.main(["release", "--landing", "l_1", "--repo", r]) == 0
+    assert ship_cli.main(["status", "--repo", r]) == 0
+    assert len(waits) == 4 and all(0 < t <= 100 < AGENT_TOOL_LIMIT_S for t in waits), waits
+    # the push gate's pointer to `ship now` names the same wait
+    deny = security_hooks._ship_deny_text(r, "main", "a push to")
+    assert f"after {ship_cli.TIMEOUT_S} s" in deny and "ship status" in deny
+
+
+def test_cli_ship_now_timeout_leaves_the_daemon_pass_running(repo, monkeypatch, capsys):
+    """Invariant 11, through the real routes (routers/ship_push) on a real server: a
+    ``ship now`` queued behind a running pass and then slow itself returns within the
+    CLI's cap with the still-running message (exit 2); its request is neither dropped
+    while it waits for the one ship thread nor cancelled while it runs; ``ship status``
+    answers meanwhile (its own pool) and shows it queued, then running, then ended."""
+    import json
+    import socket
+    import uvicorn
+    from fastapi import FastAPI
+    from core import executors, ship_cli
+    from routers import ship_push
+
+    _grant(repo)
+    busy, free_pool = threading.Event(), threading.Event()
+    entered, release = threading.Event(), threading.Event()
+    real_locked = ship_engine._pass_locked
+
+    def slow_locked(*a, **kw):                           # the pass, slow to its end
+        entered.set()
+        release.wait(30)
+        return real_locked(*a, **kw)
+
+    monkeypatch.setattr(ship_engine, "_pass_locked", slow_locked)
+    monkeypatch.setattr(ship_engine, "_person_or_agent", lambda caller, what: None)
+    app = FastAPI()
+    app.include_router(ship_push.router)
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))                      # handed to the server: no port race
+    port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="off"))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    # the refresh loop's pass, holding the one ship thread
+    blocker = executors.get_pool("ship_ledger").submit(lambda: (busy.set(), free_pool.wait(30)))
+
+    def pass_now():
+        assert ship_cli.main(["status", "--repo", str(repo)]) == 0
+        return json.loads(capsys.readouterr().out)["pass"]
+
+    try:
+        deadline = time.monotonic() + 15
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert server.started and busy.wait(15)
+        monkeypatch.setenv("SWARM_BACKEND_PORT", str(port))
+        monkeypatch.setattr(ship_cli, "TIMEOUT_S", 1)
+        capsys.readouterr()
+
+        t0 = time.monotonic()
+        rc = ship_cli.main(["now", "--repo", str(repo)])
+        took = time.monotonic() - t0
+        err = capsys.readouterr().err
+        assert rc == 2
+        assert took < 1 + 3, took
+        assert "did not answer within 1s" in err and "`ship status`" in err
+
+        waiting = pass_now()                             # queued behind the running pass
+        assert waiting["queued"] == 1 and waiting["running_since"] is None
+        free_pool.set()                                  # the refresh pass ends ...
+        blocker.result(15)
+        assert entered.wait(15)                          # ... and ours starts, slow
+        running = pass_now()
+        assert running["queued"] == 0 and running["running_since"] is not None
+
+        release.set()
+        deadline = time.monotonic() + 30
+        while pass_now()["running_since"] is not None and time.monotonic() < deadline:
+            time.sleep(0.1)
+        ended = pass_now()
+        assert ended["running_since"] is None and ended["last_explicit"] is True
+        assert ended["last_error"] is None
+        assert ship_engine.status(repo)["last_pass"]["outcome"]   # its outcome, recorded
+    finally:
+        free_pool.set()
+        release.set()
+        server.should_exit = True
+        thread.join(15)
+        sock.close()
+
+
+def test_status_shows_whether_a_pass_runs_and_how_the_last_one_ended(repo, monkeypatch):
+    """After ``ship now`` stopped waiting, ``status`` tells a still-running pass from one
+    that ended (also when it ended as the last one did, so ``last_pass`` did not change)
+    and names the error of one that raised (``_done`` records nothing then)."""
+    _grant(repo)
+    entered, release = threading.Event(), threading.Event()
+    real_locked = ship_engine._pass_locked
+
+    def slow_locked(*a, **kw):
+        entered.set()
+        release.wait(30)
+        return real_locked(*a, **kw)
+
+    assert ship_engine.status(repo)["pass"] == {"queued": 0, "running_since": None,
+                                                "last_ended": None, "last_error": None,
+                                                "last_explicit": None}
+    monkeypatch.setattr(ship_engine, "_pass_locked", slow_locked)
+    t0 = time.time()
+    worker = threading.Thread(target=_pass, args=(repo,), daemon=True)
+    worker.start()
+    try:
+        assert entered.wait(15)
+        running = ship_engine.status(repo)["pass"]      # no lock: answers mid-pass
+        assert running["running_since"] is not None and running["running_since"] >= t0
+        assert running["last_ended"] is None
+    finally:
+        release.set()
+        worker.join(30)
+    ended = ship_engine.status(repo)["pass"]
+    assert ended["running_since"] is None and ended["last_ended"] >= running["running_since"]
+    assert ended["last_error"] is None
+
+    # a request counted by queue_now leaves the queue also when ship_now refuses it
+    key = ship_engine.queue_now(AGENT, repo)
+    assert ship_engine.status(repo)["pass"]["queued"] == 1
+    with pytest.raises(caller_identity.CallerRefused):
+        ship_engine.ship_now(caller_identity.NONE, repo, key)
+    assert ship_engine.status(repo)["pass"]["queued"] == 0
+
+    def broken(*a, **kw):
+        raise RuntimeError("git went away")
+
+    monkeypatch.setattr(ship_engine, "_pass_locked", broken)
+    with pytest.raises(RuntimeError):
+        _pass(repo)
+    after = ship_engine.status(repo)["pass"]
+    assert after["running_since"] is None and after["last_error"] == "RuntimeError"
+    assert after["last_ended"] >= ended["last_ended"]
+
+
 def test_cli_without_a_daemon_says_so(repo, monkeypatch):
     import socket
     from core import ship_cli

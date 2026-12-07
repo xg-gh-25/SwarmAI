@@ -10,20 +10,31 @@ Usage::
 - ``now``: one SHIP pass at once, in the daemon (the push always happens there, with the
   person's git config and hooks). A session's ``git push`` to the branch of a repository
   whose ship grant is ``auto`` is refused and pointed here (core/security_hooks
-  ``create_ship_gate``). It prints what was pushed, or why nothing was.
+  ``create_ship_gate``). It prints what was pushed, or why nothing was, when the pass
+  ends within ``TIMEOUT_S``. A longer pass (a slow scan or pre-push hook, or a pass it
+  queued behind) is not cut short: it goes on in the daemon, the CLI says so and exits 2,
+  and ``ship status`` shows it: ``pass.queued`` above 0 or a ``pass.running_since``
+  while it waits or runs, then ``last_ended`` / ``last_explicit`` / ``last_error`` and
+  the outcome in ``last_pass``. Do not run it again meanwhile: it is still coming.
 - ``hold``: the owner is not sure: its landing and everything above it wait, and the
   person gets one Needs You item with the question. ``release`` undoes it.
 - A fix of a red line is recorded with ``swarm_out ship fixed --red <sha> --landing <id>``
   (core/ship_ci, the CI station's command, which counts the fix round): while the line is
   red, only a push carrying a fix or a revert ships.
-- ``status``: the grant, the last pass and the landings not on origin yet (ids for the
+- ``status``: the grant, the last pass, the passes in the daemon (``pass``: the ``ship
+  now`` requests waiting, since when one runs, when the last one ended, whether it was a
+  ``ship now``, the error it raised) and the landings not on origin yet (ids for the
   commands above).
+
+Every command waits at most ``TIMEOUT_S`` (100 s), under an agent's 120 s tool-call
+limit: a hold or release queues behind a running pass on the daemon's one ship thread.
 
 ``--repo`` defaults to the git checkout of the current directory (a worktree works: the
 repository is matched by its origin). The call carries the session's caller credential
 (``SWARM_CALLER_KEY``, ``core.caller_identity.client_headers``), never on a command line.
 Prints the daemon's JSON answer; exit 0 on success, 1 when the daemon refused (``HTTP
-<status>: <reason>`` on stderr), 2 when it cannot be reached, 64 on a usage error.
+<status>: <reason>`` on stderr), 2 when it cannot be reached or did not answer in time
+(the request may still be carried out), 64 on a usage error.
 """
 from __future__ import annotations
 
@@ -37,9 +48,12 @@ import urllib.parse
 import urllib.request
 from typing import Optional
 
-#: ``now`` may scan and push (a pre-push hook included): a hang guard only
-NOW_TIMEOUT_S = 1800
-TIMEOUT_S = 600
+#: Every command waits at most this long, so an agent's 120 s tool call always gets an
+#: answer: ``now`` for its pass (the scans and the push, a pre-push hook included), a
+#: hold or release for the pass it queues behind. The work is not tied to this call: it
+#: runs on the daemon's ``ship_ledger`` pool to its end, and ``ship status`` (its own
+#: pool) shows it (core/ship_engine ``_PASSES``, ``_done``).
+TIMEOUT_S = 100
 
 
 def _toplevel(path: str) -> Optional[str]:
@@ -119,5 +133,4 @@ def main(argv: "list[str]") -> int:
         body["landing"] = args.landing
     if args.cmd == "hold":
         body["why"] = args.why
-    return _call("POST", f"/api/ship/{args.cmd}", body, None,
-                 NOW_TIMEOUT_S if args.cmd == "now" else TIMEOUT_S)
+    return _call("POST", f"/api/ship/{args.cmd}", body, None, TIMEOUT_S)

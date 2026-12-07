@@ -7495,12 +7495,15 @@ def _pushes_to_origin(top: str, d: str, remote: "str | None", current: "str | No
 
 
 def _ship_deny_text(top: str, branch: str, why: str) -> str:
+    from core.ship_cli import TIMEOUT_S   # how long `ship now` waits for its pass
     name = os.path.basename(top.rstrip("/")) or top
     return (f"Not run: {why} {branch} of {name}, whose pushes are automatic (the person's "
             "ship grant): SwarmAI pushes landed work itself, after its checks (an owner's "
             "hold, the exposure scans, a red line, a change to [ship]). Run "
             f"`\"$SWARM_BACKEND_BIN\" ship now --repo {shlex.quote(top)}` to push what is ready "
-            "now; it prints what was pushed, or why not. To keep a landing back: `ship hold "
+            "now; it prints what was pushed, or why not (a pass still running after "
+            f"{TIMEOUT_S} s goes on in the daemon: `ship status` shows its outcome). "
+            "To keep a landing back: `ship hold "
             "--landing <id> --why \"...\"` (`ship status` lists the ids). Other branches and "
             "remotes push as before.")
 

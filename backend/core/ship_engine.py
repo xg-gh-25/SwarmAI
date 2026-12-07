@@ -132,9 +132,9 @@ call is bounded (a hang guard only). A pass never raises into the refresh loop: 
 ``LedgerError`` is the loop's to log. What each pass found is ``ship[<branch>]`` in the
 ledger (``ship_ledger.record_ship``).
 
-Public: ``ship_pass``, ``granted``, ``ship_now``, ``status``, ``owner_hold``,
-``owner_release``, ``mark_fix``, ``set_grant``, ``set_ci_command``, ``scanners``,
-``scan_found``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
+Public: ``ship_pass``, ``granted``, ``queue_now``, ``ship_now``, ``status``,
+``pass_state``, ``owner_hold``, ``owner_release``, ``mark_fix``, ``set_grant``,
+``set_ci_command``, ``scanners``, ``scan_found``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
 ``SETTLE_S``, ``SCANNERS_TTL_S``, ``RESCAN_S``, ``PLACEHOLDERS``, ``unknown_placeholders``,
 ``ShipError``.
 """
@@ -923,24 +923,75 @@ def _done(repo: Path, branch: str, facts: dict, scans: Optional[dict] = None) ->
 
 
 def ship_pass(repo: "str | Path", branch: str, *, caller_session: Optional[str] = None,
-              now: Optional[float] = None, explicit: bool = False) -> dict:
+              now: Optional[float] = None, explicit: bool = False,
+              queued: "Optional[tuple[str, str]]" = None) -> dict:
     """One SHIP pass over *repo*'s *branch* (the module doc's floors, in order). Returns
     ``{outcome, pushed, why, origin, local, stopped_at, diverged, ...}``; outcome is
     ``off`` (no grant: no fetch, nothing else), ``no_branch``, ``fetch_failed``,
     ``no_remote_branch``, ``diverged``, ``up_to_date``, ``settings_invalid``, ``nothing``,
     ``held``, ``settling``, ``red``, ``scan_failed``, ``push_failed`` or ``pushed``. *caller_session*: the session key ``ship now`` runs for (its own landings
     skip the settle window; ``"*"``: the person's, every landing does); *explicit*: ``ship now`` (a push that failed is tried again;
-    the automatic pass does not repeat a push that failed on the same origin and tip).
-    Raises LedgerError when the ledger or git cannot be read."""
+    the automatic pass does not repeat a push that failed on the same origin and tip);
+    *queued*: the ``queue_now`` key of the request this pass carries out (it leaves the
+    queue as the pass starts). Raises LedgerError when the ledger or git cannot be read."""
     real = Path(os.path.realpath(str(repo)))
-    ship_ledger._check_branch(branch)
-    now = time.time() if now is None else now
-    if not granted(real, branch):
-        facts = _base(real, branch, now)
-        facts.update(outcome="off", why=_OFF_WHY)
-        return facts
-    with ship_ledger.repo_lock(real):
-        return _pass_locked(real, branch, caller_session, now, explicit)
+    outer, error, state = False, None, None
+    try:
+        with _PASSES_GUARD:
+            if queued is not None:
+                _unqueue_locked(queued)
+            state = _PASSES.setdefault((str(real), branch), dict(_NO_PASS))
+            outer = state["running_since"] is None   # not a pass inside a pass (re-entrant lock)
+            if outer:
+                state["running_since"] = time.time()
+        ship_ledger._check_branch(branch)
+        now = time.time() if now is None else now
+        if not granted(real, branch):
+            facts = _base(real, branch, now)
+            facts.update(outcome="off", why=_OFF_WHY)
+            return facts
+        with ship_ledger.repo_lock(real):
+            return _pass_locked(real, branch, caller_session, now, explicit)
+    except BaseException as e:
+        error = type(e).__name__
+        raise
+    finally:
+        if outer:
+            with _PASSES_GUARD:
+                state.update(running_since=None, last_ended=time.time(), last_error=error,
+                             last_explicit=explicit)
+
+
+#: The passes of each (repo, branch) in this daemon: how many ``ship now`` requests wait
+#: for the one ship thread (``queued``), when the running pass started, when the last one
+#: ended, whether that one was a ``ship now`` (``last_explicit``; else the refresh loop's)
+#: and the type of the exception it raised (None when it returned). In memory only (a
+#: restarted daemon shows none). ``ship status`` shows it as ``pass``, so a ``ship now``
+#: whose CLI stopped waiting (core/ship_cli) can tell whether its pass still waits, runs
+#: or has ended, also when it ended as the last one did (``record_ship`` then rewrites
+#: nothing) or raised (``_done`` records nothing then).
+_NO_PASS = {"queued": 0, "running_since": None, "last_ended": None, "last_error": None,
+            "last_explicit": None}
+_PASSES: "dict[tuple[str, str], dict]" = {}
+_PASSES_GUARD = threading.Lock()
+
+
+def _unqueue_locked(key: "tuple[str, str]") -> None:
+    state = _PASSES.get(key)
+    if state is not None and state["queued"] > 0:
+        state["queued"] -= 1
+
+
+def queue_now(caller: Caller, repo_hint: "str | Path") -> "tuple[str, str]":
+    """Count a ``ship now`` request as waiting for the ship thread (the route calls it
+    before queueing ``ship_now``) and return its key, which ``ship_now`` takes back off.
+    Refused as ``ship_now`` is (the caller, an unbound repository): nothing is counted."""
+    _person_or_agent(caller, "ship now")
+    real, branch = bound_for(repo_hint)
+    key = (os.path.realpath(str(real)), branch)
+    with _PASSES_GUARD:
+        _PASSES.setdefault(key, dict(_NO_PASS))["queued"] += 1
+    return key
 
 
 _OFF_WHY = ("pushes are not automatic here: the person's ship grant for this repository's "
@@ -1227,13 +1278,21 @@ def _landing(repo: Path, landing_id: str) -> dict:
     raise ShipError(f"no landing {str(landing_id)[:40]!r} in this repository's ledger")
 
 
-def ship_now(caller: Caller, repo_hint: "str | Path") -> dict:
+def ship_now(caller: Caller, repo_hint: "str | Path",
+             queued: "Optional[tuple[str, str]]" = None) -> dict:
     """One SHIP pass at once (``ship now``; a session's routed ``git push``). Blocking:
-    the route runs it on the ``ship_ledger`` pool."""
-    _person_or_agent(caller, "ship now")
-    real, branch = bound_for(repo_hint)
+    the route runs it on the ``ship_ledger`` pool, after ``queue_now`` counted it
+    (*queued*: its key, taken off the queue here whatever happens)."""
+    try:
+        _person_or_agent(caller, "ship now")
+        real, branch = bound_for(repo_hint)
+    except BaseException:
+        if queued is not None:
+            with _PASSES_GUARD:
+                _unqueue_locked(queued)
+        raise
     who = "*" if caller_identity.speaks_for_person(caller) else _caller_key(caller)
-    return ship_pass(real, branch, caller_session=who, explicit=True)
+    return ship_pass(real, branch, caller_session=who, explicit=True, queued=queued)
 
 
 def owner_hold(caller: Caller, repo_hint: "str | Path", landing_id: str, why: str) -> dict:
@@ -1311,8 +1370,10 @@ def set_ci_command(caller: Caller, repo_hint: "str | Path", command: Optional[st
 
 def status(repo_hint: "str | Path") -> dict:
     """The grant, the person's CI reader command, whether the scan programs can start here
-    (``scanners``, cached), the last pass's facts and the landings above origin that the
-    local branch still holds (read only)."""
+    (``scanners``, cached), the last pass's facts, the passes in this daemon (``pass``:
+    ``queued``, ``running_since``, ``last_ended``, ``last_error``, ``last_explicit``; see
+    ``_PASSES``) and the landings above origin that the local branch still holds (read
+    only)."""
     real, branch = bound_for(repo_hint)
     led = ship_ledger.load(real)
     # only the branch's own work waits to ship: a landing whose commits left the branch
@@ -1328,4 +1389,11 @@ def status(repo_hint: "str | Path") -> dict:
     ship = "auto" if granted(real, branch) else "off"   # what a pass would act on
     return {"repo": str(real), "branch": branch, "ship": ship,
             "ci_command": ship_policy.ci_command(real), "scanners": scanners(real, branch),
-            "last_pass": (led.get("ship") or {}).get(branch), "unshipped": rows}
+            "last_pass": (led.get("ship") or {}).get(branch), "pass": pass_state(real, branch),
+            "unshipped": rows}
+
+
+def pass_state(repo: "str | Path", branch: str) -> dict:
+    """A copy of the ``_PASSES`` entry of *repo*'s *branch* (all None before any pass)."""
+    with _PASSES_GUARD:
+        return dict(_PASSES.get((os.path.realpath(str(repo)), branch)) or _NO_PASS)
