@@ -442,3 +442,20 @@ def test_no_job_or_watched_session_may_write_the_profiles():
     rule = pp.profiles_rule()
     assert rule in pp.control_rules() and rule in pp.job_write_denied_rules()
     assert pp.job_denied(chp.INTERNAL_PROFILES_DIR / "corp.yaml")
+
+
+def test_an_unusable_profile_refuses_the_bind_before_anything_is_claimed(tmp_path, monkeypatch):
+    """bind --local / --url with a profile file that cannot be used stops before the
+    checkout is claimed or cloned: a refused bind leaves nothing half done."""
+    import argparse
+    import scripts.artifact_cli as cli
+    _profiles(tmp_path, monkeypatch, "profiles: [{name: broken}]\n")
+    claimed: list = []
+    monkeypatch.setattr(cli, "_bind_local", lambda *a, **k: claimed.append(a))
+    monkeypatch.setattr(cli, "_bind_into_workspace", lambda *a, **k: claimed.append(a))
+    for flags in ({"local": str(tmp_path), "url": None}, {"local": None, "url": "https://github.com/acme/app"}):
+        args = argparse.Namespace(project="Widget", relocate=None, source="agent", **flags)
+        with pytest.raises(SystemExit) as exc:
+            cli.cmd_bind(args, None)
+        assert exc.value.code == 1
+    assert claimed == []

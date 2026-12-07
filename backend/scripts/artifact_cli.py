@@ -360,6 +360,16 @@ def cmd_bind(args, reg) -> None:
     if sum(bool(getattr(args, k, None)) for k in ("local", "url", "relocate")) > 1:
         print(json.dumps({"error": "give one of --local, --url, --relocate"}), file=sys.stderr)
         sys.exit(2)
+    if getattr(args, "local", None) or getattr(args, "url", None):
+        # the binding's kind and delivery rule come from the code host profiles
+        # (local_binding.binding_for): refuse before anything is cloned or claimed when
+        # a profile file cannot be used, so a refused bind leaves nothing half done
+        from core.code_host_profiles import ProfileError, load_profiles
+        try:
+            load_profiles()
+        except ProfileError as e:
+            print(json.dumps({"error": str(e)}), file=sys.stderr)
+            sys.exit(1)
     if getattr(args, "local", None):
         _bind_local(args.project, args.local, source=getattr(args, "source", "agent"))
         return
