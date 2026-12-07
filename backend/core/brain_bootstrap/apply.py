@@ -32,10 +32,13 @@ Rules (each refusal names its reason in ``rejected.json``):
 - a title of at most ``MAX_TITLE`` characters and fields of at most ``MAX_FIELD`` are
   never cut: a longer one is refused, to be split;
 - the brain is ``setting-up`` (``ddd_setup_state``), and the target doc holds nothing
-  but the skeleton plus entries this tool wrote, unchanged: each ``source:bootstrap``
-  entry's first line is one ``applied.json`` recorded, and removing those entries'
-  two rendered lines leaves exactly the skeleton. A doc the person (or any other writer) has written in, an edited bootstrap
-  entry included, is reported and left alone.
+  but the skeleton plus entries a writer appended: this tool's, unchanged (each
+  ``source:bootstrap`` entry's first line is one ``applied.json`` recorded), and CDF's
+  writer's (a CDF source, ``contracts_v2.SOURCES_V2``, e.g. the after-session review's
+  ``source:S7``, still its entry line with the ``cand:`` marker and its metadata line);
+  removing those entries' two rendered lines leaves exactly the skeleton. A doc the
+  person has written in (an entry or note of their own, changed skeleton text, an edited
+  bootstrap entry) is reported and left alone.
 
 Every refusal has a ``kind`` (``REFUSALS``): an entry is refused for its ``shape``
 (fields, type, section, length — or the file's format: what a fix-and-re-run settles)
@@ -398,21 +401,38 @@ def _squash(text: str) -> str:
     return re.sub(r"\n{2,}", "\n\n", "\n".join(lines)).strip()
 
 
+# The identity marker CDF's writer ends every entry line it writes with
+# (``ingestion.writer._render_ddd``): ``<!-- cand:<id>[ | project_hint:…] -->``.
+_CDF_MARKER_END = re.compile(r"<!--\s*cand:[^>\n]*-->\s*$")
+
+
 def _bootstrap_only(doc: str, text: str, project_name: str, written_lines: set[str]) -> bool:
-    """True when *text* is the skeleton plus only unchanged entries this tool wrote:
-    each ``source:bootstrap`` entry's first line is one *written_lines* recorded
-    (``applied.json``); its two rendered lines (entry + metadata) are removed and what
-    is left must be the skeleton. So anything else — a note inside or after an entry, an
-    edited entry, a person's own entry — makes the doc someone's work."""
-    from core.ddd_entry_lifecycle import parse_entries
+    """True when *text* is the skeleton plus only entries a writer appended, unchanged
+    in shape: each ``source:bootstrap`` entry's first line is one *written_lines*
+    recorded (``applied.json``); each entry CDF's writer wrote (its source a CDF
+    source, ``contracts_v2.SOURCES_V2``, e.g. ``source:S7`` from the after-session
+    review) is still its two rendered lines, the entry line ending with the writer's
+    ``<!-- cand:… -->`` marker and the metadata line right after it. Those two lines
+    are removed and what is left must be the skeleton. So anything else — a note inside
+    or after an entry, an edited bootstrap entry, a person's own entry (no source, or any
+    other) — makes the doc someone's work. A person's edit to the words of a CDF entry
+    keeps its marker and source and leaves nothing in the doc to tell it apart (the
+    editor records it only in CDF's journal): such an entry is treated as CDF's."""
+    from core.ddd_entry_lifecycle import is_meta_line, parse_entries
     from core.ddd_skeleton import render_skeleton
+    from core.ingestion.contracts_v2 import SOURCES_V2
     lines = text.replace("\r\n", "\n").split("\n")
     drop: set[int] = set()
     for e in parse_entries("\n".join(lines)):
-        if e.source != "bootstrap":
+        if e.source == "bootstrap":
+            if lines[e.line_number] not in written_lines:
+                return False
+        elif e.source in SOURCES_V2:
+            if (e.end_line != e.line_number + 1 or not is_meta_line(lines[e.end_line])
+                    or not _CDF_MARKER_END.search(lines[e.line_number])):
+                return False
+        else:
             continue
-        if lines[e.line_number] not in written_lines:
-            return False
         drop.update((e.line_number, e.line_number + 1))
     rest = "\n".join(ln for i, ln in enumerate(lines) if i not in drop)
     return _squash(rest) == _squash(render_skeleton(doc, project_name))

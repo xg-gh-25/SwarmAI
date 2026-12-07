@@ -388,8 +388,8 @@ a new brain is born with knowledge nobody stated.
 ```
 
 It writes only while the brain is setting up, only into docs that hold nothing but the
-skeleton and earlier bootstrap entries, and only appends at the end of each entry's
-section. The report lists `rejected` entries with the reason and its `kind`: `shape` (wrong
+skeleton, earlier bootstrap entries and entries CDF wrote (e.g. from the after-session
+review, `source:S7`), and only appends at the end of each entry's section. The report lists `rejected` entries with the reason and its `kind`: `shape` (wrong
 section for the type, a missing required field, too long — split it, never shorten it)
 or `evidence` (a source that is not a tracked repo file, an existing file or a URL): fix
 them in the entries file and re-run. A file that is not one JSON document stops the whole

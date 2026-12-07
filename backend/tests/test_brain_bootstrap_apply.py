@@ -540,3 +540,91 @@ def test_the_skill_leaves_the_section_guide_to_the_contract() -> None:
     skill = (Path(__file__).resolve().parents[1] / "skills" / "s_project-manager" / "SKILL.md").read_text()
     assert "| Section | Take it from |" not in skill
     assert "A PRODUCT section holds only what" in skill
+
+
+# ── entries CDF's writer appended between setup turns ────────────────────────
+# Live 2026-12: the after-session review (S7) wrote units into the new brain's TECH.md
+# and PROJECT.md between two setup turns; bootstrap-apply then refused both docs as
+# "the person's own writing". An entry CDF's writer appended is not the person's
+# writing, and bootstrap only appends, so nothing of it is lost.
+
+S7_TECH = {"kind": "cognition", "type": "pitfall", "title": "Token cache survives restarts",
+           "what": "The cache is on disk.", "applicability": "restarting the service",
+           "source": "S7", "cited_external": True}
+S7_PROJECT = {"kind": "cognition", "type": "decision", "title": "Ship the signer as a library",
+              "what": "No service.", "why": "callers embed it", "rejected_alternatives": "none",
+              "source": "S7", "cited_external": True}
+
+
+def _cdf_writes(brain: Path, doc: str, section: str, group: dict, unit_id: str) -> str:
+    """*group* rendered by CDF's own writer and appended to *section* of *doc*."""
+    from core.ingestion import writer
+    block = writer.render_unit({"destination": {"store": "DDD"}}, unit_id, group)
+    p = ddd_path(brain, doc)
+    p.write_text(ap._append_to_section(p.read_text(encoding="utf-8"), section, [block]),
+                 encoding="utf-8")
+    return block
+
+
+def test_entries_cdf_appended_do_not_make_the_doc_the_persons(brain: Path) -> None:
+    tech = _cdf_writes(brain, "TECH.md", "Runtime Traps", S7_TECH, "cand-0001")
+    project = _cdf_writes(brain, "PROJECT.md", "Recent Decisions", S7_PROJECT, "cand-0002")
+    assert "<!-- source:S7 | taint:external -->" in tech
+    report = _run(brain, GOOD)
+    assert report["refused_docs"] == {}
+    assert report["written"].get("TECH.md") == 2 and report["written"].get("PROJECT.md") == 1
+    for doc, block in (("TECH.md", tech), ("PROJECT.md", project)):
+        assert block in ddd_path(brain, doc).read_text(encoding="utf-8")
+    sources = {e.title: e.source for e in parse_entries(ddd_path(brain, "TECH.md").read_text())}
+    assert sources["Token cache survives restarts"] == "S7"
+    assert sources["Run the tests with pytest"] == "bootstrap"
+
+
+@pytest.mark.parametrize("written", [
+    "- [pitfall] **My own trap** I wrote this myself.",                          # no source
+    "- [pitfall] **My own trap** I wrote this myself.\n  <!-- source:manual -->",
+    "- [pitfall] **My own trap** typed by hand <!-- cand:x -->\n  <!-- source:user -->",
+    "Some notes of my own.",
+])
+def test_a_persons_own_entry_or_note_still_refuses_the_doc(brain: Path, written: str) -> None:
+    _cdf_writes(brain, "TECH.md", "Runtime Traps", S7_TECH, "cand-0001")
+    p = ddd_path(brain, "TECH.md")
+    p.write_text(ap._append_to_section(p.read_text(encoding="utf-8"), "Runtime Traps", [written]),
+                 encoding="utf-8")
+    before = p.read_text(encoding="utf-8")
+    report = _run(brain, GOOD)
+    assert "TECH.md" in report["refused_docs"]
+    assert p.read_text(encoding="utf-8") == before
+    assert report["written"].get("PRODUCT.md") == 1
+
+
+@pytest.mark.parametrize("change", [
+    # a note of the person's inside the CDF entry's span
+    lambda lines, i: lines.insert(i + 2, "    and my own note under it"),
+    lambda lines, i: lines.insert(i + 1, "  my note before its metadata"),
+    # the writer's identity marker gone from the entry line
+    lambda lines, i: lines.__setitem__(i, lines[i].split(" <!-- cand:")[0]),
+    # the metadata line gone
+    lambda lines, i: lines.pop(i + 1),
+])
+def test_a_cdf_entry_no_longer_as_written_refuses_the_doc(brain: Path, change) -> None:
+    _cdf_writes(brain, "TECH.md", "Runtime Traps", S7_TECH, "cand-0001")
+    p = ddd_path(brain, "TECH.md")
+    lines = p.read_text(encoding="utf-8").split("\n")
+    change(lines, next(k for k, ln in enumerate(lines) if "**Token cache survives restarts**" in ln))
+    p.write_text("\n".join(lines), encoding="utf-8")
+    assert "TECH.md" in _run(brain, GOOD)["refused_docs"]
+
+
+def test_a_cdf_entry_whose_words_a_person_changed_cannot_be_told_apart(brain: Path) -> None:
+    """The editor (governed_edit.apply_user_edit) records an edit in CDF's journal only:
+    the entry keeps its cand marker and source:S7, so the doc alone cannot show it.
+    Accepted while the entry line and its metadata line are intact; nothing is lost,
+    bootstrap only appends."""
+    _cdf_writes(brain, "TECH.md", "Runtime Traps", S7_TECH, "cand-0001")
+    p = ddd_path(brain, "TECH.md")
+    p.write_text(p.read_text(encoding="utf-8").replace("The cache is on disk.", "It is in Redis."),
+                 encoding="utf-8")
+    report = _run(brain, GOOD)
+    assert report["refused_docs"] == {}
+    assert "It is in Redis." in p.read_text(encoding="utf-8")
