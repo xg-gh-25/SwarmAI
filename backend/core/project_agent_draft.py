@@ -387,7 +387,33 @@ def _repo_commands(repo: str, root: Path) -> list[dict[str, Any]]:
                     item["command"] = mapped
                     item["base_vars"] = list(c["base_vars"])
             out.append(item)
+    _lifecycle_hooks_are_not_checks(out)
     return out
+
+
+#: npm runs these itself, around an install, a pack or a publish: never a check of their own
+_NPM_LIFECYCLE = frozenset({"prepare", "prepublish", "prepublishonly", "prepack", "postpack",
+                            "preinstall", "install", "postinstall", "preversion", "version",
+                            "postversion"})
+
+
+def _lifecycle_hooks_are_not_checks(commands: list[dict[str, Any]]) -> None:
+    """A package.json ``pre<x>`` / ``post<x>`` script (``<x>`` another script of the same
+    file) runs with ``<x>``, and npm's own lifecycle scripts run around install, pack and
+    publish: as a check of its own each repeats or misplaces work (``prepublishOnly`` that
+    runs the tests runs them twice), so none is one."""
+    by_source: dict[str, set[str]] = {}
+    for c in commands:
+        if c.get("kind") == "npm_script":
+            by_source.setdefault(c["source"], set()).add(str(c.get("name") or ""))
+    for c in commands:
+        if c.get("kind") != "npm_script":
+            continue
+        name = str(c.get("name") or "")
+        siblings = by_source.get(c["source"], set())
+        hook = any(name.startswith(p) and name[len(p):] in siblings for p in ("pre", "post"))
+        if hook or name.lower() in _NPM_LIFECYCLE:
+            c["role"] = "other"
 
 
 _UNREADABLE: dict[str, Any] = {"unreadable": True}
@@ -888,7 +914,7 @@ def _distinct_ids(rows: list[Any]) -> list[Any]:
     """*rows* with no id twice: the rows a redraft brings in for a repo bound since were
     numbered on their own (``command_rows``), so one can carry an id an earlier row has.
     The earlier rows keep theirs; a later row with a taken id gets the first free
-    ``<id>-<n>``. A check is named by its id when it runs and when it is reported."""
+    ``<id>-<n>`` (of the id without its own number: a taken ``test-2`` becomes ``test-<n>``). A check is named by its id when it runs and when it is reported."""
     used = {r["id"] for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)}
     seen: set[str] = set()
     for r in rows:
@@ -896,10 +922,11 @@ def _distinct_ids(rows: list[Any]) -> list[Any]:
         if not isinstance(rid, str):
             continue
         if rid in seen:
+            base = re.sub(r"-\d+$", "", rid)     # a taken `test-2` is renumbered as `test-<n>`
             n = 2
-            while f"{rid}-{n}" in used:
+            while f"{base}-{n}" in used:
                 n += 1
-            r["id"] = f"{rid}-{n}"
+            r["id"] = f"{base}-{n}"
             used.add(r["id"])
         seen.add(r["id"])
     return rows

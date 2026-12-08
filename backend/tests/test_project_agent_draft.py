@@ -666,3 +666,30 @@ def test_a_definition_naming_one_check_id_twice_does_not_validate(brain):
     code = next(m for m in doc["modes"] if m["id"] == "code-change")
     code["validations"].append(dict(code["validations"][0], command="echo again"))
     assert any("is used twice" in p for p in validate(doc)), validate(doc)
+
+
+def test_npm_lifecycle_hooks_are_not_checks(tmp_path):
+    # prepublishOnly runs the tests again, pretest runs with test, prepare runs on install
+    repo = _scripts_repo(tmp_path, "pkg", {"test": "node --test", "pretest": "tsc", "prepublishOnly": "npm run test",
+                                           "prepare": "tsc", "lint": "eslint .", "postlint": "echo linted"})
+    b = _brain(tmp_path, None)
+    _bind(b, {"pkg": repo})
+    doc, _ = pad.build(b, {})
+    code = next(m for m in doc["modes"] if m["id"] == "code-change")
+    assert sorted(v["command"] for v in code["validations"]) == ["npm run lint", "npm run test"]
+
+
+def test_a_numbered_id_taken_again_is_renumbered_from_its_base(tmp_path):
+    # the earlier draft holds test and test-2; the repo bound since sorts between them, so a
+    # fresh draft calls its check test-2: it must come in as test-3, not test-2-2
+    a = _scripts_repo(tmp_path, "a", {"test": "node a.js"})
+    c = _scripts_repo(tmp_path, "c", {"test": "node c.js"})
+    bb = _scripts_repo(tmp_path, "b", {"test": "node b.js"})
+    brain = _brain(tmp_path, None)
+    _bind(brain, {"a": a, "c": c})
+    assert pad.apply(brain, {})["written"]
+    _bind(brain, {"a": a, "c": c, "b": bb})
+    assert pad.apply(brain, {})["written"]
+    code = next(m for m in yaml.safe_load((brain / "project-agent.yaml").read_text())["modes"]
+                if m["id"] == "code-change")
+    assert sorted(v["id"] for v in code["validations"]) == ["test", "test-2", "test-3"]
