@@ -144,6 +144,12 @@ def _cwd(v: Any) -> Optional[str]:
 #: script named ``watch`` or ``dev``): it never ends, so a check run on it would hang
 _NEVER_ENDS_RE = re.compile(r"(?<![\w-])(-w|--watch|--watchAll|--serve)(?![\w-])")
 _NEVER_ENDS_NAME_RE = re.compile(r"(^|[:_-])(watch|dev|serve|start)$")
+#: a command that rewrites the source (``prettier --write``, ``eslint --fix``): a formatter,
+#: not a check; run as one it changes files instead of reporting on them
+_REWRITES_RE = re.compile(r"(?<![\w-])(--write|--fix)(?![\w-])")
+#: a script named for a deployed stage (``e2e:beta``, ``integ-gamma``, ``smoke:prod``): it calls
+#: that stage over the network with the caller's credentials, so it is no local check
+_STAGE_NAME_RE = re.compile(r"(^|[:_-])(alpha|beta|gamma|prod|production|staging)([:_-]|$)", re.I)
 
 
 def _role(c: dict[str, Any]) -> str:
@@ -153,6 +159,9 @@ def _role(c: dict[str, Any]) -> str:
     if _NEVER_ENDS_RE.search(f"{c.get('command', '')} {c.get('runs', '')}") \
             or _NEVER_ENDS_NAME_RE.search(str(c.get("name") or "")):
         return "other"          # it never ends: not a check
+    if _REWRITES_RE.search(f"{c.get('command', '')} {c.get('runs', '')}") \
+            or _STAGE_NAME_RE.search(str(c.get("name") or "")):
+        return "other"          # it rewrites files, or calls a deployed stage: not a check
     if c["kind"] == "ci_run" and _SETUP_RE.search(c.get("command", "")) \
             and not _GLOBAL_INSTALL_RE.search(c.get("command", "")):
         return "setup"

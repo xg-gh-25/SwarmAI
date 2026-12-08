@@ -693,3 +693,19 @@ def test_a_numbered_id_taken_again_is_renumbered_from_its_base(tmp_path):
     code = next(m for m in yaml.safe_load((brain / "project-agent.yaml").read_text())["modes"]
                 if m["id"] == "code-change")
     assert sorted(v["id"] for v in code["validations"]) == ["test", "test-2", "test-3"]
+
+
+def test_a_formatter_or_a_deployed_stage_script_is_not_a_check(tmp_path):
+    # `format` rewrites the source and `e2e:beta` / `integ-gamma` call a deployed stage: as
+    # local checks one changes files and the others need the network and Midway
+    repo = _scripts_repo(tmp_path, "cdk", {"format": "eslint --fix src && prettier --write .",
+                                           "lint": "eslint src && prettier --list-different .",
+                                           "lint:fix-dry": "eslint --fix-dry-run src",
+                                           "e2e": "playwright test", "e2e:beta": "MATRIX_E2E=beta playwright test",
+                                           "integ-gamma": "jest integ", "test": "vitest run"})
+    b = _brain(tmp_path, None)
+    _bind(b, {"cdk": repo})
+    doc, _ = pad.build(b, {})
+    code = next(m for m in doc["modes"] if m["id"] == "code-change")
+    assert sorted(v["command"] for v in code["validations"]) == [
+        "npm run e2e", "npm run lint", "npm run lint:fix-dry", "npm run test"]
