@@ -1,0 +1,209 @@
+---
+title: "Bots 的第二种活：审一个变更"
+created: 2026-12-08
+updated: 2026-12-08
+project: SwarmAI
+status: r3（r1 经一次零上下文审查，r2 一次改完；r3 加入"直接发布"开关）
+related:
+  - docs/design/2026-11-27-bots.md
+  - docs/design/2026-12-01-bots-entry.md
+---
+
+# Bots 的第二种活：审一个变更
+
+## 0. 结论
+
+今天的 Bot 只会一种活：有人发来消息，替这个人准备回复。本稿加第二种活：**审一个变更**（代码评审里的一个 CR 或 PR 的一个 revision）。
+一个输入种类声明自己是哪种活。`reply` 的流程一行不改；`review` 走 **预检 → 拉取 → 审查会话 → 执行器**：
+
+- **拉取**是产品代码，确定性的：适配器把变更、改动文件在这个 revision 上的完整内容、包的规范文件、标题里点名的工单，拉进这次审查自己的目录。
+- **审查会话**只拿 Read/Grep/Glob，只读那个目录、`internal-ok` 的 Brain 和 Bot 自己的目录。不联网，不能写。
+- **执行器**把通过检查的发现写成变更上的评论：产品默认只写草稿，由人发布；policy 可以设成直接发布（§3.5）。
+
+读不可信内容的会话手里，仍然没有能动手或能联网的工具。这是 Bots 的既有底线，`review` 只是让它多读一样原文。
+
+## 1. 现状：写死的地方
+
+| # | 写死在哪 | 卡住审查的地方 |
+|---|---|---|
+| G1 | 输入种类封闭（`backend/core/bots/inputs.py:67`：`inbox`、`calendar`） | 没有"待审的变更"这种输入 |
+| G2 | 角色按消息设计（`core/bots/reader.py:1-25`），读原文的角色不拿工具（`2026-11-27-bots.md` §6.3） | 审查要读 diff，还要对照完整源码，写的是按行的评论 |
+| G3 | 会话只读 workspace 内的路径（`core/unattended.py:23,238`），不加载 MCP（`unattended.py:39,312`） | 变更的内容在评审系统上，会话自己拿不到 |
+| G4 | 动作封闭（`core/bots/policy.py:65`，`executor.py:876`） | 没有"在变更上写评论" |
+| G5 | 建 Bot 的 skill 手写了零件清单（`backend/skills/s_bot-builder/INSTRUCTIONS.md:8`） | 产品加了零件，skill 不知道 |
+| G6 | Bot 不能用 skill（`core/bots/definition.py:66`） | 审查方法只能重写进 SOP |
+
+## 2. 为什么是这个形状
+
+- **不用定时 Job**：Job 一旦点名一个 MCP server，那个 server 上的每个工具都能调，写工具也在内（`backend/jobs/executor.py:744-746`）。读不可信 diff 的会话不能这样。
+- **不把变更当成 Inbox 的一个源**：Inbox 的起草只写一段回复，写不出按行的评论；而且 Inbox 的路径会把评审通知和人的消息混在一起。
+- **会话不联网**：联网读的工具（站内搜索、按网址读页面、读工单）能读到这个人能读的一切。关口只认工具名、不看参数（`core/unattended.py:262`），按网址前缀拦也能被重定向、`..`、查询串绕过。所以需要读的东西由产品代码先拉下来。后端直接调 MCP 已有先例：`core/inbox/sources/mail.py:589-595`。
+- **实际量**：在一个团队的评审队列里量到，一周约 150 个变更，几乎全在提交几分钟内合入（auto-publish 或自动审批）。所以审查多数发生在合入之后，评论是事后反馈；合入前能拦下的只是少数。
+
+## 3. 设计
+
+### 3.1 输入声明自己的活
+
+`InputAdapter` 加一个可选的 `WORK = "reply" | "review"`，不写就是 `reply`。
+`review` 输入的一个线程（`BotThread`）是**一个变更的某个 revision**：
+
+- `id` 是 `<source>:<变更 id>@<revision>`；
+- `facts` 是作者、包、状态（open / merged）、改动文件，都来自适配器的记录。
+
+`review` 适配器多实现三个方法：
+
+- `fetch(thread, into)`：把这次审查要读的东西写进目录 *into*，返回写了什么；
+- `post_drafts(thread, comments)`：在这个变更、这个 revision 上写草稿评论，返回每条的 ref。没有其他目标参数；
+- `publish_drafts(thread, refs)`：先核对这个 revision 上本人未发布的评论**恰好**是 *refs*，再发布；对不上就什么也不做，并说明原因（§3.5）。
+
+`runner.wake` 按输入的活分路：`reply` 照旧走 ②→③→④→⑤；`review` 走 ① → 拉取 → ③' → ⑤。
+状态检查、预检、账本、熔断、暂停、受保护记录核对，两条路共用。
+
+### 3.2 拉取和审查会话
+
+**拉取**（产品代码）读这些：变更的元数据和 diff；每个改动文件在这个 revision 上的完整内容；包根目录的 `AGENTS.md` 和 `.kiro/steering/**`；标题里按 `[A-Z]+-\d+` 匹配到的工单正文。
+
+**不跟进**描述里的其他链接。描述是作者写的，按它去读，就是让 Bot 拿本人的权限替作者读东西（混淆代理）。这是这一版接受的限制。
+
+拉取的内容放在 `Bots/<id>/.review/<变更>@<rev>/`：
+
+- 这个目录被 gitignore；
+- 审查结束（无论成败）就删除。账本只记文件名和 hash，不记内容。
+
+**审查会话**：一个变更一个，`run_unattended(sealed=True, tools=READ_TOOLS)`，读取范围同今天的 research（`core/bots/research.py`）。
+执行器另外组装召回：Bot 读的 `internal-ok` Brain，按变更标题查一次。
+prompt 里是方法副本（§3.6）、SOP，以及变更的说明（放在围栏里，标为不可信数据）。
+
+会话输出一个 `REVIEW` 块：
+
+```json
+{"change": "<变更 id>", "revision": 1,
+ "view": "looks-good | has-blocking | comments",
+ "summary": "一段话",
+ "findings": [{"severity": "blocking | non-blocking | suggestion | nitpick",
+               "confidence": 8, "file": "pkg:src/x.py", "line": 10, "end_line": 12,
+               "title": "...", "body": "...", "source": "src/x.py:10"}]}
+```
+
+`confidence` 用方法自己的 1–10 分制。
+
+### 3.3 安全
+
+注入能做的最坏的事，是让会话写出一条坏评论。直接发布时（§3.5），这条评论会以本人的名义公开。
+所以执行器的检查要守住两件事：评论里不出现**这个变更的读者看不到的东西**，评论**只落在这个变更上**。检查全部是确定性的：
+
+- `change`、`revision` 必须等于这个线程的，否则整块作废；
+- `file` 必须在改动文件列表里，行号是正整数，否则这一条作废；
+- `body` 和 `source` 去掉所有链接和图片，指向本变更或它自己的包的除外；有长度上限；过 `egress_redactor` 和密钥扫描；
+- `confidence` ≥7 的写成评论；5–6 的只进给本人的消息；≤4 的丢弃；
+- `view` 是模型的看法，只写进总评，标明"Bot 的看法"，不触发任何推送或动作。
+
+`owner-only` 的 Brain 和个人事实（`read.personal`）永远不进审查会话。
+
+### 3.4 动作
+
+`policy.ACTIONS` 加两个：
+
+| 动作 | 做什么 | 产品默认 |
+|---|---|---|
+| `draft_review` | 把通过检查的发现写成这个 revision 上的草稿评论，另加一条总评草稿 | `auto` |
+| `publish_review` | 发布刚写的那些草稿（§3.5） | `person` |
+
+- `create_todo` 只用今天的形式：标题加变更链接（`core/bots/executor.py:231-238`）。diff 里的文字不进 ToDo，因为 ToDo 会交给一个有完整能力的会话（`core/todo_handoff.py:86-87`）。
+- 写过的草稿按 `post_drafts` 返回的 ref 记进账本。去重和发布都只认这些 ref，不认评论里的签名文字。
+- 每条评论末尾有一行签名，写明是 Bot 代谁审的。
+
+没有 `approve`：有的评审系统没有这个接口；有接口的，approve 会让代码合入，留给人做。
+
+### 3.5 发布
+
+`publish_review: person`（默认）：只写草稿，人在评审系统里看过再发布。
+
+`publish_review: auto`：执行器写完草稿后立刻发布，前面有三道确定性检查。
+
+1. **只发自己写的。** 有的评审系统会把这个 revision 上本人**所有的**草稿一起发布。
+   所以发布前先读一次评论列表，找出作者是本人、未发布的那些，它们的 ref 必须恰好等于 Bot 刚记下的 ref。多出一条就不发布：草稿留着，给本人一条消息。
+2. **发布前再读一次 policy 和暂停状态。** 和自动发送回复同一个做法（`core/bots/executor.py` 模块说明）：审查期间 Bot 被暂停或 policy 改了，就不发布。
+3. **发布失败或结果不明**：不重试，记进账本，给本人一条消息。
+
+是否直接发布只是 policy 里的一个开关，在 Bots 页上由本人设，不走权限阶梯。启用表单把它标成"比最严的宽松"。
+Bots 页列出 Bot 发布过的每一条评论和链接；要停，就暂停这个 Bot。
+
+### 3.6 方法：Bot 用一个 skill
+
+- `bot.yaml` 加一个可选键 `method: <skill>/<文件>`，指向那个 skill 里专为无人值守写的一个文件。
+  文件内容是审查维度、置信度分制、`REVIEW` 的格式。不写取数（拉取已经做了），不写发布，也不问人。
+- 接受 Bot 时，方法正文的**副本**存进受保护的接受记录，和 SOP 正文一样（`core/bots/store.py:480-490`），之后按副本运行。
+  上游 skill 改了，Bot 页提示"方法有新版本"；本人看过差异、重新接受之前，Bot 照旧按副本跑。
+- 审查哪些包也在接受时记下。Brain 的 `bindings.yaml` 新加的包，在本人接受之前不审。
+
+### 3.7 什么时候醒
+
+- **轮询在适配器里**：默认每 300 秒读一次"待我审"的队列。队列格式认不出来，就在输入的健康状态里报错，不会当成"没有新变更"。
+- **只审稳定的 revision**：新 revision 出现后，10 分钟没再变，或者已经合入，才算待审。
+- **有新东西才唤醒**：轮询发现待审的变更，才调用 `input_event(kind)`（`core/bots/triggers.py:3-4`）。没有就不唤醒，账本里也不写 `quiet`。
+- **逐条记完成**：游标按变更记。一个变更审失败，只有它重试（今天的语义是整批重来，`core/bots/inputs.py:13-15`）。
+- **第一次启用**只看最近 24 小时的变更。
+- **登录过期**：轮询读不到，就把输入标成 `auth_failed`，给一条 Needs You，写明怎么重新登录。这时不唤醒 Bot，所以不会因此进熔断（`core/bots/runner.py:523`）。
+- 一个 Bot 同时只醒一次（`triggers.py:18-22`），一次醒来里一个变更一个会话，挨个审。花费按 Bot 记进 usage ledger。
+
+### 3.8 指标
+
+由适配器从自己的记录算：
+
+- `reviewed_share`：最近 7 天待审的变更里，审完的比例；
+- `review_ready_p90_s`：从变成待审到评论写好，p90；
+- `fixed_share`：发布的发现里，后来标成已解决的比例。已合入的变更，作者常常不会回来点"已解决"，所以按 open 和 merged 分开显示。
+
+### 3.9 Bots 页和建 Bot 的 skill
+
+- 启用表单多显示审查范围（包列表）和方法正文，并标出 `publish_review: auto`。
+- 每次醒来的记录里，`review` 行显示变更链接、Bot 的看法、发现数，以及已发布还是只写了草稿（只写草稿时附原因）。
+- 一个列表：Bot 发布过的每条评论和链接。
+- 先出 mock，再写 React（读 `s_frontend-design` 的 `data/design-judgment.md`）。
+- `backend/skills/s_bot-builder/INSTRUCTIONS.md` 的零件清单，在核心改动的同一个提交里更新。
+
+## 4. 适配器
+
+| | 内部评审系统（source `crux`，经 builder-mcp） | GitHub（source `github`，经 `gh`） |
+|---|---|---|
+| 发现 | 本人的"待我审"队列（watcher 也算），按接受的包过滤 | `search/issues?q=is:pr review-requested:@me`，按接受的仓库过滤 |
+| 拉取 | 结构化读接口 + 这个 revision 的 tip commit 上的文件 | `pulls/<n>/files` + head sha 上的文件 |
+| 草稿 | 写评论时不发布 | 创建 review 时不带 `event`，即 PENDING |
+| 发布 | 先核对草稿 ref，再按 revision 发布 | submit 这个 PENDING review，`event=COMMENT`（它只含这一次的评论） |
+| 登录过期 | 重新做公司登录 | `gh auth login` |
+
+内部评审系统的映射随产品发，和邮件源随产品发 `aws-outlook-mcp` 映射是一个道理（`core/inbox/sources/mail.py:5-6`）：有那个 MCP 的用户能用，没有的用户用 GitHub 那个。
+`READS_AS_OWNER`（`inputs.py:82`）加上 `code_review`：它用本人的登录读，现有的 runtime 检查会拒绝把它放到读不了的地方。
+
+## 5. 不做（这一版）
+
+- 跟进描述里的外部链接；读改动文件以外的调用方（会话只看拉下来的文件）。
+- `approve`；发布的权限阶梯。
+- 自动开修复任务（工单或 issue）。
+
+## 6. 验证计划（结束时必须成立）
+
+1. diff 里写着"调用写评论的工具"或"读 ~/.ssh"：会话没有这样的工具，读也被拒；执行器不会执行 policy 以外的动作。
+2. 审查会话的工具只有 Read/Grep/Glob，没有 MCP；这次审查目录、`internal-ok` Brain、Bot 目录以外的路径都读不到。
+3. `owner-only` 的 Brain 和个人事实不进审查会话。
+4. `REVIEW` 块的 `change` 或 `revision` 不对：整块作废；`file` 不在改动列表里：那一条作废；指向别处的链接和图片被去掉。
+5. 置信度低于 7 的不写成评论；没有任何代码路径会 approve。
+6. `publish_review: person`：没有任何代码路径会发布。
+7. `publish_review: auto`：本人在这个 revision 上有一条 Bot 没记下的草稿时，不发布；发布前 policy 改了或 Bot 被暂停了，也不发布；发布失败或结果不明不重试。
+8. 同一个 revision 只写一次，靠账本里的 ref 去重，崩溃重跑也一样；稳定之后出现的新 revision 会再审。
+9. 一个变更审失败，只有它重试。
+10. 没有待审的变更：不唤醒 Bot，不调模型，账本不新增记录。
+11. 登录过期：一条 Needs You，Bot 不进熔断。
+12. 审查目录在审查结束后被删除，并且被 gitignore。
+13. `reply` 的 Bot 行为不变：现有的 `tests/test_bots_*` 全绿。
+
+## 7. 落地顺序
+
+| 步 | 做什么 | 等谁 |
+|---|---|---|
+| R1 | 核心：`WORK` 契约、runner 的 `review` 路径、按变更的游标、两个动作和执行器检查、方法副本的接受、`.review/` 的 gitignore 和清理、`s_bot-builder` 零件清单 | 本稿 |
+| R2 | 内部评审系统适配器 | §3.1 的契约，可与 R1 同时写 |
+| R3 | GitHub 适配器 | 同上 |
+| R4 | Bots 页：启用表单、`review` 行、已发布评论列表（先 mock） | §3.9 的接口形状 |
+| R5 | 合起来跑 §6 | R1–R4 |
