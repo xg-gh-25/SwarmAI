@@ -430,15 +430,18 @@ def forget_health(kind: str, source: str) -> None:
 
 def source_configured(adapter: Any) -> bool:
     """Whether *adapter* says it is set up on this machine (an optional ``configured()``,
-    in memory only); an adapter that cannot say counts as not set up. A source not set up
-    is never read: not polled (``core.bots.triggers.poll_inputs``) and not asked for its
-    pending threads (``ReviewSources.pending``)."""
+    in memory only); one without ``configured()`` counts as set up, one whose
+    ``configured()`` raises as not set up. A source not set up is never read: not polled
+    (``core.bots.triggers.poll_inputs``) and not asked for its pending threads
+    (``ReviewSources.pending``)."""
     configured = getattr(adapter, "configured", None)
     if not callable(configured):
         return True
     try:
         return bool(configured())
-    except Exception:  # noqa: BLE001 — an adapter that cannot say reads nothing here
+    except Exception as exc:  # noqa: BLE001 — an adapter that cannot say reads nothing here
+        logger.warning("bots inputs: %s cannot say whether it is set up (%s)",
+                       type(adapter).__name__, type(exc).__name__)
         return False
 
 
