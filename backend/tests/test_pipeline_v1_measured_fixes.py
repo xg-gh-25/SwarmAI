@@ -69,6 +69,7 @@ def test_mutation_summary_accepts_only_a_clean_result_over_changed_files(tmp_pat
         "red baseline": {**_mutation(), "baseline": {"rc": 1}},
         "no baseline (--no-baseline)": {k: v for k, v in _mutation().items() if k != "baseline"},
         "a run that hit the time cap": _mutation(timeout=True),
+        "a run with status timeout": _mutation(status="timeout", timeout=True),
         "error": {"ok": False, "error": "baseline is not green: nothing was mutated"},
         "nothing ran": {**_mutation(), "mutations": []},
         "not the run's file": _mutation("backend/core/unchanged.py"),
@@ -90,6 +91,9 @@ def test_mutation_summary_accepts_only_a_clean_result_over_changed_files(tmp_pat
         _mutation("backend/tests/test_x.py"), changed, tests=tests)[1]
     assert "baseline" in fd.mutation_summary(bad["no baseline (--no-baseline)"], changed)[1]
     assert "time cap" in fd.mutation_summary(_mutation(timeout=True), changed)[1]
+    # what mutation_check prints for a capped run: its own status, named as a hang
+    assert "time cap" in fd.mutation_summary(
+        _mutation(status="timeout", timeout=True), changed)[1]
 
 
 BEHAVIOR = {"severity": "HIGH", "kind": "behavior", "file": "backend/core/mod.py", "line": 2,

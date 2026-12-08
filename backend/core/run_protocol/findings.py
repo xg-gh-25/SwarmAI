@@ -579,12 +579,14 @@ def mutation_summary(result: Any, changed: "set[str] | list[str]", *,
                  if row.get("status") == "missed"]
         return None, ("the test stays green with the fix taken out (missed: "
                       + ", ".join(names[:5]) + "): it does not detect the fix")
+    # status "timeout" since mutation_check stopped counting a capped run as caught;
+    # the flag alone on a "caught" row is what it printed before
+    if any(row.get("status") == "timeout" or row.get("timeout") is True for row in rows):
+        return None, ("a mutation's run hit mutation_check's time cap: a hang is not the "
+                      "test going red; fix the hang or raise --timeout")
     if any(status != "caught" for status in statuses):
         return None, ("a mutation's anchor was not found exactly once; fix the spec, or "
                       "give no_mutation with the reason when no anchor can be written")
-    if any(row.get("timeout") is True for row in rows):
-        return None, ("a mutation's run hit mutation_check's time cap: a hang is not the "
-                      "test going red; fix the hang or raise --timeout")
     changed_paths = {str(path) for path in changed}
     test_paths = {str(path) for path in tests}
     files: list[str] = []
