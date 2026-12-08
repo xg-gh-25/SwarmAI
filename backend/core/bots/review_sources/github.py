@@ -1,0 +1,977 @@
+"""GitHub as a code-review source of the ``code_review`` Bot input (``source="github"``).
+
+Design: ``docs/design/2026-12-08-bots-review.md`` §3.1, §3.7, §4 and the §8 contract.
+Everything goes through the person's own ``gh`` login, run the way the Inbox GitHub source
+runs it (``core.inbox.sources.github``): ``gh api`` without a shell, GitHub Enterprise
+Server with ``options["hostname"]`` passed as ``--hostname``, request bodies on stdin
+(``--input -``), API paths built only from validated parts (``owner/repo``, numbers, hex
+shas, constant names). ``READ_TOOLS`` / ``WRITE_TOOLS`` name each endpoint family a call
+may use; anything else is refused by the adapter itself.
+
+**Discovery** (``poll`` and ``pending``): open and recently merged pull requests (the last
+``merged_lookback_hours``, default 72) that are ``review-requested:@me`` or
+``reviewed-by:@me`` (GitHub drops a reviewer from the first once they review, and a later
+push still needs its review), kept only for the repositories the person
+accepted for review (the acceptance's ``review_scope``, ``core.bots.store.get_accepted``;
+names that are not ``owner/repo`` belong to other sources). Each hit is read once
+(``pulls/<n>``) for its head sha. A search answer that is not a list of pull requests
+raises: it never reads as "nothing new".
+
+**One thread per (pull request, head sha).** The change id is ``<owner>/<repo>#<n>``; the
+thread id ``github:<change>@<revision>``. The **revision** is an integer this adapter
+assigns, in its own poll state (app data, ``state/bots_review/github-<host>.json``), the
+first time ``pending`` hands out a head sha of that pull request: one more than the
+highest revision it gave that pull request before, and one more than the caller's cursor
+for it if that is higher (so a lost state file never numbers a new head at or below a
+revision already reviewed; when the state holds no number for the pull request at all, a
+head the person already has a review on keeps the cursor's number: a head the person
+reviewed, by hand or through the Bot, needs no second review under their name, and the
+two cannot be told apart from GitHub's record). A head sha keeps its
+number for good; a force-push or a new
+commit is a new sha, hence the next number. GitHub has no revision number of its own: the
+commit count repeats across a force-push, which would hide the new head. The head sha
+travels in ``ref["sha"]`` and every later call works on exactly that sha.
+
+**Stable** (§3.7): a pull request is merged, or its head sha has not changed for
+``STABLE_AFTER_S`` (10 minutes) since this adapter first saw it as the head. ``poll``
+returns True when a stable head appeared that no earlier poll reported; ``pending``
+returns the stable heads whose revision is newer than the cursor's, and on a first run
+(cursor None) only pull requests merged or updated in the 24 hours before the Bot's
+first wake (its time is kept in the poll state, so a later wake with the cursor still
+None measures from it too): an older head
+is recorded as that Bot's baseline, so a later wake skips it too until it changes.
+
+**fetch**: ``change.json`` (the pull request's metadata, its description as the author
+wrote it, the changed files, what was skipped and why), ``diff.patch`` (assembled from
+``pulls/<n>/files``), each changed file's full content at the head sha
+(``files/<owner>/<repo>/<path>``, read by the blob sha the file listing gives, so a path
+never enters a URL), the repository's ``AGENTS.md`` and ``.kiro/steering/**`` from its
+**default branch** (the base commit when the pull request targets it) under
+``standards/<owner>/<repo>/``: the standards the repository holds, never a branch the
+author chose to target, and never the head the author wrote. A file whose name carries
+a control character is left out of the diff and the facts (it could forge diff
+headers). The same
+repository's issues named ``#<n>`` in the title under ``tickets/issue-<n>.md``. No other
+link is followed. Ids like ``ABC-12`` name no GitHub record: they are listed in
+``change.json`` as ``tickets_not_read``. The head is read before and after the file list:
+a pull request that moved on raises ``RevisionMoved``.
+
+**post_drafts**: one review created without an ``event``, which GitHub keeps PENDING
+(visible only to the person), holding every comment. A comment whose lines are not in the
+diff (GitHub refuses those) is moved into the review's body, prefixed with its place.
+Refs: ``review:<review id>`` for a comment in the body, ``review:<review id>/comment:<id>``
+for an inline one, in the order given. GitHub allows one pending review per person and
+pull request: if the person already has one, nothing is written (``SendFailed``). The
+comments GitHub lists back must be exactly those sent, in order; if they are not, or
+cannot be read, the pending review just created is deleted (``SendFailed``) so a retry
+is not refused, or, when even that fails, the outcome is unknown.
+
+**publish_drafts**: the person's pending review on the pull request must be exactly the
+one the refs name, holding exactly the refs' comments (its body counts as
+``review:<id>``); then it is submitted with ``event=COMMENT``. No code path can send
+another event: ``_api`` refuses any write body whose ``event`` is not ``COMMENT``, and a
+review creation that carries an ``event`` at all; GraphQL is sent only as the one
+constant review-threads read (``comment_states``).
+
+``public`` is True unless the repository is known to be private. An expired or missing
+login raises ``SourceAuthError(fix="gh auth login")`` (with ``--hostname`` on GHES).
+
+Key public symbols: ``GitHubReviewSource``, ``RevisionMoved``, ``install``.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import os
+import re
+import shutil
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, ClassVar, Optional
+from urllib.parse import quote, urlparse
+
+from core.bots.inputs import BotThread, ReviewComment, register_review_source
+from core.inbox.sources.base import SendFailed, SourceAuthError
+from core.inbox.sources.common import RateLimited, SourceUnavailable, ToolGate, parse_time, rate_limit_from_text
+from core.inbox.sources.github import Runner, _run_gh
+
+logger = logging.getLogger(__name__)
+
+SOURCE = "github"
+_CALL_CAP_S = 30.0
+#: the only review event this module ever sends
+_EVENT = "COMMENT"
+STABLE_AFTER_S = 600
+FIRST_RUN_S = 24 * 3600
+MAX_PAGES = 10
+MAX_FILE_PAGES = 30          # GitHub lists at most 3000 files of a pull request
+MAX_FILES = 300
+MAX_FILE_BYTES = 1_000_000
+MAX_STANDARDS = 50
+MAX_STANDARD_BYTES = 256_000
+MAX_TICKETS = 5
+_FORGET_AFTER = timedelta(days=30)
+
+_REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_SHA = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
+_SAFE_API = re.compile(r"^[A-Za-z0-9_./%-]+(\?[A-Za-z0-9_.=&:%+-]*)?$")
+_HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*(:\d+)?$")
+_BAD_SEGMENT = re.compile(r"[\x00-\x1f\x7f\\:]")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+#: the only GraphQL document this module sends (a read; ``_api`` refuses any other)
+_THREADS_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){"
+    "pullRequest(number:$number){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} "
+    "nodes{isResolved comments(first:100){nodes{databaseId}}}}}}}"
+)
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+_ISSUE_REF = re.compile(r"(?<![\w/#])#(\d{1,9})\b")
+_TICKET_ID = re.compile(r"\b[A-Z]+-\d+\b")
+_REF = re.compile(r"^review:(\d+)(?:/comment:(\d+))?$")
+
+
+class RevisionMoved(SourceUnavailable):
+    """The pull request's head is no longer the thread's sha: this revision is superseded
+    (the next ``pending`` gives the new head its own revision)."""
+
+
+class _ApiError(RuntimeError):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class _RateLimitedApi(_ApiError, RateLimited):
+    def __init__(self, status: int, message: str, retry_after: Optional[float] = None) -> None:
+        _ApiError.__init__(self, status, message)
+        self.retry_after = retry_after
+
+
+def _valid_repo(repo: str) -> bool:
+    return bool(_REPO.match(repo)) and not any(p in (".", "..") for p in repo.split("/"))
+
+
+def _safe_rel(path: Any) -> Optional[str]:
+    """*path* when it is a relative path that stays inside the folder it is written under
+    on every platform (no empty, ``.`` or ``..`` segment, no control character, backslash
+    or colon), else None."""
+    if not isinstance(path, str) or not path or len(path) > 1000 or path.startswith("/"):
+        return None
+    if any(seg in ("", ".", "..") or _BAD_SEGMENT.search(seg) for seg in path.split("/")):
+        return None
+    return path
+
+
+def _repo_of(url: Any) -> Optional[str]:
+    """``owner/repo`` from a search hit's ``repository_url`` (github.com or GHES ``/api/v3``)."""
+    if not isinstance(url, str):
+        return None
+    path = urlparse(url).path.strip("/")
+    if path.startswith("api/v3/"):
+        path = path[len("api/v3/"):]
+    parts = path.split("/")
+    if len(parts) != 3 or parts[0] != "repos":
+        return None
+    repo = f"{parts[1]}/{parts[2]}"
+    return repo if _valid_repo(repo) else None
+
+
+def _right_hunks(patch: Any) -> list[set[int]]:
+    """The new-side line numbers of each hunk of a unified *patch* (context and added
+    lines: where GitHub takes a RIGHT-side review comment)."""
+    hunks: list[set[int]] = []
+    if not isinstance(patch, str):
+        return hunks
+    current: Optional[set[int]] = None
+    line = 0
+    texts = patch.split("\n")
+    if texts and texts[-1] == "":
+        texts.pop()       # the newline ending the last line, not an empty context line
+    for text in texts:
+        match = _HUNK.match(text)
+        if match:
+            line = int(match.group(1))
+            current = set()
+            hunks.append(current)
+            continue
+        if current is None or text.startswith("\\") or text.startswith("-"):
+            continue
+        current.add(line)
+        line += 1
+    return hunks
+
+
+def _clean_name(f: dict) -> Optional[str]:
+    """A changed file's name when it and its old name carry no control character (a
+    newline in a name would forge diff headers in ``diff.patch``), else None."""
+    name = f.get("filename")
+    old = f.get("previous_filename")
+    if not isinstance(name, str) or not name or _CONTROL.search(name):
+        return None
+    if old is not None and (not isinstance(old, str) or _CONTROL.search(old)):
+        return None
+    return name
+
+
+def _diff_text(files: list[dict]) -> str:
+    parts = []
+    for f in files:
+        name = _clean_name(f)
+        if name is None:
+            parts.append("(a file whose name has control characters is left out: see change.json)\n")
+            continue
+        old = str(f.get("previous_filename") or name)
+        status = f.get("status")
+        a = "/dev/null" if status == "added" else f"a/{old}"
+        b = "/dev/null" if status == "removed" else f"b/{name}"
+        parts.append(f"diff --git a/{old} b/{name}\n--- {a}\n+++ {b}\n")
+        patch = f.get("patch")
+        if isinstance(patch, str) and patch:
+            parts.append(patch if patch.endswith("\n") else patch + "\n")
+        else:
+            parts.append("(no text diff: a binary file, or too large for GitHub to show)\n")
+    return "".join(parts)
+
+
+def _int(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def _comment_key(c: dict) -> tuple:
+    """What identifies an inline comment in a review GitHub lists back: its place and text."""
+    return (c.get("path"), c.get("line") or c.get("original_line"),
+            str(c.get("body") or "").replace("\r\n", "\n").strip())
+
+
+@dataclass
+class _Plan:
+    body: str
+    inline: list[dict]
+    slots: list[Optional[int]]     # per given comment: its index in ``inline``, None = the body
+
+
+def _accepted_scope(bot_id: Optional[str]) -> frozenset[str]:
+    """The repositories accepted for review (lower-cased ``owner/repo``): one Bot's, or with
+    None every Bot's (``poll`` reads the queue once for all of them)."""
+    from core.bots import store
+    if bot_id is not None:
+        ids = [bot_id]
+    else:
+        root = store.bots_root()
+        ids = sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
+    out: set[str] = set()
+    for bid in ids:
+        try:
+            names = store.get_accepted(bid).get("review_scope") or []
+        except ValueError:
+            continue
+        for name in names if isinstance(names, list) else []:
+            if isinstance(name, str) and _valid_repo(name):
+                out.add(name.lower())
+    return frozenset(out)
+
+
+class GitHubReviewSource:
+    SOURCE: ClassVar[str] = SOURCE
+    WORK: ClassVar[str] = "review"
+    POLL_EVERY_S: ClassVar[int] = 300
+    READ_TOOLS: ClassVar[frozenset[str]] = frozenset({
+        "user",              # GET user
+        "search_prs",        # GET search/issues?q=is:pr ... review-requested:@me
+        "pull",              # GET repos/<r>/pulls/<n>
+        "pull_files",        # GET repos/<r>/pulls/<n>/files
+        "blob",              # GET repos/<r>/git/blobs/<sha>
+        "contents",          # GET repos/<r>/contents/AGENTS.md | .kiro ?ref=<sha>
+        "tree",              # GET repos/<r>/git/trees/<sha>?recursive=1
+        "repo",              # GET repos/<r>
+        "issue",             # GET repos/<r>/issues/<n>
+        "reviews",           # GET repos/<r>/pulls/<n>/reviews
+        "review_comments",   # GET repos/<r>/pulls/<n>/reviews/<id>/comments
+        "review_threads",    # GraphQL query: a pull request's review threads (resolved or not)
+    })
+    WRITE_TOOLS: ClassVar[frozenset[str]] = frozenset({
+        "review_create",     # POST repos/<r>/pulls/<n>/reviews (no event: PENDING)
+        "review_submit",     # POST repos/<r>/pulls/<n>/reviews/<id>/events (event=COMMENT)
+        "review_discard",    # DELETE repos/<r>/pulls/<n>/reviews/<id>: only the pending review
+                             # post_drafts itself just created, when it cannot return its refs
+    })
+
+    def __init__(self, options: Optional[dict] = None, *, runner: Optional[Runner] = None,
+                 scope: Optional[Callable[[Optional[str]], frozenset[str]]] = None,
+                 state_path: Optional[Path] = None, now: Optional[Callable[[], datetime]] = None) -> None:
+        opts = options or {}
+        host = str(opts.get("hostname") or "").strip()
+        if host and not _HOST.match(host):
+            raise ValueError(f"invalid GitHub hostname {host!r}")
+        self.hostname = host
+        self._runner = runner or _run_gh
+        self._scope = scope or _accepted_scope
+        self._merged_lookback = timedelta(hours=float(opts.get("merged_lookback_hours", 72)))
+        self._now = now or (lambda: datetime.now(timezone.utc))
+        self._state_path = state_path
+        self._gate = ToolGate(f"review:{SOURCE}:{host or 'github.com'}", self.READ_TOOLS, self.WRITE_TOOLS)
+        self._lock = asyncio.Lock()
+        self._me: Optional[tuple[str, Optional[int]]] = None
+
+    def configured(self) -> bool:
+        return shutil.which("gh") is not None
+
+    # -- gh -------------------------------------------------------------------------
+
+    @property
+    def _login_fix(self) -> str:
+        return f"gh auth login --hostname {self.hostname}" if self.hostname else "gh auth login"
+
+    def _argv(self, path: str, method: str, has_body: bool) -> list[str]:
+        argv = ["gh", "api"]
+        if self.hostname:
+            argv += ["--hostname", self.hostname]
+        argv += ["-X", method, "-H", "Accept: application/vnd.github+json", path]
+        if has_body:
+            argv += ["--input", "-"]
+        return argv
+
+    async def _api(self, tool: str, path: str, *, method: str = "GET", body: Optional[dict] = None,
+                   write: bool = False) -> Any:
+        self._gate.check(tool, write=write)
+        if path == "graphql":
+            # only the one constant read: a document is never checked by its first word
+            # (a second operation in it could be a mutation)
+            if write or method != "POST" or not isinstance(body, dict) or set(body) != {"query", "variables"} \
+                    or body["query"] != _THREADS_QUERY:
+                raise ValueError("GraphQL is used only for the review-threads read")
+        else:
+            route = path.split("?", 1)[0]
+            if path.startswith("-") or not _SAFE_API.match(path) or any(s in ("", ".", "..") for s in route.split("/")):
+                raise ValueError(f"refusing an unsafe API path {path!r}")
+            if not write and method != "GET":
+                raise ValueError("a read must be a GET")
+        if write:
+            event = (body or {}).get("event")
+            if tool == "review_create" and "event" in (body or {}):
+                raise ValueError("a review is created without an event, so it stays pending")
+            if event is not None and event != _EVENT:
+                raise ValueError(f"refusing to send a review event other than {_EVENT}")
+        stdin = json.dumps(body).encode("utf-8") if body is not None else None
+        rc, out, err = await self._runner(self._argv(path, method, stdin is not None), stdin, _CALL_CAP_S)
+        if rc != 0:
+            self._raise_for(rc, err.decode("utf-8", "replace"), out)
+        if not out.strip():
+            return None
+        try:
+            data = json.loads(out)
+        except ValueError as exc:
+            raise SourceUnavailable(f"gh api {tool}: the answer is not JSON") from exc
+        if path == "graphql" and isinstance(data, dict) and data.get("errors"):
+            raise _ApiError(422, "; ".join(str(e.get("message", e)) for e in data["errors"] if isinstance(e, dict))[:300])
+        return data
+
+    def _raise_for(self, rc: int, err: str, out: bytes) -> None:
+        low = err.lower()
+        match = re.search(r"\(HTTP (\d{3})\)|HTTP (\d{3})", err)
+        status = int(match.group(1) or match.group(2)) if match else 0
+        if status == 401 or "bad credentials" in low or "gh auth login" in low or "not logged in" in low \
+                or "authentication required" in low:
+            raise SourceAuthError("the gh login has expired or is missing", fix=self._login_fix)
+        limited = rate_limit_from_text(err) if status in (403, 429) else None
+        if limited is not None or status == 429:
+            raise _RateLimitedApi(status, err.strip()[:300] or "rate limited",
+                                  limited.retry_after if limited is not None else None)
+        raise _ApiError(status, (err.strip() or out.decode("utf-8", "replace").strip())[:300] or f"gh exited {rc}")
+
+    async def _get_or_none(self, tool: str, path: str) -> Any:
+        try:
+            return await self._api(tool, path)
+        except _ApiError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
+    async def _paged(self, tool: str, path: str, pages: int = MAX_PAGES) -> list[dict]:
+        out: list[dict] = []
+        for page in range(1, pages + 1):
+            batch = await self._api(tool, f"{path}?per_page=100&page={page}")
+            if not isinstance(batch, list):
+                raise SourceUnavailable(f"gh api {tool}: the answer is not a list")
+            out.extend(b for b in batch if isinstance(b, dict))
+            if len(batch) < 100:
+                break
+        return out
+
+    async def _whoami(self) -> tuple[str, Optional[int]]:
+        if self._me is None:
+            user = await self._api("user", "user")
+            if not isinstance(user, dict) or not user.get("login"):
+                raise SourceUnavailable("gh api user did not return a login")
+            uid = user.get("id")
+            self._me = (str(user["login"]), uid if isinstance(uid, int) else None)
+        return self._me
+
+    def _is_me(self, user: Any) -> bool:
+        if self._me is None or not isinstance(user, dict):
+            return False
+        login, uid = self._me
+        if uid is not None and isinstance(user.get("id"), int):
+            return user["id"] == uid
+        return str(user.get("login") or "").lower() == login.lower()
+
+    # -- reads ----------------------------------------------------------------------
+
+    async def _pull(self, repo: str, number: int) -> dict:
+        pr = await self._api("pull", f"repos/{repo}/pulls/{number}")
+        head = (pr.get("head") or {}) if isinstance(pr, dict) else {}
+        base = (pr.get("base") or {}) if isinstance(pr, dict) else {}
+        sha = str(head.get("sha") or "")
+        if not _SHA.match(sha):
+            raise SourceUnavailable(f"{repo}#{number}: the pull request has no head sha GitHub's shape would give")
+        base_repo = base.get("repo") or {}
+        private = base_repo.get("private")
+        default = base_repo.get("default_branch")
+        if not isinstance(private, bool) or not isinstance(default, str):
+            info = await self._get_or_none("repo", f"repos/{repo}")
+            info = info if isinstance(info, dict) else {}
+            private = private if isinstance(private, bool) else info.get("private")
+            default = default if isinstance(default, str) else info.get("default_branch")
+        base_sha = str(base.get("sha") or "")
+        base_sha = base_sha if _SHA.match(base_sha) else ""
+        # the standards a review applies are the repository's: its default branch. The
+        # base branch is the author's choice (a branch they pushed a rewritten AGENTS.md to)
+        if base_sha and isinstance(default, str) and default and base.get("ref") == default:
+            standards_ref = base_sha
+        elif isinstance(default, str) and default:
+            standards_ref = quote(default, safe="")
+        else:
+            standards_ref = ""
+        return {
+            "repo": repo, "number": number, "sha": sha, "base_sha": base_sha, "standards_ref": standards_ref,
+            "merged": pr.get("merged") is True or bool(pr.get("merged_at")),
+            "state": str(pr.get("state") or ""),
+            "title": str(pr.get("title") or ""), "body": str(pr.get("body") or ""),
+            "author": str((pr.get("user") or {}).get("login") or ""),
+            "url": str(pr.get("html_url") or ""),
+            "updated_at": pr.get("updated_at"), "merged_at": pr.get("merged_at"),
+            # unknown counts as public: research then treats the reader as external
+            "public": private is not True,
+        }
+
+    async def _files(self, repo: str, number: int) -> list[dict]:
+        return await self._paged("pull_files", f"repos/{repo}/pulls/{number}/files", MAX_FILE_PAGES)
+
+    async def _blob(self, repo: str, sha: str, cap: int) -> Optional[bytes]:
+        data = await self._get_or_none("blob", f"repos/{repo}/git/blobs/{sha}")
+        if not isinstance(data, dict) or data.get("encoding") != "base64":
+            return None
+        size = data.get("size")
+        if isinstance(size, int) and size > cap:
+            return None
+        try:
+            raw = base64.b64decode(str(data.get("content") or ""))
+        except ValueError:
+            return None
+        return raw if len(raw) <= cap else None
+
+    async def _search(self, scope: frozenset[str]) -> dict[tuple[str, int], dict]:
+        since = (self._now() - self._merged_lookback).strftime("%Y-%m-%d")
+        hits: dict[tuple[str, int], dict] = {}
+        # GitHub drops a reviewer from review-requested once they submit a review, so a
+        # pull request the person (or the Bot) reviewed is found again by reviewed-by:
+        # that is how a later push gets its own review
+        queries = ("is:pr is:open review-requested:@me", "is:pr is:open reviewed-by:@me",
+                   f"is:pr is:merged review-requested:@me merged:>={since}",
+                   f"is:pr is:merged reviewed-by:@me merged:>={since}")
+        for query in queries:
+            q = quote(query, safe=":")
+            for page in range(1, MAX_PAGES + 1):
+                data = await self._api("search_prs", f"search/issues?q={q}&per_page=100&page={page}")
+                items = data.get("items") if isinstance(data, dict) else None
+                if not isinstance(items, list):
+                    raise SourceUnavailable("the GitHub search answer is not a list of pull requests")
+                for item in items:
+                    repo = _repo_of(item.get("repository_url")) if isinstance(item, dict) else None
+                    number = item.get("number") if isinstance(item, dict) else None
+                    if repo is None or not _int(number) or not isinstance(item.get("pull_request"), dict):
+                        raise SourceUnavailable("a GitHub search hit is not a pull request this adapter can read")
+                    if repo.lower() in scope:
+                        hits[(repo, number)] = item
+                if len(items) < 100:
+                    break
+        return hits
+
+    # -- poll state -----------------------------------------------------------------
+
+    def _state_file(self) -> Path:
+        if self._state_path is None:
+            from config import get_app_data_dir
+            name = re.sub(r"[^A-Za-z0-9.-]", "_", self.hostname or "github.com")
+            self._state_path = Path(get_app_data_dir()) / "state" / "bots_review" / f"github-{name}.json"
+        return self._state_path
+
+    def _load_state(self) -> dict:
+        path = self._state_file()
+        try:
+            data = json.loads(path.read_text("utf-8"))
+        except FileNotFoundError:
+            return {"prs": {}}
+        except (OSError, ValueError) as exc:
+            # keep the unreadable file for a look, start a fresh state (revisions resume
+            # above each Bot's cursor: module docstring)
+            stamp = self._now().strftime("%Y%m%dT%H%M%SZ")
+            try:
+                path.rename(path.with_name(f"{path.name}.corrupt-{stamp}"))
+            except OSError:
+                pass
+            logger.warning("github review source: poll state unreadable (%s); starting a fresh one", type(exc).__name__)
+            return {"prs": {}}
+        if not isinstance(data, dict) or not isinstance(data.get("prs"), dict):
+            return {"prs": {}}
+        return data
+
+    def _save_state(self, state: dict) -> None:
+        now = self._now()
+        prs = state["prs"]
+        for key in [k for k, e in prs.items()
+                    if (parse_time(e.get("seen")) or now) < now - _FORGET_AFTER]:
+            del prs[key]
+        path = self._state_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(state, sort_keys=True), "utf-8")
+        os.replace(tmp, path)
+
+    async def _observe(self, state: dict, scope: frozenset[str]) -> list[tuple[str, dict, dict]]:
+        """Read the queue, record each in-scope pull request's head in *state*, and return
+        ``(change, snapshot, state entry)`` for the open or merged ones."""
+        now = self._now()
+        out = []
+        for (repo, number) in sorted(await self._search(scope)):
+            snap = await self._pull(repo, number)
+            if snap["state"] != "open" and not snap["merged"]:
+                continue      # closed without merging since the search
+            change = f"{repo}#{number}"
+            entry = state["prs"].setdefault(change, {})
+            if entry.get("head") != snap["sha"]:
+                entry["head"] = snap["sha"]
+                entry["since"] = now.isoformat()
+            entry["seen"] = now.isoformat()
+            out.append((change, snap, entry))
+        return out
+
+    def _stable(self, snap: dict, entry: dict, now: datetime) -> bool:
+        if snap["merged"]:
+            return True
+        since = parse_time(entry.get("since"))
+        return since is not None and (now - since).total_seconds() >= STABLE_AFTER_S
+
+    @staticmethod
+    def _revision(entry: dict, sha: str, reviewed: int) -> int:
+        revs = entry.setdefault("revs", {})
+        if sha not in revs:
+            revs[sha] = max(max((_int(v) for v in revs.values()), default=0), reviewed) + 1
+        return _int(revs[sha])
+
+    # -- the §8 contract ----------------------------------------------------------------
+
+    async def poll(self) -> bool:
+        scope = self._scope(None)
+        if not scope:
+            return False
+        async with self._lock:
+            state = await asyncio.to_thread(self._load_state)
+            observed = await self._observe(state, scope)
+            now = self._now()
+            new = False
+            for _change, snap, entry in observed:
+                if self._stable(snap, entry, now) and entry.get("reported") != snap["sha"]:
+                    entry["reported"] = snap["sha"]
+                    new = True
+            await asyncio.to_thread(self._save_state, state)
+        return new
+
+    async def _reviewed_by_me(self, repo: str, number: int, sha: str) -> bool:
+        """Whether the person has a review (pending or submitted) on commit *sha*."""
+        await self._whoami()
+        reviews = await self._paged("reviews", f"repos/{repo}/pulls/{number}/reviews")
+        return any(r.get("commit_id") == sha and self._is_me(r.get("user")) for r in reviews)
+
+    async def pending(self, bot_id: str, cursor: Any) -> tuple[list[BotThread], Any]:
+        scope = self._scope(bot_id)
+        if not scope:
+            return [], cursor
+        first = cursor is None
+        marks = cursor if isinstance(cursor, dict) else {}
+        chosen = []
+        async with self._lock:
+            state = await asyncio.to_thread(self._load_state)
+            now = self._now()
+            # the first run's window is measured from this Bot's first wake, not from each
+            # wake while its cursor is still None (a wake can come a day later); a wake with
+            # a cursor ends the first run, so a cursor back at None starts a new window
+            first_runs = state.get("first_run")
+            if not isinstance(first_runs, dict):
+                first_runs = state["first_run"] = {}
+            if first:
+                started = parse_time(first_runs.setdefault(bot_id, now.isoformat())) or now
+            else:
+                first_runs.pop(bot_id, None)
+                started = now
+            observed = await self._observe(state, scope)
+            for change, snap, entry in observed:
+                baseline = entry.setdefault("baseline", {})
+                reviewed = max(_int(marks.get(f"{SOURCE}:{change}")), _int(baseline.get(bot_id)))
+                if first:
+                    at = parse_time(snap["merged_at"] if snap["merged"] else snap["updated_at"])
+                    if at is None or (started - at).total_seconds() > FIRST_RUN_S:
+                        # older than the first run looks: this head counts as seen by this
+                        # Bot, so a later wake (the cursor no longer None) skips it too. Checked
+                        # before stability: an open head is never stable on the wake that
+                        # first sees it, and that wake may be this Bot's only first run
+                        baseline[bot_id] = max(_int(baseline.get(bot_id)),
+                                               self._revision(entry, snap["sha"], reviewed))
+                        continue
+                if not self._stable(snap, entry, now):
+                    continue
+                if reviewed and not entry.get("revs") and \
+                        await self._reviewed_by_me(snap["repo"], snap["number"], snap["sha"]):
+                    # the poll state was lost or forgotten, and this head already has the
+                    # person's review: it is the revision the cursor names, not a new one
+                    entry["revs"] = {snap["sha"]: reviewed}
+                revision = self._revision(entry, snap["sha"], reviewed)
+                if revision <= reviewed:
+                    continue
+                chosen.append((change, snap, revision))
+            await asyncio.to_thread(self._save_state, state)
+        threads = []
+        for change, snap, revision in chosen:
+            files = await self._files(snap["repo"], snap["number"])
+            threads.append(self._thread(change, snap, revision, files))
+        return threads, cursor
+
+    def _thread(self, change: str, snap: dict, revision: int, files: list[dict]) -> BotThread:
+        repo = snap["repo"]
+        return BotThread(
+            id=f"{SOURCE}:{change}@{revision}",
+            input="code_review",
+            title=snap["title"],
+            public=snap["public"],
+            ref={"source": SOURCE, "change": change, "revision": revision, "packages": [repo], "url": snap["url"],
+                 "repo": repo, "number": snap["number"], "sha": snap["sha"], "host": self.hostname},
+            facts={"author": snap["author"], "status": "merged" if snap["merged"] else "open",
+                   "files": [f"{repo}:{name}" for name in (_clean_name(f) for f in files) if name],
+                   "source": SOURCE},
+        )
+
+    def _target(self, thread: BotThread) -> tuple[str, int, str]:
+        ref = thread.ref or {}
+        repo, number, sha = str(ref.get("repo") or ""), ref.get("number"), str(ref.get("sha") or "")
+        if ref.get("source") != SOURCE or not _valid_repo(repo) or not _int(number) or not _SHA.match(sha) \
+                or ref.get("change") != f"{repo}#{number}":
+            raise ValueError("the thread does not name a GitHub pull request revision")
+        if str(ref.get("host") or "") != self.hostname:
+            raise ValueError("the thread is from another GitHub host")
+        return repo, number, sha
+
+    async def personal_facts(self, thread: BotThread, kinds: tuple[str, ...]) -> list:
+        return []     # personal facts never enter a review (design §3.3)
+
+    # -- fetch ------------------------------------------------------------------------
+
+    @staticmethod
+    def _put(into: Path, rel: str, data: bytes, written: list[str]) -> None:
+        root = into.resolve()
+        target = (root / rel).resolve()
+        if not target.is_relative_to(root) or target == root:
+            raise ValueError(f"refusing to write outside the review folder: {rel!r}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        written.append(rel)
+
+    @staticmethod
+    def _same_head(snap: dict, sha: str) -> None:
+        if snap["sha"] != sha:
+            raise RevisionMoved(f"{snap['repo']}#{snap['number']} moved on from {sha[:12]} to {snap['sha'][:12]}")
+
+    async def fetch(self, thread: BotThread, into: Path) -> list[str]:
+        repo, number, sha = self._target(thread)
+        into = Path(into)
+        into.mkdir(parents=True, exist_ok=True)
+        snap = await self._pull(repo, number)
+        self._same_head(snap, sha)
+        files = await self._files(repo, number)
+        self._same_head(await self._pull(repo, number), sha)
+        written: list[str] = []
+        skipped: list[dict] = []
+        self._put(into, "diff.patch", _diff_text(files).encode("utf-8"), written)
+        for index, f in enumerate(files):
+            name = f.get("filename")
+            rel = _safe_rel(name) if _clean_name(f) else None
+            if f.get("status") == "removed":
+                continue
+            if rel is None:
+                skipped.append({"path": str(name)[:300], "why": "a path that cannot be written safely"})
+                continue
+            if index >= MAX_FILES:
+                skipped.append({"path": rel, "why": f"more than {MAX_FILES} changed files"})
+                continue
+            blob = str(f.get("sha") or "")
+            data = await self._blob(repo, blob, MAX_FILE_BYTES) if _SHA.match(blob) else None
+            if data is None:
+                skipped.append({"path": rel, "why": f"not readable, or larger than {MAX_FILE_BYTES} bytes"})
+                continue
+            self._put(into, f"files/{repo}/{rel}", data, written)
+        if snap["standards_ref"]:
+            await self._standards(repo, snap["standards_ref"], into, written, skipped)
+        tickets = []
+        for match in _ISSUE_REF.finditer(snap["title"]):
+            n = int(match.group(1))
+            if n != number and n not in tickets:
+                tickets.append(n)
+        for n in tickets[:MAX_TICKETS]:
+            issue = await self._get_or_none("issue", f"repos/{repo}/issues/{n}")
+            if isinstance(issue, dict):
+                text = (f"# {issue.get('title') or ''}\n\n{issue.get('html_url') or ''} · {issue.get('state') or ''}\n\n"
+                        f"{issue.get('body') or ''}\n")
+                self._put(into, f"tickets/issue-{n}.md", text.encode("utf-8"), written)
+        meta = {
+            "source": SOURCE, "change": f"{repo}#{number}", "revision": thread.ref.get("revision"),
+            "repo": repo, "number": number, "sha": sha, "base_sha": snap["base_sha"],
+            "standards_ref": snap["standards_ref"], "url": snap["url"],
+            "title": snap["title"], "description": snap["body"], "author": snap["author"],
+            "status": "merged" if snap["merged"] else "open", "public": snap["public"],
+            "files": [{"path": str(f.get("filename") or ""), "status": f.get("status"),
+                       "previous_path": f.get("previous_filename"), "additions": f.get("additions"),
+                       "deletions": f.get("deletions")} for f in files],
+            "skipped": skipped,
+            "tickets_not_read": sorted(set(_TICKET_ID.findall(snap["title"]))),
+        }
+        self._put(into, "change.json", json.dumps(meta, indent=2, ensure_ascii=False).encode("utf-8"), written)
+        return written
+
+    async def _standards(self, repo: str, ref: str, into: Path, written: list[str], skipped: list[dict]) -> None:
+        """AGENTS.md and .kiro/steering/** at *ref* (a commit sha, or the default branch's
+        name, already URL-quoted)."""
+        agents = await self._get_or_none("contents", f"repos/{repo}/contents/AGENTS.md?ref={ref}")
+        if isinstance(agents, dict) and agents.get("type") == "file" and _SHA.match(str(agents.get("sha") or "")):
+            data = await self._blob(repo, str(agents["sha"]), MAX_STANDARD_BYTES)
+            if data is not None:
+                self._put(into, f"standards/{repo}/AGENTS.md", data, written)
+        kiro = await self._get_or_none("contents", f"repos/{repo}/contents/.kiro?ref={ref}")
+        steering = next((e for e in kiro if isinstance(e, dict) and e.get("name") == "steering"
+                         and e.get("type") == "dir"), None) if isinstance(kiro, list) else None
+        tree_sha = str((steering or {}).get("sha") or "")
+        if not _SHA.match(tree_sha):
+            return
+        tree = await self._get_or_none("tree", f"repos/{repo}/git/trees/{tree_sha}?recursive=1")
+        entries = [e for e in (tree or {}).get("tree") or [] if isinstance(e, dict) and e.get("type") == "blob"] \
+            if isinstance(tree, dict) else []
+        for count, e in enumerate(entries):
+            rel = _safe_rel(e.get("path"))
+            where = f".kiro/steering/{rel or e.get('path')}"
+            if rel is None or count >= MAX_STANDARDS or not _SHA.match(str(e.get("sha") or "")):
+                skipped.append({"path": where[:300], "why": "an unsafe path, or too many steering files"})
+                continue
+            size = e.get("size")
+            data = None if isinstance(size, int) and size > MAX_STANDARD_BYTES else \
+                await self._blob(repo, str(e["sha"]), MAX_STANDARD_BYTES)
+            if data is None:
+                skipped.append({"path": where, "why": f"not readable, or larger than {MAX_STANDARD_BYTES} bytes"})
+                continue
+            self._put(into, f"standards/{repo}/{where}", data, written)
+
+    # -- drafts -----------------------------------------------------------------------
+
+    async def _my_pending(self, repo: str, number: int) -> list[dict]:
+        await self._whoami()
+        reviews = await self._paged("reviews", f"repos/{repo}/pulls/{number}/reviews")
+        return [r for r in reviews if r.get("state") == "PENDING" and self._is_me(r.get("user"))]
+
+    async def _review_comments(self, repo: str, number: int, review_id: int) -> list[dict]:
+        listed = await self._paged("review_comments", f"repos/{repo}/pulls/{number}/reviews/{review_id}/comments")
+        return sorted((c for c in listed if isinstance(c.get("id"), int)), key=lambda c: c["id"])
+
+    @staticmethod
+    def _plan(repo: str, files: list[dict], comments: list[ReviewComment]) -> _Plan:
+        hunks = {name: _right_hunks(f.get("patch")) for name, f in ((_clean_name(f), f) for f in files) if name}
+        top: list[str] = []
+        inline: list[dict] = []
+        slots: list[Optional[int]] = []
+        prefix = f"{repo.lower()}:"
+        for c in comments:
+            text = str(c.body or "").strip()
+            if not text:
+                # its ref would name nothing GitHub holds, so publishing would always refuse
+                raise SendFailed("a comment has no text")
+            if c.blocking:
+                text = f"**Blocking:** {text}"
+            if not c.file:
+                top.append(text)
+                slots.append(None)
+                continue
+            path = c.file[len(prefix):] if c.file.lower().startswith(prefix) else c.file
+            if path not in hunks:
+                raise SendFailed(f"{c.file!r} is not a file this pull request changes")
+            start, end = _int(c.line), _int(c.end_line) or _int(c.line)
+            if start and end >= start and any(all(n in h for n in range(start, end + 1)) for h in hunks[path]):
+                item = {"path": path, "body": text, "line": end, "side": "RIGHT"}
+                if end > start:
+                    item.update(start_line=start, start_side="RIGHT")
+                slots.append(len(inline))
+                inline.append(item)
+            else:
+                # GitHub takes an inline comment only on lines of the diff: say where instead
+                where = f"{path}:{start}" + (f"-{end}" if end > start else "") if start else path
+                top.append(f"`{where}`: {text}")
+                slots.append(None)
+        return _Plan(body="\n\n".join(t for t in top if t), inline=inline, slots=slots)
+
+    async def post_drafts(self, thread: BotThread, comments: list[ReviewComment]) -> list[str]:
+        try:
+            repo, number, sha = self._target(thread)
+        except ValueError as exc:
+            raise SendFailed(str(exc)) from exc
+        if not comments:
+            return []
+        try:
+            snap = await self._pull(repo, number)
+            if snap["sha"] != sha:
+                raise SendFailed("the pull request moved on to a newer head: this revision is superseded")
+            if await self._my_pending(repo, number):
+                raise SendFailed("you already have a pending review on this pull request, and GitHub allows one: "
+                                 "submit or delete it on GitHub first")
+            files = await self._files(repo, number)
+            # the lines are placed on this file list: it must be the revision's
+            if (await self._pull(repo, number))["sha"] != sha:
+                raise SendFailed("the pull request moved on to a newer head: this revision is superseded")
+        except SourceAuthError as exc:
+            raise SendFailed(str(exc), fix=exc.fix) from exc
+        except (_ApiError, SourceUnavailable) as exc:
+            raise SendFailed(f"could not read the pull request: {exc}") from exc
+        plan = self._plan(repo, files, comments)
+        body: dict = {"commit_id": sha, "comments": plan.inline}
+        if plan.body:
+            body["body"] = plan.body
+        try:
+            with self._gate.allow_writes("review_create"):
+                review = await self._api("review_create", f"repos/{repo}/pulls/{number}/reviews",
+                                         method="POST", body=body, write=True)
+        except SourceAuthError as exc:
+            raise SendFailed(str(exc), fix=exc.fix) from exc
+        except _ApiError as exc:
+            if 400 <= exc.status < 500:
+                raise SendFailed(f"GitHub refused the review (HTTP {exc.status}): {exc}") from exc
+            raise     # a server error: whether the review exists is unknown
+        review_id = review.get("id") if isinstance(review, dict) else None
+        if not _int(review_id) or review.get("state") != "PENDING":
+            raise RuntimeError("GitHub's answer is not a pending review: the outcome is unknown")
+        try:
+            listed = await self._review_comments(repo, number, review_id)
+        except Exception as exc:  # noqa: BLE001 - without the list there are no refs
+            await self._discard(repo, number, review_id, f"its comments could not be read back ({type(exc).__name__})")
+        # GitHub gives no id per comment sent: the list (in id order, which is creation
+        # order) must hold exactly what was sent, in the order sent, or no ref is trusted
+        if [_comment_key(c) for c in listed] != [_comment_key(i) for i in plan.inline]:
+            await self._discard(repo, number, review_id,
+                                "GitHub holds other comments than were sent, or in another order")
+        refs = []
+        for slot in plan.slots:
+            refs.append(f"review:{review_id}" if slot is None else f"review:{review_id}/comment:{listed[slot]['id']}")
+        return refs
+
+    async def _discard(self, repo: str, number: int, review_id: int, why: str) -> None:
+        """Remove the pending review post_drafts just created and could not return refs
+        for (so the next try is not refused by GitHub's one-pending-review rule), then
+        raise: SendFailed when it is gone, RuntimeError (outcome unknown) when not."""
+        try:
+            with self._gate.allow_writes("review_discard"):
+                await self._api("review_discard", f"repos/{repo}/pulls/{number}/reviews/{review_id}",
+                                method="DELETE", write=True)
+        except Exception as exc:  # noqa: BLE001 - whatever stopped it, the draft is still there
+            raise RuntimeError(f"{why}; the pending review {review_id} could not be removed "
+                               f"({type(exc).__name__}): delete it on GitHub") from exc
+        raise SendFailed(f"{why}; the pending review was removed, nothing was posted")
+
+    async def publish_drafts(self, thread: BotThread, refs: list[str]) -> str:
+        try:
+            repo, number, _sha = self._target(thread)
+        except ValueError as exc:
+            return f"not done: {exc}"
+        wanted = set(refs or ())
+        if not wanted:
+            return "not done: there are no drafts to publish"
+        named = {m.group(1) if m else None for m in (_REF.match(str(r)) for r in wanted)}
+        if None in named or len(named) != 1:
+            return "not done: the refs do not name one review"
+        review_id = int(named.pop())
+        try:
+            mine = await self._my_pending(repo, number)
+            if not mine:
+                return "not done: you have no pending review on this pull request"
+            if len(mine) != 1 or mine[0].get("id") != review_id:
+                return "not done: your pending review on this pull request is not the one the Bot wrote"
+            listed = await self._review_comments(repo, number, review_id)
+        except SourceAuthError as exc:
+            return f"not done: {exc} ({exc.fix})"
+        except (_ApiError, SourceUnavailable) as exc:
+            return f"not done: could not read your pending review ({exc})"
+        review_body = str(mine[0].get("body") or "")
+        held = {f"review:{review_id}/comment:{c['id']}" for c in listed}
+        if review_body.strip():
+            held.add(f"review:{review_id}")
+        if held != wanted:
+            return (f"not done: your pending review holds {len(held - wanted)} comment(s) the Bot did not write "
+                    f"and lacks {len(wanted - held)} it did")
+        submit: dict = {"event": _EVENT}
+        if review_body.strip():
+            submit["body"] = review_body
+        try:
+            with self._gate.allow_writes("review_submit"):
+                out = await self._api("review_submit", f"repos/{repo}/pulls/{number}/reviews/{review_id}/events",
+                                      method="POST", body=submit, write=True)
+        except SourceAuthError as exc:
+            return f"not done: {exc} ({exc.fix})"
+        except _ApiError as exc:
+            if 400 <= exc.status < 500:
+                return f"not done: GitHub refused the submit (HTTP {exc.status}): {exc}"
+            return f"unknown: {exc}"
+        except Exception as exc:  # noqa: BLE001 - a timeout or a dead gh: it may have gone out
+            return f"unknown: {type(exc).__name__}: {exc}"
+        state = out.get("state") if isinstance(out, dict) else None
+        return "published" if state == "COMMENTED" else f"unknown: GitHub answered the submit with state {state!r}"
+
+    async def comment_states(self, thread: BotThread, refs: list[str]) -> dict[str, bool]:
+        """Whether each inline comment's thread is resolved (``fixed_share``, design §3.8).
+        A ref of the review's body has no thread and gets no entry."""
+        repo, number, _sha = self._target(thread)
+        owner, name = repo.split("/", 1)
+        resolved: dict[int, bool] = {}
+        after = None
+        for _page in range(MAX_PAGES):
+            data = await self._api("review_threads", "graphql", method="POST", body={
+                "query": _THREADS_QUERY,
+                "variables": {"owner": owner, "name": name, "number": number, "after": after}})
+            threads = ((((data or {}).get("data") or {}).get("repository") or {}).get("pullRequest") or {}) \
+                .get("reviewThreads") or {}
+            for node in threads.get("nodes") or []:
+                for c in ((node or {}).get("comments") or {}).get("nodes") or []:
+                    if isinstance((c or {}).get("databaseId"), int):
+                        resolved[c["databaseId"]] = node.get("isResolved") is True
+            info = threads.get("pageInfo") or {}
+            if not info.get("hasNextPage") or not isinstance(info.get("endCursor"), str):
+                break
+            after = info["endCursor"]
+        out = {}
+        for ref in refs:
+            match = _REF.match(str(ref))
+            if match and match.group(2) and int(match.group(2)) in resolved:
+                out[ref] = resolved[int(match.group(2))]
+        return out
+
+
+def install(options: Optional[dict] = None) -> GitHubReviewSource:
+    """Register the GitHub review source (``options``: ``hostname`` for GHES,
+    ``merged_lookback_hours``) with the ``code_review`` input."""
+    adapter = GitHubReviewSource(options)
+    register_review_source(SOURCE, adapter)
+    return adapter

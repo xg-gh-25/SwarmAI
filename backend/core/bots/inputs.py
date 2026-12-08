@@ -52,7 +52,7 @@ sends only the reader's ``FACT_KEYS``).
 Public: ``INPUT_KINDS``, ``LEGACY_ACCEPTED_INPUTS``, ``accepted_inputs``, ``Participant``,
 ``BotMessage``, ``BotThread``, ``PersonalFact``, ``DigestItem``, ``digest_rank``,
 ``InputAdapter``, ``register``, ``adapter_for``, ``is_structured``, ``readable_kinds``,
-``READS_AS_OWNER``, ``INPUT_WORDS``.
+``READS_AS_OWNER``, ``INPUT_WORDS``, ``ReviewComment``, ``register_review_source``.
 """
 from __future__ import annotations
 
@@ -223,3 +223,33 @@ def readable_kinds() -> list[str]:
 def is_structured(adapter: Any) -> bool:
     """Whether *adapter*'s threads are facts only (module docstring)."""
     return getattr(adapter, "STRUCTURED", False) is True
+
+
+# -- code review (docs/design/2026-12-08-bots-review.md §8) ------------------------
+# Only the names a review source adapter needs; the ``code_review`` input kind and its
+# multiplexer over the registered sources are the core's.
+
+
+@dataclass(frozen=True)
+class ReviewComment:
+    """One comment a review writes on a change (``post_drafts``). ``file == ""`` is a
+    top-level (review-level) comment; otherwise ``file`` names a changed file as
+    ``"<package>:<path>"`` and ``line`` .. ``end_line`` (0: just ``line``) its lines at
+    the reviewed revision."""
+    body: str
+    file: str = ""
+    line: int = 0
+    end_line: int = 0
+    blocking: bool = False
+
+
+_REVIEW_SOURCES: dict[str, Any] = {}
+
+
+def register_review_source(source: str, adapter: Any) -> None:
+    """Register (or with None, remove) the review adapter of one code-review source
+    (``github``, ``crux``): the ``code_review`` input fans out to it by ``ref["source"]``."""
+    if adapter is None:
+        _REVIEW_SOURCES.pop(source, None)
+    else:
+        _REVIEW_SOURCES[source] = adapter
