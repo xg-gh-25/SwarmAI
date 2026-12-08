@@ -967,7 +967,8 @@ def test_lines_page_refuses_a_page_that_is_not_what_was_asked():
     with pytest.raises(SourceUnavailable, match="numbered"):
         crux.lines_page(good.replace("2:b", "3:b"), 1, 2)            # numbering off
     dropped = good.replace("2:b\n", "")
-    dropped = dropped.replace(f"snippet: {_units('1:a\n2:b\n')}", f"snippet: {_units('1:a\n')}")
+    both, one = _units("1:a\n2:b\n"), _units("1:a\n")
+    dropped = dropped.replace(f"snippet: {both}", f"snippet: {one}")
     with pytest.raises(SourceUnavailable, match="holds 1 lines"):
         crux.lines_page(dropped, 1, 2)                               # a line missing
     with pytest.raises(SourceUnavailable, match="header"):
