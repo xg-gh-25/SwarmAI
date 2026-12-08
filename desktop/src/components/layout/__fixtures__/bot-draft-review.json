@@ -1,0 +1,72 @@
+{
+  "draft": {
+    "made_by": "s_bot-builder"
+  },
+  "problems": [],
+  "definition": "name: CR Review\ninputs: [code_review]\nmethod: s_code-review/references/bot-mode.md\n",
+  "definition_sha": "def-review-sha",
+  "inputs": [
+    "code_review"
+  ],
+  "triggers": [
+    {
+      "kind": "input",
+      "value": "code_review"
+    }
+  ],
+  "sop": {
+    "text": "# SOP\n\nReview each change against its package's standards.\n",
+    "sha": "sop-review-sha"
+  },
+  "scripts": [],
+  "proposed_policy": {
+    "read": {
+      "brains": [
+        "swarmai"
+      ],
+      "personal": []
+    },
+    "act": {
+      "draft_review": "auto",
+      "publish_review": "auto",
+      "create_todo": "auto",
+      "notify_self": "auto"
+    },
+    "escalate": [
+      "only-person-can-decide",
+      "policy-change-request"
+    ]
+  },
+  "strictest": {
+    "read": {
+      "brains": [],
+      "personal": []
+    },
+    "act": {
+      "draft_review": "auto",
+      "publish_review": "person",
+      "create_todo": "person",
+      "notify_self": "auto"
+    },
+    "escalate": [
+      "only-person-can-decide",
+      "policy-change-request"
+    ]
+  },
+  "loosened": [
+    "act.create_todo: auto",
+    "act.publish_review: auto"
+  ],
+  "goal_check": null,
+  "measure_sandbox": null,
+  "method": {
+    "name": "s_code-review/references/bot-mode.md",
+    "text": "# Bot mode\n\nReview dimensions: correctness, security, tests.\nConfidence 1-10. Output one REVIEW block.\n",
+    "sha": "3f2a9c1e07b4d5a6c8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f"
+  },
+  "review_scope": [
+    "PkgA",
+    "PkgB-Service",
+    "alice/tools"
+  ]
+}

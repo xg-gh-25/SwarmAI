@@ -1,0 +1,232 @@
+{
+  "id": "cr-review",
+  "name": "CR Review",
+  "keeps": "no change I am asked to review merges unread",
+  "status": "idle",
+  "status_reason": "",
+  "status_code": "idle",
+  "status_params": {},
+  "home_checking": false,
+  "runtime": "local",
+  "last_wake_at": "2026-12-08T09:15:00+00:00",
+  "open_escalations": 0,
+  "home": {
+    "home": "local",
+    "accepted": true,
+    "runs_at": "local",
+    "runs_at_label": "this machine",
+    "unmet": [],
+    "reasons": [],
+    "checked_at": null
+  },
+  "delegate": {},
+  "draft": false,
+  "offers": [],
+  "definition": {
+    "inputs": [
+      "code_review"
+    ],
+    "triggers": [
+      {
+        "kind": "input",
+        "value": "code_review"
+      }
+    ],
+    "measures": [
+      "reviewed_share"
+    ],
+    "report": "weekly",
+    "problems": []
+  },
+  "goal": {
+    "said": "No change I am asked to review merges unread.",
+    "source": "typed",
+    "at": "2026-12-07T10:00:00+00:00"
+  },
+  "policy": {
+    "read": {
+      "brains": [
+        "swarmai"
+      ],
+      "personal": []
+    },
+    "act": {
+      "draft_review": "auto",
+      "publish_review": "auto",
+      "create_todo": "auto",
+      "notify_self": "auto"
+    },
+    "escalate": [
+      "only-person-can-decide",
+      "policy-change-request"
+    ]
+  },
+  "accepted": {
+    "sop_sha": "7d1c0e5b9a2f4e8c6b3a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a",
+    "at": "2026-12-07T10:01:00+00:00",
+    "scripts": {},
+    "inputs": [
+      "code_review"
+    ]
+  },
+  "records_changed": [],
+  "accepted_sop": null,
+  "paused": false,
+  "current": {
+    "sop": {
+      "text": "# SOP\n\nReview each change against its package's standards.\n",
+      "sha": "7d1c0e5b9a2f4e8c6b3a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a"
+    },
+    "scripts": []
+  },
+  "watch": {
+    "people": [],
+    "projects": []
+  },
+  "report": {
+    "days": 7,
+    "since": "2026-12-01T09:00:00+00:00",
+    "wakes": {
+      "quiet": 0,
+      "done": 3,
+      "failed": 1
+    },
+    "threads": 3,
+    "actions": {
+      "draft_review": {
+        "allow": 3,
+        "hold": 0,
+        "refuse": 0
+      },
+      "publish_review": {
+        "allow": 1,
+        "hold": 0,
+        "refuse": 0
+      }
+    },
+    "drafts": 0,
+    "messages": 1,
+    "digests": 0,
+    "measures": {},
+    "rows": []
+  },
+  "summary": {
+    "last_wakes": [
+      {
+        "v": 1,
+        "at": "2026-12-08T09:15:00+00:00",
+        "bot": "cr-review",
+        "kind": "wake",
+        "wake": "w-r2",
+        "trigger": {
+          "kind": "input",
+          "value": "code_review"
+        },
+        "outcome": "done",
+        "reason": "2 thread(s), 0 due item(s)",
+        "threads": [
+          {
+            "thread": "crux:CR-100000001@2",
+            "input": "code_review",
+            "external": false
+          },
+          {
+            "thread": "crux:CR-100000007@1",
+            "input": "code_review",
+            "external": false
+          }
+        ],
+        "actions": [
+          {
+            "kind": "review",
+            "change": "CR-100000001",
+            "url": "https://code.example.com/reviews/CR-100000001/revisions/2",
+            "revision": 2,
+            "view": "has-blocking",
+            "findings": 3,
+            "published": true,
+            "reason": ""
+          },
+          {
+            "kind": "review",
+            "change": "CR-100000007",
+            "url": "https://code.example.com/reviews/CR-100000007/revisions/1",
+            "revision": 1,
+            "view": "looks-good",
+            "findings": 0,
+            "published": false,
+            "reason": "a draft on this revision is not one the Bot wrote"
+          },
+          {
+            "action": "notify_self",
+            "thread": "crux:CR-100000007@1",
+            "verdict": "allow",
+            "reason": "the policy allows it",
+            "result": "message sent"
+          }
+        ],
+        "cursors": {
+          "code_review": {
+            "crux:CR-100000001": 2,
+            "crux:CR-100000007": 1
+          }
+        }
+      },
+      {
+        "v": 1,
+        "at": "2026-12-08T08:40:00+00:00",
+        "bot": "cr-review",
+        "kind": "wake",
+        "wake": "w-r1",
+        "trigger": {
+          "kind": "input",
+          "value": "code_review"
+        },
+        "outcome": "done",
+        "reason": "1 thread(s), 0 due item(s)",
+        "actions": [
+          {
+            "kind": "review",
+            "change": "alice/tools#42",
+            "url": "",
+            "revision": 3,
+            "view": "comments",
+            "findings": 1,
+            "published": false,
+            "reason": ""
+          }
+        ]
+      },
+      {
+        "v": 1,
+        "at": "2026-12-07T17:02:00+00:00",
+        "bot": "cr-review",
+        "kind": "wake",
+        "wake": "w-r0",
+        "trigger": {
+          "kind": "input",
+          "value": "code_review"
+        },
+        "outcome": "failed",
+        "reason": "fetch failed: the login expired"
+      }
+    ],
+    "measures": {},
+    "last_measures": {},
+    "failure_streak": 0,
+    "open_items": [],
+    "open_escalations": []
+  },
+  "open_loops": {
+    "promised": [],
+    "waiting": []
+  },
+  "proposals": [],
+  "reply_classes": [],
+  "auto_sends": [],
+  "auto_evidence": null,
+  "attention_count": 0,
+  "headline": null,
+  "definition_text": null,
+  "measure_sandbox": null
+}

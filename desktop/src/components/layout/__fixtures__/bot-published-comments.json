@@ -1,0 +1,32 @@
+{
+  "comments": [
+    {
+      "change": "CR-100000001",
+      "url": "https://code.example.com/reviews/CR-100000001/revisions/2",
+      "revision": 2,
+      "ref": "r2p4",
+      "at": "2026-12-08T09:16:10+00:00"
+    },
+    {
+      "change": "CR-100000001",
+      "url": "https://code.example.com/reviews/CR-100000001/revisions/2",
+      "revision": 2,
+      "ref": "r2p3",
+      "at": "2026-12-08T09:16:05+00:00"
+    },
+    {
+      "change": "CR-100000003",
+      "url": "",
+      "revision": 1,
+      "ref": "r1p1",
+      "at": "2026-12-06T14:20:00+00:00"
+    },
+    {
+      "change": "CR-100000004",
+      "url": "https://code.example.com/reviews/CR-100000004/revisions/1",
+      "revision": 1,
+      "ref": "r1p1",
+      "at": "2026-12-05T10:00:00+00:00"
+    }
+  ]
+}

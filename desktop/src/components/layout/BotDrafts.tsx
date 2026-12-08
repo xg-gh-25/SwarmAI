@@ -22,6 +22,10 @@
  *   again (Reload, after such a refusal) shows the files as they are now and keeps what
  *   they typed; Discard puts the draft's own values back. A draft with problems lists
  *   them and offers no Enable.
+ *   A review draft (design 2026-12-08-bots-review §3.9) also shows what it reviews and the
+ *   method it runs by (BotsReview.ReviewScope), and under its policy what publishing itself
+ *   means when the policy being edited has `publish_review: auto`; a reply draft's form is
+ *   unchanged.
  *
  * @exports BotTemplatesPane, BotDraftPage, SandboxNote
  */
@@ -36,6 +40,7 @@ import { parseApiError } from '../../services/api';
 import { botsService, type BotCard, type MeasureSandbox } from '../../services/bots';
 import type { DispatchPrompt } from './overlayRegistry';
 import { botsLoadError, type T } from './botsText';
+import { PublishAutoNote, ReviewScope, isReviewDraft, publishesItself } from './BotsReview';
 
 const muted = 'text-[var(--color-text-muted)]';
 const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto';
@@ -221,6 +226,8 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
     edited = null;
   }
   const act = edited?.act ?? {};
+  // a review Bot that publishes itself: said from the policy Enable sends, not the proposal
+  const publishAuto = publishesItself(act);
   const changedFromProposal = policyText.trim() !== storedPolicy.trim();
   const editedForm = changedFromProposal || goal.trim() !== said.trim();
 
@@ -272,6 +279,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
           <span className="font-mono text-small pt-1">{t('ui.BotDrafts.definitionFile')}</span>
           <pre className={pre} data-testid="bot-draft-definition">{view.definition}</pre>
         </section>
+        {isReviewDraft(view) && <ReviewScope view={view} t={t} />}
         <section className="flex flex-col gap-2" data-testid="bot-draft-policy">
           <SectionLabel>{t('ui.BotsOverlay.policy')}</SectionLabel>
           <table className="text-small">
@@ -283,10 +291,14 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
             </tbody>
           </table>
           {edited === null && <span className="text-small text-[var(--color-status-error)]" data-testid="bot-draft-policy-invalid">{t('ui.BotsOverlay.policyNotJson')}</span>}
-          {view.loosened.length > 0 && (
+          {(view.loosened.length > 0 || publishAuto) && (
             <div className="flex flex-col gap-1 rounded-lg p-2" style={{ background: 'color-mix(in srgb, var(--color-status-warning) 10%, transparent)' }}>
-              <span className="text-small font-semibold">{changedFromProposal ? t('ui.BotDrafts.looserProposed') : t('ui.BotDrafts.looser')}</span>
+              {/* the proposal's lines (the backend's); a publish_review: auto only typed here is
+                  looser than the strictest all the same */}
+              <span className="text-small font-semibold">{changedFromProposal && view.loosened.length > 0
+                ? t('ui.BotDrafts.looserProposed') : t('ui.BotDrafts.looser')}</span>
               {view.loosened.map((l) => <span key={l} className="font-mono text-small" data-testid="bot-draft-loosened">{l}</span>)}
+              {publishAuto && <PublishAutoNote t={t} />}
             </div>
           )}
           <textarea className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 font-mono text-small" rows={8}

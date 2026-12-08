@@ -257,6 +257,14 @@ export const overlayQuery = {
     queryFn: async () => (await bots()).detail(id),
     staleTime: OVERLAY_STALE_MS,
   }),
+  /** The comments a review Bot published in the person's name (design 2026-12-08-bots-review
+   *  §3.5, §8): under 'bots', so a pause or a policy change reads them again; keyed by the
+   *  Bot's last wake too, so a wake seen on its page (which may have published) reads them again. */
+  botPublishedComments: (id: string, lastWake?: string | null) => ({
+    queryKey: ['overlay', 'bots', 'published-comments', id, lastWake ?? null] as const,
+    queryFn: async () => (await bots()).publishedComments(id),
+    staleTime: OVERLAY_STALE_MS,
+  }),
   /** The templates a Bot can be added from, and a draft's enable form (design
    *  2026-12-01-bots-entry §4, §4A.3): read fresh on every open (a file of the draft may
    *  change while it waits). */

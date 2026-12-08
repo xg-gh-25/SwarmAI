@@ -5,7 +5,8 @@
  * checked, what waits for the person and its headline measure), one Bot's page (definition, goal, policy, acceptance, the SOP and scripts
  * as they are now with their hashes, status, its ledger summary, open loops, its watch
  * list, its weekly report, and the reply classes it may send itself with their evidence
- * and its automatic replies) and every Brain's visibility mark. Changes (policy, goal,
+ * and its automatic replies), a review Bot's published comments, and every Brain's
+ * visibility mark. Changes (policy, goal,
  * the watch list, accept with the hashes shown, declining a proposed SOP, adding or
  * removing an input, closing what the Bot asked, an open loop or something it keeps track of,
  * approving or demoting a reply class, pause/resume, a Brain's visibility) are the person's:
@@ -100,13 +101,41 @@ export interface WakeAction {
   result: string;
 }
 
+/** A review Bot's row for one change it reviewed in a wake (design
+ *  docs/design/2026-12-08-bots-review.md §8): the change and its link, the revision, the
+ *  Bot's view (the model's, said as such), how many findings, and whether its comments were
+ *  published or only drafted (``reason``: why not published). */
+export interface ReviewRow {
+  kind: 'review';
+  change: string;
+  url: string;
+  revision: number;
+  view: string;
+  findings: number;
+  published: boolean;
+  reason: string;
+}
+
+/** A wake's action row that is a review row, not an action verdict. */
+export const isReviewRow = (a: WakeAction | ReviewRow): a is ReviewRow => (a as ReviewRow).kind === 'review';
+
+/** A comment a review Bot published in the person's name (GET /bots/{id}/published-comments). */
+export interface PublishedComment {
+  change: string;
+  url: string;
+  revision: number;
+  ref: string;
+  at: string;
+}
+
 export interface WakeRecord {
   wake: string;
   at: string;
   trigger?: { kind: string; value: string };
   outcome: 'quiet' | 'done' | 'failed';
   reason?: string;
-  actions?: WakeAction[];
+  /** a review Bot's wake also carries one review row per change it reviewed */
+  actions?: Array<WakeAction | ReviewRow>;
   threads?: Array<{ thread: string; input: string; external: boolean }>;
   measures?: Record<string, number | null>;
   /** where the wake ran: "local", or the machine its Host pulled it from */
@@ -210,6 +239,11 @@ export interface DraftView {
   goal_check?: { ok: boolean; reason: string | null } | null;
   /** whether the measure scripts run sandboxed here (null: not known) */
   measure_sandbox?: MeasureSandbox | null;
+  /** a review Bot (design 2026-12-08-bots-review §3.6, §8): the method file bot.yaml names,
+   *  its text and hash (null: none); a copy of the text is kept when it is enabled */
+  method?: { name: string; text: string; sha: string } | null;
+  /** a review Bot: the packages or repos it reviews, recorded when it is enabled */
+  review_scope?: string[];
 }
 
 /** The Inputs view (backend core/bots/input_sources.input_map): per input kind the Bots
@@ -408,6 +442,11 @@ export const botsService = {
   async demoteClass(id: string, classId: string, why: DemoteWhy, send?: string): Promise<void> {
     await api.post(`/bots/${enc(id)}/reply-classes/${enc(classId)}/demote`,
       send ? { why, send } : { why });
+  },
+  /** The comments a review Bot published in the person's name, newest first, last 30 days. */
+  async publishedComments(id: string): Promise<PublishedComment[]> {
+    const data = (await api.get<{ comments?: PublishedComment[] }>(`/bots/${enc(id)}/published-comments`)).data;
+    return Array.isArray(data?.comments) ? data.comments : [];
   },
   async brainVisibility(): Promise<Record<string, Visibility>> {
     const data = (await api.get<{ brains?: Record<string, Visibility> }>('/bots/brain-visibility')).data;

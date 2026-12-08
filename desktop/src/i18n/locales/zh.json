@@ -6366,6 +6366,35 @@
       "buildInChatBusy": "现在没有聊天能接收（都在忙或有未发的草稿），稍后再试。",
       "buildInChatPrompt": "帮我创建一个 Bot。先问我它负责什么结果，再按现有输入和动作一步步帮我定义。"
     },
+    "BotsReview": {
+      "scope": "审查范围",
+      "scopeHint": "只审这些包和仓库。以后 Brain 里新加的，你接受之前不审。",
+      "scopeNone": "还没有：它什么都不审。",
+      "method": "审查方法：",
+      "methodShow": "展开方法全文",
+      "methodCopy": "启用时存下这份正文的副本：之后按副本审，直到你接受新版本。",
+      "methodNone": "没有方法文件：只按 SOP 审。",
+      "publishAutoMeans": "publish_review: auto：写完评论立刻以你的名义发布，你不会先看到。要停，就暂停这个 Bot。",
+      "reviewed_one": "审了 {{count}} 个变更",
+      "reviewed_other": "审了 {{count}} 个变更",
+      "change": "{{change}} · 第 {{revision}} 版",
+      "openChange": "打开 {{url}}",
+      "view": "Bot 的看法：{{view}}",
+      "view_looksGood": "没问题",
+      "view_hasBlocking": "有阻塞问题",
+      "view_comments": "有意见",
+      "findings_one": "{{count}} 条发现",
+      "findings_other": "{{count}} 条发现",
+      "noFindings": "没有发现",
+      "published": "已发布",
+      "drafted": "只写了草稿：{{reason}}",
+      "draftedNoReason": "只写了草稿",
+      "publishedTitle": "以你的名义发布的评论",
+      "publishedHint": "最近 30 天它发布的每条评论。要停，就暂停这个 Bot。",
+      "publishedNone": "最近 30 天没有发布过。",
+      "publishedUnreadable": "现在读不到它发布过的评论。",
+      "openFailed": "打不开浏览器。地址：{{url}}"
+    },
     "BotsOverlay": {
       "empty": "还没有 Bot。Bot 放在工作区的 Bots/<id>/bot.yaml：在聊天里和 Swarm 一起起草一个。",
       "state_idle": "在工作",
@@ -6524,7 +6553,8 @@
       "trackedClose": "关掉",
       "trackedDue": "{{date}} 到期",
       "sandboxOn": "指标脚本在这台机器上的沙箱里运行：不联网，只能读这个 Bot 的文件夹。",
-      "sandboxOff": "这台机器上指标脚本不在沙箱里运行：{{why}}。接受前请逐个读脚本。"
+      "sandboxOff": "这台机器上指标脚本不在沙箱里运行：{{why}}。接受前请逐个读脚本。",
+      "input_code_review": "代码评审（以你的身份读）"
     }
   },
   "sessionRuns": {

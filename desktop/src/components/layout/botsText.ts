@@ -6,7 +6,11 @@
  * backend's English words for a code it does not know, so a newer backend never shows a
  * blank.
  *
- * @exports placeLabel, statusReason, unmetWords, botsLoadError, KNOWN_STATUS_CODES
+ * A review Bot's view of a change (`view` of a review row, design 2026-12-08-bots-review §3.2)
+ * is said the same way: by its code, else as the backend sent it.
+ *
+ * @exports placeLabel, statusReason, unmetWords, botsLoadError, reviewViewWords, KNOWN_STATUS_CODES,
+ *   REVIEW_INPUT
  */
 import { isApiError } from '../../services/api';
 import type { BotCard } from '../../services/bots';
@@ -80,4 +84,16 @@ export function botsLoadError(e: unknown, what: 'list' | 'bot' | 'draft' | 'temp
   const thing = t(`ui.BotsOverlay.loadWhat_${what}`);
   if (isApiError(e) && e.statusCode < 500) return t('ui.BotsOverlay.loadRejected', { what: thing, status: e.statusCode });
   return t('ui.BotsOverlay.loadUnavailable', { what: thing });
+}
+
+/** The input a review Bot reads (backend core/bots/inputs.INPUT_KINDS "code_review"). */
+export const REVIEW_INPUT = 'code_review';
+
+/** The views a review session may give (design 2026-12-08-bots-review §3.2). */
+const KNOWN_VIEWS: Record<string, string> = { 'looks-good': 'looksGood', 'has-blocking': 'hasBlocking', comments: 'comments' };
+
+/** A review Bot's view of a change in words: by its code, else as the backend sent it. */
+export function reviewViewWords(view: string, t: T): string {
+  const key = KNOWN_VIEWS[view];
+  return key ? t(`ui.BotsReview.view_${key}`) : view;
 }

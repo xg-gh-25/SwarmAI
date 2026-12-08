@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bots 审查 mockup：启用表单 · 醒来记录里的审查行 · 已发布的评论</title>
+<!--
+  Mock for docs/design/2026-12-08-bots-review.md §3.9 (R4), against the API shapes in §8.
+  Static: no script. The three panels are the three places a review Bot differs from a reply
+  Bot on the Bots page; everything else on its pages is the reply Bot's, unchanged.
+
+  Each panel answers one decision (s_frontend-design data/design-judgment.md):
+    A. 启用表单 — "Do I let it review these packages, by this method, and publish on its own?"
+       The one thing that stands out is the loosened publish_review: auto line and what it
+       means. The method is collapsed (its name and sha identify it; the text is one click).
+    B. 最近醒来 — "Which changes did it review, and which still need me in the review system?"
+       One line per wake as today; under a wake that reviewed, one row per change. The change
+       link is the only accent; a draft row keeps body colour and says why it was not
+       published; a published row is muted (nothing left to do).
+    C. 设置 › 以你的名义发布的评论 — "Is what it publishes in my name all right, or do I pause
+       it?" Beside Pause; shown only for a review Bot that publishes (or has published).
+  No boxes around rows, no per-row badges, no counts repeated over lists.
+-->
+<style>
+:root{--bg:#f6f4f0;--sheet:#fffdf9;--chrome:#f1ede6;--card:#ffffff;--border:#e4ddd2;--text:#2b2620;--muted:#7a7066;--faint:#b0a69a;
+--accent:#b9770e;--accent-bg:#f6ead3;--warn:#b9770e;--warn-bg:#fbf1de;--err:#b4382e;--ok:#3d7a4a;--sel:#efe7da;--link:#2f6db5}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif}
+.page{max-width:1240px;margin:16px auto;padding:0 16px;display:flex;flex-direction:column;gap:28px}
+h2{font-size:15px;margin:0 0 4px}
+.why{color:var(--muted);font-size:12px;margin:0 0 10px;max-width:860px}
+.sheet{background:var(--sheet);border:1px solid var(--border);border-radius:18px;overflow:hidden;display:flex;min-height:420px}
+nav{width:224px;border-right:1px solid var(--border);padding:8px;flex-shrink:0}
+.bot{padding:7px 10px;border-radius:8px}
+.bot .n{font-weight:600}
+.bot .s{font-size:11px;color:var(--muted)}
+.bot.on{background:var(--sel)}
+.kids{margin:2px 0 6px 10px;border-left:1px solid var(--border);padding-left:6px}
+.kid{padding:4px 8px;border-radius:6px;color:var(--muted)}
+.kid.on{background:var(--accent-bg);color:var(--accent);font-weight:600}
+main{flex:1;padding:20px 24px;min-width:0}
+.col{max-width:760px;display:flex;flex-direction:column;gap:28px}
+.label{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);display:flex;gap:8px}
+.label .r{margin-left:auto;text-transform:none;letter-spacing:0;font-weight:400}
+.zone{display:flex;flex-direction:column;gap:8px}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+.mono{font:12px ui-monospace,SFMono-Regular,monospace}
+.draftbadge{color:var(--warn);font-size:11px}
+pre{margin:0;font:12px ui-monospace,monospace;white-space:pre-wrap;border:1px solid var(--border);border-radius:6px;padding:8px;max-height:200px;overflow:auto}
+textarea{font:inherit;border:1px solid var(--border);border-radius:6px;padding:8px;background:var(--card);width:100%}
+ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+details summary{cursor:pointer;color:var(--muted);font-size:12px}
+details[open] summary{margin-bottom:6px}
+table{border-collapse:collapse;font-size:12px}
+td{padding:1px 16px 1px 0}
+.loose{background:var(--warn-bg);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:2px}
+.loose b{font-size:12px}
+.loose .means{font-size:12px;color:var(--text)}
+.btn{font:inherit;font-weight:600;border:0;border-radius:8px;padding:6px 14px;background:var(--accent);color:var(--sheet)}
+.btn.ghost{background:none;color:var(--muted);font-weight:400;border:1px solid var(--border);padding:3px 10px}
+.wake{display:flex;gap:12px;align-items:baseline}
+.wake .at{width:128px;flex-shrink:0;color:var(--muted);font-size:12px}
+.dot{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.dot::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted)}
+.reviews{margin:2px 0 6px 140px;display:flex;flex-direction:column;gap:2px;font-size:12px}
+.rv{display:flex;flex-wrap:wrap;column-gap:12px;align-items:baseline}
+.rv a{color:var(--link);text-decoration:none;width:170px;flex-shrink:0}
+.rv a:hover{text-decoration:underline}
+.rv .view{width:150px;flex-shrink:0;color:var(--muted)}
+.rv .n{width:64px;flex-shrink:0;color:var(--muted);font-variant-numeric:tabular-nums}
+.rv .state{min-width:0}  /* a draft's reason wraps under the row when narrow, never cut */
+.rv .state.done{color:var(--muted)}
+.pub{display:flex;gap:12px;align-items:baseline;font-size:12px}
+.pub .at{width:128px;flex-shrink:0;color:var(--muted)}
+.pub a{color:var(--link);text-decoration:none;width:170px;flex-shrink:0}
+.pub .ref{color:var(--faint)}
+.pause{display:flex;align-items:center;gap:12px}
+.pause span{flex:1}
+</style>
+</head>
+<body>
+<div class="page">
+
+<!-- ───────────── A. 启用表单 ───────────── -->
+<section>
+  <h2>A · 审查 Bot 的启用表单（草稿）</h2>
+  <p class="why">和 reply Bot 的启用表单同一页，多一段“审查范围”：包列表在前（它审什么），方法只露名字和 sha，正文收起。
+  policy 里 <code>publish_review: auto</code> 在“比最严默认放宽”的块里，下面一句话说清后果。这是页上唯一的强调。</p>
+  <div class="sheet">
+    <nav>
+      <div class="bot"><div class="n">Inbox</div><div class="s">在工作</div></div>
+      <div class="bot on"><div class="n">CR 审查</div><div class="draftbadge">草稿 · 待你启用</div></div>
+      <div class="bot"><div class="n">＋ 添加 Bot</div></div>
+    </nav>
+    <main><div class="col">
+      <div class="zone">
+        <div style="font-size:18px;font-weight:600">CR 审查</div>
+        <div class="small"><span class="draftbadge">草稿</span> 你启用之前什么都不会跑。它会做的事都在下面。</div>
+      </div>
+      <div class="zone">
+        <div class="label">目标</div>
+        <textarea rows="2">我要审的变更，不会没人看就合进去。</textarea>
+      </div>
+      <div class="zone">
+        <div class="label">运行</div>
+        <span class="small">看：代码评审（以你的身份读）</span>
+        <span class="small muted">触发：代码评审 ↯</span>
+        <span class="small mono">bot.yaml</span>
+        <pre>name: CR 审查
+inputs: [code_review]
+method: s_code-review/references/bot-mode.md</pre>
+      </div>
+      <div class="zone">
+        <div class="label">审查范围</div>
+        <span class="small muted">只审这些包和仓库。以后 Brain 里新加的，你接受之前不审。</span>
+        <ul class="small mono"><li>PkgA</li><li>PkgB-Service</li><li>alice/tools</li></ul>
+        <span class="small">审查方法：<span class="mono">s_code-review/references/bot-mode.md</span> <span class="muted mono">· sha 3f2a9c1e07b4</span></span>
+        <details><summary>展开方法全文</summary><pre># Bot mode
+Review dimensions: correctness, security, tests.
+Confidence 1–10. Output one REVIEW block.</pre></details>
+        <span class="small muted">启用时存下这份正文的副本：之后按副本运行，直到你接受新版本。</span>
+      </div>
+      <div class="zone">
+        <div class="label">Policy</div>
+        <table>
+          <tr><td class="mono">draft_review</td><td>直接做</td></tr>
+          <tr><td class="mono">publish_review</td><td>直接做</td></tr>
+          <tr><td class="mono">create_todo</td><td>直接做</td></tr>
+          <tr><td class="mono">notify_self</td><td>直接做</td></tr>
+        </table>
+        <div class="loose">
+          <b>比最严默认放宽的地方：</b>
+          <span class="mono">act.draft_review: auto</span>
+          <span class="mono">act.publish_review: auto</span>
+          <span class="means">写完评论立刻以你的名义发布，你不会先看到。要停，就暂停这个 Bot。</span>
+        </div>
+        <textarea rows="4" class="mono">{ "act": { "draft_review": "auto", "publish_review": "auto", … } }</textarea>
+      </div>
+      <div class="zone">
+        <div class="label">SOP 和指标脚本</div>
+        <pre># SOP
+Review each change against the package's standards.</pre>
+      </div>
+      <div><button class="btn">启用</button></div>
+    </div></main>
+  </div>
+</section>
+
+<!-- ───────────── B. 醒来记录里的审查行 ───────────── -->
+<section>
+  <h2>B · 工作 › 最近醒来：审查行</h2>
+  <p class="why">醒来那一行和今天一样（时间 · 结果 · 一句总结），总结改成“审了 N 个变更”。下面每个变更一行：
+  变更链接（唯一的强调色）· Bot 的看法 · 发现数 · 已发布（灰）或只写了草稿和原因（正文色：你要去评审系统里发）。</p>
+  <div class="sheet">
+    <nav>
+      <div class="bot"><div class="n">Inbox</div><div class="s">在工作</div></div>
+      <div class="bot on"><div class="n">CR 审查</div><div class="s">在工作</div></div>
+      <div class="kids"><div class="kid on">工作</div><div class="kid">周报</div><div class="kid">设置</div></div>
+    </nav>
+    <main><div class="col">
+      <div class="zone">
+        <div class="label">最近醒来 <span class="r">3 次安静醒来</span></div>
+        <ul>
+          <li>
+            <div class="wake"><span class="at">2026-12-08 09:15</span><span class="dot">完成</span><span>审了 2 个变更</span></div>
+            <div class="reviews">
+              <div class="rv"><a href="#">CR-100000001 · 第 2 版</a><span class="view">Bot 的看法：有阻塞问题</span><span class="n">3 条发现</span><span class="state done">已发布</span></div>
+              <div class="rv"><a href="#">CR-100000007 · 第 1 版</a><span class="view">Bot 的看法：没问题</span><span class="n">没有发现</span><span class="state">只写了草稿：这个版本上有一条不是 Bot 写的草稿</span></div>
+            </div>
+          </li>
+          <li>
+            <div class="wake"><span class="at">2026-12-08 08:40</span><span class="dot">完成</span><span>审了 1 个变更</span></div>
+            <div class="reviews">
+              <div class="rv"><a href="#">alice/tools#42 · 第 3 版</a><span class="view">Bot 的看法：有意见</span><span class="n">1 条发现</span><span class="state">只写了草稿：发布是你的</span></div>
+            </div>
+          </li>
+          <li><div class="wake"><span class="at">2026-12-07 17:02</span><span class="dot" style="color:var(--err)">失败</span><span>拉取失败：登录过期</span></div></li>
+        </ul>
+      </div>
+    </div></main>
+  </div>
+</section>
+
+<!-- ───────────── C. 已发布的评论 ───────────── -->
+<section>
+  <h2>C · 设置 › 以你的名义发布的评论</h2>
+  <p class="why">紧挨着暂停：看过它以你的名义发了什么，要停就在这里暂停。每行：时间 · 变更链接 · 评论 ref（淡）。
+  新的在前，最近 30 天。<code>publish_review: person</code> 且从没发过时整段不出现。</p>
+  <div class="sheet">
+    <nav>
+      <div class="bot"><div class="n">Inbox</div><div class="s">在工作</div></div>
+      <div class="bot on"><div class="n">CR 审查</div><div class="s">在工作</div></div>
+      <div class="kids"><div class="kid">工作</div><div class="kid">周报</div><div class="kid on">设置</div></div>
+    </nav>
+    <main><div class="col">
+      <div class="zone">
+        <div class="label">目标</div>
+        <div style="border-left:2px solid var(--accent);padding-left:10px">我要审的变更，不会没人看就合进去。</div>
+      </div>
+      <div class="pause"><span>在工作，上次醒来 2026-12-08 09:15</span><button class="btn ghost">暂停</button></div>
+      <div class="zone">
+        <div class="label">以你的名义发布的评论</div>
+        <span class="small muted">最近 30 天它发布的每条评论。要停，就暂停这个 Bot。</span>
+        <ul>
+          <li class="pub"><span class="at">2026-12-08 09:16</span><a href="#">CR-100000001 · 第 2 版</a><span class="ref mono">r2p3</span></li>
+          <li class="pub"><span class="at">2026-12-08 09:16</span><a href="#">CR-100000001 · 第 2 版</a><span class="ref mono">r2p4</span></li>
+          <li class="pub"><span class="at">2026-12-06 14:20</span><a href="#">CR-100000003 · 第 1 版</a><span class="ref mono">r1p1</span></li>
+        </ul>
+      </div>
+      <div class="zone">
+        <div class="label">运行 · Policy · 关注 · SOP</div>
+        <span class="small muted">（同 reply Bot，不变）</span>
+      </div>
+    </div></main>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

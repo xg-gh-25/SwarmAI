@@ -60,6 +60,10 @@
  * SOP), declining a proposed SOP, adding and removing an input, approving or demoting a
  * reply class. Nothing here writes the ledger: the Bot's executor is its only writer.
  *
+ * A review Bot (design 2026-12-08-bots-review §3.9, BotsReview): each wake that reviewed says
+ * how many changes and lists them under it (ReviewRows); 设置 lists, beside Pause, the comments
+ * it published in the person's name (PublishedComments). A reply Bot's page is unchanged.
+ *
  * Data: overlayQuery.botsList / botDetail (TanStack Query, local state only), read again
  * every few seconds while a home check runs (`home_checking`).
  *
@@ -81,10 +85,12 @@ import { OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
 import { SectionLabel, StatusBadge, Hint, tableHeadClass, type Tone } from '../overlay';
 import { parseApiError } from '../../services/api';
-import { botsService, type BotCard, type BotDetail, type BotHeadline, type WakeRecord, type WeeklyRow } from '../../services/bots';
+import { botsService, isReviewRow, type BotCard, type BotDetail, type BotHeadline, type WakeAction, type WakeRecord,
+  type WeeklyRow } from '../../services/bots';
 import { BotOpenLoops } from './BotOpenLoops';
 import { BotReplyClasses } from './BotReplyClasses';
 import { botsLoadError, placeLabel, statusReason, unmetWords, type T } from './botsText';
+import { PublishedComments, ReviewRows, isReviewBot } from './BotsReview';
 
 export { placeLabel };
 
@@ -281,12 +287,17 @@ export function resolvePage(page: BotPageKey | undefined, isInbox: boolean, wait
 
 const splitNames = (text: string) => text.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
 
+/** A wake in one line: how many changes it reviewed (a review Bot's rows), then what its
+ *  actions came to; a failed wake, or one that did nothing, says its reason. */
 function wakeSummary(w: WakeRecord, t: T): string {
-  const acts = w.actions ?? [];
+  const all = w.actions ?? [];
+  const reviewed = all.filter(isReviewRow).length;
+  const acts = all.filter((a): a is WakeAction => !isReviewRow(a));
   if (w.outcome === 'failed') return w.reason ?? '';
-  if (!acts.length) return w.reason ?? '';
+  if (!acts.length && !reviewed) return w.reason ?? '';
   const n = (v: string) => acts.filter((a) => a.verdict === v).length;
-  return [n('allow') && t('ui.BotsOverlay.actionsDone', { count: n('allow') }),
+  return [reviewed && t('ui.BotsReview.reviewed', { count: reviewed }),
+          n('allow') && t('ui.BotsOverlay.actionsDone', { count: n('allow') }),
           n('hold') && t('ui.BotsOverlay.actionsHeld', { count: n('hold') }),
           n('refuse') && t('ui.BotsOverlay.actionsRefused', { count: n('refuse') })]
     .filter(Boolean).join(' · ');
@@ -414,13 +425,26 @@ function BotPage({ bot, page, onPage }: {
         <ul className="flex flex-col gap-1.5">
           {busyWakes.map((w) => {
             const where = wakeWhere(w, t);
-            return (
-              <li key={w.wake} className="flex items-baseline gap-3 text-body" data-testid={`bot-wake-${w.wake}`}>
+            const line = (
+              <>
                 <span className={`text-small tabular-nums w-32 shrink-0 ${muted}`}>{fmtTs(w.at)}</span>
                 <StatusBadge tone={w.outcome === 'failed' ? 'error' : 'neutral'}>{t(`ui.BotsOverlay.outcome_${w.outcome}`)}</StatusBadge>
                 <span className="min-w-0 truncate">{wakeSummary(w, t)}</span>
                 {where && <span className={`text-small min-w-0 truncate ${muted}`} data-testid={`bot-wake-where-${w.wake}`}>{where}</span>}
-              </li>
+              </>
+            );
+            const reviews = (w.actions ?? []).filter(isReviewRow);
+            // a wake that reviewed: its line, then one row per change it reviewed
+            if (reviews.length) {
+              return (
+                <li key={w.wake} className="flex flex-col gap-1" data-testid={`bot-wake-${w.wake}`}>
+                  <div className="flex items-baseline gap-3 text-body">{line}</div>
+                  <ReviewRows wake={w.wake} rows={reviews} t={t} />
+                </li>
+              );
+            }
+            return (
+              <li key={w.wake} className="flex items-baseline gap-3 text-body" data-testid={`bot-wake-${w.wake}`}>{line}</li>
             );
           })}
         </ul>
@@ -625,6 +649,8 @@ function BotPage({ bot, page, onPage }: {
               </button>
             </div>
           )}
+          {/* what it published in the person's name, beside Pause: what stops it */}
+          {isReviewBot(bot) && <PublishedComments bot={bot} t={t} />}
           {bot.status === 'changed' && (
             <section className="flex flex-col gap-2 rounded-lg p-3" data-testid="bot-records-changed"
               style={{ background: 'color-mix(in srgb, var(--color-status-error) 8%, transparent)' }}>

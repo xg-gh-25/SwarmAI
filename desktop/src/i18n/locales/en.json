@@ -6366,6 +6366,35 @@
       "buildInChatBusy": "No chat can take it now (each one is busy or has a draft). Try again in a moment.",
       "buildInChatPrompt": "Help me create a Bot. First ask me what outcome it answers for, then define it with me step by step from the existing inputs and actions."
     },
+    "BotsReview": {
+      "scope": "What it reviews",
+      "scopeHint": "Only these packages and repos. One added to a Brain later is reviewed only after you accept it.",
+      "scopeNone": "None yet: it reviews nothing.",
+      "method": "Method:",
+      "methodShow": "Show the method",
+      "methodCopy": "Enabling keeps a copy of this text: the Bot reviews by the copy until you accept a newer one.",
+      "methodNone": "No method file: it reviews by its SOP alone.",
+      "publishAutoMeans": "publish_review: auto: it publishes its review comments in your name as soon as it writes them; you do not see them first. To stop it, pause the Bot.",
+      "reviewed_one": "{{count}} change reviewed",
+      "reviewed_other": "{{count}} changes reviewed",
+      "change": "{{change}} · rev {{revision}}",
+      "openChange": "Open {{url}}",
+      "view": "Bot's view: {{view}}",
+      "view_looksGood": "looks good",
+      "view_hasBlocking": "has blocking issues",
+      "view_comments": "has comments",
+      "findings_one": "{{count}} finding",
+      "findings_other": "{{count}} findings",
+      "noFindings": "no findings",
+      "published": "Published",
+      "drafted": "Draft only: {{reason}}",
+      "draftedNoReason": "Draft only",
+      "publishedTitle": "Published in your name",
+      "publishedHint": "Every comment it published in the last 30 days. To stop it publishing, pause the Bot.",
+      "publishedNone": "Nothing published in the last 30 days.",
+      "publishedUnreadable": "The comments it published cannot be read right now.",
+      "openFailed": "Could not open the browser. The address: {{url}}"
+    },
     "BotsOverlay": {
       "empty": "No Bots yet. A Bot lives in Bots/<id>/bot.yaml in your workspace: draft one with Swarm in a chat.",
       "state_idle": "Working",
@@ -6524,7 +6553,8 @@
       "trackedClose": "Close",
       "trackedDue": "due {{date}}",
       "sandboxOn": "Measure scripts run in the product's sandbox here: no network, reads of this Bot's folder only.",
-      "sandboxOff": "Measure scripts are not sandboxed here: {{why}}. Read each script before you accept it."
+      "sandboxOff": "Measure scripts are not sandboxed here: {{why}}. Read each script before you accept it.",
+      "input_code_review": "Code reviews (read as you)"
     }
   },
   "sessionRuns": {
