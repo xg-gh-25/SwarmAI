@@ -60,7 +60,9 @@ def _clean(monkeypatch):
     monkeypatch.setattr(inputs, "_REVIEW_SOURCES", {})
     monkeypatch.setattr(inputs, "_HEALTH", {})
     monkeypatch.setattr(triggers, "_polled", {})
-    monkeypatch.delitem(inputs._ADAPTERS, "code_review", raising=False)
+    # a copy, restored after the test: delitem of an absent key records no undo, so the
+    # code_review adapter a test registers would stay for every later test module
+    monkeypatch.setattr(inputs, "_ADAPTERS", {k: a for k, a in inputs._ADAPTERS.items() if k != "code_review"})
 
 
 # ── the fakes ────────────────────────────────────────────────────────────────
