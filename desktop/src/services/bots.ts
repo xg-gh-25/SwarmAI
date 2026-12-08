@@ -252,6 +252,9 @@ export interface DraftView {
   method?: { name: string; text: string; sha: string } | null;
   /** the packages or repositories a review Bot would review (its policy's Brains bind them) */
   review_scope?: string[];
+  /** every Brain's mark (no mark: owner-only); the form lists the owner-only ones the
+   *  policy being edited reads, to let the Bot use them for people inside the organisation */
+  brain_visibility?: Record<string, Visibility>;
 }
 
 /** The Inputs view (backend core/bots/input_sources.input_map): per input kind the Bots
@@ -270,6 +273,9 @@ export interface WeeklyReport {
   threads: number;
   actions: Record<string, { allow: number; hold: number; refuse: number }>;
   drafts: number;
+  /** a review Bot's reviews (report.reviews): revisions reviewed to the end, comments
+   *  published on them, drafts left on the change for the person to publish */
+  reviews?: { reviewed: number; published: number; kept: number };
   messages: number;
   digests: number;
   measures: Record<string, { first: number; last: number; n: number }>;
@@ -427,6 +433,8 @@ export const botsService = {
     definition_sha: string;
     /** a review Bot: the sha of the method text the form showed (required by the backend) */
     method_sha?: string;
+    /** Brains the policy reads that the person ticked: marked internal-ok before it enables */
+    brain_visibility?: Record<string, 'internal-ok'>;
   }): Promise<void> {
     await api.post(`/bots/${enc(id)}/enable`, body);
   },

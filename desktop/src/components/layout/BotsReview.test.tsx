@@ -189,6 +189,16 @@ describe('a review Bot page', () => {
     expect(failed.textContent).toContain('fetch failed: the login expired');
   });
 
+  it('counts its reviews on their own line in the week\'s report', async () => {
+    svc.list.mockResolvedValue([reviewCard]);
+    svc.detail.mockResolvedValue({ ...PAGE, report: { ...PAGE.report!, reviews: { reviewed: 2, published: 4, kept: 3 } } });
+    svc.publishedComments.mockResolvedValue(COMMENTS);
+    renderBots();
+    fireEvent.click(await screen.findByTestId('bots-page-report'));
+    const line = await screen.findByTestId('bot-report-reviews');
+    expect(line.textContent).toBe('Reviews this week — changes reviewed: 2, comments published: 4, drafts kept for you: 3.');
+  });
+
   it('says when a change link cannot be opened, with its address', async () => {
     svc.list.mockResolvedValue([reviewCard]);
     svc.detail.mockResolvedValue(PAGE);

@@ -8,6 +8,11 @@
 - ``threads``: the distinct threads the Bot read;
 - ``actions``: how many of each action ran (verdict ``allow``), were prepared for the
   person (``hold``) or refused, and ``drafts``: the drafts it prepared;
+- ``reviews``: a review Bot's reviews (design docs/design/2026-12-08-bots-review.md §8: a
+  wake's ``{"kind": "review", ...}`` rows, which have no ``action`` verdict and so are not
+  in ``actions``): ``reviewed`` the revisions of changes reviewed to the end (``outcome:
+  done``), ``published`` the comments published on them, ``kept`` the drafts written and
+  left on the change for the person to publish;
 - ``messages``: its messages to the person that were delivered, and ``digests`` among them;
 - ``measures``: each measure's first and last reading in the window, and how many;
 - ``rows``: the weekly table (design docs/design/2026-12-01-bot-weekly-report.md), one row
@@ -84,6 +89,7 @@ def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
     threads: set[str] = set()
     actions: dict[str, dict[str, int]] = {}
     drafts = messages = digests = 0
+    reviews = {"reviewed": 0, "published": 0, "kept": 0}
     measures: dict[str, dict] = {}
     for w in wakes:
         if w.get("outcome") in outcomes:
@@ -91,6 +97,9 @@ def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
         threads.update(str(t.get("thread")) for t in w.get("threads") or [] if isinstance(t, dict))
         for a in w.get("actions") or []:
             if not isinstance(a, dict):
+                continue
+            if a.get("kind") == "review":
+                _count_review(reviews, a)
                 continue
             row = actions.setdefault(str(a.get("action")), {"allow": 0, "hold": 0, "refuse": 0})
             if a.get("verdict") in row:
@@ -108,9 +117,22 @@ def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
             m["last"] = value
             m["n"] += 1
     return {"days": DAYS, "since": since, "wakes": outcomes, "threads": len(threads),
-            "actions": actions, "drafts": drafts, "messages": messages, "digests": digests,
+            "actions": actions, "drafts": drafts, "reviews": reviews,
+            "messages": messages, "digests": digests,
             "measures": measures, "rows": rows(records, tuple(definition_measures)),
             "history": history(records, bot_id)}
+
+
+def _count_review(reviews: dict[str, int], row: dict) -> None:
+    """Add one wake's review row (``core.bots.review._row``) to *reviews* (module
+    docstring): its ``refs`` are the drafts it wrote (the review-level comment included),
+    published as a whole or left as drafts."""
+    if row.get("outcome") != "done":
+        return
+    reviews["reviewed"] += 1
+    refs = _num(row.get("refs"))
+    n = int(refs) if refs is not None and refs > 0 else 0
+    reviews["published" if row.get("published") else "kept"] += n
 
 
 def _snapshot(value: Any) -> Optional[dict]:

@@ -602,6 +602,12 @@ function BotPage({ bot, page, onPage }: {
             {report.wakes.failed > 0 && ` ${t('ui.BotsOverlay.reportFailed', { count: report.wakes.failed })}`}
           </p>
         )}
+        {/* a review Bot's reviews, on their own line (backend report.reviews) */}
+        {report && !sent && report.reviews && (isReviewBot(bot) || report.reviews.reviewed > 0) && (
+          <p className={`text-small ${muted}`} data-testid="bot-report-reviews">
+            {t('ui.BotsOverlay.reportReviews', report.reviews)}
+          </p>
+        )}
       </section>
       </div>
       </div>

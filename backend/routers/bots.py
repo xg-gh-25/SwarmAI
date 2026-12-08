@@ -36,7 +36,9 @@ never accepted: any input kind whose source is ready, the checks the seed makes,
 the page's ``offers``; the SOP stays as accepted), ``DELETE /{id}/inputs/{kind}`` (never the
 Inbox Bot's ``inbox``), ``POST /{id}/proposals/{proposal}/decline`` (the person declines
 an SOP the Bot proposed: it is marked declined and its escalation closed),
-``PUT /brain-visibility/{brain}``, and the permission
+``PUT /brain-visibility/{brain}`` (and ``POST /{id}/enable``'s ``brain_visibility``: the
+Brains its policy reads that the person ticked on the form, set ``internal-ok`` before it
+enables), and the permission
 ladder's two (design §6.3, §20, B5): ``POST /{id}/reply-classes/approve`` (the person approves a
 reply-class proposal: the only way a class becomes one the Bot sends itself) and
 ``POST /{id}/reply-classes/{class}/demote`` (the person recalled or edited an automatic
@@ -866,12 +868,18 @@ class EnableIn(BaseModel):
     #: the hash of the review method's text the form showed (``drafts.draft_view``'s
     #: ``method.sha``): required for a draft that names a method
     method_sha: Optional[str] = Field(None, max_length=64)
+    #: Brains the policy reads that the person lets the Bot use for people inside the
+    #: organisation, ticked on the form (``drafts.enable``): set before it enables
+    brain_visibility: dict[str, Literal["internal-ok"]] = Field(default_factory=dict, max_length=200)
 
 
 @router.post("/{bot_id}/enable")
 async def enable_route(bot_id: str, body: EnableIn, request: Request) -> dict:
     """The person enables a draft (``drafts.enable``): policy, goal and acceptance in one
-    go, each recorded with its hash; any step failing leaves it a draft."""
+    go, each recorded with its hash; any step failing leaves it a draft. The Brains the
+    form ticked (``brain_visibility``) are marked ``internal-ok`` first, only Brains the
+    policy reads (another is refused): apart from Brain Hub's ``PUT /brain-visibility``,
+    the one route that sets a mark."""
     _the_person(request, "enabling a Bot")
     await _nav(_bot_or_404, bot_id)
     from core.bots import drafts
@@ -879,7 +887,8 @@ async def enable_route(bot_id: str, body: EnableIn, request: Request) -> dict:
         ws = _workspace()
         return await _nav(lambda: drafts.enable(
             ws, bot_id, body.policy, body.goal, body.sop_sha, body.scripts, body.goal_from,
-            definition_sha=body.definition_sha, method_sha=body.method_sha))
+            definition_sha=body.definition_sha, method_sha=body.method_sha,
+            brain_visibility=dict(body.brain_visibility)))
     except drafts.DraftError as exc:
         raise HTTPException(status_code=422, detail={"code": "not_enabled", "message": str(exc)})
 

@@ -27,7 +27,20 @@ order. Each thread:
    the change itself or one of its own packages (``package_links`` of the source); each
    text has a length bound; a mention or a reference to another repository's issue is
    broken (``_quiet``), so a comment notifies nobody; a comment the credential redactor
-   (``channels.egress_redactor``) would change is dropped. A finding of confidence 7 or
+   (``channels.egress_redactor``) would change is dropped. A ticket the change's title
+   names was fetched for the review (``tickets/<id>.md``), and the change's author picks
+   those ids, so a ticket may be one only the person can read: a finding that repeats a
+   run of ``QUOTE_WORDS`` (8) or more consecutive words of any fetched ticket's text is
+   dropped, and so is every sentence of the summary that holds part of such a run
+   (``TicketQuotes``: words compared case-folded and whitespace-normalised, on both sides
+   with link targets, tags and URLs left out, HTML entities decoded, NFKC applied and
+   invisible characters and the punctuation at a word's edges ignored; a summary is
+   checked again after each removal); each drop's reason, naming the ticket, is in the
+   review record's ``dropped``. Words are what whitespace separates, so text written
+   without spaces between words (Chinese, Japanese) is rarely matched. This stops a
+   review that repeats a ticket; one told to
+   paraphrase it, or to spread it over findings a few words at a time, is not stopped by
+   any text check. A finding of confidence 7 or
    more becomes a comment, 5 or 6 only a line of the person's message and its text in the
    record, 4 or less is dropped. The Bot's view goes only into the review-level comment,
    marked as the Bot's.
@@ -58,8 +71,8 @@ and merged changes (``fixed_share_open`` / ``fixed_share_merged``, from the sour
 Public: ``REVIEW_PREAMBLE``, ``ReviewFailed``, ``ReviewOutcome``, ``change_key``,
 ``cursor``, ``reviewable``, ``parse_review``, ``strip_links``, ``review_threads``,
 ``review_dir``, ``measures``, ``input_measures``, ``published_comments``, ``kept_comments``,
-``signature``,
-``COMMENT_MIN``, ``TELL_MIN``.
+``signature``, ``TicketQuotes``,
+``COMMENT_MIN``, ``TELL_MIN``, ``QUOTE_WORDS``.
 """
 from __future__ import annotations
 
@@ -94,6 +107,11 @@ SOURCE_CHARS = 300
 SUMMARY_CHARS = 2000
 DESCRIPTION_CHARS = 6000
 NAME_CHARS = 80
+#: a finding (or a summary sentence) repeating this many consecutive words of a fetched
+#: ticket is dropped (module docstring, 4.)
+QUOTE_WORDS = 8
+#: where ``fetch`` writes the tickets the change's title names (design §8)
+TICKETS_DIR = "tickets"
 SEVERITIES = ("blocking", "non-blocking", "suggestion", "nitpick")
 VIEWS = ("looks-good", "has-blocking", "comments")
 _VIEW_WORDS = {"looks-good": "looks good", "has-blocking": "has blocking issues",
@@ -255,7 +273,126 @@ def _description(folder: Path) -> str:
     return str(text)[:DESCRIPTION_CHARS] if isinstance(text, str) else ""
 
 
+def _tickets(folder: Path) -> dict[str, str]:
+    """``{ticket id: text}`` of every plain file under ``tickets/`` the input wrote (links
+    never followed). Raises ReviewFailed when one cannot be read: a ticket that cannot be
+    read cannot be checked against, and the review is not posted unchecked."""
+    root = folder / TICKETS_DIR
+    if root.is_symlink() or not root.is_dir():
+        return {}
+    out: dict[str, str] = {}
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames.sort()
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                text = path.read_bytes().decode("utf-8", errors="replace")
+            except OSError:
+                raise ReviewFailed("a fetched ticket could not be read") from None
+            key = path.relative_to(root).as_posix()
+            out[key[:-3] if key.endswith(".md") else key] = text
+    return out
+
+
 # ── the REVIEW block and its checks ──────────────────────────────────────────
+
+_WORD_EDGE = re.compile(r"^[\W_]+|[\W_]+$")
+#: a ticket's name, as the sources write it (``ABC-12``, ``issue-12``); another name is
+#: recorded as "a ticket"
+_TICKET_ID = re.compile(r"[A-Za-z]+-\d+")
+#: what a reader never sees as words: a link's target, an autolink, an HTML tag, a bare URL
+#: (each blanked to spaces, so offsets stay)
+_UNSEEN = re.compile(r"\]\([^)\n]*\)|<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]*>|</?[A-Za-z][^>\n]*>"
+                     r"|(?:\b[A-Za-z][A-Za-z0-9+.-]{1,31}://|\bwww\.)\S+")
+#: characters that show nothing (format, combining and enclosing marks)
+_INVISIBLE = frozenset(("Cf", "Mn", "Me"))
+#: a sentence: up to an end mark followed by a space or the end (``config.py`` and ``1.2``
+#: are inside one), and a closing quote or bracket; else the rest of its line. One end mark
+#: per step in the repeated part: ``[.!?]+`` there backtracks exponentially on a dot run
+_SENTENCE = re.compile(r"(?:[^.!?。！？\n]|[.!?](?![\s\"'”’)\]]|$))*"
+                       r"(?:[.!?]+[\"'”’)\]]*(?=\s|$)|[。！？]+[\"'”’)\]]*)[ \t]*|[^\n]+|\n+")
+
+
+def _tokens(text: str, blank: bool = True) -> list[tuple[str, int]]:
+    """*text*'s words with the offset of the whitespace-separated token each comes from:
+    link targets, tags and URLs left out (``_UNSEEN``) when *blank*, each token's HTML entities
+    decoded, NFKC-normalised, case-folded, without invisible characters, split again on
+    whitespace (an entity may be a space), without the punctuation at its edges."""
+    import html
+    import unicodedata
+    text = str(text or "")
+    shown = _UNSEEN.sub(lambda m: " " * len(m.group(0)), text) if blank else text
+    out = []
+    for m in re.finditer(r"\S+", shown):
+        token = unicodedata.normalize("NFKC", html.unescape(m.group(0))).casefold()
+        token = "".join(ch for ch in token if unicodedata.category(ch) not in _INVISIBLE)
+        for w in token.split():
+            w = _WORD_EDGE.sub("", w)
+            if w:
+                out.append((w, m.start()))
+    return out
+
+
+def _words(text: str, blank: bool = True) -> list[str]:
+    return [w for w, _ in _tokens(text, blank)]
+
+
+class TicketQuotes:
+    """Every run of ``QUOTE_WORDS`` consecutive words of the fetched tickets (module
+    docstring, 4.; words as ``_tokens`` makes them, on both sides), and the check of a
+    text against them. Each text is read twice, with what looks like a link target, a tag
+    or a URL left out and with it kept: what a renderer shows of it depends on where it
+    stands (in a code span a tag shows whole), so a run in either reading counts."""
+
+    def __init__(self, tickets: Optional[dict[str, str]] = None) -> None:
+        self._runs: dict[tuple[str, ...], str] = {}
+        for key, text in sorted((tickets or {}).items()):
+            name = key if _TICKET_ID.fullmatch(key) else "a ticket"
+            for blank in (True, False):
+                words = _words(text, blank)
+                for i in range(len(words) - QUOTE_WORDS + 1):
+                    self._runs.setdefault(tuple(words[i:i + QUOTE_WORDS]), name)
+
+    def __bool__(self) -> bool:
+        return bool(self._runs)
+
+    def _hits(self, words: list[str]) -> list[tuple[int, str]]:
+        if not self._runs:
+            return []
+        return [(i, self._runs[run]) for i in range(len(words) - QUOTE_WORDS + 1)
+                if (run := tuple(words[i:i + QUOTE_WORDS])) in self._runs]
+
+    def quoted(self, text: str) -> Optional[str]:
+        """The ticket *text* quotes ``QUOTE_WORDS`` words of, or None."""
+        hits = self._hits(_words(text)) or self._hits(_words(text, False))
+        return hits[0][1] if hits else None
+
+    def without_quotes(self, text: str) -> tuple[str, list[str]]:
+        """*text* without each sentence holding a word of a quoted run (a run across two
+        sentences takes both), and the ticket of each sentence taken out; checked again
+        after each removal, until nothing quotes (taking a sentence out can join the
+        ones around it into a run)."""
+        import bisect
+        taken: list[str] = []
+        text = text or ""
+        while True:
+            spans = [m.start() for m in _SENTENCE.finditer(text)]
+            pieces = _SENTENCE.findall(text)
+            out: dict[int, str] = {}
+            for blank in (True, False):
+                tokens = _tokens(text, blank)
+                owner = [bisect.bisect_right(spans, at) - 1 for _, at in tokens]
+                for i, name in self._hits([w for w, _ in tokens]):
+                    for n in owner[i:i + QUOTE_WORDS]:
+                        out.setdefault(n, name)
+            if not out:
+                return text, taken
+            taken += [out[n] for n in sorted(out)]
+            kept = "".join(p for n, p in enumerate(pieces) if n not in out)
+            text = re.sub(r"\n{3,}", "\n\n", kept).strip()
+
 
 _IMAGE = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)|!\[[^\]\n]*\]\[[^\]\n]*\]")
 _LINK = re.compile(r"\[([^\]\n]*)\]\(\s*<?([^)\s>]*)>?(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")
@@ -394,10 +531,11 @@ def _int(value: Any) -> Optional[int]:
 
 
 def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
-                 bot_name: str) -> ReviewOutcome:
-    """The checked last REVIEW block of *text* (module docstring, 4.). Raises
-    ReviewFailed when there is none, it is not one JSON object, or it names another
-    change or revision."""
+                 bot_name: str, tickets: Optional[dict[str, str]] = None) -> ReviewOutcome:
+    """The checked last REVIEW block of *text* (module docstring, 4.). *tickets*: the
+    text of each ticket fetched for the review (``_tickets``), which no comment may
+    quote. Raises ReviewFailed when there is none, it is not one JSON object, or it
+    names another change or revision."""
     found = list(_REVIEW_LINE.finditer(text or ""))
     if not found:
         raise ReviewFailed("the review ended without a REVIEW block")
@@ -415,6 +553,7 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
     view = block.get("view") if block.get("view") in VIEWS else "comments"
     files = {str(f) for f in (thread.facts or {}).get("files") or []}
     sign = signature(bot_name)
+    quotes = TicketQuotes(tickets)
     dropped: dict[str, int] = {}
 
     def drop(why: str) -> None:
@@ -455,6 +594,10 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
             continue
         composed = (f"**[{severity}] {title}**\n\n" if title else f"**[{severity}]**\n\n") + text_ \
             + (f"\n\nSource: `{source}`" if source else "") + f"\n\n{sign}"
+        ticket = quotes.quoted(composed)
+        if ticket is not None:
+            drop(f"quotes ticket {ticket}")
+            continue
         if _redacts(composed):
             drop("looks like a credential")
             continue
@@ -470,6 +613,10 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
     if len(raw) > MAX_FINDINGS:
         dropped["over the limit"] = len(raw) - MAX_FINDINGS
     summary = _clean(block.get("summary"), prefixes, SUMMARY_CHARS)
+    if summary and quotes:
+        summary, taken = quotes.without_quotes(summary)
+        for ticket in taken:
+            drop(f"summary sentence quotes ticket {ticket}")
     if summary and _redacts(summary):
         summary, dropped["summary looked like a credential"] = "", 1
     return ReviewOutcome(view=view, summary=summary, comments=comments, told=told,
@@ -659,6 +806,7 @@ async def _final(ctx, thread: BotThread, **fields: Any) -> dict:
 
 async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: str,
                earlier: list[dict], visibility, catalog: dict) -> dict:
+    from core import executors
     from core.bots.policy import ALLOW, HOLD, INTERNAL_OK, decide
     facts = ctx.decision_facts()
     prior = next((r for r in reversed(earlier) if r.get("refs")), None)
@@ -691,8 +839,12 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
             run, context, files = await _session(ctx=ctx, thread=thread, adapter=adapter, goal=goal,
                                                  accepted=accepted, visibility=visibility,
                                                  catalog=catalog, folder=folder)
-            outcome = parse_review(run.text, thread, prefixes=[p for p in prefixes if p],
-                                   bot_name=ctx.definition.name)
+            # the tickets read before the folder goes: no comment may quote one (§3.3)
+            tickets = await executors.run_in("bots", _tickets, folder)
+            # off the event loop: its checks are plain CPU work over model-written text
+            outcome = await executors.run_in("bots", lambda: parse_review(
+                run.text, thread, prefixes=[p for p in prefixes if p],
+                bot_name=ctx.definition.name, tickets=tickets))
         except ReviewFailed as exc:
             await _final(ctx, thread, outcome="failed", reason=exc.why[:300], files=files,
                          context=context, first_seen=first_seen)

@@ -14,6 +14,8 @@
  *   - a chat draft (§8 test 14) offers its goal only when it checked against the person's
  *     message, says so, and sends it as `goal_from: 'chat'` (edited: 'typed'); one that did
  *     not check starts empty with the reason, and sends what the person typed.
+ *   - the owner-only Brains the policy being edited reads are listed, each with an unticked
+ *     box (none: no list); Enable sends only the ticked ones still read, as internal-ok.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
@@ -94,6 +96,46 @@ describe('adding a Bot from a template', () => {
 
 describe('enabling a draft', () => {
   const draftCard = card({ id: 'meeting-prep', name: 'Meeting prep', status: 'not_started', draft: true });
+
+  it('lists only the owner-only Brains its policy reads, unticked, and sends the ticked ones', async () => {
+    const reads = { ...POLICY, read: { brains: ['Alpha', 'Beta'], personal: [] } };
+    bots.list.mockResolvedValue([draftCard]);
+    bots.draft.mockResolvedValue({ ...VIEW, proposed_policy: reads as unknown as DraftView['proposed_policy'],
+      brain_visibility: { Alpha: 'owner-only', Beta: 'internal-ok', Gamma: 'owner-only', Delta: 'owner-only' } });
+    bots.enable.mockResolvedValue(undefined);
+    renderBots();
+    const page = await screen.findByTestId('bot-draft-meeting-prep');
+    // Beta is marked for the organisation already; Gamma and Delta are not read
+    const list = within(page).getByTestId('bot-draft-brains');
+    expect(within(list).getAllByRole('checkbox')).toHaveLength(1);
+    const alpha = within(list).getByTestId('bot-draft-brain-let-Alpha') as HTMLInputElement;
+    expect(alpha.checked).toBe(false);
+    expect(within(list).getByTestId('bot-draft-brain-Alpha').textContent)
+      .toContain('let this Bot use it for people inside your organisation');
+    // the list follows the policy being edited: every Brain, then none
+    const editor = within(page).getByTestId('bot-draft-policy-input');
+    fireEvent.change(editor, { target: { value: JSON.stringify({ ...reads, read: { brains: 'all', personal: [] } }) } });
+    expect(within(page).getAllByRole('checkbox').map((c) => c.getAttribute('data-testid')))
+      .toEqual(['bot-draft-brain-let-Alpha', 'bot-draft-brain-let-Delta', 'bot-draft-brain-let-Gamma']);
+    fireEvent.change(editor, { target: { value: JSON.stringify(POLICY) } });
+    expect(within(page).queryByTestId('bot-draft-brains')).toBeNull();
+    // unticked: Enable sends no marks
+    fireEvent.change(editor, { target: { value: JSON.stringify(reads) } });
+    fireEvent.change(within(page).getByTestId('bot-draft-goal'), { target: { value: 'I walk into every meeting prepared.' } });
+    fireEvent.click(within(page).getByTestId('bot-draft-enable'));
+    await waitFor(() => expect(bots.enable).toHaveBeenCalledTimes(1));
+    expect(bots.enable.mock.calls[0][1]).not.toHaveProperty('brain_visibility');
+    // ticked: Enable sends it as internal-ok
+    fireEvent.click(within(page).getByTestId('bot-draft-brain-let-Alpha'));
+    fireEvent.click(within(page).getByTestId('bot-draft-enable'));
+    await waitFor(() => expect(bots.enable).toHaveBeenCalledTimes(2));
+    expect(bots.enable.mock.calls[1][1]).toMatchObject({ policy: reads, brain_visibility: { Alpha: 'internal-ok' } });
+    // a ticked Brain the edited policy no longer reads is not sent
+    fireEvent.change(editor, { target: { value: JSON.stringify(POLICY) } });
+    fireEvent.click(within(page).getByTestId('bot-draft-enable'));
+    await waitFor(() => expect(bots.enable).toHaveBeenCalledTimes(3));
+    expect(bots.enable.mock.calls[2][1]).not.toHaveProperty('brain_visibility');
+  });
 
   it('shows everything, marks what is looser than the strictest, and sends what was shown', async () => {
     bots.list.mockResolvedValue([draftCard]);
