@@ -795,6 +795,9 @@ Hive/
 # A pipeline run's copy of its Feature Map replay evidence (screenshots, traces):
 # replay output, never content. The run's feature-checks.json (the results) stays.
 Projects/*/.artifacts/runs/*/artifacts/feature-checks/
+# What a review Bot fetched for one review (a change's files, its diff): deleted when the
+# review ends, never content (core/bots/review).
+Bots/*/.review/
 
 # ── Secrets + isolated corrupt stores — never commit ──
 # secrets.json holds API keys (0o600, see AppConfigManager). A store that could
@@ -894,6 +897,8 @@ _PROJECTION_UNTRACK_MARKER = ".swarm_projections_untracked"
 # matches no file and still exits 0) and ``:(glob)``, so that ``*`` stops at ``/`` as it
 # does in the ignore rule: both name the same files, and nothing untracked is re-added.
 FEATURE_CHECKS_IGNORE_RULE = "Projects/*/.artifacts/runs/*/artifacts/feature-checks/"
+#: what a review Bot fetches for one review lives here until the review ends (core/bots/review)
+BOT_REVIEW_IGNORE_RULE = "Bots/*/.review/"
 _FEATURE_CHECKS_PATHSPEC = ":(glob)Projects/*/.artifacts/runs/*/artifacts/feature-checks/**"
 # Written once the index holds no file under that pathspec.
 _FEATURE_CHECKS_UNTRACK_MARKER = ".swarm_feature_checks_untracked"
@@ -2240,7 +2245,8 @@ class SwarmWorkspaceManager:
                      ".swarm_ai_instr_untracked", "CLAUDE.md", "AGENTS.md",
                      "secrets.json", "*.corrupt-*", ".context/.eval-canary-daily.json",
                      ".claude/skills/", ".claude/experts/", _PROJECTION_UNTRACK_MARKER,
-                     "Hive/", FEATURE_CHECKS_IGNORE_RULE, _FEATURE_CHECKS_UNTRACK_MARKER]
+                     "Hive/", FEATURE_CHECKS_IGNORE_RULE, _FEATURE_CHECKS_UNTRACK_MARKER,
+                     BOT_REVIEW_IGNORE_RULE]
                     + _PRIVACY_GITIGNORE_RULES
                 ):
                     if entry not in existing_rules:

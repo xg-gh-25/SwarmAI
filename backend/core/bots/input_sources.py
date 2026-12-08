@@ -2,7 +2,7 @@
 docs/design/2026-12-01-bots-entry.md §3): the Bots page's Inputs view.
 
 Two layers kept apart: an **input kind** is what a Bot reads (``inputs.INPUT_KINDS``:
-``inbox``, ``calendar``); a **source** is what the person connected (an ``inbox_sources``
+``inbox``, ``calendar``, ``code_review``); a **source** is what the person connected (an ``inbox_sources``
 row: Slack, mail, GitHub, a feed). Every source feeds the ``inbox`` input; the person's
 Outlook mail source (``calendar.outlook_mail_row``, the one the calendar is read through)
 also feeds ``calendar``. A Bot uses a kind exactly when a wake reads it: its definition
@@ -27,12 +27,15 @@ def input_map(rows: Iterable[dict], in_use: dict[str, Iterable[str]]) -> dict:
     """``{"kinds": {kind: [bot ids]}, "sources": [{id, serves, bots}]}`` for the source
     *rows* and, per Bot, the inputs a wake reads (*in_use*: bot id -> kinds; the router
     gives the definition's inputs that the acceptance lists, as ``runner.wake`` reads)."""
-    from core.bots.inputs import INPUT_KINDS
+    from core.bots.inputs import INPUT_KINDS, adapter_for
     from core.inbox.sources.calendar import outlook_mail_row
     rows = list(rows)
     used = {bot: set(kinds) for bot, kinds in in_use.items()}
-    kinds = {k: sorted(b for b, ks in used.items() if k in ks)
-             for k in [*_ORDER, *sorted(INPUT_KINDS - set(_ORDER))]}
+    # an input served by no Inbox source (``code_review``: its review sources) is listed
+    # once this machine has its adapter or a Bot uses it
+    more = sorted(k for k in INPUT_KINDS - set(_ORDER)
+                  if adapter_for(k) is not None or any(k in ks for ks in used.values()))
+    kinds = {k: sorted(b for b, ks in used.items() if k in ks) for k in [*_ORDER, *more]}
     outlook = outlook_mail_row(rows)
     sources = []
     for row in rows:

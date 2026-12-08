@@ -110,6 +110,8 @@ describe('a review draft enable form', () => {
     await waitFor(() => expect(svc.enable).toHaveBeenCalledWith('cr-review', {
       policy: DRAFT.proposed_policy, goal: 'No change merges unread.', sop_sha: 'sop-review-sha', scripts: {},
       goal_from: 'typed', definition_sha: 'def-review-sha',
+      // the method is enabled only as the text the form showed (its sha goes back)
+      method_sha: DRAFT.method?.sha,
     }));
   });
 
@@ -185,6 +187,16 @@ describe('a review Bot page', () => {
     const failed = within(page).getByTestId('bot-wake-w-r0');
     expect(within(failed).queryByTestId('bot-wake-reviews-w-r0')).toBeNull();
     expect(failed.textContent).toContain('fetch failed: the login expired');
+  });
+
+  it('counts its reviews on their own line in the week\'s report', async () => {
+    svc.list.mockResolvedValue([reviewCard]);
+    svc.detail.mockResolvedValue({ ...PAGE, report: { ...PAGE.report!, reviews: { reviewed: 2, published: 4, kept: 3 } } });
+    svc.publishedComments.mockResolvedValue(COMMENTS);
+    renderBots();
+    fireEvent.click(await screen.findByTestId('bots-page-report'));
+    const line = await screen.findByTestId('bot-report-reviews');
+    expect(line.textContent).toBe('Reviews this week — changes reviewed: 2, comments published: 4, drafts kept for you: 3.');
   });
 
   it('says when a change link cannot be opened, with its address', async () => {

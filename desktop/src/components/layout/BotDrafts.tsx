@@ -26,8 +26,13 @@
  *   method it runs by (BotsReview.ReviewScope), and under its policy what publishing itself
  *   means when the policy being edited has `publish_review: auto`; a reply draft's form is
  *   unchanged.
+ *   Under the policy, each Brain the policy being edited reads that is marked owner-only
+ *   (`ownerOnlyBrains`, from the view's `brain_visibility`) has a box to let the Bot use
+ *   it for people inside the organisation, unticked; Enable sends the ticked ones
+ *   (`brain_visibility: {brain: 'internal-ok'}`), which the backend marks before it enables
+ *   (only Brains that policy reads). Brain Hub keeps its own control.
  *
- * @exports BotTemplatesPane, BotDraftPage, SandboxNote
+ * @exports BotTemplatesPane, BotDraftPage, SandboxNote, ownerOnlyBrains
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -37,7 +42,7 @@ import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import { OverlayError, OverlayLoading } from './OverlayState';
 import { SectionLabel, StatusBadge, Hint } from '../overlay';
 import { parseApiError } from '../../services/api';
-import { botsService, type BotCard, type MeasureSandbox } from '../../services/bots';
+import { botsService, type BotCard, type MeasureSandbox, type Visibility } from '../../services/bots';
 import type { DispatchPrompt } from './overlayRegistry';
 import { botsLoadError, type T } from './botsText';
 import { PublishAutoNote, ReviewScope, isReviewDraft, publishesItself } from './BotsReview';
@@ -48,6 +53,16 @@ const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[
 function errorText(e: unknown): string {
   const axiosLike = (e as { isAxiosError?: boolean })?.isAxiosError;
   return axiosLike ? parseApiError(e as AxiosError).message : String((e as Error)?.message ?? e);
+}
+
+/** The Brains *policy* reads (`read.brains`: a list, or 'all' for every Brain) that *marks*
+ *  says are owner-only, sorted. A policy that is not an object reads none. */
+export function ownerOnlyBrains(policy: unknown, marks: Record<string, Visibility> | undefined | null): string[] {
+  const reads = (policy as { read?: { brains?: unknown } } | null)?.read?.brains;
+  return Object.entries(marks ?? {})
+    .filter(([b, mark]) => mark === 'owner-only' && (reads === 'all' || (Array.isArray(reads) && reads.includes(b))))
+    .map(([b]) => b)
+    .sort();
 }
 
 /** Whether measure scripts run sandboxed here, beside the scripts a form accepts (backend
@@ -161,6 +176,9 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
   const [policyText, setPolicyText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // the owner-only Brains the person ticked to let the Bot use for people inside the
+  // organisation (none by default); only those the policy Enable sends reads are sent
+  const [letUse, setLetUse] = useState<Record<string, boolean>>({});
   const view = q.data;
   const storedPolicy = view?.proposed_policy ? JSON.stringify(view.proposed_policy, null, 2) : '';
   // a chat draft's goal is offered only when it checked against the person's message;
@@ -176,7 +194,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
     setGoal(said);
     setStartedFor(bot.id);
   }, [view, bot.id, startedFor, storedPolicy, said]);
-  const discard = () => { setPolicyText(storedPolicy); setGoal(said); setError(null); };
+  const discard = () => { setPolicyText(storedPolicy); setGoal(said); setLetUse({}); setError(null); };
   const [reloading, setReloading] = useState(false);
   const reload = async () => {
     setReloading(true);
@@ -204,11 +222,16 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
       } catch {
         throw new Error(t('ui.BotsOverlay.policyNotJson'));
       }
+      const ticked = ownerOnlyBrains(policy, view.brain_visibility).filter((b) => letUse[b]);
       await botsService.enable(bot.id, {
         policy, goal, sop_sha: view.sop.sha ?? '',
         scripts: Object.fromEntries(view.scripts.map((s) => [s.measure, s.sha ?? ''])),
         goal_from: said && goal.trim() === said.trim() ? 'chat' : 'typed',
         definition_sha: view.definition_sha ?? '',
+        // a review Bot's method is enabled only as the text this form shows
+        ...(view.method ? { method_sha: view.method.sha } : {}),
+        ...(ticked.length > 0
+          ? { brain_visibility: Object.fromEntries(ticked.map((b) => [b, 'internal-ok' as const])) } : {}),
       });
       await invalidateOverlay(qc, 'bots');
     } catch (e) {
@@ -229,7 +252,8 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
   // a review Bot that publishes itself: said from the policy Enable sends, not the proposal
   const publishAuto = publishesItself(act);
   const changedFromProposal = policyText.trim() !== storedPolicy.trim();
-  const editedForm = changedFromProposal || goal.trim() !== said.trim();
+  const ownerOnly = ownerOnlyBrains(edited, view.brain_visibility);
+  const editedForm = changedFromProposal || goal.trim() !== said.trim() || ownerOnly.some((b) => letUse[b]);
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5" data-testid={`bot-draft-${bot.id}`}>
@@ -304,6 +328,21 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
           <textarea className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 font-mono text-small" rows={8}
             value={policyText} onChange={(e) => setPolicyText(e.target.value)} aria-label={t('ui.BotsOverlay.policy')} data-testid="bot-draft-policy-input" />
         </section>
+        {/* the owner-only Brains this policy reads: one decision each, unticked (none: nothing shown) */}
+        {ownerOnly.length > 0 && (
+          <section className="flex flex-col gap-2" data-testid="bot-draft-brains">
+            <SectionLabel>{t('ui.BotDrafts.brainsTitle')}</SectionLabel>
+            <Hint>{t('ui.BotDrafts.brainsHint')}</Hint>
+            {ownerOnly.map((b) => (
+              <label key={b} className="flex items-center gap-2 text-small" data-testid={`bot-draft-brain-${b}`}>
+                <input type="checkbox" checked={!!letUse[b]} disabled={busy} data-testid={`bot-draft-brain-let-${b}`}
+                  onChange={(e) => setLetUse((m) => ({ ...m, [b]: e.target.checked }))} />
+                <span className="font-mono">{b}</span>
+                <span className={muted}>{t('ui.BotDrafts.brainLetUse')}</span>
+              </label>
+            ))}
+          </section>
+        )}
         <section className="flex flex-col gap-2">
           <SectionLabel>{t('ui.BotsOverlay.sop')}</SectionLabel>
           <pre className={pre} data-testid="bot-draft-sop">{view.sop.text}</pre>

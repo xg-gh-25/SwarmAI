@@ -81,7 +81,9 @@ def test_hooks_no_longer_watch_it():
     from core import cognition, needs_human_review, runtime_hooks
     from hooks.context_health_hook import ContextHealthHook
 
-    assert "KNOWLEDGE.md" not in runtime_hooks._MEMORY_FILE_SUFFIXES
+    # runtime_hooks watches no memory file by name any more (an agent's write to a context
+    # file is staged for the person instead): nothing there can name KNOWLEDGE.md
+    assert not hasattr(runtime_hooks, "_MEMORY_FILE_SUFFIXES")
     assert "KNOWLEDGE.md" not in ContextHealthHook._CONTEXT_FILES
     assert "KNOWLEDGE.md" not in needs_human_review._KNOWLEDGE_BASENAMES
     assert "KNOWLEDGE.md" not in cognition.CONTEXT_FILES

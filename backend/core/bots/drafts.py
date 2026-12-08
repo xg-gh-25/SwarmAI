@@ -51,6 +51,16 @@ later enable still runs (``_held`` looks only at files that are not what their r
 Then ``draft.json`` goes: it is a Bot like any other. The form also shows whether this
 machine runs the measure scripts in the product's sandbox (``measure_sandbox``).
 
+The form lists each Brain the policy being enabled reads that is ``owner-only`` (the view's
+``brain_visibility``: every Brain's mark), each with a box to let the Bot use it for people
+inside the organisation; a review reads only ``internal-ok`` Brains (core.bots.review).
+``enable(..., brain_visibility={brain: "internal-ok"})`` sets the ticked ones through
+``store.set_brain_visibility`` right before the policy is written, after every check above
+passed, so a refused enable changes no mark; a Brain the policy does not read, or that does
+not exist, is refused before anything is written, and a failure after the marks were set
+puts each back as it was. This is the one other place a mark is set (Brain Hub's own
+control is the first), and only to ``internal-ok``.
+
 Public: ``DRAFT_FILE``, ``CHAT``, ``GOAL_FROM``, ``STRICTEST``, ``DraftError``,
 ``templates_root``, ``list_templates``, ``add_from_template``, ``make_chat_draft``,
 ``read_draft``, ``goal_check``, ``is_draft``, ``loosened``, ``draft_view``, ``enable``.
@@ -89,13 +99,14 @@ class DraftError(ValueError):
 
 
 def _strictest() -> dict:
-    from core.bots.policy import ACT_KEYS, ESCALATIONS
-    return {"read": {"brains": [], "personal": []}, "act": {a: "person" for a in ACT_KEYS},
+    from core.bots.policy import ESCALATIONS, STRICTEST_ACT
+    return {"read": {"brains": [], "personal": []}, "act": dict(STRICTEST_ACT),
             "escalate": list(ESCALATIONS)}
 
 
-#: the strictest policy: no Brain or personal fact read, every action the person's, both
-#: escalations; what a template proposes is compared with it (``loosened``)
+#: the strictest policy: no Brain or personal fact read, every action the person's but a
+#: review's unpublished drafts (``policy.STRICTEST_ACT``), both escalations; what a
+#: template proposes is compared with it (``loosened``)
 STRICTEST = _strictest()
 
 
@@ -105,7 +116,8 @@ def loosened(policy: dict) -> list[str]:
     <kind>``, ``escalate: without <kind>``, and ``auto_evidence: <n>`` when fewer unedited
     sends than the default make a reply class a proposal."""
     from core.bots.policy import AUTO_EVIDENCE
-    out = [f"act.{a}: auto" for a, mode in (policy.get("act") or {}).items() if mode == "auto"]
+    out = [f"act.{a}: auto" for a, mode in (policy.get("act") or {}).items()
+           if mode == "auto" and STRICTEST["act"].get(a) != "auto"]
     brains = (policy.get("read") or {}).get("brains")
     if brains == "all":
         out.append("read.brains: all")
@@ -538,7 +550,21 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
         except ValueError:
             proposed = None
     from core.bots.executor import measure_sandbox
+    from core.bots import method as review_method
+    from core.bots.inputs import CODE_REVIEW
+    method_view = None
+    if defn.method:
+        try:
+            method_view = review_method.read_method(defn.method)
+        except review_method.MethodError as exc:
+            problems.append(f"method: {exc}")
+    scope: list[str] = []
+    if CODE_REVIEW in defn.inputs and proposed is not None:
+        scope = review_method.review_scope(ws, parse_policy(proposed))
     return {"draft": draft, "problems": problems, "definition": definition,
+            # the review method's text and sha the form shows (accepted as this copy) and
+            # the packages or repositories it would review (design 2026-12-08-bots-review §8)
+            "method": method_view, "review_scope": scope,
             "definition_sha": definition_sha,
             # whether the measure scripts below run in the product's sandbox here; the form
             # says so when they do not (core.bots.sandbox)
@@ -547,8 +573,40 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
             "triggers": [{"kind": t.kind, "value": t.value} for t in defn.triggers],
             "sop": {"text": sop, "sha": sop_sha}, "scripts": scripts,
             "proposed_policy": proposed, "strictest": STRICTEST,
+            # every Brain's mark: the form lists the owner-only ones its policy reads
+            "brain_visibility": _visibility(ws),
             "loosened": loosened(proposed) if proposed else [],
             "goal_check": goal_check(draft)}
+
+
+def _visibility(workspace: Path) -> dict[str, str]:
+    """``{brain: "internal-ok" | "owner-only"}`` for every Brain (no row: owner-only)."""
+    from core.bots import store
+    from core.bots.research import brain_catalog
+    rows = store.all_visibility()
+    return {b: rows.get(b, store.OWNER_ONLY) for b in sorted(brain_catalog(workspace))}
+
+
+def _marks(workspace: Path, policy: Any, wanted: Optional[dict]) -> list[str]:
+    """The Brains *wanted* marks ``internal-ok`` (module docstring), each checked: one the
+    policy reads, that exists. Raises DraftError."""
+    from core.bots.policy import INTERNAL_OK, parse_policy
+    if not wanted:
+        return []
+    if not isinstance(wanted, dict):
+        raise DraftError("brain_visibility maps a Brain to internal-ok")
+    parsed = parse_policy(policy)
+    known = _visibility(workspace)
+    out = []
+    for brain, value in wanted.items():
+        if value != INTERNAL_OK:
+            raise DraftError("brain_visibility only lets a Brain be used inside your organisation (internal-ok)")
+        if brain not in known:
+            raise DraftError(f"there is no Brain {str(brain)[:80]}")
+        if not parsed.allows_brain(brain):
+            raise DraftError(f"the policy does not read Brain {brain}: its visibility is not changed here")
+        out.append(brain)
+    return sorted(out)
 
 
 def _snapshot(bot_id: str) -> dict[str, tuple[Optional[bytes], int]]:
@@ -570,6 +628,21 @@ def _snapshot(bot_id: str) -> dict[str, tuple[Optional[bytes], int]]:
             data = None
         out[kind] = (data, int(versions.get(kind) or 0))
     return out
+
+
+def _put_marks_back(workspace: Path, marked: dict[str, str]) -> list[str]:
+    """Each Brain's mark as it was before ``enable`` set it (no row was owner-only).
+    Called under ``record_hashes.WRITE_LOCK``. Returns the Brains whose mark could not be
+    put back (logged; ``enable`` says so to the person)."""
+    from core.bots import store
+    stuck = []
+    for brain, value in marked.items():
+        try:
+            store.set_brain_visibility(workspace, brain, value)
+        except Exception:  # noqa: BLE001 — the others still go back
+            logger.warning("bots: the visibility of Brain %s could not be put back after a failed enable", brain)
+            stuck.append(brain)
+    return stuck
 
 
 def _put_back(bot_id: str, before: dict[str, tuple[Optional[bytes], int]]) -> None:
@@ -610,7 +683,8 @@ def _put_back(bot_id: str, before: dict[str, tuple[Optional[bytes], int]]) -> No
 
 def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
            scripts: dict[str, str], goal_from: str = "typed", *,
-           definition_sha: Optional[str]) -> dict:
+           definition_sha: Optional[str], method_sha: Optional[str] = None,
+           brain_visibility: Optional[dict] = None) -> dict:
     """Enable draft *bot_id* (module docstring). Returns ``{"enabled": bot_id}``. Raises
     DraftError; then every record is as it was and the Bot is still a draft.
     *definition_sha*, *sop_sha*, *scripts*: the hashes of ``bot.yaml``, ``SOP.md`` and the
@@ -623,9 +697,13 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
     ``record_hashes.WRITE_LOCK`` throughout, so no other write of a protected record
     through the store interleaves; the acceptance is written last, after checking the SOP
     and scripts against what the form showed (``store.accept(expect=...)``), so the Bot is
-    enabled at that one write or not at all."""
+    enabled at that one write or not at all. A definition with a review method is enabled
+    only with *method_sha*, the sha of the method's text the form showed, and that text is
+    what is accepted (``store.accept`` reads it again and compares). *brain_visibility*:
+    ``{brain: "internal-ok"}`` for Brains the policy reads, set before the policy is
+    written (module docstring)."""
     from core.bots import record_hashes, store
-    from core.bots.policy import PolicyError, parse_policy
+    from core.bots.policy import INTERNAL_OK, PolicyError, parse_policy
     ws = Path(workspace)
     with record_hashes.WRITE_LOCK:
         if not is_draft(ws, bot_id):
@@ -657,6 +735,7 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
             parse_policy(policy)
         except PolicyError as exc:
             raise DraftError(f"policy: {exc}") from None
+        marks = _marks(ws, policy, brain_visibility)
         shown = {s["measure"]: s["sha"] for s in view["scripts"]}
         if sop_sha != view["sop"]["sha"]:
             raise DraftError(f"{SOP_FILE} changed after you opened the draft: open it again")
@@ -664,6 +743,10 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
             raise DraftError("a measure script changed after you opened the draft: open it again")
         if definition_sha != view["definition_sha"]:
             raise DraftError(f"{DEFINITION_FILE} changed after you opened the draft: open it again")
+        shown_method = (view.get("method") or {}).get("sha")
+        if shown_method is not None and method_sha != shown_method:
+            # a review method is accepted only as the text the form showed (never unseen)
+            raise DraftError("the review method is not the one you were shown: open the draft again")
         try:
             before = _snapshot(bot_id)
             held = _held(bot_id, before)
@@ -674,12 +757,23 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
             # them -- a stored policy's reply classes, say -- without the person seeing them
             raise DraftError(f"this draft has records the Bots page did not write "
                              f"({', '.join(held)}): it is not enabled")
+        marked: dict[str, str] = {}
         try:
+            for brain in marks:
+                marked[brain] = store.brain_visibility(brain)
+                store.set_brain_visibility(ws, brain, INTERNAL_OK)
             store.set_policy(bot_id, policy)
             store.set_goal(bot_id, goal, **goal_args)
-            store.accept(ws, bot_id, inputs=view["inputs"], expect=(sop_sha, shown))
+            store.accept(ws, bot_id, inputs=view["inputs"], expect=(sop_sha, shown),
+                         method_sha=shown_method)
         except BaseException as exc:
             _put_back(bot_id, before)
+            stuck = _put_marks_back(ws, marked)
+            if isinstance(exc, Exception) and stuck:
+                # the person ticked them, but they must know the enable left them so
+                raise DraftError(f"{exc}; and {', '.join(stuck)} could not be set back: it is "
+                                 "still used for people inside your organisation (change it "
+                                 "in Brain Hub)") from exc
             if isinstance(exc, DraftError):
                 raise
             if isinstance(exc, Exception):
