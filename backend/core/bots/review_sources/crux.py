@@ -1,0 +1,1251 @@
+"""The ``crux`` review source: changes waiting for the person's review in the internal
+code-review system, read and commented on through an MCP server (``builder-mcp`` by
+default, ``options["server_id"]``). Design: ``docs/design/2026-12-08-bots-review.md``
+§3.1, §3.7, §4, the §8 contract and the §9 / §9.1 tool shapes.
+
+**Calls.** Every MCP call goes through ``_invoke``, which checks it against a fixed list
+before it starts a server or sends anything (``CallRefused``):
+
+- ``CodeReviewReadActions`` with ``action`` ``get-cr-info`` or ``get-cr-comments``
+  (arguments ``action``, ``cr``, ``revision`` only). ``get-revisions-by-review`` is not
+  called: it carries no diff, files or tip commit (§9.1), and ``get-cr-info`` already gives
+  the latest revision, its state and its last update;
+- ``ReadInternalWebsites`` with one URL on the review host (``options["host"]``): the
+  person's reviewer queue page, a change's review page
+  (``/reviews/CR-<n>?include-all-comments=true&diffConfig=all``), or a blob of one of the
+  change's own packages at the reviewed revision's tip commit, and only while that change
+  is being fetched (``fetch``);
+- ``TaskeiGetTask`` with one argument whose value is a ticket id;
+- ``CRAddComment`` with ``publish: false``, and ``CodeReviewWriteActions create-comment``
+  with ``importance: 1`` (a blocking draft), only inside ``post_drafts`` and only on the
+  thread's own change and revision;
+- ``CodeReviewWriteActions publish-comments`` only inside ``publish_drafts``, after the
+  exact-refs check, on the thread's own change and revision.
+
+**Queue.** ``parse_queue`` reads the queue page's markdown table by column name (``ID``,
+``Revision``, ``Status``; every other column is ignored), checks that every row has the
+header's cell count and that the row count equals the page's ``cr_count``. A page it does
+not recognise raises ``QueueFormatError`` and never reads as "nothing new"; a page with
+no table is an empty queue only when its ``cr_count`` says 0.
+
+**Identity and host.** The person's alias names the queue page and tells their own drafts
+apart; the review host is where every page is read. None of the calls above says who the
+caller is or where the review system lives, so the person enters both once in the source
+options (``set_alias``, validated by one queue read) and they are read only from there
+(``options["alias"]``, ``options["host"]``), never from an environment variable or the OS
+user. The repository names no review host.
+
+**When a revision is pending** (§3.7): it is merged, or the change's ``lastUpdatedAt``
+is at least ``STABLE_S`` old and the previous queue read saw the same revision. The first
+run looks back ``FIRST_RUN_S`` (24 hours): for ``pending`` that floor is per Bot (24
+hours before its first wake, and never more than 24 hours back while its cursor is
+None); for ``poll`` it is 24 hours before this source's first read.
+``options["packages"]``, when given, keeps only changes touching one of those packages.
+The small poll state (the revision each change had at the last read, what ``poll``
+reported, each Bot's floor, the facts of each queued change) is kept in the app data dir
+(``state_dir``), never in the workspace.
+
+**The review page** (§9.1) is the one read that carries the diff, the tip commits and the
+comments. It is not pinned to a revision (no query is known to pin it), so its
+``revision`` must equal the revision being reviewed: otherwise ``RevisionMoved`` (a
+``SourceUnavailable``) is raised and nothing is written; ``pending`` skips such a change
+until the next read. Per package: changed files are ``packageDiffs[pkg][].filePath``
+(taken as the reviewed revision against the change's base), its diff text the entry's
+``diff``, its tip commit ``branches[0].branch.tip_commit`` of the snapshot entry whose
+``package_name`` is the package, its base commit that entry's ``base_commit``. A package
+with diffs and no tip commit raises (files are never read from a branch name). A file
+whose diff has a ``+++ /dev/null`` line before its first hunk is deleted and is not read;
+a changed file the tip commit does not have is not written either. The page's ``friendly_*`` HTML fields and its
+``approval_map`` are never read.
+
+**Blobs** are read as raw text, never parsed: a read starts with ``File: <url>``,
+``Lines: <n>``, ``Chars: <n>`` and a blank line, and exactly that header is stripped
+(``strip_blob_header``); a read without it, or whose content is not ``Chars`` long
+(characters, UTF-16 code units or UTF-8 bytes: the unit is not measured) or does not
+have ``Lines`` lines (either way of counting the last one), raises (a truncated file is
+never reviewed as whole). A blob is recognised only by its header at the very start of
+the reply as sent (or of the server's ``{"content": {"status", "content"}}`` string); a
+blob read inside an ``<untrusted_content>`` wrapper is refused, as the shared unwrapping
+strips the file's whitespace (§9.1 measured blob reads without a wrapper). Every reply,
+of every call, is read as sent and unwrapped only when the wrapper opens it (its tag
+before the first character of data), so a wrapper tag inside data is inert.
+
+**Fetch** writes exactly §8's layout under *into*: ``change.json``, ``diff.patch`` (the
+packages' diffs joined in page order), ``files/<package>/<path>`` (every changed file but
+a deleted one, at the tip commit), ``standards/<package>/AGENTS.md`` and
+``standards/<package>/.kiro/steering/**`` read at the package's base commit, never at the
+tip, so nothing the author wrote in any revision is a standard (both optional: absent is
+skipped, and a package without a base commit gets none; the author's edit of one is under
+``files/``),
+``tickets/<id>.md`` for ids matching ``[A-Z]+-\\d+`` in the title other than ``CR-``
+change ids (at most ``MAX_TICKETS`` read; one that cannot be read is skipped), and
+``comments.json`` (the page's ``allComments`` of the reviewed revision and earlier, with
+``ref``, ``revision``, ``author``, ``content``, ``location``, ``importance``,
+``published``, ``fixed`` only). A comment repeating a run of a ticket's text is not this
+module's to stop: the core executor's ticket-quote check drops it before publishing
+(design §3.3). The steering folder is read through its blob page, whose links inside the
+folder (absolute, host-relative or relative) name its entries; that page shape is
+assumed, and a page naming no entry is logged. No link in the description, the comments
+or anywhere else is followed.
+
+**Failures.** An expired login raises ``SourceAuthError(fix=AUTH_FIX)``. A draft write
+that fails after a draft was written, or gets no clear answer, raises
+``DraftsPartlyWritten`` carrying the refs written so far and whether a draft without a
+ref may exist (``unknown``). ``publish_drafts`` never raises for an outcome:
+``"published"``, ``"not done: <why>"`` or ``"unknown: <why>"`` (never retried here). As
+``publish-comments`` takes no refs, a draft the person writes between the check and the
+publish goes out too; ``publish_drafts`` re-reads the comments afterwards and returns
+``unknown`` naming it.
+
+Key public symbols: ``CruxReviewSource``, ``parse_queue``, ``QueueRow``,
+``QueueFormatError``, ``RevisionMoved``, ``CallRefused``, ``DraftsPartlyWritten``,
+``strip_blob_header``, ``install``, ``set_alias``, ``load_options``.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import json
+import logging
+import os
+import re
+import tempfile
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Iterator, Optional
+from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit
+
+from core.bots.inputs import BotThread, ReviewComment, register_review_source, review_sources
+from core.inbox.sources.base import SourceAuthError
+from core.inbox.sources.common import SourceUnavailable, looks_like_auth_failure
+
+logger = logging.getLogger(__name__)
+
+SOURCE = "crux"
+DEFAULT_SERVER = "builder-mcp"
+# The review system's own sign-in command; the server signs in with it (design §9).
+AUTH_FIX = "run mwinit -f"
+#: a revision unchanged this long (and seen by the previous read) is stable
+STABLE_S = 600
+#: how far back the first queue read looks
+FIRST_RUN_S = 24 * 3600
+#: how far back a later queue read looks
+LOOKBACK_DAYS = 7
+MAX_TICKETS = 5
+MAX_TICKET_TRIES = 10
+STEERING = ".kiro/steering"
+STEERING_DEPTH = 3
+MAX_STEERING_FILES = 50
+MAX_STEERING_READS = 80
+_CALL_CAP_S = 60.0
+
+READ_ACTIONS = frozenset({"get-cr-info", "get-cr-comments"})
+#: every MCP tool this source may name; anything else is refused before any I/O
+ALLOWED_TOOLS = frozenset({
+    "CodeReviewReadActions", "ReadInternalWebsites", "TaskeiGetTask",
+    "CRAddComment", "CodeReviewWriteActions",
+})
+_QUEUE_PARAMS = frozenset({"open", "pending", "shipped", "start_time", "end_time"})
+_PAGE_QUERY = (("include-all-comments", "true"), ("diffConfig", "all"))
+_COMMENT_KEYS = ("ref", "revision", "author", "content", "location", "importance", "published", "fixed")
+_CHANGE = re.compile(r"CR-\d+")
+_TICKET = re.compile(r"[A-Z]+-\d+")
+_ALIAS = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+_HOSTNAME = re.compile(r"(?=.{1,253}\Z)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
+_PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_NOT_FOUND = re.compile(r"\b404\b|not found|does not exist|no such", re.I)
+_BLOB_HEAD = re.compile(r"File: [^\n]*\nLines: (\d+)\nChars: (\d+)\n\n")
+_WRAP_TAG = re.compile(r"<untrusted_content(?:_[A-Za-z0-9]+)?(?=[\s>/])", re.I)
+_DATA_START = re.compile(r"[{\[|]")
+_DELETED = re.compile(r"(?m)^\+\+\+ /dev/null(?:[\t ].*)?\r?$")
+
+
+class CallRefused(PermissionError):
+    """A call outside this source's fixed list; raised before any I/O."""
+
+
+class QueueFormatError(SourceUnavailable):
+    """The queue page is not in a shape this source reads (never "nothing new")."""
+
+
+class RevisionMoved(SourceUnavailable):
+    """The review page shows another revision than the one being reviewed."""
+
+
+class ServerError(SourceUnavailable):
+    """The server answered a call with an error that is not an expired login."""
+
+
+class DraftsPartlyWritten(RuntimeError):
+    """A draft write failed after ``refs`` were written (possibly none). ``unknown``: the
+    failing write got no clear answer, so a draft without a ref may exist on the revision
+    (``publish_drafts`` then refuses until the person removes or publishes it); never
+    write the same comments again blindly."""
+
+    def __init__(self, message: str, refs: list[str], *, unknown: bool) -> None:
+        super().__init__(message)
+        self.refs = list(refs)
+        self.unknown = unknown
+
+
+@dataclass(frozen=True)
+class QueueRow:
+    change: str
+    revision: int
+    status: str
+
+
+@dataclass(frozen=True)
+class _Change:
+    change: str
+    revision: int           # latestRevision
+    merged: bool
+    updated_at: float
+    summary: str
+    description: str
+    author: str
+    packages: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _PackageRevision:
+    name: str
+    commit: str                            # the tip commit of the reviewed revision
+    files: tuple[tuple[str, str], ...]     # (path, its diff)
+    base: str = ""                         # the commit the change is based on ("" when not given)
+
+
+@dataclass(frozen=True)
+class _Page:
+    revision: int
+    packages: tuple[_PackageRevision, ...]
+    comments: tuple[dict, ...]             # allComments, as the page gives them
+
+
+# what the current task may read or write (``_check``); contextvars, so concurrent wakes
+# of different Bots never share a scope
+_FETCH_SCOPE: contextvars.ContextVar[Optional[dict[str, frozenset[str]]]] = contextvars.ContextVar("crux_fetch", default=None)
+_WRITE_SCOPE: contextvars.ContextVar[Optional[tuple[str, int, str]]] = contextvars.ContextVar("crux_write", default=None)
+_IDENTITY_TRIAL: contextvars.ContextVar[Optional[tuple[str, str]]] = contextvars.ContextVar("crux_identity", default=None)
+
+
+# ---------------------------------------------------------------------------
+# The queue page
+# ---------------------------------------------------------------------------
+
+def _cells(line: str) -> list[str]:
+    body = line.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|") and not body.endswith("\\|"):
+        body = body[:-1]
+    return [c.strip() for c in re.split(r"(?<!\\)\|", body)]
+
+
+def _cr_count(markdown: str) -> int:
+    m = re.search(r"\*\*Metadata:\*\*\s*(\{.*\})", markdown)
+    if not m:
+        raise QueueFormatError("queue page: no Metadata line with cr_count")
+    try:
+        meta = json.loads(m.group(1))
+        count = re.search(r"\d+", str(meta["cr_count"]))
+    except (ValueError, KeyError, TypeError) as exc:
+        raise QueueFormatError("queue page: unreadable cr_count") from exc
+    if not count:
+        raise QueueFormatError("queue page: unreadable cr_count")
+    return int(count.group(0))
+
+
+def parse_queue(markdown: str) -> list[QueueRow]:
+    """The rows of the reviewer queue page (module docstring). Raises
+    ``QueueFormatError`` on anything it does not recognise."""
+    text = markdown or ""
+    count = _cr_count(text)
+    lines = text.splitlines()
+    header_at = None
+    for i, line in enumerate(lines):
+        if line.strip().startswith("|"):
+            cells = _cells(line)
+            if {"ID", "Revision", "Status"} <= set(cells):
+                header_at = i
+                break
+    if header_at is None:
+        if count == 0 and not any(line.strip().startswith("|") for line in lines):
+            return []
+        raise QueueFormatError("queue page: no table with ID, Revision and Status columns")
+    header = _cells(lines[header_at])
+    if header_at + 1 >= len(lines) or not all(
+            re.fullmatch(r":?-{3,}:?", c) for c in _cells(lines[header_at + 1])):
+        raise QueueFormatError("queue page: the table has no separator line")
+    col = {name: header.index(name) for name in ("ID", "Revision", "Status")}
+    rows: list[QueueRow] = []
+    for line in lines[header_at + 2:]:
+        if not line.strip().startswith("|"):
+            break
+        cells = _cells(line)
+        if len(cells) != len(header):
+            raise QueueFormatError(f"queue page: a row has {len(cells)} cells, the header {len(header)}")
+        change = _CHANGE.search(cells[col["ID"]])
+        revision = re.match(r"\[?\s*(\d+)\s*\]?", cells[col["Revision"]])
+        status = cells[col["Status"]].split()
+        if not change or not revision or not status or not re.fullmatch(r"[A-Z_]+", status[0]):
+            raise QueueFormatError("queue page: a row's ID, Revision or Status is unreadable")
+        rows.append(QueueRow(change.group(0), int(revision.group(1)), status[0]))
+    if len(rows) != count:
+        raise QueueFormatError(f"queue page lists {len(rows)} rows but cr_count says {count}")
+    return rows
+
+
+def queue_url(host: str, alias: str, start: str, end: str) -> str:
+    return (f"https://{host}/reviews/to-user/{alias}?open=true&pending=true&shipped=true"
+            f"&start_time={start}&end_time={end}")
+
+
+def review_url(host: str, change: str) -> str:
+    """The change's page for a person (also the thread's ``url``)."""
+    return f"https://{host}/reviews/{change}"
+
+
+def page_url(host: str, change: str) -> str:
+    """The change's review page with every comment and the whole diff (§9.1)."""
+    return f"{review_url(host, change)}?" + "&".join(f"{k}={v}" for k, v in _PAGE_QUERY)
+
+
+def blob_url(host: str, package: str, commit: str, path: str) -> str:
+    return f"https://{host}/packages/{package}/blobs/{commit}/--/{quote(path, safe='/')}"
+
+
+def _holds(body: str, chars: int) -> bool:
+    """*body* is *chars* long, counted in characters, UTF-16 code units (a JavaScript
+    string's length) or UTF-8 bytes: which one the server counts is not measured."""
+    return chars in (len(body), len(body.encode("utf-16-le", "surrogatepass")) // 2,
+                     len(body.encode("utf-8", "surrogatepass")))
+
+
+def strip_blob_header(text: str) -> str:
+    """A blob read's content without its ``File`` / ``Lines`` / ``Chars`` header (module
+    docstring). Raises ``SourceUnavailable`` when the header is missing or the content is
+    not the size it says: exactly ``Chars`` long and ``Lines`` lines. How the server
+    counts either is not measured, so ``Chars`` may be characters, UTF-16 code units or
+    UTF-8 bytes, and ``Lines`` newlines (``wc -l``) or one more (a split on newlines).
+    For ASCII text the three sizes agree, so a read cut anywhere, even inside its last
+    line, is refused. With multi-byte text, a cut read whose size in one unit happens to
+    equal the header's size in another would pass: accepting the three units leaves that
+    narrow gap until the server's unit is measured and the check keeps that one."""
+    m = _BLOB_HEAD.match(text or "")
+    if not m:
+        raise SourceUnavailable("crux: a blob read did not start with its File/Lines/Chars header")
+    body = text[m.end():]
+    if not _holds(body, int(m.group(2))):
+        raise SourceUnavailable(f"crux: a blob read says {m.group(2)} chars but holds {len(body)}")
+    newlines = body.count("\n")
+    if int(m.group(1)) not in (newlines, newlines + 1):
+        raise SourceUnavailable(f"crux: a blob read says {m.group(1)} lines but holds {newlines} newlines")
+    return body
+
+
+def _safe_parts(path: str) -> Optional[tuple[str, ...]]:
+    """*path*'s segments when it is a plain relative path (no ``..``, ``.``, empty
+    segment, backslash or NUL), else None."""
+    if not path or path.startswith("/") or "\\" in path or "\x00" in path:
+        return None
+    parts = tuple(path.split("/"))
+    if any(p in ("", ".", "..") for p in parts):
+        return None
+    return parts
+
+
+def _normal_alias(alias: Any) -> str:
+    text = str(alias or "").strip().lower()
+    return text if _ALIAS.fullmatch(text) else ""
+
+
+def _normal_host(host: Any) -> str:
+    text = str(host or "").strip().lower()
+    return text if _HOSTNAME.fullmatch(text) else ""
+
+
+def _sent_text(result: Any) -> str:
+    """A ``tools/call`` result's text items, joined, exactly as sent."""
+    items = result.get("content") if isinstance(result, dict) else None
+    return "\n".join(i["text"] for i in items or ()
+                     if isinstance(i, dict) and i.get("type") == "text" and isinstance(i.get("text"), str))
+
+
+def _reply_text(result: Any) -> str:
+    """The reply's text as sent, unwrapped by the shared client (``result_text``) only when
+    the untrusted-content wrapper opens it: its tag comes before the first character of
+    data (``{``, ``[`` or a table's ``|``), after any notice. A wrapper tag inside data (a
+    summary, a description, a comment, a file) is inert, never where unwrapping starts."""
+    from core.mcp_stdio_client import result_text
+
+    sent = _sent_text(result)
+    tag, data = _WRAP_TAG.search(sent), _DATA_START.search(sent)
+    if tag and (data is None or tag.start() < data.start()):
+        return result_text(result)
+    return sent.strip()
+
+
+def _parse_page(obj: Any, change: str, revision: int) -> _Page:
+    """The parts of a review page this source reads (module docstring)."""
+    content = obj
+    if isinstance(obj, dict) and "crId" not in obj:
+        content = obj.get("content")
+    if not isinstance(content, dict) or content.get("crId") != change:
+        raise SourceUnavailable(f"review page {change}: not a review page of this change")
+    shown = content.get("revision")
+    if not isinstance(shown, int) or isinstance(shown, bool):
+        raise SourceUnavailable(f"review page {change}: no revision number")
+    if shown != revision:
+        raise RevisionMoved(f"review page {change} shows revision {shown}, not {revision}")
+    try:
+        tips: dict[str, str] = {}
+        bases: dict[str, str] = {}
+        for entry in content["snapshotDetails"]["snapshot"]["content"]:
+            item = entry["content"]
+            branch = item["branches"][0]["branch"]
+            name, tip = item["package_name"], branch["tip_commit"]
+            base = branch.get("base_commit")
+            base = base if isinstance(base, str) and _SHA.fullmatch(base) else ""
+            if not isinstance(name, str) or not isinstance(tip, str) or not _SHA.fullmatch(tip) \
+                    or tips.get(name, tip) != tip or bases.get(name, base) != base:
+                raise ValueError(name)
+            tips[name], bases[name] = tip, base
+        diffs = content["packageDiffs"]
+        if not isinstance(diffs, dict):
+            raise TypeError
+        packages = []
+        for name, entries in diffs.items():
+            if not _PACKAGE.fullmatch(str(name)) or name not in tips or not isinstance(entries, list):
+                raise ValueError(name)
+            files = []
+            for e in entries:
+                path, diff = e["filePath"], e["diff"]
+                if not isinstance(path, str) or not isinstance(diff, str):
+                    raise TypeError
+                files.append((path, diff))
+            packages.append(_PackageRevision(name, tips[name], tuple(files), bases[name]))
+        comments = content["allComments"]
+        if not isinstance(comments, list):
+            raise TypeError
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise SourceUnavailable(
+            f"review page {change}: its diffs, tip commits or comments are not in the shape this source reads") from exc
+    return _Page(shown, tuple(packages), tuple(c for c in comments if isinstance(c, dict)))
+
+
+# ---------------------------------------------------------------------------
+# Options and poll state, in the app data dir
+# ---------------------------------------------------------------------------
+
+def _default_state_dir() -> Path:
+    from config import get_app_data_dir
+    return get_app_data_dir() / "bots" / "review_sources"
+
+
+def _write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, sort_keys=True)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except ValueError:
+        logger.warning("crux: %s is not JSON; starting from an empty state", path.name)
+        return None
+
+
+def load_options(state_dir: Optional[Path] = None) -> dict:
+    data = _read_json((state_dir or _default_state_dir()) / "crux-options.json")
+    return data if isinstance(data, dict) else {}
+
+
+# ---------------------------------------------------------------------------
+# The adapter
+# ---------------------------------------------------------------------------
+
+class CruxReviewSource:
+    WORK = "review"
+    POLL_EVERY_S = 300
+
+    def __init__(self, options: Optional[dict] = None, *, client: Any = None,
+                 state_dir: Optional[Path] = None, clock: Callable[[], float] = time.time) -> None:
+        opts = dict(options or {})
+        self.server_id = str(opts.get("server_id") or DEFAULT_SERVER)
+        self.alias = _normal_alias(opts.get("alias"))
+        self.host = _normal_host(opts.get("host"))
+        self.packages = frozenset(str(p) for p in opts.get("packages") or ())
+        self._client = client
+        self._own_client = client is None       # only a client this source started is closed by it
+        self._client_lock = asyncio.Lock()
+        self._state_dir = state_dir
+        self._clock = clock
+        self._lock = asyncio.Lock()
+        self._schemas: Optional[dict[str, dict]] = None
+
+    # -- the call list ----------------------------------------------------
+
+    def _check(self, tool: str, args: dict) -> None:
+        """Refuse any call outside the module's list. Pure: no I/O."""
+        if tool not in ALLOWED_TOOLS or not isinstance(args, dict):
+            raise CallRefused(f"crux: {tool!r} is not an allowed call")
+        keys = set(args)
+        write = _WRITE_SCOPE.get()
+        if tool == "CodeReviewReadActions":
+            if not keys <= {"action", "cr", "revision"} or args.get("action") not in READ_ACTIONS \
+                    or not _CHANGE.fullmatch(str(args.get("cr", ""))):
+                raise CallRefused(f"crux: CodeReviewReadActions {args.get('action')!r} refused")
+            return
+        if tool == "ReadInternalWebsites":
+            urls = args.get("urls")
+            if keys != {"urls"} or not isinstance(urls, list) or len(urls) != 1 \
+                    or not isinstance(urls[0], str) or not self._url_allowed(urls[0]):
+                raise CallRefused("crux: ReadInternalWebsites refused for that URL")
+            return
+        if tool == "TaskeiGetTask":
+            if len(args) != 1 or not _TICKET.fullmatch(str(next(iter(args.values())))):
+                raise CallRefused("crux: TaskeiGetTask takes one ticket id")
+            return
+        if tool == "CRAddComment":
+            if write is None or write[2] != "draft" or not keys <= {"crId", "revision", "content", "location", "publish"} \
+                    or args.get("publish") is not False or (args.get("crId"), args.get("revision")) != write[:2]:
+                raise CallRefused("crux: CRAddComment refused (drafts only, on the thread's own revision)")
+            return
+        # CodeReviewWriteActions
+        action = args.get("action")
+        if action == "create-comment":
+            if write is None or write[2] != "draft" or args.get("importance") != 1 or args.get("publish", False) is not False \
+                    or not keys <= {"action", "cr", "revision", "content", "location", "importance", "publish"} \
+                    or (args.get("cr"), args.get("revision")) != write[:2]:
+                raise CallRefused("crux: create-comment refused (blocking drafts only, on the thread's own revision)")
+            return
+        if action == "publish-comments":
+            if write is None or write[2] != "publish" or keys != {"action", "cr", "revision"} \
+                    or (args.get("cr"), args.get("revision")) != write[:2]:
+                raise CallRefused("crux: publish-comments refused outside publish_drafts")
+            return
+        raise CallRefused(f"crux: CodeReviewWriteActions {action!r} refused")
+
+    def _url_allowed(self, url: str) -> bool:
+        try:
+            parts = urlsplit(url)
+        except ValueError:
+            return False
+        # netloc must equal the configured host below, so a port or user info never passes
+        if parts.scheme != "https" or parts.fragment:
+            return False
+        host, path = parts.netloc, parts.path
+        m = re.fullmatch(r"/reviews/to-user/([^/]+)", path)
+        if m:
+            pairs = {p for p in ((self.alias, self.host), _IDENTITY_TRIAL.get()) if p and all(p)}
+            query = parse_qsl(parts.query, keep_blank_values=True)
+            names = [k for k, _ in query]
+            if (m.group(1), host) not in pairs or len(names) != len(set(names)) or set(names) != _QUEUE_PARAMS:
+                return False
+            values = dict(query)
+            return all(values[k] == "true" for k in ("open", "pending", "shipped")) \
+                and all(_DATE.fullmatch(values[k]) for k in ("start_time", "end_time"))
+        if not self.host or host != self.host:
+            return False
+        if re.fullmatch(r"/reviews/CR-\d+", path):
+            query = parse_qsl(parts.query, keep_blank_values=True)
+            return len(query) == len(_PAGE_QUERY) and set(query) == set(_PAGE_QUERY)
+        m = re.fullmatch(r"/packages/([^/]+)/blobs/([^/]+)/--/(.+)", path)
+        scope = _FETCH_SCOPE.get()
+        if m and scope is not None and not parts.query:
+            package, commit, rest = m.group(1), m.group(2), unquote(m.group(3))
+            return commit in scope.get(package, frozenset()) and _safe_parts(rest) is not None
+        return False
+
+    @contextmanager
+    def _scope(self, var: contextvars.ContextVar, value: Any) -> Iterator[None]:
+        token = var.set(value)
+        try:
+            yield
+        finally:
+            var.reset(token)
+
+    # -- MCP --------------------------------------------------------------
+
+    async def _get_client(self) -> Any:
+        if self._client is None:
+            async with self._client_lock:     # two first calls at once start one server
+                if self._client is None:
+                    from core.mcp_stdio_client import McpStdioClient, McpUnavailable
+
+                    try:
+                        self._client = await asyncio.to_thread(McpStdioClient.from_server_id, self.server_id)
+                    except McpUnavailable as exc:
+                        raise SourceUnavailable(str(exc)) from exc
+        return self._client
+
+    async def close(self) -> None:
+        """Stop the MCP server this source started (a client it was given is the giver's)."""
+        client, self._client = self._client, None
+        if client is not None and self._own_client:
+            await client.close()
+
+    def _auth_error(self, text: str) -> Optional[SourceAuthError]:
+        if looks_like_auth_failure(text):
+            return SourceAuthError(f"MCP server {self.server_id}: login expired", fix=AUTH_FIX)
+        return None
+
+    async def _invoke(self, tool: str, args: dict) -> dict:
+        """The checked call's ``tools/call`` result; a server error is raised."""
+        from core.mcp_stdio_client import McpError, McpToolError
+
+        self._check(tool, args)
+        client = await self._get_client()
+        try:
+            return await client.call_tool(tool, args, timeout=_CALL_CAP_S)
+        except McpToolError as exc:
+            raise self._auth_error(str(exc)) or ServerError(f"{tool}: {exc}") from exc
+        except McpError as exc:
+            detail = f"{exc}\n{getattr(client, 'stderr_tail', '')}"
+            raise self._auth_error(detail) or SourceUnavailable(f"{tool}: {exc}") from exc
+
+    def _status_error(self, tool: str, payload: Any) -> SourceUnavailable:
+        text = json.dumps(payload, ensure_ascii=False)[:2000]
+        return self._auth_error(text) or ServerError(f"{tool}: {text}")
+
+    async def _call(self, tool: str, args: dict) -> Any:
+        """The checked call's answer parsed as data: ``structuredContent`` when given, else
+        the reply's text (``_reply_text``) as JSON (a plain-text notice before it allowed),
+        else that text."""
+        from core.mcp_stdio_client import _NOT_FOUND as NO_JSON, _trailing_json
+
+        result = await self._invoke(tool, args)
+        data = result.get("structuredContent") if isinstance(result, dict) else None
+        if data is None:
+            text = _reply_text(result)
+            try:
+                data = json.loads(text) if text else None
+            except ValueError:
+                trailing = _trailing_json(text)
+                data = text if trailing is NO_JSON else trailing
+        inner = data.get("content") if isinstance(data, dict) else None
+        if isinstance(inner, dict) and "status" in inner:
+            if inner.get("status") != "success":
+                raise self._status_error(tool, inner)
+            return inner
+        if isinstance(data, dict) and (data.get("isError") or data.get("error")):
+            raise self._status_error(tool, data)
+        return data
+
+    async def _read_site(self, url: str) -> Any:
+        """What a ``ReadInternalWebsites`` read of *url* returns: a blob read's text exactly
+        as sent (never parsed, whitespace kept; a blob of a JSON file stays text), the text
+        inside the server's ``{"content": {"status", "content"}}`` wrapper, a JSON page as
+        data (a plain-text notice before it allowed), or else the text.
+
+        The reply is read through ``_reply_text``, so a wrapper tag inside data is inert. A
+        blob read inside the untrusted-content wrapper is refused: the shared
+        unwrapping strips the file's whitespace, which no size check can tell apart in
+        every case, and §9.1 measured blob reads without it."""
+        from core.mcp_stdio_client import _trailing_json
+
+        result = await self._invoke("ReadInternalWebsites", {"urls": [url]})
+        sent = _sent_text(result)
+        if _BLOB_HEAD.match(sent):
+            return sent           # result_text would strip the file's trailing whitespace
+        text = _reply_text(result)
+        if _BLOB_HEAD.match(text):
+            raise SourceUnavailable("ReadInternalWebsites: a blob read inside an untrusted-content wrapper "
+                                    "cannot keep its whitespace, so it is not read")
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = _trailing_json(text)           # a notice before the JSON
+            if not (isinstance(data, dict) and isinstance(data.get("content"), dict)):
+                return text                       # markdown (a queue page ends in JSON)
+        inner = data.get("content") if isinstance(data, dict) else None
+        if isinstance(inner, dict) and "status" in inner and "crId" not in inner:
+            if inner.get("status") != "success":
+                raise self._status_error("ReadInternalWebsites", inner)
+            body = inner.get("content")
+            if not isinstance(body, str):
+                raise SourceUnavailable("ReadInternalWebsites: the answer has no text content")
+            return body
+        if isinstance(data, dict) and (data.get("isError") or data.get("error")):
+            raise self._status_error("ReadInternalWebsites", data)
+        return data
+
+    async def _schema(self, tool: str) -> dict:
+        """The ``inputSchema`` of *tool* from the server's ``tools/list`` ({} when absent)."""
+        if self._schemas is None:
+            client = await self._get_client()
+            listed = await client.list_tools()
+            self._schemas = {t.get("name"): (t.get("inputSchema") or {}) for t in listed if isinstance(t, dict)}
+        return self._schemas.get(tool) or {}
+
+    # -- reads ------------------------------------------------------------
+
+    async def _read_queue(self, alias: str, host: str, start: str, end: str) -> list[QueueRow]:
+        text = await self._read_site(queue_url(host, alias, start, end))
+        if not isinstance(text, str):
+            raise QueueFormatError("queue page: the answer has no markdown content")
+        try:
+            return parse_queue(text)
+        except QueueFormatError:
+            if looks_like_auth_failure(text[:4000]):
+                raise SourceAuthError(f"MCP server {self.server_id}: login expired", fix=AUTH_FIX) from None
+            raise
+
+    async def _cr_info(self, change: str) -> _Change:
+        inner = await self._call("CodeReviewReadActions", {"action": "get-cr-info", "cr": change})
+        data = inner.get("data") if isinstance(inner, dict) else None
+        try:
+            rev = data["latestRevision"]
+            updated = data["lastUpdatedAt"]
+            merged = data["merged"]
+            if not isinstance(rev, int) or rev < 1 or not isinstance(updated, (int, float)) or not isinstance(merged, bool):
+                raise TypeError
+            packages = tuple(str(p["name"]) for p in data.get("packages") or ())
+            author = data.get("author") or {}
+            return _Change(change, rev, merged, float(updated), str(data.get("summary") or ""),
+                           str(data.get("description") or ""),
+                           str(author.get("id") or "") if isinstance(author, dict) else "", packages)
+        except (KeyError, TypeError) as exc:
+            raise SourceUnavailable(f"get-cr-info {change}: the answer is not in the shape this source reads") from exc
+
+    async def _review_page(self, change: str, revision: int) -> _Page:
+        """The change's review page, checked to show *revision* (module docstring)."""
+        _, host = self._need_identity()
+        obj = await self._read_site(page_url(host, change))
+        if isinstance(obj, str):
+            try:
+                obj = json.loads(obj)
+            except ValueError as exc:
+                if looks_like_auth_failure(obj[:4000]):
+                    raise SourceAuthError(f"MCP server {self.server_id}: login expired", fix=AUTH_FIX) from None
+                raise SourceUnavailable(f"review page {change}: the answer is not JSON") from exc
+        return _parse_page(obj, change, revision)
+
+    async def _comments(self, change: str, revision: int) -> list[dict]:
+        inner = await self._call("CodeReviewReadActions", {"action": "get-cr-comments", "cr": change, "revision": revision})
+        data = inner.get("data") if isinstance(inner, dict) else None
+        if not isinstance(data, list):
+            raise SourceUnavailable(f"get-cr-comments {change}: the answer has no comment list")
+        return [c for c in data if isinstance(c, dict)]
+
+    async def _raw_blob(self, package: str, commit: str, path: str, *, optional: bool = False) -> Optional[str]:
+        """A blob read's text, header included; None for an absent *optional* one."""
+        try:
+            text = await self._read_site(blob_url(self.host, package, commit, path))
+        except ServerError as exc:
+            if optional and _NOT_FOUND.search(str(exc)):
+                return None
+            raise
+        if not isinstance(text, str):
+            raise SourceUnavailable(f"{package}:{path}: a blob read did not start with its File/Lines/Chars header")
+        if optional and not _BLOB_HEAD.match(text) and _NOT_FOUND.search(text[:400]):
+            return None
+        return text
+
+    async def _blob(self, package: str, commit: str, path: str, *, optional: bool = False) -> Optional[str]:
+        """A file's content at *commit* (its header stripped); None for an absent
+        *optional* one."""
+        text = await self._raw_blob(package, commit, path, optional=optional)
+        if text is None:
+            return None
+        try:
+            return strip_blob_header(text)
+        except SourceUnavailable as exc:
+            raise SourceUnavailable(f"{package}:{path}: {exc}") from None
+
+    # -- state ------------------------------------------------------------
+
+    def _state_path(self) -> Path:
+        return (self._state_dir or _default_state_dir()) / f"crux-state-{self.alias}.json"
+
+    def _load_state(self) -> dict:
+        data = _read_json(self._state_path())
+        state = data if isinstance(data, dict) else {}
+        state.setdefault("seen", {})
+        state.setdefault("reported", {})
+        state.setdefault("known", {})
+        state.setdefault("bots", {})
+        return state
+
+    def _need_identity(self) -> tuple[str, str]:
+        if not self.alias or not self.host:
+            raise SourceUnavailable("crux: no alias or review host set; enter them once in the source options")
+        return self.alias, self.host
+
+    async def _scan(self, state: dict, floor: float, skip: Callable[[str, int], bool]) -> list[tuple[_Change, int]]:
+        """The stable pending revisions in the queue (module docstring) last updated at or
+        after *floor* whose change and queue revision *skip* does not rule out; updates
+        *state* (the caller saves it).
+
+        ``state["known"]`` keeps each queued change's revision, ``lastUpdatedAt`` and
+        packages from its last ``get-cr-info``: a change whose queued revision is the known
+        one and that the known facts already rule out (updated before *floor*, outside
+        ``options.packages``) costs no call. A revision does not get older, so a known
+        ``lastUpdatedAt`` before the floor stays before it."""
+        alias, host = self._need_identity()
+        now = self._clock()
+        back = min(max(timedelta(seconds=now - floor), timedelta(0)), timedelta(days=LOOKBACK_DAYS))
+        today = datetime.fromtimestamp(now, tz=timezone.utc)
+        start = (today - back - timedelta(days=1)).strftime("%Y-%m-%d")
+        end = (today + timedelta(days=1)).strftime("%Y-%m-%d")
+        rows = await self._read_queue(alias, host, start, end)
+        latest: dict[str, int] = {}
+        for row in rows:      # a change can be listed twice (reviewer and watcher)
+            latest[row.change] = max(row.revision, latest.get(row.change, 0))
+        prev_seen: dict = state["seen"]
+        known: dict = state["known"]
+        seen: dict[str, int] = {}
+        out: list[tuple[_Change, int]] = []
+        for change, queued in sorted(latest.items()):
+            seen[change] = queued
+            if skip(change, queued):
+                continue
+            facts = known.get(change)
+            if isinstance(facts, dict) and facts.get("revision") == queued and (
+                    float(facts.get("updated_at", 0)) < floor
+                    or (self.packages and not self.packages & set(facts.get("packages") or ()))):
+                continue
+            info = await self._cr_info(change)
+            seen[change] = info.revision
+            known[change] = {"revision": info.revision, "updated_at": info.updated_at,
+                             "packages": list(info.packages)}
+            if info.updated_at < floor:
+                continue
+            if self.packages and not self.packages & set(info.packages):
+                continue
+            stable = info.merged or (now - info.updated_at >= STABLE_S and prev_seen.get(change) == info.revision)
+            if stable:
+                out.append((info, info.revision))
+        state["seen"] = seen
+        state["known"] = {c: f for c, f in known.items() if c in latest}
+        return out
+
+    # -- the §8 contract --------------------------------------------------
+
+    def configured(self) -> bool:
+        return bool(self.alias and self.host)
+
+    async def poll(self) -> bool:
+        """Read the queue; True when a stable revision appeared that no earlier poll
+        reported. Its floor is this source's first read minus ``FIRST_RUN_S``."""
+        async with self._lock:
+            state = self._load_state()
+            if not isinstance(state.get("since"), (int, float)):
+                state["since"] = self._clock() - FIRST_RUN_S
+            reported: dict = state["reported"]
+            new = await self._scan(state, float(state["since"]), lambda c, r: int(reported.get(c, 0)) >= r)
+            for info, rev in new:
+                reported[info.change] = rev
+            state["reported"] = {c: r for c, r in reported.items() if c in state["seen"]}
+            _write_json(self._state_path(), state)
+            return bool(new)
+
+    async def pending(self, bot_id: str, cursor: Any) -> tuple[list[BotThread], Any]:
+        """The stable revisions newer than *cursor*'s (§8). The floor is per Bot: on its
+        first run (cursor None) 24 hours back from now, kept in the poll state so its later
+        wakes, whose cursor is a dict, do not reach further back. A change whose review
+        page already shows a newer revision is left for a later read."""
+        done = cursor if isinstance(cursor, dict) else {}
+
+        def last(change: str) -> int:
+            try:
+                return int(done.get(f"{SOURCE}:{change}", 0))
+            except (TypeError, ValueError):
+                return 0
+
+        async with self._lock:
+            state = self._load_state()
+            now = self._clock()
+            bots: dict = state["bots"]
+            if not isinstance(bots.get(bot_id), (int, float)):
+                bots[bot_id] = now - FIRST_RUN_S
+            floor = float(bots[bot_id])
+            if cursor is None:
+                floor = max(floor, now - FIRST_RUN_S)
+            found = await self._scan(state, floor, lambda c, r: last(c) >= r)
+            _write_json(self._state_path(), state)
+        threads = []
+        for info, rev in found:
+            try:
+                threads.append(await self._thread(info, rev))
+            except RevisionMoved as exc:
+                logger.info("crux: %s left for a later read (%s)", info.change, exc)
+        return threads, cursor
+
+    async def _thread(self, info: _Change, revision: int) -> BotThread:
+        page = await self._review_page(info.change, revision)
+        files = [f"{p.name}:{path}" for p in page.packages for path, _ in p.files]
+        names = [p.name for p in page.packages] or list(info.packages)
+        return BotThread(
+            id=f"{SOURCE}:{info.change}@{revision}", input="code_review", title=info.summary,
+            ref={"source": SOURCE, "change": info.change, "revision": revision, "packages": names,
+                 "url": review_url(self.host, info.change)},
+            facts={"author": info.author, "status": "merged" if info.merged else "open",
+                   "files": files, "source": SOURCE},
+        )
+
+    @staticmethod
+    def _target(thread: BotThread) -> tuple[str, int]:
+        ref = thread.ref or {}
+        change, revision = ref.get("change"), ref.get("revision")
+        if ref.get("source") != SOURCE or not _CHANGE.fullmatch(str(change or "")) \
+                or not isinstance(revision, int) or revision < 1:
+            raise ValueError("crux: not a crux review thread")
+        return str(change), revision
+
+    async def fetch(self, thread: BotThread, into: Path) -> list[str]:
+        change, revision = self._target(thread)
+        info = await self._cr_info(change)
+        page = await self._review_page(change, revision)
+        root = Path(into)
+        root.mkdir(parents=True, exist_ok=True)
+        base = root.resolve()
+        written: list[str] = []
+
+        def put(rel: tuple[str, ...], text: str) -> None:
+            target = base.joinpath(*rel)
+            if not target.resolve().is_relative_to(base):
+                raise SourceUnavailable(f"crux: refused to write outside the review directory: {'/'.join(rel)}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+            written.append(PurePosixPath(*rel).as_posix())
+
+        files = [f"{p.name}:{path}" for p in page.packages for path, _ in p.files]
+        put(("change.json",), json.dumps({
+            "change": change, "revision": revision, "summary": info.summary,
+            "description": info.description, "author": info.author,
+            "status": "merged" if info.merged else "open",
+            "packages": [p.name for p in page.packages], "files": files,
+            "url": review_url(self.host, change),
+        }, indent=2, ensure_ascii=False))
+        put(("diff.patch",), "".join(d if d.endswith("\n") or not d else d + "\n"
+                                     for p in page.packages for _, d in p.files))
+        scope = {p.name: frozenset(c for c in (p.commit, p.base) if c) for p in page.packages}
+        with self._scope(_FETCH_SCOPE, scope):
+            for pkg in page.packages:
+                for path, diff in pkg.files:
+                    if _is_deleted(diff):
+                        continue
+                    parts = _safe_parts(path)
+                    if parts is None:
+                        raise SourceUnavailable(f"crux: unsafe file path in {pkg.name}: {path!r}")
+                    text = await self._blob(pkg.name, pkg.commit, path, optional=True)
+                    if text is None:      # not at the tip commit: deleted in a shape not recognised
+                        logger.info("crux: %s:%s is not at the tip commit; not written", pkg.name, path)
+                        continue
+                    put(("files", pkg.name, *parts), text)
+                # standards are the package's own rules, read where the change is based:
+                # nothing the change's author wrote (in any revision) is a standard
+                if not pkg.base:
+                    logger.warning("crux: %s has no base commit on the review page; no standards read", pkg.name)
+                    continue
+                agents = await self._blob(pkg.name, pkg.base, "AGENTS.md", optional=True)
+                if agents is not None:
+                    put(("standards", pkg.name, "AGENTS.md"), agents)
+                for rel, text in await self._steering(pkg.name, pkg.base):
+                    put(("standards", pkg.name, *STEERING.split("/"), *rel.split("/")), text)
+        read = 0
+        candidates = [t for t in dict.fromkeys(_TICKET.findall(thread.title or "")) if not t.startswith("CR-")]
+        for ticket in candidates[:MAX_TICKET_TRIES]:
+            if read >= MAX_TICKETS:
+                break
+            text = await self._ticket(ticket)
+            if text is not None:
+                put(("tickets", f"{ticket}.md"), text)
+                read += 1
+        comments = [{k: c.get(k) for k in _COMMENT_KEYS} for c in page.comments
+                    if isinstance(c.get("revision"), int) and c["revision"] <= revision]
+        put(("comments.json",), json.dumps(comments, indent=2, ensure_ascii=False))
+        return written
+
+    async def _steering(self, package: str, commit: str) -> list[tuple[str, str]]:
+        """``(path under .kiro/steering, text)`` of every file in *package*'s steering
+        folder at *commit*, subfolders included down to ``STEERING_DEPTH`` levels, at
+        most ``MAX_STEERING_FILES`` files and ``MAX_STEERING_READS`` reads. A folder is read
+        through its page, whose links inside it name its entries (``_listed``); an entry
+        whose page links inside itself is a subfolder, any other entry a file, which must
+        carry a blob header (an entry with neither is skipped)."""
+        root = await self._raw_blob(package, commit, STEERING, optional=True)
+        if root is None:
+            return []
+        out: list[tuple[str, str]] = []
+        todo: list[tuple[str, str]] = [("", _without_header(root))]
+        reads = 1
+        while todo:
+            folder, page = todo.pop(0)
+            here = f"{STEERING}/{folder}" if folder else STEERING
+            entries = _listed(page, self.host, package, commit, here)
+            if not entries:
+                logger.warning("crux: %s/%s: the folder page names no entry this source recognises",
+                               package, here)
+                continue
+            for name in entries:
+                if len(out) >= MAX_STEERING_FILES or reads >= MAX_STEERING_READS:
+                    return out
+                rel = f"{folder}/{name}" if folder else name
+                raw = await self._raw_blob(package, commit, f"{STEERING}/{rel}", optional=True)
+                reads += 1
+                if raw is None:
+                    continue
+                body = _without_header(raw)
+                if rel.count("/") + 1 < STEERING_DEPTH and _listed(body, self.host, package, commit,
+                                                                  f"{STEERING}/{rel}"):
+                    todo.append((rel, body))
+                elif _BLOB_HEAD.match(raw):
+                    out.append((rel, strip_blob_header(raw)))
+                else:
+                    logger.warning("crux: %s/%s/%s is neither a file read nor a folder page; skipped",
+                                   package, STEERING, rel)
+        return out
+
+    async def _ticket(self, ticket: str) -> Optional[str]:
+        """The ticket's text, or None when it cannot be read (an expired login raises)."""
+        schema = await self._schema("TaskeiGetTask")
+        props = list((schema.get("properties") or {}).keys())
+        required = list(schema.get("required") or ())
+        name = required[0] if len(required) == 1 else (props[0] if len(props) == 1 else "")
+        if not name:
+            logger.warning("crux: TaskeiGetTask takes no single argument; tickets are not read")
+            return None
+        try:
+            data = await self._call("TaskeiGetTask", {name: ticket})
+        except SourceAuthError:
+            raise
+        except SourceUnavailable as exc:
+            logger.info("crux: ticket %s not read (%s)", ticket, type(exc).__name__)
+            return None
+        if isinstance(data, str):
+            return f"# {ticket}\n\n{data}\n"
+        return f"# {ticket}\n\n```json\n{json.dumps(data, indent=2, ensure_ascii=False)}\n```\n"
+
+    async def post_drafts(self, thread: BotThread, comments: list[ReviewComment]) -> list[str]:
+        change, revision = self._target(thread)
+        changed = set((thread.facts or {}).get("files") or ())
+        plan: list[tuple[str, str, bool]] = []
+        for c in comments:
+            body = (c.body or "").strip()
+            if not body:
+                raise ValueError("crux: an empty comment")
+            if not c.file:
+                location = "TOP"
+            else:
+                package, _, path = c.file.partition(":")
+                end = c.end_line or c.line
+                if c.file not in changed or not path or c.line < 1 or end < c.line:
+                    raise ValueError(f"crux: {c.file}:{c.line} is not a changed file line of this revision")
+                location = f"{package}:{path}::{c.line}::{end}:"
+            plan.append((body, location, bool(c.blocking)))
+        blocking_props: set[str] = set()
+        if any(b for _, _, b in plan):
+            props = set((await self._schema("CodeReviewWriteActions")).get("properties") or {})
+            need = {"action", "cr", "revision", "content", "location", "importance"}
+            if not need <= props:
+                raise SourceUnavailable(
+                    f"crux: the server's CodeReviewWriteActions does not take {sorted(need - props)}; "
+                    "blocking comments cannot be written")
+            blocking_props = props
+        await self._get_client()    # a server that cannot start fails here: nothing was sent
+        refs: list[str] = []
+        with self._scope(_WRITE_SCOPE, (change, revision, "draft")):
+            for body, location, blocking in plan:
+                try:
+                    if blocking:
+                        args = {"action": "create-comment", "cr": change, "revision": revision,
+                                "content": body, "location": location, "importance": 1}
+                        if "publish" in blocking_props:
+                            args["publish"] = False
+                        result = await self._call("CodeReviewWriteActions", args)
+                    else:
+                        result = await self._call("CRAddComment", {"crId": change, "revision": revision,
+                                                                   "content": body, "location": location,
+                                                                   "publish": False})
+                except CallRefused:
+                    raise
+                except (SourceAuthError, ServerError) as exc:   # the server refused: not written
+                    if not refs:
+                        raise
+                    raise DraftsPartlyWritten(f"crux: a draft on {change} failed: {exc}", refs,
+                                              unknown=False) from exc
+                except Exception as exc:  # noqa: BLE001 — no clear answer: the draft may exist
+                    raise DraftsPartlyWritten(f"crux: a draft on {change} had no clear answer: {exc}", refs,
+                                              unknown=True) from exc
+                ref = _ref_of(result)
+                if not ref:
+                    raise DraftsPartlyWritten(f"crux: a draft on {change} returned no ref", refs, unknown=True)
+                refs.append(ref)
+        return refs
+
+    async def publish_drafts(self, thread: BotThread, refs: list[str]) -> str:
+        change, revision = self._target(thread)
+        want = {str(r) for r in refs}
+        if not want:
+            return "not done: no drafts to publish"
+        if not self.alias:
+            return "not done: no alias set, so the person's own drafts cannot be told apart"
+        try:
+            comments = await self._comments(change, revision)
+        except SourceAuthError as exc:
+            return f"not done: login expired ({exc.fix})"
+        except SourceUnavailable as exc:
+            return f"not done: the revision's comments could not be read ({exc})"
+        own: set[str] = set()
+        before_published = {str(c.get("ref")) for c in comments
+                            if str(c.get("author") or "").lower() == self.alias and c.get("published") is True}
+        for c in comments:
+            if str(c.get("author") or "").lower() != self.alias or c.get("revision", revision) != revision:
+                continue
+            if c.get("published") is False:
+                own.add(str(c.get("ref")))
+        if own != want:
+            extra, missing = sorted(own - want), sorted(want - own)
+            why = "; ".join(x for x in (f"drafts the Bot did not write: {', '.join(extra)}" if extra else "",
+                                        f"drafts no longer unpublished: {', '.join(missing)}" if missing else "") if x)
+            return f"not done: your unpublished comments on this revision are not exactly the Bot's ({why})"
+        with self._scope(_WRITE_SCOPE, (change, revision, "publish")):
+            try:
+                await self._call("CodeReviewWriteActions", {"action": "publish-comments", "cr": change, "revision": revision})
+            except SourceAuthError as exc:
+                return f"not done: login expired ({exc.fix})"
+            except CallRefused:
+                raise
+            except Exception as exc:  # noqa: BLE001 — the server may or may not have published
+                return f"unknown: publish-comments on {change} revision {revision}: {type(exc).__name__}: {exc}"
+        # publish-comments takes no refs: a draft the person wrote between the check and
+        # the publish went out too. That gap cannot be closed here; it is reported.
+        try:
+            after = await self._comments(change, revision)
+        except (SourceAuthError, SourceUnavailable) as exc:
+            return (f"unknown: publish-comments on {change} revision {revision} ran, but its comments could not "
+                    f"be read again to check that only the Bot's drafts went out ({type(exc).__name__})")
+        mine = {str(c.get("ref")): c for c in after if str(c.get("author") or "").lower() == self.alias
+                and c.get("revision", revision) == revision}
+        extra = sorted(r for r, c in mine.items()
+                       if r not in want and r not in before_published and c.get("published") is True)
+        still = sorted(r for r in want if mine.get(r, {}).get("published") is not True)
+        if extra or still:
+            why = "; ".join(x for x in (f"also published drafts the Bot did not write: {', '.join(extra)}" if extra else "",
+                                        f"still unpublished: {', '.join(still)}" if still else "") if x)
+            return f"unknown: publish-comments on {change} revision {revision} ran, but {why}"
+        return "published"
+
+    async def comment_states(self, thread: BotThread, refs: list[str]) -> dict[str, bool]:
+        change, revision = self._target(thread)
+        wanted = {str(r) for r in refs}
+        return {str(c.get("ref")): bool(c.get("fixed")) for c in await self._comments(change, revision)
+                if str(c.get("ref")) in wanted}
+
+    async def validate_identity(self, alias: str, host: str) -> tuple[str, str]:
+        """*alias* and *host* normalised, when one queue read with them succeeds; raises
+        otherwise."""
+        name, where = _normal_alias(alias), _normal_host(host)
+        if not name:
+            raise ValueError("crux: an alias is lowercase letters, digits, '-' or '_'")
+        if not where:
+            raise ValueError("crux: the review host is a host name such as review.example.com")
+        day = datetime.fromtimestamp(self._clock(), tz=timezone.utc)
+        with self._scope(_IDENTITY_TRIAL, (name, where)):
+            await self._read_queue(name, where, (day - timedelta(days=1)).strftime("%Y-%m-%d"),
+                                   (day + timedelta(days=1)).strftime("%Y-%m-%d"))
+        return name, where
+
+
+def _ref_of(result: Any) -> str:
+    if isinstance(result, dict):
+        for holder in (result, result.get("data")):
+            if isinstance(holder, dict) and isinstance(holder.get("ref"), str) and holder["ref"]:
+                return holder["ref"]
+    return ""
+
+
+def _is_deleted(diff: str) -> bool:
+    """The file diff deletes its file: a ``+++ /dev/null`` line (a timestamp may follow)
+    before the first hunk."""
+    head = re.split(r"(?m)^@@", diff, maxsplit=1)[0]
+    return bool(_DELETED.search(head))
+
+
+def _without_header(text: str) -> str:
+    """*text* without a leading blob header, when it has one (a folder page)."""
+    m = _BLOB_HEAD.match(text or "")
+    return text[m.end():] if m else text
+
+
+def _listed(page: str, host: str, package: str, commit: str, folder: str) -> list[str]:
+    """The entry names a folder's page links to directly inside *folder* of *package* at
+    *commit*. Links may be absolute, host-relative or relative to the folder; only those
+    resolving inside that folder count, never anything else."""
+    page_link = blob_url(host, package, commit, folder) + "/"
+    prefix = urlsplit(page_link).path
+    out: list[str] = []
+    for target in re.findall(r"\]\(([^)\s]+)\)|\]:\s*(\S+)", page):
+        link = next((t for t in target if t), "")
+        try:
+            full = urlsplit(urljoin(page_link, link))
+        except ValueError:
+            continue
+        if full.scheme != "https" or full.netloc != host or not full.path.startswith(prefix):
+            continue
+        rel = unquote(full.path[len(prefix):]).rstrip("/")
+        if "/" in rel or _safe_parts(rel) is None or rel in out:
+            continue
+        out.append(rel)
+    return out
+
+
+async def set_alias(alias: str, *, host: Optional[str] = None, server_id: Optional[str] = None,
+                    state_dir: Optional[Path] = None, client: Any = None) -> dict:
+    """Validate *alias* and the review *host* (the saved one when none is given) by one
+    queue read, save them in the source options and return them."""
+    options = load_options(state_dir)
+    if server_id:
+        options["server_id"] = server_id
+    probe = CruxReviewSource(options, client=client, state_dir=state_dir)
+    try:
+        options["alias"], options["host"] = await probe.validate_identity(alias, host or options.get("host") or "")
+    finally:
+        await probe.close()
+    _write_json((state_dir or _default_state_dir()) / "crux-options.json", options)
+    return options
+
+
+def install(options: Optional[dict] = None, **kwargs: Any) -> CruxReviewSource:
+    """Register the crux review source (its saved options when none are given)."""
+    adapter = CruxReviewSource(options if options is not None else load_options(kwargs.get("state_dir")), **kwargs)
+    old = review_sources().get(SOURCE)
+    register_review_source(SOURCE, adapter)
+    if isinstance(old, CruxReviewSource) and old is not adapter:
+        _close_later(old)
+    return adapter
+
+
+_CLOSING: set = set()
+
+
+def _close_later(old: CruxReviewSource) -> None:
+    """Close a replaced adapter's server. A client only runs inside an event loop, so
+    one that is running has a loop to close it on."""
+    if old._client is None:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        logger.warning("crux: a replaced adapter's MCP client could not be closed (no running loop)")
+        return
+    task = loop.create_task(old.close())
+    _CLOSING.add(task)
+    task.add_done_callback(_CLOSING.discard)
