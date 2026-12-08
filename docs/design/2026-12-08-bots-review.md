@@ -207,3 +207,42 @@ Bots 页列出 Bot 发布过的每一条评论和链接；要停，就暂停这�
 | R3 | GitHub 适配器 | 同上 |
 | R4 | Bots 页：启用表单、`review` 行、已发布评论列表（先 mock） | §3.9 的接口形状 |
 | R5 | 合起来跑 §6 | R1–R4 |
+
+## 8. 接口约定（各部分并行实现时共同遵守）
+
+- `backend/core/bots/inputs.py`: `INPUT_KINDS` gains `"code_review"`; `READS_AS_OWNER` gains it; `INPUT_WORDS["code_review"] = "your code reviews (read as you)"`.
+  An adapter may set `WORK = "review"` (absent = `"reply"`); helper `work_of(adapter) -> str`.
+- A review thread is a `BotThread` with `input="code_review"`, `id="<source>:<change>@<revision>"`, `title`=the change's summary,
+  `ref={"source","change","revision","packages":[...],"url"}`, `facts={"author","status": "open"|"merged","files":[changed file paths as "<package>:<path>"],"source"}`, `public` (True only for a public GitHub repo).
+- New dataclass in `inputs.py`: `ReviewComment(body: str, file: str = "", line: int = 0, end_line: int = 0, blocking: bool = False)`; `file == ""` means a top-level (review-level) comment.
+- Review adapter methods (async):
+  - `pending(bot_id, cursor)` as today, but for review inputs `cursor` is a dict `{"<source>:<change>": <last reviewed revision int>}` owned by the runner; the adapter returns only *stable* revisions (no new revision for 10 minutes, or merged) newer than the cursor's, at most 24 hours old on a first run (cursor None), and returns the cursor unchanged (the runner advances it per thread after that thread's review is recorded).
+  - `fetch(thread, into: pathlib.Path) -> list[str]`: writes the change's metadata (`change.json`), its diff (`diff.patch`), every changed file's full content at the reviewed revision under `files/<package>/<path>`, the package's `AGENTS.md` and `.kiro/steering/**` under `standards/<package>/`, and the text of tickets whose id matches `[A-Z]+-\d+` in the title under `tickets/<id>.md`; returns the relative paths written. Never follows other links.
+  - `post_drafts(thread, comments: list[ReviewComment]) -> list[str]`: unpublished comments on exactly `thread.ref`'s change and revision; returns each comment's ref in order. No other target argument.
+  - `publish_drafts(thread, refs: list[str]) -> str`: reads the revision's comments; publishes only when the person's own unpublished comments there are exactly `refs` (as a set); otherwise does nothing and returns `"not done: <why>"`; returns `"published"` on success; an unknown outcome returns `"unknown: <why>"` and is never retried.
+  - `poll() -> bool` and class attribute `POLL_EVERY_S` (CRUX 300): reads the queue, returns True when a stable revision appeared that no earlier poll reported; on expired login raises `core.inbox.sources.base.SourceAuthError(msg, fix=...)`.
+  - optional `comment_states(thread, refs) -> dict[ref, bool]` (resolved/fixed per ref) for the `fixed_share` measure.
+- Registration: each adapter module has `install()` calling `inputs.register("code_review", ...)`; with two sources configured, a small multiplexer adapter in core (package W1) fans out by `ref["source"]`; each source adapter registers with `core.bots.inputs.register_review_source(source: str, adapter)` (W1 adds this; `register("code_review", ...)` is W1's multiplexer).
+- Health: W1 adds `core.bots.inputs.report_health(kind, source, ok: bool, fix: str = "")`; the poll loop calls it on `SourceAuthError` and on success; an unhealthy source makes one Needs You item (same collector as other Bot items) naming the fix, and does not wake the Bot.
+- Policy: `policy.ACTIONS` gains `"draft_review"` and `"publish_review"` (both thread actions); `STRICTEST` for both new keys: `draft_review: auto`, `publish_review: person`.
+- `bot.yaml` gains optional `method: "<skill>/<file>"` (e.g. `s_internal-crux-review/references/bot-mode.md`).
+- API shapes the Bots page reads (W1 implements, W4 renders):
+  - draft/enable view gains `method: {name, text, sha} | null`, `review_scope: [package or repo names]`, and `loosened` lists `publish_review` when it is `auto`;
+  - a wake record's action rows for review threads: `{"kind": "review", "change", "url", "revision", "view", "findings": int, "published": bool, "reason": str}`;
+  - `GET /api/bots/{id}/published-comments` -> `{"comments": [{"change","url","revision","ref","at"}]}` newest first, last 30 days.
+
+## 9. 内部评审系统（crux）的工具形状
+
+Measured 2026-12-08 through builder-mcp. Ids and names below are made up; tests use these shapes with made-up values.
+- Queue: `ReadInternalWebsites {"urls":["https://code.amazon.com/reviews/to-user/<alias>?open=true&pending=true&shipped=true&start_time=YYYY-MM-DD&end_time=YYYY-MM-DD"]}` returns `{"content":{"status":"success","content":"<markdown>"}}` whose markdown is a table with header `|Author|ID|Revision|Summary|Approved by|Status|Last touched|`, rows like `|[alice][1]|[CR-100000001][2]|[3][3]|[summary text][2]||SHIPPED|13 minutes ago2026-12-08 01:39:01 PST|`, then a line `**Metadata:** {"cr_count":"(N)"}`. Watchers are included. Status values seen: `OPEN`, `SHIPPED`, `SHIPPED __`. Parse only ID, Revision, Status by column name; an unrecognised table raises (it must never read as "nothing new"). Cross-check the row count against `cr_count`.
+- `get-cr-info` returns `{"content":{"status":"success","data":{"id":{"cr":"CR-…","revision":2},"status":"SHIPPED","merged":true,"latestRevision":2,"summary":"…","description":"…","author":{"id":"alice","type":"USER"},"packages":[{"destinationBranch":"mainline","name":"PkgA"}],"reviewers":[…],"createdAt":<epoch s>,"lastUpdatedAt":<epoch s>}}}`. Use `merged`, `latestRevision`, `lastUpdatedAt`, `packages[].name`, `author.id`.
+- `get-cr-comments {"cr","revision"}` returns `data: [{"ref":"r2p3","revision":2,"post":3,"author":"alice","content":"…","location":"TOP" | "<Pkg>:<path>::<start>::<end>:","importance":0|1,"published":false,"fixed":false,"createdAt":<epoch s>}, …]`. The person's own drafts appear with `published:false` and their author id.
+- `CRAddComment {"crId","revision","content","location","publish":false}` returns `{"message":"Draft comment created on CR-… revision 2","revision":2,"ref":"r2p3","post":3}`. Location `TOP` for a review-level comment, `<Package>:<filePath>::<startLine>::<endLine>:` for inline. Blocking: use `CodeReviewWriteActions create-comment` with `importance:1` instead (same draft semantics) — check the call shape against `tools/list` of the server in a test double, never guess.
+- The server appends `🤖 *AI-assisted comment* 🤖` to comment content.
+- `CodeReviewWriteActions {"action":"publish-comments","cr","revision"}` publishes ALL of the caller's drafts on that revision (hence the exact-refs check in `publish_drafts`).
+- File contents at the reviewed revision: the tip commit sha is in the change's snapshot data; read `https://code.amazon.com/packages/<Pkg>/blobs/<sha>/--/<path>` through `ReadInternalWebsites`. Never the branch name (worktree-snapshot branches 404).
+- Expired login shows as an auth error from the server: raise `SourceAuthError(..., fix="run mwinit -f")`.
+
+Identity: the person's alias is needed for the queue URL and the own-drafts check. Use an identity the source itself provides if one exists; otherwise the person enters it once in the source's options and the adapter validates it by one queue read. Never read it from an environment variable or the OS user.
+
+Stability (design §3.7): a revision is pending when merged, or when `lastUpdatedAt` is >=10 minutes old and the revision did not change since the previous poll. Keep the adapter's small poll state in app data (not the workspace); cap the first run at 24 hours.
