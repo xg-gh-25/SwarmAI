@@ -86,10 +86,9 @@ def test_placement_filters_bot_needs():
 def test_offers_per_place(tmp_path, monkeypatch):
     from core.carriers import ec2, ssh
     local = runtime.local_offer()
-    # this machine reads every input kind that is read as the person (the Inbox, through
-    # the Outlook sign-in the calendar, and the code reviews with the person's own login)
-    assert local.personal_channels == ("calendar", "code_review", "inbox") and local.private_context \
-        and local.reaches_private
+    # this machine reads every input kind that is read as the person (the Inbox and, through
+    # the Outlook sign-in, the calendar)
+    assert local.personal_channels == ("calendar", "inbox") and local.private_context and local.reaches_private
     assert local.always_on is False
 
     db = hive_store.make(tmp_path, monkeypatch)

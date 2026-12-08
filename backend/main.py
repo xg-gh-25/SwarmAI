@@ -1659,17 +1659,6 @@ async def lifespan(app: FastAPI):
         from core.inbox import bot_input as _inbox_bot_input
         from core.inbox import connect as _inbox_connect
         _inbox_bot_input.install()
-        # The code-review sources of the code_review Bot input (design 2026-12-08-bots-review
-        # §4): registered here, with the Inbox, because they read as the person. A source not
-        # set up on this machine (no gh installed; no alias and host for crux) is never read
-        # (core.bots.inputs.source_configured), so registering both costs nothing until used.
-        try:
-            from core.bots.review_sources import crux as _crux_review
-            from core.bots.review_sources import github as _github_review
-            _github_review.install()
-            _crux_review.install()
-        except Exception:  # noqa: BLE001 — a review source that cannot load leaves the rest running
-            logger.warning("bots: the code-review sources could not be registered", exc_info=True)
         _inbox_bot_seed_task = asyncio.create_task(_inbox_connect.seed_if_connected(),
                                                    name="bots-seed-inbox")
 

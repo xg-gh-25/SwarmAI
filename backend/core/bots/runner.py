@@ -50,18 +50,6 @@
    that failed and is tried again is no change; a thread given up on after
    ``loops.READ_ATTEMPTS`` is). A reader failure on a thread never fails the
    wake. Research of an external group sees only the loops of its own threads.
-2c. **Reviews** (an input whose work is ``review``, ``inputs.work_of``; design
-   2026-12-08-bots-review §3): its threads are revisions of changes, given to
-   ``core.bots.review`` instead of ② → ④, one at a time: fetched into the Bot's
-   ``.review/`` folder, one sealed read-only session each, the REVIEW block checked and
-   the review's two actions decided and taken, one ``review`` ledger record each. Such an
-   input's cursor is the runner's (``review.cursor``: per change, from those records), so a
-   review that failed is the only one tried again. A Bot that only reviews and has no
-   stable revision to review writes no record and calls no model (unless it is a timer
-   wake or its week's report is due: those go on as any wake with nothing new). A failed review makes
-   the wake ``failed`` (the others it reviewed stay done). A wake hosted for another
-   machine reviews nothing (its records are the Host's): its record says so, as an input
-   that could not be read.
 3. **Reader** (``core.bots.reader``): one tool-less structured call per thread. The
    input's own facts are kept next to the reader's (``facts.input``), and a thread the
    input says waits on a reply keeps ``needs_reply`` whatever the reader answered. A
@@ -192,8 +180,8 @@ def _workspace() -> Path:
 #: ``bot_status`` codes (``Status.code``); the page translates each (en.json / zh.json,
 #: ``ui.BotsOverlay.reason_<code>``) with its params, and shows ``reason`` for any other
 STATUS_CODES = ("draft", "definition_problems", "records_unchecked", "changed", "no_policy",
-                "no_goal", "no_sop", "no_method", "home_checking", "home_unavailable",
-                "home_cannot", "paused", "failing", "idle")
+                "no_goal", "no_sop", "home_checking", "home_unavailable", "home_cannot",
+                "paused", "failing", "idle")
 
 
 def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition] = None,
@@ -228,11 +216,6 @@ def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition]
                       code="no_goal")
     if not (store.get_accepted(bot_id).get("sop") or {}).get("text"):
         return Status(NOT_STARTED, "its SOP is not accepted yet", code="no_sop")
-    if defn.method and ((store.get_accepted(bot_id).get("method") or {}).get("name") != defn.method
-                        or not (store.get_accepted(bot_id).get("method") or {}).get("text")):
-        # a review runs only on the copy of its method the person accepted (core/bots/method)
-        return Status(NOT_STARTED, "its review method is not accepted yet: accept it on this page",
-                      code="no_method", params={"method": defn.method})
     place = defn.runtime_home
     home = runtime.home_status(bot_id, defn, policy)
     if home is None:
@@ -349,18 +332,6 @@ def _facts_sha(facts: dict) -> str:
     return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
 
 
-def _no_report_due(records: list[dict], defn, now: datetime) -> bool:
-    """No week's report is due (``core.bots.report.week_due``)."""
-    from core.bots import report
-    return report.week_due(records, now, defn.report) is None
-
-
-def _review_actions(rows: list[dict]) -> dict:
-    """A wake record's ``actions`` when it reviewed something (a Bot that reviews nothing
-    writes its records as before)."""
-    return {"actions": rows} if rows else {}
-
-
 def _input_failure(errors: dict) -> str:
     return "an input could not be read: " + ", ".join(f"{k} ({v})" for k, v in sorted(errors.items()))
 
@@ -471,8 +442,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
 
     from core import executors
     from core.bots import executor, research, store
-    from core.bots import review as review_work
-    from core.bots.inputs import REVIEW, accepted_inputs, adapter_for, is_structured, work_of
+    from core.bots.inputs import accepted_inputs, adapter_for, is_structured
     from core.bots.policy import OWNER_ONLY
     from core.bots.reader import read_thread
 
@@ -515,34 +485,16 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     not_accepted = [k for k in defn.inputs if k not in accepted_kinds]
     if not_accepted:
         base["inputs_not_accepted"] = not_accepted
-    review_found: list = []
-    review_adapter = None
-    read_kinds: list[str] = []
     for kind in defn.inputs:
         adapter = adapter_for(kind)
         if adapter is None or kind in not_accepted:
             continue
         adapters.append(adapter)
-        read_kinds.append(kind)
-        reviews = work_of(adapter) == REVIEW
-        if reviews and not state.ladder:
-            # a review's records (its per-change cursor, the refs of its drafts) are this
-            # machine's ledger: a wake kept for another machine reviews nothing, and says so
-            input_errors[kind] = "reviews run only on the Bot's own machine"
-            continue
         try:
-            if reviews:
-                # a review input's cursor is the runner's, per change (core.bots.review)
-                found, _unchanged = await adapter.pending(bot_id, review_work.cursor(records))
-            else:
-                found, cursor = await adapter.pending(bot_id, summary["cursors"].get(kind))
+            found, cursor = await adapter.pending(bot_id, summary["cursors"].get(kind))
         except Exception as exc:  # noqa: BLE001 — that input waits for the next wake; its cursor stays
             logger.warning("bots: %s input %s has nothing readable now", bot_id, kind, exc_info=True)
             input_errors[kind] = type(exc).__name__
-            continue
-        if reviews:
-            review_adapter = adapter
-            review_found.extend(found)
             continue
         if is_structured(adapter):
             # facts only: recorded by id and facts hash (no title, no attendee list),
@@ -554,19 +506,6 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         cursors[kind] = cursor
     if events:
         base["events"] = events
-    review_todo: list = []
-    if review_found:
-        from core.bots import method as review_method
-        scope_now = await executors.run_in("bots", review_method.review_scope, workspace, policy)
-        review_todo = review_work.reviewable(review_found, accepted, records, scope_now)
-    if read_kinds and all(work_of(adapter_for(k)) == REVIEW for k in read_kinds) \
-            and not review_todo and not input_errors and trigger.get("kind") != "timer" \
-            and await executors.run_in("bots", _no_report_due, records, defn, now):
-        # a Bot that only reviews, with no stable revision to review: no record and no model
-        # call (design 2026-12-08-bots-review §3.7, §6 item 10)
-        logger.info("bots: %s has no change to review", bot_id)
-        holder["not_woken"] = True
-        return "quiet"
     open_items = await executors.run_in("bots", loops.normalize_items, summary["open_items"])
     # someone else's message matters only in a thread a waiting loop is about
     activity, unread = loops.relevant(loops.pending(bot_id, defn.inputs), open_items)
@@ -601,42 +540,21 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                    if state.ladder else [])
     if ladder_rows:
         base["ladder"] = ladder_rows
-
-    def visibility_of(snapshot: dict):
-        return lambda brain: snapshot.get(brain, OWNER_ONLY)
-    # ③' the reviews, one change at a time: fetched, one sealed read-only session each, the
-    # executor's checks and actions, one ledger record each (core.bots.review)
-    review_rows: list[dict] = []
-    review_failures: list[str] = []
-    if review_todo:
-        snapshot0 = state.visibility if state.visibility is not None else \
-            await executors.run_in("bots", store.all_visibility)
-        review_rows, review_failures = await review_work.review_threads(
-            ctx, review_todo, adapter=review_adapter, accepted=accepted, goal=goal,
-            records=records, visibility=visibility_of(snapshot0))
-
-    def review_reason() -> str:
-        return (f"{len(review_rows)} change(s) reviewed" if review_rows else "")
-
-    def review_failed() -> str:
-        return "a review failed: " + "; ".join(review_failures)[:250]
     if not threads and not activity and not reminders:
-        dm = await executor.send_wake_message(ctx) if digest or ctx.weekly or ctx.review_told else None
+        dm = await executor.send_wake_message(ctx) if digest or ctx.weekly else None
         # a message counts only once it went out: one that was built and not delivered
         # changed nothing (its digest and report go out again at the next wake)
         told = bool(dm and dm.get("delivered"))
-        outcome = "done" if changed or told or events or ladder_rows or review_rows else "quiet"
-        reason = review_reason() or ("the digest" if told and dm.get("digest") else "") or \
+        outcome = "done" if changed or told or events or ladder_rows else "quiet"
+        reason = ("the digest" if told and dm.get("digest") else "") or \
             ("the week's report" if told else "") or ("a reply-class proposal" if ladder_rows else "") \
             or ("measures changed" if changed else "") or \
             (f"{len(events)} event(s) new or changed" if events else "nothing new")
         if dm and not told:
             reason += f"; the message was not sent ({str(dm.get('why') or 'not delivered')[:120]})"
-        if review_failures:
-            outcome, reason = "failed", review_failed()
         if input_errors:
             outcome, reason = "failed", _input_failure(input_errors)
-        await write("wake", **base, outcome=outcome, reason=reason, **_review_actions(review_rows),
+        await write("wake", **base, outcome=outcome, reason=reason,
                     measures=measures, measure_notes=measure_notes, cursors=cursors, dm=dm)
         return outcome
 
@@ -652,7 +570,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         ctx.notify, ctx.watched = [], []
         dm = await executor.send_wake_message(ctx)
         loop_rows.extend(await executor.settle_reminders(ctx))
-        await write("wake", **base, outcome="failed", reason=reason[:300], **_review_actions(review_rows),
+        await write("wake", **base, outcome="failed", reason=reason[:300],
                     threads=thread_rows, facts=ctx.facts, context=context, loops=loop_rows,
                     research_at=research_at, measures=measures, measure_notes=measure_notes, dm=dm)
         return "failed"
@@ -677,19 +595,17 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         told_digest = bool(dm and dm.get("digest"))
         told_weekly = bool(dm and dm.get("report_week"))
         outcome = ("done" if changes or changed or told_digest or told_weekly or ladder_rows
-                   or review_rows else "quiet")
-        reason = review_reason() or (f"{len(changes)} open-loop change(s)" if changes else
+                   else "quiet")
+        reason = (f"{len(changes)} open-loop change(s)" if changes else
                   "the digest" if told_digest else
                   "the week's report" if told_weekly else
                   "a reply-class proposal" if ladder_rows else
                   "measures changed" if changed else "no open-loop change")
         if not_done:
             reason += f"; {not_done} not done"
-        if review_failures:
-            outcome, reason = "failed", review_failed()
         if input_errors:
             outcome, reason = "failed", _input_failure(input_errors)
-        await write("wake", **base, outcome=outcome, reason=reason, **_review_actions(review_rows),
+        await write("wake", **base, outcome=outcome, reason=reason,
                     loops=loop_rows, measures=measures, measure_notes=measure_notes,
                     cursors=cursors, dm=dm)
         return outcome
@@ -801,13 +717,10 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     # ⑤ executor (the wake's message goes out at its end), then the reminders it carried
     rows = await executor.execute_actions(ctx, proposals)
     loop_rows.extend(await executor.settle_reminders(ctx))
-    failed_now = bool(input_errors or review_failures)
-    reason = _input_failure(input_errors) if input_errors else \
-        review_failed() if review_failures else \
-        "; ".join(x for x in (f"{len(threads)} thread(s)", review_reason()) if x)
-    await write("wake", **base, outcome="failed" if failed_now else "done", reason=reason,
+    await write("wake", **base, outcome="failed" if input_errors else "done",
+                reason=_input_failure(input_errors) if input_errors else f"{len(threads)} thread(s)",
                 threads=thread_rows, facts=ctx.facts, brains=sorted({b for g in groups for b in g.brains}),
                 context=context, notes=sum(len(v) for v in ctx.notes.values()),
-                actions=[*review_rows, *rows], loops=loop_rows, research_at=research_at,
-                measures=measures, measure_notes=measure_notes, cursors=cursors, dm=ctx.dm)
-    return "failed" if failed_now else "done"
+                actions=rows, loops=loop_rows, research_at=research_at, measures=measures,
+                measure_notes=measure_notes, cursors=cursors, dm=ctx.dm)
+    return "failed" if input_errors else "done"

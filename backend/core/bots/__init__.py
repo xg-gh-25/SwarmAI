@@ -20,11 +20,6 @@ and a ledger. Its knowledge comes from every Brain; it remembers only its ledger
   read-only unattended session (``core.unattended``) that ends with an ACTIONS block;
 - ``executor``   — ⑤: decides each proposed action, runs the allowed ones, writes the
   ledger and runs the accepted measures;
-- ``review``     — the second kind of work (an input whose work is ``review``): one revision
-  of a change fetched, one sealed read-only review session, its REVIEW block checked and
-  its comments drafted (published only when the policy says so), one record per change;
-- ``method``     — a review Bot's method (a skill file, accepted as a copy) and the review
-  scope its Brains bind;
 - ``delegate``   — ③ sent to another place through Swarm Out: only the facts and the
   internal-ok Brains travel; a delegation no place takes runs at home;
 - ``hosting``    — the Host side of a Bot whose home is another machine: its package out,

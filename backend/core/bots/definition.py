@@ -16,7 +16,6 @@
     measures: [handled_share] # script ids: Bots/<id>/scripts/<id>.py
     headline: handled_share   # optional: the measure the Bots list shows beside the Bot
     report: weekly            # weekly | daily | none
-    method: s_some-review/references/bot-mode.md   # optional: <skill>/<file>, a review's method
 
 The person drafts it with Swarm in an owner session. ``load_bot`` never raises: what
 is wrong is listed in ``problems``, and a Bot with a problem is never woken
@@ -36,11 +35,6 @@ one out with its triggers (``store.remove_input``).
 ``headline`` names the one measure the Bots list shows on the Bot's row (core/bots/cards):
 any measure id, a script's or one an input computes itself (the Inbox's
 ``handled_by_hand_share``), so it need not be in ``measures``.
-
-``method`` (design 2026-12-08-bots-review §3.6) names one file of a skill written for a
-Bot that reviews a change: ``<skill folder>/<path in it>`` (a relative path of ``.md`` file,
-no ``..``). What a wake uses is the copy of its text the person accepted
-(``store.accept``, ``core.bots.method``), never the file.
 
 Public: ``BOTS_DIR``, ``BotDefinition``, ``load_bot``, ``list_bots``, ``bot_dir``,
 ``valid_bot_id`` (never one of ``RESERVED_IDS``), ``valid_place``, ``RUNTIME_HOMES``,
@@ -69,11 +63,7 @@ REPORTS = ("weekly", "daily", "none")
 RUNTIME_HOMES = ("local", "elastic", "cloud-desktop:", "hive:", "auto")
 #: the steps of a wake that may be sent to another place (``runtime.delegate``)
 DELEGABLE_STEPS = ("research",)
-_KEYS = {"name", "keeps", "inputs", "triggers", "runtime", "measures", "headline", "report",
-         "method"}
-#: ``method``: a skill folder name, then a relative path of a ``.md`` file inside it
-_METHOD_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]{0,80})/((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}/){0,4}"
-                        r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}\.md)")
+_KEYS = {"name", "keeps", "inputs", "triggers", "runtime", "measures", "headline", "report"}
 _RUNTIME_KEYS = {"home", "always_on", "needs_private", "delegate"}
 #: a machine name as Swarm Out keeps it (core/swarm_out.NAME_RE)
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}")
@@ -102,8 +92,6 @@ class BotDefinition:
     #: the measure the Bots list shows on the Bot's row ('' for none named, module docstring)
     headline: str = ""
     report: str = "weekly"
-    #: ``<skill>/<file>`` of the review method ('' for none, module docstring)
-    method: str = ""
     problems: list[str] = field(default_factory=list)
 
     @property
@@ -294,15 +282,6 @@ def load_bot(workspace: Path, bot_id: str, text: Optional[str] = None) -> BotDef
         problems.append(f"report is one of {', '.join(REPORTS)}")
     else:
         out.report = report
-
-    method = doc.get("method")
-    if method is not None:
-        if not isinstance(method, str) or not _METHOD_RE.fullmatch(method) \
-                or any(part in ("", ".", "..") for part in method.split("/")):
-            problems.append(f"method {method!r} is not <skill>/<file>.md (a skill folder, then a "
-                            "file inside it)")
-        else:
-            out.method = method
     return out
 
 

@@ -11,41 +11,20 @@ A Bot can only be put together from these. Anything else needs code first (see "
 it cannot be built").
 
 - **Inputs** (what it reads): `inbox` (every conversation source the person connected:
-  Slack, mail, GitHub, feeds), `calendar` (the person's Outlook calendar, read through
+  Slack, mail, GitHub, feeds) and `calendar` (the person's Outlook calendar, read through
   their Outlook mail source; structured facts only: times, attendees' ids, response
-  status) and `code_review` (the changes waiting for the person's review, read with their
-  own login from each review source this machine has: one revision of one change at a
-  time, only once it stopped changing, only in the packages or repositories its Brains
-  bind). Nothing else.
-- **The work an input brings**: `inbox` and `calendar` bring messages to answer; a Bot on
-  `code_review` reviews a change instead. SwarmAI fetches the change and its files itself,
-  the review session only reads them (no network, no writing, no question), and SwarmAI
-  checks what it found before writing it as comments on that change. A review Bot can name
-  a **method**: `method: <skill>/<file>` in `bot.yaml`, one file of an installed skill
-  written for a review nobody watches (its review dimensions, its 1-10 confidence scale,
-  the `REVIEW` block it ends with). The person accepts a copy of that file with the Bot,
-  and the Bot runs that copy.
+  status). Nothing else.
 - **Triggers** (when it wakes): `{input: <one of its inputs>}` (new items arrived) and
   `{timer: "HH:MM"}` (every day at that local time). One or more.
 - **Actions** (what it may do): `draft_reply`, `create_todo`, `close_aware_item`,
   `notify_self` (a direct message to the person), `send_reply`, `track_item`,
-  `close_item`, and for a review Bot `draft_review` (write its comments as drafts on the
-  change, which only the person sees) and `publish_review` (publish those drafts itself).
-  Each is `auto` or `person` (it asks the person); an action the policy does not name is
-  never taken. `send_reply` is never `auto`. For a review Bot name both review actions:
-  `draft_review: auto` is the strictest (drafts only the person sees), `publish_review:
-  person` keeps publishing the person's (in the review system); `publish_review: auto` is
-  looser than the strictest: say so. No Bot approves a change. Asking the person (`escalate`) and proposing SOP / policy changes are
-  always available, governed by the policy's `escalate` list.
+  `close_item`. Each is `auto` or `person` (it asks the person). `send_reply` is never
+  `auto`. Asking the person (`escalate`) and proposing SOP / policy changes are always
+  available, governed by the policy's `escalate` list.
 - **Reads beyond its inputs**: Brains (`read.brains`: `[]`, a list of Brain ids, or
-  `"all"`) and personal facts (`read.personal`: `org-chart`, `counterpart-history`). A
-  review reads only the Brains among these that the person marked `internal-ok`, never
-  personal facts; the packages it reviews are the ones the Brains its policy reads bind
-  (whatever their mark), as they were when the person accepted the Bot; a Brain the policy
-  stops reading takes its packages out at once, one bound later waits for a new acceptance.
+  `"all"`) and personal facts (`read.personal`: `org-chart`, `counterpart-history`).
 - **Measures**: the `inbox` input brings its own (`handled_by_hand_share`, `misrouted`,
-  `stored_p90_s` and others), and so does `code_review` (`reviewed_share`,
-  `review_ready_p90_s`, `fixed_share_open`, `fixed_share_merged`), with no script. A measure of its own is a script
+  `stored_p90_s` and others), with no script. A measure of its own is a script
   `scripts/<id>.py` (id: `a-z`, `0-9`, `_`) whose last line of output is one JSON
   number. It runs with Python in isolated mode (`-I`), the Bot's folder as working
   directory, a minimal environment (PATH, HOME, locale, temp dirs) and a 60 s limit,
@@ -112,9 +91,6 @@ measures: [brief_ready]      # leave out when it has no script of its own
 headline: brief_ready        # the first measure the person picked (a script's or an input's own)
 report: weekly               # weekly | daily | none
 ```
-
-A review Bot has `inputs: [code_review]`, a trigger `{input: code_review}` and, when the
-person picked a method, `method: <skill>/<file>` (check the file exists in that skill).
 
 `Bots/<id>/SOP.md`: the SOP the person agreed to. `Bots/<id>/scripts/<measure>.py`: one
 per measure listed, the code the person saw.

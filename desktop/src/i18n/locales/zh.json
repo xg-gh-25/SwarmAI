@@ -6333,7 +6333,6 @@
       "close": "关掉"
     },
     "BotDrafts": {
-      "method": "审查方法 · {{name}}",
       "addBot": "＋ 添加 Bot",
       "addBotTitle": "添加 Bot",
       "templatesTitle": "从模板添加 Bot",
@@ -6360,9 +6359,6 @@
       "reload": "重新读草稿（你的修改保留）",
       "discard": "放弃我的修改",
       "definitionFile": "bot.yaml",
-      "brainsTitle": "只有你能看的 Brain",
-      "brainsHint": "policy 读这些 Brain，但它们标着只给你看，Bot 为别人做事时不会用（审查一律不用）。勾上一个，启用时就改它的标记；之后可以在 Brain Hub 改回来。",
-      "brainLetUse": "让这个 Bot 为你组织内的人使用它",
       "buildInChatTitle": "在聊天里创建 Bot",
       "buildInChatHint": "Swarm 一次问一件事：它负责什么结果、看什么、能做什么，最后在这里留下一个草稿，等你启用。",
       "buildInChat": "在聊天里创建",
@@ -6453,7 +6449,6 @@
       "inputsPageHint": "渠道和用它们的 Bot",
       "input_inbox": "Inbox",
       "input_calendar": "日历",
-      "input_code_review": "代码评审",
       "removeInput": "去掉",
       "lastInput": "这是它最后一个 Source：要停就暂停这个 Bot",
       "triggers": "醒来时机：{{triggers}}",
@@ -6474,7 +6469,6 @@
       "measure_draft_ready_p90_s": "到达 → 草稿备好（p90）",
       "measure_sent_unedited_share": "Bot 草稿一字未改就发出",
       "reportWeek": "本周：醒来 {{wakes}} 次，备好 {{drafts}} 份草稿，给你发了 {{messages}} 条消息（其中 {{digests}} 条是当天清单）。",
-      "reportReviews": "本周审查：审完 {{reviewed}} 个变更，发布 {{published}} 条评论，留给你的草稿 {{kept}} 条。",
       "reportFailed_one": "{{count}} 次醒来失败。",
       "reportFailed_other": "{{count}} 次醒来失败。",
       "watch": "关注",
@@ -6501,12 +6495,6 @@
       "reason_no_policy": "还没有 policy：在“设置”里设一个。",
       "reason_no_goal": "还没有目标：在“设置”里用你自己的话写下来。写之前它不会醒。",
       "reason_no_sop": "SOP 还没接受：在“设置”里接受。",
-      "reason_no_method": "审查方法（{{method}}）还没接受：在“设置”里接受。",
-      "keptTitle": "留给你的评论",
-      "keptHint": "你的 policy 把起草留给你：同意的那些，到评审系统里自己发。",
-      "keptChange": "{{change}} · 第 {{revision}} 版",
-      "keptWhole": "整个变更",
-      "keptBlocking": "阻塞",
       "reason_home_checking": "正在确认 {{place}} 能不能跑它。",
       "reason_home_unavailable": "{{place}} 现在跑不了它：{{reasons}}。那台机器能跑时它会接着跑。",
       "reason_home_cannot": "{{place}} 跑不了它：{{reasons}}",
@@ -6565,7 +6553,8 @@
       "trackedClose": "关掉",
       "trackedDue": "{{date}} 到期",
       "sandboxOn": "指标脚本在这台机器上的沙箱里运行：不联网，只能读这个 Bot 的文件夹。",
-      "sandboxOff": "这台机器上指标脚本不在沙箱里运行：{{why}}。接受前请逐个读脚本。"
+      "sandboxOff": "这台机器上指标脚本不在沙箱里运行：{{why}}。接受前请逐个读脚本。",
+      "input_code_review": "代码评审（以你的身份读）"
     }
   },
   "sessionRuns": {

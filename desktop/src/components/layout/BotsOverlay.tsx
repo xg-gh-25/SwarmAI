@@ -88,7 +88,6 @@ import { parseApiError } from '../../services/api';
 import { botsService, isReviewRow, type BotCard, type BotDetail, type BotHeadline, type WakeAction, type WakeRecord,
   type WeeklyRow } from '../../services/bots';
 import { BotOpenLoops } from './BotOpenLoops';
-import { BotKeptComments } from './BotKeptComments';
 import { BotReplyClasses } from './BotReplyClasses';
 import { botsLoadError, placeLabel, statusReason, unmetWords, type T } from './botsText';
 import { PublishedComments, ReviewRows, isReviewBot } from './BotsReview';
@@ -602,12 +601,6 @@ function BotPage({ bot, page, onPage }: {
             {report.wakes.failed > 0 && ` ${t('ui.BotsOverlay.reportFailed', { count: report.wakes.failed })}`}
           </p>
         )}
-        {/* a review Bot's reviews, on their own line (backend report.reviews) */}
-        {report && !sent && report.reviews && (isReviewBot(bot) || report.reviews.reviewed > 0) && (
-          <p className={`text-small ${muted}`} data-testid="bot-report-reviews">
-            {t('ui.BotsOverlay.reportReviews', report.reviews)}
-          </p>
-        )}
       </section>
       </div>
       </div>
@@ -626,8 +619,6 @@ function BotPage({ bot, page, onPage }: {
             {openLoops}
             <TrackedItems items={trackedOf(bot)} busy={busy} t={t}
               onClose={(item) => { void run(() => botsService.closeTracked(bot.id, item)); }} />
-            {/* a review Bot's comments its policy kept for the person (none: nothing shown) */}
-            {bot.review_scope !== undefined && <BotKeptComments botId={bot.id} />}
             {wakesSection}
           </div>
         </div>
@@ -807,16 +798,9 @@ function BotPage({ bot, page, onPage }: {
               </div>
             ))}
             {(current?.scripts ?? []).length > 0 && <SandboxNote sandbox={bot.measure_sandbox} t={t} />}
-            {current?.method && (
-              <div className="flex flex-col gap-1">
-                <span className="font-mono text-small">{t('ui.BotDrafts.method', { name: current.method.name })}</span>
-                <pre className={pre} data-testid="bot-current-method">{current.method.text ?? current.method.why ?? t('ui.BotsOverlay.sopUnreadable')}</pre>
-              </div>
-            )}
             <button type="button" className="btn-sm btn-ghost self-start" data-testid="bot-accept"
               disabled={busy || !current?.sop.sha || !scriptsReadable}
-              onClick={() => run(() => botsService.accept(bot.id, { sop_sha: current?.sop.sha ?? '', scripts: shownScripts,
-                ...(current?.method?.sha ? { method_sha: current.method.sha } : {}) }))}>
+              onClick={() => run(() => botsService.accept(bot.id, { sop_sha: current?.sop.sha ?? '', scripts: shownScripts }))}>
               {t('ui.BotsOverlay.accept')}</button>
           </div>
           </div>

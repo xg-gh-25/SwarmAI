@@ -273,12 +273,6 @@ export const overlayQuery = {
     queryFn: async () => (await bots()).templates(),
     staleTime: 0,
   }),
-  /** The comments a review Bot kept for the person (its policy keeps drafting theirs). */
-  botKeptComments: (id: string) => ({
-    queryKey: ['overlay', 'bots', 'kept-comments', id] as const,
-    queryFn: async () => (await bots()).keptComments(id),
-    staleTime: OVERLAY_STALE_MS,
-  }),
   botDraft: (id: string) => ({
     queryKey: ['overlay', 'bots', 'draft', id] as const,
     queryFn: async () => (await bots()).draft(id),

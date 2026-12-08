@@ -36,7 +36,6 @@ const bots = vi.hoisted(() => ({
   setGoal: vi.fn(), setPaused: vi.fn(), accept: vi.fn(), declineProposal: vi.fn(),
   addInput: vi.fn(), removeInput: vi.fn(), closeEscalation: vi.fn(), inputs: vi.fn(),
   draft: vi.fn<(id: string) => Promise<DraftView>>(), enable: vi.fn(), closeLoop: vi.fn(),
-  keptComments: vi.fn(),
 }));
 vi.mock('../../services/bots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/bots')>();
@@ -260,19 +259,6 @@ describe('Accept shows what it accepts (fix 6)', () => {
     await waitFor(() => expect(bots.accept).toHaveBeenCalledWith('inbox', {
       sop_sha: PAGE.current!.sop.sha, scripts: { handled_share: PAGE.current!.scripts[0].sha } }));
   });
-
-  it('a review Bot shows its method as it is now and sends that text\'s sha', async () => {
-    const reviewer: BotDetail = { ...INBOX_BOT, current: { ...PAGE.current!,
-      method: { name: 's_review/references/bot-mode.md', text: '# Review method', sha: 'method-sha' } } };
-    serve(reviewer);
-    renderBots();
-    fireEvent.click(await screen.findByTestId('bots-page-settings'));
-    expect((await screen.findByTestId('bot-current-method')).textContent).toBe('# Review method');
-    fireEvent.click(screen.getByTestId('bot-accept'));
-    await waitFor(() => expect(bots.accept).toHaveBeenCalledWith('inbox', {
-      sop_sha: PAGE.current!.sop.sha, scripts: { handled_share: PAGE.current!.scripts[0].sha },
-      method_sha: 'method-sha' }));
-  });
 });
 
 const VIEW: DraftView = {
@@ -369,20 +355,5 @@ describe('the small ones (fix 10)', () => {
     fireEvent.click(await screen.findByTestId('bots-item-inputs'));
     expect((await screen.findByTestId('bots-inputs-error')).textContent)
       .toContain('Which Bots use each source cannot be read right now');
-  });
-});
-
-
-describe('a review Bot\'s work page lists the comments kept for the person', () => {
-  it('shows them on a review Bot, and never asks for them on another Bot', async () => {
-    bots.keptComments.mockResolvedValue([{ change: 'CR-7', url: null, revision: 1, at: '2026-12-08T10:00:00+00:00',
-      file: 'PkgA:a.py', line: 2, end_line: 2, blocking: false, body: 'Name this better.' }]);
-    const reviewer: BotDetail = { ...OTHER, id: 'review-bot', name: 'Review Bot', review_scope: ['PkgA'], method: null };
-    serve(reviewer, OTHER);
-    renderBots({ target: { bot: 'review-bot' } });
-    fireEvent.click(await screen.findByTestId('bots-page-work'));
-    expect((await screen.findByTestId('bot-kept-CR-7@1')).textContent).toContain('Name this better.');
-    expect(bots.keptComments).toHaveBeenCalledWith('review-bot');
-    expect(bots.keptComments).not.toHaveBeenCalledWith('mail-bot');
   });
 });

@@ -1747,8 +1747,6 @@ def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
       it failed (the Bot then waits for that resume);
     - BLOCKING when its policy, goal or acceptance holds what the Bots page did not write
       (``core.bots.record_hashes.changed``; the Bot waits for the person's confirm).
-    - BLOCKING, one per input source, when a source a Bot reads could not be read at its
-      last poll (``core.bots.inputs.unhealthy``: a login that expired, with its fix).
 
     The escalation's words were written by the Bot's research step, which saw facts read
     from other people's messages: they are shown in ``detail`` and never put into the
@@ -1757,13 +1755,9 @@ def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
     try:
         from core.bots import ledger, record_hashes
         from core.bots.definition import list_bots, load_bot
-        from core.bots.inputs import unhealthy
-        used: set[str] = set()
         for bot_id in list_bots(workspace_root):
             summary = ledger.summary_for(bot_id)
-            defn = load_bot(workspace_root, bot_id)
-            used.update(defn.inputs)
-            name = defn.name or bot_id
+            name = load_bot(workspace_root, bot_id).name or bot_id
             open_esc = summary["open_escalations"]
             if open_esc:
                 oldest = open_esc[0]
@@ -1806,25 +1800,6 @@ def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
                         f"My Bot {name} keeps failing. Read its ledger on its Bots page, "
                         "find the cause and tell me what to change.", [("bot", bot_id)]),
                         "context": {"kind": "bot_failing", "bot": bot_id}}))
-        # an input source a Bot reads that could not be read (its login expired, its queue
-        # unreadable): one item per source, with its fix; the Bots on it are not woken
-        # meanwhile, so none of them fails for it (core.bots.triggers.poll_inputs)
-        for h in unhealthy():
-            if h["kind"] not in used:
-                continue
-            what = h["source"] or h["kind"]
-            fix = h["fix"] or "look at the source's settings"
-            items.append(AttentionItem(
-                id=f"bot-input:{h['kind']}:{h['source']}", source="bot", tier=TIER_BLOCKING,
-                brain=None, title=f"Your Bots cannot read {what}: {fix}",
-                summary=f"Bot input · {h['kind']}",
-                detail=_one_line(" · ".join(x for x in (h["why"], f"Fix: {fix}") if x), 400),
-                since=_iso(h.get("at")),
-                dispatch={"message": _prompt(
-                    f"My Bots cannot read their {h['kind']} input from {what}. Help me fix it: "
-                    f"{fix}.", []),
-                    "context": {"kind": "bot_input_health", "input": h["kind"],
-                                "source": h["source"]}}))
     except Exception as exc:
         logger.warning("attention: bots failed: %s", exc)
     return items

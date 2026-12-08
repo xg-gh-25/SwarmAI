@@ -51,14 +51,6 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   ``{id, source, counterpart, kind, public, ask_kinds, who}`` and ``sends`` (the drafts
   sent unedited it rests on: ``[{draft, item, send, sent_at}]``); its close says
   ``approved`` when the person approved it on the Bot page;
-- ``review`` — one revision of one change a review Bot took up (core/bots/review):
-  ``{thread, key, revision, stage}`` with ``stage`` ``drafted`` (the refs of the drafts just
-  written, before anything else), ``publishing`` (written right before the one publish
-  attempt) and ``done`` (``outcome`` ``done`` | ``failed``, ``reason``, ``refs``, ``view``,
-  ``findings``, ``for_you``, ``published``, ``publish``, ``actions``, ``files`` (name and
-  sha256 of each file fetched, never its text), ``context``, ``source``, ``change``,
-  ``url``, ``status``, ``pending_at``, ``first_seen``, ``drafted_at``); the change's cursor
-  is the last revision with a ``done`` one (``review.cursor``);
 - ``class_change`` ``{class, change, why, by, entry, send}`` — a reply class became
   automatic (``change`` ``approved``, ``by`` ``person``) or stopped being so (``demoted``,
   ``by`` ``person`` | ``bot``, ``why`` what went wrong, ``send`` the automatic reply it was
@@ -110,8 +102,7 @@ from typing import Any, Callable, Optional
 logger = logging.getLogger(__name__)
 
 VERSION = 1
-KINDS = ("wake", "open", "close", "remind", "escalation", "escalation_closed", "class_change",
-         "review")
+KINDS = ("wake", "open", "close", "remind", "escalation", "escalation_closed", "class_change")
 #: wakes failed in a row that make a Needs You BLOCKING item and the "failing" status
 FAILURE_STREAK = 3
 LAST_WAKES = 20

@@ -36,9 +36,7 @@ never accepted: any input kind whose source is ready, the checks the seed makes,
 the page's ``offers``; the SOP stays as accepted), ``DELETE /{id}/inputs/{kind}`` (never the
 Inbox Bot's ``inbox``), ``POST /{id}/proposals/{proposal}/decline`` (the person declines
 an SOP the Bot proposed: it is marked declined and its escalation closed),
-``PUT /brain-visibility/{brain}`` (and ``POST /{id}/enable``'s ``brain_visibility``: the
-Brains its policy reads that the person ticked on the form, set ``internal-ok`` before it
-enables), and the permission
+``PUT /brain-visibility/{brain}``, and the permission
 ladder's two (design §6.3, §20, B5): ``POST /{id}/reply-classes/approve`` (the person approves a
 reply-class proposal: the only way a class becomes one the Bot sends itself) and
 ``POST /{id}/reply-classes/{class}/demote`` (the person recalled or edited an automatic
@@ -91,9 +89,6 @@ class AcceptIn(BaseModel):
     sop_sha: Optional[str] = Field(None, max_length=64)
     #: measure -> the sha256 of the script the page showed
     scripts: Optional[dict[str, str]] = None
-    #: the sha256 of the review method's text the page showed (``current.method``): only
-    #: that text is accepted; absent, the copy accepted before stays (none: refused)
-    method_sha: Optional[str] = Field(None, max_length=64)
 
 
 class WatchIn(BaseModel):
@@ -399,22 +394,9 @@ def _current(ws: Path, bot_id: str, measures: list[str]) -> dict:
         scripts.append({"measure": measure,
                         "code": data.decode("utf-8", errors="replace") if data is not None else None,
                         "sha": hashlib.sha256(data).hexdigest() if data is not None else None})
-    from core.bots import method as review_method
-    from core.bots.definition import load_bot
-    name = load_bot(ws, bot_id).method
-    current_method = None
-    if name:
-        # the review method as its skill holds it now: what Accept copies (``method_sha``)
-        try:
-            current_method = review_method.read_method(name)
-        except review_method.MethodError as exc:
-            current_method = {"name": name, "text": None, "sha": None, "why": str(exc)}
-    out = {"sop": {"text": sop,
-                   "sha": hashlib.sha256(sop.encode("utf-8")).hexdigest() if sop is not None else None},
-           "scripts": scripts}
-    if name:
-        out["method"] = current_method
-    return out
+    return {"sop": {"text": sop,
+                    "sha": hashlib.sha256(sop.encode("utf-8")).hexdigest() if sop is not None else None},
+            "scripts": scripts}
 
 
 def _waiting_proposals(bot_id: str, records: Optional[list[dict]] = None,
@@ -471,30 +453,6 @@ def _definition_text(ws: Path, bot_id: str) -> Optional[str]:
         return None
 
 
-def _method_view(defn, accepted: dict) -> Optional[dict]:
-    """``{name, text, sha, newer, upstream_sha, why}`` of the accepted method copy, None for
-    a Bot without a method (``core.bots.method.drift``)."""
-    from core.bots import method as review_method
-    if not defn.method:
-        return None
-    copy = accepted.get("method") if isinstance(accepted.get("method"), dict) else {}
-    copy = copy if copy.get("name") == defn.method else {}
-    drift = review_method.drift(accepted, defn.method) or {}
-    return {"name": defn.method, "text": copy.get("text"), "sha": copy.get("sha"),
-            "newer": drift.get("newer", False), "upstream_sha": drift.get("upstream_sha"),
-            "why": drift.get("why", "")}
-
-
-def _review_view(defn, accepted: dict) -> dict:
-    """``method`` and ``review_scope`` of a Bot that reviews (it names a method or reads
-    ``code_review``); nothing for any other Bot."""
-    from core.bots.inputs import CODE_REVIEW
-    if not defn.method and CODE_REVIEW not in defn.inputs:
-        return {}
-    return {"method": _method_view(defn, accepted),
-            "review_scope": list(accepted.get("review_scope") or [])}
-
-
 def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = frozenset(),
             reply_threads: Optional[list] = None) -> dict:
     """One Bot's page. *checking*: the Bots whose home check runs now; *ready*: the input
@@ -533,11 +491,6 @@ def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = f
         "accepted": {"sop_sha": (accepted.get("sop") or {}).get("sha"),
                      "at": accepted.get("at"), "scripts": accepted.get("scripts") or {},
                      "inputs": [k for k in defn.inputs if k in have]},
-        # a review Bot's accepted method (the copy that runs) and whether its skill holds a
-        # newer one (shown, never a change of the Bot: core.bots.method), and the packages
-        # or repositories it reviews (design 2026-12-08-bots-review §3.6, §8); a Bot that
-        # does not review has neither key, its page as before
-        **_review_view(defn, accepted),
         # which protected records were changed outside this page (record_hashes), and
         # the accepted SOP whole when the acceptance is one of them: the person reads
         # what a confirm would keep
@@ -665,27 +618,6 @@ async def get_bot(bot_id: str) -> dict:
     return detail
 
 
-@router.get("/{bot_id}/published-comments")
-async def published_comments(bot_id: str) -> dict:
-    """Every comment the Bot published in the last 30 days, newest first, each with its
-    change, link, revision and ref (``core.bots.review.published_comments``). Read only."""
-    await _nav(_bot_or_404, bot_id)
-    from core.bots import ledger, review
-    records = await _nav(ledger.read_ledger, bot_id)
-    return {"comments": review.published_comments(records)}
-
-
-@router.get("/{bot_id}/kept-comments")
-async def kept_comments(bot_id: str) -> dict:
-    """The checked comments a review kept for the person (its policy keeps drafting theirs)
-    in the last 30 days, newest review first (``core.bots.review.kept_comments``). Read
-    only."""
-    await _nav(_bot_or_404, bot_id)
-    from core.bots import ledger, review
-    records = await _nav(ledger.read_ledger, bot_id)
-    return {"comments": review.kept_comments(records)}
-
-
 @router.put("/{bot_id}/policy")
 async def put_policy(bot_id: str, body: PolicyIn, request: Request) -> dict:
     _the_person(request, "changing a Bot's policy")
@@ -762,8 +694,7 @@ def _accept(bot_id: str, body: AcceptIn) -> dict:
         if body.sop_sha != now["sop"]["sha"]:
             raise _NotShown("the SOP changed after you opened the page: open it again")
         expect = (body.sop_sha, dict(body.scripts or {}))
-    return store.accept(ws, bot_id, body.proposal_id, body.proposal_sha, expect=expect,
-                        method_sha=body.method_sha)
+    return store.accept(ws, bot_id, body.proposal_id, body.proposal_sha, expect=expect)
 
 
 @router.post("/{bot_id}/accept")
@@ -865,21 +796,12 @@ class EnableIn(BaseModel):
     goal_from: Literal["chat", "typed"] = "typed"
     #: the hash of the bot.yaml the form showed (``drafts.draft_view``)
     definition_sha: str
-    #: the hash of the review method's text the form showed (``drafts.draft_view``'s
-    #: ``method.sha``): required for a draft that names a method
-    method_sha: Optional[str] = Field(None, max_length=64)
-    #: Brains the policy reads that the person lets the Bot use for people inside the
-    #: organisation, ticked on the form (``drafts.enable``): set before it enables
-    brain_visibility: dict[str, Literal["internal-ok"]] = Field(default_factory=dict, max_length=200)
 
 
 @router.post("/{bot_id}/enable")
 async def enable_route(bot_id: str, body: EnableIn, request: Request) -> dict:
     """The person enables a draft (``drafts.enable``): policy, goal and acceptance in one
-    go, each recorded with its hash; any step failing leaves it a draft. The Brains the
-    form ticked (``brain_visibility``) are marked ``internal-ok`` first, only Brains the
-    policy reads (another is refused): apart from Brain Hub's ``PUT /brain-visibility``,
-    the one route that sets a mark."""
+    go, each recorded with its hash; any step failing leaves it a draft."""
     _the_person(request, "enabling a Bot")
     await _nav(_bot_or_404, bot_id)
     from core.bots import drafts
@@ -887,8 +809,7 @@ async def enable_route(bot_id: str, body: EnableIn, request: Request) -> dict:
         ws = _workspace()
         return await _nav(lambda: drafts.enable(
             ws, bot_id, body.policy, body.goal, body.sop_sha, body.scripts, body.goal_from,
-            definition_sha=body.definition_sha, method_sha=body.method_sha,
-            brain_visibility=dict(body.brain_visibility)))
+            definition_sha=body.definition_sha))
     except drafts.DraftError as exc:
         raise HTTPException(status_code=422, detail={"code": "not_enabled", "message": str(exc)})
 

@@ -6333,7 +6333,6 @@
       "close": "Close"
     },
     "BotDrafts": {
-      "method": "Review method · {{name}}",
       "addBot": "＋ Add a Bot",
       "addBotTitle": "Add a Bot",
       "templatesTitle": "Add a Bot from a template",
@@ -6360,9 +6359,6 @@
       "reload": "Read the draft again (your edits stay)",
       "discard": "Discard my edits",
       "definitionFile": "bot.yaml",
-      "brainsTitle": "Brains only you can see",
-      "brainsHint": "The policy reads these Brains, but they are marked for you only, so the Bot leaves them out when it works for anyone else (a review always does). Tick one to change its mark when you enable; Brain Hub can change it back.",
-      "brainLetUse": "let this Bot use it for people inside your organisation",
       "buildInChatTitle": "Build a Bot in chat",
       "buildInChatHint": "Swarm asks you, one question at a time, what the Bot answers for, what it reads and may do, and leaves a draft here for you to enable.",
       "buildInChat": "Build one in chat",
@@ -6453,7 +6449,6 @@
       "inputsPageHint": "Channels and the Bots using them",
       "input_inbox": "Inbox",
       "input_calendar": "Calendar",
-      "input_code_review": "Code reviews",
       "removeInput": "Remove",
       "lastInput": "Its last source: pause the Bot instead",
       "triggers": "Wakes on: {{triggers}}",
@@ -6474,7 +6469,6 @@
       "measure_draft_ready_p90_s": "Arrival → draft ready (p90)",
       "measure_sent_unedited_share": "Bot drafts sent unedited",
       "reportWeek": "This week — wakes: {{wakes}}, drafts prepared: {{drafts}}, messages to you: {{messages}} (the day's list: {{digests}}).",
-      "reportReviews": "Reviews this week — changes reviewed: {{reviewed}}, comments published: {{published}}, drafts kept for you: {{kept}}.",
       "reportFailed_one": "{{count}} wake failed.",
       "reportFailed_other": "{{count}} wakes failed.",
       "watch": "Watching",
@@ -6501,12 +6495,6 @@
       "reason_no_policy": "It has no policy yet: set one in Settings.",
       "reason_no_goal": "It has no goal yet: write it in your own words in Settings. Until then it never wakes.",
       "reason_no_sop": "Its SOP is not accepted yet: accept it in Settings.",
-      "reason_no_method": "Its review method ({{method}}) is not accepted yet: accept it in Settings.",
-      "keptTitle": "Comments kept for you",
-      "keptHint": "Your policy keeps drafting yours: post the ones you agree with in the review system.",
-      "keptChange": "{{change}} · rev {{revision}}",
-      "keptWhole": "the whole change",
-      "keptBlocking": "blocking",
       "reason_home_checking": "Checking whether {{place}} can run it.",
       "reason_home_unavailable": "{{place}} cannot run it now: {{reasons}}. It runs again once the machine can.",
       "reason_home_cannot": "{{place}} cannot run it: {{reasons}}",
@@ -6565,7 +6553,8 @@
       "trackedClose": "Close",
       "trackedDue": "due {{date}}",
       "sandboxOn": "Measure scripts run in the product's sandbox here: no network, reads of this Bot's folder only.",
-      "sandboxOff": "Measure scripts are not sandboxed here: {{why}}. Read each script before you accept it."
+      "sandboxOff": "Measure scripts are not sandboxed here: {{why}}. Read each script before you accept it.",
+      "input_code_review": "Code reviews (read as you)"
     }
   },
   "sessionRuns": {
