@@ -140,10 +140,19 @@ def _cwd(v: Any) -> Optional[str]:
     return v if v not in ("", ".") else None
 
 
+#: a command that watches or serves until it is stopped (``tsc -w``, ``jest --watch``, a
+#: script named ``watch`` or ``dev``): it never ends, so a check run on it would hang
+_NEVER_ENDS_RE = re.compile(r"(?<![\w-])(-w|--watch|--watchAll|--serve)(?![\w-])")
+_NEVER_ENDS_NAME_RE = re.compile(r"(^|[:_-])(watch|dev|serve|start)$")
+
+
 def _role(c: dict[str, Any]) -> str:
     text = f"{c.get('command', '')} {c.get('name', '')} {c.get('runs', '')}"
     if "${{" in c.get("command", "") or "${{" in (c.get("cwd") or ""):
         return "other"          # a GitHub expression: only runnable inside Actions
+    if _NEVER_ENDS_RE.search(f"{c.get('command', '')} {c.get('runs', '')}") \
+            or _NEVER_ENDS_NAME_RE.search(str(c.get("name") or "")):
+        return "other"          # it never ends: not a check
     if c["kind"] == "ci_run" and _SETUP_RE.search(c.get("command", "")) \
             and not _GLOBAL_INSTALL_RE.search(c.get("command", "")):
         return "setup"
@@ -844,7 +853,8 @@ def _merge(doc: dict[str, Any], old: dict[str, Any], proposal: dict[str, Any],
                 # the repos the earlier draft already decided for (a row a person dropped
                 # stays dropped); only a repo bound since brings its rows in
                 covered = {r.get("repo") for r in om[k] if isinstance(r, dict)} | set(om.get("repos") or [])
-                nm[k] = _one_per_check(list(om[k]) + [r for r in nm.get(k) or [] if r.get("repo") not in covered])
+                nm[k] = _distinct_ids(_one_per_check(
+                    list(om[k]) + [r for r in nm.get(k) or [] if r.get("repo") not in covered]))
     ids = {m["id"] for m in doc["modes"]}
     # a skill no mode lists goes to the default mode (the proposal contract), so a skill
     # added to the Brain since the earlier draft is not left out
@@ -872,6 +882,27 @@ def _one_per_check(rows: list[Any]) -> list[Any]:
             seen.add(key)
         out.append(r)
     return out
+
+
+def _distinct_ids(rows: list[Any]) -> list[Any]:
+    """*rows* with no id twice: the rows a redraft brings in for a repo bound since were
+    numbered on their own (``command_rows``), so one can carry an id an earlier row has.
+    The earlier rows keep theirs; a later row with a taken id gets the first free
+    ``<id>-<n>``. A check is named by its id when it runs and when it is reported."""
+    used = {r["id"] for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)}
+    seen: set[str] = set()
+    for r in rows:
+        rid = r.get("id") if isinstance(r, dict) else None
+        if not isinstance(rid, str):
+            continue
+        if rid in seen:
+            n = 2
+            while f"{rid}-{n}" in used:
+                n += 1
+            r["id"] = f"{rid}-{n}"
+            used.add(r["id"])
+        seen.add(r["id"])
+    return rows
 
 
 def _str_list_of(v: Any) -> list[str]:

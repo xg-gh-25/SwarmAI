@@ -608,3 +608,61 @@ def test_a_redraft_folds_a_twin_check_an_earlier_draft_kept(tmp_path):
     assert r["written"], r
     code = next(m for m in yaml.safe_load(target.read_text())["modes"] if m["id"] == "code-change")
     assert [v["command"] for v in code["validations"]] == ["npm test"]
+
+
+def _scripts_repo(tmp: Path, name: str, scripts: dict) -> Path:
+    r = tmp / name
+    r.mkdir()
+    (r / "package.json").write_text(json.dumps({"name": name, "scripts": scripts}))
+    (r / "README.md").write_text(f"{name}\n")
+    _git(r, "init", "-q")
+    _git(r, "add", "-A")
+    _git(r, "commit", "-qm", "init")
+    return r
+
+
+def _bind(brain: Path, repos: dict[str, Path]) -> None:
+    lines = ["bindings:"]
+    for name, root in repos.items():
+        lines += [f"  - repo: {name}", "    kind: external", f'    clone: "https://github.com/acme/{name}.git"',
+                  f"    worktree: {root}",
+                  "    delivery_contract: {remote_kind: github-pr, branch: main, review_path: github-pr, auto_send: manual-push}"]
+    (brain / "bindings.yaml").write_text("\n".join(lines) + "\n")
+
+
+def test_a_command_that_never_ends_is_not_a_check(tmp_path):
+    # `tsc -w` names a check tool but watches until stopped: as a check it would hang the run
+    repo = _scripts_repo(tmp_path, "cdk", {"watch": "tsc -w", "build": "tsc", "test:watch": "vitest",
+                                           "test": "vitest run", "unit": "jest --watch"})
+    b = _brain(tmp_path, None)
+    _bind(b, {"cdk": repo})
+    doc, _ = pad.build(b, {})
+    code = next(m for m in doc["modes"] if m["id"] == "code-change")
+    assert sorted(v["command"] for v in code["validations"]) == ["npm run build", "npm run test"]
+
+
+def test_a_repo_bound_since_brings_its_checks_under_ids_of_their_own(tmp_path):
+    # both repos have a `test` script, and the repo bound later sorts first: a fresh draft
+    # numbers it first (`test`), so merged with the earlier draft's `test` it came in twice
+    zed = _scripts_repo(tmp_path, "zed", {"test": "node t.js"})
+    alpha = _scripts_repo(tmp_path, "alpha", {"test": "node u.js", "lint": "eslint ."})
+    b = _brain(tmp_path, None)
+    _bind(b, {"zed": zed})
+    assert pad.apply(b, {})["written"]
+    _bind(b, {"zed": zed, "alpha": alpha})
+    r = pad.apply(b, {})
+    assert r["written"], r
+    code = next(m for m in yaml.safe_load((b / "project-agent.yaml").read_text())["modes"]
+                if m["id"] == "code-change")
+    ids = [v["id"] for v in code["validations"]]
+    assert len(ids) == len(set(ids)), ids
+    assert next(v for v in code["validations"] if v["repo"] == "zed")["id"] == "test"   # kept
+    assert {v["repo"] for v in code["validations"]} == {"zed", "alpha"}
+
+
+def test_a_definition_naming_one_check_id_twice_does_not_validate(brain):
+    assert pad.apply(brain, {})["written"]
+    doc = yaml.safe_load((brain / "project-agent.yaml").read_text())
+    code = next(m for m in doc["modes"] if m["id"] == "code-change")
+    code["validations"].append(dict(code["validations"][0], command="echo again"))
+    assert any("is used twice" in p for p in validate(doc)), validate(doc)

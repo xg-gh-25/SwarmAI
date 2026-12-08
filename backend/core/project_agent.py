@@ -325,6 +325,14 @@ def validate(doc: Any, project_dir: Optional[Path] = None) -> list[str]:
             if shared_gates - mine_g:
                 out.append(f"{where}.gates.enforce drops {sorted(shared_gates - mine_g)} (a mode only adds)")
         out.extend(_tool_problems(where, m.get("tools")))
+        # a check is named by its id when it runs and in every report of it
+        check_ids: set[str] = set()
+        for j, v in enumerate(m.get("validations") or []):
+            vid = v.get("id") if isinstance(v, dict) else None
+            if isinstance(vid, str) and vid in check_ids:
+                out.append(f"{where}.validations[{j}].id {vid!r} is used twice")
+            if isinstance(vid, str):
+                check_ids.add(vid)
     if d.get("default_mode") not in ids:
         out.append(f"default_mode {d.get('default_mode')!r} is not one of the modes")
     aliases = (d.get("intake") or {}).get("aliases") if isinstance(d.get("intake"), dict) else None
