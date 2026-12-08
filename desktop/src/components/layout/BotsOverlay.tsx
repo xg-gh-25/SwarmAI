@@ -42,7 +42,8 @@
  * the Inbox Bot's Inbox), the inputs bot.yaml names that were never accepted, and the inputs
  * that can be added (again). Under the Bots, the Sources entry opens the channels shared by
  * every Bot (design 2026-12-01-bots-entry §3): the Inbox's channel page, each source with
- * what it feeds and who uses it.
+ * what it feeds and who uses it, then the code-review sources (Code review: GitHub through
+ * the gh login, the internal review system's alias and host set there; BotReviewSources).
  * Where the Bot runs is said in 设置, only when that is not simply this
  * machine; a wake shows where a step ran only when it ran elsewhere or fell back here
  * (core/bots/runtime, core/bots/delegate); a home that cannot run the Bot is the status
@@ -92,6 +93,7 @@ import { BotKeptComments } from './BotKeptComments';
 import { BotReplyClasses } from './BotReplyClasses';
 import { botsLoadError, placeLabel, statusReason, unmetWords, type T } from './botsText';
 import { PublishedComments, ReviewRows, isReviewBot } from './BotsReview';
+import { ReviewSourcesGroup } from './BotReviewSources';
 
 export { placeLabel };
 
@@ -235,7 +237,8 @@ const INPUTS = ':inputs';
 const ADD = ':add';
 
 /** The Inputs view (design 2026-12-01-bots-entry §3): the Inbox's channel page, each
- *  source with the inputs it feeds and the Bots that accepted them (/bots/inputs). A
+ *  source with the inputs it feeds and the Bots that accepted them (/bots/inputs), and the
+ *  code-review sources a review Bot reads (BotReviewSources, design 2026-12-08-bots-review §4). A
  *  source's own state is the Inbox's; only "used by" comes from the Bots, and when it
  *  cannot be read the channels stay usable and the page says which part is missing. */
 function BotInputsPane({ names }: { names: Record<string, string> }) {
@@ -255,7 +258,7 @@ function BotInputsPane({ names }: { names: Record<string, string> }) {
             onRetry={() => { void q.refetch(); }} />
         </div>
       )}
-      <ChannelSettings notify={setStatus} usedBy={usedBy} />
+      <ChannelSettings notify={setStatus} usedBy={usedBy} extra={<ReviewSourcesGroup />} />
       <StatusLine message={status} onDone={() => setStatus(null)} />
     </div>
   );

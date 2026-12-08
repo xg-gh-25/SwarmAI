@@ -7,7 +7,8 @@ their hashes (``current``: what Accept accepts), the proposals still waiting (no
 accepted, not declined, and not one whose escalation the person closed), and the reply
 classes with their evidence and the Bot's automatic replies, ``executor.reply_class_view``,
 each last change with a reason code ``why_code``), ``GET /api/bots/brain-visibility``
-(every Brain's mark). Each card says where the Bot runs (``home``: core/bots/runtime's
+(every Brain's mark), ``GET /api/bots/review-sources`` (each code-review source, whether
+it is set up here and its last health report, never an option or a secret). Each card says where the Bot runs (``home``: core/bots/runtime's
 check, every unmet need in words) and what it delegates. A read never waits on a machine:
 a Bot whose home is another place and whose last check is older than CHECK_FRESH_S gets
 a check started in the background (never on the event loop's pools), and the card shows
@@ -38,7 +39,10 @@ Inbox Bot's ``inbox``), ``POST /{id}/proposals/{proposal}/decline`` (the person 
 an SOP the Bot proposed: it is marked declined and its escalation closed),
 ``PUT /brain-visibility/{brain}`` (and ``POST /{id}/enable``'s ``brain_visibility``: the
 Brains its policy reads that the person ticked on the form, set ``internal-ok`` before it
-enables), and the permission
+enables), ``PUT /review-sources/crux`` (the internal review system's alias and host,
+saved by ``crux.set_alias`` only after one queue read with them works; a refused value or a
+failed read is 422 with the reason; its two small option-file accesses are crux's own, on
+the event loop), and the permission
 ladder's two (design §6.3, §20, B5): ``POST /{id}/reply-classes/approve`` (the person approves a
 reply-class proposal: the only way a class becomes one the Bot sends itself) and
 ``POST /{id}/reply-classes/{class}/demote`` (the person recalled or edited an automatic
@@ -139,6 +143,16 @@ CANT_RUN = "cant_run"
 
 class VisibilityIn(BaseModel):
     visibility: Literal["internal-ok", "owner-only"]
+
+
+class CruxSourceIn(BaseModel):
+    #: checked by ``crux.set_alias`` (its own shapes); the bounds only keep a body small
+    alias: str = Field(..., max_length=200)
+    host: str = Field(..., max_length=300)
+
+
+#: the longest refusal reason the page is sent (a server's error answer can be long)
+_REASON_CHARS = 300
 
 
 def _workspace() -> Path:
@@ -640,6 +654,72 @@ async def put_brain_visibility(brain: str, body: VisibilityIn, request: Request)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": str(exc)})
     return {"brain": brain, "visibility": value}
+
+
+def _review_sources() -> list[dict]:
+    """Each registered review source, whether it is set up here and its last health
+    report (``inputs.health``: whether it could be read, the fix and why; no option, no
+    alias, no secret). Blocking (a source's ``configured`` may look at the disk)."""
+    from core.bots import inputs
+    reports = {h["source"]: h for h in inputs.health() if h["kind"] == inputs.CODE_REVIEW}
+    out = []
+    for source, adapter in sorted(inputs.review_sources().items()):
+        report = reports.get(source)
+        out.append({"source": source, "configured": inputs.source_configured(adapter),
+                    "health": {k: report[k] for k in ("ok", "fix", "why", "at")} if report else None})
+    return out
+
+
+@router.get("/review-sources")
+async def list_review_sources_route() -> list[dict]:
+    """The code-review sources for the Sources view (design 2026-12-08-bots-review §4)."""
+    return await _nav(_review_sources)
+
+
+def _refusal(exc: BaseException) -> str:
+    """What the page says when the crux set-up is refused: the reason crux wrote (a value
+    it refuses, an expired login with its fix, a queue it cannot read), cut to
+    ``_REASON_CHARS``; a server that cannot start or answered with an error, and anything
+    unexpected, in fixed words (the log has the detail)."""
+    from core.bots.review_sources.crux import ServerError
+    from core.inbox.sources.base import SourceAuthError
+    from core.inbox.sources.common import SourceUnavailable
+    from core.mcp_stdio_client import McpUnavailable
+    if isinstance(exc, SourceAuthError):
+        text = f"{exc} ({exc.fix})" if exc.fix else str(exc)
+    elif isinstance(exc.__cause__, McpUnavailable):
+        # its words name local paths and commands: the log keeps them
+        text = "the review system's MCP server could not be started: check it in the MCP settings"
+    elif isinstance(exc, ServerError):
+        text = "the review system answered the queue read with an error: check the alias and host"
+    elif isinstance(exc, (ValueError, PermissionError, SourceUnavailable)):
+        text = str(exc)
+    else:
+        text = "the review system could not be read with this alias and host"
+    text = " ".join(text.split())
+    return text if len(text) <= _REASON_CHARS else text[:_REASON_CHARS - 1] + "…"
+
+
+@router.put("/review-sources/crux")
+async def put_crux_review_source(body: CruxSourceIn, request: Request) -> dict:
+    """The person sets the internal review system's alias and host (design
+    2026-12-08-bots-review §4): ``crux.set_alias`` saves them only after one queue read
+    with them succeeds, and the live source takes them at once. A refused value or a read
+    that fails is 422 with the reason; nothing is saved then."""
+    _the_person(request, "setting up the code-review source")
+    from core.bots import inputs
+    from core.bots.review_sources import crux
+    try:
+        options = await crux.set_alias(body.alias, host=body.host)
+    except Exception as exc:  # noqa: BLE001 — any failure is a refusal the page says, never a 500
+        logger.info("bots: the crux set-up was refused (%s: %s)", type(exc).__name__, exc,
+                    exc_info=not isinstance(exc, (ValueError, PermissionError, RuntimeError)))
+        raise HTTPException(status_code=422, detail={"code": "not_saved", "message": _refusal(exc)})
+    # the read just made worked: the live source is healthy (a login failure reported
+    # earlier is over; a poll still running with the old options reports none, triggers)
+    if isinstance(inputs.review_sources().get(crux.SOURCE), crux.CruxReviewSource):
+        inputs.report_health(inputs.CODE_REVIEW, crux.SOURCE, True)
+    return {"alias": options["alias"], "host": options["host"], "configured": True}
 
 
 def _ladder_inputs(bot_id: str) -> tuple:

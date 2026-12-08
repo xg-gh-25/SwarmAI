@@ -20,11 +20,12 @@
  *      manual Slack-token / IMAP forms;
  *   3. the feeds the Inbox watches (FeedEditor).
  * On the Bots page it is the Inputs view (design 2026-12-01-bots-entry §3): no way back
- * (it is a page of its own), and under each source what it feeds and which Bots use it
- * (`usedBy`, from /bots/inputs).
+ * (it is a page of its own), under each source what it feeds and which Bots use it
+ * (`usedBy`, from /bots/inputs), and the Bots' own groups after the channels (`extra`: the
+ * code-review sources, BotReviewSources).
  * Every write refetches the Inbox queries, so the page shows what the backend stored.
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -85,12 +86,14 @@ function latencyParts(s: SourceOut, t: TFunction): string[] {
  *  (backend core/bots/input_sources): input-kind labels and Bot names, already resolved. */
 export interface SourceUse { serves: string[]; bots: string[] }
 
-export function ChannelSettings({ onBack, notify, usedBy }: {
+export function ChannelSettings({ onBack, notify, usedBy, extra }: {
   /** The way back to the lanes; none on the Bots page's Inputs view (it is a page of its own). */
   onBack?: () => void;
   notify: (msg: string) => void;
   /** Per source id: the inputs it feeds and the Bots that use them (the Inputs view). */
   usedBy?: Record<string, SourceUse>;
+  /** More groups shown after the channels, before the feeds (the Bots page's code-review sources). */
+  extra?: ReactNode;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -201,6 +204,7 @@ export function ChannelSettings({ onBack, notify, usedBy }: {
           </ul>
         )}
         <AddChannel notify={notify} />
+        {extra}
         <div className="mt-9">
           <h2 className="mb-3 text-heading font-semibold text-[var(--color-text)]">{t('ui.InboxOverlay.channels.feedsTitle')}</h2>
           <FeedEditor />

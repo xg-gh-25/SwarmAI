@@ -174,6 +174,8 @@ Bots 页列出 Bot 发布过的每一条评论和链接；要停，就暂停这�
 | 登录过期 | 重新做公司登录 | `gh auth login` |
 
 内部评审系统的映射随产品发，和邮件源随产品发 `aws-outlook-mcp` 映射是一个道理（`core/inbox/sources/mail.py:5-6`）：有那个 MCP 的用户能用，没有的用户用 GitHub 那个。
+
+设置在 Bots 页的 Sources 里，「代码评审」一组：每个评审源一行，写着它能不能用（`GET /api/bots/review-sources`：是否设置好、上次读的结果和修法，不带任何选项）。GitHub 用本人的 `gh` 登录，没有要填的；内部评审系统那行有 alias 和评审主机两个框，由 `PUT /api/bots/review-sources/crux` 交给 `crux.set_alias`：用它们读一次待审队列成功才保存，正在用的源立刻换上；值不合格或读失败回 422 和原因。只有本人能改。
 `READS_AS_OWNER`（`inputs.py:82`）加上 `code_review`：它用本人的登录读，现有的 runtime 检查会拒绝把它放到读不了的地方。
 
 ## 5. 不做（这一版）

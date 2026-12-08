@@ -446,8 +446,19 @@ def source_configured(adapter: Any) -> bool:
 
 
 def health() -> list[dict]:
-    """Every source's last health report, by kind and source."""
-    return [dict(_HEALTH[k]) for k in sorted(_HEALTH)]
+    """Every source's last health report, by kind and source. Read from one copy of the
+    reports: a page reads them from a pool thread while the loop adds and drops them."""
+    reports = dict(_HEALTH)
+    return [dict(reports[k]) for k in sorted(reports)]
+
+
+def is_registered(kind: str, source: str, adapter: Any) -> bool:
+    """Whether *adapter* still serves *kind* (and, for a review source, *source*): a poll
+    that ends after its adapter was replaced (``crux.set_alias`` re-registers it) reports
+    nothing, so an old alias's failure never comes back over the new one's health."""
+    if source:
+        return _REVIEW_SOURCES.get(source) is adapter
+    return _ADAPTERS.get(kind) is adapter
 
 
 def unhealthy() -> list[dict]:

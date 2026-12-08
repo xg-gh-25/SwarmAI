@@ -19,7 +19,8 @@
  *   - status and demote reasons and load errors are said in the page's language (zh);
  *   - a Bot not in the cached list is looked for again, then said not found;
  *   - a changed Bot keeps the page the person chose when they come back to it;
- *   - Sources says when "used by" cannot be read, in the design's words.
+ *   - Sources says when "used by" cannot be read, in the design's words, and lists the
+ *     code-review sources after the channels.
  */
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
@@ -36,7 +37,7 @@ const bots = vi.hoisted(() => ({
   setGoal: vi.fn(), setPaused: vi.fn(), accept: vi.fn(), declineProposal: vi.fn(),
   addInput: vi.fn(), removeInput: vi.fn(), closeEscalation: vi.fn(), inputs: vi.fn(),
   draft: vi.fn<(id: string) => Promise<DraftView>>(), enable: vi.fn(), closeLoop: vi.fn(),
-  keptComments: vi.fn(),
+  keptComments: vi.fn(), reviewSources: vi.fn(),
 }));
 vi.mock('../../services/bots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/bots')>();
@@ -75,6 +76,7 @@ const item = (id: string): ItemOut => ({
 beforeEach(async () => {
   await i18n.changeLanguage('en');
   bots.inputs.mockResolvedValue({ kinds: {}, sources: [] });
+  bots.reviewSources.mockResolvedValue([{ source: 'github', configured: true, health: null }]);
   inbox.counts.mockResolvedValue({ reply: 1, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0,
     unhealthy_sources: [], updated_at: new Date().toISOString() });
   inbox.items.mockImplementation(async (lane) => (lane === 'reply' ? [item('r1')] : []));
@@ -360,6 +362,15 @@ describe('the small ones (fix 10)', () => {
     fireEvent.click(screen.getByTestId('bots-item-mail-bot'));
     await screen.findByTestId('bot-page-mail-bot');
     expect(current('report')).toBe('page');
+  });
+
+  it('Sources shows the code-review sources after the channels', async () => {
+    serve(INBOX_BOT);
+    renderBots();
+    fireEvent.click(await screen.findByTestId('bots-item-inputs'));
+    const group = await screen.findByTestId('bots-review-sources');
+    expect(screen.getByTestId('inbox-channels').contains(group)).toBe(true);
+    expect((await within(group).findByTestId('bots-review-source-github')).textContent).toContain('Uses your gh login');
   });
 
   it('Sources says when "used by" cannot be read, and the channels stay', async () => {

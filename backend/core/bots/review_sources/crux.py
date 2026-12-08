@@ -114,6 +114,7 @@ import json
 import logging
 import os
 import re
+import socket
 import tempfile
 import time
 from contextlib import contextmanager
@@ -430,8 +431,21 @@ def _normal_alias(alias: Any) -> str:
 
 
 def _normal_host(host: Any) -> str:
+    """*host* lowercased when it is a host name; "" otherwise (an IP address too: the review
+    system is named, and an address could point the person's sign-in at any machine)."""
     text = str(host or "").strip().lower()
-    return text if _HOSTNAME.fullmatch(text) else ""
+    if not _HOSTNAME.fullmatch(text) or text.rsplit(".", 1)[-1].isdigit() or _is_address(text):
+        return ""
+    return text
+
+
+def _is_address(text: str) -> bool:
+    """*text* is an IPv4 address in a form a resolver reads (``0x7f.0x1`` is 127.0.0.1)."""
+    try:
+        socket.inet_aton(text)
+    except OSError:
+        return False
+    return True
 
 
 def _sent_text(result: Any) -> str:
@@ -561,6 +575,7 @@ class CruxReviewSource:
         self._clock = clock
         self._lock = asyncio.Lock()
         self._schemas: Optional[dict[str, dict]] = None
+        self._replaced = False      # install replaced it: a server it starts now is stopped
 
     # -- the call list ----------------------------------------------------
 
@@ -665,6 +680,11 @@ class CruxReviewSource:
                             self._client = await asyncio.to_thread(McpStdioClient.from_server_id, named)
                         except McpUnavailable as again:
                             raise SourceUnavailable(str(again)) from again
+                    if self._replaced:
+                        # replaced while its server started (_close_later found no client
+                        # to close): stop it here, or nobody ever does
+                        await self.close()
+                        raise SourceUnavailable("crux: this source was replaced by new options")
         return self._client
 
     async def close(self) -> None:
@@ -1344,7 +1364,9 @@ _CLOSING: set = set()
 
 def _close_later(old: CruxReviewSource) -> None:
     """Close a replaced adapter's server. A client only runs inside an event loop, so
-    one that is running has a loop to close it on."""
+    one that is running has a loop to close it on. One whose server is still starting is
+    marked, and stops that server itself once it is up (``_get_client``)."""
+    old._replaced = True
     if old._client is None:
         return
     try:

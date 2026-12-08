@@ -26,7 +26,9 @@
   poll that does not answer in ``POLL_TIMEOUT_S`` (a hang) is unhealthy too. Only the
   inputs some Bot's definition names are polled, and a source whose ``configured()``
   says it is not set up here (``inputs.source_configured``) is not polled at all: no
-  server started, and an earlier health report of it is dropped. What "set up" means is
+  server started, and an earlier health report of it is dropped. A poll whose adapter was
+  replaced while it ran (``crux.set_alias``: new options) reports no health
+  (``inputs.is_registered``); what new it found still wakes the Bots. What "set up" means is
   the adapter's: crux needs its alias and host, GitHub only an installed ``gh`` (whether it
   is signed in cannot be told without a network call, so a signed-out ``gh`` is polled
   and reported once, with ``gh auth login`` as the fix).
@@ -262,20 +264,23 @@ async def poll_inputs(now: float) -> list[str]:
         _polled[(kind, source)] = now
         try:
             new = bool(await asyncio.wait_for(adapter.poll(), timeout=POLL_TIMEOUT_S))
+            failed: Optional[tuple[str, str]] = None
         except asyncio.CancelledError:
             raise
         except SourceAuthError as exc:
-            inputs.report_health(kind, source, False, getattr(exc, "fix", "") or "", why=str(exc))
-            continue
+            new, failed = False, (getattr(exc, "fix", "") or "", str(exc))
         except asyncio.TimeoutError:
-            inputs.report_health(kind, source, False, "", why=f"it did not answer in {POLL_TIMEOUT_S} s")
-            continue
+            new, failed = False, ("", f"it did not answer in {POLL_TIMEOUT_S} s")
         except Exception as exc:  # noqa: BLE001 — an unreadable queue is never "nothing new"
             logger.warning("bots: poll of %s %s failed", kind, source, exc_info=True)
-            inputs.report_health(kind, source, False, "",
-                                 why=f"it could not be read ({type(exc).__name__})")
-            continue
-        inputs.report_health(kind, source, True)
+            new, failed = False, ("", f"it could not be read ({type(exc).__name__})")
+        # replaced while it polled (new options): its health is not the new source's, but
+        # a new revision it found (and recorded as reported) still wakes the Bots
+        if inputs.is_registered(kind, source, adapter):
+            if failed:
+                inputs.report_health(kind, source, False, failed[0], why=failed[1])
+                continue
+            inputs.report_health(kind, source, True)
         if new and kind not in woke:
             woke.append(kind)
     for kind in woke:

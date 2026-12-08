@@ -292,6 +292,13 @@ export const overlayQuery = {
     queryFn: async () => (await bots()).inputs(),
     staleTime: 0,
   }),
+  /** The code-review sources of the Sources view: under 'bots', so a set-up there reads
+   *  them again; read fresh on every open (a source's health changes with every poll). */
+  botReviewSources: () => ({
+    queryKey: ['overlay', 'bots', 'review-sources'] as const,
+    queryFn: async () => (await bots()).reviewSources(),
+    staleTime: 0,
+  }),
   needsYou: () => ({
     queryKey: ['overlay', 'needs-you'] as const,
     queryFn: () => attentionService.fetchAttention(),
