@@ -575,6 +575,27 @@ def test_11_an_expired_login_is_one_needs_you_and_no_streak(tmp_path, monkeypatc
     assert [i for i in _collect_bots(ws) if i.id.startswith("bot-input:")] == []
 
 
+def test_11b_a_source_no_bot_reads_or_not_set_up_is_never_polled(tmp_path, monkeypatch):
+    from core.attention_authority import _collect_bots
+    monkeypatch.setattr(triggers, "_polled", {})
+    ws = make_workspace(tmp_path, monkeypatch)
+    src = install(monkeypatch, FakeReview(threads=[]))
+    src.poll_answer = SourceAuthError("the session expired", fix="run mwinit -f")
+    # no Bot names the input: not polled, nothing reported
+    away = tmp_path / "bot-away"
+    (ws / "Bots" / BOT).rename(away)
+    assert asyncio.run(triggers.poll_inputs(0.0)) == [] and src.polls == []
+    away.rename(ws / "Bots" / BOT)
+    ready(ws)
+    # a Bot reads it, but the source is not set up here: still not polled
+    monkeypatch.setattr(src, "configured", lambda: False, raising=False)
+    assert asyncio.run(triggers.poll_inputs(301.0)) == [] and src.polls == []
+    assert [i for i in _collect_bots(ws) if i.id.startswith("bot-input:")] == []
+    # set up: polled
+    monkeypatch.setattr(src, "configured", lambda: True, raising=False)
+    assert asyncio.run(triggers.poll_inputs(602.0)) == [] and len(src.polls) == 1
+
+
 def test_12_the_review_folder_is_deleted_and_gitignored(tmp_path, monkeypatch, session, recall):
     from core.swarm_workspace_manager import BOT_REVIEW_IGNORE_RULE, GITIGNORE_CONTENT
     ws = make_workspace(tmp_path, monkeypatch)
@@ -989,3 +1010,36 @@ def test_the_comments_kept_for_the_person_are_read_by_the_page(tmp_path, monkeyp
     executor.record(BOT, "review", stage="done", thread="crux:CR-9@1", change="CR-9", revision=1, kept=1)
     r = TestClient(app).get(f"/api/bots/{BOT}/kept-comments")
     assert r.status_code == 200 and {c["change"] for c in r.json()["comments"]} == {"CR-1"}
+
+
+class _NotSetUp:
+    """A review source registered but not set up on this machine."""
+    POLL_EVERY_S = 300
+
+    def configured(self) -> bool:
+        return False
+
+    async def pending(self, bot_id, cursor):
+        raise AssertionError("a source not set up was asked for its threads")
+
+    async def poll(self):
+        raise AssertionError("a source not set up was polled")
+
+
+def test_11c_a_source_not_set_up_never_fails_a_wake_or_hides_another(tmp_path, monkeypatch):
+    ws = make_workspace(tmp_path, monkeypatch)
+    ready(ws)
+    inputs.report_health("code_review", "aaa", False, "set it up", why="old failure")
+    inputs.register_review_source("aaa", _NotSetUp())      # sorts before "crux"
+    monkeypatch.setattr(triggers, "_polled", {})
+    try:
+        src = install(monkeypatch, FakeReview(threads=[change()]))
+        threads, _ = asyncio.run(inputs.REVIEW_SOURCES.pending(BOT, None))
+        assert [t.id for t in threads] == ["crux:CR-1@2"]               # crux's changes still come
+        assert not [h for h in inputs.unhealthy() if h["source"] == "aaa"]  # the old failure is gone
+        inputs.report_health("code_review", "aaa", False, "set it up", why="old failure")
+        asyncio.run(triggers.poll_inputs(0.0))                           # not polled either
+        assert not [h for h in inputs.unhealthy() if h["source"] == "aaa"]
+    finally:
+        inputs.register_review_source("aaa", None)
+        inputs.forget_health("code_review", "aaa")

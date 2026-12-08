@@ -60,10 +60,15 @@ a changed file the tip commit does not have is not written either. The page's ``
 
 **Blobs** are read as raw text, never parsed: a read starts with ``File: <url>``,
 ``Lines: <n>``, ``Chars: <n>`` and a blank line, and exactly that header is stripped
-(``strip_blob_header``); a read without it, or whose content is not ``Chars`` long
-(characters, UTF-16 code units or UTF-8 bytes: the unit is not measured) or does not
-have ``Lines`` lines (either way of counting the last one), raises (a truncated file is
-never reviewed as whole). A blob is recognised only by its header at the very start of
+(``strip_blob_header``); a read without it, or whose content is not ``Chars`` long or
+does not have ``Lines`` lines (either way of counting the last one), raises (a truncated
+file is never reviewed as whole). ``Chars`` counts UTF-16 code units (measured
+2026-12-08 on files with characters outside the Basic Multilingual Plane). A file too
+large for one read comes back as an outline (``Mode: syntax``, no content) or as a
+preview of its first lines (``Content too large for full display``); it is then read in pages of ``LINES_PAGE`` lines (``#L<a>-L<b>``, ``Mode: lines``, numbered
+``<n>:<line>``, ``read_by_lines``): each page must start where asked, hold exactly its
+lines numbered in order and be ``snippet`` units long, every page must give the same
+total, and the lines joined with newlines must be ``Chars`` units long. A blob is recognised only by its header at the very start of
 the reply as sent (or of the server's ``{"content": {"status", "content"}}`` string); a
 blob read inside an ``<untrusted_content>`` wrapper is refused, as the shared unwrapping
 strips the file's whitespace (§9.1 measured blob reads without a wrapper). Every reply,
@@ -160,6 +165,18 @@ _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _NOT_FOUND = re.compile(r"\b404\b|not found|does not exist|no such", re.I)
 _BLOB_HEAD = re.compile(r"File: [^\n]*\nLines: (\d+)\nChars: (\d+)\n\n")
+#: a read too large for one answer, read by lines instead: an outline (no content) or a
+#: preview of its first lines (both measured 2026-12-08)
+_OUTLINE_HEAD = re.compile(r"File: [^\n]*\n(?:Mode: syntax\b|Content too large\b)")
+#: one page of a read by lines (``#L<a>-L<b>``)
+_LINES_HEAD = re.compile(r"File: [^\n]*\nMode: lines \((\d+)-(\d+)\)\nTotal lines: (\d+)\n"
+                         r"Chars: (\d+) \(snippet: (\d+) chars\)\nContentByLineNumber:\n")
+#: any blob read, recognised at the very start of the reply as sent
+_ANY_BLOB = re.compile(r"File: [^\n]*\n(?:Lines: \d+\nChars: \d+\n\n|Mode: |Content too large\b)")
+_LINE_RANGE = re.compile(r"L([1-9]\d{0,6})-L([1-9]\d{0,6})")
+_BLOB_PATH = re.compile(r"/packages/[^/]+/blobs/[^/]+/--/.+")
+#: lines asked for in one page of a read by lines
+LINES_PAGE = 1000
 _WRAP_TAG = re.compile(r"<untrusted_content(?:_[A-Za-z0-9]+)?(?=[\s>/])", re.I)
 _DATA_START = re.compile(r"[{\[|]")
 _DELETED = re.compile(r"(?m)^\+\+\+ /dev/null(?:[\t ].*)?\r?$")
@@ -320,23 +337,22 @@ def blob_url(host: str, package: str, commit: str, path: str) -> str:
     return f"https://{host}/packages/{package}/blobs/{commit}/--/{quote(path, safe='/')}"
 
 
+def _units(text: str) -> int:
+    """*text*'s length in UTF-16 code units, the unit the server's ``Chars`` counts."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
 def _holds(body: str, chars: int) -> bool:
-    """*body* is *chars* long, counted in characters, UTF-16 code units (a JavaScript
-    string's length) or UTF-8 bytes: which one the server counts is not measured."""
-    return chars in (len(body), len(body.encode("utf-16-le", "surrogatepass")) // 2,
-                     len(body.encode("utf-8", "surrogatepass")))
+    """*body* is *chars* UTF-16 code units long."""
+    return _units(body) == chars
 
 
 def strip_blob_header(text: str) -> str:
     """A blob read's content without its ``File`` / ``Lines`` / ``Chars`` header (module
     docstring). Raises ``SourceUnavailable`` when the header is missing or the content is
-    not the size it says: exactly ``Chars`` long and ``Lines`` lines. How the server
-    counts either is not measured, so ``Chars`` may be characters, UTF-16 code units or
-    UTF-8 bytes, and ``Lines`` newlines (``wc -l``) or one more (a split on newlines).
-    For ASCII text the three sizes agree, so a read cut anywhere, even inside its last
-    line, is refused. With multi-byte text, a cut read whose size in one unit happens to
-    equal the header's size in another would pass: accepting the three units leaves that
-    narrow gap until the server's unit is measured and the check keeps that one."""
+    not the size it says: exactly ``Chars`` UTF-16 code units long and ``Lines`` lines
+    (newlines, as ``wc -l`` counts, or one more, a split on newlines), so a read cut
+    anywhere, even inside its last line, is refused."""
     m = _BLOB_HEAD.match(text or "")
     if not m:
         raise SourceUnavailable("crux: a blob read did not start with its File/Lines/Chars header")
@@ -347,6 +363,54 @@ def strip_blob_header(text: str) -> str:
     if int(m.group(1)) not in (newlines, newlines + 1):
         raise SourceUnavailable(f"crux: a blob read says {m.group(1)} lines but holds {newlines} newlines")
     return body
+
+
+def lines_page(text: str, first: int, last: int) -> tuple[list[str], int, int]:
+    """The lines of one page of a read by lines (``#L<first>-L<last>``) with the file's
+    total line count and ``Chars``. Raises ``SourceUnavailable`` unless the page says it
+    is that range, is ``snippet`` UTF-16 units long and holds exactly the lines from
+    *first* to the end of the range (or of the file), numbered in order."""
+    m = _LINES_HEAD.match(text or "")
+    if not m:
+        raise SourceUnavailable("crux: a read by lines did not start with its header")
+    start, end, total, chars, snippet = (int(g) for g in m.groups())
+    if (start, end) != (first, last):
+        raise SourceUnavailable(f"crux: asked for lines {first}-{last}, the page says {start}-{end}")
+    body = text[m.end():]
+    if _units(body) != snippet:
+        raise SourceUnavailable(f"crux: a page says {snippet} chars but holds {_units(body)}")
+    rows = body.split("\n")
+    if rows and rows[-1] == "":
+        rows.pop()
+    want = max(0, min(last, total) - first + 1)
+    if len(rows) != want:
+        raise SourceUnavailable(f"crux: lines {first}-{last} of {total}: the page holds {len(rows)} lines")
+    out = []
+    for n, row in enumerate(rows, start=first):
+        prefix = f"{n}:"
+        if not row.startswith(prefix):
+            raise SourceUnavailable(f"crux: line {n} of a read by lines is not numbered {n}")
+        out.append(row[len(prefix):])
+    return out, total, chars
+
+
+def server_named(name: str, workspace: Optional[Path] = None) -> str:
+    """The id of the one configured MCP server whose *name* is *name*, or "" (none, or
+    more than one). A server a person added is configured under an id of its own (often
+    ``user-<name>``) while its name is what they see, so the default ``builder-mcp`` is
+    looked up both ways; ``resolve_server`` still decides whether that entry is usable."""
+    from core import mcp_config_loader as loader
+    if workspace is None:
+        from config import get_swarmws
+        workspace = get_swarmws()
+    catalog_path, dev_path = loader.get_mcp_file_paths(Path(workspace))
+    entries = loader.merge_layers(loader.read_layer(catalog_path, default_enabled=False),
+                                  loader.read_layer(dev_path, default_enabled=True))
+    entries = [e for e in entries if isinstance(e, dict)]
+    if any(e.get("id") == name for e in entries):
+        return ""        # a server has that id: resolve_server's answer about it stands
+    ids = [str(e["id"]) for e in entries if e.get("name") == name and e.get("id")]
+    return ids[0] if len(ids) == 1 else ""
 
 
 def _safe_parts(path: str) -> Optional[tuple[str, ...]]:
@@ -547,7 +611,10 @@ class CruxReviewSource:
         except ValueError:
             return False
         # netloc must equal the configured host below, so a port or user info never passes
-        if parts.scheme != "https" or parts.fragment:
+        if parts.scheme != "https":
+            return False
+        # a fragment only as a line range, and only on a blob (a read by lines)
+        if parts.fragment and not (_LINE_RANGE.fullmatch(parts.fragment) and _BLOB_PATH.fullmatch(parts.path)):
             return False
         host, path = parts.netloc, parts.path
         m = re.fullmatch(r"/reviews/to-user/([^/]+)", path)
@@ -591,7 +658,13 @@ class CruxReviewSource:
                     try:
                         self._client = await asyncio.to_thread(McpStdioClient.from_server_id, self.server_id)
                     except McpUnavailable as exc:
-                        raise SourceUnavailable(str(exc)) from exc
+                        named = await asyncio.to_thread(server_named, self.server_id)
+                        if not named:
+                            raise SourceUnavailable(str(exc)) from exc
+                        try:
+                            self._client = await asyncio.to_thread(McpStdioClient.from_server_id, named)
+                        except McpUnavailable as again:
+                            raise SourceUnavailable(str(again)) from again
         return self._client
 
     async def close(self) -> None:
@@ -660,11 +733,13 @@ class CruxReviewSource:
         from core.mcp_stdio_client import _trailing_json
 
         result = await self._invoke("ReadInternalWebsites", {"urls": [url]})
+        # an outline, a preview or a page of lines is a blob read only on a blob URL
+        blob_head = _ANY_BLOB if _BLOB_PATH.fullmatch(urlsplit(url).path) else _BLOB_HEAD
         sent = _sent_text(result)
-        if _BLOB_HEAD.match(sent):
+        if blob_head.match(sent):
             return sent           # result_text would strip the file's trailing whitespace
         text = _reply_text(result)
-        if _BLOB_HEAD.match(text):
+        if blob_head.match(text):
             raise SourceUnavailable("ReadInternalWebsites: a blob read inside an untrusted-content wrapper "
                                     "cannot keep its whitespace, so it is not read")
         try:
@@ -753,7 +828,7 @@ class CruxReviewSource:
             raise
         if not isinstance(text, str):
             raise SourceUnavailable(f"{package}:{path}: a blob read did not start with its File/Lines/Chars header")
-        if optional and not _BLOB_HEAD.match(text) and _NOT_FOUND.search(text[:400]):
+        if optional and not _ANY_BLOB.match(text) and _NOT_FOUND.search(text[:400]):
             return None
         return text
 
@@ -764,9 +839,36 @@ class CruxReviewSource:
         if text is None:
             return None
         try:
+            if _OUTLINE_HEAD.match(text):
+                return await self.read_by_lines(package, commit, path)
             return strip_blob_header(text)
         except SourceUnavailable as exc:
             raise SourceUnavailable(f"{package}:{path}: {exc}") from None
+
+    async def read_by_lines(self, package: str, commit: str, path: str) -> str:
+        """A file too large for one read, read in pages of ``LINES_PAGE`` lines (module
+        docstring): every page checked (``lines_page``), every page giving the same total
+        and ``Chars``, and the lines joined with newlines exactly ``Chars`` units long."""
+        url = blob_url(self.host, package, commit, path)
+        lines: list[str] = []
+        first, total, chars = 1, None, None
+        while total is None or first <= total:
+            last = first + LINES_PAGE - 1
+            text = await self._read_site(f"{url}#L{first}-L{last}")
+            if not isinstance(text, str):
+                raise SourceUnavailable("a read by lines did not start with its header")
+            rows, page_total, page_chars = lines_page(text, first, last)
+            if total is not None and (page_total, page_chars) != (total, chars):
+                raise SourceUnavailable("the file changed size between two pages of a read by lines")
+            total, chars = page_total, page_chars
+            lines.extend(rows)
+            if total == 0:
+                break
+            first = last + 1
+        content = "\n".join(lines)
+        if _units(content) != chars:
+            raise SourceUnavailable(f"a read by lines says {chars} chars but the lines hold {_units(content)}")
+        return content
 
     # -- state ------------------------------------------------------------
 
@@ -1008,6 +1110,8 @@ class CruxReviewSource:
                     todo.append((rel, body))
                 elif _BLOB_HEAD.match(raw):
                     out.append((rel, strip_blob_header(raw)))
+                elif _OUTLINE_HEAD.match(raw):        # too large for one read
+                    out.append((rel, await self.read_by_lines(package, commit, f"{STEERING}/{rel}")))
                 else:
                     logger.warning("crux: %s/%s/%s is neither a file read nor a folder page; skipped",
                                    package, STEERING, rel)
@@ -1220,6 +1324,8 @@ async def set_alias(alias: str, *, host: Optional[str] = None, server_id: Option
     finally:
         await probe.close()
     _write_json((state_dir or _default_state_dir()) / "crux-options.json", options)
+    if isinstance(review_sources().get(SOURCE), CruxReviewSource):
+        install(options, state_dir=state_dir)      # the live source takes them at once
     return options
 
 

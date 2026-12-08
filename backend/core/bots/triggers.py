@@ -23,7 +23,13 @@
   (``inputs.report_health``): a login that expired (``SourceAuthError``) or a queue that
   cannot be read is unhealthy with its fix, one Needs You item, and wakes nobody, so it
   never counts toward a Bot's failure streak (design 2026-12-08-bots-review §3.7). A
-  poll that does not answer in ``POLL_TIMEOUT_S`` (a hang) is unhealthy too.
+  poll that does not answer in ``POLL_TIMEOUT_S`` (a hang) is unhealthy too. Only the
+  inputs some Bot's definition names are polled, and a source whose ``configured()``
+  says it is not set up here (``inputs.source_configured``) is not polled at all: no
+  server started, and an earlier health report of it is dropped. What "set up" means is
+  the adapter's: crux needs its alias and host, GitHub only an installed ``gh`` (whether it
+  is signed in cannot be told without a network call, so a signed-out ``gh`` is polled
+  and reported once, with ``gh auth login`` as the fix).
 
 One wake per Bot at a time (``request_wake``): a trigger that arrives while the Bot is
 awake marks it to wake once more when that wake ends, so an event is never lost and
@@ -212,14 +218,40 @@ POLL_TIMEOUT_S = 120
 _polled: dict[tuple[str, str], float] = {}
 
 
+def _inputs_read() -> set[str]:
+    """The input kinds a Bot definition without problems names. Blocking (definitions)."""
+    from core.bots.definition import list_bots, load_bot
+    ws = _workspace()
+    out: set[str] = set()
+    for bot_id in list_bots(ws):
+        defn = load_bot(ws, bot_id)
+        if not defn.problems:
+            out.update(defn.inputs)
+    return out
+
+
 async def poll_inputs(now: float) -> list[str]:
     """One round of polls at loop time *now* (module docstring): every poller whose
     ``POLL_EVERY_S`` passed since its last poll is read once. Returns the input kinds whose
     Bots it woke. Never raises (a cancellation goes on)."""
+    from core import executors
     from core.bots import inputs
     from core.inbox.sources.base import SourceAuthError
     woke: list[str] = []
-    for kind, source, adapter in inputs.pollers():
+    pollers = inputs.pollers()
+    if not pollers:
+        return woke
+    try:
+        read = await executors.run_in("bots", _inputs_read)
+    except Exception:  # noqa: BLE001 — cannot tell which inputs a Bot reads: poll none this round
+        logger.warning("bots: the inputs the Bots read could not be listed", exc_info=True)
+        return woke
+    for kind, source, adapter in pollers:
+        # a source no Bot reads, or one not set up on this machine (no sign-in, no
+        # options), is not read at all: no server started, no health reported
+        if kind not in read or not inputs.source_configured(adapter):
+            inputs.forget_health(kind, source)
+            continue
         try:
             every = float(adapter.POLL_EVERY_S)
         except (TypeError, ValueError):

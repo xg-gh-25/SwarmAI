@@ -922,17 +922,125 @@ def test_a_read_cut_inside_its_last_line_is_refused():
         crux.strip_blob_header("File: u\nLines: 2\nChars: 4\n\na\n")
 
 
-def test_chars_counts_characters_or_utf8_bytes():
+def test_chars_counts_utf16_units():
+    # measured: the server's Chars is a JavaScript length (UTF-16 code units)
     assert crux.strip_blob_header("File: u\nLines: 1\nChars: 2\n\n\u00e9\n") == "\u00e9\n"
-    assert crux.strip_blob_header("File: u\nLines: 1\nChars: 3\n\n\u00e9\n") == "\u00e9\n"
     smile = "\U0001f600\n"                                  # 2 characters, 3 UTF-16 units, 5 bytes
-    for size in (2, 3, 5):
-        assert crux.strip_blob_header(f"File: u\nLines: 1\nChars: {size}\n\n{smile}") == smile
-    for size in (4, 6):
+    assert crux.strip_blob_header(f"File: u\nLines: 1\nChars: 3\n\n{smile}") == smile
+    for size in (2, 4, 5):
         with pytest.raises(SourceUnavailable):
             crux.strip_blob_header(f"File: u\nLines: 1\nChars: {size}\n\n{smile}")
     with pytest.raises(SourceUnavailable):
-        crux.strip_blob_header("File: u\nLines: 1\nChars: 4\n\n\u00e9\n")
+        crux.strip_blob_header("File: u\nLines: 1\nChars: 3\n\n\u00e9\n")      # UTF-8 bytes no longer pass
+
+
+def _units(text: str) -> int:
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _page(lines: list[str], first: int, last: int, *, total: int | None = None,
+          chars: int | None = None, url: str = "u") -> str:
+    """One page of a read by lines in the measured shape (§9.1)."""
+    total = len(lines) if total is None else total
+    content = "\n".join(lines)
+    chars = _units(content) if chars is None else chars
+    rows = [f"{n}:{lines[n - 1]}" for n in range(first, min(last, len(lines)) + 1)]
+    body = "".join(r + "\n" for r in rows)
+    return (f"File: {url}#L{first}-L{last}\nMode: lines ({first}-{last})\nTotal lines: {total}\n"
+            f"Chars: {chars} (snippet: {_units(body)} chars)\nContentByLineNumber:\n{body}")
+
+
+def test_lines_page_keeps_exactly_its_numbered_lines():
+    lines = ["a", "", "c \U0001f600"]
+    rows, total, chars = crux.lines_page(_page(lines, 1, 2), 1, 2)
+    assert rows == ["a", ""] and total == 3 and chars == _units("\n".join(lines))
+    assert crux.lines_page(_page(lines, 3, 1002), 3, 1002)[0] == ["c \U0001f600"]   # past the end
+
+
+def test_lines_page_refuses_a_page_that_is_not_what_was_asked():
+    lines = ["a", "b", "c"]
+    good = _page(lines, 1, 2)
+    with pytest.raises(SourceUnavailable, match="asked for"):
+        crux.lines_page(good, 2, 3)                                   # another range
+    with pytest.raises(SourceUnavailable, match="snippet|chars"):
+        crux.lines_page(good[:-2] + "\n", 1, 2)                       # cut: shorter than its snippet
+    with pytest.raises(SourceUnavailable, match="numbered"):
+        crux.lines_page(good.replace("2:b", "3:b"), 1, 2)            # numbering off
+    dropped = good.replace("2:b\n", "")
+    dropped = dropped.replace(f"snippet: {_units('1:a\n2:b\n')}", f"snippet: {_units('1:a\n')}")
+    with pytest.raises(SourceUnavailable, match="holds 1 lines"):
+        crux.lines_page(dropped, 1, 2)                               # a line missing
+    with pytest.raises(SourceUnavailable, match="header"):
+        crux.lines_page("File: u\nLines: 1\nChars: 1\n\na", 1, 2)
+
+
+class _Pages:
+    """A fake ``_read_site`` serving a file's reads by lines; ``later`` serves the pages
+    after the first from another version of the file (a file that changed mid-read)."""
+
+    def __init__(self, lines: list[str], *, later: list[str] | None = None, chars: int | None = None):
+        self.lines, self.later, self.chars, self.urls = lines, later, chars, []
+
+    async def __call__(self, url: str) -> str:
+        self.urls.append(url)
+        m = re.search(r"#L(\d+)-L(\d+)$", url)
+        a, b = int(m.group(1)), int(m.group(2))
+        lines = self.later if (self.later is not None and a > 1) else self.lines
+        return _page(lines, a, b, chars=self.chars)
+
+
+async def test_read_by_lines_puts_a_large_file_back_together(tmp_path, monkeypatch):
+    monkeypatch.setattr(crux, "LINES_PAGE", 2)
+    lines = ["one", "", "three \U0001f600", "four", "five", ""]     # a trailing newline is an empty last line
+    src = CruxReviewSource(OPTIONS, state_dir=tmp_path)
+    pages = _Pages(lines)
+    monkeypatch.setattr(src, "_read_site", pages)
+    assert await src.read_by_lines("PkgA", "abc1234", "src/x.py") == "\n".join(lines)
+    assert [u.split("#")[1] for u in pages.urls] == ["L1-L2", "L3-L4", "L5-L6"]
+    assert all(u.startswith(f"https://{HOST}/packages/PkgA/blobs/abc1234/--/src/x.py#") for u in pages.urls)
+
+
+async def test_read_by_lines_refuses_a_file_that_changes_or_does_not_add_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(crux, "LINES_PAGE", 2)
+    lines = ["a", "b", "c"]
+    src = CruxReviewSource(OPTIONS, state_dir=tmp_path)
+    monkeypatch.setattr(src, "_read_site", _Pages(lines, later=["a", "b", "c", "d"]))
+    with pytest.raises(SourceUnavailable, match="changed size"):
+        await src.read_by_lines("PkgA", "abc1234", "x")
+    monkeypatch.setattr(src, "_read_site", _Pages(lines, chars=99))
+    with pytest.raises(SourceUnavailable, match="99 chars"):
+        await src.read_by_lines("PkgA", "abc1234", "x")
+
+
+async def test_an_outline_is_read_by_lines(tmp_path, monkeypatch):
+    src = CruxReviewSource(OPTIONS, state_dir=tmp_path)
+    outline = "File: u\nMode: syntax (full mode not available - file content estimated at ~18,239 tokens)\nChars: 9\n"
+
+    async def raw(package, commit, path, *, optional=False):
+        return outline
+
+    async def by_lines(package, commit, path):
+        return "whole text"
+    monkeypatch.setattr(src, "_raw_blob", raw)
+    monkeypatch.setattr(src, "read_by_lines", by_lines)
+    assert await src._blob("PkgA", "abc1234", "big.js") == "whole text"
+    outline = ("File: u\nContent too large for full display (~91,825 tokens, 6071 lines)\n"
+               "Preview (first 100 of 6071 lines):\n1:a\n")
+    assert await src._blob("PkgA", "abc1234", "big.py") == "whole text"        # a preview, too
+
+
+def test_a_line_range_is_allowed_only_on_a_blob_in_scope(tmp_path):
+    src = CruxReviewSource(OPTIONS, state_dir=tmp_path)
+    blob = f"https://{HOST}/packages/PkgA/blobs/abc1234/--/src/x.py"
+    token = crux._FETCH_SCOPE.set({"PkgA": frozenset({"abc1234"})})
+    try:
+        assert src._url_allowed(blob + "#L1-L1000")
+        assert not src._url_allowed(blob + "#top")
+        assert not src._url_allowed(blob + "#L0-L5")
+        assert not src._url_allowed(f"https://{HOST}/packages/PkgB/blobs/abc1234/--/x#L1-L2")
+        assert not src._url_allowed(crux.page_url(HOST, "CR-100000001") + "#L1-L2")
+    finally:
+        crux._FETCH_SCOPE.reset(token)
 
 
 def test_blob_line_count_accepts_either_convention():
@@ -1141,3 +1249,76 @@ async def test_publish_without_a_reread_is_unknown(source, server, monkeypatch):
     monkeypatch.setattr(server, "call_tool", fail_after_publish)
     out = await source.publish_drafts(thread_for(), ["r2p1"])
     assert out.startswith("unknown:") and "could not be read again" in out
+
+
+def _mcp_dev(ws, entries):
+    d = ws / ".claude" / "mcps"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "mcp-dev.json").write_text(json.dumps(entries), encoding="utf-8")
+
+
+def test_the_default_server_is_found_by_its_name_too(tmp_path):
+    entry = {"id": "user-builder-mcp", "name": "builder-mcp", "connection_type": "stdio",
+             "config": {"command": "true", "args": []}, "enabled": True}
+    _mcp_dev(tmp_path, [entry])
+    assert crux.server_named("builder-mcp", tmp_path) == "user-builder-mcp"
+    _mcp_dev(tmp_path, [entry, {**entry, "id": "user-builder-mcp-2"}])
+    assert crux.server_named("builder-mcp", tmp_path) == ""          # two of that name: neither
+    _mcp_dev(tmp_path, [{**entry, "id": "builder-mcp"}])
+    assert crux.server_named("builder-mcp", tmp_path) == ""          # found by id already
+
+
+async def test_the_client_falls_back_to_the_server_of_that_name(tmp_path, monkeypatch):
+    from core.mcp_stdio_client import McpStdioClient, McpUnavailable
+    asked = []
+
+    def from_server_id(server_id, *a, **k):
+        asked.append(server_id)
+        if server_id != "user-builder-mcp":
+            raise McpUnavailable(f"no enabled MCP server with id {server_id!r}")
+        return "client"
+    monkeypatch.setattr(McpStdioClient, "from_server_id", staticmethod(from_server_id))
+    monkeypatch.setattr(crux, "server_named", lambda name, workspace=None: "user-builder-mcp")
+    src = CruxReviewSource(OPTIONS, state_dir=tmp_path)
+    assert await src._get_client() == "client" and asked == ["builder-mcp", "user-builder-mcp"]
+    monkeypatch.setattr(crux, "server_named", lambda name, workspace=None: "")
+    src2 = CruxReviewSource(OPTIONS, state_dir=tmp_path)
+    with pytest.raises(SourceUnavailable, match="no enabled MCP server"):
+        await src2._get_client()
+
+
+async def test_a_plain_read_that_comes_back_as_a_page_of_lines_is_refused(tmp_path, monkeypatch):
+    src = CruxReviewSource(OPTIONS, state_dir=tmp_path)
+
+    async def raw(package, commit, path, *, optional=False):
+        return _page(["a", "b"], 1, 2)                     # a page is never a whole file
+    monkeypatch.setattr(src, "_raw_blob", raw)
+    with pytest.raises(SourceUnavailable, match="File/Lines/Chars"):
+        await src._blob("PkgA", "abc1234", "x.py")
+
+
+def test_server_named_ignores_a_disabled_entry_and_an_id_that_exists(tmp_path):
+    entry = {"id": "user-builder-mcp", "name": "builder-mcp", "connection_type": "stdio",
+             "config": {"command": "true", "args": []}, "enabled": False}
+    _mcp_dev(tmp_path, [entry])
+    assert crux.server_named("builder-mcp", tmp_path) == ""          # disabled: not a fallback
+    broken = {"id": "builder-mcp", "name": "something", "connection_type": "sse", "enabled": True}
+    _mcp_dev(tmp_path, [{**entry, "enabled": True}, broken])
+    assert crux.server_named("builder-mcp", tmp_path) == ""          # that id exists: its own answer stands
+
+
+def test_lines_page_reads_the_measured_form_with_no_newline_after_the_last_row():
+    body = "1:a\n2:b"                                                   # as the server sends it
+    text = (f"File: u#L1-L1000\nMode: lines (1-1000)\nTotal lines: 2\nChars: 3 "
+            f"(snippet: {_units(body)} chars)\nContentByLineNumber:\n{body}")
+    assert crux.lines_page(text, 1, 1000) == (["a", "b"], 2, 3)
+
+
+async def test_set_alias_updates_the_registered_source_at_once(server, tmp_path):
+    old = crux.install({}, client=server, state_dir=tmp_path)
+    assert old.configured() is False
+    server.queue = page([])
+    await crux.set_alias("Tester", host=HOST, state_dir=tmp_path, client=server)
+    live = inputs.review_sources()["crux"]
+    assert live is not old and live.configured() is True
+    inputs.register_review_source("crux", None)

@@ -298,10 +298,15 @@ class ReviewSources:
         """Every source's stable revisions newer than *cursor* (the runner's per-change
         dict, given to each source whole: its keys carry the source). A source whose login
         expired is reported (``report_health``) and skipped, so the Bot does not fail on
-        it; any other error is the input's (the wake records it)."""
+        it; any other error is the input's (the wake records it). A source not set up on
+        this machine (``source_configured``) is not asked at all, so one source the person
+        never set up neither fails the wake nor hides another's changes."""
         from core.inbox.sources.base import SourceAuthError
         threads: list[BotThread] = []
         for source, adapter in sorted(_REVIEW_SOURCES.items()):
+            if not source_configured(adapter):
+                forget_health(CODE_REVIEW, source)
+                continue
             try:
                 found, _unchanged = await adapter.pending(bot_id, cursor)
             except SourceAuthError as exc:
@@ -415,6 +420,26 @@ def report_health(kind: str, source: str, ok: bool, fix: str = "", *, why: str =
              "why": " ".join(str(why or "").split())[:200],
              "at": datetime.now(timezone.utc).isoformat()}
     _HEALTH[(str(kind), str(source))] = entry
+
+
+def forget_health(kind: str, source: str) -> None:
+    """Drop *source*'s health report: it is no longer read (no Bot reads its input, or it
+    is not set up here), so an old failure must not stay as a Needs You item."""
+    _HEALTH.pop((str(kind), str(source)), None)
+
+
+def source_configured(adapter: Any) -> bool:
+    """Whether *adapter* says it is set up on this machine (an optional ``configured()``,
+    in memory only); an adapter that cannot say counts as not set up. A source not set up
+    is never read: not polled (``core.bots.triggers.poll_inputs``) and not asked for its
+    pending threads (``ReviewSources.pending``)."""
+    configured = getattr(adapter, "configured", None)
+    if not callable(configured):
+        return True
+    try:
+        return bool(configured())
+    except Exception:  # noqa: BLE001 — an adapter that cannot say reads nothing here
+        return False
 
 
 def health() -> list[dict]:
