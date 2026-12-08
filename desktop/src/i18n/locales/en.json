@@ -6561,8 +6561,7 @@
       "trackedClose": "Close",
       "trackedDue": "due {{date}}",
       "sandboxOn": "Measure scripts run in the product's sandbox here: no network, reads of this Bot's folder only.",
-      "sandboxOff": "Measure scripts are not sandboxed here: {{why}}. Read each script before you accept it.",
-      "input_code_review": "Code reviews (read as you)"
+      "sandboxOff": "Measure scripts are not sandboxed here: {{why}}. Read each script before you accept it."
     }
   },
   "sessionRuns": {

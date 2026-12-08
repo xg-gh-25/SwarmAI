@@ -6561,8 +6561,7 @@
       "trackedClose": "关掉",
       "trackedDue": "{{date}} 到期",
       "sandboxOn": "指标脚本在这台机器上的沙箱里运行：不联网，只能读这个 Bot 的文件夹。",
-      "sandboxOff": "这台机器上指标脚本不在沙箱里运行：{{why}}。接受前请逐个读脚本。",
-      "input_code_review": "代码评审（以你的身份读）"
+      "sandboxOff": "这台机器上指标脚本不在沙箱里运行：{{why}}。接受前请逐个读脚本。"
     }
   },
   "sessionRuns": {
