@@ -57,7 +57,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from core.bots.inputs import BotThread, PersonalFact
-from core.bots.policy import ACTIONS, INTERNAL_OK, Policy
+from core.bots.policy import ACTIONS, INTERNAL_OK, REVIEW_ACTIONS, Policy
 
 logger = logging.getLogger(__name__)
 
@@ -285,7 +285,8 @@ def build_message(*, bot_name: str, goal: str, keeps: str, sop: str, group: Grou
     # writes: data, like the facts (the goal and the SOP are the person's own, checked)
     bot_text = json.dumps({"name": bot_name, "keeps": keeps}, ensure_ascii=False)
     fence = ExternalFence.for_texts([facts_json, unit_text, personal_text, open_text, bot_text])
-    actions = "\n".join(f"- {a}: {_ACTION_HELP[a]}" for a in ACTIONS)
+    # the review actions are the executor's own, on a change under review (core.bots.review)
+    actions = "\n".join(f"- {a}: {_ACTION_HELP[a]}" for a in ACTIONS if a not in REVIEW_ACTIONS)
     parts = [
         fence.preamble(),
         "The Bot, as its definition names it:\n" + fence.wrap(bot_text),

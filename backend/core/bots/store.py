@@ -30,7 +30,10 @@ Per Bot (``<bots>/<id>/``):
   ``person_words.quote_key(said)``; a line whose key does not match its words is
   never the goal;
 - ``accepted.json`` ``{"sop": {"sha", "text", "at"}, "scripts": {measure: sha}, "inputs":
-  [kind], "at"}`` — the SOP text, measure script hashes and inputs the person accepted
+  [kind], "at"}`` and, for a Bot whose definition names a review ``method``, ``"method":
+  {"name", "sha", "text", "at"}`` (a copy of the method's text, ``core.bots.method``) and
+  for one with the ``code_review`` input ``"review_scope": [package or repository]``
+  (``method.review_scope``) — the SOP text, measure script hashes and inputs the person accepted
   (each acceptance also records the hash of ``bot.yaml`` as it is: from then on the
   definition is a protected record; a proposal's text is written into ``SOP.md`` only once
   every check passed); a
@@ -431,9 +434,36 @@ def _write_sop(folder: Path, text: str) -> None:
         raise
 
 
+def _review_parts(workspace: Path, defn, inputs: list[str], method_sha: Optional[str]) -> dict:
+    """The review parts of an acceptance (module docstring): the method's copy and the
+    review scope, for a definition that has them. Raises AcceptError."""
+    from core.bots import method
+    from core.bots.inputs import CODE_REVIEW
+    out: dict = {}
+    if defn.method:
+        prior = get_accepted(defn.id).get("method")
+        if method_sha is None:
+            # nothing shown, nothing new accepted: the copy the person accepted before stays
+            # (an SOP proposal accepted later never takes a method they did not see)
+            if not (isinstance(prior, dict) and prior.get("name") == defn.method and prior.get("text")):
+                raise AcceptError("the review method was not shown to you: open it and accept it")
+            out["method"] = dict(prior)
+        else:
+            try:
+                got = method.read_method(defn.method)
+            except method.MethodError as exc:
+                raise AcceptError(f"the method cannot be accepted: {exc}") from None
+            if got["sha"] != method_sha:
+                raise AcceptError("the method changed after you opened it: open it again")
+            out["method"] = {**got, "at": _now()}
+    if CODE_REVIEW in inputs:
+        out["review_scope"] = method.review_scope(Path(workspace), get_policy(defn.id))
+    return out
+
+
 def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
            proposal_sha: Optional[str] = None, *, inputs: Optional[list[str]] = None,
-           expect: Optional[tuple[str, dict]] = None) -> dict:
+           expect: Optional[tuple[str, dict]] = None, method_sha: Optional[str] = None) -> dict:
     """The person accepts the Bot as it is: its SOP text and the hash of each measure
     script are recorded. With *proposal_id*, the proposed SOP is first written to
     ``Bots/<id>/SOP.md``, only when *proposal_sha* is the hash of the text the page showed.
@@ -445,7 +475,12 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
     is refused right before the record is written. A protected record of the Bot changed
     outside the Bots page (``record_hashes.changed``) is refused before anything is
     written (``RecordsChanged``, naming them): accepting would make a ``bot.yaml`` nobody
-    looked at the protected one. Raises AcceptError; then nothing is recorded."""
+    looked at the protected one. A definition with a review ``method`` gets the copy of its
+    text as the skill holds it now when *method_sha* is the sha the person was shown (any
+    other is refused); without *method_sha* it keeps the copy accepted before, and with
+    none before it is refused: a method is never accepted unseen. One with the
+    ``code_review`` input gets the review scope its policy's Brains bind
+    (``core.bots.method``). Raises AcceptError; then nothing is recorded."""
     from core.bots import record_hashes
     defn = load_bot(Path(workspace), bot_id)
     if defn.problems:
@@ -490,8 +525,10 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
             if _read_sop(sop_path) != proposal["text"]:
                 raise AcceptError(f"{SOP_FILE} changed while it was written: open it again")
         now = _now()
+        accepted_kinds = [k for k in defn.inputs if k in keep]
         record = {"sop": {"sha": _sha(sop), "text": sop, "at": now}, "scripts": scripts,
-                  "inputs": [k for k in defn.inputs if k in keep], "at": now}
+                  "inputs": accepted_kinds, "at": now,
+                  **_review_parts(Path(workspace), defn, accepted_kinds, method_sha)}
         _write_accepted(bot_id, record)
         # the person accepted the Bot as its definition is now: its bot.yaml is protected
         # from here on (core.bots.record_hashes, closeout §5.6)
@@ -563,6 +600,11 @@ def add_input(workspace: Path, bot_id: str, kind: str) -> dict:
     accepted = get_accepted(bot_id)
     have = accepted_inputs(accepted) | {kind}
     record = {**accepted, "inputs": [k for k in before.inputs if k in have], "inputs_at": _now()}
+    from core.bots.inputs import CODE_REVIEW
+    if kind == CODE_REVIEW:
+        # the person's click adds the reviews of what the Bot's Brains bind now
+        from core.bots import method
+        record["review_scope"] = method.review_scope(ws, get_policy(bot_id))
     _write_accepted(bot_id, record)
     return record
 

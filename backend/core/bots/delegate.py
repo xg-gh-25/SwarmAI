@@ -48,7 +48,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from core.bots.policy import ACTIONS, INTERNAL_OK
+from core.bots.policy import ACTIONS, INTERNAL_OK, REVIEW_ACTIONS
 from core.bots.research import _ACTION_HELP, Group, ResearchFailed, ResearchResult
 
 logger = logging.getLogger(__name__)
@@ -125,7 +125,8 @@ def task_text(data: dict) -> str:
     facts_json = json.dumps(data["threads"], ensure_ascii=False, indent=1, default=str)
     unit_text = "\n\n".join(f"[Brain {u['brain']} · unit {u['unit']}]\n{u['text']}" for u in data["units"])
     fence = ExternalFence.for_texts([facts_json, unit_text])
-    actions = "\n".join(f"- {a}: {_ACTION_HELP[a]}" for a in ACTIONS)
+    # the review actions are the executor's own, on a change under review (core.bots.review)
+    actions = "\n".join(f"- {a}: {_ACTION_HELP[a]}" for a in ACTIONS if a not in REVIEW_ACTIONS)
     parts = [
         PREAMBLE.rstrip(),
         "Brains whose knowledge is below: " + (", ".join(data["brains"]) or "(none)"),

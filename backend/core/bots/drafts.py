@@ -89,13 +89,14 @@ class DraftError(ValueError):
 
 
 def _strictest() -> dict:
-    from core.bots.policy import ACT_KEYS, ESCALATIONS
-    return {"read": {"brains": [], "personal": []}, "act": {a: "person" for a in ACT_KEYS},
+    from core.bots.policy import ESCALATIONS, STRICTEST_ACT
+    return {"read": {"brains": [], "personal": []}, "act": dict(STRICTEST_ACT),
             "escalate": list(ESCALATIONS)}
 
 
-#: the strictest policy: no Brain or personal fact read, every action the person's, both
-#: escalations; what a template proposes is compared with it (``loosened``)
+#: the strictest policy: no Brain or personal fact read, every action the person's but a
+#: review's unpublished drafts (``policy.STRICTEST_ACT``), both escalations; what a
+#: template proposes is compared with it (``loosened``)
 STRICTEST = _strictest()
 
 
@@ -105,7 +106,8 @@ def loosened(policy: dict) -> list[str]:
     <kind>``, ``escalate: without <kind>``, and ``auto_evidence: <n>`` when fewer unedited
     sends than the default make a reply class a proposal."""
     from core.bots.policy import AUTO_EVIDENCE
-    out = [f"act.{a}: auto" for a, mode in (policy.get("act") or {}).items() if mode == "auto"]
+    out = [f"act.{a}: auto" for a, mode in (policy.get("act") or {}).items()
+           if mode == "auto" and STRICTEST["act"].get(a) != "auto"]
     brains = (policy.get("read") or {}).get("brains")
     if brains == "all":
         out.append("read.brains: all")
@@ -538,7 +540,21 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
         except ValueError:
             proposed = None
     from core.bots.executor import measure_sandbox
+    from core.bots import method as review_method
+    from core.bots.inputs import CODE_REVIEW
+    method_view = None
+    if defn.method:
+        try:
+            method_view = review_method.read_method(defn.method)
+        except review_method.MethodError as exc:
+            problems.append(f"method: {exc}")
+    scope: list[str] = []
+    if CODE_REVIEW in defn.inputs and proposed is not None:
+        scope = review_method.review_scope(ws, parse_policy(proposed))
     return {"draft": draft, "problems": problems, "definition": definition,
+            # the review method's text and sha the form shows (accepted as this copy) and
+            # the packages or repositories it would review (design 2026-12-08-bots-review §8)
+            "method": method_view, "review_scope": scope,
             "definition_sha": definition_sha,
             # whether the measure scripts below run in the product's sandbox here; the form
             # says so when they do not (core.bots.sandbox)
@@ -610,7 +626,7 @@ def _put_back(bot_id: str, before: dict[str, tuple[Optional[bytes], int]]) -> No
 
 def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
            scripts: dict[str, str], goal_from: str = "typed", *,
-           definition_sha: Optional[str]) -> dict:
+           definition_sha: Optional[str], method_sha: Optional[str] = None) -> dict:
     """Enable draft *bot_id* (module docstring). Returns ``{"enabled": bot_id}``. Raises
     DraftError; then every record is as it was and the Bot is still a draft.
     *definition_sha*, *sop_sha*, *scripts*: the hashes of ``bot.yaml``, ``SOP.md`` and the
@@ -623,7 +639,9 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
     ``record_hashes.WRITE_LOCK`` throughout, so no other write of a protected record
     through the store interleaves; the acceptance is written last, after checking the SOP
     and scripts against what the form showed (``store.accept(expect=...)``), so the Bot is
-    enabled at that one write or not at all."""
+    enabled at that one write or not at all. A definition with a review method is enabled
+    only with *method_sha*, the sha of the method's text the form showed, and that text is
+    what is accepted (``store.accept`` reads it again and compares)."""
     from core.bots import record_hashes, store
     from core.bots.policy import PolicyError, parse_policy
     ws = Path(workspace)
@@ -664,6 +682,10 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
             raise DraftError("a measure script changed after you opened the draft: open it again")
         if definition_sha != view["definition_sha"]:
             raise DraftError(f"{DEFINITION_FILE} changed after you opened the draft: open it again")
+        shown_method = (view.get("method") or {}).get("sha")
+        if shown_method is not None and method_sha != shown_method:
+            # a review method is accepted only as the text the form showed (never unseen)
+            raise DraftError("the review method is not the one you were shown: open the draft again")
         try:
             before = _snapshot(bot_id)
             held = _held(bot_id, before)
@@ -677,7 +699,8 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
         try:
             store.set_policy(bot_id, policy)
             store.set_goal(bot_id, goal, **goal_args)
-            store.accept(ws, bot_id, inputs=view["inputs"], expect=(sop_sha, shown))
+            store.accept(ws, bot_id, inputs=view["inputs"], expect=(sop_sha, shown),
+                         method_sha=shown_method)
         except BaseException as exc:
             _put_back(bot_id, before)
             if isinstance(exc, DraftError):

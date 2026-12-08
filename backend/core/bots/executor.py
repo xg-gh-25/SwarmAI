@@ -6,7 +6,8 @@ the policy) and then:
 
 - ``allow``: runs the action's backend function (``_ACTIONS``, one per action of
   ``policy.ACTIONS`` except ``send_reply``, which has none: sending stays the person's
-  click in the app);
+  click in the app, and the two review actions, which ``core.bots.review`` takes on the
+  change under review; research cannot propose those);
 - ``hold``: runs nothing; the action is recorded as prepared for the person;
 - ``refuse``: runs nothing; recorded with the reason.
 
@@ -20,6 +21,9 @@ The actions:
 - ``notify_self`` — the thread goes into the wake's one message to the person
   (``send_wake_message``);
 - ``track_item`` / ``close_item`` — an ``open`` / ``close`` ledger record;
+- ``draft_review`` / ``publish_review`` — a review's own two actions, taken on the change
+  a review thread is by ``core.bots.review`` (decided here by ``policy.decide`` too, never
+  proposed by research); the wake's message tells each review that needs the person;
 - ``escalate`` / ``propose_policy_change`` / ``propose_sop_change`` — an ``escalation``
   ledger record (the SOP text kept as a proposal in the protected store), shown as the
   Bot's one Needs You REVIEW item; nothing changes until the person acts. Its id is the
@@ -80,7 +84,10 @@ can receive the click a Send button under a line with a prepared draft, design �
 recipient from the owner resolver, built on the ``bots`` pool) holds the wake's digest (``WakeContext.digest``: what
 needs the person today, design §8.2 A), then the open-loop reminders due
 (``WakeContext.reminders``: who, what, due, the action and a link; no draft, and no Send
-button, since a waiting loop's follow-up draft is made after the message), then each thread
+button, since a waiting loop's follow-up draft is made after the message), then the reviews
+that wait for the person (``WakeContext.review_told``: the change, how many comments were
+drafted or published, the findings only for them, why nothing was published; numbers and
+ids, never a comment's text), then each thread
 to know: the replies the Bot sent itself, the ones ``notify_self`` named and the ones the
 person watches (``WakeContext.watched``, §8.2 D). A thread is told
 once per set of its facts (``facts_sha``; ``WakeContext.told``, from the ledger's earlier
@@ -171,6 +178,9 @@ class WakeContext:
     weekly: Optional[dict] = None
     #: the escalations open when the wake began (one already asked is not asked again)
     open_escalations: list[dict] = field(default_factory=list)
+    #: the reviews the wake's message tells (``core.bots.review``): each ``{thread,
+    #: author, change, revision, comments, for_you, published, why}``, numbers and ids only
+    review_told: list[dict] = field(default_factory=list)
 
     def record(self, kind: str, **fields: Any) -> dict:
         """Write one record (blocking: a wake calls ``arecord``)."""
@@ -328,6 +338,44 @@ def _auto_dm_items(ctx: WakeContext, thread_ids: list[str]) -> list:
     return items
 
 
+def _review_dm_items(ctx: WakeContext, reviews: list[dict]) -> list:
+    """The message's lines for the reviews it tells (``core.bots.review``): the change, how
+    many comments were drafted or published, how many findings only you hear about, and
+    why nothing was published; numbers and ids, never a comment's text (the person reads
+    those in the review system, and the findings for them on the Bot page)."""
+    from core.bots.dm import DMItem, open_link
+    from core.ui_language import text
+    items = []
+    for r in reviews:
+        state = "published" if r.get("published") else "drafted" if r.get("drafted") else \
+            "kept" if r.get("kept") else "none"
+        what = text(_REVIEW_EN, _REVIEW_ZH, state,
+                    change=_dm_text(r.get("change")), rev=r.get("revision"),
+                    n=int(r.get("comments") or 0))
+        if r.get("for_you"):
+            what += text(_REVIEW_EN, _REVIEW_ZH, "for_you", n=int(r["for_you"]))
+        if r.get("why"):
+            what += " · " + _dm_text(str(r["why"])[:200])
+        items.append(DMItem(who=_dm_text(r.get("author")) or "", what=what, due="",
+                            action=text(_REVIEW_EN, _REVIEW_ZH, "action"),
+                            link=open_link(ctx.bot_id, str(r.get("thread")))))
+    return items
+
+
+_REVIEW_EN = {"drafted": "review of {change} rev {rev}: {n} comment(s) drafted",
+              "published": "review of {change} rev {rev}: {n} comment(s) published",
+              "kept": "review of {change} rev {rev}: {n} comment(s) kept for you, not drafted",
+              "none": "review of {change} rev {rev}: no comment written",
+              "for_you": "; {n} finding(s) for you only (lower confidence)",
+              "action": "look at it in the review system and on the Bot page"}
+_REVIEW_ZH = {"drafted": "{change} 第 {rev} 版的评审：写好 {n} 条草稿评论",
+              "published": "{change} 第 {rev} 版的评审：已发布 {n} 条评论",
+              "kept": "{change} 第 {rev} 版的评审：{n} 条评论留给你，没写成草稿",
+              "none": "{change} 第 {rev} 版的评审：没写评论",
+              "for_you": "；另有 {n} 条只给你看（置信度较低）",
+              "action": "在评审系统和 Bot 页上看"}
+
+
 _AUTO_EN = {"what": "replied for you automatically (a class you approved)",
             "action": "read it in Sent; demote on the Bot page if it was wrong"}
 _AUTO_ZH = {"what": "已自动替你回复（你批准过的类别）",
@@ -426,9 +474,12 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
     if auto:
         entry["auto"] = auto
     weekly = ctx.weekly if (ctx.weekly or {}).get("rows") else None
-    if not new and not digest and not auto and not loops_told and not weekly:
+    reviews = [r for r in ctx.review_told if r.get("thread") in ctx.threads]
+    if not new and not digest and not auto and not loops_told and not weekly and not reviews:
         ctx.dm = None
         return None
+    if reviews:
+        entry["reviews"] = [r["thread"] for r in reviews]
     digest_n = len(digest["items"]) if digest else 0
     if digest:
         entry["digest"] = {"kind": digest["kind"], "day": digest.get("day"),
@@ -445,7 +496,7 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
         items = (_digest_items(ctx)
                  + [_loop_dm_item(ctx, loop, getattr(drafts.get(str(loop["item"])), "verdict", None)
                                   == ALLOW) for loop in loops_told]
-                 + _auto_dm_items(ctx, auto) + _dm_items(ctx, new))
+                 + _auto_dm_items(ctx, auto) + _review_dm_items(ctx, reviews) + _dm_items(ctx, new))
         # the week's report goes last: the message's own news first, then the numbers
         news = len(items)
         items += _weekly_dm_items(ctx, weekly) if weekly else []
@@ -454,10 +505,10 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
         # lines past it fold into "+N more"), or when it is alone in the message: longer
         # than one message, it never fits, and its link opens the whole table
         entry["weekly_shown"] = bool(weekly) and (len(items) <= MAX_ITEMS or news == 0)
-        if not (digest_n or new or auto or loops_told):
+        if not (digest_n or new or auto or loops_told or reviews):
             title = _weekly_title(ctx)
         else:
-            title = _title(ctx, digest_n, len(new) + len(auto), len(loops_told))
+            title = _title(ctx, digest_n, len(new) + len(auto) + len(reviews), len(loops_told))
         return build_owner_dm(items, title=title, bot=ctx.bot_id)
     try:
         message = await executors.run_in("bots", build)

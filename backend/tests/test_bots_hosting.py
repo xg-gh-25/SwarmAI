@@ -386,17 +386,21 @@ def test_a_hosted_wake_reminds_open_loops_once_a_day_wherever_it_wakes(tmp_path,
     package carries the Host's open loops and its recent reminders; the hosted wake's
     ``remind`` record goes to the outbox (never a ledger there) and is taken by the Host;
     a loop the Host already reminded today is not reminded again there."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import date, datetime, timedelta, timezone
     from core.bots import executor, loops
     loops.clear()
     local = timezone(timedelta(hours=8))
-    now = datetime(2026, 12, 4, 10, 0, tzinfo=local)
+    # today: the package carries the reminders of the last days by the real clock
+    # (hosting._recent_reminds), so the wake's day must be today's, never a fixed date
+    today = date.today()
+    now = datetime(today.year, today.month, today.day, 10, 0, tzinfo=local)
+    day = today.isoformat()
     ws = bf.make_workspace(tmp_path, monkeypatch)
     bf.ready_bot(ws)
     bf.install_adapter(monkeypatch, bf.FakeAdapter(threads=[]))
     executor.record(BOT, "open", item="p-1", loop="promised", thread="s1:t1", input="inbox",
                     what="send the deck", to="U_PRIYA", to_name="Priya", title="Launch",
-                    due="2026-12-04", since="2026-11-30T02:00:00+00:00", external=False, public=False)
+                    due=day, since=(now - timedelta(days=4)).isoformat(), external=False, public=False)
     pkg = hosting.package(ws, BOT, 0, time.time() + 3600)
     assert [i["item"] for i in pkg["state"]["open_items"]] == ["p-1"] and pkg["state"]["reminds"] == []
     hosted.store_package(BOT, pkg)
@@ -408,14 +412,14 @@ def test_a_hosted_wake_reminds_open_loops_once_a_day_wherever_it_wakes(tmp_path,
     kinds = [r["kind"] for r in hosted.records_after(BOT, 0)]
     assert kinds == ["remind", "wake"], kinds
     (remind,) = [r for r in hosted.records_after(BOT, 0) if r["kind"] == "remind"]
-    assert remind["item"] == "p-1" and remind["day"] == "2026-12-04"
+    assert remind["item"] == "p-1" and remind["day"] == day
     assert remind["actions"][0]["result"].startswith("not done")
     assert [r["kind"] for r in ledger.read_ledger(BOT)] == ["open"], "nothing is written to a ledger there"
     # the Host takes the remind record
     taken = hosting.clean_record(remind, 0)
     assert taken is not None and taken[1] == "remind"
     # the Host reminded it today (delivered): the next package says so, and there it is not again
-    executor.record(BOT, "remind", item="p-1", day="2026-12-04", why="due",
+    executor.record(BOT, "remind", item="p-1", day=day, why="due",
                     actions=[{"action": "notify_self", "verdict": "allow", "result": "sent"}])
     pkg = hosting.package(ws, BOT, 2, time.time() + 3600)
     assert [r["item"] for r in pkg["state"]["reminds"]] == ["p-1"]

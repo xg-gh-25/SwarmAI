@@ -128,6 +128,24 @@ describe('enabling a draft', () => {
     }));
   });
 
+  it('a review draft shows its method and scope and sends the sha of the method shown', async () => {
+    const review: DraftView = { ...VIEW, method: { name: 's_review/references/bot-mode.md',
+      text: '# Review method\nLook for correctness.', sha: 'method-sha' }, review_scope: ['PkgA', 'PkgB'] };
+    bots.list.mockResolvedValue([draftCard]);
+    bots.draft.mockResolvedValue(review);
+    bots.enable.mockResolvedValue(undefined);
+    renderBots();
+    const page = await screen.findByTestId('bot-draft-meeting-prep');
+    expect(within(page).getByTestId('bot-draft-method-text').textContent).toContain('Look for correctness.');
+    const scope = within(page).getByTestId('bot-draft-review-scope');
+    expect(scope.textContent).toContain('PkgA');
+    expect(scope.textContent).toContain('PkgB');
+    fireEvent.change(within(page).getByTestId('bot-draft-goal'), { target: { value: 'Every change gets a first look.' } });
+    fireEvent.click(within(page).getByTestId('bot-draft-enable'));
+    await waitFor(() => expect(bots.enable).toHaveBeenCalledWith('meeting-prep',
+      expect.objectContaining({ method_sha: 'method-sha', definition_sha: 'def-sha' })));
+  });
+
   const SAID = 'I walk into every meeting knowing what it is for.';
   const chatDraft = (ok: boolean): DraftView => ({
     ...VIEW, draft: { made_by: 's_bot-builder', goal_said: SAID, owner_session: 's1', goal_event: 'ev1' },

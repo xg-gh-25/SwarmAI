@@ -220,6 +220,14 @@ export interface BotTemplate {
   loosened: string[];
 }
 
+/** One comment a review kept for the person (its policy keeps drafting theirs; backend
+ *  core/bots/review.kept_comments): where it goes and what it says. `file` '' is the
+ *  review-level comment. */
+export interface KeptComment {
+  change: string; url: string | null; revision: number; at: string;
+  file: string; line: number; end_line: number; blocking: boolean; body: string;
+}
+
 /** What a draft's enable form shows (backend core/bots/drafts.draft_view). */
 export interface DraftView {
   draft: { made_by?: string; goal_said?: string; [k: string]: unknown } | null;
@@ -239,10 +247,10 @@ export interface DraftView {
   goal_check?: { ok: boolean; reason: string | null } | null;
   /** whether the measure scripts run sandboxed here (null: not known) */
   measure_sandbox?: MeasureSandbox | null;
-  /** a review Bot (design 2026-12-08-bots-review §3.6, §8): the method file bot.yaml names,
-   *  its text and hash (null: none); a copy of the text is kept when it is enabled */
+  /** a review Bot's method (bot.yaml `method`): its text as the skill holds it now and its
+   *  sha, which Enable sends back (only the text shown is accepted); null for none */
   method?: { name: string; text: string; sha: string } | null;
-  /** a review Bot: the packages or repos it reviews, recorded when it is enabled */
+  /** the packages or repositories a review Bot would review (its policy's Brains bind them) */
   review_scope?: string[];
 }
 
@@ -296,6 +304,11 @@ export interface WeeklyRow {
 }
 
 export interface BotDetail extends BotCard {
+  /** a review Bot only (it names a method or reads code_review): the accepted method copy,
+   *  whether its skill holds a newer one, and the packages or repositories it reviews */
+  method?: { name: string; text: string | null; sha: string | null; newer: boolean;
+    upstream_sha: string | null; why: string } | null;
+  review_scope?: string[];
   definition: {
     inputs: string[];
     triggers: Array<{ kind: string; value: string }>;
@@ -321,7 +334,9 @@ export interface BotDetail extends BotCard {
   /** The SOP and measure scripts as they are on disk now, with the hashes Accept sends
    *  back (a file changed since the page was read is refused). null: cannot be read. */
   current?: { sop: { text: string | null; sha: string | null };
-    scripts: Array<{ measure: string; code: string | null; sha: string | null }> };
+    scripts: Array<{ measure: string; code: string | null; sha: string | null }>;
+    /** a review Bot's method as its skill holds it now; Accept sends its sha */
+    method?: { name: string; text: string | null; sha: string | null; why?: string } | null };
   watch?: WatchList;
   report?: WeeklyReport | null;
   summary: {
@@ -375,10 +390,13 @@ export const botsService = {
    *  ``current`` (``sop_sha``, ``scripts``), or a proposed SOP by the hash of its text (with
    *  the scripts' hashes). The backend refuses (409) when a file is not what was shown. */
   async accept(id: string, shown: { sop_sha?: string; scripts: Record<string, string>;
-    proposal?: { id: string; sha: string } }): Promise<void> {
+    proposal?: { id: string; sha: string }; method_sha?: string }): Promise<void> {
+    // a review Bot's method is accepted only as the text shown (its sha); without one the
+    // copy accepted before stays
+    const method = shown.method_sha ? { method_sha: shown.method_sha } : {};
     await api.post(`/bots/${enc(id)}/accept`, shown.proposal
-      ? { proposal_id: shown.proposal.id, proposal_sha: shown.proposal.sha, scripts: shown.scripts }
-      : { sop_sha: shown.sop_sha, scripts: shown.scripts });
+      ? { proposal_id: shown.proposal.id, proposal_sha: shown.proposal.sha, scripts: shown.scripts, ...method }
+      : { sop_sha: shown.sop_sha, scripts: shown.scripts, ...method });
   },
   /** The person declines an SOP the Bot proposed: SOP.md stays, its escalation closes. */
   async declineProposal(id: string, proposal: string): Promise<void> {
@@ -407,6 +425,8 @@ export const botsService = {
   async enable(id: string, body: {
     policy: unknown; goal: string; sop_sha: string; scripts: Record<string, string>; goal_from: 'chat' | 'typed';
     definition_sha: string;
+    /** a review Bot: the sha of the method text the form showed (required by the backend) */
+    method_sha?: string;
   }): Promise<void> {
     await api.post(`/bots/${enc(id)}/enable`, body);
   },
@@ -427,6 +447,10 @@ export const botsService = {
     await api.post(`/bots/${enc(id)}/escalations/${enc(escalation)}/close`, { why });
   },
   /** The person closed something the Bot keeps track of that is not an open loop. */
+  /** The comments the Bot's reviews kept for the person, the last 30 days, newest first. */
+  async keptComments(id: string): Promise<KeptComment[]> {
+    return (await api.get<{ comments: KeptComment[] }>(`/bots/${enc(id)}/kept-comments`)).data.comments;
+  },
   async closeTracked(id: string, item: string, why: 'done' | 'not needed' = 'done'): Promise<void> {
     await api.post(`/bots/${enc(id)}/tracked/${enc(item)}/close`, { why });
   },

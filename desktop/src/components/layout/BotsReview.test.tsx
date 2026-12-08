@@ -110,6 +110,8 @@ describe('a review draft enable form', () => {
     await waitFor(() => expect(svc.enable).toHaveBeenCalledWith('cr-review', {
       policy: DRAFT.proposed_policy, goal: 'No change merges unread.', sop_sha: 'sop-review-sha', scripts: {},
       goal_from: 'typed', definition_sha: 'def-review-sha',
+      // the method is enabled only as the text the form showed (its sha goes back)
+      method_sha: DRAFT.method?.sha,
     }));
   });
 

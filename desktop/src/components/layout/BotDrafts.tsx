@@ -209,6 +209,8 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
         scripts: Object.fromEntries(view.scripts.map((s) => [s.measure, s.sha ?? ''])),
         goal_from: said && goal.trim() === said.trim() ? 'chat' : 'typed',
         definition_sha: view.definition_sha ?? '',
+        // a review Bot's method is enabled only as the text this form shows
+        ...(view.method ? { method_sha: view.method.sha } : {}),
       });
       await invalidateOverlay(qc, 'bots');
     } catch (e) {

@@ -29,7 +29,8 @@ export function placeLabel(place: string | null | undefined, t: T): string {
 
 /** The status codes the page translates (core/bots/runner.STATUS_CODES). */
 export const KNOWN_STATUS_CODES = ['draft', 'definition_problems', 'records_unchecked', 'changed', 'no_policy',
-  'no_goal', 'no_sop', 'home_checking', 'home_unavailable', 'home_cannot', 'paused', 'failing', 'idle'] as const;
+  'no_goal', 'no_sop', 'no_method', 'home_checking', 'home_unavailable', 'home_cannot', 'paused', 'failing',
+  'idle'] as const;
 /** The unmet-need codes of a home check (core/bots/runtime); `personal_channels:<kind>` aside. */
 const KNOWN_UNMET = ['private', 'private_context', 'always_on', 'not_resident', 'no_answer', 'out_of_date',
   'not_found', 'stopped', 'cert_expired'];
@@ -73,6 +74,8 @@ export function statusReason(bot: Pick<BotCard, 'status_code' | 'status_params' 
         reasons: unmetWords(strings(p.unmet), strings(p.reasons), String(p.place ?? ''), t).join('; ') });
     case 'failing':
       return t('ui.BotsOverlay.reason_failing', { count: Number(p.streak ?? 0) });
+    case 'no_method':
+      return t('ui.BotsOverlay.reason_no_method', { method: String(p.method ?? '') });
     default:
       return t(`ui.BotsOverlay.reason_${code}`, { defaultValue: bot.status_reason });
   }

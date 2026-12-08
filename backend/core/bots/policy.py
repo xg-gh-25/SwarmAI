@@ -11,6 +11,8 @@ The policy is what the person set on the Bot page (stored by ``core.bots.store``
       close_aware_item: auto
       notify_self: auto
       send_reply: person           # never auto in v1: the person clicks in the app
+      draft_review: auto           # a review Bot: draft comments on the change (only the person sees them)
+      publish_review: person       # a review Bot: publish those drafts (auto only by the person's choice)
     escalate: [only-person-can-decide, policy-change-request]
     auto_classes: []               # the reply classes the person approved (B5, ``core.bots.ladder``)
     auto_evidence: 10              # unedited sends of one class before it is proposed
@@ -46,8 +48,14 @@ into research. The product floor no policy can open:
 - the proposals (``escalate``, ``propose_sop_change``, ``propose_policy_change``) change
   nothing: an allowed one is recorded for the person, and only when its kind is in the
   policy's ``escalate`` list.
+- the review actions (``draft_review``: draft comments on the change, ``publish_review``:
+  publish the drafts the Bot just wrote) act only on a thread whose input's work is
+  ``review`` (its fact ``work``), and no other action acts on such a thread; there is no
+  approve, of any change, at all. Like every action, one the policy's ``act`` does not
+  list is refused.
 
-Public: ``ACTIONS``, ``THREAD_ACTIONS``, ``ESCALATIONS``, ``PERSONAL_KINDS``, ``MODES``,
+Public: ``ACTIONS``, ``THREAD_ACTIONS``, ``REVIEW_ACTIONS``, ``STRICTEST_ACT``,
+``ESCALATIONS``, ``PERSONAL_KINDS``, ``MODES``,
 ``Policy``, ``PolicyError``, ``parse_policy``, ``parse_auto_class``, ``policy_to_dict``,
 ``Decision``, ``decide``, ``ALLOW``, ``HOLD``, ``REFUSE``, ``CLASS_KINDS``,
 ``AUTO_EVIDENCE``.
@@ -61,12 +69,17 @@ ALLOW = "allow"
 HOLD = "hold"
 REFUSE = "refuse"
 
-#: every action the executor knows; each is one backend function (``executor``)
+#: every action the executor knows; each is one backend function (``executor``, the two
+#: review actions ``core.bots.review``)
 ACTIONS = ("draft_reply", "create_todo", "close_aware_item", "notify_self", "send_reply",
            "track_item", "close_item", "escalate", "propose_sop_change",
-           "propose_policy_change")
+           "propose_policy_change", "draft_review", "publish_review")
+#: the actions of a review (design 2026-12-08-bots-review §3.4): taken by the executor on
+#: the change a review thread is, never proposed by research
+REVIEW_ACTIONS = frozenset({"draft_review", "publish_review"})
 #: actions that act on one thread of the facts
-THREAD_ACTIONS = frozenset({"draft_reply", "close_aware_item", "send_reply", "track_item"})
+THREAD_ACTIONS = frozenset({"draft_reply", "close_aware_item", "send_reply", "track_item",
+                            *REVIEW_ACTIONS})
 #: never run by the executor, whatever the policy says (v1)
 NEVER_RUN = frozenset({"send_reply"})
 #: the proposals and the escalation kind each one is
@@ -78,6 +91,11 @@ PERSONAL_KINDS = ("org-chart", "counterpart-history")
 MODES = ("auto", "person")
 #: actions a policy's ``act`` may name (the proposals are governed by ``escalate``)
 ACT_KEYS = tuple(a for a in ACTIONS if a not in PROPOSALS)
+#: each action's mode in the strictest policy (``core.bots.drafts.STRICTEST``, what a
+#: template or draft is compared with): the person's, except drafting a review's comments,
+#: which stay unpublished drafts only the person sees (design 2026-12-08-bots-review §3.4).
+#: A policy's own ``act`` decides: an action it does not name is refused (``decide``)
+STRICTEST_ACT = {a: ("auto" if a == "draft_review" else "person") for a in ACT_KEYS}
 
 OWNER_ONLY = "owner-only"
 INTERNAL_OK = "internal-ok"
@@ -254,6 +272,10 @@ def decide(action: Any, facts: Any, context_record: Any, policy: Policy) -> Deci
         if not isinstance(thread_id, str) or thread_id not in threads:
             return Decision(REFUSE, "the action names no thread the Bot was shown")
         fact = threads[thread_id] if isinstance(threads[thread_id], dict) else {}
+        review_thread = fact.get("work") == "review"
+        if (name in REVIEW_ACTIONS) != review_thread:
+            return Decision(REFUSE, "a review action acts only on a change under review, "
+                                    "and nothing else acts on one")
         if (fact.get("external") or fact.get("public")) and \
                 _owner_only_used(context_record, external=True):
             return Decision(REFUSE, "the thread's recipient is external or public, and the "

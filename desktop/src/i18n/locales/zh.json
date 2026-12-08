@@ -6333,6 +6333,7 @@
       "close": "关掉"
     },
     "BotDrafts": {
+      "method": "审查方法 · {{name}}",
       "addBot": "＋ 添加 Bot",
       "addBotTitle": "添加 Bot",
       "templatesTitle": "从模板添加 Bot",
@@ -6449,6 +6450,7 @@
       "inputsPageHint": "渠道和用它们的 Bot",
       "input_inbox": "Inbox",
       "input_calendar": "日历",
+      "input_code_review": "代码评审",
       "removeInput": "去掉",
       "lastInput": "这是它最后一个 Source：要停就暂停这个 Bot",
       "triggers": "醒来时机：{{triggers}}",
@@ -6495,6 +6497,12 @@
       "reason_no_policy": "还没有 policy：在“设置”里设一个。",
       "reason_no_goal": "还没有目标：在“设置”里用你自己的话写下来。写之前它不会醒。",
       "reason_no_sop": "SOP 还没接受：在“设置”里接受。",
+      "reason_no_method": "审查方法（{{method}}）还没接受：在“设置”里接受。",
+      "keptTitle": "留给你的评论",
+      "keptHint": "你的 policy 把起草留给你：同意的那些，到评审系统里自己发。",
+      "keptChange": "{{change}} · 第 {{revision}} 版",
+      "keptWhole": "整个变更",
+      "keptBlocking": "阻塞",
       "reason_home_checking": "正在确认 {{place}} 能不能跑它。",
       "reason_home_unavailable": "{{place}} 现在跑不了它：{{reasons}}。那台机器能跑时它会接着跑。",
       "reason_home_cannot": "{{place}} 跑不了它：{{reasons}}",

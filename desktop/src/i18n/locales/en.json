@@ -6333,6 +6333,7 @@
       "close": "Close"
     },
     "BotDrafts": {
+      "method": "Review method · {{name}}",
       "addBot": "＋ Add a Bot",
       "addBotTitle": "Add a Bot",
       "templatesTitle": "Add a Bot from a template",
@@ -6449,6 +6450,7 @@
       "inputsPageHint": "Channels and the Bots using them",
       "input_inbox": "Inbox",
       "input_calendar": "Calendar",
+      "input_code_review": "Code reviews",
       "removeInput": "Remove",
       "lastInput": "Its last source: pause the Bot instead",
       "triggers": "Wakes on: {{triggers}}",
@@ -6495,6 +6497,12 @@
       "reason_no_policy": "It has no policy yet: set one in Settings.",
       "reason_no_goal": "It has no goal yet: write it in your own words in Settings. Until then it never wakes.",
       "reason_no_sop": "Its SOP is not accepted yet: accept it in Settings.",
+      "reason_no_method": "Its review method ({{method}}) is not accepted yet: accept it in Settings.",
+      "keptTitle": "Comments kept for you",
+      "keptHint": "Your policy keeps drafting yours: post the ones you agree with in the review system.",
+      "keptChange": "{{change}} · rev {{revision}}",
+      "keptWhole": "the whole change",
+      "keptBlocking": "blocking",
       "reason_home_checking": "Checking whether {{place}} can run it.",
       "reason_home_unavailable": "{{place}} cannot run it now: {{reasons}}. It runs again once the machine can.",
       "reason_home_cannot": "{{place}} cannot run it: {{reasons}}",
