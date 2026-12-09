@@ -1,9 +1,9 @@
 ---
 title: "Bots 的第二种活：审一个变更"
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-09
 project: SwarmAI
-status: r3（r1 经一次零上下文审查，r2 一次改完；r3 加入"直接发布"开关）
+status: r4（r1 经一次零上下文审查，r2 一次改完；r3 加入"直接发布"开关；r4 加入评审门槛和跟进，§3.10）
 related:
   - docs/design/2026-11-27-bots.md
   - docs/design/2026-12-01-bots-entry.md
@@ -162,6 +162,26 @@ Bots 页列出 Bot 发布过的每一条评论和链接；要停，就暂停这�
 - 一个列表：Bot 发布过的每条评论和链接。
 - 先出 mock，再写 React（读 `s_frontend-design` 的 `data/design-judgment.md`）。
 - `backend/skills/s_bot-builder/INSTRUCTIONS.md` 的零件清单，在核心改动的同一个提交里更新。
+
+### 3.10 评审门槛与跟进（r4）
+
+**门槛**（`bot.yaml` 的 `review:`，由代码执行，不靠 prompt）：
+
+- `min_confidence`：7–10，默认 7。低于它的发现永远不写成评论（5 及以上仍只进给本人的消息）。
+- `severities`：`SEVERITIES` 的非空子集，默认全部。其他级别的发现直接丢弃，记进 `dropped`。
+- `when_clean`：`summary`（默认，今天的行为）或 `silent`：没有一条发现过门槛时，变更上什么都不写（不调 `post_drafts`，不发布），记录的原因是 "nothing to say: no finding passed the bar"。
+- `stable_after_s`：0–1800，默认 600。新 revision 停止变化多久才审；合入的照旧立刻可审。runner 只在不是默认值时把它传给 `pending`；轮询按读这个输入的 Bot 要的每个等待各读一次，源按等待分别记"已报过"，所以等得长的 Bot 到了自己的时间也会被唤醒；一个等待读失败，别的等待找到的照样唤醒。
+
+这些值只会让 Bot 更安静或更早，所以不算"比最严的宽松"，也不进接受记录。
+
+**跟进 Bot 评论过的变更**。账本是唯一的记录：Bot 写过哪些 ref（`post_drafts` 的返回），对哪些 ref 试过 resolve（调用前先记 `stage: resolving`）。
+
+1. **自己的未解决评论**：账本里这个 Bot 在这个变更上写过、没试过 resolve 的 ref，再到拉取的 `comments.json` 里按 ref 对上（不按文字或签名）：落在某一行（不是总评）、已发布、没被标成已修复。之后每次审查的 prompt 里列出它们和下面的回复（围栏里，不可信数据）。
+2. **resolve**：REVIEW 块可带 `"resolved": [{"ref", "why"}]`，只留上面那些 ref；新动作 `resolve_review`（线程动作，最严是 `person`）决定；放行的先记 `stage: resolving`，再调适配器的 `resolve_comments(thread, refs) -> {ref: 结果}`。**blocking 评论** Bot 从不自己 resolve：留给本人，并告诉他看起来已修好。判断它所读的东西（回复、变更里的文件）都是作者写的，而一条未解决的 blocking 评论可能挡着变更合入；账本记下哪些 ref 是 blocking（`blocking_refs`），没记的（旧记录）按 blocking 处理。启用表单在 `resolve_review: auto` 下说明这一点。试过的 ref 不论结果都不再试（与发布同规则）。内部评审系统：`CodeReviewWriteActions resolve-comment`（`ref`、`fixed: true`），调用检查只放行 `resolve_comments` 设的作用域里的 ref。GitHub：resolve 需要 GraphQL mutation，而这个适配器的 GraphQL 只有一条常量读，所以不实现，记 "not supported"，评论保持 open。
+3. **回复唤醒**：变更没合入、没放弃、Bot 还有未解决评论时，内部评审系统的轮询也读这些评论下的回复（`get-cr-comments` 的 `parentRef`）；本人以外的人回复、此前没报过的，唤醒 Bot。`followups` 为这个 revision 造一个跟进线程，id `<source>:<change>@<rev>~<n>`（n 是这个 revision 已完成的跟进数加一）。跟进线程在同一个封闭会话里审，只能 resolve，所有发现都丢弃，什么都不写；每个跟进只审一次。
+4. **停止跟进**：适配器说变更已合入、已放弃（`get-cr-info` 的状态）或已批准（`CodeReviewReadActions get-approval-status`）时，runner 记一条 `follow` 记录（`stage: stopped`，revision 是源看到它时的 revision，所以合入在更新 revision 上的变更照样审那个合入的 revision）。一个变更读不了只跳过它，别的照常跟进；任何人已标为已修复、或已删除的评论，审查时记为 `settled`，不再跟进，之后不再有跟进线程；合入之后的新 revision 不再审。批准之后审过的新 revision 会重新跟进（新 revision 可能让批准失效）。放弃和批准的返回形状没有实测，认不出的形状按"未批准"继续跟进。
+
+Bot 仍然不批准任何变更。
 
 ## 4. 适配器
 

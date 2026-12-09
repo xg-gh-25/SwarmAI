@@ -19,7 +19,9 @@
   ``core.bots.inputs.pollers``: each review source on its own) are read every that many
   seconds from the timer loop, in a task of its own. A poll that finds something new
   (``poll()`` True) wakes the Bots on that input (``input_event``); one that finds nothing
-  wakes nobody and writes nothing. Every poll reports the source's health
+  wakes nobody and writes nothing. A source whose Bots set ``review.stable_after_s`` is
+  polled once per wait they ask for (``_stable_after``), and keeps what it reported per
+  wait. Every poll reports the source's health
   (``inputs.report_health``): a login that expired (``SourceAuthError``) or a queue that
   cannot be read is unhealthy with its fix, one Needs You item, and wakes nobody, so it
   never counts toward a Bot's failure streak (design 2026-12-08-bots-review §3.7). A
@@ -232,12 +234,32 @@ def _inputs_read() -> set[str]:
     return out
 
 
+def _stable_after() -> dict[str, list[int]]:
+    """``{input kind: every review.stable_after_s of the Bots without problems that name
+    it}``, for the kinds where one is not the default: the source is polled once per wait,
+    and a source keeps what it reported per wait, so each Bot is woken when its own wait
+    has passed (one that waits less, sooner; one that waits more, still). Blocking
+    (definitions)."""
+    from core.bots.definition import list_bots, load_bot
+    from core.bots.review import STABLE_S
+    ws = _workspace()
+    waits: dict[str, set[int]] = {}
+    for bot_id in list_bots(ws):
+        defn = load_bot(ws, bot_id)
+        if defn.problems:
+            continue
+        for kind in defn.inputs:
+            waits.setdefault(kind, set()).add(defn.review.stable_after_s)
+    return {kind: sorted(w) for kind, w in waits.items() if w != {STABLE_S}}
+
+
 async def poll_inputs(now: float) -> list[str]:
     """One round of polls at loop time *now* (module docstring): every poller whose
     ``POLL_EVERY_S`` passed since its last poll is read once. Returns the input kinds whose
     Bots it woke. Never raises (a cancellation goes on)."""
     from core import executors
     from core.bots import inputs
+    from core.bots.review import STABLE_S
     from core.inbox.sources.base import SourceAuthError
     woke: list[str] = []
     pollers = inputs.pollers()
@@ -248,6 +270,11 @@ async def poll_inputs(now: float) -> list[str]:
     except Exception:  # noqa: BLE001 — cannot tell which inputs a Bot reads: poll none this round
         logger.warning("bots: the inputs the Bots read could not be listed", exc_info=True)
         return woke
+    try:
+        stable = await executors.run_in("bots", _stable_after)
+    except Exception:  # noqa: BLE001 — every source polls with its own default wait then
+        logger.warning("bots: the Bots' review waits could not be read", exc_info=True)
+        stable = {}
     for kind, source, adapter in pollers:
         # a source no Bot reads, or one not set up on this machine (no sign-in, no
         # options), is not read at all: no server started, no health reported
@@ -262,25 +289,33 @@ async def poll_inputs(now: float) -> list[str]:
         if last is not None and now - last < every:
             continue
         _polled[(kind, source)] = now
-        try:
-            new = bool(await asyncio.wait_for(adapter.poll(), timeout=POLL_TIMEOUT_S))
-            failed: Optional[tuple[str, str]] = None
-        except asyncio.CancelledError:
-            raise
-        except SourceAuthError as exc:
-            new, failed = False, (getattr(exc, "fix", "") or "", str(exc))
-        except asyncio.TimeoutError:
-            new, failed = False, ("", f"it did not answer in {POLL_TIMEOUT_S} s")
-        except Exception as exc:  # noqa: BLE001 — an unreadable queue is never "nothing new"
-            logger.warning("bots: poll of %s %s failed", kind, source, exc_info=True)
-            new, failed = False, ("", f"it could not be read ({type(exc).__name__})")
+        new = False
+        failed: Optional[tuple[str, str]] = None
+        # once per wait the Bots on this input ask for (the default without a keyword); each
+        # its own try: what one wait found (and recorded as reported) still wakes the Bots
+        # when a later one fails
+        for wait in stable.get(kind) or [None]:
+            extra = {} if wait is None or wait == STABLE_S else {"stable_after_s": wait}
+            try:
+                new = bool(await asyncio.wait_for(adapter.poll(**extra), timeout=POLL_TIMEOUT_S)) or new
+            except asyncio.CancelledError:
+                raise
+            except SourceAuthError as exc:
+                failed = failed or (getattr(exc, "fix", "") or "", str(exc))
+            except asyncio.TimeoutError:
+                failed = failed or ("", f"it did not answer in {POLL_TIMEOUT_S} s")
+            except Exception as exc:  # noqa: BLE001 — an unreadable queue is never "nothing new"
+                logger.warning("bots: poll of %s %s failed", kind, source, exc_info=True)
+                failed = failed or ("", f"it could not be read ({type(exc).__name__})")
+            if failed:
+                break         # the source is unhealthy: the other waits wait for the next round
         # replaced while it polled (new options): its health is not the new source's, but
         # a new revision it found (and recorded as reported) still wakes the Bots
         if inputs.is_registered(kind, source, adapter):
             if failed:
                 inputs.report_health(kind, source, False, failed[0], why=failed[1])
-                continue
-            inputs.report_health(kind, source, True)
+            else:
+                inputs.report_health(kind, source, True)
         if new and kind not in woke:
             woke.append(kind)
     for kind in woke:

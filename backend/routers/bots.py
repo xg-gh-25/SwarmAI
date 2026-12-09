@@ -504,13 +504,14 @@ def _method_view(defn, accepted: dict) -> Optional[dict]:
 
 
 def _review_view(defn, accepted: dict) -> dict:
-    """``method`` and ``review_scope`` of a Bot that reviews (it names a method or reads
-    ``code_review``); nothing for any other Bot."""
+    """``method``, ``review_scope`` and ``review`` (its bar, bot.yaml ``review``) of a Bot
+    that reviews (it names a method or reads ``code_review``); nothing for any other Bot."""
     from core.bots.inputs import CODE_REVIEW
     if not defn.method and CODE_REVIEW not in defn.inputs:
         return {}
     return {"method": _method_view(defn, accepted),
-            "review_scope": list(accepted.get("review_scope") or [])}
+            "review_scope": list(accepted.get("review_scope") or []),
+            "review": defn.review.to_dict()}
 
 
 def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = frozenset(),

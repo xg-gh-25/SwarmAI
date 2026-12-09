@@ -57,8 +57,16 @@ url}``, ``facts = {author, status, files, source}``) and its adapter has, beside
 ``pending``: ``fetch(thread, into)``, ``post_drafts(thread, comments)`` (a list of
 ``ReviewComment``), ``publish_drafts(thread, refs)``, ``poll()`` with ``POLL_EVERY_S`` and
 optionally ``comment_states(thread, refs)``, ``own_drafts(thread)`` (the refs of the
-person's unpublished comments there, checked against the Bot's before it publishes) and
-``package_links(thread)`` (links a comment may keep); the runner owns a review input's cursor
+person's unpublished comments there, checked against the Bot's before it publishes),
+``package_links(thread)`` (links a comment may keep), ``resolve_comments(thread, refs)`` ->
+``{ref: "resolved" | "not done: <why>" | "unknown: <why>"}`` (resolve the Bot's own
+comments; the executor gives only refs its ledger says the Bot wrote on that change) and
+``followups(bot_id, follow)`` -> ``(threads, stops)`` (for the changes the Bot follows,
+``core.bots.review.following``: a follow-up thread per change someone replied on, and
+``{key: {"why": "merged" | "abandoned" | "approved", "revision": the revision it was seen
+at}}`` for the ones no longer to follow). ``pending``
+and ``poll`` may take ``stable_after_s`` (a Bot's review bar: seconds a new revision stays
+unchanged before it is pending), passed only when it is not the default. The runner owns a review input's cursor
 (``{"<source>:<change>": last reviewed revision}``, kept per change in the ledger's
 ``review`` records) and never takes the one ``pending`` returns. The ``code_review`` input
 is served by one adapter of this module, ``ReviewSources``: each source adapter (the
@@ -280,6 +288,15 @@ CODE_REVIEW = "code_review"
 _REVIEW_SOURCES: dict[str, Any] = {}
 
 
+def _stop(value: Any) -> dict:
+    """A source's stop as ``{"why", "revision"}``: it may say only why (a word) or both."""
+    if isinstance(value, dict):
+        rev = value.get("revision")
+        return {"why": str(value.get("why") or ""),
+                "revision": rev if isinstance(rev, int) and not isinstance(rev, bool) and rev > 0 else None}
+    return {"why": str(value), "revision": None}
+
+
 class ReviewSources:
     """The ``code_review`` adapter: every registered review source behind one input
     (module docstring). A call about a thread goes to the source its ``ref["source"]``
@@ -294,9 +311,11 @@ class ReviewSources:
             raise LookupError(f"no review source {source!r} is registered")
         return adapter
 
-    async def pending(self, bot_id: str, cursor: Any) -> tuple[list[BotThread], Any]:
+    async def pending(self, bot_id: str, cursor: Any, *,
+                      stable_after_s: Optional[int] = None) -> tuple[list[BotThread], Any]:
         """Every source's stable revisions newer than *cursor* (the runner's per-change
-        dict, given to each source whole: its keys carry the source). A source whose login
+        dict, given to each source whole: its keys carry the source); *stable_after_s*,
+        when given, goes to each source (module docstring). A source whose login
         expired is reported (``report_health``) and skipped, so the Bot does not fail on
         it; any other error is the input's (the wake records it). A source not set up on
         this machine (``source_configured``) is not asked at all, so one source the person
@@ -308,7 +327,10 @@ class ReviewSources:
                 forget_health(CODE_REVIEW, source)
                 continue
             try:
-                found, _unchanged = await adapter.pending(bot_id, cursor)
+                if stable_after_s is None:
+                    found, _unchanged = await adapter.pending(bot_id, cursor)
+                else:
+                    found, _unchanged = await adapter.pending(bot_id, cursor, stable_after_s=stable_after_s)
             except SourceAuthError as exc:
                 report_health(CODE_REVIEW, source, False, getattr(exc, "fix", "") or "",
                               why=str(exc))
@@ -340,6 +362,46 @@ class ReviewSources:
         lists them (an optional ``own_drafts(thread)``); None when it does not."""
         fn = getattr(self._source(thread), "own_drafts", None)
         return None if not callable(fn) else await fn(thread)
+
+    def can_resolve(self, thread: BotThread) -> bool:
+        """Whether the thread's source can resolve comments (a ``resolve_comments``)."""
+        return callable(getattr(_REVIEW_SOURCES.get(str((thread.ref or {}).get("source") or "")),
+                                "resolve_comments", None))
+
+    async def resolve_comments(self, thread: BotThread, refs: list[str]) -> dict[str, str]:
+        """``{ref: result}`` from the thread's source; "not supported" for every ref when the
+        source cannot resolve comments."""
+        fn = getattr(self._source(thread), "resolve_comments", None)
+        if not callable(fn):
+            return {str(r): "not supported: this review source cannot resolve comments" for r in refs}
+        got = await fn(thread, list(refs))
+        return {str(k): str(v) for k, v in dict(got or {}).items()}
+
+    async def followups(self, bot_id: str, follow: dict) -> tuple[list[BotThread], dict[str, dict]]:
+        """Each source's follow-up threads and stops for the changes in *follow* (keys
+        ``<source>:<change>``, ``core.bots.review.following``) that are its own; a source
+        without ``followups`` follows nothing. A source whose login expired is reported and
+        skipped, as in ``pending``. Each stop is ``{"why", "revision"}`` (the revision the
+        source saw it at, or None)."""
+        from core.inbox.sources.base import SourceAuthError
+        threads: list[BotThread] = []
+        stops: dict[str, dict] = {}
+        for source, adapter in sorted(_REVIEW_SOURCES.items()):
+            mine = {k: v for k, v in (follow or {}).items()
+                    if isinstance(v, dict) and v.get("source") == source}
+            fn = getattr(adapter, "followups", None)
+            if not mine or not callable(fn) or not source_configured(adapter):
+                continue
+            try:
+                found, stopped = await fn(bot_id, mine)
+            except SourceAuthError as exc:
+                report_health(CODE_REVIEW, source, False, getattr(exc, "fix", "") or "", why=str(exc))
+                continue
+            threads.extend(t for t in found if str((t.ref or {}).get("source") or "") == source)
+            for key, why in (stopped or {}).items():
+                if key in mine:
+                    stops[key] = _stop(why)
+        return threads, stops
 
     async def comment_states(self, thread: BotThread, refs: list[str]) -> dict:
         fn = getattr(self._source(thread), "comment_states", None)

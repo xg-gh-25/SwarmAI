@@ -252,6 +252,8 @@ export interface DraftView {
   method?: { name: string; text: string; sha: string } | null;
   /** the packages or repositories a review Bot would review (its policy's Brains bind them) */
   review_scope?: string[];
+  /** a review Bot's bar (bot.yaml `review`): enforced by SwarmAI, never looser than the default */
+  review?: ReviewBar;
   /** every Brain's mark (no mark: owner-only); the form lists the owner-only ones the
    *  policy being edited reads, to let the Bot use them for people inside the organisation */
   brain_visibility?: Record<string, Visibility>;
@@ -324,12 +326,24 @@ export interface WeeklyRow {
   trend: 'better' | 'worse' | 'same' | null;
 }
 
+/** A review Bot's bar (backend core/bots/definition.ReviewBar): a finding below
+ *  `min_confidence` or outside `severities` is never a comment; `silent` writes nothing on a
+ *  change where none passes; a new revision is reviewed `stable_after_s` after it stops changing. */
+export interface ReviewBar {
+  min_confidence: number;
+  severities: string[];
+  when_clean: 'summary' | 'silent';
+  stable_after_s: number;
+}
+
 export interface BotDetail extends BotCard {
   /** a review Bot only (it names a method or reads code_review): the accepted method copy,
    *  whether its skill holds a newer one, and the packages or repositories it reviews */
   method?: { name: string; text: string | null; sha: string | null; newer: boolean;
     upstream_sha: string | null; why: string } | null;
   review_scope?: string[];
+  /** a review Bot only: its review bar (bot.yaml `review`) */
+  review?: ReviewBar;
   definition: {
     inputs: string[];
     triggers: Array<{ kind: string; value: string }>;

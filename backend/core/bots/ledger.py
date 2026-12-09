@@ -111,7 +111,7 @@ logger = logging.getLogger(__name__)
 
 VERSION = 1
 KINDS = ("wake", "open", "close", "remind", "escalation", "escalation_closed", "class_change",
-         "review")
+         "review", "follow")
 #: wakes failed in a row that make a Needs You BLOCKING item and the "failing" status
 FAILURE_STREAK = 3
 LAST_WAKES = 20

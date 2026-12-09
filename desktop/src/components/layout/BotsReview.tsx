@@ -6,6 +6,14 @@
  * - `ReviewScope`: in a review draft's enable form, what it reviews (the packages or repos,
  *   recorded when it is enabled) and the method file it runs by: its name and hash, the text
  *   one click away (a copy of it is kept when the Bot is enabled, §3.6).
+ * - `ReviewBarLine`: the Bot's review bar (bot.yaml `review`): the lowest confidence that is
+ *   a comment, the severities that may be, whether a clean change gets a summary or nothing,
+ *   and how long a new revision waits. In the enable form and on the Bot's page; never
+ *   marked looser (it only makes the Bot quieter or earlier).
+ * - `ResolveAutoNote`: under the policy, what `resolve_review: auto` means: it resolves its own
+ *   non-blocking comments in the person's name when a later revision or a reply answers them
+ *   (a reply is the change author's words, so one can talk it into resolving); a blocking one
+ *   it never resolves, it tells the person.
  * - `PublishAutoNote`: under the policy, what `publish_review: auto` means: its comments are
  *   published in the person's name as soon as they are written (§3.5). Said from the policy
  *   being edited, the one that Enable sends.
@@ -16,7 +24,7 @@
  *   name in the last 30 days, newest first (GET /bots/{id}/published-comments); shown when it
  *   publishes itself or has published.
  *
- * @exports ReviewScope, PublishAutoNote, ReviewRows, PublishedComments, isReviewDraft,
+ * @exports ReviewScope, ReviewBarLine, ResolveAutoNote, resolvesItself, PublishAutoNote, ReviewRows, PublishedComments, isReviewDraft,
  *   isReviewBot, publishesItself
  */
 import { useState } from 'react';
@@ -26,7 +34,7 @@ import { OverlayError } from './OverlayState';
 import { fmtTs } from './overlayShell';
 import { SectionLabel, Hint } from '../overlay';
 import { openExternal } from '../../utils/openExternal';
-import { isReviewRow, type BotDetail, type DraftView, type ReviewRow } from '../../services/bots';
+import { isReviewRow, type BotDetail, type DraftView, type ReviewBar, type ReviewRow } from '../../services/bots';
 import { REVIEW_INPUT, reviewViewWords, type T } from './botsText';
 
 const muted = 'text-[var(--color-text-muted)]';
@@ -68,6 +76,23 @@ function ChangeLink({ change, revision, url, t, testid }: { change: string; revi
   );
 }
 
+/** The review bar in one short list: each value the Bot enforces, said as what it does. */
+export function ReviewBarLine({ bar, t }: { bar: ReviewBar; t: T }) {
+  return (
+    <div className="flex flex-col gap-0.5 text-small" data-testid="bot-review-bar">
+      <span className={muted}>{t('ui.BotsReview.barTitle')}</span>
+      <ul className="flex flex-col gap-0.5">
+        <li data-testid="bot-review-bar-confidence">{t('ui.BotsReview.barConfidence', { n: bar.min_confidence })}</li>
+        <li data-testid="bot-review-bar-severities">
+          {t('ui.BotsReview.barSeverities', { list: bar.severities.join(', ') })}</li>
+        <li data-testid="bot-review-bar-clean">
+          {bar.when_clean === 'silent' ? t('ui.BotsReview.barSilent') : t('ui.BotsReview.barSummary')}</li>
+        <li data-testid="bot-review-bar-stable">{t('ui.BotsReview.barStable', { s: bar.stable_after_s })}</li>
+      </ul>
+    </div>
+  );
+}
+
 export function ReviewScope({ view, t }: { view: DraftView; t: T }) {
   const scope = view.review_scope ?? [];
   const method = view.method ?? null;
@@ -100,9 +125,20 @@ export function ReviewScope({ view, t }: { view: DraftView; t: T }) {
       ) : (
         <span className={`text-small ${muted}`} data-testid="bot-draft-method-none">{t('ui.BotsReview.methodNone')}</span>
       )}
+      {view.review && <ReviewBarLine bar={view.review} t={t} />}
     </section>
   );
 }
+
+/** What resolving its own comments itself means: a later revision or a reply under one
+ *  (which the change's author writes) can lead it to resolve a non-blocking comment in your
+ *  name; a blocking one stays yours. */
+export function ResolveAutoNote({ t }: { t: T }) {
+  return <span className="text-small" data-testid="bot-draft-resolve-auto">{t('ui.BotsReview.resolveAutoMeans')}</span>;
+}
+
+/** Whether a policy (the one being edited) resolves the Bot's own comments itself. */
+export const resolvesItself = (act: Record<string, string> | undefined | null): boolean => act?.resolve_review === 'auto';
 
 /** What publishing itself means, beside the policy's looser-than-strictest lines. */
 export function PublishAutoNote({ t }: { t: T }) {

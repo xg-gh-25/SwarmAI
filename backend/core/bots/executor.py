@@ -354,6 +354,8 @@ def _review_dm_items(ctx: WakeContext, reviews: list[dict]) -> list:
                     n=int(r.get("comments") or 0))
         if r.get("for_you"):
             what += text(_REVIEW_EN, _REVIEW_ZH, "for_you", n=int(r["for_you"]))
+        if r.get("resolve_held"):
+            what += text(_REVIEW_EN, _REVIEW_ZH, "resolve_held", n=int(r["resolve_held"]))
         if r.get("why"):
             what += " · " + _dm_text(str(r["why"])[:200])
         items.append(DMItem(who=_dm_text(r.get("author")) or "", what=what, due="",
@@ -367,12 +369,14 @@ _REVIEW_EN = {"drafted": "review of {change} rev {rev}: {n} comment(s) drafted",
               "kept": "review of {change} rev {rev}: {n} comment(s) kept for you, not drafted",
               "none": "review of {change} rev {rev}: no comment written",
               "for_you": "; {n} finding(s) for you only (lower confidence)",
+              "resolve_held": "; {n} of its own comment(s) look fixed: resolve them yourself",
               "action": "look at it in the review system and on the Bot page"}
 _REVIEW_ZH = {"drafted": "{change} 第 {rev} 版的评审：写好 {n} 条草稿评论",
               "published": "{change} 第 {rev} 版的评审：已发布 {n} 条评论",
               "kept": "{change} 第 {rev} 版的评审：{n} 条评论留给你，没写成草稿",
               "none": "{change} 第 {rev} 版的评审：没写评论",
               "for_you": "；另有 {n} 条只给你看（置信度较低）",
+              "resolve_held": "；它自己的 {n} 条评论看来已解决，请你去标为已解决",
               "action": "在评审系统和 Bot 页上看"}
 
 

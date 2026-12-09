@@ -26,13 +26,27 @@ it cannot be built").
   a **method**: `method: <skill>/<file>` in `bot.yaml`, one file of an installed skill
   written for a review nobody watches (its review dimensions, its 1-10 confidence scale,
   the `REVIEW` block it ends with). The person accepts a copy of that file with the Bot,
-  and the Bot runs that copy.
+  and the Bot runs that copy. A review Bot may also set its **review bar** in `bot.yaml`
+  (`review:`, every key optional, SwarmAI enforces it, not the method):
+  `min_confidence` (7-10, default 7: a finding below it is never a comment),
+  `severities` (which of `blocking`, `non-blocking`, `suggestion`, `nitpick` may be
+  comments, default all), `when_clean` (`summary`, default: a review-level comment on every
+  reviewed revision; `silent`: nothing at all is written on a change where no finding
+  passes the bar) and `stable_after_s` (0-1800, default 600: how long a new revision stays
+  unchanged before it is reviewed; smaller suits packages that merge within minutes). None
+  of them is looser than the default: they only make the Bot quieter or earlier. After the
+  Bot commented on a change it follows it until it is merged, abandoned or approved: each
+  later revision's review sees its own open comments, and an author's reply under one
+  wakes a follow-up that may resolve it (crux; GitHub cannot resolve here).
 - **Triggers** (when it wakes): `{input: <one of its inputs>}` (new items arrived) and
   `{timer: "HH:MM"}` (every day at that local time). One or more.
 - **Actions** (what it may do): `draft_reply`, `create_todo`, `close_aware_item`,
   `notify_self` (a direct message to the person), `send_reply`, `track_item`,
   `close_item`, and for a review Bot `draft_review` (write its comments as drafts on the
-  change, which only the person sees) and `publish_review` (publish those drafts itself).
+  change, which only the person sees), `publish_review` (publish those drafts itself) and
+  `resolve_review` (resolve its own non-blocking comments on the change that a later
+  revision fixed or a reply answered; a blocking one it never resolves, it tells the person;
+  `person`, the strictest, leaves all resolving to the person).
   Each is `auto` or `person` (it asks the person); an action the policy does not name is
   never taken. `send_reply` is never `auto`. For a review Bot name both review actions:
   `draft_review: auto` is the strictest (drafts only the person sees), `publish_review:

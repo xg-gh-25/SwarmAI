@@ -13,6 +13,7 @@ The policy is what the person set on the Bot page (stored by ``core.bots.store``
       send_reply: person           # never auto in v1: the person clicks in the app
       draft_review: auto           # a review Bot: draft comments on the change (only the person sees them)
       publish_review: person       # a review Bot: publish those drafts (auto only by the person's choice)
+      resolve_review: person       # a review Bot: resolve its own comments a later revision fixed
     escalate: [only-person-can-decide, policy-change-request]
     auto_classes: []               # the reply classes the person approved (B5, ``core.bots.ladder``)
     auto_evidence: 10              # unedited sends of one class before it is proposed
@@ -49,7 +50,8 @@ into research. The product floor no policy can open:
   nothing: an allowed one is recorded for the person, and only when its kind is in the
   policy's ``escalate`` list.
 - the review actions (``draft_review``: draft comments on the change, ``publish_review``:
-  publish the drafts the Bot just wrote) act only on a thread whose input's work is
+  publish the drafts the Bot just wrote, ``resolve_review``: resolve comments the Bot itself
+  wrote on that change, which the executor takes only from the ledger) act only on a thread whose input's work is
   ``review`` (its fact ``work``), and no other action acts on such a thread; there is no
   approve, of any change, at all. Like every action, one the policy's ``act`` does not
   list is refused.
@@ -73,10 +75,10 @@ REFUSE = "refuse"
 #: review actions ``core.bots.review``)
 ACTIONS = ("draft_reply", "create_todo", "close_aware_item", "notify_self", "send_reply",
            "track_item", "close_item", "escalate", "propose_sop_change",
-           "propose_policy_change", "draft_review", "publish_review")
+           "propose_policy_change", "draft_review", "publish_review", "resolve_review")
 #: the actions of a review (design 2026-12-08-bots-review §3.4): taken by the executor on
 #: the change a review thread is, never proposed by research
-REVIEW_ACTIONS = frozenset({"draft_review", "publish_review"})
+REVIEW_ACTIONS = frozenset({"draft_review", "publish_review", "resolve_review"})
 #: actions that act on one thread of the facts
 THREAD_ACTIONS = frozenset({"draft_reply", "close_aware_item", "send_reply", "track_item",
                             *REVIEW_ACTIONS})

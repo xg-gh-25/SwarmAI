@@ -45,7 +45,7 @@ import { parseApiError } from '../../services/api';
 import { botsService, type BotCard, type MeasureSandbox, type Visibility } from '../../services/bots';
 import type { DispatchPrompt } from './overlayRegistry';
 import { botsLoadError, type T } from './botsText';
-import { PublishAutoNote, ReviewScope, isReviewDraft, publishesItself } from './BotsReview';
+import { PublishAutoNote, ResolveAutoNote, ReviewScope, isReviewDraft, publishesItself, resolvesItself } from './BotsReview';
 
 const muted = 'text-[var(--color-text-muted)]';
 const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto';
@@ -251,6 +251,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
   const act = edited?.act ?? {};
   // a review Bot that publishes itself: said from the policy Enable sends, not the proposal
   const publishAuto = publishesItself(act);
+  const resolveAuto = resolvesItself(act);
   const changedFromProposal = policyText.trim() !== storedPolicy.trim();
   const ownerOnly = ownerOnlyBrains(edited, view.brain_visibility);
   const editedForm = changedFromProposal || goal.trim() !== said.trim() || ownerOnly.some((b) => letUse[b]);
@@ -315,7 +316,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
             </tbody>
           </table>
           {edited === null && <span className="text-small text-[var(--color-status-error)]" data-testid="bot-draft-policy-invalid">{t('ui.BotsOverlay.policyNotJson')}</span>}
-          {(view.loosened.length > 0 || publishAuto) && (
+          {(view.loosened.length > 0 || publishAuto || resolveAuto) && (
             <div className="flex flex-col gap-1 rounded-lg p-2" style={{ background: 'color-mix(in srgb, var(--color-status-warning) 10%, transparent)' }}>
               {/* the proposal's lines (the backend's); a publish_review: auto only typed here is
                   looser than the strictest all the same */}
@@ -323,6 +324,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
                 ? t('ui.BotDrafts.looserProposed') : t('ui.BotDrafts.looser')}</span>
               {view.loosened.map((l) => <span key={l} className="font-mono text-small" data-testid="bot-draft-loosened">{l}</span>)}
               {publishAuto && <PublishAutoNote t={t} />}
+              {resolveAuto && <ResolveAutoNote t={t} />}
             </div>
           )}
           <textarea className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 font-mono text-small" rows={8}

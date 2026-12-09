@@ -63,6 +63,39 @@ order. Each thread:
    reviewed per ``<source>:<change>``) advances only with a ``done`` one, so a review that
    failed is the only one tried again.
 
+**The review bar** (``bot.yaml`` ``review``, ``core.bots.definition.ReviewBar``) is applied
+here, never by a prompt: a finding below its ``min_confidence`` is never a comment (at
+``TELL_MIN`` or more it is only the person's), one whose severity is not in its
+``severities`` is dropped (counted in ``dropped``), and with ``when_clean: silent`` a review
+where no finding passes writes nothing on the change at all (no ``post_drafts``, no
+publish; the record's reason ``SILENT_REASON``). When one comment passes, the review-level
+comment is written as before.
+
+**Following a change the Bot commented on** (design §3.10). The ledger is the one record
+of what the Bot wrote (the refs ``post_drafts`` returned, ``written_refs``) and of each
+resolve it tried (``stage: resolving`` before the call, ``resolved`` rows after it). The
+Bot's **open comments** on a change are its refs there never tried (``open_refs``) that the
+fetched ``comments.json`` shows on a line (not the review-level comment), published and not
+already fixed (``own_comments``, matched by ref, never by text or signature; one a review
+saw fixed by anyone, or gone, is ``settled`` and followed no more); each later
+review's prompt lists them with the replies under each, fenced as untrusted data. The
+REVIEW block's ``resolved`` (``[{"ref", "why"}]``) keeps only those refs; ``resolve_review``
+(``policy.decide``, strictest ``person``) decides them, and a blocking one is never the Bot's
+to resolve (``_resolve``: it is kept for the person, as replies and the change's files are the
+author's and an unresolved blocking comment can hold a change from merging); an allowed one is recorded
+(``stage: resolving``) and sent to the input's ``resolve_comments(thread, refs)``, whose
+per-ref answer is recorded. A ref with an attempt is never offered or tried again, whatever
+its outcome (as publishing); a source that cannot resolve (no ``resolve_comments``) gets
+"not supported" and the comment stays open. ``following`` lists the changes to follow: a
+change with open comments whose last reviewed revision is not merged and has no stop
+(``stopped``: a ``follow`` record the runner writes when the source says merged, abandoned
+or approved). A **follow-up thread** (``ref["follow"] = n``, id
+``<source>:<change>@<revision>~<n>``, ``n`` one more than the follow-ups of that revision
+done) is made by the source when someone other than the person replied under an open
+comment; it is reviewed once (``reviewable``), only for the last revision reviewed, in the
+same sealed session, and it may resolve but writes nothing (every finding dropped). A
+revision newer than the one a change merged at is not reviewed.
+
 The measures of §3.8 (``measures``) are computed from these records: ``reviewed_share``,
 ``review_ready_p90_s`` and the share of published comments later resolved, apart for open
 and merged changes (``fixed_share_open`` / ``fixed_share_merged``, from the source's
@@ -71,8 +104,9 @@ and merged changes (``fixed_share_open`` / ``fixed_share_merged``, from the sour
 Public: ``REVIEW_PREAMBLE``, ``ReviewFailed``, ``ReviewOutcome``, ``change_key``,
 ``cursor``, ``reviewable``, ``parse_review``, ``strip_links``, ``review_threads``,
 ``review_dir``, ``measures``, ``input_measures``, ``published_comments``, ``kept_comments``,
-``signature``, ``TicketQuotes``,
-``COMMENT_MIN``, ``TELL_MIN``, ``QUOTE_WORDS``.
+``signature``, ``TicketQuotes``, ``written_refs``, ``open_refs``, ``own_comments``, ``settled_refs``,
+``following``, ``stopped``, ``followed``, ``is_follow_up``, ``follow_up_id``,
+``COMMENT_MIN``, ``TELL_MIN``, ``QUOTE_WORDS``, ``STABLE_S``, ``SILENT_REASON``.
 """
 from __future__ import annotations
 
@@ -100,6 +134,16 @@ REVIEW_TIMEOUT_S = 30 * 60      # a hang guard: a review session never takes thi
 COMMENT_MIN = 7
 #: a finding of at least this confidence (and under ``COMMENT_MIN``) goes to the person
 TELL_MIN = 5
+#: how long a new revision stays unchanged before it is reviewed, unless the Bot's review
+#: bar says otherwise (``core.bots.definition.ReviewBar.stable_after_s``); each source
+#: keeps the same default
+STABLE_S = 600
+#: the record's reason when a silent Bot had nothing to say (module docstring)
+SILENT_REASON = "nothing to say: no finding passed the bar"
+WHY_CHARS = 500
+REPLY_CHARS = 1500
+MAX_OWN_COMMENTS = 30
+MAX_REPLIES = 10
 MAX_FINDINGS = 50
 BODY_CHARS = 4000
 TITLE_CHARS = 200
@@ -130,8 +174,19 @@ REVIEW_PREAMBLE = (
     '"view": "looks-good | has-blocking | comments", "summary": "<one paragraph>", '
     '"findings": [{"severity": "blocking | non-blocking | suggestion | nitpick", '
     '"confidence": <1-10>, "file": "<package>:<path>", "line": <n>, "end_line": <n>, '
-    '"title": "...", "body": "...", "source": "<path>:<line>"}]}.\n\n'
+    '"title": "...", "body": "...", "source": "<path>:<line>"}], '
+    '"resolved": [{"ref": "<ref of one of your own open comments>", "why": "<what fixed it, '
+    'or the reply\'s reason>"}]}.\n'
+    "Put one of your own open comments (listed below when there are any) in resolved only "
+    "when the files now fix what it says, or a reply under it gives a reason that holds; "
+    "never write a finding that one of them already says.\n\n"
 )
+#: what the prompt of a follow-up thread adds (module docstring)
+FOLLOW_UP_NOTE = (
+    "This is a follow-up, not a new review: someone replied under your own open comments "
+    "since you reviewed this revision. Judge only those comments, against the replies and "
+    "the current files. Leave findings empty: a follow-up writes no comment, it can only "
+    "resolve your own.")
 
 _REVIEW_LINE = re.compile(r"^\s*REVIEW\s*:?\s*$", re.MULTILINE)
 
@@ -176,12 +231,18 @@ def cursor(records: list[dict]) -> Optional[dict]:
 
 def reviewable(threads: list[BotThread], accepted: dict, records: list[dict],
                scope_now: Optional[list[str]] = None) -> list[BotThread]:
-    """The threads a wake reviews (module docstring, 1.), in change and revision order.
+    """The threads a wake reviews (module docstring, 1.), in change and revision order: a
+    follow-up once, while its change is followed and its revision is the last reviewed; no
+    revision newer than the one its change merged at.
     *scope_now*: what the policy's Brains bind now (``method.review_scope``); the accepted
     scope narrowed to it, never widened (a Brain the policy no longer reads takes its
     packages out at once; one bound since waits for the person's acceptance)."""
     from core.bots.method import in_scope
     done = cursor(records) or {}
+    finished = {r.get("thread") for r in _review_records(records)
+                if r.get("stage") == "done" and r.get("outcome") == "done"}
+    follow = following(records)
+    merged = _merged_at(records)
     scope = (accepted or {}).get("review_scope")
     if scope_now is not None and isinstance(scope, list):
         now = {str(x).casefold() for x in scope_now}
@@ -195,11 +256,161 @@ def reviewable(threads: list[BotThread], accepted: dict, records: list[dict],
             continue
         if not in_scope(ref.get("packages"), scope):
             continue
-        if done.get(change_key(t), 0) >= _revision(t) or t.id in seen:
+        key, rev = change_key(t), _revision(t)
+        if t.id in seen:
+            continue
+        if is_follow_up(t):
+            # once, for the last revision reviewed, while the change is followed
+            if t.id in finished or done.get(key, 0) != rev or key not in follow:
+                continue
+        elif done.get(key, 0) >= rev:
+            continue
+        elif key in merged and rev > merged[key]:
+            logger.info("bots review: %s came after the change merged; not reviewed", t.id)
             continue
         seen.add(t.id)
         out.append(t)
-    return sorted(out, key=lambda t: (change_key(t), _revision(t)))
+    return sorted(out, key=lambda t: (change_key(t), _revision(t), _follow_n(t)))
+
+
+def _follow_n(thread: BotThread) -> int:
+    value = (thread.ref or {}).get("follow")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def is_follow_up(thread: BotThread) -> bool:
+    """Whether *thread* is a follow-up of a revision already reviewed (module docstring)."""
+    return _follow_n(thread) > 0
+
+
+def follow_up_id(source: str, change: str, revision: int, n: int) -> str:
+    """``<source>:<change>@<revision>~<n>``: a follow-up thread's id, never a review's."""
+    return f"{source}:{change}@{revision}~{n}"
+
+
+def _pos(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def written_refs(records: list[dict], key: str) -> list[str]:
+    """The refs the Bot's drafts on change *key* got (``post_drafts``), oldest first: the
+    one record of what the Bot wrote there."""
+    out: dict[str, None] = {}
+    for r in _review_records(records):
+        if r.get("key") == key and r.get("stage") in ("drafted", "done") and isinstance(r.get("refs"), list):
+            out.update((str(x), None) for x in r["refs"])
+    return list(out)
+
+
+def _attempted(records: list[dict], key: str) -> set[str]:
+    """The refs on change *key* that are no longer the Bot's to follow: a resolve was tried
+    for it (recorded before the call, so a crash counts too: never tried again), or a review
+    saw it already fixed there or gone (``settled``)."""
+    out: set[str] = set()
+    for r in _review_records(records):
+        if r.get("key") != key:
+            continue
+        out.update(str(x) for x in r.get("settled") or ())
+        if r.get("stage") == "resolving" and isinstance(r.get("resolving"), list):
+            out.update(str(x) for x in r["resolving"])
+        for row in r.get("resolved") or ():
+            if isinstance(row, dict) and row.get("attempted"):
+                out.add(str(row.get("ref")))
+    return out
+
+
+def open_refs(records: list[dict], key: str) -> list[str]:
+    """The refs the Bot wrote on change *key* that no resolve was tried for, its review-level
+    comments left out (``top_ref``: a summary is nothing to fix)."""
+    tried = _attempted(records, key)
+    # a review's drafts start with its review-level comment (``_one``), also in a record
+    # written before ``top_ref`` was
+    tops = {str(r.get("top_ref") or r["refs"][0]) for r in _review_records(records)
+            if r.get("key") == key and r.get("stage") in ("drafted", "done")
+            and isinstance(r.get("refs"), list) and r["refs"]}
+    return [r for r in written_refs(records, key) if r not in tried and r not in tops]
+
+
+def stopped(records: list[dict]) -> dict[str, dict]:
+    """``{key: {"revision", "why"}}``: the changes no longer followed (the runner's
+    ``follow`` records: merged, abandoned or approved at that revision), the newest each."""
+    out: dict[str, dict] = {}
+    for r in records:
+        key, rev = r.get("key"), _pos(r.get("revision"))
+        if r.get("kind") != "follow" or r.get("stage") != "stopped" or not isinstance(key, str) or not rev:
+            continue
+        if key not in out or rev >= out[key]["revision"]:
+            out[key] = {"revision": rev, "why": str(r.get("why") or "")}
+    return out
+
+
+def _merged_at(records: list[dict]) -> dict[str, int]:
+    """``{key: the first revision seen merged}``: one newer than it is not reviewed."""
+    out: dict[str, int] = {}
+
+    def note(key: Any, rev: int) -> None:
+        if isinstance(key, str) and rev:
+            out[key] = min(out.get(key, rev), rev)
+    for r in records:
+        if r.get("kind") == "follow" and r.get("stage") == "stopped" and r.get("why") == "merged":
+            note(r.get("key"), _pos(r.get("revision")))
+        elif r.get("kind") == "review" and r.get("stage") == "done" and r.get("outcome") == "done" \
+                and r.get("status") == "merged":
+            note(r.get("key"), _pos(r.get("revision")))
+    return out
+
+
+def following(records: list[dict]) -> dict[str, dict]:
+    """The changes the Bot follows (module docstring): ``{key: {"source", "change",
+    "revision" (the last reviewed), "refs" (its open refs), "answered" (the replies a
+    finished review already saw), "next" (the next follow-up's n), "url"}}``."""
+    stops = stopped(records)
+    rows_by_key: dict[str, list[dict]] = {}
+    for r in _review_records(records):
+        if r.get("stage") == "done" and r.get("outcome") == "done" and isinstance(r.get("key"), str) \
+                and _pos(r.get("revision")):
+            rows_by_key.setdefault(r["key"], []).append(r)
+    out: dict[str, dict] = {}
+    for key, rows in rows_by_key.items():
+        rev = max(r["revision"] for r in rows)
+        last = [r for r in rows if r["revision"] == rev]
+        if (key in stops and stops[key]["revision"] >= rev) or any(r.get("status") == "merged" for r in last):
+            continue
+        refs = open_refs(records, key)
+        if not refs:
+            continue
+        head = next((r for r in reversed(last) if not _pos(r.get("follow"))), last[-1])
+        out[key] = {"source": head.get("source"), "change": head.get("change"), "revision": rev,
+                    "refs": refs, "url": head.get("url"),
+                    "answered": sorted({str(x) for r in rows for x in r.get("replies_seen") or ()}),
+                    "next": 1 + sum(1 for r in last if _pos(r.get("follow")))}
+    return out
+
+
+def followed(source: str) -> dict[str, dict]:
+    """What every Bot on this machine follows on review source *source*, by change:
+    ``{change: {"refs", "answered", "revision"}}`` (a source's ``poll`` checks their replies).
+    Blocking (ledger reads)."""
+    from core.bots import ledger, store
+    root = store.bots_root()
+    try:
+        ids = sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
+    except OSError:
+        return {}
+    out: dict[str, dict] = {}
+    for bot_id in ids:
+        try:
+            records = ledger.read_ledger(bot_id)
+        except (ValueError, OSError):
+            continue
+        for info in following(records).values():
+            if info.get("source") != source or not isinstance(info.get("change"), str):
+                continue
+            entry = out.setdefault(info["change"], {"refs": [], "answered": [], "revision": 0})
+            entry["refs"] = sorted({*entry["refs"], *info["refs"]})
+            entry["answered"] = sorted({*entry["answered"], *info["answered"]})
+            entry["revision"] = max(entry["revision"], info["revision"])
+    return out
 
 
 # ── the folder ───────────────────────────────────────────────────────────────
@@ -271,6 +482,61 @@ def _description(folder: Path) -> str:
         return ""
     text = doc.get("description") if isinstance(doc, dict) else None
     return str(text)[:DESCRIPTION_CHARS] if isinstance(text, str) else ""
+
+
+def own_comments(folder: Path, refs: list[str]) -> list[dict]:
+    """The Bot's open comments as the fetched ``comments.json`` shows them (module
+    docstring): of *refs* (``open_refs``), each one there on a line (not ``TOP``, not the
+    review-level comment), published and not already fixed, with the replies under it
+    (``parentRef``). ``[{ref, revision, location, text, blocking, replies: [{ref, author,
+    text}]}]`` (``blocking``: the comment's importance is 1),
+    matched by ref only; data, never instructions."""
+    path = folder / "comments.json"
+    try:
+        if path.is_symlink() or not path.is_file():
+            return []
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    rows = [c for c in data if isinstance(c, dict) and isinstance(c.get("ref"), str) and c["ref"]]
+    wanted = set(refs or ())
+    out: list[dict] = []
+    seen: set[str] = set()
+    for c in rows:
+        ref = c["ref"]
+        location = str(c.get("location") or "")
+        if ref not in wanted or ref in seen or not location or location.upper() == "TOP" \
+                or c.get("published") is False or c.get("fixed") is True:
+            continue
+        seen.add(ref)
+        replies = [r for r in rows if r.get("parentRef") == ref and r["ref"] != ref][:MAX_REPLIES]
+        out.append({"ref": ref, "revision": c.get("revision") if _int(c.get("revision")) else None,
+                    "location": location[:300], "text": str(c.get("content") or "")[:BODY_CHARS],
+                    "blocking": _int(c.get("importance")) == 1,
+                    "replies": [{"ref": r["ref"], "author": str(r.get("author") or "")[:NAME_CHARS],
+                                 "text": str(r.get("content") or "")[:REPLY_CHARS]} for r in replies]})
+        if len(out) >= MAX_OWN_COMMENTS:
+            break
+    return out
+
+
+def settled_refs(folder: Path, refs: list[str]) -> list[str]:
+    """Of *refs*, the ones the fetched ``comments.json`` shows fixed already (by anyone) or
+    no longer has (deleted): not the Bot's to follow any more. None of them when there is no
+    readable ``comments.json`` (a source that could not list its comments)."""
+    path = folder / "comments.json"
+    try:
+        if not refs or path.is_symlink() or not path.is_file():
+            return []
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    rows = {c["ref"]: c for c in data if isinstance(c, dict) and isinstance(c.get("ref"), str)}
+    return [r for r in refs if r not in rows or rows[r].get("fixed") is True]
 
 
 def _tickets(folder: Path) -> dict[str, str]:
@@ -517,13 +783,15 @@ def signature(bot_name: str) -> str:
 @dataclass
 class ReviewOutcome:
     """A checked REVIEW block: the review-level comment and the comments to write, the
-    findings only the person hears about (5-6), and what was dropped and why (counts)."""
+    findings only the person hears about (below the bar), the Bot's own comments it resolves
+    (``[{ref, why}]``), and what was dropped and why (counts)."""
     view: str
     summary: str
     comments: list[ReviewComment] = field(default_factory=list)
     told: list[dict] = field(default_factory=list)
     dropped: dict[str, int] = field(default_factory=dict)
     blocking: int = 0
+    resolved: list[dict] = field(default_factory=list)
 
 
 def _int(value: Any) -> Optional[int]:
@@ -531,11 +799,19 @@ def _int(value: Any) -> Optional[int]:
 
 
 def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
-                 bot_name: str, tickets: Optional[dict[str, str]] = None) -> ReviewOutcome:
+                 bot_name: str, tickets: Optional[dict[str, str]] = None, bar: Any = None,
+                 open_refs: Optional[list[str]] = None) -> ReviewOutcome:
     """The checked last REVIEW block of *text* (module docstring, 4.). *tickets*: the
     text of each ticket fetched for the review (``_tickets``), which no comment may
-    quote. Raises ReviewFailed when there is none, it is not one JSON object, or it
-    names another change or revision."""
+    quote. *bar*: the Bot's review bar (``definition.ReviewBar``; the product's when None):
+    a finding under its ``min_confidence`` is never a comment, one outside its
+    ``severities`` is dropped. *open_refs*: the Bot's own open comments shown to the review
+    (``own_comments``), the only refs its ``resolved`` may name. A follow-up thread's
+    findings are all dropped. Raises ReviewFailed when there is none, it is not one JSON
+    object, or it names another change or revision."""
+    from core.bots.definition import ReviewBar
+    bar = bar if isinstance(bar, ReviewBar) else ReviewBar()
+    follow_up = is_follow_up(thread)
     found = list(_REVIEW_LINE.finditer(text or ""))
     if not found:
         raise ReviewFailed("the review ended without a REVIEW block")
@@ -566,6 +842,9 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
         if not isinstance(f, dict):
             drop("not a finding")
             continue
+        if follow_up:
+            drop("a follow-up adds no finding")
+            continue
         confidence = _int(f.get("confidence"))
         if confidence is None or not 1 <= confidence <= 10:
             drop("no confidence")
@@ -576,6 +855,9 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
         severity = f.get("severity")
         if severity not in SEVERITIES:
             drop("unknown severity")
+            continue
+        if severity not in bar.severities:
+            drop("severity outside the Bot's bar")
             continue
         file_ = str(f.get("file") or "")
         line, end = _int(f.get("line")), _int(f.get("end_line"))
@@ -601,7 +883,7 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
         if _redacts(composed):
             drop("looks like a credential")
             continue
-        if confidence < COMMENT_MIN:
+        if confidence < bar.min_confidence:
             told.append({"severity": severity, "confidence": confidence, "file": file_,
                          "line": line, "end_line": end, "title": title, "body": text_,
                          "source": source})
@@ -619,8 +901,21 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
             drop(f"summary sentence quotes ticket {ticket}")
     if summary and _redacts(summary):
         summary, dropped["summary looked like a credential"] = "", 1
+    allowed = set(open_refs or ())
+    resolved: list[dict] = []
+    raw_resolved = block.get("resolved") if isinstance(block.get("resolved"), list) else []
+    for entry in raw_resolved[:MAX_FINDINGS]:
+        ref = entry.get("ref") if isinstance(entry, dict) else None
+        if not isinstance(ref, str) or ref not in allowed:
+            # only the Bot's own open comments shown to this review: never another's
+            drop("resolves a comment that is not one of the Bot's open ones")
+            continue
+        if any(r["ref"] == ref for r in resolved):
+            continue
+        why = " ".join(_clean(entry.get("why"), prefixes, WHY_CHARS).split())
+        resolved.append({"ref": ref, "why": "" if why and _redacts(why) else why})
     return ReviewOutcome(view=view, summary=summary, comments=comments, told=told,
-                         dropped=dropped, blocking=blocking)
+                         dropped=dropped, blocking=blocking, resolved=resolved)
 
 
 def _top_comment(outcome: ReviewOutcome, bot_name: str) -> ReviewComment:
@@ -639,7 +934,7 @@ def _top_comment(outcome: ReviewOutcome, bot_name: str) -> ReviewComment:
 
 def _message(*, bot_name: str, goal: str, sop: str, method_text: str, thread: BotThread,
              description: str, files: list[dict], units: list[dict], roots: list[str],
-             folder: Path, today: Any) -> str:
+             folder: Path, today: Any, own: Optional[list[dict]] = None) -> str:
     from core.inbox.prompts import ExternalFence
     ref, facts = thread.ref or {}, thread.facts or {}
     change = json.dumps({"change": ref.get("change"), "revision": ref.get("revision"),
@@ -650,7 +945,8 @@ def _message(*, bot_name: str, goal: str, sop: str, method_text: str, thread: Bo
     fetched = "\n".join(f"- {f['path']}" for f in files) or "(nothing)"
     unit_text = "\n\n".join(f"[Brain {u['brain']} · unit {u['unit']}]\n{u['text']}" for u in units)
     bot_text = json.dumps({"name": bot_name}, ensure_ascii=False)
-    fence = ExternalFence.for_texts([change, unit_text, fetched, bot_text])
+    own_text = json.dumps(own or [], ensure_ascii=False, indent=1)
+    fence = ExternalFence.for_texts([change, unit_text, fetched, bot_text, own_text])
     parts = [
         fence.preamble(),
         "The Bot, as its definition names it:\n" + fence.wrap(bot_text),
@@ -664,7 +960,12 @@ def _message(*, bot_name: str, goal: str, sop: str, method_text: str, thread: Bo
         "The change under review, as its review system gives it:\n" + fence.wrap(change),
         ("Knowledge the Brains hold for it:\n" + fence.wrap(unit_text)) if units
         else "No Brain knowledge was recalled for this change.",
+        ("Your own open comments on this change, from your earlier reviews (ref, revision, "
+         "where, text, and the replies under each; refs are what resolved names):\n"
+         + fence.wrap(own_text)) if own else "You have no open comment on this change.",
     ]
+    if is_follow_up(thread):
+        parts.append(FOLLOW_UP_NOTE)
     return "\n\n".join(parts)
 
 
@@ -675,9 +976,12 @@ def _brains(policy: Any, visibility, catalog: dict) -> tuple[str, ...]:
 
 
 async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted: dict,
-                   visibility, catalog: dict, folder: Path) -> tuple[Any, dict, list[dict]]:
-    """Fetch into *folder*, run the review session; returns ``(run, context, files)``.
-    Raises ReviewFailed."""
+                   visibility, catalog: dict, folder: Path,
+                   own_refs: Optional[list[str]] = None) -> tuple[Any, dict, list[dict], list[dict], list[str]]:
+    """Fetch into *folder*, run the review session; returns ``(run, context, files, own,
+    settled)``, *own* the Bot's open comments shown to it (``own_comments`` of *own_refs*),
+    *settled* those of *own_refs* already fixed or gone there (``settled_refs``). Raises
+    ReviewFailed."""
     from core import executors, unattended
     from core.bots.definition import bot_dir
     from core.bots.research import _read_brain, recall
@@ -688,6 +992,8 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
         raise ReviewFailed(f"the change could not be fetched ({type(exc).__name__})") from None
     files = await executors.run_in("bots", _inventory, folder)
     description = await executors.run_in("bots", _description, folder)
+    own = await executors.run_in("bots", own_comments, folder, list(own_refs or ())) if own_refs else []
+    settled = await executors.run_in("bots", settled_refs, folder, list(own_refs or ())) if own_refs else []
     brains = _brains(ctx.policy, visibility, catalog)
     units, calls = await executors.run_in("bots", recall, brains, [thread], visibility)
     roots = [str(folder)]
@@ -704,7 +1010,7 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
     sop = str(((accepted or {}).get("sop") or {}).get("text") or "")
     message = _message(bot_name=ctx.definition.name, goal=goal, sop=sop, method_text=method_text,
                        thread=thread, description=description, files=files, units=units,
-                       roots=roots, folder=folder, today=ctx.today)
+                       roots=roots, folder=folder, today=ctx.today, own=own)
     context = {"brains": [{"brain": b, "visibility": visibility(b)} for b in brains],
                "units": [{k: u[k] for k in ("brain", "unit", "path", "line", "visibility")}
                          for u in units],
@@ -725,7 +1031,7 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
         why = {"question": "it tried to ask a question", "approval": "it needed an approval",
                "error": f"its session stopped with an error: {run.detail}"}[run.stopped]
         raise ReviewFailed(why)
-    return run, context, files
+    return run, context, files, own, settled
 
 
 async def _still_publishable(ctx, thread: BotThread, facts: dict, record: dict):
@@ -774,13 +1080,16 @@ async def review_threads(ctx, threads: list[BotThread], *, adapter: Any, accepte
     rows: list[dict] = []
     failures: list[str] = []
     earlier = _review_records(records)
+    # every record so far and the ones this wake writes: a later thread of the same change
+    # sees what an earlier one drafted and tried to resolve
+    seen = list(records)
     for thread in threads:
         ctx.threads[thread.id] = thread
         ctx.facts[thread.id] = {"work": "review", "input": dict(thread.facts or {})}
         try:
             row = await _one(ctx, thread, adapter=adapter, accepted=accepted, goal=goal,
                              earlier=[r for r in earlier if r.get("thread") == thread.id],
-                             visibility=visibility, catalog=catalog)
+                             visibility=visibility, catalog=catalog, records=seen)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — one change never stops the next
@@ -804,10 +1113,105 @@ async def _final(ctx, thread: BotThread, **fields: Any) -> dict:
                              wake=ctx.wake_id, **fields)
 
 
+def _bar(ctx) -> Any:
+    from core.bots.definition import ReviewBar
+    bar = getattr(getattr(ctx, "definition", None), "review", None)
+    return bar if isinstance(bar, ReviewBar) else ReviewBar()
+
+
+def _blocking(records: list[dict], key: str) -> dict[str, Optional[bool]]:
+    """``{ref: blocking?}`` for the comments the Bot wrote on change *key*, from the records
+    that drafted them (``blocking_refs``); None for a ref whose record does not say (written
+    before it was recorded): not known, so treated as blocking."""
+    out: dict[str, Optional[bool]] = {}
+    for r in _review_records(records):
+        if r.get("key") != key or r.get("stage") not in ("drafted", "done"):
+            continue
+        says = isinstance(r.get("blocking_refs"), list)
+        blocking = {str(x) for x in r.get("blocking_refs") or ()}
+        for ref in r.get("refs") or ():
+            ref = str(ref)
+            now = (ref in blocking) if says else None
+            before = out.get(ref, False)
+            out[ref] = True if (before or now) else (None if before is None or now is None else False)
+    return out
+
+
+def _note(records: list[dict], record: Any) -> None:
+    if isinstance(record, dict):
+        records.append(record)
+
+
+def _can_resolve(adapter: Any, thread: BotThread) -> bool:
+    """Whether the input can resolve comments on *thread*'s change (``ReviewSources``
+    asks its source; any other adapter answers by having ``resolve_comments``)."""
+    fn = getattr(adapter, "can_resolve", None)
+    if callable(fn):
+        try:
+            return bool(fn(thread))
+        except Exception:  # noqa: BLE001 — cannot tell: not resolved
+            logger.warning("bots review: whether %s can be resolved is unknown", thread.id, exc_info=True)
+            return False
+    return callable(getattr(adapter, "resolve_comments", None))
+
+
+async def _resolve(ctx, thread: BotThread, adapter: Any, plan: list[dict], *, facts: dict,
+                   record: dict, records: list[dict], shown: Optional[list[dict]] = None) -> list[dict]:
+    """Resolve the Bot's own comments *plan* names (module docstring): only refs the ledger
+    says this Bot wrote on this change and never tried (checked here again), decided by
+    ``resolve_review``, recorded before the call and tried once. A **blocking** comment (the
+    ledger says so, or does not say, or the fetched comment carries importance 1 in *shown*)
+    is never resolved by the Bot: it is kept for the person, who hears of it. What the review
+    reads to judge it (a reply, the change's files) is the author's, and an unresolved
+    blocking comment can hold a change from merging. ``[{ref, why, result, attempted}]``."""
+    from core.bots.policy import ALLOW, HOLD, decide
+    mine = set(open_refs(records, change_key(thread)))
+    rows = [{"ref": str(p["ref"]), "why": str(p.get("why") or "")} for p in plan
+            if isinstance(p, dict) and str(p.get("ref")) in mine]
+    if not rows:
+        return []
+    decision = decide({"action": "resolve_review", "thread": thread.id}, facts, record, ctx.policy)
+    if decision.verdict != ALLOW:
+        result = "kept for you: the policy leaves resolving to you" if decision.verdict == HOLD \
+            else f"not done: {decision.reason}"
+        return [{**r, "result": result, "attempted": False} for r in rows]
+    if not _can_resolve(adapter, thread):
+        return [{**r, "result": "not supported: this review source cannot resolve comments",
+                 "attempted": False} for r in rows]
+    # a blocking comment is never the Bot's to resolve (module docstring): kept for the person
+    blocking = _blocking(records, change_key(thread))
+    shown_blocking = {str(c.get("ref")) for c in shown or () if c.get("blocking")}
+    keep = [r for r in rows if blocking.get(r["ref"]) is not False or r["ref"] in shown_blocking]
+    held = [{**r, "result": "kept for you: the Bot never resolves a blocking comment itself",
+             "attempted": False} for r in keep]
+    rows = [r for r in rows if r not in keep]
+    if not rows:
+        return held
+    refs = [r["ref"] for r in rows]
+    # the attempt before the call: a crash, an error or an unknown answer is never tried again
+    _note(records, await ctx.arecord("review", stage="resolving", thread=thread.id,
+                                     key=change_key(thread), revision=_revision(thread),
+                                     resolving=refs, wake=ctx.wake_id))
+    fallback = "unknown: no answer for this comment"
+    try:
+        got = await adapter.resolve_comments(thread, list(refs))
+        got = got if isinstance(got, dict) else {}
+    except Exception as exc:  # noqa: BLE001 — unknown: never tried again
+        logger.warning("bots review: %s resolving on %s failed", ctx.bot_id, thread.id, exc_info=True)
+        got, fallback = {}, f"unknown: {type(exc).__name__}"
+    return [*[{**r, "result": str(got.get(r["ref"], fallback))[:300], "attempted": True} for r in rows], *held]
+
+
 async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: str,
-               earlier: list[dict], visibility, catalog: dict) -> dict:
+               earlier: list[dict], visibility, catalog: dict,
+               records: Optional[list[dict]] = None) -> dict:
     from core import executors
     from core.bots.policy import ALLOW, HOLD, INTERNAL_OK, decide
+    # the records so far, shared by the wake's threads: what this one writes is appended, so
+    # a later thread of the same change sees what it drafted and tried to resolve
+    records = records if records is not None else []
+    bar = _bar(ctx)
+    follow_up = is_follow_up(thread)
     facts = ctx.decision_facts()
     prior = next((r for r in reversed(earlier) if r.get("refs")), None)
     attempted = any(r.get("stage") == "publishing" or r.get("publish") for r in earlier)
@@ -820,15 +1224,26 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
     record: dict = {"units": [], "brains": [], "reads": [], "personal": []}
     context: dict = {}
     files: list[dict] = []
+    shown: list[dict] = []
+    settled: list[str] = []
+    #: which of the drafts are blocking (None: not known, as in a record from before it was kept)
+    blocking_refs: Optional[list[str]] = []
+    plan: list[dict] = []
+    replies_seen: list[str] = []
+    silent = False
     first_seen = next((r.get("first_seen") for r in earlier if r.get("first_seen")), None) \
         or datetime.now(timezone.utc).isoformat()
     if prior is not None:
         # drafted already (a review run again after a crash): the drafts are those refs,
-        # never written twice (§6 item 8)
+        # never written twice (§6 item 8); what it resolves was decided with them
         refs = [str(r) for r in prior["refs"]]
         draft = {"verdict": ALLOW, "reason": "drafted before", "result": f"{len(refs)} draft(s)"}
         view, n_comments, told = prior.get("view"), int(prior.get("findings") or 0), prior.get("for_you") or []
         record = prior.get("decided_on") or {"units": [], "brains": [], "reads": [], "personal": []}
+        plan = [p for p in prior.get("resolve") or [] if isinstance(p, dict)]
+        blocking_refs = [str(x) for x in prior["blocking_refs"]] \
+            if isinstance(prior.get("blocking_refs"), list) else None
+        replies_seen = [str(x) for x in prior.get("replies_seen") or []]
     else:
         try:
             folder = await _folder(ctx, thread)
@@ -836,15 +1251,17 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
             await _final(ctx, thread, outcome="failed", reason=exc.why[:300], first_seen=first_seen)
             return _row(thread, outcome="failed", reason=exc.why[:300])
         try:
-            run, context, files = await _session(ctx=ctx, thread=thread, adapter=adapter, goal=goal,
-                                                 accepted=accepted, visibility=visibility,
-                                                 catalog=catalog, folder=folder)
+            run, context, files, shown, settled = await _session(
+                ctx=ctx, thread=thread, adapter=adapter, goal=goal, accepted=accepted,
+                visibility=visibility, catalog=catalog, folder=folder,
+                own_refs=open_refs(records, change_key(thread)))
             # the tickets read before the folder goes: no comment may quote one (§3.3)
             tickets = await executors.run_in("bots", _tickets, folder)
             # off the event loop: its checks are plain CPU work over model-written text
             outcome = await executors.run_in("bots", lambda: parse_review(
                 run.text, thread, prefixes=[p for p in prefixes if p],
-                bot_name=ctx.definition.name, tickets=tickets))
+                bot_name=ctx.definition.name, tickets=tickets, bar=bar,
+                open_refs=[c["ref"] for c in shown]))
         except ReviewFailed as exc:
             await _final(ctx, thread, outcome="failed", reason=exc.why[:300], files=files,
                          context=context, first_seen=first_seen)
@@ -859,32 +1276,47 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
             raise ReviewFailed("an owner-only Brain reached a review")
         view, n_comments = outcome.view, len(outcome.comments)
         told = outcome.told
-        decision = decide({"action": "draft_review", "thread": thread.id}, facts, record, ctx.policy)
-        draft = {"verdict": decision.verdict, "reason": decision.reason, "result": ""}
+        plan = outcome.resolved
+        replies_seen = sorted({r["ref"] for c in shown for r in c["replies"] if r.get("ref")})
         refs = []
-        if decision.verdict == ALLOW:
-            comments = [_top_comment(outcome, ctx.definition.name), *outcome.comments]
-            try:
-                refs = [str(r) for r in await adapter.post_drafts(thread, comments)]
-            except Exception as exc:  # noqa: BLE001 — recorded; this change is tried again
-                logger.warning("bots review: %s drafts on %s failed", ctx.bot_id, thread.id, exc_info=True)
-                why = f"the drafts could not be written ({type(exc).__name__})"
-                await _final(ctx, thread, outcome="failed", reason=why, files=files,
-                             context=context, view=view, first_seen=first_seen)
-                return _row(thread, outcome="failed", view=view, reason=why)
-            # the refs before anything else: a review run again reuses them (§3.4)
-            await ctx.arecord("review", stage="drafted", thread=thread.id, key=change_key(thread),
-                              revision=_revision(thread), refs=refs, view=view,
-                              findings=n_comments, for_you=told, decided_on=record,
-                              first_seen=first_seen, wake=ctx.wake_id)
-            draft["result"] = f"{len(refs)} draft(s)"
-        elif decision.verdict == HOLD:
-            # the checked comments stay in the record for the person (``kept_comments``:
-            # the Bot page lists them): nothing is lost with the cursor moving on
-            kept = [{"file": c.file, "line": c.line, "end_line": c.end_line,
-                     "blocking": c.blocking, "body": c.body}
-                    for c in [_top_comment(outcome, ctx.definition.name), *outcome.comments]]
-            draft["result"] = "kept for you: the policy keeps drafting yours"
+        if follow_up:
+            # a follow-up only resolves: nothing is written on the change
+            draft = {"verdict": "", "reason": "a follow-up writes no comment", "result": ""}
+        elif not outcome.comments and bar.when_clean == "silent":
+            # nothing passed the bar: a silent Bot writes nothing at all on the change
+            silent = True
+            draft = {"verdict": "", "reason": SILENT_REASON, "result": "nothing written"}
+        else:
+            decision = decide({"action": "draft_review", "thread": thread.id}, facts, record, ctx.policy)
+            draft = {"verdict": decision.verdict, "reason": decision.reason, "result": ""}
+            if decision.verdict == ALLOW:
+                comments = [_top_comment(outcome, ctx.definition.name), *outcome.comments]
+                try:
+                    refs = [str(r) for r in await adapter.post_drafts(thread, comments)]
+                except Exception as exc:  # noqa: BLE001 — recorded; this change is tried again
+                    logger.warning("bots review: %s drafts on %s failed", ctx.bot_id, thread.id, exc_info=True)
+                    why = f"the drafts could not be written ({type(exc).__name__})"
+                    await _final(ctx, thread, outcome="failed", reason=why, files=files,
+                                 context=context, view=view, first_seen=first_seen)
+                    return _row(thread, outcome="failed", view=view, reason=why)
+                # which of its comments are blocking: never the Bot's to resolve (``_resolve``)
+                blocking_refs = [ref for ref, c in zip(refs, comments) if c.blocking]
+                # the refs before anything else: a review run again reuses them (§3.4)
+                await ctx.arecord("review", stage="drafted", thread=thread.id, key=change_key(thread),
+                                  revision=_revision(thread), refs=refs, view=view,
+                                  blocking_refs=blocking_refs,
+                                  findings=n_comments, for_you=told, decided_on=record,
+                                  resolve=plan, replies_seen=replies_seen,
+                                  top_ref=refs[0] if refs else None,
+                                  first_seen=first_seen, wake=ctx.wake_id)
+                draft["result"] = f"{len(refs)} draft(s)"
+            elif decision.verdict == HOLD:
+                # the checked comments stay in the record for the person (``kept_comments``:
+                # the Bot page lists them): nothing is lost with the cursor moving on
+                kept = [{"file": c.file, "line": c.line, "end_line": c.end_line,
+                         "blocking": c.blocking, "body": c.body}
+                        for c in [_top_comment(outcome, ctx.definition.name), *outcome.comments]]
+                draft["result"] = "kept for you: the policy keeps drafting yours"
     # publishing (§3.5)
     publish = {"verdict": "", "reason": "", "result": ""}
     published = False
@@ -919,33 +1351,55 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
                 publish["result"] = result
                 published = result == "published"
                 if not published:
-                    reason = f"drafts only: publishing {result}"
+                    reason = f"drafts only: {result}"
             else:
                 reason = f"drafts only: {again.reason}"
         else:
             reason = "drafts only: you publish them" if decision.verdict == HOLD \
                 else f"drafts only: {decision.reason}"
+    elif silent:
+        reason = SILENT_REASON
+    elif follow_up:
+        reason = "follow-up: nothing written on the change"
     elif draft["verdict"] != ALLOW:
         reason = f"nothing written: {draft['reason']}"
     elif not refs and prior is None:
         reason = "nothing written: the input returned no drafts"
-    await _final(ctx, thread, outcome="done", reason=reason[:300], refs=refs, view=view,
-                 findings=n_comments, for_you=told, published=published,
-                 actions=[{"action": "draft_review", **draft},
-                          *([{"action": "publish_review", **publish}] if refs else [])],
+    # the Bot's own comments it judged fixed or answered (module docstring)
+    resolved = await _resolve(ctx, thread, adapter, plan, facts=facts, record=record, records=records,
+                              shown=shown)
+    n_resolved = sum(1 for r in resolved if r["result"] == "resolved")
+    if follow_up:
+        reason = f"follow-up: {n_resolved} of {len(resolved)} comment(s) resolved" if resolved \
+            else "follow-up: none of its comments resolved"
+    actions = [] if follow_up or silent else [{"action": "draft_review", **draft}]
+    if refs:
+        actions.append({"action": "publish_review", **publish})
+    if resolved:
+        actions.append({"action": "resolve_review", "verdict": "", "reason": "",
+                        "result": f"{n_resolved} of {len(resolved)} resolved"})
+    _note(records, await _final(ctx, thread, outcome="done", reason=reason[:300], refs=refs, view=view,
+                 findings=n_comments, for_you=told, published=published, actions=actions,
                  publish=publish["result"] or None, files=files, context=context, kept=kept,
                  dropped=(outcome.dropped if outcome else {}), first_seen=first_seen,
-                 drafted_at=datetime.now(timezone.utc).isoformat() if refs else None)
+                 drafted_at=datetime.now(timezone.utc).isoformat() if refs else None,
+                 resolved=resolved, replies_seen=replies_seen, own_open=len(shown), settled=settled,
+                 blocking_refs=blocking_refs if refs else None,
+                 top_ref=refs[0] if refs else None,
+                 follow=_follow_n(thread) or None))
+    held = sum(1 for r in resolved if r["result"].startswith("kept for you"))
     # the person hears of a review that waits for them: drafts to publish, findings only for
-    # them, a publish that did not go, drafting kept for them
-    if refs or told or draft["verdict"] == HOLD:
+    # them, a publish that did not go, drafting or resolving kept for them
+    if refs or told or draft["verdict"] == HOLD or held:
         ctx.review_told.append({"thread": thread.id, "author": (thread.facts or {}).get("author") or "",
                                 "change": (thread.ref or {}).get("change"),
                                 "revision": _revision(thread), "comments": n_comments,
                                 "for_you": len(told), "published": published,
-                                "drafted": bool(refs), "kept": bool(kept), "why": reason})
+                                "drafted": bool(refs), "kept": bool(kept), "why": reason,
+                                "resolve_held": held})
     return _row(thread, outcome="done", view=view, findings=n_comments, published=published,
-                reason=reason[:300], for_you=len(told), refs=len(refs))
+                reason=reason[:300], for_you=len(told), refs=len(refs), resolved=n_resolved,
+                follow=_follow_n(thread) or None)
 
 
 #: what ``_own_drafts`` answers when the source could not list the drafts
@@ -1016,8 +1470,8 @@ def measures(records: list[dict], states: dict[str, bool], now: datetime) -> dic
     fixed = {"open": [0, 0], "merged": [0, 0]}
     for r in _review_records(records):
         at = _when(r.get("at"))
-        if at is None or at < since:
-            continue
+        if at is None or at < since or _pos(r.get("follow")) or r.get("stage") == "resolving":
+            continue      # a follow-up, or a resolve, is no revision waiting for review
         tid = str(r.get("thread") or "")
         if r.get("stage") != "done":
             seen.setdefault(tid, False)

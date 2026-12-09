@@ -17,6 +17,11 @@
     headline: handled_share   # optional: the measure the Bots list shows beside the Bot
     report: weekly            # weekly | daily | none
     method: s_some-review/references/bot-mode.md   # optional: <skill>/<file>, a review's method
+    review:                   # optional, a Bot that reviews a change: its review bar
+      min_confidence: 7       # 7-10: a finding below it is never a comment
+      severities: [blocking, non-blocking, suggestion, nitpick]  # the ones that may be comments
+      when_clean: summary     # summary | silent: nothing at all is written on a clean change
+      stable_after_s: 600     # 0-1800: how long a new revision stays unchanged before review
 
 The person drafts it with Swarm in an owner session. ``load_bot`` never raises: what
 is wrong is listed in ``problems``, and a Bot with a problem is never woken
@@ -42,7 +47,17 @@ Bot that reviews a change: ``<skill folder>/<path in it>`` (a relative path of `
 no ``..``). What a wake uses is the copy of its text the person accepted
 (``store.accept``, ``core.bots.method``), never the file.
 
-Public: ``BOTS_DIR``, ``BotDefinition``, ``load_bot``, ``list_bots``, ``bot_dir``,
+``review`` (design 2026-12-08-bots-review §3.10) is a review Bot's bar, enforced by code
+(``core.bots.review.parse_review`` and ``_one``), never by a prompt: ``min_confidence``
+(7-10, default ``review.COMMENT_MIN``), ``severities`` (a non-empty subset of
+``review.SEVERITIES``, default all), ``when_clean`` (``summary``, default, or ``silent``: a
+review where no finding passes the bar writes nothing on the change) and
+``stable_after_s`` (0-1800, default ``review.STABLE_S``: how long a new revision stays
+unchanged before it is reviewed; a merged one is reviewable at once). Each key may be left
+out. Every value only makes the Bot quieter or earlier, never looser than the product's
+floor, so it is not part of what the person accepts.
+
+Public: ``BOTS_DIR``, ``BotDefinition``, ``ReviewBar``, ``REVIEW_KEYS``, ``WHEN_CLEAN``, ``load_bot``, ``list_bots``, ``bot_dir``,
 ``valid_bot_id`` (never one of ``RESERVED_IDS``), ``valid_place``, ``RUNTIME_HOMES``,
 ``DELEGABLE_STEPS``, ``with_input``, ``without_input``.
 """
@@ -54,6 +69,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 import yaml
+
+from core.bots.review import COMMENT_MIN, SEVERITIES, STABLE_S
 
 BOTS_DIR = "Bots"
 DEFINITION_FILE = "bot.yaml"
@@ -70,7 +87,13 @@ RUNTIME_HOMES = ("local", "elastic", "cloud-desktop:", "hive:", "auto")
 #: the steps of a wake that may be sent to another place (``runtime.delegate``)
 DELEGABLE_STEPS = ("research",)
 _KEYS = {"name", "keeps", "inputs", "triggers", "runtime", "measures", "headline", "report",
-         "method"}
+         "method", "review"}
+#: the keys of ``review`` (module docstring)
+REVIEW_KEYS = ("min_confidence", "severities", "when_clean", "stable_after_s")
+#: what a review with no finding past the bar writes on the change
+WHEN_CLEAN = ("summary", "silent")
+MIN_CONFIDENCE_RANGE = (7, 10)
+STABLE_AFTER_RANGE = (0, 1800)
 #: ``method``: a skill folder name, then a relative path of a ``.md`` file inside it
 _METHOD_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]{0,80})/((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}/){0,4}"
                         r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}\.md)")
@@ -84,6 +107,19 @@ NEEDS_PRIVATE_CHARS = 300
 class Trigger:
     kind: str           # input | timer
     value: str          # the input kind, or HH:MM local time
+
+
+@dataclass(frozen=True)
+class ReviewBar:
+    """A review Bot's bar (module docstring, ``review``); the defaults are the product's."""
+    min_confidence: int = COMMENT_MIN
+    severities: tuple[str, ...] = tuple(SEVERITIES)
+    when_clean: str = "summary"
+    stable_after_s: int = STABLE_S
+
+    def to_dict(self) -> dict:
+        return {"min_confidence": self.min_confidence, "severities": list(self.severities),
+                "when_clean": self.when_clean, "stable_after_s": self.stable_after_s}
 
 
 @dataclass
@@ -104,6 +140,8 @@ class BotDefinition:
     report: str = "weekly"
     #: ``<skill>/<file>`` of the review method ('' for none, module docstring)
     method: str = ""
+    #: the review bar (module docstring); the product's defaults when bot.yaml has none
+    review: ReviewBar = field(default_factory=ReviewBar)
     problems: list[str] = field(default_factory=list)
 
     @property
@@ -197,6 +235,48 @@ def _runtime(runtime: Any, out: BotDefinition, problems: list[str]) -> None:
                             "cloud-desktop:<name>, hive:<name>, auto)")
             continue
         out.delegate[step] = list(dict.fromkeys(places))
+
+
+def _whole(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _review(raw: Any, out: BotDefinition, problems: list[str]) -> None:
+    """``review`` into ``out.review`` (module docstring); each wrong value is a problem and
+    leaves the bar at the product's default."""
+    if raw is None:
+        return
+    if not isinstance(raw, dict):
+        problems.append(f"review is a mapping of {', '.join(REVIEW_KEYS)}")
+        return
+    for key in sorted(set(map(str, raw)) - set(REVIEW_KEYS)):
+        problems.append(f"unknown key review.{key}")
+    confidence, severities, when_clean, stable = COMMENT_MIN, tuple(SEVERITIES), "summary", STABLE_S
+    low, high = MIN_CONFIDENCE_RANGE
+    value = raw.get("min_confidence", COMMENT_MIN)
+    if not _whole(value) or not low <= value <= high:
+        problems.append(f"review.min_confidence is a whole number from {low} to {high}")
+    else:
+        confidence = value
+    value = raw.get("severities", list(SEVERITIES))
+    if not isinstance(value, list) or not value or not all(isinstance(v, str) for v in value) \
+            or any(v not in SEVERITIES for v in value):
+        problems.append(f"review.severities is a non-empty list of {', '.join(SEVERITIES)}")
+    else:
+        severities = tuple(s for s in SEVERITIES if s in value)
+    value = raw.get("when_clean", "summary")
+    if value not in WHEN_CLEAN:
+        problems.append(f"review.when_clean is one of {', '.join(WHEN_CLEAN)}")
+    else:
+        when_clean = value
+    low, high = STABLE_AFTER_RANGE
+    value = raw.get("stable_after_s", STABLE_S)
+    if not _whole(value) or not low <= value <= high:
+        problems.append(f"review.stable_after_s is a whole number of seconds from {low} to {high}")
+    else:
+        stable = value
+    out.review = ReviewBar(min_confidence=confidence, severities=severities,
+                           when_clean=when_clean, stable_after_s=stable)
 
 
 def _text(doc: dict, key: str, problems: list[str]) -> str:
@@ -303,6 +383,7 @@ def load_bot(workspace: Path, bot_id: str, text: Optional[str] = None) -> BotDef
                             "file inside it)")
         else:
             out.method = method
+    _review(doc.get("review"), out, problems)
     return out
 
 

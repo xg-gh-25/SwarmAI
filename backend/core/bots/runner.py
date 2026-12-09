@@ -61,7 +61,11 @@
    wake or its week's report is due: those go on as any wake with nothing new). A failed review makes
    the wake ``failed`` (the others it reviewed stay done). A wake hosted for another
    machine reviews nothing (its records are the Host's): its record says so, as an input
-   that could not be read.
+   that could not be read. ``pending`` gets the Bot's ``review.stable_after_s`` when it
+   is not the default; the changes the Bot follows (``review.following``) go to the
+   input's ``followups``, whose follow-up threads join the ones to review and whose stops
+   are written as ``follow`` records (``_followups``); a failure there is the input's
+   error, and the revisions ``pending`` found are still reviewed.
 3. **Reader** (``core.bots.reader``): one tool-less structured call per thread. The
    input's own facts are kept next to the reader's (``facts.input``), and a thread the
    input says waits on a reply keeps ``needs_reply`` whatever the reader answered. A
@@ -464,6 +468,34 @@ def _crash_record(bot_id: str, holder: dict, reason: str, *, started: bool = Fal
         logger.warning("bots: the failed wake of %s could not be recorded", bot_id, exc_info=True)
 
 
+async def _followups(adapter: Any, bot_id: str, records: list[dict], write, wake_id: str) -> list:
+    """The follow-up threads of the changes the Bot follows (``core.bots.review.following``,
+    the input's ``followups``), and a ``follow`` record (``stage: stopped``) for each change
+    the input says is merged, abandoned or approved; that record joins *records*, so this
+    wake already follows it no more. Raises as ``pending`` does (the input's error)."""
+    from core.bots import review as review_work
+    follow = review_work.following(records)
+    fn = getattr(adapter, "followups", None)
+    if not follow or not callable(fn):
+        return []
+    threads, stops = await fn(bot_id, follow)
+    for key, stop in sorted((stops or {}).items()):
+        if key not in follow:
+            continue
+        stop = stop if isinstance(stop, dict) else {"why": stop}
+        seen_at = stop.get("revision")
+        # the revision the source saw it at (a change merged at a newer revision than the one
+        # followed still gets that one reviewed), else the one followed
+        revision = seen_at if isinstance(seen_at, int) and not isinstance(seen_at, bool) \
+            and seen_at >= follow[key]["revision"] else follow[key]["revision"]
+        rec = await write("follow", stage="stopped", key=key, revision=revision,
+                          change=follow[key].get("change"), source=follow[key].get("source"),
+                          why=str(stop.get("why") or "")[:40], wake=wake_id)
+        if isinstance(rec, dict):
+            records.append(rec)
+    return list(threads)
+
+
 async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: datetime,
                 loader: Optional[Callable[[Path, str], WakeState]] = None,
                 holder: Optional[dict] = None) -> str:
@@ -532,8 +564,11 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
             continue
         try:
             if reviews:
-                # a review input's cursor is the runner's, per change (core.bots.review)
-                found, _unchanged = await adapter.pending(bot_id, review_work.cursor(records))
+                # a review input's cursor is the runner's, per change (core.bots.review); the
+                # Bot's own wait for a stable revision only when it is not the default
+                stable = defn.review.stable_after_s
+                extra = {} if stable == review_work.STABLE_S else {"stable_after_s": stable}
+                found, _unchanged = await adapter.pending(bot_id, review_work.cursor(records), **extra)
             else:
                 found, cursor = await adapter.pending(bot_id, summary["cursors"].get(kind))
         except Exception as exc:  # noqa: BLE001 — that input waits for the next wake; its cursor stays
@@ -543,6 +578,11 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         if reviews:
             review_adapter = adapter
             review_found.extend(found)
+            try:
+                review_found.extend(await _followups(adapter, bot_id, records, write, wake_id))
+            except Exception as exc:  # noqa: BLE001 — the reviews it found still go on
+                logger.warning("bots: %s could not follow its commented changes", bot_id, exc_info=True)
+                input_errors[kind] = f"following its commented changes: {type(exc).__name__}"
             continue
         if is_structured(adapter):
             # facts only: recorded by id and facts hash (no title, no attendee list),

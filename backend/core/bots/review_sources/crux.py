@@ -6,8 +6,8 @@ default, ``options["server_id"]``). Design: ``docs/design/2026-12-08-bots-review
 **Calls.** Every MCP call goes through ``_invoke``, which checks it against a fixed list
 before it starts a server or sends anything (``CallRefused``):
 
-- ``CodeReviewReadActions`` with ``action`` ``get-cr-info`` or ``get-cr-comments``
-  (arguments ``action``, ``cr``, ``revision`` only). ``get-revisions-by-review`` is not
+- ``CodeReviewReadActions`` with ``action`` ``get-cr-info``, ``get-cr-comments`` or
+  ``get-approval-status`` (arguments ``action``, ``cr``, ``revision`` only). ``get-revisions-by-review`` is not
   called: it carries no diff, files or tip commit (§9.1), and ``get-cr-info`` already gives
   the latest revision, its state and its last update;
 - ``ReadInternalWebsites`` with one URL on the review host (``options["host"]``): the
@@ -25,8 +25,26 @@ before it starts a server or sends anything (``CallRefused``):
   ``line`` and ``endLine``, all four or none, as that tool takes no ``location``), only
   inside ``post_drafts`` and only on the thread's own change and revision;
 - ``CodeReviewWriteActions publish-comments`` only inside ``publish_drafts``, after the
-  exact-refs check, on the thread's own change and revision.
+  exact-refs check, on the thread's own change and revision;
+- ``CodeReviewWriteActions resolve-comment`` (exactly ``cr``, ``ref`` and ``fixed: true``;
+  a server whose schema does not take all three gets none) only inside ``resolve_comments``, and only for a ref of the
+  write scope it sets: the refs it was given (the executor takes them from the Bot's ledger
+  for this change, ``core.bots.review._resolve``) that name a revision of the thread's
+  change at or before the reviewed one. Never ``fixed: false``, never another change.
 
+**Following** (design §3.10). ``followups(bot_id, follow)`` looks at each change the Bot
+follows (``core.bots.review.following``): ``get-cr-info`` (merged, or abandoned: a status
+in ``ABANDONED_STATUSES``) and ``get-approval-status`` (approved: ``approved: true`` or a
+status ``APPROVED``; neither shape is measured, and an answer in another shape keeps the
+change followed) make a stop, carrying the revision it was seen at; one change that cannot be read is left for
+the next wake and the others go on; a change that has moved to a newer revision is left to that
+revision's review; otherwise a reply under one of the Bot's open refs (``parentRef``, read
+with ``get-cr-comments`` for each revision those refs name and the latest) by someone other
+than the person, that no finished review saw, makes one follow-up thread
+(``<source>:<change>@<revision>~<n>``); a comment already fixed has no replies to follow.
+``poll`` also checks those replies for every Bot's
+followed changes (``core.bots.review.followed``) and reports each reply once (``replied``
+in its state), so a reply alone wakes the Bots.
 **Queue.** The queue is the person's reviewer queue page (``to-user``) and, when
 ``options["own_changes"]`` is on (off by default), also their own queue page
 (``from-user``: the changes they authored, which never appear in the reviewer queue). Both
@@ -101,9 +119,9 @@ skipped, and a package without a base commit gets none; the author's edit of one
 change ids (at most ``MAX_TICKETS`` read; one that cannot be read is skipped), and
 ``comments.json`` (the page's ``allComments`` of the reviewed revision and earlier, with
 ``ref``, ``revision``, ``author``, ``content``, ``location``, ``importance``,
-``published``, ``fixed`` only). A comment repeating a run of a ticket's text is not this
-module's to stop: the core executor's ticket-quote check drops it before publishing
-(design §3.3). The steering folder is read through its blob page, whose links inside the
+``published``, ``fixed`` only, and ``parentRef`` on a reply). A comment repeating a run of
+a ticket's text is not this module's to stop: the core executor's ticket-quote check drops
+it before publishing (design §3.3). The steering folder is read through its blob page, whose links inside the
 folder (absolute, host-relative or relative) name its entries; that page shape is
 assumed, and a page naming no entry is logged. No link in the description, the comments
 or anywhere else is followed.
@@ -125,6 +143,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import dataclasses
 import json
 import logging
 import os
@@ -163,7 +182,10 @@ MAX_STEERING_FILES = 50
 MAX_STEERING_READS = 80
 _CALL_CAP_S = 60.0
 
-READ_ACTIONS = frozenset({"get-cr-info", "get-cr-comments"})
+READ_ACTIONS = frozenset({"get-cr-info", "get-cr-comments", "get-approval-status"})
+#: get-cr-info statuses of a change given up on (not measured: OPEN and SHIPPED are)
+ABANDONED_STATUSES = frozenset({"DISCARDED", "ABANDONED", "CLOSED", "WITHDRAWN"})
+_COMMENT_REF = re.compile(r"r([1-9]\d{0,6})p[1-9]\d{0,9}", re.ASCII)
 #: every MCP tool this source may name; anything else is refused before any I/O
 ALLOWED_TOOLS = frozenset({
     "CodeReviewReadActions", "ReadInternalWebsites", "TaskeiGetTask",
@@ -248,6 +270,7 @@ class _Change:
     description: str
     author: str
     packages: tuple[str, ...]
+    status: str = ""        # get-cr-info's status, upper-cased (OPEN, SHIPPED, ...)
 
 
 @dataclass(frozen=True)
@@ -270,6 +293,9 @@ class _Page:
 _FETCH_SCOPE: contextvars.ContextVar[Optional[dict[str, frozenset[str]]]] = contextvars.ContextVar("crux_fetch", default=None)
 _WRITE_SCOPE: contextvars.ContextVar[Optional[tuple[str, int, str]]] = contextvars.ContextVar("crux_write", default=None)
 _IDENTITY_TRIAL: contextvars.ContextVar[Optional[tuple[str, str]]] = contextvars.ContextVar("crux_identity", default=None)
+#: (change, the refs ``resolve_comments`` may resolve)
+_RESOLVE_SCOPE: contextvars.ContextVar[Optional[tuple[str, frozenset[str]]]] = contextvars.ContextVar(
+    "crux_resolve", default=None)
 
 
 # ---------------------------------------------------------------------------
@@ -590,7 +616,8 @@ class CruxReviewSource:
     POLL_EVERY_S = 300
 
     def __init__(self, options: Optional[dict] = None, *, client: Any = None,
-                 state_dir: Optional[Path] = None, clock: Callable[[], float] = time.time) -> None:
+                 state_dir: Optional[Path] = None, clock: Callable[[], float] = time.time,
+                 followed: Optional[Callable[[str], dict]] = None) -> None:
         opts = dict(options or {})
         self.server_id = str(opts.get("server_id") or DEFAULT_SERVER)
         self.alias = _normal_alias(opts.get("alias"))
@@ -607,6 +634,8 @@ class CruxReviewSource:
         self._lock = asyncio.Lock()
         self._schemas: Optional[dict[str, dict]] = None
         self._replaced = False      # install replaced it: a server it starts now is stopped
+        #: what every Bot follows on this source (``core.bots.review.followed``)
+        self._followed = followed
 
     # -- the call list ----------------------------------------------------
 
@@ -654,6 +683,13 @@ class CruxReviewSource:
             if write is None or write[2] != "publish" or keys != {"action", "cr", "revision"} \
                     or (args.get("cr"), args.get("revision")) != write[:2]:
                 raise CallRefused("crux: publish-comments refused outside publish_drafts")
+            return
+        if action == "resolve-comment":
+            scope = _RESOLVE_SCOPE.get()
+            if scope is None or keys != {"action", "cr", "ref", "fixed"} \
+                    or args.get("fixed") is not True or not isinstance(args.get("ref"), str) \
+                    or args["ref"] not in scope[1] or args.get("cr") != scope[0]:
+                raise CallRefused("crux: resolve-comment refused (only the Bot's own comments of this change)")
             return
         raise CallRefused(f"crux: CodeReviewWriteActions {action!r} refused")
 
@@ -863,7 +899,8 @@ class CruxReviewSource:
             author = data.get("author") or {}
             return _Change(change, rev, merged, float(updated), str(data.get("summary") or ""),
                            str(data.get("description") or ""),
-                           str(author.get("id") or "") if isinstance(author, dict) else "", packages)
+                           str(author.get("id") or "") if isinstance(author, dict) else "", packages,
+                           str(data.get("status") or "").strip().upper())
         except (KeyError, TypeError) as exc:
             raise SourceUnavailable(f"get-cr-info {change}: the answer is not in the shape this source reads") from exc
 
@@ -951,6 +988,7 @@ class CruxReviewSource:
         state.setdefault("reported", {})
         state.setdefault("known", {})
         state.setdefault("bots", {})
+        state.setdefault("replied", {})
         return state
 
     def _need_identity(self) -> tuple[str, str]:
@@ -958,7 +996,8 @@ class CruxReviewSource:
             raise SourceUnavailable("crux: no alias or review host set; enter them once in the source options")
         return self.alias, self.host
 
-    async def _scan(self, state: dict, floor: float, skip: Callable[[str, int], bool]) -> list[tuple[_Change, int]]:
+    async def _scan(self, state: dict, floor: float, skip: Callable[[str, int], bool],
+                    stable_s: float = STABLE_S) -> list[tuple[_Change, int]]:
         """The stable pending revisions in the queue (module docstring) last updated at or
         after *floor* whose change and queue revision *skip* does not rule out; updates
         *state* (the caller saves it).
@@ -1001,7 +1040,7 @@ class CruxReviewSource:
                 continue
             if self.packages and not self.packages & set(info.packages):
                 continue
-            stable = info.merged or (now - info.updated_at >= STABLE_S and prev_seen.get(change) == info.revision)
+            stable = info.merged or (now - info.updated_at >= stable_s and prev_seen.get(change) == info.revision)
             if stable:
                 out.append((info, info.revision))
         state["seen"] = seen
@@ -1013,22 +1052,195 @@ class CruxReviewSource:
     def configured(self) -> bool:
         return bool(self.alias and self.host)
 
-    async def poll(self) -> bool:
-        """Read the queue; True when a stable revision appeared that no earlier poll
-        reported. Its floor is this source's first read minus ``FIRST_RUN_S``."""
+    async def poll(self, stable_after_s: Optional[float] = None) -> bool:
+        """Read the queue; True when a stable revision appeared that no earlier poll with
+        the same wait reported (stable after *stable_after_s*, default ``STABLE_S``; each wait
+        keeps its own record, so a Bot that waits longer is woken when its own wait has
+        passed), or someone replied under a followed comment (module docstring, Following).
+        Its floor is this source's first read minus ``FIRST_RUN_S``."""
+        wait = STABLE_S if stable_after_s is None else float(stable_after_s)
         async with self._lock:
             state = self._load_state()
             if not isinstance(state.get("since"), (int, float)):
                 state["since"] = self._clock() - FIRST_RUN_S
-            reported: dict = state["reported"]
-            new = await self._scan(state, float(state["since"]), lambda c, r: int(reported.get(c, 0)) >= r)
+            if wait == STABLE_S:
+                reported: dict = state["reported"]
+            else:
+                by_wait = state.setdefault("reported_by_wait", {})
+                reported = by_wait.setdefault(str(int(wait)), {})
+            new = await self._scan(state, float(state["since"]), lambda c, r: int(reported.get(c, 0)) >= r, wait)
             for info, rev in new:
                 reported[info.change] = rev
-            state["reported"] = {c: r for c, r in reported.items() if c in state["seen"]}
+            kept = {c: r for c, r in reported.items() if c in state["seen"]}
+            if wait == STABLE_S:
+                state["reported"] = kept
+            else:
+                state["reported_by_wait"][str(int(wait))] = kept
+            replied = await self._new_replies(state)
             _write_json(self._state_path(), state)
-            return bool(new)
+            return bool(new) or replied
 
-    async def pending(self, bot_id: str, cursor: Any) -> tuple[list[BotThread], Any]:
+    def _following(self) -> dict:
+        if self._followed is not None:
+            return self._followed(SOURCE)
+        from core.bots.review import followed
+        return followed(SOURCE)
+
+    async def _new_replies(self, state: dict) -> bool:
+        """Whether someone other than the person replied under a followed comment since an
+        earlier poll reported it; each reply is reported once (``state["replied"]``)."""
+        try:
+            follow = await asyncio.to_thread(self._following)
+        except Exception:  # noqa: BLE001 — the ledgers unreadable: the queue's answer stands
+            logger.warning("crux: the followed changes could not be read", exc_info=True)
+            return False
+        replied: dict = state["replied"]
+        found = False
+        for change in sorted(follow):
+            info = follow[change]
+            if not _CHANGE.fullmatch(str(change)) or not isinstance(info, dict):
+                continue
+            try:
+                replies = await self._replies(change, list(info.get("refs") or ()),
+                                              int(info.get("revision") or 0))
+            except SourceAuthError:
+                raise
+            except SourceUnavailable as exc:
+                logger.info("crux: replies of %s not read (%s)", change, exc)
+                continue
+            known = {*map(str, replied.get(change) or ()), *map(str, info.get("answered") or ())}
+            fresh = sorted(r for r in replies if r not in known)
+            if fresh:
+                found = True
+                replied[change] = sorted({*map(str, replied.get(change) or ()), *fresh})
+        state["replied"] = {c: r for c, r in replied.items() if c in follow}
+        return found
+
+    async def _replies(self, change: str, refs: list[str], revision: int) -> list[str]:
+        """The refs of the replies under *refs* (``parentRef``) by someone other than the
+        person, read with ``get-cr-comments`` on each revision the refs name and on
+        *revision*; a ref already fixed there has none."""
+        wanted = {r for r in refs if _COMMENT_REF.fullmatch(r)}
+        revisions = {int(_COMMENT_REF.fullmatch(r).group(1)) for r in wanted}
+        if revision > 0:
+            revisions.add(revision)
+        rows: list[dict] = []
+        for rev in sorted(revisions):
+            rows.extend(await self._comments(change, rev))
+        # a comment already fixed (by the person, the author or the Bot) is followed no more
+        wanted -= {str(c.get("ref")) for c in rows if c.get("fixed") is True}
+        out: set[str] = set()
+        for c in rows:
+            parent = c.get("parentRef") or c.get("parent_ref")
+            ref = c.get("ref")
+            if parent in wanted and isinstance(ref, str) and ref \
+                    and str(c.get("author") or "").lower() != self.alias:
+                out.add(ref)
+        return sorted(out)
+
+    async def _approved(self, change: str) -> bool:
+        """Whether the change is approved (module docstring, Following); an answer in a
+        shape this source does not know is not an approval."""
+        try:
+            inner = await self._call("CodeReviewReadActions", {"action": "get-approval-status", "cr": change})
+        except SourceAuthError:
+            raise
+        except SourceUnavailable as exc:
+            # a server without the read (its shape is not measured): following goes on
+            logger.info("crux: get-approval-status %s not read (%s)", change, exc)
+            return False
+        data = inner.get("data") if isinstance(inner, dict) else None
+        if not isinstance(data, dict):
+            logger.info("crux: get-approval-status %s answered in a shape not known", change)
+            return False
+        status = str(data.get("status") or data.get("approvalStatus") or "").strip().upper()
+        return data.get("approved") is True or status == "APPROVED"
+
+    async def followups(self, bot_id: str, follow: dict) -> tuple[list[BotThread], dict[str, dict]]:
+        """The follow-up threads and the stops of the changes in *follow* (module
+        docstring, Following)."""
+        from core.bots.review import follow_up_id
+        threads: list[BotThread] = []
+        stops: dict[str, dict] = {}
+        for key in sorted(follow or {}):
+            info = follow[key]
+            change = str(info.get("change") or "") if isinstance(info, dict) else ""
+            revision = info.get("revision") if isinstance(info, dict) else None
+            n = info.get("next") if isinstance(info, dict) else None
+            if key != f"{SOURCE}:{change}" or not _CHANGE.fullmatch(change) \
+                    or not isinstance(revision, int) or revision < 1 or not isinstance(n, int) or n < 1:
+                continue
+            try:
+                now = await self._cr_info(change)
+                # a stop carries the revision it was seen at: a change merged at a newer
+                # revision than the one followed still gets that revision reviewed
+                if now.merged:
+                    stops[key] = {"why": "merged", "revision": now.revision}
+                    continue
+                if now.status in ABANDONED_STATUSES:
+                    stops[key] = {"why": "abandoned", "revision": now.revision}
+                    continue
+                if await self._approved(change):
+                    stops[key] = {"why": "approved", "revision": now.revision}
+                    continue
+                if now.revision != revision:
+                    continue      # a newer revision: its own review judges the replies
+                answered = {str(r) for r in info.get("answered") or ()}
+                replies = [r for r in await self._replies(change, list(info.get("refs") or ()), revision)
+                           if r not in answered]
+                if not replies:
+                    continue
+                base = await self._thread(now, revision)
+            except SourceAuthError:
+                raise
+            except SourceUnavailable as exc:
+                # this change waits for the next wake; the others go on
+                logger.info("crux: %s not followed this time (%s)", change, exc)
+                continue
+            threads.append(dataclasses.replace(
+                base, id=follow_up_id(SOURCE, change, revision, n),
+                ref={**base.ref, "follow": n}, facts={**base.facts, "replies": replies}))
+        return threads, stops
+
+    async def resolve_comments(self, thread: BotThread, refs: list[str]) -> dict[str, str]:
+        """Resolve the Bot's own comments *refs* on the thread's change (``fixed: true``),
+        each under the call check's resolve scope (module docstring, Calls):
+        ``{ref: "resolved" | "not done: <why>" | "unknown: <why>"}``, never retried here."""
+        change, revision = self._target(thread)
+        out: dict[str, str] = {}
+        valid: list[str] = []
+        for ref in dict.fromkeys(str(r) for r in refs):
+            m = _COMMENT_REF.fullmatch(ref)
+            if m is None or int(m.group(1)) > revision:
+                out[ref] = "not done: not a comment ref of this change's reviewed revisions"
+            else:
+                valid.append(ref)
+        if not valid:
+            return out
+        props = set((await self._schema("CodeReviewWriteActions")).get("properties") or {})
+        if not {"action", "ref", "fixed", "cr"} <= props:
+            # without cr nothing ties a ref (numbered per change) to this change: not sent
+            why = "not done: the server's CodeReviewWriteActions takes no cr, ref and fixed"
+            return {**out, **{r: why for r in valid}}
+        with self._scope(_RESOLVE_SCOPE, (change, frozenset(valid))):
+            for ref in valid:
+                args = {"action": "resolve-comment", "cr": change, "ref": ref, "fixed": True}
+                try:
+                    await self._call("CodeReviewWriteActions", args)
+                except CallRefused:
+                    raise
+                except SourceAuthError as exc:
+                    out[ref] = f"not done: login expired ({exc.fix})"
+                except ServerError as exc:
+                    out[ref] = f"not done: {str(exc)[:200]}"
+                except Exception as exc:  # noqa: BLE001 — the server may or may not have resolved it
+                    out[ref] = f"unknown: {type(exc).__name__}: {str(exc)[:200]}"
+                else:
+                    out[ref] = "resolved"
+        return out
+
+    async def pending(self, bot_id: str, cursor: Any, *,
+                      stable_after_s: Optional[float] = None) -> tuple[list[BotThread], Any]:
         """The stable revisions newer than *cursor*'s (§8). The floor is per Bot: on its
         first run (cursor None) 24 hours back from now, kept in the poll state so its later
         wakes, whose cursor is a dict, do not reach further back. A change whose review
@@ -1050,7 +1262,8 @@ class CruxReviewSource:
             floor = float(bots[bot_id])
             if cursor is None:
                 floor = max(floor, now - FIRST_RUN_S)
-            found = await self._scan(state, floor, lambda c, r: last(c) >= r)
+            found = await self._scan(state, floor, lambda c, r: last(c) >= r,
+                                     STABLE_S if stable_after_s is None else float(stable_after_s))
             _write_json(self._state_path(), state)
         threads = []
         for info, rev in found:
@@ -1141,8 +1354,11 @@ class CruxReviewSource:
             if text is not None:
                 put(("tickets", f"{ticket}.md"), text)
                 read += 1
-        comments = [{k: c.get(k) for k in _COMMENT_KEYS} for c in page.comments
-                    if isinstance(c.get("revision"), int) and c["revision"] <= revision]
+        # a reply carries the comment it answers (``parentRef``); a top-level comment has none
+        comments = [{**{k: c.get(k) for k in _COMMENT_KEYS},
+                     **({"parentRef": parent} if isinstance(parent := c.get("parentRef") or c.get("parent_ref"), str)
+                        and parent else {})}
+                    for c in page.comments if isinstance(c.get("revision"), int) and c["revision"] <= revision]
         put(("comments.json",), json.dumps(comments, indent=2, ensure_ascii=False))
         return written
 

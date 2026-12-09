@@ -54,7 +54,18 @@ headers). The same
 repository's issues named ``#<n>`` in the title under ``tickets/issue-<n>.md``. No other
 link is followed. Ids like ``ABC-12`` name no GitHub record: they are listed in
 ``change.json`` as ``tickets_not_read``. The head is read before and after the file list:
-a pull request that moved on raises ``RevisionMoved``.
+a pull request that moved on raises ``RevisionMoved``. ``comments.json``: the pull
+request's review comments (``pulls/<n>/comments``), each with the ref ``post_drafts`` gives
+an inline comment (``review:<review id>/comment:<id>``), its ``parentRef`` (the comment it
+replies to), author, text, place (``<owner>/<repo>:<path>::<line>::<line>:``) and
+``published`` (false for one of a pending review); when they cannot be read the review goes
+on without it and ``change.json`` says so in ``skipped`` (the Bot then sees no comment of
+its own there).
+
+**Following** (design §3.10): a later revision's review sees the Bot's own open comments
+from ``comments.json``. This source has no ``resolve_comments`` (resolving a review thread
+takes a GraphQL mutation, and GraphQL here is the one constant read) and no ``followups``:
+a follow-up could resolve nothing here.
 
 **post_drafts**: one review created without an ``event``, which GitHub keeps PENDING
 (visible only to the person), holding every comment. A comment whose lines are not in the
@@ -291,6 +302,7 @@ class GitHubReviewSource:
         "reviews",           # GET repos/<r>/pulls/<n>/reviews
         "review_comments",   # GET repos/<r>/pulls/<n>/reviews/<id>/comments
         "review_threads",    # GraphQL query: a pull request's review threads (resolved or not)
+        "pull_comments",     # GET repos/<r>/pulls/<n>/comments (fetch's comments.json)
     })
     WRITE_TOOLS: ClassVar[frozenset[str]] = frozenset({
         "review_create",     # POST repos/<r>/pulls/<n>/reviews (no event: PENDING)
@@ -559,11 +571,12 @@ class GitHubReviewSource:
             out.append((change, snap, entry))
         return out
 
-    def _stable(self, snap: dict, entry: dict, now: datetime) -> bool:
+    @staticmethod
+    def _stable(snap: dict, entry: dict, now: datetime, wait: float = STABLE_AFTER_S) -> bool:
         if snap["merged"]:
             return True
         since = parse_time(entry.get("since"))
-        return since is not None and (now - since).total_seconds() >= STABLE_AFTER_S
+        return since is not None and (now - since).total_seconds() >= wait
 
     @staticmethod
     def _revision(entry: dict, sha: str, reviewed: int) -> int:
@@ -574,7 +587,8 @@ class GitHubReviewSource:
 
     # -- the §8 contract ----------------------------------------------------------------
 
-    async def poll(self) -> bool:
+    async def poll(self, stable_after_s: Optional[float] = None) -> bool:
+        wait = STABLE_AFTER_S if stable_after_s is None else float(stable_after_s)
         scope = self._scope(None)
         if not scope:
             return False
@@ -583,9 +597,11 @@ class GitHubReviewSource:
             observed = await self._observe(state, scope)
             now = self._now()
             new = False
+            # each wait keeps its own record: a Bot that waits longer is woken at its own wait
+            mark = "reported" if wait == STABLE_AFTER_S else f"reported_{int(wait)}"
             for _change, snap, entry in observed:
-                if self._stable(snap, entry, now) and entry.get("reported") != snap["sha"]:
-                    entry["reported"] = snap["sha"]
+                if self._stable(snap, entry, now, wait) and entry.get(mark) != snap["sha"]:
+                    entry[mark] = snap["sha"]
                     new = True
             await asyncio.to_thread(self._save_state, state)
         return new
@@ -596,7 +612,9 @@ class GitHubReviewSource:
         reviews = await self._paged("reviews", f"repos/{repo}/pulls/{number}/reviews")
         return any(r.get("commit_id") == sha and self._is_me(r.get("user")) for r in reviews)
 
-    async def pending(self, bot_id: str, cursor: Any) -> tuple[list[BotThread], Any]:
+    async def pending(self, bot_id: str, cursor: Any, *,
+                      stable_after_s: Optional[float] = None) -> tuple[list[BotThread], Any]:
+        wait = STABLE_AFTER_S if stable_after_s is None else float(stable_after_s)
         scope = self._scope(bot_id)
         if not scope:
             return [], cursor
@@ -631,7 +649,7 @@ class GitHubReviewSource:
                         baseline[bot_id] = max(_int(baseline.get(bot_id)),
                                                self._revision(entry, snap["sha"], reviewed))
                         continue
-                if not self._stable(snap, entry, now):
+                if not self._stable(snap, entry, now, wait):
                     continue
                 if reviewed and not entry.get("revs") and \
                         await self._reviewed_by_me(snap["repo"], snap["number"], snap["sha"]):
@@ -734,6 +752,10 @@ class GitHubReviewSource:
                 text = (f"# {issue.get('title') or ''}\n\n{issue.get('html_url') or ''} · {issue.get('state') or ''}\n\n"
                         f"{issue.get('body') or ''}\n")
                 self._put(into, f"tickets/issue-{n}.md", text.encode("utf-8"), written)
+        comments = await self._comments_file(repo, number, skipped)
+        if comments is not None:
+            self._put(into, "comments.json", json.dumps(comments, indent=2, ensure_ascii=False).encode("utf-8"),
+                      written)
         meta = {
             "source": SOURCE, "change": f"{repo}#{number}", "revision": thread.ref.get("revision"),
             "repo": repo, "number": number, "sha": sha, "base_sha": snap["base_sha"],
@@ -748,6 +770,33 @@ class GitHubReviewSource:
         }
         self._put(into, "change.json", json.dumps(meta, indent=2, ensure_ascii=False).encode("utf-8"), written)
         return written
+
+    async def _comments_file(self, repo: str, number: int, skipped: list[dict]) -> Optional[list[dict]]:
+        """``comments.json`` (module docstring, fetch), or None when the comments cannot be
+        read (said in *skipped*)."""
+        try:
+            listed = await self._paged("pull_comments", f"repos/{repo}/pulls/{number}/comments")
+            pending = {r.get("id") for r in await self._paged("reviews", f"repos/{repo}/pulls/{number}/reviews")
+                       if r.get("state") == "PENDING"}
+        except (_ApiError, SourceUnavailable) as exc:
+            logger.warning("github review source: the comments of %s#%s were not read (%s)", repo, number,
+                           type(exc).__name__)
+            skipped.append({"path": "comments.json", "why": "the pull request's review comments could not be read"})
+            return None
+        rows = [c for c in listed if _int(c.get("id")) and _int(c.get("pull_request_review_id"))]
+        ref_of = {c["id"]: f"review:{c['pull_request_review_id']}/comment:{c['id']}" for c in rows}
+        out = []
+        for c in rows:
+            path = c.get("path") if isinstance(c.get("path"), str) and not _CONTROL.search(c["path"]) else ""
+            line = _int(c.get("line")) or _int(c.get("original_line"))
+            start = _int(c.get("start_line")) or line
+            out.append({"ref": ref_of[c["id"]], "parentRef": ref_of.get(c.get("in_reply_to_id")),
+                        "revision": None, "author": str((c.get("user") or {}).get("login") or ""),
+                        "content": str(c.get("body") or ""),
+                        "location": f"{repo}:{path}::{start}::{line}:" if path else "",
+                        "importance": 0, "published": c["pull_request_review_id"] not in pending,
+                        "fixed": None})
+        return out
 
     async def _standards(self, repo: str, ref: str, into: Path, written: list[str], skipped: list[dict]) -> None:
         """AGENTS.md and .kiro/steering/** at *ref* (a commit sha, or the default branch's

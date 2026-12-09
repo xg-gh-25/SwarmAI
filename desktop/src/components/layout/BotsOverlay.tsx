@@ -92,7 +92,7 @@ import { BotOpenLoops } from './BotOpenLoops';
 import { BotKeptComments } from './BotKeptComments';
 import { BotReplyClasses } from './BotReplyClasses';
 import { botsLoadError, placeLabel, statusReason, unmetWords, type T } from './botsText';
-import { PublishedComments, ReviewRows, isReviewBot } from './BotsReview';
+import { PublishedComments, ReviewBarLine, ReviewRows, isReviewBot } from './BotsReview';
 import { ReviewSourcesGroup } from './BotReviewSources';
 
 export { placeLabel };
@@ -629,6 +629,8 @@ function BotPage({ bot, page, onPage }: {
             {openLoops}
             <TrackedItems items={trackedOf(bot)} busy={busy} t={t}
               onClose={(item) => { void run(() => botsService.closeTracked(bot.id, item)); }} />
+            {/* a review Bot's bar, as bot.yaml sets it (enforced by SwarmAI) */}
+            {bot.review && <ReviewBarLine bar={bot.review} t={t} />}
             {/* a review Bot's comments its policy kept for the person (none: nothing shown) */}
             {bot.review_scope !== undefined && <BotKeptComments botId={bot.id} />}
             {wakesSection}
