@@ -19,9 +19,11 @@ before it starts a server or sends anything (``CallRefused``):
   change's own packages at the reviewed revision's tip commit, and only while that change
   is being fetched (``fetch``);
 - ``TaskeiGetTask`` with one argument whose value is a ticket id;
-- ``CRAddComment`` with ``publish: false``, and ``CodeReviewWriteActions create-comment``
-  with ``importance: 1`` (a blocking draft), only inside ``post_drafts`` and only on the
-  thread's own change and revision;
+- ``CRAddComment`` with ``publish: false`` (its place a ``location``), and
+  ``CodeReviewWriteActions create-comment`` with ``importance: 1`` (a blocking draft: it is
+  written unpublished; a file-level one names its place with ``packageName``, ``file``,
+  ``line`` and ``endLine``, all four or none, as that tool takes no ``location``), only
+  inside ``post_drafts`` and only on the thread's own change and revision;
 - ``CodeReviewWriteActions publish-comments`` only inside ``publish_drafts``, after the
   exact-refs check, on the thread's own change and revision.
 
@@ -170,6 +172,9 @@ ALLOWED_TOOLS = frozenset({
 _QUEUE_PARAMS = frozenset({"open", "pending", "shipped", "start_time", "end_time"})
 _PAGE_QUERY = (("include-all-comments", "true"), ("diffConfig", "all"))
 _COMMENT_KEYS = ("ref", "revision", "author", "content", "location", "importance", "published", "fixed")
+#: how ``CodeReviewWriteActions create-comment`` names a file-level comment's place (it
+#: takes no ``location``; measured 2026-12-09)
+_BLOCKING_TARGET = ("packageName", "file", "line", "endLine")
 # the ids, dates and ranges the call check admits are ASCII only (``\d`` alone also
 # matches other scripts' digits)
 _CHANGE = re.compile(r"CR-\d+", re.ASCII)
@@ -634,9 +639,15 @@ class CruxReviewSource:
         # CodeReviewWriteActions
         action = args.get("action")
         if action == "create-comment":
+            target = keys & set(_BLOCKING_TARGET)
+            line, end = args.get("line"), args.get("endLine")
+            whole_target = not target or (
+                target == set(_BLOCKING_TARGET) and isinstance(args.get("packageName"), str)
+                and isinstance(args.get("file"), str) and args["packageName"] and args["file"]
+                and isinstance(line, int) and isinstance(end, int) and 1 <= line <= end)
             if write is None or write[2] != "draft" or args.get("importance") != 1 or args.get("publish", False) is not False \
-                    or not keys <= {"action", "cr", "revision", "content", "location", "importance", "publish"} \
-                    or (args.get("cr"), args.get("revision")) != write[:2]:
+                    or not keys <= {"action", "cr", "revision", "content", "importance", "publish", *_BLOCKING_TARGET} \
+                    or not whole_target or (args.get("cr"), args.get("revision")) != write[:2]:
                 raise CallRefused("crux: create-comment refused (blocking drafts only, on the thread's own revision)")
             return
         if action == "publish-comments":
@@ -1200,24 +1211,28 @@ class CruxReviewSource:
     async def post_drafts(self, thread: BotThread, comments: list[ReviewComment]) -> list[str]:
         change, revision = self._target(thread)
         changed = set((thread.facts or {}).get("files") or ())
-        plan: list[tuple[str, str, bool]] = []
+        # (body, CRAddComment location, blocking, create-comment file target or None)
+        plan: list[tuple[str, str, bool, Optional[dict]]] = []
         for c in comments:
             body = (c.body or "").strip()
             if not body:
                 raise ValueError("crux: an empty comment")
             if not c.file:
-                location = "TOP"
+                location, target = "TOP", None
             else:
                 package, _, path = c.file.partition(":")
                 end = c.end_line or c.line
                 if c.file not in changed or not path or c.line < 1 or end < c.line:
                     raise ValueError(f"crux: {c.file}:{c.line} is not a changed file line of this revision")
                 location = f"{package}:{path}::{c.line}::{end}:"
-            plan.append((body, location, bool(c.blocking)))
+                target = {"packageName": package, "file": path, "line": c.line, "endLine": end}
+            plan.append((body, location, bool(c.blocking), target))
         blocking_props: set[str] = set()
-        if any(b for _, _, b in plan):
+        if any(b for _, _, b, _ in plan):
             props = set((await self._schema("CodeReviewWriteActions")).get("properties") or {})
-            need = {"action", "cr", "revision", "content", "location", "importance"}
+            need = {"action", "cr", "revision", "content", "importance"}
+            if any(b and t for _, _, b, t in plan):
+                need |= set(_BLOCKING_TARGET)
             if not need <= props:
                 raise SourceUnavailable(
                     f"crux: the server's CodeReviewWriteActions does not take {sorted(need - props)}; "
@@ -1226,11 +1241,13 @@ class CruxReviewSource:
         await self._get_client()    # a server that cannot start fails here: nothing was sent
         refs: list[str] = []
         with self._scope(_WRITE_SCOPE, (change, revision, "draft")):
-            for body, location, blocking in plan:
+            for body, location, blocking, target in plan:
                 try:
                     if blocking:
+                        # create-comment writes a draft (measured 2026-12-09: published false
+                        # until publish-comments); its file target is its own four arguments
                         args = {"action": "create-comment", "cr": change, "revision": revision,
-                                "content": body, "location": location, "importance": 1}
+                                "content": body, **(target or {}), "importance": 1}
                         if "publish" in blocking_props:
                             args["publish"] = False
                         result = await self._call("CodeReviewWriteActions", args)

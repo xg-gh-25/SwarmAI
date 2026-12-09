@@ -144,9 +144,12 @@ class FakeServer:
         self.posts = 0
         self.next_post = 10
         self.tools = [
+            # the argument names builder-mcp's CodeReviewWriteActions lists (measured
+            # 2026-12-09): a file-level comment is packageName / file / line / endLine, there
+            # is no location and no publish (create-comment writes a draft)
             {"name": "CodeReviewWriteActions", "inputSchema": {"type": "object", "properties": {
-                "action": {"type": "string"}, "cr": {}, "revision": {}, "content": {}, "location": {},
-                "importance": {}, "publish": {}}}},
+                "action": {"type": "string"}, "cr": {}, "revision": {}, "content": {}, "packageName": {},
+                "file": {}, "line": {}, "endLine": {}, "importance": {}}}},
             {"name": "TaskeiGetTask", "inputSchema": {"type": "object", "properties": {"taskId": {}},
                                                        "required": ["taskId"]}},
         ]
@@ -224,7 +227,7 @@ class FakeServer:
             ref = f"r{args['revision']}p{self.next_post}"
             self.comments.setdefault((cr, args["revision"]), []).append({
                 "ref": ref, "revision": args["revision"], "post": self.next_post, "author": ALIAS,
-                "content": args["content"], "location": args["location"],
+                "content": args["content"], "location": _location_of(args),
                 "importance": args.get("importance", 0), "published": False, "fixed": False,
                 "createdAt": NOW})
             return wrap({"message": f"Draft comment created on {cr} revision {args['revision']}",
@@ -539,6 +542,16 @@ async def test_fetch_refuses_a_path_escaping_the_directory(source, server, tmp_p
     assert not (tmp_path / "escape.py").exists()
 
 
+def _location_of(args: dict) -> str:
+    """Where the fake server records a new comment: CRAddComment's location, or
+    create-comment's packageName / file / line / endLine (TOP without a file)."""
+    if "location" in args:
+        return args["location"]
+    if args.get("file"):
+        return f"{args['packageName']}:{args['file']}::{args['line']}::{args.get('endLine', args['line'])}:"
+    return "TOP"
+
+
 # -- drafts -------------------------------------------------------------------
 
 async def test_post_drafts_never_publishes(source, server):
@@ -557,9 +570,11 @@ async def test_post_drafts_never_publishes(source, server):
         ("CRAddComment", {"crId": "CR-100000001", "revision": 2, "content": "inline",
                           "location": "PkgA:src/x.py::10::12:", "publish": False}),
         ("CodeReviewWriteActions", {"action": "create-comment", "cr": "CR-100000001", "revision": 2,
-                                    "content": "must fix", "location": "PkgA:src/x.py::3::3:",
-                                    "importance": 1, "publish": False}),
+                                    "content": "must fix", "packageName": "PkgA", "file": "src/x.py",
+                                    "line": 3, "endLine": 3, "importance": 1}),
     ]
+    locations = [c["location"] for c in server.comments[("CR-100000001", 2)]]
+    assert locations == ["TOP", "PkgA:src/x.py::10::12:", "PkgA:src/x.py::3::3:"]
     assert all(c["published"] is False for c in server.comments[("CR-100000001", 2)])
 
 
@@ -572,11 +587,40 @@ async def test_post_drafts_refuses_a_line_outside_the_change_before_any_call(sou
 
 async def test_blocking_draft_needs_the_servers_argument_names(source, server):
     server.tools = [{"name": "CodeReviewWriteActions", "inputSchema": {"properties": {
-        "action": {}, "cr": {}, "revision": {}, "content": {}, "location": {}}}}]
+        "action": {}, "cr": {}, "revision": {}, "content": {}, "packageName": {}, "file": {},
+        "line": {}, "endLine": {}}}}]
     with pytest.raises(SourceUnavailable, match="importance"):
         await source.post_drafts(thread_for(), [ReviewComment(body="a"),
                                                 ReviewComment(body="b", file="PkgA:src/x.py", line=1, blocking=True)])
     assert server.calls == []
+
+
+async def test_a_blocking_review_level_draft_names_no_file(source, server):
+    server.add_change("CR-100000001", 2)
+    refs = await source.post_drafts(thread_for(), [ReviewComment(body="stop", blocking=True)])
+    assert len(refs) == 1
+    assert server.calls == [("CodeReviewWriteActions", {"action": "create-comment", "cr": "CR-100000001",
+                                                        "revision": 2, "content": "stop", "importance": 1})]
+
+
+async def test_a_blocking_file_draft_needs_the_servers_file_arguments(source, server):
+    server.tools = [{"name": "CodeReviewWriteActions", "inputSchema": {"properties": {
+        "action": {}, "cr": {}, "revision": {}, "content": {}, "importance": {}}}}]
+    with pytest.raises(SourceUnavailable, match="packageName"):
+        await source.post_drafts(thread_for(), [ReviewComment(body="b", file="PkgA:src/x.py", line=1, blocking=True)])
+    assert server.calls == []
+
+
+async def test_create_comment_is_refused_with_a_location_or_half_a_file_target(source, server):
+    with source._scope(crux._WRITE_SCOPE, ("CR-100000001", 2, "draft")):
+        base = {"action": "create-comment", "cr": "CR-100000001", "revision": 2, "content": "x", "importance": 1}
+        for extra in ({"location": "TOP"}, {"file": "src/x.py", "line": 1},
+                      {"packageName": "PkgA", "line": 1}, {"packageName": "PkgA", "file": "src/x.py"},
+                      {"packageName": "PkgA", "file": "src/x.py", "line": 0},
+                      {"packageName": "PkgA", "file": "src/x.py", "line": 3, "endLine": 2},
+                      {"publish": True}):
+            with pytest.raises(CallRefused):
+                await source._call("CodeReviewWriteActions", {**base, **extra})
 
 
 # -- publish ------------------------------------------------------------------
