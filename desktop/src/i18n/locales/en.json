@@ -6425,6 +6425,8 @@
       "save": "Check and save",
       "checking": "Checking…",
       "saved": "Saved: your queue as {{alias}} on {{host}} was read.",
+      "savedOwn": "Saved: your queue and your own changes as {{alias}} on {{host}} were read.",
+      "ownChanges": "Also review my own changes",
       "saveFailed": "Could not save. Try again."
     },
     "BotsOverlay": {

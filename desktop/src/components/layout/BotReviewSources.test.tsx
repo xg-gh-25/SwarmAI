@@ -16,7 +16,9 @@
  *   - while the check runs the focused Save stays enabled (a second press sends nothing) and
  *     Escape does nothing; otherwise Escape closes the form and the focus goes to its button;
  *   - a source already set up says its saved pair is kept; a "saved" line goes once a later
- *     read fails; a failure with no fix and no why still says what to do.
+ *     read fails; a failure with no fix and no why still says what to do;
+ *   - "Also review my own changes" starts as the list says it is saved (off when the list
+ *     does not say) and is sent with the alias and host; the saved line says it was read.
  * Made-up values only, the reserved host review.example.test.
  */
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
@@ -111,7 +113,7 @@ describe('the Code review group', () => {
 
 describe('the crux form', () => {
   it('sends the alias and host and says what was saved', async () => {
-    bots.setCrux.mockResolvedValue({ alias: 'tester', host: HOST, configured: true });
+    bots.setCrux.mockResolvedValue({ alias: 'tester', host: HOST, own_changes: false, configured: true });
     renderGroup();
     fireEvent.click(await screen.findByTestId('bots-crux-toggle'));
     const save = screen.getByTestId('bots-crux-save') as HTMLButtonElement;
@@ -123,7 +125,7 @@ describe('the crux form', () => {
     fireEvent.click(save);
     expect((await screen.findByTestId('bots-crux-saved')).textContent)
       .toBe(`Saved: your queue as tester on ${HOST} was read.`);
-    expect(bots.setCrux).toHaveBeenCalledWith('Tester', HOST);
+    expect(bots.setCrux).toHaveBeenCalledWith('Tester', HOST, false);
     expect(screen.queryByTestId('bots-crux-error')).toBeNull();
     await waitFor(() => expect(screen.getByTestId('bots-review-source-crux').getAttribute('data-state')).toBe('ready'));
   });
@@ -196,6 +198,36 @@ describe('the crux form', () => {
     expect(screen.queryByTestId('bots-crux-saved')).toBeNull();
     // a failure with neither fix nor why still says what to do
     expect(screen.getByTestId('bots-review-source-why').textContent).toContain('Check the alias and host');
+  });
+
+  it('sends "Also review my own changes" with the alias and host', async () => {
+    bots.setCrux.mockResolvedValue({ alias: 'tester', host: HOST, own_changes: true, configured: true });
+    renderGroup();
+    fireEvent.click(await screen.findByTestId('bots-crux-toggle'));
+    const own = screen.getByTestId('bots-crux-own') as HTMLInputElement;
+    expect(own.checked).toBe(false);                       // the list says nothing: off
+    expect(screen.getByLabelText('Also review my own changes')).toBe(own);
+    fill('tester', HOST);
+    fireEvent.click(own);
+    fireEvent.click(screen.getByTestId('bots-crux-save'));
+    expect((await screen.findByTestId('bots-crux-saved')).textContent)
+      .toBe(`Saved: your queue and your own changes as tester on ${HOST} were read.`);
+    expect(bots.setCrux).toHaveBeenCalledWith('tester', HOST, true);
+  });
+
+  it('starts "Also review my own changes" as saved, and can turn it off', async () => {
+    bots.reviewSources.mockResolvedValue([{ source: 'crux', configured: true, health: null, own_changes: true }]);
+    bots.setCrux.mockResolvedValue({ alias: 'tester', host: HOST, own_changes: false, configured: true });
+    renderGroup();
+    fireEvent.click(await screen.findByTestId('bots-crux-toggle'));
+    const own = screen.getByTestId('bots-crux-own') as HTMLInputElement;
+    expect(own.checked).toBe(true);
+    fill('tester', HOST);
+    fireEvent.click(own);
+    fireEvent.click(screen.getByTestId('bots-crux-save'));
+    expect((await screen.findByTestId('bots-crux-saved')).textContent)
+      .toBe(`Saved: your queue as tester on ${HOST} was read.`);
+    expect(bots.setCrux).toHaveBeenCalledWith('tester', HOST, false);
   });
 
   it('says a generic sentence when the failure has no reason', async () => {

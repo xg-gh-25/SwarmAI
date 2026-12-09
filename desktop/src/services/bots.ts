@@ -267,15 +267,18 @@ export interface BotInputs {
 
 /** A code-review source on the Sources view (backend routers/bots.py
  *  ``GET /bots/review-sources``): whether it is set up on this machine and its last health
- *  report (``core.bots.inputs.health``; null when none was made yet). No option, no secret. */
+ *  report (``core.bots.inputs.health``; null when none was made yet). No secret, and no
+ *  option but the crux row's ``own_changes`` (whether it also reads the person's own
+ *  changes; absent on every other source). */
 export interface ReviewSource {
   source: string;
   configured: boolean;
   health: { ok: boolean; fix: string; why: string; at: string } | null;
+  own_changes?: boolean;
 }
 
 /** What ``PUT /bots/review-sources/crux`` saved (normalised by the backend). */
-export interface CruxSetup { alias: string; host: string; configured: true }
+export interface CruxSetup { alias: string; host: string; own_changes: boolean; configured: true }
 
 /** The last 7 days of the Bot's ledger (backend core/bots/report.py). */
 export interface WeeklyReport {
@@ -466,10 +469,12 @@ export const botsService = {
   async reviewSources(): Promise<ReviewSource[]> {
     return (await api.get<ReviewSource[]>('/bots/review-sources')).data;
   },
-  /** The person sets the internal review system's alias and host: saved only after one read
-   *  of their review queue with them works (422 with the reason otherwise). */
-  async setCrux(alias: string, host: string): Promise<CruxSetup> {
-    return (await api.put<CruxSetup>('/bots/review-sources/crux', { alias, host })).data;
+  /** The person sets the internal review system's alias and host, and whether their own
+   *  changes are reviewed too: saved only after one read of their review queue with them
+   *  works, their own queue too when *ownChanges* (422 with the reason otherwise). */
+  async setCrux(alias: string, host: string, ownChanges: boolean): Promise<CruxSetup> {
+    return (await api.put<CruxSetup>('/bots/review-sources/crux',
+      { alias, host, own_changes: ownChanges })).data;
   },
   /** The person answered (or dismissed) what the Bot asked. */
   async closeEscalation(id: string, escalation: string, why: 'answered' | 'dismissed' = 'answered'): Promise<void> {

@@ -35,7 +35,13 @@ What is tested:
 - the call allowlist: anything else raises ``CallRefused`` before any I/O;
 - the auth mapping: an expired login is ``SourceAuthError(fix="run mwinit -f")``;
 - identity and host: the alias and the review host come from the options only, and
-  ``set_alias`` saves them only after one queue read on that host succeeds.
+  ``set_alias`` saves them only after one queue read on that host succeeds;
+- the person's own changes (``own_changes``): the own queue page's table (no Author
+  column) parses; off, only the reviewer queue is read (no own-page call, and the call
+  check refuses one); on, both pages are read and a change in both is one thread; an own
+  page that cannot be parsed or is a login page raises in ``poll`` and ``pending``; the
+  call check admits the own page only with the options' alias and host and exactly the
+  queue's query parameters; ``set_alias`` with it on reads both pages before saving.
 Methodology: a fake MCP client answering in §9 / §9.1's shapes, with made-up ids and the
 reserved host ``review.example.test``; no network, no real server; time is a fixed clock.
 """
@@ -77,6 +83,20 @@ def page(rows: list[str], count: int | None = None) -> str:
     return "\n".join(["# Reviews", "", HEADER, SEP, *rows, "", f'**Metadata:** {{"cr_count":"({n})"}}'])
 
 
+#: the person's own queue page (from-user), as measured: no Author column
+OWN_HEADER = "|ID|Revision|Summary|Approved by|Status|Last touched|"
+OWN_SEP = "|---|---|---|---|---|---|"
+
+
+def own_row(change: str, rev: int, status: str = "SHIPPED") -> str:
+    return f"|[{change}][1]|[{rev}][2]|[summary text][1]||{status}|about 3 hours ago2026-12-08 20:56:45 PST|"
+
+
+def own_page(rows: list[str]) -> str:
+    return "\n".join(["# Reviews", "", OWN_HEADER, OWN_SEP, *rows, "",
+                      f'**Metadata:** {{"cr_count":"({len(rows)})"}}'])
+
+
 def wrap(payload) -> dict:
     return {"content": [{"type": "text", "text": json.dumps(payload)}]}
 
@@ -115,6 +135,7 @@ class FakeServer:
         self.raw_blobs: dict[str, str] = {}      # url -> the read's whole text, as given
         self.page_notice = ""                    # plain text the server puts before a page's JSON
         self.queue_raw = False                   # the queue page as plain markdown, not in JSON
+        self.own_queue = own_page([])            # the person's own queue page (from-user)
         self.tickets: dict[str, dict] = {}
         self.auth_expired = False
         self.publish_error: Exception | None = None
@@ -167,6 +188,8 @@ class FakeServer:
             raise McpToolError("Midway authentication expired, please re-authenticate")
         if name == "ReadInternalWebsites":
             url = args["urls"][0]
+            if "/reviews/from-user/" in url:
+                return wrap({"content": {"status": "success", "content": self.own_queue}})
             if "/reviews/to-user/" in url:
                 if self.queue_raw:
                     return text_result(self.queue)
@@ -1323,3 +1346,149 @@ async def test_set_alias_updates_the_registered_source_at_once(server, tmp_path)
     live = inputs.review_sources()["crux"]
     assert live is not old and live.configured() is True
     inputs.register_review_source("crux", None)
+
+
+# -- the person's own changes (own_changes) -----------------------------------------
+
+OWN = {**OPTIONS, "own_changes": True}
+
+
+def _queue_reads(server) -> list[str]:
+    return [a["urls"][0] for n, a in server.calls
+            if n == "ReadInternalWebsites" and "/reviews/" in a["urls"][0] and "-user/" in a["urls"][0]]
+
+
+def test_the_own_queue_table_parses_as_measured():
+    text = "\n".join([OWN_HEADER, OWN_SEP,
+                      "|[CR-100000001][1]|[1][2]|[summary text][1]||SHIPPED|about 3 hours ago2026-12-08 20:56:45 PST|",
+                      "", '**Metadata:** {"cr_count":"(1)"}'])
+    assert parse_queue(text) == [crux.QueueRow("CR-100000001", 1, "SHIPPED")]
+    assert parse_queue(own_page([own_row("CR-100000002", 3, "OPEN"), own_row("CR-100000003", 1)])) == [
+        crux.QueueRow("CR-100000002", 3, "OPEN"), crux.QueueRow("CR-100000003", 1, "SHIPPED")]
+
+
+async def test_own_changes_off_reads_the_reviewer_queue_only(source, server):
+    assert source.own_changes is False
+    server.add_change("CR-100000011", 1, merged=True, updated=NOW - 60)
+    server.own_queue = own_page([own_row("CR-100000011", 1)])
+    assert (await source.pending("bot1", None))[0] == []
+    await source.poll()
+    reads = _queue_reads(server)
+    assert len(reads) == 2 and all("/reviews/to-user/" in u for u in reads)
+    # anything but a true value leaves it off
+    for value in ("true", 1, None):
+        assert CruxReviewSource({**OPTIONS, "own_changes": value}).own_changes is False
+
+
+async def test_own_changes_on_reads_both_and_a_change_in_both_is_one_thread(server, clock, tmp_path):
+    src = CruxReviewSource(OWN, client=server, state_dir=tmp_path, clock=clock)
+    server.add_change("CR-100000010", 2, merged=True, updated=NOW - 60)      # reviewer queue only
+    server.add_change("CR-100000011", 1, merged=True, updated=NOW - 60)      # own queue only
+    server.add_change("CR-100000012", 3, merged=True, updated=NOW - 60)      # both
+    server.queue = page([row("CR-100000010", 2, "SHIPPED"), row("CR-100000012", 3, "SHIPPED")])
+    server.own_queue = own_page([own_row("CR-100000011", 1), own_row("CR-100000012", 3)])
+    threads, _ = await src.pending("bot1", None)
+    assert [t.id for t in threads] == ["crux:CR-100000010@2", "crux:CR-100000011@1", "crux:CR-100000012@3"]
+    reads = _queue_reads(server)
+    assert [u.split("?")[0] for u in reads] == [f"https://{HOST}/reviews/to-user/{ALIAS}",
+                                                f"https://{HOST}/reviews/from-user/{ALIAS}"]
+    assert reads[0].split("?")[1] == reads[1].split("?")[1]                 # the same days
+    infos = [a["cr"] for n, a in server.calls if n == "CodeReviewReadActions" and a["action"] == "get-cr-info"]
+    assert infos.count("CR-100000012") == 1
+    # the same cursor rules the own rows: a reviewed revision is not pending again
+    cursor = {"crux:CR-100000010": 2, "crux:CR-100000011": 1, "crux:CR-100000012": 3}
+    assert (await src.pending("bot1", cursor))[0] == []
+
+
+async def test_own_rows_follow_the_package_filter_and_stability(server, clock, tmp_path):
+    src = CruxReviewSource({**OWN, "packages": ["PkgB"]}, client=server, state_dir=tmp_path, clock=clock)
+    server.add_change("CR-100000013", 1, merged=True, updated=NOW - 60)                 # PkgA: filtered
+    server.add_change("CR-100000014", 1, updated=NOW - 1200, packages=("PkgB",),
+                      files=(("PkgB", "a.txt", "MODIFIED"),))
+    server.own_queue = own_page([own_row("CR-100000013", 1), own_row("CR-100000014", 1, "OPEN")])
+    assert await src.poll() is False                  # first sight of an open revision
+    clock.t += 300
+    assert await src.poll() is True
+    threads, _ = await src.pending("bot1", None)
+    assert [t.id for t in threads] == ["crux:CR-100000014@1"]
+
+
+@pytest.mark.parametrize("bad, error", [
+    ("<html>maintenance</html>", QueueFormatError),
+    ("Please log in with Midway to continue", SourceAuthError),
+    (own_page([own_row("CR-100000001", 1)]).replace('"(1)"', '"(2)"'), QueueFormatError),
+])
+async def test_an_own_page_that_cannot_be_read_raises(server, clock, tmp_path, bad, error):
+    src = CruxReviewSource(OWN, client=server, state_dir=tmp_path, clock=clock)
+    server.add_change("CR-100000010", 1, merged=True, updated=NOW - 60)
+    server.queue = page([row("CR-100000010", 1, "SHIPPED")])
+    server.own_queue = bad
+    with pytest.raises(error):
+        await src.poll()
+    with pytest.raises(error):
+        await src.pending("bot1", None)
+
+
+def _own_url(alias=ALIAS, host=HOST) -> str:
+    return crux.queue_url(host, alias, "2026-12-01", "2026-12-09", page=crux.FROM_USER)
+
+
+@pytest.mark.parametrize("url", [
+    _own_url("someoneelse"),
+    _own_url() + "&x=1",
+    _own_url().replace("&shipped=true", ""),
+    _own_url().replace("open=true", "open=false"),
+    _own_url().replace("start_time=2026-12-01", "start_time=yesterday"),
+    _own_url() + "&open=true",
+    _own_url(host="other.example.test"),
+    _own_url().replace("https:", "http:"),
+    _own_url().replace(f"/{ALIAS}?", f"/{ALIAS}/x?"),
+    _own_url().replace("from-user", "by-user"),
+    _own_url().replace(HOST, f"{HOST}:8443"),
+])
+def test_the_call_check_admits_only_the_persons_own_page(server, tmp_path, url):
+    src = CruxReviewSource(OWN, client=server, state_dir=tmp_path)
+    src._check("ReadInternalWebsites", {"urls": [_own_url()]})
+    with pytest.raises(CallRefused):
+        src._check("ReadInternalWebsites", {"urls": [url]})
+
+
+def test_the_call_check_refuses_the_own_page_while_off(source):
+    with pytest.raises(CallRefused):
+        source._check("ReadInternalWebsites", {"urls": [_own_url()]})
+    # nor for the pair of an identity trial (set_alias's read) while off
+    with source._scope(crux._IDENTITY_TRIAL, ("other", HOST)):
+        source._check("ReadInternalWebsites", {"urls": [crux.queue_url(HOST, "other", "2026-12-01", "2026-12-09")]})
+        with pytest.raises(CallRefused):
+            source._check("ReadInternalWebsites", {"urls": [_own_url("other")]})
+
+
+def test_the_call_check_takes_ascii_digits_only(server, tmp_path):
+    src = CruxReviewSource(OWN, client=server, state_dir=tmp_path)
+    arabic = "\u0662\u0660\u0662\u0666"                 # 2026 in Arabic-Indic digits
+    for url in (_own_url().replace("start_time=2026", f"start_time={arabic}"),
+                crux.queue_url(HOST, ALIAS, f"{arabic}-12-01", "2026-12-09"),
+                crux.page_url(HOST, "CR-\u0661\u0662")):
+        with pytest.raises(CallRefused):
+            src._check("ReadInternalWebsites", {"urls": [url]})
+    with pytest.raises(CallRefused):
+        src._check("CodeReviewReadActions", {"action": "get-cr-info", "cr": "CR-\u0661\u0662"})
+
+
+async def test_set_alias_with_own_changes_reads_both_pages_before_saving(server, tmp_path):
+    server.own_queue = "not a queue"
+    with pytest.raises(QueueFormatError):
+        await crux.set_alias(ALIAS, host=HOST, own_changes=True, state_dir=tmp_path, client=server)
+    assert crux.load_options(tmp_path) == {}
+    server.own_queue = own_page([])
+    server.calls.clear()
+    opts = await crux.set_alias(ALIAS, host=HOST, own_changes=True, state_dir=tmp_path, client=server)
+    assert opts == OWN == crux.load_options(tmp_path)
+    assert [u.split("?")[0] for u in _queue_reads(server)] == [f"https://{HOST}/reviews/to-user/{ALIAS}",
+                                                              f"https://{HOST}/reviews/from-user/{ALIAS}"]
+    # not given: the saved choice stays; False turns it off, and the own page is read no more
+    assert (await crux.set_alias(ALIAS, host=HOST, state_dir=tmp_path, client=server))["own_changes"] is True
+    server.calls.clear()
+    assert (await crux.set_alias(ALIAS, host=HOST, own_changes=False, state_dir=tmp_path,
+                                 client=server))["own_changes"] is False
+    assert all("/reviews/to-user/" in u for u in _queue_reads(server))

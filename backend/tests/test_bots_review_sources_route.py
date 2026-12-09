@@ -5,15 +5,18 @@ What is tested:
 - ``PUT /api/bots/review-sources/crux`` is the person's: an agent, a job, the system or a
   keyless caller gets 403 and nothing is read or saved;
 - a good alias and host are saved after one queue read (normalised, the live source takes
-  them at once) and the answer is ``{alias, host, configured: true}``; a login failure
-  reported earlier is over once that read worked;
+  them at once) and the answer is ``{alias, host, own_changes, configured: true}``; a
+  login failure reported earlier is over once that read worked;
+- ``own_changes`` (default off; a body without it keeps the saved choice) is saved with them, read on both queue pages before it
+  is saved, taken by the live source at once and reported by the list for the crux row;
 - a refused value (no read made; an IP address is no review host), a queue the source
   cannot read, an expired login (its fix in the reason) and an unexpected error all answer
   422 with a reason, never 500, and save nothing; a server that cannot start or answers with
   an error is said in fixed words, never its local paths or its answer's text;
 - a poll still running on the replaced adapter reports no health over the new options;
 - ``GET /api/bots/review-sources`` lists every registered source with whether it is set up
-  and its last health report, and never an option such as the alias or host.
+  and its last health report, and never an option such as the alias or host (the crux
+  row's ``own_changes`` is the one option it reports).
 Methodology: the router on a bare app with the caller middleware (tests.caller_helpers);
 the MCP client is the crux tests' fake server (made-up ids, the reserved host
 ``review.example.test``), the options live in a temporary directory; no network.
@@ -88,8 +91,8 @@ def test_a_good_read_saves_and_the_live_source_takes_it(client, server, state):
     inputs.report_health(inputs.CODE_REVIEW, crux.SOURCE, False, crux.AUTH_FIX, why="login expired")
     r = client.put(URL, json={"alias": " Tester ", "host": "Review.Example.Test"})
     assert r.status_code == 200
-    assert r.json() == {"alias": ALIAS, "host": HOST, "configured": True}
-    assert crux.load_options(state) == {"alias": ALIAS, "host": HOST}
+    assert r.json() == {"alias": ALIAS, "host": HOST, "own_changes": False, "configured": True}
+    assert crux.load_options(state) == {"alias": ALIAS, "host": HOST}       # off: never turned on
     assert len(server.calls) == 1 and server.calls[0][1]["urls"][0].startswith(f"https://{HOST}/reviews/to-user/{ALIAS}?")
     assert inputs.review_sources()[crux.SOURCE].configured() is True
     listed = {s["source"]: s for s in client.get("/api/bots/review-sources").json()}
@@ -146,7 +149,8 @@ def test_the_list_names_both_sources_with_their_state_and_no_options(client, ser
     assert gh["health"] == {"ok": False, "fix": "gh auth login", "why": "not logged in", "at": gh["health"]["at"]}
     assert rows[0]["health"]["ok"] is True    # the save's read worked
     assert ALIAS not in r.text and HOST not in r.text
-    assert set(rows[0]) == {"source", "configured", "health"}
+    assert set(rows[0]) == {"source", "configured", "health", "own_changes"}
+    assert rows[0]["own_changes"] is False and "own_changes" not in gh
 
 
 def test_the_list_says_a_source_not_set_up(client, monkeypatch):
@@ -294,3 +298,28 @@ def test_a_save_with_no_live_source_reports_no_health(client, server, state):
     assert client.put(URL, json={"alias": ALIAS, "host": HOST}).status_code == 200
     assert crux.load_options(state) == {"alias": ALIAS, "host": HOST}
     assert [h for h in inputs.health() if h["source"] == crux.SOURCE] == []
+
+
+def test_own_changes_is_saved_read_on_both_pages_and_listed(client, server, state):
+    r = client.put(URL, json={"alias": ALIAS, "host": HOST, "own_changes": True})
+    assert r.status_code == 200
+    assert r.json() == {"alias": ALIAS, "host": HOST, "own_changes": True, "configured": True}
+    assert crux.load_options(state) == {"alias": ALIAS, "host": HOST, "own_changes": True}
+    assert [a["urls"][0].split("?")[0] for _, a in server.calls] == [
+        f"https://{HOST}/reviews/to-user/{ALIAS}", f"https://{HOST}/reviews/from-user/{ALIAS}"]
+    assert inputs.review_sources()[crux.SOURCE].own_changes is True
+    rows = {s["source"]: s for s in client.get("/api/bots/review-sources").json()}
+    assert rows["crux"]["own_changes"] is True
+    # a body without it keeps the saved choice
+    assert client.put(URL, json={"alias": ALIAS, "host": HOST}).json()["own_changes"] is True
+    assert crux.load_options(state)["own_changes"] is True
+    # turned off again: saved and taken at once
+    assert client.put(URL, json={"alias": ALIAS, "host": HOST, "own_changes": False}).json()["own_changes"] is False
+    assert inputs.review_sources()[crux.SOURCE].own_changes is False
+
+
+def test_an_own_page_that_cannot_be_read_saves_nothing(client, server, state):
+    server.own_queue = "not a queue"
+    r = client.put(URL, json={"alias": ALIAS, "host": HOST, "own_changes": True})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "not_saved"
+    assert crux.load_options(state) == {}

@@ -40,6 +40,7 @@ an SOP the Bot proposed: it is marked declined and its escalation closed),
 ``PUT /brain-visibility/{brain}`` (and ``POST /{id}/enable``'s ``brain_visibility``: the
 Brains its policy reads that the person ticked on the form, set ``internal-ok`` before it
 enables), ``PUT /review-sources/crux`` (the internal review system's alias and host,
+and whether the person's own changes are read too (``own_changes``),
 saved by ``crux.set_alias`` only after one queue read with them works; a refused value or a
 failed read is 422 with the reason; its two small option-file accesses are crux's own, on
 the event loop), and the permission
@@ -149,6 +150,9 @@ class CruxSourceIn(BaseModel):
     #: checked by ``crux.set_alias`` (its own shapes); the bounds only keep a body small
     alias: str = Field(..., max_length=200)
     host: str = Field(..., max_length=300)
+    #: also read the person's own queue page (``crux`` module docstring, Queue); off
+    #: until the person turns it on, and a body without it keeps the saved choice
+    own_changes: Optional[bool] = None
 
 
 #: the longest refusal reason the page is sent (a server's error answer can be long)
@@ -658,15 +662,21 @@ async def put_brain_visibility(brain: str, body: VisibilityIn, request: Request)
 
 def _review_sources() -> list[dict]:
     """Each registered review source, whether it is set up here and its last health
-    report (``inputs.health``: whether it could be read, the fix and why; no option, no
-    alias, no secret). Blocking (a source's ``configured`` may look at the disk)."""
+    report (``inputs.health``: whether it could be read, the fix and why), and for the
+    crux source whether it reads the person's own changes too (``own_changes``, so the
+    page's checkbox starts as saved). No other option, no alias, no host, no secret.
+    Blocking (a source's ``configured`` may look at the disk)."""
     from core.bots import inputs
+    from core.bots.review_sources.crux import CruxReviewSource
     reports = {h["source"]: h for h in inputs.health() if h["kind"] == inputs.CODE_REVIEW}
     out = []
     for source, adapter in sorted(inputs.review_sources().items()):
         report = reports.get(source)
-        out.append({"source": source, "configured": inputs.source_configured(adapter),
-                    "health": {k: report[k] for k in ("ok", "fix", "why", "at")} if report else None})
+        row = {"source": source, "configured": inputs.source_configured(adapter),
+               "health": {k: report[k] for k in ("ok", "fix", "why", "at")} if report else None}
+        if isinstance(adapter, CruxReviewSource):
+            row["own_changes"] = adapter.own_changes
+        out.append(row)
     return out
 
 
@@ -702,15 +712,16 @@ def _refusal(exc: BaseException) -> str:
 
 @router.put("/review-sources/crux")
 async def put_crux_review_source(body: CruxSourceIn, request: Request) -> dict:
-    """The person sets the internal review system's alias and host (design
-    2026-12-08-bots-review §4): ``crux.set_alias`` saves them only after one queue read
-    with them succeeds, and the live source takes them at once. A refused value or a read
+    """The person sets the internal review system's alias and host, and whether their own
+    changes are read too (design 2026-12-08-bots-review §4): ``crux.set_alias`` saves them
+    only after one read of the queue with them succeeds (both pages when ``own_changes``
+    is on), and the live source takes them at once. A refused value or a read
     that fails is 422 with the reason; nothing is saved then."""
     _the_person(request, "setting up the code-review source")
     from core.bots import inputs
     from core.bots.review_sources import crux
     try:
-        options = await crux.set_alias(body.alias, host=body.host)
+        options = await crux.set_alias(body.alias, host=body.host, own_changes=body.own_changes)
     except Exception as exc:  # noqa: BLE001 — any failure is a refusal the page says, never a 500
         logger.info("bots: the crux set-up was refused (%s: %s)", type(exc).__name__, exc,
                     exc_info=not isinstance(exc, (ValueError, PermissionError, RuntimeError)))
@@ -719,7 +730,8 @@ async def put_crux_review_source(body: CruxSourceIn, request: Request) -> dict:
     # earlier is over; a poll still running with the old options reports none, triggers)
     if isinstance(inputs.review_sources().get(crux.SOURCE), crux.CruxReviewSource):
         inputs.report_health(inputs.CODE_REVIEW, crux.SOURCE, True)
-    return {"alias": options["alias"], "host": options["host"], "configured": True}
+    return {"alias": options["alias"], "host": options["host"],
+            "own_changes": options.get("own_changes") is True, "configured": True}
 
 
 def _ladder_inputs(bot_id: str) -> tuple:

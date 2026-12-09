@@ -16,7 +16,9 @@ it cannot be built").
   status) and `code_review` (the changes waiting for the person's review, read with their
   own login from each review source this machine has: one revision of one change at a
   time, only once it stopped changing, only in the packages or repositories its Brains
-  bind). Nothing else.
+  bind; the internal review source can also read the person's own changes, when the
+  person turns on "Also review my own changes" for it on the Bots page, Sources). Nothing
+  else.
 - **The work an input brings**: `inbox` and `calendar` bring messages to answer; a Bot on
   `code_review` reviews a change instead. SwarmAI fetches the change and its files itself,
   the review session only reads them (no network, no writing, no question), and SwarmAI

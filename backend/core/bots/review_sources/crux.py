@@ -11,7 +11,10 @@ before it starts a server or sends anything (``CallRefused``):
   called: it carries no diff, files or tip commit (§9.1), and ``get-cr-info`` already gives
   the latest revision, its state and its last update;
 - ``ReadInternalWebsites`` with one URL on the review host (``options["host"]``): the
-  person's reviewer queue page, a change's review page
+  person's reviewer queue page (``/reviews/to-user/<alias>``), their own queue page
+  (``/reviews/from-user/<alias>``, only while ``options["own_changes"]`` is on), both
+  with the alias and host of the options (or of the one read ``set_alias`` makes) and
+  exactly the queue's query parameters, a change's review page
   (``/reviews/CR-<n>?include-all-comments=true&diffConfig=all``), or a blob of one of the
   change's own packages at the reviewed revision's tip commit, and only while that change
   is being fetched (``fetch``);
@@ -22,16 +25,26 @@ before it starts a server or sends anything (``CallRefused``):
 - ``CodeReviewWriteActions publish-comments`` only inside ``publish_drafts``, after the
   exact-refs check, on the thread's own change and revision.
 
-**Queue.** ``parse_queue`` reads the queue page's markdown table by column name (``ID``,
-``Revision``, ``Status``; every other column is ignored), checks that every row has the
-header's cell count and that the row count equals the page's ``cr_count``. A page it does
-not recognise raises ``QueueFormatError`` and never reads as "nothing new"; a page with
-no table is an empty queue only when its ``cr_count`` says 0.
+**Queue.** The queue is the person's reviewer queue page (``to-user``) and, when
+``options["own_changes"]`` is on (off by default), also their own queue page
+(``from-user``: the changes they authored, which never appear in the reviewer queue). Both
+are read for the same days and their rows are merged by change id (a change in both, the
+person being its author and a watcher, is one change, never reviewed twice); every rule
+below (stability, ``options.packages``, the cursor, the per-change state) applies to the
+merged rows alike, so turning the option on brings the person's own changes that are
+already stable and inside a Bot's floor (and the queue's look-back) at its next wake, as
+a change newly in the reviewer queue does. ``parse_queue`` reads either page's markdown table by column name
+(``ID``, ``Revision``, ``Status``; every other column is ignored, so the own page's table,
+which has no ``Author`` column, reads the same), checks that every row has the header's
+cell count and that the row count equals the page's ``cr_count``. A page it does not
+recognise raises ``QueueFormatError`` and never reads as "nothing new", whichever of the
+two it is; a page with no table is an empty queue only when its ``cr_count`` says 0.
 
 **Identity and host.** The person's alias names the queue page and tells their own drafts
 apart; the review host is where every page is read. None of the calls above says who the
 caller is or where the review system lives, so the person enters both once in the source
-options (``set_alias``, validated by one queue read) and they are read only from there
+options (``set_alias``, validated by one read of the queue, both pages when
+``own_changes`` is on) and they are read only from there
 (``options["alias"]``, ``options["host"]``), never from an environment variable or the OS
 user. The repository names no review host.
 
@@ -157,13 +170,15 @@ ALLOWED_TOOLS = frozenset({
 _QUEUE_PARAMS = frozenset({"open", "pending", "shipped", "start_time", "end_time"})
 _PAGE_QUERY = (("include-all-comments", "true"), ("diffConfig", "all"))
 _COMMENT_KEYS = ("ref", "revision", "author", "content", "location", "importance", "published", "fixed")
-_CHANGE = re.compile(r"CR-\d+")
-_TICKET = re.compile(r"[A-Z]+-\d+")
+# the ids, dates and ranges the call check admits are ASCII only (``\d`` alone also
+# matches other scripts' digits)
+_CHANGE = re.compile(r"CR-\d+", re.ASCII)
+_TICKET = re.compile(r"[A-Z]+-\d+", re.ASCII)
 _ALIAS = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _HOSTNAME = re.compile(r"(?=.{1,253}\Z)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 _PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
-_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _NOT_FOUND = re.compile(r"\b404\b|not found|does not exist|no such", re.I)
 _BLOB_HEAD = re.compile(r"File: [^\n]*\nLines: (\d+)\nChars: (\d+)\n\n")
 #: a read too large for one answer, read by lines instead: an outline (no content) or a
@@ -174,7 +189,7 @@ _LINES_HEAD = re.compile(r"File: [^\n]*\nMode: lines \((\d+)-(\d+)\)\nTotal line
                          r"Chars: (\d+) \(snippet: (\d+) chars\)\nContentByLineNumber:\n")
 #: any blob read, recognised at the very start of the reply as sent
 _ANY_BLOB = re.compile(r"File: [^\n]*\n(?:Lines: \d+\nChars: \d+\n\n|Mode: |Content too large\b)")
-_LINE_RANGE = re.compile(r"L([1-9]\d{0,6})-L([1-9]\d{0,6})")
+_LINE_RANGE = re.compile(r"L([1-9]\d{0,6})-L([1-9]\d{0,6})", re.ASCII)
 _BLOB_PATH = re.compile(r"/packages/[^/]+/blobs/[^/]+/--/.+")
 #: lines asked for in one page of a read by lines
 LINES_PAGE = 1000
@@ -280,8 +295,8 @@ def _cr_count(markdown: str) -> int:
 
 
 def parse_queue(markdown: str) -> list[QueueRow]:
-    """The rows of the reviewer queue page (module docstring). Raises
-    ``QueueFormatError`` on anything it does not recognise."""
+    """The rows of a queue page, the reviewer queue's or the person's own (module
+    docstring). Raises ``QueueFormatError`` on anything it does not recognise."""
     text = markdown or ""
     count = _cr_count(text)
     lines = text.splitlines()
@@ -319,8 +334,16 @@ def parse_queue(markdown: str) -> list[QueueRow]:
     return rows
 
 
-def queue_url(host: str, alias: str, start: str, end: str) -> str:
-    return (f"https://{host}/reviews/to-user/{alias}?open=true&pending=true&shipped=true"
+#: the reviewer queue page and the person's own queue page (module docstring, Queue)
+TO_USER = "to-user"
+FROM_USER = "from-user"
+
+
+def queue_url(host: str, alias: str, start: str, end: str, *, page: str = TO_USER) -> str:
+    """The queue page *page* (``TO_USER`` or ``FROM_USER``) of *alias* on *host*."""
+    if page not in (TO_USER, FROM_USER):
+        raise ValueError(f"crux: no queue page {page!r}")
+    return (f"https://{host}/reviews/{page}/{alias}?open=true&pending=true&shipped=true"
             f"&start_time={start}&end_time={end}")
 
 
@@ -568,6 +591,9 @@ class CruxReviewSource:
         self.alias = _normal_alias(opts.get("alias"))
         self.host = _normal_host(opts.get("host"))
         self.packages = frozenset(str(p) for p in opts.get("packages") or ())
+        #: also read the person's own queue page (module docstring, Queue); only a true
+        #: value turns it on, so an option file with anything else reads the reviewer queue only
+        self.own_changes = opts.get("own_changes") is True
         self._client = client
         self._own_client = client is None       # only a client this source started is closed by it
         self._client_lock = asyncio.Lock()
@@ -632,19 +658,21 @@ class CruxReviewSource:
         if parts.fragment and not (_LINE_RANGE.fullmatch(parts.fragment) and _BLOB_PATH.fullmatch(parts.path)):
             return False
         host, path = parts.netloc, parts.path
-        m = re.fullmatch(r"/reviews/to-user/([^/]+)", path)
+        m = re.fullmatch(r"/reviews/(to-user|from-user)/([^/]+)", path)
         if m:
+            if m.group(1) == FROM_USER and not self.own_changes:
+                return False
             pairs = {p for p in ((self.alias, self.host), _IDENTITY_TRIAL.get()) if p and all(p)}
             query = parse_qsl(parts.query, keep_blank_values=True)
             names = [k for k, _ in query]
-            if (m.group(1), host) not in pairs or len(names) != len(set(names)) or set(names) != _QUEUE_PARAMS:
+            if (m.group(2), host) not in pairs or len(names) != len(set(names)) or set(names) != _QUEUE_PARAMS:
                 return False
             values = dict(query)
             return all(values[k] == "true" for k in ("open", "pending", "shipped")) \
                 and all(_DATE.fullmatch(values[k]) for k in ("start_time", "end_time"))
         if not self.host or host != self.host:
             return False
-        if re.fullmatch(r"/reviews/CR-\d+", path):
+        if re.fullmatch(r"/reviews/CR-\d+", path, re.ASCII):
             query = parse_qsl(parts.query, keep_blank_values=True)
             return len(query) == len(_PAGE_QUERY) and set(query) == set(_PAGE_QUERY)
         m = re.fullmatch(r"/packages/([^/]+)/blobs/([^/]+)/--/(.+)", path)
@@ -791,7 +819,17 @@ class CruxReviewSource:
     # -- reads ------------------------------------------------------------
 
     async def _read_queue(self, alias: str, host: str, start: str, end: str) -> list[QueueRow]:
-        text = await self._read_site(queue_url(host, alias, start, end))
+        """The rows of the queue (module docstring, Queue): the reviewer queue page's, then
+        the person's own queue page's when ``own_changes`` is on. A change may be listed
+        more than once; the caller merges by change id. Either page failing raises."""
+        pages = (TO_USER, FROM_USER) if self.own_changes else (TO_USER,)
+        rows: list[QueueRow] = []
+        for which in pages:
+            rows.extend(await self._read_queue_page(queue_url(host, alias, start, end, page=which)))
+        return rows
+
+    async def _read_queue_page(self, url: str) -> list[QueueRow]:
+        text = await self._read_site(url)
         if not isinstance(text, str):
             raise QueueFormatError("queue page: the answer has no markdown content")
         try:
@@ -927,7 +965,9 @@ class CruxReviewSource:
         end = (today + timedelta(days=1)).strftime("%Y-%m-%d")
         rows = await self._read_queue(alias, host, start, end)
         latest: dict[str, int] = {}
-        for row in rows:      # a change can be listed twice (reviewer and watcher)
+        # merged by change id: a change can be listed twice in one page (reviewer and
+        # watcher) or in both pages (the person's own change they also watch)
+        for row in rows:
             latest[row.change] = max(row.revision, latest.get(row.change, 0))
         prev_seen: dict = state["seen"]
         known: dict = state["known"]
@@ -1274,8 +1314,8 @@ class CruxReviewSource:
                 if str(c.get("ref")) in wanted}
 
     async def validate_identity(self, alias: str, host: str) -> tuple[str, str]:
-        """*alias* and *host* normalised, when one queue read with them succeeds; raises
-        otherwise."""
+        """*alias* and *host* normalised, when one read of the queue with them succeeds
+        (both pages when ``own_changes`` is on); raises otherwise."""
         name, where = _normal_alias(alias), _normal_host(host)
         if not name:
             raise ValueError("crux: an alias is lowercase letters, digits, '-' or '_'")
@@ -1332,12 +1372,17 @@ def _listed(page: str, host: str, package: str, commit: str, folder: str) -> lis
 
 
 async def set_alias(alias: str, *, host: Optional[str] = None, server_id: Optional[str] = None,
-                    state_dir: Optional[Path] = None, client: Any = None) -> dict:
+                    own_changes: Optional[bool] = None, state_dir: Optional[Path] = None,
+                    client: Any = None) -> dict:
     """Validate *alias* and the review *host* (the saved one when none is given) by one
-    queue read, save them in the source options and return them."""
+    read of the queue, save them in the source options and return them. *own_changes*,
+    when given, sets whether the person's own queue page is read too (the saved choice
+    is kept when None); when on, the validating read reads that page as well."""
     options = load_options(state_dir)
     if server_id:
         options["server_id"] = server_id
+    if own_changes is not None:
+        options["own_changes"] = bool(own_changes)
     probe = CruxReviewSource(options, client=client, state_dir=state_dir)
     try:
         options["alias"], options["host"] = await probe.validate_identity(alias, host or options.get("host") or "")

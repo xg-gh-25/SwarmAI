@@ -9,9 +9,10 @@
  * an installed gh, never a checked login), not set up, or "needs you" with the fix its last
  * failed read named and why on the lines under the name. GitHub uses the person's gh
  * login, so its row has nothing to set. The internal review system's row (source `crux`)
- * has a small form behind its button: alias and review host, sent with
- * PUT /bots/review-sources/crux; the backend saves them only after one read of the review
- * queue with them works, and the row says what was saved or the reason it was refused (kept
+ * has a small form behind its button: alias, review host and one checkbox, "Also review my
+ * own changes" (own_changes: the person's own queue is read too; it starts as the list says
+ * it is saved), sent together with PUT /bots/review-sources/crux; the backend saves them
+ * only after one read of the review queue with them works (their own queue too when ticked), and the row says what was saved or the reason it was refused (kept
  * by the row, so closing the form or a failed re-read of the list never loses it; the
  * button is off while the check runs, the fields only read-only, so the focus stays on
  * them; a "saved" line goes once the row says a later read failed). Escape closes the form,
@@ -128,7 +129,7 @@ function SourceRow({ source: s }: { source: ReviewSource }) {
       </div>
       {s.source === CRUX && open && (
         <CruxForm id={formId} busy={busy} setBusy={setBusy} setOutcome={setOutcome} configured={s.configured}
-          onClose={() => { setOpen(false); toggle.current?.focus(); }} />
+          savedOwn={s.own_changes === true} onClose={() => { setOpen(false); toggle.current?.focus(); }} />
       )}
       {/* a "saved" line is over once a later read says the source fails */}
       {s.source === CRUX && outcome && !('saved' in outcome && failing) && (
@@ -142,15 +143,17 @@ function SourceRow({ source: s }: { source: ReviewSource }) {
   );
 }
 
-/** The internal review system's alias and host, checked by the backend with one read. */
-function CruxForm({ id, busy, setBusy, setOutcome, configured, onClose }: {
+/** The internal review system's alias and host, and whether the person's own changes are
+ *  reviewed too, checked by the backend with one read. */
+function CruxForm({ id, busy, setBusy, setOutcome, configured, savedOwn, onClose }: {
   id: string; busy: boolean; setBusy: (b: boolean) => void; setOutcome: (o: Outcome) => void;
-  configured: boolean; onClose: () => void;
+  configured: boolean; savedOwn: boolean; onClose: () => void;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [alias, setAlias] = useState('');
   const [host, setHost] = useState('');
+  const [own, setOwn] = useState(savedOwn);
   const first = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => { first.current?.focus(); }, []);
@@ -163,8 +166,9 @@ function CruxForm({ id, busy, setBusy, setOutcome, configured, onClose }: {
     setBusy(true);
     setOutcome(null);
     try {
-      const got = await botsService.setCrux(alias.trim(), host.trim());
-      setOutcome({ saved: t('ui.BotReviewSources.saved', { alias: got.alias, host: got.host }) });
+      const got = await botsService.setCrux(alias.trim(), host.trim(), own);
+      setOutcome({ saved: t(got.own_changes ? 'ui.BotReviewSources.savedOwn' : 'ui.BotReviewSources.saved',
+        { alias: got.alias, host: got.host }) });
     } catch (e) {
       setOutcome({ error: reasonOf(e, t('ui.BotReviewSources.saveFailed')) });
     } finally {
@@ -190,6 +194,12 @@ function CruxForm({ id, busy, setBusy, setOutcome, configured, onClose }: {
         <span className="ml-2 text-meta text-[var(--color-text-faint)]">{t('ui.BotReviewSources.hostHint')}</span>
         <input value={host} readOnly={busy} autoComplete="off" spellCheck={false}
           onChange={(e) => setHost(e.target.value)} data-testid="bots-crux-host" className={input} />
+      </label>
+      <label className="flex items-center gap-2 text-small text-[var(--color-text-muted)]">
+        {/* read-only while the check runs, like the fields: a click then changes nothing */}
+        <input type="checkbox" checked={own} aria-readonly={busy}
+          onChange={(e) => { if (!busy) setOwn(e.target.checked); }} data-testid="bots-crux-own" />
+        {t('ui.BotReviewSources.ownChanges')}
       </label>
       <div>
         {/* not disabled while it checks: the focus stays on it; save() ignores a second press */}

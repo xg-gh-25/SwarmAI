@@ -6425,6 +6425,8 @@
       "save": "检查并保存",
       "checking": "检查中…",
       "saved": "已保存：已用 {{alias}} 在 {{host}} 读到你的队列。",
+      "savedOwn": "已保存：已用 {{alias}} 在 {{host}} 读到你的队列和你自己的变更。",
+      "ownChanges": "也评审我自己的变更",
       "saveFailed": "没能保存，请再试一次。"
     },
     "BotsOverlay": {
