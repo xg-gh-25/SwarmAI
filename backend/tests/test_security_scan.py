@@ -149,6 +149,37 @@ def test_inv3_new_secret_blocks(scan_tree: Path):
     assert r.returncode == 1, f"a new hardcoded secret must block. stdout={r.stdout}"
 
 
+# ── the secrets scan reads only the tree: no network verification ────────────────
+# By default detect-secrets checks a Slack webhook or Telegram token with the service and
+# drops it when the service rejects it, so a placeholder passed while the network answered
+# and blocked a push when it did not. The scan must give one answer, online or offline.
+def test_secrets_scan_never_verifies_over_the_network(tmp_path, monkeypatch):
+    mod = _load_scan_module()
+    (tmp_path / "backend").mkdir()
+    seen = []
+    valid = ('{"version": "' + mod.EXPECTED_DETECT_SECRETS_VERSION +
+             '", "plugins_used": [{"name": "SlackDetector"}], "results": {}}')
+
+    def _spy(argv, *a, **k):
+        seen.append(list(argv))
+        return _FakeProc(0, valid)
+
+    monkeypatch.setattr(mod.subprocess, "run", _spy)
+    mod._secret_fingerprints(tmp_path)
+    assert len(seen) == 1 and "--no-verify" in seen[0], seen
+
+
+def test_placeholder_slack_webhook_blocks_whatever_slack_answers(scan_tree: Path):
+    f = scan_tree / "backend" / "conf.py"
+    f.write_text("SAFE = 'nothing here'\n")
+    _make_baseline(scan_tree)
+    # written in two parts so this test file itself holds no webhook for the scan to find
+    url = "https://hooks.slack.com/services/" + "T00/B00/xxx"
+    f.write_text(f'WEBHOOK_URL = "{url}"\n')
+    r = _run_scan(scan_tree)
+    assert r.returncode == 1 and "Slack Token" in r.stdout, r.stdout
+
+
 # ── a golden-set case's validation fingerprint is not a secret; the same hex elsewhere is
 def test_case_validation_fingerprint_is_not_a_secret(scan_tree: Path):
     (scan_tree / "backend" / "mod.py").write_text("SAFE = 'nothing here'\n")   # bandit needs code

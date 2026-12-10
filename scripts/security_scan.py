@@ -352,8 +352,15 @@ def _secret_fingerprints(root: Path) -> dict[str, dict]:
     #   2. an ABSOLUTE path arg silently yields 0 findings; detect-secrets resolves +
     #      filters paths relative to CWD. So we run WITH cwd=root and pass the
     #      RELATIVE subdir. (This is the bug that made a real AWS key scan clean.)
+    # And one more: by default detect-secrets VERIFIES what it finds over the network (a
+    # Slack webhook is POSTed to, a Telegram token sent to getMe) and drops what the
+    # service rejects, so the verdict depended on the network: a placeholder passed while
+    # Slack answered and was a finding when the call failed, and every scan sent the
+    # repository's candidate secrets off the machine. `--no-verify` makes the scan read
+    # only the tree: a placeholder is rewritten so no detector matches it, or baselined.
     cmd = [
-        sys.executable, "-m", "detect_secrets", "scan", "--all-files", SCAN_SUBDIR,
+        sys.executable, "-m", "detect_secrets", "scan", "--all-files", "--no-verify",
+        SCAN_SUBDIR,
         "--exclude-files", SECRETS_EXCLUDE_RE,
         "--exclude-lines", SECRETS_EXCLUDE_LINES_RE,
     ]

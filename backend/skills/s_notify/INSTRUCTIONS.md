@@ -41,7 +41,7 @@ channels:
     topic: "my-swarm-alerts"
   slack:
     enabled: true
-    webhook_url: "https://hooks.slack.com/services/T00/B00/xxx"
+    webhook_url: "https://hooks.slack.com/services/YOUR/WEBHOOK/URL"
   # ... other channels
 ```
 

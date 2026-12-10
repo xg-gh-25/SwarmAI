@@ -53,7 +53,7 @@ SAMPLE_CONFIG = {
         },
         "slack": {
             "enabled": True,
-            "webhook_url": "https://hooks.slack.com/services/T00/B00/xxx",
+            "webhook_url": "https://hooks.slack.com/services/YOUR/WEBHOOK/URL",
         },
         "webhook": {
             "enabled": True,
@@ -242,7 +242,7 @@ class TestNotifySending:
             mock_post.return_value = mock_resp
 
             result = _send_slack(
-                webhook_url="https://hooks.slack.com/services/T00/B00/xxx",
+                webhook_url="https://hooks.slack.com/services/YOUR/WEBHOOK/URL",
                 title="Test",
                 message="**Bold** text",
             )
