@@ -8,7 +8,10 @@ Two readers, chosen by ``[ship] ci`` (``repo_pipeline_config.ship_settings``):
 
 - ``github-actions`` (default): ``gh -R <owner>/<name> run list --commit <sha> --json ...``.
   The repository comes from *repo*'s ``origin`` remote (``<host>/<owner>/<name>`` for a host
-  other than github.com), never from the cwd. Only runs whose ``headSha`` equals the full
+  other than github.com), never from the cwd. A host other than github.com is asked only
+  when gh is logged in to it (its ``hosts.yml``) or an enterprise token is set; any other
+  host (an internal git server) is ``wait`` at once with that reason, as gh would wait out
+  its whole timeout there for every pending sha. Only runs whose ``headSha`` equals the full
   sha count, never a prefix. When one workflow file has several runs on the sha (a rerun,
   or a run of another event), its newest (``createdAt``, then id) decides; two workflow
   files that share a name are two workflows, and both must succeed. Only the
@@ -300,10 +303,46 @@ def _parse_runs(raw: bytes) -> Optional[list]:
     return out
 
 
+#: the token variables gh reads for a GitHub Enterprise host it has no hosts.yml entry for
+_ENTERPRISE_TOKENS = ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+_HOSTS_KEY = re.compile(r"^([A-Za-z0-9][A-Za-z0-9.-]*):\s*$")
+
+
+def _gh_config_dir() -> Path:
+    """Where gh keeps its config, the way gh looks it up: ``GH_CONFIG_DIR``, then
+    ``$XDG_CONFIG_HOME/gh``, then ``%AppData%/GitHub CLI`` on Windows, then ``~/.config/gh``."""
+    if os.environ.get("GH_CONFIG_DIR"):
+        return Path(os.environ["GH_CONFIG_DIR"])
+    if os.environ.get("XDG_CONFIG_HOME"):
+        return Path(os.environ["XDG_CONFIG_HOME"]) / "gh"
+    if os.name == "nt" and os.environ.get("AppData"):
+        return Path(os.environ["AppData"]) / "GitHub CLI"
+    return Path.home() / ".config" / "gh"
+
+
+def _gh_knows(host: str) -> bool:
+    """Whether gh can read *host*'s Actions: github.com always; another host only when gh
+    is logged in to it (a top-level key of its ``hosts.yml``) or an enterprise token is
+    set. Any other host (an internal git server, GitLab) is not a GitHub host: asking gh
+    there waits for its whole timeout on a port nobody answers."""
+    if host == "github.com" or any(os.environ.get(n) for n in _ENTERPRISE_TOKENS):
+        return True
+    try:
+        text = (_gh_config_dir() / "hosts.yml").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return any((m := _HOSTS_KEY.match(line)) and m.group(1).lower() == host
+               for line in text.splitlines())
+
+
 def _read_github(repo, sha: str, required: list) -> CiResult:
     slug, problem = _gh_repo(repo)
     if slug is None:
         return _waiting(required, problem)
+    host = slug.split("/")[0] if slug.count("/") == 2 else "github.com"
+    if not _gh_knows(host):
+        return _waiting(required, f"the origin's host {host} is not a GitHub host gh is logged "
+                                  "in to: set a CI command for this repository")
     try:
         p = _gh(["run", "list", "-R", slug, "--commit", sha, "--limit", _RUN_LIMIT,
                  "--json", _RUN_FIELDS], timeout=GH_TIMEOUT_S)

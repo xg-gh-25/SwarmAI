@@ -225,10 +225,55 @@ def test_gh_is_called_with_the_origin_repo_and_full_sha(monkeypatch, repo):
     ("https://ghe.example.com/team/svc.git", "ghe.example.com/team/svc"),
 ])
 def test_origin_forms(monkeypatch, tmp_path, origin, slug):
+    _gh_logged_in(monkeypatch, tmp_path, "ghe.example.com")
     repo = _repo(tmp_path, origin=origin)
     _, fake = _read(monkeypatch, repo, [_run("CI", "success")])
     args = fake.calls[0]["args"]
     assert args[args.index("-R") + 1] == slug
+
+
+
+def _gh_logged_in(monkeypatch, tmp_path, *hosts):
+    """gh's own config as `gh auth login` leaves it: hosts.yml with one key per host."""
+    conf = tmp_path / "gh-config"
+    conf.mkdir(exist_ok=True)
+    (conf / "hosts.yml").write_text("".join(f"{h}:\n    user: someone\n    git_protocol: https\n"
+                                            for h in hosts))
+    monkeypatch.setenv("GH_CONFIG_DIR", str(conf))
+    for name in ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_a_host_gh_is_not_logged_in_to_is_never_asked(monkeypatch, tmp_path):
+    # an internal git host (not GitHub): gh would dial its https port until its timeout,
+    # once for every pending sha of every pass
+    _gh_logged_in(monkeypatch, tmp_path)               # github.com only
+    repo = _repo(tmp_path, origin="ssh://git.example.internal:2222/pkg/Svc")
+    monkeypatch.setattr(ci_reader, "_gh", FakeGh(raise_=AssertionError("gh must not run")))
+    res = ci_reader.read(repo, SHA, DEFAULT)
+    assert res.state == "wait" and "git.example.internal" in res.problems[0]
+
+
+def test_an_enterprise_host_gh_is_logged_in_to_is_read(monkeypatch, tmp_path):
+    _gh_logged_in(monkeypatch, tmp_path, "github.com", "ghe.example.com")
+    repo = _repo(tmp_path, origin="https://ghe.example.com/team/svc.git")
+    res, fake = _read(monkeypatch, repo, [_run("CI", "success")])
+    assert res.state == "success" and len(fake.calls) == 1
+
+
+def test_an_enterprise_token_lets_gh_read_any_host(monkeypatch, tmp_path):
+    _gh_logged_in(monkeypatch, tmp_path)
+    monkeypatch.setenv("GH_ENTERPRISE_TOKEN", "x")
+    repo = _repo(tmp_path, origin="https://ghe.example.com/team/svc.git")
+    _res, fake = _read(monkeypatch, repo, [_run("CI", "success")])
+    assert len(fake.calls) == 1
+
+
+def test_github_com_is_read_with_no_gh_config_at_all(monkeypatch, tmp_path):
+    monkeypatch.setenv("GH_CONFIG_DIR", str(tmp_path / "none"))
+    repo = _repo(tmp_path)
+    _res, fake = _read(monkeypatch, repo, [_run("CI", "success")])
+    assert len(fake.calls) == 1
 
 
 @pytest.mark.parametrize("origin", [None, "/some/local/path", "https://github.com/onlyowner",
