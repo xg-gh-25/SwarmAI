@@ -34,9 +34,10 @@ before it starts a server or sends anything (``CallRefused``):
 
 **Following** (design §3.10). ``followups(bot_id, follow)`` looks at each change the Bot
 follows (``core.bots.review.following``): ``get-cr-info`` (merged, or abandoned: a status
-in ``ABANDONED_STATUSES``) and ``get-approval-status`` (approved: ``approved: true`` or a
-status ``APPROVED``; neither shape is measured, and an answer in another shape keeps the
-change followed) make a stop, carrying the revision it was seen at; one change that cannot be read is left for
+in ``ABANDONED_STATUSES``, not measured) and ``get-approval-status`` (approved: its
+``allApprovals`` names someone; its ``approved`` only says the approval rules are met, true
+with nobody approving where no reviewer is required, so it is not read; measured 2026-12-09;
+an answer in another shape keeps the change followed) make a stop, carrying the revision it was seen at; one change that cannot be read is left for
 the next wake and the others go on; a change that has moved to a newer revision is left to that
 revision's review; otherwise a reply under one of the Bot's open refs (``parentRef``, read
 with ``get-cr-comments`` for each revision those refs name and the latest) by someone other
@@ -1139,8 +1140,11 @@ class CruxReviewSource:
         return sorted(out)
 
     async def _approved(self, change: str) -> bool:
-        """Whether the change is approved (module docstring, Following); an answer in a
-        shape this source does not know is not an approval."""
+        """Whether someone approved the change (module docstring, Following): its
+        ``allApprovals`` lists an approver. ``approved`` is not read: it says the approval
+        rules are met, which a package that requires no reviewer answers true before anyone
+        approves (measured 2026-12-09). An answer in a shape this source does not know is
+        not an approval."""
         try:
             inner = await self._call("CodeReviewReadActions", {"action": "get-approval-status", "cr": change})
         except SourceAuthError:
@@ -1153,8 +1157,8 @@ class CruxReviewSource:
         if not isinstance(data, dict):
             logger.info("crux: get-approval-status %s answered in a shape not known", change)
             return False
-        status = str(data.get("status") or data.get("approvalStatus") or "").strip().upper()
-        return data.get("approved") is True or status == "APPROVED"
+        approvals = data.get("allApprovals")
+        return isinstance(approvals, list) and any(isinstance(a, dict) and a.get("id") for a in approvals)
 
     async def followups(self, bot_id: str, follow: dict) -> tuple[list[BotThread], dict[str, dict]]:
         """The follow-up threads and the stops of the changes in *follow* (module

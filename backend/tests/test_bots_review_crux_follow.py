@@ -44,7 +44,9 @@ class FollowServer(FakeServer):
 
     def __init__(self):
         super().__init__()
-        self.approval: dict = {"approved": False}
+        # measured 2026-12-09: ``approved`` is "the approval rules are met", true on a package
+        # that requires no reviewer even with nobody approving; ``allApprovals`` lists who did
+        self.approval: dict = {"approved": True, "allApprovals": [], "reviewerApprovals": []}
         self.resolved: list = []
         self.resolve_error: Exception | None = None
         self.broken: set = set()            # changes whose get-cr-info the server refuses
@@ -196,19 +198,26 @@ async def test_followups_make_a_thread_for_someone_elses_reply(server, clock, tm
     assert [a.get("action") for _n, a in server.calls[before:]] == ["get-cr-info", "get-approval-status"]
 
 
-@pytest.mark.parametrize("how,why", [("merged", "merged"), ("discarded", "abandoned"), ("approved", "approved"),
-                                     ("approval-status", "approved")])
+@pytest.mark.parametrize("how,why", [("merged", "merged"), ("discarded", "abandoned"), ("approved", "approved")])
 async def test_followups_stop_on_merged_abandoned_approved(server, clock, tmp_path, how, why):
     server.add_change(CR, 2, merged=how == "merged")
     if how == "discarded":
         server.changes[CR]["status"] = "DISCARDED"
     if how == "approved":
-        server.approval = {"approved": True}
-    if how == "approval-status":
-        server.approval = {"status": "APPROVED"}
+        server.approval = {"approved": True, "allApprovals": [{"id": "bob", "type": "USER"}]}
     server.comments[(CR, 2)] = [comment("r2p11"), comment("r2p12", author="someone", parent="r2p11")]
     threads, stops = await make(server, clock, tmp_path).followups("bot1", _follow())
     assert threads == [] and stops == {f"crux:{CR}": {"why": why, "revision": 2}}
+
+
+async def test_rules_met_with_nobody_approving_is_not_an_approval(server, clock, tmp_path):
+    # a package with no required reviewer answers approved: true before anyone approves;
+    # following stops only once someone has approved
+    server.add_change(CR, 2)
+    server.approval = {"approved": True, "allApprovals": [], "reviewerApprovals": []}
+    server.comments[(CR, 2)] = [comment("r2p11"), comment("r2p12", author="someone", parent="r2p11")]
+    threads, stops = await make(server, clock, tmp_path).followups("bot1", _follow())
+    assert [t.id for t in threads] == [f"crux:{CR}@2~1"] and stops == {}
 
 
 async def test_a_stop_carries_the_revision_it_was_seen_at(server, clock, tmp_path):
