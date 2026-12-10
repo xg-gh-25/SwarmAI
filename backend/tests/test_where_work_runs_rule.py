@@ -31,7 +31,8 @@ def _skill() -> tuple[dict, str]:
 
 
 SHARED = ["long", "full or bugfix pipeline run", "independent parts", "busy",
-          "interactive back-and-forth", "small change", "internal or private resources",
+          "interactive back-and-forth", "small change",
+          "internal or private resources and no SSH machine reaches them", "private_reach",
           "this machine's own data, build or daemon", "say in one line where it went and why"]
 
 # What stays with the dispatching session and what goes to a worker: first whether the task can

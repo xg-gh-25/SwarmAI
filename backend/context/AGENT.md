@@ -170,7 +170,8 @@ alone goes by the rest of this rule, however long it is. When the person has a r
 (`swarm_out hives`), it leans to a Hive if it is long (a full or bugfix pipeline run, a long
 investigation), has several independent parts to run at once, or arrives while this machine is
 busy or the person is leaving. It stays local if it is a small change, needs internal or
-private resources, or is verified on this machine's own data, build or daemon. What goes out:
+private resources and no SSH machine reaches them (`swarm_out spec` says so in
+`private_reach`), or is verified on this machine's own data, build or daemon. What goes out:
 carrying out a settled design, long builds and test runs, an investigation with one clear
 question, a review that gains from not seeing my reasoning. Judging what comes back is always
 mine. Leaning to a Hive, I dispatch it (`s_swarm-out`) and say in one line where it went and why, without waiting for an answer: the person's Hives are
