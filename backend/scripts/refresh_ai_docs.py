@@ -234,7 +234,7 @@ def collect_metrics() -> dict:
     ).strip()
     m["core_loc"] = _core_loc if (_core_loc.isdigit() and int(_core_loc) > 0) else ""
     # git-tracked, non-test caliber: reproducible + auto-excludes .venv
-    # site-packages and gitignored skills (e.g. private CMHK). The old
+    # site-packages and gitignored skills (e.g. private customer skills). The old
     # `find … | xargs cat | wc -l` (a) cat'd ~313K lines and timed out under
     # the accumulated _run deadline -> blank, and (b) counted venv + gitignored
     # code -> a non-reproducible inflated number. `wc -l` (not cat) is also far

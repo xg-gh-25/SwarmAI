@@ -430,7 +430,7 @@ class ProjectionLayer:
         # Project _shared/ utilities (used by skill generators for path resolution).
         # Source resolution order (run_7ec79cc8 / DDD capability-package Run 3):
         #   1. A DDD PACKAGE's own _shared (Projects/<ddd>/skills/_shared) — once the
-        #      CMHK domain skills migrate INTO their package, _shared lives there and
+        #      a DDD's domain skills migrate INTO their package, _shared lives there and
         #      is NOT in the daemon bundle anymore, so this must be found first.
         #   2. The built-in bundle (_MEIPASS/skills/_shared frozen; backend/skills/_shared dev).
         # Without (1), migrating _shared into the package + dropping it from the bundle

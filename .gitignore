@@ -3,7 +3,7 @@ __pycache__/
 *.py[cod]
 
 # Projects — ALL projects are private, local-only. The live SwarmAI DDD grew from
-# real internal + customer work (CMHK, internal wiki URLs, personnel aliases) and is
+# real internal + customer work (customer names, internal wiki URLs, personnel aliases) and is
 # NOT safely redactable, so it never ships. The public repo gets a hand-authored,
 # clean-from-scratch sample DDD in future — never a derivative of this live tree.
 # (decision 2026-08-23: derive-by-redaction abandoned — leak surface too saturated.)
@@ -136,14 +136,14 @@ backend/pytest-of-gawan/
 pytest-of-gawan/
 *.lock
 
-# CMHK internal skills — AWS sensitive data, local only
+# Customer-project internal skills — sensitive data, local only
 backend/skills/s_cmhk-*/
 backend/skills/_shared/
 Services/cmhk-quick-mcp/
 
 # Internal-only skills — Amazon-internal tooling (CRUX / Brazil / builder-mcp /
 # CriticService). Must NEVER ship to the public GitHub repo. Local-only, like the
-# CMHK skills above. ONE glob by naming convention (s_internal-*) so this can't
+# customer-project skills above. ONE glob by naming convention (s_internal-*) so this can't
 # drift the way per-skill lines did — every Amazon-internal skill is named
 # s_internal-* and is caught here automatically (leak-fix root cause, 2026-07-12).
 backend/skills/s_internal-*/

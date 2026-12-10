@@ -1560,7 +1560,7 @@ def _targets_irreplaceable_store(command: str, _depth: int = 0) -> bool:
 
     run_a456640f (order 4, STEERING #20): the Bash face of the destruction guard.
     ``_is_dangerous_rm`` only fires on the catastrophic ``rm -rf`` *root* shape;
-    it misses a plain ``rm .context/MEMORY.md`` or ``mv Projects/CMHK /tmp`` — each
+    it misses a plain ``rm .context/MEMORY.md`` or ``mv Projects/ACME /tmp`` — each
     destroys/relocates an irreplaceable cognition/knowledge store with no undo. This
     flags a destructive verb whose target classifies as IRREPLACEABLE, so the SAME
     dangerous_command_gate approval flow blocks it.

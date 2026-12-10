@@ -1540,8 +1540,8 @@ def _recall_ddd(query: str, project: Optional[str],
 
     # ② GOVERNED-ASSET moat leg (six-section redesign, run_3a636c88): a data-agent
     # DDD's moat — its L3 data-semantic contract — lives at assets/<kind>/ (e.g.
-    # CMHK's assets/data-source/data-contract/*.md). This is the DDD's DOMAIN
-    # JUDGMENT (entity disambiguation "CMHK != China Mobile HK", the 6-gate output
+    # a customer DDD's assets/data-source/data-contract/*.md). This is the DDD's DOMAIN
+    # JUDGMENT (entity disambiguation "ACME != ACME Holdings", the 6-gate output
     # self-check the AGENT runs) — exactly what a session touching the domain should
     # RECALL even without the skill loaded (PRI01: the moat's judgment reaches my
     # judgment). Read via ddd_asset_path (strangler: assets/ new, 4-capabilities/

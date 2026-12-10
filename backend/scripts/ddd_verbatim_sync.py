@@ -93,7 +93,7 @@ def _build_source_pool() -> dict[str, list[str]]:
     """hash → ALL repo-relative source paths with that content, over the backend/
     trees ddd copies pull from. Keeping the full list (not just one) lets discover
     warn when a hash is ambiguous — many real files ARE byte-identical (e.g. the
-    per-report CMHK catalog.py/client.py copies), so reporting a single 'source'
+    per-report catalog.py/client.py copies of one DDD), so reporting a single 'source'
     could name the wrong one and mislead whoever adds the manifest entry."""
     pool: dict[str, list[str]] = {}
     for base in _SOURCE_TREES:

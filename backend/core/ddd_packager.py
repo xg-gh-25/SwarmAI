@@ -440,7 +440,7 @@ _HARDCODED_LAYOUT_PATH = re.compile(r"(?<![\w./-])(?:2-understanding|3-gates|4-c
 # requirement; `TestProvenanceLeakGate` locks that regression with real sentences.
 #
 # Pattern 7 (`PROV` near an identity) is what catches the REWORDED leak: "Provenance: adapted
-# from an internal asset by ~jdoe — https://w.amazon.com/bin/view/Users/jdoe" carries no
+# from an internal asset by ~jdoe — <the company wiki's user page of jdoe>" carries no
 # appropriation adjective at all, yet is the identical harm. Wording is cosmetic; the alias is
 # the payload.
 #
@@ -931,7 +931,7 @@ def _collect_shared_sources(ddd_dir: Path) -> list[Path]:
     2. The parent dir of each ``aim.json`` ``plugins.domain_tools`` entry — a data-agent
        DDD keeps its SDK as the ``data-source`` GOVERNED ASSET (and ③ moat) under
        ``assets/…``, NOT in ``_shared``; domain_tools declares those tool files, so their
-       parent dir is the SDK source (CMHK → ``assets/data-source/scripts``).
+       parent dir is the SDK source (e.g. ``assets/data-source/scripts``).
 
     Returns existing dirs only, deduped, in the order above (``_shared`` first, then
     domain_tools parent-dirs sorted) — this order defines materialization precedence

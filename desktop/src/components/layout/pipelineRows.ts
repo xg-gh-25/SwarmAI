@@ -15,7 +15,7 @@
  *  - ``autonomy`` and ``speed``, read by the Eval measures;
  *  - the Runs tab (``trackOf``, ``lineGroups``, ``timeGoes``) and the Eval
  *    (``evalMeasures``, ``evalByBrain``, ``wilson``), in the
- *    CNTech & IVT S7 order;
+ *    team autonomy standard's S7 order;
  *  - ``brainLanes``: the runs of one Brain going now, one lane each, for the Brain map's
  *    loop (design 2026-11-01-brain-eval-and-runs §2.4: the map reads these same rows,
  *    never a second reading of the runs).
@@ -422,7 +422,7 @@ export function timeGoes(rows: PipelineRow[]): { stations: Record<string, Statio
   return { stations, covered: timed.length };
 }
 
-// ── Eval, in the CNTech & IVT S7 order ────────────────────────────────────────
+// ── Eval, in the autonomy standard's S7 order ────────────────────────────────
 
 /** A 95% Wilson interval for k of n; null when n is 0. */
 export function wilson(k: number, n: number): { lo: number; hi: number } | null {

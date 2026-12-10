@@ -20,8 +20,8 @@ neither is in J1. (Gate-2 finding, run_1af19e2d.)
 
 **Immediate value even before a metadata consumer exists:** ``depends_on_skill_resolved``
 surfaces a *dangling job* — a job whose declared domain skill is not discoverable in
-the skill registry — the exact "silent broken declaration" bug class (cf. CMHK
-bms-risk's missing implementation, run_21cedd3b).
+the skill registry — the exact "silent broken declaration" bug class (cf. a customer
+project's bms-risk missing implementation, run_21cedd3b).
 
 Two layers (this module is the engine; the ops face lives in ``s_ddd-manager``):
 - **Engine (this file)**: product-level — every SwarmAI user has it in the codebase.
@@ -31,7 +31,7 @@ Design invariants:
 - **Fail-soft, always.** A missing OR malformed manifest/bindings.yaml is treated as
   "no jobs" — this function NEVER raises. It must tolerate HETEROGENEOUS bindings
   shapes: some DDDs declare ``governed_assets: [{kind: job, ...}]`` (GitHub_Community);
-  others use a bare ``jobs: []`` or have no jobs at all (CMHK) — a shape it doesn't
+  others use a bare ``jobs: []`` or have no jobs at all (a customer project) — a shape it doesn't
   recognize simply yields no job records for that project, never a crash. It does
   NOT reuse ``ddd_bindings.load_bindings`` — that loader's ``BindingsDoc`` requires a
   top-level ``bindings:`` key and rejects a ``governed_assets``-only file with a

@@ -234,3 +234,4 @@ c85548e8479aa626  # backend/core/ddd_native_shipped.py: a sha256 of a public s_d
 fce1e6c5cec56733  # backend/core/swarm_workspace_manager.py INTERNAL_DDD_SKILLS: an internal skill name the core still provisions, until the internal skills ship as a separate package
 f7522951dc12f7f4  # the same tuple, the second internal skill name
 204c63f96c0e26ee  # the same tuple, the third internal skill name
+96a0db0942a872fd  # .gitignore: the ignore rule that keeps a private customer-project MCP service directory out of git (functional, like the private skill globs)

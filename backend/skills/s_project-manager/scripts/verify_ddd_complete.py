@@ -23,7 +23,7 @@ TWO SCHEMAS IN bindings.yaml(verified 2026-07-19):
       asset inventory. Parsed by ZERO other Python code; THIS gate is its first
       reader, via a tolerant direct `yaml.safe_load` (NOT core.ddd_bindings.
       load_bindings, which RAISES ValueError on a bindings.yaml that has
-      governed_assets but no `bindings:` key — the CMHK/IVTHub shape).
+      governed_assets but no `bindings:` key — the data-agent DDD shape).
     - `bindings:` (kind: internal / external) — repo clone targets, read by
       core.ddd_bindings. This gate does NOT need it for the code-intel decision
       (Gate-1 refinement: the governed_assets kind alone drives the requirement;
@@ -136,7 +136,7 @@ def _read_bindings_raw(project_dir: Path) -> dict[str, Any]:
 
     Deliberately NOT core.ddd_bindings.load_bindings — that validates a
     `bindings: list[Binding]` model and RAISES ValueError on the governed_assets-
-    only shape (CMHK/IVTHub). A completeness gate must read every DDD shape.
+    only shape (a data-agent DDD). A completeness gate must read every DDD shape.
     """
     p = project_dir / "bindings.yaml"
     if not p.exists():
