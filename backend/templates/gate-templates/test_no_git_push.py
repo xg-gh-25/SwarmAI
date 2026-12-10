@@ -116,6 +116,12 @@ REFUSED = [
     "sudo {git,push} o",
     "git {push,origin} HEAD",
     "git pu?h origin",
+    "/usr/libexec/git-core/git-push origin HEAD",
+    "/usr/lib/git-core/git-push origin HEAD",
+    "env PATH=$PATH:/usr/lib/git-core git-push origin HEAD",
+    "git-send-pack o HEAD",
+    "git http-push https://example.test/repo.git HEAD",
+    "flock /tmp/l git-push origin HEAD",
 ]
 
 ALLOWED = [
@@ -148,6 +154,8 @@ ALLOWED = [
     "if [ -d .git ]; then echo push; fi",
     "[[ -n x ]] && echo push",
     "{ git status; }",
+    "git-receive-pack --help",
+    "/usr/lib/git-core/git-status",
 ]
 
 

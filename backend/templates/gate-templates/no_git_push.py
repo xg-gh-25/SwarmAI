@@ -14,7 +14,8 @@ What it refuses: every simple command of the line (after ``;``, ``&&``, ``||``, 
 ``&``, a newline, ``( )``; past variable assignments, the words that open a compound
 command such as ``if``, ``do``, ``{`` or ``!``, and a wrapper with its own options such as
 ``sudo -u x``, ``timeout 10``, ``xargs -n1`` or ``env -i``) that is ``git`` running
-``push``, ``send-pack``, ``subtree push`` or ``lfs push``, or a git command line another git
+``push``, ``send-pack``, ``http-push``, ``subtree push`` or ``lfs push`` (or one of git's
+own programs run by its file name: ``git-push``, ``/usr/lib/git-core/git-send-pack``), or a git command line another git
 command runs (``for-each-repo``, ``submodule foreach``, ``rebase -x``, ``bisect run``,
 ``difftool`` / ``mergetool -x`` / ``--extcmd``); a git alias defined on the line (``-c
 alias.*``, ``GIT_CONFIG_*`` variables wherever they are set, ``git config alias.*``), since
@@ -175,6 +176,15 @@ def _base(word: str) -> str:
     return word.rsplit("/", 1)[-1]
 
 
+def _git_word(word: str) -> "str | None":
+    """For ``git`` "", for one of git's own programs run by its file name (``git-push``,
+    ``/usr/lib/git-core/git-send-pack``) the subcommand it is; else None."""
+    base = _base(word)
+    if base == "git":
+        return ""
+    return base[4:] if base.startswith("git-") and len(base) > 4 else None
+
+
 def _rewritten(word: str) -> bool:
     """True for a word the shell rewrites before it is a command name or subcommand."""
     return word not in _TEST_COMMANDS and bool(_REWRITTEN.search(word))
@@ -201,7 +211,7 @@ def _git_pushes(args: list[str], via_xargs: bool, command: str) -> bool:
         sub = a
         break
     rest = args[i + 1:]
-    if sub in ("push", "send-pack"):
+    if sub in ("push", "send-pack", "http-push"):
         return True
     if sub == "config":
         return any(t.lower().startswith("alias.") for t in rest)
@@ -247,7 +257,8 @@ def _segment_pushes(seg: list[str], command: str, depth: int) -> bool:
             # a wrapper's own options and values (sudo -u x, timeout 10, xargs -n1): the
             # command it runs is the next git, shell, eval or $-word
             j = next((k for k in range(i + 1, len(seg))
-                      if _base(seg[k]) in ("git", "eval", *_SHELLS) or _rewritten(seg[k])), None)
+                      if _base(seg[k]) in ("eval", *_SHELLS) or _git_word(seg[k]) is not None
+                      or _rewritten(seg[k])), None)
             if j is None:
                 return False
             i = j
@@ -260,14 +271,17 @@ def _segment_pushes(seg: list[str], command: str, depth: int) -> bool:
         return True            # the command's name is only known once the shell rewrites it
     if head == "alias" and any(re.search(r"\bgit\b", a) for a in rest) and _PUSH.search(command):
         return True            # a shell alias for git, used on the same line
-    if head == "git":
-        return _git_pushes(rest, via_xargs, command)
+    if _git_word(seg[i]) is not None:
+        sub = _git_word(seg[i])
+        return _git_pushes([sub, *rest] if sub else rest, via_xargs, command)
     if head not in _INERT:
         # a program not known to only print text may run what follows it: a bare git
         # among its words (flock x git push, find -exec git push, strace git push) and a
         # quoted command line (script -c '...', ssh host '...')
         for k, w in enumerate(rest):
-            if _base(w) == "git" and _git_pushes(rest[k + 1:], via_xargs or head == "xargs", command):
+            sub = _git_word(w)
+            if sub is not None and _git_pushes([sub, *rest[k + 1:]] if sub else rest[k + 1:],
+                                               via_xargs or head == "xargs", command):
                 return True
             if any(ch.isspace() for ch in w) and _pushes(w, depth + 1):
                 return True
