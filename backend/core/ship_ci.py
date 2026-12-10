@@ -28,11 +28,25 @@ guards. The result goes to ``ship_ledger.record_ci``:
 A reader that raises, or answers ``wait`` with problems, leaves the sha pending; ``watch``
 never raises into the pass.
 
+**How a red closes.** A red on *sha* closes when CI on *sha* itself turns green, or when a
+green or a red on a newer sha that contains it is concluded (``closed.by`` ``green`` /
+``newer``; an infra result closes only infra reds). CI on *sha* can turn green outside SHIP (``gh run rerun`` in a terminal, the
+GitHub UI, a workflow's own retry), so each pass also reads again the open reds of the
+branch whose sha is not pending (``_reread``): at most ``MAX_READS_PER_PASS`` of them,
+newest first, each at most once every ``WAIT_SLOW_EVERY_S`` (``reread_at``). A ``success``
+is concluded as above (the red closes, its landings ship, the ledger's CI on *sha* is
+green, so ship_engine's floor 5 no longer holds the line on it). A ``red`` or ``infra``
+with the same conclusion and failed workflows changes nothing (no new round, so no new
+wake); a different one is concluded as a new round, except an ``infra`` on a red (it would
+replace the ledger's red that holds floor 5, and says nothing about the landings). A
+result with a required run still running (a rerun in progress), ``wait``, ``superseded``
+and a reader that raises change nothing: the red stays as it is.
+
 **The CI record** is ``<ship state dir>/<repo key>.ci.json`` next to the ledger (the ledger's
 schema is part A's contract and is not widened): ``pending`` (sha → branch, first seen,
 problems), ``decided`` (sha → the newer sha that decided it) and ``reds`` (sha → its
 conclusion, round, failed workflows, runs, last green, the range's landings and owners, the
-tip landing, saved logs, ``in_flight``, ``closed`` and what owners did: ``reruns``,
+tip landing, saved logs, ``in_flight``, ``reread_at``, ``closed`` and what owners did: ``reruns``,
 ``fixes``, ``reverts``). Its writers are the watch (on the ledger pool) and the owner
 commands (on the ``ship_io`` pool), each a locked read-modify-write under
 ``ship_ledger``'s per-key lock, written with temp file + rename. A red's **round** counts
@@ -59,7 +73,9 @@ table holds the session (``attention_authority.session_confirmed``'s rule).
 
 **The owner's commands** (routers/ship.py, ``swarm_out ship ...``): ``status``, ``rerun``
 (``gh run rerun <id> --failed`` through ``_gh_rerun``, the one seam; at most
-``MAX_RERUNS_PER_RED``, counted with ``ship_ledger.count`` on the red's tip landing),
+``MAX_RERUNS_PER_RED``, counted with ``ship_ledger.count`` on the red's tip landing;
+when gh reruns none of the failed runs, CI on the red sha is read once more and a green
+there closes the red instead of an error),
 ``fixed`` (a landing is the fix; at most ``MAX_FIX_ROUNDS`` per red landing, counted on the
 caller's own landings of the range, the steward's on all of them) and ``reverted``. Each
 refuses (``ShipRefused``) a caller that is neither an owner of a landing in the red's range,
@@ -231,7 +247,6 @@ def watch(repo: "str | Path", branch: str) -> dict:
 
 
 def _watch(repo: Path, branch: str) -> dict:
-    from core.repo_pipeline_config import ship_settings
     ship_ledger._check_branch(branch)
     led = ship_ledger.load(repo)
     rec = load_record(repo)
@@ -248,16 +263,10 @@ def _watch(repo: Path, branch: str) -> dict:
                             and now - int(p.get("read_at") or 0) < WAIT_SLOW_EVERY_S)),
                   key=lambda sp: sp[1].get("since") or 0, reverse=True)[:MAX_READS_PER_PASS]
     read = 0
+    settings, chosen = None, False
     if todo:
-        settings, problems = ship_settings(repo, f"origin/{branch}")
-        if problems:
-            logger.info("ship_ci: %s [ship] settings fell back to the defaults: %s", repo.name,
-                        "; ".join(problems)[:300])
-        pinned = ship_policy.ci_command(repo)
-        if pinned:
-            # the person's own CI reader command (PUT /api/ship/ci-command) is the reader
-            settings = dataclasses.replace(settings, ci=pinned)
-        elif settings.ci != GITHUB_ACTIONS:
+        settings, chosen = _reader_settings(repo, branch), True
+        if settings is None:
             # a command read from origin/<branch> is whatever the last push says: anyone who
             # can push would run code here as the person. The unattended watch never runs
             # it; the repo waits until the person sets its command (design §8 "Open for D")
@@ -279,11 +288,79 @@ def _watch(repo: Path, branch: str) -> dict:
                 _note_wait(repo, branch, sha, _runs(res, settings), list(res.problems))
             else:
                 _conclude(repo, branch, sha, res, settings)
+    # the open reds no pending read covers: CI on their sha may have turned green outside
+    # SHIP (module doc, "How a red closes"). Chosen after the pending reads, which may have
+    # closed some of them already
+    rec = load_record(repo)
+    due = sorted(((s, x) for s, x in rec["reds"].items()
+                  if x.get("branch") == branch and not x.get("closed") and s not in rec["pending"]
+                  and now - int(x.get("reread_at") or x.get("at") or 0) >= WAIT_SLOW_EVERY_S),
+                 key=lambda sx: sx[1].get("at") or 0, reverse=True)[:MAX_READS_PER_PASS]
+    reread = 0
+    if due:
+        if not chosen:            # the pending reads, if any, already chose the settings
+            settings = _reader_settings(repo, branch)
+        for sha, _x in due if settings is not None else ():
+            reread += 1
+            _reread(repo, branch, sha, settings)
     _retry_logs(repo, branch)
     _update_flight(repo, branch)
     _prune(repo)
-    return {"read": read, "pending": sum(1 for p in load_record(repo)["pending"].values()
-                                         if p.get("branch") == branch)}
+    return {"read": read, "reread": reread,
+            "pending": sum(1 for p in load_record(repo)["pending"].values()
+                           if p.get("branch") == branch)}
+
+
+def _reader_settings(repo: Path, branch: str):
+    """The ``[ship]`` settings CI of *branch* is read with (read at ``origin/<branch>``),
+    the person's CI reader command in place of ``ci`` when they set one. None when
+    ``[ship] ci`` is a command and the person set none: that command is never run here
+    (module doc, "The command reader is the person's")."""
+    from core.repo_pipeline_config import ship_settings
+    settings, problems = ship_settings(repo, f"origin/{branch}")
+    if problems:
+        logger.info("ship_ci: %s [ship] settings fell back to the defaults: %s", repo.name,
+                    "; ".join(problems)[:300])
+    pinned = ship_policy.ci_command(repo)
+    if pinned:
+        # the person's own CI reader command (PUT /api/ship/ci-command) is the reader
+        return dataclasses.replace(settings, ci=pinned)
+    return settings if settings.ci == GITHUB_ACTIONS else None
+
+
+def _reread(repo: Path, branch: str, sha: str, settings) -> None:
+    """Read CI on the open red *sha* again (module doc, "How a red closes"). A green is
+    concluded (the red closes, its landings ship). A red or infra whose required runs have
+    all completed is concluded as a new round only when its failed workflows differ, or it
+    is a red where the record holds an infra; an infra never replaces a red (the ledger's
+    red on *sha* is what holds ship_engine's floor 5, and an infra says nothing about the
+    landings). Anything else (a rerun still running, wait, superseded, a reader that
+    raises) only records when it was read. The red is read from the record, so one an
+    earlier re-read of this pass closed (a newer sha's new round contains it) is not read."""
+    red = load_record(repo)["reds"].get(sha) or {}
+    if not red or red.get("closed"):
+        return
+    try:
+        res = ci_reader.read(repo, sha, settings)
+    except Exception as e:  # noqa: BLE001 — the red stays as it is; read again later
+        logger.warning("ship_ci: reading CI of the red %s in %s again failed (%s)", sha[:12],
+                       repo.name, type(e).__name__)
+        res = None
+    if res is not None and res.state == "success":
+        _conclude(repo, branch, sha, res, settings)
+        return
+    required = set(res.required) if res is not None else set()
+    if res is not None and res.state in ("red", "infra") and not (
+            res.state == "infra" and red.get("state") == "red") and all(
+            (r.status or "").lower() == "completed" for r in res.runs if r.workflow in required):
+        failed = sorted({r["workflow"] for r in _runs(res, settings) if r["failed"]})
+        if res.state != red.get("state") or failed != sorted(red.get("failed") or ()):
+            _conclude(repo, branch, sha, res, settings)
+            return
+    with _update(repo) as r:
+        x = r["reds"].get(sha)
+        if x is not None and not x.get("closed"):
+            x["reread_at"] = _now()
 
 
 def _safe_url(url: Any) -> Optional[str]:
@@ -772,7 +849,9 @@ def _gh_rerun(repo: "str | Path", run_id: int) -> None:
 def rerun(red_sha: str, *, session: Optional[str], person: bool, why: Any = None,
           repo: Optional[str] = None) -> dict:
     """Rerun the failed jobs of a red once (``MAX_RERUNS_PER_RED``); its sha is pending
-    again, so the next pass reads the new result."""
+    again, so the next pass reads the new result. When gh reruns none of them (a run that
+    was rerun outside SHIP and passed has nothing left to retry), CI on the red sha is read
+    once more: green there closes the red (``closed`` in the answer) instead of an error."""
     text = _why(why, required=False)
     with _CMD_LOCK:
         path, branch, sha, red = _find_red(red_sha, repo)
@@ -796,6 +875,11 @@ def rerun(red_sha: str, *, session: Optional[str], person: bool, why: Any = None
             except ShipError as e:
                 errors.append(str(e))
         if not ran:
+            closed = _green_now(path, branch, sha)
+            if closed is not None:
+                return {"ok": True, "red": sha, "rerun": [], "errors": errors, "closed": closed,
+                        "note": f"CI on {sha[:12]} is green already (rerun outside SHIP): the "
+                                "red is closed and its landings are shipped"}
             raise ShipError("; ".join(errors)[:600])
         if red.get("tip_landing"):
             ship_ledger.count(path, red["tip_landing"], "rerun", 1)
@@ -810,6 +894,25 @@ def rerun(red_sha: str, *, session: Optional[str], person: bool, why: Any = None
                 x["last_action"] = now
             r["pending"][sha] = {"branch": branch, "since": now, "problems": [], "reads": 1}
         return {"ok": True, "red": sha, "rerun": ran, "errors": errors}
+
+
+def _green_now(repo: Path, branch: str, sha: str) -> Optional[dict]:
+    """Read CI on the red *sha* once; when it is green, conclude it (the red closes) and
+    return how it closed, else None (a reader that raises, or no reader that may run here,
+    is None too)."""
+    settings = _reader_settings(repo, branch)
+    if settings is None:
+        return None
+    try:
+        res = ci_reader.read(repo, sha, settings)
+    except Exception as e:  # noqa: BLE001 — not known to be green: the rerun's error stands
+        logger.warning("ship_ci: reading CI of the red %s in %s failed (%s)", sha[:12], repo.name,
+                       type(e).__name__)
+        return None
+    if res.state != "success":
+        return None
+    _conclude(repo, branch, sha, res, settings)
+    return (load_record(repo)["reds"].get(sha) or {}).get("closed")
 
 
 def fixed(red_sha: str, landing_id: str, *, session: Optional[str], person: bool, why: Any,

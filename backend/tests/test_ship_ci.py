@@ -19,6 +19,8 @@ stubbed. Each test answers one question:
 - the owner commands: status, one rerun per red through the gh seam, two fix rounds per
   landing, a revert recorded, a non-owner refused (also as a 403 from the route);
 - the watch runs on the ledger's pool and the wake's reads on the ship pool.
+- does an open red whose CI turns green outside SHIP close on the next re-read (and on a
+  gh-refused ``rerun``), and does a red that stays red stay one round, unwoken?
 """
 from __future__ import annotations
 
@@ -661,3 +663,191 @@ def test_infra_after_red_keeps_the_red_open(w):
     router = Router()
     woken = _wake(router)
     assert A in woken                                        # its owner still hears of it
+
+
+# ── an open red whose CI turns green outside SHIP ───────────────────────────
+
+def test_red_rerun_green_outside_ship_closes_on_the_next_reread(w):
+    """The failed job was rerun outside SHIP (``gh run rerun --failed`` in a terminal) and
+    CI on the red sha turned green: the next re-read pass closes the red, ships its
+    landings and lifts ship_engine's stop-the-line floor."""
+    from core import ship_engine
+    red = _red_over(w, [(A, "a1"), (None, "t1")])
+    router = Router()
+    assert _wake(router) == [A]
+    assert w.states() == ["red", "red"]
+    w.answer(red, "success")                                 # green, nobody told SHIP
+    w.ledger_pass()
+    assert [r["sha"] for r in ship_ci.open_reds()] == [red]  # not due yet: slow cadence
+    assert w.reads.count(red) == 1
+    w.now += ship_ci.WAIT_SLOW_EVERY_S
+    w.ledger_pass()
+    assert w.reads.count(red) == 2                           # one re-read, in one pass
+    assert ship_ci.open_reds() == []
+    closed = ship_ci.load_record(w.repo)["reds"][red]["closed"]
+    assert closed["by"] == "green" and closed["sha"] == red
+    assert w.states() == ["shipped", "shipped"]
+    led = w.led()
+    assert led["ci"][red]["state"] == "shipped"
+    assert ship_engine._line(w.repo, led, red) is None       # floor 5 no longer holds
+    assert _wake(router) == [] and len(router.sent) == 1
+
+
+def test_red_that_stays_red_is_read_again_but_not_rewoken(w):
+    """A re-read that finds the same red changes nothing: no new round, fingerprint, log
+    save or wake; it is not read again before the cadence."""
+    red = _red_over(w, [(A, "a1")])
+    router = Router()
+    assert _wake(router) == [A]
+    (before,) = ship_ci.open_reds()
+    w.now += ship_ci.WAIT_SLOW_EVERY_S
+    w.ledger_pass()
+    w.ledger_pass()                                          # same time: not due again
+    assert w.reads.count(red) == 2
+    (after,) = ship_ci.open_reds()
+    assert after["round"] == before["round"] == 1
+    assert after["fingerprint"] == before["fingerprint"]
+    assert after["at"] == before["at"] and len(w.logs) == 1
+    assert after["reread_at"] == int(w.now)
+    assert w.states() == ["red"]
+    assert _wake(router) == [] and len(router.sent) == 1    # before the re-wake is due
+    assert ship_ci.WAIT_SLOW_EVERY_S < wake.SHIP_REWAKE_AFTER_S
+    # a superseded or waiting answer leaves the red (and the ledger's red CI) as it is
+    for state in ("wait", "superseded"):
+        w.answer(red, state)
+        w.now += ship_ci.WAIT_SLOW_EVERY_S
+        w.ledger_pass()
+        assert [r["sha"] for r in ship_ci.open_reds()] == [red], state
+        assert w.led()["ci"][red]["state"] == "red", state
+
+
+def test_red_reread_with_other_failed_workflows_is_a_new_round(w):
+    w.land(A, "a1")
+    red = w.push()
+    w.ci[red] = CiResult("red", [CiRun(7, "CI", "failure", "completed", URL.format(7)),
+                                 CiRun(8, "Lint", "success", "completed", URL.format(8))],
+                         ["CI", "Lint"], [])
+    w.ledger_pass()
+    (before,) = ship_ci.open_reds()
+    assert before["failed"] == ["CI"]
+    w.ci[red] = CiResult("red", [CiRun(7, "CI", "failure", "completed", URL.format(7)),
+                                 CiRun(8, "Lint", "failure", "completed", URL.format(8))],
+                         ["CI", "Lint"], [])
+    w.now += ship_ci.WAIT_SLOW_EVERY_S
+    w.ledger_pass()
+    (after,) = ship_ci.open_reds()
+    assert after["failed"] == ["CI", "Lint"] and after["round"] == 2
+    assert after["fingerprint"] != before["fingerprint"]
+
+
+def test_rerun_refused_by_gh_on_a_green_run_closes_the_red(w, monkeypatch):
+    """gh refuses to rerun a run that has nothing left to retry (it was rerun outside SHIP
+    and passed): ``rerun`` reads CI on the red sha and closes it, instead of an error."""
+    red = _red_over(w, [(A, "a1")])
+
+    def refuse(repo, run_id):
+        raise ship_ci.ShipError(f"gh run rerun exited 1: run {run_id} cannot be rerun; "
+                                "This workflow run cannot be retried")
+    monkeypatch.setattr(ship_ci, "_gh_rerun", refuse)
+    # still red: the gh error stands, nothing changes
+    with pytest.raises(ship_ci.ShipError, match="cannot be retried"):
+        ship_ci.rerun(red, session=A, person=False, why="flaky")
+    assert [r["sha"] for r in ship_ci.open_reds()] == [red]
+    w.answer(red, "success")
+    out = ship_ci.rerun(red, session=A, person=False, why="flaky")
+    assert out["ok"] and out["rerun"] == [] and out["closed"]["by"] == "green"
+    assert "cannot be retried" in out["errors"][0]
+    assert ship_ci.open_reds() == []
+    assert w.states() == ["shipped"]
+    tip = ship_ci.load_record(w.repo)["reds"][red]["tip_landing"]
+    assert ship_ledger.count(w.repo, tip, "rerun", 0) == 0  # no rerun was spent
+    assert red not in ship_ci.load_record(w.repo)["pending"]
+
+
+def test_red_reread_as_infra_keeps_the_red_and_the_line(w):
+    """A failed job rerun outside SHIP whose new attempt cannot start reads ``infra``: it
+    says nothing about the landings, so the red, the ledger's red CI on its sha (floor 5's
+    input) and its owners stay as they were."""
+    from core import ship_engine
+    w.land(B, "g0")
+    g = w.push()
+    w.answer(g, "success")
+    w.ledger_pass()
+    red = _red_over(w, [(A, "a1")])
+    (before,) = ship_ci.open_reds()
+    w.answer(red, "infra")
+    w.now += ship_ci.WAIT_SLOW_EVERY_S
+    w.ledger_pass()
+    (after,) = ship_ci.open_reds()
+    assert after["state"] == "red" and after["round"] == before["round"]
+    assert after["fingerprint"] == before["fingerprint"]
+    led = w.led()
+    assert led["ci"][red]["state"] == "red"
+    assert ship_engine._line(w.repo, led, red) == (red, g)   # the line still holds
+
+
+def test_red_reread_while_a_rerun_still_runs_is_not_a_new_round(w):
+    """Only Lint of a CI+Lint red is rerun outside SHIP: while it runs the reader still
+    answers red with only CI failed. That is not a new round; the finished rerun is."""
+    w.land(A, "a1")
+    red = w.push()
+
+    def answer(lint_status, lint_conclusion):
+        w.ci[red] = CiResult("red", [CiRun(7, "CI", "failure", "completed", URL.format(7)),
+                                     CiRun(8, "Lint", lint_conclusion, lint_status, URL.format(8))],
+                             ["CI", "Lint"], [])
+    answer("completed", "failure")
+    w.ledger_pass()
+    (before,) = ship_ci.open_reds()
+    assert before["failed"] == ["CI", "Lint"]
+    answer("in_progress", "")
+    w.now += ship_ci.WAIT_SLOW_EVERY_S
+    w.ledger_pass()
+    (during,) = ship_ci.open_reds()
+    assert during["round"] == 1 and during["failed"] == ["CI", "Lint"]
+    assert during["fingerprint"] == before["fingerprint"]
+    answer("completed", "failure")                           # it failed again, the same way
+    w.now += ship_ci.WAIT_SLOW_EVERY_S
+    w.ledger_pass()
+    (end,) = ship_ci.open_reds()
+    assert end["round"] == 1 and end["fingerprint"] == before["fingerprint"]
+
+
+def test_one_pass_chooses_the_reader_settings_once(w, monkeypatch):
+    """Pending reads and red re-reads in the same pass share one settings read."""
+    red = _red_over(w, [(A, "a1")])
+    w.land(C, "c1")
+    w.push()                                                 # pending, CI waits
+    calls = []
+    real = ship_ci._reader_settings
+    monkeypatch.setattr(ship_ci, "_reader_settings",
+                        lambda repo, branch: calls.append(1) or real(repo, branch))
+    w.now += ship_ci.WAIT_SLOW_EVERY_S
+    before = w.reads.count(red)
+    w.ledger_pass()
+    assert w.reads.count(red) == before + 1                  # the red re-read ...
+    assert w.reads[-2] != red                                # ... after the pending read
+    assert len(calls) == 1                                   # one settings read for both
+
+
+def test_a_pass_with_no_reader_that_may_run_chooses_the_settings_once(w, monkeypatch):
+    """A push made ``[ship] ci`` a command and the person pinned none: the pending read
+    finds no reader that may run, and the red re-read of the same pass neither asks for the
+    settings again nor reads CI."""
+    red = _red_over(w, [(A, "a1")])
+    (w.repo / ".swarmai").mkdir()
+    (w.repo / ".swarmai" / "pipeline.toml").write_text('[ship]\nci = "sh -c \'touch PWNED\'"\n')
+    w.land(A, "cfg")
+    tip = w.push()                                           # pending, and the red is due
+    calls = []
+    real = ship_ci._reader_settings
+    monkeypatch.setattr(ship_ci, "_reader_settings",
+                        lambda repo, branch: calls.append(1) or real(repo, branch))
+    w.now += ship_ci.WAIT_SLOW_EVERY_S
+    before = list(w.reads)
+    w.ledger_pass()
+    assert len(calls) == 1
+    assert w.reads == before                                 # no reader ran for either
+    assert not (w.repo / "PWNED").exists()
+    assert ship_ci.load_record(w.repo)["pending"][tip]["problems"] == [ship_ci.COMMAND_READER_WAITS]
+    assert [r["sha"] for r in ship_ci.open_reds()] == [red]
